@@ -1,0 +1,333 @@
+# MO 后端规范与实现参考 v0.3
+
+> 本文件描述当前后端实现形态与后续改动规范。它必须与 `MO_PRD.md`、`MO_Tech.md` 保持一致；改后端前必须先读这三份文档。
+
+文中标为“当前”的内容描述已落地基线；M13 durable workflow 与 M14 ResearchArtifact/Report V3 已完成。标为“P2 目标”的内容主要是 M15 Agent runtime 待实现契约，禁止提前描述为已完成。
+
+## 0. Context Check
+
+后端改动前，智能体 MUST 回答：
+
+```text
+I have checked MO context.
+Relevant PRD constraints: ...
+Relevant technical constraints: ...
+This change implements PRD IDs: ...
+I will not bypass PlanMode or approval gates.
+```
+
+不可违反：
+
+- `R-001` PlanMode 先于 ExecuteMode；计划批准前不得执行副作用。
+- `R-003` 关键 claim 必须保留 `fact | inference | recommendation | pending`，非 pending 要有 `evidence_ids`。
+- `R-004` 依赖安装、shell、下载、私有仓库、付费 API、长任务、最终强推荐必须审批。
+- 模型、base URL、API key 只来自 config/env/profile，不写死在业务代码。
+- 对外错误不泄露 key、token、绝对路径、堆栈。
+
+## 1. 当前技术栈
+
+| 层 | 当前实现 |
+|---|---|
+| Web API | FastAPI 0.136.x |
+| Schema | Pydantic 2.x, SQLModel |
+| Workflow | LangGraph 1.2.x + SQLite checkpointer |
+| Storage | SQLite 主库 + Chroma task 级索引 |
+| Events | `sse-starlette` SSE |
+| Model | `ModelGateway` + `apps/api/model_profiles.json` |
+| Upstream | gitingest, paper-qa, gpt-researcher, sandbox adapter |
+| Runtime | `runtime/mo.db`, checkpoints, `runtime/indexes`, `runtime/repos` |
+
+后端从仓库根目录 `.env` 读取配置，`config.py` 会把 `./runtime/...` 等相对路径解析为仓库根路径。
+
+## 2. 代码边界
+
+```text
+apps/api/mo_api/
+  main.py                 # app 创建、CORS、异常处理、路由注册
+  config.py               # Settings，env 驱动
+  models/                 # Pydantic API/领域模型与枚举
+  routers/                # HTTP I/O，只做校验、状态码、异常映射
+  services/               # 业务编排与跨 repository 协调
+  storage/                # SQLite repository、SQLModel table、Chroma store
+  workflows/              # LangGraph plan/execute 图与节点
+  adapters/               # 上游和外部能力适配层
+  agents/                 # LLM 辅助构建逻辑
+  tests/                  # unit / integration
+```
+
+规则：
+
+- Router 不直接写复杂业务，不直接操作多个表。
+- Service 负责状态机、事务边界、跨存储清理、审批门控。
+- Repository 负责表行与 Pydantic 模型映射；不要把 ORM 行泄露到 router。
+- Workflow node 必须可重复 resume，避免重复克隆、重复扣费、重复写同类产物。
+- Adapter 只暴露 MO 领域对象或错误对象，上游异常必须脱敏。
+
+## 3. 配置规范
+
+`Settings` 当前主要字段：
+
+- 应用：`APP_ENV`, `API_BASE_URL`, `CORS_ALLOW_ORIGINS`, `CORS_ALLOW_ORIGIN_REGEX`
+- 存储：`DATABASE_URL`, `CHECKPOINT_DB_PATH`, `EXECUTE_CHECKPOINT_DB_PATH`, `CHROMA_INDEX_DIR`, `PAPER_INDEX_DIR`, `RUNTIME_DIR`
+- 模型：`MODEL_PROFILES_PATH`, `MODEL_CALL_TIMEOUT_SECONDS`, `MODEL_CALL_MAX_RETRIES`
+- RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`
+- RepoIngest：`REPO_INGEST_MAX_BYTES`, `REPO_INGEST_EXCLUDE_PATTERNS`, `REPO_INGEST_INCLUDE_PATTERNS`
+- 权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`
+- Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
+
+`model_profiles.json` 是模型路由真相源：
+
+- `default_routes` 决定 planning/reasoning/report/summarize/classify/vision/embedding 默认 profile。
+- `api_key_env` / `base_url_env` 只存变量名，真实值只从 `.env` 或进程环境读取。
+- `PreflightService` 会在执行前检查必需模型 key 和 git 可用性。
+
+## 4. API 契约现状
+
+所有路径以 `/api` 开头，router 必须声明 `response_model`，204 除外。
+
+| Method | Path | 说明 |
+|---|---|---|
+| POST | `/tasks` | 创建任务，返回 `task_id + PLANNING` |
+| GET | `/tasks` | 历史任务列表 |
+| GET | `/tasks/{task_id}` | 任务详情 |
+| POST | `/tasks/{task_id}/rerun` | 克隆输入为新任务 |
+| DELETE | `/tasks/{task_id}` | 删除历史任务及 task 级本地存储；`EXECUTING` 返回 409 |
+| POST | `/tasks/{task_id}/plan` | 生成/重新生成计划 |
+| GET | `/tasks/{task_id}/plan` | 最新计划 |
+| POST | `/tasks/{task_id}/clarifications` | 提交澄清答案 |
+| POST | `/tasks/{task_id}/approve-plan` | 批准计划 |
+| POST | `/tasks/{task_id}/replan` | 触发 ReplanMode |
+| GET | `/tasks/{task_id}/repo-candidates` | 查看候选仓库 |
+| POST | `/tasks/{task_id}/repo-candidates` | 选择候选并写回 `task.repo_urls` |
+| GET | `/tasks/{task_id}/events?since=N` | SSE 节点事件 |
+| POST | `/tasks/{task_id}/execute` | 执行前置检查并启动 ExecuteMode |
+| POST | `/tasks/{task_id}/steps/{step_id}/approve` | 审批执行中断点 |
+| GET | `/tasks/{task_id}/repos` | RepoCard 列表 |
+| GET | `/tasks/{task_id}/evidence` | EvidenceItem 列表 |
+| GET | `/tasks/{task_id}/comparison` | 对比矩阵 |
+| POST | `/tasks/{task_id}/comparison` | 重算对比权重 |
+| GET | `/tasks/{task_id}/reproducibility` | 复现评估 |
+| GET | `/tasks/{task_id}/report` | 获取缓存报告，GET 无副作用 |
+| GET | `/tasks/{task_id}/report/versions` | ReportSnapshot 版本摘要，GET 无副作用 |
+| GET | `/tasks/{task_id}/report/versions/{version}` | 指定 ReportSnapshot，GET 无副作用 |
+| GET | `/tasks/{task_id}/report/quality` | 最新持久化质量评估，GET 无副作用 |
+| GET | `/tasks/{task_id}/artifacts` | 六类 artifact 最新版本索引，GET 无副作用 |
+| GET | `/tasks/{task_id}/artifacts/{artifact_type}` | 最新或 `?version=N` 的 typed artifact，GET 无副作用 |
+| GET | `/tasks/{task_id}/artifacts/{artifact_type}/versions` | artifact 版本历史，GET 无副作用 |
+| GET | `/tasks/{task_id}/artifacts/{artifact_type}/compare` | `from_version/to_version` 结构化字段差异，GET 无副作用 |
+| POST | `/tasks/{task_id}/generate-report` | 获取/复用 workflow 报告并推进审阅 |
+| POST | `/tasks/{task_id}/regenerate-report` | 强制重新生成报告 |
+| POST | `/tasks/{task_id}/artifacts/{artifact_type}/regenerate` | 反馈优先的 artifact 定向再生成并写新 snapshot |
+| POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成并写新 snapshot |
+| POST | `/tasks/{task_id}/confirm-report` | 确认报告并推进状态 |
+| POST | `/tasks/{task_id}/export` | 导出 Markdown |
+| GET | `/models/capabilities` | 模型能力与 key 配置状态 |
+| POST | `/models/test` | 测试指定模型 profile |
+| POST | `/demo/seed` | 写入离线 demo 任务 |
+
+错误约定：
+
+- 404：任务/计划/报告等不存在。
+- 409：状态冲突、前置检查失败、模型能力缺失、执行中不可删除。
+- 422：请求体校验失败。
+- 502：模型调用失败。
+- 500：只返回通用 `internal server error`，详细堆栈只进服务端日志。
+
+Report V3 写路径统一映射稳定错误码：`ARTIFACT_NOT_FOUND`、
+`REPORT_SNAPSHOT_NOT_FOUND`、`VERSION_CONFLICT`、`IDEMPOTENCY_CONFLICT`、
+`FULL_REGENERATION_REQUIRED`、`QUALITY_GATE_BLOCKED`、`REPORT_NOT_READY`、
+`GENERATION_NEEDS_REVIEW`。错误响应只包含可操作摘要，不泄露 key、profile 内容、
+base URL、绝对路径或堆栈。
+
+### 4.1 P2 Agent 目标 API（M15 待实现）
+
+Agent conversation:
+
+| Method | Path | 说明 |
+|---|---|---|
+| POST | `/conversations` | 创建持久化会话 |
+| GET | `/conversations` | 会话列表 |
+| GET | `/conversations/{conversation_id}` | 会话详情 |
+| DELETE | `/conversations/{conversation_id}` | 归档/删除允许删除的会话 |
+| GET | `/conversations/{conversation_id}/messages` | 分页读取消息与 tool-call 摘要 |
+| POST | `/conversations/{conversation_id}/messages` | 提交消息并启动 Agent turn；要求幂等键 |
+| GET | `/conversations/{conversation_id}/events?since=N` | Agent SSE 事件流与断线续传 |
+| POST | `/conversations/{conversation_id}/approvals/{approval_id}` | 提交审批/澄清并恢复 turn |
+
+M14 research artifact/report API 已在上表固化为 typed routes；不得复用一个无类型的 generic action endpoint。Agent tools 是内部 service contract，不暴露“任意 tool 名 + 任意 JSON”公共执行接口。
+
+## 5. 数据与状态
+
+主业务 SQLite 表：
+
+- `tasks`
+- `plans`
+- `repo_cards`
+- `evidence_items`
+- `comparisons`
+- `reproducibility_reports`
+- `reports`
+- `node_events`
+- `research_artifacts`
+- `report_snapshots`
+- `report_quality_evaluations`
+- `report_feedback`
+- `research_generation_operations`
+
+P2 目标新增表（迁移前缀/命名可在实现计划中细化）：
+
+- `conversations`
+- `conversation_messages`
+- `agent_tool_calls`
+- `agent_approvals`
+- `execution_leases` / `pending_interrupts`（或等价 durable control records）
+
+运行时存储：
+
+- PlanMode checkpoint：`CHECKPOINT_DB_PATH`，thread id 形如 `{task_id}:v{version}`。
+- ExecuteMode checkpoint：`EXECUTE_CHECKPOINT_DB_PATH`，thread id 形如 `exec:{task_id}`。
+- Chroma：`CHROMA_INDEX_DIR/{task_id}`。
+- paper-qa：`PAPER_INDEX_DIR/{task_id}`。
+- sandbox：`SANDBOX_WORKDIR_BASE/{task_id}/{repo_slug}`。
+
+P2 durability requirements:
+
+- 进程内 `_running`、`_pending_interrupt` 或 ExecuteContext registry 只能作为缓存，不得作为状态真相源。
+- pending approval、resume token、run ownership/lease、last event sequence 和 tool call idempotency 必须持久化。
+- 应用启动时执行 reconciliation：识别失效 lease、恢复可恢复任务、保留等待用户状态，并避免重复副作用。
+- conversation message/tool call/event 顺序必须由服务端 sequence 保证，SSE 支持 `since` 断线续传。
+
+历史删除必须：
+
+- 显式删除所有主业务表中对应 `task_id` 行。
+- 删除 Plan/Execute checkpoint thread。
+- 清理 task 级索引/沙箱目录，并做路径边界校验。
+- 禁止删除 `EXECUTING` 任务，直到未来实现取消执行。
+
+## 6. Workflow 规范
+
+Plan graph 当前路径：
+
+```text
+task_intake -> repo_discovery -> plan_builder -> approval_gate(interrupt)
+```
+
+Execute graph 当前核心节点：
+
+```text
+repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis -> comparison_builder -> sandbox_runner -> report_writer
+```
+
+实现要求：
+
+- PlanMode 中 RepoDiscovery 只取 GitHub 元数据，不克隆。
+- 执行前必须检查模型 key、profile 能力、git 可用性。
+- 节点开始、运行、等待用户、完成、失败都要通过 `EventBus`/`NodeEvent` 留痕。
+- `waiting_user` 必须提供 `next_action`，让前端能解释为什么暂停。
+- 节点重复执行时优先从 DB 重建 state 或检查既有产物，避免重复副作用。
+
+### 6.1 M13 durable workflow 当前实现（已完成）
+
+- `execution_leases` 是运行归属真相源；获取/续租使用 SQLite 原子 CAS，只允许当前 owner 或已过期 lease 成功。启动 reconciliation 不抢未过期 owner，而是在 expiry 后延迟重试；heartbeat 丢失会取消旧 runner。
+- `pending_interrupts` 持久化 `reason`, `required_action`, `risk`, `task_id`, `node`, `kind`, `status`, `idempotency_key`, `created_at`, `resolved_at`；状态为 `requested -> waiting_user -> resume_pending -> resolved`。步骤 approve/reject 用 `WHERE status=waiting_user` 条件更新选出唯一赢家，reject 与 task `FAILED` 同事务提交。
+- 进程内 `_running` / `_pending_interrupt` 仅保留为本地缓存；审批、恢复和重启判断不得依赖它们。
+- 执行中 replan 在当前节点完成后 cooperative pause，写入 durable `replan_gate` interrupt，再进入 `REPLANNING -> WAITING_USER_APPROVAL`；批准新计划显式经过 `PLAN_APPROVED` 后恢复 `EXECUTING`，从 checkpoint 继续且不重跑已完成节点。
+- startup reconciliation 会修复 `REQUESTED` interrupt/缺失 waiting event，以及 replan approval 多次持久化之间留下的 `WAITING_USER_APPROVAL`/`PLAN_APPROVED + RESUME_PENDING` 中间态。
+- `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
+- report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
+- M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode；2026-07-11 M14 全量默认离线回归为 `451 passed, 2 skipped`，显式批准的 live-model lane 为 `2 passed`。
+
+### 6.2 P2 Agent runtime 边界
+
+```text
+ConversationService
+  -> SkillRouter / SkillRuntime
+  -> AgentToolRegistry
+  -> Task/Plan/Execution/Research/Report Services
+```
+
+规则：
+
+- Skill 文件只描述意图识别、步骤、允许工具、成功/失败/停止条件和回复组织；不得包含 secret 或直接数据库代码。
+- Tool schema 使用 Pydantic，输入和 `AgentToolResult` 输出都校验；工具粒度围绕领域动作，不暴露底层 CRUD。
+- read-only tool 可以直接返回；mutating/high-risk tool 先经过当前任务状态机和 R-004 gate。
+- Tool call 保存 skill/version/tool/version、sanitized arguments、result summary、evidence_ids、latency、approval 和 error code。
+- Agent assistant claim 仍遵守 R-003；纯导航/澄清性文本可不创建研究 claim，但不得伪造事实。
+- Agent 只通过服务层创建/推进固定任务；PlanMode 与任务 graph 继续是任务执行真相源。
+
+### 6.3 M14 研究产物与报告服务（已完成）
+
+Report V3 已按下列职责拆分；`report_service` 只保留 workflow/legacy 兼容与任务状态推进入口：
+
+```text
+ResearchContextService
+ArtifactBuilderRegistry
+ClaimEvidenceValidator
+ReportNarrativeRenderer
+ReportQualityGate
+ReportSnapshotRepository
+ResearchReportOrchestrationService
+ResearchReportRegenerationService
+ReportV3CompatibilityMapper
+```
+
+当前契约：
+
+- `ResearchArtifact` 至少包含 `id/task_id/type/version/payload/evidence_ids/provenance/created_at/supersedes_id`。
+- deterministic validator 先于 narrative render/LLM judge；关键 gate 失败时保持 `REVIEW_REQUIRED` 或等价阻塞态。
+- legacy `REPORT_SECTION_KEYS`/`ReportSectionSeed` 仅作迁移读取或兼容渲染，禁止继续扩展为第二套领域模型。
+- 重生成默认针对单 artifact/section；只有研究上下文根本变化才全量重建。
+- 报告 GET 仍严格无副作用，生成/再生成/确认均用显式 POST 和版本化写入。
+- 六类 typed payload 为 `ResearchBrief`、`ResearchLandscape`、`EvidenceMap`、`MethodAssessment`、`ExperimentPlan`、`DecisionMemo`；artifact 版本 append-only，并保存 authoring source、source fingerprint、模型 profile provenance、evidence、时间和 supersedes 链。
+- `ClaimEvidenceValidator` 先检查完整 artifact set、claim/evidence、task 归属、模型 inference 标签、run log、实验 falsification criteria 与 snapshot 引用；blocking issue 不能被 aggregate score 覆盖。
+- `ReportQualityGate("deterministic-v1")` 持久化问题覆盖、claim/evidence、跨源综合、矛盾/不确定性、行动性、source/provenance 六个维度及原因和 issue codes。
+- `ReportNarrativeRenderer` 纯函数渲染八个规范 section；Markdown/legacy `Report` 是 snapshot/evaluation 的单向投影，不回写 artifact。
+- artifact/section regeneration 先保存 feedback 和 idempotency operation，只新增目标 artifact 版本；根问题、scope 或 source 变化返回 `FULL_REGENERATION_REQUIRED`。全量 regenerate 才追加六类 artifact。
+- confirm 会按指定 snapshot 重载其精确 artifact 引用并重新运行 deterministic gate，blocked snapshot 保持不可确认。
+- M16 才实现 ResearchArtifactsPage、版本/质量/定向再生成 UI；M14 未修改前端路由或创建第二套前端状态。
+
+## 7. Adapter 规范
+
+### RepoDiscovery
+
+- `GithubSearchAdapter` 只访问 GitHub Search metadata。
+- `GITHUB_TOKEN` 可选，必须脱敏。
+- 失败应降级为候选为空/提示，不硬中断 PlanMode。
+
+### RepoIngest
+
+- `GitingestAdapter` 返回 `RepoDigest(summary, tree, content, source_uri)`。
+- 必须支持 exclude/include pattern、体积上限、token 脱敏。
+- Windows 下临时设置 `GIT_SSL_BACKEND=openssl`、`GIT_LFS_SKIP_SMUDGE=1` 后必须恢复环境。
+- 未确认字段在 RepoCard/报告中标 `inference` 或 `pending`。
+
+### Paper/Web Research
+
+- `PaperQAAdapter` 用 ModelGateway 选择 LLM 与 embedding profile。
+- 每条 paper/web context 转为 `EvidenceItem`，保留 source/locator。
+- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用。
+- 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。
+
+### Sandbox
+
+- 默认关闭。
+- 命令白名单、限定工作目录、超时、非 shell subprocess。
+- 运行日志写入 `EvidenceItem(source_type=run_log)`。
+- 无 run log 时只能称 `static_reproducibility_assessment`。
+
+## 8. 后端 DoD
+
+提交后端改动前检查：
+
+- API 有 typed request/response model、正确状态码、错误不泄密。
+- 状态迁移走 `ensure_transition` 或明确的冲突错误。
+- PlanMode/ExecuteMode 没有绕过审批门控。
+- 新增副作用有幂等策略和测试。
+- 新增 claim 保留 label 与 evidence 约束。
+- 新增上游调用用 mock/fixture 测试，不真实联网/扣费。
+- 新增/修改 env 同步 `.env.example`、README 和本文档。
+- 新 Agent tool 不直接访问 Repository/Adapter，且记录审计与幂等键。
+- 新 ResearchArtifact/ReportSnapshot 有版本、provenance、evidence 与确定性质量 gate。
+- 进程重启测试证明 pending approval、任务恢复和 Agent tool call 不会丢失或重复执行。
+- 新代码/测试注释只使用 PRD 中定义且语义一致的 F/P/R ID。
