@@ -9,7 +9,12 @@ from typing import Literal, TypeAlias
 from pydantic import BaseModel, Field, model_validator
 
 from .evidence import ReportClaim
-from .research_artifact import ArtifactType, AuthoringSource
+from .research_artifact import (
+    ArtifactProvenance,
+    ArtifactType,
+    AuthoringSource,
+    ResearchArtifact,
+)
 
 
 CANONICAL_SECTION_KEYS = (
@@ -168,6 +173,39 @@ class ArtifactSummary(BaseModel):
     artifact_id: str
     version: int = Field(ge=1)
     created_at: datetime
+    available_versions: list[int] = Field(default_factory=list)
+    provenance: "ArtifactProvenanceSummary | None" = None
+    evidence_coverage: "EvidenceCoverageSummary" = Field(
+        default_factory=lambda: EvidenceCoverageSummary()
+    )
+    blocker_count: int = Field(default=0, ge=0)
+    current_snapshot_reference: ArtifactReference | None = None
+
+
+class ArtifactProvenanceSummary(BaseModel):
+    builder_name: str
+    builder_version: str
+    authoring_source: AuthoringSource
+    source_fingerprint: str
+    model_profile_id: str | None = None
+
+    @classmethod
+    def from_provenance(
+        cls, provenance: ArtifactProvenance,
+    ) -> "ArtifactProvenanceSummary":
+        return cls(
+            builder_name=provenance.builder_name,
+            builder_version=provenance.builder_version,
+            authoring_source=provenance.authoring_source,
+            source_fingerprint=provenance.source_fingerprint,
+            model_profile_id=provenance.model_profile_id,
+        )
+
+
+class EvidenceCoverageSummary(BaseModel):
+    referenced_count: int = Field(default=0, ge=0)
+    resolved_count: int = Field(default=0, ge=0)
+    missing_count: int = Field(default=0, ge=0)
 
 
 class ReportSnapshotSummary(BaseModel):
@@ -177,6 +215,22 @@ class ReportSnapshotSummary(BaseModel):
     status: ReportSnapshotStatus
     aggregate_score: float | None = Field(default=None, ge=0, le=100)
     created_at: datetime
+
+
+class ReportQualitySummary(BaseModel):
+    id: str
+    snapshot_id: str
+    evaluator_version: str
+    aggregate_score: float = Field(ge=0, le=100)
+    is_blocked: bool
+    blocking_issue_codes: list[str] = Field(default_factory=list)
+
+
+class RegenerationResult(BaseModel):
+    artifact: ResearchArtifact
+    snapshot: ReportSnapshotSummary
+    evaluation: ReportQualitySummary
+    feedback_id: str
 
 
 class DiffValue(BaseModel):

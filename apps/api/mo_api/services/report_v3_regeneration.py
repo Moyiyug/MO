@@ -5,12 +5,16 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from ..models.report_v3 import (
+    RegenerationResult,
     RegenerateArtifactRequest,
     ReportFeedback,
+    ReportQualitySummary,
     ReportSnapshot,
+    ReportSnapshotSummary,
     ReportSnapshotStatus,
 )
 from ..models.research_artifact import ArtifactType, AuthoringSource
@@ -43,12 +47,29 @@ class ReportV3Error(RuntimeError):
         *,
         status_code: int = 409,
         issue_codes: list[str] | None = None,
+        next_action: str | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.issue_codes = issue_codes or []
+        self.next_action = next_action or _ERROR_NEXT_ACTIONS.get(
+            code, "Review the report state and retry the explicit action."
+        )
+
+
+_ERROR_NEXT_ACTIONS = {
+    "ARTIFACT_NOT_FOUND": "Generate the complete Report V3 artifact set first.",
+    "REPORT_SNAPSHOT_NOT_FOUND": "Generate a Report V3 snapshot first.",
+    "ARTIFACT_VALIDATION_FAILED": "Correct the candidate data before retrying.",
+    "VERSION_CONFLICT": "Reload the latest version and resubmit feedback against it.",
+    "IDEMPOTENCY_CONFLICT": "Reuse the original request or submit a new idempotency key.",
+    "FULL_REGENERATION_REQUIRED": "Use the explicit full report regeneration action.",
+    "QUALITY_GATE_BLOCKED": "Resolve the listed blocking issues before confirmation.",
+    "REPORT_NOT_READY": "Complete the required workflow or review transition first.",
+    "GENERATION_NEEDS_REVIEW": "Inspect the prior generation before starting another paid attempt.",
+}
 
 
 _FULL_REGENERATION_TERMS = (
@@ -81,13 +102,15 @@ class ResearchReportRegenerationService:
         *,
         target_kind: str = "artifact",
         target_key: str | None = None,
-    ) -> ReportSnapshot:
+    ) -> RegenerationResult:
         target_key = target_key or artifact_type.value
         reused = self._reuse_feedback(
             task_id, target_kind, target_key, request
         )
         if reused is not None:
-            return reused
+            return self._result_for_feedback(
+                task_id, artifact_type, reused, request.idempotency_key
+            )
         artifact_repo = ResearchArtifactRepository(self.session)
         latest = artifact_repo.get_latest(task_id, artifact_type)
         if latest is None:
@@ -105,7 +128,7 @@ class ResearchReportRegenerationService:
                 "FULL_REGENERATION_REQUIRED",
                 "feedback changes a root research input",
             )
-        return await self._regenerate(
+        snapshot = await self._regenerate(
             task_id=task_id,
             target_types=(artifact_type,),
             request=request,
@@ -113,13 +136,16 @@ class ResearchReportRegenerationService:
             target_key=target_key,
             expected_versions={artifact_type: latest.version},
         )
+        return self._result_for_feedback(
+            task_id, artifact_type, snapshot, request.idempotency_key
+        )
 
     async def regenerate_section(
         self,
         task_id: str,
         section_key: str,
         request: RegenerateArtifactRequest,
-    ) -> ReportSnapshot:
+    ) -> RegenerationResult:
         artifact_type = SECTION_ARTIFACT_OWNER.get(section_key)
         if artifact_type is None:
             raise ReportV3Error(
@@ -131,6 +157,50 @@ class ResearchReportRegenerationService:
             request,
             target_kind="section",
             target_key=section_key,
+        )
+
+    def _result_for_feedback(
+        self,
+        task_id: str,
+        artifact_type: ArtifactType,
+        snapshot: ReportSnapshot,
+        idempotency_key: str,
+    ) -> RegenerationResult:
+        feedback = ReportFeedbackRepository(self.session).get_by_idempotency_key(
+            task_id, idempotency_key
+        )
+        evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
+            snapshot.id
+        )
+        artifact = None
+        if feedback is not None and feedback.applied_artifact_version is not None:
+            artifact = ResearchArtifactRepository(self.session).get_version(
+                task_id, artifact_type, feedback.applied_artifact_version
+            )
+        if feedback is None or evaluation is None or artifact is None:
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW",
+                "regeneration result is incomplete",
+            )
+        return RegenerationResult(
+            artifact=artifact,
+            snapshot=ReportSnapshotSummary(
+                id=snapshot.id,
+                task_id=snapshot.task_id,
+                version=snapshot.version,
+                status=snapshot.status,
+                aggregate_score=evaluation.aggregate_score,
+                created_at=snapshot.created_at,
+            ),
+            evaluation=ReportQualitySummary(
+                id=evaluation.id,
+                snapshot_id=evaluation.snapshot_id,
+                evaluator_version=evaluation.evaluator_version,
+                aggregate_score=evaluation.aggregate_score,
+                is_blocked=evaluation.is_blocked,
+                blocking_issue_codes=evaluation.blocking_issue_codes,
+            ),
+            feedback_id=feedback.id,
         )
 
     async def regenerate_full(self, task_id: str) -> ReportSnapshot:
@@ -331,6 +401,12 @@ class ResearchReportRegenerationService:
                 self.session.commit()
             except Exception:
                 self.session.rollback()
+            if isinstance(exc, ValidationError):
+                raise ReportV3Error(
+                    "ARTIFACT_VALIDATION_FAILED",
+                    "regenerated artifact failed schema validation",
+                    status_code=422,
+                ) from exc
             if isinstance(exc, (ArtifactVersionConflict, SnapshotVersionConflict)):
                 raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale") from exc
             if isinstance(exc, ReportV3Error):

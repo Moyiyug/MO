@@ -10,6 +10,7 @@ from ..models.enums import TaskStatus
 from ..models.report import Report
 from ..models.report_v3 import (
     ConfirmReportRequest,
+    RegenerationResult,
     RegenerateSectionRequest,
     ReportQualityEvaluation,
     ReportSnapshot,
@@ -17,7 +18,10 @@ from ..models.report_v3 import (
 )
 from ..models.task import TaskResponse
 from ..services.report_service import ReportNotReadyError, ReportService
-from ..services.report_v3_regeneration import ResearchReportRegenerationService
+from ..services.report_v3_regeneration import (
+    ReportV3Error,
+    ResearchReportRegenerationService,
+)
 from ..storage.db import get_session
 from ..storage.repositories import TaskRepository
 from ..storage.report_v3_repository import (
@@ -71,7 +75,11 @@ def get_report_version(
     _get_task_or_404(session, task_id)
     snapshot = ReportSnapshotRepository(session).get_version(task_id, version)
     if snapshot is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="report version not found")
+        raise ReportV3Error(
+            "REPORT_SNAPSHOT_NOT_FOUND",
+            "report version not found",
+            status_code=404,
+        )
     return snapshot
 
 
@@ -83,7 +91,10 @@ def get_report_quality(
     _get_task_or_404(session, task_id)
     evaluation = ReportQualityEvaluationRepository(session).get_latest_for_task(task_id)
     if evaluation is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="report quality not found")
+        raise ReportV3Error(
+            "GENERATION_NEEDS_REVIEW",
+            "report quality evaluation not found",
+        )
     return evaluation
 
 
@@ -166,14 +177,14 @@ async def regenerate_report(
 
 @router.post(
     "/{task_id}/report/sections/{section_key}/regenerate",
-    response_model=ReportSnapshot,
+    response_model=RegenerationResult,
 )
 async def regenerate_report_section(
     task_id: str,
     section_key: str,
     payload: RegenerateSectionRequest,
     session: Session = Depends(get_session),
-) -> ReportSnapshot:
+) -> RegenerationResult:
     _get_task_or_404(session, task_id)
     return await ResearchReportRegenerationService(session).regenerate_section(
         task_id, section_key, payload

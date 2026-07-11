@@ -111,14 +111,14 @@ apps/api/mo_api/
 | GET | `/tasks/{task_id}/report/versions` | ReportSnapshot 版本摘要，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/versions/{version}` | 指定 ReportSnapshot，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/quality` | 最新持久化质量评估，GET 无副作用 |
-| GET | `/tasks/{task_id}/artifacts` | 六类 artifact 最新版本索引，GET 无副作用 |
+| GET | `/tasks/{task_id}/artifacts` | 六类 artifact 索引；包含最新/可用版本、provenance、evidence coverage、blocker count 和当前 snapshot 引用，GET 无副作用 |
 | GET | `/tasks/{task_id}/artifacts/{artifact_type}` | 最新或 `?version=N` 的 typed artifact，GET 无副作用 |
 | GET | `/tasks/{task_id}/artifacts/{artifact_type}/versions` | artifact 版本历史，GET 无副作用 |
 | GET | `/tasks/{task_id}/artifacts/{artifact_type}/compare` | `from_version/to_version` 结构化字段差异，GET 无副作用 |
 | POST | `/tasks/{task_id}/generate-report` | 获取/复用 workflow 报告并推进审阅 |
 | POST | `/tasks/{task_id}/regenerate-report` | 强制重新生成报告 |
-| POST | `/tasks/{task_id}/artifacts/{artifact_type}/regenerate` | 反馈优先的 artifact 定向再生成并写新 snapshot |
-| POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成并写新 snapshot |
+| POST | `/tasks/{task_id}/artifacts/{artifact_type}/regenerate` | 反馈优先的 artifact 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
+| POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
 | POST | `/tasks/{task_id}/confirm-report` | 确认报告并推进状态 |
 | POST | `/tasks/{task_id}/export` | 导出 Markdown |
 | GET | `/models/capabilities` | 模型能力与 key 配置状态 |
@@ -134,10 +134,10 @@ apps/api/mo_api/
 - 500：只返回通用 `internal server error`，详细堆栈只进服务端日志。
 
 Report V3 写路径统一映射稳定错误码：`ARTIFACT_NOT_FOUND`、
-`REPORT_SNAPSHOT_NOT_FOUND`、`VERSION_CONFLICT`、`IDEMPOTENCY_CONFLICT`、
+`REPORT_SNAPSHOT_NOT_FOUND`、`ARTIFACT_VALIDATION_FAILED`、`VERSION_CONFLICT`、`IDEMPOTENCY_CONFLICT`、
 `FULL_REGENERATION_REQUIRED`、`QUALITY_GATE_BLOCKED`、`REPORT_NOT_READY`、
 `GENERATION_NEEDS_REVIEW`。错误响应只包含可操作摘要，不泄露 key、profile 内容、
-base URL、绝对路径或堆栈。
+base URL、绝对路径或堆栈；每个 V3 error envelope 都包含稳定 `next_action`。
 
 ### 4.1 P2 Agent 目标 API（M15 待实现）
 
@@ -236,7 +236,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
 - report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
 - M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
-- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode；2026-07-11 M14 最终全量默认离线回归为 `453 passed, 2 skipped`，显式批准的 live-model lane 为 `2 passed`。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode；2026-07-11 M14 最终全量默认离线回归为 `456 passed, 2 skipped`，显式批准的 live-model lane 为 `2 passed`。
 
 ### 6.2 P2 Agent runtime 边界
 
@@ -282,9 +282,11 @@ ReportV3CompatibilityMapper
 - 六类 typed payload 为 `ResearchBrief`、`ResearchLandscape`、`EvidenceMap`、`MethodAssessment`、`ExperimentPlan`、`DecisionMemo`；artifact 版本 append-only，并保存 authoring source、source fingerprint、模型 profile provenance、evidence、时间和 supersedes 链。
 - `ClaimEvidenceValidator` 先检查完整 artifact set、claim/evidence、task 归属、模型 inference 标签、run log、实验 falsification criteria 与 snapshot 引用；blocking issue 不能被 aggregate score 覆盖。
 - `ReportQualityGate("deterministic-v1")` 持久化问题覆盖、claim/evidence、跨源综合、矛盾/不确定性、行动性、source/provenance 六个维度及原因和 issue codes。
+- Model enhancement fallback 除 provenance warning 外还写入非阻塞 `MODEL_ENHANCEMENT_FAILED` quality issue；deterministic artifact 仍可审阅。
 - `ReportNarrativeRenderer` 纯函数渲染八个规范 section；Markdown/legacy `Report` 是 snapshot/evaluation 的单向投影，不回写 artifact。
 - artifact/section regeneration 先保存 feedback 和 idempotency operation，只新增目标 artifact 版本；根问题、scope 或 source 变化返回 `FULL_REGENERATION_REQUIRED`。全量 regenerate 才追加六类 artifact。
 - confirm 会按指定 snapshot 重载其精确 artifact 引用并重新运行 deterministic gate，blocked snapshot 保持不可确认。
+- generation error summary 在持久化前脱敏并限制为 1000 字符，避免错误处理本身破坏 `needs_review` durable 状态。
 - M16 才实现 ResearchArtifactsPage、版本/质量/定向再生成 UI；M14 未修改前端路由或创建第二套前端状态。
 
 ## 7. Adapter 规范

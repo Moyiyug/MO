@@ -7,12 +7,17 @@ import pytest_asyncio
 from sqlmodel import Session
 
 from mo_api.models.enums import TaskStatus
-from mo_api.models.report_v3 import ReportSnapshotStatus
+from mo_api.models.report_v3 import RegenerateArtifactRequest, ReportSnapshotStatus
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.report_v3_renderer import ReportNarrativeRenderer
 from mo_api.services.report_v3_compatibility import ReportV3CompatibilityMapper
+from mo_api.services.report_v3_regeneration import (
+    ReportV3Error,
+    ResearchReportRegenerationService,
+)
 from mo_api.services.research_quality import ReportQualityGate
 from mo_api.storage.report_v3_repository import (
+    ReportFeedbackRepository,
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
 )
@@ -49,6 +54,12 @@ async def test_targeted_regeneration_only_versions_target(client, seeded_v3_task
         },
     )
     assert response.status_code == 200
+    result = response.json()
+    assert result["artifact"]["artifact_type"] == "method_assessment"
+    assert result["artifact"]["version"] == before["method_assessment"] + 1
+    assert result["snapshot"]["version"] == 2
+    assert result["evaluation"]["evaluator_version"] == "deterministic-v1"
+    assert result["feedback_id"]
     after = await _artifact_versions(client, seeded_v3_task)
     assert after["method_assessment"] == before["method_assessment"] + 1
     assert all(after[key] == value for key, value in before.items() if key != "method_assessment")
@@ -61,8 +72,59 @@ async def test_same_idempotency_key_reuses_result(client, seeded_v3_task):
     versions_after_first = await _artifact_versions(client, seeded_v3_task)
     second = await client.post(f"/api/tasks/{seeded_v3_task}/artifacts/decision_memo/regenerate", json=payload)
     assert first.status_code == second.status_code == 200
-    assert first.json()["id"] == second.json()["id"]
+    assert first.json()["snapshot"]["id"] == second.json()["snapshot"]["id"]
+    assert first.json()["feedback_id"] == second.json()["feedback_id"]
     assert await _artifact_versions(client, seeded_v3_task) == versions_after_first
+
+
+@pytest.mark.asyncio
+async def test_invalid_regenerated_candidate_returns_validation_error(
+    seeded_v3_task, engine,
+):
+    class InvalidRegistry:
+        async def build_one_enhanced(self, artifact_type, request):
+            return ArtifactCandidate.model_validate(
+                {"task_id": seeded_v3_task, "artifact_type": artifact_type}
+            )
+
+    with Session(engine) as session:
+        service = ResearchReportRegenerationService(
+            session, builder_registry=InvalidRegistry()
+        )
+        with pytest.raises(ReportV3Error) as caught:
+            await service.regenerate_artifact(
+                seeded_v3_task,
+                ArtifactType.METHOD_ASSESSMENT,
+                RegenerateArtifactRequest(
+                    base_version=1,
+                    feedback="Rebuild invalid candidate.",
+                    idempotency_key="invalid-candidate-1",
+                ),
+            )
+
+    assert caught.value.code == "ARTIFACT_VALIDATION_FAILED"
+    assert caught.value.status_code == 422
+    assert caught.value.next_action
+
+    with Session(engine) as session:
+        feedback = ReportFeedbackRepository(session).get_by_idempotency_key(
+            seeded_v3_task, "invalid-candidate-1"
+        )
+        assert feedback is not None
+        assert feedback.applied_snapshot_version is None
+        with pytest.raises(ReportV3Error) as retry:
+            await ResearchReportRegenerationService(
+                session, builder_registry=InvalidRegistry()
+            ).regenerate_artifact(
+                seeded_v3_task,
+                ArtifactType.METHOD_ASSESSMENT,
+                RegenerateArtifactRequest(
+                    base_version=1,
+                    feedback="Rebuild invalid candidate.",
+                    idempotency_key="invalid-candidate-1",
+                ),
+            )
+    assert retry.value.code == "GENERATION_NEEDS_REVIEW"
 
 
 @pytest.mark.asyncio
@@ -73,6 +135,7 @@ async def test_stale_base_and_root_scope_feedback_return_stable_errors(client, s
     )
     assert stale.status_code == 409
     assert stale.json()["error"] == "VERSION_CONFLICT"
+    assert stale.json()["next_action"]
     full_required = await client.post(
         f"/api/tasks/{seeded_v3_task}/artifacts/research_brief/regenerate",
         json={"base_version": 1, "feedback": "Change the research question and scope", "idempotency_key": "brief-regen-0001"},

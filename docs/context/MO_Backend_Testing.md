@@ -132,8 +132,8 @@ Adapter 测试不允许：
 | `unit/test_research_quality_gate.py` | 六维评分与 blocking gate 不被总分覆盖 |
 | `unit/test_report_v3_renderer.py` | 八 section 纯渲染、legacy 单向投影与标签保留 |
 | `unit/test_report_v3_orchestration.py` | operation-first、单事务、resume reuse、模糊重试阻断 |
-| `integration/test_research_artifacts_api.py` | artifact/report 版本、结构化 diff、GET 零写入 |
-| `integration/test_report_v3_regeneration.py` | artifact/section/full regenerate、feedback、幂等、确认门禁 |
+| `integration/test_research_artifacts_api.py` | artifact/report 版本、富索引契约、结构化 diff、稳定 404、GET 零写入 |
+| `integration/test_report_v3_regeneration.py` | typed artifact/section response、full regenerate、feedback、幂等、422/409 error、确认门禁 |
 | `integration/test_report_v3_workflow.py` | durable report_writer 的 V3 snapshot/operation 集成 |
 | `unit/test_comparison.py` | 默认权重、重算权重、limitations/evidence |
 | `integration/test_e2e_smoke.py` | mock 上游的端到端主路径 |
@@ -221,7 +221,7 @@ P2 报告与科研产物新增必须覆盖：
 
 每个 case 保存 typed context/evidence、期望 critical gates、关键 claims/evidence 关系和六个最低维度阈值；`test_research_quality_regression.py` 先通过生产 artifact models 构造产物，再调用 `ReportQualityGate("deterministic-v1")`，不以 Markdown 关键词代替领域断言。
 
-默认 Task 9 命令结果为 `24 passed, 2 skipped`，其中两个 live tests 因未设置环境开关而跳过。完成审计修复后的完整 M14 聚焦列表为 `109 passed`；最终默认后端回归（2026-07-11）为 `453 passed, 2 skipped`，无 warning。
+默认 Task 9 命令结果为 `24 passed, 2 skipped`，其中两个 live tests 因未设置环境开关而跳过。完成设计/API 审计后的完整 M14 聚焦列表为 `112 passed`；最终默认后端回归（2026-07-11）为 `456 passed, 2 skipped`，无 warning。
 
 经用户明确批准后，可运行有界真实模型通道：
 

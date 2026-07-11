@@ -312,7 +312,7 @@
 
 ### M14 科研产物与报告 V3 ✅（F-018~F-020, P-007, P-011）
 
-完成时间：2026-07-11。实现证据：六类 append-only typed artifacts、五张 V3 表、operation-first 单事务 report orchestration、八 section snapshot renderer、六维 deterministic quality gate、版本/结构化 diff API、feedback/idempotency、artifact/section/full regeneration 与确认时 gate 复查。最终默认全量后端回归为 `453 passed, 2 skipped`；用户批准且显式 opt-in 的 bounded live-model lane 为 `2 passed`。
+完成时间：2026-07-11。实现证据：六类 append-only typed artifacts、五张 V3 表、operation-first 单事务 report orchestration、八 section snapshot renderer、六维 deterministic quality gate、富 artifact 索引/版本/结构化 diff API、typed feedback/idempotent artifact/section/full regeneration 与确认时 gate 复查。最终默认全量后端回归为 `456 passed, 2 skipped`；用户批准且显式 opt-in 的 bounded live-model lane 为 `2 passed`。
 
 目标：让输出从仓库参数说明升级为可审阅的科研问题、证据地图、方法评估、实验计划与决策建议。
 

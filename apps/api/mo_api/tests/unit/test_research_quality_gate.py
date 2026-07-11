@@ -39,3 +39,21 @@ def test_dimension_scores_are_bounded_and_reasons_are_explainable():
     assert all(item.reasons for item in result.dimensions)
     assert result.score_for(QualityDimension.QUESTION_COVERAGE) > 0
 
+
+def test_model_enhancement_fallback_is_a_non_blocking_quality_issue():
+    artifacts = _artifacts()
+    artifacts[ArtifactType.RESEARCH_BRIEF].provenance.warnings.append(
+        "model enhancement failed: request unsuccessful"
+    )
+
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=artifacts,
+        evidence_items=_context().evidence_items,
+    )
+
+    assert not result.is_blocked
+    assert "MODEL_ENHANCEMENT_FAILED" in {
+        issue.code for issue in result.non_blocking_issues
+    }

@@ -65,6 +65,19 @@ class ReportQualityGate:
         )
         blocking = [_quality_issue(issue) for issue in validation_issues if issue.blocking]
         non_blocking = [_quality_issue(issue) for issue in validation_issues if not issue.blocking]
+        non_blocking.extend(
+            QualityIssue(
+                code="MODEL_ENHANCEMENT_FAILED",
+                message="Model enhancement failed; deterministic artifact retained",
+                blocking=False,
+                artifact_type=artifact_type,
+            )
+            for artifact_type, artifact in artifacts.items()
+            if any(
+                warning.startswith("model enhancement failed:")
+                for warning in artifact.provenance.warnings
+            )
+        )
         dimensions = [
             self._question_coverage(artifacts),
             self._claim_evidence_support(artifacts, evidence_items, validation_issues),

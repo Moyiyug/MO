@@ -111,3 +111,20 @@ def test_needs_review_operation_blocks_retry_before_model_work(engine):
         session.commit()
         with pytest.raises(GenerationOperationAmbiguous):
             repo.claim(_operation())
+
+
+def test_needs_review_sanitizes_and_bounds_long_error_summary(engine):
+    with Session(engine) as session:
+        repo = ResearchGenerationOperationRepository(session)
+        repo.claim(_operation())
+        updated = repo.mark_needs_review(
+            "operation-1",
+            error_summary="gateway failed: " + ("x" * 5000),
+            completed_at=NOW,
+        )
+        session.commit()
+
+        assert updated.status is GenerationOperationStatus.NEEDS_REVIEW
+        assert updated.error_summary is not None
+        assert len(updated.error_summary) <= 1000
+        assert repo.get("operation-1").status is GenerationOperationStatus.NEEDS_REVIEW

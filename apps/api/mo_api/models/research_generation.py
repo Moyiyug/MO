@@ -21,11 +21,15 @@ _AUTHORIZATION = re.compile(r"(?i)\bauthorization\s*:\s*bearer\s+\S+")
 def sanitize_generation_error_summary(value: str) -> str:
     """Return a bounded diagnostic without stack, path, or credential data."""
     if "\n" in value or "\r" in value or "traceback" in value.lower():
-        return "Generation failed; details were sanitized"
-    value = _WINDOWS_PATH.sub("<path>", value)
-    value = _POSIX_PATH.sub("<path>", value)
-    value = _AUTHORIZATION.sub("authorization: <redacted>", value)
-    return _CREDENTIAL.sub(lambda match: f"{match.group(1)}=<redacted>", value)
+        sanitized = "Generation failed; details were sanitized"
+    else:
+        sanitized = _WINDOWS_PATH.sub("<path>", value)
+        sanitized = _POSIX_PATH.sub("<path>", sanitized)
+        sanitized = _AUTHORIZATION.sub("authorization: <redacted>", sanitized)
+        sanitized = _CREDENTIAL.sub(
+            lambda match: f"{match.group(1)}=<redacted>", sanitized
+        )
+    return sanitized[:1000]
 
 
 class GenerationOperationStatus(str, Enum):

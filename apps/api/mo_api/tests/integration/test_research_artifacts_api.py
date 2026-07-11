@@ -117,9 +117,27 @@ async def test_compare_returns_structured_paths(client, task_with_two_briefs):
 async def test_read_routes_return_typed_versions_and_404(client, seeded_v3_task):
     listed = await client.get(f"/api/tasks/{seeded_v3_task}/artifacts")
     assert {item["artifact_type"] for item in listed.json()} == {item.value for item in ArtifactType}
+    brief = next(
+        item for item in listed.json() if item["artifact_type"] == "research_brief"
+    )
+    assert brief["available_versions"] == [1]
+    assert brief["provenance"]["authoring_source"] == "deterministic_builder"
+    assert brief["evidence_coverage"] == {
+        "referenced_count": 2,
+        "resolved_count": 2,
+        "missing_count": 0,
+    }
+    assert brief["blocker_count"] == 0
+    assert brief["current_snapshot_reference"] == {
+        "artifact_type": "research_brief",
+        "artifact_id": brief["artifact_id"],
+        "version": 1,
+    }
     versions = await client.get(f"/api/tasks/{seeded_v3_task}/report/versions")
     assert versions.json()[0]["version"] == 1
     quality = await client.get(f"/api/tasks/{seeded_v3_task}/report/quality")
     assert quality.json()["evaluator_version"] == "deterministic-v1"
     missing = await client.get(f"/api/tasks/{seeded_v3_task}/artifacts/research_brief?version=99")
     assert missing.status_code == 404
+    assert missing.json()["error"] == "ARTIFACT_NOT_FOUND"
+    assert missing.json()["next_action"]

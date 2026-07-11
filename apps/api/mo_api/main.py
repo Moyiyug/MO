@@ -114,6 +114,7 @@ def create_app() -> FastAPI:
         }
         if exc.issue_codes:
             content["issue_codes"] = exc.issue_codes
+        content["next_action"] = exc.next_action
         return JSONResponse(status_code=exc.status_code, content=content)
 
     @app.exception_handler(Exception)

@@ -6,17 +6,29 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session
 
 from ..models.report_v3 import (
+    ArtifactReference,
     ArtifactDifference,
+    ArtifactProvenanceSummary,
     ArtifactSummary,
     ArtifactVersionDiffResponse,
+    EvidenceCoverageSummary,
     RegenerateArtifactRequest,
-    ReportSnapshot,
+    RegenerationResult,
 )
 from ..models.research_artifact import ArtifactType, ResearchArtifact
 from ..storage.db import get_session
 from ..storage.repositories import TaskRepository
+from ..storage.repositories import EvidenceRepository
+from ..storage.report_v3_repository import (
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
 from ..storage.research_artifact_repository import ResearchArtifactRepository
-from ..services.report_v3_regeneration import ResearchReportRegenerationService
+from ..services.artifact_validation import collect_artifact_evidence_ids
+from ..services.report_v3_regeneration import (
+    ReportV3Error,
+    ResearchReportRegenerationService,
+)
 
 
 router = APIRouter(prefix="/api/tasks", tags=["artifacts"])
@@ -27,12 +39,30 @@ def _require_task(session: Session, task_id: str) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
 
 
-def _summary(artifact: ResearchArtifact) -> ArtifactSummary:
+def _summary(
+    artifact: ResearchArtifact,
+    *,
+    available_versions: list[int] | None = None,
+    resolved_evidence_ids: set[str] | None = None,
+    blocker_count: int = 0,
+    current_snapshot_reference: ArtifactReference | None = None,
+) -> ArtifactSummary:
+    references = set(collect_artifact_evidence_ids(artifact))
+    resolved = references & (resolved_evidence_ids or set())
     return ArtifactSummary(
         artifact_type=artifact.artifact_type,
         artifact_id=artifact.id,
         version=artifact.version,
         created_at=artifact.created_at,
+        available_versions=available_versions or [artifact.version],
+        provenance=ArtifactProvenanceSummary.from_provenance(artifact.provenance),
+        evidence_coverage=EvidenceCoverageSummary(
+            referenced_count=len(references),
+            resolved_count=len(resolved),
+            missing_count=len(references - resolved),
+        ),
+        blocker_count=blocker_count,
+        current_snapshot_reference=current_snapshot_reference,
     )
 
 
@@ -89,8 +119,37 @@ def list_artifacts(
     task_id: str, session: Session = Depends(get_session),
 ) -> list[ArtifactSummary]:
     _require_task(session, task_id)
-    artifacts = ResearchArtifactRepository(session).list_latest_set(task_id)
-    return [_summary(artifacts[kind]) for kind in ArtifactType if kind in artifacts]
+    artifact_repo = ResearchArtifactRepository(session)
+    artifacts = artifact_repo.list_latest_set(task_id)
+    evidence_ids = {
+        item.id for item in EvidenceRepository(session).list_by_task(task_id)
+    }
+    snapshot = ReportSnapshotRepository(session).get_latest(task_id)
+    snapshot_references = {
+        item.artifact_type: item
+        for item in (snapshot.artifact_references if snapshot else [])
+    }
+    evaluation = (
+        ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+        if snapshot is not None
+        else None
+    )
+    return [
+        _summary(
+            artifacts[kind],
+            available_versions=[
+                item.version for item in artifact_repo.list_versions(task_id, kind)
+            ],
+            resolved_evidence_ids=evidence_ids,
+            blocker_count=sum(
+                issue.artifact_type is kind
+                for issue in (evaluation.blocking_issues if evaluation else [])
+            ),
+            current_snapshot_reference=snapshot_references.get(kind),
+        )
+        for kind in ArtifactType
+        if kind in artifacts
+    ]
 
 
 @router.get(
@@ -103,9 +162,19 @@ def list_artifact_versions(
     session: Session = Depends(get_session),
 ) -> list[ArtifactSummary]:
     _require_task(session, task_id)
+    evidence_ids = {
+        item.id for item in EvidenceRepository(session).list_by_task(task_id)
+    }
+    versions = ResearchArtifactRepository(session).list_versions(
+        task_id, artifact_type
+    )
     return [
-        _summary(item)
-        for item in ResearchArtifactRepository(session).list_versions(task_id, artifact_type)
+        _summary(
+            item,
+            available_versions=[version.version for version in versions],
+            resolved_evidence_ids=evidence_ids,
+        )
+        for item in versions
     ]
 
 
@@ -125,7 +194,11 @@ def compare_artifact_versions(
     before = repository.get_version(task_id, artifact_type, from_version)
     after = repository.get_version(task_id, artifact_type, to_version)
     if before is None or after is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="artifact version not found")
+        raise ReportV3Error(
+            "ARTIFACT_NOT_FOUND",
+            "artifact version not found",
+            status_code=404,
+        )
     return ArtifactVersionDiffResponse(
         task_id=task_id,
         artifact_type=artifact_type,
@@ -154,20 +227,22 @@ def get_artifact(
         else repository.get_version(task_id, artifact_type, version)
     )
     if artifact is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="artifact not found")
+        raise ReportV3Error(
+            "ARTIFACT_NOT_FOUND", "artifact not found", status_code=404
+        )
     return artifact
 
 
 @router.post(
     "/{task_id}/artifacts/{artifact_type}/regenerate",
-    response_model=ReportSnapshot,
+    response_model=RegenerationResult,
 )
 async def regenerate_artifact(
     task_id: str,
     artifact_type: ArtifactType,
     payload: RegenerateArtifactRequest,
     session: Session = Depends(get_session),
-) -> ReportSnapshot:
+) -> RegenerationResult:
     _require_task(session, task_id)
     return await ResearchReportRegenerationService(session).regenerate_artifact(
         task_id, artifact_type, payload

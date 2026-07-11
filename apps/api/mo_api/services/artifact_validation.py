@@ -57,6 +57,20 @@ def _payload_evidence_ids(artifact: ResearchArtifact) -> list[str]:
     return result
 
 
+def collect_artifact_evidence_ids(artifact: ResearchArtifact) -> list[str]:
+    """Collect every evidence reference carried by an artifact and its lineage."""
+    return list(
+        dict.fromkeys(
+            [
+                *artifact.evidence_ids,
+                *artifact.provenance.input_evidence_ids,
+                *_payload_evidence_ids(artifact),
+                *(item for claim in artifact.claims for item in claim.evidence_ids),
+            ]
+        )
+    )
+
+
 class ClaimEvidenceValidator:
     def validate(
         self,
@@ -84,7 +98,7 @@ class ClaimEvidenceValidator:
             for item in evidence_items
         )
         for artifact_type, artifact in artifacts.items():
-            referenced_ids = [*artifact.evidence_ids, *_payload_evidence_ids(artifact)]
+            referenced_ids = collect_artifact_evidence_ids(artifact)
             for claim in artifact.claims:
                 if claim.label is not ClaimLabel.PENDING and not claim.evidence_ids:
                     issues.append(
@@ -95,7 +109,6 @@ class ClaimEvidenceValidator:
                             claim_id=claim.id,
                         )
                     )
-                referenced_ids.extend(claim.evidence_ids)
                 linked = [evidence_by_id.get(item_id) for item_id in claim.evidence_ids]
                 if claim.label is ClaimLabel.FACT and any(
                     item is not None and item.source_type is SourceType.MODEL_INFERENCE
