@@ -64,6 +64,25 @@ def test_missing_evidence_reference_and_task_mismatch_are_blocking():
     assert "EVIDENCE_TASK_MISMATCH" in _codes(artifacts, [wrong_task, _context().evidence_items[1]])
 
 
+def test_landscape_entity_and_relationship_evidence_references_are_validated():
+    artifacts = _artifacts()
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.entities[0].evidence_ids = ["missing-entity"]
+    landscape.relationships[0].evidence_ids = ["missing-relationship"]
+
+    issues = ClaimEvidenceValidator().validate(
+        task_id="t1",
+        artifacts=artifacts,
+        evidence_items=_context().evidence_items,
+    )
+
+    assert {
+        issue.evidence_id
+        for issue in issues
+        if issue.code == "EVIDENCE_REFERENCE_MISSING"
+    } >= {"missing-entity", "missing-relationship"}
+
+
 def test_model_inference_cannot_be_labeled_fact():
     artifacts = _artifacts()
     model_evidence = EvidenceItem(id="model1", task_id="t1", source_type=SourceType.MODEL_INFERENCE, source_uri="model", quote_or_summary="guess", created_at=NOW)
@@ -104,4 +123,3 @@ def test_snapshot_reference_must_match_artifact_identity_and_version():
         provenance=ReportSnapshotProvenance(renderer_name="v3", renderer_version="1", source_fingerprint="sha256:x"), created_at=NOW,
     )
     assert "SNAPSHOT_ARTIFACT_REFERENCE_INVALID" in _codes(artifacts, snapshot=snapshot)
-

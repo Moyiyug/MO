@@ -152,8 +152,12 @@ class ReportService:
             evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
                 snapshot.id
             )
-            if evaluation is not None:
-                return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
+            if evaluation is None:
+                raise ReportV3Error(
+                    "GENERATION_NEEDS_REVIEW",
+                    "report snapshot has no quality evaluation",
+                )
+            return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
         return self.report_repo.get_by_task(task_id)
 
     def advance_to_review_if_draft(self, task_id: str) -> None:

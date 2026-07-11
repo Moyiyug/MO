@@ -14,6 +14,7 @@ from ..models.research_artifact import (
     ExperimentPlanPayload,
     MethodAssessmentPayload,
     ResearchArtifact,
+    ResearchLandscapePayload,
 )
 
 
@@ -30,7 +31,12 @@ class ValidationIssue(BaseModel):
 def _payload_evidence_ids(artifact: ResearchArtifact) -> list[str]:
     payload = artifact.payload
     result: list[str] = []
-    if isinstance(payload, EvidenceMapPayload):
+    if isinstance(payload, ResearchLandscapePayload):
+        for entity in payload.entities:
+            result.extend(entity.evidence_ids)
+        for relationship in payload.relationships:
+            result.extend(relationship.evidence_ids)
+    elif isinstance(payload, EvidenceMapPayload):
         for link in payload.claim_evidence_links:
             result.extend(link.evidence_ids)
         for contradiction in payload.contradictions:

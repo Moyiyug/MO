@@ -236,7 +236,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
 - report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
 - M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
-- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode；2026-07-11 M14 全量默认离线回归为 `451 passed, 2 skipped`，显式批准的 live-model lane 为 `2 passed`。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode；2026-07-11 M14 最终全量默认离线回归为 `453 passed, 2 skipped`，显式批准的 live-model lane 为 `2 passed`。
 
 ### 6.2 P2 Agent runtime 边界
 

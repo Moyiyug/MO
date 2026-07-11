@@ -10,14 +10,15 @@ from mo_api.models.enums import TaskStatus
 from mo_api.models.report_v3 import ReportSnapshotStatus
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.report_v3_renderer import ReportNarrativeRenderer
+from mo_api.services.report_v3_compatibility import ReportV3CompatibilityMapper
 from mo_api.services.research_quality import ReportQualityGate
 from mo_api.storage.report_v3_repository import (
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
 )
 from mo_api.storage.research_artifact_repository import ArtifactCandidate, ResearchArtifactRepository
-from mo_api.storage.repositories import EvidenceRepository
-from mo_api.storage.tables import TaskTable
+from mo_api.storage.repositories import EvidenceRepository, ReportRepository
+from mo_api.storage.tables import ReportQualityEvaluationTable, TaskTable
 
 from .test_research_artifacts_api import seeded_v3_task  # noqa: F401
 
@@ -100,6 +101,36 @@ async def test_full_regeneration_versions_all_six(client, seeded_v3_task):
     assert response.status_code == 200
     after = await _artifact_versions(client, seeded_v3_task)
     assert after == {key: value + 1 for key, value in before.items()}
+
+
+@pytest.mark.asyncio
+async def test_v3_snapshot_without_evaluation_does_not_fall_back_to_legacy(
+    client, seeded_v3_task, engine,
+):
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(seeded_v3_task)
+        assert snapshot is not None
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(
+            snapshot.id
+        )
+        assert evaluation is not None
+        legacy = ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation).model_copy(
+            update={"id": "legacy-only", "report_version": "v2"}
+        )
+        ReportRepository(session).upsert_by_task(legacy)
+        row = session.get(ReportQualityEvaluationTable, evaluation.id)
+        assert row is not None
+        session.delete(row)
+        task_row = session.get(TaskTable, seeded_v3_task)
+        assert task_row is not None
+        task_row.status = TaskStatus.REPORT_DRAFT.value
+        session.add(task_row)
+        session.commit()
+
+    response = await client.get(f"/api/tasks/{seeded_v3_task}/report")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "GENERATION_NEEDS_REVIEW"
 
 
 @pytest_asyncio.fixture
