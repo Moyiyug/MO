@@ -59,6 +59,12 @@ from .report_evidence import (
     format_claim_for_markdown,
 )
 from .report_polish import FinalReportPolisher, SectionDraft, SectionPolisher, build_safe_deep_research_fallback
+from .report_v3_compatibility import ReportV3CompatibilityMapper
+from .report_v3_orchestration import ResearchReportOrchestrationService
+from ..storage.report_v3_repository import (
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
 from .research_synthesis import (
     ResearchSynthesisService,
     write_synthesis_seeds,
@@ -137,7 +143,18 @@ class ReportService:
 
     def get_cached_report(self, task_id: str) -> Report | None:
         self._require_reportable_task(task_id)
-        return self.report_repo.get_by_task(task_id)
+        legacy = self.report_repo.get_by_task(task_id)
+        if legacy is not None:
+            return legacy
+        snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if snapshot is None:
+            return None
+        evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
+            snapshot.id
+        )
+        if evaluation is None:
+            return None
+        return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
 
     def advance_to_review_if_draft(self, task_id: str) -> None:
         """将 REPORT_DRAFT 推进到 REVIEW_REQUIRED（幂等）。"""
@@ -158,7 +175,7 @@ class ReportService:
             allow_executing=_allow_executing,
         )
         if not force:
-            cached = self.report_repo.get_by_task(task_id)
+            cached = self.get_cached_report(task_id)
             if cached is not None:
                 if advance_status:
                     self._advance_to_review(task_id, task.status)
@@ -357,51 +374,16 @@ class ReportService:
         return saved
 
     async def generate_for_workflow(self, task_id: str) -> Report:
-        """Generate once inside the workflow without ambiguous paid retries."""
-        latest_plan = self.plan_repo.get_latest_row(task_id)
-        plan_version = latest_plan.version if latest_plan is not None else 0
-        operation_key = f"{task_id}:workflow:v2:plan:{plan_version}"
-        cached = self.report_repo.get_by_task(task_id)
-        if cached is not None:
-            self.report_operation_repo.reconcile_completed(
-                operation_key,
-                report_id=cached.id,
-            )
-            return cached
-
-        operation = self.report_operation_repo.claim(
-            task_id,
-            operation_key,
-            self._generation_owner_id,
+        """Generate/reuse the durable V3 snapshot and return a legacy projection."""
+        snapshot = await ResearchReportOrchestrationService(
+            self.session
+        ).generate_for_workflow(task_id)
+        evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
+            snapshot.id
         )
-        if operation.report_id is not None:
-            cached = self.report_repo.get_by_task(task_id)
-            if cached is not None and cached.id == operation.report_id:
-                return cached
-            raise ReportGenerationConflict(
-                "completed report operation has no matching persisted report"
-            )
-
-        try:
-            report = await self.generate_async(
-                task_id,
-                advance_status=False,
-                _allow_executing=True,
-            )
-        except Exception as exc:
-            self.session.rollback()
-            self.report_operation_repo.mark_needs_review(
-                operation_key,
-                self._generation_owner_id,
-                f"{type(exc).__name__}: {str(exc)[:400]}",
-            )
-            raise
-        self.report_operation_repo.complete(
-            operation_key,
-            self._generation_owner_id,
-            report_id=report.id,
-        )
-        return report
+        if evaluation is None:
+            raise ReportGenerationConflict("report snapshot has no quality evaluation")
+        return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
 
     async def regenerate_async(self, task_id: str) -> Report:
         """显式重建报告并保留现有状态机语义。"""
@@ -413,7 +395,7 @@ class ReportService:
             raise ValueError("task not found")
         if task.status is not TaskStatus.REVIEW_REQUIRED:
             raise ValueError(f"cannot confirm from status {task.status.value}")
-        if self.report_repo.get_by_task(task_id) is None:
+        if self.get_cached_report(task_id) is None:
             raise ValueError("report not found")
         ensure_transition(task.status, TaskStatus.DONE)
         updated = self.task_repo.update_status(task_id, TaskStatus.DONE)

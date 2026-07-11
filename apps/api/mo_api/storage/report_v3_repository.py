@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime
 
 from sqlalchemy.exc import IntegrityError
@@ -80,7 +79,6 @@ class ReportSnapshotRepository:
             raise SnapshotVersionConflict(candidate.task_id)
         snapshot = candidate.model_copy(
             update={
-                "id": uuid.uuid4().hex,
                 "version": latest_version + 1,
                 "supersedes_id": latest.id if latest is not None else None,
             }

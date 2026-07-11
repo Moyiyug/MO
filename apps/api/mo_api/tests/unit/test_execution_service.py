@@ -164,9 +164,9 @@ async def test_report_draft_waits_for_report_writer_generation(
     _seed_task(engine, task_id, allow_repo_clone=True)
     generation_started = asyncio.Event()
     allow_generation_finish = asyncio.Event()
-    from mo_api.services.report_service import ReportService
+    from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
 
-    original_generate_for_workflow = ReportService.generate_for_workflow
+    original_generate_for_workflow = ResearchReportOrchestrationService.generate_for_workflow
 
     async def gated_generate_for_workflow(self, generated_task_id: str):
         assert generated_task_id == task_id
@@ -175,7 +175,7 @@ async def test_report_draft_waits_for_report_writer_generation(
         return await original_generate_for_workflow(self, generated_task_id)
 
     monkeypatch.setattr(
-        "mo_api.services.report_service.ReportService.generate_for_workflow",
+        "mo_api.services.report_v3_orchestration.ResearchReportOrchestrationService.generate_for_workflow",
         gated_generate_for_workflow,
         raising=False,
     )

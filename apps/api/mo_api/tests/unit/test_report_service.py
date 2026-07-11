@@ -14,9 +14,11 @@ from mo_api.models.evidence import EvidenceItem
 from mo_api.models.report import REPORT_SECTION_KEYS
 from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.report_service import ReportService
-from mo_api.storage.repositories import (
-    ReportGenerationConflict,
-    ReportGenerationOperationRepository,
+from mo_api.services.report_context import ReportContextService
+from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
+from mo_api.storage.report_v3_repository import (
+    GenerationOperationAmbiguous,
+    ResearchGenerationOperationRepository,
 )
 from mo_api.storage.repositories import TaskRepository
 from mo_api.storage.tables import TaskTable
@@ -75,22 +77,25 @@ async def test_workflow_generation_does_not_repeat_ambiguous_paid_attempt(
     engine,
 ) -> None:
     task_id = uuid.uuid4().hex
-    operation_key = f"{task_id}:workflow:v2:plan:0"
     with Session(engine) as session:
         _seed_reportable_task(session, task_id)
         TaskRepository(session).update_status(task_id, TaskStatus.EXECUTING)
-        ReportGenerationOperationRepository(session).claim(
-            task_id,
-            operation_key,
-            "previous-process",
+        context = ReportContextService(session).build(task_id)
+        orchestration = ResearchReportOrchestrationService(
+            session, owner_id="previous-process"
         )
+        operation_key = orchestration.operation_key(task_id, context)
+        ResearchGenerationOperationRepository(session).claim(
+            orchestration.new_operation(operation_key, task_id, context)
+        )
+        session.commit()
 
     fake_gateway = MagicMock()
     fake_gateway.select.return_value = MagicMock()
     fake_gateway.complete = AsyncMock(return_value="must not be called")
 
     with Session(engine) as session:
-        with pytest.raises(ReportGenerationConflict, match="manual recovery"):
+        with pytest.raises(GenerationOperationAmbiguous):
             await ReportService(
                 session,
                 gateway=fake_gateway,

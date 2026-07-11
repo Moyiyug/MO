@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 
 import pytest
@@ -32,7 +33,7 @@ NOW = datetime.now(timezone.utc)
 
 def _snapshot(task_id: str = "t1") -> ReportSnapshot:
     return ReportSnapshot(
-        id="candidate", task_id=task_id, version=1, report_template="method_selection",
+        id=uuid.uuid4().hex, task_id=task_id, version=1, report_template="method_selection",
         artifact_references=[ArtifactReference(artifact_type=ArtifactType.RESEARCH_BRIEF, artifact_id="a1", version=1)],
         sections=[], markdown="# Report", status=ReportSnapshotStatus.DRAFT,
         provenance=ReportSnapshotProvenance(renderer_name="v3", renderer_version="1", source_fingerprint="sha256:x"),
@@ -110,4 +111,3 @@ def test_needs_review_operation_blocks_retry_before_model_work(engine):
         session.commit()
         with pytest.raises(GenerationOperationAmbiguous):
             repo.claim(_operation())
-

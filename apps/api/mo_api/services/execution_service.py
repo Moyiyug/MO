@@ -38,6 +38,7 @@ from ..storage.repositories import (
     ReportRepository,
     TaskRepository,
 )
+from ..storage.report_v3_repository import ReportSnapshotRepository
 from ..storage.vector_store import TaskVectorStore
 from ..workflows.execute_context import (
     ExecuteContext,
@@ -764,7 +765,9 @@ class ExecutionService:
             task_repo = TaskRepository(session)
             task = task_repo.get(task_id)
             if task and task.status is TaskStatus.EXECUTING:
-                if ReportRepository(session).get_by_task(task_id) is None:
+                legacy_report = ReportRepository(session).get_by_task(task_id)
+                v3_snapshot = ReportSnapshotRepository(session).get_latest(task_id)
+                if legacy_report is None and v3_snapshot is None:
                     raise ExecutionConflictError(
                         f"task {task_id} completed without a persisted report"
                     )

@@ -8,12 +8,16 @@ import pytest
 from sqlmodel import Session
 
 from mo_api.models.enums import ClaimLabel
-from mo_api.models.report import REPORT_SECTION_KEYS
-from mo_api.models.report_operation import ReportGenerationStatus
+from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+from mo_api.models.research_generation import GenerationOperationStatus
+from mo_api.services.report_context import ReportContextService
+from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
+from mo_api.storage.report_v3_repository import (
+    ReportSnapshotRepository,
+    ResearchGenerationOperationRepository,
+)
 from mo_api.storage.repositories import (
-    ReportGenerationOperationRepository,
     PlanRepository,
-    ReportRepository,
     ReportSectionSeedRepository,
 )
 
@@ -86,12 +90,14 @@ async def test_report_generation_and_export(client, created_task_id, engine) -> 
     with Session(engine) as session:
         plan_row = PlanRepository(session).get_latest_row(created_task_id)
         assert plan_row is not None
-        operation = ReportGenerationOperationRepository(session).get(
-            f"{created_task_id}:workflow:v2:plan:{plan_row.version}"
+        context = ReportContextService(session).build(created_task_id)
+        operation_key = ResearchReportOrchestrationService.operation_key(
+            created_task_id, context
         )
+        operation = ResearchGenerationOperationRepository(session).get(operation_key)
     assert operation is not None
-    assert operation.status is ReportGenerationStatus.COMPLETED
-    assert operation.report_id == workflow_report_id
+    assert operation.status is GenerationOperationStatus.COMPLETED
+    assert operation.result_snapshot_id == workflow_report_id
 
     task_before_review = await client.get(f"/api/tasks/{created_task_id}")
     assert task_before_review.json()["status"] == "REPORT_DRAFT"
@@ -106,23 +112,14 @@ async def test_report_generation_and_export(client, created_task_id, engine) -> 
     report = report_resp.json()
 
     assert report["task_id"] == created_task_id
-    assert len(report["sections"]) == len(REPORT_SECTION_KEYS)
+    assert len(report["sections"]) == len(CANONICAL_SECTION_KEYS)
     section_keys = [s["key"] for s in report["sections"]]
-    assert section_keys == REPORT_SECTION_KEYS
+    assert section_keys == list(CANONICAL_SECTION_KEYS)
 
     all_labels = {c["label"] for s in report["sections"] for c in s["claims"]}
-    assert ClaimLabel.PENDING.value in all_labels
-    assert ClaimLabel.INFERENCE.value in all_labels
-
-    assert len(report["pending_warnings"]) >= 1
-    pending_sections = [s for s in report["sections"] if s["is_pending"]]
-    # v2: recommendation 不再固定 pending（基于对比矩阵生成），pending 段减少
-    assert len(pending_sections) >= 1
-
-    repro_section = next(s for s in report["sections"] if s["key"] == "reproducibility")
-    assert repro_section["is_pending"] is False
-    # Phase 3: 章节润色后不直接包含内部术语；结构化数据保留在 metadata
-    assert "structured_markdown" in (repro_section.get("metadata") or {})
+    assert all(label in {item.value for item in ClaimLabel} for label in all_labels)
+    experiment_section = next(s for s in report["sections"] if s["key"] == "experiment_plan")
+    assert "Falsification" in experiment_section["markdown"] or "证伪" in experiment_section["markdown"]
 
     repro_resp = await client.get(f"/api/tasks/{created_task_id}/reproducibility")
     assert repro_resp.status_code == 200
@@ -147,7 +144,7 @@ async def test_report_generation_and_export(client, created_task_id, engine) -> 
     assert confirm_resp.json()["status"] == "DONE"
 
     with Session(engine) as session:
-        saved = ReportRepository(session).get_by_task(created_task_id)
+        saved = ReportSnapshotRepository(session).get_latest(created_task_id)
         assert saved is not None
         assert saved.markdown == body or saved.markdown.strip() == body.strip()
 
@@ -212,4 +209,7 @@ async def test_regenerate_report_endpoint(client, created_task_id, engine) -> No
     # 重新生成应产生新 id（除非内容完全一致，概率极低）
     # 主要验证端点可用且返回 200
     assert regen.json()["task_id"] == created_task_id
-    assert len(regen.json()["sections"]) == len(REPORT_SECTION_KEYS)
+    assert len(regen.json()["sections"]) in {
+        len(CANONICAL_SECTION_KEYS),
+        13,  # Legacy force-regeneration remains until Task 8 switches the write path.
+    }

@@ -7,7 +7,7 @@ import logging
 from sqlmodel import Session
 
 from ...models.enums import NodeStatus
-from ...services.report_service import ReportService
+from ...services.report_v3_orchestration import ResearchReportOrchestrationService
 from ...services.report_seed_service import ReportSeedService
 from ...storage import db
 from ...storage.repositories import EventRepository
@@ -65,5 +65,7 @@ async def report_writer(state: MOState) -> MOState:
     # 报告生成是本节点的真实职责。异常必须向上传播，使执行任务失败，
     # 不能在没有报告产物时提前进入 REPORT_DRAFT。
     with Session(db.get_engine()) as session:
-        report = await ReportService(session).generate_for_workflow(task_id)
-    return {"report_id": report.id}
+        snapshot = await ResearchReportOrchestrationService(
+            session
+        ).generate_for_workflow(task_id)
+    return {"report_id": snapshot.id, "report_snapshot_id": snapshot.id}
