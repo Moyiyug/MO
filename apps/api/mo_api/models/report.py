@@ -105,6 +105,8 @@ class Report(BaseModel):
     recommendation_summary: list[ScenarioRecommendation] = Field(default_factory=list)
     evidence_appendix_groups: list[EvidenceAppendixGroup] = Field(default_factory=list)
     report_version: str = "v2"
+    source_snapshot_version: int | None = None
+    quality_evaluation_id: str | None = None
 
     # 深度研究报告（PRD F-019 / F-020）
     research_synthesis: ResearchSynthesis | None = None
