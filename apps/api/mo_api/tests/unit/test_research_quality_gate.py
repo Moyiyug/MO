@@ -57,3 +57,25 @@ def test_model_enhancement_fallback_is_a_non_blocking_quality_issue():
     assert "MODEL_ENHANCEMENT_FAILED" in {
         issue.code for issue in result.non_blocking_issues
     }
+
+
+def test_unknown_claim_link_blocks_and_reduces_claim_support_score():
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.claim_evidence_links[0].claim_id = "missing-claim"
+
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=artifacts,
+        evidence_items=_context().evidence_items,
+    )
+
+    assert "CLAIM_REFERENCE_MISSING" in result.blocking_issue_codes
+    dimension = next(
+        item
+        for item in result.dimensions
+        if item.dimension is QualityDimension.CLAIM_EVIDENCE_SUPPORT
+    )
+    assert "CLAIM_REFERENCE_MISSING" in dimension.issue_codes
+    assert dimension.score < 100

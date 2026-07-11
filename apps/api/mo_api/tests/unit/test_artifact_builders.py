@@ -81,6 +81,25 @@ def test_experiment_plan_has_falsification_criteria(report_context):
     assert all(h.falsification_criteria for h in plan.hypotheses)
 
 
+def test_evidence_map_links_only_real_artifact_claims(report_context):
+    built = ArtifactBuilderRegistry.deterministic().build_all(
+        ArtifactBuildRequest(context=report_context, generation_reason="workflow")
+    )
+
+    claim_ids = {
+        claim.id
+        for candidate in built.values()
+        for claim in candidate.claims
+    }
+    linked_claim_ids = {
+        link.claim_id
+        for link in built[ArtifactType.EVIDENCE_MAP].payload.claim_evidence_links
+    }
+
+    assert claim_ids
+    assert linked_claim_ids == claim_ids
+
+
 def test_candidates_record_generation_time_not_task_creation_time(report_context):
     started_at = datetime.now(timezone.utc)
     built = ArtifactBuilderRegistry.deterministic().build_all(

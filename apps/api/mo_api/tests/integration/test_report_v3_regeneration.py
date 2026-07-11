@@ -247,3 +247,31 @@ async def test_unblocked_snapshot_confirms(client, seeded_v3_task, engine):
     assert response.json()["status"] == "DONE"
     latest = await client.get(f"/api/tasks/{seeded_v3_task}/report/versions/1")
     assert latest.json()["status"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_without_persisted_evaluation_cannot_confirm(
+    client, seeded_v3_task, engine,
+):
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(seeded_v3_task)
+        assert snapshot is not None
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(
+            snapshot.id
+        )
+        assert evaluation is not None
+        row = session.get(ReportQualityEvaluationTable, evaluation.id)
+        assert row is not None
+        session.delete(row)
+        task_row = session.get(TaskTable, seeded_v3_task)
+        assert task_row is not None
+        task_row.status = TaskStatus.REVIEW_REQUIRED.value
+        session.add(task_row)
+        session.commit()
+
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/confirm-report", json={}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "GENERATION_NEEDS_REVIEW"

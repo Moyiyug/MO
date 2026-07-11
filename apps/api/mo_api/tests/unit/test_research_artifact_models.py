@@ -155,6 +155,17 @@ def test_artifact_and_provenance_deduplicate_evidence_ids():
     assert dumped["provenance"]["input_evidence_ids"] == ["e1", "e2"]
 
 
+def test_recommendation_always_requires_user_review():
+    with pytest.raises(ValidationError):
+        Recommendation(
+            scenario="default",
+            recommendation="Use A",
+            rationale="supported",
+            evidence_ids=["e1"],
+            requires_user_review=False,
+        )
+
+
 @pytest.mark.parametrize("artifact_type", list(ArtifactType))
 def test_artifact_rejects_payload_for_another_type(artifact_type: ArtifactType):
     wrong = next(payload for key, payload in _payloads().items() if key is not artifact_type)

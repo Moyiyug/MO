@@ -83,6 +83,14 @@ def test_landscape_entity_and_relationship_evidence_references_are_validated():
     } >= {"missing-entity", "missing-relationship"}
 
 
+def test_evidence_map_cannot_link_an_unknown_claim():
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.claim_evidence_links[0].claim_id = "missing-claim"
+
+    assert "CLAIM_REFERENCE_MISSING" in _codes(artifacts)
+
+
 def test_model_inference_cannot_be_labeled_fact():
     artifacts = _artifacts()
     model_evidence = EvidenceItem(id="model1", task_id="t1", source_type=SourceType.MODEL_INFERENCE, source_uri="model", quote_or_summary="guess", created_at=NOW)
@@ -99,6 +107,22 @@ def test_reproduction_fact_requires_run_log():
     ]
     evidence = [item for item in _context().evidence_items if item.source_type is not SourceType.RUN_LOG]
     assert "REPRODUCTION_RUN_LOG_REQUIRED" in _codes(artifacts, evidence)
+
+
+def test_reproduction_fact_must_link_the_run_log_evidence():
+    artifacts = _artifacts()
+    artifacts[ArtifactType.METHOD_ASSESSMENT].claims = [
+        ReportClaim(
+            id="c1",
+            claim="Method A is reproducible",
+            label=ClaimLabel.FACT,
+            evidence_ids=["e1"],
+        )
+    ]
+
+    assert "REPRODUCTION_RUN_LOG_REQUIRED" in _codes(
+        artifacts, _context().evidence_items
+    )
 
 
 def test_missing_falsification_and_required_fields_are_blocking():

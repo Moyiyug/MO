@@ -10,7 +10,8 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from ..adapters.model_gateway.gateway import ModelGateway
-from ..models.enums import EvidenceStrength, SourceType
+from ..models.enums import ClaimLabel, EvidenceStrength, SourceType
+from ..models.evidence import ReportClaim
 from ..models.research_artifact import (
     AlternativeOption,
     ArtifactProvenance,
@@ -251,10 +252,33 @@ def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
     strength_counts = {strength: 0 for strength in EvidenceStrength}
     for item in context.evidence_items:
         strength_counts[item.strength] += 1
+    claims = [
+        ReportClaim(
+            id=f"source-{item.id}",
+            claim=item.quote_or_summary,
+            label=(
+                ClaimLabel.INFERENCE
+                if item.source_type is SourceType.MODEL_INFERENCE
+                else ClaimLabel.FACT
+            ),
+            confidence={
+                EvidenceStrength.STRONG: 0.9,
+                EvidenceStrength.MEDIUM: 0.7,
+                EvidenceStrength.WEAK: 0.5,
+                EvidenceStrength.MISSING: 0.2,
+            }[item.strength],
+            evidence_ids=[item.id],
+            requires_user_review=(
+                item.source_type is SourceType.MODEL_INFERENCE
+                or item.strength in {EvidenceStrength.WEAK, EvidenceStrength.MISSING}
+            ),
+        )
+        for item in context.evidence_items
+    ]
     payload = EvidenceMapPayload(
         claim_evidence_links=[
-            ClaimEvidenceLink(claim_id=f"source-{item.id}", evidence_ids=[item.id])
-            for item in context.evidence_items
+            ClaimEvidenceLink(claim_id=claim.id, evidence_ids=claim.evidence_ids)
+            for claim in claims
         ],
         contradictions=[],
         coverage_gaps=(
@@ -269,7 +293,9 @@ def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
         ),
         unresolved_questions=list(context.plan.unknowns) if context.plan else [],
     )
-    return _candidate(request, ArtifactType.EVIDENCE_MAP, payload)
+    candidate = _candidate(request, ArtifactType.EVIDENCE_MAP, payload)
+    candidate.claims = claims
+    return candidate
 
 
 def _comparison_evidence(context: ReportContext, repo_url: str, fallback: list[str]) -> list[ComparisonEvidence]:

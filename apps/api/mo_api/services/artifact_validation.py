@@ -82,6 +82,11 @@ class ClaimEvidenceValidator:
     ) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
         evidence_by_id = {item.id: item for item in evidence_items}
+        claim_ids = {
+            claim.id
+            for artifact in artifacts.values()
+            for claim in artifact.claims
+        }
 
         for artifact_type in ArtifactType:
             if artifact_type not in artifacts:
@@ -93,12 +98,19 @@ class ClaimEvidenceValidator:
                     )
                 )
 
-        has_run_log = any(
-            item.task_id == task_id and item.source_type is SourceType.RUN_LOG
-            for item in evidence_items
-        )
         for artifact_type, artifact in artifacts.items():
             referenced_ids = collect_artifact_evidence_ids(artifact)
+            if isinstance(artifact.payload, EvidenceMapPayload):
+                for link in artifact.payload.claim_evidence_links:
+                    if link.claim_id not in claim_ids:
+                        issues.append(
+                            ValidationIssue(
+                                code="CLAIM_REFERENCE_MISSING",
+                                message=f"Referenced claim does not exist: {link.claim_id}",
+                                artifact_type=artifact_type,
+                                claim_id=link.claim_id,
+                            )
+                        )
             for claim in artifact.claims:
                 if claim.label is not ClaimLabel.PENDING and not claim.evidence_ids:
                     issues.append(
@@ -126,7 +138,12 @@ class ClaimEvidenceValidator:
                 if (
                     claim.label is ClaimLabel.FACT
                     and any(term in normalized_claim for term in ("reproduc", "reproduction", "复现"))
-                    and not has_run_log
+                    and not any(
+                        item is not None
+                        and item.task_id == task_id
+                        and item.source_type is SourceType.RUN_LOG
+                        for item in linked
+                    )
                 ):
                     issues.append(
                         ValidationIssue(

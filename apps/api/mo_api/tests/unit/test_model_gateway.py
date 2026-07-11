@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import traceback
 from pathlib import Path
 
 import pytest
@@ -240,6 +241,7 @@ async def test_complete_wraps_call_errors(
     with pytest.raises(ModelCallError) as exc:
         await gw.complete(profile, [{"role": "user", "content": "hi"}])
     assert "sk-secret" not in str(exc.value)
+    assert "sk-secret" not in "".join(traceback.format_exception(exc.value))
 
 
 # ── select() explicit profile_id ──

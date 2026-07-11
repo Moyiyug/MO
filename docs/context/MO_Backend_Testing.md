@@ -221,7 +221,7 @@ P2 报告与科研产物新增必须覆盖：
 
 每个 case 保存 typed context/evidence、期望 critical gates、关键 claims/evidence 关系和六个最低维度阈值；`test_research_quality_regression.py` 先通过生产 artifact models 构造产物，再调用 `ReportQualityGate("deterministic-v1")`，不以 Markdown 关键词代替领域断言。
 
-默认 Task 9 命令结果为 `24 passed, 2 skipped`，其中两个 live tests 因未设置环境开关而跳过。完成设计/API 审计后的完整 M14 聚焦列表为 `112 passed`；最终默认后端回归（2026-07-11）为 `456 passed, 2 skipped`，无 warning。
+默认 Task 9 命令结果为 `24 passed, 2 skipped`，其中两个 live tests 因未设置环境开关而跳过。完成主智能体独立审查及 claim/evidence 关联加固后的完整 M14 聚焦列表为 `118 passed`；最终默认后端回归（2026-07-11）为 `462 passed, 2 skipped`，无 warning。
 
 经用户明确批准后，可运行有界真实模型通道：
 

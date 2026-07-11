@@ -19,6 +19,7 @@ from mo_api.models.repo import RepoCard
 from mo_api.models.report_v3 import QualityDimension
 from mo_api.models.research_artifact import (
     ArtifactType,
+    ClaimEvidenceLink,
     Contradiction,
     CoverageGap,
     EvidenceSide,
@@ -125,6 +126,8 @@ def build_fixture_artifacts(case: QualityRegressionCase):
         kind: candidate.to_artifact(version=1, supersedes_id=None)
         for kind, candidate in candidates.items()
     }
+    for artifact in artifacts.values():
+        artifact.claims = []
     claim_ids = next(iter(case.expected_claim_evidence_links.values()))
     claim_text = (
         "The selected method is reproducible"
@@ -140,6 +143,10 @@ def build_fixture_artifacts(case: QualityRegressionCase):
         )
     ]
     evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.claim_evidence_links = [
+        ClaimEvidenceLink(claim_id=claim_id, evidence_ids=evidence_ids)
+        for claim_id, evidence_ids in case.expected_claim_evidence_links.items()
+    ]
     if case.context.conflicting_sources:
         evidence_map.contradictions = [
             Contradiction(

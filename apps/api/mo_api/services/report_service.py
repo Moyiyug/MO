@@ -423,6 +423,17 @@ class ReportService:
             raise ReportV3Error(
                 "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
             )
+        persisted_evaluation = ReportQualityEvaluationRepository(
+            self.session
+        ).get_for_snapshot(snapshot.id)
+        if (
+            persisted_evaluation is None
+            or snapshot.quality_evaluation_id != persisted_evaluation.id
+        ):
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW",
+                "report snapshot has no matching quality evaluation",
+            )
         artifact_repo = ResearchArtifactRepository(self.session)
         artifacts = {}
         for reference in snapshot.artifact_references:

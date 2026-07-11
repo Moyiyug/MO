@@ -160,8 +160,6 @@ class ModelGateway:
             ) from exc
 
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
-        last_error: Exception | None = None
-
         for attempt in range(self.max_retries + 1):
             try:
                 kwargs: dict[str, Any] = {
@@ -200,8 +198,7 @@ class ModelGateway:
                 ):
                     raise ModelCallError(
                         f"model call failed for profile {profile.id}: request unsuccessful"
-                    ) from exc
-                last_error = exc
+                    ) from None
                 logger.warning(
                     "model call attempt %s failed for profile %s",
                     attempt + 1,
@@ -212,7 +209,7 @@ class ModelGateway:
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful"
-        ) from last_error
+        ) from None
 
     @staticmethod
     def _import_litellm() -> Any:

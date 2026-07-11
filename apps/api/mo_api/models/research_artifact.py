@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -130,7 +130,7 @@ class Recommendation(BaseModel):
     recommendation: str
     rationale: str
     evidence_ids: list[str] = Field(min_length=1)
-    requires_user_review: bool = True
+    requires_user_review: Literal[True] = True
 
 
 class AlternativeOption(BaseModel):
@@ -256,4 +256,3 @@ class ResearchArtifact(BaseModel):
             raise ValueError("payload does not match artifact_type")
         self.evidence_ids = list(dict.fromkeys(self.evidence_ids))
         return self
-

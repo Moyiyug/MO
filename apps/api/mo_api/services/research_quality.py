@@ -125,16 +125,22 @@ class ReportQualityGate:
     def _claim_evidence_support(artifacts, evidence_items, issues) -> QualityDimensionResult:
         claims = [claim for artifact in artifacts.values() for claim in artifact.claims]
         links = 0
-        evidence_ids = {item.id for item in evidence_items}
         for artifact in artifacts.values():
             payload = artifact.payload
             if isinstance(payload, EvidenceMapPayload):
-                links += sum(bool(set(link.evidence_ids) & evidence_ids) for link in payload.claim_evidence_links)
+                links += len(payload.claim_evidence_links)
         invalid_codes = {
             "CLAIM_EVIDENCE_REQUIRED", "EVIDENCE_REFERENCE_MISSING",
             "EVIDENCE_TASK_MISMATCH", "MODEL_INFERENCE_LABELED_FACT",
+            "CLAIM_REFERENCE_MISSING",
         }
-        invalid = sum(issue.code in invalid_codes for issue in issues)
+        invalid = len(
+            {
+                (issue.code, issue.claim_id, issue.evidence_id)
+                for issue in issues
+                if issue.code in invalid_codes
+            }
+        )
         total = len(claims) + links
         score = 100.0 if total == 0 and invalid == 0 else max(0.0, 100.0 * (total - invalid) / max(total, 1))
         return QualityDimensionResult(
