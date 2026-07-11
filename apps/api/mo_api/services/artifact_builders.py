@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Protocol
 
 from pydantic import BaseModel
 
+from ..adapters.model_gateway.gateway import ModelGateway
 from ..models.enums import EvidenceStrength, SourceType
 from ..models.research_artifact import (
     AlternativeOption,
@@ -59,6 +61,92 @@ class ArtifactModelEnhancer(Protocol):
     async def enhance(
         self, candidate: ArtifactCandidate, *, output_language: str,
     ) -> ArtifactCandidate: ...
+
+
+def _json_object(text: str) -> dict[str, object]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    value = json.loads(cleaned)
+    if not isinstance(value, dict):
+        raise ValueError("artifact enhancement must return a JSON object")
+    return value
+
+
+def _nested_evidence_ids(value: object) -> set[str]:
+    result: set[str] = set()
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key == "evidence_ids" and isinstance(child, list):
+                result.update(item for item in child if isinstance(item, str))
+            else:
+                result.update(_nested_evidence_ids(child))
+    elif isinstance(value, list):
+        for child in value:
+            result.update(_nested_evidence_ids(child))
+    return result
+
+
+class ModelGatewayArtifactEnhancer:
+    """Bounded structured enhancement using the configured ModelGateway."""
+
+    def __init__(self, gateway: ModelGateway, *, max_tokens: int = 2400) -> None:
+        self.gateway = gateway
+        self.max_tokens = max_tokens
+
+    async def enhance(
+        self, candidate: ArtifactCandidate, *, output_language: str,
+    ) -> ArtifactCandidate:
+        profile = self.gateway.select(need_json=True)
+        payload_json = json.dumps(
+            candidate.payload.model_dump(mode="json"),
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        prompt = (
+            "Improve this research artifact payload while preserving its exact JSON "
+            "schema and evidence associations. Return one JSON object with exactly "
+            "one top-level key named payload. Do not invent evidence IDs. "
+            f"Artifact type: {candidate.artifact_type.value}. "
+            f"Output language: {output_language}. "
+            f"Generation reason: {candidate.provenance.generation_reason}.\n"
+            f"Current payload:\n{payload_json}"
+        )
+        response = await self.gateway.complete(
+            profile,
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a research artifact editor. Return valid JSON only; "
+                        "preserve all required fields and data types."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=self.max_tokens,
+            temperature=0,
+            json_mode=True,
+        )
+        parsed = _json_object(response)
+        payload = parsed.get("payload")
+        if not isinstance(payload, dict):
+            raise ValueError("artifact enhancement response is missing payload")
+        allowed_evidence_ids = set(candidate.evidence_ids)
+        if not _nested_evidence_ids(payload) <= allowed_evidence_ids:
+            raise ValueError("artifact enhancement invented evidence IDs")
+        data = candidate.model_dump(mode="python")
+        data["payload"] = payload
+        provenance = candidate.provenance.model_copy(
+            update={"model_profile_id": profile.id}
+        )
+        data["provenance"] = provenance.model_dump(mode="python")
+        return ArtifactCandidate.model_validate(data)
 
 
 Builder = Callable[[ArtifactBuildRequest], ArtifactCandidate]
