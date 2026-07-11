@@ -1,0 +1,254 @@
+"""Deterministic critical validation for ResearchArtifacts and snapshots."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from ..models.enums import ClaimLabel, SourceType
+from ..models.evidence import EvidenceItem
+from ..models.report_v3 import ReportSnapshot
+from ..models.research_artifact import (
+    ArtifactType,
+    DecisionMemoPayload,
+    EvidenceMapPayload,
+    ExperimentPlanPayload,
+    MethodAssessmentPayload,
+    ResearchArtifact,
+)
+
+
+class ValidationIssue(BaseModel):
+    code: str
+    message: str
+    blocking: bool = True
+    artifact_type: ArtifactType | None = None
+    field: str | None = None
+    claim_id: str | None = None
+    evidence_id: str | None = None
+
+
+def _payload_evidence_ids(artifact: ResearchArtifact) -> list[str]:
+    payload = artifact.payload
+    result: list[str] = []
+    if isinstance(payload, EvidenceMapPayload):
+        for link in payload.claim_evidence_links:
+            result.extend(link.evidence_ids)
+        for contradiction in payload.contradictions:
+            result.extend(contradiction.left.evidence_ids)
+            result.extend(contradiction.right.evidence_ids)
+    elif isinstance(payload, MethodAssessmentPayload):
+        for method in payload.methods:
+            for comparison in method.comparison_evidence:
+                result.extend(comparison.evidence_ids)
+    elif isinstance(payload, ExperimentPlanPayload):
+        for hypothesis in payload.hypotheses:
+            result.extend(hypothesis.evidence_ids)
+    elif isinstance(payload, DecisionMemoPayload):
+        for recommendation in payload.recommendations:
+            result.extend(recommendation.evidence_ids)
+        for alternative in payload.alternatives:
+            result.extend(alternative.evidence_ids)
+    return result
+
+
+class ClaimEvidenceValidator:
+    def validate(
+        self,
+        *,
+        task_id: str,
+        artifacts: dict[ArtifactType, ResearchArtifact],
+        evidence_items: list[EvidenceItem],
+        snapshot: ReportSnapshot | None = None,
+    ) -> list[ValidationIssue]:
+        issues: list[ValidationIssue] = []
+        evidence_by_id = {item.id: item for item in evidence_items}
+
+        for artifact_type in ArtifactType:
+            if artifact_type not in artifacts:
+                issues.append(
+                    ValidationIssue(
+                        code="REQUIRED_ARTIFACT_MISSING",
+                        message=f"Required artifact is missing: {artifact_type.value}",
+                        artifact_type=artifact_type,
+                    )
+                )
+
+        has_run_log = any(
+            item.task_id == task_id and item.source_type is SourceType.RUN_LOG
+            for item in evidence_items
+        )
+        for artifact_type, artifact in artifacts.items():
+            referenced_ids = [*artifact.evidence_ids, *_payload_evidence_ids(artifact)]
+            for claim in artifact.claims:
+                if claim.label is not ClaimLabel.PENDING and not claim.evidence_ids:
+                    issues.append(
+                        ValidationIssue(
+                            code="CLAIM_EVIDENCE_REQUIRED",
+                            message="Non-pending claim requires evidence",
+                            artifact_type=artifact_type,
+                            claim_id=claim.id,
+                        )
+                    )
+                referenced_ids.extend(claim.evidence_ids)
+                linked = [evidence_by_id.get(item_id) for item_id in claim.evidence_ids]
+                if claim.label is ClaimLabel.FACT and any(
+                    item is not None and item.source_type is SourceType.MODEL_INFERENCE
+                    for item in linked
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            code="MODEL_INFERENCE_LABELED_FACT",
+                            message="Model inference cannot support a fact label",
+                            artifact_type=artifact_type,
+                            claim_id=claim.id,
+                        )
+                    )
+                normalized_claim = claim.claim.lower()
+                if (
+                    claim.label is ClaimLabel.FACT
+                    and any(term in normalized_claim for term in ("reproduc", "reproduction", "复现"))
+                    and not has_run_log
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            code="REPRODUCTION_RUN_LOG_REQUIRED",
+                            message="A reproduction fact requires run-log evidence",
+                            artifact_type=artifact_type,
+                            claim_id=claim.id,
+                        )
+                    )
+            for evidence_id in dict.fromkeys(referenced_ids):
+                item = evidence_by_id.get(evidence_id)
+                if item is None:
+                    issues.append(
+                        ValidationIssue(
+                            code="EVIDENCE_REFERENCE_MISSING",
+                            message=f"Referenced evidence does not exist: {evidence_id}",
+                            artifact_type=artifact_type,
+                            evidence_id=evidence_id,
+                        )
+                    )
+                elif item.task_id != task_id:
+                    issues.append(
+                        ValidationIssue(
+                            code="EVIDENCE_TASK_MISMATCH",
+                            message="Referenced evidence belongs to another task",
+                            artifact_type=artifact_type,
+                            evidence_id=evidence_id,
+                        )
+                    )
+
+            if artifact_type is ArtifactType.EXPERIMENT_PLAN:
+                issues.extend(self._validate_experiment(artifact))
+            elif artifact_type is ArtifactType.DECISION_MEMO:
+                issues.extend(self._validate_decision(artifact))
+
+        if snapshot is not None:
+            issues.extend(self._validate_snapshot(task_id, artifacts, snapshot))
+        return issues
+
+    @staticmethod
+    def _validate_experiment(artifact: ResearchArtifact) -> list[ValidationIssue]:
+        payload = artifact.payload
+        if not isinstance(payload, ExperimentPlanPayload):
+            return []
+        issues: list[ValidationIssue] = []
+        if not payload.falsification_criteria or any(
+            not hypothesis.falsification_criteria for hypothesis in payload.hypotheses
+        ):
+            issues.append(
+                ValidationIssue(
+                    code="FALSIFICATION_CRITERIA_REQUIRED",
+                    message="Experiment and every hypothesis require falsification criteria",
+                    artifact_type=ArtifactType.EXPERIMENT_PLAN,
+                    field="falsification_criteria",
+                )
+            )
+        required = {
+            "hypotheses": payload.hypotheses,
+            "baselines": payload.baselines,
+            "variables.independent": payload.variables.independent,
+            "variables.dependent": payload.variables.dependent,
+            "variables.controlled": payload.variables.controlled,
+            "datasets": payload.datasets,
+            "metrics": payload.metrics,
+            "ablations": payload.ablations,
+            "resource_requirements": payload.resource_requirements,
+            "expected_outputs": payload.expected_outputs,
+            "execution_risks": payload.execution_risks,
+        }
+        for field, value in required.items():
+            if not value:
+                issues.append(
+                    ValidationIssue(
+                        code="EXPERIMENT_FIELD_REQUIRED",
+                        message=f"Required experiment field is empty: {field}",
+                        artifact_type=ArtifactType.EXPERIMENT_PLAN,
+                        field=field,
+                    )
+                )
+        return issues
+
+    @staticmethod
+    def _validate_decision(artifact: ResearchArtifact) -> list[ValidationIssue]:
+        payload = artifact.payload
+        if not isinstance(payload, DecisionMemoPayload):
+            return []
+        required = {
+            "decision_scope": payload.decision_scope,
+            "recommendations": payload.recommendations,
+            "alternatives": payload.alternatives,
+            "decision_triggers": payload.decision_triggers,
+            "limitations": payload.limitations,
+            "required_next_checks": payload.required_next_checks,
+            "confidence_statement": payload.confidence_statement,
+        }
+        return [
+            ValidationIssue(
+                code="DECISION_FIELD_REQUIRED",
+                message=f"Required decision field is empty: {field}",
+                artifact_type=ArtifactType.DECISION_MEMO,
+                field=field,
+            )
+            for field, value in required.items()
+            if not value
+        ]
+
+    @staticmethod
+    def _validate_snapshot(
+        task_id: str,
+        artifacts: dict[ArtifactType, ResearchArtifact],
+        snapshot: ReportSnapshot,
+    ) -> list[ValidationIssue]:
+        references = {item.artifact_type: item for item in snapshot.artifact_references}
+        issues: list[ValidationIssue] = []
+        if snapshot.task_id != task_id:
+            issues.append(
+                ValidationIssue(
+                    code="SNAPSHOT_ARTIFACT_REFERENCE_INVALID",
+                    message="Snapshot belongs to another task",
+                )
+            )
+        for artifact_type, artifact in artifacts.items():
+            reference = references.get(artifact_type)
+            if (
+                reference is None
+                or reference.artifact_id != artifact.id
+                or reference.version != artifact.version
+            ):
+                issues.append(
+                    ValidationIssue(
+                        code="SNAPSHOT_ARTIFACT_REFERENCE_INVALID",
+                        message=f"Snapshot reference is missing or stale: {artifact_type.value}",
+                        artifact_type=artifact_type,
+                    )
+                )
+        for artifact_type in references.keys() - artifacts.keys():
+            issues.append(
+                ValidationIssue(
+                    code="SNAPSHOT_ARTIFACT_REFERENCE_INVALID",
+                    message=f"Snapshot references an unavailable artifact: {artifact_type.value}",
+                    artifact_type=artifact_type,
+                )
+            )
+        return issues
