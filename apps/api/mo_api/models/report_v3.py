@@ -192,6 +192,21 @@ class ReportVersionDiffResponse(BaseModel):
     diff: DiffValue
 
 
+class ArtifactDifference(BaseModel):
+    path: str
+    change_type: Literal["added", "removed", "changed"]
+    before: object | None = None
+    after: object | None = None
+
+
+class ArtifactVersionDiffResponse(BaseModel):
+    task_id: str
+    artifact_type: ArtifactType
+    from_version: int = Field(ge=1)
+    to_version: int = Field(ge=1)
+    differences: list[ArtifactDifference] = Field(default_factory=list)
+
+
 class RegenerateArtifactRequest(BaseModel):
     base_version: int = Field(ge=1)
     feedback: str = Field(min_length=1, max_length=4000)

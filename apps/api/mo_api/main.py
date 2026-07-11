@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .adapters.model_gateway.gateway import ModelCallError, ModelConfigError
 from .routers import (
+    artifacts,
     comparison,
     demo,
     events,
@@ -118,6 +119,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(tasks.router)
+    app.include_router(artifacts.router)
     app.include_router(plans.router)
     app.include_router(events.router)
     app.include_router(models.router)

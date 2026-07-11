@@ -8,10 +8,19 @@ from sqlmodel import Session
 
 from ..models.enums import TaskStatus
 from ..models.report import Report
+from ..models.report_v3 import (
+    ReportQualityEvaluation,
+    ReportSnapshot,
+    ReportSnapshotSummary,
+)
 from ..models.task import TaskResponse
 from ..services.report_service import ReportNotReadyError, ReportService
 from ..storage.db import get_session
 from ..storage.repositories import TaskRepository
+from ..storage.report_v3_repository import (
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
 
 router = APIRouter(prefix="/api/tasks", tags=["report"])
 
@@ -25,6 +34,54 @@ def _get_task_or_404(session: Session, task_id: str) -> TaskResponse:
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
     return task
+
+
+@router.get("/{task_id}/report/versions", response_model=list[ReportSnapshotSummary])
+def list_report_versions(
+    task_id: str,
+    session: Session = Depends(get_session),
+) -> list[ReportSnapshotSummary]:
+    _get_task_or_404(session, task_id)
+    quality_repo = ReportQualityEvaluationRepository(session)
+    result: list[ReportSnapshotSummary] = []
+    for snapshot in ReportSnapshotRepository(session).list_versions(task_id):
+        evaluation = quality_repo.get_for_snapshot(snapshot.id)
+        result.append(
+            ReportSnapshotSummary(
+                id=snapshot.id,
+                task_id=snapshot.task_id,
+                version=snapshot.version,
+                status=snapshot.status,
+                aggregate_score=evaluation.aggregate_score if evaluation else None,
+                created_at=snapshot.created_at,
+            )
+        )
+    return result
+
+
+@router.get("/{task_id}/report/versions/{version}", response_model=ReportSnapshot)
+def get_report_version(
+    task_id: str,
+    version: int,
+    session: Session = Depends(get_session),
+) -> ReportSnapshot:
+    _get_task_or_404(session, task_id)
+    snapshot = ReportSnapshotRepository(session).get_version(task_id, version)
+    if snapshot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="report version not found")
+    return snapshot
+
+
+@router.get("/{task_id}/report/quality", response_model=ReportQualityEvaluation)
+def get_report_quality(
+    task_id: str,
+    session: Session = Depends(get_session),
+) -> ReportQualityEvaluation:
+    _get_task_or_404(session, task_id)
+    evaluation = ReportQualityEvaluationRepository(session).get_latest_for_task(task_id)
+    if evaluation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="report quality not found")
+    return evaluation
 
 
 @router.get("/{task_id}/report", response_model=Report)
