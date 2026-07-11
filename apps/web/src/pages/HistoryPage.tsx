@@ -17,6 +17,7 @@ import { TaskStatusBadge } from '@/components/common/StatusBadge'
 import { QueryState } from '@/components/common/QueryState'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import { PageLayout, PrimaryWorkArea } from '@/components/common/InfoHierarchy'
+import { PageOrnamentField } from '@/components/common/visual/PageOrnamentField'
 import { PageCommandBar } from '@/components/common/PageCommandBar'
 import { MetricChip } from '@/components/common/visual'
 import { Button } from '@/components/ui/button'
@@ -163,7 +164,9 @@ export function HistoryPage() {
   const guide = PAGE_GUIDE_COPY.history
 
   return (
-    <div className="mo-page-shell">
+    <div className="relative">
+      <PageOrnamentField scene="history" />
+      <div className="mo-page-content-layer mo-page-shell">
       <StatusGuide
         title={guide.title}
         whatNow={isEmpty ? guide.empty : guide.whatNow}
@@ -423,6 +426,7 @@ export function HistoryPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
     </div>
   )
 }

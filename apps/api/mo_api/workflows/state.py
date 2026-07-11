@@ -27,3 +27,4 @@ class MOState(TypedDict, total=False):
     paper_materials: list[dict[str, Any]]
     reproducibility: dict[str, Any] | None
     sandbox_completed: bool
+    report_id: str

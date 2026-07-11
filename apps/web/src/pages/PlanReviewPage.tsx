@@ -13,6 +13,7 @@ import {
 } from '@/api/tasks'
 import { useSelectRepoCandidates, useRepoCandidates } from '@/api/repoDiscovery'
 import { QueryState } from '@/components/common/QueryState'
+import { PageOrnamentField } from '@/components/common/visual/PageOrnamentField'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import {
@@ -321,7 +322,9 @@ export function PlanReviewPage() {
       emptyDescription="计划尚未生成，请返回创建页或触发生成。"
     >
       {task && plan && (
-        <div className="mo-page-shell">
+        <div className="relative">
+          <PageOrnamentField scene="plan-review" />
+          <div className="mo-page-content-layer mo-page-shell">
           {/* ── 状态引导 ───────────────────────────── */}
           <StatusGuide
             title={guide.title}
@@ -826,6 +829,7 @@ export function PlanReviewPage() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
+        </div>
         </div>
       )}
     </QueryState>

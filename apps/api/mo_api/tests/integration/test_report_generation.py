@@ -9,7 +9,13 @@ from sqlmodel import Session
 
 from mo_api.models.enums import ClaimLabel
 from mo_api.models.report import REPORT_SECTION_KEYS
-from mo_api.storage.repositories import ReportRepository, ReportSectionSeedRepository
+from mo_api.models.report_operation import ReportGenerationStatus
+from mo_api.storage.repositories import (
+    ReportGenerationOperationRepository,
+    PlanRepository,
+    ReportRepository,
+    ReportSectionSeedRepository,
+)
 
 
 async def _approve_plan_flow(client, task_id: str) -> None:
@@ -73,9 +79,27 @@ async def test_report_generation_and_export(client, created_task_id, engine) -> 
     assert any(seed.section_key == "repo_overview" for seed in seeds)
     assert any(seed.section_key == "technical_route" for seed in seeds)
 
-    # F-013: 显式生成报告（GET /report 已改为只读）
+    # F-019: report_writer 已持久化报告；GET 只读且不触发生成。
+    workflow_report = await client.get(f"/api/tasks/{created_task_id}/report")
+    assert workflow_report.status_code == 200
+    workflow_report_id = workflow_report.json()["id"]
+    with Session(engine) as session:
+        plan_row = PlanRepository(session).get_latest_row(created_task_id)
+        assert plan_row is not None
+        operation = ReportGenerationOperationRepository(session).get(
+            f"{created_task_id}:workflow:v2:plan:{plan_row.version}"
+        )
+    assert operation is not None
+    assert operation.status is ReportGenerationStatus.COMPLETED
+    assert operation.report_id == workflow_report_id
+
+    task_before_review = await client.get(f"/api/tasks/{created_task_id}")
+    assert task_before_review.json()["status"] == "REPORT_DRAFT"
+
+    # 显式 generate 复用工作流产物，并推进到人工审阅。
     gen_resp = await client.post(f"/api/tasks/{created_task_id}/generate-report")
     assert gen_resp.status_code == 200
+    assert gen_resp.json()["id"] == workflow_report_id
 
     report_resp = await client.get(f"/api/tasks/{created_task_id}/report")
     assert report_resp.status_code == 200
@@ -130,7 +154,7 @@ async def test_report_generation_and_export(client, created_task_id, engine) -> 
 
 @pytest.mark.asyncio
 async def test_report_not_ready_before_execute(client, created_task_id) -> None:
-    # F-013: GET /report 只读，无缓存返回 404
+    # F-011 / F-019: GET /report 只读，无缓存返回 404
     resp = await client.get(f"/api/tasks/{created_task_id}/report")
     assert resp.status_code == 404
 
@@ -140,7 +164,7 @@ async def test_report_cache_hit(client, created_task_id, engine) -> None:
     """生成后再次 GET 应从缓存返回相同 report id。"""
     await _run_full_execute(client, created_task_id, engine)
 
-    # F-013: 显式生成报告
+    # F-011 / F-019: 显式推进到报告审阅
     await client.post(f"/api/tasks/{created_task_id}/generate-report")
 
     first = await client.get(f"/api/tasks/{created_task_id}/report")
@@ -156,7 +180,7 @@ async def test_report_cache_hit(client, created_task_id, engine) -> None:
 async def test_confirm_after_done_rejects(client, created_task_id, engine) -> None:
     """确认后再次 confirm 应返回 409。"""
     await _run_full_execute(client, created_task_id, engine)
-    # F-013: 显式生成报告
+    # F-011 / F-019: 显式推进到报告审阅
     await client.post(f"/api/tasks/{created_task_id}/generate-report")
     # 确认
     confirm = await client.post(
@@ -176,7 +200,7 @@ async def test_regenerate_report_endpoint(client, created_task_id, engine) -> No
     """regenerate-report 端点应强制重新生成并返回新 report。"""
     await _run_full_execute(client, created_task_id, engine)
 
-    # F-013: 显式生成报告
+    # F-011 / F-019: 显式推进到报告审阅
     first = await client.post(f"/api/tasks/{created_task_id}/generate-report")
     assert first.status_code == 200
     first_id = first.json()["id"]

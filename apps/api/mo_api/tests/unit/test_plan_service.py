@@ -38,3 +38,28 @@ def test_transition_task_checks_actual_persisted_source(engine) -> None:
         row = session.get(TaskTable, "task-1")
         assert row is not None
         assert row.status == TaskStatus.WAITING_USER_APPROVAL.value
+
+
+def test_replan_rejects_executing_task_without_durable_pause(engine) -> None:
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id="task-executing",
+                goal="x",
+                repo_urls=["https://github.com/owner/repo"],
+                paper_urls=[],
+                output_language="zh",
+                permissions={"allow_repo_clone": True},
+                status=TaskStatus.EXECUTING.value,
+            )
+        )
+        session.commit()
+        service = PlanService(session, graph=object())
+
+        with pytest.raises(
+            InvalidTransitionError, match="durable execution pause"
+        ):
+            service.replan(
+                "task-executing",
+                "evidence conflict",
+            )

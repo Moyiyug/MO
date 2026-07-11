@@ -198,6 +198,108 @@ function ResearchFlowGlyph() {
   )
 }
 
+// ─── New PRD V2 Glyphs ──────────────────────────────────────────────
+
+function HandGlyph() {
+  return (
+    <>
+      <path d="M42 96 C44 72 58 62 72 70 C80 74 78 88 76 100" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+      <path d="M72 70 C80 52 94 54 96 74" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" />
+      <path d="M96 74 C104 56 118 62 116 82" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+      <path d="M116 82 C126 68 140 76 132 96 C124 118 102 126 78 120 C58 116 44 108 42 96" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M34 128 C68 140 114 142 150 116" stroke="currentColor" strokeWidth="0.85" opacity="0.35" strokeLinecap="round" />
+    </>
+  )
+}
+
+function BirdGlyph() {
+  return (
+    <>
+      <path d="M40 78 C68 48 96 56 118 86" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M118 86 C146 50 184 48 210 72" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M80 104 C104 92 132 94 160 110" stroke="currentColor" strokeWidth="0.8" opacity="0.4" strokeLinecap="round" />
+    </>
+  )
+}
+
+function StarGlyph() {
+  return (
+    <>
+      {/* 主星 — 简洁五角星轮廓 */}
+      <path
+        d="M120 28 L126 48 L148 50 L130 64 L136 86 L120 74 L104 86 L110 64 L92 50 L114 48 Z"
+        stroke="currentColor"
+        strokeWidth="0.95"
+        strokeLinejoin="round"
+      />
+      {/* 光晕圈 */}
+      <circle cx="120" cy="56" r="20" stroke="currentColor" strokeWidth="0.5" opacity="0.14" fill="none" />
+      {/* 小伴星 */}
+      <path
+        d="M68 82 L70 90 L78 92 L70 94 L68 102 L66 94 L58 92 L66 90 Z"
+        stroke="currentColor"
+        strokeWidth="0.7"
+        strokeLinejoin="round"
+        opacity="0.4"
+      />
+    </>
+  )
+}
+
+function SparkGlyph() {
+  return (
+    <>
+      {/* 十字星芒 */}
+      <path d="M120 38 L120 46 M120 68 L120 76" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round" />
+      <path d="M84 56 L92 56 M148 56 L156 56" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round" />
+      {/* 对角线芒 */}
+      <path d="M95 35 L100 40 M140 35 L135 40 M95 77 L100 72 M140 77 L135 72" stroke="currentColor" strokeWidth="0.6" strokeLinecap="round" opacity="0.5" />
+      {/* 中心点 */}
+      <circle cx="120" cy="56" r="3" stroke="currentColor" strokeWidth="0.9" />
+      <circle cx="120" cy="56" r="9" stroke="currentColor" strokeWidth="0.4" opacity="0.18" fill="none" />
+    </>
+  )
+}
+
+function MoonGlyph() {
+  return (
+    <>
+      {/* 月牙 — 两弧相减形成 */}
+      <path
+        d="M154 34 C128 22 106 42 102 72 C98 100 120 120 148 114"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+      <path
+        d="M148 114 C130 106 122 92 124 74 C126 56 138 42 154 34"
+        stroke="currentColor"
+        strokeWidth="0.6"
+        opacity="0.35"
+        strokeLinecap="round"
+        fill="none"
+      />
+      {/* 环绕星点 */}
+      <circle cx="86" cy="64" r="1.8" stroke="currentColor" strokeWidth="0.6" opacity="0.38" />
+      <circle cx="170" cy="88" r="1.4" stroke="currentColor" strokeWidth="0.55" opacity="0.32" />
+      <circle cx="144" cy="40" r="1.2" stroke="currentColor" strokeWidth="0.5" opacity="0.34" />
+    </>
+  )
+}
+
+function CompletionBloomGlyph() {
+  return (
+    <>
+      <circle cx="120" cy="76" r="18" fill="currentColor" opacity="0.08" />
+      <path d="M120 44 V22 M120 130 V108 M88 76 H64 M176 76 H152" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+      <path d="M98 54 L82 38 M142 54 L158 38 M98 98 L82 114 M142 98 L158 114" stroke="currentColor" strokeWidth="0.9" opacity="0.65" strokeLinecap="round" />
+      <circle cx="120" cy="76" r="6" fill="currentColor" opacity="0.22" />
+    </>
+  )
+}
+
 // ─── Glyph Dispatcher ─────────────────────────────────────────────────
 
 export function OrnamentGlyph({ variant }: { variant: OrnamentVariant }) {
@@ -220,6 +322,8 @@ export function OrnamentGlyph({ variant }: { variant: OrnamentVariant }) {
           <HandLeftGlyph />
         </g>
       )
+    case 'hand':
+      return <HandGlyph />
     case 'halo':
       return <HaloGlyph />
     case 'wing':
@@ -231,10 +335,20 @@ export function OrnamentGlyph({ variant }: { variant: OrnamentVariant }) {
           <WingGlyph />
         </>
       )
+    case 'bird':
+      return <BirdGlyph />
+    case 'star':
+      return <StarGlyph />
+    case 'spark':
+      return <SparkGlyph />
+    case 'moon':
+      return <MoonGlyph />
     case 'spark-field':
       return <SparkFieldGlyph />
     case 'research-flow':
       return <ResearchFlowGlyph />
+    case 'completion-bloom':
+      return <CompletionBloomGlyph />
     default:
       return null
   }

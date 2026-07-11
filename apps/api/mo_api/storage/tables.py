@@ -117,3 +117,42 @@ class NodeEventTable(SQLModel, table=True):
     status: str
     payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow)
+
+
+class ExecutionLeaseTable(SQLModel, table=True):
+    __tablename__ = "execution_leases"
+
+    task_id: str = Field(primary_key=True)
+    owner_id: str = Field(index=True)
+    acquired_at: datetime = Field(default_factory=_utcnow)
+    heartbeat_at: datetime = Field(default_factory=_utcnow)
+    expires_at: datetime = Field(index=True)
+
+
+class PendingInterruptTable(SQLModel, table=True):
+    __tablename__ = "pending_interrupts"
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    node: str = Field(index=True)
+    kind: str = Field(index=True)
+    status: str = Field(index=True)
+    reason: str
+    required_action: str
+    risk: str
+    idempotency_key: str = Field(index=True, unique=True)
+    created_at: datetime = Field(default_factory=_utcnow)
+    resolved_at: datetime | None = None
+
+
+class ReportGenerationOperationTable(SQLModel, table=True):
+    __tablename__ = "report_generation_operations"
+
+    operation_key: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    owner_id: str = Field(index=True)
+    status: str = Field(index=True)
+    started_at: datetime = Field(default_factory=_utcnow)
+    completed_at: datetime | None = None
+    report_id: str | None = Field(default=None, index=True)
+    error_summary: str | None = None

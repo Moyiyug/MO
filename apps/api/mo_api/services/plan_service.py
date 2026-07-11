@@ -9,6 +9,7 @@ from langgraph.types import Command
 from sqlmodel import Session
 
 from ..models.enums import PlanStepStatus, TaskStatus
+from ..models.execution_control import InterruptKind, InterruptStatus
 from ..models.plan import (
     ApprovePlanRequest,
     ClarificationsRequest,
@@ -17,7 +18,11 @@ from ..models.plan import (
 from ..models.repo_discovery import RepoCandidate, RepoCandidateListResponse
 from ..models.task import TaskResponse
 from ..models.validators import RepoUrlError, validate_repo_urls
-from ..storage.repositories import PlanRepository, TaskRepository
+from ..storage.repositories import (
+    PendingInterruptRepository,
+    PlanRepository,
+    TaskRepository,
+)
 from ..workflows.graph import get_plan_graph
 from ..workflows.state import MOState
 from .state_machine import InvalidTransitionError, ensure_transition
@@ -243,9 +248,6 @@ class PlanService:
         if latest_row is None:
             raise PlanNotFoundError(task_id)
 
-        config = {"configurable": {"thread_id": latest_row.thread_id}}
-        self.graph.invoke(Command(resume={"approved": True}), config)
-
         plan = Plan.model_validate(latest_row.plan_data)
 
         if edits.rubric_weights:
@@ -253,32 +255,79 @@ class PlanService:
 
         if edits.disabled_step_ids:
             disabled = set(edits.disabled_step_ids)
+            steps_by_id = {step.id: step for step in plan.proposed_steps}
+            unknown = disabled - steps_by_id.keys()
+            if unknown:
+                raise PlanConflictError(
+                    f"unknown plan step ids: {', '.join(sorted(unknown))}"
+                )
+            locked = [
+                steps_by_id[step_id].title
+                for step_id in disabled
+                if (
+                    not steps_by_id[step_id].user_editable
+                    or steps_by_id[step_id].node_id == "report_writer"
+                )
+            ]
+            if locked:
+                raise PlanConflictError(
+                    f"plan steps cannot be disabled: {', '.join(sorted(locked))}"
+                )
             for step in plan.proposed_steps:
                 if step.id in disabled:
                     step.status = PlanStepStatus.SKIPPED
+
+        config = {"configurable": {"thread_id": latest_row.thread_id}}
+        self.graph.invoke(Command(resume={"approved": True}), config)
 
         plan = self.plan_repo.update_plan_data(
             plan.id, plan.model_dump(mode="json"), approved=True
         )
         assert plan is not None
 
-        updated_task = self._transition_task(
-            task_id, TaskStatus.WAITING_USER_APPROVAL, TaskStatus.PLAN_APPROVED
+        pending = PendingInterruptRepository(self.session).get_active(task_id)
+        is_execution_replan = (
+            pending is not None and pending.kind is InterruptKind.REPLAN
         )
+        if is_execution_replan:
+            PendingInterruptRepository(self.session).mark_resume_pending(
+                pending.id
+            )
+
+        updated_task = self._transition_task(
+            task_id,
+            TaskStatus.WAITING_USER_APPROVAL,
+            TaskStatus.PLAN_APPROVED,
+        )
+        if is_execution_replan:
+            updated_task = self._transition_task(
+                task_id,
+                TaskStatus.PLAN_APPROVED,
+                TaskStatus.EXECUTING,
+            )
         return plan, updated_task.status
 
-    def replan(self, task_id: str, reason: str | None = None) -> Plan:
+    def replan(
+        self,
+        task_id: str,
+        reason: str | None = None,
+    ) -> Plan:
         task = self._get_task_or_404(task_id)
         current = task.status
 
-        # F-012: 禁止在执行过程中重规划（不存在取消执行机制）
         if current is TaskStatus.EXECUTING:
-            raise InvalidTransitionError(
-                "cannot replan while execution is in progress; "
-                "wait for execution to complete or fail first"
-            )
+            pending = PendingInterruptRepository(self.session).get_active(task_id)
+            if (
+                pending is None
+                or pending.kind is not InterruptKind.REPLAN
+                or pending.status is not InterruptStatus.WAITING_USER
+            ):
+                raise InvalidTransitionError(
+                    "cannot replan an executing task without a durable execution pause"
+                )
 
         if current not in {
+            TaskStatus.EXECUTING,
             TaskStatus.WAITING_USER_APPROVAL,
             TaskStatus.PLAN_APPROVED,
             TaskStatus.FAILED,

@@ -3,6 +3,7 @@ import type {
   OrnamentDensity,
   OrnamentMotion,
   OrnamentPlacement,
+  OrnamentSize,
   OrnamentTone,
   OrnamentVariant,
 } from './ornamentTypes'
@@ -14,7 +15,7 @@ interface OrnamentLayerProps {
   density?: OrnamentDensity
   tone?: OrnamentTone
   motion?: OrnamentMotion
-  size?: 'sm' | 'md' | 'lg' | 'xl'
+  size?: OrnamentSize
   className?: string
 }
 
@@ -24,6 +25,8 @@ const PLACEMENT_CLASS: Record<OrnamentPlacement, string> = {
   'bottom-right': 'items-end justify-end',
   'bottom-left': 'items-end justify-start',
   center: 'items-center justify-center',
+  'edge-left': 'items-center justify-start',
+  'edge-right': 'items-center justify-end',
 }
 
 const TONE_CLASS: Record<OrnamentTone, string> = {
@@ -31,6 +34,7 @@ const TONE_CLASS: Record<OrnamentTone, string> = {
   slate: 'text-slate-600/20',
   amber: 'text-amber-700/30',
   green: 'text-emerald-700/28',
+  red: 'text-red-700/28',
   violet: 'text-violet-700/28',
 }
 
@@ -46,13 +50,16 @@ const MOTION_CLASS: Record<OrnamentMotion, string> = {
   draw: 'mo-ornament-draw',
   pulse: 'mo-ornament-pulse',
   drift: 'mo-ornament-drift',
+  orbit: 'mo-ornament-orbit',
+  settle: 'mo-ornament-settle',
 }
 
-const SIZE_CLASS: Record<string, string> = {
+const SIZE_CLASS: Record<OrnamentSize, string> = {
   sm: 'h-20 w-36',
   md: 'h-28 w-48 max-w-[48%] sm:h-36 sm:w-64',
   lg: 'h-44 w-72 sm:h-56 sm:w-[28rem]',
   xl: 'h-64 w-[34rem] sm:h-80 sm:w-[42rem]',
+  page: 'h-72 w-[34rem] sm:h-80 sm:w-[42rem]',
 }
 
 export function OrnamentLayer({

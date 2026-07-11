@@ -10,15 +10,84 @@ export type StepNodeData = {
   label: string
 } & Record<string, unknown>
 
-const H_GAP = 280
-const V_GAP = 120
+const COLUMN_GAP = 290
+const ROW_GAP = 170
+const STAGGER_Y = 30
 
 export function stepStatusToDisplayStatus(step: PlanStep): NodeStatus {
   if (step.status === 'skipped') return 'skipped'
   return 'pending'
 }
 
-/** 按 depends_on 拓扑分层布局；statusMap 来自 SSE 事件 */
+/**
+ * Natural reading flow layout.
+ * Nodes flow left → right in rows, top → bottom.
+ * Gentle vertical stagger per column to break monotony.
+ * No direction reversal — always reads like a page.
+ */
+function getJourneyPosition(index: number, total: number) {
+  const perRow = total <= 6 ? 3 : 4
+  const row = Math.floor(index / perRow)
+  const col = index % perRow
+  // Gentle indent on alternate rows (like a paragraph), no reversal
+  const rowIndent = row % 2 === 1 ? 40 : 0
+  return {
+    x: col * COLUMN_GAP + rowIndent,
+    y: row * ROW_GAP + (col % 2 === 1 ? STAGGER_Y : -STAGGER_Y * 0.4),
+  }
+}
+
+/**
+ * Topological sort (Kahn's algorithm) respecting depends_on.
+ * Nodes with no dependencies retain original array order.
+ * For cycles or missing deps, remaining nodes are appended in original order.
+ */
+function orderedStepsByDependency(steps: PlanStep[]): PlanStep[] {
+  const byId = new Map(steps.map((s) => [s.id, s]))
+  const inDegree = new Map<string, number>()
+  const adj = new Map<string, string[]>()
+
+  for (const s of steps) {
+    inDegree.set(s.id, 0)
+    adj.set(s.id, [])
+  }
+
+  for (const s of steps) {
+    for (const dep of s.depends_on) {
+      if (byId.has(dep)) {
+        adj.get(dep)!.push(s.id)
+        inDegree.set(s.id, (inDegree.get(s.id) ?? 0) + 1)
+      }
+    }
+  }
+
+  const result: PlanStep[] = []
+  const queue = steps.filter((s) => (inDegree.get(s.id) ?? 0) === 0)
+
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    result.push(current)
+    for (const neighbor of adj.get(current.id) ?? []) {
+      const newDegree = (inDegree.get(neighbor) ?? 1) - 1
+      inDegree.set(neighbor, newDegree)
+      if (newDegree === 0) {
+        queue.push(byId.get(neighbor)!)
+      }
+    }
+  }
+
+  // Append any steps not yet included (cycles or missing deps) in original order
+  if (result.length < steps.length) {
+    const included = new Set(result.map((s) => s.id))
+    for (const s of steps) {
+      if (!included.has(s.id)) result.push(s)
+    }
+  }
+
+  return result
+}
+
+/** Journey layout with topological sort; statusMap from SSE events */
 export function buildStepGraph(
   steps: PlanStep[],
   statusMap: Record<string, NodeStatus> = {},
@@ -30,52 +99,27 @@ export function buildStepGraph(
     return { nodes: [], edges: [] }
   }
 
-  const depth = new Map<string, number>()
   const byId = new Map(steps.map((s) => [s.id, s]))
   // F-002: node_id 映射 — PlanStep.id → WorkflowNode
   const nodeIdByStepId = new Map(steps.map((s) => [s.id, s.node_id]))
 
-  function getDepth(id: string, visiting = new Set<string>()): number {
-    if (depth.has(id)) return depth.get(id)!
-    if (visiting.has(id)) return 0
-    visiting.add(id)
-    const step = byId.get(id)
-    if (!step || step.depends_on.length === 0) {
-      depth.set(id, 0)
-      return 0
-    }
-    const d =
-      1 + Math.max(...step.depends_on.map((dep) => getDepth(dep, visiting)))
-    depth.set(id, d)
-    return d
-  }
-
-  for (const s of steps) getDepth(s.id)
-
-  const layers = new Map<number, PlanStep[]>()
-  for (const s of steps) {
-    const d = depth.get(s.id) ?? 0
-    if (!layers.has(d)) layers.set(d, [])
-    layers.get(d)!.push(s)
-  }
+  // Journey layout
+  const ordered = orderedStepsByDependency(steps)
 
   const nodes: Node<StepNodeData>[] = []
-  for (const [d, layerSteps] of layers) {
-    layerSteps.forEach((step, i) => {
-      // F-002: use step.node_id as ReactFlow node id
-      nodes.push({
-        id: step.node_id,
-        type: 'stepNode',
-        position: { x: d * H_GAP, y: i * V_GAP },
-        data: {
-          step,
-          displayStatus:
-            statusMap[step.node_id] ?? stepStatusToDisplayStatus(step),
-          label: step.title,
-        },
-      })
+  ordered.forEach((step, index) => {
+    nodes.push({
+      id: step.node_id,
+      type: 'stepNode',
+      position: getJourneyPosition(index, ordered.length),
+      data: {
+        step,
+        displayStatus:
+          statusMap[step.node_id] ?? stepStatusToDisplayStatus(step),
+        label: step.title,
+      },
     })
-  }
+  })
 
   const edges: Edge[] = []
   for (const step of steps) {
@@ -88,6 +132,10 @@ export function buildStepGraph(
           source: sourceNodeId,
           target: step.node_id,
           animated: targetStatus === 'running',
+          type: 'smoothstep',
+          style: {
+            strokeWidth: targetStatus === 'running' ? 2 : 1.2,
+          },
         })
       }
     }

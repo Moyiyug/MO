@@ -20,6 +20,7 @@ import {
   SecondaryNavigation,
 } from '@/components/common/InfoHierarchy'
 import { PageCommandBar } from '@/components/common/PageCommandBar'
+import { PageOrnamentField } from '@/components/common/visual/PageOrnamentField'
 import { QueryState } from '@/components/common/QueryState'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import type { OrnamentVariant } from '@/components/common/visual'
@@ -233,7 +234,9 @@ export function ReportPage() {
   const renderMissingReport = () => {
     if (!task) return null
     return (
-      <div className="mo-page-shell">
+      <div className="relative">
+        <PageOrnamentField scene="report" />
+        <div className="mo-page-content-layer mo-page-shell">
         <StatusGuide
           title={guide.title}
           whatNow={guide.whatNow}
@@ -269,6 +272,7 @@ export function ReportPage() {
           backTo={{ label: CTA_COPY.backToHistory, to: '/history' }}
         />
       </div>
+      </div>
     )
   }
 
@@ -287,7 +291,9 @@ export function ReportPage() {
     >
       {shouldShowGenerate && renderMissingReport()}
       {task && hasReport && report && taskId && (
-        <div className="mo-page-shell">
+        <div className="relative">
+          <PageOrnamentField scene="report" />
+          <div className="mo-page-content-layer mo-page-shell">
           <StatusGuide
             title={guide.title}
             whatNow={guide.whatNow}
@@ -388,6 +394,7 @@ export function ReportPage() {
             ]}
             backTo={{ label: CTA_COPY.backToHistory, to: '/history' }}
           />
+        </div>
         </div>
       )}
     </QueryState>

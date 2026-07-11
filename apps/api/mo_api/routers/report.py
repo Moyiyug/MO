@@ -33,7 +33,7 @@ async def get_report(
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> Report:
-    """只读获取已缓存的报告。（F-013: GET 无副作用）"""
+    """只读获取已缓存的报告。（F-011 / F-019: GET 无副作用）"""
     _get_task_or_404(session, task_id)
     try:
         cached = service.get_cached_report(task_id)
@@ -53,7 +53,7 @@ async def generate_report(
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> Report:
-    """显式触发报告生成。（F-013）"""
+    """显式获取工作流报告并推进审阅。（F-011 / F-019）"""
     _get_task_or_404(session, task_id)
     try:
         return await service.generate_async(task_id)
@@ -96,7 +96,7 @@ async def regenerate_report(
 ) -> Report:
     _get_task_or_404(session, task_id)
     try:
-        return await service.generate_async(task_id)
+        return await service.regenerate_async(task_id)
     except ReportNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

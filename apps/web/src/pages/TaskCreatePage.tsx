@@ -8,7 +8,7 @@ import { useCreateTask, useGeneratePlan } from '@/api/tasks'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import { PageLayout, PrimaryWorkArea } from '@/components/common/InfoHierarchy'
 import { PageCommandBar } from '@/components/common/PageCommandBar'
-import { MetricChip, PageOrnamentFrame, VisualGuideCard } from '@/components/common/visual'
+import { MetricChip, PageOrnamentField, VisualGuideCard } from '@/components/common/visual'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -112,8 +112,9 @@ export function TaskCreatePage() {
   ].filter((item): item is string => Boolean(item))
 
   return (
-    <PageOrnamentFrame preset="task" className="min-h-[calc(100svh-3rem)]">
-    <div className="mo-page-shell max-w-6xl pt-8 lg:pt-12">
+    <div className="relative min-h-[calc(100svh-3rem)]">
+      <PageOrnamentField scene="task-create" />
+      <div className="mo-page-content-layer mo-page-shell max-w-6xl pt-8 lg:pt-12">
       <StatusGuide
         title={guide.title}
         whatNow={guide.whatNow}
@@ -322,6 +323,6 @@ export function TaskCreatePage() {
         </p>
       )}
     </div>
-    </PageOrnamentFrame>
+    </div>
   )
 }

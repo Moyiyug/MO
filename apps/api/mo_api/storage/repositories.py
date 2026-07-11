@@ -8,26 +8,43 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import case, or_, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
 from ..models.enums import OutputLanguage, TaskStatus
+from ..models.execution_control import (
+    ExecutionLease,
+    InterruptKind,
+    InterruptStatus,
+    PendingInterrupt,
+)
 from ..models.evidence import EvidenceItem
 from ..models.events import NodeEvent
 from ..models.plan import Plan
 from ..models.comparison import ComparisonMatrix
 from ..models.reproducibility import ReproducibilityReport
 from ..models.report import Report
+from ..models.report_operation import (
+    ReportGenerationOperation,
+    ReportGenerationStatus,
+)
 from ..models.report_seed import ReportSectionSeed
 from ..models.repo import RepoCard
 from ..models.task import TaskPermissions, TaskResponse
 from .tables import (
     ComparisonTable,
     EvidenceTable,
+    ExecutionLeaseTable,
+    PendingInterruptTable,
     ReproducibilityTable,
     NodeEventTable,
     PlanTable,
     RepoCardTable,
+    ReportGenerationOperationTable,
     ReportSectionSeedTable,
     ReportTable,
     TaskTable,
@@ -77,6 +94,18 @@ class TaskRepository:
         rows = self.session.exec(select(TaskTable.id)).all()
         return len(rows)
 
+    def list_by_statuses(
+        self, statuses: set[TaskStatus]
+    ) -> list[TaskResponse]:
+        if not statuses:
+            return []
+        rows = self.session.exec(
+            select(TaskTable)
+            .where(TaskTable.status.in_([status.value for status in statuses]))
+            .order_by(TaskTable.created_at.asc())
+        ).all()
+        return [_to_response(row) for row in rows]
+
     def get(self, task_id: str) -> TaskResponse | None:
         row = self.session.get(TaskTable, task_id)
         return _to_response(row) if row else None
@@ -119,8 +148,11 @@ class TaskRepository:
         plan_thread_ids = [row.thread_id for row in plan_rows]
 
         table_types = (
+            PendingInterruptTable,
+            ExecutionLeaseTable,
             NodeEventTable,
             ReportTable,
+            ReportGenerationOperationTable,
             ReportSectionSeedTable,
             ComparisonTable,
             ReproducibilityTable,
@@ -259,6 +291,320 @@ class EventRepository:
             .order_by(NodeEventTable.seq.asc())
         ).all()
         return [_row_to_event(r) for r in rows]
+
+
+class ExecutionLeaseConflict(RuntimeError):
+    """A live execution lease is owned by another service instance."""
+
+
+class PendingInterruptConflict(RuntimeError):
+    """A different unresolved interrupt already exists for the task."""
+
+
+class PendingInterruptNotFound(LookupError):
+    """The requested durable interrupt does not exist."""
+
+
+class ReportGenerationConflict(RuntimeError):
+    """Automatic retry could duplicate an ambiguous paid report operation."""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _row_to_execution_lease(row: ExecutionLeaseTable) -> ExecutionLease:
+    return ExecutionLease(
+        task_id=row.task_id,
+        owner_id=row.owner_id,
+        acquired_at=_as_utc(row.acquired_at),
+        heartbeat_at=_as_utc(row.heartbeat_at),
+        expires_at=_as_utc(row.expires_at),
+    )
+
+
+class ExecutionLeaseRepository:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        now: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self.session = session
+        self._now = now
+
+    def get(self, task_id: str) -> ExecutionLease | None:
+        row = self.session.get(ExecutionLeaseTable, task_id)
+        return _row_to_execution_lease(row) if row is not None else None
+
+    def acquire(
+        self,
+        task_id: str,
+        owner_id: str,
+        *,
+        ttl_seconds: int,
+    ) -> ExecutionLease:
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        now = _as_utc(self._now())
+        expires_at = now + timedelta(seconds=ttl_seconds)
+        statement = sqlite_insert(ExecutionLeaseTable).values(
+            task_id=task_id,
+            owner_id=owner_id,
+            acquired_at=now,
+            heartbeat_at=now,
+            expires_at=expires_at,
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=[ExecutionLeaseTable.task_id],
+            set_={
+                "owner_id": owner_id,
+                "acquired_at": case(
+                    (
+                        ExecutionLeaseTable.owner_id == owner_id,
+                        ExecutionLeaseTable.acquired_at,
+                    ),
+                    else_=now,
+                ),
+                "heartbeat_at": now,
+                "expires_at": expires_at,
+            },
+            where=or_(
+                ExecutionLeaseTable.owner_id == owner_id,
+                ExecutionLeaseTable.expires_at <= now,
+            ),
+        )
+        result = self.session.exec(statement)
+        if result.rowcount != 1:
+            self.session.rollback()
+            raise ExecutionLeaseConflict(
+                f"execution lease for task {task_id} is owned by another runner"
+            )
+        self.session.commit()
+        self.session.expire_all()
+        row = self.session.get(ExecutionLeaseTable, task_id)
+        assert row is not None
+        return _row_to_execution_lease(row)
+
+    def renew(
+        self,
+        task_id: str,
+        owner_id: str,
+        *,
+        ttl_seconds: int,
+    ) -> ExecutionLease:
+        row = self.session.get(ExecutionLeaseTable, task_id)
+        if row is None or row.owner_id != owner_id:
+            raise ExecutionLeaseConflict(
+                f"execution lease for task {task_id} is not owned by this runner"
+            )
+        return self.acquire(task_id, owner_id, ttl_seconds=ttl_seconds)
+
+    def reclaim_orphaned(
+        self,
+        task_id: str,
+        owner_id: str,
+        *,
+        ttl_seconds: int,
+    ) -> ExecutionLease:
+        """Acquire an orphan only after its lease expires; never steal live work."""
+        return self.acquire(task_id, owner_id, ttl_seconds=ttl_seconds)
+
+    def release(self, task_id: str, owner_id: str) -> None:
+        row = self.session.get(ExecutionLeaseTable, task_id)
+        if row is None:
+            return
+        if row.owner_id != owner_id:
+            raise ExecutionLeaseConflict(
+                f"execution lease for task {task_id} is not owned by this runner"
+            )
+        self.session.delete(row)
+        self.session.commit()
+
+
+def _row_to_pending_interrupt(row: PendingInterruptTable) -> PendingInterrupt:
+    return PendingInterrupt(
+        id=row.id,
+        task_id=row.task_id,
+        node=row.node,
+        kind=InterruptKind(row.kind),
+        status=InterruptStatus(row.status),
+        reason=row.reason,
+        required_action=row.required_action,
+        risk=row.risk,
+        idempotency_key=row.idempotency_key,
+        created_at=_as_utc(row.created_at),
+        resolved_at=_as_utc(row.resolved_at) if row.resolved_at else None,
+    )
+
+
+class PendingInterruptRepository:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        now: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self.session = session
+        self._now = now
+
+    def get_active(self, task_id: str) -> PendingInterrupt | None:
+        row = self.session.exec(
+            select(PendingInterruptTable)
+            .where(PendingInterruptTable.task_id == task_id)
+            .where(PendingInterruptTable.status != InterruptStatus.RESOLVED.value)
+            .order_by(PendingInterruptTable.created_at.desc())
+        ).first()
+        return _row_to_pending_interrupt(row) if row is not None else None
+
+    def get_by_id(self, interrupt_id: str) -> PendingInterrupt | None:
+        row = self.session.get(PendingInterruptTable, interrupt_id)
+        return _row_to_pending_interrupt(row) if row is not None else None
+
+    def request(
+        self,
+        *,
+        task_id: str,
+        node: str,
+        kind: InterruptKind,
+        reason: str,
+        required_action: str,
+        risk: str,
+        idempotency_key: str,
+        status: InterruptStatus = InterruptStatus.REQUESTED,
+    ) -> PendingInterrupt:
+        existing = self.session.exec(
+            select(PendingInterruptTable).where(
+                PendingInterruptTable.idempotency_key == idempotency_key
+            )
+        ).first()
+        if existing is not None:
+            return _row_to_pending_interrupt(existing)
+
+        active = self.get_active(task_id)
+        if active is not None:
+            raise PendingInterruptConflict(
+                f"task {task_id} already has an unresolved interrupt"
+            )
+
+        row = PendingInterruptTable(
+            id=uuid.uuid4().hex,
+            task_id=task_id,
+            node=node,
+            kind=kind.value,
+            status=status.value,
+            reason=reason,
+            required_action=required_action,
+            risk=risk,
+            idempotency_key=idempotency_key,
+            created_at=_as_utc(self._now()),
+        )
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _row_to_pending_interrupt(row)
+
+    def mark_waiting(self, interrupt_id: str) -> PendingInterrupt:
+        row = self.session.get(PendingInterruptTable, interrupt_id)
+        if row is None:
+            raise PendingInterruptNotFound(interrupt_id)
+        if row.status != InterruptStatus.RESOLVED.value:
+            row.status = InterruptStatus.WAITING_USER.value
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+        return _row_to_pending_interrupt(row)
+
+    def mark_resume_pending(self, interrupt_id: str) -> PendingInterrupt:
+        row = self.session.get(PendingInterruptTable, interrupt_id)
+        if row is None:
+            raise PendingInterruptNotFound(interrupt_id)
+        if row.status != InterruptStatus.RESOLVED.value:
+            row.status = InterruptStatus.RESUME_PENDING.value
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+        return _row_to_pending_interrupt(row)
+
+    def decide_step(
+        self,
+        interrupt_id: str,
+        *,
+        approved: bool,
+    ) -> PendingInterrupt:
+        """Atomically choose approve or reject exactly once for a waiting step.
+
+        Rejection and the task FAILED transition share the same transaction so
+        a crash cannot turn an already-rejected side effect back into runnable
+        work during startup reconciliation.
+        """
+        target_status = (
+            InterruptStatus.RESUME_PENDING
+            if approved
+            else InterruptStatus.RESOLVED
+        )
+        now = _as_utc(self._now())
+        result = self.session.exec(
+            update(PendingInterruptTable)
+            .where(PendingInterruptTable.id == interrupt_id)
+            .where(
+                PendingInterruptTable.kind
+                == InterruptKind.STEP_APPROVAL.value
+            )
+            .where(
+                PendingInterruptTable.status
+                == InterruptStatus.WAITING_USER.value
+            )
+            .values(
+                status=target_status.value,
+                resolved_at=None if approved else now,
+            )
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            raise PendingInterruptConflict(
+                f"interrupt {interrupt_id} already has a durable decision"
+            )
+
+        row = self.session.get(PendingInterruptTable, interrupt_id)
+        assert row is not None
+        task = self.session.get(TaskTable, row.task_id)
+        if task is None or task.status != TaskStatus.EXECUTING.value:
+            self.session.rollback()
+            raise PendingInterruptConflict(
+                f"task {row.task_id} is no longer executing"
+            )
+        if not approved:
+            task.status = TaskStatus.FAILED.value
+            self.session.add(task)
+
+        self.session.commit()
+        self.session.expire_all()
+        decided = self.session.get(PendingInterruptTable, interrupt_id)
+        assert decided is not None
+        return _row_to_pending_interrupt(decided)
+
+    def resolve(self, task_id: str, idempotency_key: str) -> PendingInterrupt:
+        row = self.session.exec(
+            select(PendingInterruptTable)
+            .where(PendingInterruptTable.task_id == task_id)
+            .where(PendingInterruptTable.idempotency_key == idempotency_key)
+        ).first()
+        if row is None:
+            raise PendingInterruptNotFound(idempotency_key)
+        if row.status != InterruptStatus.RESOLVED.value:
+            row.status = InterruptStatus.RESOLVED.value
+            row.resolved_at = _as_utc(self._now())
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+        return _row_to_pending_interrupt(row)
 
 
 def _row_to_repo_card(row: RepoCardTable) -> RepoCard:
@@ -412,6 +758,170 @@ class ReportRepository:
             return _row_to_report(row)
         self.session.refresh(existing)
         return _row_to_report(existing)
+
+
+def _row_to_report_generation_operation(
+    row: ReportGenerationOperationTable,
+) -> ReportGenerationOperation:
+    return ReportGenerationOperation(
+        operation_key=row.operation_key,
+        task_id=row.task_id,
+        owner_id=row.owner_id,
+        status=ReportGenerationStatus(row.status),
+        started_at=_as_utc(row.started_at),
+        completed_at=_as_utc(row.completed_at) if row.completed_at else None,
+        report_id=row.report_id,
+        error_summary=row.error_summary,
+    )
+
+
+class ReportGenerationOperationRepository:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        now: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self.session = session
+        self._now = now
+
+    def get(self, operation_key: str) -> ReportGenerationOperation | None:
+        row = self.session.get(ReportGenerationOperationTable, operation_key)
+        return _row_to_report_generation_operation(row) if row else None
+
+    def claim(
+        self,
+        task_id: str,
+        operation_key: str,
+        owner_id: str,
+    ) -> ReportGenerationOperation:
+        now = _as_utc(self._now())
+        result = self.session.exec(
+            sqlite_insert(ReportGenerationOperationTable)
+            .values(
+                operation_key=operation_key,
+                task_id=task_id,
+                owner_id=owner_id,
+                status=ReportGenerationStatus.RUNNING.value,
+                started_at=now,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[ReportGenerationOperationTable.operation_key]
+            )
+        )
+        self.session.commit()
+        self.session.expire_all()
+        row = self.session.get(ReportGenerationOperationTable, operation_key)
+        assert row is not None
+        operation = _row_to_report_generation_operation(row)
+        if result.rowcount == 1:
+            return operation
+        if operation.status is ReportGenerationStatus.COMPLETED:
+            return operation
+        raise ReportGenerationConflict(
+            "report generation has an ambiguous prior attempt; manual recovery "
+            "is required before another paid model call"
+        )
+
+    def complete(
+        self,
+        operation_key: str,
+        owner_id: str,
+        *,
+        report_id: str,
+    ) -> ReportGenerationOperation:
+        now = _as_utc(self._now())
+        result = self.session.exec(
+            update(ReportGenerationOperationTable)
+            .where(
+                ReportGenerationOperationTable.operation_key == operation_key
+            )
+            .where(ReportGenerationOperationTable.owner_id == owner_id)
+            .where(
+                ReportGenerationOperationTable.status
+                == ReportGenerationStatus.RUNNING.value
+            )
+            .values(
+                status=ReportGenerationStatus.COMPLETED.value,
+                completed_at=now,
+                report_id=report_id,
+                error_summary=None,
+            )
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            existing = self.get(operation_key)
+            if (
+                existing is not None
+                and existing.status is ReportGenerationStatus.COMPLETED
+                and existing.report_id == report_id
+            ):
+                return existing
+            raise ReportGenerationConflict(
+                f"report generation operation {operation_key} changed owner or state"
+            )
+        self.session.commit()
+        self.session.expire_all()
+        completed = self.session.get(
+            ReportGenerationOperationTable,
+            operation_key,
+        )
+        assert completed is not None
+        return _row_to_report_generation_operation(completed)
+
+    def mark_needs_review(
+        self,
+        operation_key: str,
+        owner_id: str,
+        error_summary: str,
+    ) -> ReportGenerationOperation:
+        result = self.session.exec(
+            update(ReportGenerationOperationTable)
+            .where(
+                ReportGenerationOperationTable.operation_key == operation_key
+            )
+            .where(ReportGenerationOperationTable.owner_id == owner_id)
+            .where(
+                ReportGenerationOperationTable.status
+                == ReportGenerationStatus.RUNNING.value
+            )
+            .values(
+                status=ReportGenerationStatus.NEEDS_REVIEW.value,
+                error_summary=error_summary[:500],
+            )
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            raise ReportGenerationConflict(
+                f"report generation operation {operation_key} changed owner or state"
+            )
+        self.session.commit()
+        self.session.expire_all()
+        row = self.session.get(ReportGenerationOperationTable, operation_key)
+        assert row is not None
+        return _row_to_report_generation_operation(row)
+
+    def reconcile_completed(
+        self,
+        operation_key: str,
+        *,
+        report_id: str,
+    ) -> ReportGenerationOperation | None:
+        row = self.session.get(ReportGenerationOperationTable, operation_key)
+        if row is None:
+            return None
+        if (
+            row.status != ReportGenerationStatus.COMPLETED.value
+            or row.report_id != report_id
+        ):
+            row.status = ReportGenerationStatus.COMPLETED.value
+            row.completed_at = _as_utc(self._now())
+            row.report_id = report_id
+            row.error_summary = None
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+        return _row_to_report_generation_operation(row)
 
 
 def _row_to_report_seed(row: ReportSectionSeedTable) -> ReportSectionSeed:

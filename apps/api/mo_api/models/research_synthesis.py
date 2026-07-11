@@ -1,6 +1,6 @@
 """ResearchSynthesis / ResearchQuality / PaperQAAnswerRecord 模型。
 
-PRD F4 / F8：研究综合层与质量评分模型。
+PRD F-019 / F-020：研究综合层与质量评分模型。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 
 class PaperQAAnswerRecord(BaseModel):
-    """单次 PaperQA 多问题查询的回答记录（PRD F1 / F2）。"""
+    """单次 PaperQA 多问题查询的回答记录（PRD F-006 / F-009）。"""
 
     question: str
     answer: str = ""
@@ -22,7 +22,7 @@ class PaperQAAnswerRecord(BaseModel):
 
 
 class ResearchSynthesis(BaseModel):
-    """研究综合结果（PRD F4）。
+    """研究综合结果（PRD F-019）。
 
     聚合 PaperQA、Web、RepoCard、Comparison、Reproducibility 的材料，
     提炼 thesis、insights、tradeoffs、uncertainty、next questions。
@@ -38,7 +38,7 @@ class ResearchSynthesis(BaseModel):
 
 
 class ResearchQuality(BaseModel):
-    """研究质量评分（PRD F8）。
+    """研究质量评分（PRD F-020）。
 
     基于确定性规则，不依赖 LLM。
     """

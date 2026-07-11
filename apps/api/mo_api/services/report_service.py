@@ -45,6 +45,8 @@ from ..storage.repositories import (
     EvidenceRepository,
     PlanRepository,
     ReproducibilityRepository,
+    ReportGenerationConflict,
+    ReportGenerationOperationRepository,
     ReportRepository,
     RepoCardRepository,
     TaskRepository,
@@ -85,6 +87,8 @@ class ReportService:
         self.repo_card_repo = RepoCardRepository(session)
         self.evidence_repo = EvidenceRepository(session)
         self.report_repo = ReportRepository(session)
+        self.report_operation_repo = ReportGenerationOperationRepository(session)
+        self._generation_owner_id = uuid.uuid4().hex
         self.comparison_repo = ComparisonRepository(session)
         self.repro_repo = ReproducibilityRepository(session)
 
@@ -142,9 +146,23 @@ class ReportService:
             self._advance_to_review(task_id, task.status)
 
     async def generate_async(
-        self, task_id: str, *, advance_status: bool = True
+        self,
+        task_id: str,
+        *,
+        advance_status: bool = True,
+        force: bool = False,
+        _allow_executing: bool = False,
     ) -> Report:
-        task = self._require_reportable_task(task_id)
+        task = self._require_reportable_task(
+            task_id,
+            allow_executing=_allow_executing,
+        )
+        if not force:
+            cached = self.report_repo.get_by_task(task_id)
+            if cached is not None:
+                if advance_status:
+                    self._advance_to_review(task_id, task.status)
+                return cached
 
         # v2: 聚合上下文
         context = ReportContextService(self.session).build(task_id)
@@ -161,7 +179,7 @@ class ReportService:
 
         pending_warnings: list[str] = []
 
-        # 研究综合（PRD F4 / F8）
+        # 研究综合（PRD F-019 / F-020）
         synthesis = None
         quality = None
         synthesis_warnings: list[str] = []
@@ -338,6 +356,57 @@ class ReportService:
             self._advance_to_review(task_id, task.status)
         return saved
 
+    async def generate_for_workflow(self, task_id: str) -> Report:
+        """Generate once inside the workflow without ambiguous paid retries."""
+        latest_plan = self.plan_repo.get_latest_row(task_id)
+        plan_version = latest_plan.version if latest_plan is not None else 0
+        operation_key = f"{task_id}:workflow:v2:plan:{plan_version}"
+        cached = self.report_repo.get_by_task(task_id)
+        if cached is not None:
+            self.report_operation_repo.reconcile_completed(
+                operation_key,
+                report_id=cached.id,
+            )
+            return cached
+
+        operation = self.report_operation_repo.claim(
+            task_id,
+            operation_key,
+            self._generation_owner_id,
+        )
+        if operation.report_id is not None:
+            cached = self.report_repo.get_by_task(task_id)
+            if cached is not None and cached.id == operation.report_id:
+                return cached
+            raise ReportGenerationConflict(
+                "completed report operation has no matching persisted report"
+            )
+
+        try:
+            report = await self.generate_async(
+                task_id,
+                advance_status=False,
+                _allow_executing=True,
+            )
+        except Exception as exc:
+            self.session.rollback()
+            self.report_operation_repo.mark_needs_review(
+                operation_key,
+                self._generation_owner_id,
+                f"{type(exc).__name__}: {str(exc)[:400]}",
+            )
+            raise
+        self.report_operation_repo.complete(
+            operation_key,
+            self._generation_owner_id,
+            report_id=report.id,
+        )
+        return report
+
+    async def regenerate_async(self, task_id: str) -> Report:
+        """显式重建报告并保留现有状态机语义。"""
+        return await self.generate_async(task_id, force=True)
+
     def confirm_report(self, task_id: str) -> TaskStatus:
         task = self.task_repo.get(task_id)
         if task is None:
@@ -356,7 +425,12 @@ class ReportService:
             ensure_transition(current, TaskStatus.REVIEW_REQUIRED)
             self.task_repo.update_status(task_id, TaskStatus.REVIEW_REQUIRED)
 
-    def _require_reportable_task(self, task_id: str) -> TaskResponse:
+    def _require_reportable_task(
+        self,
+        task_id: str,
+        *,
+        allow_executing: bool = False,
+    ) -> TaskResponse:
         task = self.task_repo.get(task_id)
         if task is None:
             raise ValueError("task not found")
@@ -365,6 +439,8 @@ class ReportService:
             TaskStatus.REVIEW_REQUIRED,
             TaskStatus.DONE,
         }
+        if allow_executing:
+            allowed.add(TaskStatus.EXECUTING)
         if task.status not in allowed:
             raise ReportNotReadyError(
                 f"task status {task.status.value} is not reportable"
@@ -699,7 +775,7 @@ class ReportService:
             lines.append(f"**模板：** {task.template}")
 
         # 用户输入的目标是确定性事实（来源 TaskTable）
-        # F-014: 使用 find_or_create 防止重复生成证据
+        # F-009: 使用 find_or_create 防止重复生成证据
         existing_bg = self.evidence_repo.find_by_locator(
             task.task_id, f"task:{task.task_id}", "task.goal"
         )
@@ -793,7 +869,7 @@ class ReportService:
         lines: list[str] = [f"**权限配置：**\n{perm_text}\n", "**已确认边界：**"]
         claims = []
         for b in boundaries:
-            # F-014: 使用 find_or_create 防止重复生成证据
+            # F-009: 使用 find_or_create 防止重复生成证据
             existing_ev = self.evidence_repo.find_by_locator(
                 task.task_id,
                 f"plan:{plan.id}" if plan else f"task:{task.task_id}",

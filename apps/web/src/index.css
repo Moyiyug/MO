@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@plugin "@tailwindcss/typography";
 
 @theme inline {
   --color-background: var(--background);
@@ -358,6 +359,29 @@
     min-width: 0;
   }
 
+  /* ─── Page Ornament Field (PRD V2) ────────────────────────────── */
+
+  .mo-page-ornament-field {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .mo-page-content-layer {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* ─── ReactFlow transparent backdrop support ─────────────────── */
+
+  .mo-flow-container .react-flow__viewport,
+  .mo-flow-container .react-flow__renderer,
+  .mo-flow-container .react-flow__pane {
+    background: transparent;
+  }
+
   /* ─── Ornament Motion Classes ──────────────────────────────────── */
 
   .mo-ornament-float {
@@ -378,6 +402,14 @@
     stroke-dasharray: 280;
     stroke-dashoffset: 280;
     animation: mo-ornament-draw 3.6s ease-in-out infinite;
+  }
+
+  .mo-ornament-orbit {
+    animation: mo-ornament-orbit 8s linear infinite;
+  }
+
+  .mo-ornament-settle {
+    animation: mo-ornament-settle 420ms ease-out both;
   }
 
   @media (max-width: 640px) {
@@ -483,5 +515,34 @@
   100% {
     stroke-dashoffset: -280;
     opacity: 0.18;
+  }
+}
+
+@keyframes mo-ornament-orbit {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(6px, -4px, 0) rotate(90deg);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) rotate(180deg);
+  }
+  75% {
+    transform: translate3d(-6px, -4px, 0) rotate(270deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(360deg);
+  }
+}
+
+@keyframes mo-ornament-settle {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }

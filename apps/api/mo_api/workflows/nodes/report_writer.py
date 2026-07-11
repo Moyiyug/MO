@@ -1,8 +1,4 @@
-"""report_writer 节点：轻量占位节点（F-006）。
-
-真正的报告生成在 ExecutionService._complete_task() 中异步后台完成。
-本节点仅发布完成事件，结束执行图。
-"""
+"""report_writer 节点：在执行图内生成并持久化报告（F-019）。"""
 
 from __future__ import annotations
 
@@ -11,6 +7,7 @@ import logging
 from sqlmodel import Session
 
 from ...models.enums import NodeStatus
+from ...services.report_service import ReportService
 from ...services.report_seed_service import ReportSeedService
 from ...storage import db
 from ...storage.repositories import EventRepository
@@ -64,4 +61,9 @@ async def report_writer(state: MOState) -> MOState:
             )
     except Exception as exc:
         logger.warning("execution_summary seed write failed: %s", exc)
-    return {}
+
+    # 报告生成是本节点的真实职责。异常必须向上传播，使执行任务失败，
+    # 不能在没有报告产物时提前进入 REPORT_DRAFT。
+    with Session(db.get_engine()) as session:
+        report = await ReportService(session).generate_for_workflow(task_id)
+    return {"report_id": report.id}

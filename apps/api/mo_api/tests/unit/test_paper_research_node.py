@@ -1,4 +1,4 @@
-"""paper_research 节点单元测试（PRD F1 / F2 / F3）。
+"""paper_research 节点单元测试（PRD F-006 / F-009）。
 
 覆盖：
 - _build_deep_research_questions 返回 4 个深度问题

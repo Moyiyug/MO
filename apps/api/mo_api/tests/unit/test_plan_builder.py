@@ -75,6 +75,7 @@ def test_report_writer_requires_approval() -> None:
         s for s in plan.proposed_steps if s.tool is PlanStepTool.REPORT_WRITER
     )
     assert report_step.requires_approval is True
+    assert report_step.user_editable is False
 
 
 def test_clarification_answer_removes_required_question() -> None:

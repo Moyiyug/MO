@@ -1,7 +1,7 @@
 """报告章节与全文润色服务。
 
 润色层只负责表达编辑，不拥有 claim/evidence/score/ranking 的事实控制权。
-Phase 3（PRD F5/F7）：深度研究报告叙事结构、安全 fallback、禁词校验。
+Phase 3（PRD F-019/F-020）：深度研究报告叙事结构、安全 fallback、禁词校验。
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ def has_required_report_sections(markdown: str) -> bool:
 
 
 def validate_deep_research_markdown(markdown: str) -> list[str]:
-    """深度研究报告校验（PRD F5）：返回错误列表，空列表表示通过。"""
+    """深度研究报告校验（PRD F-020）：返回错误列表，空列表表示通过。"""
     errors: list[str] = []
     text = (markdown or "").strip()
     if not text.startswith("#"):
@@ -135,7 +135,7 @@ def build_safe_deep_research_fallback(
     quality: ResearchQuality | None,
     pending_warnings: list[str],
 ) -> str:
-    """构建安全降级深度研究报告（PRD F7）。"""
+    """构建安全降级深度研究报告（PRD F-019）。"""
     thesis = (
         synthesis.thesis
         if synthesis and synthesis.thesis

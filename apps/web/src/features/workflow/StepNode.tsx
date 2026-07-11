@@ -48,12 +48,22 @@ function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
         tone="amber"
         size="sm"
       />
+    ) : displayStatus === 'completed' ? (
+      <OrnamentLayer
+        variant="completion-bloom"
+        motion="settle"
+        density="medium"
+        tone="green"
+        size="sm"
+      />
     ) : null
 
   return (
     <div
       className={cn(
-        'mo-ornament-host mo-blueprint-panel min-w-[200px] max-w-[240px] rounded-lg border-2 px-3 py-2 shadow-sm',
+        'mo-ornament-host mo-blueprint-panel min-w-[200px] max-w-[240px] rounded-lg border-2 px-3 py-2 shadow-sm transition-transform duration-200',
+        displayStatus === 'running' && 'scale-[1.02] shadow-blue-200/60',
+        displayStatus === 'completed' && 'bg-emerald-50/35',
         NODE_STYLE[displayStatus],
       )}
     >

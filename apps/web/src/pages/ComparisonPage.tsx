@@ -6,6 +6,7 @@ import { useComparison, useRecomputeWeights } from '@/api/comparison'
 import { useEvidence } from '@/api/evidence'
 import { useTask } from '@/api/tasks'
 import { ClaimLabel } from '@/components/common/ClaimLabel'
+import { PageOrnamentField } from '@/components/common/visual/PageOrnamentField'
 import { QueryState } from '@/components/common/QueryState'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import {
@@ -110,7 +111,9 @@ export function ComparisonPage() {
       emptyAction={{ label: '查看执行进度', href: `/tasks/${taskId}/workflow` }}
     >
       {matrix && (
-        <div className="mo-page-shell">
+        <div className="relative">
+          <PageOrnamentField scene="comparison" />
+          <div className="mo-page-content-layer mo-page-shell">
           <StatusGuide
             title={guide.title}
             whatNow={guide.whatNow}
@@ -358,6 +361,7 @@ export function ComparisonPage() {
             ]}
             backTo={{ label: CTA_COPY.backToHistory, href: '/history' }}
           />
+        </div>
         </div>
       )}
     </QueryState>
