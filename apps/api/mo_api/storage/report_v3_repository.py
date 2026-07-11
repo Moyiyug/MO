@@ -119,6 +119,16 @@ class ReportSnapshotRepository:
         ).all()
         return [_row_to_snapshot(row) for row in rows]
 
+    def confirm(self, snapshot_id: str, *, confirmed_at: datetime) -> ReportSnapshot:
+        row = self.session.get(ReportSnapshotTable, snapshot_id)
+        if row is None:
+            raise SnapshotVersionConflict(snapshot_id)
+        row.status = "confirmed"
+        row.confirmed_at = confirmed_at
+        self.session.add(row)
+        self.session.flush()
+        return _row_to_snapshot(row)
+
 
 class ReportQualityEvaluationRepository:
     def __init__(self, session: Session) -> None:
@@ -198,6 +208,32 @@ class ReportFeedbackRepository:
             .order_by(ReportFeedbackTable.created_at.desc())
         ).all()
         return [ReportFeedback.model_validate(row.feedback_data) for row in rows]
+
+    def mark_applied(
+        self,
+        task_id: str,
+        key: str,
+        *,
+        artifact_version: int | None,
+        snapshot_version: int,
+    ) -> ReportFeedback:
+        row = self.session.exec(
+            select(ReportFeedbackTable)
+            .where(ReportFeedbackTable.task_id == task_id)
+            .where(ReportFeedbackTable.idempotency_key == key)
+        ).first()
+        if row is None:
+            raise FeedbackIdempotencyConflict(key)
+        feedback = ReportFeedback.model_validate(row.feedback_data).model_copy(
+            update={
+                "applied_artifact_version": artifact_version,
+                "applied_snapshot_version": snapshot_version,
+            }
+        )
+        row.feedback_data = feedback.model_dump(mode="json")
+        self.session.add(row)
+        self.session.flush()
+        return feedback
 
 
 def _row_to_operation(row: ResearchGenerationOperationTable) -> ResearchGenerationOperation:

@@ -45,6 +45,7 @@ from .routers import (
 from .services.demo_service import DemoService
 from .services.event_bus import get_event_bus
 from .services.execution_service import get_execution_service
+from .services.report_v3_regeneration import ReportV3Error
 from .storage.db import init_db
 
 logger = logging.getLogger("mo_api")
@@ -104,6 +105,16 @@ def create_app() -> FastAPI:
                 {"error": "validation_error", "detail": exc.errors()}
             ),
         )
+
+    @app.exception_handler(ReportV3Error)
+    async def _report_v3_error_handler(request: Request, exc: ReportV3Error):
+        content: dict[str, object] = {
+            "error": exc.code,
+            "detail": exc.message,
+        }
+        if exc.issue_codes:
+            content["issue_codes"] = exc.issue_codes
+        return JSONResponse(status_code=exc.status_code, content=content)
 
     @app.exception_handler(Exception)
     async def _unhandled_handler(request: Request, exc: Exception):

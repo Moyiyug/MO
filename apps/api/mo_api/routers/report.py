@@ -9,12 +9,15 @@ from sqlmodel import Session
 from ..models.enums import TaskStatus
 from ..models.report import Report
 from ..models.report_v3 import (
+    ConfirmReportRequest,
+    RegenerateSectionRequest,
     ReportQualityEvaluation,
     ReportSnapshot,
     ReportSnapshotSummary,
 )
 from ..models.task import TaskResponse
 from ..services.report_service import ReportNotReadyError, ReportService
+from ..services.report_v3_regeneration import ResearchReportRegenerationService
 from ..storage.db import get_session
 from ..storage.repositories import TaskRepository
 from ..storage.report_v3_repository import (
@@ -161,15 +164,35 @@ async def regenerate_report(
         ) from exc
 
 
+@router.post(
+    "/{task_id}/report/sections/{section_key}/regenerate",
+    response_model=ReportSnapshot,
+)
+async def regenerate_report_section(
+    task_id: str,
+    section_key: str,
+    payload: RegenerateSectionRequest,
+    session: Session = Depends(get_session),
+) -> ReportSnapshot:
+    _get_task_or_404(session, task_id)
+    return await ResearchReportRegenerationService(session).regenerate_section(
+        task_id, section_key, payload
+    )
+
+
 @router.post("/{task_id}/confirm-report")
 def confirm_report(
     task_id: str,
+    payload: ConfirmReportRequest | None = None,
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> dict[str, str]:
     _get_task_or_404(session, task_id)
     try:
-        new_status = service.confirm_report(task_id)
+        new_status = service.confirm_report(
+            task_id,
+            snapshot_version=payload.snapshot_version if payload else None,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

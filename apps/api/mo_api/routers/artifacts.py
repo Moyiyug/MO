@@ -9,11 +9,14 @@ from ..models.report_v3 import (
     ArtifactDifference,
     ArtifactSummary,
     ArtifactVersionDiffResponse,
+    RegenerateArtifactRequest,
+    ReportSnapshot,
 )
 from ..models.research_artifact import ArtifactType, ResearchArtifact
 from ..storage.db import get_session
 from ..storage.repositories import TaskRepository
 from ..storage.research_artifact_repository import ResearchArtifactRepository
+from ..services.report_v3_regeneration import ResearchReportRegenerationService
 
 
 router = APIRouter(prefix="/api/tasks", tags=["artifacts"])
@@ -153,3 +156,19 @@ def get_artifact(
     if artifact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="artifact not found")
     return artifact
+
+
+@router.post(
+    "/{task_id}/artifacts/{artifact_type}/regenerate",
+    response_model=ReportSnapshot,
+)
+async def regenerate_artifact(
+    task_id: str,
+    artifact_type: ArtifactType,
+    payload: RegenerateArtifactRequest,
+    session: Session = Depends(get_session),
+) -> ReportSnapshot:
+    _require_task(session, task_id)
+    return await ResearchReportRegenerationService(session).regenerate_artifact(
+        task_id, artifact_type, payload
+    )

@@ -317,6 +317,19 @@ class ArtifactBuilderRegistry:
     def build_all(self, request: ArtifactBuildRequest) -> dict[ArtifactType, ArtifactCandidate]:
         return {artifact_type: self.builders[artifact_type](request) for artifact_type in BUILD_ORDER}
 
+    def build_one(
+        self, artifact_type: ArtifactType, request: ArtifactBuildRequest,
+    ) -> ArtifactCandidate:
+        return self.builders[artifact_type](request)
+
+    async def build_one_enhanced(
+        self, artifact_type: ArtifactType, request: ArtifactBuildRequest,
+    ) -> ArtifactCandidate:
+        candidate = self.build_one(artifact_type, request)
+        if self.enhancer is None:
+            return candidate
+        return await self._enhance_candidate(artifact_type, candidate, request)
+
     async def build_all_enhanced(
         self, request: ArtifactBuildRequest,
     ) -> dict[ArtifactType, ArtifactCandidate]:
@@ -325,20 +338,31 @@ class ArtifactBuilderRegistry:
             return deterministic
         result: dict[ArtifactType, ArtifactCandidate] = {}
         for artifact_type, candidate in deterministic.items():
-            try:
-                enhanced = await self.enhancer.enhance(
-                    candidate, output_language=request.context.task.output_language.value,
-                )
-                validated = ArtifactCandidate.model_validate(enhanced.model_dump(mode="python"))
-                if validated.task_id != candidate.task_id or validated.artifact_type is not artifact_type:
-                    raise ValueError("enhancer changed artifact identity")
-                validated.provenance = validated.provenance.model_copy(
-                    update={"authoring_source": AuthoringSource.MODEL_ENHANCED}
-                )
-                result[artifact_type] = ArtifactCandidate.model_validate(validated.model_dump(mode="python"))
-            except Exception as exc:
-                summary = sanitize_generation_error_summary(str(exc))
-                fallback = candidate.model_copy(deep=True)
-                fallback.provenance.warnings.append(f"model enhancement failed: {summary}")
-                result[artifact_type] = fallback
+            result[artifact_type] = await self._enhance_candidate(
+                artifact_type, candidate, request
+            )
         return result
+
+    async def _enhance_candidate(
+        self,
+        artifact_type: ArtifactType,
+        candidate: ArtifactCandidate,
+        request: ArtifactBuildRequest,
+    ) -> ArtifactCandidate:
+        assert self.enhancer is not None
+        try:
+            enhanced = await self.enhancer.enhance(
+                candidate, output_language=request.context.task.output_language.value,
+            )
+            validated = ArtifactCandidate.model_validate(enhanced.model_dump(mode="python"))
+            if validated.task_id != candidate.task_id or validated.artifact_type is not artifact_type:
+                raise ValueError("enhancer changed artifact identity")
+            validated.provenance = validated.provenance.model_copy(
+                update={"authoring_source": AuthoringSource.MODEL_ENHANCED}
+            )
+            return ArtifactCandidate.model_validate(validated.model_dump(mode="python"))
+        except Exception as exc:
+            summary = sanitize_generation_error_summary(str(exc))
+            fallback = candidate.model_copy(deep=True)
+            fallback.provenance.warnings.append(f"model enhancement failed: {summary}")
+            return fallback

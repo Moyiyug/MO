@@ -1,0 +1,340 @@
+"""Feedback-first targeted and full Report V3 regeneration."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlmodel import Session
+
+from ..models.report_v3 import (
+    RegenerateArtifactRequest,
+    ReportFeedback,
+    ReportSnapshot,
+    ReportSnapshotStatus,
+)
+from ..models.research_artifact import ArtifactType, AuthoringSource
+from ..models.research_generation import GenerationOperationStatus, ResearchGenerationOperation
+from ..storage.report_v3_repository import (
+    FeedbackIdempotencyConflict,
+    GenerationOperationAmbiguous,
+    ReportFeedbackRepository,
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+    ResearchGenerationOperationRepository,
+    SnapshotVersionConflict,
+)
+from ..storage.research_artifact_repository import (
+    ArtifactCandidate,
+    ArtifactVersionConflict,
+    ResearchArtifactRepository,
+)
+from .artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry, BUILD_ORDER
+from .report_context import ReportContextService, source_fingerprint
+from .report_v3_renderer import ReportNarrativeRenderer, SECTION_ARTIFACT_OWNER
+from .research_quality import ReportQualityGate
+
+
+class ReportV3Error(RuntimeError):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 409,
+        issue_codes: list[str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.issue_codes = issue_codes or []
+
+
+_FULL_REGENERATION_TERMS = (
+    "research question", "scope", "source set", "sources", "constraint",
+    "研究问题", "范围", "来源", "约束",
+)
+
+
+class ResearchReportRegenerationService:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        builder_registry=None,
+        renderer: ReportNarrativeRenderer | None = None,
+        quality_gate: ReportQualityGate | None = None,
+        owner_id: str | None = None,
+    ) -> None:
+        self.session = session
+        self.builder_registry = builder_registry or ArtifactBuilderRegistry.deterministic()
+        self.renderer = renderer or ReportNarrativeRenderer()
+        self.quality_gate = quality_gate or ReportQualityGate("deterministic-v1")
+        self.owner_id = owner_id or uuid.uuid4().hex
+
+    async def regenerate_artifact(
+        self,
+        task_id: str,
+        artifact_type: ArtifactType,
+        request: RegenerateArtifactRequest,
+        *,
+        target_kind: str = "artifact",
+        target_key: str | None = None,
+    ) -> ReportSnapshot:
+        target_key = target_key or artifact_type.value
+        reused = self._reuse_feedback(
+            task_id, target_kind, target_key, request
+        )
+        if reused is not None:
+            return reused
+        artifact_repo = ResearchArtifactRepository(self.session)
+        latest = artifact_repo.get_latest(task_id, artifact_type)
+        if latest is None:
+            raise ReportV3Error(
+                "ARTIFACT_NOT_FOUND", "target artifact not found", status_code=404
+            )
+        if latest.version != request.base_version:
+            raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale")
+        normalized_feedback = request.feedback.lower()
+        if (
+            artifact_type is ArtifactType.RESEARCH_BRIEF
+            and any(term in normalized_feedback for term in _FULL_REGENERATION_TERMS)
+        ):
+            raise ReportV3Error(
+                "FULL_REGENERATION_REQUIRED",
+                "feedback changes a root research input",
+            )
+        return await self._regenerate(
+            task_id=task_id,
+            target_types=(artifact_type,),
+            request=request,
+            target_kind=target_kind,
+            target_key=target_key,
+            expected_versions={artifact_type: latest.version},
+        )
+
+    async def regenerate_section(
+        self,
+        task_id: str,
+        section_key: str,
+        request: RegenerateArtifactRequest,
+    ) -> ReportSnapshot:
+        artifact_type = SECTION_ARTIFACT_OWNER.get(section_key)
+        if artifact_type is None:
+            raise ReportV3Error(
+                "ARTIFACT_NOT_FOUND", "section owner not found", status_code=404
+            )
+        return await self.regenerate_artifact(
+            task_id,
+            artifact_type,
+            request,
+            target_kind="section",
+            target_key=section_key,
+        )
+
+    async def regenerate_full(self, task_id: str) -> ReportSnapshot:
+        artifacts = ResearchArtifactRepository(self.session).list_latest_set(task_id)
+        if set(artifacts) != set(ArtifactType):
+            raise ReportV3Error("ARTIFACT_NOT_FOUND", "complete artifact set not found", status_code=404)
+        latest_snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if latest_snapshot is None:
+            raise ReportV3Error(
+                "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
+            )
+        request = RegenerateArtifactRequest(
+            base_version=latest_snapshot.version,
+            feedback="Regenerate the full report from the current research context.",
+            idempotency_key=f"full-{uuid.uuid4().hex}",
+        )
+        return await self._regenerate(
+            task_id=task_id,
+            target_types=tuple(ArtifactType),
+            request=request,
+            target_kind="report",
+            target_key="full",
+            expected_versions={kind: artifact.version for kind, artifact in artifacts.items()},
+        )
+
+    def _reuse_feedback(
+        self,
+        task_id: str,
+        target_kind: str,
+        target_key: str,
+        request: RegenerateArtifactRequest,
+    ) -> ReportSnapshot | None:
+        existing = ReportFeedbackRepository(self.session).get_by_idempotency_key(
+            task_id, request.idempotency_key
+        )
+        if existing is None:
+            return None
+        if (
+            existing.target_kind != target_kind
+            or existing.target_key != target_key
+            or existing.base_version != request.base_version
+            or existing.feedback != request.feedback
+        ):
+            raise ReportV3Error(
+                "IDEMPOTENCY_CONFLICT", "idempotency key was used for another request"
+            )
+        if existing.applied_snapshot_version is None:
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW", "prior generation did not complete"
+            )
+        snapshot = ReportSnapshotRepository(self.session).get_version(
+            task_id, existing.applied_snapshot_version
+        )
+        if snapshot is None:
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW", "applied snapshot is missing"
+            )
+        return snapshot
+
+    async def _regenerate(
+        self,
+        *,
+        task_id: str,
+        target_types: tuple[ArtifactType, ...],
+        request: RegenerateArtifactRequest,
+        target_kind: str,
+        target_key: str,
+        expected_versions: dict[ArtifactType, int],
+    ) -> ReportSnapshot:
+        context = ReportContextService(self.session).build(task_id)
+        fingerprint = source_fingerprint(
+            {
+                "task_id": task_id,
+                "target_kind": target_kind,
+                "target_key": target_key,
+                "base_version": request.base_version,
+                "feedback": request.feedback,
+                "context": context.source_fingerprint(),
+            }
+        )
+        operation_key = f"{task_id}:regen:{fingerprint.removeprefix('sha256:')}"
+        feedback = ReportFeedback(
+            id=uuid.uuid4().hex,
+            task_id=task_id,
+            target_kind=target_kind,
+            target_key=target_key,
+            base_version=request.base_version,
+            feedback=request.feedback,
+            idempotency_key=request.idempotency_key,
+            authoring_source=AuthoringSource.USER_REVISION,
+            created_at=datetime.now(timezone.utc),
+        )
+        operation = ResearchGenerationOperation(
+            operation_key=operation_key,
+            task_id=task_id,
+            owner=self.owner_id,
+            target_kind=target_kind,
+            target_key=target_key,
+            base_version=request.base_version,
+            input_fingerprint=fingerprint,
+            status=GenerationOperationStatus.RUNNING,
+            started_at=datetime.now(timezone.utc),
+        )
+        feedback_repo = ReportFeedbackRepository(self.session)
+        operation_repo = ResearchGenerationOperationRepository(self.session)
+        try:
+            feedback_repo.add(feedback)
+            operation_repo.claim(operation)
+            self.session.commit()
+        except (FeedbackIdempotencyConflict, GenerationOperationAmbiguous) as exc:
+            self.session.rollback()
+            raise ReportV3Error(
+                "IDEMPOTENCY_CONFLICT", "idempotency key already exists"
+            ) from exc
+
+        try:
+            build_request = ArtifactBuildRequest(
+                context=context,
+                generation_reason=f"targeted_regeneration:{request.feedback}",
+            )
+            if set(target_types) == set(ArtifactType):
+                candidates = await self.builder_registry.build_all_enhanced(build_request)
+            else:
+                artifact_type = target_types[0]
+                candidates = {
+                    artifact_type: await self.builder_registry.build_one_enhanced(
+                        artifact_type, build_request
+                    )
+                }
+            artifact_repo = ResearchArtifactRepository(self.session)
+            regenerated = {}
+            for artifact_type in target_types:
+                candidate = candidates[artifact_type]
+                candidate.provenance = candidate.provenance.model_copy(
+                    update={
+                        "authoring_source": AuthoringSource.TARGETED_REGENERATION,
+                        "generation_reason": f"feedback:{feedback.id}",
+                    }
+                )
+                candidate = ArtifactCandidate.model_validate(candidate.model_dump(mode="python"))
+                regenerated[artifact_type] = artifact_repo.create_next(
+                    candidate,
+                    expected_base_version=expected_versions[artifact_type],
+                )
+            artifacts = artifact_repo.list_latest_set(task_id)
+            if set(artifacts) != set(ArtifactType):
+                raise ReportV3Error("ARTIFACT_NOT_FOUND", "complete artifact set not found")
+            latest_snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
+            if latest_snapshot is None:
+                raise ReportV3Error("REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found")
+            snapshot = self.renderer.render(
+                task_id=task_id,
+                template=context.task.template or "research_landscape",
+                artifacts=artifacts,
+                output_language=context.task.output_language.value,
+            )
+            evaluation = self.quality_gate.evaluate(
+                task_id=task_id,
+                snapshot_id=snapshot.id,
+                artifacts=artifacts,
+                evidence_items=context.evidence_items,
+                snapshot=snapshot,
+            )
+            snapshot = snapshot.model_copy(
+                update={
+                    "status": ReportSnapshotStatus.BLOCKED if evaluation.is_blocked else ReportSnapshotStatus.DRAFT,
+                    "quality_evaluation_id": evaluation.id,
+                }
+            )
+            snapshot = ReportSnapshotRepository(self.session).create_next(
+                snapshot, expected_base_version=latest_snapshot.version
+            )
+            ReportQualityEvaluationRepository(self.session).add(evaluation)
+            feedback_repo.mark_applied(
+                task_id,
+                request.idempotency_key,
+                artifact_version=(
+                    regenerated[target_types[0]].version if len(target_types) == 1 else None
+                ),
+                snapshot_version=snapshot.version,
+            )
+            operation_repo.complete(
+                operation_key,
+                result_artifact_ids=[item.id for item in regenerated.values()],
+                result_snapshot_id=snapshot.id,
+                completed_at=datetime.now(timezone.utc),
+            )
+            self.session.commit()
+            return snapshot
+        except Exception as exc:
+            self.session.rollback()
+            try:
+                operation_repo.mark_needs_review(
+                    operation_key,
+                    error_summary=f"{type(exc).__name__}: {exc}",
+                    completed_at=datetime.now(timezone.utc),
+                )
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
+            if isinstance(exc, (ArtifactVersionConflict, SnapshotVersionConflict)):
+                raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale") from exc
+            if isinstance(exc, ReportV3Error):
+                raise
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW", "generation failed and requires review"
+            ) from exc
