@@ -10,7 +10,9 @@ from mo_api.models.evidence import ReportClaim
 from mo_api.models.report_v3 import (
     CANONICAL_SECTION_KEYS,
     ArtifactReference,
+    ArtifactSummary,
     ConfirmReportRequest,
+    DiffValue,
     QualityDimension,
     QualityDimensionResult,
     QualityIssue,
@@ -21,7 +23,9 @@ from mo_api.models.report_v3 import (
     ReportSectionV3,
     ReportSnapshot,
     ReportSnapshotProvenance,
+    ReportSnapshotSummary,
     ReportSnapshotStatus,
+    ReportVersionDiffResponse,
 )
 from mo_api.models.research_artifact import (
     AlternativeOption,
@@ -137,6 +141,20 @@ def test_each_artifact_payload_validates_and_dumps_json(artifact_type: ArtifactT
     assert artifact.model_dump(mode="json")["artifact_type"] == artifact_type.value
 
 
+def test_artifact_and_provenance_deduplicate_evidence_ids():
+    provenance_data = _provenance().model_dump()
+    provenance_data["input_evidence_ids"] = ["e1", "e1", "e2"]
+    provenance = ArtifactProvenance.model_validate(provenance_data)
+    artifact = ResearchArtifact(
+        id="a1", task_id="t1", artifact_type=ArtifactType.RESEARCH_BRIEF,
+        version=1, payload=_payloads()[ArtifactType.RESEARCH_BRIEF],
+        evidence_ids=["e1", "e1", "e2"], provenance=provenance, created_at=NOW,
+    )
+    dumped = artifact.model_dump(mode="json")
+    assert dumped["evidence_ids"] == ["e1", "e2"]
+    assert dumped["provenance"]["input_evidence_ids"] == ["e1", "e2"]
+
+
 @pytest.mark.parametrize("artifact_type", list(ArtifactType))
 def test_artifact_rejects_payload_for_another_type(artifact_type: ArtifactType):
     wrong = next(payload for key, payload in _payloads().items() if key is not artifact_type)
@@ -162,6 +180,8 @@ def test_quality_requires_all_six_dimensions_and_valid_scores():
         _quality([])
     with pytest.raises(ValidationError):
         QualityDimensionResult(dimension=QualityDimension.QUESTION_COVERAGE, score=101)
+    with pytest.raises(ValidationError):
+        QualityDimensionResult(dimension=QualityDimension.QUESTION_COVERAGE, score=-1)
 
 
 def test_quality_rejects_duplicate_dimensions_and_exposes_helpers():
@@ -189,6 +209,63 @@ def test_snapshot_feedback_and_operation_envelopes_are_typed():
     assert feedback.base_version == operation.base_version == 1
 
 
+def test_snapshot_rejects_duplicate_artifact_reference_identity():
+    references = [
+        ArtifactReference(artifact_type=ArtifactType.RESEARCH_BRIEF, artifact_id="a1", version=1),
+        ArtifactReference(artifact_type=ArtifactType.EVIDENCE_MAP, artifact_id="a1", version=1),
+    ]
+    with pytest.raises(ValidationError, match="artifact references must be unique"):
+        ReportSnapshot(
+            id="s1", task_id="t1", version=1, report_template="method_selection",
+            artifact_references=references, sections=[], markdown="", status=ReportSnapshotStatus.DRAFT,
+            provenance=ReportSnapshotProvenance(renderer_name="v3", renderer_version="1", source_fingerprint="sha256:x"), created_at=NOW,
+        )
+
+
+def test_summary_and_recursive_diff_envelopes_dump_json():
+    artifact = ArtifactSummary(artifact_type=ArtifactType.RESEARCH_BRIEF, artifact_id="a1", version=1, created_at=NOW)
+    snapshot = ReportSnapshotSummary(id="s1", task_id="t1", version=2, status=ReportSnapshotStatus.BLOCKED, aggregate_score=72.5, created_at=NOW)
+    response = ReportVersionDiffResponse(
+        task_id="t1", from_version=1, to_version=2,
+        diff=DiffValue(children={"markdown": DiffValue(before="old", after="new")}),
+    )
+    assert artifact.model_dump(mode="json")["created_at"].endswith("Z")
+    assert snapshot.model_dump(mode="json")["status"] == "blocked"
+    assert response.model_dump(mode="json")["diff"]["children"]["markdown"]["after"] == "new"
+
+
+def test_generation_operation_sanitizes_error_summary():
+    operation = ResearchGenerationOperation(
+        operation_key="operation-1", task_id="t1", owner="worker-1",
+        target_kind="report", target_key="full", input_fingerprint="sha256:x",
+        status=GenerationOperationStatus.NEEDS_REVIEW, started_at=NOW,
+        error_summary="Traceback (most recent call last):\n  C:\\secret\\worker.py\napi_key=top-secret",
+    )
+    assert operation.error_summary == "Generation failed; details were sanitized"
+
+
+@pytest.mark.parametrize(
+    "error_summary",
+    [
+        "failed at C:\\Users\\Admin\\project\\worker.py",
+        "failed at /home/service/project/worker.py",
+        "request failed api_key=top-secret",
+        "request failed Authorization: Bearer top-secret",
+    ],
+)
+def test_generation_operation_redacts_sensitive_error_fragments(error_summary: str):
+    operation = ResearchGenerationOperation(
+        operation_key="operation-1", task_id="t1", owner="worker-1",
+        target_kind="report", target_key="full", input_fingerprint="sha256:x",
+        status=GenerationOperationStatus.NEEDS_REVIEW, started_at=NOW,
+        error_summary=error_summary,
+    )
+    lowered = operation.error_summary.lower()
+    assert "top-secret" not in lowered
+    assert "users\\admin" not in lowered
+    assert "/home/service" not in lowered
+
+
 @pytest.mark.parametrize("request_type", [RegenerateArtifactRequest, RegenerateSectionRequest])
 def test_regeneration_requests_enforce_bounds(request_type):
     kwargs = {"base_version": 1, "feedback": "x", "idempotency_key": "12345678"}
@@ -200,10 +277,13 @@ def test_regeneration_requests_enforce_bounds(request_type):
         request_type(**{**kwargs, "idempotency_key": "short"})
     with pytest.raises(ValidationError):
         request_type(**{**kwargs, "base_version": 0})
+    with pytest.raises(ValidationError):
+        request_type(**{**kwargs, "feedback": "x" * 4001})
+    with pytest.raises(ValidationError):
+        request_type(**{**kwargs, "idempotency_key": "x" * 201})
 
 
 def test_confirm_request_and_claim_evidence_constraint_remain_compatible():
     assert ConfirmReportRequest(snapshot_version=1).snapshot_version == 1
     with pytest.raises(ValidationError, match="non-pending claim"):
         ReportClaim(id="c1", claim="unsupported", label=ClaimLabel.FACT)
-

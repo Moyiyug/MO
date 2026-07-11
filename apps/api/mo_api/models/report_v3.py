@@ -80,7 +80,11 @@ class ReportSnapshot(BaseModel):
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":
         reference_types = [item.artifact_type for item in self.artifact_references]
-        if len(reference_types) != len(set(reference_types)):
+        reference_ids = [item.artifact_id for item in self.artifact_references]
+        if (
+            len(reference_types) != len(set(reference_types))
+            or len(reference_ids) != len(set(reference_ids))
+        ):
             raise ValueError("artifact references must be unique by artifact_type")
         section_keys = [item.key for item in self.sections]
         if len(section_keys) != len(set(section_keys)):
@@ -200,4 +204,3 @@ class RegenerateSectionRequest(RegenerateArtifactRequest):
 
 class ConfirmReportRequest(BaseModel):
     snapshot_version: int | None = Field(default=None, ge=1)
-

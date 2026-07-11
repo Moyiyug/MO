@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:[\\/](?:[^\s:]+[\\/]?)+")
+_POSIX_PATH = re.compile(r"(?<![\w:/])/(?:[^/\s]+/)+[^/\s]+")
+_CREDENTIAL = re.compile(
+    r"(?i)\b(api[_-]?key|token|secret|password)\s*[:=]\s*\S+"
+)
+_AUTHORIZATION = re.compile(r"(?i)\bauthorization\s*:\s*bearer\s+\S+")
+
+
+def sanitize_generation_error_summary(value: str) -> str:
+    """Return a bounded diagnostic without stack, path, or credential data."""
+    if "\n" in value or "\r" in value or "traceback" in value.lower():
+        return "Generation failed; details were sanitized"
+    value = _WINDOWS_PATH.sub("<path>", value)
+    value = _POSIX_PATH.sub("<path>", value)
+    value = _AUTHORIZATION.sub("authorization: <redacted>", value)
+    return _CREDENTIAL.sub(lambda match: f"{match.group(1)}=<redacted>", value)
 
 
 class GenerationOperationStatus(str, Enum):
@@ -30,3 +49,9 @@ class ResearchGenerationOperation(BaseModel):
     completed_at: datetime | None = None
     error_summary: str | None = Field(default=None, max_length=1000)
 
+    @field_validator("error_summary", mode="before")
+    @classmethod
+    def _sanitize_error_summary(cls, value: object) -> object:
+        if isinstance(value, str):
+            return sanitize_generation_error_summary(value)
+        return value
