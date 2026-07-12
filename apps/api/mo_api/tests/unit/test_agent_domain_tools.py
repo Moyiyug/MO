@@ -1,0 +1,145 @@
+"""Service-only Agent domain tool tests (PRD F-016/F-017)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlmodel import Session
+
+from mo_api.models.agent import AgentToolError, AgentToolResult
+
+
+class _FakeDomainFacade:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def invoke(self, action: str, arguments: dict[str, Any]):
+        self.calls.append((action, arguments))
+        if action == "task_manage.create_task":
+            return AgentToolResult[dict](
+                ok=True,
+                data={"task_id": "task-1", "status": "PLANNING"},
+                task_id="task-1",
+                evidence_ids=[],
+            )
+        if action == "execution_manage.start_execution":
+            return AgentToolResult[dict](
+                ok=False,
+                task_id=arguments["task_id"],
+                evidence_ids=[],
+                error=AgentToolError(
+                    code="TASK_STATE_CONFLICT",
+                    message="Execution cannot start",
+                    resolution="Approve the current plan before execution",
+                    retryable=False,
+                ),
+            )
+        return AgentToolResult[dict](
+            ok=True,
+            data={"action": action},
+            task_id=arguments.get("task_id"),
+            evidence_ids=[],
+        )
+
+
+def test_registry_contains_all_initial_domain_actions() -> None:
+    from mo_api.agents.tools.domain_tools import build_agent_tool_registry
+
+    registry = build_agent_tool_registry(_FakeDomainFacade())
+
+    assert {tool.qualified_name for tool in registry.all()} == {
+        "task_manage.create_task@1",
+        "task_manage.get_task@1",
+        "task_manage.list_tasks@1",
+        "plan_manage.get_plan@1",
+        "plan_manage.submit_clarifications@1",
+        "plan_manage.approve_plan@1",
+        "plan_manage.request_replan@1",
+        "execution_manage.start_execution@1",
+        "execution_manage.get_execution_status@1",
+        "execution_manage.resolve_step_approval@1",
+        "research_read.list_evidence@1",
+        "research_read.get_artifacts@1",
+        "research_read.get_artifact_version@1",
+        "research_read.compare_artifact_versions@1",
+        "report_manage.get_report@1",
+        "report_manage.get_quality@1",
+        "report_manage.request_regeneration@1",
+        "report_manage.confirm_report@1",
+    }
+    assert all(
+        "idempotency_key" in tool.args_model.model_fields
+        for tool in registry.all()
+        if tool.mutating
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_task_tool_preserves_plan_mode() -> None:
+    from mo_api.agents.skills.catalog import build_skill_catalog
+    from mo_api.agents.tools.contracts import AgentToolContext
+    from mo_api.agents.tools.domain_tools import build_agent_tool_registry
+
+    facade = _FakeDomainFacade()
+    registry = build_agent_tool_registry(facade)
+    skill = build_skill_catalog().get("task-workflow", "1")
+    result = await registry.invoke(
+        skill_id=skill.id,
+        skill_version=skill.version,
+        allowed_tools=skill.allowed_tools,
+        tool_name="task_manage.create_task",
+        tool_version="1",
+        context=AgentToolContext("conversation-1", "turn-1", "call-1"),
+        arguments={
+            "goal": "Compare RAG systems",
+            "repo_urls": [],
+            "idempotency_key": "create-1",
+        },
+    )
+
+    assert result.ok is True
+    assert result.data.root["status"] == "PLANNING"
+    assert facade.calls[0][0] == "task_manage.create_task"
+
+
+@pytest.mark.asyncio
+async def test_start_execution_returns_actionable_state_conflict() -> None:
+    from mo_api.agents.skills.catalog import build_skill_catalog
+    from mo_api.agents.tools.contracts import AgentToolContext
+    from mo_api.agents.tools.domain_tools import build_agent_tool_registry
+
+    registry = build_agent_tool_registry(_FakeDomainFacade())
+    skill = build_skill_catalog().get("task-workflow", "1")
+    result = await registry.invoke(
+        skill_id=skill.id,
+        skill_version=skill.version,
+        allowed_tools=skill.allowed_tools,
+        tool_name="execution_manage.start_execution",
+        tool_version="1",
+        context=AgentToolContext("conversation-1", "turn-1", "call-1"),
+        arguments={"task_id": "task-1", "idempotency_key": "execute-1"},
+    )
+
+    assert result.error is not None
+    assert result.error.code == "TASK_STATE_CONFLICT"
+    assert "Approve" in result.error.resolution
+
+
+@pytest.mark.asyncio
+async def test_real_facade_creates_task_in_planning(engine) -> None:
+    from mo_api.services.agent_research_facade import AgentDomainServiceFacade
+
+    with Session(engine) as session:
+        facade = AgentDomainServiceFacade(session=session, execution_service=None)
+        result = await facade.invoke(
+            "task_manage.create_task",
+            {
+                "goal": "Compare RAG systems",
+                "repo_urls": [],
+                "idempotency_key": "create-1",
+            },
+        )
+
+    assert result.ok is True
+    assert result.data["status"] == "PLANNING"
