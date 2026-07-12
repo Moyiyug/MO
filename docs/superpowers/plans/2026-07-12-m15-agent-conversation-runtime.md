@@ -750,23 +750,33 @@ git commit -m "test: verify agent task and approval boundaries"
 
 **Interfaces:**
 - Adds `MO_RUN_AGENT_LIVE_MODEL_TESTS` (default false) and reuses configured ModelGateway profiles.
-- Makes at most two real model calls in one test; all tools use safe fixture handlers.
+- Verifies all conversation/SSE/approval endpoints through the real FastAPI application,
+  SQLite repositories, services, and runtime while external research upstreams stay isolated.
+- Runs a bounded DeepSeek-backed matrix through the unified ModelGateway for representative
+  skill/tool groups: read, task creation (remaining in PlanMode), approval pause/reject,
+  approval resume, and final response. Safe local fixture handlers are used for dangerous
+  effects; the model never receives Repository, Adapter, shell, arbitrary-network, or secret access.
+- Caps each live scenario at three model calls and the complete live matrix at twelve calls.
 
 - [ ] **Step 1: Write opt-in/skipping and bounded-call test**
 
 ```python
 @pytest.mark.live_model
 @pytest.mark.asyncio
-async def test_live_agent_emits_tool_call_and_final_response(live_agent_runtime):
+async def test_live_agent_feature_matrix(live_agent_api):
     if not get_settings().run_agent_live_model_tests:
         pytest.skip("set MO_RUN_AGENT_LIVE_MODEL_TESTS=1")
-    outcome = await live_agent_runtime.run_fixture_turn("Read fixture task task-live")
-    assert outcome.status == TurnStatus.COMPLETED
-    assert outcome.proposed_call_count == 1
-    assert live_agent_runtime.model_call_count <= 2
+    outcomes = await live_agent_api.run_feature_matrix()
+    assert {item.feature for item in outcomes} == {
+        "read", "task_create", "approval_reject", "approval_resume", "final"
+    }
+    assert all(item.http_api_verified for item in outcomes)
+    assert live_agent_api.model_call_count <= 12
 ```
 
-The fixture registry exposes only `task_manage.get_task@1`; it performs no network, shell, clone, download, install, or paid upstream research call.
+The fixture registry exposes a least-privilege subset of the production typed contracts.
+It performs no arbitrary network, shell, clone, download, install, or paid upstream
+research call. Task creation uses the real TaskService and must remain `PLANNING`.
 
 - [ ] **Step 2: Verify default lane skips**
 
@@ -787,7 +797,8 @@ $env:MO_RUN_AGENT_LIVE_MODEL_TESTS='1'
 apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/test_agent_live_model.py -m live_model -q
 ```
 
-Expected: `1 passed`. If no configured tool-calling profile/key exists, record the explicit skip/config error and do not claim live verification.
+Expected: the complete bounded matrix passes. If no configured tool-calling profile/key
+exists, record the explicit skip/config error and do not claim live verification.
 
 - [ ] **Step 5: Commit**
 

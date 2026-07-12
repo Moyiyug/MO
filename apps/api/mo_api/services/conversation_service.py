@@ -18,6 +18,8 @@ from ..models.agent import (
     MessageAcceptedResponse,
     MessageCreateRequest,
     MessagePage,
+    ApprovalDecisionRequest,
+    ApprovalDecisionResponse,
     TurnStatus,
 )
 from ..storage.agent_repository import AgentRepository
@@ -25,6 +27,7 @@ from ..storage.agent_repository import AgentRepository
 
 class TurnRuntime(Protocol):
     async def run(self, turn_id: str) -> Any: ...
+    async def resume(self, approval_id: str) -> Any: ...
 
 
 class AgentConversationError(RuntimeError):
@@ -110,6 +113,33 @@ class ConversationService:
             status=accepted.turn.status,
         )
 
+    async def decide_approval(
+        self,
+        conversation_id: str,
+        approval_id: str,
+        payload: ApprovalDecisionRequest,
+    ) -> ApprovalDecisionResponse:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            approval = repository.get_approval(approval_id)
+            if approval.conversation_id != conversation_id:
+                from ..storage.agent_repository import AgentRecordNotFound
+
+                raise AgentRecordNotFound(approval_id)
+            approval, changed = repository.decide_approval_once(
+                approval_id,
+                decision=payload.decision,
+                idempotency_key=payload.idempotency_key,
+            )
+        if changed:
+            self._schedule_resume(approval.turn_id, approval.id)
+        return ApprovalDecisionResponse(
+            conversation_id=conversation_id,
+            approval_id=approval.id,
+            turn_id=approval.turn_id,
+            status=approval.status,
+        )
+
     def _schedule(self, turn_id: str) -> bool:
         existing = self._background_tasks.get(turn_id)
         if existing is not None and not existing.done():
@@ -121,11 +151,31 @@ class ConversationService:
         )
         return True
 
+    def _schedule_resume(self, turn_id: str, approval_id: str) -> bool:
+        existing = self._background_tasks.get(turn_id)
+        if existing is not None and not existing.done():
+            existing.add_done_callback(
+                lambda _completed: self._schedule_resume(turn_id, approval_id)
+            )
+            return True
+        task = asyncio.create_task(self._resume(turn_id, approval_id))
+        self._background_tasks[turn_id] = task
+        task.add_done_callback(
+            lambda completed, key=turn_id: self._background_tasks.pop(key, None)
+        )
+        return True
+
     async def _run(self, turn_id: str) -> None:
         with Session(self.engine) as session:
             repository = AgentRepository(session)
             runtime = self.runtime_factory(repository)
             await runtime.run(turn_id)
+
+    async def _resume(self, turn_id: str, approval_id: str) -> None:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            runtime = self.runtime_factory(repository)
+            await runtime.resume(approval_id)
 
     async def reconcile_startup(self) -> list[str]:
         with Session(self.engine) as session:

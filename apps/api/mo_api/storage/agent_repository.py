@@ -522,6 +522,106 @@ class AgentRepository:
         assert saved is not None
         return _approval(saved)
 
+    def decide_approval_once(
+        self,
+        approval_id: str,
+        *,
+        decision: ApprovalDecision,
+        idempotency_key: str,
+    ) -> tuple[AgentApproval, bool]:
+        """Resolve an approval and report whether this caller won the CAS."""
+        row = self.session.get(AgentApprovalTable, approval_id)
+        if row is None:
+            raise AgentRecordNotFound(approval_id)
+        was_waiting = row.status == ApprovalStatus.WAITING_USER.value
+        approval = self.decide_approval(
+            approval_id,
+            decision=decision,
+            idempotency_key=idempotency_key,
+        )
+        return approval, was_waiting
+
+    def get_approval(self, approval_id: str) -> AgentApproval:
+        row = self.session.get(AgentApprovalTable, approval_id)
+        if row is None:
+            raise AgentRecordNotFound(approval_id)
+        return _approval(row)
+
+    def get_tool_call(self, tool_call_id: str) -> AgentToolCall:
+        row = self.session.get(AgentToolCallTable, tool_call_id)
+        if row is None:
+            raise AgentRecordNotFound(tool_call_id)
+        return _tool_call(row)
+
+    def claim_approved_tool_call(self, approval_id: str) -> AgentToolCall | None:
+        approval = self.session.get(AgentApprovalTable, approval_id)
+        if approval is None:
+            raise AgentRecordNotFound(approval_id)
+        if approval.status != ApprovalStatus.APPROVED.value:
+            return None
+        now = _utcnow()
+        result = self.session.exec(
+            update(AgentToolCallTable)
+            .where(AgentToolCallTable.id == approval.tool_call_id)
+            .where(AgentToolCallTable.status == ToolCallStatus.WAITING_USER.value)
+            .values(status=ToolCallStatus.RUNNING.value, updated_at=now)
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            return None
+        self.session.commit()
+        return self.get_tool_call(approval.tool_call_id)
+
+    def reject_approved_tool_call(self, approval_id: str) -> AgentToolCall | None:
+        approval = self.session.get(AgentApprovalTable, approval_id)
+        if approval is None:
+            raise AgentRecordNotFound(approval_id)
+        if approval.status != ApprovalStatus.REJECTED.value:
+            return None
+        now = _utcnow()
+        error = AgentToolError(
+            code="USER_REJECTED",
+            message="The user rejected the proposed action",
+            resolution="Continue without performing the rejected action",
+            retryable=False,
+        )
+        result = self.session.exec(
+            update(AgentToolCallTable)
+            .where(AgentToolCallTable.id == approval.tool_call_id)
+            .where(AgentToolCallTable.status == ToolCallStatus.WAITING_USER.value)
+            .values(
+                status=ToolCallStatus.REJECTED.value,
+                error_code=error.code,
+                result_summary={"error": error.model_dump(mode="json")},
+                updated_at=now,
+                completed_at=now,
+            )
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            return None
+        self.session.commit()
+        return self.get_tool_call(approval.tool_call_id)
+
+    def resume_turn(self, turn_id: str) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        if row.status == TurnStatus.WAITING_USER.value:
+            now = _utcnow()
+            row.status = TurnStatus.RUNNING.value
+            row.updated_at = now
+            self.session.exec(
+                update(ConversationTable)
+                .where(ConversationTable.id == row.conversation_id)
+                .where(ConversationTable.active_turn_id == turn_id)
+                .values(status=ConversationStatus.RESPONDING.value, updated_at=now)
+            )
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+        return _turn(row)
+
     def get_turn(self, turn_id: str) -> AgentTurn:
         row = self.session.get(AgentTurnTable, turn_id)
         if row is None:
@@ -627,7 +727,9 @@ class AgentRepository:
             row.result_summary = {"error": error.model_dump(mode="json")}
         else:
             row.status = ToolCallStatus.COMPLETED.value
-            row.result_summary = result.model_dump(mode="json") if result else {}
+            row.result_summary = (
+                result.model_dump(mode="json", warnings=False) if result else {}
+            )
             if result is not None:
                 row.task_id = result.task_id
                 row.evidence_ids = list(result.evidence_ids)

@@ -192,7 +192,9 @@ class AgentTurnRuntime:
                         turn.conversation_id,
                         role=MessageRole.TOOL,
                         content=json.dumps(
-                            sanitize_summary(result.model_dump(mode="json")),
+                            sanitize_summary(
+                                result.model_dump(mode="json", warnings=False)
+                            ),
                             ensure_ascii=False,
                         ),
                         turn_id=turn_id,
@@ -204,6 +206,59 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "MODEL_CALL_FAILED")
         except LookupError:
             return self._fail(turn_id, "SKILL_NOT_FOUND")
+
+    async def resume(self, approval_id: str) -> TurnOutcome:
+        approval = self.repository.get_approval(approval_id)
+        call = (
+            self.repository.claim_approved_tool_call(approval_id)
+            if approval.status.value == "approved"
+            else self.repository.reject_approved_tool_call(approval_id)
+        )
+        if call is None:
+            turn = self.repository.get_turn(approval.turn_id)
+            return TurnOutcome(
+                turn_id=turn.id,
+                status=turn.status,
+                proposed_call_count=turn.proposed_call_count,
+            )
+        if approval.status.value == "approved":
+            result = await self.registry.invoke(
+                skill_id=call.skill_id,
+                skill_version=call.skill_version,
+                allowed_tools=self.skills.get(
+                    call.skill_id, call.skill_version
+                ).allowed_tools,
+                tool_name=call.tool_name,
+                tool_version=call.tool_version,
+                context=AgentToolContext(
+                    conversation_id=call.conversation_id,
+                    turn_id=call.turn_id,
+                    call_id=call.id,
+                ),
+                arguments=call.arguments,
+            )
+            self.repository.complete_tool_call(call.id, result=result)
+            content = sanitize_summary(
+                result.model_dump(mode="json", warnings=False)
+            )
+            task_id = result.task_id
+            evidence_ids = result.evidence_ids
+        else:
+            saved = self.repository.get_tool_call(call.id)
+            content = saved.result_summary
+            task_id = None
+            evidence_ids = []
+        self.repository.append_message(
+            call.conversation_id,
+            role=MessageRole.TOOL,
+            content=json.dumps(content, ensure_ascii=False),
+            turn_id=call.turn_id,
+            tool_call_id=call.id,
+            task_id=task_id,
+            evidence_ids=evidence_ids,
+        )
+        self.repository.resume_turn(call.turn_id)
+        return await self.run(call.turn_id)
 
     def _complete_final(
         self, turn_id: str, reply: AgentModelTurn
