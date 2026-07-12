@@ -37,6 +37,7 @@ def profiles_file(tmp_path: Path) -> Path:
                 "capabilities": {
                     "text": True,
                     "reasoning": True,
+                    "tool_calling": True,
                     "json_mode": True,
                     "long_context": True,
                 },
@@ -273,6 +274,26 @@ def test_select_combined_capabilities(gateway: ModelGateway) -> None:
     assert profile.id == "deepseek-reasoning"
 
 
+def test_select_tool_calling_uses_unified_capability_routing(
+    gateway: ModelGateway,
+) -> None:
+    """Agent callers declare capabilities; they do not name a provider/profile."""
+    profile = gateway.select(need_tool_calling=True)
+
+    assert profile.capabilities.tool_calling is True
+    assert profile.id == "deepseek-reasoning"
+
+
+def test_select_tool_calling_without_capable_profile_raises(
+    no_vision_profiles_file: Path,
+) -> None:
+    store = ProfileStore(load_profiles(no_vision_profiles_file))
+    gateway = ModelGateway(store)
+
+    with pytest.raises(ModelConfigError, match="tool_calling"):
+        gateway.select(need_tool_calling=True)
+
+
 def test_default_routes_order_respected(gateway: ModelGateway, store: ProfileStore) -> None:
     """不需要特定能力时，以 default_routes 中首次出现的 profile 为准。"""
     profile = gateway.select()
@@ -427,6 +448,99 @@ async def test_complete_no_retry_on_auth_error(
     with pytest.raises(ModelCallError):
         await gw.complete(profile, [{"role": "user", "content": "hi"}])
     assert call_count == 1  # 仅一次，无重试
+
+
+@pytest.mark.asyncio
+async def test_complete_with_tools_normalizes_provider_tool_calls(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    from mo_api.models.model import ModelToolDefinition
+
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+
+    function = type(
+        "Function",
+        (),
+        {"name": "task_manage.get_task", "arguments": '{"task_id":"task-1"}'},
+    )()
+    tool_call = type("ToolCall", (), {"id": "provider-call-1", "function": function})()
+    message = type("Message", (), {"content": None, "tool_calls": [tool_call]})()
+    response = type("Response", (), {"choices": [type("Choice", (), {"message": message})()]})()
+
+    def fake_completion(*args, **kwargs):
+        captured.update(kwargs)
+        return response
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"completion": fake_completion})()),
+    )
+
+    result = await gateway.complete_with_tools(
+        profile,
+        [{"role": "user", "content": "show task-1"}],
+        tools=[
+            ModelToolDefinition(
+                name="task_manage.get_task",
+                description="Read one MO task",
+                parameters={
+                    "type": "object",
+                    "properties": {"task_id": {"type": "string"}},
+                    "required": ["task_id"],
+                    "additionalProperties": False,
+                },
+            )
+        ],
+    )
+
+    assert result.content is None
+    assert result.tool_calls[0].id == "provider-call-1"
+    assert result.tool_calls[0].name == "task_manage.get_task"
+    assert result.tool_calls[0].arguments == {"task_id": "task-1"}
+    assert captured["tool_choice"] == "auto"
+    assert captured["tools"][0]["function"]["name"] == "task_manage.get_task"
+
+
+@pytest.mark.asyncio
+async def test_complete_with_tools_rejects_invalid_provider_arguments(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    from mo_api.models.model import ModelToolDefinition
+
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    function = type(
+        "Function",
+        (),
+        {"name": "task_manage.get_task", "arguments": "not-json"},
+    )()
+    tool_call = type("ToolCall", (), {"id": "provider-call-1", "function": function})()
+    message = type("Message", (), {"content": None, "tool_calls": [tool_call]})()
+    response = type("Response", (), {"choices": [type("Choice", (), {"message": message})()]})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"completion": lambda *a, **k: response})()),
+    )
+
+    with pytest.raises(ModelCallError, match="invalid tool arguments"):
+        await gateway.complete_with_tools(
+            profile,
+            [{"role": "user", "content": "show task"}],
+            tools=[
+                ModelToolDefinition(
+                    name="task_manage.get_task",
+                    description="Read one MO task",
+                    parameters={"type": "object"},
+                )
+            ],
+        )
 
 
 @pytest.fixture
