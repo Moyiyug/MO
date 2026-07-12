@@ -1,0 +1,519 @@
+"""Durable repository for Agent conversations (PRD F-016/F-017)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import update
+from sqlmodel import Session, select
+
+from ..models.agent import (
+    AgentApproval,
+    AgentToolCall,
+    AgentTurn,
+    ApprovalDecision,
+    ApprovalStatus,
+    Conversation,
+    ConversationEvent,
+    ConversationEventType,
+    ConversationMessage,
+    ConversationStatus,
+    MessageRole,
+    ToolCallStatus,
+    TurnStatus,
+)
+from .agent_tables import (
+    AgentApprovalTable,
+    AgentToolCallTable,
+    AgentTurnTable,
+    ConversationEventTable,
+    ConversationMessageTable,
+    ConversationTable,
+)
+
+
+class MessageIdempotencyConflict(RuntimeError):
+    """An idempotency key was reused with different message content."""
+
+
+class ActiveTurnConflict(RuntimeError):
+    """A conversation already has a non-terminal active turn."""
+
+
+class ApprovalDecisionConflict(RuntimeError):
+    """An approval was already resolved with another decision."""
+
+
+class AgentRecordNotFound(LookupError):
+    """A requested Agent record does not exist."""
+
+
+@dataclass(frozen=True)
+class AcceptedMessage:
+    message: ConversationMessage
+    turn: AgentTurn
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def canonical_fingerprint(value: Any) -> str:
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _conversation(row: ConversationTable) -> Conversation:
+    return Conversation(
+        id=row.id,
+        title=row.title,
+        status=ConversationStatus(row.status),
+        last_message_seq=row.last_message_seq,
+        last_event_seq=row.last_event_seq,
+        active_turn_id=row.active_turn_id,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        archived_at=row.archived_at,
+    )
+
+
+def _message(row: ConversationMessageTable) -> ConversationMessage:
+    return ConversationMessage(
+        id=row.id,
+        conversation_id=row.conversation_id,
+        seq=row.seq,
+        role=MessageRole(row.role),
+        content=row.content,
+        turn_id=row.turn_id,
+        tool_call_id=row.tool_call_id,
+        task_id=row.task_id,
+        evidence_ids=list(row.evidence_ids or []),
+        idempotency_key=row.idempotency_key,
+        input_fingerprint=row.input_fingerprint,
+        created_at=row.created_at,
+    )
+
+
+def _turn(row: AgentTurnTable) -> AgentTurn:
+    return AgentTurn(
+        id=row.id,
+        conversation_id=row.conversation_id,
+        user_message_id=row.user_message_id,
+        status=TurnStatus(row.status),
+        skill_id=row.skill_id,
+        skill_version=row.skill_version,
+        proposed_call_count=row.proposed_call_count,
+        model_operation_status=row.model_operation_status,
+        continuation=dict(row.continuation or {}),
+        error_code=row.error_code,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        completed_at=row.completed_at,
+    )
+
+
+def _tool_call(row: AgentToolCallTable) -> AgentToolCall:
+    return AgentToolCall(
+        id=row.id,
+        conversation_id=row.conversation_id,
+        turn_id=row.turn_id,
+        call_seq=row.call_seq,
+        skill_id=row.skill_id,
+        skill_version=row.skill_version,
+        tool_name=row.tool_name,
+        tool_version=row.tool_version,
+        arguments=dict(row.arguments or {}),
+        input_fingerprint=row.input_fingerprint,
+        status=ToolCallStatus(row.status),
+        result_summary=dict(row.result_summary or {}),
+        task_id=row.task_id,
+        evidence_ids=list(row.evidence_ids or []),
+        latency_ms=row.latency_ms,
+        approval_id=row.approval_id,
+        error_code=row.error_code,
+        idempotency_key=row.idempotency_key,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        completed_at=row.completed_at,
+    )
+
+
+def _approval(row: AgentApprovalTable) -> AgentApproval:
+    return AgentApproval(
+        id=row.id,
+        conversation_id=row.conversation_id,
+        turn_id=row.turn_id,
+        tool_call_id=row.tool_call_id,
+        status=ApprovalStatus(row.status),
+        reason=row.reason,
+        impact=row.impact,
+        required_action=row.required_action,
+        risk=row.risk,
+        created_at=row.created_at,
+        resolved_at=row.resolved_at,
+    )
+
+
+def _event(row: ConversationEventTable) -> ConversationEvent:
+    return ConversationEvent(
+        id=row.id,
+        conversation_id=row.conversation_id,
+        seq=row.seq,
+        event_type=ConversationEventType(row.event_type),
+        payload=dict(row.payload or {}),
+        created_at=row.created_at,
+    )
+
+
+class AgentRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def create_conversation(self, *, title: str | None = None) -> Conversation:
+        now = _utcnow()
+        row = ConversationTable(
+            id=uuid.uuid4().hex,
+            title=title,
+            status=ConversationStatus.IDLE.value,
+            created_at=now,
+            updated_at=now,
+        )
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _conversation(row)
+
+    def get_conversation(self, conversation_id: str) -> Conversation:
+        row = self.session.get(ConversationTable, conversation_id)
+        if row is None:
+            raise AgentRecordNotFound(conversation_id)
+        return _conversation(row)
+
+    def page_conversations(
+        self,
+        *,
+        limit: int,
+        cursor: str | None = None,
+    ) -> tuple[list[Conversation], str | None]:
+        offset = int(cursor) if cursor else 0
+        rows = self.session.exec(
+            select(ConversationTable)
+            .where(ConversationTable.status != ConversationStatus.ARCHIVED.value)
+            .order_by(ConversationTable.created_at.desc(), ConversationTable.id.desc())
+            .offset(offset)
+            .limit(limit + 1)
+        ).all()
+        has_more = len(rows) > limit
+        items = rows[:limit]
+        next_cursor = str(offset + limit) if has_more else None
+        return [_conversation(row) for row in items], next_cursor
+
+    def archive_conversation(self, conversation_id: str) -> Conversation:
+        row = self.session.get(ConversationTable, conversation_id)
+        if row is None:
+            raise AgentRecordNotFound(conversation_id)
+        if row.active_turn_id is not None:
+            raise ActiveTurnConflict(conversation_id)
+        now = _utcnow()
+        row.status = ConversationStatus.ARCHIVED.value
+        row.archived_at = now
+        row.updated_at = now
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _conversation(row)
+
+    def accept_user_message(
+        self,
+        conversation_id: str,
+        *,
+        content: str,
+        idempotency_key: str,
+    ) -> AcceptedMessage:
+        fingerprint = canonical_fingerprint({"content": content})
+        existing = self.session.exec(
+            select(ConversationMessageTable)
+            .where(ConversationMessageTable.conversation_id == conversation_id)
+            .where(ConversationMessageTable.idempotency_key == idempotency_key)
+        ).first()
+        if existing is not None:
+            if existing.input_fingerprint != fingerprint:
+                raise MessageIdempotencyConflict(idempotency_key)
+            turn_row = self.session.exec(
+                select(AgentTurnTable).where(
+                    AgentTurnTable.user_message_id == existing.id
+                )
+            ).one()
+            return AcceptedMessage(message=_message(existing), turn=_turn(turn_row))
+
+        conversation = self.session.get(ConversationTable, conversation_id)
+        if conversation is None:
+            raise AgentRecordNotFound(conversation_id)
+        if conversation.status == ConversationStatus.ARCHIVED.value:
+            raise ActiveTurnConflict(conversation_id)
+        if conversation.active_turn_id is not None:
+            raise ActiveTurnConflict(conversation_id)
+
+        now = _utcnow()
+        message_id = uuid.uuid4().hex
+        turn_id = uuid.uuid4().hex
+        next_seq = conversation.last_message_seq + 1
+        message_row = ConversationMessageTable(
+            id=message_id,
+            conversation_id=conversation_id,
+            seq=next_seq,
+            role=MessageRole.USER.value,
+            content=content,
+            turn_id=turn_id,
+            idempotency_key=idempotency_key,
+            input_fingerprint=fingerprint,
+            created_at=now,
+        )
+        turn_row = AgentTurnTable(
+            id=turn_id,
+            conversation_id=conversation_id,
+            user_message_id=message_id,
+            status=TurnStatus.ACCEPTED.value,
+            created_at=now,
+            updated_at=now,
+        )
+        result = self.session.exec(
+            update(ConversationTable)
+            .where(ConversationTable.id == conversation_id)
+            .where(ConversationTable.active_turn_id.is_(None))
+            .values(
+                active_turn_id=turn_id,
+                status=ConversationStatus.RESPONDING.value,
+                last_message_seq=next_seq,
+                updated_at=now,
+            )
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            raise ActiveTurnConflict(conversation_id)
+        self.session.add(message_row)
+        self.session.add(turn_row)
+        self.session.commit()
+        self.session.refresh(message_row)
+        self.session.refresh(turn_row)
+        return AcceptedMessage(message=_message(message_row), turn=_turn(turn_row))
+
+    def finish_turn(self, turn_id: str, *, status: TurnStatus) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        now = _utcnow()
+        row.status = status.value
+        row.updated_at = now
+        if status in {TurnStatus.COMPLETED, TurnStatus.FAILED}:
+            row.completed_at = now
+        conversation_status = (
+            ConversationStatus.FAILED
+            if status == TurnStatus.FAILED
+            else ConversationStatus.IDLE
+        )
+        self.session.exec(
+            update(ConversationTable)
+            .where(ConversationTable.id == row.conversation_id)
+            .where(ConversationTable.active_turn_id == turn_id)
+            .values(
+                active_turn_id=None,
+                status=conversation_status.value,
+                updated_at=now,
+            )
+        )
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _turn(row)
+
+    def append_event(
+        self,
+        conversation_id: str,
+        event_type: ConversationEventType,
+        payload: dict[str, Any],
+    ) -> ConversationEvent:
+        conversation = self.session.get(ConversationTable, conversation_id)
+        if conversation is None:
+            raise AgentRecordNotFound(conversation_id)
+        next_seq = conversation.last_event_seq + 1
+        row = ConversationEventTable(
+            id=uuid.uuid4().hex,
+            conversation_id=conversation_id,
+            seq=next_seq,
+            event_type=event_type.value,
+            payload=payload,
+        )
+        conversation.last_event_seq = next_seq
+        conversation.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.add(conversation)
+        self.session.commit()
+        self.session.refresh(row)
+        return _event(row)
+
+    def list_events_since(
+        self, conversation_id: str, since: int
+    ) -> list[ConversationEvent]:
+        rows = self.session.exec(
+            select(ConversationEventTable)
+            .where(ConversationEventTable.conversation_id == conversation_id)
+            .where(ConversationEventTable.seq > since)
+            .order_by(ConversationEventTable.seq.asc())
+        ).all()
+        return [_event(row) for row in rows]
+
+    def record_tool_call(
+        self,
+        *,
+        turn_id: str,
+        skill_id: str,
+        skill_version: str,
+        tool_name: str,
+        tool_version: str,
+        arguments: dict[str, Any],
+        idempotency_key: str,
+    ) -> AgentToolCall:
+        turn = self.session.get(AgentTurnTable, turn_id)
+        if turn is None:
+            raise AgentRecordNotFound(turn_id)
+        existing = self.session.exec(
+            select(AgentToolCallTable)
+            .where(AgentToolCallTable.turn_id == turn_id)
+            .where(AgentToolCallTable.idempotency_key == idempotency_key)
+        ).first()
+        fingerprint = canonical_fingerprint(arguments)
+        if existing is not None:
+            if existing.input_fingerprint != fingerprint:
+                raise MessageIdempotencyConflict(idempotency_key)
+            return _tool_call(existing)
+        next_seq = turn.proposed_call_count + 1
+        now = _utcnow()
+        row = AgentToolCallTable(
+            id=uuid.uuid4().hex,
+            conversation_id=turn.conversation_id,
+            turn_id=turn_id,
+            call_seq=next_seq,
+            skill_id=skill_id,
+            skill_version=skill_version,
+            tool_name=tool_name,
+            tool_version=tool_version,
+            arguments=arguments,
+            input_fingerprint=fingerprint,
+            status=ToolCallStatus.PROPOSED.value,
+            idempotency_key=idempotency_key,
+            created_at=now,
+            updated_at=now,
+        )
+        turn.proposed_call_count = next_seq
+        turn.updated_at = now
+        self.session.add(row)
+        self.session.add(turn)
+        self.session.commit()
+        self.session.refresh(row)
+        return _tool_call(row)
+
+    def request_approval(
+        self,
+        tool_call_id: str,
+        *,
+        reason: str,
+        impact: str,
+        required_action: str,
+        risk: str,
+    ) -> tuple[AgentApproval, str]:
+        call = self.session.get(AgentToolCallTable, tool_call_id)
+        if call is None:
+            raise AgentRecordNotFound(tool_call_id)
+        existing = self.session.exec(
+            select(AgentApprovalTable).where(
+                AgentApprovalTable.tool_call_id == tool_call_id
+            )
+        ).first()
+        if existing is not None:
+            raise ApprovalDecisionConflict("approval already exists")
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = _utcnow()
+        row = AgentApprovalTable(
+            id=uuid.uuid4().hex,
+            conversation_id=call.conversation_id,
+            turn_id=call.turn_id,
+            tool_call_id=call.id,
+            status=ApprovalStatus.WAITING_USER.value,
+            reason=reason,
+            impact=impact,
+            required_action=required_action,
+            risk=risk,
+            resume_token_hash=token_hash,
+            created_at=now,
+        )
+        call.status = ToolCallStatus.WAITING_USER.value
+        call.approval_id = row.id
+        call.updated_at = now
+        turn = self.session.get(AgentTurnTable, call.turn_id)
+        conversation = self.session.get(ConversationTable, call.conversation_id)
+        assert turn is not None and conversation is not None
+        turn.status = TurnStatus.WAITING_USER.value
+        turn.updated_at = now
+        conversation.status = ConversationStatus.WAITING_USER.value
+        conversation.updated_at = now
+        self.session.add(row)
+        self.session.add(call)
+        self.session.add(turn)
+        self.session.add(conversation)
+        self.session.commit()
+        self.session.refresh(row)
+        return _approval(row), token
+
+    def decide_approval(
+        self,
+        approval_id: str,
+        *,
+        decision: ApprovalDecision,
+        idempotency_key: str,
+    ) -> AgentApproval:
+        row = self.session.get(AgentApprovalTable, approval_id)
+        if row is None:
+            raise AgentRecordNotFound(approval_id)
+        target = (
+            ApprovalStatus.APPROVED
+            if decision == ApprovalDecision.APPROVE
+            else ApprovalStatus.REJECTED
+        )
+        if row.status != ApprovalStatus.WAITING_USER.value:
+            if (
+                row.status == target.value
+                and row.decision_idempotency_key == idempotency_key
+            ):
+                return _approval(row)
+            raise ApprovalDecisionConflict(approval_id)
+        now = _utcnow()
+        result = self.session.exec(
+            update(AgentApprovalTable)
+            .where(AgentApprovalTable.id == approval_id)
+            .where(AgentApprovalTable.status == ApprovalStatus.WAITING_USER.value)
+            .values(
+                status=target.value,
+                decision_idempotency_key=idempotency_key,
+                resolved_at=now,
+            )
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            raise ApprovalDecisionConflict(approval_id)
+        self.session.commit()
+        saved = self.session.get(AgentApprovalTable, approval_id)
+        assert saved is not None
+        return _approval(saved)
