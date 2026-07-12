@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any, Protocol
 
 from sqlalchemy.engine import Engine
@@ -24,6 +25,24 @@ from ..storage.agent_repository import AgentRepository
 
 class TurnRuntime(Protocol):
     async def run(self, turn_id: str) -> Any: ...
+
+
+class AgentConversationError(RuntimeError):
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        code: str,
+        message: str,
+        resolution: str,
+        retryable: bool,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.resolution = resolution
+        self.retryable = retryable
 
 
 class ConversationService:
@@ -122,3 +141,53 @@ class ConversationService:
             if self._schedule(turn.id):
                 recovered.append(turn.id)
         return recovered
+
+
+def _build_runtime(repository: AgentRepository):
+    from ..adapters.model_gateway.gateway import get_model_gateway
+    from ..agents.model_protocol import GatewayAgentModelClient
+    from ..agents.runtime import AgentTurnRuntime
+    from ..agents.skills.catalog import build_skill_catalog
+    from ..agents.tools.domain_tools import build_agent_tool_registry
+    from ..models.agent import AgentToolError
+    from ..agents.policy import EvidenceDescriptor
+    from ..storage.repositories import EvidenceRepository
+    from .agent_research_facade import AgentDomainServiceFacade
+    from .execution_service import get_execution_service
+
+    facade = AgentDomainServiceFacade(
+        session=repository.session,
+        execution_service=get_execution_service(),
+    )
+
+    def evidence_loader(task_id: str) -> dict[str, EvidenceDescriptor]:
+        return {
+            item.id: EvidenceDescriptor(
+                id=item.id,
+                task_id=item.task_id,
+                source_type=item.source_type.value,
+            )
+            for item in EvidenceRepository(repository.session).list_by_task(task_id)
+        }
+
+    return AgentTurnRuntime(
+        repository=repository,
+        skills=build_skill_catalog(),
+        registry=build_agent_tool_registry(facade),
+        model=GatewayAgentModelClient(get_model_gateway()),
+        evidence_loader=evidence_loader,
+    )
+
+
+@lru_cache
+def get_conversation_service() -> ConversationService:
+    from ..storage.db import get_engine
+
+    return ConversationService(
+        engine=get_engine(),
+        runtime_factory=_build_runtime,
+    )
+
+
+def reset_conversation_service_cache() -> None:
+    get_conversation_service.cache_clear()

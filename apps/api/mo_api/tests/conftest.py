@@ -278,6 +278,7 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
 
 @pytest.fixture(autouse=True)
 def patch_get_engine(engine, monkeypatch):
+    from mo_api.services.conversation_service import reset_conversation_service_cache
     from mo_api.services.event_bus import reset_event_bus_cache
     from mo_api.services.execution_service import reset_execution_service_cache
 
@@ -285,10 +286,12 @@ def patch_get_engine(engine, monkeypatch):
     monkeypatch.setattr("mo_api.services.event_bus.get_engine", lambda: engine)
     monkeypatch.setattr("mo_api.services.execution_service.get_engine", lambda: engine)
     reset_event_bus_cache()
+    reset_conversation_service_cache()
     reset_execution_service_cache()
     reset_execute_graph_cache()
     yield
     reset_event_bus_cache()
+    reset_conversation_service_cache()
     reset_execution_service_cache()
     reset_execute_graph_cache()
 

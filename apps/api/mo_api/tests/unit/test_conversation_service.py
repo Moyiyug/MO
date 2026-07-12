@@ -107,3 +107,35 @@ async def test_event_bus_persists_and_replays_after_since(engine) -> None:
 
     assert second.seq == first.seq + 1
     assert [event.id for event in replay] == [second.id]
+
+
+@pytest.mark.asyncio
+async def test_app_lifespan_reconciles_conversations(monkeypatch) -> None:
+    import mo_api.main as main_module
+
+    calls: list[str] = []
+
+    class _ExecutionService:
+        async def reconcile_startup(self):
+            calls.append("execution")
+
+    class _ConversationService:
+        async def reconcile_startup(self):
+            calls.append("conversation")
+
+    monkeypatch.setattr(main_module, "init_db", lambda: None)
+    monkeypatch.setattr(main_module, "get_event_bus", lambda: object())
+    monkeypatch.setattr(main_module, "get_execution_service", _ExecutionService)
+    monkeypatch.setattr(
+        main_module, "get_conversation_service", _ConversationService
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_settings",
+        lambda: type("Settings", (), {"demo_mode": False})(),
+    )
+
+    async with main_module.lifespan(main_module.app):
+        assert main_module.app.state.conversation_service is not None
+
+    assert calls == ["execution", "conversation"]

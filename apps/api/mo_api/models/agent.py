@@ -220,3 +220,10 @@ class MessageAcceptedResponse(BaseModel):
     message_id: str
     turn_id: str
     status: TurnStatus
+
+
+class ApprovalDecisionResponse(BaseModel):
+    conversation_id: str
+    approval_id: str
+    turn_id: str
+    status: ApprovalStatus
