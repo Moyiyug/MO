@@ -1,0 +1,84 @@
+"""M15 completion audit for Agent architecture and public contracts."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+from fastapi.routing import APIRoute
+
+from mo_api.main import app
+from mo_api.models.agent import AgentToolError
+
+
+def test_agent_registry_is_complete_and_mutations_are_idempotent() -> None:
+    from mo_api.agents.tools.domain_tools import build_agent_tool_registry
+
+    class _Facade:
+        async def invoke(self, action, arguments):  # pragma: no cover - schema only
+            raise AssertionError("architecture audit must not execute handlers")
+
+    tools = build_agent_tool_registry(_Facade()).all()
+    assert len(tools) == 18
+    assert len({tool.qualified_name for tool in tools}) == 18
+    assert all(
+        "idempotency_key" in tool.args_model.model_fields
+        for tool in tools
+        if tool.mutating
+    )
+
+
+def test_agent_layer_has_no_repository_adapter_or_shell_imports() -> None:
+    root = Path(__file__).parents[2] / "agents"
+    forbidden = ("mo_api.storage", "mo_api.adapters", "subprocess")
+    violations: list[str] = []
+    guarded_files = [
+        *root.joinpath("tools").rglob("*.py"),
+        *root.joinpath("skills").rglob("*.py"),
+    ]
+    for path in guarded_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            if any(name.startswith(forbidden) for name in names):
+                violations.append(str(path.relative_to(root)))
+    assert violations == []
+
+
+def test_public_agent_errors_are_actionable() -> None:
+    error = AgentToolError(
+        code="FIXTURE",
+        message="Fixture failure",
+        resolution="Take the fixture recovery action",
+        retryable=False,
+    )
+    assert error.resolution
+    assert isinstance(error.retryable, bool)
+
+
+def test_conversation_api_has_exactly_eight_typed_operations() -> None:
+    routes = [
+        route
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/api/conversations")
+    ]
+    operations = {
+        (method, route.path)
+        for route in routes
+        for method in route.methods
+        if method != "HEAD"
+    }
+    assert len(operations) == 8
+    json_routes = [
+        route
+        for route in routes
+        if "DELETE" not in route.methods and not route.path.endswith("/events")
+    ]
+    assert all(route.response_model is not None for route in json_routes)
+    event_route = next(route for route in routes if route.path.endswith("/events"))
+    assert event_route.response_class.__name__ == "EventSourceResponse"

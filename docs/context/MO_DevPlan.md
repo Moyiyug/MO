@@ -34,7 +34,7 @@
 | M12 | 前端体验基线 | 信息层级、术语降噪、状态引导和公共组件（进行中，后续并入 M16） | P-001~P-009, F-009~F-013 | 🚧 |
 | M13 | 架构与持久化加固 | durable execution/approval、replan 对齐、真实 report node、需求 ID 清理 | F-003, F-010, F-019, R-001~R-004 | ✅ |
 | M14 | 科研产物与报告 V3 | ResearchArtifacts、artifact-first 报告、质量门禁、版本化定向再生成 | F-018~F-020, P-007, P-011 | ✅ |
-| M15 | Agent 对话与 skill/tool runtime | 持久会话、SSE、skills、typed tools、审批审计、任务对接 | F-016~F-017, P-010 | 🔜 |
+| M15 | Agent 对话与 skill/tool runtime | 持久会话、SSE、skills、typed tools、审批审计、任务对接 | F-016~F-017, P-010 | ✅ |
 | M16 | 前端与路由全量重构 | 双工作台、对象路由、三层 layout、feature 拆分、旧路由迁移 | P-001~P-011, F-016~F-020 | 🔜 |
 
 ## 2. 里程碑详细计划
@@ -354,6 +354,14 @@
 - 每个 mutating tool call 可追溯 skill/tool version、参数摘要、结果、审批和 evidence。
 - 无权限/能力/证据时 Agent 明确返回 next action，不伪造成功或结论。
 
+完成状态（2026-07-12）：M15 后端已落地。当前实现包含 6 张 Agent
+持久化表、8 个 conversation HTTP/SSE 操作、5 个版本化 skill、18 个 typed
+domain tools、最多 6 次 tool proposal 的有界 runtime、二级 skill routing、
+approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link。
+模型调用统一走 ModelGateway capability routing；业务代码没有 Agent 专用 provider/profile
+硬编码。生产工具契约由离线真实 FastAPI/SQLite/Service 测试覆盖；外部 live lane
+只发送合成 fixture schema，并已通过配置的 DeepSeek API 验证。
+
 ### M16 前端与路由全量重构（P-001~P-011, F-016~F-020）
 
 目标：形成 Agent 与 Research Tasks 两个平行工作台，消除 pathname 多路复用和巨型路由页，并接入科研产物/报告 V3。
@@ -426,7 +434,11 @@ M1-M12 ──> M13 ──> M14 ──> M15 ──> M16
 1. 基线已跑通：M1-M11 均有当前实现，后续改动应优先小步复查，不大范围重写后端。
 2. M13 durable execution/replan/report node 与需求 ID 对齐已经完成；后续能力复用该控制面，不另建旁路状态机。
 3. M14 已把科研价值落到结构化 ResearchArtifacts、报告 V3 和质量门禁；后续能力必须复用该版本/反馈/质量契约。
-4. 下一后端里程碑 M15 与前端 M16 分别实现 Agent 能力循环和双工作台；两者可以按 M14 稳定 API 契约并行开发。
+4. M15 Agent 后端能力循环已经完成；下一里程碑 M16 接入 Agent/Task 双工作台与 canonical routes。
 5. 未进入实现前，P2 功能在 UI/README 中必须标记为 planned，不得作为当前能力宣传。
 
 实施入口约束：M13、M14、M15、M16 是四个可独立评审的子项目。开始对应代码前 MUST 分别创建逐文件、TDD、可勾选的实施计划（默认 `docs/superpowers/plans/YYYY-MM-DD-<milestone>.md`），不得用本里程碑摘要直接授权一次性大改。M15 后端与 M16 路由骨架可并行，但共享 schema/path/API 变更必须先冻结版本化接口并设置集成检查点。
+
+M15 最终验收证据（2026-07-12）：focused suite `48 passed`；默认完整后端
+回归 `514 passed, 3 skipped`；经批准、仅发送合成 fixture 的 DeepSeek live
+lane `1 passed`。默认回归不联网、不扣费且无 warning。

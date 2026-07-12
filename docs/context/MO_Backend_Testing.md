@@ -211,6 +211,12 @@ P2 报告与科研产物新增必须覆盖：
 - assistant 产生研究 claim 时执行 R-003；导航、澄清等非研究 claim 文本不强制伪造 evidence。
 - 所有模型、GitHub、paper/web 和 adapter 调用默认 mock/fixture，不联网、不扣费。
 
+M15 验收命令：默认测试保持离线；真实 Agent 模型 lane 需显式设置
+`MO_RUN_AGENT_LIVE_MODEL_TESTS=1` 并使用 ModelGateway 已配置的 tool-calling profile。
+live lane 最多 6 次调用，只发送合成 fixture prompt/schema，不执行工具副作用；18 个
+生产 tool contracts、8 个 HTTP/SSE operations、Task bridge、approval/restart
+exactly-once 由本地真实 FastAPI/SQLite/Service 集成测试覆盖。
+
 ### Research Quality Regression（M14，已完成）
 
 当前固定为 24 个 JSON fixture cases（4 templates x 6 conditions），覆盖：
@@ -222,6 +228,12 @@ P2 报告与科研产物新增必须覆盖：
 每个 case 保存 typed context/evidence、期望 critical gates、关键 claims/evidence 关系和六个最低维度阈值；`test_research_quality_regression.py` 先通过生产 artifact models 构造产物，再调用 `ReportQualityGate("deterministic-v1")`，不以 Markdown 关键词代替领域断言。
 
 默认 Task 9 命令结果为 `24 passed, 2 skipped`，其中两个 live tests 因未设置环境开关而跳过。完成主智能体独立审查及 claim/evidence 关联加固后的完整 M14 聚焦列表为 `118 passed`；最终默认后端回归（2026-07-11）为 `462 passed, 2 skipped`，无 warning。
+
+M15 最终实测（2026-07-12）：focused suite `48 passed`；完整默认后端 suite
+`514 passed, 3 skipped`；设置 `MO_RUN_AGENT_LIVE_MODEL_TESTS=1` 并获得外部
+调用审批后的 synthetic DeepSeek live lane `1 passed`。生产 18 个 tool contracts
+与 8 个 HTTP/SSE operations 由本地真实 FastAPI/SQLite/Service 测试覆盖；live
+lane 只发送合成 fixture prompt/schema，不执行工具副作用。
 
 经用户明确批准后，可运行有界真实模型通道：
 

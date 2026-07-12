@@ -153,7 +153,7 @@ async def _conversation_event_stream(
             }
 
 
-@router.get("/{conversation_id}/events")
+@router.get("/{conversation_id}/events", response_class=EventSourceResponse)
 async def stream_conversation_events(
     conversation_id: str,
     request: Request,

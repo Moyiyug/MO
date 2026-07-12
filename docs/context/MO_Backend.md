@@ -2,7 +2,7 @@
 
 > 本文件描述当前后端实现形态与后续改动规范。它必须与 `MO_PRD.md`、`MO_Tech.md` 保持一致；改后端前必须先读这三份文档。
 
-文中标为“当前”的内容描述已落地基线；M13 durable workflow 与 M14 ResearchArtifact/Report V3 已完成。标为“P2 目标”的内容主要是 M15 Agent runtime 待实现契约，禁止提前描述为已完成。
+文中标为“当前”的内容描述已落地基线；M13 durable workflow、M14 ResearchArtifact/Report V3 与 M15 Agent runtime 已完成。M16 前端双工作台仍是后续目标，禁止提前描述为已完成。
 
 ## 0. Context Check
 
@@ -139,7 +139,7 @@ Report V3 写路径统一映射稳定错误码：`ARTIFACT_NOT_FOUND`、
 `GENERATION_NEEDS_REVIEW`。错误响应只包含可操作摘要，不泄露 key、profile 内容、
 base URL、绝对路径或堆栈；每个 V3 error envelope 都包含稳定 `next_action`。
 
-### 4.1 P2 Agent 目标 API（M15 待实现）
+### 4.1 Agent API（M15 已实现）
 
 Agent conversation:
 
@@ -255,6 +255,14 @@ ConversationService
 - Tool call 保存 skill/version/tool/version、sanitized arguments、result summary、evidence_ids、latency、approval 和 error code。
 - Agent assistant claim 仍遵守 R-003；纯导航/澄清性文本可不创建研究 claim，但不得伪造事实。
 - Agent 只通过服务层创建/推进固定任务；PlanMode 与任务 graph 继续是任务执行真相源。
+
+M15 当前实现补充：`ConversationService -> AgentTurnRuntime -> SkillCatalog ->
+AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。5 个 skill 与 18 个
+tool 均为 version `1`；每 turn 最多接受 6 个模型 tool proposals。高风险动作先持久化
+approval 并进入 `waiting_user`，批准后以 tool-call CAS 领取执行权，重复相同决策不会
+重复副作用；拒绝则记录 typed tool error 后继续 turn。模型由 ModelGateway 按
+`reasoning/json_mode/tool_calling/long_context` 能力选择，Agent 层不声明 provider、
+profile、model name、base URL 或 key。
 
 ### 6.3 M14 研究产物与报告服务（已完成）
 
