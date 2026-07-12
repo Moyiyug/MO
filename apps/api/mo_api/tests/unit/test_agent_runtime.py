@@ -1,0 +1,268 @@
+"""Bounded autonomous Agent turn runtime tests (PRD F-016/F-017)."""
+
+from __future__ import annotations
+
+from collections import deque
+
+import pytest
+from pydantic import BaseModel
+from sqlmodel import Session
+
+from mo_api.agents.policy import AgentResearchClaim
+from mo_api.agents.skills.catalog import build_skill_catalog
+from mo_api.agents.tools.contracts import (
+    AgentToolContext,
+    AgentToolDefinition,
+)
+from mo_api.agents.tools.registry import AgentToolRegistry
+from mo_api.models.agent import AgentToolResult, ConversationStatus, TurnStatus
+from mo_api.models.enums import ClaimLabel
+from mo_api.models.model import ModelAssistantTurn, ModelToolCall
+from mo_api.storage.agent_repository import AgentRepository
+
+
+class _Args(BaseModel):
+    task_id: str
+
+
+class _Data(BaseModel):
+    status: str
+
+
+class _ScriptedModel:
+    def __init__(self, turns: list[object], *, skill_id: str = "task-workflow") -> None:
+        self.turns = deque(turns)
+        self.skill_id = skill_id
+        self.select_calls = 0
+        self.complete_calls = 0
+
+    async def select_skill(self, messages, skills):
+        self.select_calls += 1
+        return self.skill_id, "1"
+
+    async def complete(self, messages, tools, *, need_reasoning, long_context):
+        self.complete_calls += 1
+        item = self.turns.popleft()
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _registry(*, risk: str = "low", counter: list[str] | None = None):
+    registry = AgentToolRegistry()
+
+    async def handler(context: AgentToolContext, args: _Args):
+        if counter is not None:
+            counter.append(args.task_id)
+        return AgentToolResult[_Data](
+            ok=True,
+            data=_Data(status="PLANNING"),
+            task_id=args.task_id,
+            evidence_ids=[],
+        )
+
+    registry.register(
+        AgentToolDefinition(
+            name="task_manage.get_task",
+            version="1",
+            description="Read one task",
+            args_model=_Args,
+            data_model=_Data,
+            risk=risk,
+            mutating=risk == "high",
+            handler=handler,
+        )
+    )
+    return registry
+
+
+def _accepted(repo: AgentRepository):
+    conversation = repo.create_conversation()
+    accepted = repo.accept_user_message(
+        conversation.id,
+        content="Show task task-1",
+        idempotency_key="message-1",
+    )
+    return conversation, accepted
+
+
+@pytest.mark.asyncio
+async def test_runtime_executes_tool_then_persists_final_message(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    counter: list[str] = []
+    model = _ScriptedModel(
+        [
+            ModelAssistantTurn(
+                tool_calls=[
+                    ModelToolCall(
+                        id="provider-call-1",
+                        name="task_manage.get_task",
+                        arguments={"task_id": "task-1"},
+                    )
+                ]
+            ),
+            ModelAssistantTurn(content="Task task-1 is in planning."),
+        ]
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(counter=counter),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+
+    assert outcome.status == TurnStatus.COMPLETED
+    assert outcome.proposed_call_count == 1
+    assert counter == ["task-1"]
+    assert [message.role.value for message in messages] == ["user", "tool", "assistant"]
+    assert messages[-1].content == "Task task-1 is in planning."
+    assert model.select_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_six_invalid_proposals_stop_without_seventh_model_call(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    invalid_turns = [
+        ModelAssistantTurn(
+            tool_calls=[
+                ModelToolCall(
+                    id=f"provider-call-{index}",
+                    name="unknown.tool",
+                    arguments={"attempt": index},
+                )
+            ]
+        )
+        for index in range(6)
+    ]
+    model = _ScriptedModel(invalid_turns)
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+        saved = repo.get_conversation(conversation.id)
+
+    assert outcome.status == TurnStatus.FAILED
+    assert outcome.error_code == "TOOL_CALL_LIMIT_REACHED"
+    assert outcome.proposed_call_count == 6
+    assert model.complete_calls == 6
+    assert saved.status == ConversationStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_high_risk_tool_pauses_before_handler(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    counter: list[str] = []
+    model = _ScriptedModel(
+        [
+            ModelAssistantTurn(
+                tool_calls=[
+                    ModelToolCall(
+                        id="provider-call-1",
+                        name="task_manage.get_task",
+                        arguments={"task_id": "task-1"},
+                    )
+                ]
+            )
+        ]
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(risk="high", counter=counter),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+        approvals = repo.list_pending_approvals(conversation.id)
+
+    assert outcome.status == TurnStatus.WAITING_USER
+    assert outcome.requires_approval is True
+    assert counter == []
+    assert len(approvals) == 1
+
+
+@pytest.mark.asyncio
+async def test_final_research_claim_without_evidence_fails(engine) -> None:
+    from mo_api.agents.model_protocol import AgentModelTurn
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [
+            AgentModelTurn(
+                content="The method is mature.",
+                claims=[
+                    AgentResearchClaim(
+                        task_id="task-1",
+                        label=ClaimLabel.FACT,
+                        text="The method is mature",
+                        evidence_ids=[],
+                    )
+                ],
+            )
+        ],
+        skill_id="evidence-qa",
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+
+    assert outcome.status == TurnStatus.FAILED
+    assert outcome.error_code == "EVIDENCE_REQUIRED"
+    assert [message.role.value for message in messages] == ["user"]
+
+
+@pytest.mark.asyncio
+async def test_model_failure_is_sanitized_and_persisted(engine) -> None:
+    from mo_api.adapters.model_gateway.gateway import ModelCallError
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel([ModelCallError("provider failed with secret")])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+        events = repo.list_events_since(conversation.id, 0)
+
+    assert outcome.status == TurnStatus.FAILED
+    assert outcome.error_code == "MODEL_CALL_FAILED"
+    assert "secret" not in str([event.payload for event in events])

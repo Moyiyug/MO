@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 
 from ..models.agent import (
     AgentApproval,
+    AgentToolError,
     AgentToolCall,
     AgentTurn,
     ApprovalDecision,
@@ -517,3 +518,137 @@ class AgentRepository:
         saved = self.session.get(AgentApprovalTable, approval_id)
         assert saved is not None
         return _approval(saved)
+
+    def get_turn(self, turn_id: str) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        return _turn(row)
+
+    def mark_turn_running(self, turn_id: str) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        if row.status == TurnStatus.ACCEPTED.value:
+            row.status = TurnStatus.RUNNING.value
+            row.updated_at = _utcnow()
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+        return _turn(row)
+
+    def set_turn_skill(
+        self, turn_id: str, *, skill_id: str, skill_version: str
+    ) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        row.skill_id = skill_id
+        row.skill_version = skill_version
+        row.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _turn(row)
+
+    def page_messages(
+        self,
+        conversation_id: str,
+        *,
+        limit: int,
+        cursor: str | None = None,
+    ) -> tuple[list[ConversationMessage], str | None]:
+        offset = int(cursor) if cursor else 0
+        rows = self.session.exec(
+            select(ConversationMessageTable)
+            .where(ConversationMessageTable.conversation_id == conversation_id)
+            .order_by(ConversationMessageTable.seq.asc())
+            .offset(offset)
+            .limit(limit + 1)
+        ).all()
+        has_more = len(rows) > limit
+        items = rows[:limit]
+        return (
+            [_message(row) for row in items],
+            str(offset + limit) if has_more else None,
+        )
+
+    def append_message(
+        self,
+        conversation_id: str,
+        *,
+        role: MessageRole,
+        content: str,
+        turn_id: str | None = None,
+        tool_call_id: str | None = None,
+        task_id: str | None = None,
+        evidence_ids: list[str] | None = None,
+    ) -> ConversationMessage:
+        conversation = self.session.get(ConversationTable, conversation_id)
+        if conversation is None:
+            raise AgentRecordNotFound(conversation_id)
+        next_seq = conversation.last_message_seq + 1
+        row = ConversationMessageTable(
+            id=uuid.uuid4().hex,
+            conversation_id=conversation_id,
+            seq=next_seq,
+            role=role.value,
+            content=content,
+            turn_id=turn_id,
+            tool_call_id=tool_call_id,
+            task_id=task_id,
+            evidence_ids=evidence_ids or [],
+        )
+        conversation.last_message_seq = next_seq
+        conversation.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.add(conversation)
+        self.session.commit()
+        self.session.refresh(row)
+        return _message(row)
+
+    def complete_tool_call(
+        self,
+        tool_call_id: str,
+        *,
+        result: Any | None = None,
+        error: AgentToolError | None = None,
+    ) -> AgentToolCall:
+        row = self.session.get(AgentToolCallTable, tool_call_id)
+        if row is None:
+            raise AgentRecordNotFound(tool_call_id)
+        now = _utcnow()
+        if error is not None:
+            row.status = ToolCallStatus.FAILED.value
+            row.error_code = error.code
+            row.result_summary = {"error": error.model_dump(mode="json")}
+        else:
+            row.status = ToolCallStatus.COMPLETED.value
+            row.result_summary = result.model_dump(mode="json") if result else {}
+            if result is not None:
+                row.task_id = result.task_id
+                row.evidence_ids = list(result.evidence_ids)
+        row.updated_at = now
+        row.completed_at = now
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _tool_call(row)
+
+    def list_pending_approvals(self, conversation_id: str) -> list[AgentApproval]:
+        rows = self.session.exec(
+            select(AgentApprovalTable)
+            .where(AgentApprovalTable.conversation_id == conversation_id)
+            .where(AgentApprovalTable.status == ApprovalStatus.WAITING_USER.value)
+            .order_by(AgentApprovalTable.created_at.asc())
+        ).all()
+        return [_approval(row) for row in rows]
+
+    def fail_turn(self, turn_id: str, *, error_code: str) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        row.error_code = error_code
+        self.session.add(row)
+        self.session.commit()
+        return self.finish_turn(turn_id, status=TurnStatus.FAILED)
