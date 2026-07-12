@@ -59,6 +59,7 @@ class AgentRecordNotFound(LookupError):
 class AcceptedMessage:
     message: ConversationMessage
     turn: AgentTurn
+    reused: bool = False
 
 
 def _utcnow() -> datetime:
@@ -256,7 +257,9 @@ class AgentRepository:
                     AgentTurnTable.user_message_id == existing.id
                 )
             ).one()
-            return AcceptedMessage(message=_message(existing), turn=_turn(turn_row))
+            return AcceptedMessage(
+                message=_message(existing), turn=_turn(turn_row), reused=True
+            )
 
         conversation = self.session.get(ConversationTable, conversation_id)
         if conversation is None:
@@ -652,3 +655,13 @@ class AgentRepository:
         self.session.add(row)
         self.session.commit()
         return self.finish_turn(turn_id, status=TurnStatus.FAILED)
+
+    def list_turns_by_statuses(self, statuses: set[TurnStatus]) -> list[AgentTurn]:
+        if not statuses:
+            return []
+        rows = self.session.exec(
+            select(AgentTurnTable)
+            .where(AgentTurnTable.status.in_([status.value for status in statuses]))
+            .order_by(AgentTurnTable.created_at.asc())
+        ).all()
+        return [_turn(row) for row in rows]
