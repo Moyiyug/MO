@@ -4,17 +4,12 @@ import { useRef, useState } from 'react'
 import { useDecideConversationApproval } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
-import type { AgentApproval, ApprovalDecision } from '@/types/agent'
+import type { ApprovalDecision } from '@/types/agent'
 
+import type { ApprovalCardModel } from '../presentationModels'
 import { safeBusinessText } from '../toolPresentation'
 
 const RISK_LABEL = { low: '低风险', medium: '中风险', high: '高风险' } as const
-
-interface PendingDecision {
-  approvalId: string
-  decision: ApprovalDecision
-  idempotencyKey: string
-}
 
 interface LocalDecisionState {
   approvalId: string
@@ -23,57 +18,71 @@ interface LocalDecisionState {
 }
 
 export interface ApprovalCardProps {
-  approval: AgentApproval
+  approval: ApprovalCardModel
 }
 
 export function ApprovalCard({ approval }: ApprovalCardProps) {
+  return (
+    <ApprovalCardContent
+      key={`${approval.approvalId}:${approval.status}`}
+      approval={approval}
+    />
+  )
+}
+
+function ApprovalCardContent({ approval }: ApprovalCardProps) {
   const decideApproval = useDecideConversationApproval()
   const inFlightRef = useRef<{ approvalId: string } | null>(null)
-  const pendingDecisionRef = useRef<PendingDecision | null>(null)
+  const [decisionKeys, setDecisionKeys] = useState<
+    Partial<Record<ApprovalDecision, string>>
+  >({})
   const [localState, setLocalState] = useState<LocalDecisionState>({
-    approvalId: approval.id,
+    approvalId: approval.approvalId,
     submitting: false,
     failed: false,
   })
   const submitting =
-    localState.approvalId === approval.id && localState.submitting
-  const failed = localState.approvalId === approval.id && localState.failed
+    localState.approvalId === approval.approvalId && localState.submitting
+  const failed =
+    localState.approvalId === approval.approvalId && localState.failed
 
   const decide = async (decision: ApprovalDecision) => {
     if (
       approval.status !== 'waiting_user' ||
-      inFlightRef.current?.approvalId === approval.id ||
+      inFlightRef.current?.approvalId === approval.approvalId ||
       submitting
     ) {
       return
     }
-    const request = { approvalId: approval.id }
+    const request = { approvalId: approval.approvalId }
     inFlightRef.current = request
-    setLocalState({ approvalId: approval.id, submitting: true, failed: false })
-    const previous = pendingDecisionRef.current
-    const submission =
-      previous?.approvalId === approval.id && previous.decision === decision
-        ? previous
-        : {
-            approvalId: approval.id,
-            decision,
-            idempotencyKey: createIdempotencyKey(`approval:${decision}`),
-          }
-    pendingDecisionRef.current = submission
+    setLocalState({
+      approvalId: approval.approvalId,
+      submitting: true,
+      failed: false,
+    })
+    let idempotencyKey = decisionKeys[decision]
+    if (!idempotencyKey) {
+      idempotencyKey = createIdempotencyKey(`approval:${decision}`)
+      setDecisionKeys((current) => ({
+        ...current,
+        [decision]: idempotencyKey,
+      }))
+    }
 
     try {
       await decideApproval.mutateAsync({
-        conversationId: approval.conversation_id,
-        approvalId: approval.id,
+        conversationId: approval.conversationId,
+        approvalId: approval.approvalId,
         payload: {
           decision,
-          idempotency_key: submission.idempotencyKey,
+          idempotency_key: idempotencyKey,
         },
       })
     } catch {
       if (inFlightRef.current === request) {
         setLocalState({
-          approvalId: approval.id,
+          approvalId: approval.approvalId,
           submitting: false,
           failed: true,
         })
@@ -82,7 +91,7 @@ export function ApprovalCard({ approval }: ApprovalCardProps) {
       if (inFlightRef.current === request) {
         inFlightRef.current = null
         setLocalState((current) =>
-          current.approvalId === approval.id
+          current.approvalId === approval.approvalId
             ? { ...current, submitting: false }
             : current,
         )
@@ -119,7 +128,7 @@ export function ApprovalCard({ approval }: ApprovalCardProps) {
     '批准后可能推进受控研究操作。',
   )
   const requiredAction = safeBusinessText(
-    approval.required_action,
+    approval.requiredAction,
     '请选择批准或拒绝。',
   )
 
@@ -134,7 +143,9 @@ export function ApprovalCard({ approval }: ApprovalCardProps) {
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-amber-950">需要你的确认</h3>
             <span className="rounded-full border border-amber-400/70 bg-white/65 px-2 py-0.5 text-xs font-medium text-amber-900">
-              {RISK_LABEL[approval.risk]}
+              {approval.risk
+                ? RISK_LABEL[approval.risk]
+                : '风险等级未由服务端提供'}
             </span>
           </div>
           <dl className="grid min-w-0 gap-2 text-sm">

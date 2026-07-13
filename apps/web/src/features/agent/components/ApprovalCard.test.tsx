@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useDecideConversationApproval } from '@/api/conversations'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
-import type { AgentApproval } from '@/types/agent'
+import type { ApprovalCardModel } from '../presentationModels'
 
 import { ApprovalCard } from './ApprovalCard'
 
@@ -18,18 +18,14 @@ vi.mock('@/lib/idempotencyKey', () => ({
 
 const mutateAsync = vi.fn()
 
-const waitingApproval: AgentApproval = {
-  id: 'approval-1',
-  conversation_id: 'conversation-1',
-  turn_id: 'turn-1',
-  tool_call_id: 'call-1',
+const waitingApproval: ApprovalCardModel = {
+  approvalId: 'approval-1',
+  conversationId: 'conversation-1',
   status: 'waiting_user',
   reason: '需要访问受控能力',
   impact: '可能推进固定研究任务',
-  required_action: '请选择批准或拒绝',
+  requiredAction: '请选择批准或拒绝',
   risk: 'high',
-  created_at: '2026-07-13T00:00:00Z',
-  resolved_at: null,
 }
 
 describe('ApprovalCard', () => {
@@ -50,7 +46,7 @@ describe('ApprovalCard', () => {
 
     expect(screen.getByText(waitingApproval.reason)).toBeInTheDocument()
     expect(screen.getByText(waitingApproval.impact)).toBeInTheDocument()
-    expect(screen.getByText(waitingApproval.required_action)).toBeInTheDocument()
+    expect(screen.getByText(waitingApproval.requiredAction)).toBeInTheDocument()
     expect(screen.getByText('高风险')).toBeInTheDocument()
     expect(screen.queryByText('call-1')).not.toBeInTheDocument()
   })
@@ -62,7 +58,7 @@ describe('ApprovalCard', () => {
           ...waitingApproval,
           reason: 'Read C:\\Users\\Admin\\secret.txt',
           impact: 'Use API_TOKEN=private',
-          required_action: 'Open base_url https://private.example',
+          requiredAction: 'Open base_url=https://private.example',
         }}
       />,
     )
@@ -73,6 +69,15 @@ describe('ApprovalCard', () => {
     expect(document.body).not.toHaveTextContent('Users')
     expect(document.body).not.toHaveTextContent('API_TOKEN')
     expect(document.body).not.toHaveTextContent('private.example')
+  })
+
+  it('labels omitted server risk as unknown instead of inventing a level', () => {
+    render(<ApprovalCard approval={{ ...waitingApproval, risk: null }} />)
+
+    expect(screen.getByText('风险等级未由服务端提供')).toBeInTheDocument()
+    expect(screen.queryByText('低风险')).not.toBeInTheDocument()
+    expect(screen.queryByText('中风险')).not.toBeInTheDocument()
+    expect(screen.queryByText('高风险')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -147,10 +152,73 @@ describe('ApprovalCard', () => {
 
     rerender(
       <ApprovalCard
-        approval={{ ...waitingApproval, status: 'approved', resolved_at: 'now' }}
+        approval={{ ...waitingApproval, status: 'approved' }}
       />,
     )
     expect(screen.getByText('已批准')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+  })
+
+  it('reuses the first key after approve fail, reject fail, then approve retry', async () => {
+    const user = userEvent.setup()
+    vi.mocked(createIdempotencyKey)
+      .mockReset()
+      .mockReturnValueOnce('approval:approve:first')
+      .mockReturnValueOnce('approval:reject:second')
+    mutateAsync
+      .mockRejectedValueOnce(new Error('approve response lost'))
+      .mockRejectedValueOnce(new Error('reject response lost'))
+      .mockResolvedValueOnce({ status: 'approved' })
+    const { rerender } = render(<ApprovalCard approval={waitingApproval} />)
+
+    await user.click(screen.getByRole('button', { name: '批准' }))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: '拒绝' }))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: '批准' }))
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(3))
+    expect(mutateAsync.mock.calls.map((call) => call[0].payload.idempotency_key)).toEqual([
+      'approval:approve:first',
+      'approval:reject:second',
+      'approval:approve:first',
+    ])
+
+    rerender(
+      <ApprovalCard
+        approval={{
+          ...waitingApproval,
+          approvalId: 'approval-2',
+          status: 'waiting_user',
+        }}
+      />,
+    )
+    vi.mocked(createIdempotencyKey).mockReturnValueOnce('approval:approve:new-life')
+    await user.click(screen.getByRole('button', { name: '批准' }))
+    expect(mutateAsync.mock.calls[3][0].payload.idempotency_key).toBe(
+      'approval:approve:new-life',
+    )
+  })
+
+  it('starts a new key lifecycle after a server status transition', async () => {
+    const user = userEvent.setup()
+    vi.mocked(createIdempotencyKey)
+      .mockReset()
+      .mockReturnValueOnce('approval:approve:old-life')
+      .mockReturnValueOnce('approval:approve:new-life')
+    mutateAsync.mockRejectedValueOnce(new Error('ambiguous')).mockResolvedValueOnce({
+      status: 'approved',
+    })
+    const { rerender } = render(<ApprovalCard approval={waitingApproval} />)
+
+    await user.click(screen.getByRole('button', { name: '批准' }))
+    await screen.findByRole('alert')
+    rerender(<ApprovalCard approval={{ ...waitingApproval, status: 'approved' }} />)
+    rerender(<ApprovalCard approval={waitingApproval} />)
+    await user.click(screen.getByRole('button', { name: '批准' }))
+
+    expect(mutateAsync.mock.calls[1][0].payload.idempotency_key).toBe(
+      'approval:approve:new-life',
+    )
   })
 })

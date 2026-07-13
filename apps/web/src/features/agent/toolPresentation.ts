@@ -1,7 +1,22 @@
 import type { AgentToolCall, ToolCallStatus } from '@/types/agent'
 
-const SENSITIVE_KEY = /(key|token|secret|path|base[_-]?url)/i
-const SENSITIVE_TEXT = /([a-z]:[\\/]|\/(?:users?|home|var|tmp)\/|token|secret|api[_ -]?key|base[_ -]?url|stack)/i
+const SENSITIVE_KEY_SEGMENTS = new Set([
+  'authorization',
+  'credential',
+  'key',
+  'password',
+  'path',
+  'secret',
+  'stack',
+  'token',
+])
+const WINDOWS_ABSOLUTE_PATH = /(?:^|[\s"'`(])(?:[a-z]:[\\/])[^\s"'`)]+/i
+const UNC_PATH = /(?:^|[\s"'`(])\\\\[^\\\s]+\\[^\s"'`)]+/
+const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`(])\/(?:etc|root|opt|home|Users|var|tmp|usr|srv|private)(?:\/|\b)[^\s"'`)]*/i
+const BEARER_CREDENTIAL = /\bauthorization\s*:\s*bearer\s+\S+/i
+const CREDENTIAL_ASSIGNMENT = /(?:^|[^a-z0-9])(?:credential|password|api[_ -]?key|token|secret|base[_ -]?url)\s*[:=]\s*(?:"[^"]+"|'[^']+'|\S+)/i
+const PROVIDER_KEY = /\bsk-(?:proj-)?[a-z0-9_-]{8,}\b/i
+const STACK_TRACE = /traceback\s*\(most recent call last\)|\bat\s+[^\n]+\([^\n]+:\d+:\d+\)/i
 const MAX_METADATA_DEPTH = 5
 const MAX_METADATA_ITEMS = 24
 const MAX_METADATA_STRING = 240
@@ -89,9 +104,7 @@ function sanitizeValue(value: unknown, depth: number): SanitizedToolMetadata {
     return value
   }
   if (typeof value === 'string') {
-    return SENSITIVE_TEXT.test(value)
-      ? '[已隐藏]'
-      : value.slice(0, MAX_METADATA_STRING)
+    return safeBusinessText(value, '[已隐藏]')
   }
   if (depth >= MAX_METADATA_DEPTH) return '[已折叠]'
   if (Array.isArray(value)) {
@@ -102,12 +115,39 @@ function sanitizeValue(value: unknown, depth: number): SanitizedToolMetadata {
   if (typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
-        .filter(([key]) => !SENSITIVE_KEY.test(key))
+        .filter(([key]) => !isSensitiveMetadataKey(key))
         .slice(0, MAX_METADATA_ITEMS)
         .map(([key, item]) => [key, sanitizeValue(item, depth + 1)]),
     )
   }
   return String(value).slice(0, MAX_METADATA_STRING)
+}
+
+export function isSensitiveMetadataKey(key: string): boolean {
+  const normalized = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+  const segments = normalized.split(/[^a-z0-9]+/).filter(Boolean)
+  if (segments.some((segment) => SENSITIVE_KEY_SEGMENTS.has(segment))) {
+    return true
+  }
+  return segments.some(
+    (segment, index) =>
+      segment === 'base' && segments[index + 1] === 'url',
+  )
+}
+
+export function isSensitiveDisplayText(value: string): boolean {
+  return (
+    WINDOWS_ABSOLUTE_PATH.test(value) ||
+    UNC_PATH.test(value) ||
+    UNIX_ABSOLUTE_PATH.test(value) ||
+    BEARER_CREDENTIAL.test(value) ||
+    CREDENTIAL_ASSIGNMENT.test(value) ||
+    PROVIDER_KEY.test(value) ||
+    STACK_TRACE.test(value)
+  )
 }
 
 export function sanitizeToolMetadata(
@@ -121,16 +161,23 @@ function safeResultString(
   key: string,
 ): string | null {
   const value = summary[key]
-  return typeof value === 'string' && value.trim() && !SENSITIVE_TEXT.test(value)
-    ? value.trim().slice(0, MAX_METADATA_STRING)
-    : null
+  if (typeof value !== 'string' || !value.trim()) return null
+  const safe = safeBusinessText(value, '')
+  return safe || null
 }
 
 export function safeBusinessText(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback
   const normalized = value.trim()
-  if (!normalized || SENSITIVE_TEXT.test(normalized)) return fallback
+  if (!normalized || isSensitiveDisplayText(normalized)) return fallback
   return normalized.slice(0, MAX_METADATA_STRING)
+}
+
+export function safeAgentMarkdown(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const normalized = value.trim()
+  if (!normalized || isSensitiveDisplayText(normalized)) return fallback
+  return normalized.slice(0, 50_000)
 }
 
 export interface ToolPresentation {
@@ -157,8 +204,8 @@ export function getToolPresentation(call: AgentToolCall): ToolPresentation {
     nextAction: safeResultString(call.result_summary, 'next_action'),
     technicalMetadata: {
       call_seq: call.call_seq,
-      skill_version: call.skill_version,
-      tool_version: call.tool_version,
+      skill_version: safeBusinessText(call.skill_version, '—'),
+      tool_version: safeBusinessText(call.tool_version, '—'),
       latency_ms: call.latency_ms,
     },
   }

@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { MOError } from '@/api/client'
 import type { AgentToolCall, ConversationMessage } from '@/types/agent'
 
+import { toolCardFromAgentToolCall } from '../presentationModels'
+
 import { AgentErrorCard } from './AgentErrorCard'
 import { MessageTimeline } from './MessageTimeline'
 
@@ -122,6 +124,28 @@ describe('MessageTimeline', () => {
     expect(document.querySelector('img')).not.toBeInTheDocument()
   })
 
+  it('replaces assistant content containing an absolute local path', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message(
+              'assistant',
+              1,
+              'assistant',
+              'Read C:\\Users\\Admin\\private.txt for the result',
+            ),
+          ]}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(
+      screen.getByText('回答包含无法安全展示的技术信息。'),
+    ).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('Users')
+  })
+
   it('renders tool and system messages as structured safe cards with canonical actions', () => {
     const call = toolCall()
     render(
@@ -135,7 +159,7 @@ describe('MessageTimeline', () => {
             }),
             message('system', 2, 'system', 'C:\\private\\stack token=bad'),
           ]}
-          toolCallsById={{ [call.id]: call }}
+          toolCardsById={{ [call.id]: toolCardFromAgentToolCall(call) }}
         />
       </MemoryRouter>,
     )
@@ -145,7 +169,7 @@ describe('MessageTimeline', () => {
       'href',
       '/tasks/task%20%2F1',
     )
-    expect(screen.getByRole('link', { name: '查看证据 evidence /1' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '查看证据 1' })).toHaveAttribute(
       'href',
       '/tasks/task%20%2F1/evidence#evidence-evidence%20%2F1',
     )
@@ -153,6 +177,36 @@ describe('MessageTimeline', () => {
     expect(document.body).not.toHaveTextContent('raw-secret')
     expect(document.body).not.toHaveTextContent('hidden argument')
     expect(document.body).not.toHaveTextContent('private\\stack')
+  })
+
+  it('allowlists technical metadata and sanitizes every displayed value', () => {
+    const call = toolCall()
+    const base = toolCardFromAgentToolCall(call)
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('tool', 1, 'tool', '{}', { tool_call_id: call.id }),
+          ]}
+          toolCardsById={{
+            [call.id]: {
+              ...base,
+              technicalMetadata: {
+                skill_version: 'token=private',
+                tool_version: 'tokenizer stack analysis',
+                secret: 'must-not-render',
+                arbitrary_payload: 'must-not-render-either',
+              },
+            },
+          }}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(document.body).toHaveTextContent('tokenizer stack analysis')
+    expect(document.body).not.toHaveTextContent('token=private')
+    expect(document.body).not.toHaveTextContent('must-not-render')
+    expect(document.body).not.toHaveTextContent('arbitrary_payload')
   })
 })
 

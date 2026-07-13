@@ -4,6 +4,8 @@ import type { AgentToolCall } from '@/types/agent'
 
 import {
   getToolPresentation,
+  isSensitiveDisplayText,
+  safeBusinessText,
   sanitizeToolMetadata,
 } from './toolPresentation'
 
@@ -50,6 +52,8 @@ describe('toolPresentation', () => {
   it('filters case-insensitive and nested sensitive keys from metadata', () => {
     const sanitized = sanitizeToolMetadata({
       action: 'create',
+      monkey: 'kept',
+      tokenizerMode: 'kept-too',
       API_KEY: 'secret-value',
       nested: {
         accessToken: 'token-value',
@@ -62,11 +66,47 @@ describe('toolPresentation', () => {
 
     expect(sanitized).toEqual({
       action: 'create',
+      monkey: 'kept',
+      tokenizerMode: 'kept-too',
       nested: { safe_count: 2 },
       rows: [{}, { status: 'ready' }],
     })
     expect(JSON.stringify(sanitized)).not.toContain('secret-value')
     expect(JSON.stringify(sanitized)).not.toContain('/private/path')
+  })
+
+  it.each([
+    'C:\\Users\\Admin\\private.txt',
+    '\\\\server\\share\\private.txt',
+    '/etc/passwd',
+    '/root/private.txt',
+    '/opt/service/config',
+    '/home/user/.env',
+    '/Users/admin/private',
+    '/var/log/private',
+    '/tmp/private',
+    'Authorization: Bearer abc.def.ghi',
+    'password=hunter2',
+    'credential: private-value',
+    'api_key=private-value',
+    'token: private-value',
+    'secret = private-value',
+    'sk-proj-abcdefgh12345678',
+    'Traceback (most recent call last): File private.py',
+  ])('detects unsafe display text: %s', (value) => {
+    expect(isSensitiveDisplayText(value)).toBe(true)
+    expect(safeBusinessText(value, '安全替代文案')).toBe('安全替代文案')
+  })
+
+  it.each([
+    'tokenizer stack analysis',
+    'stack-based retrieval method',
+    'API key configuration is missing',
+    '请在设置页配置凭据后重试',
+    'relative/path/to/document.md',
+  ])('preserves ordinary non-secret copy: %s', (value) => {
+    expect(isSensitiveDisplayText(value)).toBe(false)
+    expect(safeBusinessText(value, 'fallback')).toBe(value)
   })
 
   it('uses stable fallback copy for unknown tools without exposing arguments', () => {
@@ -114,7 +154,7 @@ describe('toolPresentation', () => {
       toolCall({
         result_summary: {
           summary: 'Read C:\\Users\\Admin\\secret.txt with API token abc',
-          next_action: 'Open base_url https://private.example',
+          next_action: 'Open base_url=https://private.example',
         },
       }),
     )

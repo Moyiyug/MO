@@ -3,7 +3,13 @@ import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
-import type { AgentToolCall, ConversationMessage } from '@/types/agent'
+import type { ConversationMessage } from '@/types/agent'
+
+import {
+  toolCardFromMessage,
+  type ToolCardModel,
+} from '../presentationModels'
+import { safeAgentMarkdown } from '../toolPresentation'
 
 import { AssistantStream } from './AssistantStream'
 import { ToolCallCard } from './ToolCallCard'
@@ -15,7 +21,7 @@ type TimelineItem =
 export interface MessageTimelineProps {
   messages: ConversationMessage[]
   draftByTurn?: Record<string, string>
-  toolCallsById?: Record<string, AgentToolCall>
+  toolCardsById?: Record<string, ToolCardModel>
 }
 
 function buildTimeline(
@@ -92,24 +98,17 @@ function ResourceLinks({ message }: { message: ConversationMessage }) {
 
 function MessageCard({
   message,
-  toolCallsById,
+  toolCardsById,
 }: {
   message: ConversationMessage
-  toolCallsById: Record<string, AgentToolCall>
+  toolCardsById: Record<string, ToolCardModel>
 }) {
   if (message.role === 'tool') {
-    const call = message.tool_call_id
-      ? toolCallsById[message.tool_call_id]
+    const model = message.tool_call_id
+      ? toolCardsById[message.tool_call_id]
       : undefined
-    return call ? (
-      <ToolCallCard call={call} />
-    ) : (
-      <section className="border border-blue-200 bg-blue-50/40 p-4 text-sm">
-        <p className="font-semibold text-blue-950">研究能力已返回结果</p>
-        <p className="mt-1 text-blue-800">结果已记录，可继续查看后续回答。</p>
-        <ResourceLinks message={message} />
-      </section>
-    )
+    const genericModel = toolCardFromMessage(message)
+    return <ToolCallCard model={model ?? genericModel!} />
   }
 
   if (message.role === 'system') {
@@ -138,7 +137,13 @@ function MessageCard({
         <Bot aria-hidden="true" className="size-3.5" />
         MO Agent
       </div>
-      <SafeMarkdown markdown={message.content} className="text-sm" />
+      <SafeMarkdown
+        markdown={safeAgentMarkdown(
+          message.content,
+          '回答包含无法安全展示的技术信息。',
+        )}
+        className="text-sm"
+      />
       <ResourceLinks message={message} />
     </div>
   )
@@ -147,7 +152,7 @@ function MessageCard({
 export function MessageTimeline({
   messages,
   draftByTurn = {},
-  toolCallsById = {},
+  toolCardsById = {},
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
 
@@ -167,7 +172,7 @@ export function MessageTimeline({
           className="min-w-0"
         >
           {item.kind === 'message' ? (
-            <MessageCard message={item.message} toolCallsById={toolCallsById} />
+            <MessageCard message={item.message} toolCardsById={toolCardsById} />
           ) : (
             <AssistantStream content={item.content} />
           )}
