@@ -1,12 +1,20 @@
 import { render, screen, within } from '@testing-library/react'
-import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useOutletContext,
+} from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useTask } from '@/api/tasks'
 import type { TaskResponse } from '@/types/task'
 
 import { AgentLayout } from './AgentLayout'
-import { TaskLayout } from './TaskLayout'
+import TaskLayoutSource from './TaskLayout.tsx?raw'
+import {
+  TaskLayout,
+  type TaskLayoutOutletContext,
+} from './TaskLayout'
 
 vi.mock('@/api/tasks', () => ({
   useTask: vi.fn(),
@@ -31,6 +39,11 @@ const TASK: TaskResponse = {
   created_at: '2026-07-13T00:00:00Z',
 }
 
+function OutletTaskProbe() {
+  const { task } = useOutletContext<TaskLayoutOutletContext>()
+  return <p>Outlet task: {task.task_id} / {task.status}</p>
+}
+
 function renderTaskLayout() {
   const router = createMemoryRouter(
     [
@@ -48,7 +61,15 @@ function renderTaskLayout() {
           />
         ),
         children: [
-          { path: 'workflow', element: <p>Workflow route content</p> },
+          {
+            path: 'workflow',
+            element: (
+              <>
+                <p>Workflow route content</p>
+                <OutletTaskProbe />
+              </>
+            ),
+          },
         ],
       },
     ],
@@ -88,21 +109,54 @@ describe('TaskLayout', () => {
     const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
     expect(stageRail).toHaveClass('overflow-x-auto')
     expect(within(stageRail).getAllByRole('listitem')).toHaveLength(6)
-    expect(within(stageRail).getByRole('link', { name: '工作流' })).toHaveAttribute(
-      'aria-current',
-      'step',
-    )
-    expect(within(stageRail).getByRole('link', { name: '证据' })).toHaveAttribute(
-      'href',
-      '/tasks/task%2F1/evidence',
-    )
+    expect(
+      within(stageRail).getByRole('link', { name: '计划，已完成' }),
+    ).toHaveAttribute('data-stage-progress', 'completed')
+    expect(
+      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+    ).toHaveAttribute('data-stage-progress', 'current')
+    expect(
+      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+    ).toHaveAttribute('aria-current', 'step')
+    expect(
+      within(stageRail).getByRole('link', { name: '证据，后续阶段' }),
+    ).toHaveAttribute('data-stage-progress', 'upcoming')
+    expect(
+      within(stageRail).getByRole('link', { name: '证据，后续阶段' }),
+    ).toHaveAttribute('href', '/tasks/task%2F1/evidence')
     expect(
       within(stageRail).getByText('科研产物').closest('[aria-disabled="true"]'),
     ).toBeInTheDocument()
     expect(screen.getByText('Workflow route content')).toBeInTheDocument()
+    expect(screen.getByText('Outlet task: task/1 / EXECUTING')).toBeInTheDocument()
 
-    const source = TaskLayout.toString()
-    expect(source).not.toMatch(/\buseLocation\b|\bpathname\b|\.includes\(/)
+    expect(TaskLayoutSource).not.toMatch(
+      /\buseLocation\b|\bpathname\b|\.includes\(/,
+    )
+  })
+
+  it.each([
+    'WAITING_USER_CLARIFICATION',
+    'WAITING_USER_APPROVAL',
+    'REPLANNING',
+  ] as const)('renders Workflow as a non-link while backend status is %s', (status) => {
+    vi.mocked(useTask).mockReturnValue({
+      data: { ...TASK, status },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: vi.fn(),
+    } as never)
+
+    renderTaskLayout()
+
+    const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
+    expect(
+      within(stageRail).queryByRole('link', { name: /工作流/ }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(stageRail).getByText('工作流').closest('[aria-disabled="true"]'),
+    ).toHaveAttribute('data-stage-progress', 'upcoming')
   })
 
   it('shows the shared loading state while the backend task is pending', () => {

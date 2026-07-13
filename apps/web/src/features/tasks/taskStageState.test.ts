@@ -96,4 +96,58 @@ describe('getTaskStageState', () => {
     })
     expect(stages.filter(({ blocked }) => blocked)).toHaveLength(1)
   })
+
+  it.each([
+    'CREATED',
+    'PLANNING',
+    'WAITING_USER_CLARIFICATION',
+    'WAITING_USER_APPROVAL',
+    'REPLANNING',
+  ] as const)('keeps Workflow unavailable while %s is still in Plan', (status) => {
+    const stages = getTaskStageState(task(status), AVAILABLE)
+
+    expect(stages.find(({ id }) => id === 'plan')).toMatchObject({
+      active: true,
+      available: true,
+      progress: 'current',
+    })
+    expect(stages.find(({ id }) => id === 'workflow')).toMatchObject({
+      active: false,
+      available: false,
+      progress: 'upcoming',
+    })
+  })
+
+  it('distinguishes completed, current, and upcoming stages', () => {
+    const stages = getTaskStageState(task('EXECUTING'), AVAILABLE)
+
+    expect(stages.find(({ id }) => id === 'plan')).toMatchObject({
+      progress: 'completed',
+      available: true,
+    })
+    expect(stages.find(({ id }) => id === 'workflow')).toMatchObject({
+      progress: 'current',
+      available: true,
+    })
+    expect(stages.find(({ id }) => id === 'artifacts')).toMatchObject({
+      progress: 'upcoming',
+      available: true,
+    })
+  })
+
+  it('does not call an unavailable resource completed after reaching Report', () => {
+    const stages = getTaskStageState(task('REPORT_DRAFT'), {
+      ...AVAILABLE,
+      comparison: false,
+    })
+
+    expect(stages.find(({ id }) => id === 'comparison')).toMatchObject({
+      progress: 'unavailable',
+      available: false,
+    })
+    expect(stages.find(({ id }) => id === 'report')).toMatchObject({
+      progress: 'current',
+      active: true,
+    })
+  })
 })

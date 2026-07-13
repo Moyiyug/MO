@@ -17,6 +17,12 @@ export interface TaskStageAvailability {
   report: boolean
 }
 
+export type TaskStageProgress =
+  | 'completed'
+  | 'current'
+  | 'upcoming'
+  | 'unavailable'
+
 export interface TaskStageView {
   id: TaskStageId
   label: string
@@ -24,6 +30,7 @@ export interface TaskStageView {
   active: boolean
   available: boolean
   blocked: boolean
+  progress: TaskStageProgress
 }
 
 export const TASK_STAGES = [
@@ -35,7 +42,7 @@ export const TASK_STAGES = [
   { id: 'report', label: '报告' },
 ] as const satisfies ReadonlyArray<{ id: TaskStageId; label: string }>
 
-function isStageAvailable(
+function isResourceAvailable(
   id: TaskStageId,
   availability: TaskStageAvailability,
 ): boolean {
@@ -48,16 +55,35 @@ export function getTaskStageState(
   availability: TaskStageAvailability,
 ): TaskStageView[] {
   const activeRoute = getTaskPrimaryRoute(task)
+  const activeIndex = TASK_STAGES.findIndex(
+    ({ id }) => routePaths.tasks.section(task.task_id, id) === activeRoute,
+  )
   const planBlocked =
     task.status === 'WAITING_USER_CLARIFICATION' ||
     task.status === 'WAITING_USER_APPROVAL'
 
-  return TASK_STAGES.map(({ id, label }) => ({
-    id,
-    label,
-    href: routePaths.tasks.section(task.task_id, id),
-    active: routePaths.tasks.section(task.task_id, id) === activeRoute,
-    available: isStageAvailable(id, availability),
-    blocked: id === 'plan' && planBlocked,
-  }))
+  return TASK_STAGES.map(({ id, label }, index) => {
+    const href = routePaths.tasks.section(task.task_id, id)
+    const resourceAvailable = isResourceAvailable(id, availability)
+    const gatedByPlan = activeIndex === 0 && index > activeIndex
+    const available = resourceAvailable && !gatedByPlan
+    const progress: TaskStageProgress =
+      index === activeIndex
+        ? 'current'
+        : !resourceAvailable
+          ? 'unavailable'
+          : index < activeIndex
+            ? 'completed'
+            : 'upcoming'
+
+    return {
+      id,
+      label,
+      href,
+      active: progress === 'current',
+      available,
+      blocked: id === 'plan' && planBlocked,
+      progress,
+    }
+  })
 }
