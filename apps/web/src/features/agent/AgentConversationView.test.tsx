@@ -129,6 +129,7 @@ describe('AgentConversationView', () => {
     vi.mocked(useConversationStream).mockReturnValue({
       ...emptyStream,
       approvalEvents: { 'approval-1': waitingEvent },
+      lifecycle: { phase: 'waiting', seq: 3, statusSeq: 3 },
     })
     renderView()
 
@@ -185,6 +186,45 @@ describe('AgentConversationView', () => {
     expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
   })
 
+  it('shows a newer waiting lifecycle over stale responding detail even when refetch rejects', async () => {
+    const refetch = vi.fn().mockRejectedValue(new Error('offline'))
+    const freshWaiting = { ...waitingEvent, seq: 12, id: 'event-12' }
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'responding', last_event_seq: 8 },
+      isLoading: false, isError: false, error: null, refetch,
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 12,
+      approvalEvents: { 'approval-1': freshWaiting },
+      lifecycle: { phase: 'waiting', seq: 12, statusSeq: 12 },
+    })
+    renderView()
+
+    expect(await screen.findByText('需要访问受控能力')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument()
+    expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
+    await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
+  })
+
+  it('does not revive a waiting approval replay that is not newer than detail', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'waiting_user', last_event_seq: 9 },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 9,
+      approvalEvents: { 'approval-1': { ...waitingEvent, seq: 9 } },
+      lifecycle: { phase: 'waiting', seq: 9, statusSeq: 9 },
+    })
+    renderView()
+
+    await screen.findByText('已建立研究任务。')
+    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
+  })
+
   it('shows reconnecting and archived states and keeps the composer guarded by server status', async () => {
     vi.mocked(useConversation).mockReturnValue({
       data: { ...conversation, status: 'archived', archived_at: '2026-07-13T00:03:00Z' },
@@ -221,6 +261,17 @@ describe('AgentConversationView', () => {
     expect(await screen.findByRole('heading', { name: '会话标题无法安全显示' })).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('/private/workspace')
     expect(document.body).not.toHaveTextContent('secret-value')
+  })
+
+  it.each([null, '', '   '])('uses the unnamed title for null or blank value %s', async (title) => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, title }, isLoading: false, isError: false,
+      error: null, refetch: vi.fn(),
+    } as never)
+    renderView()
+
+    expect(await screen.findByRole('heading', { name: '未命名会话' })).toBeInTheDocument()
+    expect(screen.queryByText('会话标题无法安全显示')).not.toBeInTheDocument()
   })
 
   it('loads long history through TanStack pages instead of copying server state to Zustand', async () => {
@@ -299,10 +350,10 @@ describe('AgentConversationView', () => {
     await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
   })
 
-  it('does not refetch conversation detail for assistant delta activity', async () => {
+  it('lets newer assistant delta activity lock idle detail without refetching', async () => {
     const refetch = vi.fn()
     vi.mocked(useConversation).mockReturnValue({
-      data: { ...conversation, status: 'responding' }, isLoading: false, isError: false,
+      data: { ...conversation, status: 'idle' }, isLoading: false, isError: false,
       error: null, refetch,
     } as never)
     vi.mocked(useConversationStream).mockReturnValue({
@@ -352,6 +403,26 @@ describe('AgentConversationView', () => {
     await screen.findByText('已建立研究任务。')
     expect(screen.getByLabelText('发送给 Agent')).not.toBeDisabled()
     await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
+  })
+
+  it.each(['terminal', 'failed'] as const)(
+    'does not let an older replayed %s lifecycle unlock a newer responding detail',
+    async (phase) => {
+    const refetch = vi.fn()
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'responding', last_event_seq: 20 },
+      isLoading: false, isError: false, error: null, refetch,
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 14,
+      lifecycle: { phase, seq: 14, statusSeq: 14 },
+    })
+    renderView()
+
+    await screen.findByText('已建立研究任务。')
+    expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
+    expect(refetch).not.toHaveBeenCalled()
   })
 
   it('keeps archived server detail authoritative over newer active SSE projection', async () => {

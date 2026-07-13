@@ -51,6 +51,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const conversation = useConversation(conversationId)
   const refetchConversation = conversation.refetch
   const stream = useConversationStream(conversationId)
+  const detailEventSeq = conversation.data?.last_event_seq ?? 0
   const lastConversationRefetchSeq = useRef(0)
   const [resolvedApprovals, setResolvedApprovals] = useState<
     Record<string, Exclude<ApprovalStatus, 'waiting_user'>>
@@ -81,9 +82,10 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
 
   useEffect(() => {
     if (stream.lifecycle.statusSeq <= lastConversationRefetchSeq.current) return
+    if (stream.lifecycle.statusSeq <= detailEventSeq) return
     lastConversationRefetchSeq.current = stream.lifecycle.statusSeq
     void Promise.resolve(refetchConversation()).catch(() => undefined)
-  }, [conversationId, refetchConversation, stream.lifecycle.statusSeq])
+  }, [conversationId, detailEventSeq, refetchConversation, stream.lifecycle.statusSeq])
 
   const messages = useMemo(() => {
     const byId = new Map<string, ConversationMessage>()
@@ -103,7 +105,8 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     return mapping
   }, [messages])
   const archived = conversation.data?.status === 'archived'
-  const latestApproval = conversation.data?.status === 'waiting_user'
+  const freshLifecycle = stream.lifecycle.seq > detailEventSeq ? stream.lifecycle : null
+  const latestApproval = freshLifecycle?.phase === 'waiting'
     ? Object.values(stream.approvalEvents)
         .sort((left, right) => right.seq - left.seq)
         .map(approvalCardFromWaitingEvent)
@@ -118,17 +121,14 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const toolCards = Object.entries(stream.toolEvents)
     .filter(([id]) => !persistedToolCallIds.has(id))
     .map(([id, event]) => genericToolCardFromEvent(id, event))
-  const lifecyclePhase = stream.lifecycle.phase
   const activeTurn = archived
     ? false
-    : lifecyclePhase === 'terminal' || lifecyclePhase === 'failed'
-      ? false
-      : lifecyclePhase === 'waiting' || lifecyclePhase === 'active'
-        ? true
-        : conversation.data?.status === 'responding' || conversation.data?.status === 'waiting_user'
-  const turnFailed = !archived && (
-    lifecyclePhase === 'failed' || conversation.data?.status === 'failed'
-  )
+    : freshLifecycle
+      ? freshLifecycle.phase === 'waiting' || freshLifecycle.phase === 'active'
+      : conversation.data?.status === 'responding' || conversation.data?.status === 'waiting_user'
+  const turnFailed = !archived && (freshLifecycle
+    ? freshLifecycle.phase === 'failed'
+    : conversation.data?.status === 'failed')
 
   if (conversation.isLoading) {
     return <main className="flex min-h-[60svh] items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在恢复会话…</main>
@@ -145,12 +145,17 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     )
   }
 
+  const rawTitle = conversation.data.title?.trim() ?? ''
+  const title = rawTitle
+    ? safeBusinessText(rawTitle, '会话标题无法安全显示')
+    : '未命名会话'
+
   return (
     <main className="flex h-[calc(100svh-4rem)] min-w-0 flex-col overflow-hidden">
       <header className="mo-subtle-field flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--mo-line)] px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-[var(--mo-blue)] uppercase">Agent conversation</p>
-          <h1 className="truncate text-lg font-semibold">{safeBusinessText(conversation.data.title, '会话标题无法安全显示') || '未命名会话'}</h1>
+          <h1 className="truncate text-lg font-semibold">{title}</h1>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
           {stream.connection === 'reconnecting' ? <span role="status" className="inline-flex items-center gap-1.5"><RefreshCw aria-hidden="true" className="size-3.5 animate-spin" />正在重新连接…</span> : null}
