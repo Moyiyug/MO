@@ -13,6 +13,8 @@ MO 是一个本地优先的科研仓库调研工作台。用户创建调研任�
 - Evidence/Report：证据链、claim 标签、报告生成/重新生成/确认/导出。
 - History/Demo：历史任务打开、重开、删除；离线 demo 任务可一键加载。
 - Optional Sandbox：默认关闭；启用后仍需任务权限与节点审批。
+- Agent 工作台后端（M15）：持久会话、SSE 续传、5 个 versioned skills、18 个 typed
+  tools、审批恢复和 Task bridge；所有模型调用继续统一走 ModelGateway。
 
 ## 技术栈
 
@@ -62,6 +64,7 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 | `TAVILY_API_KEY` | gpt-researcher 联网检索 |
 | `DEMO_MODE=true` | 后端启动时自动写入离线 demo |
 | `SANDBOX_ENABLED=true` | 允许沙箱模块工作，仍需任务权限与审批 |
+| `MO_RUN_AGENT_LIVE_MODEL_TESTS=1` | 显式启用有界 Agent 真实模型测试（默认关闭） |
 | `VITE_API_BASE_URL` | 前端请求的后端地址，默认 `http://localhost:8000` |
 
 完整说明见 [`.env.example`](.env.example)。
@@ -128,6 +131,10 @@ npm run dev
 ```powershell
 # 后端测试
 apps\api\.venv\Scripts\python.exe -m pytest -q
+
+# 经明确审批后运行最多 2 次合成 Agent/DeepSeek 应用级 tool-calling 测试
+$env:MO_RUN_AGENT_LIVE_MODEL_TESTS='1'
+apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/test_agent_live_model.py -m live_model -q
 
 # 前端检查/构建
 cd apps\web

@@ -1,0 +1,150 @@
+"""Typed Agent domain tools backed only by an injected service facade."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, Field, RootModel
+
+from ...models.agent import AgentToolResult
+from .contracts import AgentToolContext, AgentToolDefinition
+from .registry import AgentToolRegistry
+
+
+class AgentDomainFacade(Protocol):
+    async def invoke(
+        self,
+        action: str,
+        arguments: dict[str, Any],
+        *,
+        mutation_id: str | None = None,
+    ) -> AgentToolResult[dict[str, Any]]: ...
+
+
+class JsonData(RootModel[dict[str, Any]]):
+    pass
+
+
+class EmptyArgs(BaseModel):
+    pass
+
+
+class TaskIdArgs(BaseModel):
+    task_id: str = Field(min_length=1)
+
+
+class MutatingTaskArgs(TaskIdArgs):
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class CreateTaskArgs(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    repo_urls: list[str] = Field(default_factory=list, max_length=5)
+    paper_urls: list[str] = Field(default_factory=list)
+    output_language: Literal["zh", "en"] = "zh"
+    template: str | None = None
+    permissions: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class ListTasksArgs(BaseModel):
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
+class SubmitClarificationsArgs(MutatingTaskArgs):
+    answers: list[dict[str, str]] = Field(min_length=1)
+
+
+class ApprovePlanArgs(MutatingTaskArgs):
+    rubric_weights: dict[str, float] | None = None
+    disabled_step_ids: list[str] = Field(default_factory=list)
+
+
+class ReplanArgs(MutatingTaskArgs):
+    reason: str | None = None
+
+
+class ResolveStepApprovalArgs(MutatingTaskArgs):
+    step_id: str = Field(min_length=1)
+    approved: bool
+
+
+class ArtifactArgs(TaskIdArgs):
+    artifact_type: str = Field(min_length=1)
+    version: int | None = Field(default=None, ge=1)
+
+
+class CompareArtifactArgs(TaskIdArgs):
+    artifact_type: str = Field(min_length=1)
+    from_version: int = Field(ge=1)
+    to_version: int = Field(ge=1)
+
+
+class RegenerateReportArgs(MutatingTaskArgs):
+    target_kind: Literal["artifact", "section", "full"]
+    target_key: str | None = None
+    base_version: int | None = Field(default=None, ge=1)
+    feedback: str = Field(min_length=1, max_length=4000)
+
+
+class ConfirmReportArgs(MutatingTaskArgs):
+    snapshot_version: int | None = Field(default=None, ge=1)
+
+
+def _handler(
+    facade: AgentDomainFacade,
+    action: str,
+) -> Callable[[AgentToolContext, BaseModel], Awaitable[AgentToolResult[JsonData]]]:
+    async def invoke(
+        context: AgentToolContext, args: BaseModel
+    ) -> AgentToolResult[JsonData]:
+        result = await facade.invoke(
+            action,
+            args.model_dump(mode="json"),
+            mutation_id=context.call_id,
+        )
+        if result.data is None:
+            return result.model_copy()
+        return result.model_copy(update={"data": JsonData(result.data)})
+
+    return invoke
+
+
+def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
+    registry = AgentToolRegistry()
+    definitions: list[tuple[str, type[BaseModel], str, bool, str]] = [
+        ("task_manage.create_task", CreateTaskArgs, "low", True, "Create a fixed research task in PlanMode"),
+        ("task_manage.get_task", TaskIdArgs, "low", False, "Read one task"),
+        ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
+        ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
+        ("plan_manage.submit_clarifications", SubmitClarificationsArgs, "low", True, "Submit plan clarifications"),
+        ("plan_manage.approve_plan", ApprovePlanArgs, "medium", True, "Approve the current plan"),
+        ("plan_manage.request_replan", ReplanArgs, "medium", True, "Request durable replanning"),
+        ("execution_manage.start_execution", MutatingTaskArgs, "high", True, "Start an approved fixed workflow"),
+        ("execution_manage.get_execution_status", TaskIdArgs, "low", False, "Read execution status"),
+        ("execution_manage.resolve_step_approval", ResolveStepApprovalArgs, "high", True, "Resolve a waiting execution step"),
+        ("research_read.list_evidence", TaskIdArgs, "low", False, "List task evidence"),
+        ("research_read.get_artifacts", TaskIdArgs, "low", False, "Read latest research artifacts"),
+        ("research_read.get_artifact_version", ArtifactArgs, "low", False, "Read one artifact version"),
+        ("research_read.compare_artifact_versions", CompareArtifactArgs, "low", False, "Compare artifact versions"),
+        ("report_manage.get_report", TaskIdArgs, "low", False, "Read the current report"),
+        ("report_manage.get_quality", TaskIdArgs, "low", False, "Read report quality gates"),
+        ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Request versioned report regeneration"),
+        ("report_manage.confirm_report", ConfirmReportArgs, "high", True, "Confirm an evidence-gated report"),
+    ]
+    for name, args_model, risk, mutating, description in definitions:
+        registry.register(
+            AgentToolDefinition(
+                name=name,
+                version="1",
+                description=description,
+                args_model=args_model,
+                data_model=JsonData,
+                risk=risk,
+                mutating=mutating,
+                handler=_handler(facade, name),
+            )
+        )
+    return registry

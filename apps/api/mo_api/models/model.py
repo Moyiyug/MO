@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -61,3 +63,32 @@ class ModelTestResponse(BaseModel):
     profile_id: str
     latency_ms: int | None = None
     message: str
+
+
+class ModelToolDefinition(BaseModel):
+    """Provider-neutral function tool schema."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+    def to_provider_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+class ModelToolCall(BaseModel):
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+class ModelAssistantTurn(BaseModel):
+    content: str | None = None
+    tool_calls: list[ModelToolCall] = Field(default_factory=list)

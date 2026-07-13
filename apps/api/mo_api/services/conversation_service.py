@@ -1,0 +1,254 @@
+"""API-facing durable Conversation service (PRD F-016/F-017)."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from functools import lru_cache
+from typing import Any, Protocol
+
+from sqlalchemy.engine import Engine
+from sqlmodel import Session
+
+from ..models.agent import (
+    Conversation,
+    ConversationCreateRequest,
+    ConversationMessage,
+    ConversationPage,
+    MessageAcceptedResponse,
+    MessageCreateRequest,
+    MessagePage,
+    ApprovalDecisionRequest,
+    ApprovalDecisionResponse,
+    TurnStatus,
+)
+from ..storage.agent_repository import AgentRepository
+
+
+class TurnRuntime(Protocol):
+    async def run(self, turn_id: str) -> Any: ...
+    async def resume(self, approval_id: str) -> Any: ...
+
+
+class AgentConversationError(RuntimeError):
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        code: str,
+        message: str,
+        resolution: str,
+        retryable: bool,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.resolution = resolution
+        self.retryable = retryable
+
+
+class ConversationService:
+    def __init__(
+        self,
+        *,
+        engine: Engine,
+        runtime_factory: Callable[[AgentRepository], TurnRuntime],
+    ) -> None:
+        self.engine = engine
+        self.runtime_factory = runtime_factory
+        self._background_tasks: dict[str, asyncio.Task[None]] = {}
+
+    def create(self, payload: ConversationCreateRequest) -> Conversation:
+        with Session(self.engine) as session:
+            return AgentRepository(session).create_conversation(title=payload.title)
+
+    def get(self, conversation_id: str) -> Conversation:
+        with Session(self.engine) as session:
+            return AgentRepository(session).get_conversation(conversation_id)
+
+    def list(
+        self, *, limit: int, cursor: str | None = None
+    ) -> ConversationPage:
+        with Session(self.engine) as session:
+            items, next_cursor = AgentRepository(session).page_conversations(
+                limit=limit, cursor=cursor
+            )
+        return ConversationPage(items=items, next_cursor=next_cursor)
+
+    def archive(self, conversation_id: str) -> None:
+        with Session(self.engine) as session:
+            AgentRepository(session).archive_conversation(conversation_id)
+
+    def page_messages(
+        self,
+        conversation_id: str,
+        *,
+        limit: int,
+        cursor: str | None = None,
+    ) -> MessagePage:
+        with Session(self.engine) as session:
+            items, next_cursor = AgentRepository(session).page_messages(
+                conversation_id, limit=limit, cursor=cursor
+            )
+        return MessagePage(items=items, next_cursor=next_cursor)
+
+    async def submit_message(
+        self,
+        conversation_id: str,
+        payload: MessageCreateRequest,
+    ) -> MessageAcceptedResponse:
+        with Session(self.engine) as session:
+            accepted = AgentRepository(session).accept_user_message(
+                conversation_id,
+                content=payload.content,
+                idempotency_key=payload.idempotency_key,
+            )
+        if not accepted.reused:
+            self._schedule(accepted.turn.id)
+        return MessageAcceptedResponse(
+            conversation_id=conversation_id,
+            message_id=accepted.message.id,
+            turn_id=accepted.turn.id,
+            status=accepted.turn.status,
+        )
+
+    async def decide_approval(
+        self,
+        conversation_id: str,
+        approval_id: str,
+        payload: ApprovalDecisionRequest,
+    ) -> ApprovalDecisionResponse:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            approval = repository.get_approval(approval_id)
+            if approval.conversation_id != conversation_id:
+                from ..storage.agent_repository import AgentRecordNotFound
+
+                raise AgentRecordNotFound(approval_id)
+            approval, changed = repository.decide_approval_once(
+                approval_id,
+                decision=payload.decision,
+                idempotency_key=payload.idempotency_key,
+            )
+        if changed:
+            self._schedule_resume(approval.turn_id, approval.id)
+        return ApprovalDecisionResponse(
+            conversation_id=conversation_id,
+            approval_id=approval.id,
+            turn_id=approval.turn_id,
+            status=approval.status,
+        )
+
+    def _schedule(self, turn_id: str) -> bool:
+        existing = self._background_tasks.get(turn_id)
+        if existing is not None and not existing.done():
+            return False
+        task = asyncio.create_task(self._run(turn_id))
+        self._background_tasks[turn_id] = task
+        task.add_done_callback(
+            lambda completed, key=turn_id: self._background_tasks.pop(key, None)
+        )
+        return True
+
+    def _schedule_resume(self, turn_id: str, approval_id: str) -> bool:
+        existing = self._background_tasks.get(turn_id)
+        if existing is not None and not existing.done():
+            existing.add_done_callback(
+                lambda _completed: self._schedule_resume(turn_id, approval_id)
+            )
+            return True
+        task = asyncio.create_task(self._resume(turn_id, approval_id))
+        self._background_tasks[turn_id] = task
+        task.add_done_callback(
+            lambda completed, key=turn_id: self._background_tasks.pop(key, None)
+        )
+        return True
+
+    async def _run(self, turn_id: str) -> None:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            runtime = self.runtime_factory(repository)
+            await runtime.run(turn_id)
+
+    async def _resume(self, turn_id: str, approval_id: str) -> None:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            runtime = self.runtime_factory(repository)
+            await runtime.resume(approval_id)
+
+    async def reconcile_startup(self) -> list[str]:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            running = repository.list_turns_by_statuses({TurnStatus.RUNNING})
+            accepted = repository.list_turns_by_statuses({TurnStatus.ACCEPTED})
+            resolved_approvals = (
+                repository.list_resolved_approvals_pending_resume()
+            )
+            ambiguous_tools = repository.list_ambiguous_approved_tool_turns()
+            for turn in running:
+                repository.fail_turn(
+                    turn.id, error_code="AMBIGUOUS_RECOVERY"
+                )
+            for turn in ambiguous_tools:
+                repository.fail_turn(
+                    turn.id, error_code="AMBIGUOUS_TOOL_EFFECT"
+                )
+        recovered: list[str] = []
+        for turn in accepted:
+            if self._schedule(turn.id):
+                recovered.append(turn.id)
+        for approval in resolved_approvals:
+            if self._schedule_resume(approval.turn_id, approval.id):
+                recovered.append(approval.turn_id)
+        return recovered
+
+
+def _build_runtime(repository: AgentRepository):
+    from ..adapters.model_gateway.gateway import get_model_gateway
+    from ..agents.model_protocol import GatewayAgentModelClient
+    from ..agents.runtime import AgentTurnRuntime
+    from ..agents.skills.catalog import build_skill_catalog
+    from ..agents.tools.domain_tools import build_agent_tool_registry
+    from ..models.agent import AgentToolError
+    from ..agents.policy import EvidenceDescriptor
+    from ..storage.repositories import EvidenceRepository
+    from .agent_research_facade import AgentDomainServiceFacade
+    from .execution_service import get_execution_service
+
+    facade = AgentDomainServiceFacade(
+        session=repository.session,
+        execution_service=get_execution_service(),
+    )
+
+    def evidence_loader(task_id: str) -> dict[str, EvidenceDescriptor]:
+        return {
+            item.id: EvidenceDescriptor(
+                id=item.id,
+                task_id=item.task_id,
+                source_type=item.source_type.value,
+            )
+            for item in EvidenceRepository(repository.session).list_by_task(task_id)
+        }
+
+    return AgentTurnRuntime(
+        repository=repository,
+        skills=build_skill_catalog(),
+        registry=build_agent_tool_registry(facade),
+        model=GatewayAgentModelClient(get_model_gateway()),
+        evidence_loader=evidence_loader,
+    )
+
+
+@lru_cache
+def get_conversation_service() -> ConversationService:
+    from ..storage.db import get_engine
+
+    return ConversationService(
+        engine=get_engine(),
+        runtime_factory=_build_runtime,
+    )
+
+
+def reset_conversation_service_cache() -> None:
+    get_conversation_service.cache_clear()

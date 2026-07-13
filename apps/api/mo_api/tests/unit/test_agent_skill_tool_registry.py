@@ -1,0 +1,225 @@
+"""Versioned Agent skill and typed-tool registry tests (PRD F-017)."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel, Field
+
+from mo_api.models.agent import AgentToolResult
+
+
+class _GetTaskArgs(BaseModel):
+    task_id: str = Field(min_length=1)
+
+
+class _GetTaskData(BaseModel):
+    status: str
+
+
+def test_initial_skill_versions_and_allowlists() -> None:
+    from mo_api.agents.skills.catalog import build_skill_catalog
+
+    catalog = build_skill_catalog()
+
+    assert catalog.get("task-workflow", "1").allowed_tools == frozenset(
+        {
+            "task_manage.create_task@1",
+            "task_manage.get_task@1",
+            "task_manage.list_tasks@1",
+            "plan_manage.get_plan@1",
+            "plan_manage.submit_clarifications@1",
+            "plan_manage.approve_plan@1",
+            "plan_manage.request_replan@1",
+            "execution_manage.start_execution@1",
+            "execution_manage.get_execution_status@1",
+            "execution_manage.resolve_step_approval@1",
+        }
+    )
+    assert catalog.get("evidence-qa", "1").allowed_tools == frozenset(
+        {
+            "research_read.list_evidence@1",
+            "research_read.get_artifacts@1",
+            "research_read.get_artifact_version@1",
+            "research_read.compare_artifact_versions@1",
+        }
+    )
+    assert {skill.id for skill in catalog.all()} == {
+        "task-workflow",
+        "evidence-qa",
+        "literature-scout",
+        "research-design",
+        "report-critic",
+    }
+    assert {skill.version for skill in catalog.all()} == {"1"}
+
+
+@pytest.mark.asyncio
+async def test_registry_validates_arguments_before_handler_call() -> None:
+    from mo_api.agents.tools.contracts import AgentToolContext, AgentToolDefinition
+    from mo_api.agents.tools.registry import AgentToolRegistry
+
+    calls = 0
+
+    async def handler(context: AgentToolContext, args: _GetTaskArgs):
+        nonlocal calls
+        calls += 1
+        return AgentToolResult[_GetTaskData](
+            ok=True,
+            data=_GetTaskData(status="PLANNING"),
+            task_id=args.task_id,
+            evidence_ids=[],
+        )
+
+    registry = AgentToolRegistry()
+    registry.register(
+        AgentToolDefinition(
+            name="task_manage.get_task",
+            version="1",
+            description="Read one task",
+            args_model=_GetTaskArgs,
+            data_model=_GetTaskData,
+            risk="low",
+            mutating=False,
+            handler=handler,
+        )
+    )
+    result = await registry.invoke(
+        skill_id="task-workflow",
+        skill_version="1",
+        allowed_tools=frozenset({"task_manage.get_task@1"}),
+        tool_name="task_manage.get_task",
+        tool_version="1",
+        context=AgentToolContext(
+            conversation_id="conversation-1", turn_id="turn-1", call_id="call-1"
+        ),
+        arguments={"task_id": ""},
+    )
+
+    assert result.ok is False
+    assert result.error is not None
+    assert result.error.code == "INVALID_TOOL_ARGUMENTS"
+    assert result.error.resolution
+    assert calls == 0
+
+
+@pytest.mark.asyncio
+async def test_registry_rejects_tool_outside_skill_allowlist() -> None:
+    from mo_api.agents.tools.contracts import AgentToolContext, AgentToolDefinition
+    from mo_api.agents.tools.registry import AgentToolRegistry
+
+    async def handler(context: AgentToolContext, args: _GetTaskArgs):
+        return AgentToolResult[_GetTaskData](
+            ok=True,
+            data=_GetTaskData(status="PLANNING"),
+            task_id=args.task_id,
+            evidence_ids=[],
+        )
+
+    registry = AgentToolRegistry()
+    registry.register(
+        AgentToolDefinition(
+            name="task_manage.get_task",
+            version="1",
+            description="Read one task",
+            args_model=_GetTaskArgs,
+            data_model=_GetTaskData,
+            risk="low",
+            mutating=False,
+            handler=handler,
+        )
+    )
+    result = await registry.invoke(
+        skill_id="report-critic",
+        skill_version="1",
+        allowed_tools=frozenset(),
+        tool_name="task_manage.get_task",
+        tool_version="1",
+        context=AgentToolContext(
+            conversation_id="conversation-1", turn_id="turn-1", call_id="call-1"
+        ),
+        arguments={"task_id": "task-1"},
+    )
+
+    assert result.error is not None
+    assert result.error.code == "TOOL_NOT_ALLOWED"
+
+
+@pytest.mark.asyncio
+async def test_registry_validates_handler_result_data() -> None:
+    from mo_api.agents.tools.contracts import AgentToolContext, AgentToolDefinition
+    from mo_api.agents.tools.registry import AgentToolRegistry
+
+    async def handler(context: AgentToolContext, args: _GetTaskArgs):
+        return AgentToolResult[dict](
+            ok=True,
+            data={"unexpected": True},
+            task_id=args.task_id,
+            evidence_ids=[],
+        )
+
+    registry = AgentToolRegistry()
+    registry.register(
+        AgentToolDefinition(
+            name="task_manage.get_task",
+            version="1",
+            description="Read one task",
+            args_model=_GetTaskArgs,
+            data_model=_GetTaskData,
+            risk="low",
+            mutating=False,
+            handler=handler,
+        )
+    )
+    result = await registry.invoke(
+        skill_id="task-workflow",
+        skill_version="1",
+        allowed_tools=frozenset({"task_manage.get_task@1"}),
+        tool_name="task_manage.get_task",
+        tool_version="1",
+        context=AgentToolContext(
+            conversation_id="conversation-1", turn_id="turn-1", call_id="call-1"
+        ),
+        arguments={"task_id": "task-1"},
+    )
+
+    assert result.error is not None
+    assert result.error.code == "INVALID_TOOL_RESULT"
+
+
+def test_tool_summary_redacts_secrets_paths_and_tracebacks() -> None:
+    from mo_api.agents.tools.registry import sanitize_summary
+
+    value = {
+        "api_key": "secret-value",
+        "token": "token-value",
+        "path": r"D:\private\data.txt",
+        "message": "Traceback (most recent call last): boom",
+    }
+    sanitized = sanitize_summary(value)
+    rendered = str(sanitized)
+
+    assert "secret-value" not in rendered
+    assert "token-value" not in rendered
+    assert r"D:\private" not in rendered
+    assert "Traceback" not in rendered
+    assert "[redacted]" in rendered
+
+
+def test_agent_tool_modules_do_not_import_forbidden_boundaries() -> None:
+    tool_root = Path(__file__).parents[2] / "agents" / "tools"
+    forbidden = {"mo_api.storage", "mo_api.adapters", "subprocess"}
+    imports: set[str] = set()
+    for path in tool_root.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imports.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module)
+
+    assert not {
+        name for name in imports if any(name.startswith(prefix) for prefix in forbidden)
+    }
