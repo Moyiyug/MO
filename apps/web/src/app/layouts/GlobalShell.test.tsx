@@ -1,0 +1,136 @@
+import { render, screen } from '@testing-library/react'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
+import { describe, expect, it } from 'vitest'
+import styles from '../../index.css?raw'
+import { PlannedRoutePage } from '../routes/PlannedRoutePage'
+import { RouteErrorPage } from '../routes/RouteErrorPage'
+import { RoutePendingPage } from '../routes/RoutePendingPage'
+import { GlobalShell } from './GlobalShell'
+
+describe('GlobalShell', () => {
+  it('provides canonical global navigation and renders the active route outlet', () => {
+    const router = createMemoryRouter(
+      [
+        {
+          element: <GlobalShell />,
+          children: [{ path: '/welcome', element: <p>Welcome route content</p> }],
+        },
+      ],
+      { initialEntries: ['/welcome'] },
+    )
+
+    render(<RouterProvider router={router} />)
+
+    expect(screen.getByRole('link', { name: 'MO' })).toHaveAttribute(
+      'href',
+      '/welcome',
+    )
+    expect(screen.getByRole('link', { name: 'Agent' })).toHaveAttribute(
+      'href',
+      '/agent/new',
+    )
+    expect(screen.getByRole('link', { name: '研究任务' })).toHaveAttribute(
+      'href',
+      '/tasks',
+    )
+    expect(screen.getByRole('link', { name: '设置' })).toHaveAttribute(
+      'href',
+      '/settings',
+    )
+    expect(screen.getByText('Welcome route content')).toBeInTheDocument()
+
+    const source = GlobalShell.toString()
+    expect(source).not.toMatch(/\buseLocation\b|\bpathname\b/)
+  })
+
+  it('publishes the shared readable-workbench token contract', () => {
+    expect(styles).toContain('--mo-ink:')
+    expect(styles).toContain('--mo-paper:')
+    expect(styles).toContain('--mo-blueprint-blue:')
+    expect(styles).toContain('--mo-electric-cyan:')
+    expect(styles).toContain('--mo-line:')
+    expect(styles).toContain('--mo-status-pending:')
+    expect(styles).toContain('--mo-status-running:')
+    expect(styles).toContain('--mo-status-waiting:')
+    expect(styles).toContain('--mo-status-completed:')
+    expect(styles).toContain('--mo-status-failed:')
+    expect(styles).toContain('--mo-status-skipped:')
+    expect(styles).toContain('--mo-motion-fast:')
+    expect(styles).toContain('--mo-motion-route:')
+    expect(styles).toContain('--mo-motion-slow:')
+    expect(styles).toContain('--mo-clip-cut-sm:')
+    expect(styles).toContain('--mo-clip-cut-lg:')
+  })
+})
+
+describe('route boundaries', () => {
+  it.each([
+    [404, '没有找到这个页面'],
+    [409, '当前状态暂时无法继续'],
+  ])('maps a %s route response to safe recovery copy', async (status, message) => {
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/',
+          loader: () => {
+            throw new Response('internal route detail', { status })
+          },
+          element: <p>Route content</p>,
+          errorElement: <RouteErrorPage />,
+        },
+      ],
+      { initialEntries: ['/'] },
+    )
+
+    render(<RouterProvider router={router} />)
+
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByText('internal route detail')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '前往 Agent' })).toHaveAttribute(
+      'href',
+      '/agent/new',
+    )
+    expect(screen.getByRole('link', { name: '查看研究任务' })).toHaveAttribute(
+      'href',
+      '/tasks',
+    )
+  })
+
+  it('does not expose generic route error details', async () => {
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/',
+          loader: () => {
+            throw new Error('C:\\private\\token=secret')
+          },
+          element: <p>Route content</p>,
+          errorElement: <RouteErrorPage />,
+        },
+      ],
+      { initialEntries: ['/'] },
+    )
+
+    render(<RouterProvider router={router} />)
+
+    expect(await screen.findByText('页面暂时无法加载')).toBeInTheDocument()
+    expect(screen.queryByText(/private|secret|token=/i)).not.toBeInTheDocument()
+  })
+
+  it('announces route loading without claiming completion', () => {
+    render(<RoutePendingPage />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载工作区')
+  })
+
+  it('labels planned routes as migration work', () => {
+    render(
+      <MemoryRouter>
+        <PlannedRoutePage />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('此页面正在迁移')).toBeInTheDocument()
+    expect(screen.queryByText(/已上线|现已可用/)).not.toBeInTheDocument()
+  })
+})

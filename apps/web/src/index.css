@@ -34,6 +34,8 @@
   --mo-ink: oklch(0.205 0.025 245);
   --mo-ink-muted: oklch(0.47 0.03 245);
   --mo-blue: oklch(0.46 0.17 260);
+  --mo-blueprint-blue: var(--mo-blue);
+  --mo-electric-cyan: oklch(0.76 0.14 213);
   --mo-blue-soft: oklch(0.76 0.095 245);
   --mo-blue-faint: oklch(0.955 0.02 240);
   --mo-grid: oklch(0.80 0.03 240 / 8%);
@@ -43,6 +45,17 @@
   --mo-warning: oklch(0.68 0.15 78);
   --mo-success: oklch(0.58 0.13 162);
   --mo-danger: oklch(0.58 0.19 26);
+  --mo-status-pending: oklch(0.52 0.025 245);
+  --mo-status-running: var(--mo-blueprint-blue);
+  --mo-status-waiting: var(--mo-warning);
+  --mo-status-completed: var(--mo-success);
+  --mo-status-failed: var(--mo-danger);
+  --mo-status-skipped: var(--mo-status-pending);
+  --mo-motion-fast: 120ms;
+  --mo-motion-route: 200ms;
+  --mo-motion-slow: 320ms;
+  --mo-clip-cut-sm: polygon(0.5rem 0, 100% 0, 100% calc(100% - 0.5rem), calc(100% - 0.5rem) 100%, 0 100%, 0 0.5rem);
+  --mo-clip-cut-lg: polygon(1rem 0, 100% 0, 100% calc(100% - 1rem), calc(100% - 1rem) 100%, 0 100%, 0 1rem);
   --mo-shadow-soft: 0 18px 48px oklch(0.36 0.035 245 / 12%);
   --mo-shadow-line: 0 1px 0 oklch(1 0 0 / 80%) inset, 0 16px 42px oklch(0.38 0.04 248 / 10%);
   --mo-radius-panel: 0.5rem;
@@ -146,6 +159,108 @@
 }
 
 @layer components {
+  .mo-shell {
+    min-width: 0;
+    min-height: 100svh;
+  }
+
+  .mo-skip-link {
+    position: fixed;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 100;
+    padding: 0.65rem 0.9rem;
+    color: var(--mo-paper-strong);
+    background: var(--mo-ink);
+    clip-path: var(--mo-clip-cut-sm);
+    transform: translateY(calc(-100% - 1rem));
+    transition: transform var(--mo-motion-fast) ease-out;
+  }
+
+  .mo-skip-link:focus-visible {
+    transform: translateY(0);
+  }
+
+  .mo-global-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    border-bottom: 1px solid var(--mo-line);
+    padding: 0.75rem clamp(1rem, 3vw, 2.5rem);
+    background: oklch(0.995 0.004 235 / 92%);
+    backdrop-filter: blur(14px);
+  }
+
+  .mo-global-header nav {
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: clamp(0.25rem, 1vw, 0.75rem);
+  }
+
+  .mo-global-header a {
+    min-width: 0;
+    padding: 0.5rem 0.65rem;
+    color: var(--mo-ink-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-decoration: none;
+    transition:
+      color var(--mo-motion-fast) ease-out,
+      background-color var(--mo-motion-fast) ease-out;
+  }
+
+  .mo-global-header a:hover,
+  .mo-global-header a[aria-current='page'] {
+    color: var(--mo-ink);
+    background: color-mix(in oklch, var(--mo-electric-cyan) 14%, transparent);
+  }
+
+  .mo-global-header .mo-brand-link {
+    flex: 0 0 auto;
+    padding-inline: 0.85rem;
+    color: var(--mo-paper-strong);
+    background: var(--mo-blueprint-blue);
+    clip-path: var(--mo-clip-cut-sm);
+    font-size: 1rem;
+    letter-spacing: 0.12em;
+  }
+
+  .mo-global-header .mo-brand-link:hover,
+  .mo-global-header .mo-brand-link[aria-current='page'] {
+    color: var(--mo-paper-strong);
+    background: var(--mo-ink);
+  }
+
+  .mo-shell > main {
+    width: 100%;
+    min-width: 0;
+  }
+
+  @media (max-width: 640px) {
+    .mo-global-header {
+      align-items: flex-start;
+      padding-inline: 0.75rem;
+    }
+
+    .mo-global-header nav {
+      justify-content: flex-end;
+    }
+
+    .mo-global-header a {
+      padding-inline: 0.45rem;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .mo-page-shell {
     @apply mx-auto max-w-7xl space-y-6;
     animation: mo-page-in 220ms ease-out both;
