@@ -182,14 +182,25 @@ class ConversationService:
             repository = AgentRepository(session)
             running = repository.list_turns_by_statuses({TurnStatus.RUNNING})
             accepted = repository.list_turns_by_statuses({TurnStatus.ACCEPTED})
+            resolved_approvals = (
+                repository.list_resolved_approvals_pending_resume()
+            )
+            ambiguous_tools = repository.list_ambiguous_approved_tool_turns()
             for turn in running:
                 repository.fail_turn(
                     turn.id, error_code="AMBIGUOUS_RECOVERY"
+                )
+            for turn in ambiguous_tools:
+                repository.fail_turn(
+                    turn.id, error_code="AMBIGUOUS_TOOL_EFFECT"
                 )
         recovered: list[str] = []
         for turn in accepted:
             if self._schedule(turn.id):
                 recovered.append(turn.id)
+        for approval in resolved_approvals:
+            if self._schedule_resume(approval.turn_id, approval.id):
+                recovered.append(approval.turn_id)
         return recovered
 
 

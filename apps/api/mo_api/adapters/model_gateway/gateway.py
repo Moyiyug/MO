@@ -159,6 +159,7 @@ class ModelGateway:
         temperature: float | None = None,
         timeout: float | None = None,
         json_mode: bool = False,
+        retry_ambiguous: bool = True,
     ) -> str:
         api_key = self.store.resolve_api_key(profile)
         base_url = self.store.resolve_base_url(profile)
@@ -174,7 +175,8 @@ class ModelGateway:
             ) from exc
 
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
-        for attempt in range(self.max_retries + 1):
+        retry_count = self.max_retries if retry_ambiguous else 0
+        for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
@@ -218,7 +220,7 @@ class ModelGateway:
                     attempt + 1,
                     profile.id,
                 )
-                if attempt < self.max_retries:
+                if attempt < retry_count:
                     await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(
@@ -234,6 +236,7 @@ class ModelGateway:
         max_tokens: int = 1024,
         temperature: float | None = None,
         timeout: float | None = None,
+        retry_ambiguous: bool = True,
     ) -> ModelAssistantTurn:
         """Run one provider-neutral tool-calling turn through LiteLLM."""
         self._ensure_capabilities(
@@ -251,7 +254,8 @@ class ModelGateway:
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
         provider_tools = [tool.to_provider_schema() for tool in tools]
 
-        for attempt in range(self.max_retries + 1):
+        retry_count = self.max_retries if retry_ambiguous else 0
+        for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
@@ -294,7 +298,7 @@ class ModelGateway:
                     attempt + 1,
                     profile.id,
                 )
-                if attempt < self.max_retries:
+                if attempt < retry_count:
                     await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(

@@ -119,3 +119,19 @@ async def test_conversation_openapi_has_typed_public_routes(client) -> None:
             for method in methods.values():
                 if isinstance(method, dict) and "responses" in method:
                     assert "responses" in method
+
+
+@pytest.mark.asyncio
+async def test_conversation_api_rejects_malformed_cursors(
+    client, conversation_service_override
+) -> None:
+    conversation = await client.post("/api/conversations", json={})
+    conversation_id = conversation.json()["id"]
+
+    listing = await client.get("/api/conversations?cursor=not-a-number")
+    messages = await client.get(
+        f"/api/conversations/{conversation_id}/messages?cursor=not-a-number"
+    )
+
+    assert listing.status_code == 422
+    assert messages.status_code == 422

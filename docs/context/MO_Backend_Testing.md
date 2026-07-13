@@ -229,11 +229,12 @@ exactly-once 由本地真实 FastAPI/SQLite/Service 集成测试覆盖。
 
 默认 Task 9 命令结果为 `24 passed, 2 skipped`，其中两个 live tests 因未设置环境开关而跳过。完成主智能体独立审查及 claim/evidence 关联加固后的完整 M14 聚焦列表为 `118 passed`；最终默认后端回归（2026-07-11）为 `462 passed, 2 skipped`，无 warning。
 
-M15 最终实测（2026-07-12）：focused suite `48 passed`；完整默认后端 suite
-`514 passed, 3 skipped`；设置 `MO_RUN_AGENT_LIVE_MODEL_TESTS=1` 并获得外部
-调用审批后的 synthetic DeepSeek live lane `1 passed`。生产 18 个 tool contracts
-与 8 个 HTTP/SSE operations 由本地真实 FastAPI/SQLite/Service 测试覆盖；live
-lane 只发送合成 fixture prompt/schema，不执行工具副作用。
+M15 最终实测（2026-07-13）：durability hardening 后 focused suite `88 passed`；
+完整默认后端 suite `527 passed, 3 skipped`；应用级 synthetic DeepSeek live
+lane `1 passed`。live lane 真实经过 FastAPI、SQLite、runtime、approval API、
+exactly-once resume 与 event persistence，最多 2 次模型调用。生产 18 个 tool
+contracts 与 8 个 HTTP/SSE operations 由本地真实 FastAPI/SQLite/Service 测试
+覆盖；live lane 只发送合成 fixture prompt/schema，不执行外部工具副作用。
 
 经用户明确批准后，可运行有界真实模型通道：
 

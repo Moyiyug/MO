@@ -96,12 +96,25 @@ class TaskService:
     def __init__(self, session: Session) -> None:
         self.repo = TaskRepository(session)
 
-    def create_task(self, payload: TaskCreateRequest) -> TaskResponse:
+    def create_task(
+        self,
+        payload: TaskCreateRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> TaskResponse:
         # 创建即从 CREATED 迁移到 PLANNING（用状态机校验，保持一致性）
         ensure_transition(TaskStatus.CREATED, TaskStatus.PLANNING)
 
+        task_id = (
+            uuid.uuid5(uuid.NAMESPACE_URL, f"mo:task:{idempotency_key}").hex
+            if idempotency_key
+            else uuid.uuid4().hex
+        )
+        existing = self.repo.get(task_id)
+        if existing is not None:
+            return existing
         row = TaskTable(
-            id=uuid.uuid4().hex,
+            id=task_id,
             goal=payload.goal,
             repo_urls=payload.repo_urls,
             paper_urls=payload.paper_urls,

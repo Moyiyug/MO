@@ -51,7 +51,10 @@ class _ScriptedModel:
                         )
                     ]
                 ),
-                AgentModelTurn(content="The approved action completed."),
+                AgentModelTurn(
+                    content="The approved action completed.",
+                    response_kind="action_receipt",
+                ),
             ]
         )
 

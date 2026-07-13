@@ -62,7 +62,10 @@ async def test_agent_created_task_remains_in_plan_mode(engine) -> None:
                     )
                 ]
             ),
-            AgentModelTurn(content="The task was created in planning mode."),
+            AgentModelTurn(
+                content="The task was created in planning mode.",
+                response_kind="action_receipt",
+            ),
         ]
     )
 
@@ -114,7 +117,10 @@ async def test_agent_cannot_execute_task_before_plan_approval(engine) -> None:
                     )
                 ]
             ),
-            AgentModelTurn(content="Execution is blocked until plan approval."),
+            AgentModelTurn(
+                content="Execution is blocked until plan approval.",
+                response_kind="action_receipt",
+            ),
         ]
     )
     class _FakeExecution:
@@ -161,3 +167,25 @@ async def test_agent_cannot_execute_task_before_plan_approval(engine) -> None:
     assert "TASK_STATE_CONFLICT" in messages[1].content
     with Session(engine) as session:
         assert TaskService(session).get_task(task.task_id).status.value == "PLANNING"
+
+
+@pytest.mark.asyncio
+async def test_create_task_reuses_persisted_tool_call_mutation_identity(engine) -> None:
+    with Session(engine) as session:
+        facade = AgentDomainServiceFacade(session=session, execution_service=None)
+        arguments = {
+            "goal": "Stable task creation",
+            "repo_urls": [],
+            "idempotency_key": "model-key-can-change",
+        }
+        first = await facade.invoke(
+            "task_manage.create_task", arguments, mutation_id="tool-call-stable-1"
+        )
+        second = await facade.invoke(
+            "task_manage.create_task", arguments, mutation_id="tool-call-stable-1"
+        )
+        tasks = TaskService(session).list_tasks()
+
+    assert first.ok and second.ok
+    assert first.task_id == second.task_id
+    assert len(tasks) == 1

@@ -50,6 +50,8 @@ class ConversationEventBus:
         heartbeat_seconds: float = 15.0,
     ) -> AsyncIterator[ConversationEvent | None]:
         cursor = since
+        loop = asyncio.get_running_loop()
+        heartbeat_at = loop.time() + heartbeat_seconds
         while True:
             events = self.list_since(conversation_id, cursor)
             if events:
@@ -58,10 +60,13 @@ class ConversationEventBus:
                     yield event
                 continue
             condition = self._conditions[conversation_id]
+            remaining = max(0.0, heartbeat_at - loop.time())
             try:
                 async with condition:
                     await asyncio.wait_for(
-                        condition.wait(), timeout=heartbeat_seconds
+                        condition.wait(), timeout=min(0.1, remaining)
                     )
             except TimeoutError:
-                yield None
+                if loop.time() >= heartbeat_at:
+                    yield None
+                    heartbeat_at = loop.time() + heartbeat_seconds

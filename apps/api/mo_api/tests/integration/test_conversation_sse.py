@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from sqlmodel import Session
 
@@ -36,3 +38,28 @@ async def test_conversation_event_stream_replays_strictly_after_since(engine) ->
     assert item["event"] == second.event_type.value
     assert f'"seq":{second.seq}' in item["data"]
     assert str(first.seq) != item["id"]
+
+
+@pytest.mark.asyncio
+async def test_waiting_stream_observes_repository_event_without_shared_bus(engine) -> None:
+    from mo_api.routers.conversations import _conversation_event_stream
+
+    with Session(engine) as session:
+        conversation = AgentRepository(session).create_conversation()
+    stream = _conversation_event_stream(
+        conversation.id, 0, ConversationEventBus(engine)
+    )
+    pending = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0.05)
+    with Session(engine) as session:
+        event = AgentRepository(session).append_event(
+            conversation.id,
+            ConversationEventType.ASSISTANT_COMPLETED,
+            {"message_id": "assistant-late"},
+        )
+    try:
+        item = await asyncio.wait_for(pending, timeout=0.75)
+    finally:
+        await stream.aclose()
+
+    assert item["id"] == str(event.seq)

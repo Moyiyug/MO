@@ -60,8 +60,20 @@ class AgentTurnRuntime:
         messages = self._messages(turn.conversation_id)
         try:
             if turn.skill_id is None or turn.skill_version is None:
-                skill_id, skill_version = await self.model.select_skill(
-                    messages, self.skills.all()
+                self.repository.begin_model_operation(
+                    turn_id, kind="select_skill"
+                )
+                try:
+                    skill_id, skill_version = await self.model.select_skill(
+                        messages, self.skills.all()
+                    )
+                except Exception:
+                    self.repository.finish_model_operation(
+                        turn_id, status="ambiguous"
+                    )
+                    raise
+                self.repository.finish_model_operation(
+                    turn_id, status="completed"
                 )
                 self.skills.get(skill_id, skill_version)
                 turn = self.repository.set_turn_skill(
@@ -78,15 +90,28 @@ class AgentTurnRuntime:
                     for tool in self.registry.all()
                     if tool.qualified_name in skill.allowed_tools
                 ]
-                reply = await self.model.complete(
-                    self._messages(turn.conversation_id),
-                    allowed_definitions,
-                    need_reasoning=skill.id in {"research-design", "report-critic"},
-                    long_context=skill.id in {
-                        "evidence-qa",
-                        "research-design",
-                        "report-critic",
-                    },
+                self.repository.begin_model_operation(turn_id, kind="complete")
+                try:
+                    reply = await self.model.complete(
+                        self._messages(turn.conversation_id),
+                        allowed_definitions,
+                        need_reasoning=skill.id in {
+                            "research-design",
+                            "report-critic",
+                        },
+                        long_context=skill.id in {
+                            "evidence-qa",
+                            "research-design",
+                            "report-critic",
+                        },
+                    )
+                except Exception:
+                    self.repository.finish_model_operation(
+                        turn_id, status="ambiguous"
+                    )
+                    raise
+                self.repository.finish_model_operation(
+                    turn_id, status="completed"
                 )
                 normalized = (
                     reply
@@ -134,7 +159,21 @@ class AgentTurnRuntime:
                             proposed.arguments
                         )
                     except Exception:
-                        parsed_args = BaseModel.model_construct()
+                        error = AgentToolError(
+                            code="INVALID_TOOL_ARGUMENTS",
+                            message="Tool arguments did not match the registered schema",
+                            resolution="Correct the arguments using the published JSON schema",
+                            retryable=True,
+                        )
+                        self.repository.complete_tool_call(call.id, error=error)
+                        self.repository.append_message(
+                            turn.conversation_id,
+                            role=MessageRole.TOOL,
+                            content=json.dumps(error.model_dump(mode="json")),
+                            turn_id=turn_id,
+                            tool_call_id=call.id,
+                        )
+                        continue
                     decision = self.policy.evaluate(
                         skill,
                         definition,
@@ -263,13 +302,17 @@ class AgentTurnRuntime:
     def _complete_final(
         self, turn_id: str, reply: AgentModelTurn
     ) -> TurnOutcome:
+        turn = self.repository.get_turn(turn_id)
+        if reply.response_kind == "unstructured":
+            return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
+        if reply.response_kind == "research" and not reply.claims:
+            return self._fail(turn_id, "CLAIMS_REQUIRED")
         evidence: dict[str, EvidenceDescriptor] = {}
         for task_id in {claim.task_id for claim in reply.claims}:
             evidence.update(self.evidence_loader(task_id))
         errors = validate_assistant_claims(reply.claims, evidence=evidence)
         if errors:
             return self._fail(turn_id, errors[0].code)
-        turn = self.repository.get_turn(turn_id)
         evidence_ids = sorted(
             {evidence_id for claim in reply.claims for evidence_id in claim.evidence_ids}
         )
@@ -316,15 +359,39 @@ class AgentTurnRuntime:
         messages, _cursor = self.repository.page_messages(
             conversation_id, limit=200
         )
-        return [
-            {
+        normalized: list[dict[str, Any]] = []
+        for message in messages:
+            provider_call_id: str | None = None
+            if message.role is MessageRole.TOOL and message.tool_call_id:
+                call = self.repository.get_tool_call(message.tool_call_id)
+                provider_call_id = call.idempotency_key
+                normalized.append(
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": provider_call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": call.tool_name,
+                                    "arguments": json.dumps(
+                                        call.arguments, ensure_ascii=False
+                                    ),
+                                },
+                            }
+                        ],
+                    }
+                )
+            normalized.append(
+                {
                 "role": message.role.value,
                 "content": message.content,
                 **(
-                    {"tool_call_id": message.tool_call_id}
+                    {"tool_call_id": provider_call_id or message.tool_call_id}
                     if message.tool_call_id
                     else {}
                 ),
-            }
-            for message in messages
-        ]
+                }
+            )
+        return normalized

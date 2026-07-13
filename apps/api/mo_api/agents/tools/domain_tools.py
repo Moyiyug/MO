@@ -14,7 +14,11 @@ from .registry import AgentToolRegistry
 
 class AgentDomainFacade(Protocol):
     async def invoke(
-        self, action: str, arguments: dict[str, Any]
+        self,
+        action: str,
+        arguments: dict[str, Any],
+        *,
+        mutation_id: str | None = None,
     ) -> AgentToolResult[dict[str, Any]]: ...
 
 
@@ -96,7 +100,11 @@ def _handler(
     async def invoke(
         context: AgentToolContext, args: BaseModel
     ) -> AgentToolResult[JsonData]:
-        result = await facade.invoke(action, args.model_dump(mode="json"))
+        result = await facade.invoke(
+            action,
+            args.model_dump(mode="json"),
+            mutation_id=context.call_id,
+        )
         if result.data is None:
             return result.model_copy()
         return result.model_copy(update={"data": JsonData(result.data)})

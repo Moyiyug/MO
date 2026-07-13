@@ -14,8 +14,14 @@ class _FakeDomainFacade:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    async def invoke(self, action: str, arguments: dict[str, Any]):
-        self.calls.append((action, arguments))
+    async def invoke(
+        self,
+        action: str,
+        arguments: dict[str, Any],
+        *,
+        mutation_id: str | None = None,
+    ):
+        self.calls.append((action, {**arguments, "_mutation_id": mutation_id}))
         if action == "task_manage.create_task":
             return AgentToolResult[dict](
                 ok=True,
@@ -101,6 +107,7 @@ async def test_create_task_tool_preserves_plan_mode() -> None:
     assert result.ok is True
     assert result.data.root["status"] == "PLANNING"
     assert facade.calls[0][0] == "task_manage.create_task"
+    assert facade.calls[0][1]["_mutation_id"] == "call-1"
 
 
 @pytest.mark.asyncio

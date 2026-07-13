@@ -132,7 +132,7 @@ npm run dev
 # 后端测试
 apps\api\.venv\Scripts\python.exe -m pytest -q
 
-# 经明确审批后运行最多 6 次合成 Agent/DeepSeek tool-calling 测试
+# 经明确审批后运行最多 2 次合成 Agent/DeepSeek 应用级 tool-calling 测试
 $env:MO_RUN_AGENT_LIVE_MODEL_TESTS='1'
 apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/test_agent_live_model.py -m live_model -q
 

@@ -91,14 +91,24 @@ class AgentDomainServiceFacade:
         self.execution_service = execution_service
 
     async def invoke(
-        self, action: str, arguments: dict[str, Any]
+        self,
+        action: str,
+        arguments: dict[str, Any],
+        *,
+        mutation_id: str | None = None,
     ) -> AgentToolResult[dict[str, Any]]:
+        arguments = dict(arguments)
+        if mutation_id is not None and "idempotency_key" in arguments:
+            arguments["idempotency_key"] = mutation_id
         task_id = arguments.get("task_id")
         try:
             if action == "task_manage.create_task":
                 payload = dict(arguments)
                 payload.pop("idempotency_key", None)
-                task = self.task_service.create_task(TaskCreateRequest.model_validate(payload))
+                task = self.task_service.create_task(
+                    TaskCreateRequest.model_validate(payload),
+                    idempotency_key=mutation_id,
+                )
                 return _success(
                     {"task_id": task.task_id, "status": task.status.value},
                     task_id=task.task_id,

@@ -654,6 +654,42 @@ class AgentRepository:
         self.session.refresh(row)
         return _turn(row)
 
+    def begin_model_operation(self, turn_id: str, *, kind: str) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        now = _utcnow()
+        row.model_operation_status = "running"
+        row.continuation = {
+            **dict(row.continuation or {}),
+            "model_operation_id": uuid.uuid4().hex,
+            "model_operation_kind": kind,
+            "model_operation_started_at": now.isoformat(),
+        }
+        row.updated_at = now
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _turn(row)
+
+    def finish_model_operation(
+        self, turn_id: str, *, status: str
+    ) -> AgentTurn:
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        now = _utcnow()
+        row.model_operation_status = status
+        row.continuation = {
+            **dict(row.continuation or {}),
+            "model_operation_finished_at": now.isoformat(),
+        }
+        row.updated_at = now
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _turn(row)
+
     def page_messages(
         self,
         conversation_id: str,
@@ -721,10 +757,21 @@ class AgentRepository:
         if row is None:
             raise AgentRecordNotFound(tool_call_id)
         now = _utcnow()
-        if error is not None:
+        result_error = (
+            result.error
+            if result is not None and getattr(result, "ok", True) is False
+            else None
+        )
+        if error is not None or result_error is not None:
+            failure = error or result_error
+            assert failure is not None
             row.status = ToolCallStatus.FAILED.value
-            row.error_code = error.code
-            row.result_summary = {"error": error.model_dump(mode="json")}
+            row.error_code = failure.code
+            row.result_summary = (
+                result.model_dump(mode="json", warnings=False)
+                if result is not None
+                else {"error": failure.model_dump(mode="json")}
+            )
         else:
             row.status = ToolCallStatus.COMPLETED.value
             row.result_summary = (
@@ -748,6 +795,39 @@ class AgentRepository:
             .order_by(AgentApprovalTable.created_at.asc())
         ).all()
         return [_approval(row) for row in rows]
+
+    def list_resolved_approvals_pending_resume(self) -> list[AgentApproval]:
+        rows = self.session.exec(
+            select(AgentApprovalTable)
+            .join(
+                AgentToolCallTable,
+                AgentToolCallTable.id == AgentApprovalTable.tool_call_id,
+            )
+            .join(AgentTurnTable, AgentTurnTable.id == AgentApprovalTable.turn_id)
+            .where(
+                AgentApprovalTable.status.in_(
+                    [ApprovalStatus.APPROVED.value, ApprovalStatus.REJECTED.value]
+                )
+            )
+            .where(AgentToolCallTable.status == ToolCallStatus.WAITING_USER.value)
+            .where(AgentTurnTable.status == TurnStatus.WAITING_USER.value)
+            .order_by(AgentApprovalTable.resolved_at.asc())
+        ).all()
+        return [_approval(row) for row in rows]
+
+    def list_ambiguous_approved_tool_turns(self) -> list[AgentTurn]:
+        rows = self.session.exec(
+            select(AgentTurnTable)
+            .join(AgentToolCallTable, AgentToolCallTable.turn_id == AgentTurnTable.id)
+            .join(
+                AgentApprovalTable,
+                AgentApprovalTable.id == AgentToolCallTable.approval_id,
+            )
+            .where(AgentTurnTable.status == TurnStatus.WAITING_USER.value)
+            .where(AgentToolCallTable.status == ToolCallStatus.RUNNING.value)
+            .where(AgentApprovalTable.status == ApprovalStatus.APPROVED.value)
+        ).all()
+        return [_turn(row) for row in rows]
 
     def fail_turn(self, turn_id: str, *, error_code: str) -> AgentTurn:
         row = self.session.get(AgentTurnTable, turn_id)

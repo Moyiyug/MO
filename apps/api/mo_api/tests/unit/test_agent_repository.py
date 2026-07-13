@@ -6,11 +6,14 @@ import pytest
 from sqlmodel import Session
 
 from mo_api.models.agent import (
+    AgentToolError,
+    AgentToolResult,
     ApprovalDecision,
     ApprovalStatus,
     ConversationEventType,
     ConversationStatus,
     TurnStatus,
+    ToolCallStatus,
 )
 
 
@@ -157,3 +160,38 @@ def test_approval_decision_is_idempotent_and_has_one_winner(engine) -> None:
                 decision=ApprovalDecision.REJECT,
                 idempotency_key="decision-2",
             )
+
+
+def test_failed_tool_result_persists_failed_call_status(engine) -> None:
+    from mo_api.storage.agent_repository import AgentRepository
+
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation()
+        accepted = repo.accept_user_message(
+            conversation.id, content="read task", idempotency_key="message-1"
+        )
+        call = repo.record_tool_call(
+            turn_id=accepted.turn.id,
+            skill_id="task-workflow",
+            skill_version="1",
+            tool_name="task_manage.get_task",
+            tool_version="1",
+            arguments={"task_id": "missing"},
+            idempotency_key="call-1",
+        )
+        saved = repo.complete_tool_call(
+            call.id,
+            result=AgentToolResult[dict](
+                ok=False,
+                error=AgentToolError(
+                    code="TASK_NOT_FOUND",
+                    message="Task not found",
+                    resolution="Select an existing task",
+                    retryable=False,
+                ),
+            ),
+        )
+
+    assert saved.status is ToolCallStatus.FAILED
+    assert saved.error_code == "TASK_NOT_FOUND"

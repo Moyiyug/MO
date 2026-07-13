@@ -439,6 +439,8 @@ M1-M12 ──> M13 ──> M14 ──> M15 ──> M16
 
 实施入口约束：M13、M14、M15、M16 是四个可独立评审的子项目。开始对应代码前 MUST 分别创建逐文件、TDD、可勾选的实施计划（默认 `docs/superpowers/plans/YYYY-MM-DD-<milestone>.md`），不得用本里程碑摘要直接授权一次性大改。M15 后端与 M16 路由骨架可并行，但共享 schema/path/API 变更必须先冻结版本化接口并设置集成检查点。
 
-M15 最终验收证据（2026-07-12）：focused suite `48 passed`；默认完整后端
-回归 `514 passed, 3 skipped`；经批准、仅发送合成 fixture 的 DeepSeek live
-lane `1 passed`。默认回归不联网、不扣费且无 warning。
+M15 最终验收证据（2026-07-13）：durability hardening 后的 focused suite
+`88 passed`；默认完整后端回归 `527 passed, 3 skipped`；应用级 synthetic
+DeepSeek live lane `1 passed`。live lane 真实经过 FastAPI、SQLite、runtime、
+approval/exactly-once resume 与 event persistence，最多 2 次模型调用；默认回归
+不联网、不扣费且无 warning。

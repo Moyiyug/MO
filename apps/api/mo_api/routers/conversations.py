@@ -75,10 +75,12 @@ def create_conversation(
 @router.get("", response_model=ConversationPage)
 def list_conversations(
     limit: int = Query(default=20, ge=1, le=100),
-    cursor: str | None = None,
+    cursor: int | None = Query(default=None, ge=0),
     service: ConversationService = Depends(get_conversation_service_dependency),
 ) -> ConversationPage:
-    return service.list(limit=limit, cursor=cursor)
+    return service.list(
+        limit=limit, cursor=str(cursor) if cursor is not None else None
+    )
 
 
 @router.get("/{conversation_id}", response_model=Conversation)
@@ -109,12 +111,16 @@ def archive_conversation(
 def list_messages(
     conversation_id: str,
     limit: int = Query(default=50, ge=1, le=200),
-    cursor: str | None = None,
+    cursor: int | None = Query(default=None, ge=0),
     service: ConversationService = Depends(get_conversation_service_dependency),
 ) -> MessagePage:
     try:
         service.get(conversation_id)
-        return service.page_messages(conversation_id, limit=limit, cursor=cursor)
+        return service.page_messages(
+            conversation_id,
+            limit=limit,
+            cursor=str(cursor) if cursor is not None else None,
+        )
     except AgentRecordNotFound as exc:
         _raise_api_error(exc)
         raise AssertionError("unreachable")

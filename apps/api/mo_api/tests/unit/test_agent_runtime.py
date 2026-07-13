@@ -8,6 +8,7 @@ import pytest
 from pydantic import BaseModel
 from sqlmodel import Session
 
+from mo_api.agents.model_protocol import AgentModelTurn
 from mo_api.agents.policy import AgentResearchClaim
 from mo_api.agents.skills.catalog import build_skill_catalog
 from mo_api.agents.tools.contracts import (
@@ -35,6 +36,7 @@ class _ScriptedModel:
         self.skill_id = skill_id
         self.select_calls = 0
         self.complete_calls = 0
+        self.complete_messages: list[list[dict]] = []
 
     async def select_skill(self, messages, skills):
         self.select_calls += 1
@@ -42,6 +44,7 @@ class _ScriptedModel:
 
     async def complete(self, messages, tools, *, need_reasoning, long_context):
         self.complete_calls += 1
+        self.complete_messages.append(messages)
         item = self.turns.popleft()
         if isinstance(item, Exception):
             raise item
@@ -102,7 +105,10 @@ async def test_runtime_executes_tool_then_persists_final_message(engine) -> None
                     )
                 ]
             ),
-            ModelAssistantTurn(content="Task task-1 is in planning."),
+            AgentModelTurn(
+                content="Task task-1 is in planning.",
+                response_kind="action_receipt",
+            ),
         ]
     )
     with Session(engine) as session:
@@ -125,6 +131,10 @@ async def test_runtime_executes_tool_then_persists_final_message(engine) -> None
     assert [message.role.value for message in messages] == ["user", "tool", "assistant"]
     assert messages[-1].content == "Task task-1 is in planning."
     assert model.select_calls == 1
+    assert model.complete_messages[1][-2]["role"] == "assistant"
+    assert model.complete_messages[1][-2]["tool_calls"][0]["id"] == "provider-call-1"
+    assert model.complete_messages[1][-1]["role"] == "tool"
+    assert model.complete_messages[1][-1]["tool_call_id"] == "provider-call-1"
 
 
 @pytest.mark.asyncio
@@ -204,6 +214,46 @@ async def test_high_risk_tool_pauses_before_handler(engine) -> None:
 
 
 @pytest.mark.asyncio
+async def test_invalid_high_risk_arguments_fail_without_approval(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [
+            ModelAssistantTurn(
+                tool_calls=[
+                    ModelToolCall(
+                        id="provider-call-invalid",
+                        name="task_manage.get_task",
+                        arguments={},
+                    )
+                ]
+            ),
+            AgentModelTurn(
+                content="The invalid request was not executed.",
+                response_kind="action_receipt",
+            ),
+        ]
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(risk="high"),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+        outcome = await runtime.run(accepted.turn.id)
+        approvals = repo.list_pending_approvals(conversation.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+
+    assert outcome.status == TurnStatus.COMPLETED
+    assert approvals == []
+    assert "INVALID_TOOL_ARGUMENTS" in messages[1].content
+
+
+@pytest.mark.asyncio
 async def test_final_research_claim_without_evidence_fails(engine) -> None:
     from mo_api.agents.model_protocol import AgentModelTurn
     from mo_api.agents.runtime import AgentTurnRuntime
@@ -212,6 +262,7 @@ async def test_final_research_claim_without_evidence_fails(engine) -> None:
         [
             AgentModelTurn(
                 content="The method is mature.",
+                response_kind="research",
                 claims=[
                     AgentResearchClaim(
                         task_id="task-1",
@@ -241,6 +292,93 @@ async def test_final_research_claim_without_evidence_fails(engine) -> None:
     assert outcome.status == TurnStatus.FAILED
     assert outcome.error_code == "EVIDENCE_REQUIRED"
     assert [message.role.value for message in messages] == ["user"]
+
+
+@pytest.mark.asyncio
+async def test_plain_text_research_conclusion_without_claim_metadata_fails(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [ModelAssistantTurn(content="The method is mature and should be adopted.")],
+        skill_id="evidence-qa",
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        _conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+
+    assert outcome.status == TurnStatus.FAILED
+    assert outcome.error_code == "RESPONSE_METADATA_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_task_skill_cannot_persist_unstructured_plain_text(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [ModelAssistantTurn(content="This unsupported method is definitely best.")]
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        _conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+        outcome = await runtime.run(accepted.turn.id)
+
+    assert outcome.status is TurnStatus.FAILED
+    assert outcome.error_code == "RESPONSE_METADATA_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_model_boundaries_are_marked_durable_before_calls(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    observed: list[tuple[str, str | None]] = []
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        _conversation, accepted = _accepted(repo)
+
+        class _ObservingModel:
+            async def select_skill(self, messages, skills):
+                turn = repo.get_turn(accepted.turn.id)
+                observed.append(("select_skill", turn.model_operation_status))
+                return "task-workflow", "1"
+
+            async def complete(self, messages, tools, **kwargs):
+                turn = repo.get_turn(accepted.turn.id)
+                observed.append(("complete", turn.model_operation_status))
+                return AgentModelTurn(
+                    content="Ready for the next action.",
+                    response_kind="navigation",
+                )
+
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=_ObservingModel(),
+            evidence_loader=lambda task_id: {},
+        )
+        outcome = await runtime.run(accepted.turn.id)
+        saved = repo.get_turn(accepted.turn.id)
+
+    assert outcome.status == TurnStatus.COMPLETED
+    assert observed == [("select_skill", "running"), ("complete", "running")]
+    assert saved.model_operation_status == "completed"
+    assert saved.continuation["model_operation_kind"] == "complete"
 
 
 @pytest.mark.asyncio

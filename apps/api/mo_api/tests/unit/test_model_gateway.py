@@ -506,6 +506,42 @@ async def test_complete_with_tools_normalizes_provider_tool_calls(
 
 
 @pytest.mark.asyncio
+async def test_complete_with_tools_can_disable_ambiguous_retry(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    calls = 0
+
+    def fail_after_possible_send(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise TimeoutError("ambiguous provider completion")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L", (), {"completion": staticmethod(fail_after_possible_send)}
+            )()
+        ),
+    )
+    gateway.max_retries = 2
+
+    with pytest.raises(ModelCallError):
+        await gateway.complete_with_tools(
+            profile,
+            [{"role": "user", "content": "hello"}],
+            tools=[],
+            retry_ambiguous=False,
+        )
+
+    assert calls == 1
+
+
+@pytest.mark.asyncio
 async def test_complete_with_tools_rejects_invalid_provider_arguments(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:

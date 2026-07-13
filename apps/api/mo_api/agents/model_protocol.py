@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -18,6 +18,9 @@ class AgentModelTurn(BaseModel):
     content: str | None = None
     tool_calls: list[ModelToolCall] = Field(default_factory=list)
     claims: list[AgentResearchClaim] = Field(default_factory=list)
+    response_kind: Literal[
+        "research", "navigation", "clarification", "action_receipt", "unstructured"
+    ] = "unstructured"
 
 
 class AgentModelClient(Protocol):
@@ -68,6 +71,7 @@ class GatewayAgentModelClient:
             ],
             max_tokens=128,
             json_mode=True,
+            retry_ambiguous=False,
         )
         try:
             parsed = json.loads(content)
@@ -100,8 +104,26 @@ class GatewayAgentModelClient:
         ]
         turn = await self.gateway.complete_with_tools(
             profile,
-            messages,
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "When returning a final answer without a tool call, return one "
+                        "JSON object with keys content, response_kind, and claims. "
+                        "response_kind must be research, navigation, clarification, or "
+                        "action_receipt. claims must be a list "
+                        "of {task_id,label,text,evidence_ids,claims_reproduction_success}. "
+                        "Use label fact, inference, recommendation, or pending. Every "
+                        "non-pending research claim must cite task-local evidence_ids; "
+                        "use pending when evidence is insufficient. Navigation or action "
+                        "receipts may use an empty claims list. Do not hide research "
+                        "assertions in content without matching claim metadata."
+                    ),
+                },
+                *messages,
+            ],
             tools=provider_tools,
+            retry_ambiguous=False,
         )
         if not turn.content:
             return AgentModelTurn(tool_calls=turn.tool_calls)
@@ -112,7 +134,16 @@ class GatewayAgentModelClient:
                     content=str(payload["content"]),
                     tool_calls=turn.tool_calls,
                     claims=payload.get("claims", []),
+                    response_kind=payload.get("response_kind", "unstructured"),
                 )
         except (json.JSONDecodeError, ValidationError, TypeError, ValueError):
             pass
-        return AgentModelTurn(content=turn.content, tool_calls=turn.tool_calls)
+        if turn.tool_calls:
+            return AgentModelTurn(content=turn.content, tool_calls=turn.tool_calls)
+        return AgentModelTurn(
+            content=(
+                "The model response could not be safely classified. "
+                "Please clarify the requested conclusion or retry this turn."
+            ),
+            response_kind="clarification",
+        )
