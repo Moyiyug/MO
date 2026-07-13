@@ -80,13 +80,15 @@ function renderView() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  const ui = (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <AgentConversationView conversationId={conversation.id} />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  const rendered = render(ui)
+  return { ...rendered, rerenderView: () => rendered.rerender(ui) }
 }
 
 describe('AgentConversationView', () => {
@@ -223,6 +225,45 @@ describe('AgentConversationView', () => {
     expect(await screen.findByText('需要访问受控能力')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: '批准' })).toHaveLength(1)
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
+  })
+
+  it('never substitutes an older approval while the authoritative waiting event replays', async () => {
+    const oldApproval = { ...waitingEvent, id: 'event-7', seq: 7 }
+    const currentApproval = {
+      ...waitingEvent,
+      id: 'event-9',
+      seq: 9,
+      payload: { ...waitingEvent.payload, approval_id: 'approval-9', reason: '当前审批原因' },
+    }
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'waiting_user', last_event_seq: 9 },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 8,
+      approvalEvents: { 'approval-1': oldApproval },
+      lifecycle: { phase: 'terminal', seq: 8, statusSeq: 8 },
+    })
+    const { rerenderView } = renderView()
+
+    expect(await screen.findByRole('status', { name: '正在恢复审批信息…' })).toBeInTheDocument()
+    expect(screen.queryByText('需要访问受控能力')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 9,
+      approvalEvents: { 'approval-1': oldApproval, 'approval-9': currentApproval },
+      lifecycle: { phase: 'waiting', seq: 9, statusSeq: 9 },
+    })
+    rerenderView()
+
+    expect(await screen.findByText('当前审批原因')).toBeInTheDocument()
+    expect(screen.queryByText('需要访问受控能力')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '批准' })).toHaveLength(1)
+    expect(screen.queryByRole('status', { name: '正在恢复审批信息…' })).not.toBeInTheDocument()
   })
 
   it('shows reconnecting and archived states and keeps the composer guarded by server status', async () => {

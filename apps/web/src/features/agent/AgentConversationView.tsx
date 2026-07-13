@@ -106,14 +106,18 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   }, [messages])
   const archived = conversation.data?.status === 'archived'
   const freshLifecycle = stream.lifecycle.seq > detailEventSeq ? stream.lifecycle : null
-  const showWaitingApproval = freshLifecycle?.phase === 'waiting'
-    || (!freshLifecycle && conversation.data?.status === 'waiting_user')
-  const latestApproval = showWaitingApproval
+  const authoritativeWaitingSeq = freshLifecycle?.phase === 'waiting'
+    ? freshLifecycle.seq
+    : !freshLifecycle && conversation.data?.status === 'waiting_user'
+      ? detailEventSeq
+      : null
+  const latestApproval = authoritativeWaitingSeq !== null
     ? Object.values(stream.approvalEvents)
-        .sort((left, right) => right.seq - left.seq)
+        .filter((event) => event.seq === authoritativeWaitingSeq)
         .map(approvalCardFromWaitingEvent)
         .find((approval) => approval !== null) ?? null
     : null
+  const approvalRestoring = authoritativeWaitingSeq !== null && latestApproval === null
   const approval = latestApproval
     ? { ...latestApproval, status: resolvedApprovals[latestApproval.approvalId] ?? latestApproval.status }
     : null
@@ -170,6 +174,9 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
       <section className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label="会话内容">
         {turnFailed ? (
           <div className="px-3 pt-4 sm:px-6"><AgentErrorCard error={{ code: 'AGENT_TURN_FAILED', message: '本轮研究未能完成。', resolution: '请检查会话状态后重试。', retryable: true }} /></div>
+        ) : null}
+        {approvalRestoring ? (
+          <p role="status" aria-label="正在恢复审批信息…" className="px-3 pt-4 text-sm text-[var(--mo-ink-muted)] sm:px-6">正在恢复审批信息…</p>
         ) : null}
         {approval ? <div className="space-y-3 px-3 pt-4 sm:px-6"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
         {toolCards.length > 0 ? <div className="space-y-3 px-3 pt-4 sm:px-6">{toolCards.map((tool) => <ToolCallCard key={tool.id} model={tool} />)}</div> : null}
