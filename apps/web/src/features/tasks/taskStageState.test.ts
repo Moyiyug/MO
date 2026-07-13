@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest'
+
+import type { TaskResponse } from '@/types/task'
+
+import {
+  TASK_STAGES,
+  getTaskStageState,
+  type TaskStageAvailability,
+} from './taskStageState'
+
+const AVAILABLE: TaskStageAvailability = {
+  artifacts: true,
+  evidence: true,
+  comparison: true,
+  report: true,
+}
+
+const task = (status: TaskResponse['status']): TaskResponse => ({
+  task_id: 'task/1',
+  goal: 'Compare research methods',
+  status,
+  repo_urls: [],
+  paper_urls: [],
+  output_language: 'zh',
+  template: null,
+  permissions: {
+    allow_web_search: false,
+    allow_repo_clone: true,
+    allow_smoke_test: false,
+    allow_dependency_install: false,
+    has_gpu: false,
+    max_runtime_minutes: 30,
+  },
+  created_at: '2026-07-13T00:00:00Z',
+})
+
+describe('getTaskStageState', () => {
+  it('keeps the canonical Plan to Report order and routePaths links', () => {
+    const stages = getTaskStageState(task('PLANNING'), AVAILABLE)
+
+    expect(TASK_STAGES.map(({ id }) => id)).toEqual([
+      'plan',
+      'workflow',
+      'artifacts',
+      'evidence',
+      'comparison',
+      'report',
+    ])
+    expect(stages.map(({ href }) => href)).toEqual([
+      '/tasks/task%2F1/plan',
+      '/tasks/task%2F1/workflow',
+      '/tasks/task%2F1/artifacts',
+      '/tasks/task%2F1/evidence',
+      '/tasks/task%2F1/comparison',
+      '/tasks/task%2F1/report',
+    ])
+  })
+
+  it.each([
+    ['PLANNING', 'plan'],
+    ['EXECUTING', 'workflow'],
+    ['REPORT_DRAFT', 'report'],
+  ] as const)('projects %s onto the %s stage', (status, activeStage) => {
+    const stages = getTaskStageState(task(status), AVAILABLE)
+
+    expect(stages.filter(({ active }) => active).map(({ id }) => id)).toEqual([
+      activeStage,
+    ])
+  })
+
+  it('disables unavailable resource stages without mutating backend task state', () => {
+    const currentTask = task('EXECUTING')
+    const snapshot = structuredClone(currentTask)
+    const stages = getTaskStageState(currentTask, {
+      artifacts: false,
+      evidence: true,
+      comparison: false,
+      report: false,
+    })
+
+    expect(
+      stages
+        .filter(({ available }) => !available)
+        .map(({ id }) => id),
+    ).toEqual(['artifacts', 'comparison', 'report'])
+    expect(currentTask).toEqual(snapshot)
+  })
+
+  it('marks Plan blocked while backend approval is waiting', () => {
+    const stages = getTaskStageState(task('WAITING_USER_APPROVAL'), AVAILABLE)
+
+    expect(stages.find(({ id }) => id === 'plan')).toMatchObject({
+      active: true,
+      available: true,
+      blocked: true,
+    })
+    expect(stages.filter(({ blocked }) => blocked)).toHaveLength(1)
+  })
+})
