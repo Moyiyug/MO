@@ -62,6 +62,18 @@ describe('taskCanonicalLoader', () => {
     expect(response.headers.get('Location')).toBe('/tasks/t1/plan')
   })
 
+  it('encodes the backend task id in the canonical redirect', async () => {
+    vi.mocked(fetchTask).mockResolvedValue({
+      ...task('DONE'),
+      task_id: 't/1',
+    })
+
+    const response = await taskCanonicalLoader({ params: { taskId: 'lookup-id' } })
+
+    expect(fetchTask).toHaveBeenCalledWith('lookup-id')
+    expect(response.headers.get('Location')).toBe('/tasks/t%2F1/report')
+  })
+
   it('throws a 404 response when taskId is missing', async () => {
     await expect(taskCanonicalLoader({ params: {} })).rejects.toMatchObject({
       status: 404,
