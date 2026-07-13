@@ -30,9 +30,28 @@ describe('AgentContextDrawer', () => {
 
     expect(useEvidence).toHaveBeenCalledWith('task/1', true)
     expect(screen.getByText('公开摘要')).toBeInTheDocument()
+    expect(screen.getByText('证据强度：强证据')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('证据强度：strong')
     expect(screen.getByRole('link', { name: /在任务中查看证据/ })).toHaveAttribute(
       'href', '/tasks/task%2F1/evidence#evidence-evidence%2F1',
     )
+  })
+
+  it('uses centralized task status copy instead of exposing the enum', () => {
+    useAgentUiStore.getState().openContext({ kind: 'task', id: 'task-1' })
+    vi.mocked(useTask).mockReturnValue({
+      data: {
+        task_id: 'task-1', goal: '评估研究路线', status: 'EXECUTING', repo_urls: [],
+        paper_urls: [], output_language: 'zh', template: null,
+        permissions: { allow_web_search: false, allow_repo_clone: false, allow_smoke_test: false, allow_dependency_install: false, has_gpu: false, max_runtime_minutes: 30 },
+        created_at: '2026-07-13T00:00:00Z',
+      },
+      isLoading: false, isError: false, refetch: vi.fn(),
+    } as never)
+    render(<MemoryRouter><AgentContextDrawer /></MemoryRouter>)
+
+    expect(screen.getByText('服务端状态：执行中')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('EXECUTING')
   })
 
   it('keeps a drawer query failure local and restores focus after close', async () => {

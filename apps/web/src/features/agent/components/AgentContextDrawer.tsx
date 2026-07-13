@@ -7,6 +7,7 @@ import { routePaths } from '@/app/routePaths'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { Button } from '@/components/ui/button'
 import { useAgentUiStore } from '@/stores/agentUiStore'
+import { EVIDENCE_STRENGTH_COPY, TASK_STATUS_COPY } from '@/lib/uiCopy'
 
 import { safeBusinessText } from '../toolPresentation'
 
@@ -47,7 +48,7 @@ export function AgentContextDrawer({ evidenceTaskIds = {} }: AgentContextDrawerP
             <div>
               <p className="text-xs font-semibold tracking-[0.16em] text-[var(--mo-blue)] uppercase">Task</p>
               <h2 className="mt-2 break-words text-lg font-semibold">{safeBusinessText(task.data.goal, '研究任务')}</h2>
-              <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">服务端状态：{task.data.status}</p>
+              <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">服务端状态：{TASK_STATUS_COPY[task.data.status]?.label ?? '状态待确认'}</p>
             </div>
             <Link className="inline-flex items-center gap-1 text-sm font-medium text-[var(--mo-blue)]" to={routePaths.tasks.detail(task.data.task_id)}>
               打开完整任务 <ExternalLink aria-hidden="true" className="size-3.5" />
@@ -70,7 +71,7 @@ export function AgentContextDrawer({ evidenceTaskIds = {} }: AgentContextDrawerP
             <div>
               <p className="text-xs font-semibold tracking-[0.16em] text-[var(--mo-blue)] uppercase">Evidence</p>
               <p className="mt-3 break-words leading-6">{safeBusinessText(selectedEvidence.quote_or_summary, '证据摘要无法安全显示。')}</p>
-              <p className="mt-2 text-xs text-[var(--mo-ink-muted)]">证据强度：{selectedEvidence.strength}</p>
+              <p className="mt-2 text-xs text-[var(--mo-ink-muted)]">证据强度：{EVIDENCE_STRENGTH_COPY[selectedEvidence.strength]?.label ?? '待确认'}</p>
             </div>
             <Link className="inline-flex items-center gap-1 text-sm font-medium text-[var(--mo-blue)]" to={`${routePaths.tasks.section(taskId, 'evidence')}#evidence-${encodeURIComponent(selectedEvidence.id)}`}>
               在任务中查看证据 <ExternalLink aria-hidden="true" className="size-3.5" />

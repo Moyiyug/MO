@@ -93,7 +93,8 @@ describe('ApprovalCard', () => {
           resolveDecision = resolve
         }),
       )
-      render(<ApprovalCard approval={waitingApproval} />)
+      const onResolved = vi.fn()
+      render(<ApprovalCard approval={waitingApproval} onResolved={onResolved} />)
 
       await user.dblClick(screen.getByRole('button', { name: buttonName }))
 
@@ -108,12 +109,12 @@ describe('ApprovalCard', () => {
       expect(screen.queryByText('已批准')).not.toBeInTheDocument()
       expect(screen.queryByText('已拒绝')).not.toBeInTheDocument()
 
-      resolveDecision?.({ status: decision === 'approve' ? 'approved' : 'rejected' })
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: buttonName })).not.toBeDisabled(),
-      )
-      expect(screen.queryByText('已批准')).not.toBeInTheDocument()
-      expect(screen.queryByText('已拒绝')).not.toBeInTheDocument()
+      const resolvedStatus = decision === 'approve' ? 'approved' : 'rejected'
+      resolveDecision?.({ status: resolvedStatus })
+      expect(await screen.findByText(resolvedStatus === 'approved' ? '已批准' : '已拒绝')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+      expect(onResolved).toHaveBeenCalledWith('approval-1', resolvedStatus)
     },
   )
 

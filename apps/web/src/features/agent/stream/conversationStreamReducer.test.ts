@@ -69,6 +69,32 @@ describe('conversationStreamReducer', () => {
     })
 
     expect(second.draftByTurn).toEqual({ 'turn-1': 'Research complete' })
+    expect(second.lifecycle).toEqual({ phase: 'active', seq: 2, statusSeq: 0 })
+  })
+
+  it.each([
+    ['waiting_user', {}, 'waiting'],
+    ['assistant.completed', { message_id: 'message-1' }, 'terminal'],
+    ['turn.failed', {}, 'failed'],
+  ] as const)('projects %s into a status-relevant lifecycle', (eventType, payload, phase) => {
+    const projected = conversationStreamReducer(initialConversationStreamState, {
+      type: 'event.received', event: event(7, eventType, payload),
+    })
+
+    expect(projected.lifecycle).toEqual({ phase, seq: 7, statusSeq: 7 })
+  })
+
+  it('accepts only known turn.status payloads and keeps unknown status data inert', () => {
+    const active = conversationStreamReducer(initialConversationStreamState, {
+      type: 'event.received', event: event(2, 'turn.status', { status: 'running' }),
+    })
+    const unknown = conversationStreamReducer(active, {
+      type: 'event.received', event: event(3, 'turn.status', { status: 'made_up' }),
+    })
+
+    expect(active.lifecycle).toEqual({ phase: 'active', seq: 2, statusSeq: 2 })
+    expect(unknown.lifecycle).toEqual(active.lifecycle)
+    expect(unknown.lastSeq).toBe(3)
   })
 
   it('keeps a completed assistant draft until persisted messages reconcile', () => {

@@ -13,6 +13,11 @@ export interface ConversationStreamState {
   toolEvents: Record<string, ConversationEvent>
   approvalEvents: Record<string, ConversationEvent>
   connection: ConversationConnectionState
+  lifecycle: {
+    phase: 'idle' | 'active' | 'waiting' | 'terminal' | 'failed'
+    seq: number
+    statusSeq: number
+  }
 }
 
 export type ConversationStreamAction =
@@ -30,6 +35,7 @@ export const initialConversationStreamState: ConversationStreamState = {
   toolEvents: {},
   approvalEvents: {},
   connection: 'idle',
+  lifecycle: { phase: 'idle', seq: 0, statusSeq: 0 },
 }
 
 function payloadString(
@@ -48,6 +54,35 @@ function projectEvent(
   event: ConversationEvent,
 ): ConversationStreamState {
   let next = { ...state, lastSeq: event.seq }
+
+  const lifecyclePhase = (() => {
+    if (event.event_type === 'assistant.delta') return 'active' as const
+    if (event.event_type === 'message.accepted') return 'active' as const
+    if (event.event_type === 'waiting_user') return 'waiting' as const
+    if (event.event_type === 'assistant.completed') return 'terminal' as const
+    if (event.event_type === 'turn.failed') return 'failed' as const
+    if (event.event_type !== 'turn.status') return null
+    const status = payloadString(event, 'status')
+    if (status === 'accepted' || status === 'running') return 'active' as const
+    if (status === 'waiting_user') return 'waiting' as const
+    if (status === 'completed') return 'terminal' as const
+    if (status === 'failed') return 'failed' as const
+    return null
+  })()
+
+  if (lifecyclePhase) {
+    next = {
+      ...next,
+      lifecycle: {
+        phase: lifecyclePhase,
+        seq: event.seq,
+        statusSeq:
+          event.event_type === 'assistant.delta'
+            ? state.lifecycle.statusSeq
+            : event.seq,
+      },
+    }
+  }
 
   if (event.event_type === 'assistant.delta') {
     const turnId = payloadString(event, 'turn_id')

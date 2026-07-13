@@ -73,6 +73,7 @@ const emptyStream = {
   toolEvents: {},
   approvalEvents: {},
   connection: 'open' as const,
+  lifecycle: { phase: 'idle' as const, seq: 0, statusSeq: 0 },
 }
 
 function renderView() {
@@ -137,6 +138,53 @@ describe('AgentConversationView', () => {
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 
+  it.each(['idle', 'failed', 'archived'] as const)(
+    'hides replayed historical approvals when current conversation is %s',
+    async (status) => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status, archived_at: status === 'archived' ? '2026-07-13T00:03:00Z' : null },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      approvalEvents: { 'approval-1': waitingEvent },
+      lifecycle: { phase: 'terminal', seq: 4, statusSeq: 4 },
+    })
+    renderView()
+
+    await screen.findByText('已建立研究任务。')
+    expect(screen.queryByText('需要访问受控能力')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+  })
+
+  it('renders only the newest waiting approval and preserves the server-confirmed result', async () => {
+    const latestEvent = {
+      ...waitingEvent,
+      id: 'event-9',
+      seq: 9,
+      payload: { ...waitingEvent.payload, approval_id: 'approval-2', reason: '最新审批原因' },
+    }
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'waiting_user', active_turn_id: 'turn-2' },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      approvalEvents: { 'approval-1': waitingEvent, 'approval-2': latestEvent },
+      lifecycle: { phase: 'waiting', seq: 9, statusSeq: 9 },
+    })
+    vi.mocked(useDecideConversationApproval).mockReturnValue({
+      mutateAsync: vi.fn().mockResolvedValue({ status: 'approved' }), isPending: false,
+    } as never)
+    renderView()
+
+    expect(await screen.findByText('最新审批原因')).toBeInTheDocument()
+    expect(screen.queryByText('需要访问受控能力')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '批准' }))
+    expect(await screen.findByText('已批准')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+  })
+
   it('shows reconnecting and archived states and keeps the composer guarded by server status', async () => {
     vi.mocked(useConversation).mockReturnValue({
       data: { ...conversation, status: 'archived', archived_at: '2026-07-13T00:03:00Z' },
@@ -163,6 +211,18 @@ describe('AgentConversationView', () => {
     expect(refetch).toHaveBeenCalledOnce()
   })
 
+  it('redacts an unsafe conversation title through the Task 5 display boundary', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, title: 'read /private/workspace token=secret-value' },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    renderView()
+
+    expect(await screen.findByRole('heading', { name: '会话标题无法安全显示' })).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('/private/workspace')
+    expect(document.body).not.toHaveTextContent('secret-value')
+  })
+
   it('loads long history through TanStack pages instead of copying server state to Zustand', async () => {
     vi.mocked(fetchConversationMessages)
       .mockResolvedValueOnce({ items: messages, next_cursor: '200' })
@@ -178,6 +238,49 @@ describe('AgentConversationView', () => {
     })
   })
 
+  it.each(['200', '100'])(
+    'stops pagination when the server returns repeated or backward cursor %s',
+    async (unsafeCursor) => {
+      vi.mocked(fetchConversationMessages)
+        .mockResolvedValueOnce({ items: messages, next_cursor: '200' })
+        .mockResolvedValueOnce({
+          items: [{ ...messages[1], id: 'message-201', seq: 201, content: '后续记录' }],
+          next_cursor: unsafeCursor,
+        })
+      renderView()
+
+      await screen.findByText('已建立研究任务。')
+      await userEvent.click(screen.getByRole('button', { name: '加载更多消息' }))
+      expect(await screen.findByText('后续记录')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '加载更多消息' })).not.toBeInTheDocument()
+    },
+  )
+
+  it('stops pagination when next_cursor is not a safe offset', async () => {
+    vi.mocked(fetchConversationMessages).mockResolvedValue({
+      items: messages, next_cursor: 'not-an-offset',
+    })
+    renderView()
+
+    await screen.findByText('已建立研究任务。')
+    expect(screen.queryByRole('button', { name: '加载更多消息' })).not.toBeInTheDocument()
+  })
+
+  it('deduplicates overlapping message pages by stable message id', async () => {
+    vi.mocked(fetchConversationMessages)
+      .mockResolvedValueOnce({ items: messages, next_cursor: '200' })
+      .mockResolvedValueOnce({
+        items: [messages[1], { ...messages[1], id: 'message-201', seq: 201, content: '唯一后续记录' }],
+        next_cursor: null,
+      })
+    renderView()
+
+    await screen.findByText('已建立研究任务。')
+    await userEvent.click(screen.getByRole('button', { name: '加载更多消息' }))
+    await screen.findByText('唯一后续记录')
+    expect(screen.getAllByText('已建立研究任务。')).toHaveLength(1)
+  })
+
   it('does not clear a live draft merely because assistant.completed arrived', async () => {
     const refetch = vi.fn()
     vi.mocked(useConversation).mockReturnValue({
@@ -187,12 +290,84 @@ describe('AgentConversationView', () => {
       ...emptyStream,
       lastSeq: 4,
       draftByTurn: { 'turn-2': '等待持久化确认' },
+      lifecycle: { phase: 'terminal', seq: 4, statusSeq: 4 },
     })
     renderView()
 
     expect(await screen.findByText('等待持久化确认')).toBeInTheDocument()
     await waitFor(() => expect(fetchConversationMessages).toHaveBeenCalled())
     await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
+  })
+
+  it('does not refetch conversation detail for assistant delta activity', async () => {
+    const refetch = vi.fn()
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'responding' }, isLoading: false, isError: false,
+      error: null, refetch,
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 12,
+      draftByTurn: { 'turn-2': '多个 delta' },
+      lifecycle: { phase: 'active', seq: 12, statusSeq: 0 },
+    })
+    renderView()
+
+    expect(await screen.findByText('多个 delta')).toBeInTheDocument()
+    expect(refetch).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
+  })
+
+  it('lets terminal and failed SSE lifecycle override stale responding detail even when refetch rejects', async () => {
+    const refetch = vi.fn().mockRejectedValue(new Error('offline'))
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'responding' }, isLoading: false, isError: false,
+      error: null, refetch,
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 8,
+      lifecycle: { phase: 'failed', seq: 8, statusSeq: 8 },
+    })
+    renderView()
+
+    expect(await screen.findByText('本轮研究未能完成。')).toBeInTheDocument()
+    expect(screen.getByLabelText('发送给 Agent')).not.toBeDisabled()
+    await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
+  })
+
+  it('unlocks stale responding detail on assistant completion and requests one status refetch', async () => {
+    const refetch = vi.fn().mockResolvedValue({})
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'responding' }, isLoading: false, isError: false,
+      error: null, refetch,
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 14,
+      lifecycle: { phase: 'terminal', seq: 14, statusSeq: 14 },
+    })
+    renderView()
+
+    await screen.findByText('已建立研究任务。')
+    expect(screen.getByLabelText('发送给 Agent')).not.toBeDisabled()
+    await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
+  })
+
+  it('keeps archived server detail authoritative over newer active SSE projection', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'archived', archived_at: '2026-07-13T00:03:00Z' },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lastSeq: 11,
+      lifecycle: { phase: 'active', seq: 11, statusSeq: 11 },
+    })
+    renderView()
+
+    expect(await screen.findByText('此会话已归档')).toBeInTheDocument()
+    expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 
   it('renders incomplete SSE tool events as safe generic records without forging a tool contract', async () => {
@@ -214,5 +389,33 @@ describe('AgentConversationView', () => {
     expect(screen.getByText('处理中')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('/private/workspace')
     expect(document.body).not.toHaveTextContent('secret-token')
+  })
+
+  it('suppresses a live tool card once the same tool_call_id is persisted', async () => {
+    const persistedTool = {
+      ...messages[1],
+      id: 'message-tool',
+      seq: 3,
+      role: 'tool' as const,
+      content: 'opaque result',
+      tool_call_id: 'tool-call-1',
+    }
+    vi.mocked(fetchConversationMessages).mockResolvedValue({
+      items: [...messages, persistedTool], next_cursor: null,
+    })
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      toolEvents: {
+        'tool-call-1': {
+          id: 'event-tool', conversation_id: conversation.id, seq: 5,
+          event_type: 'tool.running', payload: { tool_call_id: 'tool-call-1' },
+          created_at: '2026-07-13T00:00:04Z',
+        },
+      },
+    })
+    renderView()
+
+    expect(await screen.findByRole('article', { name: '工具操作：研究能力记录' })).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: '工具操作：受控研究能力' })).not.toBeInTheDocument()
   })
 })

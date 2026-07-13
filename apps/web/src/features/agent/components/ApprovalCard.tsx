@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { useDecideConversationApproval } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
-import type { ApprovalDecision } from '@/types/agent'
+import type { ApprovalDecision, ApprovalStatus } from '@/types/agent'
 
 import type { ApprovalCardModel } from '../presentationModels'
 import { safeBusinessText } from '../toolPresentation'
@@ -19,23 +19,29 @@ interface LocalDecisionState {
 
 export interface ApprovalCardProps {
   approval: ApprovalCardModel
+  onResolved?: (approvalId: string, status: Exclude<ApprovalStatus, 'waiting_user'>) => void
 }
 
-export function ApprovalCard({ approval }: ApprovalCardProps) {
+export function ApprovalCard({ approval, onResolved }: ApprovalCardProps) {
   return (
     <ApprovalCardContent
       key={`${approval.approvalId}:${approval.status}`}
       approval={approval}
+      onResolved={onResolved}
     />
   )
 }
 
-function ApprovalCardContent({ approval }: ApprovalCardProps) {
+function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
   const decideApproval = useDecideConversationApproval()
   const inFlightRef = useRef<{ approvalId: string } | null>(null)
   const [decisionKeys, setDecisionKeys] = useState<
     Partial<Record<ApprovalDecision, string>>
   >({})
+  const [resolvedStatus, setResolvedStatus] = useState<
+    Exclude<ApprovalStatus, 'waiting_user'> | null
+  >(approval.status === 'waiting_user' ? null : approval.status)
+  const effectiveStatus = resolvedStatus ?? approval.status
   const [localState, setLocalState] = useState<LocalDecisionState>({
     approvalId: approval.approvalId,
     submitting: false,
@@ -48,7 +54,7 @@ function ApprovalCardContent({ approval }: ApprovalCardProps) {
 
   const decide = async (decision: ApprovalDecision) => {
     if (
-      approval.status !== 'waiting_user' ||
+      effectiveStatus !== 'waiting_user' ||
       inFlightRef.current?.approvalId === approval.approvalId ||
       submitting
     ) {
@@ -71,7 +77,7 @@ function ApprovalCardContent({ approval }: ApprovalCardProps) {
     }
 
     try {
-      await decideApproval.mutateAsync({
+      const result = await decideApproval.mutateAsync({
         conversationId: approval.conversationId,
         approvalId: approval.approvalId,
         payload: {
@@ -79,6 +85,10 @@ function ApprovalCardContent({ approval }: ApprovalCardProps) {
           idempotency_key: idempotencyKey,
         },
       })
+      if (result.status === 'approved' || result.status === 'rejected') {
+        setResolvedStatus(result.status)
+        onResolved?.(approval.approvalId, result.status)
+      }
     } catch {
       if (inFlightRef.current === request) {
         setLocalState({
@@ -99,8 +109,8 @@ function ApprovalCardContent({ approval }: ApprovalCardProps) {
     }
   }
 
-  if (approval.status !== 'waiting_user') {
-    const approved = approval.status === 'approved'
+  if (effectiveStatus !== 'waiting_user') {
+    const approved = effectiveStatus === 'approved'
     return (
       <section
         aria-label="审批结果"

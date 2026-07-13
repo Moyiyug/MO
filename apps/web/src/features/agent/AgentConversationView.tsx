@@ -1,11 +1,12 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Archive, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { conversationKeys, fetchConversationMessages, useConversation } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import { MESSAGE_LIST_QUERY_CONSTRAINTS, type ConversationEvent } from '@/types/agent'
+import type { ApprovalStatus, ConversationMessage } from '@/types/agent'
 
 import { approvalCardFromWaitingEvent, type ToolCardModel } from './presentationModels'
 import { useConversationStream } from './stream/useConversationStream'
@@ -15,6 +16,7 @@ import { AgentErrorCard } from './components/AgentErrorCard'
 import { ApprovalCard } from './components/ApprovalCard'
 import { MessageTimeline } from './components/MessageTimeline'
 import { ToolCallCard } from './components/ToolCallCard'
+import { safeBusinessText } from './toolPresentation'
 
 function parseCursor(cursor: string | null): number | undefined {
   if (cursor === null || !/^\d+$/.test(cursor)) return undefined
@@ -50,6 +52,9 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const refetchConversation = conversation.refetch
   const stream = useConversationStream(conversationId)
   const lastConversationRefetchSeq = useRef(0)
+  const [resolvedApprovals, setResolvedApprovals] = useState<
+    Record<string, Exclude<ApprovalStatus, 'waiting_user'>>
+  >({})
   const closeContext = useAgentUiStore((state) => state.closeContext)
   const openContext = useAgentUiStore((state) => state.openContext)
   const messagePages = useInfiniteQuery({
@@ -59,7 +64,13 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
       cursor: pageParam,
     }),
     initialPageParam: null as number | null,
-    getNextPageParam: (page) => parseCursor(page.next_cursor),
+    getNextPageParam: (page, _allPages, currentPageParam, allPageParams) => {
+      const next = parseCursor(page.next_cursor)
+      const current = currentPageParam ?? 0
+      if (next === undefined || next <= current) return undefined
+      const visited = new Set(allPageParams.map((value) => value ?? 0))
+      return visited.has(next) ? undefined : next
+    },
     enabled: Boolean(conversation.data),
   })
 
@@ -69,15 +80,20 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   }, [conversationId, closeContext])
 
   useEffect(() => {
-    if (stream.lastSeq <= lastConversationRefetchSeq.current) return
-    lastConversationRefetchSeq.current = stream.lastSeq
-    void refetchConversation()
-  }, [refetchConversation, stream.lastSeq])
+    if (stream.lifecycle.statusSeq <= lastConversationRefetchSeq.current) return
+    lastConversationRefetchSeq.current = stream.lifecycle.statusSeq
+    void Promise.resolve(refetchConversation()).catch(() => undefined)
+  }, [conversationId, refetchConversation, stream.lifecycle.statusSeq])
 
-  const messages = useMemo(
-    () => messagePages.data?.pages.flatMap((page) => page.items) ?? [],
-    [messagePages.data],
-  )
+  const messages = useMemo(() => {
+    const byId = new Map<string, ConversationMessage>()
+    for (const message of messagePages.data?.pages.flatMap((page) => page.items) ?? []) {
+      if (!byId.has(message.id)) byId.set(message.id, message)
+    }
+    return [...byId.values()].sort(
+      (left, right) => left.seq - right.seq || left.id.localeCompare(right.id),
+    )
+  }, [messagePages.data])
   const evidenceTaskIds = useMemo(() => {
     const mapping: Record<string, string> = {}
     for (const message of messages) {
@@ -86,14 +102,33 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     }
     return mapping
   }, [messages])
-  const approvals = Object.values(stream.approvalEvents)
-    .map(approvalCardFromWaitingEvent)
-    .filter((approval) => approval !== null)
-  const toolCards = Object.entries(stream.toolEvents).map(([id, event]) =>
-    genericToolCardFromEvent(id, event),
-  )
-  const activeTurn = conversation.data?.status === 'responding' || conversation.data?.status === 'waiting_user'
   const archived = conversation.data?.status === 'archived'
+  const latestApproval = conversation.data?.status === 'waiting_user'
+    ? Object.values(stream.approvalEvents)
+        .sort((left, right) => right.seq - left.seq)
+        .map(approvalCardFromWaitingEvent)
+        .find((approval) => approval !== null) ?? null
+    : null
+  const approval = latestApproval
+    ? { ...latestApproval, status: resolvedApprovals[latestApproval.approvalId] ?? latestApproval.status }
+    : null
+  const persistedToolCallIds = new Set(
+    messages.flatMap((message) => message.role === 'tool' && message.tool_call_id ? [message.tool_call_id] : []),
+  )
+  const toolCards = Object.entries(stream.toolEvents)
+    .filter(([id]) => !persistedToolCallIds.has(id))
+    .map(([id, event]) => genericToolCardFromEvent(id, event))
+  const lifecyclePhase = stream.lifecycle.phase
+  const activeTurn = archived
+    ? false
+    : lifecyclePhase === 'terminal' || lifecyclePhase === 'failed'
+      ? false
+      : lifecyclePhase === 'waiting' || lifecyclePhase === 'active'
+        ? true
+        : conversation.data?.status === 'responding' || conversation.data?.status === 'waiting_user'
+  const turnFailed = !archived && (
+    lifecyclePhase === 'failed' || conversation.data?.status === 'failed'
+  )
 
   if (conversation.isLoading) {
     return <main className="flex min-h-[60svh] items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在恢复会话…</main>
@@ -115,7 +150,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
       <header className="mo-subtle-field flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--mo-line)] px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-[var(--mo-blue)] uppercase">Agent conversation</p>
-          <h1 className="truncate text-lg font-semibold">{conversation.data.title?.trim() || '未命名会话'}</h1>
+          <h1 className="truncate text-lg font-semibold">{safeBusinessText(conversation.data.title, '会话标题无法安全显示') || '未命名会话'}</h1>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
           {stream.connection === 'reconnecting' ? <span role="status" className="inline-flex items-center gap-1.5"><RefreshCw aria-hidden="true" className="size-3.5 animate-spin" />正在重新连接…</span> : null}
@@ -126,10 +161,10 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
       </header>
 
       <section className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label="会话内容">
-        {conversation.data.status === 'failed' ? (
+        {turnFailed ? (
           <div className="px-3 pt-4 sm:px-6"><AgentErrorCard error={{ code: 'AGENT_TURN_FAILED', message: '本轮研究未能完成。', resolution: '请检查会话状态后重试。', retryable: true }} /></div>
         ) : null}
-        {approvals.length > 0 ? <div className="space-y-3 px-3 pt-4 sm:px-6">{approvals.map((approval) => <ApprovalCard key={approval.approvalId} approval={approval} />)}</div> : null}
+        {approval ? <div className="space-y-3 px-3 pt-4 sm:px-6"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
         {toolCards.length > 0 ? <div className="space-y-3 px-3 pt-4 sm:px-6">{toolCards.map((tool) => <ToolCallCard key={tool.id} model={tool} />)}</div> : null}
         {messagePages.isLoading ? <p role="status" className="px-6 py-10">正在加载消息…</p> : null}
         {messagePages.isError ? <div role="alert" className="px-6 py-8"><p>消息暂时无法加载。</p><Button className="mt-3" type="button" size="sm" variant="outline" onClick={() => void messagePages.refetch()}>重试加载消息</Button></div> : null}
