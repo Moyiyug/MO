@@ -2,6 +2,7 @@ import type { AgentToolCall, ToolCallStatus } from '@/types/agent'
 
 const SENSITIVE_KEY_SEGMENTS = new Set([
   'authorization',
+  'auth',
   'credential',
   'key',
   'password',
@@ -10,12 +11,17 @@ const SENSITIVE_KEY_SEGMENTS = new Set([
   'stack',
   'token',
 ])
-const WINDOWS_ABSOLUTE_PATH = /(?:^|[\s"'`(])(?:[a-z]:[\\/])[^\s"'`)]+/i
-const UNC_PATH = /(?:^|[\s"'`(])\\\\[^\\\s]+\\[^\s"'`)]+/
-const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`(])\/(?:etc|root|opt|home|Users|var|tmp|usr|srv|private)(?:\/|\b)[^\s"'`)]*/i
-const BEARER_CREDENTIAL = /\bauthorization\s*:\s*bearer\s+\S+/i
-const CREDENTIAL_ASSIGNMENT = /(?:^|[^a-z0-9])(?:credential|password|api[_ -]?key|token|secret|base[_ -]?url)\s*[:=]\s*(?:"[^"]+"|'[^']+'|\S+)/i
+const WINDOWS_ABSOLUTE_PATH = /(?:^|[^a-z0-9])(?:[a-z]:[\\/])[^\s"'`\])}]+/i
+const UNC_PATH = /(?:^|[^a-z0-9\\])\\\\[^\\\s]+\\[^\s"'`\])}]+/i
+const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`([{:=>])\/(?!\/)[^\s"'`\])}]*/
+const BEARER_CREDENTIAL = /\bbearer\s+([^\s,;]+)/gi
+const CREDENTIAL_ASSIGNMENT = /(?:^|[^a-z0-9])((?:credential|password|api[_ -]?key|token|secret|auth(?:orization)?|base[_ -]?url))\s*[:=]\s*([^\n,;]+)/gi
 const PROVIDER_KEY = /\bsk-(?:proj-)?[a-z0-9_-]{8,}\b/i
+const GITHUB_TOKEN = /\b(?:ghp_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,})\b/i
+const SLACK_TOKEN = /\bxox[aboprs]-[a-z0-9-]{10,}\b/i
+const AWS_ACCESS_KEY = /\bAKIA[0-9A-Z]{16}\b/
+const JWT_TOKEN = /\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b/i
+const SAFE_CREDENTIAL_SENTINEL = /^(?:missing|unavailable|not\s+configured|redacted|none|null|absent)$/i
 const STACK_TRACE = /traceback\s*\(most recent call last\)|\bat\s+[^\n]+\([^\n]+:\d+:\d+\)/i
 const MAX_METADATA_DEPTH = 5
 const MAX_METADATA_ITEMS = 24
@@ -139,15 +145,36 @@ export function isSensitiveMetadataKey(key: string): boolean {
 }
 
 export function isSensitiveDisplayText(value: string): boolean {
+  const hasBearerCredential = Array.from(value.matchAll(BEARER_CREDENTIAL)).some(
+    ([, credential]) => !isSafeCredentialSentinel(credential),
+  )
+  const hasCredentialAssignment = Array.from(
+    value.matchAll(CREDENTIAL_ASSIGNMENT),
+  ).some(([, key, rawAssignedValue]) => {
+    let assignedValue = rawAssignedValue.trim().replace(/^["']|["'.!?)]$/g, '')
+    if (/^auth(?:orization)?$/i.test(key)) {
+      assignedValue = assignedValue.replace(/^bearer\s+/i, '')
+    }
+    return !isSafeCredentialSentinel(assignedValue)
+  })
+
   return (
     WINDOWS_ABSOLUTE_PATH.test(value) ||
     UNC_PATH.test(value) ||
     UNIX_ABSOLUTE_PATH.test(value) ||
-    BEARER_CREDENTIAL.test(value) ||
-    CREDENTIAL_ASSIGNMENT.test(value) ||
+    hasBearerCredential ||
+    hasCredentialAssignment ||
     PROVIDER_KEY.test(value) ||
+    GITHUB_TOKEN.test(value) ||
+    SLACK_TOKEN.test(value) ||
+    AWS_ACCESS_KEY.test(value) ||
+    JWT_TOKEN.test(value) ||
     STACK_TRACE.test(value)
   )
+}
+
+function isSafeCredentialSentinel(value: string): boolean {
+  return SAFE_CREDENTIAL_SENTINEL.test(value.trim())
 }
 
 export function sanitizeToolMetadata(

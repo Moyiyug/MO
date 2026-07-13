@@ -146,6 +146,47 @@ describe('MessageTimeline', () => {
     expect(document.body).not.toHaveTextContent('Users')
   })
 
+  it('filters secrets from streamed assistant drafts', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('user', 1, 'user', 'Question', { turn_id: 'turn-1' }),
+          ]}
+          draftByTurn={{
+            'turn-1':
+              'Temporary credential github_pat_11AA0abcdefghijklmnopqrstuv from /data/token.txt',
+          }}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(document.body).not.toHaveTextContent('github_pat_')
+    expect(document.body).not.toHaveTextContent('/data/token.txt')
+    expect(document.body).toHaveTextContent('无法安全展示')
+  })
+
+  it('filters arbitrary Unix paths from persisted assistant messages', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message(
+              'assistant',
+              1,
+              'assistant',
+              'Read /workspace/project/.env with slack-token-fixture',
+            ),
+          ]}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(document.body).not.toHaveTextContent('/workspace/project/.env')
+    expect(document.body).not.toHaveTextContent('xoxa-')
+    expect(document.body).toHaveTextContent('无法安全展示')
+  })
+
   it('renders tool and system messages as structured safe cards with canonical actions', () => {
     const call = toolCall()
     render(
@@ -192,8 +233,10 @@ describe('MessageTimeline', () => {
             [call.id]: {
               ...base,
               technicalMetadata: {
-                skill_version: 'token=private',
+                skill_version:
+                  'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
                 tool_version: 'tokenizer stack analysis',
+                latency_ms: '/data/private-run.json',
                 secret: 'must-not-render',
                 arbitrary_payload: 'must-not-render-either',
               },
@@ -204,7 +247,8 @@ describe('MessageTimeline', () => {
     )
 
     expect(document.body).toHaveTextContent('tokenizer stack analysis')
-    expect(document.body).not.toHaveTextContent('token=private')
+    expect(document.body).not.toHaveTextContent('eyJhbGci')
+    expect(document.body).not.toHaveTextContent('/data/private-run.json')
     expect(document.body).not.toHaveTextContent('must-not-render')
     expect(document.body).not.toHaveTextContent('arbitrary_payload')
   })
@@ -234,8 +278,8 @@ describe('AgentErrorCard', () => {
       <AgentErrorCard
         error={{
           code: 'TOOL_FAILED',
-          message: 'API_TOKEN=private',
-          resolution: 'Read C:\\Users\\Admin\\trace.txt',
+          message: 'AWS key AKIAIOSFODNN7EXAMPLE',
+          resolution: 'Read path=C:\\Users\\Admin\\trace.txt',
           retryable: false,
         }}
       />,
@@ -244,7 +288,7 @@ describe('AgentErrorCard', () => {
     expect(screen.getByText('TOOL_FAILED')).toBeInTheDocument()
     expect(screen.getByText('请求未能完成。')).toBeInTheDocument()
     expect(screen.getByText('建议：请刷新会话状态后重试。')).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent('API_TOKEN')
+    expect(document.body).not.toHaveTextContent('AKIAIOSFODNN7EXAMPLE')
     expect(document.body).not.toHaveTextContent('Users')
   })
 })

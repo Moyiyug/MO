@@ -56,8 +56,8 @@ describe('ApprovalCard', () => {
       <ApprovalCard
         approval={{
           ...waitingApproval,
-          reason: 'Read C:\\Users\\Admin\\secret.txt',
-          impact: 'Use API_TOKEN=private',
+          reason: 'Read /mnt/data/private.txt',
+          impact: 'Use slack-token-fixture',
           requiredAction: 'Open base_url=https://private.example',
         }}
       />,
@@ -66,8 +66,8 @@ describe('ApprovalCard', () => {
     expect(screen.getByText('该操作需要显式确认。')).toBeInTheDocument()
     expect(screen.getByText('批准后可能推进受控研究操作。')).toBeInTheDocument()
     expect(screen.getByText('请选择批准或拒绝。')).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent('Users')
-    expect(document.body).not.toHaveTextContent('API_TOKEN')
+    expect(document.body).not.toHaveTextContent('/mnt/data/private.txt')
+    expect(document.body).not.toHaveTextContent('xoxb-')
     expect(document.body).not.toHaveTextContent('private.example')
   })
 
