@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { conversationKeys } from '@/api/conversations'
 import { useConversationStream } from '@/features/agent/stream/useConversationStream'
-import type { ConversationEvent } from '@/types/agent'
+import {
+  MESSAGE_LIST_QUERY_CONSTRAINTS,
+  type ConversationEvent,
+  type ConversationMessage,
+  type MessagePage,
+} from '@/types/agent'
 
 import { subscribeConversationEvents } from './conversationEvents'
 
@@ -65,6 +70,41 @@ function event(
     payload,
     created_at: '2026-07-13T00:00:00Z',
   }
+}
+
+function assistantMessage(
+  seq: number,
+  overrides: Partial<ConversationMessage> = {},
+): ConversationMessage {
+  return {
+    id: `message-${seq}`,
+    conversation_id: 'conversation /?#',
+    seq,
+    role: 'assistant',
+    content: `message ${seq}`,
+    turn_id: `turn-${seq}`,
+    tool_call_id: null,
+    task_id: null,
+    evidence_ids: [],
+    idempotency_key: null,
+    input_fingerprint: null,
+    created_at: '2026-07-13T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function page(items: ConversationMessage[], nextCursor: string | null): MessagePage {
+  return { items, next_cursor: nextCursor }
+}
+
+function mockJson(body: unknown) {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(body))
+}
+
+async function flushPromises() {
+  await act(async () => {
+    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+  })
 }
 
 function makeQueryClient() {
@@ -253,6 +293,197 @@ describe('useConversationStream', () => {
       )
     })
     expect(result.current.draftByTurn['turn-1']).toBeUndefined()
+  })
+
+  it('continues from cached messages and paginates past 50 until completion is persisted', async () => {
+    const queryClient = makeQueryClient()
+    queryClient.setQueryData(
+      conversationKeys.messageList('conversation /?#'),
+      page(
+        Array.from({ length: 50 }, (_, index) => assistantMessage(index + 1)),
+        '50',
+      ),
+    )
+    mockJson(
+      page(
+        Array.from({ length: 200 }, (_, index) => assistantMessage(index + 51)),
+        '250',
+      ),
+    )
+    mockJson(
+      page(
+        [assistantMessage(251, { id: 'completed-251', turn_id: 'turn-final' })],
+        null,
+      ),
+    )
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+    const source = MockEventSource.instances[0]!
+
+    act(() => {
+      source.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', {
+          turn_id: 'turn-final',
+          delta: 'long conversation draft',
+        }),
+      )
+      source.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', { message_id: 'completed-251' }),
+      )
+    })
+    await flushPromises()
+
+    const maxLimit = MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=50`,
+      { headers: { 'Content-Type': 'application/json' } },
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=250`,
+      { headers: { 'Content-Type': 'application/json' } },
+    )
+    expect(result.current.draftByTurn['turn-final']).toBeUndefined()
+  })
+
+  it('explicitly requests persisted messages when the message query is inactive', async () => {
+    const queryClient = makeQueryClient()
+    mockJson(
+      page(
+        [assistantMessage(1, { id: 'completed-1', turn_id: 'turn-1' })],
+        null,
+      ),
+    )
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+    const source = MockEventSource.instances[0]!
+
+    act(() => {
+      source.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', { turn_id: 'turn-1', delta: 'draft' }),
+      )
+      source.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', { message_id: 'completed-1' }),
+      )
+    })
+    await flushPromises()
+
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max}`,
+      { headers: { 'Content-Type': 'application/json' } },
+    )
+    expect(result.current.draftByTurn['turn-1']).toBeUndefined()
+  })
+
+  it('keeps the draft when persisted-message reconciliation fails', async () => {
+    const queryClient = makeQueryClient()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+    const source = MockEventSource.instances[0]!
+
+    act(() => {
+      source.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', { turn_id: 'turn-1', delta: 'draft' }),
+      )
+      source.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', { message_id: 'completed-1' }),
+      )
+    })
+    await flushPromises()
+
+    expect(result.current.draftByTurn['turn-1']).toBe('draft')
+  })
+
+  it('does not let an old conversation reconciliation clear the new conversation draft', async () => {
+    const queryClient = makeQueryClient()
+    let resolveOldFetch!: (response: Response) => void
+    vi.mocked(fetch).mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        resolveOldFetch = resolve
+      }),
+    )
+    const { result, rerender } = renderHook(
+      ({ conversationId }: { conversationId: string }) =>
+        useConversationStream(conversationId),
+      {
+        initialProps: { conversationId: 'conversation-1' },
+        wrapper: makeWrapper(queryClient),
+      },
+    )
+
+    act(() => {
+      MockEventSource.instances[0]!.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', { turn_id: 'shared-turn', delta: 'old' }),
+      )
+      MockEventSource.instances[0]!.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', { message_id: 'old-completed' }),
+      )
+    })
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    rerender({ conversationId: 'conversation-2' })
+    act(() => {
+      MockEventSource.instances[1]!.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', { turn_id: 'shared-turn', delta: 'new' }),
+      )
+      resolveOldFetch(
+        Response.json(
+          page(
+            [
+              assistantMessage(1, {
+                id: 'old-completed',
+                conversation_id: 'conversation-1',
+                turn_id: 'shared-turn',
+              }),
+            ],
+            null,
+          ),
+        ),
+      )
+    })
+    await flushPromises()
+
+    expect(result.current.draftByTurn['shared-turn']).toBe('new')
+  })
+
+  it('ignores duplicate completed events before invalidation or fetch side effects', async () => {
+    const queryClient = makeQueryClient()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    mockJson(page([], null))
+    renderHook(() => useConversationStream('conversation /?#'), {
+      wrapper: makeWrapper(queryClient),
+    })
+    const source = MockEventSource.instances[0]!
+    const completed = event(2, 'assistant.completed', {
+      message_id: 'completed-1',
+    })
+
+    act(() => {
+      source.emit('assistant.completed', completed)
+      source.emit('assistant.completed', completed)
+    })
+    await flushPromises()
+
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('reconnects with bounded backoff from the last confirmed sequence', () => {
