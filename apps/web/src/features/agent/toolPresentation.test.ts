@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest'
+
+import type { AgentToolCall } from '@/types/agent'
+
+import {
+  getToolPresentation,
+  sanitizeToolMetadata,
+} from './toolPresentation'
+
+function toolCall(overrides: Partial<AgentToolCall> = {}): AgentToolCall {
+  return {
+    id: 'call-1',
+    conversation_id: 'conversation-1',
+    turn_id: 'turn-1',
+    call_seq: 1,
+    skill_id: 'task-workflow',
+    skill_version: '1',
+    tool_name: 'task_manage.create',
+    tool_version: '1',
+    arguments: {},
+    input_fingerprint: 'fingerprint',
+    status: 'completed',
+    result_summary: {},
+    task_id: null,
+    evidence_ids: [],
+    latency_ms: 12,
+    approval_id: null,
+    error_code: null,
+    idempotency_key: 'call-key',
+    created_at: '2026-07-13T00:00:00Z',
+    updated_at: '2026-07-13T00:00:01Z',
+    completed_at: '2026-07-13T00:00:01Z',
+    ...overrides,
+  }
+}
+
+describe('toolPresentation', () => {
+  it.each([
+    ['task_manage.create_task', '创建研究任务'],
+    ['plan_manage.approve_plan', '批准调研计划'],
+    ['execution_manage.start_execution', '推进调研执行'],
+    ['research_read.list_evidence', '读取研究证据'],
+    ['report_manage.confirm_report', '确认研究报告'],
+  ])('maps %s to a Chinese business label', (toolName, expected) => {
+    expect(getToolPresentation(toolCall({ tool_name: toolName })).label).toBe(
+      expected,
+    )
+  })
+
+  it('filters case-insensitive and nested sensitive keys from metadata', () => {
+    const sanitized = sanitizeToolMetadata({
+      action: 'create',
+      API_KEY: 'secret-value',
+      nested: {
+        accessToken: 'token-value',
+        source_path: '/private/path',
+        BASE_URL: 'https://private.example',
+        safe_count: 2,
+      },
+      rows: [{ Secret: 'hidden' }, { status: 'ready' }],
+    })
+
+    expect(sanitized).toEqual({
+      action: 'create',
+      nested: { safe_count: 2 },
+      rows: [{}, { status: 'ready' }],
+    })
+    expect(JSON.stringify(sanitized)).not.toContain('secret-value')
+    expect(JSON.stringify(sanitized)).not.toContain('/private/path')
+  })
+
+  it('uses stable fallback copy for unknown tools without exposing arguments', () => {
+    const presentation = getToolPresentation(
+      toolCall({
+        tool_name: 'future_group.do_private_thing',
+        arguments: { token: 'do-not-render', prompt: 'private prompt' },
+      }),
+    )
+
+    expect(presentation.label).toBe('处理研究请求')
+    expect(presentation.summary).toBe('Agent 正在调用一项受控研究能力。')
+    expect(JSON.stringify(presentation)).not.toContain('do-not-render')
+    expect(JSON.stringify(presentation)).not.toContain('private prompt')
+    expect(JSON.stringify(presentation)).not.toContain(
+      'future_group.do_private_thing',
+    )
+  })
+
+  it('allowlists collapsed technical metadata and never includes arguments', () => {
+    const presentation = getToolPresentation(
+      toolCall({
+        arguments: { task_id: 'task-secret', safe: 'still-private-input' },
+        result_summary: {
+          ok: true,
+          next_action: '审阅计划',
+          arbitrary_payload: 'do-not-show',
+        },
+      }),
+    )
+
+    expect(presentation.technicalMetadata).toEqual({
+      call_seq: 1,
+      skill_version: '1',
+      tool_version: '1',
+      latency_ms: 12,
+    })
+    expect(presentation.nextAction).toBe('审阅计划')
+    expect(JSON.stringify(presentation)).not.toContain('still-private-input')
+    expect(JSON.stringify(presentation)).not.toContain('do-not-show')
+  })
+
+  it('rejects sensitive paths and credential hints even inside nominal summaries', () => {
+    const presentation = getToolPresentation(
+      toolCall({
+        result_summary: {
+          summary: 'Read C:\\Users\\Admin\\secret.txt with API token abc',
+          next_action: 'Open base_url https://private.example',
+        },
+      }),
+    )
+
+    expect(presentation.summary).toBe(
+      'Agent 正在通过受控任务能力处理请求。',
+    )
+    expect(presentation.nextAction).toBeNull()
+    expect(JSON.stringify(presentation)).not.toContain('Users')
+    expect(JSON.stringify(presentation)).not.toContain('private.example')
+  })
+})

@@ -1,0 +1,196 @@
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, expect, it } from 'vitest'
+
+import { MOError } from '@/api/client'
+import type { AgentToolCall, ConversationMessage } from '@/types/agent'
+
+import { AgentErrorCard } from './AgentErrorCard'
+import { MessageTimeline } from './MessageTimeline'
+
+function message(
+  id: string,
+  seq: number,
+  role: ConversationMessage['role'],
+  content: string,
+  overrides: Partial<ConversationMessage> = {},
+): ConversationMessage {
+  return {
+    id,
+    conversation_id: 'conversation-1',
+    seq,
+    role,
+    content,
+    turn_id: null,
+    tool_call_id: null,
+    task_id: null,
+    evidence_ids: [],
+    idempotency_key: null,
+    input_fingerprint: null,
+    created_at: '2026-07-13T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function toolCall(): AgentToolCall {
+  return {
+    id: 'call-1',
+    conversation_id: 'conversation-1',
+    turn_id: 'turn-1',
+    call_seq: 1,
+    skill_id: 'research-design',
+    skill_version: '1',
+    tool_name: 'research_read.evidence',
+    tool_version: '1',
+    arguments: { token: 'never-render', prompt: 'hidden argument' },
+    input_fingerprint: 'hidden-fingerprint',
+    status: 'completed',
+    result_summary: { ok: true, next_action: '审阅证据' },
+    task_id: 'task /1',
+    evidence_ids: ['evidence /1'],
+    latency_ms: 8,
+    approval_id: null,
+    error_code: null,
+    idempotency_key: 'hidden-key',
+    created_at: '2026-07-13T00:00:00Z',
+    updated_at: '2026-07-13T00:00:01Z',
+    completed_at: '2026-07-13T00:00:01Z',
+  }
+}
+
+describe('MessageTimeline', () => {
+  it('sorts persisted messages by numeric seq and inserts a draft after its turn', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('later', 10, 'user', 'Later turn'),
+            message('turn-user', 2, 'user', 'Question', { turn_id: 'turn-1' }),
+            message('earlier', 1, 'assistant', 'Earlier'),
+          ]}
+          draftByTurn={{ 'turn-1': 'Streaming answer' }}
+        />
+      </MemoryRouter>,
+    )
+
+    const items = screen.getAllByRole('listitem').map((item) => item.textContent)
+    expect(items).toEqual([
+      expect.stringContaining('Earlier'),
+      expect.stringContaining('Question'),
+      expect.stringContaining('Streaming answer'),
+      expect.stringContaining('Later turn'),
+    ])
+  })
+
+  it('prefers a persisted assistant message and deduplicates its stream draft', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('user', 1, 'user', 'Question', { turn_id: 'turn-1' }),
+            message('assistant', 2, 'assistant', 'Persisted answer', {
+              turn_id: 'turn-1',
+            }),
+          ]}
+          draftByTurn={{ 'turn-1': 'Duplicate draft' }}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Persisted answer')).toBeInTheDocument()
+    expect(screen.queryByText('Duplicate draft')).not.toBeInTheDocument()
+  })
+
+  it('uses safe Markdown for assistants and never renders raw HTML', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message(
+              'assistant',
+              1,
+              'assistant',
+              '**safe** <script>window.bad = true</script><img src=x onerror=alert(1)>',
+            ),
+          ]}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('safe').tagName).toBe('STRONG')
+    expect(document.querySelector('script')).not.toBeInTheDocument()
+    expect(document.querySelector('img')).not.toBeInTheDocument()
+  })
+
+  it('renders tool and system messages as structured safe cards with canonical actions', () => {
+    const call = toolCall()
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('tool', 1, 'tool', JSON.stringify({ token: 'raw-secret' }), {
+              tool_call_id: call.id,
+              task_id: call.task_id,
+              evidence_ids: call.evidence_ids,
+            }),
+            message('system', 2, 'system', 'C:\\private\\stack token=bad'),
+          ]}
+          toolCallsById={{ [call.id]: call }}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('读取研究证据')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '打开研究任务' })).toHaveAttribute(
+      'href',
+      '/tasks/task%20%2F1',
+    )
+    expect(screen.getByRole('link', { name: '查看证据 evidence /1' })).toHaveAttribute(
+      'href',
+      '/tasks/task%20%2F1/evidence#evidence-evidence%20%2F1',
+    )
+    expect(screen.getByText('系统状态已更新。')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('raw-secret')
+    expect(document.body).not.toHaveTextContent('hidden argument')
+    expect(document.body).not.toHaveTextContent('private\\stack')
+  })
+})
+
+describe('AgentErrorCard', () => {
+  it('shows only safe actionable MOError fields', () => {
+    const error = new MOError(
+      500,
+      'AGENT_FAILED',
+      { stack: 'C:\\private\\trace', token: 'secret' },
+      { resolution: '重新连接后重试', retryable: true, next_action: '重试' },
+    )
+
+    render(<AgentErrorCard error={error} />)
+
+    expect(screen.getByText('AGENT_FAILED')).toBeInTheDocument()
+    expect(screen.getByText('请求未能完成。')).toBeInTheDocument()
+    expect(screen.getByText('建议：重新连接后重试')).toBeInTheDocument()
+    expect(screen.getByText('可以重试')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('private\\trace')
+    expect(document.body).not.toHaveTextContent('secret')
+  })
+
+  it('also redacts suspicious text from typed tool errors', () => {
+    render(
+      <AgentErrorCard
+        error={{
+          code: 'TOOL_FAILED',
+          message: 'API_TOKEN=private',
+          resolution: 'Read C:\\Users\\Admin\\trace.txt',
+          retryable: false,
+        }}
+      />,
+    )
+
+    expect(screen.getByText('TOOL_FAILED')).toBeInTheDocument()
+    expect(screen.getByText('请求未能完成。')).toBeInTheDocument()
+    expect(screen.getByText('建议：请刷新会话状态后重试。')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('API_TOKEN')
+    expect(document.body).not.toHaveTextContent('Users')
+  })
+})
