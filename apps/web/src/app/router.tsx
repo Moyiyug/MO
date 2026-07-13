@@ -14,6 +14,8 @@ import {
   requireRouteParam,
 } from './routes/LegacyRedirect'
 import { PlannedRoutePage } from './routes/PlannedRoutePage'
+import { AgentConversationRoute } from './routes/AgentConversationRoute'
+import { AgentNewRoute } from './routes/AgentNewRoute'
 import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 
@@ -50,8 +52,8 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorPage />,
         HydrateFallback: RoutePendingPage,
         children: [
-          { path: 'new', Component: PlannedRoutePage },
-          { path: ':conversationId', Component: PlannedRoutePage },
+          { path: 'new', Component: AgentNewRoute },
+          { path: ':conversationId', Component: AgentConversationRoute },
         ],
       },
       {

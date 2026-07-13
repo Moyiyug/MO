@@ -30,6 +30,14 @@ function findRoute(routes: RouteObject[], id: string): RouteObject {
   return {}
 }
 
+function findPath(routes: RouteObject[], path: string): RouteObject | undefined {
+  for (const route of routes) {
+    if (route.path === path) return route
+    const child = route.children ? findPath(route.children, path) : undefined
+    if (child) return child
+  }
+}
+
 describe('object router redirects', () => {
   it.each([
     ['/', '/agent/new'],
@@ -51,6 +59,10 @@ describe('object router redirects', () => {
 })
 
 describe('workspace route boundaries', () => {
+  it('mounts real Agent route components instead of planned placeholders', () => {
+    expect(findPath(appRoutes, 'new')?.Component?.name).toBe('AgentNewRoute')
+    expect(findPath(appRoutes, ':conversationId')?.Component?.name).toBe('AgentConversationRoute')
+  })
   it.each([
     ['agent-workspace', 'Agent'],
     ['task-workspace', 'Task'],
