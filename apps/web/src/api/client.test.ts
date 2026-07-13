@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api, MOError } from './client'
+
+describe('api client', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('returns undefined for a successful 204 response', async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 204 }))
+
+    await expect(api<void>('/api/resource', { method: 'DELETE' })).resolves.toBeUndefined()
+  })
+
+  it('copies only declared safe error fields from a response body', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      Response.json(
+        {
+          error: 'TURN_ALREADY_RUNNING',
+          detail: 'The conversation action conflicts with persisted state',
+          resolution: 'Wait for the active turn or resolve its user action',
+          retryable: false,
+          next_action: 'reload_conversation',
+          raw_body: { token: 'must-not-survive' },
+          stack: 'must-not-survive',
+          path: 'D:\\private\\runtime',
+          secret: 'must-not-survive',
+        },
+        { status: 409 },
+      ),
+    )
+
+    const caught = await api('/api/conversations/conversation-1/messages').catch(
+      (error: unknown) => error,
+    )
+
+    expect(caught).toBeInstanceOf(MOError)
+    expect(caught).toMatchObject({
+      status: 409,
+      errorCode: 'TURN_ALREADY_RUNNING',
+      detail: 'The conversation action conflicts with persisted state',
+      resolution: 'Wait for the active turn or resolve its user action',
+      retryable: false,
+      nextAction: 'reload_conversation',
+    })
+    expect(caught).not.toHaveProperty('raw_body')
+    expect(caught).not.toHaveProperty('body')
+    expect(caught).not.toHaveProperty('path')
+    expect(caught).not.toHaveProperty('secret')
+    expect((caught as Error).stack).not.toContain('must-not-survive')
+  })
+
+  it('leaves forward-compatible optional error fields undefined when absent', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      Response.json(
+        {
+          error: 'CONVERSATION_NOT_FOUND',
+          detail: 'Conversation not found',
+          resolution: 'Select an existing conversation',
+          retryable: false,
+        },
+        { status: 404 },
+      ),
+    )
+
+    const caught = await api('/api/conversations/missing').catch(
+      (error: unknown) => error,
+    )
+
+    expect(caught).toBeInstanceOf(MOError)
+    expect(caught).toMatchObject({
+      resolution: 'Select an existing conversation',
+      retryable: false,
+    })
+    expect((caught as MOError).nextAction).toBeUndefined()
+  })
+})
