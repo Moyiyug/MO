@@ -1,0 +1,108 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  useArchiveConversation,
+  useConversations,
+} from '@/api/conversations'
+import type { Conversation } from '@/types/agent'
+
+import { ConversationSidebar } from './ConversationSidebar'
+
+vi.mock('@/api/conversations', () => ({
+  useArchiveConversation: vi.fn(),
+  useConversations: vi.fn(),
+}))
+
+const liveConversation: Conversation = {
+  id: 'live /1',
+  title: 'Active research',
+  status: 'idle',
+  last_message_seq: 3,
+  last_event_seq: 5,
+  active_turn_id: null,
+  created_at: '2026-07-13T00:00:00Z',
+  updated_at: '2026-07-13T01:00:00Z',
+  archived_at: null,
+}
+
+const archivedConversation: Conversation = {
+  ...liveConversation,
+  id: 'archived-1',
+  title: 'Archived research',
+  status: 'archived',
+  archived_at: '2026-07-13T02:00:00Z',
+}
+
+const archiveMutateAsync = vi.fn()
+
+describe('ConversationSidebar', () => {
+  beforeEach(() => {
+    archiveMutateAsync.mockReset()
+    archiveMutateAsync.mockResolvedValue(undefined)
+    vi.mocked(useArchiveConversation).mockReturnValue({
+      mutateAsync: archiveMutateAsync,
+      isPending: false,
+    } as never)
+    vi.mocked(useConversations).mockReturnValue({
+      data: {
+        items: [liveConversation, archivedConversation],
+        next_cursor: '20',
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never)
+  })
+
+  it('links active conversations but never makes archived conversations selectable', () => {
+    render(
+      <MemoryRouter>
+        <ConversationSidebar />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('link', { name: /Active research/ })).toHaveAttribute(
+      'href',
+      '/agent/live%20%2F1',
+    )
+    expect(screen.queryByRole('link', { name: /Archived research/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Archived research').closest('[aria-disabled="true"]')).toBeInTheDocument()
+  })
+
+  it('requires explicit dialog confirmation before archiving', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <ConversationSidebar />
+      </MemoryRouter>,
+    )
+
+    const row = screen.getByRole('listitem', { name: '会话：Active research' })
+    await user.click(within(row).getByRole('button', { name: '归档 Active research' }))
+
+    expect(archiveMutateAsync).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '确认归档' }))
+
+    await waitFor(() => expect(archiveMutateAsync).toHaveBeenCalledWith('live /1'))
+  })
+
+  it('paginates with the server cursor without storing conversations locally', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <ConversationSidebar />
+      </MemoryRouter>,
+    )
+
+    expect(useConversations).toHaveBeenLastCalledWith({ limit: 20, cursor: null })
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    expect(useConversations).toHaveBeenLastCalledWith({ limit: 20, cursor: 20 })
+    await user.click(screen.getByRole('button', { name: '上一页' }))
+    expect(useConversations).toHaveBeenLastCalledWith({ limit: 20, cursor: null })
+  })
+})
