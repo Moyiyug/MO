@@ -106,7 +106,9 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   }, [messages])
   const archived = conversation.data?.status === 'archived'
   const freshLifecycle = stream.lifecycle.seq > detailEventSeq ? stream.lifecycle : null
-  const latestApproval = freshLifecycle?.phase === 'waiting'
+  const showWaitingApproval = freshLifecycle?.phase === 'waiting'
+    || (!freshLifecycle && conversation.data?.status === 'waiting_user')
+  const latestApproval = showWaitingApproval
     ? Object.values(stream.approvalEvents)
         .sort((left, right) => right.seq - left.seq)
         .map(approvalCardFromWaitingEvent)

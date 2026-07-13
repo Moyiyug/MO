@@ -207,7 +207,7 @@ describe('AgentConversationView', () => {
     await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
   })
 
-  it('does not revive a waiting approval replay that is not newer than detail', async () => {
+  it('shows the authoritative waiting approval when event and detail sequences match', async () => {
     vi.mocked(useConversation).mockReturnValue({
       data: { ...conversation, status: 'waiting_user', last_event_seq: 9 },
       isLoading: false, isError: false, error: null, refetch: vi.fn(),
@@ -220,8 +220,8 @@ describe('AgentConversationView', () => {
     })
     renderView()
 
-    await screen.findByText('已建立研究任务。')
-    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
+    expect(await screen.findByText('需要访问受控能力')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '批准' })).toHaveLength(1)
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 
