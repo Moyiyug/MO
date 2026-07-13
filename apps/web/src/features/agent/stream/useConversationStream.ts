@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useRef } from 'react'
 
 import {
@@ -23,6 +23,7 @@ import {
 
 const INITIAL_RECONNECT_DELAY_MS = 500
 const MAX_RECONNECT_DELAY_MS = 8_000
+export const MAX_MESSAGE_RECONCILIATION_PAGES = 50
 
 function reconnectDelay(attempt: number): number {
   return Math.min(
@@ -38,17 +39,6 @@ function completedMessageId(event: ConversationEvent): string | undefined {
     : undefined
 }
 
-function queryCursor(queryKey: QueryKey): number | null {
-  const query = queryKey.at(-1)
-  if (typeof query !== 'object' || query === null || !('cursor' in query)) {
-    return null
-  }
-  const cursor = query.cursor
-  return typeof cursor === 'number' && Number.isInteger(cursor) && cursor >= 0
-    ? cursor
-    : null
-}
-
 function nextCursor(value: string | null): number | null {
   if (value === null || !/^\d+$/.test(value)) return null
   const cursor = Number(value)
@@ -62,19 +52,6 @@ function cachedMessagePages(
   return queryClient.getQueriesData<MessagePage>({
     queryKey: conversationKeys.messages(conversationId),
   })
-}
-
-function highestKnownCursor(
-  pages: Array<[QueryKey, MessagePage | undefined]>,
-): number | null {
-  let highest: number | null = null
-  for (const [queryKey, page] of pages) {
-    if (!page || page.items.length === 0) continue
-    const cursor = queryCursor(queryKey) ?? 0
-    const pageEnd = nextCursor(page.next_cursor) ?? cursor + page.items.length
-    highest = highest === null ? pageEnd : Math.max(highest, pageEnd)
-  }
-  return highest
 }
 
 export function useConversationStream(
@@ -93,6 +70,9 @@ export function useConversationStream(
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined
     let subscription: ConversationEventSubscription | undefined
     const pendingCompletedMessageIds = new Set<string>()
+    let reconciliationWorker: Promise<void> | undefined
+    let reconciliationWorkerStarted = false
+    let reconciliationRerunRequested = false
 
     lastSeqRef.current = 0
     dispatch({ type: 'stream.reset' })
@@ -114,21 +94,26 @@ export function useConversationStream(
       }
     }
 
-    const fetchPersistedCompletion = async (messageId: string) => {
-      await queryClient.invalidateQueries({
-        queryKey: conversationKeys.messages(conversationId),
-      })
+    const scanPersistedCompletions = async (
+      invalidation: Promise<void>,
+    ) => {
+      await invalidation
       if (disposed) return
       reconcilePersistedDrafts()
-      if (!pendingCompletedMessageIds.has(messageId)) return
+      if (pendingCompletedMessageIds.size === 0) return
 
-      let cursor = highestKnownCursor(
-        cachedMessagePages(queryClient, conversationId),
-      )
-      const visitedCursors = new Set<number | null>()
-      while (!disposed && pendingCompletedMessageIds.has(messageId)) {
-        if (visitedCursors.has(cursor)) return
-        visitedCursors.add(cursor)
+      let cursor: number | null = null
+      const visitedOffsets = new Set<number>()
+      for (
+        let pageIndex = 0;
+        pageIndex < MAX_MESSAGE_RECONCILIATION_PAGES &&
+        !disposed &&
+        pendingCompletedMessageIds.size > 0;
+        pageIndex += 1
+      ) {
+        const offset = cursor ?? 0
+        if (visitedOffsets.has(offset)) return
+        visitedOffsets.add(offset)
         const query = {
           limit: MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max,
           cursor,
@@ -140,11 +125,46 @@ export function useConversationStream(
           page,
         )
         reconcilePersistedDrafts()
-        if (!pendingCompletedMessageIds.has(messageId)) return
+        if (pendingCompletedMessageIds.size === 0) return
         const followingCursor = nextCursor(page.next_cursor)
-        if (followingCursor === null) return
+        if (
+          followingCursor === null ||
+          followingCursor <= offset ||
+          visitedOffsets.has(followingCursor)
+        ) {
+          return
+        }
         cursor = followingCursor
       }
+    }
+
+    const scheduleReconciliation = () => {
+      if (disposed) return
+      if (reconciliationWorker) {
+        if (reconciliationWorkerStarted) reconciliationRerunRequested = true
+        return
+      }
+
+      reconciliationWorkerStarted = false
+      reconciliationRerunRequested = false
+      const invalidation = queryClient.invalidateQueries({
+        queryKey: conversationKeys.messages(conversationId),
+      })
+      const worker = Promise.resolve().then(async () => {
+        if (disposed) return
+        reconciliationWorkerStarted = true
+        await scanPersistedCompletions(invalidation)
+      })
+      reconciliationWorker = worker
+      void worker.catch(() => undefined).then(() => {
+        if (reconciliationWorker !== worker) return
+        reconciliationWorker = undefined
+        reconciliationWorkerStarted = false
+        if (disposed) return
+        const shouldRerun = reconciliationRerunRequested
+        reconciliationRerunRequested = false
+        if (shouldRerun) scheduleReconciliation()
+      })
     }
     const unsubscribeQueryCache = queryClient
       .getQueryCache()
@@ -180,7 +200,7 @@ export function useConversationStream(
               const messageId = completedMessageId(event)
               if (!messageId) return
               pendingCompletedMessageIds.add(messageId)
-              void fetchPersistedCompletion(messageId).catch(() => undefined)
+              scheduleReconciliation()
             }
           },
           onError: () => {

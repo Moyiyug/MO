@@ -103,7 +103,7 @@ function mockJson(body: unknown) {
 
 async function flushPromises() {
   await act(async () => {
-    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+    for (let index = 0; index < 250; index += 1) await Promise.resolve()
   })
 }
 
@@ -306,13 +306,13 @@ describe('useConversationStream', () => {
     )
     mockJson(
       page(
-        Array.from({ length: 200 }, (_, index) => assistantMessage(index + 51)),
-        '250',
+        Array.from({ length: 200 }, (_, index) => assistantMessage(index + 1)),
+        '200',
       ),
     )
     mockJson(
       page(
-        [assistantMessage(251, { id: 'completed-251', turn_id: 'turn-final' })],
+        [assistantMessage(201, { id: 'completed-201', turn_id: 'turn-final' })],
         null,
       ),
     )
@@ -332,7 +332,7 @@ describe('useConversationStream', () => {
       )
       source.emit(
         'assistant.completed',
-        event(2, 'assistant.completed', { message_id: 'completed-251' }),
+        event(2, 'assistant.completed', { message_id: 'completed-201' }),
       )
     })
     await flushPromises()
@@ -340,15 +340,149 @@ describe('useConversationStream', () => {
     const maxLimit = MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=50`,
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}`,
       { headers: { 'Content-Type': 'application/json' } },
     )
     expect(fetch).toHaveBeenNthCalledWith(
       2,
-      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=250`,
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=200`,
       { headers: { 'Content-Type': 'application/json' } },
     )
     expect(result.current.draftByTurn['turn-final']).toBeUndefined()
+  })
+
+  it('scans from offset zero when cached message pages are discontinuous', async () => {
+    const queryClient = makeQueryClient()
+    queryClient.setQueryData(
+      conversationKeys.messageList('conversation /?#'),
+      page(
+        Array.from({ length: 50 }, (_, index) => assistantMessage(index + 1)),
+        '50',
+      ),
+    )
+    queryClient.setQueryData(
+      conversationKeys.messageList('conversation /?#', {
+        limit: 50,
+        cursor: 200,
+      }),
+      page(
+        Array.from({ length: 50 }, (_, index) => assistantMessage(index + 201)),
+        '250',
+      ),
+    )
+    mockJson(
+      page(
+        [assistantMessage(100, { id: 'completed-100', turn_id: 'turn-gap' })],
+        null,
+      ),
+    )
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+
+    act(() => {
+      MockEventSource.instances[0]!.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', { turn_id: 'turn-gap', delta: 'gap draft' }),
+      )
+      MockEventSource.instances[0]!.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', { message_id: 'completed-100' }),
+      )
+    })
+    await flushPromises()
+
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max}`,
+      { headers: { 'Content-Type': 'application/json' } },
+    )
+    expect(result.current.draftByTurn['turn-gap']).toBeUndefined()
+  })
+
+  it('stops a continuously advancing reconciliation at the hard page limit', async () => {
+    const queryClient = makeQueryClient()
+    for (let pageIndex = 0; pageIndex < 50; pageIndex += 1) {
+      const start = pageIndex * MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
+      mockJson(
+        page(
+          Array.from(
+            { length: MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max },
+            (_, index) => assistantMessage(start + index + 1),
+          ),
+          String(start + MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max),
+        ),
+      )
+    }
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+
+    act(() => {
+      MockEventSource.instances[0]!.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', {
+          turn_id: 'turn-beyond-limit',
+          delta: 'bounded draft',
+        }),
+      )
+      MockEventSource.instances[0]!.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', { message_id: 'message-10001' }),
+      )
+    })
+    await flushPromises()
+
+    expect(fetch).toHaveBeenCalledTimes(50)
+    expect(fetch).toHaveBeenLastCalledWith(
+      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max}&cursor=9800`,
+      { headers: { 'Content-Type': 'application/json' } },
+    )
+    expect(result.current.draftByTurn['turn-beyond-limit']).toBe('bounded draft')
+  })
+
+  it('coalesces replayed completions into one single-flight page scan', async () => {
+    const queryClient = makeQueryClient()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    mockJson(
+      page(
+        [
+          assistantMessage(1, { id: 'completed-a', turn_id: 'turn-a' }),
+          assistantMessage(2, { id: 'completed-b', turn_id: 'turn-b' }),
+        ],
+        null,
+      ),
+    )
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+
+    act(() => {
+      const source = MockEventSource.instances[0]!
+      source.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', { turn_id: 'turn-a', delta: 'a' }),
+      )
+      source.emit(
+        'assistant.delta',
+        event(2, 'assistant.delta', { turn_id: 'turn-b', delta: 'b' }),
+      )
+      source.emit(
+        'assistant.completed',
+        event(3, 'assistant.completed', { message_id: 'completed-a' }),
+      )
+      source.emit(
+        'assistant.completed',
+        event(4, 'assistant.completed', { message_id: 'completed-b' }),
+      )
+    })
+    await flushPromises()
+
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(result.current.draftByTurn).toEqual({})
   })
 
   it('explicitly requests persisted messages when the message query is inactive', async () => {
