@@ -35,7 +35,7 @@
 | M13 | 架构与持久化加固 | durable execution/approval、replan 对齐、真实 report node、需求 ID 清理 | F-003, F-010, F-019, R-001~R-004 | ✅ |
 | M14 | 科研产物与报告 V3 | ResearchArtifacts、artifact-first 报告、质量门禁、版本化定向再生成 | F-018~F-020, P-007, P-011 | ✅ |
 | M15 | Agent 对话与 skill/tool runtime | 持久会话、SSE、skills、typed tools、审批审计、任务对接 | F-016~F-017, P-010 | ✅ |
-| M16 | 前端与路由全量重构 | 双工作台、对象路由、三层 layout、feature 拆分、旧路由迁移 | P-001~P-011, F-016~F-020 | 🔜 |
+| M16 | 前端与路由全量重构 | 双工作台、对象路由、三层 layout、feature 拆分、旧路由迁移 | P-001~P-011, F-016~F-020 | 🚧 M16-A ✅；M16-B~D 🔜 |
 
 ## 2. 里程碑详细计划
 
@@ -362,9 +362,16 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 硬编码。生产工具契约由离线真实 FastAPI/SQLite/Service 测试覆盖；外部 live lane
 只发送合成 fixture schema，并已通过配置的 DeepSeek API 验证。
 
-### M16 前端与路由全量重构（P-001~P-011, F-016~F-020）
+### M16 前端与路由全量重构 🚧（P-001~P-011, F-016~F-020）
 
 目标：形成 Agent 与 Research Tasks 两个平行工作台，消除 pathname 多路复用和巨型路由页，并接入科研产物/报告 V3。
+
+分阶段状态（2026-07-13）：
+
+- ✅ **M16-A Route and design foundations 已完成**：集中式 typed path builders、覆盖全部 `TaskStatus` 的 canonical route mapping、`createBrowserRouter` 对象路由、Global/Agent/Task layouts、独立 error boundaries、旧书签 redirects 与基础路由测试已经落地。
+- 🔜 **M16-B Agent workspace 未完成**：conversation API/types、SSE controller、消息时间线、tool/approval cards、context drawer 与 Agent integration tests 仍待实现。
+- 🔜 **M16-C Research Task workspace 未完成**：任务页 feature 拆分、stage rail、Plan/Workflow、ResearchArtifacts/Evidence/Comparison/Report V3 UI 与 task-flow tests 仍待实现。
+- 🔜 **M16-D Welcome and completion 未完成**：`/welcome` WebGL、motion、responsive/accessibility polish、obsolete route/component cleanup 与全量回归仍待实现。
 
 任务：
 
@@ -382,6 +389,26 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 - Agent 与 Task 工作台可独立加载，且服务端状态仍是唯一真相源。
 - 旧书签正确 redirect，无双实现或循环重定向。
 - `npm run build` 和路由/关键交互测试通过；移动端不溢出。
+
+#### M16-A 完成检查点（2026-07-13）
+
+在 `apps/web` 执行：
+
+```powershell
+npm.cmd run test
+npm.cmd run lint
+npm.cmd run build
+rg -n "pathname\.includes|endsWith\('/report|to=\{?`?/tasks/|href: '/history'" src
+```
+
+验证证据：
+
+- `npm.cmd run test`：64 个 contract tests + 57 个 Vitest tests，共 121 个测试通过。
+- `npm.cmd run lint`：退出码 0，0 warnings。
+- `npm.cmd run build`：退出码 0，Vite 成功转换 2764 modules。
+- 精确禁用模式扫描确认 active route graph 与 active Report chain 无 pathname page-mode routing 或散落的迁移内导航字符串。扫描仅保留 6 个已审阅命中：orphan `components/layout/AppLayout.tsx` 中 5 个命中，以及 `NextActionBar.tsx` 文档注释中 1 个命中；二者不在 active route graph 中，按计划留给 M16-C Task 9 清理。
+- M16-A 只关闭路由/设计基础检查点；Agent UI、ResearchArtifacts/Report V3 UI 与 `/welcome` 仍分别归 M16-B、M16-C、M16-D，未标记完成。
+- `docs/context/MO_Frontend.md` 在根工作区仅存在为被 `docs/` ignore 的用户本地镜像，且从未被 Git 跟踪；本检查点未复制、修改或 force-add 该文件，提交只更新已跟踪的 `MO_DevPlan.md`。
 
 ## 3. 依赖关系图
 
@@ -434,8 +461,8 @@ M1-M12 ──> M13 ──> M14 ──> M15 ──> M16
 1. 基线已跑通：M1-M11 均有当前实现，后续改动应优先小步复查，不大范围重写后端。
 2. M13 durable execution/replan/report node 与需求 ID 对齐已经完成；后续能力复用该控制面，不另建旁路状态机。
 3. M14 已把科研价值落到结构化 ResearchArtifacts、报告 V3 和质量门禁；后续能力必须复用该版本/反馈/质量契约。
-4. M15 Agent 后端能力循环已经完成；下一里程碑 M16 接入 Agent/Task 双工作台与 canonical routes。
-5. 未进入实现前，P2 功能在 UI/README 中必须标记为 planned，不得作为当前能力宣传。
+4. M15 Agent 后端能力循环已经完成；M16-A 路由与设计基础检查点已经通过，下一步继续 M16-B Agent workspace。
+5. M16-B/C/D 未完成能力在 UI/README 中必须标记为 planned，不得把 Agent UI、ResearchArtifacts/Report V3 UI 或 `/welcome` 描述为当前已完成能力。
 
 实施入口约束：M13、M14、M15、M16 是四个可独立评审的子项目。开始对应代码前 MUST 分别创建逐文件、TDD、可勾选的实施计划（默认 `docs/superpowers/plans/YYYY-MM-DD-<milestone>.md`），不得用本里程碑摘要直接授权一次性大改。M15 后端与 M16 路由骨架可并行，但共享 schema/path/API 变更必须先冻结版本化接口并设置集成检查点。
 
