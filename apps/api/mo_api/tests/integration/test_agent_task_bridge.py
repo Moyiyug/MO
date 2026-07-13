@@ -164,7 +164,11 @@ async def test_agent_cannot_execute_task_before_plan_approval(engine) -> None:
     await _wait_idle(service, conversation.id)
     messages = service.page_messages(conversation.id, limit=20).items
 
-    assert "TASK_STATE_CONFLICT" in messages[1].content
+    tool_message = messages[1]
+    assert tool_message.content == ""
+    assert tool_message.tool_presentation is not None
+    assert tool_message.tool_presentation.status.value == "failed"
+    assert tool_message.tool_presentation.error_code == "TASK_STATE_CONFLICT"
     with Session(engine) as session:
         assert TaskService(session).get_task(task.task_id).status.value == "PLANNING"
 
