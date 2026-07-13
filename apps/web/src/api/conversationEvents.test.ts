@@ -1,0 +1,290 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { conversationKeys } from '@/api/conversations'
+import { useConversationStream } from '@/features/agent/stream/useConversationStream'
+import type { ConversationEvent } from '@/types/agent'
+
+import { subscribeConversationEvents } from './conversationEvents'
+
+type Listener = EventListenerOrEventListenerObject
+
+class MockEventSource {
+  static instances: MockEventSource[] = []
+
+  readonly url: string
+  readonly close = vi.fn()
+  onopen: ((event: Event) => void) | null = null
+  onerror: ((event: Event) => void) | null = null
+  private readonly listeners = new Map<string, Set<Listener>>()
+
+  constructor(url: string | URL) {
+    this.url = String(url)
+    MockEventSource.instances.push(this)
+  }
+
+  addEventListener(type: string, listener: Listener) {
+    const listeners = this.listeners.get(type) ?? new Set<Listener>()
+    listeners.add(listener)
+    this.listeners.set(type, listeners)
+  }
+
+  removeEventListener(type: string, listener: Listener) {
+    this.listeners.get(type)?.delete(listener)
+  }
+
+  open() {
+    this.onopen?.(new Event('open'))
+  }
+
+  error() {
+    this.onerror?.(new Event('error'))
+  }
+
+  emit(type: string, data: unknown) {
+    const message = new MessageEvent(type, { data: JSON.stringify(data) })
+    for (const listener of this.listeners.get(type) ?? []) {
+      if (typeof listener === 'function') listener(message)
+      else listener.handleEvent(message)
+    }
+  }
+}
+
+function event(
+  seq: number,
+  eventType: ConversationEvent['event_type'],
+  payload: Record<string, unknown> = {},
+): ConversationEvent {
+  return {
+    id: `event-${seq}`,
+    conversation_id: 'conversation /?#',
+    seq,
+    event_type: eventType,
+    payload,
+    created_at: '2026-07-13T00:00:00Z',
+  }
+}
+
+function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  })
+}
+
+function makeWrapper(queryClient: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return createElement(QueryClientProvider, { client: queryClient }, children)
+  }
+}
+
+describe('subscribeConversationEvents', () => {
+  beforeEach(() => {
+    MockEventSource.instances = []
+    vi.stubGlobal('EventSource', MockEventSource)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('encodes the conversation ID and sends the supplied since cursor', () => {
+    const subscription = subscribeConversationEvents('conversation /?#', 17, {
+      onEvent: vi.fn(),
+    })
+
+    expect(MockEventSource.instances[0]?.url).toBe(
+      '/api/conversations/conversation%20%2F%3F%23/events?since=17',
+    )
+
+    subscription.close()
+    expect(MockEventSource.instances[0]?.close).toHaveBeenCalledOnce()
+  })
+
+  it('parses every backend named event and ignores heartbeat pings', () => {
+    const onEvent = vi.fn()
+    subscribeConversationEvents('conversation-1', 0, { onEvent })
+    const source = MockEventSource.instances[0]!
+    const delta = event(1, 'assistant.delta', {
+      turn_id: 'turn-1',
+      delta: 'hello',
+    })
+    const waiting = event(2, 'waiting_user', { approval_id: 'approval-1' })
+
+    source.emit('assistant.delta', delta)
+    source.emit('waiting_user', waiting)
+    source.emit('ping', {})
+
+    expect(onEvent).toHaveBeenNthCalledWith(1, delta)
+    expect(onEvent).toHaveBeenNthCalledWith(2, waiting)
+    expect(onEvent).toHaveBeenCalledTimes(2)
+  })
+
+  it('closes native auto-reconnect before reporting a transport error', () => {
+    const order: string[] = []
+    const onError = vi.fn(() => order.push('error'))
+    subscribeConversationEvents('conversation-1', 0, { onEvent: vi.fn(), onError })
+    const source = MockEventSource.instances[0]!
+    source.close.mockImplementation(() => order.push('close'))
+
+    source.error()
+
+    expect(order).toEqual(['close', 'error'])
+  })
+})
+
+describe('useConversationStream', () => {
+  beforeEach(() => {
+    MockEventSource.instances = []
+    vi.stubGlobal('EventSource', MockEventSource)
+    vi.stubGlobal('fetch', vi.fn())
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('does not connect without a real conversation ID', () => {
+    const queryClient = makeQueryClient()
+    const { result } = renderHook(() => useConversationStream(undefined), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    expect(MockEventSource.instances).toHaveLength(0)
+    expect(result.current.connection).toBe('idle')
+  })
+
+  it('closes on ID change and unmount', () => {
+    const queryClient = makeQueryClient()
+    const { rerender, unmount } = renderHook(
+      ({ conversationId }: { conversationId?: string }) =>
+        useConversationStream(conversationId),
+      {
+        initialProps: { conversationId: 'conversation-1' },
+        wrapper: makeWrapper(queryClient),
+      },
+    )
+    const first = MockEventSource.instances[0]!
+
+    rerender({ conversationId: 'conversation-2' })
+    expect(first.close).toHaveBeenCalled()
+    expect(MockEventSource.instances[1]?.url).toContain(
+      '/api/conversations/conversation-2/events?since=0',
+    )
+
+    const second = MockEventSource.instances[1]!
+    unmount()
+    expect(second.close).toHaveBeenCalled()
+  })
+
+  it('waits for an inactive message query to contain the completed message', async () => {
+    const queryClient = makeQueryClient()
+    let finishReconciliation!: () => void
+    const reconciliation = new Promise<void>((resolve) => {
+      finishReconciliation = resolve
+    })
+    const invalidate = vi
+      .spyOn(queryClient, 'invalidateQueries')
+      .mockImplementation(() => reconciliation)
+    const { result } = renderHook(
+      () => useConversationStream('conversation /?#'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+    const source = MockEventSource.instances[0]!
+
+    act(() => {
+      source.emit(
+        'assistant.delta',
+        event(1, 'assistant.delta', {
+          turn_id: 'turn-1',
+          delta: 'draft',
+        }),
+      )
+      source.emit(
+        'assistant.completed',
+        event(2, 'assistant.completed', {
+          turn_id: 'turn-1',
+          message_id: 'message-1',
+        }),
+      )
+    })
+
+    expect(result.current.draftByTurn['turn-1']).toBe('draft')
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: conversationKeys.messages('conversation /?#'),
+    })
+
+    await act(async () => {
+      finishReconciliation()
+      await reconciliation
+    })
+    expect(result.current.draftByTurn['turn-1']).toBe('draft')
+
+    act(() => {
+      queryClient.setQueryData(
+        conversationKeys.messageList('conversation /?#'),
+        {
+          items: [
+            {
+              id: 'message-1',
+              conversation_id: 'conversation /?#',
+              seq: 2,
+              role: 'assistant',
+              content: 'draft',
+              turn_id: 'turn-1',
+              tool_call_id: null,
+              task_id: null,
+              evidence_ids: [],
+              idempotency_key: null,
+              input_fingerprint: null,
+              created_at: '2026-07-13T00:00:00Z',
+            },
+          ],
+          next_cursor: null,
+        },
+      )
+    })
+    expect(result.current.draftByTurn['turn-1']).toBeUndefined()
+  })
+
+  it('reconnects with bounded backoff from the last confirmed sequence', () => {
+    const queryClient = makeQueryClient()
+    const { result } = renderHook(
+      () => useConversationStream('conversation-1'),
+      { wrapper: makeWrapper(queryClient) },
+    )
+    let source = MockEventSource.instances[0]!
+
+    act(() => {
+      source.emit('turn.status', event(7, 'turn.status', { status: 'running' }))
+      source.error()
+    })
+    expect(result.current.connection).toBe('reconnecting')
+    expect(fetch).not.toHaveBeenCalled()
+
+    act(() => vi.advanceTimersByTime(499))
+    expect(MockEventSource.instances).toHaveLength(1)
+    act(() => vi.advanceTimersByTime(1))
+    expect(MockEventSource.instances[1]?.url).toContain('events?since=7')
+
+    const expectedDelays = [1_000, 2_000, 4_000, 8_000, 8_000]
+    for (const delay of expectedDelays) {
+      source = MockEventSource.instances.at(-1)!
+      act(() => source.error())
+      act(() => vi.advanceTimersByTime(delay - 1))
+      const countBeforeReconnect = MockEventSource.instances.length
+      act(() => vi.advanceTimersByTime(1))
+      expect(MockEventSource.instances).toHaveLength(countBeforeReconnect + 1)
+      expect(MockEventSource.instances.at(-1)?.url).toContain('events?since=7')
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
