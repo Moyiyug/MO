@@ -1,5 +1,5 @@
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { useCallback, type ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import { Outlet } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
@@ -11,11 +11,26 @@ interface AgentLayoutProps {
   sidebar?: ReactNode
 }
 
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)'
+
 export function AgentLayout({ sidebar }: AgentLayoutProps) {
   const sidebarOpen = useAgentUiStore((state) => state.sidebarOpen)
   const setSidebarOpen = useAgentUiStore((state) => state.setSidebarOpen)
   const closeSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen])
   const sidebarContent = sidebar ?? <ConversationSidebar />
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+
+    const desktopMedia = window.matchMedia(DESKTOP_MEDIA_QUERY)
+    const closeAtDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setSidebarOpen(false)
+    }
+
+    if (desktopMedia.matches) setSidebarOpen(false)
+    desktopMedia.addEventListener('change', closeAtDesktop)
+    return () => desktopMedia.removeEventListener('change', closeAtDesktop)
+  }, [setSidebarOpen])
 
   return (
     <div className="grid min-h-[calc(100svh-4rem)] min-w-0 grid-cols-1 overflow-hidden bg-[var(--mo-paper)] md:grid-cols-[18rem_minmax(0,1fr)]">

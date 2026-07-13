@@ -138,7 +138,7 @@ export function ConversationSidebar() {
   visitedCursors.add(cursor)
   const nextCursor =
     parsedNextCursor !== null &&
-    parsedNextCursor > (cursor ?? -1) &&
+    parsedNextCursor > (cursor ?? 0) &&
     !visitedCursors.has(parsedNextCursor)
       ? parsedNextCursor
       : null

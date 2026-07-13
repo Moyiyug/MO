@@ -22,6 +22,7 @@ export interface AgentComposerProps {
 interface PendingSubmission {
   draftKey: string
   content: string
+  rawDraftSnapshot: string
   idempotencyKey: string
   targetConversationId?: string
 }
@@ -47,7 +48,8 @@ export function AgentComposer({
   const disabled = unavailable || isSubmitting
 
   const submit = async () => {
-    const content = draft.trim()
+    const rawDraftSnapshot = draft
+    const content = rawDraftSnapshot.trim()
     if (!content || disabled || submittingRef.current) return
 
     submittingRef.current = true
@@ -57,10 +59,11 @@ export function AgentComposer({
     const submission =
       pendingSubmission?.draftKey === draftKey &&
       pendingSubmission.content === content
-        ? pendingSubmission
+        ? { ...pendingSubmission, rawDraftSnapshot }
         : {
             draftKey,
             content,
+            rawDraftSnapshot,
             idempotencyKey: createIdempotencyKey('message'),
           }
     pendingSubmissionRef.current = submission
@@ -85,7 +88,8 @@ export function AgentComposer({
       })
 
       if (
-        (useAgentUiStore.getState().drafts[draftKey] ?? '').trim() === content
+        (useAgentUiStore.getState().drafts[draftKey] ?? '') ===
+        targetedSubmission.rawDraftSnapshot
       ) {
         clearDraft(draftKey)
       }

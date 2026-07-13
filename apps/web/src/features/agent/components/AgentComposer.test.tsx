@@ -135,6 +135,33 @@ describe('AgentComposer', () => {
     expect(textbox).toHaveValue('Draft B')
   })
 
+  it('preserves a raw draft change even when its normalized content is unchanged', async () => {
+    const user = userEvent.setup()
+    let acceptMessage: ((value: unknown) => void) | undefined
+    submitMutateAsync.mockReturnValue(
+      new Promise((resolve) => {
+        acceptMessage = resolve
+      }),
+    )
+    renderComposer({ conversationId: 'conversation-1' })
+
+    const textbox = screen.getByRole('textbox', { name: '发送给 Agent' })
+    await user.type(textbox, 'A')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    act(() => {
+      useAgentUiStore.getState().setDraft('conversation-1', ' A ')
+    })
+    acceptMessage?.({
+      conversation_id: 'conversation-1',
+      message_id: 'message-1',
+      turn_id: 'turn-1',
+      status: 'accepted',
+    })
+
+    await waitFor(() => expect(textbox).not.toBeDisabled())
+    expect(textbox).toHaveValue(' A ')
+  })
+
   it('reuses the message key when retrying the same draft after an ambiguous response loss', async () => {
     const user = userEvent.setup()
     submitMutateAsync

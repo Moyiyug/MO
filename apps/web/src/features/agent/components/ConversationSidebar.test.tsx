@@ -150,4 +150,26 @@ describe('ConversationSidebar', () => {
     expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '上一页' })).not.toBeDisabled()
   })
+
+  it('treats the initial null cursor as offset zero', () => {
+    vi.mocked(useConversations).mockReturnValue({
+      data: {
+        items: [liveConversation],
+        next_cursor: '0',
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+    } as never)
+
+    render(
+      <MemoryRouter>
+        <ConversationSidebar />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
+  })
 })
