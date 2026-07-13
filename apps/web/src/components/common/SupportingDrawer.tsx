@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 // ─── 类型 ──────────────────────────────────────────────────────────────
 
 export interface SupportingDrawerProps {
+  id?: string
   open: boolean
   onClose: () => void
   title: string
@@ -44,6 +45,7 @@ const FOCUSABLE_SELECTOR =
 // ─── 组件 ──────────────────────────────────────────────────────────────
 
 export function SupportingDrawer({
+  id,
   open,
   onClose,
   title,
@@ -129,6 +131,7 @@ export function SupportingDrawer({
 
       {/* 抽屉面板 */}
       <aside
+        id={id}
         ref={panelRef}
         role="dialog"
         aria-modal="true"

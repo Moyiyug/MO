@@ -19,6 +19,13 @@ export interface AgentComposerProps {
   placeholder?: string
 }
 
+interface PendingSubmission {
+  draftKey: string
+  content: string
+  idempotencyKey: string
+  targetConversationId?: string
+}
+
 export function AgentComposer({
   conversationId,
   activeTurn = false,
@@ -33,6 +40,7 @@ export function AgentComposer({
   const setDraft = useAgentUiStore((state) => state.setDraft)
   const clearDraft = useAgentUiStore((state) => state.clearDraft)
   const submittingRef = useRef(false)
+  const pendingSubmissionRef = useRef<PendingSubmission | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitFailed, setSubmitFailed] = useState(false)
   const unavailable = activeTurn || archived
@@ -45,26 +53,43 @@ export function AgentComposer({
     submittingRef.current = true
     setIsSubmitting(true)
     setSubmitFailed(false)
-    const idempotencyKey = createIdempotencyKey('message')
+    const pendingSubmission = pendingSubmissionRef.current
+    const submission =
+      pendingSubmission?.draftKey === draftKey &&
+      pendingSubmission.content === content
+        ? pendingSubmission
+        : {
+            draftKey,
+            content,
+            idempotencyKey: createIdempotencyKey('message'),
+          }
+    pendingSubmissionRef.current = submission
 
     try {
       const targetConversationId =
-        conversationId ??
+        conversationId ?? submission.targetConversationId ??
         (
           await createConversation.mutateAsync({
             title: content.slice(0, 48),
           })
         ).id
+      const targetedSubmission = { ...submission, targetConversationId }
+      pendingSubmissionRef.current = targetedSubmission
 
       const accepted = await submitMessage.mutateAsync({
         conversationId: targetConversationId,
         payload: {
           content,
-          idempotency_key: idempotencyKey,
+          idempotency_key: targetedSubmission.idempotencyKey,
         },
       })
 
-      clearDraft(draftKey)
+      if (
+        (useAgentUiStore.getState().drafts[draftKey] ?? '').trim() === content
+      ) {
+        clearDraft(draftKey)
+      }
+      pendingSubmissionRef.current = null
       if (!conversationId) {
         navigate(routePaths.agent.conversation(accepted.conversation_id), {
           replace: true,
@@ -108,7 +133,7 @@ export function AgentComposer({
           onChange={(event) => setDraft(draftKey, event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          disabled={unavailable}
+          disabled={disabled}
           rows={2}
           className="max-h-48 min-h-16 min-w-0 resize-y border-0 bg-transparent shadow-none focus-visible:ring-0"
         />

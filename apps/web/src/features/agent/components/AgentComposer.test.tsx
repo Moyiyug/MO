@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -93,6 +93,7 @@ describe('AgentComposer', () => {
       },
     })
     expect(textbox).toHaveValue('  Compare retrieval methods  ')
+    expect(textbox).toBeDisabled()
 
     acceptMessage?.({
       conversation_id: 'conversation-1',
@@ -102,6 +103,166 @@ describe('AgentComposer', () => {
     })
 
     await waitFor(() => expect(textbox).toHaveValue(''))
+  })
+
+  it('preserves a newer draft that appears while an accepted request is pending', async () => {
+    const user = userEvent.setup()
+    let acceptMessage: ((value: unknown) => void) | undefined
+    submitMutateAsync.mockReturnValue(
+      new Promise((resolve) => {
+        acceptMessage = resolve
+      }),
+    )
+    renderComposer({ conversationId: 'conversation-1' })
+
+    const textbox = screen.getByRole('textbox', { name: '发送给 Agent' })
+    await user.type(textbox, 'Draft A')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(textbox).toBeDisabled()
+
+    act(() => {
+      useAgentUiStore.getState().setDraft('conversation-1', 'Draft B')
+    })
+    expect(textbox).toHaveValue('Draft B')
+    acceptMessage?.({
+      conversation_id: 'conversation-1',
+      message_id: 'message-1',
+      turn_id: 'turn-1',
+      status: 'accepted',
+    })
+
+    await waitFor(() => expect(textbox).not.toBeDisabled())
+    expect(textbox).toHaveValue('Draft B')
+  })
+
+  it('reuses the message key when retrying the same draft after an ambiguous response loss', async () => {
+    const user = userEvent.setup()
+    submitMutateAsync
+      .mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({
+        conversation_id: 'conversation-1',
+        message_id: 'message-1',
+        turn_id: 'turn-1',
+        status: 'accepted',
+      })
+    renderComposer({ conversationId: 'conversation-1' })
+
+    await user.type(screen.getByRole('textbox', { name: '发送给 Agent' }), 'Retry me')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await waitFor(() => expect(submitMutateAsync).toHaveBeenCalledTimes(2))
+    expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
+    expect(submitMutateAsync.mock.calls[0][0].payload.idempotency_key).toBe(
+      'message:uuid-1',
+    )
+    expect(submitMutateAsync.mock.calls[1][0].payload.idempotency_key).toBe(
+      'message:uuid-1',
+    )
+  })
+
+  it('reuses a successfully created conversation when the first message response is lost', async () => {
+    const user = userEvent.setup()
+    createMutateAsync.mockResolvedValue({ id: 'created-conversation' })
+    submitMutateAsync
+      .mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({
+        conversation_id: 'created-conversation',
+        message_id: 'message-1',
+        turn_id: 'turn-1',
+        status: 'accepted',
+      })
+    renderComposer({}, '/agent/new')
+
+    await user.type(screen.getByRole('textbox', { name: '发送给 Agent' }), 'Create once')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await waitFor(() => expect(submitMutateAsync).toHaveBeenCalledTimes(2))
+    expect(createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
+    expect(submitMutateAsync.mock.calls[1][0]).toEqual({
+      conversationId: 'created-conversation',
+      payload: {
+        content: 'Create once',
+        idempotency_key: 'message:uuid-1',
+      },
+    })
+  })
+
+  it('creates a new idempotency key after the failed draft materially changes', async () => {
+    const user = userEvent.setup()
+    vi.mocked(createIdempotencyKey)
+      .mockReturnValueOnce('message:uuid-1')
+      .mockReturnValueOnce('message:uuid-2')
+    submitMutateAsync
+      .mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({
+        conversation_id: 'conversation-1',
+        message_id: 'message-2',
+        turn_id: 'turn-2',
+        status: 'accepted',
+      })
+    renderComposer({ conversationId: 'conversation-1' })
+
+    const textbox = screen.getByRole('textbox', { name: '发送给 Agent' })
+    await user.type(textbox, 'Draft A')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByRole('alert')
+    await user.clear(textbox)
+    await user.type(textbox, 'Draft B')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await waitFor(() => expect(submitMutateAsync).toHaveBeenCalledTimes(2))
+    expect(createIdempotencyKey).toHaveBeenCalledTimes(2)
+    expect(submitMutateAsync.mock.calls[1][0].payload).toEqual({
+      content: 'Draft B',
+      idempotency_key: 'message:uuid-2',
+    })
+  })
+
+  it('does not reuse a failed submission identity in another conversation', async () => {
+    const user = userEvent.setup()
+    vi.mocked(createIdempotencyKey)
+      .mockReturnValueOnce('message:uuid-1')
+      .mockReturnValueOnce('message:uuid-2')
+    submitMutateAsync
+      .mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({
+        conversation_id: 'conversation-2',
+        message_id: 'message-2',
+        turn_id: 'turn-2',
+        status: 'accepted',
+      })
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <AgentComposer conversationId="conversation-1" />
+      </MemoryRouter>,
+    )
+    await user.type(screen.getByRole('textbox', { name: '发送给 Agent' }), 'Same text')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByRole('alert')
+
+    rerender(
+      <MemoryRouter>
+        <AgentComposer conversationId="conversation-2" />
+      </MemoryRouter>,
+    )
+    await user.type(screen.getByRole('textbox', { name: '发送给 Agent' }), 'Same text')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await waitFor(() => expect(submitMutateAsync).toHaveBeenCalledTimes(2))
+    expect(createIdempotencyKey).toHaveBeenCalledTimes(2)
+    expect(submitMutateAsync.mock.calls[1][0]).toEqual({
+      conversationId: 'conversation-2',
+      payload: {
+        content: 'Same text',
+        idempotency_key: 'message:uuid-2',
+      },
+    })
   })
 
   it('creates a conversation on /agent/new, then navigates to the accepted conversation', async () => {

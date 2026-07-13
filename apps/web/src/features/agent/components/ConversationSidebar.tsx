@@ -133,10 +133,18 @@ export function ConversationSidebar() {
   const [cursor, setCursor] = useState<number | null>(null)
   const [cursorHistory, setCursorHistory] = useState<Array<number | null>>([])
   const conversations = useConversations({ limit: PAGE_SIZE, cursor })
-  const nextCursor = parseCursor(conversations.data?.next_cursor ?? null)
+  const parsedNextCursor = parseCursor(conversations.data?.next_cursor ?? null)
+  const visitedCursors = new Set(cursorHistory)
+  visitedCursors.add(cursor)
+  const nextCursor =
+    parsedNextCursor !== null &&
+    parsedNextCursor > (cursor ?? -1) &&
+    !visitedCursors.has(parsedNextCursor)
+      ? parsedNextCursor
+      : null
 
   const goForward = () => {
-    if (nextCursor === null) return
+    if (nextCursor === null || conversations.isFetching) return
     setCursorHistory((history) => [...history, cursor])
     setCursor(nextCursor)
   }
@@ -190,7 +198,7 @@ export function ConversationSidebar() {
           type="button"
           size="sm"
           variant="ghost"
-          disabled={cursorHistory.length === 0}
+          disabled={cursorHistory.length === 0 || conversations.isFetching}
           onClick={goBack}
           aria-label="上一页"
         >
@@ -201,7 +209,7 @@ export function ConversationSidebar() {
           type="button"
           size="sm"
           variant="ghost"
-          disabled={nextCursor === null}
+          disabled={nextCursor === null || conversations.isFetching}
           onClick={goForward}
           aria-label="下一页"
         >

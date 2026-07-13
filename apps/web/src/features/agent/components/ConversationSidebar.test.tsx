@@ -55,6 +55,7 @@ describe('ConversationSidebar', () => {
       isError: false,
       error: null,
       refetch: vi.fn(),
+      isFetching: false,
     } as never)
   })
 
@@ -104,5 +105,49 @@ describe('ConversationSidebar', () => {
     expect(useConversations).toHaveBeenLastCalledWith({ limit: 20, cursor: 20 })
     await user.click(screen.getByRole('button', { name: '上一页' }))
     expect(useConversations).toHaveBeenLastCalledWith({ limit: 20, cursor: null })
+  })
+
+  it('rejects equal or backward cursors and disables pagination while fetching', async () => {
+    const user = userEvent.setup()
+    vi.mocked(useConversations).mockImplementation((query = {}) => ({
+      data: {
+        items: [liveConversation],
+        next_cursor: query.cursor === null ? '20' : '20',
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: query.cursor === null,
+    }) as never)
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ConversationSidebar />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
+    vi.mocked(useConversations).mockImplementation((query = {}) => ({
+      data: {
+        items: [liveConversation],
+        next_cursor: query.cursor === null ? '20' : '20',
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+    }) as never)
+    rerender(
+      <MemoryRouter>
+        <ConversationSidebar />
+      </MemoryRouter>,
+    )
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+
+    expect(useConversations).toHaveBeenLastCalledWith({ limit: 20, cursor: 20 })
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '上一页' })).not.toBeDisabled()
   })
 })
