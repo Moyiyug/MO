@@ -89,6 +89,8 @@ describe('toolPresentation', () => {
     '/var/log/private',
     '/tmp/private',
     '/mnt/data/private.txt',
+    '/mnt/data',
+    '/x',
     '/workspace/project/.env',
     '/data/x',
     'Authorization: Bearer abc.def.ghi',
@@ -125,9 +127,14 @@ describe('toolPresentation', () => {
     'auth: null',
     'secret: absent',
     'Authorization: Bearer missing',
+    'Authorization: Bearer missing.',
+    'Bearer unavailable.',
     '请在设置页配置凭据后重试',
     'https://example.com/workspace/project',
     'relative/path/to/document.md',
+    '/',
+    'precision / recall',
+    'A / B',
   ])('preserves ordinary non-secret copy: %s', (value) => {
     expect(isSensitiveDisplayText(value)).toBe(false)
     expect(safeBusinessText(value, 'fallback')).toBe(value)

@@ -13,7 +13,7 @@ const SENSITIVE_KEY_SEGMENTS = new Set([
 ])
 const WINDOWS_ABSOLUTE_PATH = /(?:^|[^a-z0-9])(?:[a-z]:[\\/])[^\s"'`\])}]+/i
 const UNC_PATH = /(?:^|[^a-z0-9\\])\\\\[^\\\s]+\\[^\s"'`\])}]+/i
-const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`([{:=>])\/(?!\/)[^\s"'`\])}]*/
+const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`([{:=>])\/(?!\/)[^\s"'`\])}]+/
 const BEARER_CREDENTIAL = /\bbearer\s+([^\s,;]+)/gi
 const CREDENTIAL_ASSIGNMENT = /(?:^|[^a-z0-9])((?:credential|password|api[_ -]?key|token|secret|auth(?:orization)?|base[_ -]?url))\s*[:=]\s*([^\n,;]+)/gi
 const PROVIDER_KEY = /\bsk-(?:proj-)?[a-z0-9_-]{8,}\b/i
@@ -146,12 +146,13 @@ export function isSensitiveMetadataKey(key: string): boolean {
 
 export function isSensitiveDisplayText(value: string): boolean {
   const hasBearerCredential = Array.from(value.matchAll(BEARER_CREDENTIAL)).some(
-    ([, credential]) => !isSafeCredentialSentinel(credential),
+    ([, credential]) =>
+      !isSafeCredentialSentinel(normalizeCredentialValue(credential)),
   )
   const hasCredentialAssignment = Array.from(
     value.matchAll(CREDENTIAL_ASSIGNMENT),
   ).some(([, key, rawAssignedValue]) => {
-    let assignedValue = rawAssignedValue.trim().replace(/^["']|["'.!?)]$/g, '')
+    let assignedValue = normalizeCredentialValue(rawAssignedValue)
     if (/^auth(?:orization)?$/i.test(key)) {
       assignedValue = assignedValue.replace(/^bearer\s+/i, '')
     }
@@ -175,6 +176,10 @@ export function isSensitiveDisplayText(value: string): boolean {
 
 function isSafeCredentialSentinel(value: string): boolean {
   return SAFE_CREDENTIAL_SENTINEL.test(value.trim())
+}
+
+function normalizeCredentialValue(value: string): string {
+  return value.trim().replace(/^["']+|["'.!?)]+$/g, '')
 }
 
 export function sanitizeToolMetadata(
