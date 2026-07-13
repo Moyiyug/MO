@@ -11,6 +11,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
+import { getTaskPrimaryRoute } from '@/app/taskPrimaryRoute'
 import { useSeedDemo } from '@/api/demo'
 import { useDeleteAllTasks, useDeleteTask, useRerunTask, useTaskPage } from '@/api/tasks'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
@@ -53,18 +55,7 @@ function formatDate(iso: string): string {
 }
 
 function taskDetailPath(task: TaskResponse): string {
-  const base = `/tasks/${task.task_id}`
-  if (task.status === 'DONE' || task.status === 'REVIEW_REQUIRED') {
-    return `${base}/report`
-  }
-  if (
-    task.status === 'EXECUTING' ||
-    task.status === 'REPORT_DRAFT' ||
-    task.status === 'FAILED'
-  ) {
-    return `${base}/workflow`
-  }
-  return `${base}/plan`
+  return getTaskPrimaryRoute(task)
 }
 
 function nextStepLabel(status: string): string {
@@ -116,7 +107,7 @@ export function HistoryPage() {
     try {
       const created = await seedDemo.mutateAsync()
       toast.success('示例任务已加载')
-      navigate(`/tasks/${created.task_id}/report`)
+      navigate(routePaths.tasks.section(created.task_id, 'report'))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载示例失败')
     }
@@ -126,7 +117,7 @@ export function HistoryPage() {
     try {
       const created = await rerun.mutateAsync(taskId)
       toast.success('已克隆任务，进入计划阶段')
-      navigate(`/tasks/${created.task_id}/plan`)
+      navigate(routePaths.tasks.section(created.task_id, 'plan'))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '重开失败')
     }

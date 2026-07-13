@@ -1,8 +1,9 @@
 import { useCallback, useMemo } from 'react'
-import { useLocation, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { FileDown, FileText, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
 import { MOError } from '@/api/client'
 import { useEvidence } from '@/api/evidence'
 import {
@@ -60,8 +61,23 @@ export function ReportPage() {
     taskId: string
     sectionKey?: string
   }>()
-  const location = useLocation()
-  const viewMode = getReportViewMode(location.pathname, sectionKey)
+  const viewMode = getReportViewMode('', sectionKey)
+  const workflowPath = taskId
+    ? routePaths.tasks.section(taskId, 'workflow')
+    : routePaths.tasks.list()
+  const comparisonPath = taskId
+    ? routePaths.tasks.section(taskId, 'comparison')
+    : routePaths.tasks.list()
+  const reportPath = taskId
+    ? routePaths.tasks.section(taskId, 'report')
+    : routePaths.tasks.list()
+  const artifactsPath = taskId
+    ? routePaths.tasks.section(taskId, 'artifacts')
+    : routePaths.tasks.list()
+  const evidencePath = taskId
+    ? routePaths.tasks.section(taskId, 'evidence')
+    : routePaths.tasks.list()
+  const taskListPath = routePaths.tasks.list()
 
   const {
     data: task,
@@ -266,10 +282,10 @@ export function ReportPage() {
 
         <SecondaryNavigation
           items={[
-            { label: CTA_COPY.viewWorkflow, to: `/tasks/${taskId}/workflow` },
-            { label: '查看对比', to: `/tasks/${taskId}/comparison` },
+            { label: CTA_COPY.viewWorkflow, to: workflowPath },
+            { label: '查看对比', to: comparisonPath },
           ]}
-          backTo={{ label: CTA_COPY.backToHistory, to: '/history' }}
+          backTo={{ label: CTA_COPY.backToHistory, to: taskListPath }}
         />
       </div>
       </div>
@@ -364,10 +380,9 @@ export function ReportPage() {
             title={viewTitle(viewMode, selectedSection?.title)}
             description="导出会保留 Markdown、结论标签与证据引用。"
             secondary={[
-              { label: REPORT_VIEW_COPY.readerSummary.label, to: `/tasks/${taskId}/report` },
-              { label: REPORT_VIEW_COPY.readerFull.label, to: `/tasks/${taskId}/report/full` },
-              { label: REPORT_VIEW_COPY.dataOverview.label, to: `/tasks/${taskId}/report/data` },
-              { label: REPORT_VIEW_COPY.evidence.label, to: `/tasks/${taskId}/report/evidence` },
+              { label: REPORT_VIEW_COPY.readerSummary.label, to: reportPath },
+              { label: REPORT_VIEW_COPY.dataOverview.label, to: artifactsPath },
+              { label: REPORT_VIEW_COPY.evidence.label, to: evidencePath },
               ...(task.status === 'REVIEW_REQUIRED'
                 ? [
                     {
@@ -389,10 +404,10 @@ export function ReportPage() {
 
           <SecondaryNavigation
             items={[
-              { label: CTA_COPY.viewWorkflow, to: `/tasks/${taskId}/workflow` },
-              { label: '查看对比', to: `/tasks/${taskId}/comparison` },
+              { label: CTA_COPY.viewWorkflow, to: workflowPath },
+              { label: '查看对比', to: comparisonPath },
             ]}
-            backTo={{ label: CTA_COPY.backToHistory, to: '/history' }}
+            backTo={{ label: CTA_COPY.backToHistory, to: taskListPath }}
           />
         </div>
         </div>

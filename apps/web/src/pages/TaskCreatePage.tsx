@@ -4,6 +4,7 @@ import * as Collapsible from '@radix-ui/react-collapsible'
 import { ChevronDown, History, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import { PageLayout, PrimaryWorkArea } from '@/components/common/InfoHierarchy'
@@ -83,7 +84,7 @@ export function TaskCreatePage() {
 
       await generatePlan.mutateAsync(created.task_id)
       toast.success('任务已创建，计划生成中')
-      navigate(`/tasks/${created.task_id}/plan`)
+      navigate(routePaths.tasks.section(created.task_id, 'plan'))
     } catch (err) {
       const msg = err instanceof Error ? err.message : '创建失败'
       setFormError(msg)
@@ -277,7 +278,7 @@ export function TaskCreatePage() {
                 description="创建任务请使用页面顶部主按钮；提交后只生成计划，执行调研仍需要你批准。"
                 secondary={[
                   { label: '加载示例', onClick: loadExample, icon: <Sparkles className="h-4 w-4" aria-hidden /> },
-                  { label: CTA_COPY.backToHistory, href: '/history', icon: <History className="h-4 w-4" aria-hidden /> },
+                  { label: CTA_COPY.backToHistory, href: routePaths.tasks.list(), icon: <History className="h-4 w-4" aria-hidden /> },
                 ]}
               />
             </CardContent>

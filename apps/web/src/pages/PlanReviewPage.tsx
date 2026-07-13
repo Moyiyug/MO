@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
 import {
   useApprovePlan,
   useGeneratePlan,
@@ -96,6 +97,12 @@ export function PlanReviewPage() {
 
   const task = taskQuery.data
   const plan = planQuery.data
+  const workflowPath = taskId
+    ? routePaths.tasks.section(taskId, 'workflow')
+    : routePaths.tasks.list()
+  const reportPath = taskId
+    ? routePaths.tasks.section(taskId, 'report')
+    : routePaths.tasks.list()
 
   useEffect(() => {
     if (!plan) return
@@ -184,7 +191,7 @@ export function PlanReviewPage() {
           disabled: submitClarifications.isPending,
         }
       : !blockReason && isApproved
-        ? { label: '查看工作流', href: `/tasks/${taskId}/workflow` }
+        ? { label: '查看工作流', href: workflowPath }
         : undefined
 
   // ── helpers ────────────────────────────────────────────────
@@ -257,7 +264,7 @@ export function PlanReviewPage() {
       })
       toast.success('计划已批准')
       setConfirmApprove(false)
-      navigate(`/tasks/${taskId}/workflow`)
+      navigate(workflowPath)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '批准失败')
     }
@@ -757,7 +764,7 @@ export function PlanReviewPage() {
                 ? [
                     {
                       label: CTA_COPY.viewWorkflow,
-                      href: `/tasks/${taskId}/workflow`,
+                      href: workflowPath,
                     },
                   ]
                 : []),
@@ -765,7 +772,7 @@ export function PlanReviewPage() {
                 ? [
                     {
                       label: CTA_COPY.viewReport,
-                      href: `/tasks/${taskId}/report`,
+                      href: reportPath,
                     },
                   ]
                 : []),

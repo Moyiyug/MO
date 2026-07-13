@@ -11,6 +11,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
 import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
 import { usePlan, useTask } from '@/api/tasks'
 import {
@@ -62,6 +63,13 @@ const EXECUTION_STATUSES = new Set([
 /** P-003 Workflow — SSE 实时节点图 */
 function WorkflowCanvas() {
   const { taskId } = useParams<{ taskId: string }>()
+  const planPath = taskId
+    ? routePaths.tasks.section(taskId, 'plan')
+    : routePaths.tasks.list()
+  const reportPath = taskId
+    ? routePaths.tasks.section(taskId, 'report')
+    : routePaths.tasks.list()
+  const taskListPath = routePaths.tasks.list()
   const { data: plan, isLoading, isError, error, refetch } = usePlan(taskId)
   const { data: task, refetch: refetchTask } = useTask(taskId)
 
@@ -274,7 +282,7 @@ function WorkflowCanvas() {
       isEmpty={!plan || plan.proposed_steps.length === 0}
       emptyTitle="暂无工作流步骤"
       emptyDescription="请先完成计划审阅并批准计划。"
-      emptyAction={{ label: '返回计划审阅', href: `/tasks/${taskId}/plan` }}
+      emptyAction={{ label: '返回计划审阅', href: planPath }}
     >
       {plan && task && (
         <div className="relative">
@@ -289,23 +297,23 @@ function WorkflowCanvas() {
             ornamentLabel={false}
             primaryAction={
               isPlanWaitingUser
-                ? { label: '返回计划审阅', href: `/tasks/${taskId}/plan` }
+                ? { label: '返回计划审阅', href: planPath }
                 : waitingStep
                   ? {
                       label: guide.primaryAction,
                       onClick: () => waitingStep && openDrawer(waitingStep),
                     }
                   : task.status === 'FAILED'
-                    ? { label: '返回计划', href: `/tasks/${taskId}/plan` }
+                    ? { label: '返回计划', href: planPath }
                   : task.status === 'PLAN_APPROVED'
                     ? { label: '开始执行', onClick: handleStart }
                     : task.status === 'REPORT_DRAFT' || task.status === 'REVIEW_REQUIRED' || task.status === 'DONE'
-                      ? { label: CTA_COPY.viewReport, href: `/tasks/${taskId}/report` }
+                      ? { label: CTA_COPY.viewReport, href: reportPath }
                     : undefined
             }
             secondaryActions={
               task.status === 'FAILED'
-                ? [{ label: CTA_COPY.backToHistory, href: '/history' }]
+                ? [{ label: CTA_COPY.backToHistory, href: taskListPath }]
                 : undefined
             }
             statusBadge={<TaskStatusBadge status={task.status} />}
@@ -432,19 +440,19 @@ function WorkflowCanvas() {
             title="工作流操作"
             description="主行动在页面顶部；这里保留跨页和恢复入口。"
             secondary={[
-              { label: '重规划', href: `/tasks/${taskId}/plan` },
-              { label: '返回计划', href: `/tasks/${taskId}/plan` },
-              { label: CTA_COPY.backToHistory, href: '/history' },
+              { label: '重规划', href: planPath },
+              { label: '返回计划', href: planPath },
+              { label: CTA_COPY.backToHistory, href: taskListPath },
             ]}
           />
 
           <SecondaryNavigation
             items={[
               ...(task.status === 'REPORT_DRAFT' || task.status === 'REVIEW_REQUIRED' || task.status === 'DONE'
-                ? [{ label: CTA_COPY.viewReport, href: `/tasks/${taskId}/report` }]
+                ? [{ label: CTA_COPY.viewReport, href: reportPath }]
                 : []),
             ]}
-            backTo={{ label: CTA_COPY.backToHistory, href: '/history' }}
+            backTo={{ label: CTA_COPY.backToHistory, href: taskListPath }}
           />
 
           {/* 节点详情 Drawer — 复用 WorkflowNodeDetailPanel */}
