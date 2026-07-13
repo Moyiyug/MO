@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useAgentUiStore } from '@/stores/agentUiStore'
@@ -46,7 +46,7 @@ describe('AgentLayout responsive frame', () => {
             <AgentLayout
               sidebar={
                 <div>
-                  <button type="button">第一项</button>
+                  <Link to="/agent/other">第一项</Link>
                   <p>Conversation navigation</p>
                 </div>
               }
@@ -84,7 +84,7 @@ describe('AgentLayout responsive frame', () => {
 
     act(() => vi.advanceTimersByTime(100))
     const closeButton = within(drawer).getByRole('button', { name: '关闭' })
-    const lastButton = within(drawer).getByRole('button', { name: '第一项' })
+    const lastButton = within(drawer).getByRole('link', { name: '第一项' })
     expect(closeButton).toHaveFocus()
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
@@ -96,6 +96,35 @@ describe('AgentLayout responsive frame', () => {
     expect(screen.queryByRole('dialog', { name: '会话列表' })).not.toBeInTheDocument()
     expect(document.body.style.overflow).toBe('')
     expect(screen.getByRole('button', { name: '打开会话' })).toHaveFocus()
+  })
+
+  it('closes the mobile drawer after a conversation link navigates', () => {
+    const router = createMemoryRouter(
+      [{
+        path: '/agent',
+        element: <AgentLayout sidebar={<Link to="/agent/other">打开另一会话</Link>} />,
+        children: [
+          { path: 'current', element: <p>Current timeline</p> },
+          { path: 'other', element: <p>Other timeline</p> },
+        ],
+      }],
+      { initialEntries: ['/agent/current'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '打开会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('link', { name: '打开另一会话' }))
+
+    expect(screen.getByText('Other timeline')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '会话列表' })).not.toBeInTheDocument()
+  })
+
+  it('builds a minmax zero flex and grid height chain without fixed header arithmetic', () => {
+    const source = AgentLayout.toString()
+    expect(source).toContain('h-full')
+    expect(source).toContain('min-h-0')
+    expect(source).toContain('grid-rows-[auto_minmax(0,1fr)]')
+    expect(source).not.toContain('calc(100svh-4rem)')
   })
 
   it('closes the mobile modal when the viewport enters the desktop breakpoint', () => {

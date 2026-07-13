@@ -121,6 +121,41 @@ class Conversation(BaseModel):
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None = None
+    pending_approval: "AgentApprovalPresentation | None" = None
+    failure: "AgentTurnFailurePresentation | None" = None
+
+
+class AgentToolCallPresentation(BaseModel):
+    """Safe read projection. Deliberately excludes arguments and raw results."""
+
+    tool_call_id: str
+    skill_id: str
+    skill_version: str
+    tool_name: str
+    tool_version: str
+    status: ToolCallStatus
+    task_id: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    latency_ms: int | None = None
+    error_code: str | None = None
+
+
+class AgentApprovalPresentation(BaseModel):
+    id: str
+    tool_call_id: str
+    status: ApprovalStatus
+    reason: str
+    impact: str
+    required_action: str
+    risk: Literal["low", "medium", "high"]
+
+
+class AgentTurnFailurePresentation(BaseModel):
+    turn_id: str
+    error_code: str
+    message: str
+    resolution: str
+    retryable: bool
 
 
 class ConversationMessage(BaseModel):
@@ -136,6 +171,7 @@ class ConversationMessage(BaseModel):
     idempotency_key: str | None = None
     input_fingerprint: str | None = None
     created_at: datetime
+    tool_presentation: AgentToolCallPresentation | None = None
 
 
 class AgentTurn(BaseModel):

@@ -628,6 +628,15 @@ class AgentRepository:
             raise AgentRecordNotFound(turn_id)
         return _turn(row)
 
+    def get_latest_failed_turn(self, conversation_id: str) -> AgentTurn | None:
+        row = self.session.exec(
+            select(AgentTurnTable)
+            .where(AgentTurnTable.conversation_id == conversation_id)
+            .where(AgentTurnTable.status == TurnStatus.FAILED.value)
+            .order_by(AgentTurnTable.updated_at.desc())
+        ).first()
+        return _turn(row) if row is not None else None
+
     def mark_turn_running(self, turn_id: str) -> AgentTurn:
         row = self.session.get(AgentTurnTable, turn_id)
         if row is None:

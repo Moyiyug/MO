@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from sqlmodel import Session
 
 from mo_api.main import app
-from mo_api.models.agent import TurnStatus
+from mo_api.models.agent import AgentToolResult, MessageRole, TurnStatus
+from mo_api.storage.agent_repository import AgentRepository
 
 
 class _CompletingRuntime:
@@ -135,3 +137,126 @@ async def test_conversation_api_rejects_malformed_cursors(
 
     assert listing.status_code == 422
     assert messages.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_conversation_reads_expose_only_typed_audit_presentations(
+    client, conversation_service_override, engine
+) -> None:
+    created = await client.post("/api/conversations", json={})
+    conversation_id = created.json()["id"]
+
+    with Session(engine) as session:
+        repository = AgentRepository(session)
+        accepted = repository.accept_user_message(
+            conversation_id, content="run research", idempotency_key="message-audit"
+        )
+        call = repository.record_tool_call(
+            turn_id=accepted.turn.id,
+            skill_id="task-workflow",
+            skill_version="1",
+            tool_name="task_manage.create_task",
+            tool_version="1",
+            arguments={"token": "must-not-leak", "path": "C:/private"},
+            idempotency_key="tool-audit",
+        )
+        repository.complete_tool_call(
+            call.id,
+            result=AgentToolResult(
+                ok=True,
+                data={"secret": "must-not-leak"},
+                task_id="task-1",
+                evidence_ids=["evidence-1"],
+                next_action="review_plan",
+            ),
+        )
+        repository.append_message(
+            conversation_id,
+            role=MessageRole.TOOL,
+            content='{"token":"must-not-leak"}',
+            turn_id=accepted.turn.id,
+            tool_call_id=call.id,
+            task_id="task-1",
+            evidence_ids=["evidence-1"],
+        )
+        repository.finish_turn(accepted.turn.id, status=TurnStatus.COMPLETED)
+
+    response = await client.get(
+        f"/api/conversations/{conversation_id}/messages?limit=20"
+    )
+    assert response.status_code == 200
+    tool_message = next(item for item in response.json()["items"] if item["role"] == "tool")
+    assert tool_message["tool_presentation"] == {
+        "tool_call_id": call.id,
+        "skill_id": "task-workflow",
+        "skill_version": "1",
+        "tool_name": "task_manage.create_task",
+        "tool_version": "1",
+        "status": "completed",
+        "task_id": "task-1",
+        "evidence_ids": ["evidence-1"],
+        "latency_ms": None,
+        "error_code": None,
+    }
+    serialized = response.text.lower()
+    assert "must-not-leak" not in serialized
+    assert '"arguments"' not in serialized
+    assert '"result_summary"' not in serialized
+
+
+@pytest.mark.asyncio
+async def test_conversation_detail_projects_pending_approval_and_safe_failure(
+    client, conversation_service_override, engine
+) -> None:
+    waiting = await client.post("/api/conversations", json={})
+    waiting_id = waiting.json()["id"]
+    with Session(engine) as session:
+        repository = AgentRepository(session)
+        accepted = repository.accept_user_message(
+            waiting_id, content="approve action", idempotency_key="message-waiting"
+        )
+        call = repository.record_tool_call(
+            turn_id=accepted.turn.id,
+            skill_id="task-workflow",
+            skill_version="1",
+            tool_name="execution_manage.start_execution",
+            tool_version="1",
+            arguments={"token": "must-not-leak"},
+            idempotency_key="tool-waiting",
+        )
+        approval, _ = repository.request_approval(
+            call.id,
+            reason="需要你的确认",
+            impact="批准后推进受控执行",
+            required_action="批准或拒绝",
+            risk="high",
+        )
+
+    waiting_detail = (await client.get(f"/api/conversations/{waiting_id}")).json()
+    assert waiting_detail["pending_approval"] == {
+        "id": approval.id,
+        "tool_call_id": call.id,
+        "status": "waiting_user",
+        "reason": "需要你的确认",
+        "impact": "批准后推进受控执行",
+        "required_action": "批准或拒绝",
+        "risk": "high",
+    }
+
+    failed = await client.post("/api/conversations", json={})
+    failed_id = failed.json()["id"]
+    with Session(engine) as session:
+        repository = AgentRepository(session)
+        accepted = repository.accept_user_message(
+            failed_id, content="recover", idempotency_key="message-failed"
+        )
+        repository.fail_turn(accepted.turn.id, error_code="AMBIGUOUS_TOOL_EFFECT")
+
+    failed_detail = (await client.get(f"/api/conversations/{failed_id}")).json()
+    assert failed_detail["failure"] == {
+        "turn_id": accepted.turn.id,
+        "error_code": "AMBIGUOUS_TOOL_EFFECT",
+        "message": "无法确认上一次工具操作是否已经产生副作用。",
+        "resolution": "请刷新会话并核对审计记录；在人工确认前不要直接重试。",
+        "retryable": False,
+    }

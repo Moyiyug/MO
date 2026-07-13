@@ -1,6 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { useCallback, useEffect, type ReactNode } from 'react'
-import { Outlet } from 'react-router-dom'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
@@ -18,6 +18,14 @@ export function AgentLayout({ sidebar }: AgentLayoutProps) {
   const setSidebarOpen = useAgentUiStore((state) => state.setSidebarOpen)
   const closeSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen])
   const sidebarContent = sidebar ?? <ConversationSidebar />
+  const location = useLocation()
+  const previousLocationKey = useRef(location.key)
+
+  useEffect(() => {
+    if (previousLocationKey.current === location.key) return
+    previousLocationKey.current = location.key
+    setSidebarOpen(false)
+  }, [location.key, setSidebarOpen])
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
@@ -33,7 +41,7 @@ export function AgentLayout({ sidebar }: AgentLayoutProps) {
   }, [setSidebarOpen])
 
   return (
-    <div className="grid min-h-[calc(100svh-4rem)] min-w-0 grid-cols-1 overflow-hidden bg-[var(--mo-paper)] md:grid-cols-[18rem_minmax(0,1fr)]">
+    <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-[var(--mo-paper)] md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
       <div className="flex items-center justify-between border-b border-[var(--mo-line)] px-3 py-2 md:hidden">
         <span className="text-sm font-semibold">Agent 工作台</span>
         <Button
@@ -49,7 +57,7 @@ export function AgentLayout({ sidebar }: AgentLayoutProps) {
         </Button>
       </div>
       <aside
-        className="hidden min-h-0 min-w-0 overflow-hidden border-r border-[var(--mo-line)] bg-white/45 p-4 md:block"
+        className="hidden min-h-0 min-w-0 overflow-hidden border-r border-[var(--mo-line)] bg-white/45 p-4 md:col-start-1 md:row-start-1 md:block"
         aria-label="会话列表"
       >
         {sidebarContent}

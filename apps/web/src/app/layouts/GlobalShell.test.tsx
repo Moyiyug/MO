@@ -38,6 +38,11 @@ describe('GlobalShell', () => {
       '/settings',
     )
     expect(screen.getByText('Welcome route content')).toBeInTheDocument()
+    expect(document.querySelectorAll('main')).toHaveLength(1)
+    expect(screen.getByRole('main')).toHaveClass('min-h-0', 'min-w-0')
+    expect(screen.getByText('Welcome route content').closest('.mo-shell')).toHaveClass(
+      'h-[100svh]', 'grid-rows-[auto_minmax(0,1fr)]',
+    )
 
     const source = GlobalShell.toString()
     expect(source).not.toMatch(/\buseLocation\b|\bpathname\b/)

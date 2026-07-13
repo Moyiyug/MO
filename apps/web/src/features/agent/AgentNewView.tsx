@@ -13,7 +13,7 @@ export function AgentNewView() {
   const setDraft = useAgentUiStore((state) => state.setDraft)
 
   return (
-    <main className="relative flex min-h-[calc(100svh-7.5rem)] min-w-0 flex-col overflow-hidden">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       <div aria-hidden="true" className="mo-subtle-field pointer-events-none absolute inset-x-0 top-0 h-56 opacity-70" />
       <section className="relative mx-auto flex w-full max-w-5xl min-w-0 flex-1 flex-col justify-center px-4 py-10 sm:px-8">
         <p className="text-xs font-semibold tracking-[0.2em] text-[var(--mo-blue)] uppercase">Research agent</p>
@@ -45,6 +45,6 @@ export function AgentNewView() {
       <div className="relative mx-auto w-full max-w-5xl min-w-0 px-2 pb-3 sm:px-6">
         <AgentComposer />
       </div>
-    </main>
+    </div>
   )
 }

@@ -24,6 +24,12 @@ function parseCursor(cursor: string | null): number | undefined {
   return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
+function tailPageStart(lastMessageSeq: number): number {
+  const pageSize = MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
+  if (lastMessageSeq <= pageSize) return 0
+  return Math.floor((lastMessageSeq - 1) / pageSize) * pageSize
+}
+
 function genericToolCardFromEvent(id: string, event: ConversationEvent): ToolCardModel {
   const status = event.event_type === 'tool.proposed' ? 'proposed'
     : event.event_type === 'tool.running' ? 'running'
@@ -58,13 +64,19 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   >({})
   const closeContext = useAgentUiStore((state) => state.closeContext)
   const openContext = useAgentUiStore((state) => state.openContext)
+  const initialMessageCursor = tailPageStart(conversation.data?.last_message_seq ?? 0)
   const messagePages = useInfiniteQuery({
-    queryKey: [...conversationKeys.messages(conversationId), 'timeline'],
+    queryKey: [...conversationKeys.messages(conversationId), 'timeline', initialMessageCursor],
     queryFn: ({ pageParam }) => fetchConversationMessages(conversationId, {
       limit: MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max,
       cursor: pageParam,
     }),
-    initialPageParam: null as number | null,
+    initialPageParam: initialMessageCursor,
+    getPreviousPageParam: (_page, _allPages, firstPageParam) => {
+      const first = firstPageParam ?? 0
+      if (first <= 0) return undefined
+      return Math.max(0, first - MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max)
+    },
     getNextPageParam: (page, _allPages, currentPageParam, allPageParams) => {
       const next = parseCursor(page.next_cursor)
       const current = currentPageParam ?? 0
@@ -111,12 +123,24 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     : !freshLifecycle && conversation.data?.status === 'waiting_user'
       ? detailEventSeq
       : null
-  const latestApproval = authoritativeWaitingSeq !== null
+  const eventApproval = authoritativeWaitingSeq !== null
     ? Object.values(stream.approvalEvents)
         .filter((event) => event.seq === authoritativeWaitingSeq)
         .map(approvalCardFromWaitingEvent)
         .find((approval) => approval !== null) ?? null
     : null
+  const detailApproval = conversation.data?.pending_approval
+    ? {
+        approvalId: conversation.data.pending_approval.id,
+        conversationId,
+        status: conversation.data.pending_approval.status,
+        reason: conversation.data.pending_approval.reason,
+        impact: conversation.data.pending_approval.impact,
+        requiredAction: conversation.data.pending_approval.required_action,
+        risk: conversation.data.pending_approval.risk,
+      }
+    : null
+  const latestApproval = eventApproval ?? detailApproval
   const approvalRestoring = authoritativeWaitingSeq !== null && latestApproval === null
   const approval = latestApproval
     ? { ...latestApproval, status: resolvedApprovals[latestApproval.approvalId] ?? latestApproval.status }
@@ -135,19 +159,22 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const turnFailed = !archived && (freshLifecycle
     ? freshLifecycle.phase === 'failed'
     : conversation.data?.status === 'failed')
+  const failurePresentation = freshLifecycle?.phase === 'failed'
+    ? stream.failure
+    : conversation.data?.failure
 
   if (conversation.isLoading) {
-    return <main className="flex min-h-[60svh] items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在恢复会话…</main>
+    return <div className="flex h-full min-h-0 items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在恢复会话…</div>
   }
   if (conversation.isError || !conversation.data) {
     return (
-      <main className="mx-auto max-w-xl p-6">
+      <div className="mx-auto max-w-xl p-6">
         <div role="alert" className="mo-blueprint-panel space-y-4 border-red-200 p-5">
           <h1 className="font-semibold">会话暂时无法加载</h1>
           <p className="text-sm text-[var(--mo-ink-muted)]">没有展示服务端技术详情。你可以安全重试。</p>
           <Button type="button" variant="outline" aria-label="重试加载会话" onClick={() => void conversation.refetch()}><RefreshCw aria-hidden="true" />重试</Button>
         </div>
-      </main>
+      </div>
     )
   }
 
@@ -157,7 +184,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     : '未命名会话'
 
   return (
-    <main className="flex h-[calc(100svh-4rem)] min-w-0 flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       <header className="mo-subtle-field flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--mo-line)] px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-[var(--mo-blue)] uppercase">Agent conversation</p>
@@ -173,7 +200,17 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
 
       <section className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label="会话内容">
         {turnFailed ? (
-          <div className="px-3 pt-4 sm:px-6"><AgentErrorCard error={{ code: 'AGENT_TURN_FAILED', message: '本轮研究未能完成。', resolution: '请检查会话状态后重试。', retryable: true }} /></div>
+          <div className="px-3 pt-4 sm:px-6"><AgentErrorCard error={failurePresentation ? {
+            code: failurePresentation.error_code,
+            message: failurePresentation.message,
+            resolution: failurePresentation.resolution,
+            retryable: failurePresentation.retryable,
+          } : {
+            code: 'AGENT_TURN_FAILED',
+            message: '本轮研究未能完成。',
+            resolution: '请刷新会话并查看当前审计状态；未知失败不会自动重试。',
+            retryable: false,
+          }} /></div>
         ) : null}
         {approvalRestoring ? (
           <p role="status" aria-label="正在恢复审批信息…" className="px-3 pt-4 text-sm text-[var(--mo-ink-muted)] sm:px-6">正在恢复审批信息…</p>
@@ -183,6 +220,14 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
         {messagePages.isLoading ? <p role="status" className="px-6 py-10">正在加载消息…</p> : null}
         {messagePages.isError ? <div role="alert" className="px-6 py-8"><p>消息暂时无法加载。</p><Button className="mt-3" type="button" size="sm" variant="outline" onClick={() => void messagePages.refetch()}>重试加载消息</Button></div> : null}
         {!messagePages.isLoading && !messagePages.isError ? <MessageTimeline messages={messages} draftByTurn={stream.draftByTurn} /> : null}
+
+        {messagePages.hasPreviousPage ? (
+          <div className="flex justify-center px-4 pb-4">
+            <Button type="button" variant="outline" disabled={messagePages.isFetchingPreviousPage} onClick={() => void messagePages.fetchPreviousPage()}>
+              {messagePages.isFetchingPreviousPage ? '正在加载…' : '加载更早消息'}
+            </Button>
+          </div>
+        ) : null}
 
         {messages.some((message) => message.task_id || message.evidence_ids.length > 0) ? (
           <div className="flex min-w-0 flex-wrap gap-2 px-3 pb-4 sm:px-6" aria-label="会话上下文快捷查看">
@@ -205,6 +250,6 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
 
       <AgentComposer conversationId={conversationId} activeTurn={activeTurn} archived={archived} />
       <AgentContextDrawer evidenceTaskIds={evidenceTaskIds} />
-    </main>
+    </div>
   )
 }

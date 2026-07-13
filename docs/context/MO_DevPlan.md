@@ -414,8 +414,8 @@ rg -n "pathname\.includes|endsWith\('/report|to=\{?`?/tasks/|href: '/history'" s
 
 实现范围与需求映射：
 
-- F-016：`/agent/new` 与 `/agent/:conversationId` 已接入持久会话创建、恢复、归档、分页消息和按服务端 sequence 续传的独立 Agent SSE；断线重连不提交消息，完成事件只在精确持久化消息对账后清理流式草稿。
-- F-017：消息时间线提供 typed tool、approval 与 error presentation；审批和消息 mutation 均使用幂等键，审批状态只由服务端响应/事件推进，不乐观伪造成功；task/evidence 结果统一链接到 canonical Task routes。
+- F-016：`/agent/new` 与 `/agent/:conversationId` 已接入持久会话创建、恢复、归档、分页消息和按服务端 sequence 续传的独立 Agent SSE；长会话按 `last_message_seq` 直接打开尾页并向前加载历史，`assistant.completed.message_seq` 精确定位持久化尾页，完成事件只在精确消息对账后清理流式草稿。
+- F-017：消息时间线提供 typed tool、approval 与 error presentation；后端 read model 只投影脱敏 tool audit、当前 approval 和安全 failure envelope，不返回 raw arguments/result，未知失败默认不可重试，歧义恢复要求刷新审计/人工确认；审批和消息 mutation 均使用幂等键，审批状态只由服务端响应/事件推进，不乐观伪造成功；task/evidence 结果统一链接到 canonical Task routes。
 - P-010：Agent layout、会话侧栏、composer、消息时间线与本地 context drawer 已形成独立对话工作台；TanStack Query 保存服务端资源，Zustand 只保存草稿、侧栏/抽屉开关等 UI 状态。
 - R-001~R-004 保持不变：Agent 创建的固定研究任务仍进入 `PLANNING` 并复用既有 PlanMode/ExecuteMode 与审批门禁；`waiting_user` 必须显式处理；科研 claim/evidence 约束不在前端旁路；高风险动作只能通过 typed approval 恢复。
 
@@ -430,10 +430,11 @@ npm.cmd run build
 
 验证证据：
 
-- `npm.cmd run test`：7 个 contract suites 中 64 个 contract tests 通过；26 个 Vitest files 中 248 个 tests 通过；合计 312 个测试，0 failed、0 skipped。
+- `npm.cmd run test`：7 个 contract suites 中 64 个 contract tests 通过；26 个 Vitest files 中 254 个 tests 通过；合计 318 个测试，0 failed、0 skipped。
 - `npm.cmd exec -- tsc -b --pretty false`：退出码 0。
 - `npm.cmd run lint`：退出码 0，0 errors/warnings。
 - `npm.cmd run build`：退出码 0，Vite 8.0.16 成功转换 2785 modules。
+- 后端 Agent focused 回归（conversation API/runtime/service）：19 passed；覆盖 typed audit read projection、审批风险、失败恢复语义与 SSE failure envelope。
 - production/test 分层安全审计确认：Agent production code 无 `dangerouslySetInnerHTML`、无 unrestricted `/api/tools` endpoint、无 `Repository`/`Adapter` coupling；`token/path/base_url/stack` 等 production 命中仅存在于脱敏规则与安全展示调用，tests 中的命中均为验证不泄漏的对抗性 fixtures。原始 tool arguments、secret、绝对路径和 stack 不作为业务展示内容。
 - active router 已将 `/agent/new` 与 `/agent/:conversationId` 挂载到真实 Agent views；Agent 路由不再使用 `PlannedRoutePage`，Agent workspace 不渲染 Task `WorkflowPage`/workflow graph。Agent 生成的 task/evidence action 使用集中式 `routePaths.tasks.*`；`PlannedRoutePage` 仅保留在 M16-C/D 或其他未交付路由。
 - 完成门禁覆盖：新建与恢复会话、sequence 去重与续传、分页持久消息对账、typed tool/approval audit presentation、非乐观审批恢复、canonical task/evidence links、archived/failed/waiting-user states，以及移动端 overlay drawer；侧栏/上下文抽屉不参与消息时间线列宽计算，并保留 focus/overflow guard。

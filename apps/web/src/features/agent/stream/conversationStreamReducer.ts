@@ -1,4 +1,4 @@
-import type { ConversationEvent } from '@/types/agent'
+import type { AgentTurnFailurePresentation, ConversationEvent } from '@/types/agent'
 
 export type ConversationConnectionState =
   | 'idle'
@@ -18,6 +18,7 @@ export interface ConversationStreamState {
     seq: number
     statusSeq: number
   }
+  failure: AgentTurnFailurePresentation | null
 }
 
 export type ConversationStreamAction =
@@ -36,6 +37,7 @@ export const initialConversationStreamState: ConversationStreamState = {
   approvalEvents: {},
   connection: 'idle',
   lifecycle: { phase: 'idle', seq: 0, statusSeq: 0 },
+  failure: null,
 }
 
 function payloadString(
@@ -104,6 +106,25 @@ function projectEvent(
       next = {
         ...next,
         toolEvents: { ...state.toolEvents, [toolCallId]: event },
+      }
+    }
+  }
+
+  if (event.event_type === 'turn.failed') {
+    const turnId = payloadString(event, 'turn_id')
+    const errorCode = payloadString(event, 'error_code')
+    const message = payloadString(event, 'message')
+    const resolution = payloadString(event, 'resolution')
+    if (turnId && errorCode && message && resolution) {
+      next = {
+        ...next,
+        failure: {
+          turn_id: turnId,
+          error_code: errorCode,
+          message,
+          resolution,
+          retryable: event.payload.retryable === true,
+        },
       }
     }
   }

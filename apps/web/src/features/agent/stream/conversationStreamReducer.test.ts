@@ -97,6 +97,27 @@ describe('conversationStreamReducer', () => {
     expect(unknown.lastSeq).toBe(3)
   })
 
+  it('retains only the typed safe turn failure envelope and defaults retryable to false', () => {
+    const projected = conversationStreamReducer(initialConversationStreamState, {
+      type: 'event.received',
+      event: event(7, 'turn.failed', {
+        turn_id: 'turn-7', error_code: 'AMBIGUOUS_RECOVERY',
+        message: '无法确认中断前的 Agent 轮次是否完整结束。',
+        resolution: '请刷新会话并核对审计记录；确认状态后再决定下一步。',
+        retryable: false,
+        stack: 'must-not-project',
+      }),
+    })
+
+    expect(projected.failure).toEqual({
+      turn_id: 'turn-7', error_code: 'AMBIGUOUS_RECOVERY',
+      message: '无法确认中断前的 Agent 轮次是否完整结束。',
+      resolution: '请刷新会话并核对审计记录；确认状态后再决定下一步。',
+      retryable: false,
+    })
+    expect(projected.failure).not.toHaveProperty('stack')
+  })
+
   it('keeps a completed assistant draft until persisted messages reconcile', () => {
     const streaming = conversationStreamReducer(initialConversationStreamState, {
       type: 'event.received',

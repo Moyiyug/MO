@@ -295,19 +295,22 @@ describe('useConversationStream', () => {
     expect(result.current.draftByTurn['turn-1']).toBeUndefined()
   })
 
-  it('continues from cached messages and paginates past 50 until completion is persisted', async () => {
+  it('uses the completed message sequence to reconcile and merge beyond 200 immediately', async () => {
     const queryClient = makeQueryClient()
+    const timelineKey = [
+      ...conversationKeys.messages('conversation /?#'),
+      'timeline',
+      200,
+    ] as const
+    queryClient.setQueryData(timelineKey, {
+      pages: [page([assistantMessage(200)], null)],
+      pageParams: [200],
+    })
     queryClient.setQueryData(
       conversationKeys.messageList('conversation /?#'),
       page(
         Array.from({ length: 50 }, (_, index) => assistantMessage(index + 1)),
         '50',
-      ),
-    )
-    mockJson(
-      page(
-        Array.from({ length: 200 }, (_, index) => assistantMessage(index + 1)),
-        '200',
       ),
     )
     mockJson(
@@ -332,7 +335,7 @@ describe('useConversationStream', () => {
       )
       source.emit(
         'assistant.completed',
-        event(2, 'assistant.completed', { message_id: 'completed-201' }),
+        event(2, 'assistant.completed', { message_id: 'completed-201', message_seq: 201 }),
       )
     })
     await flushPromises()
@@ -340,15 +343,16 @@ describe('useConversationStream', () => {
     const maxLimit = MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}`,
-      { headers: { 'Content-Type': 'application/json' } },
-    )
-    expect(fetch).toHaveBeenNthCalledWith(
-      2,
       `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=200`,
       { headers: { 'Content-Type': 'application/json' } },
     )
     expect(result.current.draftByTurn['turn-final']).toBeUndefined()
+    const timeline = queryClient.getQueryData<{
+      pages: MessagePage[]
+    }>(timelineKey)
+    expect(timeline?.pages.flatMap((item) => item.items)).toContainEqual(
+      expect.objectContaining({ id: 'completed-201', seq: 201 }),
+    )
   })
 
   it('scans from offset zero when cached message pages are discontinuous', async () => {

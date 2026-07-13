@@ -175,6 +175,39 @@ export interface Conversation {
   created_at: string
   updated_at: string
   archived_at: string | null
+  pending_approval?: AgentApprovalPresentation | null
+  failure?: AgentTurnFailurePresentation | null
+}
+
+export interface AgentToolCallPresentation {
+  tool_call_id: string
+  skill_id: string
+  skill_version: string
+  tool_name: string
+  tool_version: string
+  status: ToolCallStatus
+  task_id: string | null
+  evidence_ids: string[]
+  latency_ms: number | null
+  error_code: string | null
+}
+
+export interface AgentApprovalPresentation {
+  id: string
+  tool_call_id: string
+  status: ApprovalStatus
+  reason: string
+  impact: string
+  required_action: string
+  risk: ApprovalRisk
+}
+
+export interface AgentTurnFailurePresentation {
+  turn_id: string
+  error_code: string
+  message: string
+  resolution: string
+  retryable: boolean
 }
 
 export interface ConversationMessage {
@@ -190,6 +223,7 @@ export interface ConversationMessage {
   idempotency_key: string | null
   input_fingerprint: string | null
   created_at: string
+  tool_presentation?: AgentToolCallPresentation | null
 }
 
 export interface AgentTurn {

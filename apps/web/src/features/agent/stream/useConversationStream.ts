@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useRef } from 'react'
 
 import {
@@ -39,6 +39,13 @@ function completedMessageId(event: ConversationEvent): string | undefined {
     : undefined
 }
 
+function completedMessageOffset(event: ConversationEvent): number | null {
+  const value = event.payload.message_seq
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) return null
+  const pageSize = MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
+  return Math.floor((value - 1) / pageSize) * pageSize
+}
+
 function nextCursor(value: string | null): number | null {
   if (value === null || !/^\d+$/.test(value)) return null
   const cursor = Number(value)
@@ -49,9 +56,32 @@ function cachedMessagePages(
   queryClient: QueryClient,
   conversationId: string,
 ) {
-  return queryClient.getQueriesData<MessagePage>({
+  return queryClient.getQueriesData<MessagePage | InfiniteData<MessagePage>>({
     queryKey: conversationKeys.messages(conversationId),
+  }).flatMap(([, data]) => {
+    if (!data) return []
+    return 'pages' in data ? data.pages : [data]
   })
+}
+
+function mergeIntoTimelineCaches(
+  queryClient: QueryClient,
+  conversationId: string,
+  message: MessagePage['items'][number],
+) {
+  for (const [key, data] of queryClient.getQueriesData<InfiniteData<MessagePage>>({
+    queryKey: conversationKeys.messages(conversationId),
+  })) {
+    if (!data || !('pages' in data) || data.pages.length === 0) continue
+    if (data.pages.some((page) => page.items.some((item) => item.id === message.id))) continue
+    const pages = [...data.pages]
+    const lastIndex = pages.length - 1
+    pages[lastIndex] = {
+      ...pages[lastIndex],
+      items: [...pages[lastIndex].items, message].sort((left, right) => left.seq - right.seq),
+    }
+    queryClient.setQueryData(key, { ...data, pages })
+  }
 }
 
 export function useConversationStream(
@@ -73,6 +103,7 @@ export function useConversationStream(
     let reconciliationWorker: Promise<void> | undefined
     let reconciliationWorkerStarted = false
     let reconciliationRerunRequested = false
+    let reconciliationStartOffset: number | null = null
 
     lastSeqRef.current = 0
     dispatch({ type: 'stream.reset' })
@@ -81,7 +112,7 @@ export function useConversationStream(
     const reconcilePersistedDrafts = () => {
       if (disposed || pendingCompletedMessageIds.size === 0) return
       const messages = cachedMessagePages(queryClient, conversationId)
-        .flatMap(([, page]) => page?.items ?? [])
+        .flatMap((page) => page.items)
 
       for (const messageId of pendingCompletedMessageIds) {
         const message = messages.find(
@@ -89,9 +120,11 @@ export function useConversationStream(
             candidate.id === messageId && candidate.role === 'assistant',
         )
         if (!message?.turn_id) continue
+        mergeIntoTimelineCaches(queryClient, conversationId, message)
         pendingCompletedMessageIds.delete(messageId)
         dispatch({ type: 'assistant.reconciled', turnId: message.turn_id })
       }
+      if (pendingCompletedMessageIds.size === 0) reconciliationStartOffset = null
     }
 
     const scanPersistedCompletions = async (
@@ -102,7 +135,7 @@ export function useConversationStream(
       reconcilePersistedDrafts()
       if (pendingCompletedMessageIds.size === 0) return
 
-      let cursor: number | null = null
+      let cursor: number | null = reconciliationStartOffset
       const visitedOffsets = new Set<number>()
       for (
         let pageIndex = 0;
@@ -200,6 +233,12 @@ export function useConversationStream(
               const messageId = completedMessageId(event)
               if (!messageId) return
               pendingCompletedMessageIds.add(messageId)
+              const offset = completedMessageOffset(event)
+              if (offset !== null) {
+                reconciliationStartOffset = reconciliationStartOffset === null
+                  ? offset
+                  : Math.min(reconciliationStartOffset, offset)
+              }
               scheduleReconciliation()
             }
           },

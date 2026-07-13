@@ -404,3 +404,11 @@ async def test_model_failure_is_sanitized_and_persisted(engine) -> None:
     assert outcome.status == TurnStatus.FAILED
     assert outcome.error_code == "MODEL_CALL_FAILED"
     assert "secret" not in str([event.payload for event in events])
+    failure = next(event for event in events if event.event_type.value == "turn.failed")
+    assert failure.payload == {
+        "turn_id": accepted.turn.id,
+        "error_code": "MODEL_CALL_FAILED",
+        "message": "模型暂时未能完成本轮处理。",
+        "resolution": "请稍后重新提交本轮请求。",
+        "retryable": True,
+    }

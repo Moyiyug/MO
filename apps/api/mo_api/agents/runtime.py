@@ -329,7 +329,11 @@ class AgentTurnRuntime:
         self.repository.append_event(
             turn.conversation_id,
             ConversationEventType.ASSISTANT_COMPLETED,
-            {"message_id": message.id},
+            {
+                "message_id": message.id,
+                "message_seq": message.seq,
+                "turn_id": turn_id,
+            },
         )
         return TurnOutcome(
             turn_id=turn_id,
@@ -340,13 +344,13 @@ class AgentTurnRuntime:
 
     def _fail(self, turn_id: str, code: str) -> TurnOutcome:
         turn = self.repository.fail_turn(turn_id, error_code=code)
+        from ..services.agent_failure_presentation import failure_presentation
+
+        failure = failure_presentation(turn.id, code)
         self.repository.append_event(
             turn.conversation_id,
             ConversationEventType.TURN_FAILED,
-            {
-                "error_code": code,
-                "resolution": "Inspect the current turn and retry only when safe",
-            },
+            failure.model_dump(mode="json"),
         )
         return TurnOutcome(
             turn_id=turn.id,

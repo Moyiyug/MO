@@ -3,7 +3,7 @@ import { routePaths } from '../routePaths'
 
 export function GlobalShell() {
   return (
-    <div className="mo-shell">
+    <div className="mo-shell grid h-[100svh] min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
       <a className="mo-skip-link" href="#main-content">
         跳到主要内容
       </a>
@@ -17,7 +17,7 @@ export function GlobalShell() {
           <NavLink to={routePaths.settings()}>设置</NavLink>
         </nav>
       </header>
-      <main id="main-content">
+      <main id="main-content" className="min-h-0 min-w-0 overflow-hidden">
         <Outlet />
       </main>
     </div>

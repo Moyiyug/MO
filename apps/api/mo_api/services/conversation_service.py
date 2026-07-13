@@ -11,6 +11,8 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
 from ..models.agent import (
+    AgentApprovalPresentation,
+    AgentToolCallPresentation,
     Conversation,
     ConversationCreateRequest,
     ConversationMessage,
@@ -23,6 +25,7 @@ from ..models.agent import (
     TurnStatus,
 )
 from ..storage.agent_repository import AgentRepository
+from .agent_failure_presentation import failure_presentation
 
 
 class TurnRuntime(Protocol):
@@ -65,7 +68,30 @@ class ConversationService:
 
     def get(self, conversation_id: str) -> Conversation:
         with Session(self.engine) as session:
-            return AgentRepository(session).get_conversation(conversation_id)
+            repository = AgentRepository(session)
+            conversation = repository.get_conversation(conversation_id)
+            approvals = repository.list_pending_approvals(conversation_id)
+            pending_approval = None
+            if approvals:
+                approval = approvals[-1]
+                pending_approval = AgentApprovalPresentation(
+                    id=approval.id,
+                    tool_call_id=approval.tool_call_id,
+                    status=approval.status,
+                    reason=approval.reason,
+                    impact=approval.impact,
+                    required_action=approval.required_action,
+                    risk=approval.risk,
+                )
+            failed_turn = repository.get_latest_failed_turn(conversation_id)
+            failure = (
+                failure_presentation(failed_turn.id, failed_turn.error_code)
+                if failed_turn is not None and failed_turn.error_code
+                else None
+            )
+            return conversation.model_copy(
+                update={"pending_approval": pending_approval, "failure": failure}
+            )
 
     def list(
         self, *, limit: int, cursor: str | None = None
@@ -88,10 +114,36 @@ class ConversationService:
         cursor: str | None = None,
     ) -> MessagePage:
         with Session(self.engine) as session:
-            items, next_cursor = AgentRepository(session).page_messages(
+            repository = AgentRepository(session)
+            items, next_cursor = repository.page_messages(
                 conversation_id, limit=limit, cursor=cursor
             )
-        return MessagePage(items=items, next_cursor=next_cursor)
+            projected: list[ConversationMessage] = []
+            for message in items:
+                if not message.tool_call_id:
+                    projected.append(message)
+                    continue
+                call = repository.get_tool_call(message.tool_call_id)
+                projected.append(
+                    message.model_copy(
+                        update={
+                            "content": "",
+                            "tool_presentation": AgentToolCallPresentation(
+                                tool_call_id=call.id,
+                                skill_id=call.skill_id,
+                                skill_version=call.skill_version,
+                                tool_name=call.tool_name,
+                                tool_version=call.tool_version,
+                                status=call.status,
+                                task_id=call.task_id,
+                                evidence_ids=list(call.evidence_ids),
+                                latency_ms=call.latency_ms,
+                                error_code=call.error_code,
+                            ),
+                        }
+                    )
+                )
+        return MessagePage(items=projected, next_cursor=next_cursor)
 
     async def submit_message(
         self,

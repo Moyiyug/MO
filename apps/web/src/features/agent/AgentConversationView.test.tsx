@@ -74,6 +74,7 @@ const emptyStream = {
   approvalEvents: {},
   connection: 'open' as const,
   lifecycle: { phase: 'idle' as const, seq: 0, statusSeq: 0 },
+  failure: null,
 }
 
 function renderView() {
@@ -139,6 +140,27 @@ describe('AgentConversationView', () => {
     expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument()
     expect(screen.getByText('风险等级未由服务端提供')).toBeInTheDocument()
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
+  })
+
+  it('restores the typed approval and risk from conversation detail without SSE replay', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: {
+        ...conversation,
+        status: 'waiting_user',
+        active_turn_id: 'turn-2',
+        pending_approval: {
+          id: 'approval-detail', tool_call_id: 'tool-detail', status: 'waiting_user',
+          reason: '需要你的确认', impact: '批准后推进受控执行',
+          required_action: '批准或拒绝', risk: 'high',
+        },
+      },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    renderView()
+
+    expect(await screen.findAllByText('需要你的确认')).toHaveLength(2)
+    expect(screen.getByText('高风险')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument()
   })
 
   it.each(['idle', 'failed', 'archived'] as const)(
@@ -315,18 +337,26 @@ describe('AgentConversationView', () => {
     expect(screen.queryByText('会话标题无法安全显示')).not.toBeInTheDocument()
   })
 
-  it('loads long history through TanStack pages instead of copying server state to Zustand', async () => {
+  it('opens a long conversation on its newest page and loads older history backwards', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, last_message_seq: 250 }, isLoading: false,
+      isError: false, error: null, refetch: vi.fn(),
+    } as never)
     vi.mocked(fetchConversationMessages)
+      .mockResolvedValueOnce({ items: [{ ...messages[1], id: 'message-250', seq: 250, content: '最新记录' }], next_cursor: null })
       .mockResolvedValueOnce({ items: messages, next_cursor: '200' })
-      .mockResolvedValueOnce({ items: [{ ...messages[1], id: 'message-201', seq: 201, content: '后续记录' }], next_cursor: null })
     renderView()
 
-    await screen.findByText('已建立研究任务。')
-    await userEvent.click(screen.getByRole('button', { name: '加载更多消息' }))
-    expect(await screen.findByText('后续记录')).toBeInTheDocument()
-    expect(fetchConversationMessages).toHaveBeenLastCalledWith(conversation.id, {
+    expect(await screen.findByText('最新记录')).toBeInTheDocument()
+    expect(fetchConversationMessages).toHaveBeenCalledWith(conversation.id, {
       limit: 200,
       cursor: 200,
+    })
+    await userEvent.click(screen.getByRole('button', { name: '加载更早消息' }))
+    expect(await screen.findByText('已建立研究任务。')).toBeInTheDocument()
+    expect(fetchConversationMessages).toHaveBeenLastCalledWith(conversation.id, {
+      limit: 200,
+      cursor: 0,
     })
   })
 
@@ -529,5 +559,46 @@ describe('AgentConversationView', () => {
 
     expect(await screen.findByRole('article', { name: '工具操作：研究能力记录' })).toBeInTheDocument()
     expect(screen.queryByRole('article', { name: '工具操作：受控研究能力' })).not.toBeInTheDocument()
+  })
+
+  it('renders typed persisted tool audit data instead of a generic recorded card', async () => {
+    vi.mocked(fetchConversationMessages).mockResolvedValue({
+      items: [{
+        ...messages[1], id: 'message-tool', seq: 3, role: 'tool',
+        content: '{"token":"must-not-render"}', tool_call_id: 'tool-call-typed',
+        tool_presentation: {
+          tool_call_id: 'tool-call-typed', skill_id: 'task-workflow', skill_version: '1',
+          tool_name: 'task_manage.create_task', tool_version: '1', status: 'completed',
+          task_id: 'task-1', evidence_ids: ['evidence-1'], latency_ms: 12, error_code: null,
+        },
+      }],
+      next_cursor: null,
+    })
+    renderView()
+
+    expect(await screen.findByRole('article', { name: '工具操作：创建研究任务' })).toBeInTheDocument()
+    expect(screen.getByText('已完成')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('must-not-render')
+  })
+
+  it('uses the safe failure envelope and never suggests retry for ambiguous effects', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: {
+        ...conversation,
+        status: 'failed',
+        failure: {
+          turn_id: 'turn-2', error_code: 'AMBIGUOUS_TOOL_EFFECT',
+          message: '无法确认上一次工具操作是否已经产生副作用。',
+          resolution: '请刷新会话并核对审计记录；在人工确认前不要直接重试。',
+          retryable: false,
+        },
+      },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    renderView()
+
+    expect(await screen.findByText('无法确认上一次工具操作是否已经产生副作用。')).toBeInTheDocument()
+    expect(screen.getByText(/人工确认前不要直接重试/)).toBeInTheDocument()
+    expect(screen.queryByText('可以重试')).not.toBeInTheDocument()
   })
 })

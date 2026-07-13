@@ -7,6 +7,7 @@ import type { ConversationMessage } from '@/types/agent'
 
 import {
   toolCardFromMessage,
+  toolCardFromPresentation,
   type ToolCardModel,
 } from '../presentationModels'
 import { safeAgentMarkdown } from '../toolPresentation'
@@ -107,8 +108,10 @@ function MessageCard({
     const model = message.tool_call_id
       ? toolCardsById[message.tool_call_id]
       : undefined
-    const genericModel = toolCardFromMessage(message)
-    return <ToolCallCard model={model ?? genericModel!} />
+    const persistedModel = message.tool_presentation
+      ? toolCardFromPresentation(message.tool_presentation)
+      : toolCardFromMessage(message)
+    return <ToolCallCard model={model ?? persistedModel!} />
   }
 
   if (message.role === 'system') {
