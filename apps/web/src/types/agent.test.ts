@@ -4,8 +4,11 @@ import {
   APPROVAL_DECISIONS,
   APPROVAL_STATUSES,
   CONVERSATION_EVENT_TYPES,
+  CONVERSATION_EVENT_QUERY_CONSTRAINTS,
+  CONVERSATION_LIST_QUERY_CONSTRAINTS,
   CONVERSATION_STATUSES,
   MESSAGE_ROLES,
+  MESSAGE_LIST_QUERY_CONSTRAINTS,
   TOOL_CALL_STATUSES,
   TURN_STATUSES,
 } from './index'
@@ -20,11 +23,14 @@ import type {
   Conversation,
   ConversationCreateRequest,
   ConversationEvent,
+  ConversationEventQuery,
   ConversationEventPage,
+  ConversationListQuery,
   ConversationMessage,
   ConversationPage,
   MessageAcceptedResponse,
   MessageCreateRequest,
+  MessageListQuery,
   MessagePage,
 } from './index'
 
@@ -179,6 +185,26 @@ const approvalResponse = {
   status: 'approved',
 } satisfies ApprovalDecisionResponse
 
+const conversationListQuery = {
+  limit: 20,
+  cursor: null,
+} satisfies ConversationListQuery
+
+const conversationListQueryWithDefaults = {} satisfies ConversationListQuery
+
+const messageListQuery = {
+  limit: 50,
+  cursor: 0,
+} satisfies MessageListQuery
+
+const messageListQueryWithDefaults = {} satisfies MessageListQuery
+
+const conversationEventQuery = {
+  since: 0,
+} satisfies ConversationEventQuery
+
+const conversationEventQueryWithDefaults = {} satisfies ConversationEventQuery
+
 describe('M15 Agent contract mirrors', () => {
   it('keeps backend enum values in declaration order', () => {
     expect(CONVERSATION_STATUSES).toEqual([
@@ -225,6 +251,20 @@ describe('M15 Agent contract mirrors', () => {
     ])
   })
 
+  it('keeps conversations router query defaults and bounds', () => {
+    expect(CONVERSATION_LIST_QUERY_CONSTRAINTS).toEqual({
+      limit: { default: 20, min: 1, max: 100 },
+      cursor: { default: null, min: 0 },
+    })
+    expect(MESSAGE_LIST_QUERY_CONSTRAINTS).toEqual({
+      limit: { default: 50, min: 1, max: 200 },
+      cursor: { default: null, min: 0 },
+    })
+    expect(CONVERSATION_EVENT_QUERY_CONSTRAINTS).toEqual({
+      since: { default: 0, min: 0 },
+    })
+  })
+
   it('accepts fixtures matching every public M15 Agent schema', () => {
     expect({
       conversation,
@@ -243,6 +283,39 @@ describe('M15 Agent contract mirrors', () => {
       approvalRequest,
       messageAccepted,
       approvalResponse,
+      conversationListQuery,
+      conversationListQueryWithDefaults,
+      messageListQuery,
+      messageListQueryWithDefaults,
+      conversationEventQuery,
+      conversationEventQueryWithDefaults,
     }).toBeDefined()
+  })
+
+  it('keeps required and nullable message and mutation boundaries', () => {
+    const nullableMessage = {
+      ...message,
+      turn_id: null,
+      tool_call_id: null,
+      task_id: null,
+      idempotency_key: null,
+      input_fingerprint: null,
+    } satisfies ConversationMessage
+
+    // @ts-expect-error ConversationMessage response fields are required.
+    const incompleteMessage: ConversationMessage = {}
+    // @ts-expect-error Message mutation idempotency_key is required.
+    const messageWithoutIdempotencyKey: MessageCreateRequest = {
+      content: 'Compare the evidence.',
+    }
+    // @ts-expect-error Approval mutation idempotency_key is required.
+    const approvalWithoutIdempotencyKey: ApprovalDecisionRequest = {
+      decision: 'approve',
+    }
+
+    expect(nullableMessage.turn_id).toBeNull()
+    expect(incompleteMessage).toEqual({})
+    expect(messageWithoutIdempotencyKey.content).toBeDefined()
+    expect(approvalWithoutIdempotencyKey.decision).toBe('approve')
   })
 })

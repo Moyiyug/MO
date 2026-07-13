@@ -98,6 +98,26 @@ export const CONVERSATION_EVENT_TYPES = [
   'turn.failed',
 ] as const satisfies readonly ConversationEventType[]
 
+/** Mirror of FastAPI Query constraints in routers/conversations.py. */
+export const PAGINATION_CURSOR_QUERY_CONSTRAINTS = {
+  default: null,
+  min: 0,
+} as const
+
+export const CONVERSATION_LIST_QUERY_CONSTRAINTS = {
+  limit: { default: 20, min: 1, max: 100 },
+  cursor: PAGINATION_CURSOR_QUERY_CONSTRAINTS,
+} as const
+
+export const MESSAGE_LIST_QUERY_CONSTRAINTS = {
+  limit: { default: 50, min: 1, max: 200 },
+  cursor: PAGINATION_CURSOR_QUERY_CONSTRAINTS,
+} as const
+
+export const CONVERSATION_EVENT_QUERY_CONSTRAINTS = {
+  since: { default: 0, min: 0 },
+} as const
+
 export type ApprovalRisk = 'low' | 'medium' | 'high'
 
 export interface AgentToolError {
@@ -129,6 +149,20 @@ export interface MessageCreateRequest {
 export interface ApprovalDecisionRequest {
   decision: ApprovalDecision
   idempotency_key: string
+}
+
+export interface ConversationListQuery {
+  limit?: number
+  cursor?: number | null
+}
+
+export interface MessageListQuery {
+  limit?: number
+  cursor?: number | null
+}
+
+export interface ConversationEventQuery {
+  since?: number
 }
 
 export interface Conversation {
