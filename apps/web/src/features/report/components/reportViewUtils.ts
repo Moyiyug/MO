@@ -1,3 +1,4 @@
+import { routePaths } from '@/app/routePaths'
 import type { ReportResponse, ReportSection } from '@/types/report'
 
 export type ReportViewMode =
@@ -9,23 +10,19 @@ export type ReportViewMode =
   | 'evidence'
 
 export function getReportViewMode(
-  pathname: string,
   sectionKey?: string,
 ): ReportViewMode {
-  if (pathname.endsWith('/report/evidence')) return 'evidence'
-  if (pathname.endsWith('/report/data')) return 'data-overview'
-  if (pathname.endsWith('/data') && sectionKey) return 'data-section'
-  if (pathname.endsWith('/report/full')) return 'reader-full'
   if (sectionKey) return 'reader-section'
   return 'reader-summary'
 }
 
 export function sectionPath(taskId: string, sectionKey: string) {
-  return `/tasks/${taskId}/report/sections/${sectionKey}`
+  return routePaths.tasks.reportSection(taskId, sectionKey)
 }
 
 export function sectionDataPath(taskId: string, sectionKey: string) {
-  return `/tasks/${taskId}/report/sections/${sectionKey}/data`
+  void sectionKey
+  return routePaths.tasks.section(taskId, 'artifacts')
 }
 
 export function getStructuredMarkdown(section: ReportSection): string | undefined {

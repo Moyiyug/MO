@@ -61,7 +61,7 @@ export function ReportPage() {
     taskId: string
     sectionKey?: string
   }>()
-  const viewMode = getReportViewMode('', sectionKey)
+  const viewMode = getReportViewMode(sectionKey)
   const workflowPath = taskId
     ? routePaths.tasks.section(taskId, 'workflow')
     : routePaths.tasks.list()
