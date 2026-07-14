@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { createJiti } from 'jiti'
 
 const jiti = createJiti(import.meta.url)
@@ -27,51 +30,61 @@ test('report types keep explicit section metadata contract', async () => {
   assert.match(reportTypes, /polish_status/)
 })
 
-test('ReportPage delegates data facts away from the default reader page', async () => {
-  const reportPage = await readFile(
-    new URL('../src/pages/ReportPage.tsx', import.meta.url),
+test('Report V3 views render sanitized versioned snapshots and evidence', async () => {
+  const overview = await readFile(
+    new URL('../src/features/report/ReportOverviewView.tsx', import.meta.url),
+    'utf8',
+  )
+  const section = await readFile(
+    new URL('../src/features/report/ReportSectionReviewView.tsx', import.meta.url),
     'utf8',
   )
 
-  assert.match(reportPage, /getReportViewMode/)
-  assert.match(reportPage, /ReportReaderOverview/)
-  assert.match(reportPage, /ReportDataOverview/)
-  assert.match(reportPage, /ReportSectionDataView/)
-  assert.match(reportPage, /ReportEvidenceView/)
-  assert.equal(reportPage.includes('EvidenceSummary'), false)
+  assert.match(overview, /useReportVersion/)
+  assert.match(overview, /useReportQuality/)
+  assert.match(overview, /SafeMarkdown/)
+  assert.match(section, /SafeMarkdown/)
+  assert.match(section, /ClaimLabel/)
+  assert.match(section, /evidencePath/)
+  assert.match(section, /SectionRegenerateDialog/)
 })
 
-test('data views read structured markdown and reader sections link to data', async () => {
-  const sectionData = await readFile(
-    new URL('../src/features/report/components/ReportSectionDataView.tsx', import.meta.url),
-    'utf8',
-  )
-  const readerSection = await readFile(
-    new URL('../src/features/report/components/ReportReaderSection.tsx', import.meta.url),
-    'utf8',
-  )
-  const structuredMarkdown = await readFile(
-    new URL('../src/features/report/components/ReportStructuredMarkdown.tsx', import.meta.url),
-    'utf8',
-  )
-  const utils = await readFile(
-    new URL('../src/features/report/components/reportViewUtils.ts', import.meta.url),
+test('router has no pathname-driven report view mode', async () => {
+  const router = await readFile(
+    new URL('../src/app/router.tsx', import.meta.url),
     'utf8',
   )
 
-  assert.match(utils, /metadata\?\.structured_markdown/)
-  assert.match(sectionData, /ReportStructuredMarkdown/)
-  assert.match(structuredMarkdown, /SafeMarkdown/)
-  assert.match(readerSection, /查看本章数据、结论与证据/)
+  assert.doesNotMatch(router, /getReportViewMode|pathname\.includes/)
+  assert.match(router, /createLegacyRedirect/)
 })
 
-test('evidence index is preserved in the optional evidence view', async () => {
-  const evidenceView = await readFile(
-    new URL('../src/features/report/components/ReportEvidenceView.tsx', import.meta.url),
-    'utf8',
-  )
+test('legacy task pages and pathname report components are removed', () => {
+  const webRoot = fileURLToPath(new URL('..', import.meta.url))
+  const obsolete = [
+    'src/pages/HistoryPage.tsx',
+    'src/pages/TaskCreatePage.tsx',
+    'src/pages/PlanReviewPage.tsx',
+    'src/pages/WorkflowPage.tsx',
+    'src/pages/ComparisonPage.tsx',
+    'src/pages/ReportPage.tsx',
+    'src/features/report/components/reportCanonicalRouting.test.tsx',
+    'src/features/report/components/ReportWarningsCard.tsx',
+    'src/features/report/components/reportViewUtils.ts',
+    'src/features/report/components/ReportStructuredMarkdown.tsx',
+    'src/features/report/components/ReportSeedDataPanel.tsx',
+    'src/features/report/components/ReportSectionDataView.tsx',
+    'src/features/report/components/ReportReaderSection.tsx',
+    'src/features/report/components/ReportReaderOverview.tsx',
+    'src/features/report/components/ReportReaderFull.tsx',
+    'src/features/report/components/ReportNavigationPanel.tsx',
+    'src/features/report/components/ReportEvidenceView.tsx',
+    'src/features/report/components/ReportEvidenceRefs.tsx',
+    'src/features/report/components/ReportDataOverview.tsx',
+    'src/features/report/components/ReportClaimList.tsx',
+  ]
 
-  assert.match(evidenceView, /EvidenceSummary/)
-  assert.match(evidenceView, /defaultExpanded/)
-  assert.match(evidenceView, /证据附录/)
+  for (const file of obsolete) {
+    assert.equal(existsSync(resolve(webRoot, file)), false, file)
+  }
 })

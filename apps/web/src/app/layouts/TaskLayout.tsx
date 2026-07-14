@@ -27,9 +27,9 @@ function getDefaultAvailability(task: TaskResponse): TaskStageAvailability {
     task.status === 'DONE'
 
   return {
-    artifacts: false,
-    evidence: false,
-    comparison: false,
+    artifacts: reportAvailable,
+    evidence: reportAvailable,
+    comparison: reportAvailable,
     report: reportAvailable,
   }
 }

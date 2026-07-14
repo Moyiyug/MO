@@ -30,12 +30,12 @@ function findRoute(routes: RouteObject[], id: string): RouteObject {
   return {}
 }
 
-function findPath(routes: RouteObject[], path: string): RouteObject | undefined {
-  for (const route of routes) {
-    if (route.path === path) return route
-    const child = route.children ? findPath(route.children, path) : undefined
-    if (child) return child
-  }
+function findChildPath(
+  routes: RouteObject[],
+  parentId: string,
+  path: string | undefined,
+): RouteObject | undefined {
+  return findRoute(routes, parentId).children?.find((route) => route.path === path)
 }
 
 describe('object router redirects', () => {
@@ -59,9 +59,24 @@ describe('object router redirects', () => {
 })
 
 describe('workspace route boundaries', () => {
-  it('mounts real Agent route components instead of planned placeholders', () => {
-    expect(findPath(appRoutes, 'new')?.Component?.name).toBe('AgentNewRoute')
-    expect(findPath(appRoutes, ':conversationId')?.Component?.name).toBe('AgentConversationRoute')
+  it.each([
+    ['agent-workspace', 'new'],
+    ['agent-workspace', ':conversationId'],
+    ['task-workspace', undefined],
+    ['task-workspace', 'new'],
+    ['task-detail', 'plan'],
+    ['task-detail', 'workflow'],
+    ['task-detail', 'artifacts'],
+    ['task-detail', 'evidence'],
+    ['task-detail', 'comparison'],
+    ['task-detail', 'report'],
+    ['task-detail', 'report/:sectionKey'],
+    ['global-shell', 'settings'],
+  ])('lazy loads the canonical %s / %s work surface', (parentId, path) => {
+    const route = findChildPath(appRoutes, parentId, path)
+
+    expect(route?.lazy).toBeTypeOf('function')
+    expect(route?.Component).toBeUndefined()
   })
   it.each([
     ['agent-workspace', 'Agent'],

@@ -80,6 +80,21 @@ function renderTaskLayout() {
   render(<RouterProvider router={router} />)
 }
 
+function renderTaskLayoutWithDefaultAvailability() {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/tasks/:taskId',
+        element: <TaskLayout />,
+        children: [{ path: 'report', element: <p>Report route content</p> }],
+      },
+    ],
+    { initialEntries: ['/tasks/task%2F1/report'] },
+  )
+
+  render(<RouterProvider router={router} />)
+}
+
 describe('TaskLayout', () => {
   beforeEach(() => {
     vi.mocked(useTask).mockReset()
@@ -164,6 +179,28 @@ describe('TaskLayout', () => {
       within(stageRail).getByText('工作流').closest('[aria-disabled="true"]'),
     ).toHaveAttribute('data-stage-progress', 'upcoming')
   })
+
+  it.each(['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'] as const)(
+    'opens all research output stages by default when backend status is %s',
+    (status) => {
+      vi.mocked(useTask).mockReturnValue({
+        data: { ...TASK, status },
+        error: null,
+        isError: false,
+        isLoading: false,
+        refetch: vi.fn(),
+      } as never)
+
+      renderTaskLayoutWithDefaultAvailability()
+
+      for (const path of ['artifacts', 'evidence', 'comparison', 'report']) {
+        expect(
+          document.querySelector(`a[href="/tasks/task%2F1/${path}"]`),
+          `${path} should be available for ${status}`,
+        ).toBeInTheDocument()
+      }
+    },
+  )
 
   it('shows the shared loading state while the backend task is pending', () => {
     vi.mocked(useTask).mockReturnValue({

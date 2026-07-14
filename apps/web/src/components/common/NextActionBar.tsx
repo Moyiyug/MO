@@ -12,7 +12,7 @@
  *     secondary={[{ label: '重新生成', onClick: handleRegenerate }]}
  *     destructive={{ label: '删除', onClick: handleDelete }}
  *     destructiveConfirm={{ title: '确认删除', description: '...', confirmLabel: '确认删除' }}
- *     backTo={{ label: '返回历史', href: '/history' }}
+ *     backTo={{ label: '返回任务', href: '/tasks' }}
  *   />
  */
 

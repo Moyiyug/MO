@@ -1,4 +1,4 @@
-# MO 前端规范与 M16 重构上下文 v0.5
+# MO 前端规范与 M16 重构上下文 v0.6
 
 > 本文是 M16 前端实现的当前上下文。它与 `MO_PRD.md`、`MO_Tech.md`、`MO_Backend.md` 和 `MO_DevPlan.md` 共同约束实现。
 
@@ -95,6 +95,12 @@ M16-C 使用 A 强度：
 
 M16-C 不引入全屏 WebGL、持续视差或移动正文。
 
+完成状态（2026-07-14）：M16-C 已交付。`/tasks`、`/tasks/new` 与任务内
+Plan、Workflow、Artifacts、Evidence、Comparison、Report/section routes 均已迁移到
+canonical thin routes + feature views；M14 ResearchArtifact/Report V3 的版本、provenance、
+quality、feedback 与 targeted regeneration 已接入。旧巨型 task pages、pathname report
+view modes 和不可达旧 layout 已删除，工作页面按路由 lazy loading。
+
 ## 5. Welcome 与最终统一（M16-D）
 
 - `/welcome` 为可选四章节 WebGL/Canvas 叙事，解释问题定义、证据追溯、受控执行和版本化结论。
@@ -139,4 +145,18 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - `AgentAtlasField`：非交互 SVG 研究图谱背景，使用有限 stroke-draw/wash 动效，不承载业务信息。
 - `AgentNewView`：`.mo-agent-entry-*` 非对称标题、`.mo-prompt-slice` 编号研究切片与 composer focus line。
 - 全局 reduced-motion 继续把动效压缩到近似静态；窄屏按功能优先降级，桌面端承担完整 B 强度构图。
-- M16-C 继续负责 A 强度 Research Task 工作台；M16-D 继续负责 `/welcome` WebGL/Canvas 与跨路由最终统一。
+- M16-C A 强度 Research Task 工作台后续已按 §10 交付；M16-D 继续负责 `/welcome` WebGL/Canvas 与跨路由最终统一。
+
+## 10. M16-C 已交付任务工作台（2026-07-14）
+
+- Task list/create 已迁移到 feature 边界；`updated_at` 是 task 与最新 NodeEvent 的只读投影，不新增可变状态时钟。
+- Plan readiness 始终只有一个主操作；批准计划不会自动启动执行。Workflow 按单调 SSE sequence 对账，`waiting_user` 打开对应 drawer，审批 mutation 不乐观完成节点。
+- 六类 ResearchArtifact 使用 discriminated structured renderer；版本 query string、版本比较、provenance、evidence coverage、contradiction、gap、unknown、limitation 与 falsification criteria 均保持可见。
+- Evidence 支持 source/strength/text/claim/artifact 组合过滤，`?evidence=` 与 `?claim=` 可刷新深链；目标即使被过滤条件排除也保持可见。关系断链显示可恢复警告，不静默丢弃。
+- Comparison 保留权重总和门禁、claim label、evidence 与 limitations。Report V3 提供 snapshot/quality/version/section review；blocking issue 先于总分，历史或 blocked snapshot 不能确认。
+- Artifact/section regeneration 要求非空 feedback，失败重试复用 idempotency key，成功后新请求使用新 key；历史版本只读，UI 明示会创建新版本而非覆盖。
+- Settings 只读取 `/api/models/capabilities` 的安全白名单字段，不显示 secret、env 值、base URL 或 token，也不伪造后端不存在的持久化 mutation。
+- canonical Agent/Task/Settings work surfaces 已 route-split；production main chunk 为 462.13 kB，原 500 kB warning 已消除。legacy task pages、pathname report components 与 orphan `AppLayout` 已删除；旧书签只保留显式 redirect。
+- 验证：Node contract 62/62、Vitest 343/343，合计 405/405；独立 TypeScript build、ESLint、Vite production build 均通过。默认后端全量回归为 541 passed、3 skipped。
+- Playwright 离线 Demo QA 覆盖 Task list、Plan、Workflow、六类 Artifacts、Evidence deep-link/reload、Comparison、Report/section regeneration dialog、Settings、back/forward 与 legacy redirects；1440×900、390×844 和 reduced-motion 均无 body overflow，console/page/network error 为 0，reduced-motion 下无长动画运行。
+- 范围边界：M16-D `/welcome` WebGL/Canvas、语义/static fallback 与最终跨路由 motion/responsive/accessibility harmonization 仍未完成，不因 M16-C 关闭而提前标记。

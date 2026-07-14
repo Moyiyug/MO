@@ -14,20 +14,8 @@ import {
   requireRouteParam,
 } from './routes/LegacyRedirect'
 import { PlannedRoutePage } from './routes/PlannedRoutePage'
-import { AgentConversationRoute } from './routes/AgentConversationRoute'
-import { AgentNewRoute } from './routes/AgentNewRoute'
 import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
-import { SettingsRoute } from './routes/SettingsRoute'
-import { TaskCreateRoute } from './routes/TaskCreateRoute'
-import { TaskArtifactsRoute } from './routes/TaskArtifactsRoute'
-import { TaskComparisonRoute } from './routes/TaskComparisonRoute'
-import { TaskEvidenceRoute } from './routes/TaskEvidenceRoute'
-import { TaskListRoute } from './routes/TaskListRoute'
-import { TaskPlanRoute } from './routes/TaskPlanRoute'
-import { TaskReportRoute } from './routes/TaskReportRoute'
-import { TaskReportSectionRoute } from './routes/TaskReportSectionRoute'
-import { TaskWorkflowRoute } from './routes/TaskWorkflowRoute'
 
 const taskIdFrom = (params: Record<string, string | undefined>) =>
   requireRouteParam(params, 'taskId')
@@ -38,6 +26,56 @@ const sectionKeyFrom = (params: Record<string, string | undefined>) =>
 const notFoundLoader = () => {
   throw new Response('Route not found', { status: 404 })
 }
+
+const lazyAgentNewRoute = async () => ({
+  Component: (await import('./routes/AgentNewRoute')).AgentNewRoute,
+})
+
+const lazyAgentConversationRoute = async () => ({
+  Component: (await import('./routes/AgentConversationRoute'))
+    .AgentConversationRoute,
+})
+
+const lazyTaskListRoute = async () => ({
+  Component: (await import('./routes/TaskListRoute')).TaskListRoute,
+})
+
+const lazyTaskCreateRoute = async () => ({
+  Component: (await import('./routes/TaskCreateRoute')).TaskCreateRoute,
+})
+
+const lazyTaskPlanRoute = async () => ({
+  Component: (await import('./routes/TaskPlanRoute')).TaskPlanRoute,
+})
+
+const lazyTaskWorkflowRoute = async () => ({
+  Component: (await import('./routes/TaskWorkflowRoute')).TaskWorkflowRoute,
+})
+
+const lazyTaskArtifactsRoute = async () => ({
+  Component: (await import('./routes/TaskArtifactsRoute')).TaskArtifactsRoute,
+})
+
+const lazyTaskEvidenceRoute = async () => ({
+  Component: (await import('./routes/TaskEvidenceRoute')).TaskEvidenceRoute,
+})
+
+const lazyTaskComparisonRoute = async () => ({
+  Component: (await import('./routes/TaskComparisonRoute')).TaskComparisonRoute,
+})
+
+const lazyTaskReportRoute = async () => ({
+  Component: (await import('./routes/TaskReportRoute')).TaskReportRoute,
+})
+
+const lazyTaskReportSectionRoute = async () => ({
+  Component: (await import('./routes/TaskReportSectionRoute'))
+    .TaskReportSectionRoute,
+})
+
+const lazySettingsRoute = async () => ({
+  Component: (await import('./routes/SettingsRoute')).SettingsRoute,
+})
 
 export const appRoutes: RouteObject[] = [
   {
@@ -62,8 +100,8 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorPage />,
         HydrateFallback: RoutePendingPage,
         children: [
-          { path: 'new', Component: AgentNewRoute },
-          { path: ':conversationId', Component: AgentConversationRoute },
+          { path: 'new', lazy: lazyAgentNewRoute },
+          { path: ':conversationId', lazy: lazyAgentConversationRoute },
         ],
       },
       {
@@ -74,38 +112,39 @@ export const appRoutes: RouteObject[] = [
         children: [
           {
             index: true,
-            Component: TaskListRoute,
+            lazy: lazyTaskListRoute,
           },
           {
             path: 'new',
-            Component: TaskCreateRoute,
+            lazy: lazyTaskCreateRoute,
           },
           {
+            id: 'task-detail',
             path: ':taskId',
             Component: TaskLayout,
             children: [
               { index: true, loader: taskCanonicalLoader },
               {
                 path: 'plan',
-                Component: TaskPlanRoute,
+                lazy: lazyTaskPlanRoute,
               },
               {
                 path: 'workflow',
-                Component: TaskWorkflowRoute,
+                lazy: lazyTaskWorkflowRoute,
               },
-              { path: 'artifacts', Component: TaskArtifactsRoute },
-              { path: 'evidence', Component: TaskEvidenceRoute },
+              { path: 'artifacts', lazy: lazyTaskArtifactsRoute },
+              { path: 'evidence', lazy: lazyTaskEvidenceRoute },
               {
                 path: 'comparison',
-                Component: TaskComparisonRoute,
+                lazy: lazyTaskComparisonRoute,
               },
               {
                 path: 'report',
-                Component: TaskReportRoute,
+                lazy: lazyTaskReportRoute,
               },
               {
                 path: 'report/:sectionKey',
-                Component: TaskReportSectionRoute,
+                lazy: lazyTaskReportSectionRoute,
               },
               {
                 path: 'report/full',
@@ -150,7 +189,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: 'settings',
-        Component: SettingsRoute,
+        lazy: lazySettingsRoute,
       },
       {
         path: '*',
