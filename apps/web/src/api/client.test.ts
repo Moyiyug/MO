@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api, MOError } from './client'
+import { api, isApiConfigured, MOError } from './client'
 
 describe('api client', () => {
+  it('reports configuration presence without exposing the configured value', () => {
+    expect(typeof isApiConfigured()).toBe('boolean')
+  })
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn())
   })

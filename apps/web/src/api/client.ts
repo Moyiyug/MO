@@ -107,3 +107,7 @@ export async function api<T>(
 export function getApiBaseUrl(): string {
   return BASE ?? ''
 }
+
+export function isApiConfigured(): boolean {
+  return Boolean(BASE)
+}
