@@ -448,7 +448,8 @@ npm.cmd run build
 - 连接诊断区分未配置、服务不可达和 typed API error，只使用安全恢复字段，不展示 base URL 值、raw detail、stack、token 或绝对路径。
 - `/agent/new` 已改为白灰场、钴蓝结构线、非对称编辑标题、编号 prompt slices 与线稿到填充的有限动效；装饰 SVG 全部 `aria-hidden`/non-interactive，工作区不运行 WebGL。
 - 安卓/窄屏采用功能优先降级：保留核心导航、会话 drawer、建议项和 composer，减少导航标签与视觉密度；桌面端为主要视觉验收面。
-- fresh 前端门禁：64 contract tests + 265 Vitest tests，共 329 tests passed；TypeScript、ESLint 退出码 0；Vite 8.0.16 production build 成功转换 2787 modules。
+- fresh 前端门禁：64 contract tests + 267 Vitest tests，共 331 tests passed；TypeScript、ESLint 退出码 0；Vite 8.0.16 production build 成功转换 2787 modules。
+- 合并前审查补强：typed resolution/next_action 再经过 `safeBusinessText`；窄屏保留 Agent/任务/设置全部全局入口；短屏 `/agent/new` 提供纵向滚动路径；sidebar 单独覆盖未配置且无 retry 的诊断状态。
 - QA 截图：`docs/superpowers/qa/m16-b-agent-atlas-desktop.png` 与 `m16-b-agent-atlas-mobile.png`。M16-C/D 仍为未完成状态。
 
 ## 3. 依赖关系图

@@ -7,6 +7,7 @@ import {
   useArchiveConversation,
   useConversations,
 } from '@/api/conversations'
+import { isApiConfigured } from '@/api/client'
 import type { Conversation } from '@/types/agent'
 
 import { ConversationSidebar } from './ConversationSidebar'
@@ -128,6 +129,23 @@ describe('ConversationSidebar', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Agent 服务未连接')
     expect(screen.getByRole('button', { name: '重新连接' })).toBeInTheDocument()
     expect(screen.getByRole('alert')).not.toHaveTextContent('private.example')
+  })
+
+  it('shows configuration guidance without retry when the API is not configured', () => {
+    vi.mocked(isApiConfigured).mockReturnValueOnce(false)
+    vi.mocked(useConversations).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new TypeError('Failed to fetch'),
+      refetch: vi.fn(),
+      isFetching: false,
+    } as never)
+
+    render(<MemoryRouter><ConversationSidebar /></MemoryRouter>)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Agent 服务尚未配置')
+    expect(screen.queryByRole('button', { name: '重新连接' })).not.toBeInTheDocument()
   })
 
   it('requires explicit dialog confirmation before archiving', async () => {

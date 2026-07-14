@@ -36,8 +36,10 @@ describe('AgentNewView', () => {
 
     expect(screen.getByRole('heading', { name: '从问题出发，建立可追溯的研究路径。' })).toBeInTheDocument()
     expect(container.firstElementChild).toHaveClass(
-      'h-full', 'min-h-0', 'overflow-hidden', 'min-w-0',
+      'h-full', 'min-h-0', 'overflow-x-hidden', 'overflow-y-auto', 'min-w-0',
     )
+    expect(container.firstElementChild).not.toHaveClass('md:overflow-hidden')
+    expect(container.firstElementChild).toHaveClass('min-[901px]:overflow-hidden')
     expect(container.querySelector('main')).toBeNull()
     expect(screen.getByText('01 / ROUTE')).toBeInTheDocument()
     expect(screen.getByText('02 / TEST')).toBeInTheDocument()

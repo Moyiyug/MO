@@ -15,7 +15,7 @@ export function AgentNewView() {
   const setDraft = useAgentUiStore((state) => state.setDraft)
 
   return (
-    <div className="mo-agent-entry relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+    <div className="mo-agent-entry relative flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto min-[901px]:overflow-hidden">
       <AgentAtlasField />
       <section className="relative z-10 mx-auto flex w-full max-w-6xl min-w-0 flex-1 flex-col justify-center px-4 py-8 sm:px-8 lg:px-12">
         <div className="mo-agent-title-lockup">

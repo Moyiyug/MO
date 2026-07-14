@@ -38,4 +38,17 @@ describe('getAgentConnectionPresentation', () => {
     expect(JSON.stringify(presentation)).not.toContain('secret')
     expect(JSON.stringify(presentation)).not.toContain('D:\\private')
   })
+
+  it('replaces unsafe typed recovery fields with fixed copy', () => {
+    const presentation = getAgentConnectionPresentation(
+      new MOError(503, 'service_unavailable', 'ordinary detail', {
+        resolution: 'Open C:\\private\\token.txt with token=secret',
+        retryable: true,
+      }),
+      true,
+    )
+
+    expect(presentation.description).toBe('服务返回错误，请稍后重试。')
+    expect(JSON.stringify(presentation)).not.toMatch(/private|token=|secret/i)
+  })
 })

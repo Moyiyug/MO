@@ -1,5 +1,7 @@
 import { MOError } from '@/api/client'
 
+import { safeBusinessText } from './toolPresentation'
+
 export type AgentConnectionPresentation = {
   kind: 'configuration' | 'offline' | 'api'
   title: string
@@ -21,10 +23,14 @@ export function getAgentConnectionPresentation(
   }
 
   if (error instanceof MOError) {
+    const safeResolution = safeBusinessText(
+      error.resolution || error.nextAction,
+      '服务返回错误，请稍后重试。',
+    )
     return {
       kind: 'api',
       title: 'Agent 服务暂不可用',
-      description: error.resolution || error.nextAction || '服务返回错误，请稍后重试。',
+      description: safeResolution,
       canRetry: error.retryable !== false,
     }
   }

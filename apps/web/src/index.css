@@ -254,26 +254,36 @@
 
   @media (max-width: 640px) {
     .mo-global-header {
-      align-items: flex-start;
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
       padding-inline: 0.75rem;
+      overflow: hidden;
     }
 
     .mo-global-header nav {
-      justify-content: flex-end;
+      display: flex;
+      flex: 1 1 auto;
+      max-width: 100%;
+      gap: 0.1rem;
     }
 
     .mo-global-header a {
-      padding-inline: 0.45rem;
-      overflow-wrap: anywhere;
+      display: block;
+      padding-inline: 0.35rem;
+      overflow: hidden;
+      font-size: 0.78rem;
+      text-align: center;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
-    .mo-global-header nav { flex-wrap: nowrap; gap: .1rem; }
+    .mo-global-header nav a {
+      flex: 1 1 0;
+    }
+
     .mo-nav-long { display: none; }
     .mo-nav-short { display: inline; }
-  }
-
-  @media (max-width: 420px) {
-    .mo-global-header nav a:last-child { display: none; }
   }
 
   .mo-page-shell {

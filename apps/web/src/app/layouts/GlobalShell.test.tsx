@@ -87,6 +87,10 @@ describe('GlobalShell', () => {
     expect(styles).toContain('overflow-x: hidden')
     expect(styles).toContain('max-width: 100%')
     expect(styles).not.toContain('overflow-x: clip')
+    expect(styles).not.toContain('.mo-global-header nav a:last-child { display: none; }')
+    expect(styles).not.toContain('.mo-global-header nav { flex-wrap: nowrap;')
+    expect(styles).toContain('flex: 1 1 auto')
+    expect(styles).toContain('flex: 1 1 0')
   })
 })
 
