@@ -39,5 +39,9 @@ describe('AgentNewView', () => {
       'h-full', 'min-h-0', 'overflow-hidden', 'min-w-0',
     )
     expect(container.querySelector('main')).toBeNull()
+    expect(screen.getByText('01 / ROUTE')).toBeInTheDocument()
+    expect(screen.getByText('02 / TEST')).toBeInTheDocument()
+    expect(screen.getByText('03 / MAP')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-atlas-field')).toHaveAttribute('aria-hidden', 'true')
   })
 })
