@@ -9,7 +9,7 @@ export const evidenceKeys = {
 }
 
 export function fetchEvidence(taskId: string): Promise<EvidenceItem[]> {
-  return api<EvidenceItem[]>(`/api/tasks/${taskId}/evidence`)
+  return api<EvidenceItem[]>(`/api/tasks/${encodeURIComponent(taskId)}/evidence`)
 }
 
 export function useEvidence(

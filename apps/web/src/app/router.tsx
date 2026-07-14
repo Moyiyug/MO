@@ -20,6 +20,7 @@ import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 import { TaskCreateRoute } from './routes/TaskCreateRoute'
 import { TaskArtifactsRoute } from './routes/TaskArtifactsRoute'
+import { TaskEvidenceRoute } from './routes/TaskEvidenceRoute'
 import { TaskListRoute } from './routes/TaskListRoute'
 import { TaskPlanRoute } from './routes/TaskPlanRoute'
 import { TaskWorkflowRoute } from './routes/TaskWorkflowRoute'
@@ -89,7 +90,7 @@ export const appRoutes: RouteObject[] = [
                 Component: TaskWorkflowRoute,
               },
               { path: 'artifacts', Component: TaskArtifactsRoute },
-              { path: 'evidence', Component: PlannedRoutePage },
+              { path: 'evidence', Component: TaskEvidenceRoute },
               {
                 path: 'comparison',
                 lazy: async () => {
