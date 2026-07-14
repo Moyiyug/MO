@@ -15,6 +15,7 @@ export const reportKeys = {
   detail: (id: string) => ['report', id] as const,
 }
 
+// Legacy rendered projection only. Versioned artifacts and snapshots use reportV3.ts.
 export function fetchReport(taskId: string): Promise<ReportResponse> {
   return api<ReportResponse>(`/api/tasks/${taskId}/report`)
 }
