@@ -162,6 +162,9 @@
   .mo-shell {
     min-width: 0;
     min-height: 100svh;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
   }
 
   .mo-skip-link {
@@ -187,6 +190,8 @@
     z-index: 40;
     display: flex;
     min-width: 0;
+    width: 100%;
+    max-width: 100%;
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
@@ -204,6 +209,8 @@
     justify-content: flex-end;
     gap: clamp(0.25rem, 1vw, 0.75rem);
   }
+
+  .mo-nav-short { display: none; }
 
   .mo-global-header a {
     min-width: 0;
@@ -259,6 +266,14 @@
       padding-inline: 0.45rem;
       overflow-wrap: anywhere;
     }
+
+    .mo-global-header nav { flex-wrap: nowrap; gap: .1rem; }
+    .mo-nav-long { display: none; }
+    .mo-nav-short { display: inline; }
+  }
+
+  @media (max-width: 420px) {
+    .mo-global-header nav a:last-child { display: none; }
   }
 
   .mo-page-shell {

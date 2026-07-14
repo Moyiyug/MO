@@ -369,7 +369,7 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 分阶段状态（2026-07-14）：
 
 - ✅ **M16-A Route and design foundations 已完成**：集中式 typed path builders、覆盖全部 `TaskStatus` 的 canonical route mapping、`createBrowserRouter` 对象路由、Global/Agent/Task layouts、独立 error boundaries、旧书签 redirects 与基础路由测试已经落地。
-- 🚧 **M16-B Agent workspace 功能完成、视觉收尾进行中**：conversation API/types、可续传 SSE controller、服务端顺序消息时间线、typed tool/approval/error cards、context drawer、Agent integration tests 与移动端会话抽屉已经落地；按“动态研究图谱”方案重做会话索引、Agent 新建入口、连接诊断与动效层级后关闭视觉检查点。
+- ✅ **M16-B Agent workspace 已完成**：conversation API/types、可续传 SSE controller、服务端顺序消息时间线、typed tool/approval/error cards、context drawer、Agent integration tests 与移动端会话抽屉已经落地；“动态研究图谱”会话索引、Agent 新建入口、安全连接诊断、有限动效与 reduced-motion/mobile 降级也已关闭视觉检查点。
 - 🔜 **M16-C Research Task workspace 未完成**：任务页 feature 拆分、坐标脊柱式 stage rail、Plan/Workflow、索引化 ResearchArtifacts、Evidence 关系连接、编辑式 Comparison、安静的 Report V3 阅读面与 task-flow/reduced-motion tests 仍待实现；工作页面保持 A 强度，不运行常驻 WebGL。
 - 🔜 **M16-D Welcome and completion 未完成**：route-split `/welcome` WebGL/Canvas 四章节展示、语义化/静态 fallback、全局 motion、responsive/accessibility/performance polish、跨路由视觉统一、obsolete route/component cleanup 与全量回归仍待实现。
 
@@ -441,6 +441,15 @@ npm.cmd run build
 - 完成门禁覆盖：新建与恢复会话、sequence 去重与续传、分页持久消息对账、typed tool/approval audit presentation、非乐观审批恢复、canonical task/evidence links、archived/failed/waiting-user states，以及移动端 overlay drawer；侧栏/上下文抽屉不参与消息时间线列宽计算，并保留 focus/overflow guard。
 - `docs/context/MO_Frontend.md` 仍是根工作区中被 `docs/` ignore 的用户本地镜像且未被 Git 跟踪；本检查点没有复制、修改或 force-add 该文件，只更新已跟踪的 `MO_DevPlan.md`。
 - **范围边界**：M16-B 仅关闭 Agent workspace。M16-C ResearchArtifacts/Report V3 UI 与 M16-D `/welcome` WebGL/最终视觉和清理仍为 pending，未标记完成。
+
+#### M16-B 动态研究图谱视觉检查点（2026-07-14）
+
+- 会话列表保留真实持久化分页/归档行为，并增加 `C-01` 展示索引、active route、消息活动量、线稿 loading、empty 与安全连接诊断；展示序号不进入 API/cache/persistence。
+- 连接诊断区分未配置、服务不可达和 typed API error，只使用安全恢复字段，不展示 base URL 值、raw detail、stack、token 或绝对路径。
+- `/agent/new` 已改为白灰场、钴蓝结构线、非对称编辑标题、编号 prompt slices 与线稿到填充的有限动效；装饰 SVG 全部 `aria-hidden`/non-interactive，工作区不运行 WebGL。
+- 安卓/窄屏采用功能优先降级：保留核心导航、会话 drawer、建议项和 composer，减少导航标签与视觉密度；桌面端为主要视觉验收面。
+- fresh 前端门禁：64 contract tests + 265 Vitest tests，共 329 tests passed；TypeScript、ESLint 退出码 0；Vite 8.0.16 production build 成功转换 2787 modules。
+- QA 截图：`docs/superpowers/qa/m16-b-agent-atlas-desktop.png` 与 `m16-b-agent-atlas-mobile.png`。M16-C/D 仍为未完成状态。
 
 ## 3. 依赖关系图
 

@@ -131,3 +131,12 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - reduced-motion 与 Canvas/WebGL fallback 可用。
 - `npm run test`、typecheck、`npm run lint`、`npm run build` 通过。
 - 浏览器 QA 至少覆盖 Agent 新建、会话恢复/列表、服务未连接、Task 关键阶段和 `/welcome` fallback。
+
+## 9. M16-B 已交付视觉组件（2026-07-14）
+
+- `connectionPresentation.ts`：纯函数分类配置缺失、transport offline 与 typed API error；只输出安全、可操作文案。
+- `ConversationSidebar`：`.mo-conversation-*` 坐标脊柱、展示索引、active fill、activity metadata、线稿 skeleton、连接诊断与原有分页/归档行为。
+- `AgentAtlasField`：非交互 SVG 研究图谱背景，使用有限 stroke-draw/wash 动效，不承载业务信息。
+- `AgentNewView`：`.mo-agent-entry-*` 非对称标题、`.mo-prompt-slice` 编号研究切片与 composer focus line。
+- 全局 reduced-motion 继续把动效压缩到近似静态；窄屏按功能优先降级，桌面端承担完整 B 强度构图。
+- M16-C 继续负责 A 强度 Research Task 工作台；M16-D 继续负责 `/welcome` WebGL/Canvas 与跨路由最终统一。

@@ -73,6 +73,21 @@ describe('GlobalShell', () => {
     expect(styles).toContain('--mo-clip-cut-sm:')
     expect(styles).toContain('--mo-clip-cut-lg:')
   })
+
+  it('provides compact mobile labels without changing canonical destinations', () => {
+    render(
+      <MemoryRouter>
+        <GlobalShell />
+      </MemoryRouter>,
+    )
+
+    const tasks = screen.getByRole('link', { name: '研究任务' })
+    expect(tasks.querySelector('.mo-nav-long')).toHaveTextContent('研究任务')
+    expect(tasks.querySelector('.mo-nav-short')).toHaveTextContent('任务')
+    expect(styles).toContain('overflow-x: hidden')
+    expect(styles).toContain('max-width: 100%')
+    expect(styles).not.toContain('overflow-x: clip')
+  })
 })
 
 describe('route boundaries', () => {
