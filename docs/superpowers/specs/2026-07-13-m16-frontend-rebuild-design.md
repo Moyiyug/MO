@@ -103,7 +103,7 @@ The rail reflects backend state and resource availability. It never marks an una
 
 ## 5. Visual System
 
-The visual concept is **Research Blueprint × Dynamic Editorial Composition**. It adopts visual grammar from the supplied references—contrast, linework, asymmetry, layered planes, and kinetic type—without copying characters, logos, branded fonts, or copyrighted assets.
+The visual concept is **Dynamic Research Atlas / 动态研究图谱**. It adopts visual grammar from the supplied references—high-key white and pale-gray fields, cobalt structural lines, sparse ink-black transitions, coordinate marks, numbered joints, scanned texture, asymmetric editorial type, and line-to-fill motion—without copying characters, logos, branded fonts, or copyrighted assets. The detailed M16-B/C/D visual contract is defined in `2026-07-14-m16-dynamic-research-atlas-design.md`.
 
 Core tokens and rules:
 
@@ -305,8 +305,8 @@ M16 is too broad for one safe implementation plan. Execution is divided into fou
 
 1. **M16-A — Route and design foundations:** typed paths/loaders, object router, GlobalShell, layouts, redirects, base visual tokens, and route tests.
 2. **M16-B — Agent workspace:** conversation APIs/types, SSE controller, two-column conversation UI, tool/approval cards, context drawer, and Agent integration tests.
-3. **M16-C — Research Task workspace:** task route migration, stage rail, Plan/Workflow decomposition, Artifacts/Evidence/Comparison/Report V3, and task-flow tests.
-4. **M16-D — Welcome and completion:** `/welcome` WebGL, entry-state motion, responsive/accessibility polish, removal of obsolete routes and pathname modes, and full regression.
+3. **M16-C — Research Task workspace:** task route migration, coordinate-spine stage rail, Plan/Workflow decomposition, indexed Artifacts, claim/evidence connectors, editorial Comparison, quiet Report V3 reading surfaces, and task-flow/reduced-motion tests. It uses A intensity and contains no persistent WebGL.
+4. **M16-D — Welcome and completion:** route-split `/welcome` WebGL/Canvas storytelling with semantic/static fallback, shared entry and route motion, responsive/accessibility/performance polish, cross-route visual harmonization, removal of obsolete routes and pathname modes, and full regression.
 
 Each subproject receives its own TDD implementation plan and completion checkpoint. Later subprojects consume the stable interfaces produced by earlier ones; they do not redefine routing, state ownership, or API contracts.
 

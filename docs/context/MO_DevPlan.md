@@ -366,12 +366,12 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 
 目标：形成 Agent 与 Research Tasks 两个平行工作台，消除 pathname 多路复用和巨型路由页，并接入科研产物/报告 V3。
 
-分阶段状态（2026-07-13）：
+分阶段状态（2026-07-14）：
 
 - ✅ **M16-A Route and design foundations 已完成**：集中式 typed path builders、覆盖全部 `TaskStatus` 的 canonical route mapping、`createBrowserRouter` 对象路由、Global/Agent/Task layouts、独立 error boundaries、旧书签 redirects 与基础路由测试已经落地。
-- ✅ **M16-B Agent workspace 已完成**：conversation API/types、可续传 SSE controller、服务端顺序消息时间线、typed tool/approval/error cards、context drawer、Agent integration tests 与移动端会话抽屉已经落地。
-- 🔜 **M16-C Research Task workspace 未完成**：任务页 feature 拆分、stage rail、Plan/Workflow、ResearchArtifacts/Evidence/Comparison/Report V3 UI 与 task-flow tests 仍待实现。
-- 🔜 **M16-D Welcome and completion 未完成**：`/welcome` WebGL、motion、responsive/accessibility polish、obsolete route/component cleanup 与全量回归仍待实现。
+- 🚧 **M16-B Agent workspace 功能完成、视觉收尾进行中**：conversation API/types、可续传 SSE controller、服务端顺序消息时间线、typed tool/approval/error cards、context drawer、Agent integration tests 与移动端会话抽屉已经落地；按“动态研究图谱”方案重做会话索引、Agent 新建入口、连接诊断与动效层级后关闭视觉检查点。
+- 🔜 **M16-C Research Task workspace 未完成**：任务页 feature 拆分、坐标脊柱式 stage rail、Plan/Workflow、索引化 ResearchArtifacts、Evidence 关系连接、编辑式 Comparison、安静的 Report V3 阅读面与 task-flow/reduced-motion tests 仍待实现；工作页面保持 A 强度，不运行常驻 WebGL。
+- 🔜 **M16-D Welcome and completion 未完成**：route-split `/welcome` WebGL/Canvas 四章节展示、语义化/静态 fallback、全局 motion、responsive/accessibility/performance polish、跨路由视觉统一、obsolete route/component cleanup 与全量回归仍待实现。
 
 任务：
 
@@ -382,6 +382,7 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 5. 实现 ResearchArtifacts 和 Report V3 version/quality/targeted-regeneration 体验。
 6. 保持 TanStack Query/Zustand 边界，补 route/status mapping 单测与关键 UI integration tests。
 7. 逐路由迁移并验证深链、刷新、前进后退、loading/error/empty/waiting_user 和响应式布局。
+8. 统一采用“动态研究图谱”视觉语法：白灰阅读面、钴蓝结构线、坐标/编号系统、有限黑色转场与线稿到填充的状态动效；B 强度仅用于欢迎、入口、空态和短转场。
 
 验收：
 

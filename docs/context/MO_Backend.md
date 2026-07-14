@@ -156,6 +156,8 @@ Agent conversation:
 
 M14 research artifact/report API 已在上表固化为 typed routes；不得复用一个无类型的 generic action endpoint。Agent tools 是内部 service contract，不暴露“任意 tool 名 + 任意 JSON”公共执行接口。
 
+M16 前端展示契约补充（2026-07-14）：会话列表已经由 `GET /conversations` 提供持久化分页数据，不是前端占位功能。前端可以根据客户端配置状态、网络不可达和 typed API error 呈现不同的连接诊断，但不得把 transport error 推断为会话不存在、已归档或任务失败。诊断文案只使用安全错误码、`next_action` 和脱敏摘要，不显示 base URL 值、绝对路径、stack、token 或 raw response。`C-01` 等视觉序号仅为前端当前分页的展示索引，不进入 API、持久模型、幂等键或 cache key。
+
 ## 5. 数据与状态
 
 主业务 SQLite 表：
@@ -255,6 +257,7 @@ ConversationService
 - Tool call 保存 skill/version/tool/version、sanitized arguments、result summary、evidence_ids、latency、approval 和 error code。
 - Agent assistant claim 仍遵守 R-003；纯导航/澄清性文本可不创建研究 claim，但不得伪造事实。
 - Agent 只通过服务层创建/推进固定任务；PlanMode 与任务 graph 继续是任务执行真相源。
+- M16 的 Canvas/WebGL、坐标线和动效均为纯展示层，不得改变 conversation/task 状态、代替 SSE/API 确认，或根据动画完成时机乐观推进审批与工作流。
 
 M15 当前实现补充：`ConversationService -> AgentTurnRuntime -> SkillCatalog ->
 AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。5 个 skill 与 18 个
