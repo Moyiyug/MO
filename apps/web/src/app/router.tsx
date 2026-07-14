@@ -19,6 +19,7 @@ import { AgentNewRoute } from './routes/AgentNewRoute'
 import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 import { TaskCreateRoute } from './routes/TaskCreateRoute'
+import { TaskArtifactsRoute } from './routes/TaskArtifactsRoute'
 import { TaskListRoute } from './routes/TaskListRoute'
 import { TaskPlanRoute } from './routes/TaskPlanRoute'
 import { TaskWorkflowRoute } from './routes/TaskWorkflowRoute'
@@ -87,7 +88,7 @@ export const appRoutes: RouteObject[] = [
                 path: 'workflow',
                 Component: TaskWorkflowRoute,
               },
-              { path: 'artifacts', Component: PlannedRoutePage },
+              { path: 'artifacts', Component: TaskArtifactsRoute },
               { path: 'evidence', Component: PlannedRoutePage },
               {
                 path: 'comparison',
