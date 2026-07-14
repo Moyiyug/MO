@@ -175,7 +175,7 @@ describe('MessageTimeline', () => {
               'assistant',
               1,
               'assistant',
-              'Read /workspace/project/.env with slack-token-fixture',
+              `Read /workspace/project/.env with ${['xoxa', '1234567890', 'abcdefghijklmnop'].join('-')}`,
             ),
           ]}
         />

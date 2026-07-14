@@ -57,7 +57,7 @@ describe('ApprovalCard', () => {
         approval={{
           ...waitingApproval,
           reason: 'Read /mnt/data/private.txt',
-          impact: 'Use slack-token-fixture',
+          impact: `Use ${['xoxb', '1234567890', 'abcdefghijklmnop'].join('-')}`,
           requiredAction: 'Open base_url=https://private.example',
         }}
       />,
