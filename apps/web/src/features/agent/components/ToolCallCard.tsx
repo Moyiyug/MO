@@ -18,6 +18,7 @@ const TOOL_CARD_STATUS_LABEL: Record<ToolCardStatus, string> = {
 
 const TECHNICAL_METADATA_LABELS: Record<string, string> = {
   call_seq: 'call_seq',
+  skill_id: 'skill_id',
   skill_version: 'skill_version',
   tool_version: 'tool_version',
   latency_ms: 'latency_ms',

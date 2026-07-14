@@ -21,6 +21,7 @@ const GITHUB_TOKEN = /\b(?:ghp_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,})\b/i
 const SLACK_TOKEN = /\bxox[aboprs]-[a-z0-9-]{10,}\b/i
 const AWS_ACCESS_KEY = /\bAKIA[0-9A-Z]{16}\b/
 const JWT_TOKEN = /\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b/i
+const URL_USERINFO = /https?:\/\/[^/\s@]+@[^\s"'`]+/i
 const SAFE_CREDENTIAL_SENTINEL = /^(?:missing|unavailable|not\s+configured|redacted|none|null|absent)$/i
 const STACK_TRACE = /traceback\s*\(most recent call last\)|\bat\s+[^\n]+\([^\n]+:\d+:\d+\)/i
 const MAX_METADATA_DEPTH = 5
@@ -170,6 +171,7 @@ export function isSensitiveDisplayText(value: string): boolean {
     SLACK_TOKEN.test(value) ||
     AWS_ACCESS_KEY.test(value) ||
     JWT_TOKEN.test(value) ||
+    URL_USERINFO.test(value) ||
     STACK_TRACE.test(value)
   )
 }
@@ -220,19 +222,32 @@ export interface ToolPresentation {
   technicalMetadata: Record<string, string | number | null>
 }
 
+export function getToolLabel(toolName: string): string {
+  const group = toolName.split('.', 1)[0]
+  return TOOL_LABELS[toolName] ?? GROUP_FALLBACKS[group]?.label ?? '处理研究请求'
+}
+
+export function getToolStatusSummary(
+  toolName: string,
+  status: ToolCallStatus,
+): string {
+  if (status === 'completed') return '这项受控研究能力已完成。'
+  if (status === 'failed') return '这项受控研究能力未能完成。'
+  if (status === 'rejected') return '这项受控研究能力已被拒绝。'
+  const group = toolName.split('.', 1)[0]
+  return (
+    GROUP_FALLBACKS[group]?.summary ??
+    'Agent 正在调用一项受控研究能力。'
+  )
+}
+
 export function getToolPresentation(call: AgentToolCall): ToolPresentation {
-  const group = call.tool_name.split('.', 1)[0]
-  const knownGroup = GROUP_FALLBACKS[group]
-  const fallback = knownGroup ?? {
-    label: '处理研究请求',
-    summary: 'Agent 正在调用一项受控研究能力。',
-  }
   const resultSummary = safeResultString(call.result_summary, 'summary')
 
   return {
-    label: TOOL_LABELS[call.tool_name] ?? fallback.label,
+    label: getToolLabel(call.tool_name),
     statusLabel: TOOL_STATUS_LABEL[call.status],
-    summary: resultSummary ?? fallback.summary,
+    summary: resultSummary ?? getToolStatusSummary(call.tool_name, call.status),
     nextAction: safeResultString(call.result_summary, 'next_action'),
     technicalMetadata: {
       call_seq: call.call_seq,

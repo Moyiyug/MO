@@ -430,11 +430,11 @@ npm.cmd run build
 
 验证证据：
 
-- `npm.cmd run test`：7 个 contract suites 中 64 个 contract tests 通过；26 个 Vitest files 中 254 个 tests 通过；合计 318 个测试，0 failed、0 skipped。
+- `npm.cmd run test`：7 个 contract suites 中 64 个 contract tests 通过；26 个 Vitest files 中 257 个 tests 通过；合计 321 个测试，0 failed、0 skipped。
 - `npm.cmd exec -- tsc -b --pretty false`：退出码 0。
 - `npm.cmd run lint`：退出码 0，0 errors/warnings。
 - `npm.cmd run build`：退出码 0，Vite 8.0.16 成功转换 2785 modules。
-- 后端 Agent focused 回归（conversation API/runtime/service）：19 passed；覆盖 typed audit read projection、审批风险、失败恢复语义与 SSE failure envelope。
+- 后端全量回归：529 passed、3 skipped；最终 Agent focused 回归（conversation API、真实 task bridge、tool sanitizer）：26 passed，覆盖 typed audit read projection、审批风险、失败恢复语义、真实工具摘要/下一步与 SSE failure envelope。
 - production/test 分层安全审计确认：Agent production code 无 `dangerouslySetInnerHTML`、无 unrestricted `/api/tools` endpoint、无 `Repository`/`Adapter` coupling；`token/path/base_url/stack` 等 production 命中仅存在于脱敏规则与安全展示调用，tests 中的命中均为验证不泄漏的对抗性 fixtures。原始 tool arguments、secret、绝对路径和 stack 不作为业务展示内容。
 - active router 已将 `/agent/new` 与 `/agent/:conversationId` 挂载到真实 Agent views；Agent 路由不再使用 `PlannedRoutePage`，Agent workspace 不渲染 Task `WorkflowPage`/workflow graph。Agent 生成的 task/evidence action 使用集中式 `routePaths.tasks.*`；`PlannedRoutePage` 仅保留在 M16-C/D 或其他未交付路由。
 - 完成门禁覆盖：新建与恢复会话、sequence 去重与续传、分页持久消息对账、typed tool/approval audit presentation、非乐观审批恢复、canonical task/evidence links、archived/failed/waiting-user states，以及移动端 overlay drawer；侧栏/上下文抽屉不参与消息时间线列宽计算，并保留 focus/overflow guard。

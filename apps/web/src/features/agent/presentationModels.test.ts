@@ -10,6 +10,7 @@ import {
   approvalCardFromWaitingEvent,
   toolCardFromAgentToolCall,
   toolCardFromMessage,
+  toolCardFromPresentation,
 } from './presentationModels'
 
 function waitingEvent(
@@ -135,5 +136,34 @@ describe('Agent presentation models', () => {
       taskId: 'task-1',
       evidenceIds: ['evidence-1'],
     })
+  })
+
+  it('uses the typed persisted projection without parsing raw JSON or reverting completed tools to processing copy', () => {
+    const model = toolCardFromPresentation({
+      tool_call_id: 'call-2',
+      skill_id: 'evidence-qa',
+      skill_version: '1',
+      tool_name: 'research_read.list_evidence',
+      tool_version: '1',
+      status: 'completed',
+      summary: '已读取 3 条可追溯证据。',
+      next_action: '审阅证据并决定是否生成报告。',
+      task_id: 'task-1',
+      evidence_ids: ['evidence-1'],
+      latency_ms: 12,
+      error_code: null,
+    })
+
+    expect(model).toMatchObject({
+      label: '读取研究证据',
+      status: 'completed',
+      summary: '已读取 3 条可追溯证据。',
+      nextAction: '审阅证据并决定是否生成报告。',
+      technicalMetadata: {
+        skill_id: 'evidence-qa',
+        skill_version: '1',
+      },
+    })
+    expect(model.summary).not.toContain('正在')
   })
 })

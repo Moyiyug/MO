@@ -570,6 +570,7 @@ describe('AgentConversationView', () => {
           tool_call_id: 'tool-call-typed', skill_id: 'task-workflow', skill_version: '1',
           tool_name: 'task_manage.create_task', tool_version: '1', status: 'completed',
           task_id: 'task-1', evidence_ids: ['evidence-1'], latency_ms: 12, error_code: null,
+          summary: '已创建处于计划阶段的研究任务。', next_action: '审阅并批准计划。',
         },
       }],
       next_cursor: null,
@@ -577,6 +578,9 @@ describe('AgentConversationView', () => {
     renderView()
 
     expect(await screen.findByRole('article', { name: '工具操作：创建研究任务' })).toBeInTheDocument()
+    expect(screen.getByText('已创建处于计划阶段的研究任务。')).toBeInTheDocument()
+    expect(screen.getByText('下一步：审阅并批准计划。')).toBeInTheDocument()
+    expect(screen.getByText('task-workflow')).toBeInTheDocument()
     expect(screen.getByText('已完成')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('must-not-render')
   })

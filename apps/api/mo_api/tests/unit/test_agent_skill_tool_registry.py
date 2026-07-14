@@ -208,6 +208,65 @@ def test_tool_summary_redacts_secrets_paths_and_tracebacks() -> None:
     assert "[redacted]" in rendered
 
 
+def test_tool_summary_preserves_public_urls_while_redacting_inline_credentials_and_paths() -> None:
+    from mo_api.agents.tools.registry import sanitize_summary
+
+    value = {
+        "source_url": "https://example.org/papers/42?view=summary",
+        "documentation_url": "https://example.org/docs/file:spec",
+        "message": (
+            "token=must-not-leak; "
+            r"open D:\private\result.json and /srv/mo/private.json; "
+            "credential sk-proj-abcdefghijk; "
+            "cloud AKIA1234567890ABCDEF; "
+            "session eyJheader.eyJpayload.signature; "
+            r"network \\server\share\private.txt"
+        ),
+    }
+
+    sanitized = sanitize_summary(value)
+    rendered = str(sanitized)
+
+    assert sanitized["source_url"] == "https://example.org/papers/42?view=summary"
+    assert sanitized["documentation_url"] == "https://example.org/docs/file:spec"
+    assert "must-not-leak" not in rendered
+    assert "private" not in rendered
+    assert "sk-proj-abcdefghijk" not in rendered
+    assert "AKIA1234567890ABCDEF" not in rendered
+    assert "eyJheader.eyJpayload.signature" not in rendered
+    assert "server" not in rendered
+    assert "share" not in rendered
+    assert rendered.count("[redacted]") >= 7
+
+
+@pytest.mark.parametrize(
+    "unsafe_text",
+    [
+        r"open \\server\share\private.txt",
+        "credential=supersecret",
+        "https://user:pass@example.org/private/report",
+        "https://user@example.org/private/report",
+        "https://user%3Apass@example.org/private/report",
+        "file:///etc/passwd",
+        "file://server/share/private.txt",
+        "//server/share/private.txt",
+    ],
+)
+def test_tool_summary_redacts_each_network_path_and_credential_bypass(
+    unsafe_text: str,
+) -> None:
+    from mo_api.agents.tools.registry import sanitize_summary
+
+    sanitized = sanitize_summary(unsafe_text)
+
+    assert sanitized == "[redacted]" or "[redacted]" in sanitized
+    assert "supersecret" not in sanitized
+    assert "user:pass" not in sanitized
+    assert "user%3Apass" not in sanitized
+    assert "server" not in sanitized
+    assert "passwd" not in sanitized
+
+
 def test_agent_tool_modules_do_not_import_forbidden_boundaries() -> None:
     tool_root = Path(__file__).parents[2] / "agents" / "tools"
     forbidden = {"mo_api.storage", "mo_api.adapters", "subprocess"}

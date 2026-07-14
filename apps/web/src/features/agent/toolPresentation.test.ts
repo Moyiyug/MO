@@ -109,6 +109,8 @@ describe('toolPresentation', () => {
     'slack-token-fixture',
     'AKIAIOSFODNN7EXAMPLE',
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+    'https://user@example.org/private/report',
+    'https://user%3Apass@example.org/private/report',
     'Traceback (most recent call last): File private.py',
   ])('detects unsafe display text: %s', (value) => {
     expect(isSensitiveDisplayText(value)).toBe(true)
@@ -149,7 +151,7 @@ describe('toolPresentation', () => {
     )
 
     expect(presentation.label).toBe('处理研究请求')
-    expect(presentation.summary).toBe('Agent 正在调用一项受控研究能力。')
+    expect(presentation.summary).toBe('这项受控研究能力已完成。')
     expect(JSON.stringify(presentation)).not.toContain('do-not-render')
     expect(JSON.stringify(presentation)).not.toContain('private prompt')
     expect(JSON.stringify(presentation)).not.toContain(
@@ -190,9 +192,7 @@ describe('toolPresentation', () => {
       }),
     )
 
-    expect(presentation.summary).toBe(
-      'Agent 正在通过受控任务能力处理请求。',
-    )
+    expect(presentation.summary).toBe('这项受控研究能力已完成。')
     expect(presentation.nextAction).toBeNull()
     expect(JSON.stringify(presentation)).not.toContain('Users')
     expect(JSON.stringify(presentation)).not.toContain('private.example')

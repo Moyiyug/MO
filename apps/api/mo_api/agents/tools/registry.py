@@ -15,13 +15,32 @@ _SENSITIVE_KEYS = {
     "apikey",
     "authorization",
     "base_url",
+    "credential",
     "key",
     "password",
     "path",
     "secret",
     "token",
 }
-_WINDOWS_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
+_WINDOWS_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'\"]+")
+_UNC_PATH = re.compile(r"\\\\[^\\\s]+\\[^\s'\"]+")
+_FILE_URI = re.compile(r"\bfile:/+[^\s'\"]+", re.IGNORECASE)
+_FORWARD_UNC_PATH = re.compile(r"(?<![:/])//[^/\s]+/[^\s'\"]+")
+_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/(?!/)[^\s'\"]+")
+_CREDENTIAL = re.compile(
+    r"\b(?:bearer\s+[^\s,;]+|(?:credential|api[_ -]?key|token|secret|password|"
+    r"authorization|auth|base[_ -]?url)\s*[:=]\s*[^\s,;]+)",
+    re.IGNORECASE,
+)
+_URL_USERINFO = re.compile(
+    r"https?://[^/\s@]+@[^\s'\"]+",
+    re.IGNORECASE,
+)
+_KNOWN_TOKEN = re.compile(
+    r"\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|"
+    r"github_pat_[A-Za-z0-9_]{20,}|xox[aboprs]-[A-Za-z0-9-]{10,}|"
+    r"AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b"
+)
 _TRACEBACK = re.compile(r"Traceback \(most recent call last\):.*", re.DOTALL)
 
 
@@ -37,7 +56,14 @@ def sanitize_summary(value: Any, *, max_chars: int = 1000) -> Any:
             return [clean(entry) for entry in item]
         if isinstance(item, str):
             text = _TRACEBACK.sub("[redacted]", item)
+            text = _URL_USERINFO.sub("[redacted]", text)
+            text = _FILE_URI.sub("[redacted]", text)
             text = _WINDOWS_PATH.sub("[redacted]", text)
+            text = _UNC_PATH.sub("[redacted]", text)
+            text = _FORWARD_UNC_PATH.sub("[redacted]", text)
+            text = _UNIX_PATH.sub("[redacted]", text)
+            text = _CREDENTIAL.sub("[redacted]", text)
+            text = _KNOWN_TOKEN.sub("[redacted]", text)
             return text[:max_chars]
         if isinstance(item, (int, float, bool)) or item is None:
             return item

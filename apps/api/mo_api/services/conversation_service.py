@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
+from ..agents.tools.registry import sanitize_summary
 from ..models.agent import (
     AgentApprovalPresentation,
     AgentToolCallPresentation,
@@ -26,6 +27,45 @@ from ..models.agent import (
 )
 from ..storage.agent_repository import AgentRepository
 from .agent_failure_presentation import failure_presentation
+
+
+_TOOL_STATUS_SUMMARIES = {
+    "completed": "This controlled research action completed.",
+    "failed": "This controlled research action could not be completed.",
+    "rejected": "This controlled research action was rejected.",
+    "waiting_user": "This controlled research action is waiting for confirmation.",
+    "running": "This controlled research action is in progress.",
+    "proposed": "This controlled research action is ready to start.",
+}
+
+
+def _safe_projection_text(value: Any, *, fallback: str | None) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return fallback
+    sanitized = sanitize_summary(value.strip(), max_chars=240)
+    if not isinstance(sanitized, str) or "[redacted]" in sanitized.lower():
+        return fallback
+    return sanitized
+
+
+def _tool_result_presentation(call) -> tuple[str, str | None]:
+    """Project only explicitly allowed result fields into a safe read model."""
+
+    result = call.result_summary if isinstance(call.result_summary, dict) else {}
+    data = result.get("data")
+    error = result.get("error")
+    summary_candidate = data.get("summary") if isinstance(data, dict) else None
+    next_action_candidate = result.get("next_action")
+
+    if call.status.value in {"failed", "rejected"} and isinstance(error, dict):
+        summary_candidate = error.get("message")
+        next_action_candidate = error.get("resolution")
+
+    fallback = _TOOL_STATUS_SUMMARIES[call.status.value]
+    summary = _safe_projection_text(summary_candidate, fallback=fallback)
+    next_action = _safe_projection_text(next_action_candidate, fallback=None)
+    assert summary is not None
+    return summary, next_action
 
 
 class TurnRuntime(Protocol):
@@ -124,6 +164,7 @@ class ConversationService:
                     projected.append(message)
                     continue
                 call = repository.get_tool_call(message.tool_call_id)
+                summary, next_action = _tool_result_presentation(call)
                 projected.append(
                     message.model_copy(
                         update={
@@ -139,6 +180,8 @@ class ConversationService:
                                 evidence_ids=list(call.evidence_ids),
                                 latency_ms=call.latency_ms,
                                 error_code=call.error_code,
+                                summary=summary,
+                                next_action=next_action,
                             ),
                         }
                     )

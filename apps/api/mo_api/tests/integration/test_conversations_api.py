@@ -164,10 +164,14 @@ async def test_conversation_reads_expose_only_typed_audit_presentations(
             call.id,
             result=AgentToolResult(
                 ok=True,
-                data={"secret": "must-not-leak"},
+                data={
+                    "summary": "Created a planning task with a traceable audit record.",
+                    "secret": "must-not-leak",
+                    "unknown_detail": "must-not-project",
+                },
                 task_id="task-1",
                 evidence_ids=["evidence-1"],
-                next_action="review_plan",
+                next_action="Review the plan before approval.",
             ),
         )
         repository.append_message(
@@ -197,11 +201,81 @@ async def test_conversation_reads_expose_only_typed_audit_presentations(
         "evidence_ids": ["evidence-1"],
         "latency_ms": None,
         "error_code": None,
+        "summary": "Created a planning task with a traceable audit record.",
+        "next_action": "Review the plan before approval.",
     }
     serialized = response.text.lower()
     assert "must-not-leak" not in serialized
+    assert "must-not-project" not in serialized
     assert '"arguments"' not in serialized
     assert '"result_summary"' not in serialized
+
+
+@pytest.mark.asyncio
+async def test_tool_read_projection_replaces_unsafe_summary_and_next_action(
+    client, conversation_service_override, engine
+) -> None:
+    created = await client.post("/api/conversations", json={})
+    conversation_id = created.json()["id"]
+
+    with Session(engine) as session:
+        repository = AgentRepository(session)
+        accepted = repository.accept_user_message(
+            conversation_id, content="run research", idempotency_key="message-unsafe"
+        )
+        unsafe_results = [
+            (r"Open \\server\share\result.json", r"Open D:\private\result.json"),
+            ("https://user:pass@example.org/private", "credential=supersecret"),
+            ("file:///etc/passwd", "//server/share/private.txt"),
+        ]
+        for index, (summary, next_action) in enumerate(unsafe_results, start=1):
+            call = repository.record_tool_call(
+                turn_id=accepted.turn.id,
+                skill_id="task-workflow",
+                skill_version="1",
+                tool_name="task_manage.create_task",
+                tool_version="1",
+                arguments={},
+                idempotency_key=f"tool-unsafe-{index}",
+            )
+            repository.complete_tool_call(
+                call.id,
+                result=AgentToolResult(
+                    ok=True,
+                    data={"summary": summary},
+                    next_action=next_action,
+                ),
+            )
+            repository.append_message(
+                conversation_id,
+                role=MessageRole.TOOL,
+                content="raw result",
+                turn_id=accepted.turn.id,
+                tool_call_id=call.id,
+            )
+
+    response = await client.get(
+        f"/api/conversations/{conversation_id}/messages?limit=20"
+    )
+    assert response.status_code == 200
+    presentations = [
+        item["tool_presentation"]
+        for item in response.json()["items"]
+        if item["role"] == "tool"
+    ]
+    assert len(presentations) == 3
+    assert all(
+        item["summary"] == "This controlled research action completed."
+        for item in presentations
+    )
+    assert all(item["next_action"] is None for item in presentations)
+    serialized = response.text.lower()
+    assert "server" not in serialized
+    assert "share" not in serialized
+    assert "private" not in serialized
+    assert "supersecret" not in serialized
+    assert "user:pass" not in serialized
+    assert "passwd" not in serialized
 
 
 @pytest.mark.asyncio

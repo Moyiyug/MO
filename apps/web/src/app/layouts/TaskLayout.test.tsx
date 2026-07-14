@@ -130,6 +130,11 @@ describe('TaskLayout', () => {
     expect(screen.getByText('Workflow route content')).toBeInTheDocument()
     expect(screen.getByText('Outlet task: task/1 / EXECUTING')).toBeInTheDocument()
 
+    const taskLayout = screen
+      .getByRole('heading', { name: 'Compare research methods' })
+      .closest('header')?.parentElement
+    expect(taskLayout).not.toHaveClass('h-full', 'overflow-hidden')
+
     expect(TaskLayoutSource).not.toMatch(
       /\buseLocation\b|\bpathname\b|\.includes\(/,
     )

@@ -190,6 +190,8 @@ export interface AgentToolCallPresentation {
   evidence_ids: string[]
   latency_ms: number | null
   error_code: string | null
+  summary: string
+  next_action: string | null
 }
 
 export interface AgentApprovalPresentation {

@@ -12,10 +12,12 @@ from mo_api.agents.model_protocol import AgentModelTurn
 from mo_api.agents.runtime import AgentTurnRuntime
 from mo_api.agents.skills.catalog import build_skill_catalog
 from mo_api.agents.tools.domain_tools import build_agent_tool_registry
+from mo_api.agents.tools.contracts import AgentToolContext
 from mo_api.models.agent import (
     ApprovalDecision,
     ApprovalDecisionRequest,
     ConversationCreateRequest,
+    MessageRole,
     MessageCreateRequest,
 )
 from mo_api.models.model import ModelAssistantTurn, ModelToolCall
@@ -95,6 +97,86 @@ async def test_agent_created_task_remains_in_plan_mode(engine) -> None:
         tasks = TaskService(session).list_tasks()
     assert len(tasks) == 1
     assert tasks[0].status.value == "PLANNING"
+
+    tool_message = next(
+        message
+        for message in service.page_messages(conversation.id, limit=20).items
+        if message.role is MessageRole.TOOL
+    )
+    assert tool_message.tool_presentation is not None
+    assert tool_message.tool_presentation.summary == "A research task was created in PlanMode."
+    assert tool_message.tool_presentation.next_action == "Review the generated plan before approval."
+    serialized = tool_message.model_dump_json()
+    assert "Compare RAG systems" not in serialized
+    assert "PLANNING" not in serialized
+
+
+@pytest.mark.asyncio
+async def test_real_read_tool_persists_a_safe_business_presentation(engine) -> None:
+    with Session(engine) as session:
+        task = TaskService(session).create_task(
+            TaskCreateRequest(goal="Private read-tool goal", repo_urls=[])
+        )
+        repository = AgentRepository(session)
+        conversation = repository.create_conversation(title="Read task")
+        accepted = repository.accept_user_message(
+            conversation.id,
+            content="Read the task",
+            idempotency_key="read-message-1",
+        )
+        call = repository.record_tool_call(
+            turn_id=accepted.turn.id,
+            skill_id="task-workflow",
+            skill_version="1",
+            tool_name="task_manage.get_task",
+            tool_version="1",
+            arguments={"task_id": task.task_id, "token": "must-not-leak"},
+            idempotency_key="read-tool-1",
+        )
+        facade = AgentDomainServiceFacade(session=session, execution_service=None)
+        registry = build_agent_tool_registry(facade)
+        skill = build_skill_catalog().get("task-workflow", "1")
+        result = await registry.invoke(
+            skill_id=skill.id,
+            skill_version=skill.version,
+            allowed_tools=skill.allowed_tools,
+            tool_name=call.tool_name,
+            tool_version=call.tool_version,
+            context=AgentToolContext(
+                conversation_id=conversation.id,
+                turn_id=accepted.turn.id,
+                call_id=call.id,
+            ),
+            arguments=call.arguments,
+        )
+        repository.complete_tool_call(call.id, result=result)
+        repository.append_message(
+            conversation.id,
+            role=MessageRole.TOOL,
+            content="raw tool result",
+            turn_id=accepted.turn.id,
+            tool_call_id=call.id,
+            task_id=result.task_id,
+        )
+
+    service = ConversationService(engine=engine, runtime_factory=lambda _: None)  # type: ignore[arg-type]
+    tool_message = next(
+        message
+        for message in service.page_messages(conversation.id, limit=20).items
+        if message.role is MessageRole.TOOL
+    )
+    presentation = tool_message.tool_presentation
+    assert presentation is not None
+    assert presentation.summary == "The current research task was read."
+    assert presentation.next_action == "Review the task state and continue with its required action."
+    assert presentation.skill_id == "task-workflow"
+    assert presentation.skill_version == "1"
+    assert presentation.tool_name == "task_manage.get_task"
+    assert presentation.tool_version == "1"
+    serialized = tool_message.model_dump_json()
+    assert "Private read-tool goal" not in serialized
+    assert "must-not-leak" not in serialized
+    assert "PLANNING" not in serialized
 
 
 @pytest.mark.asyncio

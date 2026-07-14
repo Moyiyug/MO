@@ -8,7 +8,12 @@ import type {
   ToolCallStatus,
 } from '@/types/agent'
 
-import { getToolPresentation, safeBusinessText } from './toolPresentation'
+import {
+  getToolLabel,
+  getToolPresentation,
+  getToolStatusSummary,
+  safeBusinessText,
+} from './toolPresentation'
 
 export interface ApprovalCardModel {
   approvalId: string
@@ -75,30 +80,19 @@ export function toolCardFromMessage(
 export function toolCardFromPresentation(
   call: AgentToolCallPresentation,
 ): ToolCardModel {
-  const presentation = getToolPresentation({
-    ...call,
-    id: call.tool_call_id,
-    conversation_id: '',
-    turn_id: '',
-    call_seq: 0,
-    arguments: {},
-    input_fingerprint: '',
-    result_summary: {},
-    approval_id: null,
-    idempotency_key: '',
-    created_at: '',
-    updated_at: '',
-    completed_at: null,
-  })
   return {
     id: call.tool_call_id,
-    label: presentation.label,
+    label: getToolLabel(call.tool_name),
     status: call.status,
-    summary: presentation.summary,
-    nextAction: null,
+    summary: safeBusinessText(
+      call.summary,
+      getToolStatusSummary(call.tool_name, call.status),
+    ),
+    nextAction: safeBusinessText(call.next_action, '') || null,
     taskId: call.task_id,
     evidenceIds: [...call.evidence_ids],
     technicalMetadata: {
+      skill_id: safeBusinessText(call.skill_id, '—'),
       skill_version: safeBusinessText(call.skill_version, '—'),
       tool_version: safeBusinessText(call.tool_version, '—'),
       latency_ms: call.latency_ms,

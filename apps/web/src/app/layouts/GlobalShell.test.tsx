@@ -39,10 +39,17 @@ describe('GlobalShell', () => {
     )
     expect(screen.getByText('Welcome route content')).toBeInTheDocument()
     expect(document.querySelectorAll('main')).toHaveLength(1)
-    expect(screen.getByRole('main')).toHaveClass('min-h-0', 'min-w-0')
-    expect(screen.getByText('Welcome route content').closest('.mo-shell')).toHaveClass(
+    expect(screen.getByRole('main')).toHaveClass(
+      'min-h-0',
+      'min-w-0',
+      'overflow-y-auto',
+      'overflow-x-hidden',
+    )
+    const shell = screen.getByText('Welcome route content').closest('.mo-shell')
+    expect(shell).toHaveClass(
       'h-[100svh]', 'grid-rows-[auto_minmax(0,1fr)]',
     )
+    expect(shell).not.toHaveClass('overflow-hidden')
 
     const source = GlobalShell.toString()
     expect(source).not.toMatch(/\buseLocation\b|\bpathname\b/)

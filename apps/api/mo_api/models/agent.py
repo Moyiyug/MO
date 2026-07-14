@@ -138,6 +138,8 @@ class AgentToolCallPresentation(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
     latency_ms: int | None = None
     error_code: str | None = None
+    summary: str
+    next_action: str | None = None
 
 
 class AgentApprovalPresentation(BaseModel):
