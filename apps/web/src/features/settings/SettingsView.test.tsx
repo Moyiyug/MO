@@ -1,0 +1,81 @@
+import { render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useModelCapabilities } from '@/api/models'
+
+import { SettingsView } from './SettingsView'
+
+vi.mock('@/api/models', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/models')>()
+  return { ...actual, useModelCapabilities: vi.fn() }
+})
+
+const responseWithUnexpectedSecrets = {
+  profiles: [
+    {
+      id: 'reasoning-primary',
+      provider: 'openai-compatible',
+      model_name: 'Reasoning profile',
+      capabilities: { text: true, reasoning: true, vision: false, video: false, tool_calling: true, json_mode: true, long_context: true },
+      has_api_key: true,
+      default_temperature: 0.2,
+      api_key: 'sk-secret-value',
+      api_key_env: 'OPENAI_API_KEY',
+      base_url: 'https://secret.example.test/v1',
+      token: 'token-value',
+    },
+    {
+      id: 'vision-optional',
+      provider: 'vision-provider',
+      model_name: 'Vision profile',
+      capabilities: { text: true, reasoning: false, vision: true, video: false, tool_calling: false, json_mode: false, long_context: false },
+      has_api_key: false,
+      default_temperature: null,
+    },
+  ],
+  default_routes: { default: 'reasoning-primary', vision: 'vision-optional' },
+}
+
+describe('SettingsView', () => {
+  beforeEach(() => {
+    vi.mocked(useModelCapabilities).mockReturnValue({
+      data: responseWithUnexpectedSecrets,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never)
+  })
+
+  it('shows safe profile labels, capabilities, and configuration availability', () => {
+    render(<SettingsView />)
+
+    expect(screen.getByRole('heading', { name: 'Reasoning profile' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Vision profile' })).toBeInTheDocument()
+    expect(screen.getByText('推理')).toBeInTheDocument()
+    expect(screen.getByText('工具调用')).toBeInTheDocument()
+    expect(screen.getByText('视觉')).toBeInTheDocument()
+    expect(screen.getByText('已配置')).toBeInTheDocument()
+    expect(screen.getByText('待配置')).toBeInTheDocument()
+    expect(screen.getByText(/在后端环境中配置/)).toBeInTheDocument()
+  })
+
+  it('never renders secret-like response extras, environment names, base URLs, or token values', () => {
+    render(<SettingsView />)
+
+    expect(screen.queryByText(/sk-secret-value/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/OPENAI_API_KEY/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/secret\.example\.test/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/token-value/)).not.toBeInTheDocument()
+  })
+
+  it('labels conservative permission defaults as guidance rather than persisted settings', () => {
+    render(<SettingsView />)
+
+    expect(screen.getByText('权限默认值指南')).toBeInTheDocument()
+    expect(screen.getByText('指南，不是已保存设置')).toBeInTheDocument()
+    expect(screen.getByText(/默认关闭 Web 搜索/)).toBeInTheDocument()
+    expect(screen.getByText(/默认禁止安装依赖/)).toBeInTheDocument()
+    expect(screen.getByText(/服务端数据库/)).toBeInTheDocument()
+  })
+})

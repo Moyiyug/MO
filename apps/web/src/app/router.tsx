@@ -18,6 +18,7 @@ import { AgentConversationRoute } from './routes/AgentConversationRoute'
 import { AgentNewRoute } from './routes/AgentNewRoute'
 import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
+import { SettingsRoute } from './routes/SettingsRoute'
 import { TaskCreateRoute } from './routes/TaskCreateRoute'
 import { TaskArtifactsRoute } from './routes/TaskArtifactsRoute'
 import { TaskComparisonRoute } from './routes/TaskComparisonRoute'
@@ -149,7 +150,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: 'settings',
-        Component: PlannedRoutePage,
+        Component: SettingsRoute,
       },
       {
         path: '*',
