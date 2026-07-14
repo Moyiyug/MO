@@ -14,6 +14,12 @@ from mo_api.models.evidence import EvidenceItem
 from mo_api.models.report import REPORT_SECTION_KEYS
 from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.report_service import ReportService
+from mo_api.services.report_context import ReportContextService
+from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
+from mo_api.storage.report_v3_repository import (
+    GenerationOperationAmbiguous,
+    ResearchGenerationOperationRepository,
+)
 from mo_api.storage.repositories import TaskRepository
 from mo_api.storage.tables import TaskTable
 
@@ -64,6 +70,38 @@ async def test_generate_async_pending_warnings(engine) -> None:
         task = TaskRepository(session).get(task_id)
         assert task is not None
         assert task.status is TaskStatus.REVIEW_REQUIRED
+
+
+@pytest.mark.asyncio
+async def test_workflow_generation_does_not_repeat_ambiguous_paid_attempt(
+    engine,
+) -> None:
+    task_id = uuid.uuid4().hex
+    with Session(engine) as session:
+        _seed_reportable_task(session, task_id)
+        TaskRepository(session).update_status(task_id, TaskStatus.EXECUTING)
+        context = ReportContextService(session).build(task_id)
+        orchestration = ResearchReportOrchestrationService(
+            session, owner_id="previous-process"
+        )
+        operation_key = orchestration.operation_key(task_id, context)
+        ResearchGenerationOperationRepository(session).claim(
+            orchestration.new_operation(operation_key, task_id, context)
+        )
+        session.commit()
+
+    fake_gateway = MagicMock()
+    fake_gateway.select.return_value = MagicMock()
+    fake_gateway.complete = AsyncMock(return_value="must not be called")
+
+    with Session(engine) as session:
+        with pytest.raises(GenerationOperationAmbiguous):
+            await ReportService(
+                session,
+                gateway=fake_gateway,
+            ).generate_for_workflow(task_id)
+
+    fake_gateway.complete.assert_not_awaited()
 
 
 def test_evidence_to_label_mapping() -> None:

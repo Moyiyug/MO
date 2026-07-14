@@ -27,6 +27,7 @@ def _step(
     requires_approval: bool,
     expected_outputs: list[str],
     depends_on: list[str],
+    user_editable: bool = True,
 ) -> PlanStep:
     return PlanStep(
         id=step_id,
@@ -38,7 +39,7 @@ def _step(
         requires_approval=requires_approval,
         expected_outputs=expected_outputs,
         depends_on=depends_on,
-        user_editable=True,
+        user_editable=user_editable,
         status=PlanStepStatus.PENDING,
     )
 
@@ -196,6 +197,7 @@ def build_plan_from_state(state: MOState) -> Plan:
         risk_level=RiskLevel.MEDIUM,
         requires_approval=True,
         expected_outputs=["markdown_report"],
+        user_editable=False,
     )
 
     risk_summary = [

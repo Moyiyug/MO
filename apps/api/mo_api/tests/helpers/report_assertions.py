@@ -1,4 +1,4 @@
-"""深度研究报告通用断言工具（PRD F5 / F7 验收）。
+"""深度研究报告通用断言工具（PRD F-019 / F-020 验收）。
 
 使用方式：
     from mo_api.tests.helpers.report_assertions import assert_deep_research_reader

@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
 import { ExternalLink, GitBranch } from 'lucide-react'
 
+import { cn } from '@/lib/utils'
+
 interface SafeMarkdownProps {
   markdown: string
   className?: string
@@ -20,7 +22,28 @@ function headingIdFromChildren(children: ReactNode): string | undefined {
 /** Markdown 安全渲染 — 必须 rehype-sanitize，禁止原始 HTML。外部链接添加 target=_blank。Mermaid 代码块显示图表标签。 */
 export function SafeMarkdown({ markdown, className }: SafeMarkdownProps) {
   return (
-    <div className={className}>
+    <div
+      className={cn(
+        'prose max-w-none',
+        // MO 风格微调：标题
+        'prose-headings:tracking-tight prose-headings:font-semibold',
+        'prose-h1:text-2xl prose-h1:mt-8 prose-h1:mb-4',
+        'prose-h2:text-xl prose-h2:border-b prose-h2:border-border prose-h2:pb-1 prose-h2:mt-6 prose-h2:mb-3',
+        'prose-h3:text-lg prose-h3:mt-5 prose-h3:mb-2',
+        // 段落行高
+        'prose-p:leading-relaxed prose-p:my-2.5',
+        // 链接
+        'prose-a:text-primary prose-a:underline-offset-2',
+        // 表格
+        'prose-table:text-sm',
+        'prose-th:bg-muted/50 prose-th:font-semibold',
+        // 引用块
+        'prose-blockquote:border-l-blue-300 prose-blockquote:text-muted-foreground',
+        // 内联代码
+        'prose-code:bg-muted prose-code:rounded prose-code:px-1',
+        className,
+      )}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}

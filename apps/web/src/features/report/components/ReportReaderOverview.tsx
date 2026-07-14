@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { BookOpen, Database, FileText, ShieldAlert, TrendingUp } from 'lucide-react'
 
+import { routePaths } from '@/app/routePaths'
 import { ClaimLabel } from '@/components/common/ClaimLabel'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { MetricChip } from '@/components/common/visual'
@@ -39,6 +40,9 @@ export function ReportReaderOverview({
   pendingCount,
   weakClaimCount,
 }: ReportReaderOverviewProps) {
+  const reportPath = routePaths.tasks.section(taskId, 'report')
+  const artifactsPath = routePaths.tasks.section(taskId, 'artifacts')
+  const evidencePath = routePaths.tasks.section(taskId, 'evidence')
   const synthesis = report.research_synthesis
   const quality = report.research_quality
   const findings = report.key_findings ?? []
@@ -195,7 +199,7 @@ export function ReportReaderOverview({
           <h2 className="text-lg font-semibold">阅读入口</h2>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             <Link
-              to={`/tasks/${taskId}/report/full`}
+              to={reportPath}
               className="rounded-lg border bg-muted/25 p-4 transition-colors hover:border-blue-300 hover:bg-blue-50"
             >
               <BookOpen className="mb-2 h-4 w-4 text-blue-700" aria-hidden />
@@ -211,7 +215,7 @@ export function ReportReaderOverview({
                 {report.sections.slice(0, 6).map((section) => (
                   <Link
                     key={section.key}
-                    to={`/tasks/${taskId}/report/sections/${section.key}`}
+                    to={routePaths.tasks.reportSection(taskId, section.key)}
                     className="rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:border-blue-300 hover:text-blue-700"
                   >
                     {section.title}
@@ -220,7 +224,7 @@ export function ReportReaderOverview({
               </div>
             </div>
             <Link
-              to={`/tasks/${taskId}/report/data`}
+              to={artifactsPath}
               className="rounded-lg border bg-muted/25 p-4 transition-colors hover:border-blue-300 hover:bg-blue-50"
             >
               <Database className="mb-2 h-4 w-4 text-blue-700" aria-hidden />
@@ -230,7 +234,7 @@ export function ReportReaderOverview({
               </p>
             </Link>
             <Link
-              to={`/tasks/${taskId}/report/evidence`}
+              to={evidencePath}
               className="rounded-lg border bg-muted/25 p-4 transition-colors hover:border-blue-300 hover:bg-blue-50"
             >
               <ShieldAlert className="mb-2 h-4 w-4 text-amber-700" aria-hidden />

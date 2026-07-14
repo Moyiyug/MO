@@ -170,6 +170,9 @@ async def test_graph_direct_invoke(
     mock_gateway,
 ) -> None:
     task_id = "direct-graph"
+    _seed_task(engine, task_id)
+    with Session(engine) as session:
+        TaskRepository(session).update_status(task_id, TaskStatus.EXECUTING)
     config = {"configurable": {"thread_id": f"exec:{task_id}"}}
     state = {
         "task_id": task_id,

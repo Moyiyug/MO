@@ -1,4 +1,4 @@
-"""ResearchSynthesisService：聚合材料生成研究综合与质量评分（PRD F4 / F8）。
+"""ResearchSynthesisService：聚合材料生成研究综合与质量评分（PRD F-019 / F-020）。
 
 只综合已有材料，不创建新 evidence。失败时安全降级，不阻断报告生成。
 """
@@ -86,7 +86,7 @@ def build_research_synthesis_prompt(
     quality: ResearchQuality,
     evidence_digest: EvidenceDigest,
 ) -> str:
-    """构建研究综合 prompt（PRD F4）。"""
+    """构建研究综合 prompt（PRD F-019）。"""
     paperqa_answers = extract_seed_field(context.report_seeds, "paperqa_answers")
     web_report = extract_single_seed_field(context.report_seeds, "web_report")
     repo_cards = [card.model_dump(mode="json") for card in context.repo_cards]
@@ -147,7 +147,7 @@ evidence_digest:
 
 
 class ResearchSynthesisService:
-    """研究综合服务（PRD F4 / F8）。"""
+    """研究综合服务（PRD F-019 / F-020）。"""
 
     def __init__(self, gateway: ModelGateway) -> None:
         self.gateway = gateway
@@ -190,7 +190,7 @@ class ResearchSynthesisService:
         *,
         evidence_digest: EvidenceDigest,
     ) -> ResearchQuality:
-        """确定性规则评分，不依赖 LLM（PRD F8）。"""
+        """确定性规则评分，不依赖 LLM（PRD F-020）。"""
         paperqa_answers = (
             extract_seed_field(context.report_seeds, "paperqa_answers") or []
         )
@@ -333,7 +333,7 @@ def write_synthesis_seeds(
     quality: ResearchQuality,
     warnings: list[str],
 ) -> None:
-    """将 synthesis 和 quality 写入多个 section seeds（PRD F4）。"""
+    """将 synthesis 和 quality 写入多个 section seeds（PRD F-019）。"""
     service = ReportSeedService(session)
     payload = {
         "research_synthesis": synthesis.model_dump(mode="json"),

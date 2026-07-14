@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+import pytest_asyncio
+from sqlmodel import Session
+
+from mo_api.models.enums import TaskStatus
+from mo_api.models.report_v3 import RegenerateArtifactRequest, ReportSnapshotStatus
+from mo_api.models.research_artifact import ArtifactType
+from mo_api.services.report_v3_renderer import ReportNarrativeRenderer
+from mo_api.services.report_v3_compatibility import ReportV3CompatibilityMapper
+from mo_api.services.report_v3_regeneration import (
+    ReportV3Error,
+    ResearchReportRegenerationService,
+)
+from mo_api.services.research_quality import ReportQualityGate
+from mo_api.storage.report_v3_repository import (
+    ReportFeedbackRepository,
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
+from mo_api.storage.research_artifact_repository import ArtifactCandidate, ResearchArtifactRepository
+from mo_api.storage.repositories import EvidenceRepository, ReportRepository
+from mo_api.storage.tables import ReportQualityEvaluationTable, TaskTable
+
+from .test_research_artifacts_api import seeded_v3_task  # noqa: F401
+
+
+async def _artifact_versions(client, task_id: str) -> dict[str, int]:
+    response = await client.get(f"/api/tasks/{task_id}/artifacts")
+    assert response.status_code == 200
+    return {item["artifact_type"]: item["version"] for item in response.json()}
+
+
+def _set_status(engine, task_id: str, status: TaskStatus) -> None:
+    with Session(engine) as session:
+        row = session.get(TaskTable, task_id)
+        row.status = status.value
+        session.add(row)
+        session.commit()
+
+
+@pytest.mark.asyncio
+async def test_targeted_regeneration_only_versions_target(client, seeded_v3_task):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/artifacts/method_assessment/regenerate",
+        json={
+            "base_version": before["method_assessment"],
+            "feedback": "Separate evidence from maturity.",
+            "idempotency_key": "method-regen-0001",
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["artifact"]["artifact_type"] == "method_assessment"
+    assert result["artifact"]["version"] == before["method_assessment"] + 1
+    assert result["snapshot"]["version"] == 2
+    assert result["evaluation"]["evaluator_version"] == "deterministic-v1"
+    assert result["feedback_id"]
+    after = await _artifact_versions(client, seeded_v3_task)
+    assert after["method_assessment"] == before["method_assessment"] + 1
+    assert all(after[key] == value for key, value in before.items() if key != "method_assessment")
+
+
+@pytest.mark.asyncio
+async def test_same_idempotency_key_reuses_result(client, seeded_v3_task):
+    payload = {"base_version": 1, "feedback": "Clarify tradeoffs.", "idempotency_key": "memo-regen-0001"}
+    first = await client.post(f"/api/tasks/{seeded_v3_task}/artifacts/decision_memo/regenerate", json=payload)
+    versions_after_first = await _artifact_versions(client, seeded_v3_task)
+    second = await client.post(f"/api/tasks/{seeded_v3_task}/artifacts/decision_memo/regenerate", json=payload)
+    assert first.status_code == second.status_code == 200
+    assert first.json()["snapshot"]["id"] == second.json()["snapshot"]["id"]
+    assert first.json()["feedback_id"] == second.json()["feedback_id"]
+    assert await _artifact_versions(client, seeded_v3_task) == versions_after_first
+
+
+@pytest.mark.asyncio
+async def test_invalid_regenerated_candidate_returns_validation_error(
+    seeded_v3_task, engine,
+):
+    class InvalidRegistry:
+        async def build_one_enhanced(self, artifact_type, request):
+            return ArtifactCandidate.model_validate(
+                {"task_id": seeded_v3_task, "artifact_type": artifact_type}
+            )
+
+    with Session(engine) as session:
+        service = ResearchReportRegenerationService(
+            session, builder_registry=InvalidRegistry()
+        )
+        with pytest.raises(ReportV3Error) as caught:
+            await service.regenerate_artifact(
+                seeded_v3_task,
+                ArtifactType.METHOD_ASSESSMENT,
+                RegenerateArtifactRequest(
+                    base_version=1,
+                    feedback="Rebuild invalid candidate.",
+                    idempotency_key="invalid-candidate-1",
+                ),
+            )
+
+    assert caught.value.code == "ARTIFACT_VALIDATION_FAILED"
+    assert caught.value.status_code == 422
+    assert caught.value.next_action
+
+    with Session(engine) as session:
+        feedback = ReportFeedbackRepository(session).get_by_idempotency_key(
+            seeded_v3_task, "invalid-candidate-1"
+        )
+        assert feedback is not None
+        assert feedback.applied_snapshot_version is None
+        with pytest.raises(ReportV3Error) as retry:
+            await ResearchReportRegenerationService(
+                session, builder_registry=InvalidRegistry()
+            ).regenerate_artifact(
+                seeded_v3_task,
+                ArtifactType.METHOD_ASSESSMENT,
+                RegenerateArtifactRequest(
+                    base_version=1,
+                    feedback="Rebuild invalid candidate.",
+                    idempotency_key="invalid-candidate-1",
+                ),
+            )
+    assert retry.value.code == "GENERATION_NEEDS_REVIEW"
+
+
+@pytest.mark.asyncio
+async def test_stale_base_and_root_scope_feedback_return_stable_errors(client, seeded_v3_task):
+    stale = await client.post(
+        f"/api/tasks/{seeded_v3_task}/artifacts/evidence_map/regenerate",
+        json={"base_version": 99, "feedback": "Improve links", "idempotency_key": "evidence-regen-1"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["error"] == "VERSION_CONFLICT"
+    assert stale.json()["next_action"]
+    full_required = await client.post(
+        f"/api/tasks/{seeded_v3_task}/artifacts/research_brief/regenerate",
+        json={"base_version": 1, "feedback": "Change the research question and scope", "idempotency_key": "brief-regen-0001"},
+    )
+    assert full_required.status_code == 409
+    assert full_required.json()["error"] == "FULL_REGENERATION_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_section_regeneration_versions_primary_owner(client, seeded_v3_task):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={"base_version": before["decision_memo"], "feedback": "Clarify confidence", "idempotency_key": "section-regen-0001"},
+    )
+    assert response.status_code == 200
+    after = await _artifact_versions(client, seeded_v3_task)
+    assert after["decision_memo"] == before["decision_memo"] + 1
+    assert all(after[key] == value for key, value in before.items() if key != "decision_memo")
+
+
+@pytest.mark.asyncio
+async def test_full_regeneration_versions_all_six(client, seeded_v3_task):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(f"/api/tasks/{seeded_v3_task}/regenerate-report")
+    assert response.status_code == 200
+    after = await _artifact_versions(client, seeded_v3_task)
+    assert after == {key: value + 1 for key, value in before.items()}
+
+
+@pytest.mark.asyncio
+async def test_v3_snapshot_without_evaluation_does_not_fall_back_to_legacy(
+    client, seeded_v3_task, engine,
+):
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(seeded_v3_task)
+        assert snapshot is not None
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(
+            snapshot.id
+        )
+        assert evaluation is not None
+        legacy = ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation).model_copy(
+            update={"id": "legacy-only", "report_version": "v2"}
+        )
+        ReportRepository(session).upsert_by_task(legacy)
+        row = session.get(ReportQualityEvaluationTable, evaluation.id)
+        assert row is not None
+        session.delete(row)
+        task_row = session.get(TaskTable, seeded_v3_task)
+        assert task_row is not None
+        task_row.status = TaskStatus.REPORT_DRAFT.value
+        session.add(task_row)
+        session.commit()
+
+    response = await client.get(f"/api/tasks/{seeded_v3_task}/report")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "GENERATION_NEEDS_REVIEW"
+
+
+@pytest_asyncio.fixture
+async def blocked_v3_task(engine, seeded_v3_task) -> str:
+    task_id = seeded_v3_task
+    with Session(engine) as session:
+        artifact_repo = ResearchArtifactRepository(session)
+        artifacts = artifact_repo.list_latest_set(task_id)
+        current = artifacts[ArtifactType.EXPERIMENT_PLAN]
+        blocked_payload = current.payload.model_copy(update={"falsification_criteria": []})
+        blocked = artifact_repo.create_next(
+            ArtifactCandidate(
+                task_id=task_id, artifact_type=ArtifactType.EXPERIMENT_PLAN,
+                payload=blocked_payload, claims=current.claims,
+                evidence_ids=current.evidence_ids, provenance=current.provenance,
+                created_at=datetime.now(timezone.utc),
+            ),
+            expected_base_version=current.version,
+        )
+        artifacts[ArtifactType.EXPERIMENT_PLAN] = blocked
+        snapshot = ReportNarrativeRenderer().render(
+            task_id=task_id, template="method_selection", artifacts=artifacts, output_language="en"
+        )
+        evaluation = ReportQualityGate("deterministic-v1").evaluate(
+            task_id=task_id, snapshot_id=snapshot.id, artifacts=artifacts,
+            evidence_items=EvidenceRepository(session).list_by_task(task_id), snapshot=snapshot,
+        )
+        snapshot = snapshot.model_copy(update={"status": ReportSnapshotStatus.BLOCKED, "quality_evaluation_id": evaluation.id})
+        ReportSnapshotRepository(session).create_next(snapshot, expected_base_version=1)
+        ReportQualityEvaluationRepository(session).add(evaluation)
+        row = session.get(TaskTable, task_id)
+        row.status = TaskStatus.REVIEW_REQUIRED.value
+        session.add(row)
+        session.commit()
+    return task_id
+
+
+@pytest.mark.asyncio
+async def test_blocked_snapshot_cannot_confirm(client, blocked_v3_task):
+    response = await client.post(f"/api/tasks/{blocked_v3_task}/confirm-report", json={})
+    assert response.status_code == 409
+    assert response.json()["error"] == "QUALITY_GATE_BLOCKED"
+    assert "FALSIFICATION_CRITERIA_REQUIRED" in response.json()["issue_codes"]
+
+
+@pytest.mark.asyncio
+async def test_unblocked_snapshot_confirms(client, seeded_v3_task, engine):
+    _set_status(engine, seeded_v3_task, TaskStatus.REVIEW_REQUIRED)
+    response = await client.post(f"/api/tasks/{seeded_v3_task}/confirm-report", json={})
+    assert response.status_code == 200
+    assert response.json()["status"] == "DONE"
+    latest = await client.get(f"/api/tasks/{seeded_v3_task}/report/versions/1")
+    assert latest.json()["status"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_without_persisted_evaluation_cannot_confirm(
+    client, seeded_v3_task, engine,
+):
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(seeded_v3_task)
+        assert snapshot is not None
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(
+            snapshot.id
+        )
+        assert evaluation is not None
+        row = session.get(ReportQualityEvaluationTable, evaluation.id)
+        assert row is not None
+        session.delete(row)
+        task_row = session.get(TaskTable, seeded_v3_task)
+        assert task_row is not None
+        task_row.status = TaskStatus.REVIEW_REQUIRED.value
+        session.add(task_row)
+        session.commit()
+
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/confirm-report", json={}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "GENERATION_NEEDS_REVIEW"

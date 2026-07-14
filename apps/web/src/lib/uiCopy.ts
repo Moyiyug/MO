@@ -308,3 +308,9 @@ export const DESTRUCTIVE_CONFIRM_COPY = {
     confirmLabel: '确认重开',
   },
 } as const
+
+// ─── 交互式等待引导 ──────────────────────────────────────────────────
+export const WORKFLOW_INTERACTIVE_GUIDE = {
+  labelCurrentStep: '正在处理：',
+  labelNextStep: '下一步：',
+} as const

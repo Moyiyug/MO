@@ -85,6 +85,7 @@ def execute_graph_patch(execute_graph):
 def mock_execute_dependencies(monkeypatch, request, tmp_path):
     """Mock 仓库摄取与模型调用，避免真实联网/扣费。"""
     module = request.node.module.__name__
+    live_model = request.node.get_closest_marker("live_model") is not None
     if module.endswith("test_repo_ingest_adapter") or module.endswith(
         "test_model_gateway"
     ) or module.endswith("test_paperqa_adapter") or module.endswith("test_paperqa_real"):
@@ -235,10 +236,11 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
         "mo_api.workflows.nodes.repo_discovery.get_repo_discovery_adapter",
         lambda: _FakeDiscoveryAdapter(),
     )
-    monkeypatch.setattr(
-        "mo_api.workflows.nodes.repo_discovery.get_model_gateway",
-        lambda: _FakeGateway(),
-    )
+    if not live_model:
+        monkeypatch.setattr(
+            "mo_api.workflows.nodes.repo_discovery.get_model_gateway",
+            lambda: _FakeGateway(),
+        )
 
     monkeypatch.setattr(
         "mo_api.adapters.repo_ingest.gitingest_adapter.GitingestAdapter.ingest",
@@ -246,22 +248,23 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
     )
     monkeypatch.setattr(PaperQAAdapter, "query_papers", fake_query_papers)
     monkeypatch.setattr(GPTResearcherAdapter, "research", fake_web_research)
-    monkeypatch.setattr(
-        "mo_api.services.execution_service.get_model_gateway",
-        lambda: _FakeGateway(),
-    )
-    monkeypatch.setattr(
-        "mo_api.services.report_service.get_model_gateway",
-        lambda: _FakeGateway(),
-    )
-    monkeypatch.setattr(
-        "mo_api.adapters.model_gateway.gateway.get_model_gateway",
-        lambda: _FakeGateway(),
-    )
-    monkeypatch.setattr(
-        "mo_api.adapters.model_gateway.profiles.get_profile_store",
-        lambda: _FakeProfileStore(),
-    )
+    if not live_model:
+        monkeypatch.setattr(
+            "mo_api.services.execution_service.get_model_gateway",
+            lambda: _FakeGateway(),
+        )
+        monkeypatch.setattr(
+            "mo_api.services.report_service.get_model_gateway",
+            lambda: _FakeGateway(),
+        )
+        monkeypatch.setattr(
+            "mo_api.adapters.model_gateway.gateway.get_model_gateway",
+            lambda: _FakeGateway(),
+        )
+        monkeypatch.setattr(
+            "mo_api.adapters.model_gateway.profiles.get_profile_store",
+            lambda: _FakeProfileStore(),
+        )
     monkeypatch.setattr(
         "mo_api.storage.vector_store.get_settings",
         lambda: settings_stub,
@@ -275,6 +278,7 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
 
 @pytest.fixture(autouse=True)
 def patch_get_engine(engine, monkeypatch):
+    from mo_api.services.conversation_service import reset_conversation_service_cache
     from mo_api.services.event_bus import reset_event_bus_cache
     from mo_api.services.execution_service import reset_execution_service_cache
 
@@ -282,10 +286,12 @@ def patch_get_engine(engine, monkeypatch):
     monkeypatch.setattr("mo_api.services.event_bus.get_engine", lambda: engine)
     monkeypatch.setattr("mo_api.services.execution_service.get_engine", lambda: engine)
     reset_event_bus_cache()
+    reset_conversation_service_cache()
     reset_execution_service_cache()
     reset_execute_graph_cache()
     yield
     reset_event_bus_cache()
+    reset_conversation_service_cache()
     reset_execution_service_cache()
     reset_execute_graph_cache()
 

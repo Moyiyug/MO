@@ -1,0 +1,142 @@
+import { NodeStatusBadge } from '@/components/common/StatusBadge'
+import { EvidenceSummary } from '@/components/common/EvidenceSummary'
+import { VisualGuideCard } from '@/components/common/visual/VisualGuideCard'
+import { Button } from '@/components/ui/button'
+import { NODE_TYPE_COPY, RISK_LEVEL_COPY } from '@/lib/uiCopy'
+import type { PlanStep } from '@/types/plan'
+import type { NodeEvent } from '@/types/events'
+import type { NodeStatus } from '@/types/enums'
+
+export interface WorkflowNodeDetailPanelProps {
+  step: PlanStep | null
+  event?: NodeEvent
+  status?: NodeStatus
+  onApprove?: (approved: boolean) => void
+  approving?: boolean
+}
+
+export function WorkflowNodeDetailPanel({
+  step,
+  event,
+  status,
+  onApprove,
+  approving,
+}: WorkflowNodeDetailPanelProps) {
+  if (!step) {
+    return (
+      <VisualGuideCard
+        eyebrow="node detail"
+        title="选择一个节点查看进展"
+        description="点击流程图中的节点，可以查看当前步骤在做什么、输出、证据和日志。"
+        ornament="hand"
+        steps={['点击节点', '查看状态与日志', '需要审批时在这里操作']}
+      />
+    )
+  }
+
+  const nodeTypeCopy = NODE_TYPE_COPY[step.tool]
+  const riskCopy = RISK_LEVEL_COPY[step.risk_level]
+  const currentStatus = status ?? (step.status === 'skipped' ? 'skipped' as const : 'pending' as const)
+
+  return (
+    <div className="space-y-4">
+      <section className="space-y-2 rounded-md border bg-muted/30 p-3">
+        <p className="text-xs font-medium">该步骤在做什么</p>
+        <p className="break-words text-sm text-muted-foreground">{step.description}</p>
+      </section>
+
+      <section className="space-y-2 rounded-md border p-3">
+        <p className="text-xs font-medium">当前状态</p>
+        <NodeStatusBadge status={currentStatus} />
+        {event?.created_at && (
+          <p className="text-xs text-muted-foreground">
+            最近更新：{new Date(event.created_at).toLocaleString()}
+          </p>
+        )}
+      </section>
+
+      <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2 rounded-md border p-3 text-sm">
+        <dt className="text-muted-foreground">工具</dt>
+        <dd className="min-w-0 break-words" title={step.tool}>
+          {nodeTypeCopy?.label ?? step.tool}
+        </dd>
+        <dt className="text-muted-foreground">风险</dt>
+        <dd className="min-w-0 break-words" title={step.risk_level}>
+          {riskCopy?.label ?? step.risk_level}
+        </dd>
+        <dt className="text-muted-foreground">需审批</dt>
+        <dd>{step.requires_approval ? '是' : '否'}</dd>
+      </dl>
+
+      {event?.input_summary && (
+        <section className="space-y-1 rounded-md border p-3">
+          <p className="text-xs font-medium">输入摘要</p>
+          <p className="break-words text-sm text-muted-foreground">{event.input_summary}</p>
+        </section>
+      )}
+
+      {event?.output_summary && (
+        <section className="space-y-1 rounded-md border p-3">
+          <p className="text-xs font-medium">输出摘要</p>
+          <p className="break-words text-sm text-muted-foreground">{event.output_summary}</p>
+        </section>
+      )}
+
+      {event && (
+        <section className="rounded-md border p-3">
+          <p className="mb-2 text-xs font-medium">证据</p>
+          <EvidenceSummary evidenceIds={event.evidence_ids ?? []} />
+        </section>
+      )}
+
+      {event?.logs && event.logs.length > 0 && (
+        <section className="rounded-md border p-3">
+          <p className="text-xs font-medium">日志</p>
+          <ul className="mo-log-surface mt-2 max-h-48 list-inside list-disc space-y-1 overflow-y-auto rounded-md border p-3 pr-1 text-xs text-muted-foreground">
+            {event.logs.map((log) => (
+              <li key={log} className="break-words">{log}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {event?.error_message && (
+        <section className="rounded-md border border-red-300 bg-red-50 p-3">
+          <p className="text-xs font-medium text-red-900">错误摘要</p>
+          <p className="mt-1 max-h-40 overflow-y-auto break-words text-sm text-red-800">
+            {event.error_message}
+          </p>
+        </section>
+      )}
+
+      {event?.next_action && (
+        <section className="rounded-md border border-amber-300 bg-amber-50 p-3">
+          <p className="text-xs font-medium text-amber-950">下一步</p>
+          <p className="mt-1 break-words text-sm text-amber-900">
+            {event.next_action}
+          </p>
+        </section>
+      )}
+
+      {currentStatus === 'waiting_user' && onApprove && (
+        <div className="flex gap-2 pt-2 border-t">
+          <Button
+            size="sm"
+            onClick={() => onApprove(true)}
+            disabled={approving}
+          >
+            批准步骤
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => onApprove(false)}
+            disabled={approving}
+          >
+            拒绝
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}

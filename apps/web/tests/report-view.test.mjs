@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { createJiti } from 'jiti'
 
-test('Report B phase 3 routes expose reader data and evidence views', async () => {
-  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8')
+const jiti = createJiti(import.meta.url)
 
-  assert.match(app, /report\/data/)
-  assert.match(app, /report\/evidence/)
-  assert.match(app, /report\/sections\/:sectionKey\/data/)
+test('report paths centralize canonical data and evidence destinations', async () => {
+  const { legacyRoutePaths, routePaths } = await jiti.import('../src/app/routePaths.ts')
+
+  assert.equal(routePaths.tasks.section('task-1', 'artifacts'), '/tasks/task-1/artifacts')
+  assert.equal(routePaths.tasks.section('task-1', 'evidence'), '/tasks/task-1/evidence')
+  assert.equal(legacyRoutePaths.reportData, 'report/data')
+  assert.equal(legacyRoutePaths.reportEvidence, 'report/evidence')
 })
 
 test('report types keep explicit section metadata contract', async () => {

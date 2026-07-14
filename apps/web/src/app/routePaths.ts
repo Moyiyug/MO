@@ -1,0 +1,35 @@
+const segment = (value: string) => encodeURIComponent(value)
+
+export type TaskSectionKey =
+  | 'plan'
+  | 'workflow'
+  | 'artifacts'
+  | 'evidence'
+  | 'comparison'
+  | 'report'
+
+export const routePaths = {
+  root: () => '/',
+  welcome: () => '/welcome',
+  settings: () => '/settings',
+  agent: {
+    new: () => '/agent/new',
+    conversation: (conversationId: string) => `/agent/${segment(conversationId)}`,
+  },
+  tasks: {
+    list: () => '/tasks',
+    new: () => '/tasks/new',
+    detail: (taskId: string) => `/tasks/${segment(taskId)}`,
+    section: (taskId: string, section: TaskSectionKey) =>
+      `/tasks/${segment(taskId)}/${section}`,
+    reportSection: (taskId: string, sectionKey: string) =>
+      `/tasks/${segment(taskId)}/report/${segment(sectionKey)}`,
+  },
+} as const
+
+export const legacyRoutePaths = {
+  history: '/history',
+  reportFull: 'report/full',
+  reportData: 'report/data',
+  reportEvidence: 'report/evidence',
+} as const

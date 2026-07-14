@@ -117,3 +117,141 @@ class NodeEventTable(SQLModel, table=True):
     status: str
     payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow)
+
+
+class ExecutionLeaseTable(SQLModel, table=True):
+    __tablename__ = "execution_leases"
+
+    task_id: str = Field(primary_key=True)
+    owner_id: str = Field(index=True)
+    acquired_at: datetime = Field(default_factory=_utcnow)
+    heartbeat_at: datetime = Field(default_factory=_utcnow)
+    expires_at: datetime = Field(index=True)
+
+
+class PendingInterruptTable(SQLModel, table=True):
+    __tablename__ = "pending_interrupts"
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    node: str = Field(index=True)
+    kind: str = Field(index=True)
+    status: str = Field(index=True)
+    reason: str
+    required_action: str
+    risk: str
+    idempotency_key: str = Field(index=True, unique=True)
+    created_at: datetime = Field(default_factory=_utcnow)
+    resolved_at: datetime | None = None
+
+
+class ReportGenerationOperationTable(SQLModel, table=True):
+    __tablename__ = "report_generation_operations"
+
+    operation_key: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    owner_id: str = Field(index=True)
+    status: str = Field(index=True)
+    started_at: datetime = Field(default_factory=_utcnow)
+    completed_at: datetime | None = None
+    report_id: str | None = Field(default=None, index=True)
+    error_summary: str | None = None
+
+
+class ResearchArtifactTable(SQLModel, table=True):
+    __tablename__ = "research_artifacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_id", "artifact_type", "version",
+            name="uq_research_artifacts_task_type_version",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    artifact_type: str = Field(index=True)
+    version: int = Field(index=True)
+    schema_version: str
+    payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    claims: list[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    evidence_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    provenance: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    supersedes_id: str | None = Field(default=None, index=True)
+
+
+class ReportSnapshotTable(SQLModel, table=True):
+    __tablename__ = "report_snapshots"
+    __table_args__ = (
+        UniqueConstraint("task_id", "version", name="uq_report_snapshots_task_version"),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    version: int = Field(index=True)
+    schema_version: str
+    report_template: str
+    artifact_references: list[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    sections: list[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    markdown: str
+    pending_warnings: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    dependency_warnings: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    status: str = Field(index=True)
+    quality_evaluation_id: str | None = Field(default=None, index=True)
+    provenance: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    confirmed_at: datetime | None = None
+    supersedes_id: str | None = Field(default=None, index=True)
+
+
+class ReportQualityEvaluationTable(SQLModel, table=True):
+    __tablename__ = "report_quality_evaluations"
+    __table_args__ = (
+        UniqueConstraint(
+            "snapshot_id", "evaluator_version",
+            name="uq_report_quality_snapshot_evaluator",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    snapshot_id: str = Field(index=True)
+    task_id: str = Field(index=True)
+    evaluator_version: str
+    evaluation_data: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class ReportFeedbackTable(SQLModel, table=True):
+    __tablename__ = "report_feedback"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_id", "idempotency_key", name="uq_report_feedback_task_key"
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    target_kind: str = Field(index=True)
+    target_key: str = Field(index=True)
+    base_version: int
+    idempotency_key: str = Field(index=True)
+    feedback_data: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class ResearchGenerationOperationTable(SQLModel, table=True):
+    __tablename__ = "research_generation_operations"
+
+    operation_key: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    owner: str = Field(index=True)
+    target_kind: str = Field(index=True)
+    target_key: str = Field(index=True)
+    base_version: int | None = None
+    input_fingerprint: str
+    status: str = Field(index=True)
+    result_artifact_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    result_snapshot_id: str | None = Field(default=None, index=True)
+    started_at: datetime = Field(default_factory=_utcnow)
+    completed_at: datetime | None = None
+    error_summary: str | None = None

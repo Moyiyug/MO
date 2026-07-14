@@ -8,6 +8,9 @@ export { useMotionSafe } from './useMotionSafe'
 export { OrnamentLayer } from './OrnamentLayer'
 export { OrnamentGlyph } from './ornamentGlyphs'
 export { PageOrnamentFrame } from './PageOrnamentFrame'
+export { PageOrnamentField } from './PageOrnamentField'
+export { FlowOrnamentBackdrop } from './FlowOrnamentBackdrop'
+export { InteractiveWaitingGuide } from './InteractiveWaitingGuide'
 export { WaitingGuide } from './WaitingGuide'
 export type { WaitingGuideVariant } from './WaitingGuide'
 export { VisualGuideCard } from './VisualGuideCard'
@@ -17,4 +20,6 @@ export type {
   OrnamentDensity,
   OrnamentTone,
   OrnamentMotion,
+  OrnamentSize,
+  OrnamentScene,
 } from './ornamentTypes'

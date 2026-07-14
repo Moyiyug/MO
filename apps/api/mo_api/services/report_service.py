@@ -38,6 +38,7 @@ from ..models.report import (
     ScenarioRecommendation,
 )
 from ..models.report_seed import ReportSectionSeed
+from ..models.research_artifact import ArtifactType
 from ..models.task import TaskResponse
 from ..storage.repositories import (
     ComparisonRepository,
@@ -45,6 +46,8 @@ from ..storage.repositories import (
     EvidenceRepository,
     PlanRepository,
     ReproducibilityRepository,
+    ReportGenerationConflict,
+    ReportGenerationOperationRepository,
     ReportRepository,
     RepoCardRepository,
     TaskRepository,
@@ -57,6 +60,15 @@ from .report_evidence import (
     format_claim_for_markdown,
 )
 from .report_polish import FinalReportPolisher, SectionDraft, SectionPolisher, build_safe_deep_research_fallback
+from .report_v3_compatibility import ReportV3CompatibilityMapper
+from .report_v3_orchestration import ResearchReportOrchestrationService
+from .report_v3_regeneration import ResearchReportRegenerationService, ReportV3Error
+from .research_quality import ReportQualityGate
+from ..storage.research_artifact_repository import ResearchArtifactRepository
+from ..storage.report_v3_repository import (
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
 from .research_synthesis import (
     ResearchSynthesisService,
     write_synthesis_seeds,
@@ -85,6 +97,8 @@ class ReportService:
         self.repo_card_repo = RepoCardRepository(session)
         self.evidence_repo = EvidenceRepository(session)
         self.report_repo = ReportRepository(session)
+        self.report_operation_repo = ReportGenerationOperationRepository(session)
+        self._generation_owner_id = uuid.uuid4().hex
         self.comparison_repo = ComparisonRepository(session)
         self.repro_repo = ReproducibilityRepository(session)
 
@@ -133,6 +147,17 @@ class ReportService:
 
     def get_cached_report(self, task_id: str) -> Report | None:
         self._require_reportable_task(task_id)
+        snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if snapshot is not None:
+            evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
+                snapshot.id
+            )
+            if evaluation is None:
+                raise ReportV3Error(
+                    "GENERATION_NEEDS_REVIEW",
+                    "report snapshot has no quality evaluation",
+                )
+            return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
         return self.report_repo.get_by_task(task_id)
 
     def advance_to_review_if_draft(self, task_id: str) -> None:
@@ -142,9 +167,23 @@ class ReportService:
             self._advance_to_review(task_id, task.status)
 
     async def generate_async(
-        self, task_id: str, *, advance_status: bool = True
+        self,
+        task_id: str,
+        *,
+        advance_status: bool = True,
+        force: bool = False,
+        _allow_executing: bool = False,
     ) -> Report:
-        task = self._require_reportable_task(task_id)
+        task = self._require_reportable_task(
+            task_id,
+            allow_executing=_allow_executing,
+        )
+        if not force:
+            cached = self.get_cached_report(task_id)
+            if cached is not None:
+                if advance_status:
+                    self._advance_to_review(task_id, task.status)
+                return cached
 
         # v2: 聚合上下文
         context = ReportContextService(self.session).build(task_id)
@@ -161,7 +200,7 @@ class ReportService:
 
         pending_warnings: list[str] = []
 
-        # 研究综合（PRD F4 / F8）
+        # 研究综合（PRD F-019 / F-020）
         synthesis = None
         quality = None
         synthesis_warnings: list[str] = []
@@ -338,15 +377,97 @@ class ReportService:
             self._advance_to_review(task_id, task.status)
         return saved
 
-    def confirm_report(self, task_id: str) -> TaskStatus:
+    async def generate_for_workflow(self, task_id: str) -> Report:
+        """Generate/reuse the durable V3 snapshot and return a legacy projection."""
+        snapshot = await ResearchReportOrchestrationService(
+            self.session
+        ).generate_for_workflow(task_id)
+        evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
+            snapshot.id
+        )
+        if evaluation is None:
+            raise ReportGenerationConflict("report snapshot has no quality evaluation")
+        return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
+
+    async def regenerate_async(self, task_id: str) -> Report:
+        """显式重建报告并保留现有状态机语义。"""
+        snapshot = await ResearchReportRegenerationService(
+            self.session
+        ).regenerate_full(task_id)
+        evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
+            snapshot.id
+        )
+        if evaluation is None:
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW", "regenerated snapshot has no evaluation"
+            )
+        return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
+
+    def confirm_report(
+        self, task_id: str, *, snapshot_version: int | None = None,
+    ) -> TaskStatus:
         task = self.task_repo.get(task_id)
         if task is None:
-            raise ValueError("task not found")
+            raise ReportV3Error("REPORT_NOT_READY", "task not found", status_code=404)
         if task.status is not TaskStatus.REVIEW_REQUIRED:
-            raise ValueError(f"cannot confirm from status {task.status.value}")
-        if self.report_repo.get_by_task(task_id) is None:
-            raise ValueError("report not found")
+            raise ReportV3Error(
+                "REPORT_NOT_READY", f"cannot confirm from status {task.status.value}"
+            )
+        snapshot_repo = ReportSnapshotRepository(self.session)
+        snapshot = (
+            snapshot_repo.get_latest(task_id)
+            if snapshot_version is None
+            else snapshot_repo.get_version(task_id, snapshot_version)
+        )
+        if snapshot is None:
+            raise ReportV3Error(
+                "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
+            )
+        persisted_evaluation = ReportQualityEvaluationRepository(
+            self.session
+        ).get_for_snapshot(snapshot.id)
+        if (
+            persisted_evaluation is None
+            or snapshot.quality_evaluation_id != persisted_evaluation.id
+        ):
+            raise ReportV3Error(
+                "GENERATION_NEEDS_REVIEW",
+                "report snapshot has no matching quality evaluation",
+            )
+        artifact_repo = ResearchArtifactRepository(self.session)
+        artifacts = {}
+        for reference in snapshot.artifact_references:
+            artifact = artifact_repo.get_version(
+                task_id, reference.artifact_type, reference.version
+            )
+            if artifact is None or artifact.id != reference.artifact_id:
+                raise ReportV3Error(
+                    "QUALITY_GATE_BLOCKED",
+                    "snapshot contains an invalid artifact reference",
+                    issue_codes=["SNAPSHOT_ARTIFACT_REFERENCE_INVALID"],
+                )
+            artifacts[reference.artifact_type] = artifact
+        if set(artifacts) != set(ArtifactType):
+            raise ReportV3Error(
+                "QUALITY_GATE_BLOCKED",
+                "snapshot does not reference all required artifacts",
+                issue_codes=["REQUIRED_ARTIFACT_MISSING"],
+            )
+        evaluation = ReportQualityGate("deterministic-v1").evaluate(
+            task_id=task_id,
+            snapshot_id=snapshot.id,
+            artifacts=artifacts,
+            evidence_items=self.evidence_repo.list_by_task(task_id),
+            snapshot=snapshot,
+        )
+        if evaluation.is_blocked:
+            raise ReportV3Error(
+                "QUALITY_GATE_BLOCKED",
+                "critical report quality checks failed",
+                issue_codes=evaluation.blocking_issue_codes,
+            )
         ensure_transition(task.status, TaskStatus.DONE)
+        snapshot_repo.confirm(snapshot.id, confirmed_at=datetime.now(timezone.utc))
         updated = self.task_repo.update_status(task_id, TaskStatus.DONE)
         assert updated is not None
         return updated.status
@@ -356,7 +477,12 @@ class ReportService:
             ensure_transition(current, TaskStatus.REVIEW_REQUIRED)
             self.task_repo.update_status(task_id, TaskStatus.REVIEW_REQUIRED)
 
-    def _require_reportable_task(self, task_id: str) -> TaskResponse:
+    def _require_reportable_task(
+        self,
+        task_id: str,
+        *,
+        allow_executing: bool = False,
+    ) -> TaskResponse:
         task = self.task_repo.get(task_id)
         if task is None:
             raise ValueError("task not found")
@@ -365,6 +491,8 @@ class ReportService:
             TaskStatus.REVIEW_REQUIRED,
             TaskStatus.DONE,
         }
+        if allow_executing:
+            allowed.add(TaskStatus.EXECUTING)
         if task.status not in allowed:
             raise ReportNotReadyError(
                 f"task status {task.status.value} is not reportable"
@@ -699,7 +827,7 @@ class ReportService:
             lines.append(f"**模板：** {task.template}")
 
         # 用户输入的目标是确定性事实（来源 TaskTable）
-        # F-014: 使用 find_or_create 防止重复生成证据
+        # F-009: 使用 find_or_create 防止重复生成证据
         existing_bg = self.evidence_repo.find_by_locator(
             task.task_id, f"task:{task.task_id}", "task.goal"
         )
@@ -793,7 +921,7 @@ class ReportService:
         lines: list[str] = [f"**权限配置：**\n{perm_text}\n", "**已确认边界：**"]
         claims = []
         for b in boundaries:
-            # F-014: 使用 find_or_create 防止重复生成证据
+            # F-009: 使用 find_or_create 防止重复生成证据
             existing_ev = self.evidence_repo.find_by_locator(
                 task.task_id,
                 f"plan:{plan.id}" if plan else f"task:{task.task_id}",

@@ -16,6 +16,12 @@ from ..models.repo_discovery import (
     RepoCandidateListResponse,
     RepoCandidateSelectRequest,
 )
+from ..models.enums import TaskStatus
+from ..services.execution_service import (
+    ExecutionConflictError,
+    ExecutionService,
+    get_execution_service,
+)
 from ..services.plan_service import (
     PlanConflictError,
     PlanNotFoundError,
@@ -24,6 +30,7 @@ from ..services.plan_service import (
 from ..services.state_machine import InvalidTransitionError
 from ..services.task_service import TaskNotFoundError
 from ..storage.db import get_session
+from ..storage.repositories import TaskRepository
 from ..workflows.graph import get_plan_graph
 
 router = APIRouter(prefix="/api/tasks", tags=["plans"])
@@ -82,13 +89,16 @@ def submit_clarifications(
 
 
 @router.post("/{task_id}/approve-plan", response_model=ApprovePlanResponse)
-def approve_plan(
+async def approve_plan(
     task_id: str,
     payload: ApprovePlanRequest,
     service: PlanService = Depends(get_plan_service),
+    executor: ExecutionService = Depends(get_execution_service),
 ) -> ApprovePlanResponse:
     try:
         plan, task_status = service.approve(task_id, payload)
+        if task_status is TaskStatus.EXECUTING:
+            await executor.resume_after_replan(task_id)
         return ApprovePlanResponse(plan=plan, status=task_status.value)
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail="task not found") from exc
@@ -97,6 +107,8 @@ def approve_plan(
     except PlanConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except InvalidTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
@@ -140,14 +152,24 @@ def select_repo_candidates(
 
 
 @router.post("/{task_id}/replan", response_model=PlanResponse)
-def replan(
+async def replan(
     task_id: str,
     payload: ReplanRequest,
     service: PlanService = Depends(get_plan_service),
+    session: Session = Depends(get_session),
+    executor: ExecutionService = Depends(get_execution_service),
 ) -> PlanResponse:
     try:
+        task = TaskRepository(session).get(task_id)
+        if task is not None and task.status is TaskStatus.EXECUTING:
+            await executor.pause_for_replan(
+                task_id,
+                payload.reason or "execution replan requested",
+            )
         return service.replan(task_id, payload.reason)
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail="task not found") from exc
     except InvalidTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

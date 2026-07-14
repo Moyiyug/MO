@@ -31,7 +31,9 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .adapters.model_gateway.gateway import ModelCallError, ModelConfigError
 from .routers import (
+    artifacts,
     comparison,
+    conversations,
     demo,
     events,
     models,
@@ -42,8 +44,13 @@ from .routers import (
     tasks,
 )
 from .services.demo_service import DemoService
+from .services.conversation_service import (
+    AgentConversationError,
+    get_conversation_service,
+)
 from .services.event_bus import get_event_bus
 from .services.execution_service import get_execution_service
+from .services.report_v3_regeneration import ReportV3Error
 from .storage.db import init_db
 
 logger = logging.getLogger("mo_api")
@@ -54,6 +61,7 @@ async def lifespan(app: FastAPI):
     init_db()
     app.state.event_bus = get_event_bus()
     app.state.execution_service = get_execution_service()
+    app.state.conversation_service = get_conversation_service()
     settings = get_settings()
     if settings.demo_mode:
         from sqlmodel import Session
@@ -62,6 +70,8 @@ async def lifespan(app: FastAPI):
 
         with Session(get_engine()) as session:
             DemoService(session).seed_demo_task()
+    await app.state.execution_service.reconcile_startup()
+    await app.state.conversation_service.reconcile_startup()
     yield
 
 
@@ -103,6 +113,31 @@ def create_app() -> FastAPI:
             ),
         )
 
+    @app.exception_handler(ReportV3Error)
+    async def _report_v3_error_handler(request: Request, exc: ReportV3Error):
+        content: dict[str, object] = {
+            "error": exc.code,
+            "detail": exc.message,
+        }
+        if exc.issue_codes:
+            content["issue_codes"] = exc.issue_codes
+        content["next_action"] = exc.next_action
+        return JSONResponse(status_code=exc.status_code, content=content)
+
+    @app.exception_handler(AgentConversationError)
+    async def _agent_conversation_error_handler(
+        request: Request, exc: AgentConversationError
+    ):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": exc.code,
+                "detail": exc.message,
+                "resolution": exc.resolution,
+                "retryable": exc.retryable,
+            },
+        )
+
     @app.exception_handler(Exception)
     async def _unhandled_handler(request: Request, exc: Exception):
         # 记录完整堆栈到服务端日志，但对外只返回通用信息（不泄密）
@@ -117,6 +152,8 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(tasks.router)
+    app.include_router(conversations.router)
+    app.include_router(artifacts.router)
     app.include_router(plans.router)
     app.include_router(events.router)
     app.include_router(models.router)

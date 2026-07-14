@@ -10,6 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录：本文件位于 apps/api/mo_api/config.py，向上 4 层即为仓库根
@@ -65,6 +66,9 @@ class Settings(BaseSettings):
     model_profiles_path: str = "./apps/api/model_profiles.json"
     model_call_timeout_seconds: int = 30
     model_call_max_retries: int = 2
+    run_agent_live_model_tests: bool = Field(
+        default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
+    )
 
     # 权限默认值（保守）
     default_allow_web_search: bool = False

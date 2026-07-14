@@ -1,4 +1,4 @@
-"""ResearchSynthesisService 单元测试（PRD F4 / F8）。
+"""ResearchSynthesisService 单元测试（PRD F-019 / F-020）。
 
 覆盖：
 - parse_json_object 容忍 markdown fence

@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
 import { useComparison, useRecomputeWeights } from '@/api/comparison'
 import { useEvidence } from '@/api/evidence'
 import { useTask } from '@/api/tasks'
 import { ClaimLabel } from '@/components/common/ClaimLabel'
+import { PageOrnamentField } from '@/components/common/visual/PageOrnamentField'
 import { QueryState } from '@/components/common/QueryState'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import {
@@ -27,6 +29,13 @@ import type { DimensionScore } from '@/types/comparison'
 /** P-005 Comparison — 对比矩阵 + 权重编辑 + 场景推荐 */
 export function ComparisonPage() {
   const { taskId } = useParams<{ taskId: string }>()
+  const workflowPath = taskId
+    ? routePaths.tasks.section(taskId, 'workflow')
+    : routePaths.tasks.list()
+  const reportPath = taskId
+    ? routePaths.tasks.section(taskId, 'report')
+    : routePaths.tasks.list()
+  const taskListPath = routePaths.tasks.list()
   const { data: task } = useTask(taskId)
 
   const canShow =
@@ -107,14 +116,16 @@ export function ComparisonPage() {
       isEmpty={!canShow || isNotFound}
       emptyTitle="对比尚未生成"
       emptyDescription="对比矩阵将在执行阶段完成对比分析后可用。"
-      emptyAction={{ label: '查看执行进度', href: `/tasks/${taskId}/workflow` }}
+      emptyAction={{ label: '查看执行进度', href: workflowPath }}
     >
       {matrix && (
-        <div className="mo-page-shell">
+        <div className="relative">
+          <PageOrnamentField scene="comparison" />
+          <div className="mo-page-content-layer mo-page-shell">
           <StatusGuide
             title={guide.title}
             whatNow={guide.whatNow}
-            primaryAction={{ label: guide.primaryAction, href: `/tasks/${taskId}/report` }}
+            primaryAction={{ label: guide.primaryAction, href: reportPath }}
             ornament="hand-right"
             ornamentLabel={false}
           />
@@ -124,7 +135,7 @@ export function ComparisonPage() {
             title="对比结果可重新加权"
             description={`当前权重总和 ${weightSum.toFixed(2)}，需等于 1.00 才能重算。`}
             secondary={[
-              { label: CTA_COPY.viewWorkflow, href: `/tasks/${taskId}/workflow` },
+              { label: CTA_COPY.viewWorkflow, href: workflowPath },
               {
                 label: recompute.isPending ? '重算中…' : '应用权重',
                 onClick: handleRecompute,
@@ -353,11 +364,12 @@ export function ComparisonPage() {
 
           <SecondaryNavigation
             items={[
-              { label: CTA_COPY.viewWorkflow, href: `/tasks/${taskId}/workflow` },
-              { label: CTA_COPY.viewReport, href: `/tasks/${taskId}/report` },
+              { label: CTA_COPY.viewWorkflow, href: workflowPath },
+              { label: CTA_COPY.viewReport, href: reportPath },
             ]}
-            backTo={{ label: CTA_COPY.backToHistory, href: '/history' }}
+            backTo={{ label: CTA_COPY.backToHistory, href: taskListPath }}
           />
+        </div>
         </div>
       )}
     </QueryState>

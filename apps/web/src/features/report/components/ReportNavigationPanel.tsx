@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 
+import { routePaths } from '@/app/routePaths'
 import { SupportingPanel } from '@/components/common/InfoHierarchy'
 import { cn } from '@/lib/utils'
 import { REPORT_VIEW_COPY } from '@/lib/uiCopy'
@@ -21,6 +22,9 @@ export function ReportNavigationPanel({
   viewMode,
   sectionKey,
 }: ReportNavigationPanelProps) {
+  const reportPath = routePaths.tasks.section(taskId, 'report')
+  const artifactsPath = routePaths.tasks.section(taskId, 'artifacts')
+  const evidencePath = routePaths.tasks.section(taskId, 'evidence')
   const navClass = (active: boolean) =>
     cn(
       'block rounded-md px-2 py-1.5 text-sm hover:bg-muted',
@@ -31,25 +35,25 @@ export function ReportNavigationPanel({
     <SupportingPanel title="报告导航">
       <div className="space-y-2">
         <Link
-          to={`/tasks/${taskId}/report`}
+          to={reportPath}
           className={navClass(viewMode === 'reader-summary')}
         >
           {REPORT_VIEW_COPY.readerSummary.label}
         </Link>
         <Link
-          to={`/tasks/${taskId}/report/full`}
+          to={reportPath}
           className={navClass(viewMode === 'reader-full')}
         >
           {REPORT_VIEW_COPY.readerFull.label}
         </Link>
         <Link
-          to={`/tasks/${taskId}/report/data`}
+          to={artifactsPath}
           className={navClass(viewMode === 'data-overview')}
         >
           {REPORT_VIEW_COPY.dataOverview.label}
         </Link>
         <Link
-          to={`/tasks/${taskId}/report/evidence`}
+          to={evidencePath}
           className={navClass(viewMode === 'evidence')}
         >
           {REPORT_VIEW_COPY.evidence.label}

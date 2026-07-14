@@ -15,7 +15,12 @@ from mo_api.storage.tables import (
     PlanTable,
     RepoCardTable,
     ReportTable,
+    ReportFeedbackTable,
+    ReportQualityEvaluationTable,
+    ReportSnapshotTable,
     ReproducibilityTable,
+    ResearchArtifactTable,
+    ResearchGenerationOperationTable,
     TaskTable,
 )
 
@@ -103,6 +108,41 @@ def test_delete_task_removes_associated_storage(
                 generated_at=now,
             )
         )
+        session.add(
+            ResearchArtifactTable(
+                id="artifact-delete", task_id=task.task_id,
+                artifact_type="research_brief", version=1, schema_version="1.0",
+                payload={}, claims=[], evidence_ids=[], provenance={}, created_at=now,
+            )
+        )
+        session.add(
+            ReportSnapshotTable(
+                id="snapshot-delete", task_id=task.task_id, version=1,
+                schema_version="1.0", report_template="method_selection",
+                artifact_references=[], sections=[], markdown="", status="draft",
+                provenance={}, created_at=now,
+            )
+        )
+        session.add(
+            ReportQualityEvaluationTable(
+                id="quality-delete", snapshot_id="snapshot-delete", task_id=task.task_id,
+                evaluator_version="deterministic-v1", evaluation_data={}, created_at=now,
+            )
+        )
+        session.add(
+            ReportFeedbackTable(
+                id="feedback-delete", task_id=task.task_id, target_kind="report",
+                target_key="full", base_version=1, idempotency_key="feedback-delete",
+                feedback_data={}, created_at=now,
+            )
+        )
+        session.add(
+            ResearchGenerationOperationTable(
+                operation_key="operation-delete", task_id=task.task_id,
+                owner="worker", target_kind="report", target_key="full",
+                input_fingerprint="sha256:test", status="running", started_at=now,
+            )
+        )
         session.commit()
 
         service.delete_task(task.task_id)
@@ -116,6 +156,11 @@ def test_delete_task_removes_associated_storage(
             ComparisonTable,
             ReproducibilityTable,
             ReportTable,
+            ResearchArtifactTable,
+            ReportSnapshotTable,
+            ReportQualityEvaluationTable,
+            ReportFeedbackTable,
+            ResearchGenerationOperationTable,
         ):
             assert _count_by_task(session, table_type, task.task_id) == 0
 

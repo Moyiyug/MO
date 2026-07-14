@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from functools import lru_cache
 from typing import Any
 
 from ...config import get_settings
-from ...models.model import ModelProfile
+from ...models.model import (
+    ModelAssistantTurn,
+    ModelProfile,
+    ModelToolCall,
+    ModelToolDefinition,
+)
 from .profiles import ModelConfigError, ProfileStore, get_profile_store
 
 logger = logging.getLogger("mo_api.model_gateway")
@@ -24,6 +30,7 @@ _CAPABILITY_CHECKS: list[tuple[str, str]] = [
     ("need_vision", "vision"),
     ("need_json", "json_mode"),
     ("long_context", "long_context"),
+    ("need_tool_calling", "tool_calling"),
 ]
 
 
@@ -41,6 +48,7 @@ class ModelGateway:
         need_vision: bool = False,
         need_json: bool = False,
         long_context: bool = False,
+        need_tool_calling: bool = False,
         profile_id: str | None = None,
     ) -> ModelProfile:
         if profile_id:
@@ -53,6 +61,7 @@ class ModelGateway:
                 need_vision=need_vision,
                 need_json=need_json,
                 long_context=long_context,
+                need_tool_calling=need_tool_calling,
             )
             return profile
 
@@ -61,6 +70,7 @@ class ModelGateway:
             "need_vision": need_vision,
             "need_json": need_json,
             "long_context": long_context,
+            "need_tool_calling": need_tool_calling,
         }
 
         preferred_ids = self._preferred_profile_ids(requirements)
@@ -105,6 +115,8 @@ class ModelGateway:
             return False
         if requirements.get("long_context") and not caps.long_context:
             return False
+        if requirements.get("need_tool_calling") and not caps.tool_calling:
+            return False
         return True
 
     def _ensure_capabilities(
@@ -115,12 +127,14 @@ class ModelGateway:
         need_vision: bool,
         need_json: bool,
         long_context: bool,
+        need_tool_calling: bool = False,
     ) -> None:
         requirements = {
             "need_reasoning": need_reasoning,
             "need_vision": need_vision,
             "need_json": need_json,
             "long_context": long_context,
+            "need_tool_calling": need_tool_calling,
         }
         if not self._matches_requirements(profile, requirements):
             missing = self._missing_capability_message(requirements)
@@ -145,6 +159,7 @@ class ModelGateway:
         temperature: float | None = None,
         timeout: float | None = None,
         json_mode: bool = False,
+        retry_ambiguous: bool = True,
     ) -> str:
         api_key = self.store.resolve_api_key(profile)
         base_url = self.store.resolve_base_url(profile)
@@ -160,9 +175,8 @@ class ModelGateway:
             ) from exc
 
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
-        last_error: Exception | None = None
-
-        for attempt in range(self.max_retries + 1):
+        retry_count = self.max_retries if retry_ambiguous else 0
+        for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
@@ -200,19 +214,128 @@ class ModelGateway:
                 ):
                     raise ModelCallError(
                         f"model call failed for profile {profile.id}: request unsuccessful"
-                    ) from exc
-                last_error = exc
+                    ) from None
                 logger.warning(
                     "model call attempt %s failed for profile %s",
                     attempt + 1,
                     profile.id,
                 )
-                if attempt < self.max_retries:
+                if attempt < retry_count:
                     await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful"
-        ) from last_error
+        ) from None
+
+    async def complete_with_tools(
+        self,
+        profile: ModelProfile,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[ModelToolDefinition],
+        max_tokens: int = 1024,
+        temperature: float | None = None,
+        timeout: float | None = None,
+        retry_ambiguous: bool = True,
+    ) -> ModelAssistantTurn:
+        """Run one provider-neutral tool-calling turn through LiteLLM."""
+        self._ensure_capabilities(
+            profile,
+            need_reasoning=False,
+            need_vision=False,
+            need_json=False,
+            long_context=False,
+            need_tool_calling=True,
+        )
+        api_key = self.store.resolve_api_key(profile)
+        base_url = self.store.resolve_base_url(profile)
+        temp = temperature if temperature is not None else profile.default_temperature
+        litellm = self._import_litellm()
+        call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
+        provider_tools = [tool.to_provider_schema() for tool in tools]
+
+        retry_count = self.max_retries if retry_ambiguous else 0
+        for attempt in range(retry_count + 1):
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": f"{profile.provider}/{profile.model_name}",
+                    "messages": messages,
+                    "api_key": api_key,
+                    "max_tokens": max_tokens,
+                    "timeout": call_timeout,
+                    "tools": provider_tools,
+                    "tool_choice": "auto",
+                }
+                if base_url:
+                    kwargs["api_base"] = base_url
+                if temp is not None:
+                    kwargs["temperature"] = temp
+                if profile.reasoning_effort is not None:
+                    kwargs["reasoning_effort"] = profile.reasoning_effort
+                response = await asyncio.to_thread(litellm.completion, **kwargs)
+                return self._normalize_tool_turn(response.choices[0].message)
+            except ModelCallError:
+                raise
+            except Exception as exc:
+                try:
+                    from litellm.exceptions import (
+                        AuthenticationError,
+                        BadRequestError,
+                        InvalidRequestError,
+                        NotFoundError,
+                    )
+                except ImportError:
+                    AuthenticationError = BadRequestError = InvalidRequestError = NotFoundError = ()  # type: ignore[misc]
+                if isinstance(
+                    exc,
+                    (AuthenticationError, BadRequestError, InvalidRequestError, NotFoundError),
+                ):
+                    raise ModelCallError(
+                        f"model call failed for profile {profile.id}: request unsuccessful"
+                    ) from None
+                logger.warning(
+                    "tool model call attempt %s failed for profile %s",
+                    attempt + 1,
+                    profile.id,
+                )
+                if attempt < retry_count:
+                    await asyncio.sleep(0.5 * (2**attempt))
+
+        raise ModelCallError(
+            f"model call failed for profile {profile.id}: request unsuccessful"
+        ) from None
+
+    @staticmethod
+    def _normalize_tool_turn(message: Any) -> ModelAssistantTurn:
+        def field(value: Any, name: str, default: Any = None) -> Any:
+            return value.get(name, default) if isinstance(value, dict) else getattr(value, name, default)
+
+        calls: list[ModelToolCall] = []
+        for raw_call in field(message, "tool_calls", []) or []:
+            function = field(raw_call, "function")
+            raw_arguments = field(function, "arguments", "{}")
+            try:
+                arguments = (
+                    json.loads(raw_arguments)
+                    if isinstance(raw_arguments, str)
+                    else dict(raw_arguments)
+                )
+            except (json.JSONDecodeError, TypeError, ValueError):
+                raise ModelCallError(
+                    "model returned invalid tool arguments; retry with a valid registered schema"
+                ) from None
+            if not isinstance(arguments, dict):
+                raise ModelCallError(
+                    "model returned invalid tool arguments; retry with a JSON object"
+                )
+            calls.append(
+                ModelToolCall(
+                    id=str(field(raw_call, "id", "")),
+                    name=str(field(function, "name", "")),
+                    arguments=arguments,
+                )
+            )
+        return ModelAssistantTurn(content=field(message, "content"), tool_calls=calls)
 
     @staticmethod
     def _import_litellm() -> Any:

@@ -11,6 +11,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { toast } from 'sonner'
 
+import { routePaths } from '@/app/routePaths'
 import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
 import { usePlan, useTask } from '@/api/tasks'
 import {
@@ -29,7 +30,9 @@ import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { EvidenceSummary } from '@/components/common/EvidenceSummary'
 import { PageCommandBar } from '@/components/common/PageCommandBar'
 import { MetricChip, SectionRail } from '@/components/common/visual'
-import { Button } from '@/components/ui/button'
+import { PageOrnamentField } from '@/components/common/visual/PageOrnamentField'
+import { FlowOrnamentBackdrop } from '@/components/common/visual/FlowOrnamentBackdrop'
+import { InteractiveWaitingGuide } from '@/components/common/visual/InteractiveWaitingGuide'
 import {
   Card,
   CardContent,
@@ -37,15 +40,14 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { buildStepGraph } from '@/features/workflow/buildGraph'
+import { buildStepGraph, stepStatusToDisplayStatus } from '@/features/workflow/buildGraph'
 import { StepNode } from '@/features/workflow/StepNode'
+import { WorkflowNodeDetailPanel } from '@/features/workflow/WorkflowNodeDetailPanel'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import { WAITING_USER_TASK_STATUSES } from '@/types/enums'
 import {
   PAGE_GUIDE_COPY,
   CTA_COPY,
-  NODE_TYPE_COPY,
-  RISK_LEVEL_COPY,
 } from '@/lib/uiCopy'
 
 const nodeTypes = { stepNode: StepNode }
@@ -61,6 +63,13 @@ const EXECUTION_STATUSES = new Set([
 /** P-003 Workflow — SSE 实时节点图 */
 function WorkflowCanvas() {
   const { taskId } = useParams<{ taskId: string }>()
+  const planPath = taskId
+    ? routePaths.tasks.section(taskId, 'plan')
+    : routePaths.tasks.list()
+  const reportPath = taskId
+    ? routePaths.tasks.section(taskId, 'report')
+    : routePaths.tasks.list()
+  const taskListPath = routePaths.tasks.list()
   const { data: plan, isLoading, isError, error, refetch } = usePlan(taskId)
   const { data: task, refetch: refetchTask } = useTask(taskId)
 
@@ -72,6 +81,7 @@ function WorkflowCanvas() {
     selectedStep,
     nodeStatuses,
     lastSeq,
+    selectStep,
     openDrawer,
     closeDrawer,
     reset,
@@ -174,9 +184,9 @@ function WorkflowCanvas() {
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: { id: string }) => {
       const step = plan?.proposed_steps.find((s) => s.node_id === node.id)
-      if (step) openDrawer(step)
+      if (step) selectStep(step)
     },
-    [plan, openDrawer],
+    [plan, selectStep],
   )
 
   const selectedEvent = selectedStep ? getNodeEvent(selectedStep.node_id) : undefined
@@ -193,7 +203,7 @@ function WorkflowCanvas() {
     for (const step of plan?.proposed_steps ?? []) {
       const status =
         nodeStatuses[step.node_id] ??
-        (step.status === 'skipped' ? 'skipped' : 'pending')
+        stepStatusToDisplayStatus(step)
       if (status === 'completed') {
         counts.completed += 1
       } else if (status === 'running') {
@@ -214,6 +224,12 @@ function WorkflowCanvas() {
   )
   const failedStep = plan?.proposed_steps.find(
     (s) => nodeStatuses[s.node_id] === 'failed',
+  )
+  const runningStep = plan?.proposed_steps.find(
+    (s) => nodeStatuses[s.node_id] === 'running',
+  )
+  const nextPendingStep = plan?.proposed_steps.find(
+    (s) => !nodeStatuses[s.node_id] || nodeStatuses[s.node_id] === 'pending',
   )
   const isPlanWaitingUser =
     task && WAITING_USER_TASK_STATUSES.includes(task.status)
@@ -257,9 +273,6 @@ function WorkflowCanvas() {
       : '任务执行失败，请查看节点日志或返回计划页重规划。'
   }
 
-  const nodeTypeCopy = selectedStep ? NODE_TYPE_COPY[selectedStep.tool] : undefined
-  const riskCopy = selectedStep ? RISK_LEVEL_COPY[selectedStep.risk_level] : undefined
-
   return (
     <QueryState
       isLoading={isLoading}
@@ -269,10 +282,12 @@ function WorkflowCanvas() {
       isEmpty={!plan || plan.proposed_steps.length === 0}
       emptyTitle="暂无工作流步骤"
       emptyDescription="请先完成计划审阅并批准计划。"
-      emptyAction={{ label: '返回计划审阅', href: `/tasks/${taskId}/plan` }}
+      emptyAction={{ label: '返回计划审阅', href: planPath }}
     >
       {plan && task && (
-        <div className="mo-page-shell">
+        <div className="relative">
+          <PageOrnamentField scene="workflow" />
+          <div className="mo-page-content-layer mo-page-shell">
           <StatusGuide
             title={guide.title}
             whatNow={guide.whatNow}
@@ -282,23 +297,23 @@ function WorkflowCanvas() {
             ornamentLabel={false}
             primaryAction={
               isPlanWaitingUser
-                ? { label: '返回计划审阅', href: `/tasks/${taskId}/plan` }
+                ? { label: '返回计划审阅', href: planPath }
                 : waitingStep
                   ? {
                       label: guide.primaryAction,
                       onClick: () => waitingStep && openDrawer(waitingStep),
                     }
                   : task.status === 'FAILED'
-                    ? { label: '返回计划', href: `/tasks/${taskId}/plan` }
+                    ? { label: '返回计划', href: planPath }
                   : task.status === 'PLAN_APPROVED'
                     ? { label: '开始执行', onClick: handleStart }
                     : task.status === 'REPORT_DRAFT' || task.status === 'REVIEW_REQUIRED' || task.status === 'DONE'
-                      ? { label: CTA_COPY.viewReport, href: `/tasks/${taskId}/report` }
+                      ? { label: CTA_COPY.viewReport, href: reportPath }
                     : undefined
             }
             secondaryActions={
               task.status === 'FAILED'
-                ? [{ label: CTA_COPY.backToHistory, href: '/history' }]
+                ? [{ label: CTA_COPY.backToHistory, href: taskListPath }]
                 : undefined
             }
             statusBadge={<TaskStatusBadge status={task.status} />}
@@ -318,7 +333,7 @@ function WorkflowCanvas() {
                     items={plan.proposed_steps.map((s) => {
                       const status =
                         nodeStatuses[s.node_id] ??
-                        (s.status === 'skipped' ? 'skipped' : 'pending')
+                        stepStatusToDisplayStatus(s)
                       return {
                         id: s.node_id,
                         label: s.title,
@@ -338,8 +353,15 @@ function WorkflowCanvas() {
                   <CardTitle className="text-base">节点图</CardTitle>
                   <CardDescription>点击节点查看详情与审批</CardDescription>
                 </CardHeader>
-                <CardContent className="h-[480px] p-0">
+                <CardContent className="mo-flow-container relative h-[560px] overflow-hidden p-0">
+                  <FlowOrnamentBackdrop
+                    total={workflowStatusCounts.total}
+                    completed={workflowStatusCounts.completed}
+                    running={workflowStatusCounts.running}
+                    waitingUser={workflowStatusCounts.waiting_user}
+                  />
                   <ReactFlow
+                    className="relative z-10"
                     nodes={nodes}
                     edges={edges}
                     onNodesChange={onNodesChange}
@@ -347,23 +369,26 @@ function WorkflowCanvas() {
                     onNodeClick={onNodeClick}
                     nodeTypes={nodeTypes}
                     fitView
+                    fitViewOptions={{ padding: 0.24 }}
+                    minZoom={0.55}
+                    maxZoom={1.35}
                     proOptions={{ hideAttribution: true }}
                   >
-                    <Background />
+                    <Background gap={18} size={1} />
                     <Controls />
                   </ReactFlow>
                 </CardContent>
               </Card>
             </PrimaryWorkArea>
 
-            {/* 辅助面板：执行进度摘要 */}
+            {/* 辅助面板：执行进度 + 节点详情 */}
             <SupportingPanel title="执行状态" className="hidden lg:block">
               <div className="max-h-[28rem] space-y-2 overflow-y-auto pr-1">
                 <SectionRail
                   items={plan.proposed_steps.map((s) => {
                     const status =
                       nodeStatuses[s.node_id] ??
-                      (s.status === 'skipped' ? 'skipped' : 'pending')
+                      stepStatusToDisplayStatus(s)
                     return {
                       id: s.node_id,
                       label: s.title,
@@ -371,11 +396,37 @@ function WorkflowCanvas() {
                       description: (
                         <NodeStatusBadge status={status} className="mt-1" />
                       ),
-                      onClick: () => openDrawer(s),
+                      onClick: () => {
+                        const step = plan.proposed_steps.find((p) => p.node_id === s.node_id)
+                        if (step) selectStep(step)
+                      },
                     }
                   })}
                 />
               </div>
+
+              {runningStep && (
+                <div className="mt-4">
+                  <InteractiveWaitingGuide
+                    title="MO 正在推进调研"
+                    description="当前节点完成后，工作流会自动进入下一步。"
+                    currentStep={runningStep.title}
+                    nextStep={nextPendingStep?.title}
+                    ornament="hand"
+                  />
+                </div>
+              )}
+
+              <div className="mt-4 border-t pt-4">
+                <WorkflowNodeDetailPanel
+                  step={selectedStep}
+                  event={selectedEvent}
+                  status={selectedStep ? (nodeStatuses[selectedStep.node_id] ?? stepStatusToDisplayStatus(selectedStep)) : undefined}
+                  onApprove={handleStepApprove}
+                  approving={approveStep.isPending}
+                />
+              </div>
+
               {selectedEvent?.evidence_ids && selectedEvent.evidence_ids.length > 0 && (
                 <div className="mt-4">
                   <EvidenceSummary evidenceIds={selectedEvent.evidence_ids} />
@@ -389,128 +440,37 @@ function WorkflowCanvas() {
             title="工作流操作"
             description="主行动在页面顶部；这里保留跨页和恢复入口。"
             secondary={[
-              { label: '重规划', href: `/tasks/${taskId}/plan` },
-              { label: '返回计划', href: `/tasks/${taskId}/plan` },
-              { label: CTA_COPY.backToHistory, href: '/history' },
+              { label: '重规划', href: planPath },
+              { label: '返回计划', href: planPath },
+              { label: CTA_COPY.backToHistory, href: taskListPath },
             ]}
           />
 
           <SecondaryNavigation
             items={[
               ...(task.status === 'REPORT_DRAFT' || task.status === 'REVIEW_REQUIRED' || task.status === 'DONE'
-                ? [{ label: CTA_COPY.viewReport, href: `/tasks/${taskId}/report` }]
+                ? [{ label: CTA_COPY.viewReport, href: reportPath }]
                 : []),
             ]}
-            backTo={{ label: CTA_COPY.backToHistory, href: '/history' }}
+            backTo={{ label: CTA_COPY.backToHistory, href: taskListPath }}
           />
 
-          {/* 节点详情 Drawer */}
+          {/* 节点详情 Drawer — 复用 WorkflowNodeDetailPanel */}
           <SupportingDrawer
             open={drawerOpen}
             onClose={closeDrawer}
             title={selectedStep?.title ?? '节点详情'}
             technical
           >
-            {selectedStep && (
-              <div className="space-y-4">
-                <section className="space-y-2 rounded-md border bg-muted/30 p-3">
-                  <p className="font-medium">该步骤在做什么</p>
-                  <p className="break-words text-muted-foreground">{selectedStep.description}</p>
-                </section>
-                <section className="space-y-2 rounded-md border p-3">
-                  <p className="font-medium">当前状态</p>
-                  <NodeStatusBadge
-                    status={
-                      nodeStatuses[selectedStep.node_id] ??
-                      (selectedStep.status === 'skipped' ? 'skipped' : 'pending')
-                    }
-                  />
-                  {selectedEvent?.created_at && (
-                    <p className="text-xs text-muted-foreground">
-                      最近更新：{new Date(selectedEvent.created_at).toLocaleString()}
-                    </p>
-                  )}
-                </section>
-                <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2 rounded-md border p-3">
-                  <dt className="text-muted-foreground">工具</dt>
-                  <dd className="min-w-0 break-words" title={selectedStep.tool}>
-                    {nodeTypeCopy?.label ?? selectedStep.tool}
-                  </dd>
-                  <dt className="text-muted-foreground">风险</dt>
-                  <dd className="min-w-0 break-words" title={selectedStep.risk_level}>
-                    {riskCopy?.label ?? selectedStep.risk_level}
-                  </dd>
-                  <dt className="text-muted-foreground">需审批</dt>
-                  <dd>{selectedStep.requires_approval ? '是' : '否'}</dd>
-                </dl>
-                {selectedEvent?.input_summary && (
-                  <section className="space-y-1 rounded-md border p-3">
-                    <p className="font-medium">输入摘要</p>
-                    <p className="break-words text-muted-foreground">{selectedEvent.input_summary}</p>
-                  </section>
-                )}
-                {selectedEvent?.output_summary && (
-                  <section className="space-y-1 rounded-md border p-3">
-                    <p className="font-medium">输出摘要</p>
-                    <p className="break-words text-muted-foreground">{selectedEvent.output_summary}</p>
-                  </section>
-                )}
-                {selectedEvent && (
-                  <section className="rounded-md border p-3">
-                    <p className="mb-2 font-medium">证据</p>
-                    <EvidenceSummary
-                      evidenceIds={selectedEvent.evidence_ids ?? []}
-                    />
-                  </section>
-                )}
-                {selectedEvent?.logs && selectedEvent.logs.length > 0 && (
-                  <section className="rounded-md border p-3">
-                    <p className="font-medium">日志</p>
-                    <ul className="mo-log-surface mt-2 max-h-48 list-inside list-disc space-y-1 overflow-y-auto rounded-md border p-3 pr-1 text-muted-foreground">
-                      {selectedEvent.logs.map((log) => (
-                        <li key={log} className="break-words">{log}</li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-                {selectedEvent?.error_message && (
-                  <section className="rounded-md border border-red-300 bg-red-50 p-3">
-                    <p className="font-medium text-red-900">错误摘要</p>
-                    <p className="mt-1 max-h-40 overflow-y-auto break-words text-red-800">
-                      {selectedEvent.error_message}
-                    </p>
-                  </section>
-                )}
-                {selectedEvent?.next_action && (
-                  <section className="rounded-md border border-amber-300 bg-amber-50 p-3">
-                    <p className="font-medium text-amber-950">下一步</p>
-                    <p className="mt-1 break-words text-amber-900">
-                      {selectedEvent.next_action}
-                    </p>
-                  </section>
-                )}
-                {nodeStatuses[selectedStep.node_id] === 'waiting_user' && (
-                  <div className="flex gap-2 pt-2 border-t">
-                    <Button
-                      size="sm"
-                      onClick={() => handleStepApprove(true)}
-                      disabled={approveStep.isPending}
-                    >
-                      批准步骤
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => handleStepApprove(false)}
-                      disabled={approveStep.isPending}
-                    >
-                      拒绝
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
+            <WorkflowNodeDetailPanel
+              step={selectedStep}
+              event={selectedEvent}
+              status={selectedStep ? (nodeStatuses[selectedStep.node_id] ?? stepStatusToDisplayStatus(selectedStep)) : undefined}
+              onApprove={handleStepApprove}
+              approving={approveStep.isPending}
+            />
           </SupportingDrawer>
+        </div>
         </div>
       )}
     </QueryState>

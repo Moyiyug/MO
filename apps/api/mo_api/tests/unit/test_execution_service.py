@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlmodel import Session
 
 from mo_api.models.enums import NodeStatus, TaskStatus
+from mo_api.models.execution_control import InterruptKind, InterruptStatus
 from mo_api.models.repo import RepoDigest
 from mo_api.services.event_bus import EventBus
 from mo_api.services.execution_service import ExecutionService
-from mo_api.storage.repositories import EventRepository, TaskRepository
+from mo_api.storage.repositories import (
+    EventRepository,
+    ExecutionLeaseRepository,
+    PendingInterruptRepository,
+    TaskRepository,
+)
 from mo_api.storage.tables import TaskTable
 
 
@@ -109,6 +115,19 @@ async def _wait_for_task_status(
     assert task.status is expected
 
 
+async def _wait_for_waiting_event(
+    engine, task_id: str, *, timeout: float = 5.0
+) -> None:
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        with Session(engine) as session:
+            events = EventRepository(session).list_since(task_id, 0)
+        if any(event.status is NodeStatus.WAITING_USER for event in events):
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail(f"task {task_id} did not publish a waiting_user event")
+
+
 @pytest.mark.asyncio
 async def test_execute_emits_pending_running_completed(
     engine, executor, mock_repo_ingest, mock_gateway
@@ -131,6 +150,46 @@ async def test_execute_emits_pending_running_completed(
         task = TaskRepository(session).get(task_id)
         assert task is not None
         assert task.status is TaskStatus.REPORT_DRAFT
+
+
+@pytest.mark.asyncio
+async def test_report_draft_waits_for_report_writer_generation(
+    engine,
+    executor,
+    mock_repo_ingest,
+    mock_gateway,
+    monkeypatch,
+) -> None:
+    task_id = "exec-report-order"
+    _seed_task(engine, task_id, allow_repo_clone=True)
+    generation_started = asyncio.Event()
+    allow_generation_finish = asyncio.Event()
+    from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
+
+    original_generate_for_workflow = ResearchReportOrchestrationService.generate_for_workflow
+
+    async def gated_generate_for_workflow(self, generated_task_id: str):
+        assert generated_task_id == task_id
+        generation_started.set()
+        await allow_generation_finish.wait()
+        return await original_generate_for_workflow(self, generated_task_id)
+
+    monkeypatch.setattr(
+        "mo_api.services.report_v3_orchestration.ResearchReportOrchestrationService.generate_for_workflow",
+        gated_generate_for_workflow,
+        raising=False,
+    )
+
+    await executor.start(task_id)
+    await asyncio.wait_for(generation_started.wait(), timeout=5)
+
+    with Session(engine) as session:
+        running_task = TaskRepository(session).get(task_id)
+        assert running_task is not None
+        assert running_task.status is TaskStatus.EXECUTING
+
+    allow_generation_finish.set()
+    await _wait_for_task_status(engine, task_id, TaskStatus.REPORT_DRAFT)
 
 
 @pytest.mark.asyncio
@@ -292,3 +351,335 @@ async def test_concurrent_start_only_creates_one_run(
         f"预期 _run 只被调用 1 次，实际调用 {run_count} 次。"
         f"_start_lock 应序列化并发 start()。"
     )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_repairs_requested_interrupt_and_keeps_it_paused(
+    engine, event_bus
+) -> None:
+    task_id = "exec-waiting-reconcile"
+    _seed_task(
+        engine,
+        task_id,
+        status=TaskStatus.EXECUTING,
+        allow_repo_clone=False,
+    )
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="repository clone requires approval",
+            required_action="approve or reject",
+            risk="medium",
+            idempotency_key=f"{task_id}:repo_ingest:1",
+            status=InterruptStatus.REQUESTED,
+        )
+
+    executor = ExecutionService(event_bus)
+
+    assert await executor.reconcile_startup() == []
+    with Session(engine) as session:
+        events = EventRepository(session).list_since(task_id, 0)
+        restored = PendingInterruptRepository(session).get_by_id(pending.id)
+    assert restored is not None
+    assert restored.status is InterruptStatus.WAITING_USER
+    assert any(
+        event.node == "repo_ingest"
+        and event.status is NodeStatus.WAITING_USER
+        for event in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_schedules_executing_task_without_interrupt(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-reconcile"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    scheduled: list[str] = []
+    executor = ExecutionService(event_bus)
+
+    monkeypatch.setattr(
+        executor,
+        "_schedule_run",
+        lambda recovered_task_id: scheduled.append(recovered_task_id) or True,
+        raising=False,
+    )
+
+    assert await executor.reconcile_startup() == [task_id]
+    assert scheduled == [task_id]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_defers_unexpired_lease_from_previous_process(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-orphaned-lease"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    with Session(engine) as session:
+        ExecutionLeaseRepository(session).acquire(
+            task_id,
+            "previous-process",
+            ttl_seconds=300,
+        )
+
+    deferred: list[str] = []
+    executor = ExecutionService(event_bus)
+    monkeypatch.setattr(
+        executor,
+        "_defer_reconciliation",
+        lambda recovered_task_id, expires_at: deferred.append(
+            recovered_task_id
+        ),
+    )
+
+    assert await executor.reconcile_startup() == []
+    assert deferred == [task_id]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_reclaims_expired_lease_from_previous_process(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-expired-lease"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    expired_now = datetime.now(timezone.utc) - timedelta(seconds=120)
+    with Session(engine) as session:
+        ExecutionLeaseRepository(
+            session,
+            now=lambda: expired_now,
+        ).acquire(
+            task_id,
+            "previous-process",
+            ttl_seconds=1,
+        )
+
+    scheduled: list[str] = []
+    executor = ExecutionService(event_bus)
+
+    async def record_run(recovered_task_id: str) -> None:
+        scheduled.append(recovered_task_id)
+
+    monkeypatch.setattr(executor, "_run", record_run)
+
+    assert await executor.reconcile_startup() == [task_id]
+    await asyncio.sleep(0.05)
+    assert scheduled == [task_id]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_resumes_approved_replan_interrupt(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-replan-resume-pending"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="replan_gate",
+            kind=InterruptKind.REPLAN,
+            reason="evidence conflict",
+            required_action="review and approve regenerated plan",
+            risk="medium",
+            idempotency_key=f"{task_id}:replan:1",
+            status=InterruptStatus.WAITING_USER,
+        )
+        PendingInterruptRepository(session).mark_resume_pending(pending.id)
+
+    resumed: list[str] = []
+    executor = ExecutionService(event_bus)
+
+    async def record_resume(recovered_task_id: str) -> None:
+        resumed.append(recovered_task_id)
+
+    monkeypatch.setattr(executor, "resume_after_replan", record_resume)
+
+    assert await executor.reconcile_startup() == [task_id]
+    assert resumed == [task_id]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_repairs_replan_approval_saga_before_resume(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-replan-saga-repair"
+    _seed_task(
+        engine,
+        task_id,
+        status=TaskStatus.WAITING_USER_APPROVAL,
+    )
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="replan_gate",
+            kind=InterruptKind.REPLAN,
+            reason="evidence conflict",
+            required_action="review and approve regenerated plan",
+            risk="medium",
+            idempotency_key=f"{task_id}:replan:1",
+            status=InterruptStatus.WAITING_USER,
+        )
+        PendingInterruptRepository(session).mark_resume_pending(pending.id)
+
+    resumed: list[str] = []
+    executor = ExecutionService(event_bus)
+
+    async def record_resume(recovered_task_id: str) -> None:
+        resumed.append(recovered_task_id)
+
+    monkeypatch.setattr(executor, "resume_after_replan", record_resume)
+
+    assert await executor.reconcile_startup() == [task_id]
+    assert resumed == [task_id]
+    with Session(engine) as session:
+        repaired = TaskRepository(session).get(task_id)
+    assert repaired is not None
+    assert repaired.status is TaskStatus.EXECUTING
+
+
+@pytest.mark.asyncio
+async def test_approved_step_stays_resume_pending_when_scheduling_conflicts(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-step-resume-pending"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    with Session(engine) as session:
+        PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="clone requires approval",
+            required_action="approve or reject",
+            risk="medium",
+            idempotency_key=f"{task_id}:repo_ingest:1",
+            status=InterruptStatus.WAITING_USER,
+        )
+
+    executor = ExecutionService(event_bus)
+    monkeypatch.setattr(executor, "_schedule_run", lambda *args, **kwargs: False)
+
+    await executor.approve_step(task_id, "repo_ingest", True)
+
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).get_active(task_id)
+    assert pending is not None
+    assert pending.status is InterruptStatus.RESUME_PENDING
+
+
+@pytest.mark.asyncio
+async def test_reconcile_resumes_approved_step_at_interrupt_checkpoint(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-step-reconcile-resume"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="clone requires approval",
+            required_action="approve or reject",
+            risk="medium",
+            idempotency_key=f"{task_id}:repo_ingest:1",
+            status=InterruptStatus.WAITING_USER,
+        )
+        PendingInterruptRepository(session).mark_resume_pending(pending.id)
+
+    class _FakeGraph:
+        async def aget_state(self, config):
+            return type("Snapshot", (), {"values": {"task_id": task_id}, "next": ("repo_ingest",)})()
+
+    async def fake_graph():
+        return _FakeGraph()
+
+    scheduled: list[tuple[str, bool]] = []
+    executor = ExecutionService(event_bus)
+    monkeypatch.setattr("mo_api.services.execution_service.ensure_execute_graph", fake_graph)
+    monkeypatch.setattr(
+        executor,
+        "_schedule_run",
+        lambda recovered_task_id, *, resume=False: scheduled.append(
+            (recovered_task_id, resume)
+        )
+        or True,
+    )
+
+    assert await executor.reconcile_startup() == [task_id]
+    assert scheduled == [(task_id, True)]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_continues_normally_when_approved_step_already_advanced(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-step-reconcile-advanced"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="clone requires approval",
+            required_action="approve or reject",
+            risk="medium",
+            idempotency_key=f"{task_id}:repo_ingest:1",
+            status=InterruptStatus.WAITING_USER,
+        )
+        PendingInterruptRepository(session).mark_resume_pending(pending.id)
+
+    class _FakeGraph:
+        async def aget_state(self, config):
+            return type(
+                "Snapshot",
+                (),
+                {
+                    "values": {"task_id": task_id},
+                    "next": ("code_understanding",),
+                },
+            )()
+
+    async def fake_graph():
+        return _FakeGraph()
+
+    scheduled: list[tuple[str, bool]] = []
+    executor = ExecutionService(event_bus)
+    monkeypatch.setattr("mo_api.services.execution_service.ensure_execute_graph", fake_graph)
+    monkeypatch.setattr(
+        executor,
+        "_schedule_run",
+        lambda recovered_task_id, *, resume=False: scheduled.append(
+            (recovered_task_id, resume)
+        )
+        or True,
+    )
+
+    assert await executor.reconcile_startup() == [task_id]
+    assert scheduled == [(task_id, False)]
+    with Session(engine) as session:
+        assert PendingInterruptRepository(session).get_active(task_id) is None
+
+
+@pytest.mark.asyncio
+async def test_step_approval_survives_execution_service_recreation(
+    engine, event_bus, mock_repo_ingest, mock_gateway
+) -> None:
+    task_id = "exec-recreated-service"
+    _seed_task(engine, task_id, allow_repo_clone=False)
+    original = ExecutionService(event_bus)
+
+    await original.start(task_id)
+    await _wait_for_waiting_event(engine, task_id)
+
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).get_active(task_id)
+    assert pending is not None
+    assert pending.node == "repo_ingest"
+    assert pending.status is InterruptStatus.WAITING_USER
+
+    recreated = ExecutionService(event_bus)
+    await recreated.approve_step(task_id, "repo_ingest", True)
+    await _wait_for_task_status(engine, task_id, TaskStatus.REPORT_DRAFT)
+
+    with Session(engine) as session:
+        assert PendingInterruptRepository(session).get_active(task_id) is None

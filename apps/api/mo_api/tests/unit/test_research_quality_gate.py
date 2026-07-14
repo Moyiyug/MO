@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import pytest
+
+from mo_api.models.report_v3 import QualityDimension
+from mo_api.models.research_artifact import ArtifactType
+from mo_api.services.research_quality import QualityGateBlocked, ReportQualityGate
+
+from .test_artifact_validation import _artifacts, _context
+
+
+def test_quality_returns_exactly_six_deterministic_dimensions():
+    gate = ReportQualityGate("deterministic-v1")
+    first = gate.evaluate(task_id="t1", snapshot_id="s1", artifacts=_artifacts(), evidence_items=_context().evidence_items)
+    second = gate.evaluate(task_id="t1", snapshot_id="s1", artifacts=_artifacts(), evidence_items=_context().evidence_items)
+    assert {item.dimension for item in first.dimensions} == set(QualityDimension)
+    assert first.dimensions == second.dimensions
+    assert first.evaluator_version == "deterministic-v1"
+
+
+def test_total_score_cannot_hide_falsification_blocker():
+    artifacts = _artifacts()
+    artifacts[ArtifactType.EXPERIMENT_PLAN].payload.falsification_criteria = []
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1", snapshot_id="s1", artifacts=artifacts, evidence_items=_context().evidence_items,
+    )
+    assert result.aggregate_score > 0
+    assert result.is_blocked
+    assert "FALSIFICATION_CRITERIA_REQUIRED" in result.blocking_issue_codes
+    with pytest.raises(QualityGateBlocked):
+        ReportQualityGate.ensure_confirmable(result)
+
+
+def test_dimension_scores_are_bounded_and_reasons_are_explainable():
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1", snapshot_id="s1", artifacts=_artifacts(), evidence_items=_context().evidence_items,
+    )
+    assert all(0 <= item.score <= 100 for item in result.dimensions)
+    assert all(item.reasons for item in result.dimensions)
+    assert result.score_for(QualityDimension.QUESTION_COVERAGE) > 0
+
+
+def test_model_enhancement_fallback_is_a_non_blocking_quality_issue():
+    artifacts = _artifacts()
+    artifacts[ArtifactType.RESEARCH_BRIEF].provenance.warnings.append(
+        "model enhancement failed: request unsuccessful"
+    )
+
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=artifacts,
+        evidence_items=_context().evidence_items,
+    )
+
+    assert not result.is_blocked
+    assert "MODEL_ENHANCEMENT_FAILED" in {
+        issue.code for issue in result.non_blocking_issues
+    }
+
+
+def test_unknown_claim_link_blocks_and_reduces_claim_support_score():
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.claim_evidence_links[0].claim_id = "missing-claim"
+
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=artifacts,
+        evidence_items=_context().evidence_items,
+    )
+
+    assert "CLAIM_REFERENCE_MISSING" in result.blocking_issue_codes
+    dimension = next(
+        item
+        for item in result.dimensions
+        if item.dimension is QualityDimension.CLAIM_EVIDENCE_SUPPORT
+    )
+    assert "CLAIM_REFERENCE_MISSING" in dimension.issue_codes
+    assert dimension.score < 100

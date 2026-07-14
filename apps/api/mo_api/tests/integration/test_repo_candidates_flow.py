@@ -1,7 +1,7 @@
 """RepoDiscovery 候选选择流程集成测试（F-015）。
 
-发现适配器在 conftest 中已 mock 为返回空，因此候选来自用户种子或显式选择，
-不触发真实联网。
+发现适配器在 conftest 中已 mock 为返回空；RAG 主题仍会合并内置候选，
+但不会触发真实联网。
 """
 
 from __future__ import annotations
@@ -29,8 +29,13 @@ async def test_seed_listed_as_candidate(client) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["task_id"] == task_id
-    assert len(body["candidates"]) == 1
-    cand = body["candidates"][0]
+    seeds = [
+        candidate
+        for candidate in body["candidates"]
+        if candidate["discovered_by"] == "user_seed"
+    ]
+    assert len(seeds) == 1
+    cand = seeds[0]
     assert cand["repo_url"] == "https://github.com/owner/seed"
     assert cand["selected"] is True
     assert cand["discovered_by"] == "user_seed"

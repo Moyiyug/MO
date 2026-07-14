@@ -89,7 +89,7 @@ async def _classify_material(
 
 
 def _build_deep_research_questions(goal: str, repo_names: list[str]) -> list[str]:
-    """构建深度研究多问题集（PRD F2）。"""
+    """构建深度研究多问题集（PRD F-006）。"""
     target = goal or "本次仓库调研目标"
     repos = "、".join(repo_names) if repo_names else "候选仓库"
     return [
@@ -110,7 +110,7 @@ async def _query_paperqa_answers(
     paper_urls: list[str],
     repo_cards: list,
 ) -> tuple[list[PaperQAAnswerRecord], list[PaperMaterial], list[str]]:
-    """多问题查询 PaperQA，返回 answer records、materials 和 evidence ids（PRD F1 / F2）。"""
+    """多问题查询 PaperQA，返回 answer records、materials 和 evidence ids（PRD F-006 / F-009）。"""
     answer_records: list[PaperQAAnswerRecord] = []
     materials: list[PaperMaterial] = []
     evidence_ids: list[str] = []
@@ -224,7 +224,7 @@ async def paper_research(state: MOState) -> MOState:
     web_report: str = ""
     web_sources: list[dict] = []
 
-    # PaperQA 多问题深度查询（PRD F1 / F2）
+    # PaperQA 多问题深度查询（PRD F-006 / F-009）
     if doc_paths:
         repo_names = [c.repo_name for c in repo_cards]
         questions = _build_deep_research_questions(goal, repo_names)
@@ -363,7 +363,7 @@ async def paper_research(state: MOState) -> MOState:
             material for material in materials if not material.relationship_clear
         ]
 
-        # 构建解释型 narrative（PRD F1 / F3）
+        # 构建解释型 narrative（PRD F-006 / F-009）
         narrative_lines: list[str] = []
         successful_answers = [a for a in paperqa_answers if a.answer and not a.failed]
         if successful_answers:

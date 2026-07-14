@@ -135,7 +135,7 @@ async def approve_step(
         await executor.approve_step(task_id, step_id, payload.approved)
     except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    node_status = "completed" if payload.approved else "failed"
+    node_status = "resume_pending" if payload.approved else "failed"
     return StepApproveResponse(
         task_id=task_id,
         step_id=step_id,

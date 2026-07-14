@@ -57,6 +57,7 @@ async def _approve_all_waiting_steps(client, task_id: str, engine) -> None:
             json={"approved": True},
         )
         assert resp.status_code == 200
+        assert resp.json()["status"] == "resume_pending"
         await asyncio.sleep(0.2)
 
 
@@ -128,6 +129,7 @@ async def test_step_reject_fails_task(client, engine) -> None:
         json={"approved": False},
     )
     assert reject.status_code == 200
+    assert reject.json()["status"] == "failed"
     await asyncio.sleep(0.3)
 
     task = await client.get(f"/api/tasks/{task_id}")

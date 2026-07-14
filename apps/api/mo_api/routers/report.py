@@ -8,10 +8,26 @@ from sqlmodel import Session
 
 from ..models.enums import TaskStatus
 from ..models.report import Report
+from ..models.report_v3 import (
+    ConfirmReportRequest,
+    RegenerationResult,
+    RegenerateSectionRequest,
+    ReportQualityEvaluation,
+    ReportSnapshot,
+    ReportSnapshotSummary,
+)
 from ..models.task import TaskResponse
 from ..services.report_service import ReportNotReadyError, ReportService
+from ..services.report_v3_regeneration import (
+    ReportV3Error,
+    ResearchReportRegenerationService,
+)
 from ..storage.db import get_session
 from ..storage.repositories import TaskRepository
+from ..storage.report_v3_repository import (
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
 
 router = APIRouter(prefix="/api/tasks", tags=["report"])
 
@@ -27,13 +43,68 @@ def _get_task_or_404(session: Session, task_id: str) -> TaskResponse:
     return task
 
 
+@router.get("/{task_id}/report/versions", response_model=list[ReportSnapshotSummary])
+def list_report_versions(
+    task_id: str,
+    session: Session = Depends(get_session),
+) -> list[ReportSnapshotSummary]:
+    _get_task_or_404(session, task_id)
+    quality_repo = ReportQualityEvaluationRepository(session)
+    result: list[ReportSnapshotSummary] = []
+    for snapshot in ReportSnapshotRepository(session).list_versions(task_id):
+        evaluation = quality_repo.get_for_snapshot(snapshot.id)
+        result.append(
+            ReportSnapshotSummary(
+                id=snapshot.id,
+                task_id=snapshot.task_id,
+                version=snapshot.version,
+                status=snapshot.status,
+                aggregate_score=evaluation.aggregate_score if evaluation else None,
+                created_at=snapshot.created_at,
+            )
+        )
+    return result
+
+
+@router.get("/{task_id}/report/versions/{version}", response_model=ReportSnapshot)
+def get_report_version(
+    task_id: str,
+    version: int,
+    session: Session = Depends(get_session),
+) -> ReportSnapshot:
+    _get_task_or_404(session, task_id)
+    snapshot = ReportSnapshotRepository(session).get_version(task_id, version)
+    if snapshot is None:
+        raise ReportV3Error(
+            "REPORT_SNAPSHOT_NOT_FOUND",
+            "report version not found",
+            status_code=404,
+        )
+    return snapshot
+
+
+@router.get("/{task_id}/report/quality", response_model=ReportQualityEvaluation)
+def get_report_quality(
+    task_id: str,
+    session: Session = Depends(get_session),
+) -> ReportQualityEvaluation:
+    _get_task_or_404(session, task_id)
+    evaluation = ReportQualityEvaluationRepository(session).get_latest_for_task(task_id)
+    if evaluation is None:
+        raise ReportV3Error(
+            "GENERATION_NEEDS_REVIEW",
+            "report quality evaluation not found",
+        )
+    return evaluation
+
+
 @router.get("/{task_id}/report", response_model=Report)
 async def get_report(
     task_id: str,
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> Report:
-    """只读获取已缓存的报告。（F-013: GET 无副作用）"""
+    """只读获取已缓存的报告。（F-011 / F-019: GET 无副作用）"""
     _get_task_or_404(session, task_id)
     try:
         cached = service.get_cached_report(task_id)
@@ -53,7 +124,7 @@ async def generate_report(
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> Report:
-    """显式触发报告生成。（F-013）"""
+    """显式获取工作流报告并推进审阅。（F-011 / F-019）"""
     _get_task_or_404(session, task_id)
     try:
         return await service.generate_async(task_id)
@@ -96,7 +167,7 @@ async def regenerate_report(
 ) -> Report:
     _get_task_or_404(session, task_id)
     try:
-        return await service.generate_async(task_id)
+        return await service.regenerate_async(task_id)
     except ReportNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -104,15 +175,35 @@ async def regenerate_report(
         ) from exc
 
 
+@router.post(
+    "/{task_id}/report/sections/{section_key}/regenerate",
+    response_model=RegenerationResult,
+)
+async def regenerate_report_section(
+    task_id: str,
+    section_key: str,
+    payload: RegenerateSectionRequest,
+    session: Session = Depends(get_session),
+) -> RegenerationResult:
+    _get_task_or_404(session, task_id)
+    return await ResearchReportRegenerationService(session).regenerate_section(
+        task_id, section_key, payload
+    )
+
+
 @router.post("/{task_id}/confirm-report")
 def confirm_report(
     task_id: str,
+    payload: ConfirmReportRequest | None = None,
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> dict[str, str]:
     _get_task_or_404(session, task_id)
     try:
-        new_status = service.confirm_report(task_id)
+        new_status = service.confirm_report(
+            task_id,
+            snapshot_version=payload.snapshot_version if payload else None,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

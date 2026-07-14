@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import uuid
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
@@ -19,13 +22,23 @@ from ..adapters.repo_ingest import GitingestAdapter
 from ..adapters.sandbox import SandboxRunner
 from ..config import get_settings
 from ..models.enums import NodeStatus, TaskStatus
+from ..models.execution_control import InterruptKind, InterruptStatus
 from ..models.events import NodeEvent
 from ..models.task import TaskPermissions
 from ..services.evidence_service import EvidenceService
 from ..services.state_machine import InvalidTransitionError, ensure_transition
 from ..services.task_service import TaskNotFoundError
 from ..storage.db import get_engine
-from ..storage.repositories import TaskRepository
+from ..storage.repositories import (
+    ExecutionLeaseConflict,
+    ExecutionLeaseRepository,
+    EventRepository,
+    PendingInterruptConflict,
+    PendingInterruptRepository,
+    ReportRepository,
+    TaskRepository,
+)
+from ..storage.report_v3_repository import ReportSnapshotRepository
 from ..storage.vector_store import TaskVectorStore
 from ..workflows.execute_context import (
     ExecuteContext,
@@ -42,8 +55,17 @@ class ExecutionConflictError(Exception):
 
 
 class ExecutionService:
+    _LEASE_TTL_SECONDS = 60
+    _LEASE_HEARTBEAT_SECONDS = 20
+
     def __init__(self, event_bus: EventBus) -> None:
         self.event_bus = event_bus
+        self._owner_id = uuid.uuid4().hex
+        self._background_tasks: dict[str, asyncio.Task[None]] = {}
+        self._resume_handoffs: dict[str, asyncio.Task[None]] = {}
+        self._deferred_reconciliations: dict[str, asyncio.Task[None]] = {}
+        self._pause_events: dict[str, asyncio.Event] = {}
+        # Local caches only. SQL leases/interrupts are the control-plane truth.
         self._running: set[str] = set()
         self._pending_interrupt: dict[str, str] = {}
         self._start_lock = asyncio.Lock()
@@ -68,29 +90,477 @@ class ExecutionService:
                     assert updated is not None
                     status = updated.status
 
-            if task_id not in self._running:
-                self._running.add(task_id)
-                asyncio.create_task(self._run(task_id))
+            with Session(get_engine()) as session:
+                pending = PendingInterruptRepository(session).get_active(task_id)
+            if pending is None:
+                self._schedule_run(task_id)
             return status
 
     async def approve_step(
         self, task_id: str, step_id: str, approved: bool
     ) -> None:
-        pending = self._pending_interrupt.get(task_id)
-        if pending != step_id:
+        with Session(get_engine()) as session:
+            pending_repo = PendingInterruptRepository(session)
+            pending = pending_repo.get_active(task_id)
+        if (
+            pending is None
+            or pending.kind is not InterruptKind.STEP_APPROVAL
+            or pending.node != step_id
+        ):
             raise ExecutionConflictError(
                 f"step {step_id} is not awaiting approval for task {task_id}"
             )
 
+        with Session(get_engine()) as session:
+            try:
+                PendingInterruptRepository(session).decide_step(
+                    pending.id,
+                    approved=approved,
+                )
+            except PendingInterruptConflict as exc:
+                raise ExecutionConflictError(str(exc)) from exc
+        self._pending_interrupt.pop(task_id, None)
         if not approved:
-            await self._fail_task(task_id, step_id, f"节点 {step_id} 被用户拒绝")
-            self._pending_interrupt.pop(task_id, None)
+            await self._publish_node(
+                task_id,
+                step_id,
+                NodeStatus.FAILED,
+                error_message=f"节点 {step_id} 被用户拒绝",
+                logs=[f"node {step_id} rejected by user"],
+            )
             return
 
-        self._pending_interrupt.pop(task_id, None)
-        if task_id not in self._running:
-            self._running.add(task_id)
-        asyncio.create_task(self._resume(task_id))
+        current_run = self._background_tasks.get(task_id)
+        if current_run is not None and not current_run.done():
+            self._queue_resume_handoff(task_id, current_run)
+            return
+        if not self._schedule_run(task_id, resume=True):
+            self._defer_until_current_lease(task_id)
+            logger.info(
+                "approved step remains resume_pending until the current lease releases for task %s",
+                task_id,
+            )
+
+    def _queue_resume_handoff(
+        self,
+        task_id: str,
+        current_run: asyncio.Task[None],
+    ) -> None:
+        existing = self._resume_handoffs.get(task_id)
+        if existing is not None and not existing.done():
+            return
+        self._resume_handoffs[task_id] = asyncio.create_task(
+            self._resume_after_run(task_id, current_run)
+        )
+
+    async def _resume_after_run(
+        self,
+        task_id: str,
+        current_run: asyncio.Task[None],
+    ) -> None:
+        try:
+            with contextlib.suppress(Exception):
+                await current_run
+            if not self._schedule_run(task_id, resume=True):
+                logger.warning(
+                    "approved step remains resume_pending after lease conflict for task %s",
+                    task_id,
+                )
+                self._defer_until_current_lease(task_id)
+        finally:
+            self._resume_handoffs.pop(task_id, None)
+
+    def _schedule_run(self, task_id: str, *, resume: bool = False) -> bool:
+        existing = self._background_tasks.get(task_id)
+        if existing is not None and not existing.done():
+            return False
+        if not self._acquire_run_lease(task_id, resume_step=resume):
+            return False
+        self._launch_owned_run(task_id, resume=resume)
+        return True
+
+    def _acquire_run_lease(
+        self,
+        task_id: str,
+        *,
+        resume_step: bool = False,
+    ) -> bool:
+        with Session(get_engine()) as session:
+            task = TaskRepository(session).get(task_id)
+            if task is None or task.status is not TaskStatus.EXECUTING:
+                return False
+            if resume_step:
+                pending = PendingInterruptRepository(session).get_active(task_id)
+                if (
+                    pending is None
+                    or pending.kind is not InterruptKind.STEP_APPROVAL
+                    or pending.status is not InterruptStatus.RESUME_PENDING
+                ):
+                    return False
+            try:
+                ExecutionLeaseRepository(session).acquire(
+                    task_id,
+                    self._owner_id,
+                    ttl_seconds=self._LEASE_TTL_SECONDS,
+                )
+            except ExecutionLeaseConflict:
+                return False
+
+        return True
+
+    def _launch_owned_run(self, task_id: str, *, resume: bool = False) -> None:
+        task = asyncio.create_task(self._run_owned(task_id, resume=resume))
+        self._background_tasks[task_id] = task
+        self._running.add(task_id)
+
+    async def _run_owned(self, task_id: str, *, resume: bool) -> None:
+        runner = asyncio.create_task(
+            self._resume(task_id) if resume else self._run(task_id)
+        )
+        heartbeat = asyncio.create_task(self._heartbeat_lease(task_id))
+        try:
+            done, _ = await asyncio.wait(
+                {runner, heartbeat},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat in done and runner not in done:
+                logger.warning(
+                    "execution runner cancelled after lease loss for task %s",
+                    task_id,
+                )
+                runner.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await runner
+            else:
+                await runner
+        finally:
+            if not runner.done():
+                runner.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await runner
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
+            with Session(get_engine()) as session:
+                try:
+                    ExecutionLeaseRepository(session).release(
+                        task_id, self._owner_id
+                    )
+                except ExecutionLeaseConflict:
+                    logger.warning(
+                        "execution lease ownership changed before release for task %s",
+                        task_id,
+                    )
+            self._running.discard(task_id)
+            self._background_tasks.pop(task_id, None)
+
+    async def _heartbeat_lease(self, task_id: str) -> bool:
+        while True:
+            await asyncio.sleep(self._LEASE_HEARTBEAT_SECONDS)
+            with Session(get_engine()) as session:
+                try:
+                    ExecutionLeaseRepository(session).renew(
+                        task_id,
+                        self._owner_id,
+                        ttl_seconds=self._LEASE_TTL_SECONDS,
+                    )
+                except ExecutionLeaseConflict:
+                    logger.warning("execution lease heartbeat lost for task %s", task_id)
+                    return False
+
+    async def reconcile_startup(self) -> list[str]:
+        with Session(get_engine()) as session:
+            tasks = TaskRepository(session).list_by_statuses(
+                {
+                    TaskStatus.EXECUTING,
+                    TaskStatus.PLAN_APPROVED,
+                    TaskStatus.WAITING_USER_APPROVAL,
+                }
+            )
+            task_repo = TaskRepository(session)
+            pending_repo = PendingInterruptRepository(session)
+            lease_repo = ExecutionLeaseRepository(session)
+            recoverable: list[str] = []
+            resume_replans: list[str] = []
+            resume_steps: list[str] = []
+            waiting_interrupts: list[str] = []
+            for task in tasks:
+                pending = pending_repo.get_active(task.task_id)
+
+                # Repair the approval saga if the process died between the
+                # individually durable plan/interrupt/task writes.
+                current_status = task.status
+                if (
+                    pending is not None
+                    and pending.kind is InterruptKind.REPLAN
+                    and pending.status is InterruptStatus.RESUME_PENDING
+                ):
+                    if current_status is TaskStatus.WAITING_USER_APPROVAL:
+                        ensure_transition(
+                            current_status,
+                            TaskStatus.PLAN_APPROVED,
+                        )
+                        task_repo.update_status(
+                            task.task_id,
+                            TaskStatus.PLAN_APPROVED,
+                        )
+                        current_status = TaskStatus.PLAN_APPROVED
+                    if current_status is TaskStatus.PLAN_APPROVED:
+                        ensure_transition(current_status, TaskStatus.EXECUTING)
+                        task_repo.update_status(
+                            task.task_id,
+                            TaskStatus.EXECUTING,
+                        )
+                        current_status = TaskStatus.EXECUTING
+
+                if current_status is not TaskStatus.EXECUTING:
+                    continue
+
+                if pending is not None:
+                    if (
+                        pending.kind is InterruptKind.REPLAN
+                        and pending.status is InterruptStatus.RESUME_PENDING
+                    ):
+                        resume_replans.append(task.task_id)
+                    elif (
+                        pending.kind is InterruptKind.STEP_APPROVAL
+                        and pending.status is InterruptStatus.RESUME_PENDING
+                    ):
+                        resume_steps.append(task.task_id)
+                    elif pending.status in {
+                        InterruptStatus.REQUESTED,
+                        InterruptStatus.WAITING_USER,
+                    }:
+                        waiting_interrupts.append(task.task_id)
+                    continue
+                recoverable.append(task.task_id)
+
+            runnable = set(recoverable + resume_replans + resume_steps)
+            blocked: set[str] = set()
+            now = datetime.now(timezone.utc)
+            for task_id in runnable:
+                lease = lease_repo.get(task_id)
+                if (
+                    lease is not None
+                    and lease.owner_id != self._owner_id
+                    and lease.expires_at > now
+                ):
+                    self._defer_reconciliation(task_id, lease.expires_at)
+                    blocked.add(task_id)
+
+        scheduled: list[str] = []
+        for task_id in waiting_interrupts:
+            await self._repair_waiting_interrupt(task_id)
+        for task_id in resume_replans:
+            if task_id in blocked:
+                continue
+            await self.resume_after_replan(task_id)
+            scheduled.append(task_id)
+        for task_id in resume_steps:
+            if task_id in blocked:
+                continue
+            if await self._recover_approved_step(task_id):
+                scheduled.append(task_id)
+        for task_id in recoverable:
+            if task_id in blocked:
+                continue
+            if self._schedule_run(task_id):
+                scheduled.append(task_id)
+        return scheduled
+
+    def _defer_reconciliation(
+        self,
+        task_id: str,
+        expires_at: datetime,
+    ) -> None:
+        existing = self._deferred_reconciliations.get(task_id)
+        if existing is not None and not existing.done():
+            return
+        delay_until_expiry = max(
+            (expires_at - datetime.now(timezone.utc)).total_seconds(),
+            0.0,
+        )
+        delay = min(delay_until_expiry, 0.25) + 0.05
+        self._deferred_reconciliations[task_id] = asyncio.create_task(
+            self._reconcile_after_delay(task_id, delay)
+        )
+
+    def _defer_until_current_lease(self, task_id: str) -> None:
+        with Session(get_engine()) as session:
+            lease = ExecutionLeaseRepository(session).get(task_id)
+        if (
+            lease is not None
+            and lease.owner_id != self._owner_id
+            and lease.expires_at > datetime.now(timezone.utc)
+        ):
+            self._defer_reconciliation(task_id, lease.expires_at)
+
+    async def _reconcile_after_delay(self, task_id: str, delay: float) -> None:
+        try:
+            await asyncio.sleep(delay)
+            self._deferred_reconciliations.pop(task_id, None)
+            await self.reconcile_startup()
+        finally:
+            self._deferred_reconciliations.pop(task_id, None)
+
+    async def _repair_waiting_interrupt(self, task_id: str) -> None:
+        with Session(get_engine()) as session:
+            pending_repo = PendingInterruptRepository(session)
+            pending = pending_repo.get_active(task_id)
+            if pending is None or pending.status not in {
+                InterruptStatus.REQUESTED,
+                InterruptStatus.WAITING_USER,
+            }:
+                return
+            if pending.status is InterruptStatus.REQUESTED:
+                pending = pending_repo.mark_waiting(pending.id)
+            events = EventRepository(session).list_since(task_id, 0)
+            already_visible = any(
+                event.node == pending.node
+                and event.status is NodeStatus.WAITING_USER
+                for event in events
+            )
+        if already_visible:
+            return
+        await self._publish_node(
+            task_id,
+            pending.node,
+            NodeStatus.WAITING_USER,
+            input_summary=pending.reason,
+            next_action=pending.required_action,
+            logs=["waiting interrupt restored during startup reconciliation"],
+        )
+
+    async def _recover_approved_step(self, task_id: str) -> bool:
+        """Resume an approved step after a crash without losing the approval.
+
+        If the checkpoint has already advanced past the interrupted node, the
+        resume command was durably accepted before the crash and normal graph
+        continuation is sufficient.
+        """
+        with Session(get_engine()) as session:
+            pending = PendingInterruptRepository(session).get_active(task_id)
+        if (
+            pending is None
+            or pending.kind is not InterruptKind.STEP_APPROVAL
+            or pending.status is not InterruptStatus.RESUME_PENDING
+        ):
+            return False
+
+        graph = await ensure_execute_graph()
+        snapshot = await graph.aget_state(self._graph_config(task_id))
+        needs_resume_command = pending.node in tuple(snapshot.next or ())
+        if not needs_resume_command:
+            with Session(get_engine()) as session:
+                PendingInterruptRepository(session).resolve(
+                    task_id,
+                    pending.idempotency_key,
+                )
+        return self._schedule_run(task_id, resume=needs_resume_command)
+
+    async def pause_for_replan(
+        self,
+        task_id: str,
+        reason: str,
+        *,
+        timeout_seconds: float = 30.0,
+    ):
+        with Session(get_engine()) as session:
+            task = TaskRepository(session).get(task_id)
+            if task is None:
+                raise TaskNotFoundError(task_id)
+            if task.status is not TaskStatus.EXECUTING:
+                raise InvalidTransitionError(
+                    f"cannot pause execution from status {task.status.value}"
+                )
+            repo = PendingInterruptRepository(session)
+            active = repo.get_active(task_id)
+            if active is None:
+                pending = repo.request(
+                    task_id=task_id,
+                    node="replan_gate",
+                    kind=InterruptKind.REPLAN,
+                    reason=reason or "execution replan requested",
+                    required_action="review and approve the regenerated plan",
+                    risk="medium",
+                    idempotency_key=f"{task_id}:replan:{uuid.uuid4().hex}",
+                )
+            elif active.kind is InterruptKind.REPLAN:
+                pending = active
+            else:
+                raise ExecutionConflictError(
+                    f"task {task_id} has a workflow step awaiting approval"
+                )
+
+        pause_event = self._pause_events.setdefault(task_id, asyncio.Event())
+        current_run = self._background_tasks.get(task_id)
+        if current_run is None or current_run.done():
+            graph = await ensure_execute_graph()
+            snapshot = await graph.aget_state(self._graph_config(task_id))
+            if not snapshot.values:
+                raise ExecutionConflictError(
+                    f"task {task_id} has no durable execution checkpoint"
+                )
+            await self._mark_replan_waiting(task_id)
+
+        try:
+            await asyncio.wait_for(pause_event.wait(), timeout=timeout_seconds)
+        except TimeoutError as exc:
+            raise ExecutionConflictError(
+                f"timed out while pausing task {task_id} at a node boundary"
+            ) from exc
+
+        if current_run is not None and not current_run.done():
+            with contextlib.suppress(Exception):
+                await current_run
+        with Session(get_engine()) as session:
+            active = PendingInterruptRepository(session).get_active(task_id)
+        if active is None or active.kind is not InterruptKind.REPLAN:
+            raise ExecutionConflictError(
+                f"task {task_id} lost its durable replan interrupt"
+            )
+        return active
+
+    async def resume_after_replan(self, task_id: str) -> None:
+        with Session(get_engine()) as session:
+            repo = PendingInterruptRepository(session)
+            pending = repo.get_active(task_id)
+            if (
+                pending is None
+                or pending.kind is not InterruptKind.REPLAN
+                or pending.status is not InterruptStatus.RESUME_PENDING
+            ):
+                raise ExecutionConflictError(
+                    f"task {task_id} has no approved replan awaiting resume"
+                )
+            state = self._build_initial_state(session, task_id)
+
+        graph = await ensure_execute_graph()
+        config = self._graph_config(task_id)
+        snapshot = await graph.aget_state(config)
+        if not snapshot.values:
+            raise ExecutionConflictError(
+                f"task {task_id} has no durable execution checkpoint"
+            )
+        await graph.aupdate_state(
+            config,
+            {"disabled_node_ids": state.get("disabled_node_ids", [])},
+        )
+
+        self._pause_events.pop(task_id, None)
+        current_run = self._background_tasks.get(task_id)
+        if current_run is not None and not current_run.done():
+            with contextlib.suppress(Exception):
+                await current_run
+        if not self._acquire_run_lease(task_id):
+            raise ExecutionConflictError(
+                f"task {task_id} is already being resumed by another runner"
+            )
+        with Session(get_engine()) as session:
+            PendingInterruptRepository(session).resolve(
+                task_id, pending.idempotency_key
+            )
+        self._launch_owned_run(task_id)
 
     def _build_execute_context(self, task_id: str, session: Session) -> ExecuteContext:
         settings = get_settings()
@@ -126,7 +596,10 @@ class ExecutionService:
         latest_plan = PlanRepository(session).get_latest_by_task(task_id)
         if latest_plan:
             for step in latest_plan.proposed_steps:
-                if step.status is PlanStepStatus.SKIPPED:
+                if (
+                    step.status is PlanStepStatus.SKIPPED
+                    and step.node_id != "report_writer"
+                ):
                     disabled_node_ids.append(step.node_id)
 
         return {
@@ -181,6 +654,98 @@ class ExecutionService:
         )
         return await self.event_bus.publish(event)
 
+    @staticmethod
+    def _checkpoint_id(snapshot: Any) -> str:
+        config = getattr(snapshot, "config", None) or {}
+        configurable = config.get("configurable") or {}
+        return str(configurable.get("checkpoint_id") or "current")
+
+    def _persist_step_interrupt(
+        self,
+        task_id: str,
+        node: str,
+        snapshot: Any,
+    ) -> None:
+        idempotency_key = (
+            f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:step-approval"
+        )
+        with Session(get_engine()) as session:
+            repo = PendingInterruptRepository(session)
+            active = repo.get_active(task_id)
+            if active is None:
+                pending = repo.request(
+                    task_id=task_id,
+                    node=node,
+                    kind=InterruptKind.STEP_APPROVAL,
+                    reason=f"workflow node {node} requires user approval",
+                    required_action="approve or reject the workflow step",
+                    risk="medium",
+                    idempotency_key=idempotency_key,
+                )
+            elif (
+                active.kind is InterruptKind.STEP_APPROVAL
+                and active.node == node
+            ):
+                pending = active
+            else:
+                raise PendingInterruptConflict(
+                    f"task {task_id} already has a different active interrupt"
+                )
+            if pending.status is not InterruptStatus.WAITING_USER:
+                repo.mark_waiting(pending.id)
+        self._pending_interrupt[task_id] = node
+
+    async def _mark_replan_waiting(self, task_id: str) -> None:
+        should_publish = False
+        reason = "execution replan requested"
+        with Session(get_engine()) as session:
+            repo = PendingInterruptRepository(session)
+            pending = repo.get_active(task_id)
+            if pending is None or pending.kind is not InterruptKind.REPLAN:
+                raise ExecutionConflictError(
+                    f"task {task_id} has no active replan request"
+                )
+            reason = pending.reason
+            if pending.status is InterruptStatus.REQUESTED:
+                repo.mark_waiting(pending.id)
+                should_publish = True
+        if should_publish:
+            await self._publish_node(
+                task_id,
+                "replan_gate",
+                NodeStatus.WAITING_USER,
+                input_summary=reason,
+                next_action="审阅并批准重新生成的计划",
+                logs=["execution paused at a durable node boundary for replan"],
+            )
+        self._pause_events.setdefault(task_id, asyncio.Event()).set()
+
+    async def _pause_if_replan_requested(self, task_id: str) -> bool:
+        with Session(get_engine()) as session:
+            pending = PendingInterruptRepository(session).get_active(task_id)
+        if pending is None or pending.kind is not InterruptKind.REPLAN:
+            return False
+        if pending.status in {
+            InterruptStatus.REQUESTED,
+            InterruptStatus.WAITING_USER,
+        }:
+            await self._mark_replan_waiting(task_id)
+            return True
+        return False
+
+    def _resolve_resumed_step(self, task_id: str, node: str) -> None:
+        """Resolve approval only after LangGraph durably emits the resumed node."""
+        with Session(get_engine()) as session:
+            repo = PendingInterruptRepository(session)
+            pending = repo.get_active(task_id)
+            if (
+                pending is not None
+                and pending.kind is InterruptKind.STEP_APPROVAL
+                and pending.status is InterruptStatus.RESUME_PENDING
+                and pending.node == node
+            ):
+                repo.resolve(task_id, pending.idempotency_key)
+
     async def _fail_task(self, task_id: str, node: str, message: str) -> None:
         await self._publish_node(
             task_id,
@@ -200,30 +765,14 @@ class ExecutionService:
             task_repo = TaskRepository(session)
             task = task_repo.get(task_id)
             if task and task.status is TaskStatus.EXECUTING:
+                legacy_report = ReportRepository(session).get_by_task(task_id)
+                v3_snapshot = ReportSnapshotRepository(session).get_latest(task_id)
+                if legacy_report is None and v3_snapshot is None:
+                    raise ExecutionConflictError(
+                        f"task {task_id} completed without a persisted report"
+                    )
                 ensure_transition(task.status, TaskStatus.REPORT_DRAFT)
                 task_repo.update_status(task_id, TaskStatus.REPORT_DRAFT)
-        # 后台预生成报告，不阻塞状态转换（FIX-8）
-        asyncio.create_task(self._pregenerate_report(task_id))
-
-    async def _pregenerate_report(self, task_id: str) -> None:
-        """后台预生成报告，使首次 GET /report 缓存命中。"""
-        try:
-            from .report_service import ReportService
-            from ..models.enums import TaskStatus as Ts
-
-            with Session(get_engine()) as session:
-                task = TaskRepository(session).get(task_id)
-                if task is None or task.status not in (
-                    Ts.REPORT_DRAFT,
-                    Ts.REVIEW_REQUIRED,
-                    Ts.DONE,
-                ):
-                    return
-                service = ReportService(session)
-                # 仅预热缓存，不推进状态机（GET /report 触发时才推进）
-                await service.generate_async(task_id, advance_status=False)
-        except Exception as exc:
-            logger.warning("report pregenerate failed for task %s: %s", task_id, exc)
 
     async def _stream_graph(
         self,
@@ -279,7 +828,7 @@ class ExecutionService:
                     snapshot = await graph.aget_state(config)
                     if snapshot.next:
                         node = snapshot.next[0]
-                        self._pending_interrupt[task_id] = node
+                        self._persist_step_interrupt(task_id, node, snapshot)
                         await self._publish_node(
                             task_id,
                             node,
@@ -290,6 +839,7 @@ class ExecutionService:
                     return
 
                 for node_name, node_update in chunk.items():
+                    self._resolve_resumed_step(task_id, node_name)
                     # 提取输出摘要与证据 ID 用于 COMPLETED 事件
                     output_summary = None
                     evidence_ids: list[str] = []
@@ -311,6 +861,9 @@ class ExecutionService:
                         evidence_ids=evidence_ids,
                     )
 
+                if await self._pause_if_replan_requested(task_id):
+                    return
+
                 # 下一个节点 → PENDING
                 snapshot = await graph.aget_state(config)
                 if snapshot.next:
@@ -330,7 +883,7 @@ class ExecutionService:
             snapshot = await graph.aget_state(config)
             if snapshot.next:
                 node = snapshot.next[0]
-                self._pending_interrupt[task_id] = node
+                self._persist_step_interrupt(task_id, node, snapshot)
                 await self._publish_node(
                     task_id,
                     node,
@@ -367,7 +920,6 @@ class ExecutionService:
             await self._fail_task(task_id, "execute_graph", str(exc)[:500])
         finally:
             clear_context(task_id)
-            self._running.discard(task_id)
 
     async def _resume(self, task_id: str) -> None:
         try:
@@ -389,7 +941,6 @@ class ExecutionService:
             await self._fail_task(task_id, "execute_graph", str(exc)[:500])
         finally:
             clear_context(task_id)
-            self._running.discard(task_id)
 
 
 @lru_cache

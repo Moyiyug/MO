@@ -1,0 +1,31 @@
+import { NavLink, Outlet } from 'react-router-dom'
+import { routePaths } from '../routePaths'
+
+export function GlobalShell() {
+  return (
+    <div className="mo-shell grid h-[100svh] min-h-0 grid-rows-[auto_minmax(0,1fr)]">
+      <a className="mo-skip-link" href="#main-content">
+        跳到主要内容
+      </a>
+      <header className="mo-global-header">
+        <NavLink className="mo-brand-link" to={routePaths.welcome()}>
+          MO
+        </NavLink>
+        <nav aria-label="全局导航">
+          <NavLink to={routePaths.agent.new()}>Agent</NavLink>
+          <NavLink to={routePaths.tasks.list()} aria-label="研究任务">
+            <span className="mo-nav-long">研究任务</span>
+            <span className="mo-nav-short" aria-hidden="true">任务</span>
+          </NavLink>
+          <NavLink to={routePaths.settings()}>设置</NavLink>
+        </nav>
+      </header>
+      <main
+        id="main-content"
+        className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto"
+      >
+        <Outlet />
+      </main>
+    </div>
+  )
+}
