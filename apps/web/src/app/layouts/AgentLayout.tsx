@@ -41,7 +41,7 @@ export function AgentLayout({ sidebar }: AgentLayoutProps) {
   }, [setSidebarOpen])
 
   return (
-    <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-[var(--mo-paper)] md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+    <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-[var(--mo-paper)] md:grid-cols-[20rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
       <div className="flex items-center justify-between border-b border-[var(--mo-line)] px-3 py-2 md:hidden">
         <span className="text-sm font-semibold">Agent 工作台</span>
         <Button
@@ -57,7 +57,7 @@ export function AgentLayout({ sidebar }: AgentLayoutProps) {
         </Button>
       </div>
       <aside
-        className="hidden min-h-0 min-w-0 overflow-hidden border-r border-[var(--mo-line)] bg-white/45 p-4 md:col-start-1 md:row-start-1 md:block"
+        className="hidden min-h-0 min-w-0 overflow-hidden border-r border-[var(--mo-line)] bg-white/55 p-4 md:col-start-1 md:row-start-1 md:block"
         aria-label="会话列表"
       >
         {sidebarContent}

@@ -1,11 +1,9 @@
-import { Archive, ChevronLeft, ChevronRight, MessageSquarePlus } from 'lucide-react'
+import { Archive, ChevronLeft, ChevronRight, MessageSquarePlus, Radio } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 
-import {
-  useArchiveConversation,
-  useConversations,
-} from '@/api/conversations'
+import { isApiConfigured } from '@/api/client'
+import { useArchiveConversation, useConversations } from '@/api/conversations'
 import { routePaths } from '@/app/routePaths'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,10 +18,20 @@ import {
 } from '@/components/ui/dialog'
 import type { Conversation } from '@/types/agent'
 
+import { getAgentConnectionPresentation } from '../connectionPresentation'
+
 const PAGE_SIZE = 20
 
 function conversationTitle(conversation: Conversation) {
   return conversation.title?.trim() || '未命名会话'
+}
+
+function conversationStatus(conversation: Conversation) {
+  if (conversation.status === 'responding') return '回复中'
+  if (conversation.status === 'waiting_user') return '等待你确认'
+  if (conversation.status === 'failed') return '需要恢复'
+  if (conversation.status === 'archived') return '已归档'
+  return '可继续'
 }
 
 function parseCursor(cursor: string | null): number | null {
@@ -32,12 +40,22 @@ function parseCursor(cursor: string | null): number | null {
   return Number.isSafeInteger(value) && value >= 0 ? value : null
 }
 
-function ConversationRow({ conversation }: { conversation: Conversation }) {
+function ConversationRow({
+  conversation,
+  displayIndex,
+  activeConversationId,
+}: {
+  conversation: Conversation
+  displayIndex: number
+  activeConversationId?: string
+}) {
   const archiveConversation = useArchiveConversation()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [archiveFailed, setArchiveFailed] = useState(false)
   const title = conversationTitle(conversation)
   const archived = conversation.status === 'archived'
+  const active = conversation.id === activeConversationId
+  const index = `C-${String(displayIndex + 1).padStart(2, '0')}`
 
   const confirmArchive = async () => {
     setArchiveFailed(false)
@@ -49,35 +67,33 @@ function ConversationRow({ conversation }: { conversation: Conversation }) {
     }
   }
 
+  const content = (
+    <>
+      <span className="mo-conversation-index" aria-hidden="true">{index}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{title}</span>
+        <span className="mo-conversation-meta">
+          <span>{conversationStatus(conversation)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{conversation.last_message_seq} 条消息</span>
+        </span>
+      </span>
+      <span className="mo-conversation-node" aria-hidden="true" />
+    </>
+  )
+
   return (
-    <li
-      aria-label={`会话：${title}`}
-      className="group min-w-0 border-b border-[var(--mo-line)] py-2 last:border-b-0"
-    >
+    <li aria-label={`会话：${title}`} className="mo-conversation-row group">
       <div className="flex min-w-0 items-center gap-1">
         {archived ? (
-          <div
-            aria-disabled="true"
-            className="min-w-0 flex-1 px-2 py-2 opacity-55"
-          >
-            <p className="truncate text-sm font-medium">{title}</p>
-            <p className="mt-0.5 text-xs text-[var(--mo-ink-muted)]">已归档</p>
-          </div>
+          <div aria-disabled="true" className="mo-conversation-link opacity-50">{content}</div>
         ) : (
           <Link
             to={routePaths.agent.conversation(conversation.id)}
-            className="min-w-0 flex-1 px-2 py-2 transition-colors hover:bg-blue-50/70 focus-visible:bg-blue-50/70"
+            className="mo-conversation-link"
+            aria-current={active ? 'page' : undefined}
           >
-            <p className="truncate text-sm font-medium">{title}</p>
-            <p className="mt-0.5 text-xs text-[var(--mo-ink-muted)]">
-              {conversation.status === 'responding'
-                ? '回复中'
-                : conversation.status === 'waiting_user'
-                  ? '等待你确认'
-                  : conversation.status === 'failed'
-                    ? '需要恢复'
-                    : '可继续'}
-            </p>
+            {content}
           </Link>
         )}
 
@@ -101,23 +117,10 @@ function ConversationRow({ conversation }: { conversation: Conversation }) {
                   “{title}”归档后将无法继续发送消息。已有记录仍由后端保留。
                 </DialogDescription>
               </DialogHeader>
-              {archiveFailed ? (
-                <p role="alert" className="text-sm text-[var(--mo-danger)]">
-                  暂时无法归档，请稍后重试。
-                </p>
-              ) : null}
+              {archiveFailed ? <p role="alert" className="text-sm text-[var(--mo-danger)]">暂时无法归档，请稍后重试。</p> : null}
               <DialogFooter>
-                <DialogClose asChild>
-                  <Button type="button" variant="outline">
-                    取消
-                  </Button>
-                </DialogClose>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={archiveConversation.isPending}
-                  onClick={() => void confirmArchive()}
-                >
+                <DialogClose asChild><Button type="button" variant="outline">取消</Button></DialogClose>
+                <Button type="button" variant="destructive" disabled={archiveConversation.isPending} onClick={() => void confirmArchive()}>
                   确认归档
                 </Button>
               </DialogFooter>
@@ -129,19 +132,34 @@ function ConversationRow({ conversation }: { conversation: Conversation }) {
   )
 }
 
+function ConversationSkeleton() {
+  return (
+    <div role="status" aria-label="正在加载会话" className="space-y-2 py-3">
+      <span className="sr-only">正在加载会话</span>
+      {Array.from({ length: 4 }, (_, index) => (
+        <div key={index} data-testid="conversation-skeleton" className="mo-conversation-skeleton">
+          <span>C-{String(index + 1).padStart(2, '0')}</span>
+          <i />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function ConversationSidebar() {
+  const { conversationId } = useParams<{ conversationId: string }>()
   const [cursor, setCursor] = useState<number | null>(null)
   const [cursorHistory, setCursorHistory] = useState<Array<number | null>>([])
   const conversations = useConversations({ limit: PAGE_SIZE, cursor })
   const parsedNextCursor = parseCursor(conversations.data?.next_cursor ?? null)
   const visitedCursors = new Set(cursorHistory)
   visitedCursors.add(cursor)
-  const nextCursor =
-    parsedNextCursor !== null &&
-    parsedNextCursor > (cursor ?? 0) &&
-    !visitedCursors.has(parsedNextCursor)
-      ? parsedNextCursor
-      : null
+  const nextCursor = parsedNextCursor !== null && parsedNextCursor > (cursor ?? 0) && !visitedCursors.has(parsedNextCursor)
+    ? parsedNextCursor
+    : null
+  const errorPresentation = conversations.isError
+    ? getAgentConnectionPresentation(conversations.error, isApiConfigured())
+    : null
 
   const goForward = () => {
     if (nextCursor === null || conversations.isFetching) return
@@ -156,65 +174,58 @@ export function ConversationSidebar() {
   }
 
   return (
-    <nav aria-label="Agent 会话" className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--mo-line)] pb-3">
+    <nav aria-label="Agent 会话" className="mo-conversation-atlas">
+      <div className="mo-conversation-header">
         <div className="min-w-0">
-          <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-[var(--mo-blue)] uppercase">
-            Conversations
-          </p>
-          <h2 className="truncate text-base font-semibold">研究会话</h2>
+          <p className="mo-conversation-kicker"><Radio aria-hidden="true" /> Conversation atlas</p>
+          <h2 className="truncate text-lg font-semibold">研究会话</h2>
+          <p className="mt-1 text-xs text-[var(--mo-ink-muted)]">索引你的问题、证据与下一步</p>
         </div>
         <Button asChild size="icon" variant="outline">
-          <Link to={routePaths.agent.new()} aria-label="新建会话">
-            <MessageSquarePlus aria-hidden="true" />
-          </Link>
+          <Link to={routePaths.agent.new()} aria-label="新建会话"><MessageSquarePlus aria-hidden="true" /></Link>
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto py-2">
-        {conversations.isLoading ? <p role="status">正在加载会话…</p> : null}
-        {conversations.isError ? (
-          <div role="alert" className="space-y-2 py-4 text-sm">
-            <p>会话列表暂时无法加载。</p>
-            <Button type="button" size="sm" variant="outline" onClick={() => void conversations.refetch()}>
-              重试
-            </Button>
+      <div className="mo-conversation-scroll">
+        {conversations.isLoading ? <ConversationSkeleton /> : null}
+        {errorPresentation ? (
+          <div role="alert" className={`mo-connection-plate mo-connection-plate--${errorPresentation.kind}`}>
+            <span className="mo-connection-code" aria-hidden="true">LINK / 00</span>
+            <h3>{errorPresentation.title}</h3>
+            <p>{errorPresentation.description}</p>
+            {errorPresentation.canRetry ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => void conversations.refetch()}>重新连接</Button>
+            ) : null}
           </div>
         ) : null}
         {!conversations.isLoading && !conversations.isError && conversations.data?.items.length === 0 ? (
-          <p className="py-6 text-sm text-[var(--mo-ink-muted)]">还没有会话，从一个研究问题开始。</p>
+          <div className="mo-conversation-empty">
+            <span aria-hidden="true">C-00</span>
+            <p>尚无研究轨迹。</p>
+            <Link to={routePaths.agent.new()}>从一个问题开始 →</Link>
+          </div>
         ) : null}
         {conversations.data?.items.length ? (
           <ul className="min-w-0">
-            {conversations.data.items.map((conversation) => (
-              <ConversationRow key={conversation.id} conversation={conversation} />
+            {conversations.data.items.map((conversation, index) => (
+              <ConversationRow
+                key={conversation.id}
+                conversation={conversation}
+                displayIndex={index}
+                activeConversationId={conversationId}
+              />
             ))}
           </ul>
         ) : null}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-[var(--mo-line)] pt-3">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={cursorHistory.length === 0 || conversations.isFetching}
-          onClick={goBack}
-          aria-label="上一页"
-        >
-          <ChevronLeft aria-hidden="true" />
-          上一页
+      <div className="mo-conversation-pagination">
+        <Button type="button" size="sm" variant="ghost" disabled={cursorHistory.length === 0 || conversations.isFetching} onClick={goBack} aria-label="上一页">
+          <ChevronLeft aria-hidden="true" />上一页
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={nextCursor === null || conversations.isFetching}
-          onClick={goForward}
-          aria-label="下一页"
-        >
-          下一页
-          <ChevronRight aria-hidden="true" />
+        <span aria-hidden="true">{String(cursorHistory.length + 1).padStart(2, '0')} / INDEX</span>
+        <Button type="button" size="sm" variant="ghost" disabled={nextCursor === null || conversations.isFetching} onClick={goForward} aria-label="下一页">
+          下一页<ChevronRight aria-hidden="true" />
         </Button>
       </div>
     </nav>

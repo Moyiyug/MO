@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -14,6 +14,11 @@ import { ConversationSidebar } from './ConversationSidebar'
 vi.mock('@/api/conversations', () => ({
   useArchiveConversation: vi.fn(),
   useConversations: vi.fn(),
+}))
+
+vi.mock('@/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  isApiConfigured: vi.fn(() => true),
 }))
 
 const liveConversation: Conversation = {
@@ -72,6 +77,57 @@ describe('ConversationSidebar', () => {
     )
     expect(screen.queryByRole('link', { name: /Archived research/ })).not.toBeInTheDocument()
     expect(screen.getByText('Archived research').closest('[aria-disabled="true"]')).toBeInTheDocument()
+  })
+
+  it('renders indexed activity and marks the routed conversation as current', () => {
+    render(
+      <MemoryRouter initialEntries={['/agent/live%20%2F1']}>
+        <Routes>
+          <Route path="/agent/:conversationId" element={<ConversationSidebar />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('C-01')).toBeInTheDocument()
+    const activeLink = screen.getByRole('link', { name: /Active research/ })
+    expect(within(activeLink).getByText('3 条消息')).toBeInTheDocument()
+    expect(activeLink).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+  })
+
+  it('renders a line skeleton while the server list is loading', () => {
+    vi.mocked(useConversations).mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: true,
+    } as never)
+
+    render(<MemoryRouter><ConversationSidebar /></MemoryRouter>)
+
+    expect(screen.getByRole('status', { name: '正在加载会话' })).toBeInTheDocument()
+    expect(screen.getAllByTestId('conversation-skeleton')).toHaveLength(4)
+  })
+
+  it('shows a safe service diagnostic with retry for a configured transport failure', () => {
+    vi.mocked(useConversations).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new TypeError('Failed to fetch http://private.example'),
+      refetch: vi.fn(),
+      isFetching: false,
+    } as never)
+
+    render(<MemoryRouter><ConversationSidebar /></MemoryRouter>)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Agent 服务未连接')
+    expect(screen.getByRole('button', { name: '重新连接' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).not.toHaveTextContent('private.example')
   })
 
   it('requires explicit dialog confirmation before archiving', async () => {

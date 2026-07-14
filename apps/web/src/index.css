@@ -392,6 +392,99 @@
     background-size: 8rem 8rem, auto;
   }
 
+  .mo-conversation-atlas {
+    position: relative;
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    flex-direction: column;
+  }
+
+  .mo-conversation-atlas::before {
+    content: "";
+    position: absolute;
+    top: 6.2rem;
+    bottom: 3.5rem;
+    left: 2.35rem;
+    width: 1px;
+    background: linear-gradient(180deg, var(--mo-blue), var(--mo-line-strong) 70%, transparent);
+    pointer-events: none;
+  }
+
+  .mo-conversation-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: .75rem;
+    border-bottom: 1px solid var(--mo-line);
+    padding: .25rem .25rem 1.1rem;
+  }
+
+  .mo-conversation-kicker {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    color: var(--mo-blue);
+    font-size: .62rem;
+    font-weight: 750;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+  }
+
+  .mo-conversation-kicker svg { width: .75rem; height: .75rem; }
+  .mo-conversation-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: .65rem 0; }
+  .mo-conversation-row { position: relative; min-width: 0; padding: .18rem 0 .18rem 1rem; }
+
+  .mo-conversation-link {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: .7rem;
+    padding: .8rem .7rem .8rem .45rem;
+    color: var(--mo-ink);
+    text-decoration: none;
+    clip-path: polygon(.6rem 0, 100% 0, 100% calc(100% - .6rem), calc(100% - .6rem) 100%, 0 100%, 0 .6rem);
+    transition: transform var(--mo-motion-fast) ease-out, background-color var(--mo-motion-fast) ease-out, color var(--mo-motion-fast) ease-out;
+  }
+
+  .mo-conversation-link:hover,
+  .mo-conversation-link:focus-visible { transform: translateX(.25rem); background: color-mix(in oklch, var(--mo-blue) 8%, transparent); }
+  .mo-conversation-link[aria-current='page'] { transform: translateX(.3rem); color: white; background: var(--mo-blue); }
+  .mo-conversation-index { width: 2.9rem; flex: 0 0 auto; font-size: .62rem; font-weight: 800; letter-spacing: .12em; }
+  .mo-conversation-meta { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .28rem; font-size: .68rem; opacity: .68; }
+  .mo-conversation-node { position: absolute; left: -1.07rem; width: .48rem; height: .48rem; border: 1px solid currentColor; border-radius: 999px; background: var(--mo-paper-strong); }
+  .mo-conversation-link[aria-current='page'] .mo-conversation-node { background: white; box-shadow: 0 0 0 3px color-mix(in oklch, white 25%, transparent); }
+
+  .mo-conversation-skeleton {
+    display: grid;
+    grid-template-columns: 3.4rem 1fr;
+    align-items: center;
+    gap: .7rem;
+    margin-left: 1.1rem;
+    padding: 1rem .5rem;
+    color: var(--mo-blue);
+    font-size: .62rem;
+    letter-spacing: .1em;
+  }
+  .mo-conversation-skeleton i { height: 2.4rem; background: linear-gradient(90deg, var(--mo-line), color-mix(in oklch, var(--mo-blue) 16%, transparent), var(--mo-line)); clip-path: var(--mo-clip-cut-sm); animation: mo-atlas-resolve 700ms ease-out both; }
+  .mo-conversation-skeleton:nth-child(2) i { animation-delay: 80ms; }
+  .mo-conversation-skeleton:nth-child(3) i { animation-delay: 160ms; }
+  .mo-conversation-skeleton:nth-child(4) i { animation-delay: 240ms; }
+
+  .mo-connection-plate { margin: 1rem .25rem 1rem 1.1rem; border: 1px solid var(--mo-line-strong); padding: 1.2rem; background: color-mix(in oklch, white 84%, var(--mo-blue-faint)); clip-path: var(--mo-clip-cut-sm); }
+  .mo-connection-code { color: var(--mo-blue); font-size: .6rem; font-weight: 800; letter-spacing: .16em; }
+  .mo-connection-plate h3 { margin-top: .75rem; font-size: .95rem; font-weight: 700; }
+  .mo-connection-plate p { margin: .35rem 0 .9rem; color: var(--mo-ink-muted); font-size: .78rem; line-height: 1.6; }
+  .mo-conversation-empty { margin: 1.25rem .25rem 1.25rem 1.1rem; padding: 1.2rem; border-top: 1px solid var(--mo-blue); border-bottom: 1px solid var(--mo-line); }
+  .mo-conversation-empty > span { color: var(--mo-blue); font-size: .62rem; letter-spacing: .14em; }
+  .mo-conversation-empty p { margin-top: .7rem; font-weight: 650; }
+  .mo-conversation-empty a { display: inline-block; margin-top: .5rem; color: var(--mo-blue); font-size: .75rem; }
+  .mo-conversation-pagination { display: flex; align-items: center; justify-content: space-between; gap: .25rem; border-top: 1px solid var(--mo-line); padding-top: .65rem; }
+  .mo-conversation-pagination > span { color: var(--mo-ink-muted); font-size: .55rem; letter-spacing: .1em; }
+
   .mo-scan-line {
     position: relative;
   }
