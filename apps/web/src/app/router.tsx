@@ -20,6 +20,8 @@ import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 import { TaskCreateRoute } from './routes/TaskCreateRoute'
 import { TaskListRoute } from './routes/TaskListRoute'
+import { TaskPlanRoute } from './routes/TaskPlanRoute'
+import { TaskWorkflowRoute } from './routes/TaskWorkflowRoute'
 
 const taskIdFrom = (params: Record<string, string | undefined>) =>
   requireRouteParam(params, 'taskId')
@@ -79,17 +81,11 @@ export const appRoutes: RouteObject[] = [
               { index: true, loader: taskCanonicalLoader },
               {
                 path: 'plan',
-                lazy: async () => {
-                  const { PlanReviewPage } = await import('@/pages/PlanReviewPage')
-                  return { Component: PlanReviewPage }
-                },
+                Component: TaskPlanRoute,
               },
               {
                 path: 'workflow',
-                lazy: async () => {
-                  const { WorkflowPage } = await import('@/pages/WorkflowPage')
-                  return { Component: WorkflowPage }
-                },
+                Component: TaskWorkflowRoute,
               },
               { path: 'artifacts', Component: PlannedRoutePage },
               { path: 'evidence', Component: PlannedRoutePage },

@@ -1,0 +1,275 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import {
+  Background,
+  Controls,
+  ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
+
+import { routePaths } from '@/app/routePaths'
+import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
+import { usePlan, useTask } from '@/api/tasks'
+import { QueryState } from '@/components/common/QueryState'
+import { SupportingDrawer } from '@/components/common/SupportingDrawer'
+import { NodeStatusBadge } from '@/components/common/StatusBadge'
+import { MetricChip, SectionRail } from '@/components/common/visual'
+import { Button } from '@/components/ui/button'
+import { useWorkflowStore } from '@/stores/workflowStore'
+
+import { buildStepGraph, stepStatusToDisplayStatus } from './buildGraph'
+import { StepNode } from './StepNode'
+import { WorkflowNodeDetailPanel } from './WorkflowNodeDetailPanel'
+import { WorkflowStatusGuide } from './components/WorkflowStatusGuide'
+
+const nodeTypes = { stepNode: StepNode }
+const SUBSCRIBED_STATUSES = new Set([
+  'EXECUTING',
+  'REPORT_DRAFT',
+  'REVIEW_REQUIRED',
+  'DONE',
+  'FAILED',
+])
+
+interface WorkflowViewProps {
+  taskId: string
+}
+
+function WorkflowCanvas({ taskId }: WorkflowViewProps) {
+  const planQuery = usePlan(taskId)
+  const taskQuery = useTask(taskId)
+  const startExecution = useStartExecution()
+  const approveStep = useApproveStep()
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const {
+    drawerOpen,
+    selectedStep,
+    nodeStatuses,
+    reset,
+    applyEvent,
+    openDrawer,
+    closeDrawer,
+    getNodeEvent,
+  } = useWorkflowStore()
+  const plan = planQuery.data
+  const task = taskQuery.data
+
+  useEffect(() => reset(taskId), [reset, taskId])
+
+  const graph = useMemo(
+    () => (plan ? buildStepGraph(plan.proposed_steps, nodeStatuses) : { nodes: [], edges: [] }),
+    [nodeStatuses, plan],
+  )
+  const [nodes, setNodes, onNodesChange] = useNodesState(graph.nodes)
+  const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
+
+  useEffect(() => {
+    setNodes(graph.nodes)
+    setEdges(graph.edges)
+  }, [graph, setEdges, setNodes])
+
+  const shouldSubscribe = Boolean(task && SUBSCRIBED_STATUSES.has(task.status))
+  useEffect(() => {
+    if (!shouldSubscribe || !plan) return
+    let disposed = false
+    let unsubscribe: (() => void) | undefined
+
+    const clearReconnect = () => {
+      if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
+      reconnectTimer.current = null
+    }
+    const connect = () => {
+      if (disposed) return
+      clearReconnect()
+      unsubscribe?.()
+      unsubscribe = subscribeEvents(
+        taskId,
+        (event) => {
+          if (disposed || event.seq <= useWorkflowStore.getState().lastSeq) return
+          applyEvent(event)
+          const matchingStep = plan.proposed_steps.find((step) => step.node_id === event.node)
+          if (event.status === 'waiting_user' && matchingStep) {
+            openDrawer(matchingStep)
+          }
+          if (event.status === 'completed' || event.status === 'skipped' || event.status === 'failed') {
+            void taskQuery.refetch()
+          }
+        },
+        {
+          since: useWorkflowStore.getState().lastSeq,
+          onError: () => {
+            if (disposed) return
+            clearReconnect()
+            reconnectTimer.current = setTimeout(connect, 2000)
+          },
+        },
+      )
+    }
+    connect()
+    return () => {
+      disposed = true
+      unsubscribe?.()
+      clearReconnect()
+    }
+  }, [applyEvent, openDrawer, plan, shouldSubscribe, taskId, taskQuery])
+
+  const onNodeClick = useCallback(
+    (_event: React.MouseEvent, node: { id: string }) => {
+      const step = plan?.proposed_steps.find((candidate) => candidate.node_id === node.id)
+      if (step) openDrawer(step)
+    },
+    [openDrawer, plan],
+  )
+
+  const waitingStep = plan?.proposed_steps.find(
+    (step) => nodeStatuses[step.node_id] === 'waiting_user',
+  )
+  const failedStep = plan?.proposed_steps.find(
+    (step) => nodeStatuses[step.node_id] === 'failed',
+  )
+  const selectedEvent = selectedStep ? getNodeEvent(selectedStep.node_id) : undefined
+  const selectedStatus = selectedStep
+    ? nodeStatuses[selectedStep.node_id] ?? stepStatusToDisplayStatus(selectedStep)
+    : undefined
+  const counts = useMemo(() => {
+    const result = { completed: 0, running: 0, waiting_user: 0, failed: 0 }
+    for (const step of plan?.proposed_steps ?? []) {
+      const status = nodeStatuses[step.node_id] ?? stepStatusToDisplayStatus(step)
+      if (status in result) result[status as keyof typeof result] += 1
+    }
+    return result
+  }, [nodeStatuses, plan])
+
+  const handleStart = async () => {
+    try {
+      await startExecution.mutateAsync(taskId)
+      toast.success('执行请求已提交，等待服务端状态确认')
+      void taskQuery.refetch()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '启动执行失败')
+    }
+  }
+
+  const handleApproval = async (approved: boolean) => {
+    if (!selectedStep) return
+    try {
+      await approveStep.mutateAsync({ taskId, stepId: selectedStep.node_id, approved })
+      toast.success(approved ? '审批已提交，等待工作流恢复' : '拒绝已提交，等待服务端确认')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '审批失败')
+    }
+  }
+
+  const planPath = routePaths.tasks.section(taskId, 'plan')
+  const reportPath = routePaths.tasks.section(taskId, 'report')
+  const reportReady =
+    task?.status === 'REPORT_DRAFT' || task?.status === 'REVIEW_REQUIRED' || task?.status === 'DONE'
+
+  return (
+    <QueryState
+      isLoading={planQuery.isLoading || taskQuery.isLoading}
+      isError={planQuery.isError || taskQuery.isError}
+      error={planQuery.error ?? taskQuery.error}
+      onRetry={() => {
+        void planQuery.refetch()
+        void taskQuery.refetch()
+      }}
+      isEmpty={!plan || plan.proposed_steps.length === 0}
+      emptyTitle="暂无工作流步骤"
+      emptyDescription="请先完成计划审阅并批准计划。"
+      emptyAction={{ label: '返回计划审阅', href: planPath }}
+    >
+      {plan && task && (
+        <main className="mo-page-shell min-w-0 py-6">
+          <WorkflowStatusGuide
+            taskStatus={task.status}
+            planPath={planPath}
+            reportPath={reportPath}
+            waitingStepTitle={waitingStep?.title}
+            failedStepTitle={failedStep?.title}
+            onOpenWaiting={() => waitingStep && openDrawer(waitingStep)}
+            onStart={() => void handleStart()}
+            startPending={startExecution.isPending}
+          />
+
+          <div className="mt-6 flex flex-wrap gap-2 border-y border-[var(--mo-line)] py-3">
+            <MetricChip label="总节点" value={plan.proposed_steps.length} tone="slate" />
+            <MetricChip label="已完成" value={counts.completed} tone="green" />
+            <MetricChip label="执行中" value={counts.running} tone="blue" />
+            <MetricChip label="等待确认" value={counts.waiting_user} tone="amber" />
+            <MetricChip label="失败" value={counts.failed} tone="red" />
+          </div>
+
+          <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
+            <section className="hidden min-h-[34rem] overflow-hidden border border-[var(--mo-line)] lg:block" aria-label="工作流节点图">
+              <ReactFlow
+                nodes={nodes}
+                edges={edges}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onNodeClick={onNodeClick}
+                nodeTypes={nodeTypes}
+                fitView
+                fitViewOptions={{ padding: 0.24 }}
+                minZoom={0.55}
+                maxZoom={1.35}
+                proOptions={{ hideAttribution: true }}
+              >
+                <Background gap={18} size={1} />
+                <Controls />
+              </ReactFlow>
+            </section>
+
+            <aside className="border-l border-blue-200 pl-4">
+              <p className="font-mono text-xs uppercase text-blue-700">W / NODE INDEX</p>
+              <SectionRail
+                items={plan.proposed_steps.map((step) => {
+                  const status = nodeStatuses[step.node_id] ?? stepStatusToDisplayStatus(step)
+                  return {
+                    id: step.node_id,
+                    label: step.title,
+                    status,
+                    description: <NodeStatusBadge status={status} className="mt-1" />,
+                    onClick: () => openDrawer(step),
+                  }
+                })}
+              />
+            </aside>
+          </div>
+
+          <nav className="mt-5 flex flex-wrap gap-2 border-t border-[var(--mo-line)] pt-4" aria-label="工作流导航">
+            <Button asChild variant="outline"><Link to={planPath}>返回计划</Link></Button>
+            {reportReady && <Button asChild><Link to={reportPath}>查看报告</Link></Button>}
+          </nav>
+
+          <SupportingDrawer
+            open={drawerOpen}
+            onClose={closeDrawer}
+            title={selectedStep?.title ?? '节点详情'}
+            technical
+          >
+            <WorkflowNodeDetailPanel
+              step={selectedStep}
+              event={selectedEvent}
+              status={selectedStatus}
+              onApprove={(approved) => void handleApproval(approved)}
+              approving={approveStep.isPending}
+            />
+          </SupportingDrawer>
+        </main>
+      )}
+    </QueryState>
+  )
+}
+
+export function WorkflowView(props: WorkflowViewProps) {
+  return (
+    <ReactFlowProvider>
+      <WorkflowCanvas {...props} />
+    </ReactFlowProvider>
+  )
+}
