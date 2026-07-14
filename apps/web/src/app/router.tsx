@@ -18,6 +18,8 @@ import { AgentConversationRoute } from './routes/AgentConversationRoute'
 import { AgentNewRoute } from './routes/AgentNewRoute'
 import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
+import { TaskCreateRoute } from './routes/TaskCreateRoute'
+import { TaskListRoute } from './routes/TaskListRoute'
 
 const taskIdFrom = (params: Record<string, string | undefined>) =>
   requireRouteParam(params, 'taskId')
@@ -64,17 +66,11 @@ export const appRoutes: RouteObject[] = [
         children: [
           {
             index: true,
-            lazy: async () => {
-              const { HistoryPage } = await import('@/pages/HistoryPage')
-              return { Component: HistoryPage }
-            },
+            Component: TaskListRoute,
           },
           {
             path: 'new',
-            lazy: async () => {
-              const { TaskCreatePage } = await import('@/pages/TaskCreatePage')
-              return { Component: TaskCreatePage }
-            },
+            Component: TaskCreateRoute,
           },
           {
             path: ':taskId',

@@ -60,6 +60,7 @@ class TaskResponse(BaseModel):
     template: str | None = None
     permissions: TaskPermissions
     created_at: datetime
+    updated_at: datetime
 
 
 class TaskCreateResponse(BaseModel):

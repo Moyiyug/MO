@@ -29,7 +29,7 @@ def report_context() -> ReportContext:
             status=TaskStatus.REPORT_DRAFT,
             repo_urls=["https://github.com/owner/repo-a"], paper_urls=[],
             output_language=OutputLanguage.EN, template="method_selection",
-            permissions=TaskPermissions(), created_at=NOW,
+            permissions=TaskPermissions(), created_at=NOW, updated_at=NOW,
         ),
         plan=Plan(id="p1", task_id="t1", task_summary="Compare methods", unknowns=["runtime cost"]),
         plan_version=2,

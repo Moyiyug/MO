@@ -29,6 +29,7 @@ export interface TaskResponse {
   template: string | null
   permissions: TaskPermissions
   created_at: string
+  updated_at: string
 }
 
 export interface TaskCreateResponse {

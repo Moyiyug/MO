@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, or_, update
+from sqlalchemy import case, func, or_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
@@ -56,7 +56,9 @@ from .tables import (
 )
 
 
-def _to_response(row: TaskTable) -> TaskResponse:
+def _to_response(
+    row: TaskTable, *, updated_at: datetime | None = None
+) -> TaskResponse:
     return TaskResponse(
         task_id=row.id,
         goal=row.goal,
@@ -67,6 +69,7 @@ def _to_response(row: TaskTable) -> TaskResponse:
         template=row.template,
         permissions=TaskPermissions(**(row.permissions or {})),
         created_at=row.created_at,
+        updated_at=updated_at or row.created_at,
     )
 
 
@@ -80,20 +83,44 @@ class TaskRepository:
         self.session.refresh(row)
         return _to_response(row)
 
+    @staticmethod
+    def _activity_projection():
+        latest_event_at = func.max(NodeEventTable.created_at)
+        updated_at = case(
+            (
+                latest_event_at.is_not(None)
+                & (latest_event_at > TaskTable.created_at),
+                latest_event_at,
+            ),
+            else_=TaskTable.created_at,
+        ).label("updated_at")
+        return (
+            select(TaskTable, updated_at)
+            .outerjoin(NodeEventTable, NodeEventTable.task_id == TaskTable.id)
+            .group_by(TaskTable.id)
+        ), updated_at
+
+    def _get_with_activity(self, task_id: str) -> TaskResponse | None:
+        statement, _updated_at = self._activity_projection()
+        result = self.session.exec(
+            statement.where(TaskTable.id == task_id)
+        ).first()
+        if result is None:
+            return None
+        row, updated_at = result
+        return _to_response(row, updated_at=updated_at)
+
     def list(self) -> list[TaskResponse]:
-        rows = self.session.exec(
-            select(TaskTable).order_by(TaskTable.created_at.desc())
-        ).all()
-        return [_to_response(r) for r in rows]
+        statement, updated_at = self._activity_projection()
+        rows = self.session.exec(statement.order_by(updated_at.desc())).all()
+        return [_to_response(row, updated_at=activity) for row, activity in rows]
 
     def page(self, *, limit: int, offset: int) -> list[TaskResponse]:
+        statement, updated_at = self._activity_projection()
         rows = self.session.exec(
-            select(TaskTable)
-            .order_by(TaskTable.created_at.desc())
-            .offset(offset)
-            .limit(limit)
+            statement.order_by(updated_at.desc()).offset(offset).limit(limit)
         ).all()
-        return [_to_response(r) for r in rows]
+        return [_to_response(row, updated_at=activity) for row, activity in rows]
 
     def count(self) -> int:
         rows = self.session.exec(select(TaskTable.id)).all()
@@ -104,16 +131,16 @@ class TaskRepository:
     ) -> list[TaskResponse]:
         if not statuses:
             return []
+        statement, _updated_at = self._activity_projection()
         rows = self.session.exec(
-            select(TaskTable)
+            statement
             .where(TaskTable.status.in_([status.value for status in statuses]))
             .order_by(TaskTable.created_at.asc())
         ).all()
-        return [_to_response(row) for row in rows]
+        return [_to_response(row, updated_at=activity) for row, activity in rows]
 
     def get(self, task_id: str) -> TaskResponse | None:
-        row = self.session.get(TaskTable, task_id)
-        return _to_response(row) if row else None
+        return self._get_with_activity(task_id)
 
     def update_status(self, task_id: str, status: TaskStatus) -> TaskResponse | None:
         row = self.session.get(TaskTable, task_id)

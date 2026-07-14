@@ -1,0 +1,77 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useCreateTask, useGeneratePlan } from '@/api/tasks'
+import { DEFAULT_PERMISSIONS } from '@/types/task'
+
+import { TaskCreateView } from './TaskCreateView'
+
+vi.mock('@/api/tasks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/tasks')>()
+  return {
+    ...actual,
+    useCreateTask: vi.fn(),
+    useGeneratePlan: vi.fn(),
+  }
+})
+
+const create = vi.fn()
+const generatePlan = vi.fn()
+
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().pathname}</output>
+}
+
+function renderView() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/tasks/new']}>
+        <TaskCreateView />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('TaskCreateView', () => {
+  beforeEach(() => {
+    create.mockReset()
+    generatePlan.mockReset()
+    vi.mocked(useCreateTask).mockReturnValue({ mutateAsync: create, isPending: false } as never)
+    vi.mocked(useGeneratePlan).mockReturnValue({ mutateAsync: generatePlan, isPending: false } as never)
+  })
+
+  it('keeps advanced conservative permissions collapsed by default', () => {
+    renderView()
+    expect(screen.getByRole('button', { name: '高级设置' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('允许联网调研')).not.toBeInTheDocument()
+  })
+
+  it('accepts no repository URLs, generates a plan, and navigates to Plan', async () => {
+    create.mockResolvedValue({ task_id: 'task/new', status: 'PLANNING' })
+    generatePlan.mockResolvedValue({ id: 'plan-1' })
+    renderView()
+
+    await userEvent.type(screen.getByLabelText('研究目标'), '调研可复现的 RAG 方法')
+    await userEvent.click(screen.getByRole('button', { name: '创建并开始规划' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({
+        goal: '调研可复现的 RAG 方法',
+        repo_urls: [],
+        paper_urls: [],
+        output_language: 'zh',
+        template: null,
+        permissions: DEFAULT_PERMISSIONS,
+      }),
+    )
+    expect(generatePlan).toHaveBeenCalledWith('task/new')
+    expect(screen.getByTestId('location')).toHaveTextContent('/tasks/task%2Fnew/plan')
+  })
+})
