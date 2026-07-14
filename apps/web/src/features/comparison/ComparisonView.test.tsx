@@ -1,0 +1,97 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useComparison, useRecomputeWeights } from '@/api/comparison'
+import { useEvidence } from '@/api/evidence'
+import { useTask } from '@/api/tasks'
+import type { ComparisonMatrix, TaskResponse } from '@/types'
+
+import { ComparisonView } from './ComparisonView'
+
+vi.mock('@/api/comparison', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/comparison')>()
+  return { ...actual, useComparison: vi.fn(), useRecomputeWeights: vi.fn() }
+})
+vi.mock('@/api/evidence', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/evidence')>()
+  return { ...actual, useEvidence: vi.fn() }
+})
+vi.mock('@/api/tasks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/tasks')>()
+  return { ...actual, useTask: vi.fn() }
+})
+
+const task: TaskResponse = {
+  task_id: 'task-1', goal: 'Compare methods', status: 'REVIEW_REQUIRED', repo_urls: ['repo:a', 'repo:b'], paper_urls: [], output_language: 'zh', template: null,
+  permissions: { allow_web_search: false, allow_repo_clone: true, allow_smoke_test: false, allow_dependency_install: false, has_gpu: false, max_runtime_minutes: 30 },
+  created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T01:00:00Z',
+}
+
+const matrix: ComparisonMatrix = {
+  id: 'comparison-1', task_id: 'task-1', repo_urls: ['repo:a', 'repo:b'], dimensions: ['quality', 'maturity'],
+  weights: { quality: 0.5, maturity: 0.5 },
+  scores: [
+    { dimension: 'quality', repo_url: 'repo:a', score: 0.9, rationale: 'Strong evidence', evidence_ids: ['ev-1'], label: 'fact' },
+    { dimension: 'maturity', repo_url: 'repo:a', score: 0.7, rationale: 'Limited releases', evidence_ids: ['ev-2'], label: 'inference' },
+    { dimension: 'quality', repo_url: 'repo:b', score: 0.6, rationale: 'Mixed results', evidence_ids: ['ev-3'], label: 'inference' },
+    { dimension: 'maturity', repo_url: 'repo:b', score: 0.8, rationale: 'Stable releases', evidence_ids: ['ev-4'], label: 'fact' },
+  ],
+  rankings: [
+    { repo_url: 'repo:a', repo_name: 'Repository A', weighted_total: 0.8, per_dimension: { quality: 0.9, maturity: 0.7 } },
+    { repo_url: 'repo:b', repo_name: 'Repository B', weighted_total: 0.7, per_dimension: { quality: 0.6, maturity: 0.8 } },
+  ],
+  recommendation: 'Use Repository A for quality-sensitive prototypes.',
+  limitations: ['No bounded runtime benchmark'],
+  recommendation_evidence_ids: ['ev-1'],
+  generated_at: '2026-07-14T01:00:00Z',
+}
+
+const recompute = vi.fn()
+
+describe('ComparisonView', () => {
+  beforeEach(() => {
+    recompute.mockReset()
+    recompute.mockResolvedValue(matrix)
+    vi.mocked(useTask).mockReturnValue({ data: task, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    vi.mocked(useComparison).mockReturnValue({ data: matrix, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    vi.mocked(useEvidence).mockReturnValue({ data: [], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    vi.mocked(useRecomputeWeights).mockReturnValue({ mutateAsync: recompute, isPending: false } as never)
+  })
+
+  it('prioritizes ranking, scenario recommendation, limitations, and evidence rationales', () => {
+    render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
+
+    expect(screen.getByRole('heading', { name: '加权排名' })).toBeInTheDocument()
+    expect(screen.getByText('Repository A')).toBeInTheDocument()
+    expect(screen.getByText('Use Repository A for quality-sensitive prototypes.')).toBeInTheDocument()
+    expect(screen.getByText('No bounded runtime benchmark')).toBeInTheDocument()
+    expect(screen.getByText('Strong evidence')).toBeInTheDocument()
+    const evidenceLinks = screen.getAllByRole('link', { name: 'ev-1' })
+    expect(evidenceLinks).not.toHaveLength(0)
+    for (const link of evidenceLinks) {
+      expect(link).toHaveAttribute('href', '/tasks/task-1/evidence?evidence=ev-1')
+    }
+  })
+
+  it('makes the total constraint explicit and blocks invalid weight mutation', async () => {
+    render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
+
+    expect(screen.getByText('权重总和 1.00')).toBeInTheDocument()
+    const quality = screen.getByRole('spinbutton', { name: '权重 quality' })
+    await userEvent.clear(quality)
+    await userEvent.type(quality, '0.7')
+    expect(screen.getByText('权重总和 1.20')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '应用权重' })).toBeDisabled()
+    expect(recompute).not.toHaveBeenCalled()
+
+    await userEvent.clear(quality)
+    await userEvent.type(quality, '0.5')
+    await userEvent.click(screen.getByRole('button', { name: '应用权重' }))
+    await waitFor(() => expect(recompute).toHaveBeenCalledWith({
+      taskId: 'task-1',
+      payload: { weights: { quality: 0.5, maturity: 0.5 } },
+    }))
+  })
+})

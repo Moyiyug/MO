@@ -20,7 +20,10 @@ const EMPTY_EVIDENCE_ITEMS: EvidenceItem[] = []
 
 export function EvidenceView({ taskId }: { taskId: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [filters, setFilters] = useState<EvidenceFilters>(DEFAULT_EVIDENCE_FILTERS)
+  const [filters, setFilters] = useState<EvidenceFilters>(() => ({
+    ...DEFAULT_EVIDENCE_FILTERS,
+    claimId: searchParams.get('claim') ?? 'all',
+  }))
   const evidenceQuery = useEvidence(taskId)
   const relationshipQuery = useEvidenceRelationships(taskId)
   const targetEvidenceId = searchParams.get('evidence')

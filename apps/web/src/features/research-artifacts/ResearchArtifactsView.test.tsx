@@ -136,6 +136,7 @@ function summary(type: ArtifactType): ArtifactSummary {
 }
 
 const regenerate = vi.fn()
+let latestBriefVersion = 1
 
 function LocationProbe() {
   const location = useLocation()
@@ -159,23 +160,28 @@ function renderView(initialEntry = '/tasks/task-1/artifacts') {
 describe('ResearchArtifactsView', () => {
   beforeEach(() => {
     regenerate.mockReset()
+    latestBriefVersion = 1
     vi.mocked(createIdempotencyKey).mockClear()
-    vi.mocked(useArtifactIndex).mockReturnValue({
-      data: ARTIFACT_TYPES.map(summary),
+    vi.mocked(useArtifactIndex).mockImplementation(() => ({
+      data: ARTIFACT_TYPES.map((type) => type === 'research_brief'
+        ? { ...summary(type), version: latestBriefVersion, artifact_id: `research_brief-${latestBriefVersion}`, available_versions: Array.from({ length: latestBriefVersion }, (_, index) => index + 1) }
+        : summary(type)),
       isLoading: false,
       isError: false,
       error: null,
       refetch: vi.fn(),
-    } as never)
+    }) as never)
     vi.mocked(useArtifact).mockImplementation((_taskId, type, version) => ({
-      data: makeArtifact(type ?? 'research_brief', version ?? 1),
+      data: makeArtifact(type ?? 'research_brief', version ?? (type === 'research_brief' || !type ? latestBriefVersion : 1)),
       isLoading: false,
       isError: false,
       error: null,
       refetch: vi.fn(),
     }) as never)
     vi.mocked(useArtifactVersions).mockImplementation((_taskId, type) => ({
-      data: [summary(type ?? 'research_brief')],
+      data: type === 'research_brief' || !type
+        ? Array.from({ length: latestBriefVersion }, (_, index) => ({ ...summary('research_brief'), version: latestBriefVersion - index }))
+        : [summary(type)],
       isLoading: false,
       isError: false,
       error: null,
@@ -218,11 +224,14 @@ describe('ResearchArtifactsView', () => {
     vi.mocked(createIdempotencyKey)
       .mockReturnValueOnce('artifact-regenerate:uuid-1')
       .mockReturnValueOnce('artifact-regenerate:uuid-2')
-    regenerate.mockResolvedValue({
+    regenerate.mockImplementation(async () => {
+      latestBriefVersion = 2
+      return {
       artifact: makeArtifact('research_brief', 2),
       snapshot: { id: 'snapshot-2', task_id: 'task-1', version: 2, status: 'draft', aggregate_score: null, created_at: '2026-07-14T01:00:00Z' },
       evaluation: { id: 'quality-2', snapshot_id: 'snapshot-2', evaluator_version: '1', aggregate_score: 0.8, is_blocked: false, blocking_issue_codes: [] },
       feedback_id: 'feedback-1',
+      }
     })
     renderView()
 
@@ -265,5 +274,13 @@ describe('ResearchArtifactsView', () => {
       idempotency_key: 'artifact-regenerate:uuid-2',
     })
     expect(createIdempotencyKey).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps historical artifact versions read-only because regeneration requires the latest base', () => {
+    latestBriefVersion = 2
+    renderView('/tasks/task-1/artifacts?artifact=research_brief&version=1')
+
+    expect(screen.getByRole('button', { name: '定向再生成' })).toBeDisabled()
+    expect(screen.getByText(/历史版本仅供阅读/)).toBeInTheDocument()
   })
 })

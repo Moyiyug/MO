@@ -54,6 +54,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
   const artifact = artifactQuery.data
   const presentation = ARTIFACT_PRESENTATIONS[selectedType]
   const summary = indexQuery.data?.find((item) => item.artifact_type === selectedType)
+  const isLatestVersion = Boolean(artifact && summary?.version === artifact.version)
   const versions = useMemo(() => {
     const values = [
       ...(summary?.available_versions ?? []),
@@ -72,6 +73,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
   }
 
   const submitRegeneration = async (payload: RegenerateArtifactRequest) => {
+    if (!isLatestVersion) return
     try {
       const result = await regenerate.mutateAsync({ taskId, artifactType: selectedType, payload })
       setRegenerateOpen(false)
@@ -105,7 +107,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
                   版本、来源、证据覆盖、矛盾与待补充项均保持可见。定向再生成始终创建新版本。
                 </p>
               </div>
-              <Button type="button" onClick={() => setRegenerateOpen(true)} disabled={!artifact || regenerate.isPending}>
+              <Button type="button" onClick={() => setRegenerateOpen(true)} disabled={!artifact || !isLatestVersion || regenerate.isPending}>
                 <RefreshCcw className="h-4 w-4" aria-hidden />定向再生成
               </Button>
             </div>
@@ -132,6 +134,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
                       <p className="font-mono text-xs uppercase text-blue-700">{presentation.code} / VERSION {artifact.version}</p>
                       <h2 className="mt-2 text-xl font-semibold">{presentation.label}</h2>
                       <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{presentation.description}</p>
+                      {!isLatestVersion && <p className="mt-2 text-sm text-amber-800">历史版本仅供阅读；请切回最新版本后再定向再生成。</p>}
                     </div>
                     <ArtifactVersionPicker versions={versions} selectedVersion={artifact.version} onChange={selectVersion} />
                   </div>

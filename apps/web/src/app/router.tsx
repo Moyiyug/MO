@@ -20,9 +20,12 @@ import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 import { TaskCreateRoute } from './routes/TaskCreateRoute'
 import { TaskArtifactsRoute } from './routes/TaskArtifactsRoute'
+import { TaskComparisonRoute } from './routes/TaskComparisonRoute'
 import { TaskEvidenceRoute } from './routes/TaskEvidenceRoute'
 import { TaskListRoute } from './routes/TaskListRoute'
 import { TaskPlanRoute } from './routes/TaskPlanRoute'
+import { TaskReportRoute } from './routes/TaskReportRoute'
+import { TaskReportSectionRoute } from './routes/TaskReportSectionRoute'
 import { TaskWorkflowRoute } from './routes/TaskWorkflowRoute'
 
 const taskIdFrom = (params: Record<string, string | undefined>) =>
@@ -93,24 +96,15 @@ export const appRoutes: RouteObject[] = [
               { path: 'evidence', Component: TaskEvidenceRoute },
               {
                 path: 'comparison',
-                lazy: async () => {
-                  const { ComparisonPage } = await import('@/pages/ComparisonPage')
-                  return { Component: ComparisonPage }
-                },
+                Component: TaskComparisonRoute,
               },
               {
                 path: 'report',
-                lazy: async () => {
-                  const { ReportPage } = await import('@/pages/ReportPage')
-                  return { Component: ReportPage }
-                },
+                Component: TaskReportRoute,
               },
               {
                 path: 'report/:sectionKey',
-                lazy: async () => {
-                  const { ReportPage } = await import('@/pages/ReportPage')
-                  return { Component: ReportPage }
-                },
+                Component: TaskReportSectionRoute,
               },
               {
                 path: 'report/full',

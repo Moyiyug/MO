@@ -102,4 +102,17 @@ describe('EvidenceView', () => {
     expect(within(panel).getByText(/claim-deleted/)).toBeInTheDocument()
     expect(within(panel).getByText(/关联对象缺失/)).toBeInTheDocument()
   })
+
+  it('applies a claim deep link as an actionable relationship filter', () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?claim=claim-gamma']}>
+        <EvidenceView taskId="task-1" />
+      </MemoryRouter>,
+    )
+
+    const list = screen.getByRole('list', { name: '证据列表' })
+    expect(within(list).getByText('Gamma claim has no primary source')).toBeInTheDocument()
+    expect(within(list).queryByText('Alpha implementation details')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '关联论断' })).toHaveValue('claim-gamma')
+  })
 })
