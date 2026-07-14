@@ -13,7 +13,7 @@ interface ArtifactTypeNavProps {
 
 export function ArtifactTypeNav({ summaries, selectedType, onSelect }: ArtifactTypeNavProps) {
   return (
-    <nav aria-label="研究产物索引" className="border-y border-[var(--mo-line)]">
+    <nav aria-label="研究产物索引" className="mo-artifact-index border-y border-[var(--mo-line)]">
       <ol>
         {summaries.map((summary) => {
           const presentation = ARTIFACT_PRESENTATIONS[summary.artifact_type]

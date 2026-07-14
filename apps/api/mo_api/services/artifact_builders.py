@@ -53,6 +53,110 @@ BUILD_ORDER = (
 )
 
 
+_ARTIFACT_COPY = {
+    "en": {
+        "runtime_constraint": "max_runtime_minutes={minutes}",
+        "included_sources": "Sources included in the approved task and plan",
+        "excluded_sources": "Unverified sources outside the approved scope",
+        "success_criterion": "Evidence-backed comparison and decision",
+        "method_family": "{name} methods",
+        "no_landscape_sources": "No landscape sources are available",
+        "gap_topic": "research question",
+        "gap_reason": "No evidence collected",
+        "primary_source": "primary source",
+        "evidence_collected": "Evidence collected",
+        "pending_evidence": "Pending evidence",
+        "unknown": "unknown",
+        "static_score": "static score {score:.2f}",
+        "not_assessed": "not assessed",
+        "scenario_validation": "requires scenario validation",
+        "hypothesis": "The selected method improves the approved success criterion over a baseline",
+        "hypothesis_rationale": "The current research evidence motivates a controlled comparison",
+        "hypothesis_falsification": "The selected method does not outperform the baseline on the primary metric",
+        "documented_baseline": "documented baseline",
+        "method": "method",
+        "primary_metric": "primary metric",
+        "dataset": "dataset",
+        "environment": "environment",
+        "evaluation_protocol": "evaluation protocol",
+        "representative_dataset": "approved representative dataset",
+        "runtime_cost": "runtime cost",
+        "remove_contribution": "remove each claimed contribution",
+        "runtime_requirement": "runtime <= {minutes} minutes",
+        "hardware_requirement": "hardware within approved task permissions",
+        "no_improvement": "No measurable improvement over a feasible baseline",
+        "run_log": "run log",
+        "metric_table": "metric table",
+        "environment_manifest": "environment manifest",
+        "dependency_risk": "Dependency or hardware mismatch",
+        "coverage_risk": "Insufficient evidence coverage",
+        "approved_scope": "current approved scope",
+        "evaluate_first": "Evaluate {name} first",
+        "leading_candidate": "It is the leading evidence-backed candidate in the available context",
+        "critical_falsification": "A critical falsification criterion is met",
+        "revisit_method": "Revisit the selected method",
+        "user_review_limit": "Recommendation requires user review",
+        "evidence_limit": "No unsupported conclusion is promoted to fact",
+        "run_experiment": "Run the controlled experiment plan",
+        "conditional_confidence": "Evidence-backed but conditional",
+        "pending_confidence": "Pending supporting evidence",
+        "enhancement_failed": "model enhancement failed",
+    },
+    "zh": {
+        "runtime_constraint": "最长运行时间：{minutes} 分钟",
+        "included_sources": "纳入已批准任务和计划中的来源",
+        "excluded_sources": "排除已批准范围之外且未经核验的来源",
+        "success_criterion": "基于证据完成比较与决策",
+        "method_family": "{name} 类方法",
+        "no_landscape_sources": "尚无可用于构建研究全景的来源",
+        "gap_topic": "研究问题",
+        "gap_reason": "尚未收集证据",
+        "primary_source": "一手来源",
+        "evidence_collected": "已收集证据",
+        "pending_evidence": "待补充证据",
+        "unknown": "未知",
+        "static_score": "静态评分 {score:.2f}",
+        "not_assessed": "尚未评估",
+        "scenario_validation": "需要结合具体场景验证",
+        "hypothesis": "所选方法在已批准的成功标准上优于基线",
+        "hypothesis_rationale": "当前研究证据支持开展受控对比",
+        "hypothesis_falsification": "所选方法在主要指标上未优于基线",
+        "documented_baseline": "已记录的基线",
+        "method": "方法",
+        "primary_metric": "主要指标",
+        "dataset": "数据集",
+        "environment": "环境",
+        "evaluation_protocol": "评估协议",
+        "representative_dataset": "已批准的代表性数据集",
+        "runtime_cost": "运行成本",
+        "remove_contribution": "逐项移除声称的贡献",
+        "runtime_requirement": "运行时间不超过 {minutes} 分钟",
+        "hardware_requirement": "硬件需符合已批准的任务权限",
+        "no_improvement": "相较可行基线没有可测量的提升",
+        "run_log": "运行日志",
+        "metric_table": "指标表",
+        "environment_manifest": "环境清单",
+        "dependency_risk": "依赖或硬件不匹配",
+        "coverage_risk": "证据覆盖不足",
+        "approved_scope": "当前已批准范围",
+        "evaluate_first": "优先评估 {name}",
+        "leading_candidate": "在现有证据范围内，它是支持度最高的候选方案",
+        "critical_falsification": "关键证伪条件成立",
+        "revisit_method": "重新评估所选方法",
+        "user_review_limit": "建议仍需用户复核",
+        "evidence_limit": "不将缺少证据的结论提升为事实",
+        "run_experiment": "执行受控实验计划",
+        "conditional_confidence": "有证据支持，但结论仍有条件限制",
+        "pending_confidence": "待补充支持证据",
+        "enhancement_failed": "模型增强失败",
+    },
+}
+
+
+def _artifact_copy(context: ReportContext) -> dict[str, str]:
+    return _ARTIFACT_COPY.get(context.task.output_language.value, _ARTIFACT_COPY["en"])
+
+
 class ArtifactBuildRequest(BaseModel):
     context: ReportContext
     generation_reason: str
@@ -160,7 +264,7 @@ def _evidence_ids(context: ReportContext) -> list[str]:
 def _provenance(request: ArtifactBuildRequest, artifact_type: ArtifactType) -> ArtifactProvenance:
     return ArtifactProvenance(
         builder_name=f"{artifact_type.value}_builder",
-        builder_version="deterministic-v1",
+        builder_version="deterministic-v2",
         authoring_source=AuthoringSource.DETERMINISTIC_BUILDER,
         plan_version=request.context.plan_version,
         input_evidence_ids=_evidence_ids(request.context),
@@ -184,18 +288,21 @@ def _candidate(request: ArtifactBuildRequest, artifact_type: ArtifactType, paylo
 def _build_brief(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
     plan = context.plan
+    copy = _artifact_copy(context)
     payload = ResearchBriefPayload(
         research_question=context.task.goal,
         objectives=[plan.task_summary] if plan else [context.task.goal],
         scope=[*context.task.repo_urls, *context.task.paper_urls],
         assumptions=list(plan.confirmed_context) if plan else [],
         constraints=[
-            f"max_runtime_minutes={context.task.permissions.max_runtime_minutes}",
+            copy["runtime_constraint"].format(
+                minutes=context.task.permissions.max_runtime_minutes
+            ),
             *(context.plan.risk_summary if context.plan else []),
         ],
-        inclusion_criteria=["Sources included in the approved task and plan"],
-        exclusion_criteria=["Unverified sources outside the approved scope"],
-        success_criteria=["Evidence-backed comparison and decision"],
+        inclusion_criteria=[copy["included_sources"]],
+        exclusion_criteria=[copy["excluded_sources"]],
+        success_criteria=[copy["success_criterion"]],
         unknowns=list(plan.unknowns) if plan else [],
     )
     return _candidate(request, ArtifactType.RESEARCH_BRIEF, payload)
@@ -203,6 +310,7 @@ def _build_brief(request: ArtifactBuildRequest) -> ArtifactCandidate:
 
 def _build_landscape(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
+    copy = _artifact_copy(context)
     families: list[MethodFamily] = []
     entities: list[LandscapeEntity] = []
     relationships: list[LandscapeRelationship] = []
@@ -213,7 +321,13 @@ def _build_landscape(request: ArtifactBuildRequest) -> ArtifactCandidate:
         if family_id is None:
             family_id = f"family-{len(families) + 1}"
             family_ids[family_name] = family_id
-            families.append(MethodFamily(id=family_id, name=family_name, description=f"{family_name} methods"))
+            families.append(
+                MethodFamily(
+                    id=family_id,
+                    name=family_name,
+                    description=copy["method_family"].format(name=family_name),
+                )
+            )
             entities.append(LandscapeEntity(id=family_id, entity_type=LandscapeEntityType.APPROACH, name=family_name))
         entities.append(
             LandscapeEntity(
@@ -236,7 +350,7 @@ def _build_landscape(request: ArtifactBuildRequest) -> ArtifactCandidate:
         method_families=families,
         entities=entities,
         relationships=relationships,
-        field_gaps=[] if entities else ["No landscape sources are available"],
+        field_gaps=[] if entities else [copy["no_landscape_sources"]],
         source_coverage=SourceCoverage(
             repository_count=len(context.repo_cards),
             paper_count=len(context.task.paper_urls),
@@ -249,6 +363,7 @@ def _build_landscape(request: ArtifactBuildRequest) -> ArtifactCandidate:
 
 def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
+    copy = _artifact_copy(context)
     strength_counts = {strength: 0 for strength in EvidenceStrength}
     for item in context.evidence_items:
         strength_counts[item.strength] += 1
@@ -283,7 +398,11 @@ def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
         contradictions=[],
         coverage_gaps=(
             [] if context.evidence_items else [
-                CoverageGap(topic="research question", reason="No evidence collected", required_evidence=["primary source"])
+                CoverageGap(
+                    topic=copy["gap_topic"],
+                    reason=copy["gap_reason"],
+                    required_evidence=[copy["primary_source"]],
+                )
             ]
         ),
         source_strength_summary=SourceStrengthSummary(
@@ -314,6 +433,7 @@ def _comparison_evidence(context: ReportContext, repo_url: str, fallback: list[s
 
 def _build_method_assessment(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
+    copy = _artifact_copy(context)
     repro_by_url = {
         score.repo_url: score for score in (context.reproducibility.scores if context.reproducibility else [])
     }
@@ -325,10 +445,18 @@ def _build_method_assessment(request: ArtifactBuildRequest) -> ArtifactCandidate
                 method_id=card.id,
                 name=card.repo_name,
                 conceptual_contribution=card.summary,
-                empirical_support="Evidence collected" if card.evidence_ids else "Pending evidence",
-                implementation_maturity=card.project_type or "unknown",
-                reproducibility=(f"static score {repro.overall_score:.2f}" if repro else "not assessed"),
-                transferability="requires scenario validation",
+                empirical_support=(
+                    copy["evidence_collected"]
+                    if card.evidence_ids
+                    else copy["pending_evidence"]
+                ),
+                implementation_maturity=card.project_type or copy["unknown"],
+                reproducibility=(
+                    copy["static_score"].format(score=repro.overall_score)
+                    if repro
+                    else copy["not_assessed"]
+                ),
+                transferability=copy["scenario_validation"],
                 limitations=[*card.risks, *(repro.missing_info if repro else [])],
                 comparison_evidence=_comparison_evidence(context, card.repo_url, card.evidence_ids),
             )
@@ -340,39 +468,43 @@ def _build_method_assessment(request: ArtifactBuildRequest) -> ArtifactCandidate
 
 def _build_experiment_plan(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
+    copy = _artifact_copy(context)
     evidence_ids = _evidence_ids(context)
     hypotheses = [
         ExperimentHypothesis(
             id="h1",
-            statement="The selected method improves the approved success criterion over a baseline",
-            rationale="The current research evidence motivates a controlled comparison",
+            statement=copy["hypothesis"],
+            rationale=copy["hypothesis_rationale"],
             evidence_ids=evidence_ids,
-            falsification_criteria=["The selected method does not outperform the baseline on the primary metric"],
+            falsification_criteria=[copy["hypothesis_falsification"]],
         )
     ]
     payload = ExperimentPlanPayload(
         hypotheses=hypotheses,
-        baselines=[card.repo_name for card in context.repo_cards] or ["documented baseline"],
+        baselines=[card.repo_name for card in context.repo_cards] or [copy["documented_baseline"]],
         variables=ExperimentVariables(
-            independent=["method"], dependent=["primary metric"],
-            controlled=["dataset", "environment", "evaluation protocol"],
+            independent=[copy["method"]], dependent=[copy["primary_metric"]],
+            controlled=[copy["dataset"], copy["environment"], copy["evaluation_protocol"]],
         ),
-        datasets=["approved representative dataset"],
-        metrics=["primary task metric", "runtime cost"],
-        ablations=["remove each claimed contribution"],
+        datasets=[copy["representative_dataset"]],
+        metrics=[copy["primary_metric"], copy["runtime_cost"]],
+        ablations=[copy["remove_contribution"]],
         resource_requirements=[
-            f"runtime <= {context.task.permissions.max_runtime_minutes} minutes",
-            "hardware within approved task permissions",
+            copy["runtime_requirement"].format(
+                minutes=context.task.permissions.max_runtime_minutes
+            ),
+            copy["hardware_requirement"],
         ],
-        falsification_criteria=["No measurable improvement over a feasible baseline"],
-        expected_outputs=["run log", "metric table", "environment manifest"],
-        execution_risks=["Dependency or hardware mismatch", "Insufficient evidence coverage"],
+        falsification_criteria=[copy["no_improvement"]],
+        expected_outputs=[copy["run_log"], copy["metric_table"], copy["environment_manifest"]],
+        execution_risks=[copy["dependency_risk"], copy["coverage_risk"]],
     )
     return _candidate(request, ArtifactType.EXPERIMENT_PLAN, payload)
 
 
 def _build_decision_memo(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
+    copy = _artifact_copy(context)
     evidence_ids = _evidence_ids(context)
     best_name = None
     if context.comparison and context.comparison.rankings:
@@ -382,8 +514,9 @@ def _build_decision_memo(request: ArtifactBuildRequest) -> ArtifactCandidate:
     recommendations = (
         [
             Recommendation(
-                scenario="current approved scope", recommendation=f"Evaluate {best_name} first",
-                rationale="It is the leading evidence-backed candidate in the available context",
+                scenario=copy["approved_scope"],
+                recommendation=copy["evaluate_first"].format(name=best_name),
+                rationale=copy["leading_candidate"],
                 evidence_ids=evidence_ids,
             )
         ]
@@ -398,13 +531,20 @@ def _build_decision_memo(request: ArtifactBuildRequest) -> ArtifactCandidate:
         recommendations=recommendations,
         alternatives=alternatives,
         decision_triggers=[
-            DecisionTrigger(condition="A critical falsification criterion is met", action="Revisit the selected method")
+            DecisionTrigger(
+                condition=copy["critical_falsification"],
+                action=copy["revisit_method"],
+            )
         ],
-        limitations=["Recommendation requires user review", "No unsupported conclusion is promoted to fact"],
-        required_next_checks=["Run the controlled experiment plan", *(
+        limitations=[copy["user_review_limit"], copy["evidence_limit"]],
+        required_next_checks=[copy["run_experiment"], *(
             context.plan.unknowns if context.plan else []
         )],
-        confidence_statement=("Evidence-backed but conditional" if evidence_ids else "Pending supporting evidence"),
+        confidence_statement=(
+            copy["conditional_confidence"]
+            if evidence_ids
+            else copy["pending_confidence"]
+        ),
     )
     return _candidate(request, ArtifactType.DECISION_MEMO, payload)
 
@@ -478,5 +618,8 @@ class ArtifactBuilderRegistry:
         except Exception as exc:
             summary = sanitize_generation_error_summary(str(exc))
             fallback = candidate.model_copy(deep=True)
-            fallback.provenance.warnings.append(f"model enhancement failed: {summary}")
+            copy = _artifact_copy(request.context)
+            fallback.provenance.warnings.append(
+                f"{copy['enhancement_failed']}: {summary}"
+            )
             return fallback

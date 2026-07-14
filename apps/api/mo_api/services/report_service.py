@@ -459,6 +459,7 @@ class ReportService:
             artifacts=artifacts,
             evidence_items=self.evidence_repo.list_by_task(task_id),
             snapshot=snapshot,
+            output_language=task.output_language.value,
         )
         if evaluation.is_blocked:
             raise ReportV3Error(

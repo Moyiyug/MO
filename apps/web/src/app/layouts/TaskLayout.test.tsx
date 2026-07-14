@@ -20,6 +20,12 @@ vi.mock('@/api/tasks', () => ({
   useTask: vi.fn(),
 }))
 
+const scrollIntoView = vi.fn()
+Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+  configurable: true,
+  value: scrollIntoView,
+})
+
 const TASK: TaskResponse = {
   task_id: 'task/1',
   goal: 'Compare research methods',
@@ -98,6 +104,7 @@ function renderTaskLayoutWithDefaultAvailability() {
 describe('TaskLayout', () => {
   beforeEach(() => {
     vi.mocked(useTask).mockReset()
+    scrollIntoView.mockReset()
   })
 
   it('projects backend task state into one status header and the stage rail', () => {
@@ -124,6 +131,7 @@ describe('TaskLayout', () => {
 
     const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
     expect(stageRail).toHaveClass('overflow-x-auto')
+    expect(stageRail).toHaveClass('mo-task-stage-rail')
     expect(within(stageRail).getAllByRole('listitem')).toHaveLength(6)
     expect(
       within(stageRail).getByRole('link', { name: '计划，已完成' }),
@@ -134,6 +142,10 @@ describe('TaskLayout', () => {
     expect(
       within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
     ).toHaveAttribute('aria-current', 'step')
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: 'nearest',
+      inline: 'center',
+    })
     expect(
       within(stageRail).getByRole('link', { name: '证据，后续阶段' }),
     ).toHaveAttribute('data-stage-progress', 'upcoming')
@@ -149,6 +161,13 @@ describe('TaskLayout', () => {
     const taskLayout = screen
       .getByRole('heading', { name: 'Compare research methods' })
       .closest('header')?.parentElement
+    expect(taskLayout).toHaveClass('mo-task-workspace')
+    expect(
+      screen.getByRole('heading', { name: 'Compare research methods' }).closest('header'),
+    ).toHaveClass('mo-task-context')
+    expect(screen.getByRole('region', { name: '任务工作区' })).toHaveClass(
+      'mo-task-surface',
+    )
     expect(taskLayout).not.toHaveClass('h-full', 'overflow-hidden')
 
     expect(TaskLayoutSource).not.toMatch(

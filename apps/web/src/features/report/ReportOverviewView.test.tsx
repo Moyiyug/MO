@@ -72,6 +72,24 @@ describe('ReportOverviewView', () => {
   it('shows exact snapshot content, warnings, sanitized preview, section links, and blocked confirmation', () => {
     render(<MemoryRouter initialEntries={['/tasks/task-1/report']}><ReportOverviewView taskId="task-1" /><LocationProbe /></MemoryRouter>)
 
+    expect(screen.getByRole('main')).toHaveClass('mo-report-workspace')
+    expect(screen.getByRole('heading', { name: '报告审阅' }).closest('header')).toHaveClass(
+      'mo-workbench-header',
+    )
+    expect(screen.getByRole('heading', { name: '报告审阅' }).closest('header')).toHaveAttribute(
+      'data-atlas-code',
+      'R-06',
+    )
+    expect(screen.getByRole('navigation', { name: '报告章节' })).toHaveClass(
+      'mo-report-section-index',
+    )
+    expect(screen.getByRole('heading', { name: '结论预览' }).closest('section')).toHaveClass(
+      'mo-report-preview',
+    )
+    expect(screen.getByRole('combobox', { name: '选择报告版本' })).toHaveDisplayValue(
+      '版本 2 · 受阻',
+    )
+    expect(screen.getByText('受阻')).toBeInTheDocument()
     expect(screen.getByText('当前版本 2')).toBeInTheDocument()
     expect(screen.getByText('Pending recommendation remains visible.')).toBeInTheDocument()
     expect(screen.getByText('Paper version unclear.')).toBeInTheDocument()

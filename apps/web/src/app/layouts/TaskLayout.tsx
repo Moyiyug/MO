@@ -52,15 +52,16 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
       loadingDescription="MO 正在读取任务状态与可用研究资源。"
     >
       {task && (
-        <div className="min-w-0">
-          <header className="sticky top-0 z-30 flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--mo-line)] bg-background/92 px-4 py-3 backdrop-blur">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium tracking-wide text-slate-500">研究任务</p>
-              <h1 className="truncate text-lg font-semibold text-slate-950" title={task.goal}>
+        <div className="mo-task-workspace min-w-0">
+          <header className="mo-task-context sticky top-0 z-30 flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <span className="mo-task-context-plane" aria-hidden="true" />
+            <div className="mo-task-context-copy min-w-0 flex-1">
+              <p className="mo-task-context-kicker">TASK / RESEARCH FIELD</p>
+              <h1 className="mo-task-context-title break-words text-lg font-semibold" title={task.goal}>
                 {task.goal}
               </h1>
             </div>
-            <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
+            <div className="mo-task-context-actions flex min-w-0 flex-wrap items-center justify-end gap-3">
               <TaskStatusBadge status={task.status} />
               {primaryAction && (
                 <div role="region" aria-label="任务主操作">
@@ -70,14 +71,14 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
             </div>
           </header>
 
-          <div className="grid min-w-0 grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+          <div className="mo-task-frame grid min-w-0 grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
             <TaskStageRail
               stages={getTaskStageState(
                 task,
                 availability ?? getDefaultAvailability(task),
               )}
             />
-            <section className="min-w-0" aria-label="任务工作区">
+            <section className="mo-task-surface min-w-0" aria-label="任务工作区">
               <Outlet context={{ task } satisfies TaskLayoutOutletContext} />
             </section>
           </div>

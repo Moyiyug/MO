@@ -18,6 +18,23 @@ def test_quality_returns_exactly_six_deterministic_dimensions():
     assert first.evaluator_version == "deterministic-v1"
 
 
+def test_quality_gate_localizes_synthesized_reasons_for_chinese_reports():
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=_artifacts(),
+        evidence_items=_context().evidence_items,
+        output_language="zh",
+    )
+
+    reasons = [reason for dimension in result.dimensions for reason in dimension.reasons]
+    assert "3/4 项问题界定字段已填写" in reasons
+    assert any("论断/证据关联" in reason for reason in reasons)
+    assert any("来源类型" in reason for reason in reasons)
+    assert any("证据质量" in reason and "溯源覆盖" in reason for reason in reasons)
+    assert not any("framing fields" in reason for reason in reasons)
+
+
 def test_total_score_cannot_hide_falsification_blocker():
     artifacts = _artifacts()
     artifacts[ArtifactType.EXPERIMENT_PLAN].payload.falsification_criteria = []

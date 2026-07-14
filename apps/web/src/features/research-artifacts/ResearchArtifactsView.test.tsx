@@ -193,6 +193,18 @@ describe('ResearchArtifactsView', () => {
   it('renders all indexed artifact types with claims and canonical evidence links', async () => {
     renderView()
 
+    expect(screen.getByRole('main')).toHaveClass('mo-artifact-workspace')
+    expect(screen.getByRole('heading', { name: '研究产物' }).closest('header')).toHaveClass(
+      'mo-workbench-header',
+    )
+    expect(screen.getByRole('heading', { name: '研究产物' }).closest('header')).toHaveAttribute(
+      'data-atlas-code',
+      'A-03',
+    )
+    expect(screen.getByRole('navigation', { name: '研究产物索引' })).toHaveClass(
+      'mo-artifact-index',
+    )
+
     for (const label of ['研究简报', '研究全景', '证据图谱', '方法评估', '实验计划', '决策备忘']) {
       expect(screen.getByRole('button', { name: new RegExp(label) })).toBeInTheDocument()
     }

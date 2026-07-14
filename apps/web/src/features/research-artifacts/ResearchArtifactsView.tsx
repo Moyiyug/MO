@@ -97,11 +97,11 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
       emptyAction={{ label: '查看工作流', href: routePaths.tasks.section(taskId, 'workflow') }}
     >
       {indexQuery.data && indexQuery.data.length > 0 && (
-        <main className="mo-page-shell min-w-0 py-6">
-          <header className="border-t-2 border-blue-700 pt-5">
+        <main className="mo-page-shell mo-artifact-workspace min-w-0 py-6">
+          <header className="mo-workbench-header" data-atlas-code="A-03">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <p className="font-mono text-xs uppercase text-blue-700">RESEARCH ARTIFACT INDEX</p>
+                <p className="mo-workbench-kicker font-mono text-xs uppercase">RESEARCH ARTIFACT INDEX</p>
                 <h1 className="mt-2 text-2xl font-semibold">研究产物</h1>
                 <p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">
                   版本、来源、证据覆盖、矛盾与待补充项均保持可见。定向再生成始终创建新版本。
@@ -113,7 +113,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
             </div>
           </header>
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)_17rem]">
+          <div className="mo-artifact-frame mt-6 grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)_17rem]">
             <aside>
               <ArtifactTypeNav summaries={indexQuery.data} selectedType={selectedType} onSelect={selectType} />
             </aside>

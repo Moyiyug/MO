@@ -107,6 +107,7 @@ class ResearchReportOrchestrationService:
                 artifacts=artifacts,
                 evidence_items=context.evidence_items,
                 snapshot=snapshot,
+                output_language=context.task.output_language.value,
             )
             snapshot = snapshot.model_copy(
                 update={
