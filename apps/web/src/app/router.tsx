@@ -13,7 +13,6 @@ import {
   createLegacyRedirect,
   requireRouteParam,
 } from './routes/LegacyRedirect'
-import { PlannedRoutePage } from './routes/PlannedRoutePage'
 import { RouteErrorPage } from './routes/RouteErrorPage'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 
@@ -29,6 +28,10 @@ const notFoundLoader = () => {
 
 const lazyAgentNewRoute = async () => ({
   Component: (await import('./routes/AgentNewRoute')).AgentNewRoute,
+})
+
+const lazyWelcomeRoute = async () => ({
+  Component: (await import('./routes/WelcomeRoute')).WelcomeRoute,
 })
 
 const lazyAgentConversationRoute = async () => ({
@@ -91,7 +94,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: 'welcome',
-        Component: PlannedRoutePage,
+        lazy: lazyWelcomeRoute,
       },
       {
         id: 'agent-workspace',

@@ -60,6 +60,7 @@ describe('object router redirects', () => {
 
 describe('workspace route boundaries', () => {
   it.each([
+    ['global-shell', 'welcome'],
     ['agent-workspace', 'new'],
     ['agent-workspace', ':conversationId'],
     ['task-workspace', undefined],

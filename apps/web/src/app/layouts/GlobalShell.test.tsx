@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react'
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import styles from '../../index.css?raw'
-import { PlannedRoutePage } from '../routes/PlannedRoutePage'
 import { RouteErrorPage } from '../routes/RouteErrorPage'
 import { RoutePendingPage } from '../routes/RoutePendingPage'
 import { GlobalShell } from './GlobalShell'
@@ -152,16 +151,5 @@ describe('route boundaries', () => {
     render(<RoutePendingPage />)
 
     expect(screen.getByRole('status')).toHaveTextContent('正在加载工作区')
-  })
-
-  it('labels planned routes as migration work', () => {
-    render(
-      <MemoryRouter>
-        <PlannedRoutePage />
-      </MemoryRouter>,
-    )
-
-    expect(screen.getByText('此页面正在迁移')).toBeInTheDocument()
-    expect(screen.queryByText(/已上线|现已可用/)).not.toBeInTheDocument()
   })
 })
