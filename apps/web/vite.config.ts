@@ -4,8 +4,12 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
+  define:
+    mode === 'test'
+      ? { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify('') }
+      : undefined,
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -41,4 +45,4 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: true,
   },
-})
+}))
