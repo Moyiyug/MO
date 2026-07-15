@@ -227,52 +227,35 @@ describe('Overflow fixes', () => {
 })
 
 describe('Page-level ornament integration', () => {
-  it('TaskCreatePage uses VisualGuideCard', () => {
-    const src = readSource('pages', 'TaskCreatePage.tsx')
-    assert.match(src, /VisualGuideCard/)
-  })
-
-  it('Pages set ornamentLabel={false} (no decorative dossier text)', () => {
-    const pages = [
-      'TaskCreatePage.tsx',
-      'PlanReviewPage.tsx',
-      'WorkflowPage.tsx',
-      'ComparisonPage.tsx',
-      'HistoryPage.tsx',
-      'ReportPage.tsx',
+  it('canonical task guides hide decorative dossier labels', () => {
+    const views = [
+      ['features', 'tasks', 'TaskCreateView.tsx'],
+      ['features', 'tasks', 'TaskListView.tsx'],
+      ['features', 'plan', 'PlanReviewView.tsx'],
+      ['features', 'workflow', 'components', 'WorkflowStatusGuide.tsx'],
     ]
-    for (const page of pages) {
-      const src = readSource('pages', page)
+
+    for (const segments of views) {
+      const src = readSource(...segments)
       assert.match(
         src,
         /ornamentLabel=\{false\}/,
-        `${page} should set ornamentLabel={false}`,
+        `${segments.at(-1)} should set ornamentLabel={false}`,
       )
     }
   })
 
-  it('Pages set explicit ornament variants matching page semantics', () => {
-    const tasks = readSource('pages', 'TaskCreatePage.tsx')
-    assert.match(tasks, /ornament="hand-left"/)
+  it('canonical task guides retain restrained semantic ornaments', () => {
+    const create = readSource('features', 'tasks', 'TaskCreateView.tsx')
+    assert.match(create, /ornament="hand-left"/)
 
-    const plan = readSource('pages', 'PlanReviewPage.tsx')
+    const plan = readSource('features', 'plan', 'PlanReviewView.tsx')
     assert.match(plan, /ornament="research-flow"/)
 
-    const workflow = readSource('pages', 'WorkflowPage.tsx')
+    const workflow = readSource('features', 'workflow', 'components', 'WorkflowStatusGuide.tsx')
     assert.match(workflow, /ornament="research-flow"/)
 
-    const comparison = readSource('pages', 'ComparisonPage.tsx')
-    assert.match(comparison, /ornament="hand-right"/)
-
-    const history = readSource('pages', 'HistoryPage.tsx')
-    assert.match(history, /ornament="manuscript"/)
-  })
-
-  it('ReportPage computes ornament based on viewMode', () => {
-    const src = readSource('pages', 'ReportPage.tsx')
-    assert.match(src, /reportOrnament/)
-    assert.match(src, /'manuscript'/)
-    assert.match(src, /'spark-field'/)
-    // evidence view now uses manuscript as well (cleaner reading experience)
+    const list = readSource('features', 'tasks', 'TaskListView.tsx')
+    assert.match(list, /ornament="manuscript"/)
   })
 })

@@ -1,8 +1,13 @@
-import { render, screen } from '@testing-library/react'
-import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import {
+  createMemoryRouter,
+  Link,
+  MemoryRouter,
+  RouterProvider,
+} from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import styles from '../../index.css?raw'
-import { PlannedRoutePage } from '../routes/PlannedRoutePage'
 import { RouteErrorPage } from '../routes/RouteErrorPage'
 import { RoutePendingPage } from '../routes/RoutePendingPage'
 import { GlobalShell } from './GlobalShell'
@@ -52,7 +57,45 @@ describe('GlobalShell', () => {
     expect(shell).not.toHaveClass('overflow-hidden')
 
     const source = GlobalShell.toString()
-    expect(source).not.toMatch(/\buseLocation\b|\bpathname\b/)
+    expect(source).not.toMatch(/\bpathname\b/)
+  })
+
+  it('keeps the shell and header mounted while only the outlet transitions', async () => {
+    const user = userEvent.setup()
+    const router = createMemoryRouter(
+      [
+        {
+          element: <GlobalShell />,
+          children: [
+            {
+              path: '/first',
+              element: <Link to="/second">Open second route</Link>,
+            },
+            { path: '/second', element: <p>Second route content</p> },
+          ],
+        },
+      ],
+      { initialEntries: ['/first'] },
+    )
+
+    render(<RouterProvider router={router} />)
+    const header = screen.getByRole('banner')
+    const brand = screen.getByRole('link', { name: 'MO' })
+    const firstTransition = screen.getByTestId('route-transition')
+    const firstRouteKey = firstTransition.getAttribute('data-route-key')
+    expect(firstRouteKey).toBeTruthy()
+
+    await user.click(screen.getByRole('link', { name: 'Open second route' }))
+
+    expect(await screen.findByText('Second route content')).toBeInTheDocument()
+    expect(screen.getByRole('banner')).toBe(header)
+    expect(screen.getByRole('link', { name: 'MO' })).toBe(brand)
+    await waitFor(() => {
+      expect(screen.getByTestId('route-transition')).not.toHaveAttribute(
+        'data-route-key',
+        firstRouteKey,
+      )
+    })
   })
 
   it('publishes the shared readable-workbench token contract', () => {
@@ -152,16 +195,5 @@ describe('route boundaries', () => {
     render(<RoutePendingPage />)
 
     expect(screen.getByRole('status')).toHaveTextContent('正在加载工作区')
-  })
-
-  it('labels planned routes as migration work', () => {
-    render(
-      <MemoryRouter>
-        <PlannedRoutePage />
-      </MemoryRouter>,
-    )
-
-    expect(screen.getByText('此页面正在迁移')).toBeInTheDocument()
-    expect(screen.queryByText(/已上线|现已可用/)).not.toBeInTheDocument()
   })
 })

@@ -1,7 +1,10 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { RouteTransition } from '@/components/common/motion/RouteTransition'
 import { routePaths } from '../routePaths'
 
 export function GlobalShell() {
+  const location = useLocation()
+
   return (
     <div className="mo-shell grid h-[100svh] min-h-0 grid-rows-[auto_minmax(0,1fr)]">
       <a className="mo-skip-link" href="#main-content">
@@ -22,9 +25,12 @@ export function GlobalShell() {
       </header>
       <main
         id="main-content"
+        tabIndex={-1}
         className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto"
       >
-        <Outlet />
+        <RouteTransition locationKey={location.key}>
+          <Outlet />
+        </RouteTransition>
       </main>
     </div>
   )

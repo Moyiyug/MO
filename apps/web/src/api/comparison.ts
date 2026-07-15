@@ -17,14 +17,14 @@ export const comparisonKeys = {
 }
 
 export function fetchComparison(taskId: string): Promise<ComparisonMatrix> {
-  return api<ComparisonMatrix>(`/api/tasks/${taskId}/comparison`)
+  return api<ComparisonMatrix>(`/api/tasks/${encodeURIComponent(taskId)}/comparison`)
 }
 
 export function recomputeComparison(
   taskId: string,
   payload: RecomputeComparisonRequest,
 ): Promise<ComparisonMatrix> {
-  return api<ComparisonMatrix>(`/api/tasks/${taskId}/comparison`, {
+  return api<ComparisonMatrix>(`/api/tasks/${encodeURIComponent(taskId)}/comparison`, {
     method: 'POST',
     body: JSON.stringify(payload),
   })

@@ -115,6 +115,7 @@ def build_fixture_artifacts(case: QualityRegressionCase):
             template=case.template,
             permissions=TaskPermissions(),
             created_at=now,
+            updated_at=now,
         ),
         repo_cards=cards,
         evidence_items=evidence,

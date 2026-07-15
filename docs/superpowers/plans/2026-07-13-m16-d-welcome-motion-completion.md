@@ -6,17 +6,33 @@
 
 **Architecture:** `/welcome` owns a lazy React Three Fiber scene with DOM-first content and static fallback. Workbench routes receive only CSS/Motion transitions and never import the WebGL bundle. Performance, visibility, and reduced-motion policies are explicit pure functions with tests.
 
-**Tech Stack:** React 19, TypeScript 6, Three.js, `@react-three/fiber` v9, `@react-three/drei`, Motion 12, Tailwind CSS 4, Vitest, Testing Library.
+**Tech Stack:** React 19, TypeScript 6, Three.js `0.185.1`, `@react-three/fiber` `9.6.1`, `@react-three/drei` `10.7.7`, `@types/three` `0.185.1`, Motion 12, Tailwind CSS 4, Vitest, Testing Library.
+
+**Prepared Base:** `codex/m16-d-welcome-completion` at `d47f5b1`, the completed M16-C checkpoint.
+
+**Artwork Contracts:** `docs/superpowers/specs/2026-07-15-m16-d-art-asset-brief.md` and `docs/superpowers/specs/2026-07-15-m16-d-image2-prompts.md`.
 
 ## Global Constraints
 
 - Requires completed M16-A, M16-B, and M16-C checkpoints.
 - Full WebGL is allowed only on `/welcome`.
-- `/agent/new` uses lightweight Canvas/CSS and unloads entry decoration after conversation creation.
+- `/agent/new` already uses the lightweight SVG/CSS `AgentAtlasField`; do not add a second Canvas, RAF loop, or entry backdrop.
 - DOM headings, links, and calls to action remain complete without WebGL.
 - No Persona character, logo, font, audio, model, texture, or proprietary visual asset is copied.
 - Dependency installation is an R-004 action and requires explicit approval before execution.
 - `prefers-reduced-motion`, low performance, background tabs, and WebGL failure have deterministic fallbacks.
+- Existing `useMotionSafe`, `BlueprintPanel`, `OrnamentLayer`, route-lazy modules, and backend-bound workflow motion are reused instead of duplicated.
+- The four chapter plates are static/reduced-motion fallback decoration only; the WebGL scene remains procedural and does not wait on an asset loader.
+- Reserved artwork is optional during Tasks 1-6. Missing files select the CSS/procedural fallback and never fail TypeScript, tests, or Vite; all six files become mandatory only at the final M16-D visual gate.
+
+## Preparation Audit - 2026-07-15
+
+- M16-C is complete on the selected base: canonical thin routes, route-level lazy loading, ResearchArtifacts/Evidence/Comparison/Report V3, Settings, legacy redirects, and obsolete task page cleanup are present.
+- Fresh baseline on the same `d47f5b1` commit: 62 contract tests + 343 Vitest tests passed (405 total), TypeScript passed, ESLint passed, and Vite transformed 2826 modules with a 462.44 kB main chunk and no 500 kB warning.
+- `PlannedRoutePage` now serves only `/welcome` plus one migration-state test. Task 1 replaces that route and removes the obsolete component/test case.
+- `StepNode` already derives draw/pulse/settle decoration from authoritative `displayStatus`; Task 5 must test and preserve that behavior rather than introduce a parallel status animation component.
+- The M16-D worktree intentionally has no `node_modules`. No install has run. Task 1 remains blocked on explicit R-004 dependency approval.
+- Current package metadata was checked without installation: Fiber `9.6.1` supports React `>=19 <19.3` and Three `>=0.156`; Drei `10.7.7` supports React 19, Fiber 9, and Three `>=0.159`.
 
 ---
 
@@ -29,14 +45,17 @@
 - Create: `apps/web/src/features/welcome/WelcomeStaticBackdrop.tsx`
 - Create: `apps/web/src/app/routes/WelcomeRoute.tsx`
 - Test: `apps/web/src/features/welcome/WelcomeSceneBoundary.test.tsx`
+- Test: `apps/web/src/app/router.test.tsx`
+- Modify: `apps/web/src/app/layouts/GlobalShell.test.tsx`
 - Modify: `apps/web/src/app/router.tsx`
+- Delete: `apps/web/src/app/routes/PlannedRoutePage.tsx`
 
 **Interfaces:**
 - Produces: DOM-first Welcome route, lazy `WelcomeScene`, caught WebGL failure, static fallback, and no WebGL import from workbench modules.
 
 - [ ] **Step 1: Obtain the WebGL dependency approval**
 
-Record explicit approval for installing `three`, `@react-three/fiber@9`, and `@react-three/drei`. Do not run the install command before approval.
+Record explicit approval for installing the exact versions `three@0.185.1`, `@react-three/fiber@9.6.1`, `@react-three/drei@10.7.7`, and dev dependency `@types/three@0.185.1`. Do not run either install command before approval.
 
 - [ ] **Step 2: Install approved dependencies**
 
@@ -44,14 +63,15 @@ Run:
 
 ```powershell
 cd apps/web
-npm.cmd install three @react-three/fiber@9 @react-three/drei
+npm.cmd install --save-exact three@0.185.1 @react-three/fiber@9.6.1 @react-three/drei@10.7.7
+npm.cmd install --save-dev --save-exact @types/three@0.185.1
 ```
 
 Expected: production dependencies and lockfile update; React remains major version 19.
 
 - [ ] **Step 3: Write failing boundary tests**
 
-Mock the lazy scene to resolve, reject, and remain pending. Assert DOM heading/CTAs always render, rejection shows `WelcomeStaticBackdrop`, and the fallback has no inaccessible canvas-only content.
+Mock the lazy scene to resolve, reject, and remain pending. Assert DOM heading/CTAs always render, rejection shows `WelcomeStaticBackdrop`, and the fallback has no inaccessible canvas-only content. Add a router assertion that `/welcome` uses a lazy route module and no longer renders `PlannedRoutePage`.
 
 - [ ] **Step 4: Verify failure**
 
@@ -77,6 +97,19 @@ export function WelcomeSceneBoundary() {
 
 `WelcomeView` renders four semantic sections and two DOM links using `routePaths.agent.new()` and `routePaths.tasks.new()` above the background layer.
 
+Mount the route with the existing router-lazy convention:
+
+```tsx
+const lazyWelcomeRoute = async () => ({
+  Component: (await import('./routes/WelcomeRoute')).WelcomeRoute,
+})
+
+// child route
+{ path: 'welcome', lazy: lazyWelcomeRoute }
+```
+
+Remove `PlannedRoutePage` and its migration-only test after `/welcome` is real. Do not change the `/` redirect to `/agent/new`.
+
 - [ ] **Step 6: Mount and verify**
 
 Run: `npm.cmd exec vitest run src/features/welcome/WelcomeSceneBoundary.test.tsx`
@@ -86,7 +119,8 @@ Expected: PASS.
 - [ ] **Step 7: Commit**
 
 ```powershell
-git add apps/web/package.json apps/web/package-lock.json apps/web/src/features/welcome apps/web/src/app/routes/WelcomeRoute.tsx apps/web/src/app/router.tsx
+git add apps/web/package.json apps/web/package-lock.json apps/web/src/features/welcome apps/web/src/app/routes/WelcomeRoute.tsx apps/web/src/app/router.tsx apps/web/src/app/router.test.tsx apps/web/src/app/layouts/GlobalShell.test.tsx
+git add -u apps/web/src/app/routes/PlannedRoutePage.tsx
 git commit -m "feat(web): add lazy Welcome WebGL boundary"
 ```
 
@@ -98,11 +132,12 @@ git commit -m "feat(web): add lazy Welcome WebGL boundary"
 - Create: `apps/web/src/features/welcome/scene/performancePolicy.ts`
 - Test: `apps/web/src/features/welcome/scene/performancePolicy.test.ts`
 - Create: `apps/web/src/features/welcome/hooks/usePageVisibility.ts`
-- Create: `apps/web/src/features/welcome/hooks/useReducedMotionPreference.ts`
-- Test: `apps/web/src/features/welcome/hooks/useReducedMotionPreference.test.ts`
+- Create: `apps/web/src/features/welcome/hooks/useWelcomeRuntimePolicy.ts`
+- Test: `apps/web/src/features/welcome/hooks/useWelcomeRuntimePolicy.test.ts`
 
 **Interfaces:**
-- Produces: `getSceneQuality(input): SceneQuality`, visibility pause state, and reduced-motion state.
+- Consumes: the established Motion `useReducedMotion` preference semantics used by `components/common/visual/useMotionSafe.ts`.
+- Produces: `getSceneQuality(input): SceneQuality` plus one Welcome-local runtime policy for visibility, reduced motion, and adaptive performance.
 
 - [ ] **Step 1: Write failing policy tests**
 
@@ -125,7 +160,7 @@ Define exact desktop/tablet/mobile thresholds, clamp DPR to 1–1.75, cap partic
 
 - [ ] **Step 4: Implement browser hooks**
 
-`usePageVisibility` subscribes to `visibilitychange`; `useReducedMotionPreference` subscribes to `matchMedia('(prefers-reduced-motion: reduce)')` and cleans up listeners.
+`usePageVisibility` subscribes to `visibilitychange`. `useWelcomeRuntimePolicy` combines it with Motion's `useReducedMotion` and the Drei performance factor. Do not create a second global preference store or another generic reduced-motion hook.
 
 - [ ] **Step 5: Verify policies**
 
@@ -148,10 +183,10 @@ git commit -m "feat(web): add adaptive Welcome scene policy"
 - Create: `apps/web/src/features/welcome/scene/WelcomeScene.tsx`
 - Create: `apps/web/src/features/welcome/scene/WelcomeCameraRig.tsx`
 - Create: `apps/web/src/features/welcome/scene/ResearchGrid.tsx`
-- Create: `apps/web/src/features/welcome/scene/QuestionField.tsx`
-- Create: `apps/web/src/features/welcome/scene/PlanStructure.tsx`
-- Create: `apps/web/src/features/welcome/scene/EvidenceNetwork.tsx`
-- Create: `apps/web/src/features/welcome/scene/DecisionBlueprint.tsx`
+- Create: `apps/web/src/features/welcome/scene/ProblemField.tsx`
+- Create: `apps/web/src/features/welcome/scene/EvidenceTrace.tsx`
+- Create: `apps/web/src/features/welcome/scene/ControlledExecution.tsx`
+- Create: `apps/web/src/features/welcome/scene/VersionedConclusion.tsx`
 - Create: `apps/web/src/features/welcome/scene/sceneModel.ts`
 - Test: `apps/web/src/features/welcome/scene/sceneModel.test.ts`
 
@@ -160,7 +195,7 @@ git commit -m "feat(web): add adaptive Welcome scene policy"
 
 - [ ] **Step 1: Write failing deterministic-model tests**
 
-Assert the same seed yields identical nodes/edges, facts/inferences/recommendations/pending have distinct shape IDs, all edge endpoints exist, and mobile quality respects particle/node caps.
+Assert the same seed yields identical nodes/edges; facts, inferences, recommendations, pending claims, approvals, checkpoints, and snapshots have distinct shape IDs; all edge endpoints exist; and mobile quality respects particle/node caps.
 
 - [ ] **Step 2: Verify failure**
 
@@ -173,7 +208,7 @@ Expected: FAIL.
 ```ts
 export interface SceneNode {
   id: string
-  kind: 'question' | 'plan' | 'fact' | 'inference' | 'recommendation' | 'pending' | 'decision'
+  kind: 'question' | 'fact' | 'inference' | 'recommendation' | 'pending' | 'approval' | 'checkpoint' | 'snapshot' | 'decision'
   position: readonly [number, number, number]
   scale: number
 }
@@ -187,7 +222,7 @@ Use an internal seeded PRNG; do not use `Math.random()` during render.
 
 - [ ] **Step 4: Implement scene components**
 
-`WelcomeScene` mounts `<Canvas frameloop={visible ? 'always' : 'never'}>` with bounded DPR. Use instanced geometry/segments for nodes and connections. Each chapter component reads normalized chapter progress and changes opacity/position without allocating geometry per frame.
+`WelcomeScene` mounts `<Canvas frameloop={visible ? 'always' : 'never'}>` with bounded DPR. Use instanced geometry/segments for nodes and connections. Each chapter component reads normalized chapter progress and changes opacity/position without allocating geometry per frame. The scene does not import the static chapter plates or start an external texture loader.
 
 - [ ] **Step 5: Implement camera progression**
 
@@ -219,15 +254,20 @@ git commit -m "feat(web): build procedural Welcome research scene"
 - Create: `apps/web/src/features/welcome/WelcomeChapters.tsx`
 - Create: `apps/web/src/features/welcome/useWelcomeProgress.ts`
 - Test: `apps/web/src/features/welcome/useWelcomeProgress.test.ts`
+- Create: `apps/web/src/features/welcome/welcomeArtwork.ts`
+- Test: `apps/web/src/features/welcome/welcomeAssets.test.ts`
+- Consume when delivered: the six reserved asset base names and accepted extensions listed in `apps/web/src/features/welcome/assets/README.md`
 - Modify: `apps/web/src/features/welcome/WelcomeView.tsx`
+- Modify: `apps/web/src/features/welcome/WelcomeStaticBackdrop.tsx`
 - Modify: `apps/web/src/index.css`
 
 **Interfaces:**
-- Produces: normalized chapter progress, active chapter index, angled DOM masks, stable CTAs, and reduced-motion chapter behavior.
+- Consumes: optional files named by `docs/superpowers/specs/2026-07-15-m16-d-art-asset-brief.md`; absence is a supported state until final visual QA.
+- Produces: normalized chapter progress, active chapter index, angled DOM masks, stable CTAs, optional art-backed static fallback, and reduced-motion chapter behavior.
 
 - [ ] **Step 1: Write failing progress tests**
 
-Assert scroll ratios map to four chapter intervals, values clamp to 0–1, active chapter changes at explicit boundaries, and reduced motion returns discrete chapter values.
+Assert scroll ratios map to four chapter intervals, values clamp to 0–1, active chapter changes at explicit boundaries, and reduced motion returns discrete chapter values. In `welcomeAssets.test.ts`, assert the six reserved names are exact, an empty module map returns `null` for every optional asset, injected module URLs map to the correct chapter, and the artwork manifest contains no semantic copy.
 
 - [ ] **Step 2: Verify failure**
 
@@ -243,6 +283,8 @@ Use a pure `mapWelcomeProgress(scrollRatio, reducedMotion)` function and a hook 
 
 Each section contains an `h2`, concise Chinese explanation, and hidden-on-small-screen supporting label. DOM layers use angled clip paths and 60–90 ms stagger only when reduced motion is false. The final CTAs remain keyboard reachable and visible above Canvas.
 
+`welcomeArtwork.ts` uses a route-local `import.meta.glob('./assets/*.{webp,png,jpg,jpeg}', { eager: true, query: '?url', import: 'default' })` map rather than direct imports. Select by reserved base name with deterministic priority WebP, then PNG, then JPEG. Ignore every `-key.png` source. Missing names return `null`; no request is made for an absent file. `WelcomeStaticBackdrop` renders available URLs as decorative images with empty alt text and `aria-hidden`, otherwise it renders the CSS/procedural fallback. Headings, explanations, chapter order, and CTAs remain complete when images are absent or disabled. Use the paper grain and fragment mask only at low opacity and never behind body copy at contrast-reducing strength.
+
 - [ ] **Step 5: Verify and commit**
 
 Run: `npm.cmd exec vitest run src/features/welcome`
@@ -256,52 +298,51 @@ git commit -m "feat(web): add Welcome scroll narrative"
 
 ---
 
-### Task 5: Add lightweight Agent entry motion and workbench transitions
+### Task 5: Consolidate route motion without duplicating workspace animation
 
 **Files:**
 - Create: `apps/web/src/components/common/motion/RouteTransition.tsx`
-- Create: `apps/web/src/components/common/motion/StatusTransition.tsx`
-- Create: `apps/web/src/features/agent/components/AgentEntryBackdrop.tsx`
-- Test: `apps/web/src/components/common/motion/StatusTransition.test.tsx`
-- Modify: `apps/web/src/features/agent/AgentNewView.tsx`
+- Test: `apps/web/src/components/common/motion/RouteTransition.test.tsx`
+- Create: `apps/web/src/components/common/motion/motionArchitecture.test.ts`
 - Modify: `apps/web/src/app/layouts/GlobalShell.tsx`
-- Modify: `apps/web/src/features/workflow/StepNode.tsx`
+- Modify: `apps/web/src/app/layouts/GlobalShell.test.tsx`
 - Modify: `apps/web/src/index.css`
 
 **Interfaces:**
-- Produces: 160–220 ms route transitions, one-shot status pulses, lightweight Agent entry decoration, and authoritative workflow animations.
+- Consumes: `useMotionSafe`, the existing SVG/CSS `AgentAtlasField`, and `StepNode.displayStatus` backed by task query/SSE reconciliation.
+- Produces: a 160-220 ms outlet-only route transition and static guards against WebGL/RAF duplication in Agent/Task workspaces.
 
-- [ ] **Step 1: Write failing motion tests**
+- [ ] **Step 1: Write failing route-motion and architecture tests**
 
-Assert reduced motion removes translation, `waiting_user` pulses once, repeated identical status does not replay, and Agent entry backdrop unmounts when a conversation ID exists.
+Assert reduced motion removes translation, the shell/header stays mounted while only the outlet changes, and route identity uses `location.key` rather than pathname-based page mode branching. The architecture test scans production modules and asserts:
+
+- no `Canvas`, Three import, or persistent `requestAnimationFrame` exists under Agent or Task features;
+- `AgentNewView` continues to use `AgentAtlasField` and does not add `AgentEntryBackdrop`;
+- `StepNode` continues to derive draw/pulse/settle decoration from `displayStatus` and introduces no parallel optimistic status store.
 
 - [ ] **Step 2: Verify failure**
 
-Run: `npm.cmd exec vitest run src/components/common/motion/StatusTransition.test.tsx`
+Run: `npm.cmd exec vitest run src/components/common/motion/RouteTransition.test.tsx src/components/common/motion/motionArchitecture.test.ts`
 
-Expected: FAIL.
+Expected: FAIL because `RouteTransition` does not exist.
 
-- [ ] **Step 3: Implement motion primitives**
+- [ ] **Step 3: Implement the route transition**
 
-Use existing `motion` dependency. RouteTransition keeps GlobalShell fixed and transitions only the outlet. StatusTransition keys animation by `(entityId, status, seq)` so stale rerenders do not replay.
+Use the existing `motion` dependency and the established `useMotionSafe` preference. `RouteTransition` accepts the React Router `location.key`, keeps `GlobalShell` fixed, and transitions only outlet content. It must not inspect `location.pathname` or select page modes.
 
-- [ ] **Step 4: Implement Agent entry decoration**
+- [ ] **Step 4: Preserve existing workspace motion**
 
-Use a 2D canvas or CSS layers with bounded RAF and `visibilitychange` pause. The backdrop is decorative, pointer-inert, and unmounted after new-conversation navigation.
+Do not create `StatusTransition`, `AgentEntryBackdrop`, or another reduced-motion store. Audit the existing Agent entry and workflow status effects; change them only if the new tests expose an actual accessibility or lifecycle defect.
 
-- [ ] **Step 5: Bind workflow animation to backend state**
+- [ ] **Step 5: Verify and commit**
 
-Running edges animate only when the corresponding SSE-derived state is `running`; waiting-user pulses once; completed/failed states stop animation.
-
-- [ ] **Step 6: Verify and commit**
-
-Run: `npm.cmd exec vitest run src/components/common/motion src/features/agent`
+Run: `npm.cmd exec vitest run src/components/common/motion src/app/layouts/GlobalShell.test.tsx src/features/agent src/features/workflow`
 
 Expected: PASS.
 
 ```powershell
-git add apps/web/src/components/common/motion apps/web/src/features/agent/components/AgentEntryBackdrop.tsx apps/web/src/features/agent/AgentNewView.tsx apps/web/src/app/layouts/GlobalShell.tsx apps/web/src/features/workflow/StepNode.tsx apps/web/src/index.css
-git commit -m "feat(web): add guided M16 motion system"
+git add apps/web/src/components/common/motion apps/web/src/app/layouts/GlobalShell.tsx apps/web/src/app/layouts/GlobalShell.test.tsx apps/web/src/index.css
+git commit -m "feat(web): unify M16 route motion"
 ```
 
 ---
@@ -311,6 +352,7 @@ git commit -m "feat(web): add guided M16 motion system"
 **Files:**
 - Create: `apps/web/src/app/accessibility.test.tsx`
 - Create: `apps/web/src/features/welcome/welcomeBundleBoundary.test.ts`
+- Create: `apps/web/src/features/welcome/scene/WelcomeScene.lifecycle.test.tsx`
 - Modify: responsive styles/components identified by tests under `apps/web/src/app/layouts/` and `apps/web/src/features/`
 - Modify: `apps/web/vite.config.ts` only if deterministic chunk naming is required for bundle assertions
 
@@ -320,11 +362,11 @@ Assert skip link, landmark labels, drawer focus/close behavior, approval names, 
 
 - [ ] **Step 2: Write failing bundle-boundary test**
 
-Read the module graph source and assert no module under `app/layouts`, `features/agent`, `features/tasks`, `features/report`, or `features/research-artifacts` imports `three`, `@react-three/fiber`, or Welcome scene modules.
+Read the module graph source and assert no module under `app/layouts`, `features/agent`, `features/tasks`, `features/report`, or `features/research-artifacts` imports `three`, `@react-three/fiber`, or Welcome scene modules. Add lifecycle tests proving hidden documents select `frameloop="never"`, reduced motion selects static chapter poses, and unmount releases the scene without a residual RAF or event listener.
 
 - [ ] **Step 3: Verify failure**
 
-Run: `npm.cmd exec vitest run src/app/accessibility.test.tsx src/features/welcome/welcomeBundleBoundary.test.ts`
+Run: `npm.cmd exec vitest run src/app/accessibility.test.tsx src/features/welcome/welcomeBundleBoundary.test.ts src/features/welcome/scene/WelcomeScene.lifecycle.test.tsx`
 
 Expected: FAIL until all labels/focus/boundaries are complete.
 
@@ -336,12 +378,12 @@ Validate 390 px, 768 px, 1280 px, and 1600 px layouts. Drawers overlay rather th
 
 Run: `npm.cmd run build`
 
-Expected: Vite output contains a lazy Welcome/Three chunk; primary workbench entry chunks do not eagerly include it.
+Expected: Vite output contains lazy Welcome and Three vendor chunks; the workbench main chunk remains below 500 kB raw and does not eagerly reference the Three vendor chunk. Split the Welcome vendor only if the default chunk exceeds the warning threshold; do not weaken the global warning limit.
 
 - [ ] **Step 6: Run focused tests and commit**
 
 ```powershell
-npm.cmd exec vitest run src/app/accessibility.test.tsx src/features/welcome/welcomeBundleBoundary.test.ts
+npm.cmd exec vitest run src/app/accessibility.test.tsx src/features/welcome/welcomeBundleBoundary.test.ts src/features/welcome/scene/WelcomeScene.lifecycle.test.tsx
 git add apps/web/src apps/web/vite.config.ts
 git commit -m "fix(web): harden M16 accessibility and responsive layout"
 ```
@@ -361,6 +403,7 @@ git commit -m "fix(web): harden M16 accessibility and responsive layout"
 ```powershell
 cd apps/web
 npm.cmd run test
+npm.cmd exec -- tsc -b --pretty false
 npm.cmd run lint
 npm.cmd run build
 ```
@@ -373,23 +416,26 @@ Expected: PASS with exact counts recorded.
 rg -n "pathname\.includes|getReportViewMode|report/full|report/data|report/evidence|/history" src
 rg -n "dangerouslySetInnerHTML" src
 rg -n "from ['\"](three|@react-three/fiber|@react-three/drei)" src --glob '!features/welcome/**'
+rg -n "PlannedRoutePage|AgentEntryBackdrop|StatusTransition" src
 ```
 
-Expected: legacy route strings only in redirect definitions; no unsafe HTML; WebGL imports only under Welcome.
+Expected: legacy route strings only in centralized redirect definitions/tests; no unsafe HTML; WebGL imports only under Welcome; removed/avoided duplicate components have no matches.
 
 - [ ] **Step 3: Perform browser QA with local mock/demo data**
 
-Verify `/welcome`, `/agent/new`, restored conversation, `/tasks`, Task Plan/Workflow/Artifacts/Evidence/Comparison/Report, and report section routes at desktop and mobile widths. Confirm refresh/back/forward, loading/error/empty/waiting-user, static WebGL fallback, and reduced motion.
+Verify `/welcome`, `/agent/new`, restored conversation, `/tasks`, Task Plan/Workflow/Artifacts/Evidence/Comparison/Report, and report section routes at 1440 x 900 and 390 x 844. Confirm refresh/back/forward, loading/error/empty/waiting-user, the six delivered static assets, WebGL failure fallback, and reduced motion.
+
+For `/welcome`, save desktop/mobile screenshots and run canvas-pixel checks after two animation frames: the canvas bounds are non-zero, sampled pixels contain non-background variance, the scene changes between two normal-motion samples, and reduced motion produces a stable nonblank frame. Navigate away and confirm the Welcome canvas is removed and no Welcome RAF continues. Inspect the screenshots with `view_image` before accepting framing or crop safety.
 
 Do not run a live model, paid API, repository clone, dependency install, or task shell as part of visual QA.
 
 - [ ] **Step 4: Remove proven-dead assets and code**
 
-Use `rg` to prove each candidate unused. Delete only obsolete frontend files/assets created by the old implementation; preserve user files and unrelated runtime artifacts.
+Use `rg` to prove each candidate unused. Delete only obsolete frontend files/assets created by the old implementation; preserve centralized legacy redirects, user files, and unrelated runtime artifacts.
 
 - [ ] **Step 5: Update documentation**
 
-Mark M16 complete only after the full gate and browser QA pass. Document canonical routes, A/B visual allocation, WebGL fallback/performance policy, state ownership, and exact verification evidence.
+Before marking M16 complete, verify all six reserved base names are present in an accepted extension, four chapter plates plus the mask have alpha, no `-key.png` source is shipped, the paper grain is opaque, every image has the specified dimensions, individual byte budgets pass after optimization, and the combined size is <= 1.8 MB. Then document canonical routes, A/B visual allocation, WebGL fallback/performance policy, state ownership, and exact verification evidence.
 
 - [ ] **Step 6: Commit**
 
@@ -401,6 +447,7 @@ git commit -m "feat(web): complete M16 dual-workspace rebuild"
 ## M16-D and Milestone Completion Gate
 
 - `/welcome` delivers the approved four-chapter WebGL story with DOM-first fallback.
+- All six reserved Image2 assets pass filename, alpha, dimension, content, crop, and byte-budget checks.
 - WebGL is lazy, adaptive, pausable, reduced-motion safe, and absent from workbench imports.
 - Agent and Task workbenches retain A-style readability and authoritative backend state.
 - All canonical and legacy routes behave as specified.

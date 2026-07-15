@@ -1,0 +1,69 @@
+import { PAGE_GUIDE_COPY } from '@/lib/uiCopy'
+import type { TaskStatus } from '@/types'
+
+export type PlanPrimaryAction =
+  | 'confirm_repositories'
+  | 'answer_clarifications'
+  | 'fix_rubric'
+  | 'approve_plan'
+  | 'open_workflow'
+  | null
+
+export interface PlanReadinessInput {
+  status: TaskStatus
+  persistedRepoCount: number
+  locallySelectedRepoCount: number
+  missingRequiredClarifications: number
+  rubricValid: boolean
+}
+
+export interface PlanReadinessResult {
+  blocker: string | null
+  primaryAction: PlanPrimaryAction
+}
+
+export function derivePlanReadiness({
+  status,
+  persistedRepoCount,
+  locallySelectedRepoCount,
+  missingRequiredClarifications,
+  rubricValid,
+}: PlanReadinessInput): PlanReadinessResult {
+  if (persistedRepoCount === 0) {
+    return {
+      blocker:
+        locallySelectedRepoCount > 0
+          ? '请先确认至少一个调研仓库并写回任务。'
+          : PAGE_GUIDE_COPY.planReview.blockReasons.noRepoSelected,
+      primaryAction: 'confirm_repositories',
+    }
+  }
+  if (missingRequiredClarifications > 0) {
+    return {
+      blocker: '请回答所有必填澄清问题。',
+      primaryAction: 'answer_clarifications',
+    }
+  }
+  if (!rubricValid) {
+    return {
+      blocker: '评分权重之和必须等于 1.00。',
+      primaryAction: 'fix_rubric',
+    }
+  }
+  if (status === 'WAITING_USER_APPROVAL') {
+    return { blocker: null, primaryAction: 'approve_plan' }
+  }
+  if (status === 'WAITING_USER_CLARIFICATION') {
+    return { blocker: null, primaryAction: 'answer_clarifications' }
+  }
+  if (
+    status === 'PLAN_APPROVED' ||
+    status === 'EXECUTING' ||
+    status === 'REPORT_DRAFT' ||
+    status === 'REVIEW_REQUIRED' ||
+    status === 'DONE'
+  ) {
+    return { blocker: null, primaryAction: 'open_workflow' }
+  }
+  return { blocker: null, primaryAction: null }
+}

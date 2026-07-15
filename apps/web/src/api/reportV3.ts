@@ -1,0 +1,183 @@
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryOptions,
+} from '@tanstack/react-query'
+
+import type {
+  CanonicalReportSectionKey,
+  RegenerateSectionRequest,
+  RegenerationResult,
+  ReportQualityEvaluation,
+  ReportSnapshot,
+  ReportSnapshotSummary,
+} from '@/types'
+
+import { artifactKeys } from './artifacts'
+import { api } from './client'
+import { reportKeys } from './report'
+import { taskKeys } from './tasks'
+
+function taskReportPath(taskId: string): string {
+  return `/api/tasks/${encodeURIComponent(taskId)}/report`
+}
+
+export const reportV3Keys = {
+  all: (taskId: string) => ['report-v3', taskId] as const,
+  versions: (taskId: string) => ['report-v3', taskId, 'versions'] as const,
+  version: (taskId: string, version: number) =>
+    ['report-v3', taskId, 'version', version] as const,
+  quality: (taskId: string) => ['report-v3', taskId, 'quality'] as const,
+}
+
+export function fetchReportVersions(taskId: string): Promise<ReportSnapshotSummary[]> {
+  return api<ReportSnapshotSummary[]>(`${taskReportPath(taskId)}/versions`)
+}
+
+export function fetchReportVersion(
+  taskId: string,
+  version: number,
+): Promise<ReportSnapshot> {
+  return api<ReportSnapshot>(`${taskReportPath(taskId)}/versions/${version}`)
+}
+
+export function fetchReportQuality(taskId: string): Promise<ReportQualityEvaluation> {
+  return api<ReportQualityEvaluation>(`${taskReportPath(taskId)}/quality`)
+}
+
+export function regenerateReportSection(
+  taskId: string,
+  sectionKey: CanonicalReportSectionKey,
+  payload: RegenerateSectionRequest,
+): Promise<RegenerationResult> {
+  return api<RegenerationResult>(
+    `${taskReportPath(taskId)}/sections/${encodeURIComponent(sectionKey)}/regenerate`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  )
+}
+
+export function confirmReportSnapshot(
+  taskId: string,
+  snapshotVersion: number,
+): Promise<{ task_id: string; status: string }> {
+  return api<{ task_id: string; status: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/confirm-report`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ snapshot_version: snapshotVersion }),
+    },
+  )
+}
+
+export function useReportVersions(
+  taskId: string | undefined,
+  options?: Omit<UseQueryOptions<ReportSnapshotSummary[]>, 'queryKey' | 'queryFn'>,
+) {
+  const enabled = taskId ? options?.enabled : false
+  return useQuery({
+    ...options,
+    queryKey: reportV3Keys.versions(taskId ?? ''),
+    queryFn: () => fetchReportVersions(taskId!),
+    enabled,
+  })
+}
+
+export function useReportVersion(
+  taskId: string | undefined,
+  version: number | undefined,
+  options?: Omit<UseQueryOptions<ReportSnapshot>, 'queryKey' | 'queryFn'>,
+) {
+  const enabled = taskId && version ? options?.enabled : false
+  return useQuery({
+    ...options,
+    queryKey: reportV3Keys.version(taskId ?? '', version ?? 0),
+    queryFn: () => fetchReportVersion(taskId!, version!),
+    enabled,
+  })
+}
+
+export function useReportQuality(
+  taskId: string | undefined,
+  options?: Omit<UseQueryOptions<ReportQualityEvaluation>, 'queryKey' | 'queryFn'>,
+) {
+  const enabled = taskId ? options?.enabled : false
+  return useQuery({
+    ...options,
+    queryKey: reportV3Keys.quality(taskId ?? ''),
+    queryFn: () => fetchReportQuality(taskId!),
+    enabled,
+  })
+}
+
+export function useRegenerateReportSection() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      taskId,
+      sectionKey,
+      payload,
+    }: {
+      taskId: string
+      sectionKey: CanonicalReportSectionKey
+      payload: RegenerateSectionRequest
+    }) => regenerateReportSection(taskId, sectionKey, payload),
+    onSuccess: (data, { taskId }) => {
+      const artifactType = data.artifact.artifact_type
+      void queryClient.invalidateQueries({
+        queryKey: artifactKeys.index(taskId),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: artifactKeys.detailType(taskId, artifactType),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: artifactKeys.versions(taskId, artifactType),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: reportV3Keys.versions(taskId),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: reportV3Keys.quality(taskId),
+        exact: true,
+      })
+    },
+  })
+}
+
+export function useConfirmReportSnapshot() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      taskId,
+      snapshotVersion,
+    }: {
+      taskId: string
+      snapshotVersion: number
+    }) => confirmReportSnapshot(taskId, snapshotVersion),
+    onSuccess: (_data, { taskId, snapshotVersion }) => {
+      void queryClient.invalidateQueries({
+        queryKey: taskKeys.detail(taskId),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: reportKeys.detail(taskId),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: reportV3Keys.versions(taskId),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: reportV3Keys.version(taskId, snapshotVersion),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: reportV3Keys.quality(taskId),
+        exact: true,
+      })
+    },
+  })
+}

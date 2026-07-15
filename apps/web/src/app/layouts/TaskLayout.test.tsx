@@ -20,6 +20,12 @@ vi.mock('@/api/tasks', () => ({
   useTask: vi.fn(),
 }))
 
+const scrollIntoView = vi.fn()
+Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+  configurable: true,
+  value: scrollIntoView,
+})
+
 const TASK: TaskResponse = {
   task_id: 'task/1',
   goal: 'Compare research methods',
@@ -37,6 +43,7 @@ const TASK: TaskResponse = {
     max_runtime_minutes: 30,
   },
   created_at: '2026-07-13T00:00:00Z',
+  updated_at: '2026-07-13T00:00:00Z',
 }
 
 function OutletTaskProbe() {
@@ -79,9 +86,25 @@ function renderTaskLayout() {
   render(<RouterProvider router={router} />)
 }
 
+function renderTaskLayoutWithDefaultAvailability() {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/tasks/:taskId',
+        element: <TaskLayout />,
+        children: [{ path: 'report', element: <p>Report route content</p> }],
+      },
+    ],
+    { initialEntries: ['/tasks/task%2F1/report'] },
+  )
+
+  render(<RouterProvider router={router} />)
+}
+
 describe('TaskLayout', () => {
   beforeEach(() => {
     vi.mocked(useTask).mockReset()
+    scrollIntoView.mockReset()
   })
 
   it('projects backend task state into one status header and the stage rail', () => {
@@ -108,6 +131,7 @@ describe('TaskLayout', () => {
 
     const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
     expect(stageRail).toHaveClass('overflow-x-auto')
+    expect(stageRail).toHaveClass('mo-task-stage-rail')
     expect(within(stageRail).getAllByRole('listitem')).toHaveLength(6)
     expect(
       within(stageRail).getByRole('link', { name: '计划，已完成' }),
@@ -118,6 +142,10 @@ describe('TaskLayout', () => {
     expect(
       within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
     ).toHaveAttribute('aria-current', 'step')
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: 'nearest',
+      inline: 'center',
+    })
     expect(
       within(stageRail).getByRole('link', { name: '证据，后续阶段' }),
     ).toHaveAttribute('data-stage-progress', 'upcoming')
@@ -133,6 +161,13 @@ describe('TaskLayout', () => {
     const taskLayout = screen
       .getByRole('heading', { name: 'Compare research methods' })
       .closest('header')?.parentElement
+    expect(taskLayout).toHaveClass('mo-task-workspace')
+    expect(
+      screen.getByRole('heading', { name: 'Compare research methods' }).closest('header'),
+    ).toHaveClass('mo-task-context')
+    expect(screen.getByRole('region', { name: '任务工作区' })).toHaveClass(
+      'mo-task-surface',
+    )
     expect(taskLayout).not.toHaveClass('h-full', 'overflow-hidden')
 
     expect(TaskLayoutSource).not.toMatch(
@@ -163,6 +198,28 @@ describe('TaskLayout', () => {
       within(stageRail).getByText('工作流').closest('[aria-disabled="true"]'),
     ).toHaveAttribute('data-stage-progress', 'upcoming')
   })
+
+  it.each(['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'] as const)(
+    'opens all research output stages by default when backend status is %s',
+    (status) => {
+      vi.mocked(useTask).mockReturnValue({
+        data: { ...TASK, status },
+        error: null,
+        isError: false,
+        isLoading: false,
+        refetch: vi.fn(),
+      } as never)
+
+      renderTaskLayoutWithDefaultAvailability()
+
+      for (const path of ['artifacts', 'evidence', 'comparison', 'report']) {
+        expect(
+          document.querySelector(`a[href="/tasks/task%2F1/${path}"]`),
+          `${path} should be available for ${status}`,
+        ).toBeInTheDocument()
+      }
+    },
+  )
 
   it('shows the shared loading state while the backend task is pending', () => {
     vi.mocked(useTask).mockReturnValue({

@@ -67,6 +67,38 @@ def test_renderer_escapes_html_and_renders_evidence_gaps_and_falsification():
     assert "e1" in rendered.markdown
 
 
+def test_renderer_localizes_report_owned_copy_for_chinese_tasks():
+    artifacts = _artifacts()
+    artifacts[ArtifactType.RESEARCH_BRIEF].claims = [
+        ReportClaim(
+            id="c1",
+            claim="Repository setup is documented",
+            label=ClaimLabel.FACT,
+            evidence_ids=["e1"],
+        )
+    ]
+
+    rendered = ReportNarrativeRenderer().render(
+        task_id="t1",
+        template="method_selection",
+        artifacts=artifacts,
+        output_language="zh",
+    )
+
+    assert rendered.markdown.startswith("# 研究报告")
+    assert "**置信度：**" in rendered.markdown
+    assert "**建议：**" in rendered.markdown
+    assert "**研究问题：**" in rendered.markdown
+    assert "**论断：**" in rendered.markdown
+    assert "**事实 (fact)**" in rendered.markdown
+    assert "（证据：e1）" in rendered.markdown
+    assert "**Confidence:**" not in rendered.markdown
+    assert "**Recommendations:**" not in rendered.markdown
+    assert "**Research question:**" not in rendered.markdown
+    assert "**Claims:**" not in rendered.markdown
+    assert "Repository setup is documented" in rendered.markdown
+
+
 def test_legacy_projection_keeps_claim_labels_and_v3_identity():
     artifacts, snapshot = _rendered()
     evaluation = ReportQualityGate("deterministic-v1").evaluate(

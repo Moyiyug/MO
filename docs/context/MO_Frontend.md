@@ -1,4 +1,4 @@
-# MO 前端规范与 M16 重构上下文 v0.5
+# MO 前端规范与 M16 重构上下文 v0.6
 
 > 本文是 M16 前端实现的当前上下文。它与 `MO_PRD.md`、`MO_Tech.md`、`MO_Backend.md` 和 `MO_DevPlan.md` 共同约束实现。
 
@@ -95,13 +95,21 @@ M16-C 使用 A 强度：
 
 M16-C 不引入全屏 WebGL、持续视差或移动正文。
 
+完成状态（2026-07-14）：M16-C 已交付。`/tasks`、`/tasks/new` 与任务内
+Plan、Workflow、Artifacts、Evidence、Comparison、Report/section routes 均已迁移到
+canonical thin routes + feature views；M14 ResearchArtifact/Report V3 的版本、provenance、
+quality、feedback 与 targeted regeneration 已接入。旧巨型 task pages、pathname report
+view modes 和不可达旧 layout 已删除，工作页面按路由 lazy loading。
+
 ## 5. Welcome 与最终统一（M16-D）
 
-- `/welcome` 为可选四章节 WebGL/Canvas 叙事，解释问题定义、证据追溯、受控执行和版本化结论。
-- 画面使用研究线、节点、碎片和半透明平面生成，不使用参考角色素材。
-- 每章有语义 HTML 与静态 CSS fallback。
-- WebGL route-split，页面隐藏或离开后停止渲染，低能力设备与 reduced-motion 自动降级，不能延迟工作台入口。
-- M16-D 统一路由 transition、loading skeleton、responsive、focus、reduced motion、performance 和 obsolete component cleanup。
+完成状态（2026-07-15）：M16-D 已交付。
+
+- `/welcome` 已形成四章节 DOM artwork + 透明 WebGL/Canvas 叙事，解释问题定义、证据追溯、受控执行和版本化结论；正常桌面模式会按滚动进度使用四张交付图，而不是只在 fallback 展示素材。
+- 画面使用 MO 自有研究线、节点、碎片、平面切面和交付素材；仅借鉴高对比、非对称裁切和前后景速差的动效语法，不复制参考角色、Logo、字体、音频或构图。
+- 每章保留语义 HTML；DOM artwork 在 normal/loading/error/static paths 只挂载一次，Canvas 保持透明且不加载 raster texture，静态 CSS fallback 不重复渲染图片。
+- WebGL route-split；页面隐藏暂停 frameloop，离开 Welcome 后卸载 Canvas，Agent/Task 工作台不加载 Three。低能力宽度自适应粒子/DPR/深度层，`prefers-reduced-motion` 跳过 Canvas、位移、旋转和长动画。
+- M16-D 已统一 loader leaf fallback、单一 `main` landmark、responsive/focus/reduced-motion/performance 约束，并修复 Evidence 双栏最小宽度和旧 redirect 初始空白边界。
 
 ## 6. Motion 与可访问性
 
@@ -139,4 +147,28 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - `AgentAtlasField`：非交互 SVG 研究图谱背景，使用有限 stroke-draw/wash 动效，不承载业务信息。
 - `AgentNewView`：`.mo-agent-entry-*` 非对称标题、`.mo-prompt-slice` 编号研究切片与 composer focus line。
 - 全局 reduced-motion 继续把动效压缩到近似静态；窄屏按功能优先降级，桌面端承担完整 B 强度构图。
-- M16-C 继续负责 A 强度 Research Task 工作台；M16-D 继续负责 `/welcome` WebGL/Canvas 与跨路由最终统一。
+- M16-C A 强度 Research Task 工作台后续已按 §10 交付；M16-D `/welcome` WebGL/Canvas 与跨路由最终统一其后已按 §11 交付。
+
+## 10. M16-C 已交付任务工作台（2026-07-14）
+
+- Task list/create 已迁移到 feature 边界；`updated_at` 是 task 与最新 NodeEvent 的只读投影，不新增可变状态时钟。
+- Plan readiness 始终只有一个主操作；批准计划不会自动启动执行。Workflow 按单调 SSE sequence 对账，`waiting_user` 打开对应 drawer，审批 mutation 不乐观完成节点。
+- 六类 ResearchArtifact 使用 discriminated structured renderer；版本 query string、版本比较、provenance、evidence coverage、contradiction、gap、unknown、limitation 与 falsification criteria 均保持可见。
+- Evidence 支持 source/strength/text/claim/artifact 组合过滤，`?evidence=` 与 `?claim=` 可刷新深链；目标即使被过滤条件排除也保持可见。关系断链显示可恢复警告，不静默丢弃。
+- Comparison 保留权重总和门禁、claim label、evidence 与 limitations。Report V3 提供 snapshot/quality/version/section review；blocking issue 先于总分，历史或 blocked snapshot 不能确认。
+- Artifact/section regeneration 要求非空 feedback，失败重试复用 idempotency key，成功后新请求使用新 key；历史版本只读，UI 明示会创建新版本而非覆盖。
+- Settings 只读取 `/api/models/capabilities` 的安全白名单字段，不显示 secret、env 值、base URL 或 token，也不伪造后端不存在的持久化 mutation。
+- canonical Agent/Task/Settings work surfaces 已 route-split；production main chunk 为 462.13 kB，原 500 kB warning 已消除。legacy task pages、pathname report components 与 orphan `AppLayout` 已删除；旧书签只保留显式 redirect。
+- 验证：Node contract 62/62、Vitest 343/343，合计 405/405；独立 TypeScript build、ESLint、Vite production build 均通过。默认后端全量回归为 541 passed、3 skipped。
+- Playwright 离线 Demo QA 覆盖 Task list、Plan、Workflow、六类 Artifacts、Evidence deep-link/reload、Comparison、Report/section regeneration dialog、Settings、back/forward 与 legacy redirects；1440×900、390×844 和 reduced-motion 均无 body overflow，console/page/network error 为 0，reduced-motion 下无长动画运行。
+- 范围边界：M16-D `/welcome` WebGL/Canvas、语义/static fallback 与最终跨路由 motion/responsive/accessibility harmonization 仍未完成，不因 M16-C 关闭而提前标记。
+
+## 11. M16-D 已交付 Welcome 与最终统一（2026-07-15）
+
+- Welcome 由 `WelcomeArtworkStage -> transparent WelcomeScene -> semantic DOM` 三层组成。四张章节图按纯 presentation model 切换，纸张纹理和 fragment mask 分别作为低透明度底层/前景注册层；活动图 opacity 为 0.88，相邻图只保留低透明度切片。
+- 六张 WebP 已跟踪并进入生产构建，总计 478,406 bytes。paper grain 为 1024x1024 opaque；四张章节图和 fragment mask 为 1254x1254 且具有 alpha。原计划的 native 2048x2048 仍是后续可同名替换的美术缺口，不阻塞当前功能与字节预算。
+- Welcome/Three 保持 route-local lazy chunks，normal mode 只有一个 Canvas；透明 framebuffer 让 DOM 主图保持视觉主导。Camera pose、roll 和 bounded drift 随章节重构，reduced motion 使用离散静态图层且不挂载 Canvas。
+- 完整前端门禁为 62 个 Node contract tests + 435 个 Vitest tests，共 497/497；独立 TypeScript、ESLint 和 Vite production build 均通过。生产 main chunk 为 466.65 kB，无 500 kB warning，Welcome/Three 保持独立分块。
+- 生产预览 QA 覆盖 390x844、768x1024、1280x800、1440x900、1600x1000：每个视口均为一个 `main`、一个 normal Canvas、零 body/main 横向溢出，六张素材加载成功，双 CTA 与下一章信号可见。四章滚动依次激活四张章节图；Canvas 像素非空且 350 ms 后变化。
+- `/welcome -> /agent/new -> back/forward -> /tasks` 验证离开后 Canvas 为 0、返回后恢复为 1；Agent/Task API 均返回 200。真实 `prefers-reduced-motion` 浏览器上下文验证 Canvas 为 0、static fallback 为 1、装饰动画为 `none`。
+- 已知限制：固定 `@react-three/fiber`/Three 版本在 normal Canvas 初始化时输出一个上游 `THREE.Clock` deprecation warning；强制 WebGL context failure 的真实浏览器截图未保留，但 error boundary、pending/rejected lazy scene 和 static fallback 有组件/生命周期测试覆盖。

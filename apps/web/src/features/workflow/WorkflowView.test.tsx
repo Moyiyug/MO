@@ -1,0 +1,183 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createElement, type ReactNode } from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
+import { usePlan, useTask } from '@/api/tasks'
+import { useWorkflowStore } from '@/stores/workflowStore'
+import type { NodeEvent, Plan, TaskResponse } from '@/types'
+
+import { WorkflowView } from './WorkflowView'
+
+vi.mock('@/api/tasks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/tasks')>()
+  return { ...actual, usePlan: vi.fn(), useTask: vi.fn() }
+})
+
+vi.mock('@/api/events', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/events')>()
+  return {
+    ...actual,
+    subscribeEvents: vi.fn(),
+    useApproveStep: vi.fn(),
+    useStartExecution: vi.fn(),
+  }
+})
+
+vi.mock('@xyflow/react', () => ({
+  ReactFlowProvider: ({ children }: { children: ReactNode }) => children,
+  ReactFlow: ({ nodes }: { nodes: Array<{ id: string }> }) =>
+    createElement('div', { 'data-testid': 'workflow-graph' }, nodes.map((node) => node.id).join(',')),
+  Background: () => null,
+  Controls: () => null,
+  useNodesState: (initial: unknown[]) => [initial, vi.fn(), vi.fn()],
+  useEdgesState: (initial: unknown[]) => [initial, vi.fn(), vi.fn()],
+}))
+
+const task: TaskResponse = {
+  task_id: 'task-1',
+  goal: 'Review workflow control',
+  status: 'EXECUTING',
+  repo_urls: ['https://github.com/owner/repo'],
+  paper_urls: [],
+  output_language: 'zh',
+  template: null,
+  permissions: {
+    allow_web_search: false,
+    allow_repo_clone: true,
+    allow_smoke_test: false,
+    allow_dependency_install: false,
+    has_gpu: false,
+    max_runtime_minutes: 30,
+  },
+  created_at: '2026-07-14T00:00:00Z',
+  updated_at: '2026-07-14T01:00:00Z',
+}
+
+const plan: Plan = {
+  id: 'plan-1',
+  task_id: task.task_id,
+  task_summary: task.goal,
+  confirmed_context: [],
+  unknowns: [],
+  clarifying_questions: [],
+  proposed_steps: [
+    {
+      id: 'step-1',
+      node_id: 'repo_ingest',
+      title: '读取仓库资料',
+      description: 'Read repository evidence',
+      tool: 'repo_ingest',
+      risk_level: 'high',
+      requires_approval: true,
+      expected_outputs: [],
+      depends_on: [],
+      user_editable: true,
+      status: 'approved',
+    },
+  ],
+  report_rubric: { weights: { reproducibility: 1 } },
+  risk_summary: [],
+  approval_required: true,
+  repo_candidates: [],
+  created_at: '2026-07-14T00:00:00Z',
+}
+
+const waitingEvent: NodeEvent = {
+  task_id: task.task_id,
+  seq: 3,
+  node: 'repo_ingest',
+  status: 'waiting_user',
+  input_summary: 'Repository metadata',
+  output_summary: null,
+  evidence_ids: [],
+  logs: [],
+  error_message: null,
+  next_action: 'Approve repository access',
+  created_at: '2026-07-14T01:01:00Z',
+}
+
+let eventHandler: ((event: NodeEvent) => void) | undefined
+const approve = vi.fn()
+
+function wrapper(queryClient: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return createElement(QueryClientProvider, { client: queryClient }, children)
+  }
+}
+
+function renderView(currentTask = task) {
+  vi.mocked(useTask).mockReturnValue({
+    data: currentTask,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  } as never)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <MemoryRouter>
+      <WorkflowView taskId={task.task_id} />
+    </MemoryRouter>,
+    { wrapper: wrapper(queryClient) },
+  )
+}
+
+describe('WorkflowView', () => {
+  beforeEach(() => {
+    eventHandler = undefined
+    approve.mockReset()
+    approve.mockResolvedValue({ task_id: task.task_id, step_id: 'repo_ingest', status: 'approved' })
+    useWorkflowStore.getState().reset(task.task_id)
+    vi.mocked(usePlan).mockReturnValue({
+      data: plan,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never)
+    vi.mocked(useApproveStep).mockReturnValue({ mutateAsync: approve, isPending: false } as never)
+    vi.mocked(useStartExecution).mockReturnValue({ mutateAsync: vi.fn(), isPending: false } as never)
+    vi.mocked(subscribeEvents).mockImplementation((_taskId, onEvent) => {
+      eventHandler = onEvent
+      return vi.fn()
+    })
+  })
+
+  it('opens the matching approval detail from authoritative waiting-user SSE', async () => {
+    renderView()
+    await waitFor(() => expect(eventHandler).toBeDefined())
+
+    act(() => eventHandler?.(waitingEvent))
+
+    const drawer = await screen.findByRole('dialog', { name: '读取仓库资料' })
+    expect(within(drawer).getByLabelText('节点状态：等待你确认')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '批准步骤' }))
+    await waitFor(() =>
+      expect(approve).toHaveBeenCalledWith({
+        taskId: task.task_id,
+        stepId: 'repo_ingest',
+        approved: true,
+      }),
+    )
+    expect(within(drawer).getByLabelText('节点状态：等待你确认')).toBeInTheDocument()
+  })
+
+  it('keeps canonical replan and report links driven by task state', () => {
+    renderView({ ...task, status: 'REPORT_DRAFT' })
+
+    expect(screen.getByRole('link', { name: '返回计划' })).toHaveAttribute(
+      'href',
+      '/tasks/task-1/plan',
+    )
+    expect(screen.getAllByRole('link', { name: '查看报告' })).not.toHaveLength(0)
+    for (const link of screen.getAllByRole('link', { name: '查看报告' })) {
+      expect(link).toHaveAttribute('href', '/tasks/task-1/report')
+    }
+  })
+})

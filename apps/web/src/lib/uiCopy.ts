@@ -225,6 +225,12 @@ export const PAGE_GUIDE_COPY = {
 } as const
 
 // ─── 报告视图 ────────────────────────────────────────────────────────
+export const REPORT_SNAPSHOT_STATUS_COPY: Record<string, string> = {
+  draft: '草稿',
+  blocked: '受阻',
+  confirmed: '已确认',
+}
+
 export const REPORT_VIEW_COPY = {
   readerSummary: {
     label: '阅读概要',

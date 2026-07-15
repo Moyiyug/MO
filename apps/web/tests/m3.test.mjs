@@ -69,10 +69,14 @@ test('workflow graph respects backend skipped step status', async () => {
   assert.equal(graph.nodes[0].data.displayStatus, 'skipped')
 })
 
-test('report paths use canonical builders and preserve the legacy redirect contract', async () => {
+test('report paths use canonical builders and sanitized Report V3 surfaces', async () => {
   const { legacyRoutePaths, routePaths } = await jiti.import('../src/app/routePaths.ts')
-  const reportSource = await readFile(
-    new URL('../src/pages/ReportPage.tsx', import.meta.url),
+  const overviewSource = await readFile(
+    new URL('../src/features/report/ReportOverviewView.tsx', import.meta.url),
+    'utf8',
+  )
+  const sectionSource = await readFile(
+    new URL('../src/features/report/ReportSectionReviewView.tsx', import.meta.url),
     'utf8',
   )
 
@@ -81,8 +85,9 @@ test('report paths use canonical builders and preserve the legacy redirect contr
     '/tasks/task-1/report/decision_path',
   )
   assert.equal(legacyRoutePaths.reportFull, 'report/full')
-  assert.equal(reportSource.includes('仓库 README 存在安装说明'), false)
-  assert.equal(reportSource.includes('入口可能在'), false)
+  assert.match(overviewSource, /SafeMarkdown/)
+  assert.match(sectionSource, /SafeMarkdown/)
+  assert.doesNotMatch(`${overviewSource}\n${sectionSource}`, /getReportViewMode|pathname\.includes/)
 })
 
 test('SafeMarkdown uses sanitize and no raw HTML escape hatch', async () => {

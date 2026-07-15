@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import {
   createMemoryRouter,
+  createStaticHandler,
   RouterProvider,
   type RouteObject,
 } from 'react-router-dom'
@@ -9,13 +10,12 @@ import { describe, expect, it } from 'vitest'
 import { appRoutes } from './router'
 
 async function expectRedirect(from: string, to: string) {
-  const router = createMemoryRouter(appRoutes, { initialEntries: [from] })
+  const handler = createStaticHandler(appRoutes)
+  const result = await handler.query(new Request(`http://localhost${from}`))
 
-  await waitFor(() => {
-    expect(router.state.location.pathname).toBe(to)
-  }, { timeout: 3_000 })
-
-  router.dispose()
+  expect(result).toBeInstanceOf(Response)
+  expect((result as Response).status).toBe(302)
+  expect((result as Response).headers.get('Location')).toBe(to)
 }
 
 function findRoute(routes: RouteObject[], id: string): RouteObject {
@@ -30,15 +30,33 @@ function findRoute(routes: RouteObject[], id: string): RouteObject {
   return {}
 }
 
-function findPath(routes: RouteObject[], path: string): RouteObject | undefined {
-  for (const route of routes) {
-    if (route.path === path) return route
-    const child = route.children ? findPath(route.children, path) : undefined
-    if (child) return child
-  }
+function findChildPath(
+  routes: RouteObject[],
+  parentId: string,
+  path: string | undefined,
+): RouteObject | undefined {
+  return findRoute(routes, parentId).children?.find((route) => route.path === path)
+}
+
+function flattenRoutes(routes: RouteObject[]): RouteObject[] {
+  return routes.flatMap((route) => [
+    route,
+    ...flattenRoutes(route.children ?? []),
+  ])
 }
 
 describe('object router redirects', () => {
+  it('gives every loader leaf a render boundary while it resolves', () => {
+    const emptyLoaderLeaves = flattenRoutes(appRoutes)
+      .filter((route) => route.loader && !route.children?.length)
+      .filter(
+        (route) => !route.Component && route.element === undefined && !route.lazy,
+      )
+      .map((route) => route.id ?? route.path ?? (route.index ? '<index>' : '<route>'))
+
+    expect(emptyLoaderLeaves).toEqual([])
+  })
+
   it.each([
     ['/', '/agent/new'],
     ['/history', '/tasks'],
@@ -59,9 +77,25 @@ describe('object router redirects', () => {
 })
 
 describe('workspace route boundaries', () => {
-  it('mounts real Agent route components instead of planned placeholders', () => {
-    expect(findPath(appRoutes, 'new')?.Component?.name).toBe('AgentNewRoute')
-    expect(findPath(appRoutes, ':conversationId')?.Component?.name).toBe('AgentConversationRoute')
+  it.each([
+    ['global-shell', 'welcome'],
+    ['agent-workspace', 'new'],
+    ['agent-workspace', ':conversationId'],
+    ['task-workspace', undefined],
+    ['task-workspace', 'new'],
+    ['task-detail', 'plan'],
+    ['task-detail', 'workflow'],
+    ['task-detail', 'artifacts'],
+    ['task-detail', 'evidence'],
+    ['task-detail', 'comparison'],
+    ['task-detail', 'report'],
+    ['task-detail', 'report/:sectionKey'],
+    ['global-shell', 'settings'],
+  ])('lazy loads the canonical %s / %s work surface', (parentId, path) => {
+    const route = findChildPath(appRoutes, parentId, path)
+
+    expect(route?.lazy).toBeTypeOf('function')
+    expect(route?.Component).toBeUndefined()
   })
   it.each([
     ['agent-workspace', 'Agent'],

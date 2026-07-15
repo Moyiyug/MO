@@ -60,6 +60,7 @@ from mo_api.storage.tables import TaskTable
 
 
 def _make_task(task_id: str, goal: str = "对比 RAG 框架") -> TaskResponse:
+    now = datetime.now(timezone.utc)
     return TaskResponse(
         task_id=task_id,
         goal=goal,
@@ -68,7 +69,8 @@ def _make_task(task_id: str, goal: str = "对比 RAG 框架") -> TaskResponse:
         paper_urls=[],
         output_language=OutputLanguage.ZH,
         permissions=TaskPermissions(),
-        created_at=datetime.now(timezone.utc),
+        created_at=now,
+        updated_at=now,
     )
 
 

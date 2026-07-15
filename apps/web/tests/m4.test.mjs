@@ -77,9 +77,13 @@ test('workflow store preserves event evidence ids and monotonic cursor', async (
   assert.deepEqual(state.eventsByNode.step_report.evidence_ids, ['ev-2'])
 })
 
-test('WorkflowPage exposes M4 evidence details and guarded SSE cleanup', async () => {
+test('WorkflowView exposes evidence details and guarded SSE cleanup', async () => {
   const source = await readFile(
-    new URL('../src/pages/WorkflowPage.tsx', import.meta.url),
+    new URL('../src/features/workflow/WorkflowView.tsx', import.meta.url),
+    'utf8',
+  )
+  const detailSource = await readFile(
+    new URL('../src/features/workflow/WorkflowNodeDetailPanel.tsx', import.meta.url),
     'utf8',
   )
   const evidenceSummarySource = await readFile(
@@ -87,10 +91,10 @@ test('WorkflowPage exposes M4 evidence details and guarded SSE cleanup', async (
     'utf8',
   )
 
-  assert.match(source, /EvidenceSummary/)
+  assert.match(detailSource, /EvidenceSummary/)
   assert.match(evidenceSummarySource, /source_uri/)
   assert.match(evidenceSummarySource, /quote_or_summary/)
   assert.match(source, /let disposed = false/)
-  assert.match(source, /clearReconnectTimer/)
+  assert.match(source, /clearReconnect/)
   assert.match(source, /event\.status === 'skipped'/)
 })

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from sqlmodel import Session
 
-from mo_api.storage.tables import TaskTable
+from mo_api.storage.tables import NodeEventTable, TaskTable
 
 
 async def test_create_task_returns_planning(client, valid_task_payload) -> None:
@@ -46,6 +48,37 @@ async def test_page_tasks_returns_limited_history(client, valid_task_payload) ->
     assert body["limit"] == 2
     assert body["offset"] == 1
     assert len(body["items"]) == 2
+
+
+async def test_task_reads_project_latest_node_event_as_updated_at(
+    client, engine, valid_task_payload
+) -> None:
+    created = (await client.post("/api/tasks", json=valid_task_payload)).json()
+    task_id = created["task_id"]
+    initial = (await client.get(f"/api/tasks/{task_id}")).json()
+    assert initial["updated_at"] == initial["created_at"]
+
+    event_time = datetime.fromisoformat(initial["created_at"]) + timedelta(minutes=5)
+    with Session(engine) as session:
+        session.add(
+            NodeEventTable(
+                id="event-latest-activity",
+                task_id=task_id,
+                seq=1,
+                node="plan_builder",
+                status="completed",
+                created_at=event_time,
+            )
+        )
+        session.commit()
+
+    detail = (await client.get(f"/api/tasks/{task_id}")).json()
+    listed = (await client.get("/api/tasks")).json()
+    paged = (await client.get("/api/tasks/page?limit=10&offset=0")).json()
+
+    assert detail["updated_at"] == event_time.isoformat()
+    assert listed[0]["updated_at"] == event_time.isoformat()
+    assert paged["items"][0]["updated_at"] == event_time.isoformat()
 
 
 async def test_get_missing_task_404(client) -> None:

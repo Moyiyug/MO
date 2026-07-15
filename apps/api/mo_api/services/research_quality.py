@@ -32,10 +32,29 @@ class QualityGateBlocked(RuntimeError):
         self.evaluation = evaluation
 
 
-def _quality_issue(issue: ValidationIssue) -> QualityIssue:
+_ZH_ISSUE_MESSAGES = {
+    "REQUIRED_ARTIFACT_MISSING": "缺少必需的研究产物",
+    "CLAIM_REFERENCE_MISSING": "引用的论断不存在",
+    "CLAIM_EVIDENCE_REQUIRED": "非待确认论断必须关联证据",
+    "MODEL_INFERENCE_LABELED_FACT": "模型推断不能标记为事实",
+    "REPRODUCTION_RUN_LOG_REQUIRED": "复现事实必须有关联运行日志",
+    "EVIDENCE_REFERENCE_MISSING": "引用的证据不存在",
+    "EVIDENCE_TASK_MISMATCH": "引用的证据属于其他任务",
+    "FALSIFICATION_CRITERIA_REQUIRED": "实验及每条假设都必须包含证伪标准",
+    "EXPERIMENT_FIELD_REQUIRED": "实验计划缺少必需字段",
+    "DECISION_FIELD_REQUIRED": "决策备忘缺少必需字段",
+    "SNAPSHOT_ARTIFACT_REFERENCE_INVALID": "报告快照引用的研究产物无效",
+}
+
+
+def _quality_issue(issue: ValidationIssue, *, language: str) -> QualityIssue:
     return QualityIssue(
         code=issue.code,
-        message=issue.message,
+        message=(
+            _ZH_ISSUE_MESSAGES.get(issue.code, issue.message)
+            if language == "zh"
+            else issue.message
+        ),
         blocking=issue.blocking,
         artifact_type=issue.artifact_type,
         claim_id=issue.claim_id,
@@ -56,35 +75,53 @@ class ReportQualityGate:
         artifacts: dict[ArtifactType, ResearchArtifact],
         evidence_items: list[EvidenceItem],
         snapshot: ReportSnapshot | None = None,
+        output_language: str = "en",
     ) -> ReportQualityEvaluation:
+        language = "zh" if output_language == "zh" else "en"
         validation_issues = self.validator.validate(
             task_id=task_id,
             artifacts=artifacts,
             evidence_items=evidence_items,
             snapshot=snapshot,
         )
-        blocking = [_quality_issue(issue) for issue in validation_issues if issue.blocking]
-        non_blocking = [_quality_issue(issue) for issue in validation_issues if not issue.blocking]
+        blocking = [
+            _quality_issue(issue, language=language)
+            for issue in validation_issues
+            if issue.blocking
+        ]
+        non_blocking = [
+            _quality_issue(issue, language=language)
+            for issue in validation_issues
+            if not issue.blocking
+        ]
         non_blocking.extend(
             QualityIssue(
                 code="MODEL_ENHANCEMENT_FAILED",
-                message="Model enhancement failed; deterministic artifact retained",
+                message=(
+                    "模型增强失败；已保留确定性构建结果"
+                    if language == "zh"
+                    else "Model enhancement failed; deterministic artifact retained"
+                ),
                 blocking=False,
                 artifact_type=artifact_type,
             )
             for artifact_type, artifact in artifacts.items()
             if any(
-                warning.startswith("model enhancement failed:")
+                warning.startswith(
+                    ("model enhancement failed:", "模型增强失败:", "模型增强失败：")
+                )
                 for warning in artifact.provenance.warnings
             )
         )
         dimensions = [
-            self._question_coverage(artifacts),
-            self._claim_evidence_support(artifacts, evidence_items, validation_issues),
-            self._cross_source_synthesis(artifacts, evidence_items),
-            self._uncertainty_handling(artifacts),
-            self._actionability(artifacts),
-            self._source_quality(artifacts, evidence_items),
+            self._question_coverage(artifacts, language),
+            self._claim_evidence_support(
+                artifacts, evidence_items, validation_issues, language
+            ),
+            self._cross_source_synthesis(artifacts, evidence_items, language),
+            self._uncertainty_handling(artifacts, language),
+            self._actionability(artifacts, language),
+            self._source_quality(artifacts, evidence_items, language),
         ]
         aggregate = sum(item.score for item in dimensions) / len(dimensions)
         return ReportQualityEvaluation(
@@ -106,7 +143,7 @@ class ReportQualityGate:
             raise QualityGateBlocked(evaluation)
 
     @staticmethod
-    def _question_coverage(artifacts) -> QualityDimensionResult:
+    def _question_coverage(artifacts, language: str) -> QualityDimensionResult:
         artifact = artifacts.get(ArtifactType.RESEARCH_BRIEF)
         payload = artifact.payload if artifact else None
         fields = (
@@ -117,12 +154,20 @@ class ReportQualityGate:
         return QualityDimensionResult(
             dimension=QualityDimension.QUESTION_COVERAGE,
             score=score,
-            reasons=[f"{sum(bool(value) for value in fields)}/4 framing fields are populated"],
+            reasons=[
+                (
+                    f"{sum(bool(value) for value in fields)}/4 项问题界定字段已填写"
+                    if language == "zh"
+                    else f"{sum(bool(value) for value in fields)}/4 framing fields are populated"
+                )
+            ],
             issue_codes=[] if score == 100 else ["QUESTION_COVERAGE_INCOMPLETE"],
         )
 
     @staticmethod
-    def _claim_evidence_support(artifacts, evidence_items, issues) -> QualityDimensionResult:
+    def _claim_evidence_support(
+        artifacts, evidence_items, issues, language: str
+    ) -> QualityDimensionResult:
         claims = [claim for artifact in artifacts.values() for claim in artifact.claims]
         links = 0
         for artifact in artifacts.values():
@@ -146,12 +191,20 @@ class ReportQualityGate:
         return QualityDimensionResult(
             dimension=QualityDimension.CLAIM_EVIDENCE_SUPPORT,
             score=round(score, 2),
-            reasons=[f"{total} claim/evidence associations checked; {invalid} invalid"],
+            reasons=[
+                (
+                    f"已检查 {total} 条论断/证据关联；{invalid} 条无效"
+                    if language == "zh"
+                    else f"{total} claim/evidence associations checked; {invalid} invalid"
+                )
+            ],
             issue_codes=sorted({issue.code for issue in issues if issue.code in invalid_codes}),
         )
 
     @staticmethod
-    def _cross_source_synthesis(artifacts, evidence_items) -> QualityDimensionResult:
+    def _cross_source_synthesis(
+        artifacts, evidence_items, language: str
+    ) -> QualityDimensionResult:
         source_types = {item.source_type for item in evidence_items}
         landscape = artifacts.get(ArtifactType.RESEARCH_LANDSCAPE)
         payload = landscape.payload if landscape else None
@@ -160,12 +213,18 @@ class ReportQualityGate:
         return QualityDimensionResult(
             dimension=QualityDimension.CROSS_SOURCE_SYNTHESIS,
             score=score,
-            reasons=[f"{len(source_types)} source types and {relationships} landscape relationships"],
+            reasons=[
+                (
+                    f"覆盖 {len(source_types)} 类来源类型和 {relationships} 条研究全景关系"
+                    if language == "zh"
+                    else f"{len(source_types)} source types and {relationships} landscape relationships"
+                )
+            ],
             issue_codes=[] if len(source_types) >= 2 else ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
         )
 
     @staticmethod
-    def _uncertainty_handling(artifacts) -> QualityDimensionResult:
+    def _uncertainty_handling(artifacts, language: str) -> QualityDimensionResult:
         evidence_map = artifacts.get(ArtifactType.EVIDENCE_MAP)
         decision = artifacts.get(ArtifactType.DECISION_MEMO)
         map_payload = evidence_map.payload if evidence_map else None
@@ -181,12 +240,18 @@ class ReportQualityGate:
         return QualityDimensionResult(
             dimension=QualityDimension.UNCERTAINTY_CONTRADICTION_HANDLING,
             score=score,
-            reasons=[f"{signals}/4 uncertainty signals are explicit"],
+            reasons=[
+                (
+                    f"{signals}/4 项不确定性信号已显式记录"
+                    if language == "zh"
+                    else f"{signals}/4 uncertainty signals are explicit"
+                )
+            ],
             issue_codes=[] if signals >= 2 else ["UNCERTAINTY_HANDLING_LIMITED"],
         )
 
     @staticmethod
-    def _actionability(artifacts) -> QualityDimensionResult:
+    def _actionability(artifacts, language: str) -> QualityDimensionResult:
         experiment = artifacts.get(ArtifactType.EXPERIMENT_PLAN)
         decision = artifacts.get(ArtifactType.DECISION_MEMO)
         exp = experiment.payload if experiment else None
@@ -200,12 +265,18 @@ class ReportQualityGate:
         return QualityDimensionResult(
             dimension=QualityDimension.EXPERIMENT_ACTIONABILITY,
             score=round(score, 2),
-            reasons=[f"{sum(bool(value) for value in fields)}/{len(fields)} action fields are populated"],
+            reasons=[
+                (
+                    f"{sum(bool(value) for value in fields)}/{len(fields)} 项行动字段已填写"
+                    if language == "zh"
+                    else f"{sum(bool(value) for value in fields)}/{len(fields)} action fields are populated"
+                )
+            ],
             issue_codes=[] if score == 100 else ["ACTIONABILITY_INCOMPLETE"],
         )
 
     @staticmethod
-    def _source_quality(artifacts, evidence_items) -> QualityDimensionResult:
+    def _source_quality(artifacts, evidence_items, language: str) -> QualityDimensionResult:
         weights = {
             EvidenceStrength.STRONG: 100.0,
             EvidenceStrength.MEDIUM: 70.0,
@@ -224,6 +295,12 @@ class ReportQualityGate:
         return QualityDimensionResult(
             dimension=QualityDimension.SOURCE_QUALITY_PROVENANCE,
             score=round(score, 2),
-            reasons=[f"Evidence quality {evidence_score:.1f}; provenance coverage {provenance_score:.1f}"],
+            reasons=[
+                (
+                    f"证据质量 {evidence_score:.1f}；溯源覆盖 {provenance_score:.1f}"
+                    if language == "zh"
+                    else f"Evidence quality {evidence_score:.1f}; provenance coverage {provenance_score:.1f}"
+                )
+            ],
             issue_codes=[] if score >= 70 else ["SOURCE_QUALITY_LIMITED"],
         )

@@ -29,7 +29,7 @@ def report_context() -> ReportContext:
             status=TaskStatus.REPORT_DRAFT,
             repo_urls=["https://github.com/owner/repo-a"], paper_urls=[],
             output_language=OutputLanguage.EN, template="method_selection",
-            permissions=TaskPermissions(), created_at=NOW,
+            permissions=TaskPermissions(), created_at=NOW, updated_at=NOW,
         ),
         plan=Plan(id="p1", task_id="t1", task_summary="Compare methods", unknowns=["runtime cost"]),
         plan_version=2,
@@ -79,6 +79,35 @@ def test_experiment_plan_has_falsification_criteria(report_context):
     plan = built[ArtifactType.EXPERIMENT_PLAN].payload
     assert plan.falsification_criteria
     assert all(h.falsification_criteria for h in plan.hypotheses)
+
+
+def test_chinese_task_localizes_deterministic_artifact_narrative(report_context):
+    context = report_context.model_copy(deep=True)
+    context.task.output_language = OutputLanguage.ZH
+    context.task.goal = "比较可复现方法"
+    context.plan.task_summary = "比较候选方法"
+    context.plan.unknowns = ["运行成本"]
+
+    built = ArtifactBuilderRegistry.deterministic().build_all(
+        ArtifactBuildRequest(context=context, generation_reason="workflow")
+    )
+
+    brief = built[ArtifactType.RESEARCH_BRIEF].payload
+    methods = built[ArtifactType.METHOD_ASSESSMENT].payload
+    experiment = built[ArtifactType.EXPERIMENT_PLAN].payload
+    decision = built[ArtifactType.DECISION_MEMO].payload
+
+    assert brief.success_criteria == ["基于证据完成比较与决策"]
+    assert brief.inclusion_criteria == ["纳入已批准任务和计划中的来源"]
+    assert brief.constraints[0] == "最长运行时间：30 分钟"
+    assert methods.methods[0].empirical_support == "已收集证据"
+    assert methods.methods[0].transferability == "需要结合具体场景验证"
+    assert experiment.hypotheses[0].statement == "所选方法在已批准的成功标准上优于基线"
+    assert experiment.expected_outputs == ["运行日志", "指标表", "环境清单"]
+    assert decision.recommendations[0].scenario == "当前已批准范围"
+    assert decision.recommendations[0].recommendation == "优先评估 owner/repo-a"
+    assert decision.confidence_statement == "有证据支持，但结论仍有条件限制"
+    assert methods.methods[0].conceptual_contribution == "A reproducible method"
 
 
 def test_evidence_map_links_only_real_artifact_claims(report_context):

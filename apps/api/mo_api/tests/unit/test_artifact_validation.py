@@ -26,7 +26,7 @@ def _context() -> ReportContext:
         RepoCard(id="r2", task_id="t1", repo_url="repo:b", repo_name="B", summary="B", project_type="library", evidence_ids=["e1"]),
     ]
     return ReportContext(
-        task=TaskResponse(task_id="t1", goal="Choose a reproducible method", status=TaskStatus.REPORT_DRAFT, repo_urls=[], paper_urls=[], output_language=OutputLanguage.EN, template="method_selection", permissions=TaskPermissions(), created_at=NOW),
+        task=TaskResponse(task_id="t1", goal="Choose a reproducible method", status=TaskStatus.REPORT_DRAFT, repo_urls=[], paper_urls=[], output_language=OutputLanguage.EN, template="method_selection", permissions=TaskPermissions(), created_at=NOW, updated_at=NOW),
         repo_cards=cards, evidence_items=evidence,
     )
 
