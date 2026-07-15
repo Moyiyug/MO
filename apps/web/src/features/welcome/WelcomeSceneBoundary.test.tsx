@@ -8,6 +8,18 @@ import {
   WelcomeSceneBoundary,
   type WelcomeSceneComponent,
 } from './WelcomeSceneBoundary'
+import type { WelcomeArtwork } from './welcomeArtwork'
+
+const artwork: WelcomeArtwork = {
+  chapters: [
+    '/problem.webp',
+    '/evidence.webp',
+    '/control.webp',
+    '/version.webp',
+  ],
+  paperGrain: '/grain.webp',
+  fragmentMask: '/mask.webp',
+}
 
 function renderWelcome(Scene: WelcomeSceneComponent) {
   return render(
@@ -27,6 +39,11 @@ function expectDomNarrative() {
     'href',
     '/tasks/new',
   )
+  expect(screen.getByRole('link', { name: '下一章：定义问题' })).toHaveAttribute(
+    'href',
+    '#welcome-problem-title',
+  )
+  expect(screen.getAllByTestId('welcome-artwork-stage')).toHaveLength(1)
 }
 
 afterEach(() => {
@@ -99,6 +116,7 @@ describe('WelcomeSceneBoundary', () => {
     render(
       <WelcomeSceneBoundary
         Scene={Scene}
+        artwork={artwork}
         staticOnly
         activeChapter={2}
       />,
@@ -106,6 +124,12 @@ describe('WelcomeSceneBoundary', () => {
 
     expect(Scene).not.toHaveBeenCalled()
     expect(screen.getByTestId('welcome-static-backdrop')).toBeInTheDocument()
+    expect(screen.getAllByTestId('welcome-artwork-stage')).toHaveLength(1)
+    expect(
+      screen
+        .getAllByTestId('welcome-artwork-plate')
+        .find((image) => image.getAttribute('data-active') === 'true'),
+    ).toHaveAttribute('src', '/control.webp')
     expect(screen.queryByTestId('unexpected-scene')).not.toBeInTheDocument()
   })
 })

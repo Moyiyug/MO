@@ -1310,6 +1310,7 @@
   }
 
   .mo-welcome-hero {
+    position: relative;
     display: flex;
     min-height: 78svh;
     max-width: 42rem;
@@ -1319,6 +1320,27 @@
     padding-block: 4rem 6rem;
     padding-left: clamp(1.25rem, 3vw, 2.25rem);
     border-left: 2px solid var(--mo-blueprint-blue);
+  }
+
+  .mo-welcome-next {
+    position: absolute;
+    bottom: 1.75rem;
+    left: clamp(1.25rem, 3vw, 2.25rem);
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+    gap: 0.65rem;
+    color: var(--mo-blueprint-blue);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+
+  .mo-welcome-next:hover {
+    color: var(--mo-ink);
   }
 
   .mo-welcome-coordinate,
@@ -1548,6 +1570,11 @@
       min-height: 74svh;
       margin-inline: 1rem;
       padding: 3.5rem 1rem 4.5rem;
+    }
+
+    .mo-welcome-next {
+      bottom: 1rem;
+      left: 1rem;
     }
 
     .mo-welcome-hero h1 {

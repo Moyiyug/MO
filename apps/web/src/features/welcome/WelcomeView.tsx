@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { ArrowDown } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
@@ -59,6 +60,14 @@ export function WelcomeView({ Scene }: WelcomeViewProps) {
               新建研究任务
             </Link>
           </div>
+          <a
+            className="mo-welcome-next"
+            href="#welcome-problem-title"
+            aria-label="下一章：定义问题"
+          >
+            <span aria-hidden="true">01 / 定义问题</span>
+            <ArrowDown aria-hidden="true" size={16} strokeWidth={1.75} />
+          </a>
         </section>
         <WelcomeChapters
           activeChapter={activeChapter}
