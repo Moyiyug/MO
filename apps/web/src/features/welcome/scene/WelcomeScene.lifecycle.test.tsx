@@ -87,6 +87,21 @@ describe('WelcomeScene lifecycle', () => {
     )
   })
 
+  it('keeps the Canvas transparent for the DOM artwork stage', () => {
+    const { container } = render(<WelcomeScene />)
+
+    expect(container.querySelector('color[attach="background"]')).toBeNull()
+  })
+
+  it('keeps structural particles visible during normal motion', () => {
+    render(<WelcomeScene />)
+
+    expect(screen.getByTestId('scene-particles')).toHaveAttribute(
+      'data-opacity',
+      '0.32',
+    )
+  })
+
   it('uses a static camera pose and no particles under reduced motion', () => {
     vi.mocked(useReducedMotion).mockReturnValue(true)
 

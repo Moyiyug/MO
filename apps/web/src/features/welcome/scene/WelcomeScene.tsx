@@ -68,12 +68,11 @@ export default function WelcomeScene({
       frameloop={visible ? 'always' : 'never'}
       gl={{ alpha: true, antialias: quality.dpr <= 1.5 }}
     >
-      <color attach="background" args={['#f7fbfe']} />
       <PerformanceMonitor onChange={handlePerformanceChange} />
       <ResearchGrid depthLayers={quality.depthLayers} />
       <SceneParticles
         particles={model.particles}
-        opacity={reducedMotion ? 0 : 0.26}
+        opacity={reducedMotion ? 0 : 0.32}
       />
       <ProblemField model={model} chapterProgress={chapterProgress} />
       <EvidenceTrace model={model} chapterProgress={chapterProgress} />

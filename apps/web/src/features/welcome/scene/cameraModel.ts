@@ -10,8 +10,46 @@ const cameraPoses: readonly CameraPose[] = [
   { position: [0, 0.5, 8.5], target: [3.5, 0, -0.8] },
 ]
 
+const cameraRolls = [-0.018, 0.024, -0.014, 0.02] as const
+
 function interpolate(a: number, b: number, amount: number) {
   return a + (b - a) * amount
+}
+
+export function getCameraDriftX(
+  elapsedSeconds: number,
+  reducedMotion: boolean,
+) {
+  if (reducedMotion || !Number.isFinite(elapsedSeconds)) return 0
+  return Math.sin(elapsedSeconds * 0.85) * 0.07
+}
+
+export function getCameraDriftY(
+  elapsedSeconds: number,
+  reducedMotion: boolean,
+) {
+  if (reducedMotion || !Number.isFinite(elapsedSeconds)) return 0
+  return Math.sin(elapsedSeconds * 0.65) * 0.045
+}
+
+export function getCameraRoll(
+  chapterProgress: number,
+  reducedMotion: boolean,
+) {
+  if (reducedMotion) return 0
+  const progress = Math.min(
+    1,
+    Math.max(0, Number.isFinite(chapterProgress) ? chapterProgress : 0),
+  )
+  const scaled = progress * (cameraRolls.length - 1)
+  const fromIndex = Math.floor(scaled)
+  const toIndex = Math.min(cameraRolls.length - 1, fromIndex + 1)
+
+  return interpolate(
+    cameraRolls[fromIndex],
+    cameraRolls[toIndex],
+    scaled - fromIndex,
+  )
 }
 
 export function getCameraPose(

@@ -33,7 +33,7 @@ export function ResearchGrid({ depthLayers }: ResearchGridProps) {
       </bufferGeometry>
       <lineBasicMaterial
         color="#1251b4"
-        opacity={0.1}
+        opacity={0.16}
         transparent
         toneMapped={false}
       />
