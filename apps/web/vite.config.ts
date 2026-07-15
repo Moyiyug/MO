@@ -11,6 +11,30 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          maxSize: 400_000,
+          groups: [
+            {
+              name: 'welcome-three',
+              test: /node_modules[\\/]three[\\/]/,
+              priority: 30,
+              maxSize: 400_000,
+            },
+            {
+              name: 'welcome-r3f',
+              test: /node_modules[\\/]@react-three[\\/]/,
+              priority: 20,
+              maxSize: 400_000,
+            },
+          ],
+        },
+      },
+    },
+  },
   test: {
     include: ['src/**/*.test.{ts,tsx}'],
     environment: 'jsdom',

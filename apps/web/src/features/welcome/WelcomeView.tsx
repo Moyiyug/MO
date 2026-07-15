@@ -34,11 +34,14 @@ export function WelcomeView({ Scene }: WelcomeViewProps) {
       />
 
       <div className="relative z-10 mx-auto w-full max-w-[1600px]">
-        <header className="mo-welcome-hero">
+        <section
+          className="mo-welcome-hero"
+          aria-labelledby="welcome-title"
+        >
           <p className="mo-welcome-coordinate">
             可审计的科研工作流
           </p>
-          <h1>MO</h1>
+          <h1 id="welcome-title">MO</h1>
           <p className="mo-welcome-lead">
             从问题边界到版本化结论，把研究过程变成可规划、可追溯、可恢复的工作路径。
           </p>
@@ -56,7 +59,7 @@ export function WelcomeView({ Scene }: WelcomeViewProps) {
               新建研究任务
             </Link>
           </div>
-        </header>
+        </section>
         <WelcomeChapters
           activeChapter={activeChapter}
           containerRef={chapterContainerRef}

@@ -25,6 +25,7 @@ export function GlobalShell() {
       </header>
       <main
         id="main-content"
+        tabIndex={-1}
         className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto"
       >
         <RouteTransition locationKey={location.key}>
