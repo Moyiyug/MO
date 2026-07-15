@@ -97,7 +97,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
       emptyAction={{ label: '查看工作流', href: routePaths.tasks.section(taskId, 'workflow') }}
     >
       {indexQuery.data && indexQuery.data.length > 0 && (
-        <main className="mo-page-shell mo-artifact-workspace min-w-0 py-6">
+        <div className="mo-page-shell mo-artifact-workspace min-w-0 py-6">
           <header className="mo-workbench-header" data-atlas-code="A-03">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -173,7 +173,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
 
           {artifact && <ArtifactRegenerateDialog open={regenerateOpen} artifactType={selectedType} baseVersion={artifact.version} pending={regenerate.isPending} onOpenChange={setRegenerateOpen} onRegenerate={submitRegeneration} />}
           <RepoDetailDrawer taskId={taskId} repoId={repoId} open={repoId !== null} onClose={() => setRepoId(null)} />
-        </main>
+        </div>
       )}
     </QueryState>
   )

@@ -62,7 +62,7 @@ export function ReportSectionReviewView({ taskId, sectionKey }: { taskId: string
     emptyDescription="当前快照未包含该章节，可返回报告总览。"
     emptyAction={{ label: '返回报告总览', href: routePaths.tasks.section(taskId, 'report') }}
   >
-    {snapshot && section && versionsQuery.data && selectedVersion && <main className="mo-page-shell min-w-0 py-6">
+    {snapshot && section && versionsQuery.data && selectedVersion && <div className="mo-page-shell min-w-0 py-6">
       <header className="border-t-2 border-blue-700 pt-5"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-xs uppercase text-blue-700">SECTION / {section.key}</p><h1 className="mt-2 text-2xl font-semibold">{section.title}</h1><p className="mt-2 text-sm text-[var(--mo-ink-muted)]">报告版本 {snapshot.version} · 主产物 {ARTIFACT_PRESENTATIONS[section.primary_artifact_type].label}</p>{!isLatestVersion && <p className="mt-2 text-sm text-amber-800">历史版本仅供阅读；请切回最新版本后再定向再生成。</p>}</div><div className="flex flex-wrap items-center gap-2"><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /><Button type="button" onClick={() => setRegenerateOpen(true)} disabled={!isLatestVersion || regenerate.isPending}><RefreshCcw className="h-4 w-4" aria-hidden />定向再生成本节</Button></div></div></header>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)_18rem]"><aside><Link to={`${routePaths.tasks.section(taskId, 'report')}?${new URLSearchParams({ version: String(snapshot.version) })}`} className="mb-3 inline-block text-sm text-blue-800 hover:underline">返回报告总览</Link><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} selectedKey={sectionKey} /></aside><article className="min-w-0"><SafeMarkdown markdown={section.markdown} />
@@ -71,6 +71,6 @@ export function ReportSectionReviewView({ taskId, sectionKey }: { taskId: string
       </article><aside className="border-l border-blue-200 pl-5"><p className="font-mono text-xs uppercase text-blue-700">EVIDENCE CONTEXT</p><h2 className="mt-2 font-semibold">证据与产物</h2>{artifactReference && <Link to={`${routePaths.tasks.section(taskId, 'artifacts')}?${new URLSearchParams({ artifact: artifactReference.artifact_type, version: String(artifactReference.version) })}`} className="mt-3 inline-flex items-center gap-1 text-sm text-blue-800 hover:underline">{ARTIFACT_PRESENTATIONS[artifactReference.artifact_type].label} · 版本 {artifactReference.version}<ExternalLink className="h-3 w-3" aria-hidden /></Link>}<div className="mt-4 flex flex-col items-start gap-2">{section.evidence_ids.length === 0 ? <span className="text-sm text-amber-800">暂无证据</span> : section.evidence_ids.map((id) => { const evidence = evidenceQuery.data?.find((item) => item.id === id); return <Link key={id} to={evidencePath(taskId, id)} className="max-w-full break-all border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs text-blue-800">{id}{evidence ? ` · ${evidence.strength}` : ''}</Link> })}</div></aside></div>
 
       <SectionRegenerateDialog open={regenerateOpen} sectionKey={sectionKey} sectionTitle={section.title} baseVersion={snapshot.version} pending={regenerate.isPending} onOpenChange={setRegenerateOpen} onRegenerate={regenerateSection} />
-    </main>}
+    </div>}
   </QueryState>
 }

@@ -89,6 +89,10 @@ describe('EvidenceView', () => {
     )
 
     const panel = screen.getByRole('region', { name: '证据关系' })
+    const results = screen.getByRole('heading', { name: '证据索引' }).closest('section')
+    expect(results).toHaveClass('min-w-0')
+    expect(results?.parentElement).toHaveClass('min-w-0')
+    expect(panel).toHaveClass('min-w-0')
     expect(within(panel).getByText('Gamma is production ready')).toBeInTheDocument()
     expect(within(panel).getByLabelText('论断标签：待确认')).toBeInTheDocument()
     const artifactLinks = within(panel).getAllByRole('link', { name: /证据图谱/ })

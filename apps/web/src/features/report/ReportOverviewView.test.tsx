@@ -70,9 +70,9 @@ describe('ReportOverviewView', () => {
   })
 
   it('shows exact snapshot content, warnings, sanitized preview, section links, and blocked confirmation', () => {
-    render(<MemoryRouter initialEntries={['/tasks/task-1/report']}><ReportOverviewView taskId="task-1" /><LocationProbe /></MemoryRouter>)
+    const { container } = render(<MemoryRouter initialEntries={['/tasks/task-1/report']}><ReportOverviewView taskId="task-1" /><LocationProbe /></MemoryRouter>)
 
-    expect(screen.getByRole('main')).toHaveClass('mo-report-workspace')
+    expect(container.querySelector('.mo-report-workspace')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '报告审阅' }).closest('header')).toHaveClass(
       'mo-workbench-header',
     )

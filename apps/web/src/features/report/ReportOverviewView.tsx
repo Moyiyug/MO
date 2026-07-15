@@ -48,7 +48,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
     emptyTitle="报告尚未生成"
     emptyDescription="报告快照将在六类研究产物就绪后生成。"
   >
-    {snapshot && versionsQuery.data && selectedVersion && <main className="mo-page-shell mo-report-workspace min-w-0 py-6">
+    {snapshot && versionsQuery.data && selectedVersion && <div className="mo-page-shell mo-report-workspace min-w-0 py-6">
       <header className="mo-workbench-header" data-atlas-code="R-06"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="mo-workbench-kicker font-mono text-xs uppercase">REPORT SNAPSHOT / REVIEW</p><h1 className="mt-2 text-2xl font-semibold">报告审阅</h1><p className="mt-2 text-sm text-[var(--mo-ink-muted)]">当前版本 {snapshot.version}</p></div><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div><div className="mt-4 flex flex-wrap gap-2"><MetricChip label="快照状态" value={REPORT_SNAPSHOT_STATUS_COPY[snapshot.status] ?? snapshot.status} tone={snapshot.status === 'blocked' ? 'red' : snapshot.status === 'confirmed' ? 'green' : 'blue'} /><MetricChip label="章节" value={snapshot.sections.length} tone="slate" /><MetricChip label="产物引用" value={snapshot.artifact_references.length} tone="blue" /></div></header>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)]"><aside><p className="mb-3 font-mono text-xs uppercase text-blue-700">SECTION INDEX</p><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} /></aside><div className="min-w-0 space-y-7">
@@ -60,6 +60,6 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
 
         <ReportConfirmBar snapshotVersion={snapshot.version} blocked={Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} />
       </div></div>
-    </main>}
+    </div>}
   </QueryState>
 }

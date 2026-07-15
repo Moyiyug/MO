@@ -191,9 +191,9 @@ describe('ResearchArtifactsView', () => {
   })
 
   it('renders all indexed artifact types with claims and canonical evidence links', async () => {
-    renderView()
+    const { container } = renderView()
 
-    expect(screen.getByRole('main')).toHaveClass('mo-artifact-workspace')
+    expect(container.querySelector('.mo-artifact-workspace')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '研究产物' }).closest('header')).toHaveClass(
       'mo-workbench-header',
     )

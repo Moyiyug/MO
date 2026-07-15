@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import {
   createMemoryRouter,
+  createStaticHandler,
   RouterProvider,
   type RouteObject,
 } from 'react-router-dom'
@@ -9,13 +10,12 @@ import { describe, expect, it } from 'vitest'
 import { appRoutes } from './router'
 
 async function expectRedirect(from: string, to: string) {
-  const router = createMemoryRouter(appRoutes, { initialEntries: [from] })
+  const handler = createStaticHandler(appRoutes)
+  const result = await handler.query(new Request(`http://localhost${from}`))
 
-  await waitFor(() => {
-    expect(router.state.location.pathname).toBe(to)
-  }, { timeout: 3_000 })
-
-  router.dispose()
+  expect(result).toBeInstanceOf(Response)
+  expect((result as Response).status).toBe(302)
+  expect((result as Response).headers.get('Location')).toBe(to)
 }
 
 function findRoute(routes: RouteObject[], id: string): RouteObject {
@@ -38,7 +38,25 @@ function findChildPath(
   return findRoute(routes, parentId).children?.find((route) => route.path === path)
 }
 
+function flattenRoutes(routes: RouteObject[]): RouteObject[] {
+  return routes.flatMap((route) => [
+    route,
+    ...flattenRoutes(route.children ?? []),
+  ])
+}
+
 describe('object router redirects', () => {
+  it('gives every loader leaf a render boundary while it resolves', () => {
+    const emptyLoaderLeaves = flattenRoutes(appRoutes)
+      .filter((route) => route.loader && !route.children?.length)
+      .filter(
+        (route) => !route.Component && route.element === undefined && !route.lazy,
+      )
+      .map((route) => route.id ?? route.path ?? (route.index ? '<index>' : '<route>'))
+
+    expect(emptyLoaderLeaves).toEqual([])
+  })
+
   it.each([
     ['/', '/agent/new'],
     ['/history', '/tasks'],

@@ -78,7 +78,7 @@ export function ComparisonView({ taskId }: { taskId: string }) {
       emptyAction={{ label: '查看执行进度', href: routePaths.tasks.section(taskId, 'workflow') }}
     >
       {matrix && (
-        <main className="mo-page-shell min-w-0 py-6">
+        <div className="mo-page-shell min-w-0 py-6">
           <header className="border-t-2 border-blue-700 pt-5">
             <p className="font-mono text-xs uppercase text-blue-700">COMPARISON / WEIGHTED DECISION</p>
             <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
@@ -103,7 +103,7 @@ export function ComparisonView({ taskId }: { taskId: string }) {
 
             <aside className="border-l border-blue-200 pl-5"><p className="font-mono text-xs uppercase text-blue-700">WEIGHT CONTROL</p><h2 className="mt-2 font-semibold">权重编辑</h2><p className={weightIsValid ? 'mt-2 text-sm text-emerald-800' : 'mt-2 text-sm text-red-800'}>权重总和 {weightSum.toFixed(2)}</p><div className="mt-4 space-y-3">{Object.entries(matrix.weights).map(([key, original]) => <label key={key} className="block text-sm"><span>{COMPARISON_DIMENSION_COPY[key]?.label ?? key}</span><Input className="mt-1" type="number" min="0" max="1" step="0.05" aria-label={`权重 ${key}`} value={Object.hasOwn(weightDrafts, key) ? weightDrafts[key] : String(original)} onChange={(event) => setWeightDrafts((current) => ({ ...current, [key]: event.target.value }))} /></label>)}</div><Button type="button" className="mt-4 w-full" disabled={!weightIsValid || recompute.isPending} onClick={() => void applyWeights()}>应用权重</Button><p className="mt-2 text-xs text-[var(--mo-ink-muted)]">总和必须等于 1.00，才会向服务端提交重算。</p></aside>
           </div>
-        </main>
+        </div>
       )}
     </QueryState>
   )

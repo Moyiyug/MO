@@ -85,7 +85,7 @@ export function TaskListView() {
   const guide = PAGE_GUIDE_COPY.history
 
   return (
-    <main className="mo-page-shell min-w-0 py-6">
+    <div className="mo-page-shell min-w-0 py-6">
       <StatusGuide
         title={guide.title}
         whatNow={isEmpty ? guide.empty : guide.whatNow}
@@ -189,6 +189,6 @@ export function TaskListView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </main>
+    </div>
   )
 }

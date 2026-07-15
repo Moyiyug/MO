@@ -28,6 +28,11 @@ const waitingApproval: ApprovalCardModel = {
   risk: 'high',
 }
 
+const featureSources = import.meta.glob<string>(
+  '../features/**/*.{ts,tsx}',
+  { eager: true, query: '?raw', import: 'default' },
+)
+
 function EmptyScene() {
   return null
 }
@@ -56,6 +61,15 @@ afterEach(() => {
 })
 
 describe('application accessibility contract', () => {
+  it('reserves the single main landmark for GlobalShell', () => {
+    const offenders = Object.entries(featureSources)
+      .filter(([path]) => !/\.(test|spec)\./.test(path))
+      .filter(([, source]) => /<main\b/.test(source))
+      .map(([path]) => path)
+
+    expect(offenders).toEqual([])
+  })
+
   it('provides a focusable skip target and complete DOM Welcome actions without Canvas', () => {
     const router = createMemoryRouter(
       [

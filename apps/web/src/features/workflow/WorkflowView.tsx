@@ -184,7 +184,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
       emptyAction={{ label: '返回计划审阅', href: planPath }}
     >
       {plan && task && (
-        <main className="mo-page-shell min-w-0 py-6">
+        <div className="mo-page-shell min-w-0 py-6">
           <WorkflowStatusGuide
             taskStatus={task.status}
             planPath={planPath}
@@ -260,7 +260,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
               approving={approveStep.isPending}
             />
           </SupportingDrawer>
-        </main>
+        </div>
       )}
     </QueryState>
   )

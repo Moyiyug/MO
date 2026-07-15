@@ -84,7 +84,7 @@ export function TaskCreateView() {
   }
 
   return (
-    <main className="mo-page-shell min-w-0 py-6">
+    <div className="mo-page-shell min-w-0 py-6">
       <StatusGuide
         title={guide.title}
         whatNow={guide.whatNow}
@@ -251,6 +251,6 @@ export function TaskCreateView() {
           </div>
         </aside>
       </div>
-    </main>
+    </div>
   )
 }

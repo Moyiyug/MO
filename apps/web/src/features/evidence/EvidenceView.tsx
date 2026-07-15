@@ -73,7 +73,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
       emptyDescription="工作流产生的仓库、论文、Web、运行日志与用户确认证据会在此统一索引。"
     >
       {evidenceItems.length > 0 && (
-        <main className="mo-page-shell min-w-0 py-6">
+        <div className="mo-page-shell min-w-0 py-6">
           <header className="border-t-2 border-blue-700 pt-5">
             <p className="font-mono text-xs uppercase text-blue-700">EVIDENCE INDEX / RELATION</p>
             <h1 className="mt-2 text-2xl font-semibold">证据工作台</h1>
@@ -96,8 +96,8 @@ export function EvidenceView({ taskId }: { taskId: string }) {
             </div>
           )}
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-            <section aria-labelledby="evidence-results-title">
+          <div className="mt-6 grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <section className="min-w-0" aria-labelledby="evidence-results-title">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <h2 id="evidence-results-title" className="text-base font-semibold">证据索引</h2>
                 {relationshipQuery.isLoading && <span className="text-xs text-[var(--mo-ink-muted)]">正在对齐产物关系…</span>}
@@ -118,7 +118,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
               relationshipLoadFailed={relationshipQuery.hasError}
             />
           </div>
-        </main>
+        </div>
       )}
     </QueryState>
   )

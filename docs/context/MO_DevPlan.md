@@ -35,7 +35,7 @@
 | M13 | 架构与持久化加固 | durable execution/approval、replan 对齐、真实 report node、需求 ID 清理 | F-003, F-010, F-019, R-001~R-004 | ✅ |
 | M14 | 科研产物与报告 V3 | ResearchArtifacts、artifact-first 报告、质量门禁、版本化定向再生成 | F-018~F-020, P-007, P-011 | ✅ |
 | M15 | Agent 对话与 skill/tool runtime | 持久会话、SSE、skills、typed tools、审批审计、任务对接 | F-016~F-017, P-010 | ✅ |
-| M16 | 前端与路由全量重构 | 双工作台、对象路由、三层 layout、feature 拆分、旧路由迁移 | P-001~P-011, F-016~F-020 | 🚧 M16-A/B/C ✅；M16-D 🔜 |
+| M16 | 前端与路由全量重构 | 双工作台、对象路由、三层 layout、feature 拆分、旧路由迁移 | P-001~P-011, F-016~F-020 | ✅ M16-A/B/C/D |
 
 ## 2. 里程碑详细计划
 
@@ -362,7 +362,7 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 硬编码。生产工具契约由离线真实 FastAPI/SQLite/Service 测试覆盖；外部 live lane
 只发送合成 fixture schema，并已通过配置的 DeepSeek API 验证。
 
-### M16 前端与路由全量重构 🚧（P-001~P-011, F-016~F-020）
+### M16 前端与路由全量重构 ✅（P-001~P-011, F-016~F-020）
 
 目标：形成 Agent 与 Research Tasks 两个平行工作台，消除 pathname 多路复用和巨型路由页，并接入科研产物/报告 V3。
 
@@ -371,7 +371,7 @@ approval CAS/exactly-once resume、startup reconciliation 与 task/evidence link
 - ✅ **M16-A Route and design foundations 已完成**：集中式 typed path builders、覆盖全部 `TaskStatus` 的 canonical route mapping、`createBrowserRouter` 对象路由、Global/Agent/Task layouts、独立 error boundaries、旧书签 redirects 与基础路由测试已经落地。
 - ✅ **M16-B Agent workspace 已完成**：conversation API/types、可续传 SSE controller、服务端顺序消息时间线、typed tool/approval/error cards、context drawer、Agent integration tests 与移动端会话抽屉已经落地；“动态研究图谱”会话索引、Agent 新建入口、安全连接诊断、有限动效与 reduced-motion/mobile 降级也已关闭视觉检查点。
 - ✅ **M16-C Research Task workspace 已完成**：任务页已拆为 canonical thin routes + feature views；坐标脊柱式 stage rail、Plan/Workflow、六类 ResearchArtifacts、Evidence 关系与深链、编辑式 Comparison、Report V3 版本/质量/反馈/定向再生成、只读 Settings、route-level lazy loading 和 legacy cleanup 均已落地；工作页面保持 A 强度，不运行常驻 WebGL。
-- 🔜 **M16-D Welcome and completion 未完成**：route-split `/welcome` WebGL/Canvas 四章节展示、语义化/静态 fallback、全局 motion、responsive/accessibility/performance polish、跨路由视觉统一、obsolete route/component cleanup 与全量回归仍待实现。
+- ✅ **M16-D Welcome and completion 已完成**：route-split `/welcome` 已交付四章节 DOM artwork + 透明 WebGL/Canvas、语义/静态 fallback、全局 motion、responsive/accessibility/performance polish、跨路由视觉统一、loader/landmark cleanup 与全量回归。
 
 任务：
 
@@ -472,6 +472,36 @@ npm.cmd run build
 - Playwright 离线 Demo QA 覆盖 Task list、Plan 四个 tabs/六个步骤、Workflow、六类 Artifacts、Evidence target deep-link/reload、Comparison、Report overview/section/new-version dialog、Settings、back/forward 和 legacy redirects；1440×900、390×844 均无 body overflow，移动端内部滚动可达页面底部，console/page/network errors 均为 0；reduced-motion 匹配且无长动画运行。
 - **范围边界**：M16-D `/welcome` WebGL/Canvas、semantic/static fallback 与最终跨路由视觉/性能统一仍为 pending；M16-C 不将其提前标记完成。
 
+#### M16-D 完成检查点（2026-07-15）
+
+实现范围与需求映射：
+
+- P-001~P-011、F-016~F-020：Global/Agent/Task canonical surfaces 的最终 landmark、loader fallback、responsive 与 route transition 边界已统一；Agent/Task 仍以 typed API 和服务端状态为真相源，Welcome 纯展示层不推进业务状态。
+- F-010：Welcome 四章解释问题边界、证据追溯、受控执行和版本化结论；WebGL 只提供研究结构与深度，不承载必需文本或控件。
+- R-001~R-004 保持不变：Welcome/动效不绕过 PlanMode、审批、claim/evidence 或 `waiting_user`；Canvas 生命周期不参与状态确认。
+- 六张交付 WebP 已固定同名路径并进入 production bundle，总计 478,406 bytes。paper grain 为 1024x1024 opaque；四张章节图和 fragment mask 为 1254x1254 alpha。native 2048x2048 分辨率缺口记录为可后续同名替换的美术项。
+- Welcome 使用 DOM artwork stage + transparent lazy Canvas + semantic DOM；normal/loading/error/static paths 只挂载一套 raster artwork。四张章节图由纯 presentation model 驱动，reduced motion 显示离散静态姿态且跳过 Canvas。
+
+Fresh 前端门禁：
+
+```powershell
+npm.cmd run test
+npm.cmd exec -- tsc -b --pretty false
+npm.cmd run lint
+npm.cmd run build
+```
+
+验证证据：
+
+- `npm.cmd run test`：62 个 Node contract tests + 435 个 Vitest tests，共 497/497，0 failed、0 skipped。
+- TypeScript 与 ESLint 退出码 0；Vite 8.0.16 production build 转换 3400 modules。main chunk 466.65 kB，无 500 kB warning；Welcome route、R3F 和 Three 保持 lazy chunks。
+- architecture/safety scan：legacy strings 仅在集中式 redirect/path 定义和测试；production 无 `dangerouslySetInnerHTML`；Three/R3F/Drei production imports 仅位于 `features/welcome`；obsolete component 名称只存在于负向架构测试。
+- 生产预览 `http://127.0.0.1:4180` 覆盖 390x844、768x1024、1280x800、1440x900、1600x1000。每个视口均为一个 `main`、一个 normal Canvas、零 body/main 横向溢出，六张素材加载成功，活动图 opacity 0.88，双 CTA 与下一章标记可见。
+- 四个 scroll sample 依次激活 problem/evidence/control/version 图；1440 Canvas 约 14.7 万非零像素，350 ms 后 frame hash 改变。`/welcome -> /agent/new -> back/forward -> /tasks` 验证 Canvas 1→0→1→0，Agent/Task API 均返回 200。
+- 真实 reduced-motion 浏览器上下文匹配成功：Canvas 0、static fallback 1、stage `data-reduced-motion=true`，装饰 animation 为 `none`，零横向溢出。页面错误和请求失败为 0。
+- 已审阅 390/768/1280/1440/1600 normal screenshots 与 1440 reduced-motion screenshot；截图保留在未跟踪的 `output/playwright/m16-d/`，不进入提交。
+- 已知限制：固定 `three@0.185.1`、`@react-three/fiber@9.6.1` 初始化会输出一个上游 `THREE.Clock` deprecation warning；ReadPixels QA 会触发 Chromium GPU stall instrumentation warning；强制 WebGL context failure 未保留真实浏览器截图，但组件/生命周期/error-boundary tests 覆盖 fallback。
+
 ## 3. 依赖关系图
 
 ```text
@@ -523,8 +553,8 @@ M1-M12 ──> M13 ──> M14 ──> M15 ──> M16
 1. 基线已跑通：M1-M11 均有当前实现，后续改动应优先小步复查，不大范围重写后端。
 2. M13 durable execution/replan/report node 与需求 ID 对齐已经完成；后续能力复用该控制面，不另建旁路状态机。
 3. M14 已把科研价值落到结构化 ResearchArtifacts、报告 V3 和质量门禁；后续能力必须复用该版本/反馈/质量契约。
-4. M15 Agent 后端能力循环已经完成；M16-A 路由/设计基础、M16-B Agent workspace 与 M16-C Research Task workspace 检查点已经通过，下一步继续 M16-D Welcome and completion。
-5. M16-D 未完成能力在 UI/README 中必须标记为 planned，不得把 `/welcome` WebGL/Canvas、fallback 或最终跨路由统一描述为当前已完成能力。
+4. M15 Agent 后端能力循环和 M16-A/B/C/D 全部检查点已经通过；双工作台、ResearchArtifact/Report V3 UI 与 Welcome completion 现在形成完整前端基线。
+5. 后续新增里程碑必须另建逐文件、TDD、可勾选计划。1254x1254 alpha 美术可在不改代码契约的前提下同名替换为 native 2048x2048；替换后仍需重跑 asset manifest、byte budget、production build 与多视口截图验收。
 
 实施入口约束：M13、M14、M15、M16 是四个可独立评审的子项目。开始对应代码前 MUST 分别创建逐文件、TDD、可勾选的实施计划（默认 `docs/superpowers/plans/YYYY-MM-DD-<milestone>.md`），不得用本里程碑摘要直接授权一次性大改。M15 后端与 M16 路由骨架可并行，但共享 schema/path/API 变更必须先冻结版本化接口并设置集成检查点。
 

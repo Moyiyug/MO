@@ -245,7 +245,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       emptyDescription="计划尚未生成。"
     >
       {task && plan && (
-        <main className="mo-page-shell min-w-0 py-6">
+        <div className="mo-page-shell min-w-0 py-6">
           <StatusGuide
             title={PAGE_GUIDE_COPY.planReview.title}
             whatNow={PAGE_GUIDE_COPY.planReview.whatNow}
@@ -407,7 +407,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-        </main>
+        </div>
       )}
     </QueryState>
   )

@@ -90,6 +90,7 @@ export const appRoutes: RouteObject[] = [
     children: [
       {
         index: true,
+        Component: RoutePendingPage,
         loader: () => redirect(routePaths.agent.new()),
       },
       {
@@ -126,7 +127,11 @@ export const appRoutes: RouteObject[] = [
             path: ':taskId',
             Component: TaskLayout,
             children: [
-              { index: true, loader: taskCanonicalLoader },
+              {
+                index: true,
+                Component: RoutePendingPage,
+                loader: taskCanonicalLoader,
+              },
               {
                 path: 'plan',
                 lazy: lazyTaskPlanRoute,
@@ -151,24 +156,28 @@ export const appRoutes: RouteObject[] = [
               },
               {
                 path: 'report/full',
+                Component: RoutePendingPage,
                 loader: createLegacyRedirect((params) =>
                   routePaths.tasks.section(taskIdFrom(params), 'report'),
                 ),
               },
               {
                 path: 'report/data',
+                Component: RoutePendingPage,
                 loader: createLegacyRedirect((params) =>
                   routePaths.tasks.section(taskIdFrom(params), 'artifacts'),
                 ),
               },
               {
                 path: 'report/evidence',
+                Component: RoutePendingPage,
                 loader: createLegacyRedirect((params) =>
                   routePaths.tasks.section(taskIdFrom(params), 'evidence'),
                 ),
               },
               {
                 path: 'report/sections/:sectionKey',
+                Component: RoutePendingPage,
                 loader: createLegacyRedirect((params) =>
                   routePaths.tasks.reportSection(
                     taskIdFrom(params),
@@ -178,6 +187,7 @@ export const appRoutes: RouteObject[] = [
               },
               {
                 path: 'report/sections/:sectionKey/data',
+                Component: RoutePendingPage,
                 loader: createLegacyRedirect((params) =>
                   routePaths.tasks.section(taskIdFrom(params), 'artifacts'),
                 ),
@@ -188,6 +198,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: 'history',
+        Component: RoutePendingPage,
         loader: createLegacyRedirect(() => routePaths.tasks.list()),
       },
       {
@@ -196,6 +207,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: '*',
+        Component: RoutePendingPage,
         loader: notFoundLoader,
       },
     ],

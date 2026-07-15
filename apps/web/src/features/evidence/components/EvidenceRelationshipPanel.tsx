@@ -29,7 +29,7 @@ export function EvidenceRelationshipPanel({
   relationshipLoadFailed,
 }: EvidenceRelationshipPanelProps) {
   return (
-    <aside className="border-l border-blue-200 pl-5" role="region" aria-label="证据关系">
+    <aside className="min-w-0 border-l border-blue-200 pl-5" role="region" aria-label="证据关系">
       <p className="font-mono text-xs uppercase text-blue-700">RELATION / CLAIM / ARTIFACT</p>
       <h2 className="mt-2 font-semibold">证据关系</h2>
 
