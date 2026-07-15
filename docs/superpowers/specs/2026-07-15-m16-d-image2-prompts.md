@@ -10,22 +10,22 @@
 
 Generate one image per prompt. Use the exact final filenames below.
 
-| # | Final file | Size | Background | Target size |
-|---|---|---:|---|---:|
-| 1 | `welcome-chapter-01-problem.webp` | 2048 x 2048 | Transparent | <= 350 KB |
-| 2 | `welcome-chapter-02-evidence.webp` | 2048 x 2048 | Transparent | <= 350 KB |
-| 3 | `welcome-chapter-03-control.webp` | 2048 x 2048 | Transparent | <= 350 KB |
-| 4 | `welcome-chapter-04-version.webp` | 2048 x 2048 | Transparent | <= 350 KB |
-| 5 | `welcome-paper-grain.webp` | 1024 x 1024 | Opaque | <= 120 KB |
-| 6 | `welcome-fragment-mask.webp` | 2048 x 2048 | Transparent | <= 250 KB |
+| # | Preferred file | Accepted fallback | Size | Background | Target size |
+|---:|---|---|---:|---|---:|
+| 1 | `welcome-chapter-01-problem.webp` | transparent `.png` | 2048 x 2048 | Transparent | <= 350 KB optimized |
+| 2 | `welcome-chapter-02-evidence.webp` | transparent `.png` | 2048 x 2048 | Transparent | <= 350 KB optimized |
+| 3 | `welcome-chapter-03-control.webp` | transparent `.png` | 2048 x 2048 | Transparent | <= 350 KB optimized |
+| 4 | `welcome-chapter-04-version.webp` | transparent `.png` | 2048 x 2048 | Transparent | <= 350 KB optimized |
+| 5 | `welcome-paper-grain.webp` | `.png`, high-quality `.jpg`/`.jpeg` | 1024 x 1024 | Opaque | <= 120 KB optimized |
+| 6 | `welcome-fragment-mask.webp` | transparent `.png` | 2048 x 2048 | Transparent | <= 250 KB optimized |
 
-Place all six final files in:
+Place all six optimized final files in:
 
 ```text
 apps/web/src/features/welcome/assets/
 ```
 
-`gpt-image-2` does not provide native transparent output through the Image API. For prompts 1-4 and 6, generate the requested flat `#00ff00` background and remove it before exporting the final WebP. If you prefer to leave the chroma removal for the next development session, place the five raw PNG files in `tmp/imagegen/incoming/` with `-key.png` appended to the base filename.
+`gpt-image-2` does not provide native transparent output through the Image API. For prompts 1-4 and 6, generate the requested flat `#00ff00` background and remove it before exporting WebP or PNG. If you prefer to leave chroma removal for the next development session, place the five raw PNG files in `tmp/imagegen/incoming/` with `-key.png` appended to the base filename.
 
 Recommended generation settings:
 

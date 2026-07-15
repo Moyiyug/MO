@@ -256,7 +256,7 @@ git commit -m "feat(web): build procedural Welcome research scene"
 - Test: `apps/web/src/features/welcome/useWelcomeProgress.test.ts`
 - Create: `apps/web/src/features/welcome/welcomeArtwork.ts`
 - Test: `apps/web/src/features/welcome/welcomeAssets.test.ts`
-- Consume when delivered: the six reserved `.webp` files listed in `apps/web/src/features/welcome/assets/README.md`
+- Consume when delivered: the six reserved asset base names and accepted extensions listed in `apps/web/src/features/welcome/assets/README.md`
 - Modify: `apps/web/src/features/welcome/WelcomeView.tsx`
 - Modify: `apps/web/src/features/welcome/WelcomeStaticBackdrop.tsx`
 - Modify: `apps/web/src/index.css`
@@ -283,7 +283,7 @@ Use a pure `mapWelcomeProgress(scrollRatio, reducedMotion)` function and a hook 
 
 Each section contains an `h2`, concise Chinese explanation, and hidden-on-small-screen supporting label. DOM layers use angled clip paths and 60–90 ms stagger only when reduced motion is false. The final CTAs remain keyboard reachable and visible above Canvas.
 
-`welcomeArtwork.ts` uses a route-local `import.meta.glob('./assets/*.webp', { eager: true, query: '?url', import: 'default' })` map rather than direct imports. Missing names return `null`; no request is made for an absent file. `WelcomeStaticBackdrop` renders available URLs as decorative images with empty alt text and `aria-hidden`, otherwise it renders the CSS/procedural fallback. Headings, explanations, chapter order, and CTAs remain complete when images are absent or disabled. Use the paper grain and fragment mask only at low opacity and never behind body copy at contrast-reducing strength.
+`welcomeArtwork.ts` uses a route-local `import.meta.glob('./assets/*.{webp,png,jpg,jpeg}', { eager: true, query: '?url', import: 'default' })` map rather than direct imports. Select by reserved base name with deterministic priority WebP, then PNG, then JPEG. Ignore every `-key.png` source. Missing names return `null`; no request is made for an absent file. `WelcomeStaticBackdrop` renders available URLs as decorative images with empty alt text and `aria-hidden`, otherwise it renders the CSS/procedural fallback. Headings, explanations, chapter order, and CTAs remain complete when images are absent or disabled. Use the paper grain and fragment mask only at low opacity and never behind body copy at contrast-reducing strength.
 
 - [ ] **Step 5: Verify and commit**
 
@@ -435,7 +435,7 @@ Use `rg` to prove each candidate unused. Delete only obsolete frontend files/ass
 
 - [ ] **Step 5: Update documentation**
 
-Before marking M16 complete, verify the six exact `.webp` names are present, four chapter plates plus the mask have alpha, the paper grain is opaque, every image has the specified dimensions, individual byte budgets pass, and the combined size is <= 1.8 MB. Then document canonical routes, A/B visual allocation, WebGL fallback/performance policy, state ownership, and exact verification evidence.
+Before marking M16 complete, verify all six reserved base names are present in an accepted extension, four chapter plates plus the mask have alpha, no `-key.png` source is shipped, the paper grain is opaque, every image has the specified dimensions, individual byte budgets pass after optimization, and the combined size is <= 1.8 MB. Then document canonical routes, A/B visual allocation, WebGL fallback/performance policy, state ownership, and exact verification evidence.
 
 - [ ] **Step 6: Commit**
 

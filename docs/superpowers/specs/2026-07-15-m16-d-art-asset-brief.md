@@ -18,14 +18,14 @@ The code can start before the artwork arrives. The final visual checkpoint requi
 
 Create six production assets. Keep the four chapter plates transparent so the application can place them over MO's paper field at desktop and mobile sizes.
 
-| File | Content | Master size | Production target |
-|---|---|---:|---:|
-| `welcome-chapter-01-problem.webp` | Scattered questions, disconnected nodes, one emerging research boundary | 2048 x 2048 | <= 350 KB |
-| `welcome-chapter-02-evidence.webp` | Sources becoming a traceable node/edge network, including one visible contradiction junction | 2048 x 2048 | <= 350 KB |
-| `welcome-chapter-03-control.webp` | Ordered execution path, approval gate, pause/checkpoint, and resume path | 2048 x 2048 | <= 350 KB |
-| `welcome-chapter-04-version.webp` | Layered report snapshots, version/diff marks, resolved route plus one honest pending branch | 2048 x 2048 | <= 350 KB |
-| `welcome-paper-grain.webp` | Seamless neutral scan/paper grain with no lighting direction | 1024 x 1024 | <= 120 KB |
-| `welcome-fragment-mask.webp` | 4 x 4 atlas of 16 torn-paper, dry-brush, hatch, and registration-mark alpha shapes | 2048 x 2048 | <= 250 KB |
+| Preferred file | Accepted fallback | Content | Master size | Production target |
+|---|---|---|---:|---:|
+| `welcome-chapter-01-problem.webp` | transparent `.png` | Scattered questions, disconnected nodes, one emerging research boundary | 2048 x 2048 | <= 350 KB optimized |
+| `welcome-chapter-02-evidence.webp` | transparent `.png` | Sources becoming a traceable node/edge network, including one visible contradiction junction | 2048 x 2048 | <= 350 KB optimized |
+| `welcome-chapter-03-control.webp` | transparent `.png` | Ordered execution path, approval gate, pause/checkpoint, and resume path | 2048 x 2048 | <= 350 KB optimized |
+| `welcome-chapter-04-version.webp` | transparent `.png` | Layered report snapshots, version/diff marks, resolved route plus one honest pending branch | 2048 x 2048 | <= 350 KB optimized |
+| `welcome-paper-grain.webp` | `.png`, high-quality `.jpg`/`.jpeg` | Seamless neutral scan/paper grain with no lighting direction | 1024 x 1024 | <= 120 KB optimized |
+| `welcome-fragment-mask.webp` | transparent `.png` | 4 x 4 atlas of 16 torn-paper, dry-brush, hatch, and registration-mark alpha shapes | 2048 x 2048 | <= 250 KB optimized |
 
 Production destination:
 
@@ -89,9 +89,9 @@ Rules:
 
 - Color space: sRGB.
 - Alpha: straight transparent alpha with no white or dark fringe.
-- Format: WebP with alpha; lossless or near-lossless settings are preferred for line art.
+- Format: WebP with alpha is preferred for line art; transparent PNG is accepted. The opaque paper grain may also use PNG or high-quality JPEG.
 - Metadata: strip authoring metadata from production exports.
-- File names: exact lowercase names from the deliverables table.
+- File names: exact lowercase base names from the deliverables table, with one accepted extension. Never ship a `-key.png` source as a production asset.
 - Total production budget: <= 1.8 MB for all six files.
 - Do not upscale generated raster material; masters must be genuinely 2048 px or larger.
 
