@@ -1243,3 +1243,377 @@
   from { opacity: 0; transform: translate3d(2rem, -1rem, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
+
+@layer components {
+  .mo-welcome {
+    --mo-welcome-viewport: calc(100svh - 4.25rem);
+    min-width: 0;
+    background: var(--mo-paper);
+  }
+
+  .mo-welcome-scene {
+    position: sticky;
+    top: 0;
+    width: 100%;
+    height: var(--mo-welcome-viewport);
+    margin-bottom: calc(-1 * var(--mo-welcome-viewport));
+    overflow: hidden;
+  }
+
+  .mo-welcome-scene canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  .mo-welcome-static-backdrop {
+    background: var(--mo-paper);
+  }
+
+  .mo-welcome-art-grain,
+  .mo-welcome-art-plate,
+  .mo-welcome-art-mask {
+    position: absolute;
+    display: block;
+    max-width: none;
+    user-select: none;
+  }
+
+  .mo-welcome-art-grain {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.055;
+    mix-blend-mode: multiply;
+  }
+
+  .mo-welcome-art-plate {
+    top: 5%;
+    right: 1%;
+    width: min(68%, 66rem);
+    height: 90%;
+    object-fit: contain;
+    object-position: right center;
+    opacity: 0.86;
+    transition:
+      opacity var(--mo-motion-route) ease-out,
+      transform var(--mo-motion-route) ease-out;
+  }
+
+  .mo-welcome-art-mask {
+    right: -6rem;
+    bottom: -8rem;
+    width: min(36rem, 42vw);
+    opacity: 0.04;
+    mix-blend-mode: multiply;
+  }
+
+  .mo-welcome-hero {
+    display: flex;
+    min-height: 78svh;
+    max-width: 42rem;
+    flex-direction: column;
+    justify-content: center;
+    margin-inline: clamp(1.25rem, 5vw, 5rem);
+    padding-block: 4rem 6rem;
+    padding-left: clamp(1.25rem, 3vw, 2.25rem);
+    border-left: 2px solid var(--mo-blueprint-blue);
+  }
+
+  .mo-welcome-coordinate,
+  .mo-welcome-chapter-support {
+    margin: 0;
+    color: var(--mo-blueprint-blue);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.5;
+    text-transform: uppercase;
+  }
+
+  .mo-welcome-hero h1 {
+    margin: 0.9rem 0 0;
+    color: var(--mo-ink);
+    font-size: 5.5rem;
+    font-weight: 650;
+    letter-spacing: 0;
+    line-height: 0.92;
+  }
+
+  .mo-welcome-lead {
+    max-width: 37rem;
+    margin: 1.5rem 0 0;
+    color: var(--mo-ink-muted);
+    font-size: 1.125rem;
+    line-height: 1.8;
+  }
+
+  .mo-welcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2rem;
+  }
+
+  .mo-welcome-action-primary,
+  .mo-welcome-action-secondary {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    padding: 0.65rem 1rem;
+    border: 1px solid var(--mo-ink);
+    font-size: 0.875rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.3;
+    text-decoration: none;
+  }
+
+  .mo-welcome-action-primary {
+    border-color: var(--mo-blueprint-blue);
+    color: var(--mo-paper-strong);
+    background: var(--mo-blueprint-blue);
+  }
+
+  .mo-welcome-action-secondary {
+    color: var(--mo-ink);
+    background: var(--mo-paper-strong);
+  }
+
+  .mo-welcome-action-primary:hover,
+  .mo-welcome-action-secondary:hover {
+    color: var(--mo-paper-strong);
+    background: var(--mo-ink);
+  }
+
+  .mo-welcome-chapters {
+    border-top: 1px solid var(--mo-ink);
+  }
+
+  .mo-welcome-chapter {
+    position: relative;
+    display: grid;
+    min-height: 88svh;
+    grid-template-columns: minmax(0, 42%) minmax(0, 58%);
+    align-items: center;
+    border-bottom: 1px solid var(--mo-line-strong);
+  }
+
+  .mo-welcome-chapter-copy {
+    position: relative;
+    z-index: 2;
+    align-self: stretch;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    padding: 4rem clamp(1.5rem, 5vw, 5rem);
+    background: color-mix(in oklch, var(--mo-paper) 96%, white);
+  }
+
+  .mo-welcome-chapter-marker {
+    display: grid;
+    width: 3.5rem;
+    height: 3.5rem;
+    place-items: center;
+    margin-bottom: 2.25rem;
+    clip-path: var(--mo-clip-cut-lg);
+    color: var(--mo-blueprint-blue);
+    background: color-mix(in oklch, var(--mo-blueprint-blue) 9%, white);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  .mo-welcome-chapter[data-active='true'] .mo-welcome-chapter-marker {
+    color: var(--mo-paper-strong);
+    background: var(--mo-blueprint-blue);
+    animation: mo-welcome-chapter-in var(--mo-motion-route) ease-out both;
+  }
+
+  .mo-welcome-chapter h2 {
+    max-width: 16ch;
+    margin: 0.8rem 0 0;
+    color: var(--mo-ink);
+    font-size: 2.25rem;
+    font-weight: 650;
+    letter-spacing: 0;
+    line-height: 1.12;
+  }
+
+  .mo-welcome-chapter[data-active='true'] h2 {
+    animation: mo-welcome-chapter-in var(--mo-motion-route) 70ms ease-out both;
+  }
+
+  .mo-welcome-chapter-description {
+    max-width: 34rem;
+    margin: 1.25rem 0 0;
+    color: var(--mo-ink-muted);
+    font-size: 1rem;
+    line-height: 1.85;
+  }
+
+  .mo-welcome-chapter[data-active='true'] .mo-welcome-chapter-description {
+    animation: mo-welcome-chapter-in var(--mo-motion-route) 140ms ease-out both;
+  }
+
+  .mo-welcome-chapter-axis {
+    position: relative;
+    min-width: 0;
+    height: 100%;
+  }
+
+  .mo-welcome-chapter-axis::before {
+    position: absolute;
+    top: 18%;
+    right: 12%;
+    bottom: 18%;
+    width: 1px;
+    content: '';
+    background: color-mix(in oklch, var(--mo-blueprint-blue) 34%, transparent);
+  }
+
+  .mo-welcome-chapter-axis span {
+    position: absolute;
+    right: calc(12% - 0.2rem);
+    width: 0.45rem;
+    height: 0.45rem;
+    border: 1px solid var(--mo-blueprint-blue);
+    background: var(--mo-paper-strong);
+  }
+
+  .mo-welcome-chapter-axis span:nth-child(1) { top: 24%; }
+  .mo-welcome-chapter-axis span:nth-child(2) { top: 50%; }
+  .mo-welcome-chapter-axis span:nth-child(3) { top: 74%; }
+
+  .mo-welcome-final {
+    display: flex;
+    min-height: 62svh;
+    flex-direction: column;
+    justify-content: center;
+    padding: 5rem clamp(1.5rem, 8vw, 8rem);
+    border-top: 0.5rem solid var(--mo-blueprint-blue);
+    color: var(--mo-paper-strong);
+    background: var(--mo-ink);
+  }
+
+  .mo-welcome-final .mo-welcome-coordinate {
+    color: var(--mo-electric-cyan);
+  }
+
+  .mo-welcome-final h2 {
+    max-width: 24ch;
+    margin: 1rem 0 0;
+    font-size: 2.5rem;
+    font-weight: 650;
+    letter-spacing: 0;
+    line-height: 1.18;
+  }
+
+  .mo-welcome-final .mo-welcome-action-primary {
+    border-color: var(--mo-paper-strong);
+    color: var(--mo-ink);
+    background: var(--mo-paper-strong);
+  }
+
+  .mo-welcome-final .mo-welcome-action-secondary {
+    border-color: var(--mo-paper-strong);
+    color: var(--mo-paper-strong);
+    background: transparent;
+  }
+
+  @media (max-width: 767px) {
+    .mo-welcome {
+      --mo-welcome-viewport: calc(100svh - 3.75rem);
+    }
+
+    .mo-welcome-art-plate {
+      top: 8%;
+      right: -16%;
+      width: 116%;
+      height: 84%;
+      object-position: center;
+      opacity: 0.24;
+    }
+
+    .mo-welcome-art-mask {
+      width: 80vw;
+      opacity: 0.025;
+    }
+
+    .mo-welcome-hero {
+      min-height: 74svh;
+      margin-inline: 1rem;
+      padding: 3.5rem 1rem 4.5rem;
+    }
+
+    .mo-welcome-hero h1 {
+      font-size: 4rem;
+    }
+
+    .mo-welcome-lead {
+      font-size: 1rem;
+      line-height: 1.7;
+    }
+
+    .mo-welcome-chapter {
+      min-height: 82svh;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mo-welcome-chapter-copy {
+      padding: 3.5rem 1.25rem;
+      background: color-mix(in oklch, var(--mo-paper) 98%, white);
+    }
+
+    .mo-welcome-chapter-marker {
+      width: 3rem;
+      height: 3rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .mo-welcome-chapter h2 {
+      font-size: 1.8rem;
+    }
+
+    .mo-welcome-chapter-axis {
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: 2.5rem;
+      pointer-events: none;
+    }
+
+    .mo-welcome-final {
+      min-height: 58svh;
+      padding: 4rem 1.25rem;
+    }
+
+    .mo-welcome-final h2 {
+      font-size: 2rem;
+    }
+
+    .mo-welcome-actions {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .mo-welcome-action-primary,
+    .mo-welcome-action-secondary {
+      width: 100%;
+    }
+  }
+}
+
+@keyframes mo-welcome-chapter-in {
+  from {
+    opacity: 0.6;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

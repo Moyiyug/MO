@@ -4,7 +4,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { WelcomeView } from './WelcomeView'
-import type { WelcomeSceneComponent } from './WelcomeSceneBoundary'
+import {
+  WelcomeSceneBoundary,
+  type WelcomeSceneComponent,
+} from './WelcomeSceneBoundary'
 
 function renderWelcome(Scene: WelcomeSceneComponent) {
   return render(
@@ -88,5 +91,21 @@ describe('WelcomeSceneBoundary', () => {
     expect(screen.getByRole('heading', { name: '追溯证据' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '受控执行' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '版本化结论' })).toBeInTheDocument()
+  })
+
+  it('skips the lazy scene entirely in static-only mode', () => {
+    const Scene = vi.fn(() => <div data-testid="unexpected-scene" />)
+
+    render(
+      <WelcomeSceneBoundary
+        Scene={Scene}
+        staticOnly
+        activeChapter={2}
+      />,
+    )
+
+    expect(Scene).not.toHaveBeenCalled()
+    expect(screen.getByTestId('welcome-static-backdrop')).toBeInTheDocument()
+    expect(screen.queryByTestId('unexpected-scene')).not.toBeInTheDocument()
   })
 })

@@ -9,12 +9,19 @@ import {
 
 import { WelcomeStaticBackdrop } from './WelcomeStaticBackdrop'
 
+export interface WelcomeSceneRenderProps {
+  chapterProgress?: number
+}
+
 export type WelcomeSceneComponent =
-  | ComponentType
-  | LazyExoticComponent<ComponentType>
+  | ComponentType<WelcomeSceneRenderProps>
+  | LazyExoticComponent<ComponentType<WelcomeSceneRenderProps>>
 
 interface WelcomeSceneBoundaryProps {
   Scene?: WelcomeSceneComponent
+  activeChapter?: 0 | 1 | 2 | 3
+  chapterProgress?: number
+  staticOnly?: boolean
 }
 
 interface WelcomeSceneErrorBoundaryProps {
@@ -45,12 +52,25 @@ const DefaultWelcomeScene = lazy(() => import('./scene/WelcomeScene'))
 
 export function WelcomeSceneBoundary({
   Scene = DefaultWelcomeScene,
+  activeChapter = 0,
+  chapterProgress = 0,
+  staticOnly = false,
 }: WelcomeSceneBoundaryProps) {
+  const fallback = <WelcomeStaticBackdrop activeChapter={activeChapter} />
+
+  if (staticOnly) {
+    return (
+      <div className="mo-welcome-scene pointer-events-none z-0" aria-hidden="true">
+        {fallback}
+      </div>
+    )
+  }
+
   return (
-    <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
-      <WelcomeSceneErrorBoundary fallback={<WelcomeStaticBackdrop />}>
-        <Suspense fallback={<WelcomeStaticBackdrop />}>
-          <Scene />
+    <div className="mo-welcome-scene pointer-events-none z-0" aria-hidden="true">
+      <WelcomeSceneErrorBoundary fallback={fallback}>
+        <Suspense fallback={fallback}>
+          <Scene chapterProgress={chapterProgress} />
         </Suspense>
       </WelcomeSceneErrorBoundary>
     </div>
