@@ -1,5 +1,11 @@
-import { render, screen } from '@testing-library/react'
-import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import {
+  createMemoryRouter,
+  Link,
+  MemoryRouter,
+  RouterProvider,
+} from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import styles from '../../index.css?raw'
 import { RouteErrorPage } from '../routes/RouteErrorPage'
@@ -51,7 +57,45 @@ describe('GlobalShell', () => {
     expect(shell).not.toHaveClass('overflow-hidden')
 
     const source = GlobalShell.toString()
-    expect(source).not.toMatch(/\buseLocation\b|\bpathname\b/)
+    expect(source).not.toMatch(/\bpathname\b/)
+  })
+
+  it('keeps the shell and header mounted while only the outlet transitions', async () => {
+    const user = userEvent.setup()
+    const router = createMemoryRouter(
+      [
+        {
+          element: <GlobalShell />,
+          children: [
+            {
+              path: '/first',
+              element: <Link to="/second">Open second route</Link>,
+            },
+            { path: '/second', element: <p>Second route content</p> },
+          ],
+        },
+      ],
+      { initialEntries: ['/first'] },
+    )
+
+    render(<RouterProvider router={router} />)
+    const header = screen.getByRole('banner')
+    const brand = screen.getByRole('link', { name: 'MO' })
+    const firstTransition = screen.getByTestId('route-transition')
+    const firstRouteKey = firstTransition.getAttribute('data-route-key')
+    expect(firstRouteKey).toBeTruthy()
+
+    await user.click(screen.getByRole('link', { name: 'Open second route' }))
+
+    expect(await screen.findByText('Second route content')).toBeInTheDocument()
+    expect(screen.getByRole('banner')).toBe(header)
+    expect(screen.getByRole('link', { name: 'MO' })).toBe(brand)
+    await waitFor(() => {
+      expect(screen.getByTestId('route-transition')).not.toHaveAttribute(
+        'data-route-key',
+        firstRouteKey,
+      )
+    })
   })
 
   it('publishes the shared readable-workbench token contract', () => {
