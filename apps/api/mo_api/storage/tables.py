@@ -208,6 +208,45 @@ class ReportSnapshotTable(SQLModel, table=True):
     reader_ready: bool = Field(default=False)
 
 
+class ReportGenerationStageTable(SQLModel, table=True):
+    """Durable narrative stage projection, keyed by its exact generation input."""
+
+    __tablename__ = "report_generation_stages"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_id",
+            "plan_version",
+            "artifact_source_fingerprint",
+            "stage_name",
+            "section_key",
+            "input_fingerprint",
+            "prompt_version",
+            "model_profile_id",
+            name="uq_report_generation_stage_input",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    operation_key: str = Field(index=True)
+    task_id: str = Field(index=True)
+    plan_version: int = Field(index=True)
+    artifact_source_fingerprint: str
+    stage_name: str = Field(index=True)
+    # The empty string is the persisted report-wide section key so SQLite's
+    # NULL uniqueness rules cannot permit duplicate report-wide stages.
+    section_key: str = Field(default="", index=True)
+    input_fingerprint: str
+    prompt_version: str
+    model_profile_id: str
+    status: str = Field(index=True)
+    attempt_number: int = Field(default=1)
+    structured_output: dict[str, object] | None = Field(default=None, sa_column=Column(JSON))
+    output_fingerprint: str | None = None
+    error_summary: str | None = None
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
 class ReportQualityEvaluationTable(SQLModel, table=True):
     __tablename__ = "report_quality_evaluations"
     __table_args__ = (
