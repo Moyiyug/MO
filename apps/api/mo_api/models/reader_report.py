@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from .enums import ClaimLabel
+from .enums import ClaimLabel, SourceType
 from .report_v3 import (
     CANONICAL_SECTION_KEYS,
     CanonicalSectionKey,
@@ -35,6 +36,82 @@ class ReaderReportChapterPlan(BaseModel):
     next_connection: str | None = None
     forbidden_overclaims: list[str]
     required_ideas: list[str]
+
+
+class SectionEvidenceItem(BaseModel):
+    """An ephemeral, reader-facing reference to source evidence."""
+
+    evidence_id: str
+    reader_ref: str
+    source_type: SourceType
+    source_uri: str
+    locator: str | None = None
+    quote_or_summary: str
+
+
+class AllowedNumericObservation(BaseModel):
+    """A numeric observation with explicit unit, context, and provenance."""
+
+    value: str
+    unit: str
+    context: str
+    sample_or_version: str | None = None
+    captured_at: datetime | None = None
+    evidence_ids: list[str]
+
+
+class ForbiddenClaim(BaseModel):
+    """A chapter claim or observation that must not enter reader prose."""
+
+    claim_id: str | None = None
+    topic: str | None = None
+    reason: str
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class SectionEvidenceRelationship(BaseModel):
+    """A typed support, contradiction, or gap projected for one chapter."""
+
+    relationship: NarrativeSupportRelationship
+    topic: str
+    claim_id: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    left_summary: str | None = None
+    right_summary: str | None = None
+    reason: str | None = None
+    required_evidence: list[str] = Field(default_factory=list)
+
+
+class SectionArtifactProvenance(BaseModel):
+    artifact_id: str
+    artifact_type: ArtifactType
+    version: int
+    source_fingerprint: str
+
+
+class SectionEvidencePacket(BaseModel):
+    """Chapter-scoped evidence and provenance for a reader-ready draft."""
+
+    task_id: str
+    section_key: CanonicalSectionKey
+    research_question: str
+    scope: list[str]
+    evidence: list[SectionEvidenceItem] = Field(default_factory=list)
+    support_relationships: list[SectionEvidenceRelationship] = Field(default_factory=list)
+    contradiction_relationships: list[SectionEvidenceRelationship] = Field(default_factory=list)
+    gap_relationships: list[SectionEvidenceRelationship] = Field(default_factory=list)
+    allowed_numeric_observations: list[AllowedNumericObservation] = Field(default_factory=list)
+    forbidden_claims: list[ForbiddenClaim] = Field(default_factory=list)
+    artifact_provenance: list[SectionArtifactProvenance] = Field(default_factory=list)
+    fingerprint: str
+
+    @property
+    def relationships(self) -> list[SectionEvidenceRelationship]:
+        return [
+            *self.support_relationships,
+            *self.contradiction_relationships,
+            *self.gap_relationships,
+        ]
 
 
 class ReaderReportOutline(BaseModel):

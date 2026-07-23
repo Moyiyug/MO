@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from mo_api.models.enums import ClaimLabel
+from mo_api.models.evidence import EvidenceItem, ReportClaim
+from mo_api.models.reader_report import ReaderReportChapterPlan
+from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+from mo_api.models.research_artifact import (
+    ArtifactProvenance,
+    ArtifactType,
+    AuthoringSource,
+    Contradiction,
+    CoverageGap,
+    EvidenceMapPayload,
+    EvidenceSide,
+    ResearchArtifact,
+    ResearchBriefPayload,
+    SourceStrengthSummary,
+)
+from mo_api.services.reader_report_evidence import SectionEvidencePacketBuilder
+
+
+NOW = datetime(2026, 7, 23, tzinfo=timezone.utc)
+FIXTURE_PATH = (
+    Path(__file__).parents[1]
+    / "fixtures"
+    / "research_quality"
+    / "reader_report_packets.json"
+)
+
+
+def _fixture_evidence() -> list[EvidenceItem]:
+    payload = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    return [
+        EvidenceItem.model_validate(item | {"created_at": NOW})
+        for item in payload["evidence"]
+    ]
+
+
+def _provenance(fingerprint: str) -> ArtifactProvenance:
+    return ArtifactProvenance(
+        builder_name="fixture",
+        builder_version="1",
+        authoring_source=AuthoringSource.DETERMINISTIC_BUILDER,
+        source_fingerprint=fingerprint,
+        generation_reason="test",
+    )
+
+
+def _artifacts() -> dict[ArtifactType, ResearchArtifact]:
+    return {
+        ArtifactType.RESEARCH_BRIEF: ResearchArtifact(
+            id="brief-a",
+            task_id="task-a",
+            artifact_type=ArtifactType.RESEARCH_BRIEF,
+            version=2,
+            payload=ResearchBriefPayload(
+                research_question="How does repo-a architecture perform?",
+                objectives=[], scope=["repo-a"], assumptions=[], constraints=[],
+                inclusion_criteria=[], exclusion_criteria=[], success_criteria=[], unknowns=[],
+            ),
+            claims=[
+                ReportClaim(
+                    id="claim-supported",
+                    claim="The architecture mechanism is documented.",
+                    label=ClaimLabel.FACT,
+                    evidence_ids=["e-paper", "e-repo"],
+                ),
+                ReportClaim(
+                    id="claim-cross-task",
+                    claim="This must not use another task's evidence.",
+                    label=ClaimLabel.FACT,
+                    evidence_ids=["e-other-task"],
+                ),
+                ReportClaim(
+                    id="claim-unresolved",
+                    claim="This must not use missing evidence.",
+                    label=ClaimLabel.FACT,
+                    evidence_ids=["missing-evidence"],
+                ),
+            ],
+            provenance=_provenance("sha256:brief"),
+            created_at=NOW,
+        ),
+        ArtifactType.EVIDENCE_MAP: ResearchArtifact(
+            id="map-a",
+            task_id="task-a",
+            artifact_type=ArtifactType.EVIDENCE_MAP,
+            version=1,
+            payload=EvidenceMapPayload(
+                claim_evidence_links=[],
+                contradictions=[
+                    Contradiction(
+                        topic="architecture trade-off",
+                        left=EvidenceSide(summary="paper support", evidence_ids=["e-paper"]),
+                        right=EvidenceSide(summary="repo caveat", evidence_ids=["e-repo"]),
+                    )
+                ],
+                coverage_gaps=[
+                    CoverageGap(
+                        topic="runtime cost",
+                        reason="No run log is available.",
+                        required_evidence=["run log"],
+                    )
+                ],
+                source_strength_summary=SourceStrengthSummary(strong=1, medium=1, weak=0),
+                unresolved_questions=[],
+            ),
+            provenance=_provenance("sha256:map"),
+            created_at=NOW,
+        ),
+    }
+
+
+def _chapter(*, topics: list[str] | None = None) -> ReaderReportChapterPlan:
+    return ReaderReportChapterPlan(
+        section_key=CANONICAL_SECTION_KEYS[0],
+        purpose="Teach architecture evidence.",
+        questions=[],
+        concepts=["architecture"],
+        allowed_artifact_types=[ArtifactType.RESEARCH_BRIEF, ArtifactType.EVIDENCE_MAP],
+        required_claim_ids=["claim-supported", "claim-cross-task", "claim-unresolved"],
+        required_evidence_topics=topics or ["architecture"],
+        planned_examples=[],
+        forbidden_overclaims=[],
+        required_ideas=[],
+    )
+
+
+def test_builds_scoped_packet_with_short_refs_relationships_and_forbidden_claims() -> None:
+    evidence = _fixture_evidence()
+    builder = SectionEvidencePacketBuilder()
+
+    packet = builder.build(
+        task_id="task-a",
+        chapter_plan=_chapter(),
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=_artifacts(),
+        evidence_items=[evidence[1], evidence[0], evidence[1], evidence[3]],
+    )
+
+    assert [item.reader_ref for item in packet.evidence] == ["E01", "E02"]
+    assert packet.evidence[0].evidence_id == evidence[0].id
+    assert "42%" not in packet.allowed_numeric_observations
+    assert packet.forbidden_claims
+    assert {item.claim_id for item in packet.support_relationships} == {"claim-supported"}
+    assert [item.topic for item in packet.contradiction_relationships] == ["architecture trade-off"]
+    assert [item.topic for item in packet.gap_relationships] == ["runtime cost"]
+    assert all(item.evidence_id != "e-other-task" for item in packet.evidence)
+
+
+def test_selects_a_single_topic_evidence_item_without_cross_item_term_merging() -> None:
+    evidence = _fixture_evidence()
+    chapter = _chapter(topics=["scaling behavior"])
+    chapter.required_claim_ids = []
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=chapter,
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=_artifacts(),
+        evidence_items=[evidence[0], evidence[1], evidence[2]],
+    )
+
+    assert [item.evidence_id for item in packet.evidence] == ["e-topic-only"]
+
+
+def test_packet_fingerprint_is_stable_across_input_order() -> None:
+    evidence = _fixture_evidence()
+    builder = SectionEvidencePacketBuilder()
+    kwargs = {
+        "task_id": "task-a",
+        "chapter_plan": _chapter(),
+        "research_question": "Question",
+        "scope": ["repo-a"],
+        "artifacts": _artifacts(),
+    }
+
+    first = builder.build(**kwargs, evidence_items=[evidence[0], evidence[1], evidence[3]])
+    second = builder.build(**kwargs, evidence_items=[evidence[3], evidence[1], evidence[0], evidence[1]])
+
+    assert first.fingerprint == second.fingerprint
+
+
+def test_retains_numeric_observations_only_with_explicit_unit_and_context() -> None:
+    evidence = EvidenceItem.model_validate({
+        "id": "e-measurement",
+        "task_id": "task-a",
+        "source_type": "paper",
+        "source_uri": "paper://measurements",
+        "quote_or_summary": "The method reached 42% on the validation benchmark.",
+        "strength": "strong",
+        "created_at": NOW,
+    })
+    chapter = _chapter(topics=["validation benchmark"])
+    chapter.required_claim_ids = []
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=chapter,
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=_artifacts(),
+        evidence_items=[evidence],
+    )
+
+    assert packet.allowed_numeric_observations[0].value == "42"
+    assert packet.allowed_numeric_observations[0].unit == "%"
+    assert packet.allowed_numeric_observations[0].context == evidence.quote_or_summary
+    assert packet.allowed_numeric_observations[0].evidence_ids == ["e-measurement"]
+
+
+def test_forbids_a_numeric_claim_without_a_reliable_unit() -> None:
+    evidence = EvidenceItem.model_validate({
+        "id": "e-bare-number",
+        "task_id": "task-a",
+        "source_type": "paper",
+        "source_uri": "paper://measurements",
+        "quote_or_summary": "The method reached 42 on the validation benchmark.",
+        "strength": "strong",
+        "created_at": NOW,
+    })
+    chapter = _chapter(topics=["validation benchmark"])
+    chapter.required_claim_ids = []
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=chapter,
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=_artifacts(),
+        evidence_items=[evidence],
+    )
+
+    assert packet.allowed_numeric_observations == []
+    assert any(item.topic == "42" for item in packet.forbidden_claims)

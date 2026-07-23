@@ -1,0 +1,43 @@
+{
+  "task_id": "task-a",
+  "research_question": "How does repo-a architecture perform?",
+  "scope": ["repo-a"],
+  "evidence": [
+    {
+      "id": "e-paper",
+      "task_id": "task-a",
+      "source_type": "paper",
+      "source_uri": "paper://architecture",
+      "locator": "p. 4",
+      "quote_or_summary": "The architecture benchmark reported 42%.",
+      "strength": "strong"
+    },
+    {
+      "id": "e-repo",
+      "task_id": "task-a",
+      "source_type": "repo_file",
+      "source_uri": "repo://repo-a/README.md",
+      "locator": "Architecture",
+      "quote_or_summary": "The repository documents the architecture mechanism.",
+      "strength": "medium"
+    },
+    {
+      "id": "e-topic-only",
+      "task_id": "task-a",
+      "source_type": "web",
+      "source_uri": "https://example.test/scaling",
+      "locator": "results",
+      "quote_or_summary": "Scaling behavior is documented for the evaluation.",
+      "strength": "medium"
+    },
+    {
+      "id": "e-other-task",
+      "task_id": "task-b",
+      "source_type": "repo_file",
+      "source_uri": "repo://other/README.md",
+      "locator": "Architecture",
+      "quote_or_summary": "Other task architecture evidence.",
+      "strength": "strong"
+    }
+  ]
+}

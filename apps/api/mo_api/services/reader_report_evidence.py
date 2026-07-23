@@ -1,0 +1,285 @@
+"""Pure, deterministic projection of chapter evidence packets."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping
+
+from ..models.enums import ClaimLabel
+from ..models.evidence import EvidenceItem, ReportClaim
+from ..models.reader_report import (
+    AllowedNumericObservation,
+    ForbiddenClaim,
+    NarrativeSupportRelationship,
+    SectionArtifactProvenance,
+    SectionEvidenceItem,
+    SectionEvidencePacket,
+    SectionEvidenceRelationship,
+    ReaderReportChapterPlan,
+)
+from ..models.research_artifact import (
+    ArtifactType,
+    EvidenceMapPayload,
+    ResearchArtifact,
+)
+
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+", re.IGNORECASE)
+_STOP_TOKENS = {
+    "a", "an", "and", "are", "at", "be", "by", "can", "does", "for", "from",
+    "in", "is", "it", "of", "on", "or", "should", "the", "to", "what", "with",
+    "explain", "compare", "evaluate", "identify", "understand", "teach", "study", "report",
+    "reader", "chapter", "section", "question", "work",
+}
+_NUMERIC_RE = re.compile(
+    r"(?P<value>-?\d+(?:\.\d+)?)\s*(?P<unit>%|ms|s|seconds?|minutes?|hours?|bytes?|kb|mb|gb|x)",
+    re.IGNORECASE,
+)
+_BARE_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+_NUMERIC_CONTEXT_RE = re.compile(
+    r"\b(on|in|for|with|at|across|under|from|over|per|using|dataset|benchmark|sample|version)\b",
+    re.IGNORECASE,
+)
+
+
+def _tokens(value: str) -> set[str]:
+    return {
+        token.lower()
+        for token in _TOKEN_RE.findall(value)
+        if token.lower() not in _STOP_TOKENS and (len(token) > 1 or "\u4e00" <= token <= "\u9fff")
+    }
+
+
+def _evidence_sort_key(item: EvidenceItem) -> tuple[str, str, str, str]:
+    return (item.source_type.value, item.source_uri, item.locator or "", item.id)
+
+
+class SectionEvidencePacketBuilder:
+    """Build a provenance-preserving packet without prompts or side effects."""
+
+    def build(
+        self,
+        *,
+        task_id: str,
+        chapter_plan: ReaderReportChapterPlan,
+        research_question: str,
+        scope: list[str],
+        artifacts: Mapping[ArtifactType, ResearchArtifact] | Iterable[ResearchArtifact],
+        evidence_items: list[EvidenceItem],
+    ) -> SectionEvidencePacket:
+        allowed_artifacts = self._allowed_artifacts(task_id, chapter_plan, artifacts)
+        evidence_by_id = self._valid_evidence_by_id(task_id, evidence_items)
+        selected_ids: set[str] = set()
+        forbidden: list[ForbiddenClaim] = []
+        support: list[SectionEvidenceRelationship] = []
+
+        claims_by_id = {
+            claim.id: claim
+            for artifact in allowed_artifacts
+            for claim in artifact.claims
+        }
+        for claim_id in chapter_plan.required_claim_ids:
+            claim = claims_by_id.get(claim_id)
+            if claim is None:
+                forbidden.append(ForbiddenClaim(claim_id=claim_id, reason="required claim is unavailable in allowed task artifacts"))
+                continue
+            valid_ids, invalid_ids = self._resolve_claim_evidence(claim, evidence_by_id)
+            if claim.label is ClaimLabel.PENDING:
+                forbidden.append(ForbiddenClaim(claim_id=claim_id, topic=claim.claim, reason="pending claims cannot support reader prose"))
+                continue
+            if invalid_ids or not valid_ids:
+                forbidden.append(ForbiddenClaim(
+                    claim_id=claim_id,
+                    topic=claim.claim,
+                    reason="claim evidence is unresolved or belongs to another task",
+                    evidence_ids=invalid_ids,
+                ))
+                continue
+            selected_ids.update(valid_ids)
+            support.append(SectionEvidenceRelationship(
+                relationship=NarrativeSupportRelationship.SUPPORT,
+                topic=claim.claim,
+                claim_id=claim.id,
+                evidence_ids=valid_ids,
+            ))
+
+        for topic in chapter_plan.required_evidence_topics:
+            topic_matches = [
+                item.id for item in evidence_by_id.values() if self._topic_matches(topic, item)
+            ]
+            if topic_matches:
+                selected_ids.update(topic_matches)
+            else:
+                forbidden.append(ForbiddenClaim(topic=topic, reason="required evidence topic is unsupported by any single evidence item"))
+
+        selected = sorted(
+            (evidence_by_id[item_id] for item_id in selected_ids if item_id in evidence_by_id),
+            key=_evidence_sort_key,
+        )
+        evidence = [
+            SectionEvidenceItem(
+                evidence_id=item.id,
+                reader_ref=f"E{index:02d}",
+                source_type=item.source_type,
+                source_uri=item.source_uri,
+                locator=item.locator,
+                quote_or_summary=item.quote_or_summary,
+            )
+            for index, item in enumerate(selected, start=1)
+        ]
+        contradiction, gaps = self._map_relationships(allowed_artifacts, set(item.id for item in selected))
+        numeric, numeric_forbidden = self._numeric_observations(selected)
+        forbidden.extend(numeric_forbidden)
+        provenance = [
+            SectionArtifactProvenance(
+                artifact_id=artifact.id,
+                artifact_type=artifact.artifact_type,
+                version=artifact.version,
+                source_fingerprint=artifact.provenance.source_fingerprint,
+            )
+            for artifact in allowed_artifacts
+        ]
+        fingerprint = self._fingerprint(
+            task_id=task_id,
+            chapter_plan=chapter_plan,
+            research_question=research_question,
+            scope=scope,
+            evidence=evidence,
+            support=support,
+            contradiction=contradiction,
+            gaps=gaps,
+            numeric=numeric,
+            forbidden=forbidden,
+            provenance=provenance,
+        )
+        return SectionEvidencePacket(
+            task_id=task_id,
+            section_key=chapter_plan.section_key,
+            research_question=research_question,
+            scope=list(scope),
+            evidence=evidence,
+            support_relationships=support,
+            contradiction_relationships=contradiction,
+            gap_relationships=gaps,
+            allowed_numeric_observations=numeric,
+            forbidden_claims=forbidden,
+            artifact_provenance=provenance,
+            fingerprint=fingerprint,
+        )
+
+    @staticmethod
+    def _allowed_artifacts(
+        task_id: str,
+        chapter_plan: ReaderReportChapterPlan,
+        artifacts: Mapping[ArtifactType, ResearchArtifact] | Iterable[ResearchArtifact],
+    ) -> list[ResearchArtifact]:
+        values = artifacts.values() if isinstance(artifacts, Mapping) else artifacts
+        return sorted(
+            (
+                artifact
+                for artifact in values
+                if artifact.task_id == task_id
+                and artifact.artifact_type in chapter_plan.allowed_artifact_types
+            ),
+            key=lambda artifact: (artifact.artifact_type.value, artifact.id, artifact.version),
+        )
+
+    @staticmethod
+    def _valid_evidence_by_id(task_id: str, evidence_items: list[EvidenceItem]) -> dict[str, EvidenceItem]:
+        valid = [item for item in evidence_items if item.task_id == task_id]
+        result: dict[str, EvidenceItem] = {}
+        for item in sorted(valid, key=_evidence_sort_key):
+            result.setdefault(item.id, item)
+        return result
+
+    @staticmethod
+    def _resolve_claim_evidence(
+        claim: ReportClaim, evidence_by_id: Mapping[str, EvidenceItem]
+    ) -> tuple[list[str], list[str]]:
+        valid_ids = [evidence_id for evidence_id in claim.evidence_ids if evidence_id in evidence_by_id]
+        invalid_ids = [evidence_id for evidence_id in claim.evidence_ids if evidence_id not in evidence_by_id]
+        return list(dict.fromkeys(valid_ids)), list(dict.fromkeys(invalid_ids))
+
+    @staticmethod
+    def _topic_matches(topic: str, item: EvidenceItem) -> bool:
+        topic_terms = _tokens(topic)
+        item_terms = _tokens(" ".join([
+            item.quote_or_summary,
+            item.source_uri,
+            item.locator or "",
+            item.source_type.value,
+            item.material_type.value if item.material_type else "",
+        ]))
+        return bool(topic_terms) and topic_terms <= item_terms
+
+    @staticmethod
+    def _map_relationships(
+        artifacts: list[ResearchArtifact], selected_evidence_ids: set[str],
+    ) -> tuple[list[SectionEvidenceRelationship], list[SectionEvidenceRelationship]]:
+        contradictions: list[SectionEvidenceRelationship] = []
+        gaps: list[SectionEvidenceRelationship] = []
+        for artifact in artifacts:
+            if not isinstance(artifact.payload, EvidenceMapPayload):
+                continue
+            for item in artifact.payload.contradictions:
+                evidence_ids = list(dict.fromkeys([*item.left.evidence_ids, *item.right.evidence_ids]))
+                if selected_evidence_ids.intersection(evidence_ids):
+                    contradictions.append(SectionEvidenceRelationship(
+                        relationship=NarrativeSupportRelationship.CONTRADICTION,
+                        topic=item.topic,
+                        evidence_ids=evidence_ids,
+                        left_summary=item.left.summary,
+                        right_summary=item.right.summary,
+                    ))
+            for item in artifact.payload.coverage_gaps:
+                gaps.append(SectionEvidenceRelationship(
+                    relationship=NarrativeSupportRelationship.GAP,
+                    topic=item.topic,
+                    reason=item.reason,
+                    required_evidence=item.required_evidence,
+                ))
+        return (
+            sorted(contradictions, key=lambda item: (item.topic, item.evidence_ids)),
+            sorted(gaps, key=lambda item: (item.topic, item.reason or "")),
+        )
+
+    @staticmethod
+    def _numeric_observations(
+        evidence: list[EvidenceItem],
+    ) -> tuple[list[AllowedNumericObservation], list[ForbiddenClaim]]:
+        observations: list[AllowedNumericObservation] = []
+        forbidden: list[ForbiddenClaim] = []
+        for item in evidence:
+            unit_matches = list(_NUMERIC_RE.finditer(item.quote_or_summary))
+            unit_match_starts = {match.start() for match in unit_matches}
+            for match in unit_matches:
+                context = item.quote_or_summary.strip()
+                if not _NUMERIC_CONTEXT_RE.search(context):
+                    forbidden.append(ForbiddenClaim(
+                        topic=match.group(0),
+                        reason="numeric observation lacks explicit reliable context",
+                        evidence_ids=[item.id],
+                    ))
+                    continue
+                observations.append(AllowedNumericObservation(
+                    value=match.group("value"),
+                    unit=match.group("unit"),
+                    context=context,
+                    evidence_ids=[item.id],
+                ))
+            for match in _BARE_NUMBER_RE.finditer(item.quote_or_summary):
+                if match.start() in unit_match_starts:
+                    continue
+                forbidden.append(ForbiddenClaim(
+                    topic=match.group(0),
+                    reason="numeric observation lacks an explicit reliable unit",
+                    evidence_ids=[item.id],
+                ))
+        return observations, forbidden
+
+    @staticmethod
+    def _fingerprint(**payload: object) -> str:
+        canonical = json.dumps(payload, default=lambda value: value.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
