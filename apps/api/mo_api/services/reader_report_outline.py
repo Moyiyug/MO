@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import Any
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
+from ..models.enums import ClaimLabel
 from ..models.reader_report import ReaderReportOutline
 from ..models.report_v3 import CANONICAL_SECTION_KEYS
 from ..models.research_artifact import ArtifactType, ResearchArtifact
@@ -56,12 +56,6 @@ def _tokens(value: str) -> set[str]:
 
 def _compact(value: str) -> str:
     return "".join(_TOKEN_RE.findall(value.lower()))
-
-
-def _artifact_text(artifact: Any) -> str:
-    if hasattr(artifact, "model_dump"):
-        return str(artifact.model_dump(mode="json"))
-    return str(artifact)
 
 
 class ReaderReportOutlineFinalizer:
@@ -177,13 +171,33 @@ class ReaderReportOutlineFinalizer:
     def _supported_topic_terms(
         context: ReportContext, artifacts: Iterable[ResearchArtifact]
     ) -> set[str]:
-        source_text = [context.task.goal, *context.task.repo_urls, *context.task.paper_urls]
-        source_text.extend(
-            f"{card.repo_name} {card.repo_url} {card.summary}" for card in context.repo_cards
-        )
-        source_text.extend(item.quote_or_summary for item in context.evidence_items)
-        source_text.extend(_artifact_text(artifact) for artifact in artifacts)
-        return _tokens(" ".join(source_text))
+        evidence_by_id = {
+            item.id: item
+            for item in context.evidence_items
+            if item.task_id == context.task.task_id
+        }
+        source_text = [
+            " ".join(
+                [
+                    item.quote_or_summary,
+                    item.source_uri,
+                    item.locator or "",
+                    item.source_type.value,
+                    item.material_type.value if item.material_type else "",
+                ]
+            )
+            for item in evidence_by_id.values()
+        ]
+        supported_terms = _tokens(" ".join(source_text))
+        for artifact in artifacts:
+            for claim in artifact.claims:
+                if (
+                    claim.label is not ClaimLabel.PENDING
+                    and claim.evidence_ids
+                    and set(claim.evidence_ids) <= evidence_by_id.keys()
+                ):
+                    supported_terms.update(_tokens(claim.claim))
+        return supported_terms
 
     @staticmethod
     def _topic_supported(topic: str, supported_terms: set[str]) -> bool:
@@ -206,16 +220,8 @@ class ReaderReportOutlineFinalizer:
         object_identifiers = {item for item in object_identifiers if len(item) >= 3}
         if not object_identifiers:
             return "RESEARCH_OBJECT_CONTEXT_INSUFFICIENT"
-        outline_text = " ".join(
-            [
-                outline.title,
-                outline.central_question,
-                outline.argument_thesis,
-                *outline.learning_objectives,
-                *(part for chapter in outline.chapter_plans for part in [chapter.purpose, *chapter.questions, *chapter.concepts]),
-            ]
-        )
-        if any(identifier in _compact(outline_text) for identifier in object_identifiers):
+        question = _compact(outline.central_question)
+        if any(identifier in question for identifier in object_identifiers):
             return None
         return "RESEARCH_OBJECT_MISMATCH"
 

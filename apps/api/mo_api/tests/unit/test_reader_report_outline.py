@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from mo_api.models.enums import ClaimLabel, OutputLanguage, TaskStatus
-from mo_api.models.evidence import ReportClaim
+from mo_api.models.enums import ClaimLabel, EvidenceStrength, OutputLanguage, SourceType, TaskStatus
+from mo_api.models.evidence import EvidenceItem, ReportClaim
 from mo_api.models.reader_report import ReaderReportChapterPlan, ReaderReportOutline
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, ReportConclusionStatus
 from mo_api.models.research_artifact import (
@@ -21,7 +21,7 @@ from mo_api.services.report_context import ReportContext
 NOW = datetime.now(timezone.utc)
 
 
-def _context() -> ReportContext:
+def _context(*, evidence_items: list[EvidenceItem] | None = None) -> ReportContext:
     return ReportContext(
         task=TaskResponse(
             task_id="task-1",
@@ -43,6 +43,7 @@ def _context() -> ReportContext:
                 summary="repo-a architecture",
             )
         ],
+        evidence_items=evidence_items or [],
     )
 
 
@@ -80,7 +81,13 @@ def _outline() -> ReaderReportOutline:
     )
 
 
-def _artifacts_with_claim(claim_id: str) -> dict[ArtifactType, ResearchArtifact]:
+def _artifacts_with_claim(
+    claim_id: str,
+    *,
+    claim: str = "Supported",
+    evidence_ids: list[str] | None = None,
+) -> dict[ArtifactType, ResearchArtifact]:
+    evidence_ids = evidence_ids or []
     return {
         ArtifactType.RESEARCH_BRIEF: ResearchArtifact(
             id="brief-1",
@@ -92,7 +99,14 @@ def _artifacts_with_claim(claim_id: str) -> dict[ArtifactType, ResearchArtifact]
                 objectives=[], scope=[], assumptions=[], constraints=[],
                 inclusion_criteria=[], exclusion_criteria=[], success_criteria=[], unknowns=[],
             ),
-            claims=[ReportClaim(id=claim_id, claim="Supported", label=ClaimLabel.PENDING)],
+            claims=[
+                ReportClaim(
+                    id=claim_id,
+                    claim=claim,
+                    label=ClaimLabel.FACT if evidence_ids else ClaimLabel.PENDING,
+                    evidence_ids=evidence_ids,
+                )
+            ],
             provenance=ArtifactProvenance(
                 builder_name="test", builder_version="1",
                 authoring_source=AuthoringSource.DETERMINISTIC_BUILDER,
@@ -145,6 +159,16 @@ def test_research_object_mismatch_is_blocking() -> None:
                 for item in _outline().chapter_plans
             ],
         }
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "RESEARCH_OBJECT_MISMATCH" in result.blocking_issue_codes
+
+
+def test_central_question_targeting_a_different_object_is_blocking() -> None:
+    outline = _outline().model_copy(
+        update={"central_question": "How does repo-b work and what trade-offs remain?"}
     )
 
     result = ReaderReportOutlineFinalizer().finalize(outline, _context())
@@ -206,6 +230,39 @@ def test_supported_evidence_topic_can_be_used_and_an_unmarked_topic_cannot() -> 
     result = ReaderReportOutlineFinalizer().finalize(outline, _context())
 
     assert "EVIDENCE_TOPIC_UNSUPPORTED" in result.blocking_issue_codes
+
+
+def test_topic_present_only_in_task_or_repo_metadata_is_not_evidence() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_evidence_topics = ["architecture"]
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "EVIDENCE_TOPIC_UNSUPPORTED" in result.blocking_issue_codes
+
+
+def test_evidence_linked_non_pending_claim_can_support_a_factual_topic() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_evidence_topics = ["bounded conclusion"]
+    evidence = EvidenceItem(
+        id="e1",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/docs",
+        quote_or_summary="The source describes the observed implementation.",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _context(evidence_items=[evidence]),
+        artifacts=_artifacts_with_claim(
+            "claim-1", claim="bounded conclusion", evidence_ids=["e1"]
+        ),
+    )
+
+    assert "EVIDENCE_TOPIC_UNSUPPORTED" not in result.blocking_issue_codes
 
 
 def test_choose_best_prefers_concise_complete_outline_to_long_invalid_outline() -> None:
