@@ -40,6 +40,12 @@ class ReportSnapshotStatus(str, Enum):
     CONFIRMED = "confirmed"
 
 
+class ReportConclusionStatus(str, Enum):
+    SUPPORTED = "supported"
+    CONDITIONAL = "conditional"
+    INSUFFICIENT = "insufficient"
+
+
 class ArtifactReference(BaseModel):
     artifact_type: ArtifactType
     artifact_id: str
@@ -81,6 +87,10 @@ class ReportSnapshot(BaseModel):
     created_at: datetime
     confirmed_at: datetime | None = None
     supersedes_id: str | None = None
+    conclusion_status: ReportConclusionStatus | None = None
+    reading_time_minutes: int | None = Field(default=None, ge=1)
+    narrative_workflow_version: str | None = None
+    reader_ready: bool = False
 
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":

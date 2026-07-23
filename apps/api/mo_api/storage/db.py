@@ -42,9 +42,34 @@ def get_engine() -> Engine:
     return create_engine(database_url, connect_args=connect_args)
 
 
+def upgrade_sqlite_report_snapshot_columns(engine: Engine) -> None:
+    """Add nullable reader-ready columns to an existing SQLite snapshot table."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    column_definitions = {
+        "conclusion_status": "TEXT",
+        "reading_time_minutes": "INTEGER",
+        "narrative_workflow_version": "TEXT",
+        "reader_ready": "BOOLEAN",
+    }
+    with engine.begin() as connection:
+        existing_columns = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info(report_snapshots)")
+        }
+        for name, column_type in column_definitions.items():
+            if name not in existing_columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE report_snapshots ADD COLUMN {name} {column_type}"
+                )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    upgrade_sqlite_report_snapshot_columns(engine)
 
 
 def get_session() -> Iterator[Session]:

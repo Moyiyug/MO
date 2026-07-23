@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from pydantic import ValidationError
+
+from mo_api.models.reader_report import (
+    NarrativeClaimAnchor,
+    NarrativeParagraph,
+    NarrativeSectionDraft,
+    ReaderReportChapterPlan,
+    ReaderReportOutline,
+    ReportConclusionStatus,
+)
+from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, ReportSnapshot
+
+
+@pytest.fixture
+def old_snapshot_json() -> dict:
+    return {
+        "id": "snapshot-old",
+        "task_id": "task-old",
+        "version": 1,
+        "schema_version": "1.0",
+        "report_template": "method_selection",
+        "artifact_references": [],
+        "sections": [],
+        "markdown": "# Historical report",
+        "status": "draft",
+        "provenance": {
+            "renderer_name": "v3",
+            "renderer_version": "1",
+            "source_fingerprint": "sha256:old",
+        },
+        "created_at": datetime.now(timezone.utc),
+    }
+
+
+def _chapter_plans() -> list[ReaderReportChapterPlan]:
+    return [
+        ReaderReportChapterPlan(
+            section_key=key,
+            purpose=f"teach {key}",
+            questions=[f"what is {key}?"],
+            concepts=["concept"],
+            allowed_artifact_types=[],
+            required_claim_ids=[],
+            required_evidence_topics=[],
+            planned_examples=[],
+            previous_connection=None,
+            next_connection=None,
+            forbidden_overclaims=[],
+            required_ideas=["mechanism", "trade-off"],
+        )
+        for key in CANONICAL_SECTION_KEYS
+    ]
+
+
+def test_outline_requires_each_canonical_section_exactly_once() -> None:
+    outline = ReaderReportOutline(
+        title="Reader report",
+        audience_level="undergraduate_and_graduate",
+        learning_objectives=["understand the mechanism"],
+        prerequisite_concepts=[],
+        core_terms=["mechanism"],
+        central_question="What can be concluded?",
+        argument_thesis="Evidence permits a bounded conclusion.",
+        chapter_plans=_chapter_plans(),
+        common_misconceptions=[],
+        expected_conclusion_status=ReportConclusionStatus.CONDITIONAL,
+        evidence_gap_summary=[],
+        language="en",
+    )
+
+    assert [item.section_key for item in outline.chapter_plans] == list(
+        CANONICAL_SECTION_KEYS
+    )
+
+
+def test_outline_rejects_missing_section() -> None:
+    with pytest.raises(ValidationError, match="canonical section"):
+        ReaderReportOutline(
+            title="Invalid",
+            audience_level="undergraduate_and_graduate",
+            learning_objectives=["learn"],
+            prerequisite_concepts=[],
+            core_terms=[],
+            central_question="Question",
+            argument_thesis="Thesis",
+            chapter_plans=[],
+            common_misconceptions=[],
+            expected_conclusion_status=ReportConclusionStatus.INSUFFICIENT,
+            evidence_gap_summary=["No direct evidence"],
+            language="en",
+        )
+
+
+def test_narrative_anchor_requires_pending_or_evidence() -> None:
+    with pytest.raises(ValidationError, match="evidence"):
+        NarrativeClaimAnchor(
+            paragraph_anchor="p1",
+            claim_id="claim-1",
+            evidence_ids=[],
+            label="fact",
+            relationship="support",
+            requires_user_review=False,
+        )
+
+
+def test_narrative_section_requires_unique_existing_paragraph_anchors() -> None:
+    with pytest.raises(ValidationError, match="paragraph"):
+        NarrativeSectionDraft(
+            section_key="conclusion",
+            title="Conclusion",
+            lead="Lead",
+            paragraphs=[
+                NarrativeParagraph(anchor="p1", text="First."),
+                NarrativeParagraph(anchor="p1", text="Second."),
+            ],
+            claim_anchors=[
+                NarrativeClaimAnchor(
+                    paragraph_anchor="missing",
+                    claim_id="pending-claim",
+                    evidence_ids=[],
+                    label="pending",
+                    relationship="gap",
+                    requires_user_review=True,
+                )
+            ],
+        )
+
+
+def test_old_snapshot_defaults_reader_metadata_to_none(old_snapshot_json: dict) -> None:
+    snapshot = ReportSnapshot.model_validate(old_snapshot_json)
+
+    assert snapshot.conclusion_status is None
+    assert snapshot.reading_time_minutes is None
+    assert snapshot.narrative_workflow_version is None
+    assert snapshot.reader_ready is False

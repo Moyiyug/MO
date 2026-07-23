@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, create_engine
 
 from mo_api.models.report_v3 import (
     ArtifactReference,
@@ -16,6 +16,8 @@ from mo_api.models.report_v3 import (
     ReportSnapshotProvenance,
     ReportSnapshotStatus,
 )
+from mo_api.models.reader_report import ReportConclusionStatus
+from mo_api.storage.db import upgrade_sqlite_report_snapshot_columns
 from mo_api.models.research_artifact import ArtifactType, AuthoringSource
 from mo_api.models.research_generation import GenerationOperationStatus, ResearchGenerationOperation
 from mo_api.storage.report_v3_repository import (
@@ -26,6 +28,7 @@ from mo_api.storage.report_v3_repository import (
     ResearchGenerationOperationRepository,
     SnapshotVersionConflict,
 )
+from mo_api.storage.tables import ReportSnapshotTable
 
 
 NOW = datetime.now(timezone.utc)
@@ -69,6 +72,77 @@ def test_snapshot_versions_append_and_reject_stale_base(engine):
         assert second.supersedes_id == first.id
         with pytest.raises(SnapshotVersionConflict):
             repo.create_next(_snapshot(), expected_base_version=1)
+
+
+def test_snapshot_reader_metadata_round_trips_with_legacy_rows(engine):
+    legacy = _snapshot("legacy-task")
+    with Session(engine) as session:
+        session.add(
+            ReportSnapshotTable(
+                id=legacy.id,
+                task_id=legacy.task_id,
+                version=legacy.version,
+                schema_version=legacy.schema_version,
+                report_template=legacy.report_template,
+                artifact_references=[],
+                sections=[],
+                markdown=legacy.markdown,
+                pending_warnings=[],
+                dependency_warnings=[],
+                status=legacy.status.value,
+                provenance=legacy.provenance.model_dump(mode="json"),
+                created_at=legacy.created_at,
+            )
+        )
+        session.commit()
+        restored_legacy = ReportSnapshotRepository(session).get_latest("legacy-task")
+
+        reader_ready = _snapshot("reader-task").model_copy(
+            update={
+                "conclusion_status": ReportConclusionStatus.CONDITIONAL,
+                "reading_time_minutes": 12,
+                "narrative_workflow_version": "reader-v1",
+                "reader_ready": True,
+            }
+        )
+        created = ReportSnapshotRepository(session).create_next(reader_ready)
+        session.commit()
+        restored_reader_ready = ReportSnapshotRepository(session).get_by_id(created.id)
+
+    assert restored_legacy is not None
+    assert restored_legacy.conclusion_status is None
+    assert restored_legacy.reading_time_minutes is None
+    assert restored_legacy.narrative_workflow_version is None
+    assert restored_legacy.reader_ready is False
+    assert restored_reader_ready is not None
+    assert restored_reader_ready.conclusion_status is ReportConclusionStatus.CONDITIONAL
+    assert restored_reader_ready.reading_time_minutes == 12
+    assert restored_reader_ready.narrative_workflow_version == "reader-v1"
+    assert restored_reader_ready.reader_ready is True
+
+
+def test_snapshot_column_upgrade_adds_only_missing_nullable_columns(tmp_path):
+    legacy_engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with legacy_engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE report_snapshots (id TEXT PRIMARY KEY, task_id TEXT NOT NULL)"
+        )
+
+    upgrade_sqlite_report_snapshot_columns(legacy_engine)
+    upgrade_sqlite_report_snapshot_columns(legacy_engine)
+
+    with legacy_engine.connect() as connection:
+        column_names = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info(report_snapshots)")
+        }
+
+    assert {
+        "conclusion_status",
+        "reading_time_minutes",
+        "narrative_workflow_version",
+        "reader_ready",
+    } <= column_names
 
 
 def test_quality_feedback_and_operation_round_trip_without_internal_commit(engine):

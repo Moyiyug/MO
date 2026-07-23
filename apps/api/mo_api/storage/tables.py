@@ -202,6 +202,10 @@ class ReportSnapshotTable(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow, index=True)
     confirmed_at: datetime | None = None
     supersedes_id: str | None = Field(default=None, index=True)
+    conclusion_status: str | None = Field(default=None)
+    reading_time_minutes: int | None = Field(default=None)
+    narrative_workflow_version: str | None = Field(default=None)
+    reader_ready: bool = Field(default=False)
 
 
 class ReportQualityEvaluationTable(SQLModel, table=True):

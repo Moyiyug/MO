@@ -48,6 +48,14 @@ def _snapshot_to_row(snapshot: ReportSnapshot) -> ReportSnapshotTable:
         quality_evaluation_id=snapshot.quality_evaluation_id,
         provenance=data["provenance"], created_at=snapshot.created_at,
         confirmed_at=snapshot.confirmed_at, supersedes_id=snapshot.supersedes_id,
+        conclusion_status=(
+            snapshot.conclusion_status.value
+            if snapshot.conclusion_status is not None
+            else None
+        ),
+        reading_time_minutes=snapshot.reading_time_minutes,
+        narrative_workflow_version=snapshot.narrative_workflow_version,
+        reader_ready=snapshot.reader_ready,
     )
 
 
@@ -62,6 +70,10 @@ def _row_to_snapshot(row: ReportSnapshotTable) -> ReportSnapshot:
             "quality_evaluation_id": row.quality_evaluation_id, "provenance": row.provenance,
             "created_at": row.created_at, "confirmed_at": row.confirmed_at,
             "supersedes_id": row.supersedes_id,
+            "conclusion_status": row.conclusion_status,
+            "reading_time_minutes": row.reading_time_minutes,
+            "narrative_workflow_version": row.narrative_workflow_version,
+            "reader_ready": bool(row.reader_ready),
         }
     )
 
