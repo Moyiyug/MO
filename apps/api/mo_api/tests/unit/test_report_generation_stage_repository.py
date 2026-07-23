@@ -10,9 +10,11 @@ from mo_api.models.report_generation_stage import (
     ReportGenerationStageResult,
     ReportGenerationStageStatus,
 )
-from mo_api.storage.report_v3_repository import ReportGenerationStageRepository
-from mo_api.storage.report_v3_repository import ReportGenerationStageAmbiguous
-from mo_api.storage.tables import ReportGenerationStageTable
+from mo_api.storage.report_v3_repository import (
+    ReportGenerationStageAmbiguous,
+    ReportGenerationStageRepository,
+)
+from mo_api.storage.tables import ReportGenerationStageTable, TaskTable
 
 
 NOW = datetime.now(timezone.utc)
@@ -153,3 +155,68 @@ def test_changed_prompt_or_section_input_fingerprint_creates_distinct_stage(engi
         "stage-2",
         "stage-3",
     }
+
+
+def test_claim_returns_completed_winner_after_unique_conflict_reread(
+    engine, monkeypatch
+):
+    with Session(engine) as winner_session:
+        winner_repo = ReportGenerationStageRepository(winner_session)
+        winner = winner_repo.claim(_stage(id="stage-winner", operation_key="op-winner"))
+        completed = winner_repo.complete(
+            winner.id,
+            structured_output={"title": "winner"},
+            output_fingerprint="sha256:winner",
+            completed_at=NOW,
+        )
+        winner_session.commit()
+
+    with Session(engine) as contender_session:
+        contender_repo = ReportGenerationStageRepository(contender_session)
+        find_row = contender_repo._find_row
+        first_lookup = True
+
+        def stale_once(**boundary):
+            nonlocal first_lookup
+            if first_lookup:
+                first_lookup = False
+                return None
+            return find_row(**boundary)
+
+        monkeypatch.setattr(contender_repo, "_find_row", stale_once)
+        claimed = contender_repo.claim(
+            _stage(id="stage-contender", operation_key="op-contender")
+        )
+
+    assert claimed == completed
+
+
+def test_duplicate_claim_conflict_preserves_uncommitted_outer_work(engine, monkeypatch):
+    with Session(engine) as winner_session:
+        ReportGenerationStageRepository(winner_session).claim(
+            _stage(id="stage-winner", operation_key="op-winner")
+        )
+        winner_session.commit()
+
+    with Session(engine) as contender_session:
+        contender_session.add(TaskTable(id="outer-task", goal="keep", status="PLANNING"))
+        contender_repo = ReportGenerationStageRepository(contender_session)
+        find_row = contender_repo._find_row
+        first_lookup = True
+
+        def stale_once(**boundary):
+            nonlocal first_lookup
+            if first_lookup:
+                first_lookup = False
+                return None
+            return find_row(**boundary)
+
+        monkeypatch.setattr(contender_repo, "_find_row", stale_once)
+        with pytest.raises(ReportGenerationStageAmbiguous):
+            contender_repo.claim(
+                _stage(id="stage-contender", operation_key="op-contender")
+            )
+        contender_session.commit()
+
+    with Session(engine) as verification_session:
+        assert verification_session.get(TaskTable, "outer-task") is not None

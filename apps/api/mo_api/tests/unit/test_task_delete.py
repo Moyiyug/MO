@@ -16,6 +16,7 @@ from mo_api.storage.tables import (
     RepoCardTable,
     ReportTable,
     ReportFeedbackTable,
+    ReportGenerationStageTable,
     ReportQualityEvaluationTable,
     ReportSnapshotTable,
     ReproducibilityTable,
@@ -143,6 +144,26 @@ def test_delete_task_removes_associated_storage(
                 input_fingerprint="sha256:test", status="running", started_at=now,
             )
         )
+        session.add(
+            ReportGenerationStageTable(
+                id="stage-delete",
+                operation_key="operation-delete",
+                task_id=task.task_id,
+                plan_version=1,
+                artifact_source_fingerprint="sha256:artifacts",
+                stage_name="section_narrative",
+                section_key="research_landscape",
+                input_fingerprint="sha256:input",
+                prompt_version="narrative-v1",
+                model_profile_id="research-writer",
+                status="completed",
+                attempt_number=1,
+                structured_output={"title": "outline"},
+                output_fingerprint="sha256:output",
+                created_at=now,
+                updated_at=now,
+            )
+        )
         session.commit()
 
         service.delete_task(task.task_id)
@@ -161,6 +182,7 @@ def test_delete_task_removes_associated_storage(
             ReportQualityEvaluationTable,
             ReportFeedbackTable,
             ResearchGenerationOperationTable,
+            ReportGenerationStageTable,
         ):
             assert _count_by_task(session, table_type, task.task_id) == 0
 

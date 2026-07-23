@@ -451,10 +451,24 @@ class ReportGenerationStageRepository:
             updated_at=stage.updated_at,
         )
         try:
-            self.session.add(row)
-            self.session.flush()
+            with self.session.begin_nested():
+                self.session.add(row)
+                self.session.flush()
         except IntegrityError as exc:
-            self.session.rollback()
+            existing = self._find_row(
+                task_id=stage.task_id,
+                plan_version=stage.plan_version,
+                artifact_source_fingerprint=stage.artifact_source_fingerprint,
+                stage_name=stage.stage_name,
+                section_key=stage.section_key,
+                input_fingerprint=stage.input_fingerprint,
+                prompt_version=stage.prompt_version,
+                model_profile_id=stage.model_profile_id,
+            )
+            if existing is not None:
+                result = _row_to_generation_stage(existing)
+                if result.status is ReportGenerationStageStatus.COMPLETED:
+                    return result
             raise ReportGenerationStageAmbiguous(stage.operation_key) from exc
         return _row_to_generation_stage(row)
 
