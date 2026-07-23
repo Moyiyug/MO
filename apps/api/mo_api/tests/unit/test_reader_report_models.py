@@ -96,6 +96,25 @@ def test_outline_rejects_missing_section() -> None:
         )
 
 
+def test_insufficient_outline_does_not_require_a_recommendation() -> None:
+    outline = ReaderReportOutline(
+        title="Inconclusive reader report",
+        audience_level="undergraduate_and_graduate",
+        learning_objectives=["identify the evidence gap"],
+        prerequisite_concepts=[],
+        core_terms=[],
+        central_question="What remains unknown?",
+        argument_thesis="Available evidence does not support a recommendation.",
+        chapter_plans=_chapter_plans(),
+        common_misconceptions=[],
+        expected_conclusion_status=ReportConclusionStatus.INSUFFICIENT,
+        evidence_gap_summary=["No direct comparison evidence is available."],
+        language="en",
+    )
+
+    assert outline.expected_conclusion_status is ReportConclusionStatus.INSUFFICIENT
+
+
 def test_narrative_anchor_requires_pending_or_evidence() -> None:
     with pytest.raises(ValidationError, match="evidence"):
         NarrativeClaimAnchor(
@@ -108,7 +127,7 @@ def test_narrative_anchor_requires_pending_or_evidence() -> None:
         )
 
 
-def test_narrative_section_requires_unique_existing_paragraph_anchors() -> None:
+def test_narrative_section_rejects_duplicate_paragraph_anchors() -> None:
     with pytest.raises(ValidationError, match="paragraph"):
         NarrativeSectionDraft(
             section_key="conclusion",
@@ -118,6 +137,16 @@ def test_narrative_section_requires_unique_existing_paragraph_anchors() -> None:
                 NarrativeParagraph(anchor="p1", text="First."),
                 NarrativeParagraph(anchor="p1", text="Second."),
             ],
+        )
+
+
+def test_narrative_section_rejects_dangling_claim_anchor() -> None:
+    with pytest.raises(ValidationError, match="paragraph"):
+        NarrativeSectionDraft(
+            section_key="conclusion",
+            title="Conclusion",
+            lead="Lead",
+            paragraphs=[NarrativeParagraph(anchor="p1", text="First.")],
             claim_anchors=[
                 NarrativeClaimAnchor(
                     paragraph_anchor="missing",
