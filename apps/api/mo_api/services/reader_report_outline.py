@@ -16,7 +16,14 @@ from .report_context import ReportContext
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+", re.IGNORECASE)
+_QUALIFIED_IDENTIFIER_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?![A-Za-z0-9_.-])"
+)
 _NON_SUBSTANTIVE_SECTIONS = {"conclusion", "limitations_and_references"}
+_GENERIC_IDENTIFIERS = {
+    "api", "app", "code", "data", "docs", "main", "master", "model", "paper",
+    "project", "repo", "repository", "research", "source", "study",
+}
 _STOP_TOKENS = {
     "a", "an", "and", "are", "at", "be", "by", "can", "does", "for", "from", "how",
     "in", "is", "it", "of", "on", "or", "should", "the", "to", "what", "with",
@@ -56,6 +63,29 @@ def _tokens(value: str) -> set[str]:
 
 def _compact(value: str) -> str:
     return "".join(_TOKEN_RE.findall(value.lower()))
+
+
+def _bounded_identifier_match(value: str, identifier: str) -> bool:
+    return bool(
+        re.search(
+            rf"(?<![A-Za-z0-9_.-]){re.escape(identifier)}(?![A-Za-z0-9_.-])",
+            value,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _identifier_is_specific(identifier: str) -> bool:
+    return len(identifier) >= 3 and identifier.lower() not in _GENERIC_IDENTIFIERS
+
+
+def _url_identifier_parts(url: str) -> tuple[str | None, str | None]:
+    parts = [part for part in urlparse(url).path.split("/") if part]
+    if not parts:
+        return None, None
+    name = parts[-1].removesuffix(".git").removesuffix(".pdf")
+    qualified = f"{parts[-2]}/{name}" if len(parts) >= 2 else None
+    return qualified, name
 
 
 class ReaderReportOutlineFinalizer:
@@ -123,9 +153,9 @@ class ReaderReportOutlineFinalizer:
         elif required_claim_ids - known_claim_ids:
             codes.append("REQUIRED_CLAIM_MISSING")
 
-        supported_topics = self._supported_topic_terms(context, artifact_values)
+        topic_support_sets = self._topic_support_term_sets(context, artifact_values)
         if any(
-            not self._topic_supported(topic, supported_topics)
+            not self._topic_supported(topic, topic_support_sets)
             and not self._topic_is_marked_gap(topic, outline.evidence_gap_summary)
             for chapter in chapters
             for topic in chapter.required_evidence_topics
@@ -168,41 +198,44 @@ class ReaderReportOutlineFinalizer:
         return all(terms & group for group in _IDEA_GROUPS.values())
 
     @staticmethod
-    def _supported_topic_terms(
+    def _topic_support_term_sets(
         context: ReportContext, artifacts: Iterable[ResearchArtifact]
-    ) -> set[str]:
+    ) -> list[set[str]]:
         evidence_by_id = {
             item.id: item
             for item in context.evidence_items
             if item.task_id == context.task.task_id
         }
-        source_text = [
-            " ".join(
-                [
-                    item.quote_or_summary,
-                    item.source_uri,
-                    item.locator or "",
-                    item.source_type.value,
-                    item.material_type.value if item.material_type else "",
-                ]
+        support_sets = [
+            _tokens(
+                " ".join(
+                    [
+                        item.quote_or_summary,
+                        item.source_uri,
+                        item.locator or "",
+                        item.source_type.value,
+                        item.material_type.value if item.material_type else "",
+                    ]
+                )
             )
             for item in evidence_by_id.values()
         ]
-        supported_terms = _tokens(" ".join(source_text))
         for artifact in artifacts:
+            if artifact.task_id != context.task.task_id:
+                continue
             for claim in artifact.claims:
                 if (
                     claim.label is not ClaimLabel.PENDING
                     and claim.evidence_ids
                     and set(claim.evidence_ids) <= evidence_by_id.keys()
                 ):
-                    supported_terms.update(_tokens(claim.claim))
-        return supported_terms
+                    support_sets.append(_tokens(claim.claim))
+        return support_sets
 
     @staticmethod
-    def _topic_supported(topic: str, supported_terms: set[str]) -> bool:
+    def _topic_supported(topic: str, support_sets: Iterable[set[str]]) -> bool:
         topic_terms = _tokens(topic)
-        return bool(topic_terms) and topic_terms <= supported_terms
+        return bool(topic_terms) and any(topic_terms <= terms for terms in support_sets)
 
     @staticmethod
     def _topic_is_marked_gap(topic: str, gaps: list[str]) -> bool:
@@ -211,17 +244,38 @@ class ReaderReportOutlineFinalizer:
 
     @staticmethod
     def _object_issue(outline: ReaderReportOutline, context: ReportContext) -> str | None:
-        object_identifiers: set[str] = set()
+        qualified_identifiers: set[str] = set()
+        fallback_identifiers: set[str] = set()
+        for url in [*(card.repo_url for card in context.repo_cards), *context.task.repo_urls]:
+            qualified, name = _url_identifier_parts(url)
+            if qualified and _identifier_is_specific(qualified):
+                qualified_identifiers.add(qualified)
+            if name and _identifier_is_specific(name):
+                fallback_identifiers.add(name)
         for card in context.repo_cards:
-            object_identifiers.add(_compact(card.repo_name))
-            object_identifiers.add(_compact(urlparse(card.repo_url).path.rsplit("/", 1)[-1]))
-        for url in [*context.task.repo_urls, *context.task.paper_urls]:
-            object_identifiers.add(_compact(urlparse(url).path.rsplit("/", 1)[-1].removesuffix(".pdf")))
-        object_identifiers = {item for item in object_identifiers if len(item) >= 3}
-        if not object_identifiers:
+            name = card.repo_name.removesuffix(".git")
+            if _identifier_is_specific(name):
+                fallback_identifiers.add(name)
+        for url in context.task.paper_urls:
+            qualified, name = _url_identifier_parts(url)
+            if qualified and _identifier_is_specific(qualified):
+                qualified_identifiers.add(qualified)
+            if name and _identifier_is_specific(name):
+                fallback_identifiers.add(name)
+        if not qualified_identifiers and not fallback_identifiers:
             return "RESEARCH_OBJECT_CONTEXT_INSUFFICIENT"
-        question = _compact(outline.central_question)
-        if any(identifier in question for identifier in object_identifiers):
+        question = outline.central_question
+        if any(
+            _bounded_identifier_match(question, identifier)
+            for identifier in qualified_identifiers
+        ):
+            return None
+        if qualified_identifiers and _QUALIFIED_IDENTIFIER_RE.search(question):
+            return "RESEARCH_OBJECT_MISMATCH"
+        if any(
+            _bounded_identifier_match(question, identifier)
+            for identifier in fallback_identifiers
+        ):
             return None
         return "RESEARCH_OBJECT_MISMATCH"
 

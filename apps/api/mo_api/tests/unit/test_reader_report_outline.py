@@ -265,6 +265,77 @@ def test_evidence_linked_non_pending_claim_can_support_a_factual_topic() -> None
     assert "EVIDENCE_TOPIC_UNSUPPORTED" not in result.blocking_issue_codes
 
 
+def test_topic_cannot_combine_terms_from_separate_evidence_items() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_evidence_topics = ["model accuracy"]
+    evidence_items = [
+        EvidenceItem(
+            id="e-model",
+            task_id="task-1",
+            source_type=SourceType.REPO_FILE,
+            source_uri="repo://repo-a/model",
+            quote_or_summary="model",
+            strength=EvidenceStrength.STRONG,
+            created_at=NOW,
+        ),
+        EvidenceItem(
+            id="e-accuracy",
+            task_id="task-1",
+            source_type=SourceType.REPO_FILE,
+            source_uri="repo://repo-a/metrics",
+            quote_or_summary="accuracy",
+            strength=EvidenceStrength.STRONG,
+            created_at=NOW,
+        ),
+    ]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline, _context(evidence_items=evidence_items)
+    )
+
+    assert "EVIDENCE_TOPIC_UNSUPPORTED" in result.blocking_issue_codes
+
+
+def test_single_evidence_item_can_cover_every_required_topic_term() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_evidence_topics = ["model accuracy"]
+    evidence = EvidenceItem(
+        id="e-model-accuracy",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/metrics",
+        quote_or_summary="model accuracy",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline, _context(evidence_items=[evidence])
+    )
+
+    assert "EVIDENCE_TOPIC_UNSUPPORTED" not in result.blocking_issue_codes
+
+
+def test_object_prefix_or_suffix_is_not_a_current_repository_match() -> None:
+    outline = _outline().model_copy(
+        update={"central_question": "How does repo-a-fork work?"}
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "RESEARCH_OBJECT_MISMATCH" in result.blocking_issue_codes
+
+
+def test_exact_bounded_repository_identifier_matches_central_question() -> None:
+    outline = _outline().model_copy(
+        update={"central_question": "How does example/repo-a, the baseline, work?"}
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "RESEARCH_OBJECT_MISMATCH" not in result.blocking_issue_codes
+
+
 def test_choose_best_prefers_concise_complete_outline_to_long_invalid_outline() -> None:
     concise_and_valid = _outline()
     long_but_invalid = _outline()
