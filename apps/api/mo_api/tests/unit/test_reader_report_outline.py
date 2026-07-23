@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from mo_api.models.enums import ClaimLabel, OutputLanguage, TaskStatus
+from mo_api.models.evidence import ReportClaim
+from mo_api.models.reader_report import ReaderReportChapterPlan, ReaderReportOutline
+from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, ReportConclusionStatus
+from mo_api.models.research_artifact import (
+    ArtifactProvenance,
+    ArtifactType,
+    AuthoringSource,
+    ResearchArtifact,
+    ResearchBriefPayload,
+)
+from mo_api.models.repo import RepoCard
+from mo_api.models.task import TaskPermissions, TaskResponse
+from mo_api.services.reader_report_outline import ReaderReportOutlineFinalizer
+from mo_api.services.report_context import ReportContext
+
+
+NOW = datetime.now(timezone.utc)
+
+
+def _context() -> ReportContext:
+    return ReportContext(
+        task=TaskResponse(
+            task_id="task-1",
+            goal="Study repo-a architecture and trade-offs",
+            status=TaskStatus.REPORT_DRAFT,
+            repo_urls=["https://github.com/example/repo-a"],
+            paper_urls=[],
+            output_language=OutputLanguage.EN,
+            permissions=TaskPermissions(),
+            created_at=NOW,
+            updated_at=NOW,
+        ),
+        repo_cards=[
+            RepoCard(
+                id="repo-card-a",
+                task_id="task-1",
+                repo_url="https://github.com/example/repo-a",
+                repo_name="repo-a",
+                summary="repo-a architecture",
+            )
+        ],
+    )
+
+
+def _outline() -> ReaderReportOutline:
+    return ReaderReportOutline(
+        title="Teaching repo-a architecture",
+        audience_level="undergraduate_and_graduate",
+        learning_objectives=[
+            "explain the repo-a mechanism",
+            "compare repo-a trade-offs",
+        ],
+        prerequisite_concepts=["architecture"],
+        core_terms=["mechanism", "trade-off", "uncertainty"],
+        central_question="How does repo-a work and what trade-offs remain?",
+        argument_thesis="The repo-a evidence supports a bounded architectural explanation.",
+        chapter_plans=[
+            ReaderReportChapterPlan(
+                section_key=key,
+                purpose=f"Teach the repo-a {key} mechanism",
+                questions=[f"How does repo-a handle {key} trade-offs?"],
+                concepts=["repo-a mechanism", "trade-off", "uncertainty"],
+                allowed_artifact_types=[],
+                required_claim_ids=[],
+                required_evidence_topics=[],
+                planned_examples=[],
+                forbidden_overclaims=[],
+                required_ideas=["mechanism", "trade-off", "uncertainty"],
+            )
+            for key in CANONICAL_SECTION_KEYS
+        ],
+        common_misconceptions=[],
+        expected_conclusion_status=ReportConclusionStatus.CONDITIONAL,
+        evidence_gap_summary=[],
+        language="en",
+    )
+
+
+def _artifacts_with_claim(claim_id: str) -> dict[ArtifactType, ResearchArtifact]:
+    return {
+        ArtifactType.RESEARCH_BRIEF: ResearchArtifact(
+            id="brief-1",
+            task_id="task-1",
+            artifact_type=ArtifactType.RESEARCH_BRIEF,
+            version=1,
+            payload=ResearchBriefPayload(
+                research_question="How does repo-a work?",
+                objectives=[], scope=[], assumptions=[], constraints=[],
+                inclusion_criteria=[], exclusion_criteria=[], success_criteria=[], unknowns=[],
+            ),
+            claims=[ReportClaim(id=claim_id, claim="Supported", label=ClaimLabel.PENDING)],
+            provenance=ArtifactProvenance(
+                builder_name="test", builder_version="1",
+                authoring_source=AuthoringSource.DETERMINISTIC_BUILDER,
+                source_fingerprint="sha256:test", generation_reason="test",
+            ),
+            created_at=NOW,
+        )
+    }
+
+
+def test_finalizes_a_complete_teaching_outline() -> None:
+    result = ReaderReportOutlineFinalizer().finalize(_outline(), _context())
+
+    assert result.outline.language == "en"
+    assert result.retry_required is False
+    assert result.blocking_issue_codes == []
+
+
+def test_duplicate_learning_objective_requires_retry() -> None:
+    outline = _outline()
+    outline.learning_objectives.append(outline.learning_objectives[0])
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "LEARNING_OBJECTIVE_DUPLICATE" in result.blocking_issue_codes
+
+
+def test_uncovered_learning_objective_requires_retry() -> None:
+    outline = _outline()
+    outline.learning_objectives.append("evaluate cryptographic security")
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "LEARNING_OBJECTIVE_UNCOVERED" in result.blocking_issue_codes
+
+
+def test_research_object_mismatch_is_blocking() -> None:
+    outline = ReaderReportOutline.model_validate(
+        _outline().model_dump(mode="json") | {
+            "title": "Teaching repo-b architecture",
+            "learning_objectives": ["explain the repo-b mechanism", "compare repo-b trade-offs"],
+            "central_question": "How does repo-b work and what trade-offs remain?",
+            "argument_thesis": "The repo-b evidence supports a bounded explanation.",
+            "chapter_plans": [
+                item.model_dump(mode="json") | {
+                    "purpose": item.purpose.replace("repo-a", "repo-b"),
+                    "questions": [question.replace("repo-a", "repo-b") for question in item.questions],
+                    "concepts": [concept.replace("repo-a", "repo-b") for concept in item.concepts],
+                }
+                for item in _outline().chapter_plans
+            ],
+        }
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "RESEARCH_OBJECT_MISMATCH" in result.blocking_issue_codes
+
+
+def test_weak_research_object_context_requires_retry_instead_of_guessing() -> None:
+    context = _context().model_copy(
+        update={"repo_cards": [], "task": _context().task.model_copy(update={"repo_urls": []})}
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(_outline(), context)
+
+    assert "RESEARCH_OBJECT_CONTEXT_INSUFFICIENT" in result.blocking_issue_codes
+
+
+def test_shallow_chapter_requires_required_ideas() -> None:
+    outline = _outline()
+    outline.chapter_plans[2].required_ideas = ["overview"]
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "CHAPTER_REQUIRED_IDEA_MISSING" in result.blocking_issue_codes
+
+
+def test_wrong_language_requires_retry() -> None:
+    outline = _outline().model_copy(update={"language": "zh"})
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "OUTLINE_LANGUAGE_MISMATCH" in result.blocking_issue_codes
+
+
+def test_required_claim_id_without_artifact_set_requires_retry() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_claim_ids = ["missing-claim"]
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "REQUIRED_CLAIM_CONTEXT_MISSING" in result.blocking_issue_codes
+
+
+def test_unknown_required_claim_id_is_rejected_against_explicit_artifact_set() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_claim_ids = ["missing-claim"]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline, _context(), artifacts=_artifacts_with_claim("claim-1")
+    )
+
+    assert "REQUIRED_CLAIM_MISSING" in result.blocking_issue_codes
+
+
+def test_supported_evidence_topic_can_be_used_and_an_unmarked_topic_cannot() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_evidence_topics = ["architecture", "unsupported topic"]
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert "EVIDENCE_TOPIC_UNSUPPORTED" in result.blocking_issue_codes
+
+
+def test_choose_best_prefers_concise_complete_outline_to_long_invalid_outline() -> None:
+    concise_and_valid = _outline()
+    long_but_invalid = _outline()
+    long_but_invalid.chapter_plans[1].required_claim_ids = ["missing-claim"]
+    long_but_invalid.chapter_plans[1].planned_examples = ["extra detail"] * 100
+
+    result = ReaderReportOutlineFinalizer().choose_best(
+        [long_but_invalid, concise_and_valid], _context()
+    )
+
+    assert result.outline == concise_and_valid
+    assert result.retry_required is False
+
+
+def test_known_required_claim_id_is_resolved_from_current_artifacts() -> None:
+    outline = _outline()
+    outline.chapter_plans[1].required_claim_ids = ["claim-1"]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline, _context(), artifacts=_artifacts_with_claim("claim-1")
+    )
+
+    assert "REQUIRED_CLAIM_MISSING" not in result.blocking_issue_codes
