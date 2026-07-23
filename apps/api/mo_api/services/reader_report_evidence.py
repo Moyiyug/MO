@@ -129,7 +129,15 @@ class SectionEvidencePacketBuilder:
             )
             for index, item in enumerate(selected, start=1)
         ]
-        contradiction, gaps = self._map_relationships(allowed_artifacts, set(item.id for item in selected))
+        contradiction, gaps, relationship_forbidden = self._map_relationships(
+            artifacts=allowed_artifacts,
+            evidence_by_id=evidence_by_id,
+            selected_evidence_ids=set(item.id for item in selected),
+            chapter_plan=chapter_plan,
+            claims_by_id=claims_by_id,
+            selected_evidence=selected,
+        )
+        forbidden.extend(relationship_forbidden)
         numeric, numeric_forbidden = self._numeric_observations(selected)
         forbidden.extend(numeric_forbidden)
         provenance = [
@@ -204,45 +212,92 @@ class SectionEvidencePacketBuilder:
 
     @staticmethod
     def _topic_matches(topic: str, item: EvidenceItem) -> bool:
-        topic_terms = _tokens(topic)
-        item_terms = _tokens(" ".join([
+        return SectionEvidencePacketBuilder._record_supports_topic(
+            topic,
+            " ".join([
             item.quote_or_summary,
             item.source_uri,
             item.locator or "",
             item.source_type.value,
             item.material_type.value if item.material_type else "",
-        ]))
-        return bool(topic_terms) and topic_terms <= item_terms
+            ]),
+        )
+
+    @staticmethod
+    def _record_supports_topic(topic: str, record: str) -> bool:
+        topic_terms = _tokens(topic)
+        return bool(topic_terms) and topic_terms <= _tokens(record)
 
     @staticmethod
     def _map_relationships(
-        artifacts: list[ResearchArtifact], selected_evidence_ids: set[str],
-    ) -> tuple[list[SectionEvidenceRelationship], list[SectionEvidenceRelationship]]:
+        *,
+        artifacts: list[ResearchArtifact],
+        evidence_by_id: Mapping[str, EvidenceItem],
+        selected_evidence_ids: set[str],
+        chapter_plan: ReaderReportChapterPlan,
+        claims_by_id: Mapping[str, ReportClaim],
+        selected_evidence: list[EvidenceItem],
+    ) -> tuple[
+        list[SectionEvidenceRelationship],
+        list[SectionEvidenceRelationship],
+        list[ForbiddenClaim],
+    ]:
         contradictions: list[SectionEvidenceRelationship] = []
         gaps: list[SectionEvidenceRelationship] = []
+        forbidden: list[ForbiddenClaim] = []
+        chapter_records = [
+            *chapter_plan.required_evidence_topics,
+            *chapter_plan.required_claim_ids,
+            *chapter_plan.concepts,
+            *chapter_plan.questions,
+            *(claims_by_id[claim_id].claim for claim_id in chapter_plan.required_claim_ids if claim_id in claims_by_id),
+            *(
+                " ".join([
+                    item.quote_or_summary,
+                    item.source_uri,
+                    item.locator or "",
+                    item.source_type.value,
+                    item.material_type.value if item.material_type else "",
+                ])
+                for item in selected_evidence
+            ),
+        ]
         for artifact in artifacts:
             if not isinstance(artifact.payload, EvidenceMapPayload):
                 continue
             for item in artifact.payload.contradictions:
                 evidence_ids = list(dict.fromkeys([*item.left.evidence_ids, *item.right.evidence_ids]))
-                if selected_evidence_ids.intersection(evidence_ids):
-                    contradictions.append(SectionEvidenceRelationship(
-                        relationship=NarrativeSupportRelationship.CONTRADICTION,
+                if not (
+                    set(evidence_ids) <= evidence_by_id.keys()
+                    and set(evidence_ids) <= selected_evidence_ids
+                ):
+                    forbidden.append(ForbiddenClaim(
                         topic=item.topic,
-                        evidence_ids=evidence_ids,
-                        left_summary=item.left.summary,
-                        right_summary=item.right.summary,
+                        reason="contradiction relationship evidence is unusable for this chapter",
                     ))
-            for item in artifact.payload.coverage_gaps:
-                gaps.append(SectionEvidenceRelationship(
-                    relationship=NarrativeSupportRelationship.GAP,
+                    continue
+                contradictions.append(SectionEvidenceRelationship(
+                    relationship=NarrativeSupportRelationship.CONTRADICTION,
                     topic=item.topic,
-                    reason=item.reason,
-                    required_evidence=item.required_evidence,
+                    evidence_ids=evidence_ids,
+                    left_summary=item.left.summary,
+                    right_summary=item.right.summary,
                 ))
+            for item in artifact.payload.coverage_gaps:
+                if any(
+                    SectionEvidencePacketBuilder._record_supports_topic(item.topic, record)
+                    for record in chapter_records
+                ):
+                    gaps.append(SectionEvidenceRelationship(
+                        relationship=NarrativeSupportRelationship.GAP,
+                        topic=item.topic,
+                        reason=item.reason,
+                        required_evidence=item.required_evidence,
+                    ))
         return (
             sorted(contradictions, key=lambda item: (item.topic, item.evidence_ids)),
             sorted(gaps, key=lambda item: (item.topic, item.reason or "")),
+            sorted(forbidden, key=lambda item: (item.topic or "", item.reason, item.claim_id or "")),
         )
 
     @staticmethod

@@ -149,7 +149,7 @@ def test_builds_scoped_packet_with_short_refs_relationships_and_forbidden_claims
     assert packet.forbidden_claims
     assert {item.claim_id for item in packet.support_relationships} == {"claim-supported"}
     assert [item.topic for item in packet.contradiction_relationships] == ["architecture trade-off"]
-    assert [item.topic for item in packet.gap_relationships] == ["runtime cost"]
+    assert packet.gap_relationships == []
     assert all(item.evidence_id != "e-other-task" for item in packet.evidence)
 
 
@@ -239,3 +239,77 @@ def test_forbids_a_numeric_claim_without_a_reliable_unit() -> None:
 
     assert packet.allowed_numeric_observations == []
     assert any(item.topic == "42" for item in packet.forbidden_claims)
+
+
+def test_omits_a_contradiction_when_the_opposite_side_has_unresolved_evidence() -> None:
+    evidence = _fixture_evidence()
+    artifacts = _artifacts()
+    artifacts[ArtifactType.RESEARCH_BRIEF].claims = [
+        artifacts[ArtifactType.RESEARCH_BRIEF].claims[0]
+    ]
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    assert isinstance(evidence_map, EvidenceMapPayload)
+    evidence_map.contradictions[0].right.evidence_ids = ["missing-opposite-side"]
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=_chapter(),
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=artifacts,
+        evidence_items=[evidence[0], evidence[1]],
+    )
+
+    assert packet.contradiction_relationships == []
+    warnings = [item for item in packet.forbidden_claims if item.topic == "architecture trade-off"]
+    assert [item.reason for item in warnings] == [
+        "contradiction relationship evidence is unusable for this chapter"
+    ]
+    assert warnings[0].evidence_ids == []
+    assert "missing-opposite-side" not in json.dumps(packet.model_dump(mode="json"))
+
+
+def test_omits_a_contradiction_when_the_opposite_side_belongs_to_another_task() -> None:
+    evidence = _fixture_evidence()
+    artifacts = _artifacts()
+    artifacts[ArtifactType.RESEARCH_BRIEF].claims = [
+        artifacts[ArtifactType.RESEARCH_BRIEF].claims[0]
+    ]
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    assert isinstance(evidence_map, EvidenceMapPayload)
+    evidence_map.contradictions[0].right.evidence_ids = ["e-other-task"]
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=_chapter(),
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=artifacts,
+        evidence_items=[evidence[0], evidence[1], evidence[3]],
+    )
+
+    assert packet.contradiction_relationships == []
+    assert "e-other-task" not in json.dumps(packet.model_dump(mode="json"))
+
+
+def test_includes_only_chapter_relevant_coverage_gaps() -> None:
+    evidence = _fixture_evidence()
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    assert isinstance(evidence_map, EvidenceMapPayload)
+    evidence_map.coverage_gaps.append(CoverageGap(
+        topic="architecture mechanism",
+        reason="The mechanism still needs a direct source.",
+        required_evidence=["design document"],
+    ))
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=_chapter(),
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=artifacts,
+        evidence_items=[evidence[0], evidence[1]],
+    )
+
+    assert [item.topic for item in packet.gap_relationships] == ["architecture mechanism"]
