@@ -63,6 +63,10 @@ class ReaderReportStageError(RuntimeError):
         super().__init__(sanitize_generation_error_summary(summary))
 
 
+class _DuplicateJsonKeyError(ValueError):
+    """Raised when strict JSON parsing encounters an ambiguous object."""
+
+
 class SectionWriteBatchResult(BaseModel):
     completed: dict[CanonicalSectionKey, NarrativeSectionDraft]
     failed: dict[CanonicalSectionKey, str]
@@ -101,6 +105,19 @@ def _resolved_request(
 def _normalize_json_text(raw: str) -> str:
     fenced = _FENCED_JSON.fullmatch(raw)
     return fenced.group("body").strip() if fenced else raw.strip()
+
+
+def _reject_duplicate_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    parsed: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in parsed:
+            raise _DuplicateJsonKeyError("duplicate JSON object key")
+        parsed[key] = value
+    return parsed
+
+
+def _load_json_strict(raw: str) -> Any:
+    return json.loads(raw, object_pairs_hook=_reject_duplicate_object_pairs)
 
 
 def _normalize_trailing_comma_json(raw: str) -> Any | None:
@@ -143,8 +160,8 @@ def _normalize_trailing_comma_json(raw: str) -> Any | None:
     if in_string or not changed:
         return None
     try:
-        return json.loads("".join(normalized))
-    except (json.JSONDecodeError, TypeError, ValueError):
+        return _load_json_strict("".join(normalized))
+    except (json.JSONDecodeError, _DuplicateJsonKeyError, TypeError):
         return None
 
 
@@ -199,7 +216,7 @@ class _ReaderReportStageClient:
     def _resolve_profile(self, logical_route: str) -> ModelProfile:
         try:
             profile_id = self._gateway.store.default_routes.get(logical_route)
-        except ModelConfigError:
+        except Exception:
             raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
         if not profile_id:
             raise ModelConfigError(
@@ -208,14 +225,20 @@ class _ReaderReportStageClient:
             )
         try:
             profile = self._gateway.store.by_id(profile_id)
-        except ModelConfigError:
+        except Exception:
             raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
         if profile is None:
             raise ModelConfigError(
                 f"reader-report logical route '{logical_route}' references an unknown "
                 "profile; update model_profiles.json"
             )
-        if not profile.capabilities.text or not profile.capabilities.json_mode:
+        try:
+            supports_required_output = (
+                profile.capabilities.text and profile.capabilities.json_mode
+            )
+        except Exception:
+            raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
+        if not supports_required_output:
             raise ModelConfigError(
                 f"reader-report logical route '{logical_route}' requires a profile "
                 "with text and json_mode capabilities; update model_profiles.json"
@@ -247,7 +270,12 @@ class _ReaderReportStageClient:
 
         normalized = _normalize_json_text(raw)
         try:
-            payload = json.loads(normalized)
+            payload = _load_json_strict(normalized)
+        except _DuplicateJsonKeyError:
+            raise ReaderReportStageError(
+                "Reader-report output contains duplicate JSON object keys; retry the "
+                "stage."
+            ) from None
         except json.JSONDecodeError:
             payload = await self._repair_json_syntax(
                 profile=selected_profile,
@@ -295,7 +323,12 @@ class _ReaderReportStageClient:
             ) from None
 
         try:
-            repaired = json.loads(_normalize_json_text(repaired_raw))
+            repaired = _load_json_strict(_normalize_json_text(repaired_raw))
+        except _DuplicateJsonKeyError:
+            raise ReaderReportStageError(
+                "Reader-report syntax repair contains duplicate JSON object keys and "
+                "was rejected; retry the stage."
+            ) from None
         except json.JSONDecodeError:
             raise ReaderReportStageError(
                 "Reader-report stage did not return valid JSON after one syntax-only "
@@ -358,7 +391,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                 return key, draft, None
             except asyncio.CancelledError:
                 raise
-            except ReaderReportStageError as exc:
+            except (ModelConfigError, ReaderReportStageError) as exc:
                 return key, None, sanitize_generation_error_summary(str(exc))
             except Exception:
                 return (
@@ -375,7 +408,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             for key in expected_keys
             if key in packets
         ]
-        outcomes = await asyncio.gather(*tasks)
+        try:
+            outcomes = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         outcome_by_key = {key: (draft, error) for key, draft, error in outcomes}
 
         completed: dict[CanonicalSectionKey, NarrativeSectionDraft] = {}
@@ -422,15 +462,7 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
         outline: ReaderReportOutline,
         drafts: list[NarrativeSectionDraft],
     ) -> GlobalEditResult:
-        request = self._build_request(
-            lambda: build_editor_messages(outline, drafts),
-            prompt_name="editor",
-        )
-        result = await self._complete_structured(request, GlobalEditResult)
         expected_keys = [draft.section_key for draft in drafts]
-        actual_keys = [
-            draft.section_key for draft in result.edited_section_drafts
-        ]
         canonical_input_order = [
             key for key in CANONICAL_SECTION_KEYS if key in expected_keys
         ]
@@ -438,7 +470,22 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
             not expected_keys
             or expected_keys != canonical_input_order
             or len(expected_keys) != len(set(expected_keys))
-            or actual_keys != expected_keys
+        ):
+            raise ReaderReportStageError(
+                "Reader-report editor input did not provide a nonempty unique "
+                "canonical section set; correct the input before retrying."
+            )
+
+        request = self._build_request(
+            lambda: build_editor_messages(outline, drafts),
+            prompt_name="editor",
+        )
+        result = await self._complete_structured(request, GlobalEditResult)
+        actual_keys = [
+            draft.section_key for draft in result.edited_section_drafts
+        ]
+        if (
+            actual_keys != expected_keys
             or len(actual_keys) != len(set(actual_keys))
         ):
             raise ReaderReportStageError(
