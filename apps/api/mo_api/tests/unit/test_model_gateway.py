@@ -100,6 +100,22 @@ def test_load_profiles_parses_json(profiles_file: Path) -> None:
     assert config.default_routes["vision"] == "kimi-vision"
 
 
+def test_reader_report_logical_routes_resolve_to_configured_profiles() -> None:
+    profiles_path = Path(__file__).resolve().parents[3] / "model_profiles.json"
+    store = ProfileStore(load_profiles(profiles_path))
+    routes = store.default_routes
+
+    for route in (
+        "report_outline",
+        "report_section",
+        "report_grounding",
+        "report_pedagogy",
+        "report_editor",
+    ):
+        profile_id = routes[route]
+        assert store.by_id(profile_id) is not None
+
+
 def test_select_reasoning_uses_default_route(gateway: ModelGateway) -> None:
     profile = gateway.select(need_reasoning=True)
     assert profile.id == "deepseek-reasoning"
