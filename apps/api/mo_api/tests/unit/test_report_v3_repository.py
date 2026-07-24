@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlmodel import Session, create_engine
+from sqlmodel import SQLModel, Session, create_engine
 
+from mo_api.models.enums import OutputLanguage
 from mo_api.models.report_v3 import (
     ArtifactReference,
     QualityDimension,
@@ -103,6 +104,7 @@ def test_snapshot_reader_metadata_round_trips_with_legacy_rows(engine):
                 "reading_time_minutes": 12,
                 "narrative_workflow_version": "reader-v1",
                 "reader_ready": True,
+                "output_language": OutputLanguage.EN,
             }
         )
         created = ReportSnapshotRepository(session).create_next(reader_ready)
@@ -119,6 +121,7 @@ def test_snapshot_reader_metadata_round_trips_with_legacy_rows(engine):
     assert restored_reader_ready.reading_time_minutes == 12
     assert restored_reader_ready.narrative_workflow_version == "reader-v1"
     assert restored_reader_ready.reader_ready is True
+    assert restored_reader_ready.output_language.value == "en"
 
 
 def test_snapshot_column_upgrade_adds_only_missing_nullable_columns(tmp_path):
@@ -142,7 +145,31 @@ def test_snapshot_column_upgrade_adds_only_missing_nullable_columns(tmp_path):
         "reading_time_minutes",
         "narrative_workflow_version",
         "reader_ready",
+        "output_language",
     } <= column_names
+
+
+def test_snapshot_output_language_survives_repository_restart(tmp_path):
+    database_path = tmp_path / "snapshot-restart.db"
+    database_url = f"sqlite:///{database_path}"
+    first_engine = create_engine(database_url)
+    SQLModel.metadata.create_all(first_engine)
+    snapshot = _snapshot("restart-task").model_copy(
+        update={"output_language": OutputLanguage.ZH}
+    )
+
+    with Session(first_engine) as session:
+        created = ReportSnapshotRepository(session).create_next(snapshot)
+        session.commit()
+    first_engine.dispose()
+
+    second_engine = create_engine(database_url)
+    with Session(second_engine) as session:
+        restored = ReportSnapshotRepository(session).get_by_id(created.id)
+    second_engine.dispose()
+
+    assert restored is not None
+    assert restored.output_language.value == "zh"
 
 
 def test_quality_feedback_and_operation_round_trip_without_internal_commit(engine):

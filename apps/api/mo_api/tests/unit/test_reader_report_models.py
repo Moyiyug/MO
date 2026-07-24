@@ -11,6 +11,8 @@ from mo_api.models.reader_report import (
     GroundingReviewIssue,
     NarrativeClaimAnchor,
     NarrativeParagraph,
+    NarrativeSentence,
+    NarrativeSentenceLocation,
     NarrativeSectionDraft,
     PedagogyReview,
     PedagogyReviewIssue,
@@ -20,6 +22,7 @@ from mo_api.models.reader_report import (
     ReviewSeverity,
 )
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, ReportSnapshot
+from mo_api.models.research_artifact import CoverageGap, DecisionTrigger, Recommendation
 
 
 @pytest.fixture
@@ -249,3 +252,105 @@ def test_old_snapshot_defaults_reader_metadata_to_none(old_snapshot_json: dict) 
     assert snapshot.reading_time_minutes is None
     assert snapshot.narrative_workflow_version is None
     assert snapshot.reader_ready is False
+
+
+def test_narrative_contract_can_locate_and_type_every_report_owned_sentence() -> None:
+    title_location = NarrativeSentenceLocation(field="title", sentence_index=0)
+    list_location = NarrativeSentenceLocation(
+        field="project_implication",
+        item_index=0,
+        sentence_index=0,
+    )
+    draft = NarrativeSectionDraft(
+        section_key="conclusion",
+        title="Method A is supported.",
+        lead="This conclusion is bounded.",
+        paragraphs=[],
+        project_implications=["Use Method A for the approved scope."],
+        sentence_annotations=[
+            NarrativeSentence(
+                location=title_location,
+                text="Method A is supported.",
+                kind="claim",
+            ),
+            NarrativeSentence(
+                location=list_location,
+                text="Use Method A for the approved scope.",
+                kind="claim",
+            ),
+        ],
+    )
+
+    assert draft.sentence_annotations[0].location == title_location
+    assert draft.sentence_annotations[1].location == list_location
+
+
+def test_claim_anchor_supports_exact_typed_location_and_content_binding() -> None:
+    location = NarrativeSentenceLocation(
+        field="paragraph",
+        paragraph_anchor="p1",
+        sentence_index=0,
+    )
+    anchor = NarrativeClaimAnchor(
+        location=location,
+        paragraph_anchor="p1",
+        sentence_index=0,
+        sentence_content_hash="sha256:" + "a" * 64,
+        section_draft_fingerprint="sha256:" + "b" * 64,
+        claim_id="claim-1",
+        evidence_ids=["e1"],
+        label="fact",
+        relationship="support",
+    )
+
+    assert anchor.location == location
+    assert anchor.sentence_content_hash.endswith("a" * 64)
+    assert anchor.section_draft_fingerprint.endswith("b" * 64)
+
+
+def test_grounding_review_binds_the_exact_reviewed_draft() -> None:
+    review = GroundingReview(
+        review_stage="post_edit",
+        status="pass",
+        summary="The exact edited draft is grounded.",
+        draft_fingerprint="sha256:" + "c" * 64,
+        reviewed_sentence_hashes=["sha256:" + "d" * 64],
+    )
+
+    assert review.draft_fingerprint.endswith("c" * 64)
+    assert review.reviewed_sentence_hashes == ["sha256:" + "d" * 64]
+
+
+def test_decision_controlling_gap_requires_affected_claim_ids() -> None:
+    with pytest.raises(ValidationError, match="affected_claim_ids"):
+        CoverageGap(
+            topic="runtime cost",
+            reason="No benchmark",
+            required_evidence=["run log"],
+            controls_decision=True,
+        )
+
+    legacy = CoverageGap(topic="runtime cost", reason="No benchmark")
+    assert legacy.controls_decision is None
+
+
+def test_recommendation_condition_uses_typed_decision_trigger_relationship() -> None:
+    recommendation = Recommendation(
+        id="recommendation-a",
+        scenario="Approved scope",
+        recommendation="Use method A conditionally.",
+        rationale="Evidence supports the bounded path.",
+        evidence_ids=["e1"],
+        condition_trigger_ids=["trigger-a"],
+    )
+    trigger = DecisionTrigger(
+        id="trigger-a",
+        condition="Runtime exceeds the approved budget",
+        action="Use method B",
+        recommendation_ids=["recommendation-a"],
+        evidence_ids=["e1"],
+        relationship="condition_for",
+    )
+
+    assert recommendation.condition_trigger_ids == ["trigger-a"]
+    assert trigger.relationship == "condition_for"

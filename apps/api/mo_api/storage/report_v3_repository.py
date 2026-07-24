@@ -66,6 +66,7 @@ def _snapshot_to_row(snapshot: ReportSnapshot) -> ReportSnapshotTable:
         reading_time_minutes=snapshot.reading_time_minutes,
         narrative_workflow_version=snapshot.narrative_workflow_version,
         reader_ready=snapshot.reader_ready,
+        output_language=data["output_language"],
     )
 
 
@@ -84,6 +85,7 @@ def _row_to_snapshot(row: ReportSnapshotTable) -> ReportSnapshot:
             "reading_time_minutes": row.reading_time_minutes,
             "narrative_workflow_version": row.narrative_workflow_version,
             "reader_ready": bool(row.reader_ready),
+            "output_language": row.output_language,
         }
     )
 

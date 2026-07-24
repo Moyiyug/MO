@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -11,7 +12,12 @@ from ..models.enums import ClaimLabel, OutputLanguage, SourceType
 from ..models.evidence import EvidenceItem, ReportClaim
 from ..models.reader_report import (
     GroundingReview,
+    GroundingReviewIssue,
+    NarrativeSentenceField,
+    NarrativeSentenceKind,
+    NarrativeSentenceLocation,
     NarrativeSectionDraft,
+    NumericObservationContext,
     PedagogyReview,
     ReaderReportOutline,
     ReviewSeverity,
@@ -27,23 +33,21 @@ from ..models.research_artifact import (
     ArtifactType,
     DecisionMemoPayload,
     EvidenceMapPayload,
+    ResearchBriefPayload,
     ResearchArtifact,
 )
 from .artifact_validation import ValidationIssue
-from .reader_report_evidence import SectionEvidencePacketBuilder
+from .reader_report_evidence import (
+    SectionEvidencePacketBuilder,
+    iter_numeric_mentions,
+    iter_numeric_tokens,
+)
 
 
 PEDAGOGY_CRITICAL_REGENERATION_THRESHOLD = 1
 PEDAGOGY_REPEATED_REGENERATION_THRESHOLD = 2
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9_-]*|[\u4e00-\u9fff]+", re.IGNORECASE)
-_NUMBER_RE = re.compile(
-    r"(?<![\w.])"
-    r"(?:v\d+(?:\.\d+){1,}|"
-    r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[-+]?\d+)?)"
-    r"(?![\w.])",
-    re.IGNORECASE,
-)
 _UUID_RE = re.compile(
     r"(?<![0-9a-f])"
     r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
@@ -55,54 +59,6 @@ _INTERNAL_ASSIGNMENT_RE = re.compile(
     r"[\"']?\b(?:task_id|artifact_id|evidence_ids?|claim_id|source_fingerprint|"
     r"model_profile_id|supersedes_id|idempotency_key|schema_version)\b[\"']?"
     r"\s*[:=]\s*[\"']?[A-Za-z0-9_./:-]+",
-    re.IGNORECASE,
-)
-_RUNTIME_VERB_RE = re.compile(
-    r"\b(?:ran|executed|measured|observed|achieved|passed|failed|conducted|completed)\b"
-    r"|(?:运行|执行|测量|观察|实现|通过|失败|开展|完成)",
-    re.IGNORECASE,
-)
-_SELF_RUNTIME_RE = re.compile(
-    r"\b(?:we|our|locally|local|this task|this study|mo)\b"
-    r"|(?:我们|本任务|本研究|本地)",
-    re.IGNORECASE,
-)
-_SOURCE_ATTRIBUTION_RE = re.compile(
-    r"\b(?:paper|repository|repo|study|authors?|source|documentation|readme)\b"
-    r"|(?:论文|仓库|研究|作者|来源|文档)",
-    re.IGNORECASE,
-)
-_PROPOSED_RE = re.compile(
-    r"\b(?:will|would|should|could|may|might|plan(?:ned)?|propos(?:e|ed))\b"
-    r"|(?:计划|拟议|将|应当|可以|可能)",
-    re.IGNORECASE,
-)
-_COMPLETED_EXPERIMENT_RE = re.compile(
-    r"\b(?:was|were|has been|have been)?\s*(?:completed|conducted)\b"
-    r"|\bresults?\s+(?:showed|demonstrated|confirmed)\b"
-    r"|(?:实验|试验)(?:已经|已)?(?:完成|执行|开展)"
-    r"|结果(?:显示|表明|证实)",
-    re.IGNORECASE,
-)
-_FACTUAL_ASSERTION_RE = re.compile(
-    r"\b(?:is|are|was|were|has|have|supports?|outperforms?|documents?|"
-    r"reports?|shows?|demonstrates?|confirms?|requires?|improves?|reduces?)\b"
-    r"|(?:是|支持|优于|记录|报告|显示|表明|证实|需要|提升|降低)",
-    re.IGNORECASE,
-)
-_SAFE_TEACHING_RE = re.compile(
-    r"^(?:consider|compare|imagine|suppose|use|ask|check|examine|"
-    r"for example|例如|假设|考虑|比较|请|使用|检查)\b",
-    re.IGNORECASE,
-)
-_SAFE_STRUCTURE_RE = re.compile(
-    r"^(?:this section|this chapter|本节|本章)\b",
-    re.IGNORECASE,
-)
-_SAFE_BOUNDARY_RE = re.compile(
-    r"\b(?:limited to|remains uncertain|is insufficient|unknown|"
-    r"must not|do not|is not a completed run)\b"
-    r"|(?:仅限于|仍不确定|证据不足|未知|不得|不要|并非已完成运行)",
     re.IGNORECASE,
 )
 _STOP_TOKENS = {
@@ -122,7 +78,6 @@ _STOP_TOKENS = {
     "the",
     "to",
 }
-_GENERIC_CONDITIONS = {"", "default", "general", "all", "all cases", "any case"}
 
 
 def _tokens(value: str) -> set[str]:
@@ -205,52 +160,223 @@ def _draft_text_fields(
     return [(field, value) for field, value in fields if value]
 
 
+_NON_TERMINAL_ABBREVIATIONS = {
+    "e.g.",
+    "i.e.",
+    "etc.",
+    "vs.",
+    "fig.",
+    "eq.",
+    "dr.",
+    "mr.",
+    "mrs.",
+    "ms.",
+    "prof.",
+    "al.",
+}
+
+
+def split_narrative_sentences(value: str) -> list[str]:
+    """Split prose without breaking decimals, versions, or abbreviations."""
+
+    sentences: list[str] = []
+    start = 0
+    for index, character in enumerate(value):
+        boundary = character in "!?。！？"
+        if character == ".":
+            previous = value[index - 1] if index else ""
+            following = value[index + 1] if index + 1 < len(value) else ""
+            if previous.isdigit() and following.isdigit():
+                continue
+            token_start = index
+            while token_start > start and not value[token_start - 1].isspace():
+                token_start -= 1
+            token = value[token_start : index + 1].casefold()
+            if token in _NON_TERMINAL_ABBREVIATIONS:
+                continue
+            boundary = not following or following.isspace()
+        if not boundary:
+            continue
+        end = index + 1
+        sentence = value[start:end].strip()
+        if sentence:
+            sentences.append(sentence)
+        start = end
+        while start < len(value) and value[start].isspace():
+            start += 1
+    tail = value[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return sentences
+
+
 def _sentences(value: str) -> list[str]:
-    return [
-        item.strip()
-        for item in re.split(r"(?<=[.!?。！？])(?:\s+|(?=[^\s]))", value)
-        if item.strip()
+    return split_narrative_sentences(value)
+
+
+def iter_narrative_sentences(
+    draft: NarrativeSectionDraft,
+) -> list[tuple[NarrativeSentenceLocation, str]]:
+    fields: list[tuple[NarrativeSentenceField, str | None, int | None, str]] = [
+        (NarrativeSentenceField.TITLE, None, None, draft.title),
+        (NarrativeSentenceField.LEAD, None, None, draft.lead),
+        *[
+            (NarrativeSentenceField.PARAGRAPH, item.anchor, None, item.text)
+            for item in draft.paragraphs
+        ],
+        *[
+            (NarrativeSentenceField.TEACHING_EXAMPLE, None, index, value)
+            for index, value in enumerate(draft.teaching_examples)
+        ],
+        *[
+            (
+                NarrativeSentenceField.MISCONCEPTION_CORRECTION,
+                None,
+                index,
+                value,
+            )
+            for index, value in enumerate(draft.misconception_corrections)
+        ],
+        *[
+            (NarrativeSentenceField.PROJECT_IMPLICATION, None, index, value)
+            for index, value in enumerate(draft.project_implications)
+        ],
+        *[
+            (NarrativeSentenceField.LIMITATION, None, index, value)
+            for index, value in enumerate(draft.limitations)
+        ],
+        *[
+            (NarrativeSentenceField.FOLLOW_UP_QUESTION, None, index, value)
+            for index, value in enumerate(draft.follow_up_questions)
+        ],
     ]
+    result: list[tuple[NarrativeSentenceLocation, str]] = []
+    for field, paragraph_anchor, item_index, value in fields:
+        for sentence_index, text in enumerate(split_narrative_sentences(value)):
+            result.append(
+                (
+                    NarrativeSentenceLocation(
+                        field=field,
+                        paragraph_anchor=paragraph_anchor,
+                        item_index=item_index,
+                        sentence_index=sentence_index,
+                    ),
+                    text,
+                )
+            )
+    return result
+
+
+def narrative_sentence_hash(text: str) -> str:
+    return f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
+
+
+def narrative_section_fingerprint(draft: NarrativeSectionDraft) -> str:
+    anchors = []
+    for anchor in draft.claim_anchors:
+        data = anchor.model_dump(mode="json")
+        data.pop("sentence_content_hash", None)
+        data.pop("section_draft_fingerprint", None)
+        anchors.append(data)
+    payload = {
+        "section_key": draft.section_key,
+        "title": draft.title,
+        "lead": draft.lead,
+        "paragraphs": [
+            paragraph.model_dump(mode="json") for paragraph in draft.paragraphs
+        ],
+        "teaching_examples": draft.teaching_examples,
+        "misconception_corrections": draft.misconception_corrections,
+        "project_implications": draft.project_implications,
+        "limitations": draft.limitations,
+        "follow_up_questions": draft.follow_up_questions,
+        "sentence_annotations": [
+            annotation.model_dump(mode="json")
+            for annotation in draft.sentence_annotations
+        ],
+        "claim_anchors": anchors,
+    }
+    canonical = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+
+
+def narrative_report_fingerprint(
+    drafts: Sequence[NarrativeSectionDraft],
+) -> str:
+    payload = [
+        {
+            "section_key": draft.section_key,
+            "section_fingerprint": narrative_section_fingerprint(draft),
+        }
+        for draft in drafts
+    ]
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+
+
+def bind_narrative_draft_fingerprints(
+    draft: NarrativeSectionDraft,
+) -> NarrativeSectionDraft:
+    """Server-bind model anchors to exact typed sentences and section content."""
+
+    expected = [
+        (location.model_dump_json(), text)
+        for location, text in iter_narrative_sentences(draft)
+    ]
+    actual = [
+        (annotation.location.model_dump_json(), annotation.text)
+        for annotation in draft.sentence_annotations
+    ]
+    if actual != expected:
+        raise ValueError("narrative sentence annotations do not match draft prose")
+    sentence_by_location = dict(actual)
+    bound = draft.model_copy(deep=True)
+    for anchor in bound.claim_anchors:
+        if anchor.location is None:
+            raise ValueError("narrative claim anchor lacks a typed location")
+        location = anchor.location.model_dump_json()
+        sentence = sentence_by_location.get(location)
+        if sentence is None:
+            raise ValueError("narrative claim anchor location is absent")
+        anchor.sentence_content_hash = narrative_sentence_hash(sentence)
+    section_fingerprint = narrative_section_fingerprint(bound)
+    for anchor in bound.claim_anchors:
+        anchor.section_draft_fingerprint = section_fingerprint
+    return bound
+
+
+def canonical_grounding_issue_fingerprint(
+    item: GroundingReviewIssue,
+    *,
+    draft_fingerprint: str,
+) -> str:
+    payload = {
+        "draft_fingerprint": draft_fingerprint,
+        "issue_code": item.issue_code,
+        "severity": item.severity.value,
+        "section_key": item.section_key,
+        "paragraph_anchor": item.paragraph_anchor,
+        "claim_id": item.claim_id,
+        "revision_instruction": item.revision_instruction,
+        "message": item.message,
+        "evidence_ids": sorted(item.evidence_ids),
+    }
+    canonical = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
 
 
 def _normalized_phrase(value: str) -> str:
     return " ".join(token.casefold() for token in _TOKEN_RE.findall(value))
-
-
-def _is_explicit_safe_narrative(field: str, sentence: str) -> bool:
-    stripped = sentence.strip()
-    carries_claim_signal = bool(
-        _NUMBER_RE.search(stripped)
-        or _RUNTIME_VERB_RE.search(stripped)
-        or _FACTUAL_ASSERTION_RE.search(stripped)
-    )
-    if (
-        field == "lead"
-        and _SAFE_STRUCTURE_RE.search(stripped)
-        and not carries_claim_signal
-    ):
-        return True
-    if stripped.endswith(("?", "？")):
-        return True
-    if _SAFE_TEACHING_RE.search(stripped) and not carries_claim_signal:
-        return True
-    return bool(
-        (
-            field.startswith("limitations.")
-            or field.startswith("misconception_corrections.")
-        )
-        and _SAFE_BOUNDARY_RE.search(stripped)
-    )
-
-
-def _requires_claim_anchor(field: str, sentence: str) -> bool:
-    if _is_explicit_safe_narrative(field, sentence):
-        return False
-    return bool(
-        _NUMBER_RE.search(sentence)
-        or _RUNTIME_VERB_RE.search(sentence)
-        or _FACTUAL_ASSERTION_RE.search(sentence)
-    )
 
 
 def _claim_index(
@@ -272,8 +398,11 @@ def _claim_index(
 def _anchor_signature(section_key: str, anchor) -> tuple:
     return (
         section_key,
-        anchor.paragraph_anchor,
-        anchor.sentence_index,
+        (
+            anchor.location.model_dump_json()
+            if anchor.location is not None
+            else None
+        ),
         anchor.claim_id,
         tuple(sorted(anchor.evidence_ids)),
         anchor.label.value,
@@ -310,6 +439,7 @@ class ReaderReportValidator:
                 outline=outline,
                 packets=packets,
                 artifacts=artifacts,
+                evidence_items=evidence_items,
                 task_id=task_id,
             )
         )
@@ -324,6 +454,12 @@ class ReaderReportValidator:
             ("drafts", drafts),
             ("edited_drafts", edited_drafts),
         ):
+            issues.extend(
+                self._validate_sentence_contract(
+                    stage_name=stage_name,
+                    drafts=stage_drafts,
+                )
+            )
             stage_issues, stage_invalid = self._validate_claim_anchors(
                 stage_name=stage_name,
                 drafts=stage_drafts,
@@ -354,7 +490,13 @@ class ReaderReportValidator:
         grounding_reviews = [
             review for review in reviews if isinstance(review, GroundingReview)
         ]
-        issues.extend(self._validate_grounding_reviews(grounding_reviews))
+        issues.extend(
+            self._validate_grounding_reviews(
+                grounding_reviews,
+                drafts=drafts,
+                edited_drafts=edited_drafts,
+            )
+        )
         for review in reviews:
             if isinstance(review, PedagogyReview):
                 issues.extend(self.validate_pedagogy(review, edited_drafts))
@@ -446,6 +588,7 @@ class ReaderReportValidator:
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket]
         | Sequence[SectionEvidencePacket],
         artifacts: Mapping[ArtifactType, ResearchArtifact],
+        evidence_items: Sequence[EvidenceItem],
         task_id: str | None,
     ) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
@@ -476,10 +619,22 @@ class ReaderReportValidator:
         chapter_by_section = {
             chapter.section_key: chapter for chapter in outline.chapter_plans
         }
+        brief_artifact = artifacts.get(ArtifactType.RESEARCH_BRIEF)
+        brief = (
+            brief_artifact.payload
+            if brief_artifact is not None
+            and isinstance(brief_artifact.payload, ResearchBriefPayload)
+            else None
+        )
         for packet in values:
             field = f"packets.{packet.section_key}"
             chapter = chapter_by_section.get(packet.section_key)
-            if chapter is None or task_id is None or packet.task_id != task_id:
+            if (
+                chapter is None
+                or task_id is None
+                or packet.task_id != task_id
+                or brief is None
+            ):
                 issues.append(
                     _issue(
                         "NARRATIVE_GENERATION_INCOMPLETE",
@@ -489,46 +644,19 @@ class ReaderReportValidator:
                     )
                 )
                 continue
-            expected_provenance = {
-                (
-                    artifact.artifact_type,
-                    artifact.id,
-                    artifact.version,
-                    artifact.provenance.source_fingerprint,
-                )
-                for artifact in artifacts.values()
-                if artifact.artifact_type in chapter.allowed_artifact_types
-            }
-            actual_provenance = {
-                (
-                    item.artifact_type,
-                    item.artifact_id,
-                    item.version,
-                    item.source_fingerprint,
-                )
-                for item in packet.artifact_provenance
-            }
-            expected_fingerprint = SectionEvidencePacketBuilder._fingerprint(
-                task_id=packet.task_id,
+            rebuilt = SectionEvidencePacketBuilder().build(
+                task_id=task_id,
                 chapter_plan=chapter,
-                research_question=packet.research_question,
-                scope=packet.scope,
-                evidence=packet.evidence,
-                support=packet.support_relationships,
-                contradiction=packet.contradiction_relationships,
-                gaps=packet.gap_relationships,
-                numeric=packet.allowed_numeric_observations,
-                forbidden=packet.forbidden_claims,
-                provenance=packet.artifact_provenance,
+                research_question=brief.research_question,
+                scope=brief.scope,
+                artifacts=artifacts,
+                evidence_items=list(evidence_items),
             )
-            if (
-                actual_provenance != expected_provenance
-                or packet.fingerprint != expected_fingerprint
-            ):
+            if packet != rebuilt:
                 issues.append(
                     _issue(
                         "NARRATIVE_GENERATION_INCOMPLETE",
-                        "Evidence packet provenance or fingerprint is stale.",
+                        "Evidence packet does not equal the canonical chapter projection.",
                         field=field,
                         section_key=packet.section_key,
                     )
@@ -619,6 +747,64 @@ class ReaderReportValidator:
         return issues
 
     @staticmethod
+    def _validate_sentence_contract(
+        *,
+        stage_name: str,
+        drafts: Sequence[NarrativeSectionDraft],
+    ) -> list[ValidationIssue]:
+        issues: list[ValidationIssue] = []
+        claim_kinds = {
+            NarrativeSentenceKind.CLAIM,
+            NarrativeSentenceKind.RUNTIME_CLAIM,
+            NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM,
+        }
+        for draft in drafts:
+            expected = [
+                (location.model_dump_json(), text)
+                for location, text in iter_narrative_sentences(draft)
+            ]
+            actual = [
+                (item.location.model_dump_json(), item.text)
+                for item in draft.sentence_annotations
+            ]
+            if actual != expected or len(actual) != len(set(actual)):
+                issues.append(
+                    _issue(
+                        "NARRATIVE_CLAIM_ANCHOR_INVALID",
+                        "Every report-owned sentence requires one exact typed location.",
+                        field=f"{stage_name}.{draft.section_key}.sentence_annotations",
+                        section_key=draft.section_key,
+                    )
+                )
+                continue
+            anchors_by_location = Counter(
+                anchor.location.model_dump_json()
+                for anchor in draft.claim_anchors
+                if anchor.location is not None
+            )
+            for annotation in draft.sentence_annotations:
+                location = annotation.location.model_dump_json()
+                requires_anchor = annotation.kind in claim_kinds
+                if (
+                    requires_anchor and anchors_by_location[location] == 0
+                ) or (
+                    not requires_anchor and anchors_by_location[location] > 0
+                ):
+                    issues.append(
+                        _issue(
+                            "NARRATIVE_CLAIM_ANCHOR_INVALID",
+                            "Typed claim sentences and claim anchors must correspond exactly.",
+                            field=(
+                                f"{stage_name}.{draft.section_key}."
+                                f"{annotation.location.field.value}."
+                                f"{annotation.location.sentence_index}"
+                            ),
+                            section_key=draft.section_key,
+                        )
+                    )
+        return issues
+
+    @staticmethod
     def _validate_claim_anchors(
         *,
         stage_name: str,
@@ -637,10 +823,11 @@ class ReaderReportValidator:
         )
         for draft in drafts:
             packet = packets.get(draft.section_key)
-            paragraph_by_anchor = {
-                paragraph.anchor: paragraph
-                for paragraph in draft.paragraphs
+            annotations_by_location = {
+                annotation.location.model_dump_json(): annotation
+                for annotation in draft.sentence_annotations
             }
+            expected_section_fingerprint = narrative_section_fingerprint(draft)
             packet_evidence_ids = (
                 {item.evidence_id for item in packet.evidence}
                 if packet is not None
@@ -672,6 +859,8 @@ class ReaderReportValidator:
                     relationship.claim_id == anchor.claim_id
                     and relationship.relationship is anchor.relationship
                     and set(relationship.evidence_ids) == set(anchor.evidence_ids)
+                    and claim is not None
+                    and relationship.topic.strip() == claim.claim.strip()
                     for relationship in relationships
                 )
                 pending_relationship_matches = (
@@ -679,22 +868,55 @@ class ReaderReportValidator:
                     and (
                         any(
                             relationship.relationship.value == "gap"
-                            and relationship.claim_id == anchor.claim_id
+                            and (
+                                relationship.claim_id == anchor.claim_id
+                                or anchor.claim_id
+                                in relationship.affected_claim_ids
+                            )
                             for relationship in relationships
                         )
                         or any(
                             forbidden.claim_id == anchor.claim_id
+                            and (
+                                forbidden.topic is None
+                                or claim is not None
+                                and forbidden.topic.strip() == claim.claim.strip()
+                            )
                             for forbidden in (
                                 packet.forbidden_claims if packet is not None else []
                             )
                         )
                     )
                 )
-                paragraph = paragraph_by_anchor.get(anchor.paragraph_anchor)
-                sentence_count = (
-                    len(_sentences(paragraph.text))
-                    if paragraph is not None
-                    else 0
+                location_key = (
+                    anchor.location.model_dump_json()
+                    if anchor.location is not None
+                    else None
+                )
+                annotation = (
+                    annotations_by_location.get(location_key)
+                    if location_key is not None
+                    else None
+                )
+                legacy_location_matches = (
+                    anchor.location is not None
+                    and (
+                        (
+                            anchor.location.field
+                            is NarrativeSentenceField.PARAGRAPH
+                            and anchor.paragraph_anchor
+                            == anchor.location.paragraph_anchor
+                            and anchor.sentence_index
+                            == anchor.location.sentence_index
+                        )
+                        or (
+                            anchor.location.field
+                            is not NarrativeSentenceField.PARAGRAPH
+                            and anchor.paragraph_anchor is None
+                            and anchor.sentence_index
+                            == anchor.location.sentence_index
+                        )
+                    )
                 )
                 valid = (
                     task_context_valid
@@ -708,7 +930,18 @@ class ReaderReportValidator:
                     and all(item.task_id == task_id for item in linked_items if item)
                     and set(anchor.evidence_ids) <= packet_evidence_ids
                     and packet_projection_matches
-                    and anchor.sentence_index < sentence_count
+                    and annotation is not None
+                    and annotation.kind
+                    in {
+                        NarrativeSentenceKind.CLAIM,
+                        NarrativeSentenceKind.RUNTIME_CLAIM,
+                        NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM,
+                    }
+                    and legacy_location_matches
+                    and anchor.sentence_content_hash
+                    == narrative_sentence_hash(annotation.text)
+                    and anchor.section_draft_fingerprint
+                    == expected_section_fingerprint
                     and (
                         (
                             anchor.label is ClaimLabel.PENDING
@@ -806,79 +1039,51 @@ class ReaderReportValidator:
                             section_key=draft.section_key,
                         )
                     )
-                paragraph_anchor = (
-                    field.removeprefix("paragraphs.")
-                    if field.startswith("paragraphs.")
-                    else None
+            anchors_by_location: dict[str, list] = {}
+            for anchor in draft.claim_anchors:
+                if anchor.location is None:
+                    continue
+                anchors_by_location.setdefault(
+                    anchor.location.model_dump_json(),
+                    [],
+                ).append(anchor)
+            for annotation in draft.sentence_annotations:
+                if annotation.kind is not NarrativeSentenceKind.RUNTIME_CLAIM:
+                    continue
+                sentence_anchors = anchors_by_location.get(
+                    annotation.location.model_dump_json(),
+                    [],
                 )
-                for sentence_index, sentence in enumerate(_sentences(text)):
-                    sentence_anchors = [
-                        anchor
-                        for anchor in draft.claim_anchors
-                        if paragraph_anchor is not None
-                        and anchor.paragraph_anchor == paragraph_anchor
-                        and anchor.sentence_index == sentence_index
-                    ]
-                    sentence_field = f"{location}.sentence.{sentence_index}"
-                    if (
-                        _requires_claim_anchor(field, sentence)
-                        and not sentence_anchors
-                    ):
-                        issues.append(
-                            _issue(
-                                "NARRATIVE_CLAIM_ANCHOR_INVALID",
-                                "A factual reader-owned sentence lacks an exact claim anchor.",
-                                field=sentence_field,
-                                section_key=draft.section_key,
-                            )
-                        )
-
-                    linked_evidence = [
-                        evidence_by_id.get(evidence_id)
-                        for anchor in sentence_anchors
-                        for evidence_id in anchor.evidence_ids
-                    ]
-                    has_current_run_log = bool(task_id) and any(
-                        item is not None
-                        and item.task_id == task_id
-                        and item.source_type is SourceType.RUN_LOG
-                        for item in linked_evidence
+                linked_evidence = [
+                    evidence_by_id.get(evidence_id)
+                    for anchor in sentence_anchors
+                    for evidence_id in anchor.evidence_ids
+                ]
+                has_current_run_log = bool(task_id) and any(
+                    item is not None
+                    and item.task_id == task_id
+                    and item.source_type is SourceType.RUN_LOG
+                    for item in linked_evidence
+                )
+                if has_current_run_log:
+                    continue
+                issue_code = (
+                    "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED"
+                    if draft.section_key == "experiment_plan"
+                    else "STATIC_EVIDENCE_PRESENTED_AS_RUNTIME"
+                )
+                issues.append(
+                    _issue(
+                        issue_code,
+                        "A typed runtime claim lacks current-task run-log evidence.",
+                        field=(
+                            f"{draft.section_key}."
+                            f"{annotation.location.field.value}."
+                            f"{annotation.location.sentence_index}"
+                        ),
+                        section_key=draft.section_key,
                     )
-                    has_runtime_verb = bool(_RUNTIME_VERB_RE.search(sentence))
-                    proposed = bool(_PROPOSED_RE.search(sentence))
-                    self_runtime = bool(_SELF_RUNTIME_RE.search(sentence))
-                    source_attributed = (
-                        bool(_SOURCE_ATTRIBUTION_RE.search(sentence))
-                        and not self_runtime
-                    )
-                    if (
-                        draft.section_key == "experiment_plan"
-                        and _COMPLETED_EXPERIMENT_RE.search(sentence)
-                        and not source_attributed
-                        and not has_current_run_log
-                    ):
-                        issues.append(
-                            _issue(
-                                "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED",
-                                "A proposed experiment is presented as completed without same-sentence run-log evidence.",
-                                field=sentence_field,
-                                section_key=draft.section_key,
-                            )
-                        )
-                    elif (
-                        has_runtime_verb
-                        and not proposed
-                        and not source_attributed
-                        and not has_current_run_log
-                    ):
-                        issues.append(
-                            _issue(
-                                "STATIC_EVIDENCE_PRESENTED_AS_RUNTIME",
-                                "A runtime statement lacks same-sentence current-task run-log evidence.",
-                                field=sentence_field,
-                                section_key=draft.section_key,
-                            )
-                        )
+                )
         return issues
 
     @staticmethod
@@ -898,13 +1103,23 @@ class ReaderReportValidator:
             else {}
         )
         uuid_spans = [match.span() for match in _UUID_RE.finditer(text)]
-        for match in _NUMBER_RE.finditer(text):
+        mentions = iter_numeric_mentions(text)
+        for raw_value, span in iter_numeric_tokens(text):
             if any(
-                start <= match.start() and match.end() <= end
+                start <= span[0] and span[1] <= end
                 for start, end in uuid_spans
             ):
                 continue
-            value = match.group(0).lstrip("+").casefold()
+            value = raw_value.lstrip("+").casefold()
+            detected_unit = next(
+                (
+                    unit
+                    for _, unit, mention_span in mentions
+                    if mention_span[0] == span[0]
+                    and span[1] <= mention_span[1]
+                ),
+                None,
+            )
             approved = False
             for observation in observations:
                 expected = observation.value.lstrip("+").casefold()
@@ -922,26 +1137,68 @@ class ReaderReportValidator:
                     and projected.quote_or_summary == source.quote_or_summary
                     for evidence_id in observation.evidence_ids
                 )
-                unit_window = text[
-                    max(0, match.start() - len(observation.unit) - 2) :
-                    min(len(text), match.end() + len(observation.unit) + 2)
-                ]
-                unit_pattern = (
-                    rf"(?<!\w){re.escape(observation.unit)}(?!\w)"
-                    if observation.unit.replace("_", "").isalnum()
-                    else re.escape(observation.unit)
+                unit_present = (
+                    detected_unit is not None
+                    and detected_unit.casefold()
+                    == observation.unit.casefold()
                 )
-                unit_present = bool(
-                    re.search(unit_pattern, unit_window, re.IGNORECASE)
-                )
-                normalized_text = _normalized_phrase(text)
-                context_present = (
-                    _normalized_phrase(observation.context) in normalized_text
-                )
+                text_tokens = _tokens(text)
+                if isinstance(
+                    observation.context,
+                    NumericObservationContext,
+                ):
+                    context_terms = {
+                        term.casefold()
+                        for term in observation.context.condition_terms
+                    }
+                    required_overlap = min(2, len(context_terms))
+                    context_present = (
+                        len(context_terms & text_tokens)
+                        >= required_overlap
+                    )
+                    metric_terms = (
+                        _tokens(observation.context.metric)
+                        if observation.context.metric
+                        else set()
+                    )
+                    metric_present = (
+                        not metric_terms
+                        or bool(metric_terms & text_tokens)
+                    )
+                    sample_terms = (
+                        _tokens(observation.context.sample)
+                        if observation.context.sample
+                        else set()
+                    )
+                    sample_present = (
+                        not sample_terms
+                        or sample_terms <= text_tokens
+                    )
+                    version_terms = (
+                        _tokens(observation.context.version)
+                        if observation.context.version
+                        else set()
+                    )
+                    version_present = (
+                        not version_terms
+                        or version_terms <= text_tokens
+                    )
+                    context_present = (
+                        context_present
+                        and metric_present
+                        and sample_present
+                        and version_present
+                    )
+                else:
+                    normalized_text = _normalized_phrase(text)
+                    context_present = (
+                        _normalized_phrase(observation.context)
+                        in normalized_text
+                    )
                 sample_present = (
                     observation.sample_or_version is None
                     or _normalized_phrase(observation.sample_or_version)
-                    in normalized_text
+                    in _normalized_phrase(text)
                 )
                 approved = (
                     sources_are_current
@@ -966,60 +1223,79 @@ class ReaderReportValidator:
     @staticmethod
     def _validate_grounding_reviews(
         reviews: Sequence[GroundingReview],
+        *,
+        drafts: Sequence[NarrativeSectionDraft],
+        edited_drafts: Sequence[NarrativeSectionDraft],
     ) -> list[ValidationIssue]:
-        resolved = {
-            fingerprint
+        pre_fingerprint = narrative_report_fingerprint(drafts)
+        edited_fingerprint = narrative_report_fingerprint(edited_drafts)
+        edited_sentence_hashes = Counter(
+            narrative_sentence_hash(annotation.text)
+            for draft in edited_drafts
+            for annotation in draft.sentence_annotations
+        )
+        canonical_pre_issues = {
+            canonical_grounding_issue_fingerprint(
+                item,
+                draft_fingerprint=pre_fingerprint,
+            ): item
             for review in reviews
-            if review.review_stage == "post_edit"
-            for fingerprint in review.resolved_issue_fingerprints
-        }
-        post_edit_open = {
-            ReaderReportValidator._grounding_fingerprint(item)
-            for review in reviews
-            if review.review_stage == "post_edit"
+            if review.review_stage == "pre_edit"
             for item in review.issues
             if item.severity is ReviewSeverity.CRITICAL
         }
+        valid_post_reviews = [
+            review
+            for review in reviews
+            if review.review_stage == "post_edit"
+            and review.status == "pass"
+            and not review.issues
+            and review.draft_fingerprint == edited_fingerprint
+            and Counter(review.reviewed_sentence_hashes)
+            == edited_sentence_hashes
+            and set(review.resolved_issue_fingerprints)
+            <= canonical_pre_issues.keys()
+        ]
         issues: list[ValidationIssue] = []
-        for review in reviews:
-            if review.review_stage != "pre_edit":
-                continue
-            for item in review.issues:
-                if item.severity is not ReviewSeverity.CRITICAL:
-                    continue
-                fingerprint = ReaderReportValidator._grounding_fingerprint(item)
-                if fingerprint in resolved and fingerprint not in post_edit_open:
-                    continue
-                issues.append(
-                    _issue(
-                        "GROUNDING_CRITICAL_UNRESOLVED",
-                        "A critical grounding issue lacks explicit post-edit resolution proof.",
-                        field=(
-                            f"{item.section_key}.{item.paragraph_anchor}"
-                            if item.paragraph_anchor
-                            else str(item.section_key)
-                        ),
-                        claim_id=item.claim_id,
-                        section_key=item.section_key,
-                    )
+        if not valid_post_reviews:
+            issues.append(
+                _issue(
+                    "GROUNDING_CRITICAL_UNRESOLVED",
+                    "The final edited draft lacks an exact post-edit grounding pass.",
+                    field="edited_drafts.grounding_review",
                 )
+            )
+        resolved = {
+            fingerprint
+            for review in valid_post_reviews
+            for fingerprint in review.resolved_issue_fingerprints
+        }
+        for fingerprint, item in canonical_pre_issues.items():
+            if fingerprint in resolved:
+                continue
+            issues.append(
+                _issue(
+                    "GROUNDING_CRITICAL_UNRESOLVED",
+                    "A critical grounding issue lacks canonical post-edit resolution proof.",
+                    field=(
+                        f"{item.section_key}.{item.paragraph_anchor}"
+                        if item.paragraph_anchor
+                        else str(item.section_key)
+                    ),
+                    claim_id=item.claim_id,
+                    section_key=item.section_key,
+                )
+            )
         return issues
 
     @staticmethod
-    def _grounding_fingerprint(item) -> str:
-        if item.issue_fingerprint:
-            return item.issue_fingerprint
-        payload = "|".join(
-            [
-                item.issue_code,
-                item.section_key,
-                item.paragraph_anchor or "",
-                item.claim_id or "",
-                item.message,
-                ",".join(sorted(item.evidence_ids)),
-            ]
+    def _grounding_fingerprint(item: GroundingReviewIssue) -> str:
+        """Legacy private alias; model-supplied fingerprints are never trusted."""
+
+        return canonical_grounding_issue_fingerprint(
+            item,
+            draft_fingerprint="sha256:" + "0" * 64,
         )
-        return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
 
     @staticmethod
     def derive_conclusion_status(
@@ -1056,9 +1332,17 @@ class ReaderReportValidator:
         controlling_gap = bool(
             evidence_map is not None
             and any(
-                gap.controls_decision
-                and gap.required_evidence
-                and bool(set(gap.affected_claim_ids) & conclusion_claim_ids)
+                (
+                    gap.controls_decision is None
+                    or (
+                        gap.controls_decision is True
+                        and gap.required_evidence
+                        and bool(
+                            set(gap.affected_claim_ids)
+                            & conclusion_claim_ids
+                        )
+                    )
+                )
                 for gap in evidence_map.coverage_gaps
             )
         )
@@ -1088,17 +1372,38 @@ class ReaderReportValidator:
         if supported and not controlling_gap:
             return ReportConclusionStatus.SUPPORTED
 
+        triggers_by_id = (
+            {
+                trigger.id: trigger
+                for trigger in decision.decision_triggers
+                if trigger.id is not None
+                and trigger.relationship == "condition_for"
+            }
+            if decision is not None
+            else {}
+        )
         recommendations_are_conditional = bool(
             decision is not None
             and decision.recommendations
             and all(
-                recommendation.scenario.strip().casefold()
-                not in _GENERIC_CONDITIONS
+                recommendation.id is not None
+                and recommendation.condition_trigger_ids
                 and recommendation.evidence_ids
                 and all(
                     (item := evidence_by_id.get(evidence_id)) is not None
                     and item.task_id == current_task_id
                     for evidence_id in recommendation.evidence_ids
+                )
+                and all(
+                    (trigger := triggers_by_id.get(trigger_id)) is not None
+                    and recommendation.id in trigger.recommendation_ids
+                    and trigger.evidence_ids
+                    and all(
+                        (item := evidence_by_id.get(evidence_id)) is not None
+                        and item.task_id == current_task_id
+                        for evidence_id in trigger.evidence_ids
+                    )
+                    for trigger_id in recommendation.condition_trigger_ids
                 )
                 for recommendation in decision.recommendations
             )

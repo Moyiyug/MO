@@ -6,7 +6,10 @@ from pathlib import Path
 
 from mo_api.models.enums import ClaimLabel
 from mo_api.models.evidence import EvidenceItem, ReportClaim
-from mo_api.models.reader_report import ReaderReportChapterPlan
+from mo_api.models.reader_report import (
+    NumericObservationContext,
+    ReaderReportChapterPlan,
+)
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
 from mo_api.models.research_artifact import (
     ArtifactProvenance,
@@ -211,8 +214,56 @@ def test_retains_numeric_observations_only_with_explicit_unit_and_context() -> N
 
     assert packet.allowed_numeric_observations[0].value == "42"
     assert packet.allowed_numeric_observations[0].unit == "%"
-    assert packet.allowed_numeric_observations[0].context == evidence.quote_or_summary
+    assert isinstance(
+        packet.allowed_numeric_observations[0].context,
+        NumericObservationContext,
+    )
+    assert {
+        "validation",
+        "benchmark",
+    } <= set(packet.allowed_numeric_observations[0].context.condition_terms)
     assert packet.allowed_numeric_observations[0].evidence_ids == ["e-measurement"]
+
+
+def test_builder_and_validator_share_scientific_year_semver_thousands_grammar() -> None:
+    evidence = EvidenceItem.model_validate({
+        "id": "e-rich-measurement",
+        "task_id": "task-a",
+        "source_type": "paper",
+        "source_uri": "paper://measurements",
+        "quote_or_summary": (
+            "Version v1.2.3 published in 2024 measured 1.2e-3 s "
+            "across 1,000 samples on benchmark Alpha."
+        ),
+        "strength": "strong",
+        "created_at": NOW,
+    })
+    chapter = _chapter(topics=["benchmark Alpha"])
+    chapter.required_claim_ids = []
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=chapter,
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=_artifacts(),
+        evidence_items=[evidence],
+    )
+
+    observations = {
+        (item.value, item.unit): item
+        for item in packet.allowed_numeric_observations
+    }
+    assert {
+        ("v1.2.3", "version"),
+        ("2024", "year"),
+        ("1.2e-3", "s"),
+        ("1,000", "samples"),
+    } <= observations.keys()
+    assert all(
+        isinstance(item.context, NumericObservationContext)
+        for item in observations.values()
+    )
 
 
 def test_forbids_a_numeric_claim_without_a_reliable_unit() -> None:
@@ -301,6 +352,8 @@ def test_includes_only_chapter_relevant_coverage_gaps() -> None:
         topic="architecture mechanism",
         reason="The mechanism still needs a direct source.",
         required_evidence=["design document"],
+        controls_decision=True,
+        affected_claim_ids=["claim-supported"],
     ))
 
     packet = SectionEvidencePacketBuilder().build(
@@ -313,3 +366,5 @@ def test_includes_only_chapter_relevant_coverage_gaps() -> None:
     )
 
     assert [item.topic for item in packet.gap_relationships] == ["architecture mechanism"]
+    assert packet.gap_relationships[0].controls_decision is True
+    assert packet.gap_relationships[0].affected_claim_ids == ["claim-supported"]

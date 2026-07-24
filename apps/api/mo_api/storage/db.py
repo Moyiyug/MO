@@ -52,6 +52,7 @@ def upgrade_sqlite_report_snapshot_columns(engine: Engine) -> None:
         "reading_time_minutes": "INTEGER",
         "narrative_workflow_version": "TEXT",
         "reader_ready": "BOOLEAN",
+        "output_language": "TEXT",
     }
     with engine.begin() as connection:
         existing_columns = {

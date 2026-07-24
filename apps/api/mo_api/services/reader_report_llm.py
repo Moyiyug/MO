@@ -32,6 +32,11 @@ from .reader_report_prompts import (
     build_review_messages,
     build_section_messages,
 )
+from .reader_report_validation import (
+    bind_narrative_draft_fingerprints,
+    narrative_report_fingerprint,
+    narrative_sentence_hash,
+)
 
 
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
@@ -383,6 +388,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         NarrativeSectionDraft,
                         profile=profile,
                     )
+                    draft = bind_narrative_draft_fingerprints(draft)
                 if draft.section_key != key:
                     raise ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "
@@ -444,7 +450,57 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             lambda: build_review_messages("grounding", payload),
             prompt_name="grounding",
         )
-        return await self._complete_structured(request, GroundingReview)
+        review = await self._complete_structured(request, GroundingReview)
+        if not isinstance(payload, Mapping):
+            return review
+        raw_drafts = payload.get("drafts")
+        if not isinstance(raw_drafts, list):
+            return review
+        try:
+            drafts = [
+                (
+                    item
+                    if isinstance(item, NarrativeSectionDraft)
+                    else NarrativeSectionDraft.model_validate(item)
+                )
+                for item in raw_drafts
+            ]
+        except (TypeError, ValueError):
+            return review
+        requested_stage = payload.get("review_stage", "pre_edit")
+        review_stage = (
+            requested_stage
+            if requested_stage in {"pre_edit", "post_edit"}
+            else "pre_edit"
+        )
+        allowed_resolutions = {
+            item
+            for item in payload.get(
+                "allowed_resolution_fingerprints",
+                [],
+            )
+            if isinstance(item, str)
+        }
+        return review.model_copy(
+            update={
+                "review_stage": review_stage,
+                "issues": [
+                    item.model_copy(update={"issue_fingerprint": None})
+                    for item in review.issues
+                ],
+                "resolved_issue_fingerprints": [
+                    item
+                    for item in review.resolved_issue_fingerprints
+                    if item in allowed_resolutions
+                ],
+                "draft_fingerprint": narrative_report_fingerprint(drafts),
+                "reviewed_sentence_hashes": [
+                    narrative_sentence_hash(annotation.text)
+                    for draft in drafts
+                    for annotation in draft.sentence_annotations
+                ],
+            }
+        )
 
 
 class ReaderReportPedagogyReviewer(_ReaderReportStageClient):
@@ -492,4 +548,16 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
                 "Reader-report editor output did not preserve the complete ordered "
                 "input section set; retry the editor stage."
             )
-        return result
+        try:
+            edited_drafts = [
+                bind_narrative_draft_fingerprints(draft)
+                for draft in result.edited_section_drafts
+            ]
+        except ValueError as exc:
+            raise ReaderReportStageError(
+                "Reader-report editor output has invalid sentence or anchor bindings; "
+                "retry the editor stage."
+            ) from exc
+        return result.model_copy(
+            update={"edited_section_drafts": edited_drafts}
+        )

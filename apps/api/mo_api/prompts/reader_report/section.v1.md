@@ -15,10 +15,18 @@ Return one JSON object conforming to `NarrativeSectionDraft`:
   "teaching_examples": ["string"],
   "misconception_corrections": ["string"],
   "project_implications": ["string"],
-  "claim_anchors": [{"paragraph_anchor":"existing anchor","claim_id":"string","evidence_ids":["string"],"label":"fact|inference|recommendation|pending","relationship":"support|contradiction|gap","requires_user_review":false}],
+  "sentence_annotations": [{"location":{"field":"title|lead|paragraph|teaching_example|misconception_correction|project_implication|limitation|follow_up_question","paragraph_anchor":"string or null","item_index":"integer or null","sentence_index":0},"text":"exact sentence text","kind":"claim|runtime_claim|source_attributed_claim|teaching|transition|question|limitation|proposal"}],
+  "claim_anchors": [{"location":{"field":"typed field","paragraph_anchor":"string or null","item_index":"integer or null","sentence_index":0},"paragraph_anchor":"existing paragraph anchor or null","sentence_index":0,"sentence_content_hash":"sha256:64 lowercase hex","section_draft_fingerprint":"sha256:64 lowercase hex","claim_id":"string","evidence_ids":["string"],"label":"fact|inference|recommendation|pending","relationship":"support|contradiction|gap","requires_user_review":false}],
   "limitations": ["string"],
   "follow_up_questions": ["string"]
 }
 ```
 
-Use unique paragraph anchors. Never cite an evidence ID that is absent from the section evidence packet.
+Emit exactly one sentence annotation for every sentence in every report-owned field. A
+`claim`, `runtime_claim`, or `source_attributed_claim` sentence must have an anchor at
+the exact same typed location. Bind each anchor to the exact sentence content hash and
+the exact section draft fingerprint. Use `runtime_claim` only for MO/current-task run
+results and only with current-task run-log evidence. Use `source_attributed_claim` for
+prior work explicitly attributed to a supplied source. Use `proposal` for future
+experiments. Use unique paragraph anchors. Never cite an evidence ID absent from the
+section evidence packet.

@@ -129,6 +129,40 @@ def test_evidence_map_links_only_real_artifact_claims(report_context):
     assert linked_claim_ids == claim_ids
 
 
+def test_deterministic_builder_emits_typed_gap_and_decision_relationships(
+    report_context,
+):
+    built = ArtifactBuilderRegistry.deterministic().build_all(
+        ArtifactBuildRequest(context=report_context, generation_reason="workflow")
+    )
+    decision = built[ArtifactType.DECISION_MEMO].payload
+    recommendation = decision.recommendations[0]
+    trigger_by_id = {
+        trigger.id: trigger
+        for trigger in decision.decision_triggers
+        if trigger.id is not None
+    }
+
+    assert recommendation.id
+    assert recommendation.condition_trigger_ids
+    assert set(recommendation.condition_trigger_ids) <= trigger_by_id.keys()
+    assert all(
+        recommendation.id in trigger_by_id[trigger_id].recommendation_ids
+        and trigger_by_id[trigger_id].relationship == "condition_for"
+        for trigger_id in recommendation.condition_trigger_ids
+    )
+
+    no_evidence = report_context.model_copy(deep=True)
+    no_evidence.evidence_items = []
+    no_evidence.repo_cards = []
+    sparse = ArtifactBuilderRegistry.deterministic().build_all(
+        ArtifactBuildRequest(context=no_evidence, generation_reason="workflow")
+    )
+    gaps = sparse[ArtifactType.EVIDENCE_MAP].payload.coverage_gaps
+    assert gaps
+    assert all(gap.controls_decision is not None for gap in gaps)
+
+
 def test_candidates_record_generation_time_not_task_creation_time(report_context):
     started_at = datetime.now(timezone.utc)
     built = ArtifactBuilderRegistry.deterministic().build_all(

@@ -13,6 +13,7 @@ from ..models.reader_report import (
     AllowedNumericObservation,
     ForbiddenClaim,
     NarrativeSupportRelationship,
+    NumericObservationContext,
     SectionArtifactProvenance,
     SectionEvidenceItem,
     SectionEvidencePacket,
@@ -33,13 +34,30 @@ _STOP_TOKENS = {
     "explain", "compare", "evaluate", "identify", "understand", "teach", "study", "report",
     "reader", "chapter", "section", "question", "work",
 }
-_NUMERIC_RE = re.compile(
-    r"(?P<value>-?\d+(?:\.\d+)?)\s*(?P<unit>%|ms|s|seconds?|minutes?|hours?|bytes?|kb|mb|gb|x)",
+_SEMVER_RE = re.compile(
+    r"(?<![\w.])v\d+(?:\.\d+){1,}(?![\w.])",
     re.IGNORECASE,
 )
-_BARE_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
-_NUMERIC_CONTEXT_RE = re.compile(
-    r"\b(on|in|for|with|at|across|under|from|over|per|using|dataset|benchmark|sample|version)\b",
+_MEASUREMENT_RE = re.compile(
+    r"(?<![\w.])"
+    r"(?P<value>[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:\.\d+)?(?:e[-+]?\d+)?)"
+    r"\s*(?P<unit>%|ms|seconds?|s|minutes?|hours?|bytes?|kb|mb|gb|"
+    r"samples?|items?|runs?|x)"
+    r"(?![a-z])",
+    re.IGNORECASE,
+)
+_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+_NUMBER_TOKEN_RE = re.compile(
+    r"(?<![\w.])"
+    r"(?:v\d+(?:\.\d+){1,}|"
+    r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:\.\d+)?(?:e[-+]?\d+)?)"
+    r"(?![\w.])",
+    re.IGNORECASE,
+)
+_SAMPLE_RE = re.compile(
+    r"(?<![\w.])(?:\d{1,3}(?:,\d{3})+|\d+)\s+(?:samples?|items?|runs?)\b",
     re.IGNORECASE,
 )
 
@@ -54,6 +72,61 @@ def _tokens(value: str) -> set[str]:
 
 def _evidence_sort_key(item: EvidenceItem) -> tuple[str, str, str, str]:
     return (item.source_type.value, item.source_uri, item.locator or "", item.id)
+
+
+def iter_numeric_mentions(
+    text: str,
+) -> list[tuple[str, str, tuple[int, int]]]:
+    """Return the canonical numeric grammar shared by builder and validator."""
+
+    mentions: list[tuple[str, str, tuple[int, int]]] = []
+
+    def add(value: str, unit: str, span: tuple[int, int]) -> None:
+        if any(
+            start < span[1] and span[0] < end
+            for _, _, (start, end) in mentions
+        ):
+            return
+        mentions.append((value, unit, span))
+
+    for match in _SEMVER_RE.finditer(text):
+        add(match.group(0), "version", match.span())
+    for match in _MEASUREMENT_RE.finditer(text):
+        add(match.group("value"), match.group("unit"), match.span())
+    for match in _YEAR_RE.finditer(text):
+        add(match.group(0), "year", match.span())
+    return sorted(mentions, key=lambda item: item[2])
+
+
+def iter_numeric_tokens(text: str) -> list[tuple[str, tuple[int, int]]]:
+    return [
+        (match.group(0), match.span())
+        for match in _NUMBER_TOKEN_RE.finditer(text)
+    ]
+
+
+def _numeric_context(
+    text: str,
+    *,
+    span: tuple[int, int],
+) -> NumericObservationContext:
+    before_tokens = _TOKEN_RE.findall(text[max(0, span[0] - 80) : span[0]])
+    metric = " ".join(before_tokens[-3:]) or None
+    condition_terms = list(
+        dict.fromkeys(
+            token.casefold()
+            for token in _TOKEN_RE.findall(text)
+            if token.casefold() not in _STOP_TOKENS
+        )
+    )[:10]
+    sample_match = _SAMPLE_RE.search(text)
+    version_match = _SEMVER_RE.search(text)
+    return NumericObservationContext(
+        metric=metric,
+        condition_terms=condition_terms,
+        sample=sample_match.group(0) if sample_match else None,
+        version=version_match.group(0) if version_match else None,
+    )
 
 
 class SectionEvidencePacketBuilder:
@@ -284,15 +357,24 @@ class SectionEvidencePacketBuilder:
                     right_summary=item.right.summary,
                 ))
             for item in artifact.payload.coverage_gaps:
-                if any(
-                    SectionEvidencePacketBuilder._record_supports_topic(item.topic, record)
-                    for record in chapter_records
+                if (
+                    set(item.affected_claim_ids)
+                    & set(chapter_plan.required_claim_ids)
+                    or any(
+                        SectionEvidencePacketBuilder._record_supports_topic(
+                            item.topic,
+                            record,
+                        )
+                        for record in chapter_records
+                    )
                 ):
                     gaps.append(SectionEvidenceRelationship(
                         relationship=NarrativeSupportRelationship.GAP,
                         topic=item.topic,
                         reason=item.reason,
                         required_evidence=item.required_evidence,
+                        controls_decision=item.controls_decision,
+                        affected_claim_ids=item.affected_claim_ids,
                     ))
         return (
             sorted(contradictions, key=lambda item: (item.topic, item.evidence_ids)),
@@ -307,25 +389,26 @@ class SectionEvidencePacketBuilder:
         observations: list[AllowedNumericObservation] = []
         forbidden: list[ForbiddenClaim] = []
         for item in evidence:
-            unit_matches = list(_NUMERIC_RE.finditer(item.quote_or_summary))
-            unit_match_starts = {match.start() for match in unit_matches}
-            for match in unit_matches:
-                context = item.quote_or_summary.strip()
-                if not _NUMERIC_CONTEXT_RE.search(context):
-                    forbidden.append(ForbiddenClaim(
-                        topic=match.group(0),
-                        reason="numeric observation lacks explicit reliable context",
-                        evidence_ids=[item.id],
-                    ))
-                    continue
+            mentions = iter_numeric_mentions(item.quote_or_summary)
+            covered_spans = [span for _, _, span in mentions]
+            for value, unit, span in mentions:
                 observations.append(AllowedNumericObservation(
-                    value=match.group("value"),
-                    unit=match.group("unit"),
-                    context=context,
+                    value=value,
+                    unit=unit,
+                    context=_numeric_context(
+                        item.quote_or_summary,
+                        span=span,
+                    ),
+                    sample_or_version=(
+                        value if unit in {"year", "version"} else None
+                    ),
                     evidence_ids=[item.id],
                 ))
-            for match in _BARE_NUMBER_RE.finditer(item.quote_or_summary):
-                if match.start() in unit_match_starts:
+            for match in _NUMBER_TOKEN_RE.finditer(item.quote_or_summary):
+                if any(
+                    start <= match.start() and match.end() <= end
+                    for start, end in covered_spans
+                ):
                     continue
                 forbidden.append(ForbiddenClaim(
                     topic=match.group(0),

@@ -84,8 +84,16 @@ class CoverageGap(BaseModel):
     topic: str
     reason: str
     required_evidence: list[str] = Field(default_factory=list)
-    controls_decision: bool = False
+    controls_decision: bool | None = None
     affected_claim_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _decision_control_has_claims(self) -> "CoverageGap":
+        if self.controls_decision is True and not self.affected_claim_ids:
+            raise ValueError(
+                "controls_decision requires affected_claim_ids"
+            )
+        return self
 
 
 class SourceStrengthSummary(BaseModel):
@@ -128,11 +136,13 @@ class ExperimentVariables(BaseModel):
 
 
 class Recommendation(BaseModel):
+    id: str | None = None
     scenario: str
     recommendation: str
     rationale: str
     evidence_ids: list[str] = Field(min_length=1)
     requires_user_review: Literal[True] = True
+    condition_trigger_ids: list[str] = Field(default_factory=list)
 
 
 class AlternativeOption(BaseModel):
@@ -142,8 +152,12 @@ class AlternativeOption(BaseModel):
 
 
 class DecisionTrigger(BaseModel):
+    id: str | None = None
     condition: str
     action: str
+    recommendation_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    relationship: Literal["condition_for"] | None = None
 
 
 class ResearchBriefPayload(BaseModel):

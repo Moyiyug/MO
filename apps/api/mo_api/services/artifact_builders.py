@@ -217,6 +217,8 @@ class ModelGatewayArtifactEnhancer:
             "Improve this research artifact payload while preserving its exact JSON "
             "schema and evidence associations. Return one JSON object with exactly "
             "one top-level key named payload. Do not invent evidence IDs. "
+            "Preserve typed coverage-gap decision controls and recommendation-to-"
+            "decision-trigger relationships exactly. "
             f"Artifact type: {candidate.artifact_type.value}. "
             f"Output language: {output_language}. "
             f"Generation reason: {candidate.provenance.generation_reason}.\n"
@@ -402,6 +404,7 @@ def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
                     topic=copy["gap_topic"],
                     reason=copy["gap_reason"],
                     required_evidence=[copy["primary_source"]],
+                    controls_decision=False,
                 )
             ]
         ),
@@ -514,10 +517,12 @@ def _build_decision_memo(request: ArtifactBuildRequest) -> ArtifactCandidate:
     recommendations = (
         [
             Recommendation(
+                id="primary-recommendation",
                 scenario=copy["approved_scope"],
                 recommendation=copy["evaluate_first"].format(name=best_name),
                 rationale=copy["leading_candidate"],
                 evidence_ids=evidence_ids,
+                condition_trigger_ids=["primary-decision-trigger"],
             )
         ]
         if best_name and evidence_ids else []
@@ -532,8 +537,12 @@ def _build_decision_memo(request: ArtifactBuildRequest) -> ArtifactCandidate:
         alternatives=alternatives,
         decision_triggers=[
             DecisionTrigger(
+                id="primary-decision-trigger",
                 condition=copy["critical_falsification"],
                 action=copy["revisit_method"],
+                recommendation_ids=["primary-recommendation"],
+                evidence_ids=evidence_ids,
+                relationship="condition_for",
             )
         ],
         limitations=[copy["user_review_limit"], copy["evidence_limit"]],

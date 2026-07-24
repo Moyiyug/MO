@@ -31,7 +31,17 @@ from mo_api.services.research_quality import ReportQualityGate
 
 
 FIXTURE_DIR = Path(__file__).parents[1] / "fixtures" / "research_quality"
-CASE_PATHS = sorted(FIXTURE_DIR.glob("*.json"))
+QUALITY_CASE_PREFIXES = (
+    "research_landscape",
+    "reproduction_review",
+    "method_selection",
+    "experiment_planning",
+)
+CASE_PATHS = sorted(
+    path
+    for prefix in QUALITY_CASE_PREFIXES
+    for path in FIXTURE_DIR.glob(f"{prefix}-*.json")
+)
 assert len(CASE_PATHS) == 24, f"expected exactly 24 quality fixtures, found {len(CASE_PATHS)}"
 
 

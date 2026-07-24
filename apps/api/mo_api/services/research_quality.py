@@ -203,7 +203,14 @@ class ReportQualityGate:
         }
         invalid = len(
             {
-                (issue.code, issue.claim_id, issue.evidence_id)
+                (
+                    issue.code,
+                    issue.field,
+                    issue.claim_id,
+                    issue.evidence_id,
+                    issue.section_key,
+                    issue.regeneration_target,
+                )
                 for issue in issues
                 if issue.code in invalid_codes
             }

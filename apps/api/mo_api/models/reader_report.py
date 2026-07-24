@@ -23,6 +23,62 @@ class NarrativeSupportRelationship(str, Enum):
     GAP = "gap"
 
 
+class NarrativeSentenceField(str, Enum):
+    TITLE = "title"
+    LEAD = "lead"
+    PARAGRAPH = "paragraph"
+    TEACHING_EXAMPLE = "teaching_example"
+    MISCONCEPTION_CORRECTION = "misconception_correction"
+    PROJECT_IMPLICATION = "project_implication"
+    LIMITATION = "limitation"
+    FOLLOW_UP_QUESTION = "follow_up_question"
+
+
+class NarrativeSentenceKind(str, Enum):
+    CLAIM = "claim"
+    RUNTIME_CLAIM = "runtime_claim"
+    SOURCE_ATTRIBUTED_CLAIM = "source_attributed_claim"
+    TEACHING = "teaching"
+    TRANSITION = "transition"
+    QUESTION = "question"
+    LIMITATION = "limitation"
+    PROPOSAL = "proposal"
+
+
+class NarrativeSentenceLocation(BaseModel):
+    field: NarrativeSentenceField
+    paragraph_anchor: str | None = None
+    item_index: int | None = Field(default=None, ge=0)
+    sentence_index: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _field_coordinates(self) -> "NarrativeSentenceLocation":
+        if self.field is NarrativeSentenceField.PARAGRAPH:
+            if not self.paragraph_anchor or self.item_index is not None:
+                raise ValueError(
+                    "paragraph locations require paragraph_anchor and no item_index"
+                )
+        elif self.field in {
+            NarrativeSentenceField.TITLE,
+            NarrativeSentenceField.LEAD,
+        }:
+            if self.paragraph_anchor is not None or self.item_index is not None:
+                raise ValueError(
+                    "title and lead locations do not accept paragraph or item coordinates"
+                )
+        elif self.paragraph_anchor is not None or self.item_index is None:
+            raise ValueError(
+                "list locations require item_index and no paragraph_anchor"
+            )
+        return self
+
+
+class NarrativeSentence(BaseModel):
+    location: NarrativeSentenceLocation
+    text: str = Field(min_length=1)
+    kind: NarrativeSentenceKind
+
+
 class ReaderReportChapterPlan(BaseModel):
     section_key: CanonicalSectionKey
     purpose: str
@@ -49,12 +105,32 @@ class SectionEvidenceItem(BaseModel):
     quote_or_summary: str
 
 
+class NumericObservationContext(BaseModel):
+    """Structured context that can be checked without copying source prose."""
+
+    metric: str | None = None
+    condition_terms: list[str] = Field(default_factory=list)
+    sample: str | None = None
+    version: str | None = None
+
+    @model_validator(mode="after")
+    def _has_context(self) -> "NumericObservationContext":
+        if not (
+            self.metric
+            or self.condition_terms
+            or self.sample
+            or self.version
+        ):
+            raise ValueError("numeric observation context cannot be empty")
+        return self
+
+
 class AllowedNumericObservation(BaseModel):
     """A numeric observation with explicit unit, context, and provenance."""
 
     value: str
     unit: str
-    context: str
+    context: NumericObservationContext | str
     sample_or_version: str | None = None
     captured_at: datetime | None = None
     evidence_ids: list[str]
@@ -80,6 +156,8 @@ class SectionEvidenceRelationship(BaseModel):
     right_summary: str | None = None
     reason: str | None = None
     required_evidence: list[str] = Field(default_factory=list)
+    controls_decision: bool | None = None
+    affected_claim_ids: list[str] = Field(default_factory=list)
 
 
 class SectionArtifactProvenance(BaseModel):
@@ -145,8 +223,17 @@ class NarrativeParagraph(BaseModel):
 
 
 class NarrativeClaimAnchor(BaseModel):
-    paragraph_anchor: str
+    paragraph_anchor: str | None = None
     sentence_index: int = Field(default=0, ge=0)
+    location: NarrativeSentenceLocation | None = None
+    sentence_content_hash: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+    )
+    section_draft_fingerprint: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+    )
     claim_id: str
     evidence_ids: list[str] = Field(default_factory=list)
     label: ClaimLabel
@@ -171,6 +258,7 @@ class NarrativeSectionDraft(BaseModel):
     claim_anchors: list[NarrativeClaimAnchor] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
     follow_up_questions: list[str] = Field(default_factory=list)
+    sentence_annotations: list[NarrativeSentence] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _paragraph_anchor_integrity(self) -> "NarrativeSectionDraft":
@@ -180,7 +268,15 @@ class NarrativeSectionDraft(BaseModel):
         unknown_anchors = {
             anchor.paragraph_anchor
             for anchor in self.claim_anchors
-            if anchor.paragraph_anchor not in paragraph_anchors
+            if (
+                anchor.location is None
+                and anchor.paragraph_anchor not in paragraph_anchors
+            )
+            or (
+                anchor.location is not None
+                and anchor.location.field is NarrativeSentenceField.PARAGRAPH
+                and anchor.location.paragraph_anchor not in paragraph_anchors
+            )
         }
         if unknown_anchors:
             raise ValueError("claim anchors must point at an existing paragraph")
@@ -212,6 +308,11 @@ class GroundingReview(BaseModel):
     summary: str = Field(min_length=1, max_length=1_000)
     issues: list[GroundingReviewIssue] = Field(default_factory=list)
     resolved_issue_fingerprints: list[str] = Field(default_factory=list)
+    draft_fingerprint: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+    )
+    reviewed_sentence_hashes: list[str] = Field(default_factory=list)
 
 
 class PedagogyReviewIssue(BaseModel):

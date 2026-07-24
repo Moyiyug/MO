@@ -147,9 +147,28 @@ def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> 
         assert '"section_key"' in prompt
         assert '"paragraph_anchor"' in prompt
         assert '"revision_instruction"' in prompt
-        assert '"location"' not in prompt
     assert '"evidence_ids"' in grounding
+    assert '"draft_fingerprint"' in grounding
+    assert '"reviewed_sentence_hashes"' in grounding
+    assert '"resolved_issue_fingerprints"' in grounding
     assert '"edited_section_drafts"' in editor
     assert '"claim_anchors"' in editor
+    assert '"sentence_annotations"' in editor
+    assert '"location"' in editor
+    assert '"sentence_content_hash"' in editor
     assert '"evidence_ids"' in editor
     assert "Do not introduce new claims" in editor
+
+
+def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> None:
+    section = ReaderReportPromptLoader().load("section").content
+
+    assert '"sentence_annotations"' in section
+    assert (
+        '"kind":"claim|runtime_claim|source_attributed_claim|teaching|'
+        'transition|question|limitation|proposal"'
+        in section
+    )
+    assert '"location"' in section
+    assert '"sentence_content_hash"' in section
+    assert '"section_draft_fingerprint"' in section

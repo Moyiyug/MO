@@ -206,6 +206,7 @@ class ReportSnapshotTable(SQLModel, table=True):
     reading_time_minutes: int | None = Field(default=None)
     narrative_workflow_version: str | None = Field(default=None)
     reader_ready: bool = Field(default=False)
+    output_language: str | None = Field(default=None)
 
 
 class ReportGenerationStageTable(SQLModel, table=True):

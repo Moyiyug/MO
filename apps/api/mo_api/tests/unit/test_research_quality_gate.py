@@ -143,3 +143,38 @@ def test_pedagogy_regeneration_target_survives_quality_gate_round_trip():
     assert getattr(issue, "section_key", None) == "problem_framing"
     assert getattr(issue, "regeneration_target", None) == "problem_framing"
     assert len(result.dimensions) == 6
+
+
+def test_claim_support_score_counts_distinct_field_and_section_failures():
+    one_issue = ValidationIssue(
+        code="NARRATIVE_CLAIM_ANCHOR_INVALID",
+        message="Invalid anchor.",
+        claim_id="source-e1",
+        field="conclusion.title.sentence.0",
+        section_key="conclusion",
+    )
+    second_location = one_issue.model_copy(
+        update={
+            "field": "method_comparison.lead.sentence.0",
+            "section_key": "method_comparison",
+        }
+    )
+    gate = ReportQualityGate("deterministic-v1")
+    once = gate.evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=_artifacts(),
+        evidence_items=_context().evidence_items,
+        reader_validation_issues=[one_issue],
+    )
+    twice = gate.evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=_artifacts(),
+        evidence_items=_context().evidence_items,
+        reader_validation_issues=[one_issue, second_location],
+    )
+
+    assert twice.score_for(
+        QualityDimension.CLAIM_EVIDENCE_SUPPORT
+    ) < once.score_for(QualityDimension.CLAIM_EVIDENCE_SUPPORT)

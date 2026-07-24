@@ -15,12 +15,16 @@ from mo_api.models.model import ModelCapability, ModelProfile
 from mo_api.models.reader_report import (
     GlobalEditResult,
     GroundingReview,
+    GroundingReviewIssue,
     NarrativeClaimAnchor,
     NarrativeParagraph,
+    NarrativeSentence,
+    NarrativeSentenceKind,
     NarrativeSectionDraft,
     PedagogyReview,
     ReaderReportChapterPlan,
     ReaderReportOutline,
+    ReviewSeverity,
     SectionEvidencePacket,
 )
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
@@ -33,6 +37,12 @@ from mo_api.services.reader_report_llm import (
     ReaderReportStageError,
 )
 from mo_api.services.reader_report_prompts import ReaderReportPromptLoader
+from mo_api.services.reader_report_validation import (
+    iter_narrative_sentences,
+    narrative_report_fingerprint,
+    narrative_section_fingerprint,
+    narrative_sentence_hash,
+)
 
 
 ROUTE_PROFILE_IDS = {
@@ -163,7 +173,7 @@ def packets() -> dict[str, SectionEvidencePacket]:
 
 
 def _draft(section_key: str) -> NarrativeSectionDraft:
-    return NarrativeSectionDraft(
+    draft = NarrativeSectionDraft(
         section_key=section_key,
         title=section_key.replace("_", " ").title(),
         lead="A bounded lead.",
@@ -174,6 +184,19 @@ def _draft(section_key: str) -> NarrativeSectionDraft:
             )
         ],
     )
+    draft.sentence_annotations = [
+        NarrativeSentence(
+            location=location,
+            text=text,
+            kind=(
+                "transition"
+                if location.field.value == "title"
+                else "teaching"
+            ),
+        )
+        for location, text in iter_narrative_sentences(draft)
+    ]
+    return draft
 
 
 def _section_key_from_messages(messages: list[dict[str, Any]]) -> str:
@@ -183,6 +206,97 @@ def _section_key_from_messages(messages: list[dict[str, Any]]) -> str:
     )[0]
     payload = json.loads(payload_text)
     return payload["section_evidence_packet"]["section_key"]
+
+
+@pytest.mark.asyncio
+async def test_grounding_reviewer_uses_server_draft_binding_and_ignores_model_hashes(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    drafts = [_draft("conclusion")]
+    forged = "sha256:" + "f" * 64
+    model_review = GroundingReview(
+        review_stage="post_edit",
+        status="pass",
+        summary="Forged model metadata.",
+        issues=[
+            GroundingReviewIssue(
+                issue_code="UNSUPPORTED_CLAIM",
+                severity=ReviewSeverity.CRITICAL,
+                section_key="conclusion",
+                revision_instruction="Remove the unsupported claim.",
+                message="Unsupported.",
+                issue_fingerprint=forged,
+            )
+        ],
+        resolved_issue_fingerprints=[forged],
+        draft_fingerprint=forged,
+        reviewed_sentence_hashes=[forged],
+    )
+    reviewer = ReaderReportGroundingReviewer(
+        gateway=AsyncFakeGateway(lambda *_: model_review.model_dump_json()),
+        prompt_loader=prompt_loader,
+    )
+
+    result = await reviewer.review(
+        {
+            "drafts": drafts,
+            "review_stage": "post_edit",
+            "allowed_resolution_fingerprints": [],
+        }
+    )
+
+    assert result.draft_fingerprint == narrative_report_fingerprint(drafts)
+    assert result.reviewed_sentence_hashes == [
+        narrative_sentence_hash(annotation.text)
+        for draft in drafts
+        for annotation in draft.sentence_annotations
+    ]
+    assert result.resolved_issue_fingerprints == []
+    assert result.issues[0].issue_fingerprint is None
+
+
+@pytest.mark.asyncio
+async def test_section_writer_server_binds_anchor_hashes_to_returned_draft(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    draft = _draft("conclusion")
+    annotation = next(
+        item
+        for item in draft.sentence_annotations
+        if item.location.field.value == "paragraph"
+    )
+    annotation.kind = NarrativeSentenceKind.CLAIM
+    draft.claim_anchors = [
+        NarrativeClaimAnchor(
+            location=annotation.location,
+            paragraph_anchor=annotation.location.paragraph_anchor,
+            sentence_index=annotation.location.sentence_index,
+            sentence_content_hash="sha256:" + "a" * 64,
+            section_draft_fingerprint="sha256:" + "b" * 64,
+            claim_id="claim-a",
+            evidence_ids=["e1"],
+            label="fact",
+            relationship="support",
+        )
+    ]
+    writer = ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(lambda *_: draft.model_dump_json()),
+        prompt_loader=prompt_loader,
+        max_concurrency=1,
+    )
+
+    result = await writer.write_all(
+        outline,
+        {"conclusion": packets["conclusion"]},
+    )
+
+    anchor = result.completed["conclusion"].claim_anchors[0]
+    assert anchor.sentence_content_hash == narrative_sentence_hash(annotation.text)
+    assert anchor.section_draft_fingerprint == narrative_section_fingerprint(
+        result.completed["conclusion"]
+    )
 
 
 @pytest.mark.asyncio
