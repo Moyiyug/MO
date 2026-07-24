@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+import inspect
 import json
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from mo_api.models.model import ModelCapability, ModelProfile
 from mo_api.models.reader_report import (
     GlobalEditResult,
     GroundingReview,
+    NarrativeClaimAnchor,
     NarrativeParagraph,
     NarrativeSectionDraft,
     PedagogyReview,
@@ -70,7 +72,9 @@ class AsyncFakeGateway:
 
     def __init__(
         self,
-        responder: Callable[[ModelProfile, list[dict[str, Any]], int], str],
+        responder: Callable[
+            [ModelProfile, list[dict[str, Any]], int], str | Awaitable[str]
+        ],
         *,
         store: FakeProfileStore | None = None,
         delay: float = 0,
@@ -101,7 +105,8 @@ class AsyncFakeGateway:
         try:
             if self._delay:
                 await asyncio.sleep(self._delay)
-            return self._responder(profile, messages, call_index)
+            response = self._responder(profile, messages, call_index)
+            return await response if inspect.isawaitable(response) else response
         finally:
             self.in_flight -= 1
 
@@ -265,7 +270,8 @@ async def test_syntax_error_gets_only_one_bounded_repair_attempt(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
 ) -> None:
-    responses = iter([outline.model_dump_json()[:-1], outline.model_dump_json()])
+    malformed = outline.model_dump_json()[:-1] + ",}"
+    responses = iter([malformed, outline.model_dump_json()])
     gateway = AsyncFakeGateway(lambda *_: next(responses))
 
     result = await ReaderReportOutlinePlanner(
@@ -277,6 +283,60 @@ async def test_syntax_error_gets_only_one_bounded_repair_attempt(
     repair_messages = gateway.calls[1]["messages"]
     assert "syntax only" in repair_messages[0]["content"].lower()
     assert "must not add" in repair_messages[0]["content"].lower()
+
+
+@pytest.mark.parametrize(
+    ("malformed_factory", "repaired_factory"),
+    [
+        (
+            lambda valid: valid.replace(
+                '"argument_thesis":"The evidence supports a bounded conclusion."',
+                '"argument_thesis":bare',
+            ),
+            lambda valid: valid.replace(
+                '"argument_thesis":"The evidence supports a bounded conclusion.",',
+                "",
+            ),
+        ),
+        (
+            lambda valid: valid.replace("Reader-ready report", r"Reader-\q report"),
+            lambda valid: valid,
+        ),
+        (
+            lambda valid: valid[:-1] + ",}",
+            lambda valid: valid.replace(',"language":"en"', "")
+            .removesuffix("}")
+            + ',"extra":{"language":"en"}}',
+        ),
+    ],
+    ids=["bare-token-deleted", "invalid-escape", "field-reparented"],
+)
+@pytest.mark.asyncio
+async def test_unprovable_syntax_repairs_are_rejected_without_raw_error(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    malformed_factory,
+    repaired_factory,
+) -> None:
+    valid = outline.model_dump_json()
+    responses = iter([malformed_factory(valid), repaired_factory(valid)])
+    gateway = AsyncFakeGateway(lambda *_: next(responses))
+
+    with pytest.raises(
+        ReaderReportStageError,
+        match="could not be proven|semantic content",
+    ) as captured:
+        await ReaderReportOutlinePlanner(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    public_error = str(captured.value).lower()
+    assert len(gateway.calls) == 2
+    assert len(public_error) <= 1000
+    assert "bare" not in public_error
+    assert "\\q" not in public_error
+    assert "jsondecode" not in public_error
+    assert "traceback" not in public_error
 
 
 @pytest.mark.asyncio
@@ -308,10 +368,46 @@ async def test_syntax_repair_cannot_change_semantic_values(
     responses = iter([outline.model_dump_json()[:-1], changed.model_dump_json()])
     gateway = AsyncFakeGateway(lambda *_: next(responses))
 
-    with pytest.raises(ReaderReportStageError, match="semantic content"):
+    with pytest.raises(ReaderReportStageError, match="could not be proven"):
         await ReaderReportOutlinePlanner(
             gateway=gateway, prompt_loader=prompt_loader
         ).plan({}, [])
+
+    assert len(gateway.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_syntax_repair_cannot_alter_claim_or_evidence_references(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    anchored = _draft("conclusion").model_copy(
+        update={
+            "claim_anchors": [
+                NarrativeClaimAnchor(
+                    paragraph_anchor="conclusion-p1",
+                    claim_id="claim-original",
+                    evidence_ids=["evidence-original"],
+                    label="fact",
+                    relationship="support",
+                )
+            ]
+        }
+    )
+    original = GlobalEditResult(
+        edited_section_drafts=[anchored],
+        change_summary="Kept evidence bindings.",
+    ).model_dump_json()
+    repaired = original.replace("claim-original", "claim-altered").replace(
+        "evidence-original", "evidence-altered"
+    )
+    responses = iter([original[:-1] + ",}", repaired])
+    gateway = AsyncFakeGateway(lambda *_: next(responses))
+
+    with pytest.raises(ReaderReportStageError, match="semantic"):
+        await ReaderReportGlobalEditor(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).edit(outline, [anchored])
 
     assert len(gateway.calls) == 2
 
@@ -340,7 +436,7 @@ async def test_syntax_repair_requires_exact_semantic_sequence(
     responses = iter([original.model_dump_json()[:-1], repaired.model_dump_json()])
     gateway = AsyncFakeGateway(lambda *_: next(responses))
 
-    with pytest.raises(ReaderReportStageError, match="semantic content"):
+    with pytest.raises(ReaderReportStageError, match="could not be proven"):
         await ReaderReportOutlinePlanner(
             gateway=gateway, prompt_loader=prompt_loader
         ).plan({}, [])
@@ -404,6 +500,50 @@ async def test_route_profile_and_capability_errors_are_actionable(
         ).plan({}, [])
 
     assert gateway.calls == []
+
+
+@pytest.mark.asyncio
+async def test_external_config_errors_are_wrapped_without_untrusted_values(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    hostile = (
+        "profile-id=" + "x" * 1200
+        + r" D:\private\models.json api_key_env=SECRET_KEY token=secret"
+    )
+
+    class FailingRouteStore:
+        @property
+        def default_routes(self):
+            raise ModelConfigError(hostile)
+
+        def by_id(self, profile_id: str):
+            raise AssertionError("must not resolve a profile")
+
+    route_gateway = AsyncFakeGateway(
+        lambda *_: outline.model_dump_json(),
+        store=FailingRouteStore(),  # type: ignore[arg-type]
+    )
+    with pytest.raises(ModelConfigError) as route_captured:
+        await ReaderReportOutlinePlanner(
+            gateway=route_gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    call_gateway = AsyncFakeGateway(
+        lambda *_: (_ for _ in ()).throw(ModelConfigError(hostile))
+    )
+    with pytest.raises(ModelConfigError) as call_captured:
+        await ReaderReportOutlinePlanner(
+            gateway=call_gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    for captured in (route_captured, call_captured):
+        public_error = str(captured.value).lower()
+        assert len(public_error) <= 1000
+        assert "private" not in public_error
+        assert "secret" not in public_error
+        assert "profile-id" not in public_error
+        assert "api_key_env" not in public_error
 
 
 @pytest.mark.asyncio
@@ -504,3 +644,89 @@ async def test_section_writer_preserves_successes_and_retries_only_failed_or_mis
     assert "private" not in combined_errors
     assert "prompt payload" not in combined_errors
     assert "traceback" not in combined_errors
+
+
+@pytest.mark.asyncio
+async def test_section_writer_awaits_mixed_config_failure_and_preserves_successes(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    failed_key = "problem_framing"
+
+    async def respond(
+        _profile: ModelProfile, messages: list[dict[str, Any]], _index: int
+    ) -> str:
+        key = _section_key_from_messages(messages)
+        if key == failed_key:
+            await asyncio.sleep(0.001)
+            raise ModelConfigError(
+                r"profile=hostile D:\private\profiles.json token=secret"
+            )
+        await asyncio.sleep(0.02)
+        return _draft(key).model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+        max_concurrency=8,
+    ).write_all(outline, packets)
+
+    assert gateway.in_flight == 0
+    assert list(result.completed) == [
+        key for key in CANONICAL_SECTION_KEYS if key != failed_key
+    ]
+    assert list(result.failed) == [failed_key]
+    assert result.retry_section_keys == [failed_key]
+    assert "private" not in result.failed[failed_key].lower()
+    assert "secret" not in result.failed[failed_key].lower()
+
+
+@pytest.mark.parametrize(
+    "edited_keys",
+    [
+        [],
+        ["conclusion"],
+        ["conclusion", "conclusion"],
+        ["problem_framing", "conclusion"],
+        ["conclusion", "research_landscape"],
+    ],
+    ids=["empty", "subset", "duplicate", "reordered", "wrong-key"],
+)
+@pytest.mark.asyncio
+async def test_global_editor_requires_complete_ordered_input_section_set(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    edited_keys: list[str],
+) -> None:
+    input_drafts = [_draft("conclusion"), _draft("problem_framing")]
+    output = GlobalEditResult(
+        edited_section_drafts=[_draft(key) for key in edited_keys],
+        change_summary="Attempted edit.",
+    )
+    gateway = AsyncFakeGateway(lambda *_: output.model_dump_json())
+
+    with pytest.raises(ReaderReportStageError, match="section set") as captured:
+        await ReaderReportGlobalEditor(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).edit(outline, input_drafts)
+
+    assert len(str(captured.value)) <= 1000
+
+
+@pytest.mark.asyncio
+async def test_global_editor_rejects_empty_input_and_output(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    output = GlobalEditResult(
+        edited_section_drafts=[],
+        change_summary="No sections supplied.",
+    )
+    gateway = AsyncFakeGateway(lambda *_: output.model_dump_json())
+
+    with pytest.raises(ReaderReportStageError, match="section set"):
+        await ReaderReportGlobalEditor(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).edit(outline, [])

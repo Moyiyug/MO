@@ -40,16 +40,19 @@ _FENCED_JSON = re.compile(
     r"\A\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*\Z",
     flags=re.IGNORECASE | re.DOTALL,
 )
-_JSON_TOKEN = re.compile(
-    r'"(?:\\.|[^"\\])*"'
-    r"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?"
-    r"|\b(?:true|false|null)\b"
-)
 _REPAIR_SYSTEM_MESSAGE = (
     "Repair JSON syntax only and return only the repaired JSON. Preserve every "
     "field, scalar value, list item, claim, and evidence reference from the input. "
     "You MUST NOT add, remove, rename, infer, or reorder semantic content. If the "
     "input lacks a required semantic field, you must not add it."
+)
+_CONFIG_RESOLUTION_ERROR = (
+    "Reader-report model configuration is unavailable; configure the required "
+    "logical route and a profile with text and json_mode capabilities."
+)
+_CONFIG_CALL_ERROR = (
+    "Reader-report model configuration is unavailable at call time; verify the "
+    "selected profile credentials and endpoint configuration, then retry."
 )
 
 
@@ -100,24 +103,64 @@ def _normalize_json_text(raw: str) -> str:
     return fenced.group("body").strip() if fenced else raw.strip()
 
 
-def _semantic_token_stream(raw: str) -> list[tuple[str, str]]:
-    tokens: list[tuple[str, str]] = []
-    for match in _JSON_TOKEN.finditer(raw):
-        value = json.loads(match.group(0))
-        tokens.append((type(value).__name__, repr(value)))
-    return tokens
+def _normalize_trailing_comma_json(raw: str) -> Any | None:
+    """Parse JSON after removing only trailing commas outside string literals."""
+
+    normalized: list[str] = []
+    in_string = False
+    escaped = False
+    changed = False
+    index = 0
+    while index < len(raw):
+        character = raw[index]
+        if in_string:
+            normalized.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            index += 1
+            continue
+
+        if character == '"':
+            in_string = True
+            normalized.append(character)
+            index += 1
+            continue
+        if character == ",":
+            lookahead = index + 1
+            while lookahead < len(raw) and raw[lookahead].isspace():
+                lookahead += 1
+            if lookahead < len(raw) and raw[lookahead] in "}]":
+                changed = True
+                index += 1
+                continue
+        normalized.append(character)
+        index += 1
+
+    if in_string or not changed:
+        return None
+    try:
+        return json.loads("".join(normalized))
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
 
 
-def _validate_syntax_only_repair(original: str, repaired: Any) -> None:
-    """Reject repairs that introduce or change semantic JSON content."""
+def _ordered_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
-    original_tokens = _semantic_token_stream(original)
-    repaired_json = json.dumps(
-        repaired,
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    if _semantic_token_stream(repaired_json) != original_tokens:
+
+def _validate_syntax_only_repair(proven_original: Any | None, repaired: Any) -> None:
+    """Accept only repairs proven equal to a whitelisted local normalization."""
+
+    if proven_original is None:
+        raise ReaderReportStageError(
+            "Reader-report JSON repair equivalence could not be proven; retry the "
+            "stage with valid structured output."
+        )
+    if _ordered_json(repaired) != _ordered_json(proven_original):
         raise ReaderReportStageError(
             "Reader-report syntax repair introduced or changed semantic content and "
             "was rejected; retry the stage."
@@ -154,13 +197,19 @@ class _ReaderReportStageClient:
             ) from None
 
     def _resolve_profile(self, logical_route: str) -> ModelProfile:
-        profile_id = self._gateway.store.default_routes.get(logical_route)
+        try:
+            profile_id = self._gateway.store.default_routes.get(logical_route)
+        except ModelConfigError:
+            raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
         if not profile_id:
             raise ModelConfigError(
                 "reader-report stage cannot run: configure logical route "
                 f"'{logical_route}' in model_profiles.json"
             )
-        profile = self._gateway.store.by_id(profile_id)
+        try:
+            profile = self._gateway.store.by_id(profile_id)
+        except ModelConfigError:
+            raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
         if profile is None:
             raise ModelConfigError(
                 f"reader-report logical route '{logical_route}' references an unknown "
@@ -189,7 +238,7 @@ class _ReaderReportStageClient:
                 max_tokens=_STAGE_MAX_TOKENS,
             )
         except ModelConfigError:
-            raise
+            raise ModelConfigError(_CONFIG_CALL_ERROR) from None
         except Exception:
             raise ReaderReportStageError(
                 "Reader-report model call failed; retry the stage or check model "
@@ -219,6 +268,7 @@ class _ReaderReportStageClient:
         profile: ModelProfile,
         malformed_json: str,
     ) -> Any:
+        proven_original = _normalize_trailing_comma_json(malformed_json)
         messages = [
             {"role": "system", "content": _REPAIR_SYSTEM_MESSAGE},
             {
@@ -238,7 +288,7 @@ class _ReaderReportStageClient:
                 max_tokens=_STAGE_MAX_TOKENS,
             )
         except ModelConfigError:
-            raise
+            raise ModelConfigError(_CONFIG_CALL_ERROR) from None
         except Exception:
             raise ReaderReportStageError(
                 "Reader-report JSON syntax repair failed; retry the stage."
@@ -251,7 +301,7 @@ class _ReaderReportStageClient:
                 "Reader-report stage did not return valid JSON after one syntax-only "
                 "repair attempt; retry the stage."
             ) from None
-        _validate_syntax_only_repair(malformed_json, repaired)
+        _validate_syntax_only_repair(proven_original, repaired)
         return repaired
 
 
@@ -282,7 +332,6 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         outline: ReaderReportOutline,
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
     ) -> SectionWriteBatchResult:
-        profile = self._resolve_profile("report_section")
         semaphore = asyncio.Semaphore(self._max_concurrency)
 
         async def write_one(
@@ -290,6 +339,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             packet: SectionEvidencePacket,
         ) -> tuple[CanonicalSectionKey, NarrativeSectionDraft | None, str | None]:
             try:
+                profile = self._resolve_profile("report_section")
                 request = self._build_request(
                     lambda: build_section_messages(outline, packet),
                     prompt_name="section",
@@ -306,7 +356,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         "key; retry this section."
                     )
                 return key, draft, None
-            except ModelConfigError:
+            except asyncio.CancelledError:
                 raise
             except ReaderReportStageError as exc:
                 return key, None, sanitize_generation_error_summary(str(exc))
@@ -376,4 +426,23 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
             lambda: build_editor_messages(outline, drafts),
             prompt_name="editor",
         )
-        return await self._complete_structured(request, GlobalEditResult)
+        result = await self._complete_structured(request, GlobalEditResult)
+        expected_keys = [draft.section_key for draft in drafts]
+        actual_keys = [
+            draft.section_key for draft in result.edited_section_drafts
+        ]
+        canonical_input_order = [
+            key for key in CANONICAL_SECTION_KEYS if key in expected_keys
+        ]
+        if (
+            not expected_keys
+            or expected_keys != canonical_input_order
+            or len(expected_keys) != len(set(expected_keys))
+            or actual_keys != expected_keys
+            or len(actual_keys) != len(set(actual_keys))
+        ):
+            raise ReaderReportStageError(
+                "Reader-report editor output did not preserve the complete ordered "
+                "input section set; retry the editor stage."
+            )
+        return result
