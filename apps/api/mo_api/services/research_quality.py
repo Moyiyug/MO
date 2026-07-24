@@ -44,6 +44,18 @@ _ZH_ISSUE_MESSAGES = {
     "EXPERIMENT_FIELD_REQUIRED": "实验计划缺少必需字段",
     "DECISION_FIELD_REQUIRED": "决策备忘缺少必需字段",
     "SNAPSHOT_ARTIFACT_REFERENCE_INVALID": "报告快照引用的研究产物无效",
+    "RESEARCH_OBJECT_MISMATCH": "报告研究对象与当前研究上下文不一致",
+    "NARRATIVE_SECTION_MISSING": "缺少必需的叙事章节",
+    "NARRATIVE_CLAIM_ANCHOR_INVALID": "叙事论断锚点与当前论断或证据不一致",
+    "NUMERIC_SOURCE_CONTEXT_MISSING": "数值缺少明确的来源上下文",
+    "STATIC_EVIDENCE_PRESENTED_AS_RUNTIME": "静态证据被误述为运行结果",
+    "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED": "拟议实验被误述为已完成",
+    "CONCLUSION_STATUS_MISMATCH": "结论状态与证据约束不一致",
+    "INTERNAL_ID_LEAKED": "报告正文泄露内部标识或字段",
+    "REPORT_LANGUAGE_MISMATCH": "报告正文与请求语言不一致",
+    "GROUNDING_CRITICAL_UNRESOLVED": "关键事实落地问题在编辑后仍未解决",
+    "NARRATIVE_GENERATION_INCOMPLETE": "叙事生成结果不完整",
+    "EDITOR_UNAPPROVED_CLAIM": "编辑阶段改变了已批准的论断锚点",
 }
 
 
@@ -76,6 +88,7 @@ class ReportQualityGate:
         evidence_items: list[EvidenceItem],
         snapshot: ReportSnapshot | None = None,
         output_language: str = "en",
+        reader_validation_issues: list[ValidationIssue] | None = None,
     ) -> ReportQualityEvaluation:
         language = "zh" if output_language == "zh" else "en"
         validation_issues = self.validator.validate(
@@ -84,6 +97,7 @@ class ReportQualityGate:
             evidence_items=evidence_items,
             snapshot=snapshot,
         )
+        validation_issues.extend(reader_validation_issues or [])
         blocking = [
             _quality_issue(issue, language=language)
             for issue in validation_issues
@@ -177,7 +191,13 @@ class ReportQualityGate:
         invalid_codes = {
             "CLAIM_EVIDENCE_REQUIRED", "EVIDENCE_REFERENCE_MISSING",
             "EVIDENCE_TASK_MISMATCH", "MODEL_INFERENCE_LABELED_FACT",
-            "CLAIM_REFERENCE_MISSING",
+            "CLAIM_REFERENCE_MISSING", "NARRATIVE_CLAIM_ANCHOR_INVALID",
+            "NUMERIC_SOURCE_CONTEXT_MISSING",
+            "STATIC_EVIDENCE_PRESENTED_AS_RUNTIME",
+            "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED",
+            "CONCLUSION_STATUS_MISMATCH",
+            "GROUNDING_CRITICAL_UNRESOLVED",
+            "EDITOR_UNAPPROVED_CLAIM",
         }
         invalid = len(
             {

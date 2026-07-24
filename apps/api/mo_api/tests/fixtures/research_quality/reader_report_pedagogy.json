@@ -1,0 +1,68 @@
+{
+  "issues": [
+    {
+      "issue_code": "CORE_TERM_UNEXPLAINED",
+      "severity": "critical",
+      "section_key": "problem_framing",
+      "paragraph_anchor": "p-problem_framing",
+      "revision_instruction": "Define the core term before using it.",
+      "message": "A core term is used without explanation."
+    },
+    {
+      "issue_code": "MECHANISM_EXPLANATION_SHALLOW",
+      "severity": "warning",
+      "section_key": "research_landscape",
+      "paragraph_anchor": "p-research_landscape",
+      "revision_instruction": "Explain the mechanism causally.",
+      "message": "The mechanism is named but not explained."
+    },
+    {
+      "issue_code": "REPEATED_BOILERPLATE",
+      "severity": "warning",
+      "section_key": "method_comparison",
+      "paragraph_anchor": "p-method_comparison",
+      "revision_instruction": "Replace boilerplate with section-specific prose.",
+      "message": "The paragraph repeats generic framing."
+    },
+    {
+      "issue_code": "REPEATED_BOILERPLATE",
+      "severity": "warning",
+      "section_key": "method_comparison",
+      "paragraph_anchor": "p-method_comparison",
+      "revision_instruction": "Replace boilerplate with section-specific prose.",
+      "message": "The paragraph repeats generic framing again."
+    },
+    {
+      "issue_code": "TRANSITION_WEAK",
+      "severity": "warning",
+      "section_key": "gaps_and_contradictions",
+      "paragraph_anchor": "p-gaps_and_contradictions",
+      "revision_instruction": "Connect this section to the prior argument.",
+      "message": "The transition does not explain why this section follows."
+    },
+    {
+      "issue_code": "EXAMPLE_NOT_CLARIFYING",
+      "severity": "warning",
+      "section_key": "experiment_plan",
+      "paragraph_anchor": "p-experiment_plan",
+      "revision_instruction": "Use an example that clarifies the mechanism.",
+      "message": "The example adds detail without clarifying the concept."
+    },
+    {
+      "issue_code": "AUDIENCE_LEVEL_MISMATCH",
+      "severity": "warning",
+      "section_key": "decision_path",
+      "paragraph_anchor": "p-decision_path",
+      "revision_instruction": "Explain specialist terms for the intended audience.",
+      "message": "The prose assumes specialist knowledge."
+    },
+    {
+      "issue_code": "LIST_LIKE_PROSE_EXCESSIVE",
+      "severity": "warning",
+      "section_key": "limitations_and_references",
+      "paragraph_anchor": "p-limitations_and_references",
+      "revision_instruction": "Turn the list-like prose into a connected explanation.",
+      "message": "The prose reads as an unexplained list."
+    }
+  ]
+}

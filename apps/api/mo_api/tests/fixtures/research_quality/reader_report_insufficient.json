@@ -1,0 +1,9 @@
+{
+  "expected_conclusion_status": "insufficient",
+  "gap": {
+    "topic": "method A decision",
+    "reason": "The evidence needed to control the decision is unavailable.",
+    "required_evidence": ["controlled comparison"]
+  },
+  "conclusion_text": "The available evidence is insufficient for a supported or conditional conclusion."
+}

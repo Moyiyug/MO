@@ -1,0 +1,27 @@
+{
+  "research_question": "How should method A be evaluated for the approved scope?",
+  "scope": ["method A", "approved scope"],
+  "output_language": "en",
+  "expected_conclusion_status": "supported",
+  "allowed_numeric_observation": {
+    "value": "42",
+    "unit": "%",
+    "context": "benchmark accuracy",
+    "sample_or_version": "dataset-a-v1",
+    "evidence_ids": ["e1"]
+  },
+  "blocking_codes": [
+    "RESEARCH_OBJECT_MISMATCH",
+    "NARRATIVE_SECTION_MISSING",
+    "NARRATIVE_CLAIM_ANCHOR_INVALID",
+    "NUMERIC_SOURCE_CONTEXT_MISSING",
+    "STATIC_EVIDENCE_PRESENTED_AS_RUNTIME",
+    "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED",
+    "CONCLUSION_STATUS_MISMATCH",
+    "INTERNAL_ID_LEAKED",
+    "REPORT_LANGUAGE_MISMATCH",
+    "GROUNDING_CRITICAL_UNRESOLVED",
+    "NARRATIVE_GENERATION_INCOMPLETE",
+    "EDITOR_UNAPPROVED_CLAIM"
+  ]
+}

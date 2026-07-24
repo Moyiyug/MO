@@ -4,6 +4,7 @@ import pytest
 
 from mo_api.models.report_v3 import QualityDimension
 from mo_api.models.research_artifact import ArtifactType
+from mo_api.services.artifact_validation import ValidationIssue
 from mo_api.services.research_quality import QualityGateBlocked, ReportQualityGate
 
 from .test_artifact_validation import _artifacts, _context
@@ -96,3 +97,22 @@ def test_unknown_claim_link_blocks_and_reduces_claim_support_score():
     )
     assert "CLAIM_REFERENCE_MISSING" in dimension.issue_codes
     assert dimension.score < 100
+
+
+def test_reader_validation_issues_are_consumed_without_adding_a_quality_dimension():
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=_artifacts(),
+        evidence_items=_context().evidence_items,
+        reader_validation_issues=[
+            ValidationIssue(
+                code="NARRATIVE_SECTION_MISSING",
+                message="A reader-report section is missing.",
+            )
+        ],
+    )
+
+    assert result.blocking_issue_codes == ["NARRATIVE_SECTION_MISSING"]
+    assert len(result.dimensions) == 6
+    assert {item.dimension for item in result.dimensions} == set(QualityDimension)
