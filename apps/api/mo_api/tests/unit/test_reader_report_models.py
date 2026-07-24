@@ -6,12 +6,18 @@ import pytest
 from pydantic import ValidationError
 
 from mo_api.models.reader_report import (
+    GlobalEditResult,
+    GroundingReview,
+    GroundingReviewIssue,
     NarrativeClaimAnchor,
     NarrativeParagraph,
     NarrativeSectionDraft,
+    PedagogyReview,
+    PedagogyReviewIssue,
     ReaderReportChapterPlan,
     ReaderReportOutline,
     ReportConclusionStatus,
+    ReviewSeverity,
 )
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, ReportSnapshot
 
@@ -158,6 +164,82 @@ def test_narrative_section_rejects_dangling_claim_anchor() -> None:
                 )
             ],
         )
+
+
+def test_grounding_review_issue_uses_machine_locations_and_bounded_revision() -> None:
+    issue = GroundingReviewIssue(
+        issue_code="CLAIM_EVIDENCE_MISSING",
+        severity=ReviewSeverity.CRITICAL,
+        section_key="conclusion",
+        paragraph_anchor="p1",
+        claim_id="claim-1",
+        revision_instruction="Add the supplied evidence reference or mark the claim pending.",
+        message="The claim has no evidence anchor.",
+        evidence_ids=["e1"],
+    )
+    review = GroundingReview(
+        status="needs_revision",
+        summary="One evidence correction is required.",
+        issues=[issue],
+    )
+
+    assert review.review_kind == "grounding"
+    assert review.issues[0].section_key == "conclusion"
+    assert "location" not in review.issues[0].model_dump()
+    with pytest.raises(ValidationError):
+        GroundingReviewIssue(
+            issue_code="CLAIM_EVIDENCE_MISSING",
+            severity="critical",
+            section_key="conclusion",
+            revision_instruction="x" * 501,
+            message="Too long instruction.",
+        )
+
+
+def test_pedagogy_review_issue_uses_machine_locations() -> None:
+    review = PedagogyReview(
+        status="needs_revision",
+        summary="Define the prerequisite before using it.",
+        issues=[
+            PedagogyReviewIssue(
+                issue_code="PREREQUISITE_UNEXPLAINED",
+                severity="warning",
+                section_key="method_comparison",
+                paragraph_anchor="p2",
+                revision_instruction="Define the prerequisite before the example.",
+                message="The example assumes an undefined concept.",
+            )
+        ],
+    )
+
+    assert review.review_kind == "pedagogy"
+    assert review.issues[0].paragraph_anchor == "p2"
+    assert "location" not in review.issues[0].model_dump()
+
+
+def test_global_edit_result_embeds_full_drafts_and_claim_metadata() -> None:
+    draft = NarrativeSectionDraft(
+        section_key="conclusion",
+        title="Conclusion",
+        lead="Lead",
+        paragraphs=[NarrativeParagraph(anchor="p1", text="Evidence-backed conclusion.")],
+        claim_anchors=[
+            NarrativeClaimAnchor(
+                paragraph_anchor="p1",
+                claim_id="claim-1",
+                evidence_ids=["e1"],
+                label="fact",
+                relationship="support",
+            )
+        ],
+    )
+    result = GlobalEditResult(
+        edited_section_drafts=[draft],
+        change_summary="Clarified the conclusion.",
+        warnings=[],
+    )
+
+    assert result.edited_section_drafts[0].claim_anchors[0].evidence_ids == ["e1"]
 
 
 def test_old_snapshot_defaults_reader_metadata_to_none(old_snapshot_json: dict) -> None:

@@ -134,3 +134,22 @@ def test_reader_prompt_settings_have_safe_defaults_and_bounds() -> None:
         Settings(report_narrative_concurrency=0)
     with pytest.raises(ValidationError):
         Settings(report_outline_max_attempts=4)
+
+
+def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> None:
+    grounding = ReaderReportPromptLoader().load("grounding").content
+    pedagogy = ReaderReportPromptLoader().load("pedagogy").content
+    editor = ReaderReportPromptLoader().load("editor").content
+
+    for prompt in (grounding, pedagogy):
+        assert '"issues"' in prompt
+        assert '"issue_code"' in prompt
+        assert '"section_key"' in prompt
+        assert '"paragraph_anchor"' in prompt
+        assert '"revision_instruction"' in prompt
+        assert '"location"' not in prompt
+    assert '"evidence_ids"' in grounding
+    assert '"edited_section_drafts"' in editor
+    assert '"claim_anchors"' in editor
+    assert '"evidence_ids"' in editor
+    assert "Do not introduce new claims" in editor

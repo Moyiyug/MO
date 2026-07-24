@@ -10,9 +10,9 @@ Return one JSON object with this schema:
 {
   "review_kind": "grounding",
   "status": "pass|needs_revision",
-  "findings": [{"severity":"blocking|warning","location":"string","issue":"string","evidence_ids":["string"],"required_action":"string"}],
-  "evidence_coverage_summary": "string"
+  "summary": "string",
+  "issues": [{"issue_code":"UPPER_SNAKE_CASE","severity":"info|warning|critical","section_key":"canonical key","paragraph_anchor":"string or null","claim_id":"string or null","revision_instruction":"string (1..500 chars)","message":"string","evidence_ids":["string"]}]
 }
 ```
 
-Every finding that asserts a source relationship must identify supplied evidence IDs. Do not mark a gap as a supported conclusion.
+Every issue that asserts a source relationship must identify supplied evidence IDs. Do not mark a gap as a supported conclusion.

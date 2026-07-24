@@ -10,8 +10,8 @@ Return one JSON object with this schema:
 {
   "review_kind": "pedagogy",
   "status": "pass|needs_revision",
-  "findings": [{"severity":"blocking|warning","location":"string","issue":"string","revision_goal":"string"}],
-  "learning_progression_summary": "string"
+  "summary": "string",
+  "issues": [{"issue_code":"UPPER_SNAKE_CASE","severity":"info|warning|critical","section_key":"canonical key","paragraph_anchor":"string or null","revision_instruction":"string (1..500 chars)","message":"string"}]
 }
 ```
 

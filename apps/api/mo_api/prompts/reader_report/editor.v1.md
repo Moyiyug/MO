@@ -8,11 +8,10 @@ Return one JSON object with this schema:
 
 ```json
 {
-  "status": "pass|needs_revision",
-  "title": "string",
-  "cross_section_findings": [{"severity":"blocking|warning","sections":["canonical key"],"issue":"string","required_action":"string"}],
-  "editorial_summary": "string"
+  "edited_section_drafts": [{"section_key":"canonical key","title":"string","lead":"string","paragraphs":[{"anchor":"unique string","text":"string"}],"teaching_examples":["string"],"misconception_corrections":["string"],"project_implications":["string"],"claim_anchors":[{"paragraph_anchor":"existing anchor","claim_id":"string","evidence_ids":["string"],"label":"fact|inference|recommendation|pending","relationship":"support|contradiction|gap","requires_user_review":false}],"limitations":["string"],"follow_up_questions":["string"]}],
+  "change_summary": "string",
+  "warnings": ["string"]
 }
 ```
 
-Do not merge contradictory evidence into a stronger conclusion. Do not remove required limitations or unsupported-claim warnings.
+Do not merge contradictory evidence into a stronger conclusion. Do not introduce new claims, claim anchors, or evidence IDs. Preserve every supplied claim anchor and evidence ID exactly, and do not remove required limitations or unsupported-claim warnings.

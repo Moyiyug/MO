@@ -184,3 +184,49 @@ class NarrativeSectionDraft(BaseModel):
         if unknown_anchors:
             raise ValueError("claim anchors must point at an existing paragraph")
         return self
+
+
+class ReviewSeverity(str, Enum):
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class GroundingReviewIssue(BaseModel):
+    issue_code: str = Field(pattern=r"^[A-Z][A-Z0-9_]{2,63}$")
+    severity: ReviewSeverity
+    section_key: CanonicalSectionKey
+    paragraph_anchor: str | None = None
+    claim_id: str | None = None
+    revision_instruction: str = Field(min_length=1, max_length=500)
+    message: str = Field(min_length=1, max_length=1_000)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class GroundingReview(BaseModel):
+    review_kind: Literal["grounding"] = "grounding"
+    status: Literal["pass", "needs_revision"]
+    summary: str = Field(min_length=1, max_length=1_000)
+    issues: list[GroundingReviewIssue] = Field(default_factory=list)
+
+
+class PedagogyReviewIssue(BaseModel):
+    issue_code: str = Field(pattern=r"^[A-Z][A-Z0-9_]{2,63}$")
+    severity: ReviewSeverity
+    section_key: CanonicalSectionKey
+    paragraph_anchor: str | None = None
+    revision_instruction: str = Field(min_length=1, max_length=500)
+    message: str = Field(min_length=1, max_length=1_000)
+
+
+class PedagogyReview(BaseModel):
+    review_kind: Literal["pedagogy"] = "pedagogy"
+    status: Literal["pass", "needs_revision"]
+    summary: str = Field(min_length=1, max_length=1_000)
+    issues: list[PedagogyReviewIssue] = Field(default_factory=list)
+
+
+class GlobalEditResult(BaseModel):
+    edited_section_drafts: list[NarrativeSectionDraft]
+    change_summary: str = Field(min_length=1, max_length=2_000)
+    warnings: list[str] = Field(default_factory=list)
