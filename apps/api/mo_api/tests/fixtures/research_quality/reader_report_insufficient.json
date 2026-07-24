@@ -3,7 +3,9 @@
   "gap": {
     "topic": "method A decision",
     "reason": "The evidence needed to control the decision is unavailable.",
-    "required_evidence": ["controlled comparison"]
+    "required_evidence": ["controlled comparison"],
+    "controls_decision": true,
+    "affected_claim_ids": ["pending-conclusion"]
   },
   "conclusion_text": "The available evidence is insufficient for a supported or conditional conclusion."
 }

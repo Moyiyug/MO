@@ -71,6 +71,8 @@ def _quality_issue(issue: ValidationIssue, *, language: str) -> QualityIssue:
         artifact_type=issue.artifact_type,
         claim_id=issue.claim_id,
         evidence_id=issue.evidence_id,
+        section_key=issue.section_key,
+        regeneration_target=issue.regeneration_target,
     )
 
 

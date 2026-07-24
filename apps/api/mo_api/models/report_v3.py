@@ -8,6 +8,7 @@ from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, Field, model_validator
 
+from .enums import OutputLanguage
 from .evidence import ReportClaim
 from .research_artifact import (
     ArtifactProvenance,
@@ -91,6 +92,7 @@ class ReportSnapshot(BaseModel):
     reading_time_minutes: int | None = Field(default=None, ge=1)
     narrative_workflow_version: str | None = None
     reader_ready: bool = False
+    output_language: OutputLanguage | None = None
 
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":
@@ -130,6 +132,8 @@ class QualityIssue(BaseModel):
     artifact_type: ArtifactType | None = None
     claim_id: str | None = None
     evidence_id: str | None = None
+    section_key: CanonicalSectionKey | None = None
+    regeneration_target: CanonicalSectionKey | None = None
 
 
 class ReportQualityEvaluation(BaseModel):

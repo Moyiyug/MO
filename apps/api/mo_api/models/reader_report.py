@@ -146,6 +146,7 @@ class NarrativeParagraph(BaseModel):
 
 class NarrativeClaimAnchor(BaseModel):
     paragraph_anchor: str
+    sentence_index: int = Field(default=0, ge=0)
     claim_id: str
     evidence_ids: list[str] = Field(default_factory=list)
     label: ClaimLabel
@@ -201,13 +202,16 @@ class GroundingReviewIssue(BaseModel):
     revision_instruction: str = Field(min_length=1, max_length=500)
     message: str = Field(min_length=1, max_length=1_000)
     evidence_ids: list[str] = Field(default_factory=list)
+    issue_fingerprint: str | None = Field(default=None, min_length=8, max_length=128)
 
 
 class GroundingReview(BaseModel):
     review_kind: Literal["grounding"] = "grounding"
+    review_stage: Literal["pre_edit", "post_edit"] = "pre_edit"
     status: Literal["pass", "needs_revision"]
     summary: str = Field(min_length=1, max_length=1_000)
     issues: list[GroundingReviewIssue] = Field(default_factory=list)
+    resolved_issue_fingerprints: list[str] = Field(default_factory=list)
 
 
 class PedagogyReviewIssue(BaseModel):

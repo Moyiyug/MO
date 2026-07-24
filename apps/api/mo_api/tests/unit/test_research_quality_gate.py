@@ -116,3 +116,30 @@ def test_reader_validation_issues_are_consumed_without_adding_a_quality_dimensio
     assert result.blocking_issue_codes == ["NARRATIVE_SECTION_MISSING"]
     assert len(result.dimensions) == 6
     assert {item.dimension for item in result.dimensions} == set(QualityDimension)
+
+
+def test_pedagogy_regeneration_target_survives_quality_gate_round_trip():
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1",
+        snapshot_id="s1",
+        artifacts=_artifacts(),
+        evidence_items=_context().evidence_items,
+        reader_validation_issues=[
+            ValidationIssue(
+                code="CORE_TERM_UNEXPLAINED",
+                message="Define the term.",
+                blocking=False,
+                section_key="problem_framing",
+                regeneration_target="problem_framing",
+            )
+        ],
+    )
+
+    issue = next(
+        item
+        for item in result.non_blocking_issues
+        if item.code == "CORE_TERM_UNEXPLAINED"
+    )
+    assert getattr(issue, "section_key", None) == "problem_framing"
+    assert getattr(issue, "regeneration_target", None) == "problem_framing"
+    assert len(result.dimensions) == 6

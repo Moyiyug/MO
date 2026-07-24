@@ -84,6 +84,8 @@ class CoverageGap(BaseModel):
     topic: str
     reason: str
     required_evidence: list[str] = Field(default_factory=list)
+    controls_decision: bool = False
+    affected_claim_ids: list[str] = Field(default_factory=list)
 
 
 class SourceStrengthSummary(BaseModel):

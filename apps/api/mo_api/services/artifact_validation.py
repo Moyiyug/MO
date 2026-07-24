@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from ..models.enums import ClaimLabel, SourceType
 from ..models.evidence import EvidenceItem
-from ..models.report_v3 import ReportSnapshot
+from ..models.report_v3 import CanonicalSectionKey, ReportSnapshot
 from ..models.research_artifact import (
     ArtifactType,
     DecisionMemoPayload,
@@ -26,6 +26,8 @@ class ValidationIssue(BaseModel):
     field: str | None = None
     claim_id: str | None = None
     evidence_id: str | None = None
+    section_key: CanonicalSectionKey | None = None
+    regeneration_target: CanonicalSectionKey | None = None
 
 
 def _payload_evidence_ids(artifact: ResearchArtifact) -> list[str]:
