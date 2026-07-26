@@ -244,6 +244,92 @@ def test_natural_language_concept_used_as_a_short_entity_id_is_not_redacted():
     assert "internal identifier hidden explains" not in rendered.markdown
 
 
+def test_compound_research_concepts_in_id_fields_are_not_redacted():
+    concepts = (
+        "method-selection",
+        "source-code",
+        "paper-review",
+        "experiment-design",
+        "method-reproducibilitystudy",
+    )
+    artifacts = _artifacts_with_internal_ids()
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.method_families[0].id = concepts[0]
+    landscape.entities[0].id = concepts[1]
+    landscape.relationships[0].source_id = concepts[2]
+    experiment = artifacts[ArtifactType.EXPERIMENT_PLAN].payload
+    experiment.hypotheses[0].id = concepts[3]
+    landscape.relationships[0].target_id = concepts[4]
+    drafts = _drafts(language="en")
+    drafts["research_landscape"].paragraphs[0].text += (
+        " The method-selection review compares source-code quality with "
+        "paper-review evidence before experiment-design and "
+        "method-reproducibilitystudy."
+    )
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
+    visible_markdown = rendered.markdown.replace("\\", "")
+
+    for concept in concepts:
+        assert concept in visible_markdown
+    assert "internal identifier hidden" not in visible_markdown
+
+
+def test_unknown_sha256_and_bare_64_hex_are_redacted_next_to_chinese_text():
+    equals_digest = "A1" * 32
+    colon_digest = "C3" * 32
+    bare_digest = "B2" * 32
+    drafts = _drafts()
+    drafts["conclusion"].paragraphs[0].text += (
+        f" 未知哈希紧贴中文SHA256={equals_digest}仍需隐藏，"
+        f"小写形式sha256:{colon_digest}同样隐藏，"
+        f"裸摘要{bare_digest}也需隐藏，短值deadbeef应保留。"
+    )
+
+    rendered = _render(drafts=drafts)
+
+    assert equals_digest not in rendered.markdown
+    assert colon_digest not in rendered.markdown
+    assert bare_digest not in rendered.markdown
+    assert rendered.markdown.count("内部标识已隐藏") >= 3
+    assert "deadbeef应保留" in rendered.markdown
+
+
+def test_internal_prefix_with_high_entropy_suffix_is_redacted():
+    random_internal_id = "artifact-AbCdEfGhIjKlMnOp"
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].id = random_internal_id
+    drafts = _drafts()
+    drafts["problem_framing"].paragraphs[0].text += (
+        f" {random_internal_id}是内部标识。"
+    )
+
+    rendered = _render(artifacts=artifacts, drafts=drafts)
+
+    assert random_internal_id not in rendered.markdown
+    assert "artifact\\-AbCdEfGhIjKlMnOp" not in rendered.markdown
+    assert "内部标识已隐藏是内部标识" in rendered.markdown
+
+
+def test_unprefixed_high_entropy_known_identifier_is_redacted():
+    random_known_id = "AbCdEfGhIjKlMnOpQrSt"
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].id = random_known_id
+    drafts = _drafts()
+    drafts["problem_framing"].paragraphs[0].text += (
+        f" {random_known_id}是无前缀内部标识。"
+    )
+
+    rendered = _render(artifacts=artifacts, drafts=drafts)
+
+    assert random_known_id not in rendered.markdown
+    assert "内部标识已隐藏是无前缀内部标识" in rendered.markdown
+
+
 def test_internal_id_redaction_is_case_insensitive_and_covers_unknown_uuids():
     unknown_upper_uuid = "A11B22C3-D44E-55F6-A778-90ABCDEF1234"
     drafts = _drafts()

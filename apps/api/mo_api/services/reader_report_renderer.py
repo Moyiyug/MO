@@ -6,6 +6,7 @@ import html
 import math
 import re
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Mapping
@@ -40,14 +41,22 @@ _UUID_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _HASH_ID_RE = re.compile(
-    r"^(?:sha(?:1|224|256|384|512)|md5|hash)[:_-][a-z0-9+/=_-]{8,}$",
+    r"^(?:sha-?(?:1|224|256|384|512)|md5|hash)[:=_-][a-z0-9+/=_-]{8,}$",
     flags=re.IGNORECASE,
 )
 _LONG_HEX_ID_RE = re.compile(r"^(?:0x)?[0-9a-f]{16,}$", flags=re.IGNORECASE)
-_INTERNAL_PREFIX_ID_RE = re.compile(
-    r"^(?:internal|artifact|entity|evidence|claim|paragraph|anchor|source|"
+_INTERNAL_PREFIX_RE = re.compile(
+    r"^(?P<prefix>internal|artifact|entity|evidence|claim|paragraph|anchor|source|"
     r"recommendation|trigger|hypothesis|family|method|repo|paper|run|candidate|"
-    r"option|experiment)[-_:][a-z0-9][a-z0-9._:-]{1,}$",
+    r"option|experiment)[-_:](?P<suffix>[a-z0-9][a-z0-9._:-]{1,})$",
+    flags=re.IGNORECASE,
+)
+_GENERIC_SHA256_RE = re.compile(
+    r"(?<![A-Za-z0-9])sha-?256\s*[:=]\s*[0-9a-f]{64}(?![A-Za-z0-9])",
+    flags=re.IGNORECASE,
+)
+_BARE_SHA256_RE = re.compile(
+    r"(?<![A-Za-z0-9])[0-9a-f]{64}(?![A-Za-z0-9])",
     flags=re.IGNORECASE,
 )
 
@@ -93,15 +102,46 @@ _COPY = {
 }
 
 
+def _looks_high_entropy_suffix(value: str) -> bool:
+    compact = re.sub(r"[^A-Za-z0-9]", "", value)
+    if len(compact) < 16:
+        return False
+    counts = Counter(compact)
+    entropy = -sum(
+        (count / len(compact)) * math.log2(count / len(compact))
+        for count in counts.values()
+    )
+    uppercase_count = sum(character.isupper() for character in compact)
+    lowercase_count = sum(character.islower() for character in compact)
+    return (
+        entropy >= 3.5
+        and len(counts) / len(compact) >= 0.6
+        and uppercase_count >= 3
+        and lowercase_count >= 3
+    )
+
+
 def _is_sensitive_identifier(value: str) -> bool:
     candidate = value.strip()
     if not candidate:
         return False
-    return bool(
+    if (
         _UUID_RE.search(candidate)
         or _HASH_ID_RE.fullmatch(candidate)
         or _LONG_HEX_ID_RE.fullmatch(candidate)
-        or _INTERNAL_PREFIX_ID_RE.fullmatch(candidate)
+        or _looks_high_entropy_suffix(candidate)
+    ):
+        return True
+    prefixed = _INTERNAL_PREFIX_RE.fullmatch(candidate)
+    if prefixed is None:
+        return False
+    suffix = prefixed.group("suffix")
+    return bool(
+        re.search(r"\d", suffix)
+        or _UUID_RE.search(suffix)
+        or _HASH_ID_RE.fullmatch(suffix)
+        or _LONG_HEX_ID_RE.fullmatch(suffix)
+        or _looks_high_entropy_suffix(suffix)
     )
 
 
@@ -225,7 +265,9 @@ def _redact_internal_ids(
             flags=re.IGNORECASE | re.UNICODE,
         )
         text = pattern.sub(replacement, text)
-    return _UUID_RE.sub(replacement, text)
+    text = _UUID_RE.sub(replacement, text)
+    text = _GENERIC_SHA256_RE.sub(replacement, text)
+    return _BARE_SHA256_RE.sub(replacement, text)
 
 
 class ReaderReadyReportRenderer:
