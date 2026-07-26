@@ -2186,34 +2186,11 @@ class ReaderReportValidator:
             else None
         )
 
-        conclusion_claim_ids = (
-            {anchor.claim_id for anchor in conclusion.claim_anchors}
-            if conclusion is not None
-            else set()
-        )
         controlling_gap = bool(
             evidence_map is not None
             and any(
-                (
-                    gap.controls_decision is None
-                    or (
-                        gap.controls_decision is True
-                        and (
-                            not _valid_decision_references(
-                                gap.affected_claim_ids,
-                                require_nonempty=True,
-                            )
-                            or bool(
-                                set(gap.affected_claim_ids)
-                                - claims.keys()
-                            )
-                            or bool(
-                                set(gap.affected_claim_ids)
-                                & conclusion_claim_ids
-                            )
-                        )
-                    )
-                )
+                gap.controls_decision is None
+                or gap.controls_decision is True
                 for gap in evidence_map.coverage_gaps
             )
         )

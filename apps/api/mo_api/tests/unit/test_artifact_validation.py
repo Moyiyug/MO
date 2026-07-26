@@ -80,6 +80,22 @@ def test_decision_controlling_gap_rejects_unknown_affected_claim() -> None:
     assert "CLAIM_REFERENCE_MISSING" in _codes(artifacts)
 
 
+def test_decision_controlling_gap_accepts_current_task_non_conclusion_claim() -> None:
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.coverage_gaps.append(
+        CoverageGap(
+            topic="runtime cost",
+            reason="The current-task run still has an unresolved constraint.",
+            required_evidence=["additional run log"],
+            controls_decision=True,
+            affected_claim_ids=["source-run1"],
+        )
+    )
+
+    assert "CLAIM_REFERENCE_MISSING" not in _codes(artifacts)
+
+
 def test_model_copy_decision_controlling_gap_requires_affected_claims() -> None:
     artifacts = _artifacts()
     evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload

@@ -1229,6 +1229,36 @@ def test_legacy_unknown_gap_is_conservatively_decision_controlling() -> None:
     ) is ReportConclusionStatus.INSUFFICIENT
 
 
+def test_any_current_task_decision_controlling_gap_forces_insufficient() -> None:
+    inputs = _valid_inputs()
+    conclusion = next(
+        item
+        for item in inputs["edited_drafts"]
+        if item.section_key == "conclusion"
+    )
+    assert "source-run1" not in {
+        anchor.claim_id for anchor in conclusion.claim_anchors
+    }
+    evidence_map = inputs["artifacts"][ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.coverage_gaps.append(
+        CoverageGap(
+            topic="runtime cost",
+            reason="The current-task run still has an unresolved constraint.",
+            required_evidence=["additional run log"],
+            controls_decision=True,
+            affected_claim_ids=["source-run1"],
+        )
+    )
+    _rebuild_packets(inputs)
+
+    assert ReaderReportValidator.derive_conclusion_status(
+        edited_drafts=inputs["edited_drafts"],
+        artifacts=inputs["artifacts"],
+        evidence_items=inputs["evidence_items"],
+    ) is ReportConclusionStatus.INSUFFICIENT
+    assert _blocking_codes(inputs) == {"CONCLUSION_STATUS_MISMATCH"}
+
+
 def test_arbitrary_recommendation_scenario_is_not_a_typed_condition() -> None:
     inputs = _valid_inputs()
     conclusion = next(

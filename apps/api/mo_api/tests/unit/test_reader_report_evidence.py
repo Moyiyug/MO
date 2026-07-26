@@ -431,3 +431,41 @@ def test_gap_claim_existence_uses_all_current_task_artifacts() -> None:
     assert packet.gap_relationships[0].affected_claim_ids == [
         "claim-supported"
     ]
+
+
+def test_packet_projects_current_task_controlling_gap_for_non_chapter_claim() -> None:
+    evidence = _fixture_evidence()
+    artifacts = _artifacts()
+    artifacts[ArtifactType.RESEARCH_BRIEF].claims.append(
+        ReportClaim(
+            id="source-run1",
+            claim="The current-task run completed.",
+            label=ClaimLabel.FACT,
+            evidence_ids=["e-repo"],
+        )
+    )
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    assert isinstance(evidence_map, EvidenceMapPayload)
+    evidence_map.coverage_gaps.append(
+        CoverageGap(
+            topic="architecture mechanism",
+            reason="The current-task run still has an unresolved constraint.",
+            required_evidence=["additional run log"],
+            controls_decision=True,
+            affected_claim_ids=["source-run1"],
+        )
+    )
+    chapter = _chapter()
+    chapter.allowed_artifact_types = [ArtifactType.EVIDENCE_MAP]
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=chapter,
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=artifacts,
+        evidence_items=[evidence[0], evidence[1]],
+    )
+
+    assert packet.gap_relationships[0].controls_decision is True
+    assert packet.gap_relationships[0].affected_claim_ids == ["source-run1"]
