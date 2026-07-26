@@ -49,6 +49,7 @@ _STRONG_INTERNAL_PREFIX_RE = re.compile(
     r"anchor|record)[-_:](?P<suffix>[a-z0-9][a-z0-9._:-]{1,})$",
     flags=re.IGNORECASE,
 )
+_RESERVED_IDENTIFIER_SUFFIX_MIN_LENGTH = 8
 _GENERIC_SHA256_RE = re.compile(
     r"(?<![A-Za-z0-9])sha-?256\s*[:=]\s*[0-9a-f]{64}(?![A-Za-z0-9])",
     flags=re.IGNORECASE,
@@ -148,7 +149,8 @@ def _is_sensitive_identifier(value: str) -> bool:
         return False
     suffix = prefixed.group("suffix")
     return bool(
-        re.search(r"\d", suffix)
+        len(suffix) >= _RESERVED_IDENTIFIER_SUFFIX_MIN_LENGTH
+        or re.search(r"\d", suffix)
         or _UUID_RE.search(suffix)
         or _HASH_ID_RE.fullmatch(suffix)
         or _LONG_HEX_ID_RE.fullmatch(suffix)

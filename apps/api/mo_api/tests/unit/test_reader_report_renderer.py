@@ -344,6 +344,53 @@ def test_internal_prefix_with_high_entropy_suffix_is_redacted():
     assert "内部标识已隐藏是内部标识" in rendered.markdown
 
 
+def test_reserved_identifier_namespaces_hide_long_lowercase_suffixes():
+    artifact_id = "artifact-qzmtxpkvbnrjhgfw"
+    entity_id = "entity-qzmtxpkvbnrjhgfw"
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].id = artifact_id
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.entities[0].id = entity_id
+    drafts = _drafts(language="en")
+    drafts["research_landscape"].paragraphs[0].text += (
+        f" {artifact_id} and {entity_id} are reserved internal identifiers."
+    )
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
+    visible_markdown = rendered.markdown.replace("\\", "")
+
+    assert artifact_id not in visible_markdown
+    assert entity_id not in visible_markdown
+    assert visible_markdown.count("internal identifier hidden") >= 2
+
+
+def test_reserved_namespace_with_short_natural_suffix_is_preserved():
+    concepts = ("artifact-concept", "entity-model")
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].id = concepts[0]
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.entities[0].id = concepts[1]
+    drafts = _drafts(language="en")
+    drafts["research_landscape"].paragraphs[0].text += (
+        " The artifact-concept connects each entity-model to its explanation."
+    )
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
+    visible_markdown = rendered.markdown.replace("\\", "")
+
+    for concept in concepts:
+        assert concept in visible_markdown
+    assert "internal identifier hidden" not in visible_markdown
+
+
 def test_lowercase_alphanumeric_opaque_known_identifier_is_redacted():
     random_known_id = "k9m2q7v4x8p1z6t3"
     artifacts = _artifacts_with_internal_ids()
