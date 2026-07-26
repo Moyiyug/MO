@@ -80,6 +80,65 @@ def test_decision_controlling_gap_rejects_unknown_affected_claim() -> None:
     assert "CLAIM_REFERENCE_MISSING" in _codes(artifacts)
 
 
+def test_model_copy_decision_controlling_gap_requires_affected_claims() -> None:
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    valid_gap = CoverageGap(
+        topic="runtime cost",
+        reason="No benchmark exists.",
+        required_evidence=["run log"],
+        controls_decision=True,
+        affected_claim_ids=["source-e1"],
+    )
+    evidence_map.coverage_gaps.append(
+        valid_gap.model_copy(update={"affected_claim_ids": []})
+    )
+
+    assert "CLAIM_REFERENCE_MISSING" in _codes(artifacts)
+
+
+def test_model_copy_invalid_decision_ids_and_references_are_blocking() -> None:
+    artifacts = _artifacts()
+    decision = artifacts[ArtifactType.DECISION_MEMO].payload
+    recommendation = decision.recommendations[0]
+    trigger = decision.decision_triggers[0]
+    decision.recommendations = [
+        recommendation.model_copy(
+            update={
+                "id": " ",
+                "condition_trigger_ids": ["trigger-a", "trigger-a", None],
+            }
+        )
+    ]
+    decision.decision_triggers = [
+        trigger.model_copy(
+            update={
+                "id": "trigger-a",
+                "condition": None,
+                "recommendation_ids": [" ", " ", None],
+            }
+        )
+    ]
+
+    assert "DECISION_FIELD_REQUIRED" in _codes(artifacts)
+
+
+def test_decision_trigger_evidence_references_are_validated() -> None:
+    artifacts = _artifacts()
+    decision = artifacts[ArtifactType.DECISION_MEMO].payload
+    decision.decision_triggers[0].evidence_ids = ["missing-trigger-evidence"]
+
+    assert "EVIDENCE_REFERENCE_MISSING" in _codes(artifacts)
+
+
+def test_decision_references_must_be_reciprocal() -> None:
+    artifacts = _artifacts()
+    decision = artifacts[ArtifactType.DECISION_MEMO].payload
+    decision.decision_triggers[0].recommendation_ids = []
+
+    assert "DECISION_FIELD_REQUIRED" in _codes(artifacts)
+
+
 def test_landscape_entity_and_relationship_evidence_references_are_validated():
     artifacts = _artifacts()
     landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload

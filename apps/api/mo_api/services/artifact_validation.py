@@ -30,32 +30,56 @@ class ValidationIssue(BaseModel):
     regeneration_target: CanonicalSectionKey | None = None
 
 
+def _safe_string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _valid_identifier(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and value == value.strip()
+    )
+
+
+def _valid_reference_list(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and all(_valid_identifier(item) for item in value)
+        and len(value) == len(set(value))
+    )
+
+
 def _payload_evidence_ids(artifact: ResearchArtifact) -> list[str]:
     payload = artifact.payload
     result: list[str] = []
     if isinstance(payload, ResearchLandscapePayload):
         for entity in payload.entities:
-            result.extend(entity.evidence_ids)
+            result.extend(_safe_string_list(entity.evidence_ids))
         for relationship in payload.relationships:
-            result.extend(relationship.evidence_ids)
+            result.extend(_safe_string_list(relationship.evidence_ids))
     elif isinstance(payload, EvidenceMapPayload):
         for link in payload.claim_evidence_links:
-            result.extend(link.evidence_ids)
+            result.extend(_safe_string_list(link.evidence_ids))
         for contradiction in payload.contradictions:
-            result.extend(contradiction.left.evidence_ids)
-            result.extend(contradiction.right.evidence_ids)
+            result.extend(_safe_string_list(contradiction.left.evidence_ids))
+            result.extend(_safe_string_list(contradiction.right.evidence_ids))
     elif isinstance(payload, MethodAssessmentPayload):
         for method in payload.methods:
             for comparison in method.comparison_evidence:
-                result.extend(comparison.evidence_ids)
+                result.extend(_safe_string_list(comparison.evidence_ids))
     elif isinstance(payload, ExperimentPlanPayload):
         for hypothesis in payload.hypotheses:
-            result.extend(hypothesis.evidence_ids)
+            result.extend(_safe_string_list(hypothesis.evidence_ids))
     elif isinstance(payload, DecisionMemoPayload):
         for recommendation in payload.recommendations:
-            result.extend(recommendation.evidence_ids)
+            result.extend(_safe_string_list(recommendation.evidence_ids))
         for alternative in payload.alternatives:
-            result.extend(alternative.evidence_ids)
+            result.extend(_safe_string_list(alternative.evidence_ids))
+        for trigger in payload.decision_triggers:
+            result.extend(_safe_string_list(trigger.evidence_ids))
     return result
 
 
@@ -64,10 +88,14 @@ def collect_artifact_evidence_ids(artifact: ResearchArtifact) -> list[str]:
     return list(
         dict.fromkeys(
             [
-                *artifact.evidence_ids,
-                *artifact.provenance.input_evidence_ids,
+                *_safe_string_list(artifact.evidence_ids),
+                *_safe_string_list(artifact.provenance.input_evidence_ids),
                 *_payload_evidence_ids(artifact),
-                *(item for claim in artifact.claims for item in claim.evidence_ids),
+                *(
+                    item
+                    for claim in artifact.claims
+                    for item in _safe_string_list(claim.evidence_ids)
+                ),
             ]
         )
     )
@@ -116,7 +144,24 @@ class ClaimEvidenceValidator:
                 for gap in artifact.payload.coverage_gaps:
                     if gap.controls_decision is not True:
                         continue
-                    for affected_claim_id in gap.affected_claim_ids:
+                    affected_claim_ids = gap.affected_claim_ids
+                    if (
+                        not _valid_reference_list(affected_claim_ids)
+                        or not affected_claim_ids
+                    ):
+                        issues.append(
+                            ValidationIssue(
+                                code="CLAIM_REFERENCE_MISSING",
+                                message=(
+                                    "Decision-controlling gap requires valid "
+                                    "affected claim references"
+                                ),
+                                artifact_type=artifact_type,
+                                field="coverage_gaps.affected_claim_ids",
+                            )
+                        )
+                        continue
+                    for affected_claim_id in affected_claim_ids:
                         if affected_claim_id in claim_ids:
                             continue
                         issues.append(
@@ -258,7 +303,7 @@ class ClaimEvidenceValidator:
             "required_next_checks": payload.required_next_checks,
             "confidence_statement": payload.confidence_statement,
         }
-        return [
+        issues = [
             ValidationIssue(
                 code="DECISION_FIELD_REQUIRED",
                 message=f"Required decision field is empty: {field}",
@@ -268,6 +313,83 @@ class ClaimEvidenceValidator:
             for field, value in required.items()
             if not value
         ]
+        recommendation_ids = [
+            item.id for item in payload.recommendations
+            if _valid_identifier(item.id)
+        ]
+        trigger_ids = [
+            item.id for item in payload.decision_triggers
+            if _valid_identifier(item.id)
+        ]
+        identifiers_valid = (
+            len(recommendation_ids) == len(payload.recommendations)
+            and len(recommendation_ids) == len(set(recommendation_ids))
+            and len(trigger_ids) == len(payload.decision_triggers)
+            and len(trigger_ids) == len(set(trigger_ids))
+        )
+        recommendation_by_id = (
+            {item.id: item for item in payload.recommendations}
+            if identifiers_valid
+            else {}
+        )
+        trigger_by_id = (
+            {item.id: item for item in payload.decision_triggers}
+            if identifiers_valid
+            else {}
+        )
+        references_valid = bool(
+            identifiers_valid
+            and all(
+                _valid_reference_list(item.condition_trigger_ids)
+                and bool(item.condition_trigger_ids)
+                and set(item.condition_trigger_ids) <= trigger_by_id.keys()
+                and all(
+                    item.id
+                    in _safe_string_list(
+                        trigger_by_id[trigger_id].recommendation_ids
+                    )
+                    for trigger_id in item.condition_trigger_ids
+                )
+                and _valid_reference_list(item.evidence_ids)
+                and bool(item.evidence_ids)
+                for item in payload.recommendations
+            )
+            and all(
+                _valid_reference_list(item.recommendation_ids)
+                and bool(item.recommendation_ids)
+                and set(item.recommendation_ids)
+                <= recommendation_by_id.keys()
+                and all(
+                    item.id
+                    in _safe_string_list(
+                        recommendation_by_id[
+                            recommendation_id
+                        ].condition_trigger_ids
+                    )
+                    for recommendation_id in item.recommendation_ids
+                )
+                and _valid_reference_list(item.evidence_ids)
+                and bool(item.evidence_ids)
+                and isinstance(item.condition, str)
+                and bool(item.condition.strip())
+                and isinstance(item.action, str)
+                and bool(item.action.strip())
+                for item in payload.decision_triggers
+            )
+        )
+        if not identifiers_valid or not references_valid:
+            issues.append(
+                ValidationIssue(
+                    code="DECISION_FIELD_REQUIRED",
+                    message=(
+                        "Decision IDs, trigger text, and reference lists must "
+                        "be non-empty, unique, and internally resolvable"
+                    ),
+                    artifact_type=ArtifactType.DECISION_MEMO,
+                    field="decision_references",
+                )
+            )
+        return issues
 
     @staticmethod
     def _validate_snapshot(

@@ -79,6 +79,74 @@ _STOP_TOKENS = {
     "the",
     "to",
 }
+_SEMANTIC_STOP_TOKENS = _STOP_TOKENS | {
+    "also",
+    "another",
+    "because",
+    "cited",
+    "conclusion",
+    "consequently",
+    "context",
+    "demonstrate",
+    "describe",
+    "discussion",
+    "evidence",
+    "example",
+    "explain",
+    "first",
+    "following",
+    "however",
+    "illustrate",
+    "indeed",
+    "instead",
+    "introduction",
+    "likewise",
+    "mean",
+    "namely",
+    "next",
+    "other",
+    "overall",
+    "section",
+    "similarly",
+    "specifically",
+    "summary",
+    "therefore",
+    "this",
+    "thus",
+    "understand",
+    "we",
+    "which",
+}
+_SEMANTIC_CANONICAL_TOKENS = {
+    "achieved": "achieve",
+    "achieves": "achieve",
+    "lower": "reduce",
+    "lowered": "reduce",
+    "lowers": "reduce",
+    "less": "reduce",
+    "reduced": "reduce",
+    "reduces": "reduce",
+    "reduction": "reduce",
+    "usage": "use",
+    "used": "use",
+    "uses": "use",
+    "using": "use",
+}
+_ENGLISH_SEMANTIC_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+_PROPER_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9_-]{2,}\b")
+_CJK_CONNECTORS = (
+    "换句话说",
+    "也就是说",
+    "这意味着",
+    "例如",
+    "因此",
+    "然而",
+    "同时",
+    "首先",
+    "其次",
+    "总之",
+    "这个",
+)
 
 
 def _tokens(value: str) -> set[str]:
@@ -87,6 +155,111 @@ def _tokens(value: str) -> set[str]:
         for token in _TOKEN_RE.findall(value)
         if token.lower() not in _STOP_TOKENS
     }
+
+
+def _semantic_english_tokens(value: str) -> set[str]:
+    result: set[str] = set()
+    for raw_token in _ENGLISH_SEMANTIC_RE.findall(value):
+        token = raw_token.casefold()
+        if token in _SEMANTIC_STOP_TOKENS or len(token) < 2:
+            continue
+        token = _SEMANTIC_CANONICAL_TOKENS.get(token, token)
+        if token.endswith("ies") and len(token) > 4:
+            token = f"{token[:-3]}y"
+        elif token.endswith("ing") and len(token) > 5:
+            token = token[:-3]
+        elif token.endswith("ed") and len(token) > 4:
+            token = token[:-2]
+        elif token.endswith("s") and len(token) > 3:
+            token = token[:-1]
+        result.add(_SEMANTIC_CANONICAL_TOKENS.get(token, token))
+    return result
+
+
+def _semantic_cjk_fragments(value: str) -> set[str]:
+    normalized = value
+    for connector in _CJK_CONNECTORS:
+        normalized = normalized.replace(connector, "")
+    chunks = re.findall(r"[\u4e00-\u9fff]+", normalized)
+    result: set[str] = set()
+    for chunk in chunks:
+        compact = re.sub(r"[的了和与及是在于而更这该]", "", chunk)
+        if len(compact) == 1:
+            result.add(compact)
+            continue
+        result.update(
+            compact[index : index + 2]
+            for index in range(len(compact) - 1)
+        )
+    return result
+
+
+def _semantic_source_covered(
+    sentence: str,
+    trusted_fragments: Sequence[str],
+) -> bool:
+    trusted_text = " ".join(
+        item for item in trusted_fragments if isinstance(item, str)
+    )
+    sentence_numbers = {
+        value.lstrip("+").casefold()
+        for value, _ in iter_numeric_tokens(sentence)
+    }
+    source_numbers = {
+        value.lstrip("+").casefold()
+        for value, _ in iter_numeric_tokens(trusted_text)
+    }
+    if not sentence_numbers <= source_numbers:
+        return False
+
+    source_english = _semantic_english_tokens(trusted_text)
+    sentence_english = _semantic_english_tokens(sentence)
+    if sentence_english:
+        required = max(1, (len(sentence_english) * 3 + 4) // 5)
+        if len(sentence_english & source_english) < required:
+            return False
+
+    sentence_entities = {
+        match.group(0).casefold()
+        for match in _PROPER_ENTITY_RE.finditer(sentence)
+        if match.start() != 0
+        and match.group(0).casefold() not in _SEMANTIC_STOP_TOKENS
+    }
+    source_entities = {
+        token.casefold()
+        for token in _PROPER_ENTITY_RE.findall(trusted_text)
+    }
+    if not sentence_entities <= source_entities:
+        return False
+
+    sentence_cjk = _semantic_cjk_fragments(sentence)
+    if sentence_cjk:
+        source_cjk = _semantic_cjk_fragments(trusted_text)
+        required = max(1, (len(sentence_cjk) + 1) // 2)
+        if len(sentence_cjk & source_cjk) < required:
+            return False
+    return True
+
+
+def _valid_decision_identifier(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and value == value.strip()
+    )
+
+
+def _valid_decision_references(
+    value: object,
+    *,
+    require_nonempty: bool,
+) -> bool:
+    return (
+        isinstance(value, list)
+        and (bool(value) or not require_nonempty)
+        and all(_valid_decision_identifier(item) for item in value)
+        and len(value) == len(set(value))
+    )
 
 
 def _issue(
@@ -484,6 +657,17 @@ class ReaderReportValidator:
             )
             issues.extend(stage_issues)
             invalid_anchor_signatures.update(stage_invalid)
+            semantic_issues, semantic_invalid = (
+                self._validate_semantic_source_coverage(
+                    stage_name=stage_name,
+                    drafts=stage_drafts,
+                    claims=claims,
+                    evidence_by_id=evidence_by_id,
+                    task_id=task_id,
+                )
+            )
+            issues.extend(semantic_issues)
+            invalid_anchor_signatures.update(semantic_invalid)
         issues.extend(
             self._validate_editor_integrity(
                 drafts,
@@ -952,6 +1136,84 @@ class ReaderReportValidator:
         return issues, invalid_signatures
 
     @staticmethod
+    def _validate_semantic_source_coverage(
+        *,
+        stage_name: str,
+        drafts: Sequence[NarrativeSectionDraft],
+        claims: Mapping[str, ReportClaim],
+        evidence_by_id: Mapping[str, EvidenceItem],
+        task_id: str | None,
+    ) -> tuple[list[ValidationIssue], set[tuple]]:
+        issues: list[ValidationIssue] = []
+        invalid_signatures: set[tuple] = set()
+        for draft in drafts:
+            anchors_by_location: dict[str, list] = {}
+            for anchor in draft.claim_anchors:
+                if anchor.location is None:
+                    continue
+                anchors_by_location.setdefault(
+                    anchor.location.model_dump_json(), []
+                ).append(anchor)
+            for annotation in draft.sentence_annotations:
+                sentence_anchors = anchors_by_location.get(
+                    annotation.location.model_dump_json(), []
+                )
+                if not sentence_anchors:
+                    continue
+                trusted_fragments: list[str] = []
+                for anchor in sentence_anchors:
+                    claim = claims.get(anchor.claim_id)
+                    if claim is not None:
+                        trusted_fragments.append(claim.claim)
+                    evidence_ids = (
+                        anchor.evidence_ids
+                        if isinstance(anchor.evidence_ids, list)
+                        else []
+                    )
+                    for evidence_id in evidence_ids:
+                        item = evidence_by_id.get(evidence_id)
+                        if item is None or item.task_id != task_id:
+                            continue
+                        trusted_fragments.extend(
+                            [
+                                item.quote_or_summary,
+                                item.source_uri,
+                                item.locator or "",
+                                item.source_type.value,
+                            ]
+                        )
+                if (
+                    not trusted_fragments
+                    or _semantic_source_covered(
+                        annotation.text,
+                        trusted_fragments,
+                    )
+                ):
+                    continue
+                invalid_signatures.update(
+                    _anchor_signature(draft.section_key, anchor)
+                    for anchor in sentence_anchors
+                )
+                issues.append(
+                    _issue(
+                        "NARRATIVE_CLAIM_ANCHOR_INVALID",
+                        (
+                            "An anchored sentence introduces substantive "
+                            "terminology not covered by its current claim "
+                            "and evidence sources."
+                        ),
+                        field=(
+                            f"{stage_name}.{draft.section_key}."
+                            f"{annotation.location.field.value}."
+                            f"{annotation.location.sentence_index}"
+                        ),
+                        section_key=draft.section_key,
+                        regeneration_target=draft.section_key,
+                    )
+                )
+        return issues, invalid_signatures
+
+    @staticmethod
     def _validate_editor_integrity(
         drafts: Sequence[NarrativeSectionDraft],
         edited_drafts: Sequence[NarrativeSectionDraft],
@@ -1346,7 +1608,11 @@ class ReaderReportValidator:
                     or (
                         gap.controls_decision is True
                         and (
-                            bool(
+                            not _valid_decision_references(
+                                gap.affected_claim_ids,
+                                require_nonempty=True,
+                            )
+                            or bool(
                                 set(gap.affected_claim_ids)
                                 - claims.keys()
                             )
@@ -1386,25 +1652,70 @@ class ReaderReportValidator:
         if supported and not controlling_gap:
             return ReportConclusionStatus.SUPPORTED
 
-        triggers_by_id = (
-            {
-                trigger.id: trigger
-                for trigger in decision.decision_triggers
-                if trigger.id is not None
-                and trigger.relationship == "condition_for"
-                and bool(trigger.condition.strip())
-                and bool(trigger.action.strip())
-            }
+        recommendation_ids = (
+            [item.id for item in decision.recommendations]
             if decision is not None
-            else {}
+            else []
         )
-        recommendations_are_conditional = bool(
+        trigger_ids = (
+            [item.id for item in decision.decision_triggers]
+            if decision is not None
+            else []
+        )
+        decision_topology_valid = bool(
             decision is not None
             and decision.recommendations
             and all(
-                recommendation.id is not None
-                and recommendation.condition_trigger_ids
-                and recommendation.evidence_ids
+                _valid_decision_identifier(item)
+                for item in recommendation_ids
+            )
+            and len(recommendation_ids) == len(set(recommendation_ids))
+            and all(
+                _valid_decision_identifier(item)
+                for item in trigger_ids
+            )
+            and len(trigger_ids) == len(set(trigger_ids))
+            and all(
+                _valid_decision_references(
+                    recommendation.condition_trigger_ids,
+                    require_nonempty=True,
+                )
+                and set(recommendation.condition_trigger_ids)
+                <= set(trigger_ids)
+                and _valid_decision_references(
+                    recommendation.evidence_ids,
+                    require_nonempty=True,
+                )
+                for recommendation in decision.recommendations
+            )
+            and all(
+                _valid_decision_references(
+                    trigger.recommendation_ids,
+                    require_nonempty=True,
+                )
+                and set(trigger.recommendation_ids)
+                <= set(recommendation_ids)
+                and _valid_decision_references(
+                    trigger.evidence_ids,
+                    require_nonempty=True,
+                )
+                and trigger.relationship == "condition_for"
+                and isinstance(trigger.condition, str)
+                and bool(trigger.condition.strip())
+                and isinstance(trigger.action, str)
+                and bool(trigger.action.strip())
+                for trigger in decision.decision_triggers
+            )
+        )
+        triggers_by_id = (
+            {trigger.id: trigger for trigger in decision.decision_triggers}
+            if decision is not None and decision_topology_valid
+            else {}
+        )
+        recommendations_are_conditional = bool(
+            decision_topology_valid
+            and all(
+                recommendation.evidence_ids
                 and all(
                     (item := evidence_by_id.get(evidence_id)) is not None
                     and item.task_id == current_task_id

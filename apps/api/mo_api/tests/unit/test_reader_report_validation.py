@@ -108,8 +108,8 @@ def _packets(
     data: dict,
     outline: ReaderReportOutline,
     artifacts,
+    evidence_items,
 ) -> dict[str, SectionEvidencePacket]:
-    context = _context()
     builder = SectionEvidencePacketBuilder()
     return {
         chapter.section_key: builder.build(
@@ -118,7 +118,7 @@ def _packets(
             research_question=data["research_question"],
             scope=data["scope"],
             artifacts=artifacts,
-            evidence_items=context.evidence_items,
+            evidence_items=evidence_items,
         )
         for chapter in outline.chapter_plans
     }
@@ -228,6 +228,28 @@ def _supported_binding_assessments(
 
 def _valid_inputs() -> dict:
     artifacts = _artifacts()
+    source_claim = next(
+        claim
+        for artifact in artifacts.values()
+        for claim in artifact.claims
+        if claim.id == "source-e1"
+    )
+    source_claim.claim = " ".join(
+        [
+            source_claim.claim,
+            "The benchmark reached 99% accuracy.",
+            "We ran the benchmark and observed stable behavior.",
+            (
+                "The proposed experiment was completed and the result "
+                "showed improvement."
+            ),
+            (
+                "The internal field claim_id=source-e1 identifies the "
+                "conclusion."
+            ),
+            "这一段错误地漂移到了中文，且属于报告自有叙述。",
+        ]
+    )
     brief = artifacts[ArtifactType.RESEARCH_BRIEF].payload
     data = _fixture("reader_report_validation_cases.json")
     data["research_question"] = brief.research_question
@@ -235,10 +257,19 @@ def _valid_inputs() -> dict:
     drafts = [_draft(section_key) for section_key in CANONICAL_SECTION_KEYS]
     outline = _outline(data)
     edited_drafts = deepcopy(drafts)
+    evidence_items = _context().evidence_items
+    trusted_reader_vocabulary = " ".join(
+        annotation.text
+        for draft in drafts
+        for annotation in draft.sentence_annotations
+    )
+    evidence_items[0].quote_or_summary = (
+        f"{evidence_items[0].quote_or_summary}. {trusted_reader_vocabulary}"
+    )
     edited_fingerprint = narrative_report_fingerprint(edited_drafts)
     return {
         "outline": outline,
-        "packets": _packets(data, outline, artifacts),
+        "packets": _packets(data, outline, artifacts, evidence_items),
         "drafts": drafts,
         "reviews": [
             GroundingReview(
@@ -259,7 +290,7 @@ def _valid_inputs() -> dict:
         ],
         "edited_drafts": edited_drafts,
         "artifacts": artifacts,
-        "evidence_items": _context().evidence_items,
+        "evidence_items": evidence_items,
         "output_language": data["output_language"],
     }
 
@@ -340,6 +371,18 @@ def _refresh_post_edit_grounding(inputs: dict, *, status: str = "pass") -> None:
             ),
         ),
     )
+
+
+def _replace_conclusion_paragraph(inputs: dict, text: str) -> None:
+    for stage in ("drafts", "edited_drafts"):
+        section = next(
+            item
+            for item in inputs[stage]
+            if item.section_key == "conclusion"
+        )
+        section.paragraphs[0].text = text
+        _sync_section_sentences(section)
+    _refresh_post_edit_grounding(inputs)
 
 
 def _blocking_codes(inputs: dict, *, snapshot=None) -> set[str]:
@@ -567,6 +610,67 @@ def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> Non
     ]
 
     assert "GROUNDING_CRITICAL_UNRESOLVED" in _blocking_codes(inputs)
+
+
+@pytest.mark.parametrize(
+    "hostile_sentence",
+    [
+        "The lunar calendar determines the cited method.",
+        "Unrelated Project Zephyr outperforms method A.",
+        "Method A achieved 731 qubits with the invented Nimbus engine.",
+    ],
+)
+def test_supported_binding_cannot_authorize_uncovered_source_meaning(
+    hostile_sentence: str,
+) -> None:
+    inputs = _valid_inputs()
+    _replace_conclusion_paragraph(inputs, hostile_sentence)
+
+    issues = ReaderReportValidator().validate(**inputs)
+
+    assert any(
+        issue.code == "NARRATIVE_CLAIM_ANCHOR_INVALID"
+        and issue.section_key == "conclusion"
+        and issue.regeneration_target == "conclusion"
+        for issue in issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("source_text", "paraphrase"),
+    [
+        (
+            "Method A reduces memory usage in the approved benchmark.",
+            "In other words, method A uses less memory in the approved benchmark.",
+        ),
+        (
+            "方法甲在批准的基准测试中降低内存使用量。",
+            "换句话说，在批准的基准测试中，方法甲使用的内存更少。",
+        ),
+    ],
+)
+def test_source_faithful_paraphrase_and_teaching_connectors_pass_semantic_gate(
+    source_text: str,
+    paraphrase: str,
+) -> None:
+    inputs = _valid_inputs()
+    evidence = next(
+        item for item in inputs["evidence_items"] if item.id == "e1"
+    )
+    evidence.quote_or_summary = (
+        f"{evidence.quote_or_summary} {source_text}"
+    )
+    _rebuild_packets(inputs)
+    _replace_conclusion_paragraph(inputs, paraphrase)
+
+    issues = ReaderReportValidator().validate(**inputs)
+
+    assert not any(
+        issue.code == "NARRATIVE_CLAIM_ANCHOR_INVALID"
+        and issue.section_key == "conclusion"
+        and issue.regeneration_target == "conclusion"
+        for issue in issues
+    )
 
 
 def test_unsupported_binding_cannot_be_hidden_by_total_pass() -> None:
@@ -859,6 +963,68 @@ def test_whitespace_trigger_cannot_make_recommendation_conditional() -> None:
     )
     decision.decision_triggers = [
         trigger.model_copy(update={"condition": " ", "action": "\t"})
+    ]
+
+    assert ReaderReportValidator.derive_conclusion_status(
+        edited_drafts=inputs["edited_drafts"],
+        artifacts=inputs["artifacts"],
+        evidence_items=inputs["evidence_items"],
+    ) is ReportConclusionStatus.INSUFFICIENT
+
+
+def test_model_copy_decision_gap_without_affected_claims_is_insufficient() -> None:
+    inputs = _valid_inputs()
+    evidence_map = inputs["artifacts"][ArtifactType.EVIDENCE_MAP].payload
+    gap = CoverageGap(
+        topic="runtime cost",
+        reason="No benchmark exists.",
+        required_evidence=["run log"],
+        controls_decision=True,
+        affected_claim_ids=["source-e1"],
+    )
+    evidence_map.coverage_gaps.append(
+        gap.model_copy(update={"affected_claim_ids": []})
+    )
+
+    assert ReaderReportValidator.derive_conclusion_status(
+        edited_drafts=inputs["edited_drafts"],
+        artifacts=inputs["artifacts"],
+        evidence_items=inputs["evidence_items"],
+    ) is ReportConclusionStatus.INSUFFICIENT
+
+
+def test_model_copy_invalid_decision_ids_are_conservative_and_do_not_crash() -> None:
+    inputs = _valid_inputs()
+    conclusion = next(
+        item
+        for item in inputs["edited_drafts"]
+        if item.section_key == "conclusion"
+    )
+    conclusion.claim_anchors = []
+    decision = inputs["artifacts"][ArtifactType.DECISION_MEMO].payload
+    recommendation = decision.recommendations[0]
+    trigger = decision.decision_triggers[0]
+    decision.recommendations = [
+        recommendation.model_copy(
+            update={
+                "id": "recommendation-a",
+                "condition_trigger_ids": ["trigger-a", "trigger-a", None],
+            }
+        )
+    ]
+    decision.decision_triggers = [
+        trigger.model_copy(
+            update={
+                "id": "trigger-a",
+                "condition": None,
+                "recommendation_ids": [
+                    "recommendation-a",
+                    "recommendation-a",
+                    None,
+                ],
+                "relationship": "condition_for",
+            }
+        )
     ]
 
     assert ReaderReportValidator.derive_conclusion_status(

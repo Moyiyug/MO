@@ -6,10 +6,14 @@ import pytest
 from sqlmodel import Session
 
 from mo_api.models.research_artifact import (
+    AlternativeOption,
     ArtifactProvenance,
     ArtifactType,
     AuthoringSource,
+    DecisionMemoPayload,
+    DecisionTrigger,
     EvidenceMapPayload,
+    Recommendation,
     ResearchBriefPayload,
     SourceStrengthSummary,
 )
@@ -94,4 +98,56 @@ def test_list_latest_set_returns_one_per_type(engine):
         session.commit()
         latest = repo.list_latest_set("t1")
         assert set(latest) == {ArtifactType.RESEARCH_BRIEF, ArtifactType.EVIDENCE_MAP}
+
+
+def test_legacy_blank_decision_trigger_round_trips_through_repository(engine):
+    candidate = ArtifactCandidate(
+        task_id="legacy-task",
+        artifact_type=ArtifactType.DECISION_MEMO,
+        payload=DecisionMemoPayload(
+            decision_scope="choose method",
+            recommendations=[
+                Recommendation(
+                    scenario="approved scope",
+                    recommendation="Use method A",
+                    rationale="bounded evidence",
+                    evidence_ids=["e1"],
+                )
+            ],
+            alternatives=[
+                AlternativeOption(
+                    name="method B",
+                    tradeoffs=["slower"],
+                    evidence_ids=["e1"],
+                )
+            ],
+            decision_triggers=[
+                DecisionTrigger(condition=" ", action="")
+            ],
+            limitations=["legacy record"],
+            required_next_checks=["benchmark"],
+            confidence_statement="low",
+        ),
+        provenance=ArtifactProvenance(
+            builder_name="legacy",
+            builder_version="1",
+            authoring_source=AuthoringSource.DETERMINISTIC_BUILDER,
+            source_fingerprint="sha256:legacy",
+            generation_reason="legacy import",
+        ),
+        created_at=NOW,
+    )
+
+    with Session(engine) as session:
+        repository = ResearchArtifactRepository(session)
+        created = repository.create_next(candidate)
+        session.commit()
+        loaded = repository.get_latest(
+            "legacy-task", ArtifactType.DECISION_MEMO
+        )
+
+    assert loaded is not None
+    assert loaded.id == created.id
+    assert loaded.payload.decision_triggers[0].condition == " "
+    assert loaded.payload.decision_triggers[0].action == ""
 

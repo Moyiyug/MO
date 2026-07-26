@@ -392,7 +392,7 @@ def test_recommendation_condition_uses_typed_decision_trigger_relationship() -> 
     ("field", "value"),
     [("condition", ""), ("condition", "   "), ("action", ""), ("action", "\t")],
 )
-def test_decision_trigger_rejects_empty_or_whitespace_fields(
+def test_legacy_decision_trigger_accepts_empty_or_whitespace_fields_for_reading(
     field: str,
     value: str,
 ) -> None:
@@ -402,5 +402,6 @@ def test_decision_trigger_rejects_empty_or_whitespace_fields(
         field: value,
     }
 
-    with pytest.raises(ValidationError, match=field):
-        DecisionTrigger.model_validate(data)
+    trigger = DecisionTrigger.model_validate(data)
+
+    assert getattr(trigger, field) == value

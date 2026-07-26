@@ -30,3 +30,6 @@ to be `supported`; any unsupported or omitted binding requires `needs_revision`.
 semantics, especially current-task runtime claims, source-attributed prior work, and
 proposed experiments. Every issue that asserts a source relationship must identify
 supplied evidence IDs. Do not mark a gap as a supported conclusion.
+Require source-faithful terminology. A binding is unsupported when its sentence adds
+an entity, number, unit, version, comparison, or causal relationship that is absent
+from the bound claim and evidence, even when the prose sounds pedagogically plausible.
