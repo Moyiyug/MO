@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from mo_api.models.enums import ClaimLabel
 from mo_api.models.evidence import ReportClaim
+from mo_api.models.report_v3 import ReportSnapshot
 from mo_api.models.research_artifact import (
     ArtifactType,
     Contradiction,
@@ -44,6 +45,7 @@ def test_renderer_uses_canonical_order_owners_and_artifact_references():
     assert all(section.primary_artifact_type is SECTION_ARTIFACT_OWNER[section.key] for section in rendered.sections)
     assert {ref.artifact_type for ref in rendered.artifact_references} == set(ArtifactType)
     assert {ref.artifact_id for ref in rendered.artifact_references} == {item.id for item in artifacts.values()}
+    assert rendered.reader_ready is False
 
 
 def test_renderer_escapes_html_and_renders_evidence_gaps_and_falsification():
@@ -112,3 +114,22 @@ def test_legacy_projection_keeps_claim_labels_and_v3_identity():
     assert report.quality_evaluation_id == evaluation.id
     assert {claim.label for section in report.sections for claim in section.claims} == {ClaimLabel.FACT}
     assert "e1" in {evidence_id for section in report.sections for evidence_id in section.evidence_ids}
+
+
+def test_old_deterministic_snapshot_still_loads_as_compatibility_output():
+    _, rendered = _rendered()
+    legacy_payload = rendered.model_dump(mode="json")
+    for field in (
+        "conclusion_status",
+        "reading_time_minutes",
+        "narrative_workflow_version",
+        "reader_ready",
+        "output_language",
+    ):
+        legacy_payload.pop(field)
+
+    restored = ReportSnapshot.model_validate(legacy_payload)
+
+    assert restored.reader_ready is False
+    assert restored.conclusion_status is None
+    assert restored.reading_time_minutes is None

@@ -490,4 +490,5 @@ class ReportNarrativeRenderer:
                 source_fingerprint=source_fingerprint(fingerprint_payload),
             ),
             created_at=datetime.now(timezone.utc),
+            reader_ready=False,
         )
