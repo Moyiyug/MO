@@ -33,9 +33,12 @@ supplied evidence IDs. Do not mark a gap as a supported conclusion.
 Require source-faithful terminology, including relation and direction terms. Preserve
 negation, comparison, and causal/support direction exactly as supplied, allowing only
 transparent grammatical inflection and teaching connectors. Verify entity order and
-subject/object roles, including short labels such as A and B. All polarity markers must
-match exactly for every predicate clause; adding, deleting, or replacing a negation is
-unsupported. A binding is unsupported when its sentence adds an entity, number, unit,
-version, predicate, comparison, metric, negation, or causal/support relationship that
-is absent from the bound claim and evidence, even when the prose sounds pedagogically
-plausible.
+subject/object roles, including single-character labels adjacent to method, model,
+project, dataset, variant, or group names. Every reader clause must match a
+single source clause; borrowing a subject, predicate, object, or polarity across coordinated
+clauses is unsupported. All polarity markers must match exactly for every predicate
+clause, with contractions canonicalized to `not`; adding, deleting, or replacing a
+negation is unsupported. A binding is unsupported when its sentence adds an entity,
+number, unit, version, predicate, comparison, metric, negation, or causal/support
+relationship that is absent from the bound claim and evidence, even when the prose
+sounds pedagogically plausible.

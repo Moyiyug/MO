@@ -181,6 +181,9 @@ def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> N
     assert "negation" in section
     assert "subject/object roles" in section
     assert "polarity markers" in section
+    assert "single source clause" in section
+    assert "contractions" in section
+    assert "single-character labels" in section
 
 
 def test_grounding_prompt_requires_source_faithful_terminology() -> None:
@@ -191,3 +194,6 @@ def test_grounding_prompt_requires_source_faithful_terminology() -> None:
     assert "negation" in grounding
     assert "subject/object roles" in grounding
     assert "polarity markers" in grounding
+    assert "single source clause" in grounding
+    assert "contractions" in grounding
+    assert "single-character labels" in grounding

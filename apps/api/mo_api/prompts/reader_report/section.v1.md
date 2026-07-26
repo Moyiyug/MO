@@ -34,7 +34,10 @@ Use source-faithful terminology: preserve supplied entities, numbers, units, ver
 technical terms, and relation and direction terms. Preserve negation, comparison, and
 causal/support direction exactly as supplied; use only a transparent grammatical
 inflection when needed. Preserve entity order and subject/object roles, including short
-labels such as A and B. All polarity markers must be retained exactly; never add,
+single-character labels adjacent to method, model, project, dataset, variant, or group
+names. Every reader clause must derive from a single source clause; never assemble its
+subject, predicate, object, or polarity across coordinated clauses. All
+polarity markers must be retained exactly, with contractions treated as `not`; never add,
 remove, or replace a supplied negation. Teaching connectors are welcome, but do not
 introduce a new entity, number, unit, version, predicate, comparison, metric, negation,
 or causal/support relationship absent from the bound claim and evidence.

@@ -739,6 +739,77 @@ def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> Non
             "方法甲：未支持方法乙。",
             "方法甲：支持方法乙。",
         ),
+        (
+            (
+                "Alpha supports Beta, and Gamma does not support "
+                "Delta."
+            ),
+            "Alpha does not support Delta.",
+        ),
+        (
+            "Alpha supports Beta and Gamma does not support Delta.",
+            "Alpha does not support Delta.",
+        ),
+        (
+            "Alpha supports Beta and Gamma contradicts Delta.",
+            "Alpha contradicts Delta.",
+        ),
+        (
+            "方法甲支持方法乙，并且方法丙不支持方法丁。",
+            "方法甲，不支持方法丁。",
+        ),
+        (
+            "Method A doesn't support Beta.",
+            "Method A supports Beta.",
+        ),
+        (
+            "Method A didn't support Beta.",
+            "Method A supports Beta.",
+        ),
+        (
+            "Method A isn't safer than Beta.",
+            "Method A is safer than Beta.",
+        ),
+        (
+            "Methods A and B aren't equivalent.",
+            "Methods A and B are equivalent.",
+        ),
+        (
+            "Method A couldn't support Beta.",
+            "Method A supports Beta.",
+        ),
+        (
+            "Method A shouldn't support Beta.",
+            "Method A supports Beta.",
+        ),
+        (
+            "Method A can't support Beta.",
+            "Method A supports Beta.",
+        ),
+        (
+            "Method A won't support Beta.",
+            "Method A supports Beta.",
+        ),
+        (
+            "Method C outperforms Method D.",
+            "Method D outperforms Method C.",
+        ),
+        (
+            "method a outperforms method b.",
+            "method b outperforms method a.",
+        ),
+        (
+            "model x supports model y.",
+            "model y supports model x.",
+        ),
+        (
+            "方案丙优于方案丁。",
+            "方案丁优于方案丙。",
+        ),
+        (
+            "组甲支持组乙。",
+            "组乙支持组甲。",
+        ),
     ],
 )
 def test_supported_binding_cannot_authorize_changed_relation_entity_or_number(
@@ -792,6 +863,14 @@ def test_supported_binding_cannot_authorize_changed_relation_entity_or_number(
         (
             "方法甲不支持方法乙。",
             "因此，方法甲不支持方法乙。",
+        ),
+        (
+            "Method A doesn't support Beta.",
+            "Method A did not support Beta.",
+        ),
+        (
+            "Method A can't support Beta.",
+            "Method A cannot support Beta.",
         ),
     ],
 )

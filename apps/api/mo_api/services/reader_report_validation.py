@@ -234,9 +234,42 @@ _SEMANTIC_CANONICAL_TOKENS = {
 _ENGLISH_SEMANTIC_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _PROPER_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9_-]{2,}\b")
 _ENGLISH_CLAUSE_BOUNDARY_RE = re.compile(
-    r"[.!?;:]|\b(?:although|but|though|whereas|while)\b",
+    r"[.!?;:]|"
+    r",(?=\s*(?:although|and|but|or|though|whereas|while|yet)\b)|"
+    r"\b(?:although|but|though|whereas|while|yet)\b",
     re.IGNORECASE,
 )
+_ENGLISH_COORDINATOR_RE = re.compile(r"\b(?:and|or)\b", re.IGNORECASE)
+_ENGLISH_CONTRACTED_NEGATION_RE = re.compile(
+    r"\b(?:cannot|[A-Za-z]+n['’]t)\b",
+    re.IGNORECASE,
+)
+_ENGLISH_AUXILIARY_PREDICATES = {
+    "am",
+    "are",
+    "be",
+    "been",
+    "being",
+    "can",
+    "cannot",
+    "could",
+    "did",
+    "do",
+    "does",
+    "had",
+    "has",
+    "have",
+    "is",
+    "may",
+    "might",
+    "must",
+    "shall",
+    "should",
+    "was",
+    "were",
+    "will",
+    "would",
+}
 _ENGLISH_POLARITY_TOKENS = {
     "neither",
     "never",
@@ -245,8 +278,22 @@ _ENGLISH_POLARITY_TOKENS = {
     "not",
     "without",
 }
+_ENGLISH_ENTITY_LABEL_KEYWORDS = {
+    "dataset",
+    "datasets",
+    "group",
+    "groups",
+    "method",
+    "methods",
+    "model",
+    "models",
+    "project",
+    "projects",
+    "variant",
+    "variants",
+}
 _CJK_CLAUSE_BOUNDARY_RE = re.compile(
-    r"[。！？；：]|但是|不过|然而|但|而|却"
+    r"[。！？；：]|并且|但是|同时|然而|不过|并(?!非|不)|但|而|或|却"
 )
 _CJK_POLARITY_RE = re.compile(
     r"并非|并不|从未|未曾|没有|不能|无法|不是|不|未|无|非"
@@ -460,6 +507,51 @@ def _semantic_clause_spans(
     return result
 
 
+def _english_fragment_has_predicate(value: str) -> bool:
+    if _ENGLISH_CONTRACTED_NEGATION_RE.search(value):
+        return True
+    predicate_tokens = {
+        *_SEMANTIC_CANONICAL_TOKENS,
+        *_SEMANTIC_CANONICAL_TOKENS.values(),
+        *_ENGLISH_AUXILIARY_PREDICATES,
+    }
+    return any(
+        match.group(0).casefold() in predicate_tokens
+        for match in _ENGLISH_SEMANTIC_RE.finditer(value)
+    )
+
+
+def _semantic_english_clause_spans(
+    value: str,
+) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    for start, end in _semantic_clause_spans(
+        value,
+        _ENGLISH_CLAUSE_BOUNDARY_RE,
+    ):
+        clause_start = start
+        for coordinator in _ENGLISH_COORDINATOR_RE.finditer(
+            value,
+            start,
+            end,
+        ):
+            if not (
+                _english_fragment_has_predicate(
+                    value[clause_start : coordinator.start()]
+                )
+                and _english_fragment_has_predicate(
+                    value[coordinator.end() : end]
+                )
+            ):
+                continue
+            if clause_start < coordinator.start():
+                result.append((clause_start, coordinator.start()))
+            clause_start = coordinator.end()
+        if clause_start < end:
+            result.append((clause_start, end))
+    return result
+
+
 def _span_overlaps(
     span: tuple[int, int],
     candidates: Sequence[tuple[int, int]],
@@ -470,19 +562,34 @@ def _span_overlaps(
     )
 
 
-def _semantic_english_role_sequence(
+def _semantic_english_clause_sequences(
     value: str,
-) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    result: list[tuple[str, tuple[str, ...]]] = []
-    for start, end in _semantic_clause_spans(
-        value,
-        _ENGLISH_CLAUSE_BOUNDARY_RE,
-    ):
+) -> tuple[tuple[tuple[str, tuple[str, ...]], ...], ...]:
+    result: list[tuple[tuple[str, tuple[str, ...]], ...]] = []
+    for start, end in _semantic_english_clause_spans(value):
         clause = value[start:end]
-        polarity = tuple(
-            match.group(0).casefold()
+        contraction_matches = list(
+            _ENGLISH_CONTRACTED_NEGATION_RE.finditer(clause)
+        )
+        contraction_spans = [
+            match.span() for match in contraction_matches
+        ]
+        polarity_events = [
+            (match.start(), "not")
+            for match in contraction_matches
+        ]
+        polarity_events.extend(
+            (match.start(), match.group(0).casefold())
             for match in re.finditer(r"\b[A-Za-z]+\b", clause)
             if match.group(0).casefold() in _ENGLISH_POLARITY_TOKENS
+            and not _span_overlaps(match.span(), contraction_spans)
+        )
+        polarity = tuple(
+            marker
+            for _, marker in sorted(
+                polarity_events,
+                key=lambda item: item[0],
+            )
         )
         numeric_mentions = _semantic_numeric_mentions(clause)
         numeric_spans = [span for _, span in numeric_mentions]
@@ -499,15 +606,30 @@ def _semantic_english_role_sequence(
             (span[0], f"number:{number}")
             for number, span in numeric_mentions
         ]
-        for match in _ENGLISH_SEMANTIC_RE.finditer(clause):
+        ordered.extend(
+            (match.start(), "not")
+            for match in contraction_matches
+        )
+        word_matches = list(_ENGLISH_SEMANTIC_RE.finditer(clause))
+        for index, match in enumerate(word_matches):
             raw_token = match.group(0)
             token = raw_token.casefold()
             if (
                 _span_overlaps(match.span(), numeric_spans)
                 or _span_overlaps(match.span(), ignored_spans)
+                or _span_overlaps(match.span(), contraction_spans)
             ):
                 continue
-            if raw_token in {"A", "B"}:
+            adjacent_tokens = {
+                word_matches[adjacent].group(0).casefold()
+                for adjacent in (index - 1, index + 1)
+                if 0 <= adjacent < len(word_matches)
+            }
+            if (
+                len(raw_token) == 1
+                and raw_token.isalpha()
+                and adjacent_tokens & _ENGLISH_ENTITY_LABEL_KEYWORDS
+            ):
                 ordered.append((match.start(), f"label:{token}"))
                 continue
             if (
@@ -523,17 +645,19 @@ def _semantic_english_role_sequence(
                     _SEMANTIC_CANONICAL_TOKENS.get(token, token),
                 )
             )
-        result.extend(
+        semantic_clause = tuple(
             (token, polarity)
             for _, token in sorted(ordered, key=lambda item: item[0])
         )
+        if semantic_clause:
+            result.append(semantic_clause)
     return tuple(result)
 
 
-def _semantic_cjk_role_sequence(
+def _semantic_cjk_clause_sequences(
     value: str,
-) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    result: list[tuple[str, tuple[str, ...]]] = []
+) -> tuple[tuple[tuple[str, tuple[str, ...]], ...], ...]:
+    result: list[tuple[tuple[str, tuple[str, ...]], ...]] = []
     for start, end in _semantic_clause_spans(
         value,
         _CJK_CLAUSE_BOUNDARY_RE,
@@ -546,14 +670,17 @@ def _semantic_cjk_role_sequence(
         normalized = clause
         for connector in _CJK_CONNECTORS:
             normalized = normalized.replace(connector, " ")
+        semantic_clause: list[tuple[str, tuple[str, ...]]] = []
         for chunk in re.findall(r"[\u4e00-\u9fff]+", normalized):
             if len(chunk) == 1:
-                result.append((chunk, polarity))
+                semantic_clause.append((chunk, polarity))
                 continue
-            result.extend(
+            semantic_clause.extend(
                 (chunk[index : index + 2], polarity)
                 for index in range(len(chunk) - 1)
             )
+        if semantic_clause:
+            result.append(tuple(semantic_clause))
     return tuple(result)
 
 
@@ -573,6 +700,27 @@ def _is_ordered_semantic_subsequence(
     return False
 
 
+def _semantic_clauses_covered(
+    reader: Sequence[Sequence[tuple[str, tuple[str, ...]]]],
+    source: Sequence[Sequence[tuple[str, tuple[str, ...]]]],
+) -> bool:
+    source_index = 0
+    for reader_clause in reader:
+        while source_index < len(source):
+            source_clause = source[source_index]
+            covered = _is_ordered_semantic_subsequence(
+                reader_clause,
+                source_clause,
+            )
+            if covered:
+                break
+            source_index += 1
+        if source_index == len(source):
+            return False
+        source_index += 1
+    return True
+
+
 def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
     sentence_numbers, sentence_quantities = _semantic_numeric_inventory(
         sentence
@@ -586,9 +734,9 @@ def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
     ):
         return False
 
-    source_english = _semantic_english_role_sequence(source_unit)
-    sentence_english = _semantic_english_role_sequence(sentence)
-    if not _is_ordered_semantic_subsequence(
+    source_english = _semantic_english_clause_sequences(source_unit)
+    sentence_english = _semantic_english_clause_sequences(sentence)
+    if not _semantic_clauses_covered(
         sentence_english,
         source_english,
     ):
@@ -610,9 +758,9 @@ def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
     if not sentence_entities <= source_entities:
         return False
 
-    sentence_cjk = _semantic_cjk_role_sequence(sentence)
-    source_cjk = _semantic_cjk_role_sequence(source_unit)
-    if not _is_ordered_semantic_subsequence(sentence_cjk, source_cjk):
+    sentence_cjk = _semantic_cjk_clause_sequences(sentence)
+    source_cjk = _semantic_cjk_clause_sequences(source_unit)
+    if not _semantic_clauses_covered(sentence_cjk, source_cjk):
         return False
     return True
 
