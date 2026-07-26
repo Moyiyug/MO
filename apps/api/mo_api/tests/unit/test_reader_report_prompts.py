@@ -151,6 +151,9 @@ def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> 
     assert '"draft_fingerprint"' in grounding
     assert '"reviewed_sentence_hashes"' in grounding
     assert '"resolved_issue_fingerprints"' in grounding
+    assert '"binding_assessments"' in grounding
+    assert '"status":"supported|unsupported"' in grounding
+    assert "server binds all assessment identifiers" in grounding
     assert '"edited_section_drafts"' in editor
     assert '"claim_anchors"' in editor
     assert '"sentence_annotations"' in editor
@@ -172,3 +175,4 @@ def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> N
     assert '"location"' in section
     assert '"sentence_content_hash"' in section
     assert '"section_draft_fingerprint"' in section
+    assert "Every report-owned sentence must have at least one anchor" in section

@@ -113,6 +113,23 @@ class ClaimEvidenceValidator:
                                 claim_id=link.claim_id,
                             )
                         )
+                for gap in artifact.payload.coverage_gaps:
+                    if gap.controls_decision is not True:
+                        continue
+                    for affected_claim_id in gap.affected_claim_ids:
+                        if affected_claim_id in claim_ids:
+                            continue
+                        issues.append(
+                            ValidationIssue(
+                                code="CLAIM_REFERENCE_MISSING",
+                                message=(
+                                    "Decision-controlling gap references an "
+                                    f"unknown claim: {affected_claim_id}"
+                                ),
+                                artifact_type=artifact_type,
+                                claim_id=affected_claim_id,
+                            )
+                        )
             for claim in artifact.claims:
                 if claim.label is not ClaimLabel.PENDING and not claim.evidence_ids:
                     issues.append(

@@ -17,5 +17,6 @@ Return one JSON object with this schema:
 Do not merge contradictory evidence into a stronger conclusion. Do not introduce new claims,
 claim anchors, or evidence IDs. Preserve every supplied claim relationship and
 evidence ID. If prose changes, update the exact sentence annotations, sentence content
-hashes, and section draft fingerprints. Do not remove required limitations or
-unsupported-claim warnings.
+hashes, and section draft fingerprints. Preserve at least one exact anchor for every
+report-owned sentence regardless of sentence kind. Do not remove required limitations
+or unsupported-claim warnings.

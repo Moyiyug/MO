@@ -15,14 +15,18 @@ Return one JSON object with this schema:
   "issues": [{"issue_code":"UPPER_SNAKE_CASE","severity":"info|warning|critical","section_key":"canonical key","paragraph_anchor":"string or null","claim_id":"string or null","revision_instruction":"string (1..500 chars)","message":"string","evidence_ids":["string"]}],
   "resolved_issue_fingerprints": ["server-supplied canonical fingerprint"],
   "draft_fingerprint": "server-supplied sha256 fingerprint of the exact reviewed draft",
-  "reviewed_sentence_hashes": ["sha256 hash for every exact reviewed sentence"]
+  "reviewed_sentence_hashes": ["sha256 hash for every exact reviewed sentence"],
+  "binding_assessments": [{"location":{"field":"typed field","paragraph_anchor":"string or null","item_index":"integer or null","sentence_index":0},"sentence_hash":"sha256:64 lowercase hex","claim_id":"string","evidence_ids":["string"],"relationship":"support|contradiction|gap","status":"supported|unsupported","rationale":"bounded string (1..500 chars)"}]
 }
 ```
 
 Never invent or alter issue fingerprints or draft fingerprints. For a post-edit pass,
 return only server-supplied resolution fingerprints, bind the exact edited draft
-fingerprint, and cover every supplied sentence hash. `needs_revision` never resolves a
-critical issue. Check that sentence kinds match their semantics, especially current-task
-runtime claims, source-attributed prior work, and proposed experiments. Every issue that
-asserts a source relationship must identify supplied evidence IDs. Do not mark a gap as
-a supported conclusion.
+fingerprint, cover every supplied sentence hash, and emit exactly one assessment for
+every supplied anchor in supplied order. Judge only `status` and `rationale`; the server binds all assessment identifiers (location, sentence hash, claim, evidence, and
+relationship) and ignores model changes to them. A post-edit pass requires every binding
+to be `supported`; any unsupported or omitted binding requires `needs_revision`.
+`needs_revision` never resolves a critical issue. Check that sentence kinds match their
+semantics, especially current-task runtime claims, source-attributed prior work, and
+proposed experiments. Every issue that asserts a source relationship must identify
+supplied evidence IDs. Do not mark a gap as a supported conclusion.

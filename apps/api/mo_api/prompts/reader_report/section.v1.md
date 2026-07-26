@@ -22,11 +22,11 @@ Return one JSON object conforming to `NarrativeSectionDraft`:
 }
 ```
 
-Emit exactly one sentence annotation for every sentence in every report-owned field. A
-`claim`, `runtime_claim`, or `source_attributed_claim` sentence must have an anchor at
-the exact same typed location. Bind each anchor to the exact sentence content hash and
-the exact section draft fingerprint. Use `runtime_claim` only for MO/current-task run
-results and only with current-task run-log evidence. Use `source_attributed_claim` for
-prior work explicitly attributed to a supplied source. Use `proposal` for future
-experiments. Use unique paragraph anchors. Never cite an evidence ID absent from the
-section evidence packet.
+Emit exactly one sentence annotation for every sentence in every report-owned field.
+Every report-owned sentence must have at least one anchor at the exact same typed
+location, regardless of its model-selected sentence kind. Bind each anchor to the exact
+sentence content hash and the exact section draft fingerprint. Use `runtime_claim` only
+for MO/current-task run results and only with current-task run-log evidence. Use
+`source_attributed_claim` for prior work explicitly attributed to a supplied source. Use
+`proposal` for future experiments. Use unique paragraph anchors. Never cite an evidence
+ID absent from the section evidence packet.

@@ -41,6 +41,7 @@ from .reader_report_evidence import (
     SectionEvidencePacketBuilder,
     iter_numeric_mentions,
     iter_numeric_tokens,
+    split_narrative_sentence_spans,
 )
 
 
@@ -160,54 +161,13 @@ def _draft_text_fields(
     return [(field, value) for field, value in fields if value]
 
 
-_NON_TERMINAL_ABBREVIATIONS = {
-    "e.g.",
-    "i.e.",
-    "etc.",
-    "vs.",
-    "fig.",
-    "eq.",
-    "dr.",
-    "mr.",
-    "mrs.",
-    "ms.",
-    "prof.",
-    "al.",
-}
-
-
 def split_narrative_sentences(value: str) -> list[str]:
     """Split prose without breaking decimals, versions, or abbreviations."""
 
-    sentences: list[str] = []
-    start = 0
-    for index, character in enumerate(value):
-        boundary = character in "!?。！？"
-        if character == ".":
-            previous = value[index - 1] if index else ""
-            following = value[index + 1] if index + 1 < len(value) else ""
-            if previous.isdigit() and following.isdigit():
-                continue
-            token_start = index
-            while token_start > start and not value[token_start - 1].isspace():
-                token_start -= 1
-            token = value[token_start : index + 1].casefold()
-            if token in _NON_TERMINAL_ABBREVIATIONS:
-                continue
-            boundary = not following or following.isspace()
-        if not boundary:
-            continue
-        end = index + 1
-        sentence = value[start:end].strip()
-        if sentence:
-            sentences.append(sentence)
-        start = end
-        while start < len(value) and value[start].isspace():
-            start += 1
-    tail = value[start:].strip()
-    if tail:
-        sentences.append(tail)
-    return sentences
+    return [
+        sentence
+        for sentence, _ in split_narrative_sentence_spans(value)
+    ]
 
 
 def _sentences(value: str) -> list[str]:
@@ -335,6 +295,13 @@ def bind_narrative_draft_fingerprints(
     if actual != expected:
         raise ValueError("narrative sentence annotations do not match draft prose")
     sentence_by_location = dict(actual)
+    anchored_locations = {
+        anchor.location.model_dump_json()
+        for anchor in draft.claim_anchors
+        if anchor.location is not None
+    }
+    if any(location not in anchored_locations for location, _ in expected):
+        raise ValueError("every narrative sentence requires an evidence anchor")
     bound = draft.model_copy(deep=True)
     for anchor in bound.claim_anchors:
         if anchor.location is None:
@@ -377,6 +344,52 @@ def canonical_grounding_issue_fingerprint(
 
 def _normalized_phrase(value: str) -> str:
     return " ".join(token.casefold() for token in _TOKEN_RE.findall(value))
+
+
+def _binding_identity(
+    *,
+    location: NarrativeSentenceLocation,
+    sentence_hash: str,
+    claim_id: str,
+    evidence_ids: Sequence[str],
+    relationship: str,
+) -> tuple[str, str, str, tuple[str, ...], str]:
+    return (
+        location.model_dump_json(),
+        sentence_hash,
+        claim_id,
+        tuple(sorted(evidence_ids)),
+        relationship,
+    )
+
+
+def narrative_anchor_binding_identities(
+    drafts: Sequence[NarrativeSectionDraft],
+) -> list[tuple[str, str, str, tuple[str, ...], str]]:
+    """Return server-derived identities for every exact narrative anchor."""
+
+    result: list[tuple[str, str, str, tuple[str, ...], str]] = []
+    for draft in drafts:
+        annotations = {
+            item.location.model_dump_json(): item
+            for item in draft.sentence_annotations
+        }
+        for anchor in draft.claim_anchors:
+            if anchor.location is None:
+                continue
+            annotation = annotations.get(anchor.location.model_dump_json())
+            if annotation is None:
+                continue
+            result.append(
+                _binding_identity(
+                    location=anchor.location,
+                    sentence_hash=narrative_sentence_hash(annotation.text),
+                    claim_id=anchor.claim_id,
+                    evidence_ids=anchor.evidence_ids,
+                    relationship=anchor.relationship.value,
+                )
+            )
+    return result
 
 
 def _claim_index(
@@ -681,26 +694,14 @@ class ReaderReportValidator:
                     field="outline.central_question",
                 )
             ]
-        central_question = outline.central_question.strip()
-        exact_question = any(
-            central_question.casefold() == question.casefold()
+        normalized_question = " ".join(
+            outline.central_question.split()
+        ).casefold()
+        approved_questions = {
+            " ".join(question.split()).casefold()
             for question in packet_questions
-        )
-        primary_objects = {
-            packet.scope[0].strip()
-            for packet in packets.values()
-            if packet.scope and packet.scope[0].strip()
         }
-        object_mentioned = any(
-            re.search(
-                rf"(?<![\w-]){re.escape(research_object)}(?![\w-])",
-                central_question,
-                re.IGNORECASE,
-            )
-            for research_object in primary_objects
-        )
-        supported = exact_question or object_mentioned
-        if supported:
+        if approved_questions == {normalized_question}:
             return []
         return [
             _issue(
@@ -753,11 +754,6 @@ class ReaderReportValidator:
         drafts: Sequence[NarrativeSectionDraft],
     ) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
-        claim_kinds = {
-            NarrativeSentenceKind.CLAIM,
-            NarrativeSentenceKind.RUNTIME_CLAIM,
-            NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM,
-        }
         for draft in drafts:
             expected = [
                 (location.model_dump_json(), text)
@@ -784,16 +780,11 @@ class ReaderReportValidator:
             )
             for annotation in draft.sentence_annotations:
                 location = annotation.location.model_dump_json()
-                requires_anchor = annotation.kind in claim_kinds
-                if (
-                    requires_anchor and anchors_by_location[location] == 0
-                ) or (
-                    not requires_anchor and anchors_by_location[location] > 0
-                ):
+                if anchors_by_location[location] == 0:
                     issues.append(
                         _issue(
                             "NARRATIVE_CLAIM_ANCHOR_INVALID",
-                            "Typed claim sentences and claim anchors must correspond exactly.",
+                            "Every report-owned sentence requires at least one exact evidence anchor.",
                             field=(
                                 f"{stage_name}.{draft.section_key}."
                                 f"{annotation.location.field.value}."
@@ -931,12 +922,6 @@ class ReaderReportValidator:
                     and set(anchor.evidence_ids) <= packet_evidence_ids
                     and packet_projection_matches
                     and annotation is not None
-                    and annotation.kind
-                    in {
-                        NarrativeSentenceKind.CLAIM,
-                        NarrativeSentenceKind.RUNTIME_CLAIM,
-                        NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM,
-                    }
                     and legacy_location_matches
                     and anchor.sentence_content_hash
                     == narrative_sentence_hash(annotation.text)
@@ -1007,20 +992,6 @@ class ReaderReportValidator:
             packet = packets.get(draft.section_key)
             for field, text in _draft_text_fields(draft):
                 location = f"{draft.section_key}.{field}"
-                if self._contains_unapproved_number(
-                    text,
-                    packet=packet,
-                    evidence_by_id=evidence_by_id,
-                    task_id=task_id,
-                ):
-                    issues.append(
-                        _issue(
-                            "NUMERIC_SOURCE_CONTEXT_MISSING",
-                            "Narrative numeric content lacks an exact packet value, unit, and source context.",
-                            field=location,
-                            section_key=draft.section_key,
-                        )
-                    )
                 if _UUID_RE.search(text) or _INTERNAL_ASSIGNMENT_RE.search(text):
                     issues.append(
                         _issue(
@@ -1039,6 +1010,29 @@ class ReaderReportValidator:
                             section_key=draft.section_key,
                         )
                     )
+            for sentence_location, text in iter_narrative_sentences(draft):
+                if not self._contains_unapproved_number(
+                    text,
+                    packet=packet,
+                    evidence_by_id=evidence_by_id,
+                    task_id=task_id,
+                ):
+                    continue
+                issues.append(
+                    _issue(
+                        "NUMERIC_SOURCE_CONTEXT_MISSING",
+                        (
+                            "Narrative numeric content lacks an exact packet "
+                            "value, unit, and sentence-local source context."
+                        ),
+                        field=(
+                            f"{draft.section_key}."
+                            f"{sentence_location.field.value}."
+                            f"{sentence_location.sentence_index}"
+                        ),
+                        section_key=draft.section_key,
+                    )
+                )
             anchors_by_location: dict[str, list] = {}
             for anchor in draft.claim_anchors:
                 if anchor.location is None:
@@ -1255,6 +1249,21 @@ class ReaderReportValidator:
             == edited_sentence_hashes
             and set(review.resolved_issue_fingerprints)
             <= canonical_pre_issues.keys()
+            and Counter(
+                _binding_identity(
+                    location=item.location,
+                    sentence_hash=item.sentence_hash,
+                    claim_id=item.claim_id,
+                    evidence_ids=item.evidence_ids,
+                    relationship=item.relationship.value,
+                )
+                for item in review.binding_assessments
+            )
+            == Counter(narrative_anchor_binding_identities(edited_drafts))
+            and all(
+                item.status == "supported"
+                for item in review.binding_assessments
+            )
         ]
         issues: list[ValidationIssue] = []
         if not valid_post_reviews:
@@ -1336,10 +1345,15 @@ class ReaderReportValidator:
                     gap.controls_decision is None
                     or (
                         gap.controls_decision is True
-                        and gap.required_evidence
-                        and bool(
-                            set(gap.affected_claim_ids)
-                            & conclusion_claim_ids
+                        and (
+                            bool(
+                                set(gap.affected_claim_ids)
+                                - claims.keys()
+                            )
+                            or bool(
+                                set(gap.affected_claim_ids)
+                                & conclusion_claim_ids
+                            )
                         )
                     )
                 )
@@ -1378,6 +1392,8 @@ class ReaderReportValidator:
                 for trigger in decision.decision_triggers
                 if trigger.id is not None
                 and trigger.relationship == "condition_for"
+                and bool(trigger.condition.strip())
+                and bool(trigger.action.strip())
             }
             if decision is not None
             else {}

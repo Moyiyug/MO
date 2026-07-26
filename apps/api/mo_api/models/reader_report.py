@@ -301,6 +301,18 @@ class GroundingReviewIssue(BaseModel):
     issue_fingerprint: str | None = Field(default=None, min_length=8, max_length=128)
 
 
+class GroundingBindingAssessment(BaseModel):
+    """Grounding judgment for one exact server-bound narrative anchor."""
+
+    location: NarrativeSentenceLocation
+    sentence_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    claim_id: str = Field(min_length=1)
+    evidence_ids: list[str] = Field(default_factory=list)
+    relationship: NarrativeSupportRelationship
+    status: Literal["supported", "unsupported"]
+    rationale: str = Field(min_length=1, max_length=500)
+
+
 class GroundingReview(BaseModel):
     review_kind: Literal["grounding"] = "grounding"
     review_stage: Literal["pre_edit", "post_edit"] = "pre_edit"
@@ -313,6 +325,9 @@ class GroundingReview(BaseModel):
         pattern=r"^sha256:[0-9a-f]{64}$",
     )
     reviewed_sentence_hashes: list[str] = Field(default_factory=list)
+    binding_assessments: list[GroundingBindingAssessment] = Field(
+        default_factory=list
+    )
 
 
 class PedagogyReviewIssue(BaseModel):

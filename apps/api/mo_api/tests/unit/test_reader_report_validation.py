@@ -11,6 +11,7 @@ from mo_api.models.enums import ClaimLabel
 from mo_api.models.evidence import ReportClaim
 from mo_api.models.reader_report import (
     ForbiddenClaim,
+    GroundingBindingAssessment,
     GroundingReview,
     GroundingReviewIssue,
     NarrativeClaimAnchor,
@@ -141,15 +142,7 @@ def _draft(section_key: str) -> NarrativeSectionDraft:
         teaching_examples=["Compare the documented mechanism with the decision need."],
         misconception_corrections=["Static documentation is not a completed run."],
         project_implications=["Use the evidence boundary when deciding the next check."],
-        claim_anchors=[
-            NarrativeClaimAnchor(
-                paragraph_anchor=paragraph_anchor,
-                claim_id="source-e1",
-                evidence_ids=["e1"],
-                label=ClaimLabel.FACT,
-                relationship=NarrativeSupportRelationship.SUPPORT,
-            )
-        ],
+        claim_anchors=[],
         limitations=["The conclusion remains limited to the approved scope."],
         follow_up_questions=["Which controlled check would reduce uncertainty?"],
     )
@@ -171,23 +164,19 @@ def _draft(section_key: str) -> NarrativeSectionDraft:
         )
         for location, text in iter_narrative_sentences(draft)
     ]
-    paragraph_location = next(
-        annotation.location
+    draft.claim_anchors = [
+        NarrativeClaimAnchor(
+            location=annotation.location,
+            paragraph_anchor=annotation.location.paragraph_anchor,
+            sentence_index=annotation.location.sentence_index,
+            claim_id="source-e1",
+            evidence_ids=["e1"],
+            label=ClaimLabel.FACT,
+            relationship=NarrativeSupportRelationship.SUPPORT,
+        )
         for annotation in draft.sentence_annotations
-        if annotation.location.field.value == "paragraph"
-    )
-    paragraph_text = next(
-        annotation.text
-        for annotation in draft.sentence_annotations
-        if annotation.location == paragraph_location
-    )
-    draft.claim_anchors[0].location = paragraph_location
-    draft.claim_anchors[0].sentence_content_hash = narrative_sentence_hash(
-        paragraph_text
-    )
-    draft.claim_anchors[0].section_draft_fingerprint = (
-        narrative_section_fingerprint(draft)
-    )
+    ]
+    _rebind_section(draft)
     return draft
 
 
@@ -219,6 +208,24 @@ def _snapshot(artifacts, status: ReportConclusionStatus) -> ReportSnapshot:
     )
 
 
+def _supported_binding_assessments(
+    drafts: list[NarrativeSectionDraft],
+) -> list[GroundingBindingAssessment]:
+    return [
+        GroundingBindingAssessment(
+            location=anchor.location,
+            sentence_hash=anchor.sentence_content_hash,
+            claim_id=anchor.claim_id,
+            evidence_ids=anchor.evidence_ids,
+            relationship=anchor.relationship,
+            status="supported",
+            rationale="The exact sentence is supported by the bound evidence.",
+        )
+        for draft in drafts
+        for anchor in draft.claim_anchors
+    ]
+
+
 def _valid_inputs() -> dict:
     artifacts = _artifacts()
     brief = artifacts[ArtifactType.RESEARCH_BRIEF].payload
@@ -244,6 +251,9 @@ def _valid_inputs() -> dict:
                     for draft in edited_drafts
                     for annotation in draft.sentence_annotations
                 ],
+                binding_assessments=_supported_binding_assessments(
+                    edited_drafts
+                ),
             ),
             PedagogyReview(status="pass", summary="Readable."),
         ],
@@ -325,6 +335,9 @@ def _refresh_post_edit_grounding(inputs: dict, *, status: str = "pass") -> None:
                 for draft in edited_drafts
                 for annotation in draft.sentence_annotations
             ],
+            binding_assessments=_supported_binding_assessments(
+                edited_drafts
+            ),
         ),
     )
 
@@ -401,6 +414,11 @@ def test_typed_claim_kind_requires_anchor_without_verb_heuristics() -> None:
         )
         annotation.text = section.lead = "Method A dominates baseline B."
         annotation.kind = NarrativeSentenceKind.CLAIM
+        section.claim_anchors = [
+            anchor
+            for anchor in section.claim_anchors
+            if anchor.location != annotation.location
+        ]
         _rebind_section(section)
     _refresh_post_edit_grounding(inputs)
 
@@ -415,6 +433,29 @@ def test_every_report_owned_sentence_requires_an_exact_typed_annotation() -> Non
         )
         section.lead = "A newly inserted untyped sentence."
     _refresh_post_edit_grounding(inputs)
+
+    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in _blocking_codes(inputs)
+
+
+def test_nonclaim_kind_cannot_bypass_required_evidence_anchor() -> None:
+    inputs = _valid_inputs()
+    section = next(
+        item
+        for item in inputs["edited_drafts"]
+        if item.section_key == "research_landscape"
+    )
+    lead = next(
+        item
+        for item in section.sentence_annotations
+        if item.location.field.value == "lead"
+    )
+    assert lead.kind is NarrativeSentenceKind.TEACHING
+    section.claim_anchors = [
+        anchor
+        for anchor in section.claim_anchors
+        if anchor.location != lead.location
+    ]
+    assert all(anchor.location != lead.location for anchor in section.claim_anchors)
 
     assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in _blocking_codes(inputs)
 
@@ -481,6 +522,74 @@ def test_final_post_edit_grounding_pass_must_bind_exact_draft_and_all_sentences(
     post.draft_fingerprint = "sha256:" + "c" * 64
     post.reviewed_sentence_hashes = post.reviewed_sentence_hashes[:-1]
     assert "GROUNDING_CRITICAL_UNRESOLVED" in _blocking_codes(stale)
+
+
+def test_post_edit_grounding_must_assess_every_exact_anchor() -> None:
+    inputs = _valid_inputs()
+    post = next(
+        review
+        for review in inputs["reviews"]
+        if isinstance(review, GroundingReview)
+    )
+    post.binding_assessments = []
+
+    assert "GROUNDING_CRITICAL_UNRESOLVED" in _blocking_codes(inputs)
+
+
+def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> None:
+    inputs = _valid_inputs()
+    for stage in ("drafts", "edited_drafts"):
+        section = next(
+            item
+            for item in inputs[stage]
+            if item.section_key == "conclusion"
+        )
+        section.paragraphs[0].text = (
+            "The lunar calendar has no relationship to the cited method."
+        )
+        _sync_section_sentences(section)
+    inputs["reviews"] = [
+        GroundingReview(
+            review_stage="post_edit",
+            status="pass",
+            summary="Hostile aggregate-only pass.",
+            draft_fingerprint=narrative_report_fingerprint(
+                inputs["edited_drafts"]
+            ),
+            reviewed_sentence_hashes=[
+                narrative_sentence_hash(annotation.text)
+                for draft in inputs["edited_drafts"]
+                for annotation in draft.sentence_annotations
+            ],
+            binding_assessments=[],
+        ),
+        PedagogyReview(status="pass", summary="Readable."),
+    ]
+
+    assert "GROUNDING_CRITICAL_UNRESOLVED" in _blocking_codes(inputs)
+
+
+def test_unsupported_binding_cannot_be_hidden_by_total_pass() -> None:
+    inputs = _valid_inputs()
+    post = next(
+        review
+        for review in inputs["reviews"]
+        if isinstance(review, GroundingReview)
+    )
+    anchor = inputs["edited_drafts"][0].claim_anchors[0]
+    post.binding_assessments = [
+        GroundingBindingAssessment(
+            location=anchor.location,
+            sentence_hash=anchor.sentence_content_hash,
+            claim_id=anchor.claim_id,
+            evidence_ids=anchor.evidence_ids,
+            relationship=anchor.relationship,
+            status="unsupported",
+            rationale="The sentence is semantically unrelated to the cited claim.",
+        )
+    ]
+
+    assert "GROUNDING_CRITICAL_UNRESOLVED" in _blocking_codes(inputs)
 
 
 def test_model_supplied_grounding_issue_fingerprint_cannot_forge_resolution() -> None:
@@ -641,6 +750,45 @@ def test_real_builder_numeric_packet_accepts_bounded_context_paraphrase() -> Non
     assert "NUMERIC_SOURCE_CONTEXT_MISSING" not in _blocking_codes(inputs)
 
 
+def test_numeric_context_cannot_be_borrowed_from_another_typed_sentence() -> None:
+    inputs = _valid_inputs()
+    evidence = next(
+        item for item in inputs["evidence_items"] if item.id == "e1"
+    )
+    evidence.quote_or_summary = (
+        "Dataset Alpha defines the approved benchmark. Accuracy was 42%."
+    )
+    _rebuild_packets(inputs)
+    report_text = "Accuracy is the target metric. It was 42%."
+    for stage in ("drafts", "edited_drafts"):
+        section = next(
+            item for item in inputs[stage] if item.section_key == "conclusion"
+        )
+        section.paragraphs[0].text = report_text
+        _sync_section_sentences(section)
+        paragraph_annotations = [
+            item
+            for item in section.sentence_annotations
+            if item.location.field.value == "paragraph"
+        ]
+        section.claim_anchors = [
+            NarrativeClaimAnchor(
+                location=annotation.location,
+                paragraph_anchor="p-conclusion",
+                sentence_index=annotation.location.sentence_index,
+                claim_id="source-e1",
+                evidence_ids=["e1"],
+                label=ClaimLabel.FACT,
+                relationship=NarrativeSupportRelationship.SUPPORT,
+            )
+            for annotation in paragraph_annotations
+        ]
+        _rebind_section(section)
+    _refresh_post_edit_grounding(inputs)
+
+    assert "NUMERIC_SOURCE_CONTEXT_MISSING" in _blocking_codes(inputs)
+
+
 def test_legacy_unknown_gap_is_conservatively_decision_controlling() -> None:
     inputs = _valid_inputs()
     evidence_map = inputs["artifacts"][ArtifactType.EVIDENCE_MAP].payload
@@ -689,6 +837,37 @@ def test_arbitrary_recommendation_scenario_is_not_a_typed_condition() -> None:
     ) is ReportConclusionStatus.INSUFFICIENT
 
 
+def test_whitespace_trigger_cannot_make_recommendation_conditional() -> None:
+    inputs = _valid_inputs()
+    conclusion = next(
+        item
+        for item in inputs["edited_drafts"]
+        if item.section_key == "conclusion"
+    )
+    conclusion.claim_anchors = []
+    decision = inputs["artifacts"][ArtifactType.DECISION_MEMO].payload
+    recommendation = decision.recommendations[0]
+    recommendation.id = "recommendation-a"
+    recommendation.condition_trigger_ids = ["trigger-a"]
+    trigger = DecisionTrigger(
+        id="trigger-a",
+        condition="A bounded condition",
+        action="Use method B",
+        recommendation_ids=["recommendation-a"],
+        evidence_ids=["e1"],
+        relationship="condition_for",
+    )
+    decision.decision_triggers = [
+        trigger.model_copy(update={"condition": " ", "action": "\t"})
+    ]
+
+    assert ReaderReportValidator.derive_conclusion_status(
+        edited_drafts=inputs["edited_drafts"],
+        artifacts=inputs["artifacts"],
+        evidence_items=inputs["evidence_items"],
+    ) is ReportConclusionStatus.INSUFFICIENT
+
+
 def test_generic_term_overlap_does_not_hide_research_object_mismatch() -> None:
     inputs = _valid_inputs()
     inputs["outline"].central_question = (
@@ -696,6 +875,20 @@ def test_generic_term_overlap_does_not_hide_research_object_mismatch() -> None:
     )
 
     assert _blocking_codes(inputs) == {"RESEARCH_OBJECT_MISMATCH"}
+
+
+def test_same_object_different_research_question_is_rejected() -> None:
+    inputs = _valid_inputs()
+    inputs["outline"].central_question = "Should repo:a use tabs?"
+    for packet in inputs["packets"].values():
+        packet.scope = ["repo:a"]
+
+    issues = ReaderReportValidator._validate_research_object(
+        inputs["outline"],
+        inputs["packets"],
+    )
+
+    assert {issue.code for issue in issues} == {"RESEARCH_OBJECT_MISMATCH"}
 
 
 def test_claim_anchor_rejects_stale_packet_evidence_projection() -> None:
@@ -725,7 +918,7 @@ def test_unanchored_factual_paragraph_is_blocking() -> None:
     assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in _blocking_codes(inputs)
 
 
-def test_unanchored_factual_list_item_is_blocking_but_explicit_teaching_is_safe() -> None:
+def test_every_unanchored_list_or_teaching_sentence_is_blocking() -> None:
     factual = _valid_inputs()
     for stage in ("drafts", "edited_drafts"):
         draft = next(
@@ -763,7 +956,7 @@ def test_unanchored_factual_list_item_is_blocking_but_explicit_teaching_is_safe(
         )
         annotation.kind = NarrativeSentenceKind.TEACHING
     _refresh_post_edit_grounding(teaching)
-    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" not in _blocking_codes(teaching)
+    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in _blocking_codes(teaching)
 
 
 def test_title_and_structural_lead_do_not_hide_embedded_factual_claims() -> None:
@@ -780,6 +973,21 @@ def test_title_and_structural_lead_do_not_hide_embedded_factual_claims() -> None
         for annotation in draft.sentence_annotations:
             if annotation.location.field.value in {"title", "lead"}:
                 annotation.kind = NarrativeSentenceKind.CLAIM
+        forbidden_locations = {
+            annotation.location.model_dump_json()
+            for annotation in draft.sentence_annotations
+            if annotation.location.field.value in {"title", "lead"}
+        }
+        draft.claim_anchors = [
+            anchor
+            for anchor in draft.claim_anchors
+            if (
+                anchor.location is None
+                or anchor.location.model_dump_json()
+                not in forbidden_locations
+            )
+        ]
+        _rebind_section(draft)
     _refresh_post_edit_grounding(inputs)
 
     fields = {
@@ -999,6 +1207,9 @@ def test_post_edit_grounding_fingerprint_is_explicit_resolution_proof() -> None:
                 for draft in inputs["edited_drafts"]
                 for annotation in draft.sentence_annotations
             ],
+            binding_assessments=_supported_binding_assessments(
+                inputs["edited_drafts"]
+            ),
         ),
     ]
 
@@ -1018,6 +1229,25 @@ def test_gap_word_overlap_does_not_control_a_decision_without_typed_link() -> No
     )
 
     assert "CONCLUSION_STATUS_MISMATCH" not in _blocking_codes(inputs)
+
+
+def test_unknown_decision_controlling_gap_is_conservatively_insufficient() -> None:
+    inputs = _valid_inputs()
+    inputs["artifacts"][ArtifactType.EVIDENCE_MAP].payload.coverage_gaps.append(
+        CoverageGap(
+            topic="runtime cost",
+            reason="No benchmark exists.",
+            required_evidence=["run log"],
+            controls_decision=True,
+            affected_claim_ids=["missing-claim"],
+        )
+    )
+
+    assert ReaderReportValidator.derive_conclusion_status(
+        edited_drafts=inputs["edited_drafts"],
+        artifacts=inputs["artifacts"],
+        evidence_items=inputs["evidence_items"],
+    ) is ReportConclusionStatus.INSUFFICIENT
 
 
 def test_numeric_observation_requires_current_packet_evidence_and_full_context() -> None:
@@ -1239,6 +1469,22 @@ def test_issue_deduplication_preserves_distinct_report_fields() -> None:
                 "project_implication",
             }:
                 annotation.kind = NarrativeSentenceKind.CLAIM
+        forbidden_locations = {
+            annotation.location.model_dump_json()
+            for annotation in draft.sentence_annotations
+            if annotation.location.field.value
+            in {"lead", "project_implication"}
+        }
+        draft.claim_anchors = [
+            anchor
+            for anchor in draft.claim_anchors
+            if (
+                anchor.location is None
+                or anchor.location.model_dump_json()
+                not in forbidden_locations
+            )
+        ]
+        _rebind_section(draft)
     _refresh_post_edit_grounding(inputs)
 
     issues = ReaderReportValidator().validate(**inputs)
@@ -1373,12 +1619,10 @@ def test_issue_deduplication_preserves_distinct_report_fields() -> None:
         (
             "NARRATIVE_GENERATION_INCOMPLETE",
             lambda value: (
-                setattr(value["drafts"][3], "lead", ""),
-                setattr(value["drafts"][3], "paragraphs", []),
-                setattr(value["drafts"][3], "claim_anchors", []),
-                setattr(value["edited_drafts"][3], "lead", ""),
-                setattr(value["edited_drafts"][3], "paragraphs", []),
-                setattr(value["edited_drafts"][3], "claim_anchors", []),
+                value["drafts"].append(deepcopy(value["drafts"][3])),
+                value["edited_drafts"].append(
+                    deepcopy(value["edited_drafts"][3])
+                ),
             ),
         ),
         (
@@ -1551,6 +1795,12 @@ def test_insufficient_conclusion_is_confirmable() -> None:
         conclusion = inputs[drafts_key][0]
         conclusion.paragraphs[0].text = fixture["conclusion_text"]
         conclusion.claim_anchors = [
+            *[
+                anchor
+                for anchor in conclusion.claim_anchors
+                if anchor.location is not None
+                and anchor.location.field.value != "paragraph"
+            ],
             NarrativeClaimAnchor(
                 paragraph_anchor="p-conclusion",
                 claim_id="pending-conclusion",
@@ -1559,7 +1809,12 @@ def test_insufficient_conclusion_is_confirmable() -> None:
             )
         ]
         _sync_section_sentences(conclusion)
-        conclusion.claim_anchors[0].location = next(
+        pending_anchor = next(
+            anchor
+            for anchor in conclusion.claim_anchors
+            if anchor.claim_id == "pending-conclusion"
+        )
+        pending_anchor.location = next(
             annotation.location
             for annotation in conclusion.sentence_annotations
             if annotation.location.field.value == "paragraph"

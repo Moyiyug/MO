@@ -14,6 +14,7 @@ from mo_api.adapters.model_gateway.profiles import ModelConfigError
 from mo_api.models.model import ModelCapability, ModelProfile
 from mo_api.models.reader_report import (
     GlobalEditResult,
+    GroundingBindingAssessment,
     GroundingReview,
     GroundingReviewIssue,
     NarrativeClaimAnchor,
@@ -38,6 +39,7 @@ from mo_api.services.reader_report_llm import (
 )
 from mo_api.services.reader_report_prompts import ReaderReportPromptLoader
 from mo_api.services.reader_report_validation import (
+    bind_narrative_draft_fingerprints,
     iter_narrative_sentences,
     narrative_report_fingerprint,
     narrative_section_fingerprint,
@@ -196,7 +198,19 @@ def _draft(section_key: str) -> NarrativeSectionDraft:
         )
         for location, text in iter_narrative_sentences(draft)
     ]
-    return draft
+    draft.claim_anchors = [
+        NarrativeClaimAnchor(
+            location=annotation.location,
+            paragraph_anchor=annotation.location.paragraph_anchor,
+            sentence_index=annotation.location.sentence_index,
+            claim_id="claim-a",
+            evidence_ids=["e1"],
+            label="fact",
+            relationship="support",
+        )
+        for annotation in draft.sentence_annotations
+    ]
+    return bind_narrative_draft_fingerprints(draft)
 
 
 def _section_key_from_messages(messages: list[dict[str, Any]]) -> str:
@@ -212,7 +226,8 @@ def _section_key_from_messages(messages: list[dict[str, Any]]) -> str:
 async def test_grounding_reviewer_uses_server_draft_binding_and_ignores_model_hashes(
     prompt_loader: ReaderReportPromptLoader,
 ) -> None:
-    drafts = [_draft("conclusion")]
+    draft = _draft("conclusion")
+    drafts = [draft]
     forged = "sha256:" + "f" * 64
     model_review = GroundingReview(
         review_stage="post_edit",
@@ -231,6 +246,18 @@ async def test_grounding_reviewer_uses_server_draft_binding_and_ignores_model_ha
         resolved_issue_fingerprints=[forged],
         draft_fingerprint=forged,
         reviewed_sentence_hashes=[forged],
+        binding_assessments=[
+            GroundingBindingAssessment(
+                location={"field": "title"},
+                sentence_hash=forged,
+                claim_id="forged-claim",
+                evidence_ids=["forged-evidence"],
+                relationship="gap",
+                status="supported",
+                rationale="Model-provided semantic judgment.",
+            )
+            for _ in draft.claim_anchors
+        ],
     )
     reviewer = ReaderReportGroundingReviewer(
         gateway=AsyncFakeGateway(lambda *_: model_review.model_dump_json()),
@@ -253,6 +280,16 @@ async def test_grounding_reviewer_uses_server_draft_binding_and_ignores_model_ha
     ]
     assert result.resolved_issue_fingerprints == []
     assert result.issues[0].issue_fingerprint is None
+    for assessment, anchor in zip(
+        result.binding_assessments,
+        drafts[0].claim_anchors,
+        strict=True,
+    ):
+        assert assessment.location == anchor.location
+        assert assessment.sentence_hash == anchor.sentence_content_hash
+        assert assessment.claim_id == anchor.claim_id
+        assert assessment.evidence_ids == anchor.evidence_ids
+        assert assessment.relationship is anchor.relationship
 
 
 @pytest.mark.asyncio
@@ -268,19 +305,13 @@ async def test_section_writer_server_binds_anchor_hashes_to_returned_draft(
         if item.location.field.value == "paragraph"
     )
     annotation.kind = NarrativeSentenceKind.CLAIM
-    draft.claim_anchors = [
-        NarrativeClaimAnchor(
-            location=annotation.location,
-            paragraph_anchor=annotation.location.paragraph_anchor,
-            sentence_index=annotation.location.sentence_index,
-            sentence_content_hash="sha256:" + "a" * 64,
-            section_draft_fingerprint="sha256:" + "b" * 64,
-            claim_id="claim-a",
-            evidence_ids=["e1"],
-            label="fact",
-            relationship="support",
-        )
-    ]
+    paragraph_anchor = next(
+        anchor
+        for anchor in draft.claim_anchors
+        if anchor.location == annotation.location
+    )
+    paragraph_anchor.sentence_content_hash = "sha256:" + "a" * 64
+    paragraph_anchor.section_draft_fingerprint = "sha256:" + "b" * 64
     writer = ReaderReportSectionWriter(
         gateway=AsyncFakeGateway(lambda *_: draft.model_dump_json()),
         prompt_loader=prompt_loader,
@@ -292,7 +323,11 @@ async def test_section_writer_server_binds_anchor_hashes_to_returned_draft(
         {"conclusion": packets["conclusion"]},
     )
 
-    anchor = result.completed["conclusion"].claim_anchors[0]
+    anchor = next(
+        item
+        for item in result.completed["conclusion"].claim_anchors
+        if item.location == annotation.location
+    )
     assert anchor.sentence_content_hash == narrative_sentence_hash(annotation.text)
     assert anchor.section_draft_fingerprint == narrative_section_fingerprint(
         result.completed["conclusion"]
@@ -553,8 +588,9 @@ async def test_malformed_original_rejects_nested_duplicate_claim_anchors_key(
 ) -> None:
     valid = _draft("conclusion").model_dump_json()
     duplicated = valid.replace(
-        '"claim_anchors":[]',
-        '"claim_anchors":[],"claim_anchors":[]',
+        '"claim_anchors":',
+        '"claim_anchors":[],"claim_anchors":',
+        1,
     )
     responses = iter([duplicated[:-1] + ",}", valid])
     gateway = AsyncFakeGateway(lambda *_: next(responses))

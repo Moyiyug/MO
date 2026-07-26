@@ -6,7 +6,7 @@ from mo_api.models.enums import ClaimLabel, EvidenceStrength, OutputLanguage, So
 from mo_api.models.evidence import EvidenceItem, ReportClaim
 from mo_api.models.repo import RepoCard
 from mo_api.models.report_v3 import ArtifactReference, ReportSnapshot, ReportSnapshotProvenance, ReportSnapshotStatus
-from mo_api.models.research_artifact import ArtifactType
+from mo_api.models.research_artifact import ArtifactType, CoverageGap
 from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry
 from mo_api.services.artifact_validation import ClaimEvidenceValidator
@@ -62,6 +62,22 @@ def test_missing_evidence_reference_and_task_mismatch_are_blocking():
     wrong_task = EvidenceItem(id="e1", task_id="other", source_type=SourceType.REPO_FILE, source_uri="repo", quote_or_summary="docs", created_at=NOW)
     brief.claims = [ReportClaim(id="c2", claim="supported", label=ClaimLabel.FACT, evidence_ids=["e1"])]
     assert "EVIDENCE_TASK_MISMATCH" in _codes(artifacts, [wrong_task, _context().evidence_items[1]])
+
+
+def test_decision_controlling_gap_rejects_unknown_affected_claim() -> None:
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    evidence_map.coverage_gaps.append(
+        CoverageGap(
+            topic="runtime cost",
+            reason="No benchmark exists.",
+            required_evidence=["run log"],
+            controls_decision=True,
+            affected_claim_ids=["missing-claim"],
+        )
+    )
+
+    assert "CLAIM_REFERENCE_MISSING" in _codes(artifacts)
 
 
 def test_landscape_entity_and_relationship_evidence_references_are_validated():

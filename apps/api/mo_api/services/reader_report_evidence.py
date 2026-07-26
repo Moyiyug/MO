@@ -60,6 +60,20 @@ _SAMPLE_RE = re.compile(
     r"(?<![\w.])(?:\d{1,3}(?:,\d{3})+|\d+)\s+(?:samples?|items?|runs?)\b",
     re.IGNORECASE,
 )
+_NON_TERMINAL_ABBREVIATIONS = {
+    "e.g.",
+    "i.e.",
+    "etc.",
+    "vs.",
+    "fig.",
+    "eq.",
+    "dr.",
+    "mr.",
+    "mrs.",
+    "ms.",
+    "prof.",
+    "al.",
+}
 
 
 def _tokens(value: str) -> set[str]:
@@ -105,22 +119,82 @@ def iter_numeric_tokens(text: str) -> list[tuple[str, tuple[int, int]]]:
     ]
 
 
+def split_narrative_sentence_spans(
+    value: str,
+) -> list[tuple[str, tuple[int, int]]]:
+    """Split prose while retaining exact spans for local grounding checks."""
+
+    result: list[tuple[str, tuple[int, int]]] = []
+    start = 0
+    for index, character in enumerate(value):
+        boundary = character in "!?。！？"
+        if character == ".":
+            previous = value[index - 1] if index else ""
+            following = value[index + 1] if index + 1 < len(value) else ""
+            if previous.isdigit() and following.isdigit():
+                continue
+            token_start = index
+            while (
+                token_start > start
+                and not value[token_start - 1].isspace()
+            ):
+                token_start -= 1
+            token = value[token_start : index + 1].casefold()
+            if token in _NON_TERMINAL_ABBREVIATIONS:
+                continue
+            boundary = not following or following.isspace()
+        if not boundary:
+            continue
+        raw = value[start : index + 1]
+        left_trimmed = raw.lstrip()
+        content_start = start + len(raw) - len(left_trimmed)
+        content = left_trimmed.rstrip()
+        if content:
+            result.append(
+                (content, (content_start, content_start + len(content)))
+            )
+        start = index + 1
+    raw = value[start:]
+    left_trimmed = raw.lstrip()
+    content_start = start + len(raw) - len(left_trimmed)
+    content = left_trimmed.rstrip()
+    if content:
+        result.append((content, (content_start, content_start + len(content))))
+    return result
+
+
 def _numeric_context(
     text: str,
     *,
     span: tuple[int, int],
 ) -> NumericObservationContext:
-    before_tokens = _TOKEN_RE.findall(text[max(0, span[0] - 80) : span[0]])
+    fallback_start = max(0, span[0] - 160)
+    fallback_end = min(len(text), span[1] + 160)
+    local_text, sentence_span = next(
+        (
+            (sentence, sentence_span)
+            for sentence, sentence_span in split_narrative_sentence_spans(text)
+            if sentence_span[0] <= span[0] and span[1] <= sentence_span[1]
+        ),
+        (
+            text[fallback_start:fallback_end],
+            (fallback_start, fallback_end),
+        ),
+    )
+    local_start = span[0] - sentence_span[0]
+    before_tokens = _TOKEN_RE.findall(
+        local_text[max(0, local_start - 80) : local_start]
+    )
     metric = " ".join(before_tokens[-3:]) or None
     condition_terms = list(
         dict.fromkeys(
             token.casefold()
-            for token in _TOKEN_RE.findall(text)
+            for token in _TOKEN_RE.findall(local_text)
             if token.casefold() not in _STOP_TOKENS
         )
     )[:10]
-    sample_match = _SAMPLE_RE.search(text)
-    version_match = _SEMVER_RE.search(text)
+    sample_match = _SAMPLE_RE.search(local_text)
+    version_match = _SEMVER_RE.search(local_text)
     return NumericObservationContext(
         metric=metric,
         condition_terms=condition_terms,
@@ -142,7 +216,22 @@ class SectionEvidencePacketBuilder:
         artifacts: Mapping[ArtifactType, ResearchArtifact] | Iterable[ResearchArtifact],
         evidence_items: list[EvidenceItem],
     ) -> SectionEvidencePacket:
-        allowed_artifacts = self._allowed_artifacts(task_id, chapter_plan, artifacts)
+        artifact_values = list(
+            artifacts.values()
+            if isinstance(artifacts, Mapping)
+            else artifacts
+        )
+        allowed_artifacts = self._allowed_artifacts(
+            task_id,
+            chapter_plan,
+            artifact_values,
+        )
+        known_claim_ids = {
+            claim.id
+            for artifact in artifact_values
+            if artifact.task_id == task_id
+            for claim in artifact.claims
+        }
         evidence_by_id = self._valid_evidence_by_id(task_id, evidence_items)
         selected_ids: set[str] = set()
         forbidden: list[ForbiddenClaim] = []
@@ -208,6 +297,7 @@ class SectionEvidencePacketBuilder:
             selected_evidence_ids=set(item.id for item in selected),
             chapter_plan=chapter_plan,
             claims_by_id=claims_by_id,
+            known_claim_ids=known_claim_ids,
             selected_evidence=selected,
         )
         forbidden.extend(relationship_forbidden)
@@ -309,6 +399,7 @@ class SectionEvidencePacketBuilder:
         selected_evidence_ids: set[str],
         chapter_plan: ReaderReportChapterPlan,
         claims_by_id: Mapping[str, ReportClaim],
+        known_claim_ids: set[str],
         selected_evidence: list[EvidenceItem],
     ) -> tuple[
         list[SectionEvidenceRelationship],
@@ -357,6 +448,24 @@ class SectionEvidencePacketBuilder:
                     right_summary=item.right.summary,
                 ))
             for item in artifact.payload.coverage_gaps:
+                unknown_affected_claim_ids = (
+                    set(item.affected_claim_ids) - known_claim_ids
+                    if item.controls_decision is True
+                    else set()
+                )
+                if unknown_affected_claim_ids:
+                    forbidden.extend(
+                        ForbiddenClaim(
+                            claim_id=claim_id,
+                            topic=item.topic,
+                            reason=(
+                                "decision-controlling gap references an "
+                                "unknown affected claim"
+                            ),
+                        )
+                        for claim_id in sorted(unknown_affected_claim_ids)
+                    )
+                    continue
                 if (
                     set(item.affected_claim_ids)
                     & set(chapter_plan.required_claim_ids)

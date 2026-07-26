@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal, TypeAlias
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .evidence import ReportClaim
 
@@ -153,11 +153,18 @@ class AlternativeOption(BaseModel):
 
 class DecisionTrigger(BaseModel):
     id: str | None = None
-    condition: str
-    action: str
+    condition: str = Field(min_length=1)
+    action: str = Field(min_length=1)
     recommendation_ids: list[str] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     relationship: Literal["condition_for"] | None = None
+
+    @field_validator("condition", "action")
+    @classmethod
+    def _non_whitespace(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be empty or whitespace")
+        return value
 
 
 class ResearchBriefPayload(BaseModel):

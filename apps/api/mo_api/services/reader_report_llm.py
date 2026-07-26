@@ -16,6 +16,7 @@ from ..adapters.model_gateway.profiles import ModelConfigError
 from ..models.model import ModelProfile
 from ..models.reader_report import (
     GlobalEditResult,
+    GroundingBindingAssessment,
     GroundingReview,
     NarrativeSectionDraft,
     PedagogyReview,
@@ -481,6 +482,44 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             )
             if isinstance(item, str)
         }
+        server_bindings: list[dict[str, Any]] = []
+        for draft in drafts:
+            annotations = {
+                item.location.model_dump_json(): item
+                for item in draft.sentence_annotations
+            }
+            for anchor in draft.claim_anchors:
+                if anchor.location is None:
+                    continue
+                annotation = annotations.get(
+                    anchor.location.model_dump_json()
+                )
+                if annotation is None:
+                    continue
+                server_bindings.append(
+                    {
+                        "location": anchor.location,
+                        "sentence_hash": narrative_sentence_hash(
+                            annotation.text
+                        ),
+                        "claim_id": anchor.claim_id,
+                        "evidence_ids": list(anchor.evidence_ids),
+                        "relationship": anchor.relationship,
+                    }
+                )
+        binding_assessments = review.binding_assessments
+        if len(binding_assessments) == len(server_bindings):
+            binding_assessments = [
+                GroundingBindingAssessment.model_validate(
+                    assessment.model_dump()
+                    | server_binding
+                )
+                for assessment, server_binding in zip(
+                    binding_assessments,
+                    server_bindings,
+                    strict=True,
+                )
+            ]
         return review.model_copy(
             update={
                 "review_stage": review_stage,
@@ -499,6 +538,7 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     for draft in drafts
                     for annotation in draft.sentence_annotations
                 ],
+                "binding_assessments": binding_assessments,
             }
         )
 

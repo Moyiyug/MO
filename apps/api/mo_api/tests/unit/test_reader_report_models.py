@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from mo_api.models.reader_report import (
     GlobalEditResult,
+    GroundingBindingAssessment,
     GroundingReview,
     GroundingReviewIssue,
     NarrativeClaimAnchor,
@@ -309,16 +310,47 @@ def test_claim_anchor_supports_exact_typed_location_and_content_binding() -> Non
 
 
 def test_grounding_review_binds_the_exact_reviewed_draft() -> None:
+    location = NarrativeSentenceLocation(
+        field="paragraph",
+        paragraph_anchor="p1",
+        sentence_index=0,
+    )
     review = GroundingReview(
         review_stage="post_edit",
         status="pass",
         summary="The exact edited draft is grounded.",
         draft_fingerprint="sha256:" + "c" * 64,
         reviewed_sentence_hashes=["sha256:" + "d" * 64],
+        binding_assessments=[
+            GroundingBindingAssessment(
+                location=location,
+                sentence_hash="sha256:" + "d" * 64,
+                claim_id="claim-1",
+                evidence_ids=["e1"],
+                relationship="support",
+                status="supported",
+                rationale="The cited evidence directly supports this sentence.",
+            )
+        ],
     )
 
     assert review.draft_fingerprint.endswith("c" * 64)
     assert review.reviewed_sentence_hashes == ["sha256:" + "d" * 64]
+    assert review.binding_assessments[0].location == location
+    assert review.binding_assessments[0].status == "supported"
+
+
+def test_grounding_binding_assessment_requires_bounded_rationale() -> None:
+    with pytest.raises(ValidationError, match="rationale"):
+        GroundingBindingAssessment(
+            location=NarrativeSentenceLocation(field="title"),
+            sentence_hash="sha256:" + "d" * 64,
+            claim_id="claim-1",
+            evidence_ids=["e1"],
+            relationship="support",
+            status="unsupported",
+            rationale="",
+        )
 
 
 def test_decision_controlling_gap_requires_affected_claim_ids() -> None:
@@ -354,3 +386,21 @@ def test_recommendation_condition_uses_typed_decision_trigger_relationship() -> 
 
     assert recommendation.condition_trigger_ids == ["trigger-a"]
     assert trigger.relationship == "condition_for"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("condition", ""), ("condition", "   "), ("action", ""), ("action", "\t")],
+)
+def test_decision_trigger_rejects_empty_or_whitespace_fields(
+    field: str,
+    value: str,
+) -> None:
+    data = {
+        "condition": "Runtime exceeds the approved budget",
+        "action": "Use method B",
+        field: value,
+    }
+
+    with pytest.raises(ValidationError, match=field):
+        DecisionTrigger.model_validate(data)

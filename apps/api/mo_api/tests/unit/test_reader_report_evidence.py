@@ -368,3 +368,66 @@ def test_includes_only_chapter_relevant_coverage_gaps() -> None:
     assert [item.topic for item in packet.gap_relationships] == ["architecture mechanism"]
     assert packet.gap_relationships[0].controls_decision is True
     assert packet.gap_relationships[0].affected_claim_ids == ["claim-supported"]
+
+
+def test_unknown_gap_claim_is_forbidden_instead_of_projected() -> None:
+    evidence = _fixture_evidence()
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    assert isinstance(evidence_map, EvidenceMapPayload)
+    evidence_map.coverage_gaps.append(
+        CoverageGap(
+            topic="architecture mechanism",
+            reason="A controlling source is absent.",
+            required_evidence=["design document"],
+            controls_decision=True,
+            affected_claim_ids=["missing-claim"],
+        )
+    )
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=_chapter(),
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=artifacts,
+        evidence_items=[evidence[0], evidence[1]],
+    )
+
+    assert packet.gap_relationships == []
+    assert any(
+        item.claim_id == "missing-claim"
+        and "unknown affected claim" in item.reason
+        for item in packet.forbidden_claims
+    )
+
+
+def test_gap_claim_existence_uses_all_current_task_artifacts() -> None:
+    evidence = _fixture_evidence()
+    artifacts = _artifacts()
+    evidence_map = artifacts[ArtifactType.EVIDENCE_MAP].payload
+    assert isinstance(evidence_map, EvidenceMapPayload)
+    evidence_map.coverage_gaps.append(
+        CoverageGap(
+            topic="architecture mechanism",
+            reason="A controlling source is absent.",
+            required_evidence=["design document"],
+            controls_decision=True,
+            affected_claim_ids=["claim-supported"],
+        )
+    )
+    chapter = _chapter()
+    chapter.allowed_artifact_types = [ArtifactType.EVIDENCE_MAP]
+
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a",
+        chapter_plan=chapter,
+        research_question="Question",
+        scope=["repo-a"],
+        artifacts=artifacts,
+        evidence_items=[evidence[0], evidence[1]],
+    )
+
+    assert packet.gap_relationships[0].affected_claim_ids == [
+        "claim-supported"
+    ]
