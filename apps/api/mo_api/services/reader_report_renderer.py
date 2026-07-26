@@ -30,7 +30,26 @@ from .report_v3_renderer import SECTION_ARTIFACT_OWNER
 
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
-_LINE_PREFIX_RE = re.compile(r"^(\s*)(#{1,6}|>|[+-]|\d+[.)])(?=\s)")
+_WHITESPACE_RE = re.compile(r"\s+")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_GFM_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~=])")
+_UUID_RE = re.compile(
+    r"(?<![0-9a-f])"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"(?![0-9a-f])",
+    flags=re.IGNORECASE,
+)
+_HASH_ID_RE = re.compile(
+    r"^(?:sha(?:1|224|256|384|512)|md5|hash)[:_-][a-z0-9+/=_-]{8,}$",
+    flags=re.IGNORECASE,
+)
+_LONG_HEX_ID_RE = re.compile(r"^(?:0x)?[0-9a-f]{16,}$", flags=re.IGNORECASE)
+_INTERNAL_PREFIX_ID_RE = re.compile(
+    r"^(?:internal|artifact|entity|evidence|claim|paragraph|anchor|source|"
+    r"recommendation|trigger|hypothesis|family|method|repo|paper|run|candidate|"
+    r"option|experiment)[-_:][a-z0-9][a-z0-9._:-]{1,}$",
+    flags=re.IGNORECASE,
+)
 
 _COPY = {
     "zh": {
@@ -74,19 +93,21 @@ _COPY = {
 }
 
 
-def _escape_markdown(value: object) -> str:
-    """Escape untrusted prose without emitting raw HTML."""
+def _is_sensitive_identifier(value: str) -> bool:
+    candidate = value.strip()
+    if not candidate:
+        return False
+    return bool(
+        _UUID_RE.search(candidate)
+        or _HASH_ID_RE.fullmatch(candidate)
+        or _LONG_HEX_ID_RE.fullmatch(candidate)
+        or _INTERNAL_PREFIX_ID_RE.fullmatch(candidate)
+    )
 
-    cleaned = str(value).replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
-    escaped_lines: list[str] = []
-    for line in cleaned.split("\n"):
-        line = html.escape(line, quote=False)
-        line = line.replace("\\", "\\\\")
-        for marker in ("`", "*", "_", "[", "]", "(", ")", "|"):
-            line = line.replace(marker, f"\\{marker}")
-        line = _LINE_PREFIX_RE.sub(lambda match: f"{match.group(1)}\\{match.group(2)}", line)
-        escaped_lines.append(line)
-    return "\n".join(escaped_lines)
+
+def _collapse_reader_prose(value: object) -> str:
+    without_controls = _CONTROL_RE.sub("", str(value))
+    return _WHITESPACE_RE.sub(" ", without_controls).strip()
 
 
 def _render_items(
@@ -152,6 +173,12 @@ def _collect_internal_ids(
                     item,
                     identifier_field=(
                         normalized == "id"
+                        or normalized in {
+                            "fingerprint",
+                            "source_fingerprint",
+                            "hash",
+                            "content_hash",
+                        }
                         or normalized.endswith("_id")
                         or normalized.endswith("_ids")
                     ),
@@ -159,18 +186,29 @@ def _collect_internal_ids(
         elif isinstance(value, (list, tuple, set)):
             for item in value:
                 visit(item, identifier_field=identifier_field)
-        elif identifier_field and isinstance(value, str) and value:
+        elif (
+            identifier_field
+            and isinstance(value, str)
+            and _is_sensitive_identifier(value)
+        ):
             identifiers.add(value)
 
     for artifact in artifacts.values():
         visit(artifact.model_dump(mode="python"))
     for draft in drafts.values():
         identifiers.update(
-            paragraph.anchor for paragraph in draft.paragraphs if paragraph.anchor
+            paragraph.anchor
+            for paragraph in draft.paragraphs
+            if _is_sensitive_identifier(paragraph.anchor)
         )
         for anchor in draft.claim_anchors:
-            identifiers.add(anchor.claim_id)
-            identifiers.update(anchor.evidence_ids)
+            if _is_sensitive_identifier(anchor.claim_id):
+                identifiers.add(anchor.claim_id)
+            identifiers.update(
+                evidence_id
+                for evidence_id in anchor.evidence_ids
+                if _is_sensitive_identifier(evidence_id)
+            )
     return identifiers
 
 
@@ -183,11 +221,11 @@ def _redact_internal_ids(
     text = str(value)
     for identifier in sorted(identifiers, key=len, reverse=True):
         pattern = re.compile(
-            rf"(?<![\w-]){re.escape(identifier)}(?![\w-])",
-            flags=re.UNICODE,
+            rf"(?<![A-Za-z0-9_-]){re.escape(identifier)}(?![A-Za-z0-9_-])",
+            flags=re.IGNORECASE | re.UNICODE,
         )
         text = pattern.sub(replacement, text)
-    return text
+    return _UUID_RE.sub(replacement, text)
 
 
 class ReaderReadyReportRenderer:
@@ -220,22 +258,22 @@ class ReaderReadyReportRenderer:
             "内部标识已隐藏" if language == "zh" else "internal identifier hidden"
         )
 
-        def safe(value: object) -> str:
-            return _escape_markdown(
-                _redact_internal_ids(
-                    value,
-                    identifiers=internal_ids,
-                    replacement=hidden_id_copy,
-                )
+        def reader_text(value: object) -> str:
+            return _redact_internal_ids(
+                _collapse_reader_prose(value),
+                identifiers=internal_ids,
+                replacement=hidden_id_copy,
             )
+
+        def plain(value: object) -> str:
+            return html.escape(reader_text(value), quote=False)
+
+        def safe(value: object) -> str:
+            return _GFM_SPECIAL_RE.sub(lambda match: f"\\{match.group(1)}", plain(value))
 
         encoded_task_id = quote(task_id, safe="")
         minutes = _reading_time_minutes(
-            _redact_internal_ids(
-                _visible_draft_text(outline, drafts, conclusion_status),
-                identifiers=internal_ids,
-                replacement=hidden_id_copy,
-            ),
+            reader_text(_visible_draft_text(outline, drafts, conclusion_status)),
             language,
         )
 
@@ -310,7 +348,10 @@ class ReaderReadyReportRenderer:
                     section_parts.extend(["", rendered_items])
             section_parts.extend(["", evidence_link])
             section_markdown = "\n".join(section_parts).strip()
-            claims = list(artifact.claims)
+            claims = [
+                claim.model_copy(update={"claim": plain(claim.claim)})
+                for claim in artifact.claims
+            ]
             evidence_ids = list(
                 dict.fromkeys(
                     [
@@ -327,19 +368,12 @@ class ReaderReadyReportRenderer:
             sections.append(
                 ReportSectionV3(
                     key=key,
-                    title=html.escape(
-                        _redact_internal_ids(
-                            draft.title.replace("\x00", ""),
-                            identifiers=internal_ids,
-                            replacement=hidden_id_copy,
-                        ),
-                        quote=False,
-                    ),
+                    title=plain(draft.title),
                     markdown=section_markdown,
                     primary_artifact_type=owner,
                     claims=claims,
                     evidence_ids=evidence_ids,
-                    warnings=list(artifact.provenance.warnings),
+                    warnings=[plain(warning) for warning in artifact.provenance.warnings],
                 )
             )
 
@@ -391,8 +425,12 @@ class ReaderReadyReportRenderer:
             ],
             sections=sections,
             markdown=markdown,
-            pending_warnings=list(dict.fromkeys(pending_warnings)),
-            dependency_warnings=list(dict.fromkeys(dependency_warnings)),
+            pending_warnings=list(
+                dict.fromkeys(plain(warning) for warning in pending_warnings)
+            ),
+            dependency_warnings=list(
+                dict.fromkeys(plain(warning) for warning in dependency_warnings)
+            ),
             status=ReportSnapshotStatus.DRAFT,
             provenance=provenance,
             created_at=datetime.now(timezone.utc),

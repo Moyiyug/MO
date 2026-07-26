@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from mo_api.models.enums import ClaimLabel
+from mo_api.models.evidence import ReportClaim
 from mo_api.models.reader_report import (
     NarrativeClaimAnchor,
     NarrativeParagraph,
@@ -120,6 +121,7 @@ def _artifacts_with_internal_ids():
 
 def _render(
     *,
+    artifacts=None,
     outline: ReaderReportOutline | None = None,
     drafts: dict[str, NarrativeSectionDraft] | None = None,
     conclusion_status: ReportConclusionStatus = ReportConclusionStatus.CONDITIONAL,
@@ -127,7 +129,7 @@ def _render(
     return ReaderReadyReportRenderer().render(
         task_id="task-reader",
         template="method_selection",
-        artifacts=_artifacts_with_internal_ids(),
+        artifacts=artifacts or _artifacts_with_internal_ids(),
         outline=outline or _outline(),
         drafts=drafts or _drafts(),
         conclusion_status=conclusion_status,
@@ -206,20 +208,174 @@ def test_insufficient_report_is_safe_and_states_next_evidence_needs():
     assert "<img" not in rendered.markdown
     assert "](javascript:" not in rendered.markdown
     assert "&lt;script&gt;" in rendered.markdown
-    assert "&lt;img src=x onerror=alert" in rendered.markdown
+    assert "&lt;img src\\=x onerror\\=alert" in rendered.markdown
 
 
 def test_known_internal_ids_are_redacted_if_a_reviewed_draft_repeats_them():
     drafts = _drafts()
     drafts["conclusion"].paragraphs[0].text += (
-        f" 不应展示 {_ENTITY_ID} 或 {_EVIDENCE_UUID}。"
+        f" 不应展示{_ENTITY_ID}或{_EVIDENCE_UUID}。"
     )
 
     rendered = _render(drafts=drafts)
 
     assert _ENTITY_ID not in rendered.markdown
+    assert "entity\\-internal\\-42" not in rendered.markdown
     assert _EVIDENCE_UUID not in rendered.markdown
     assert "内部标识已隐藏" in rendered.markdown
+
+
+def test_natural_language_concept_used_as_a_short_entity_id_is_not_redacted():
+    artifacts = _artifacts_with_internal_ids()
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.entities[0].id = "transformer"
+    drafts = _drafts(language="en")
+    drafts["research_landscape"].paragraphs[0].text += (
+        " A transformer explains the attention mechanism."
+    )
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
+
+    assert "transformer explains the attention mechanism" in rendered.markdown
+    assert "internal identifier hidden explains" not in rendered.markdown
+
+
+def test_internal_id_redaction_is_case_insensitive_and_covers_unknown_uuids():
+    unknown_upper_uuid = "A11B22C3-D44E-55F6-A778-90ABCDEF1234"
+    drafts = _drafts()
+    drafts["conclusion"].paragraphs[0].text += (
+        f" 不应展示 {_EVIDENCE_UUID.upper()} 或 {unknown_upper_uuid}。"
+    )
+
+    rendered = _render(drafts=drafts)
+
+    assert _EVIDENCE_UUID.upper() not in rendered.markdown
+    assert unknown_upper_uuid not in rendered.markdown
+    assert rendered.markdown.count("内部标识已隐藏") >= 2
+
+
+def test_strong_hash_fingerprint_is_redacted_but_plain_concepts_are_preserved():
+    fingerprint = "sha256:ABCDEF0123456789ABCDEF0123456789"
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].provenance.source_fingerprint = fingerprint
+    drafts = _drafts()
+    drafts["problem_framing"].paragraphs[0].text += (
+        f" transformer 是保留概念，{fingerprint.upper()} 是内部指纹。"
+    )
+
+    rendered = _render(artifacts=artifacts, drafts=drafts)
+
+    assert "transformer 是保留概念" in rendered.markdown
+    assert fingerprint.upper() not in rendered.markdown
+    assert "内部标识已隐藏 是内部指纹" in rendered.markdown
+
+
+def test_long_hex_identifier_is_redacted_even_when_it_contains_only_letters():
+    long_hex_id = "abcdefabcdefabcdef"
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].id = long_hex_id
+    drafts = _drafts()
+    drafts["problem_framing"].paragraphs[0].text += (
+        f" {long_hex_id.upper()} 是内部产物标识。"
+    )
+
+    rendered = _render(artifacts=artifacts, drafts=drafts)
+
+    assert long_hex_id.upper() not in rendered.markdown
+    assert "内部标识已隐藏 是内部产物标识" in rendered.markdown
+
+
+def test_reader_visible_warning_fields_use_plain_text_sanitization_and_redaction():
+    artifacts = _artifacts_with_internal_ids()
+    unsafe_warning = (
+        f"警告\n<script>alert(1)</script>\t{_EVIDENCE_UUID.upper()}\x00"
+    )
+    artifacts[ArtifactType.DECISION_MEMO].provenance.warnings = [unsafe_warning]
+    outline = _outline()
+    outline.expected_conclusion_status = ReportConclusionStatus.INSUFFICIENT
+    outline.evidence_gap_summary = [unsafe_warning]
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=outline,
+        conclusion_status=ReportConclusionStatus.INSUFFICIENT,
+    )
+
+    visible_warnings = [
+        *rendered.pending_warnings,
+        *rendered.dependency_warnings,
+        *rendered.sections[0].warnings,
+    ]
+    assert len(visible_warnings) == 3
+    for warning in visible_warnings:
+        assert "\n" not in warning
+        assert "\t" not in warning
+        assert "\x00" not in warning
+        assert "<script>" not in warning
+        assert "&lt;script&gt;" in warning
+        assert _EVIDENCE_UUID.upper() not in warning
+        assert "内部标识已隐藏" in warning
+
+
+def test_reader_visible_claim_text_uses_plain_text_sanitization_and_redaction():
+    artifacts = _artifacts_with_internal_ids()
+    unsafe_claim = f"结论\n<script>\t{_EVIDENCE_UUID.upper()}\x00"
+    artifacts[ArtifactType.DECISION_MEMO].claims = [
+        ReportClaim(
+            id="claim-internal-77",
+            claim=unsafe_claim,
+            label=ClaimLabel.INFERENCE,
+            evidence_ids=[_EVIDENCE_UUID],
+        )
+    ]
+
+    rendered = _render(artifacts=artifacts)
+    claim_text = rendered.sections[0].claims[0].claim
+
+    assert "\n" not in claim_text
+    assert "\t" not in claim_text
+    assert "\x00" not in claim_text
+    assert "<script>" not in claim_text
+    assert "&lt;script&gt;" in claim_text
+    assert _EVIDENCE_UUID.upper() not in claim_text
+    assert "内部标识已隐藏" in claim_text
+
+
+def test_markdown_block_syntax_is_collapsed_and_escaped_without_hiding_sections():
+    drafts = _drafts()
+    drafts["conclusion"].title = "结论\n~~~python"
+    drafts["conclusion"].lead = "导语\n```python\n未闭合代码围栏"
+    drafts["conclusion"].paragraphs[0].text = (
+        "    缩进代码\n---\n===\n> 引用\n1. 列表\n# 伪标题\t结束"
+    )
+
+    rendered = _render(drafts=drafts)
+
+    conclusion = rendered.sections[0]
+    assert "\n" not in conclusion.title
+    assert "~~~python" not in rendered.markdown
+    assert "```python" not in rendered.markdown
+    assert "\n---\n" not in rendered.markdown
+    assert "\n===\n" not in rendered.markdown
+    assert "\n> 引用" not in rendered.markdown
+    assert "\n1. 列表" not in rendered.markdown
+    assert "\n# 伪标题" not in rendered.markdown
+    assert "\\~\\~\\~python" in rendered.markdown
+    assert "\\`\\`\\`python" in rendered.markdown
+    assert "\\-\\-\\-" in rendered.markdown
+    assert "\\=\\=\\=" in rendered.markdown
+    assert "&gt; 引用" in rendered.markdown
+    assert "1\\. 列表" in rendered.markdown
+    assert "\\# 伪标题" in rendered.markdown
+    assert "## 2. 问题界定" in rendered.markdown
+    assert (
+        "[查看 1 条依据](/tasks/task-reader/evidence?section=conclusion)"
+        in rendered.markdown
+    )
 
 
 def test_reading_time_is_deterministic_and_rendering_does_not_mutate_inputs():
