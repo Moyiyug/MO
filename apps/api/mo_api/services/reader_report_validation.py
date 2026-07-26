@@ -507,18 +507,71 @@ def _semantic_clause_spans(
     return result
 
 
-def _english_fragment_has_predicate(value: str) -> bool:
-    if _ENGLISH_CONTRACTED_NEGATION_RE.search(value):
+def _english_entity_label_indexes(
+    value: str,
+    word_matches: Sequence[re.Match[str]],
+) -> set[int]:
+    candidates: list[tuple[int, str, bool]] = []
+    for index, match in enumerate(word_matches):
+        raw_token = match.group(0)
+        if index == 0 or len(raw_token) != 1 or not raw_token.isalpha():
+            continue
+        previous = word_matches[index - 1]
+        previous_token = previous.group(0).casefold()
+        if (
+            not value[previous.end() : match.start()].isspace()
+            or previous_token in _SEMANTIC_FUNCTION_TOKENS
+            or previous_token in _SEMANTIC_DISCOURSE_TOKENS
+            or previous_token in _NUMBER_WORD_TOKENS
+            or len(previous_token) < 2
+        ):
+            continue
+        candidates.append(
+            (index, previous_token, raw_token.isupper())
+        )
+    prefix_counts = Counter(prefix for _, prefix, _ in candidates)
+    return {
+        index
+        for index, prefix, is_upper in candidates
+        if (
+            is_upper
+            or prefix in _ENGLISH_ENTITY_LABEL_KEYWORDS
+            or prefix_counts[prefix] > 1
+        )
+    }
+
+
+def _english_fragment_has_complete_semantic_span(value: str) -> bool:
+    word_matches = list(_ENGLISH_SEMANTIC_RE.finditer(value))
+    label_indexes = _english_entity_label_indexes(value, word_matches)
+    substantive_tokens = [
+        match.group(0).casefold()
+        for index, match in enumerate(word_matches)
+        if (
+            index in label_indexes
+            or (
+                match.group(0).casefold()
+                not in _SEMANTIC_FUNCTION_TOKENS
+                and match.group(0).casefold()
+                not in _SEMANTIC_DISCOURSE_TOKENS
+                and match.group(0).casefold()
+                not in _NUMBER_WORD_TOKENS
+                and len(match.group(0)) >= 2
+            )
+        )
+    ]
+    if len(substantive_tokens) >= 3:
         return True
     predicate_tokens = {
         *_SEMANTIC_CANONICAL_TOKENS,
         *_SEMANTIC_CANONICAL_TOKENS.values(),
         *_ENGLISH_AUXILIARY_PREDICATES,
     }
-    return any(
-        match.group(0).casefold() in predicate_tokens
-        for match in _ENGLISH_SEMANTIC_RE.finditer(value)
+    has_reviewed_predicate = (
+        _ENGLISH_CONTRACTED_NEGATION_RE.search(value) is not None
+        or any(token in predicate_tokens for token in substantive_tokens)
     )
+    return len(substantive_tokens) >= 2 and has_reviewed_predicate
 
 
 def _semantic_english_clause_spans(
@@ -536,10 +589,10 @@ def _semantic_english_clause_spans(
             end,
         ):
             if not (
-                _english_fragment_has_predicate(
+                _english_fragment_has_complete_semantic_span(
                     value[clause_start : coordinator.start()]
                 )
-                and _english_fragment_has_predicate(
+                and _english_fragment_has_complete_semantic_span(
                     value[coordinator.end() : end]
                 )
             ):
@@ -611,6 +664,10 @@ def _semantic_english_clause_sequences(
             for match in contraction_matches
         )
         word_matches = list(_ENGLISH_SEMANTIC_RE.finditer(clause))
+        entity_label_indexes = _english_entity_label_indexes(
+            clause,
+            word_matches,
+        )
         for index, match in enumerate(word_matches):
             raw_token = match.group(0)
             token = raw_token.casefold()
@@ -620,16 +677,7 @@ def _semantic_english_clause_sequences(
                 or _span_overlaps(match.span(), contraction_spans)
             ):
                 continue
-            adjacent_tokens = {
-                word_matches[adjacent].group(0).casefold()
-                for adjacent in (index - 1, index + 1)
-                if 0 <= adjacent < len(word_matches)
-            }
-            if (
-                len(raw_token) == 1
-                and raw_token.isalpha()
-                and adjacent_tokens & _ENGLISH_ENTITY_LABEL_KEYWORDS
-            ):
+            if index in entity_label_indexes:
                 ordered.append((match.start(), f"label:{token}"))
                 continue
             if (

@@ -803,6 +803,29 @@ def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> Non
             "model y supports model x.",
         ),
         (
+            "Arm A outperforms Arm B.",
+            "Arm B outperforms Arm A.",
+        ),
+        (
+            "Cohort C supports Cohort D.",
+            "Cohort D supports Cohort C.",
+        ),
+        (
+            "variant x improves variant y.",
+            "variant y improves variant x.",
+        ),
+        (
+            (
+                "Alpha accelerates convergence and "
+                "Beta stabilizes training."
+            ),
+            "Alpha stabilizes training.",
+        ),
+        (
+            "甲组加速收敛并且乙组稳定训练。",
+            "甲组稳定训练。",
+        ),
+        (
             "方案丙优于方案丁。",
             "方案丁优于方案丙。",
         ),
@@ -871,6 +894,33 @@ def test_supported_binding_cannot_authorize_changed_relation_entity_or_number(
         (
             "Method A can't support Beta.",
             "Method A cannot support Beta.",
+        ),
+        (
+            "Arm A outperforms Arm B.",
+            "Therefore, Arm A outperforms Arm B.",
+        ),
+        (
+            "Cohort C supports Cohort D.",
+            "Cohort C supports Cohort D.",
+        ),
+        (
+            "variant x improves variant y.",
+            "variant x improves variant y.",
+        ),
+        (
+            (
+                "Alpha accelerates convergence and "
+                "Beta stabilizes training."
+            ),
+            "Therefore, Alpha accelerates convergence.",
+        ),
+        (
+            "甲组加速收敛并且乙组稳定训练。",
+            "因此，甲组加速收敛。",
+        ),
+        (
+            "The study improves accuracy.",
+            "A study improves accuracy.",
         ),
     ],
 )
