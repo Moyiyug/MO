@@ -279,6 +279,35 @@ def test_compound_research_concepts_in_id_fields_are_not_redacted():
     assert "internal identifier hidden" not in visible_markdown
 
 
+def test_camelcase_technical_concepts_in_id_fields_are_not_redacted():
+    concepts = (
+        "VisionTransformerXL",
+        "ResearchArtifactAPI",
+        "MethodSelectionAPI",
+    )
+    artifacts = _artifacts_with_internal_ids()
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.method_families[0].id = concepts[0]
+    landscape.entities[0].id = concepts[1]
+    landscape.relationships[0].source_id = concepts[2]
+    drafts = _drafts(language="en")
+    drafts["research_landscape"].paragraphs[0].text += (
+        " VisionTransformerXL is compared through ResearchArtifactAPI "
+        "before MethodSelectionAPI records the decision."
+    )
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
+    visible_markdown = rendered.markdown.replace("\\", "")
+
+    for concept in concepts:
+        assert concept in visible_markdown
+    assert "internal identifier hidden" not in visible_markdown
+
+
 def test_unknown_sha256_and_bare_64_hex_are_redacted_next_to_chinese_text():
     equals_digest = "A1" * 32
     colon_digest = "C3" * 32
@@ -315,19 +344,43 @@ def test_internal_prefix_with_high_entropy_suffix_is_redacted():
     assert "内部标识已隐藏是内部标识" in rendered.markdown
 
 
-def test_unprefixed_high_entropy_known_identifier_is_redacted():
-    random_known_id = "AbCdEfGhIjKlMnOpQrSt"
+def test_lowercase_alphanumeric_opaque_known_identifier_is_redacted():
+    random_known_id = "k9m2q7v4x8p1z6t3"
     artifacts = _artifacts_with_internal_ids()
     artifacts[ArtifactType.RESEARCH_BRIEF].id = random_known_id
-    drafts = _drafts()
+    drafts = _drafts(language="en")
     drafts["problem_framing"].paragraphs[0].text += (
-        f" {random_known_id}是无前缀内部标识。"
+        f" {random_known_id} is an internal random identifier."
     )
 
-    rendered = _render(artifacts=artifacts, drafts=drafts)
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
 
     assert random_known_id not in rendered.markdown
-    assert "内部标识已隐藏是无前缀内部标识" in rendered.markdown
+    assert "internal identifier hidden is an internal random identifier" in rendered.markdown
+
+
+def test_unprefixed_alternating_case_concept_is_preserved():
+    concept = "AbCdEfGhIjKlMnOpQrSt"
+    artifacts = _artifacts_with_internal_ids()
+    artifacts[ArtifactType.RESEARCH_BRIEF].id = concept
+    drafts = _drafts(language="en")
+    drafts["problem_framing"].paragraphs[0].text += (
+        f" {concept} is a technical concept."
+    )
+
+    rendered = _render(
+        artifacts=artifacts,
+        outline=_outline(language="en"),
+        drafts=drafts,
+    )
+    visible_markdown = rendered.markdown.replace("\\", "")
+
+    assert concept in visible_markdown
+    assert "internal identifier hidden is a technical concept" not in visible_markdown
 
 
 def test_internal_id_redaction_is_case_insensitive_and_covers_unknown_uuids():

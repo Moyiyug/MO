@@ -6,7 +6,6 @@ import html
 import math
 import re
 import uuid
-from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Mapping
@@ -45,10 +44,9 @@ _HASH_ID_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _LONG_HEX_ID_RE = re.compile(r"^(?:0x)?[0-9a-f]{16,}$", flags=re.IGNORECASE)
-_INTERNAL_PREFIX_RE = re.compile(
-    r"^(?P<prefix>internal|artifact|entity|evidence|claim|paragraph|anchor|source|"
-    r"recommendation|trigger|hypothesis|family|method|repo|paper|run|candidate|"
-    r"option|experiment)[-_:](?P<suffix>[a-z0-9][a-z0-9._:-]{1,})$",
+_STRONG_INTERNAL_PREFIX_RE = re.compile(
+    r"^(?P<prefix>internal|artifact|entity|evidence|claim|snapshot|task|paragraph|"
+    r"anchor|record)[-_:](?P<suffix>[a-z0-9][a-z0-9._:-]{1,})$",
     flags=re.IGNORECASE,
 )
 _GENERIC_SHA256_RE = re.compile(
@@ -102,22 +100,35 @@ _COPY = {
 }
 
 
-def _looks_high_entropy_suffix(value: str) -> bool:
+def _looks_opaque_alphanumeric(value: str) -> bool:
     compact = re.sub(r"[^A-Za-z0-9]", "", value)
     if len(compact) < 16:
         return False
-    counts = Counter(compact)
-    entropy = -sum(
-        (count / len(compact)) * math.log2(count / len(compact))
-        for count in counts.values()
+    digit_count = sum(character.isdigit() for character in compact)
+    letter_count = len(compact) - digit_count
+    if digit_count < 3 or letter_count < 3:
+        return False
+    kind_transitions = sum(
+        left.isdigit() != right.isdigit()
+        for left, right in zip(compact, compact[1:])
     )
-    uppercase_count = sum(character.isupper() for character in compact)
-    lowercase_count = sum(character.islower() for character in compact)
     return (
-        entropy >= 3.5
-        and len(counts) / len(compact) >= 0.6
-        and uppercase_count >= 3
-        and lowercase_count >= 3
+        len(set(compact.casefold())) / len(compact) >= 0.6
+        and kind_transitions >= 2
+    )
+
+
+def _looks_like_alternating_case_run(value: str) -> bool:
+    compact = re.sub(r"[^A-Za-z]", "", value)
+    if len(compact) < 16:
+        return False
+    case_transitions = sum(
+        left.isupper() != right.isupper()
+        for left, right in zip(compact, compact[1:])
+    )
+    return (
+        len(set(compact.casefold())) / len(compact) >= 0.6
+        and case_transitions / (len(compact) - 1) >= 0.6
     )
 
 
@@ -129,10 +140,10 @@ def _is_sensitive_identifier(value: str) -> bool:
         _UUID_RE.search(candidate)
         or _HASH_ID_RE.fullmatch(candidate)
         or _LONG_HEX_ID_RE.fullmatch(candidate)
-        or _looks_high_entropy_suffix(candidate)
+        or _looks_opaque_alphanumeric(candidate)
     ):
         return True
-    prefixed = _INTERNAL_PREFIX_RE.fullmatch(candidate)
+    prefixed = _STRONG_INTERNAL_PREFIX_RE.fullmatch(candidate)
     if prefixed is None:
         return False
     suffix = prefixed.group("suffix")
@@ -141,7 +152,8 @@ def _is_sensitive_identifier(value: str) -> bool:
         or _UUID_RE.search(suffix)
         or _HASH_ID_RE.fullmatch(suffix)
         or _LONG_HEX_ID_RE.fullmatch(suffix)
-        or _looks_high_entropy_suffix(suffix)
+        or _looks_opaque_alphanumeric(suffix)
+        or _looks_like_alternating_case_run(suffix)
     )
 
 
