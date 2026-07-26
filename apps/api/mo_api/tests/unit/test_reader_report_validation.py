@@ -699,6 +699,46 @@ def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> Non
             "Method A reached high accuracy.",
             "Method A produced fewer errors.",
         ),
+        (
+            "Method A does not support the approved conclusion.",
+            "Method A supports the approved conclusion.",
+        ),
+        (
+            "Method A never supports the approved conclusion.",
+            "Method A supports the approved conclusion.",
+        ),
+        (
+            "Alpha is safer than Beta.",
+            "Beta is safer than Alpha.",
+        ),
+        (
+            "Alpha supports Beta.",
+            "Beta supports Alpha.",
+        ),
+        (
+            "Method A outperforms Method B.",
+            "Method B outperforms Method A.",
+        ),
+        (
+            "方法甲：不支持方法乙。",
+            "方法甲：支持方法乙。",
+        ),
+        (
+            "方法甲：支持方法乙。",
+            "方法乙：支持方法甲。",
+        ),
+        (
+            "No method supports the approved conclusion.",
+            "The method supports the approved conclusion.",
+        ),
+        (
+            "Method A proceeds without support from Beta.",
+            "Method A proceeds with support from Beta.",
+        ),
+        (
+            "方法甲：未支持方法乙。",
+            "方法甲：支持方法乙。",
+        ),
     ],
 )
 def test_supported_binding_cannot_authorize_changed_relation_entity_or_number(
@@ -737,6 +777,21 @@ def test_supported_binding_cannot_authorize_changed_relation_entity_or_number(
         (
             "方法甲支持结论。",
             "因此，方法甲支持结论。",
+        ),
+        (
+            "Method A does not support the approved conclusion.",
+            "Method A did not support the approved conclusion.",
+        ),
+        (
+            (
+                "Alpha does not support Beta, but Gamma supports "
+                "the approved conclusion."
+            ),
+            "Gamma supports the approved conclusion.",
+        ),
+        (
+            "方法甲不支持方法乙。",
+            "因此，方法甲不支持方法乙。",
         ),
     ],
 )

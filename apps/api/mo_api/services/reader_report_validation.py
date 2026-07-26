@@ -152,6 +152,8 @@ _SEMANTIC_FUNCTION_TOKENS = {
     "yours",
 }
 _SEMANTIC_DISCOURSE_TOKENS = {
+    "although",
+    "but",
     "finally",
     "first",
     "furthermore",
@@ -161,7 +163,10 @@ _SEMANTIC_DISCOURSE_TOKENS = {
     "second",
     "similarly",
     "therefore",
+    "though",
     "thus",
+    "whereas",
+    "while",
 }
 _SEMANTIC_DISCOURSE_PHRASES = (
     "in other words",
@@ -228,6 +233,24 @@ _SEMANTIC_CANONICAL_TOKENS = {
 }
 _ENGLISH_SEMANTIC_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _PROPER_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9_-]{2,}\b")
+_ENGLISH_CLAUSE_BOUNDARY_RE = re.compile(
+    r"[.!?;:]|\b(?:although|but|though|whereas|while)\b",
+    re.IGNORECASE,
+)
+_ENGLISH_POLARITY_TOKENS = {
+    "neither",
+    "never",
+    "no",
+    "nor",
+    "not",
+    "without",
+}
+_CJK_CLAUSE_BOUNDARY_RE = re.compile(
+    r"[。！？；：]|但是|不过|然而|但|而|却"
+)
+_CJK_POLARITY_RE = re.compile(
+    r"并非|并不|从未|未曾|没有|不能|无法|不是|不|未|无|非"
+)
 _NUMBER_WORD_VALUES = {
     "zero": 0,
     "one": 1,
@@ -293,29 +316,6 @@ def _tokens(value: str) -> set[str]:
         for token in _TOKEN_RE.findall(value)
         if token.lower() not in _STOP_TOKENS
     }
-
-
-def _semantic_english_tokens(value: str) -> set[str]:
-    normalized = value
-    for phrase in _SEMANTIC_DISCOURSE_PHRASES:
-        normalized = re.sub(
-            rf"\b{re.escape(phrase)}\b",
-            " ",
-            normalized,
-            flags=re.IGNORECASE,
-        )
-    result: set[str] = set()
-    for raw_token in _ENGLISH_SEMANTIC_RE.findall(normalized):
-        token = raw_token.casefold()
-        if (
-            token in _SEMANTIC_FUNCTION_TOKENS
-            or token in _SEMANTIC_DISCOURSE_TOKENS
-            or token in _NUMBER_WORD_TOKENS
-            or len(token) < 2
-        ):
-            continue
-        result.add(_SEMANTIC_CANONICAL_TOKENS.get(token, token))
-    return result
 
 
 def _number_word_mentions(value: str) -> list[tuple[str, tuple[int, int]]]:
@@ -445,21 +445,132 @@ def _semantic_numeric_inventory(
     return values, quantities
 
 
-def _semantic_cjk_fragments(value: str) -> set[str]:
-    normalized = value
-    for connector in _CJK_CONNECTORS:
-        normalized = normalized.replace(connector, " ")
-    chunks = re.findall(r"[\u4e00-\u9fff]+", normalized)
-    result: set[str] = set()
-    for chunk in chunks:
-        if len(chunk) == 1:
-            result.add(chunk)
-            continue
-        result.update(
-            chunk[index : index + 2]
-            for index in range(len(chunk) - 1)
-        )
+def _semantic_clause_spans(
+    value: str,
+    boundary_re: re.Pattern[str],
+) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    start = 0
+    for boundary in boundary_re.finditer(value):
+        if start < boundary.start():
+            result.append((start, boundary.start()))
+        start = boundary.end()
+    if start < len(value):
+        result.append((start, len(value)))
     return result
+
+
+def _span_overlaps(
+    span: tuple[int, int],
+    candidates: Sequence[tuple[int, int]],
+) -> bool:
+    return any(
+        start < span[1] and span[0] < end
+        for start, end in candidates
+    )
+
+
+def _semantic_english_role_sequence(
+    value: str,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    result: list[tuple[str, tuple[str, ...]]] = []
+    for start, end in _semantic_clause_spans(
+        value,
+        _ENGLISH_CLAUSE_BOUNDARY_RE,
+    ):
+        clause = value[start:end]
+        polarity = tuple(
+            match.group(0).casefold()
+            for match in re.finditer(r"\b[A-Za-z]+\b", clause)
+            if match.group(0).casefold() in _ENGLISH_POLARITY_TOKENS
+        )
+        numeric_mentions = _semantic_numeric_mentions(clause)
+        numeric_spans = [span for _, span in numeric_mentions]
+        ignored_spans = [
+            match.span()
+            for phrase in _SEMANTIC_DISCOURSE_PHRASES
+            for match in re.finditer(
+                rf"\b{re.escape(phrase)}\b",
+                clause,
+                flags=re.IGNORECASE,
+            )
+        ]
+        ordered: list[tuple[int, str]] = [
+            (span[0], f"number:{number}")
+            for number, span in numeric_mentions
+        ]
+        for match in _ENGLISH_SEMANTIC_RE.finditer(clause):
+            raw_token = match.group(0)
+            token = raw_token.casefold()
+            if (
+                _span_overlaps(match.span(), numeric_spans)
+                or _span_overlaps(match.span(), ignored_spans)
+            ):
+                continue
+            if raw_token in {"A", "B"}:
+                ordered.append((match.start(), f"label:{token}"))
+                continue
+            if (
+                token in _SEMANTIC_FUNCTION_TOKENS
+                or token in _SEMANTIC_DISCOURSE_TOKENS
+                or token in _NUMBER_WORD_TOKENS
+                or len(token) < 2
+            ):
+                continue
+            ordered.append(
+                (
+                    match.start(),
+                    _SEMANTIC_CANONICAL_TOKENS.get(token, token),
+                )
+            )
+        result.extend(
+            (token, polarity)
+            for _, token in sorted(ordered, key=lambda item: item[0])
+        )
+    return tuple(result)
+
+
+def _semantic_cjk_role_sequence(
+    value: str,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    result: list[tuple[str, tuple[str, ...]]] = []
+    for start, end in _semantic_clause_spans(
+        value,
+        _CJK_CLAUSE_BOUNDARY_RE,
+    ):
+        clause = value[start:end]
+        polarity = tuple(
+            match.group(0)
+            for match in _CJK_POLARITY_RE.finditer(clause)
+        )
+        normalized = clause
+        for connector in _CJK_CONNECTORS:
+            normalized = normalized.replace(connector, " ")
+        for chunk in re.findall(r"[\u4e00-\u9fff]+", normalized):
+            if len(chunk) == 1:
+                result.append((chunk, polarity))
+                continue
+            result.extend(
+                (chunk[index : index + 2], polarity)
+                for index in range(len(chunk) - 1)
+            )
+    return tuple(result)
+
+
+def _is_ordered_semantic_subsequence(
+    reader: Sequence[tuple[str, tuple[str, ...]]],
+    source: Sequence[tuple[str, tuple[str, ...]]],
+) -> bool:
+    if not reader:
+        return True
+    reader_index = 0
+    for source_item in source:
+        if source_item != reader[reader_index]:
+            continue
+        reader_index += 1
+        if reader_index == len(reader):
+            return True
+    return False
 
 
 def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
@@ -475,9 +586,12 @@ def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
     ):
         return False
 
-    source_english = _semantic_english_tokens(source_unit)
-    sentence_english = _semantic_english_tokens(sentence)
-    if not sentence_english <= source_english:
+    source_english = _semantic_english_role_sequence(source_unit)
+    sentence_english = _semantic_english_role_sequence(sentence)
+    if not _is_ordered_semantic_subsequence(
+        sentence_english,
+        source_english,
+    ):
         return False
 
     sentence_entities = {
@@ -496,11 +610,10 @@ def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
     if not sentence_entities <= source_entities:
         return False
 
-    sentence_cjk = _semantic_cjk_fragments(sentence)
-    if sentence_cjk:
-        source_cjk = _semantic_cjk_fragments(source_unit)
-        if not sentence_cjk <= source_cjk:
-            return False
+    sentence_cjk = _semantic_cjk_role_sequence(sentence)
+    source_cjk = _semantic_cjk_role_sequence(source_unit)
+    if not _is_ordered_semantic_subsequence(sentence_cjk, source_cjk):
+        return False
     return True
 
 

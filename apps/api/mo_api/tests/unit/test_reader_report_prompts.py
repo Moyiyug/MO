@@ -179,6 +179,8 @@ def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> N
     assert "source-faithful terminology" in section
     assert "relation and direction terms" in section
     assert "negation" in section
+    assert "subject/object roles" in section
+    assert "polarity markers" in section
 
 
 def test_grounding_prompt_requires_source_faithful_terminology() -> None:
@@ -187,3 +189,5 @@ def test_grounding_prompt_requires_source_faithful_terminology() -> None:
     assert "source-faithful terminology" in grounding
     assert "relation and direction terms" in grounding
     assert "negation" in grounding
+    assert "subject/object roles" in grounding
+    assert "polarity markers" in grounding

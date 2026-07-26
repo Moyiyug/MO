@@ -32,7 +32,10 @@ proposed experiments. Every issue that asserts a source relationship must identi
 supplied evidence IDs. Do not mark a gap as a supported conclusion.
 Require source-faithful terminology, including relation and direction terms. Preserve
 negation, comparison, and causal/support direction exactly as supplied, allowing only
-transparent grammatical inflection and teaching connectors. A binding is unsupported
-when its sentence adds an entity, number, unit, version, predicate, comparison, metric,
-negation, or causal/support relationship that is absent from the bound claim and
-evidence, even when the prose sounds pedagogically plausible.
+transparent grammatical inflection and teaching connectors. Verify entity order and
+subject/object roles, including short labels such as A and B. All polarity markers must
+match exactly for every predicate clause; adding, deleting, or replacing a negation is
+unsupported. A binding is unsupported when its sentence adds an entity, number, unit,
+version, predicate, comparison, metric, negation, or causal/support relationship that
+is absent from the bound claim and evidence, even when the prose sounds pedagogically
+plausible.
