@@ -613,17 +613,104 @@ def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> Non
 
 
 @pytest.mark.parametrize(
-    "hostile_sentence",
+    ("source_text", "hostile_sentence"),
     [
-        "The lunar calendar determines the cited method.",
-        "Unrelated Project Zephyr outperforms method A.",
-        "Method A achieved 731 qubits with the invented Nimbus engine.",
+        (
+            "Method A supports the approved conclusion.",
+            "Method A contradicts the approved conclusion.",
+        ),
+        (
+            "Method A supports the approved conclusion.",
+            "Method A disproves the approved conclusion.",
+        ),
+        (
+            "Method A supports the approved conclusion.",
+            "Method A rejects the approved conclusion.",
+        ),
+        (
+            "Method A improves benchmark safety.",
+            "Method A reduces benchmark safety.",
+        ),
+        (
+            "Method A is safer on the approved benchmark.",
+            "Method A is worse on the approved benchmark.",
+        ),
+        (
+            "Method A causes the approved effect.",
+            "Method A prevents the approved effect.",
+        ),
+        (
+            "Method A reached 99% accuracy.",
+            "Method A fell to 99% accuracy.",
+        ),
+        (
+            "Method A reached 99% accuracy.",
+            "Method A collapsed to 99% accuracy.",
+        ),
+        (
+            "Method A supports the approved conclusion.",
+            "Nimbus supports the approved conclusion.",
+        ),
+        (
+            "Method A passed the approved benchmarks.",
+            "Method A passed seven approved benchmarks.",
+        ),
+        (
+            "Method A passed the approved benchmarks.",
+            "Method A passed one hundred approved benchmarks.",
+        ),
+        (
+            "Method A passed the approved benchmarks.",
+            "Method A passed a million approved benchmarks.",
+        ),
+        (
+            "Method A supports the approved conclusion.",
+            "Method A does not support the approved conclusion.",
+        ),
+        (
+            "方法甲提高准确率。",
+            "方法甲降低准确率。",
+        ),
+        (
+            "方法甲支持结论。",
+            "方法甲反驳结论。",
+        ),
+        (
+            "Version v1.2 measured 3.14 ms.",
+            "Version v1.2 measured 3.14 s.",
+        ),
+        (
+            "Version v1.2 measured 3.14 ms.",
+            "Version v1.3 measured 3.14 ms.",
+        ),
+        (
+            "Method A supports the approved conclusion.",
+            "The lunar calendar determines the approved conclusion.",
+        ),
+        (
+            "Method A supports the approved conclusion.",
+            "Project Zephyr outperforms method A.",
+        ),
+        (
+            "Method A reached the approved result.",
+            "Method A achieved 731 qubits with the invented Nimbus engine.",
+        ),
+        (
+            "Method A reached high accuracy.",
+            "Method A produced fewer errors.",
+        ),
     ],
 )
-def test_supported_binding_cannot_authorize_uncovered_source_meaning(
+def test_supported_binding_cannot_authorize_changed_relation_entity_or_number(
+    source_text: str,
     hostile_sentence: str,
 ) -> None:
     inputs = _valid_inputs()
+    evidence = next(
+        item for item in inputs["evidence_items"] if item.id == "e1"
+    )
+    evidence.quote_or_summary = f"{evidence.quote_or_summary} {source_text}"
+    _rebuild_packets(inputs)
     _replace_conclusion_paragraph(inputs, hostile_sentence)
 
     issues = ReaderReportValidator().validate(**inputs)
@@ -637,21 +724,25 @@ def test_supported_binding_cannot_authorize_uncovered_source_meaning(
 
 
 @pytest.mark.parametrize(
-    ("source_text", "paraphrase"),
+    ("source_text", "source_faithful_sentence"),
     [
         (
-            "Method A reduces memory usage in the approved benchmark.",
-            "In other words, method A uses less memory in the approved benchmark.",
+            "Method A supports the approved conclusion.",
+            "Therefore, method A supports the approved conclusion.",
         ),
         (
-            "方法甲在批准的基准测试中降低内存使用量。",
-            "换句话说，在批准的基准测试中，方法甲使用的内存更少。",
+            "Method A supports the approved conclusion.",
+            "Method A supported the approved conclusion.",
+        ),
+        (
+            "方法甲支持结论。",
+            "因此，方法甲支持结论。",
         ),
     ],
 )
-def test_source_faithful_paraphrase_and_teaching_connectors_pass_semantic_gate(
+def test_source_faithful_terms_inflection_and_teaching_connectors_pass(
     source_text: str,
-    paraphrase: str,
+    source_faithful_sentence: str,
 ) -> None:
     inputs = _valid_inputs()
     evidence = next(
@@ -661,7 +752,50 @@ def test_source_faithful_paraphrase_and_teaching_connectors_pass_semantic_gate(
         f"{evidence.quote_or_summary} {source_text}"
     )
     _rebuild_packets(inputs)
-    _replace_conclusion_paragraph(inputs, paraphrase)
+    _replace_conclusion_paragraph(inputs, source_faithful_sentence)
+
+    issues = ReaderReportValidator().validate(**inputs)
+
+    assert not any(
+        issue.code == "NARRATIVE_CLAIM_ANCHOR_INVALID"
+        and issue.section_key == "conclusion"
+        and issue.regeneration_target == "conclusion"
+        for issue in issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("source_text", "equivalent_sentence"),
+    [
+        (
+            "Method A passed 7 approved tests.",
+            "Method A passed seven approved tests.",
+        ),
+        (
+            "Method A covered 100 approved cases.",
+            "Method A covered one hundred approved cases.",
+        ),
+        (
+            "Dataset A contains 1000000 approved rows.",
+            "Dataset A contains a million approved rows.",
+        ),
+        (
+            "Method A passed seven approved tests.",
+            "Method A passed 7 approved tests.",
+        ),
+    ],
+)
+def test_digit_and_explicit_number_word_equivalence_passes_semantic_gate(
+    source_text: str,
+    equivalent_sentence: str,
+) -> None:
+    inputs = _valid_inputs()
+    evidence = next(
+        item for item in inputs["evidence_items"] if item.id == "e1"
+    )
+    evidence.quote_or_summary = f"{evidence.quote_or_summary} {source_text}"
+    _rebuild_packets(inputs)
+    _replace_conclusion_paragraph(inputs, equivalent_sentence)
 
     issues = ReaderReportValidator().validate(**inputs)
 

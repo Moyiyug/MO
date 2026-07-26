@@ -31,6 +31,8 @@ for MO/current-task run results and only with current-task run-log evidence. Use
 `proposal` for future experiments. Use unique paragraph anchors. Never cite an evidence
 ID absent from the section evidence packet.
 Use source-faithful terminology: preserve supplied entities, numbers, units, versions,
-and technical terms. Teaching connectors and bounded paraphrases are welcome, but do
-not introduce a new entity, comparison, metric, or causal relationship absent from the
-bound claim and evidence.
+technical terms, and relation and direction terms. Preserve negation, comparison, and
+causal/support direction exactly as supplied; use only a transparent grammatical
+inflection when needed. Teaching connectors are welcome, but do not introduce a new
+entity, number, unit, version, predicate, comparison, metric, negation, or causal/support
+relationship absent from the bound claim and evidence.

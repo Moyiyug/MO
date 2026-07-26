@@ -177,9 +177,13 @@ def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> N
     assert '"section_draft_fingerprint"' in section
     assert "Every report-owned sentence must have at least one anchor" in section
     assert "source-faithful terminology" in section
+    assert "relation and direction terms" in section
+    assert "negation" in section
 
 
 def test_grounding_prompt_requires_source_faithful_terminology() -> None:
     grounding = ReaderReportPromptLoader().load("grounding").content
 
     assert "source-faithful terminology" in grounding
+    assert "relation and direction terms" in grounding
+    assert "negation" in grounding

@@ -7,6 +7,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from decimal import Decimal, InvalidOperation
 
 from ..models.enums import ClaimLabel, OutputLanguage, SourceType
 from ..models.evidence import EvidenceItem, ReportClaim
@@ -79,54 +80,147 @@ _STOP_TOKENS = {
     "the",
     "to",
 }
-_SEMANTIC_STOP_TOKENS = _STOP_TOKENS | {
-    "also",
-    "another",
-    "because",
-    "cited",
-    "conclusion",
-    "consequently",
-    "context",
-    "demonstrate",
-    "describe",
-    "discussion",
-    "evidence",
-    "example",
-    "explain",
-    "first",
-    "following",
-    "however",
-    "illustrate",
-    "indeed",
-    "instead",
-    "introduction",
-    "likewise",
-    "mean",
-    "namely",
-    "next",
-    "other",
-    "overall",
-    "section",
-    "similarly",
-    "specifically",
-    "summary",
-    "therefore",
+_SEMANTIC_FUNCTION_TOKENS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "been",
+    "being",
+    "by",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "for",
+    "from",
+    "had",
+    "has",
+    "have",
+    "he",
+    "her",
+    "hers",
+    "him",
+    "his",
+    "how",
+    "i",
+    "if",
+    "in",
+    "is",
+    "it",
+    "its",
+    "may",
+    "might",
+    "must",
+    "of",
+    "on",
+    "or",
+    "our",
+    "ours",
+    "shall",
+    "she",
+    "should",
+    "that",
+    "the",
+    "their",
+    "theirs",
+    "them",
+    "these",
+    "they",
     "this",
-    "thus",
-    "understand",
+    "those",
+    "to",
+    "was",
     "we",
+    "were",
+    "what",
+    "when",
+    "where",
     "which",
+    "who",
+    "whom",
+    "whose",
+    "will",
+    "with",
+    "would",
+    "you",
+    "your",
+    "yours",
 }
+_SEMANTIC_DISCOURSE_TOKENS = {
+    "finally",
+    "first",
+    "furthermore",
+    "however",
+    "likewise",
+    "moreover",
+    "second",
+    "similarly",
+    "therefore",
+    "thus",
+}
+_SEMANTIC_DISCOURSE_PHRASES = (
+    "in other words",
+    "for example",
+    "for instance",
+    "that is",
+)
 _SEMANTIC_CANONICAL_TOKENS = {
+    "achieving": "achieve",
     "achieved": "achieve",
     "achieves": "achieve",
+    "caused": "cause",
+    "causes": "cause",
+    "causing": "cause",
+    "collapsed": "collapse",
+    "collapses": "collapse",
+    "collapsing": "collapse",
+    "contradicted": "contradict",
+    "contradicting": "contradict",
+    "contradicts": "contradict",
+    "covered": "cover",
+    "covering": "cover",
+    "covers": "cover",
+    "disproved": "disprove",
+    "disproves": "disprove",
+    "disproving": "disprove",
+    "fallen": "fall",
+    "falling": "fall",
+    "falls": "fall",
+    "fell": "fall",
+    "improved": "improve",
+    "improves": "improve",
+    "improving": "improve",
+    "contained": "contain",
+    "containing": "contain",
+    "contains": "contain",
     "lower": "reduce",
     "lowered": "reduce",
     "lowers": "reduce",
     "less": "reduce",
+    "passed": "pass",
+    "passes": "pass",
+    "passing": "pass",
+    "prevented": "prevent",
+    "preventing": "prevent",
+    "prevents": "prevent",
+    "reached": "reach",
+    "reaches": "reach",
+    "reaching": "reach",
     "reduced": "reduce",
     "reduces": "reduce",
+    "reducing": "reduce",
     "reduction": "reduce",
+    "rejected": "reject",
+    "rejecting": "reject",
+    "rejects": "reject",
+    "supported": "support",
+    "supporting": "support",
+    "supports": "support",
     "usage": "use",
     "used": "use",
     "uses": "use",
@@ -134,10 +228,55 @@ _SEMANTIC_CANONICAL_TOKENS = {
 }
 _ENGLISH_SEMANTIC_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _PROPER_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9_-]{2,}\b")
+_NUMBER_WORD_VALUES = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+_NUMBER_WORD_SCALES = {
+    "hundred": 100,
+    "thousand": 1_000,
+    "million": 1_000_000,
+    "billion": 1_000_000_000,
+}
+_NUMBER_WORD_TOKENS = (
+    set(_NUMBER_WORD_VALUES)
+    | set(_NUMBER_WORD_SCALES)
+    | {"and"}
+)
+_SEMANTIC_UNIT_RE = re.compile(
+    r"\s*(%|(?:ms|milliseconds?|seconds?|s|minutes?|hours?|bytes?|kb|mb|gb|"
+    r"samples?|items?|runs?|tests?|cases?|rows?|x)\b)",
+    re.IGNORECASE,
+)
 _CJK_CONNECTORS = (
     "换句话说",
     "也就是说",
-    "这意味着",
     "例如",
     "因此",
     "然而",
@@ -145,7 +284,6 @@ _CJK_CONNECTORS = (
     "首先",
     "其次",
     "总之",
-    "这个",
 )
 
 
@@ -158,87 +296,231 @@ def _tokens(value: str) -> set[str]:
 
 
 def _semantic_english_tokens(value: str) -> set[str]:
+    normalized = value
+    for phrase in _SEMANTIC_DISCOURSE_PHRASES:
+        normalized = re.sub(
+            rf"\b{re.escape(phrase)}\b",
+            " ",
+            normalized,
+            flags=re.IGNORECASE,
+        )
     result: set[str] = set()
-    for raw_token in _ENGLISH_SEMANTIC_RE.findall(value):
+    for raw_token in _ENGLISH_SEMANTIC_RE.findall(normalized):
         token = raw_token.casefold()
-        if token in _SEMANTIC_STOP_TOKENS or len(token) < 2:
+        if (
+            token in _SEMANTIC_FUNCTION_TOKENS
+            or token in _SEMANTIC_DISCOURSE_TOKENS
+            or token in _NUMBER_WORD_TOKENS
+            or len(token) < 2
+        ):
             continue
-        token = _SEMANTIC_CANONICAL_TOKENS.get(token, token)
-        if token.endswith("ies") and len(token) > 4:
-            token = f"{token[:-3]}y"
-        elif token.endswith("ing") and len(token) > 5:
-            token = token[:-3]
-        elif token.endswith("ed") and len(token) > 4:
-            token = token[:-2]
-        elif token.endswith("s") and len(token) > 3:
-            token = token[:-1]
         result.add(_SEMANTIC_CANONICAL_TOKENS.get(token, token))
     return result
+
+
+def _number_word_mentions(value: str) -> list[tuple[str, tuple[int, int]]]:
+    words = list(re.finditer(r"\b[A-Za-z]+\b", value))
+    result: list[tuple[str, tuple[int, int]]] = []
+    index = 0
+    while index < len(words):
+        token = words[index].group(0).casefold()
+        starts_number = token in _NUMBER_WORD_VALUES
+        starts_scaled_article = (
+            token == "a"
+            and index + 1 < len(words)
+            and words[index + 1].group(0).casefold()
+            in _NUMBER_WORD_SCALES
+        )
+        if not starts_number and not starts_scaled_article:
+            index += 1
+            continue
+
+        total = 0
+        current = 0
+        cursor = index
+        last_numeric = index
+        while cursor < len(words):
+            word = words[cursor].group(0).casefold()
+            if word == "and":
+                if cursor == index:
+                    break
+                cursor += 1
+                continue
+            if word == "a":
+                if (
+                    cursor + 1 >= len(words)
+                    or words[cursor + 1].group(0).casefold()
+                    not in _NUMBER_WORD_SCALES
+                ):
+                    break
+                current += 1
+            elif word in _NUMBER_WORD_VALUES:
+                current += _NUMBER_WORD_VALUES[word]
+            elif word == "hundred":
+                current = max(current, 1) * 100
+            elif word in {"thousand", "million", "billion"}:
+                total += max(current, 1) * _NUMBER_WORD_SCALES[word]
+                current = 0
+            else:
+                break
+            last_numeric = cursor
+            cursor += 1
+
+        result.append(
+            (
+                str(total + current),
+                (words[index].start(), words[last_numeric].end()),
+            )
+        )
+        index = max(cursor, index + 1)
+    return result
+
+
+def _canonical_digit_number(value: str) -> str:
+    normalized = value.casefold().replace(",", "").lstrip("+")
+    if normalized.startswith("v"):
+        return normalized
+    try:
+        number = Decimal(normalized)
+    except InvalidOperation:
+        return normalized
+    if number == 0:
+        return "0"
+    return format(number.normalize(), "f")
+
+
+def _semantic_numeric_mentions(
+    value: str,
+) -> list[tuple[str, tuple[int, int]]]:
+    digits = [
+        (_canonical_digit_number(number), span)
+        for number, span in iter_numeric_tokens(value)
+    ]
+    return sorted([*digits, *_number_word_mentions(value)], key=lambda item: item[1])
+
+
+def _canonical_semantic_unit(value: str) -> str:
+    unit = value.casefold()
+    aliases = {
+        "millisecond": "ms",
+        "milliseconds": "ms",
+        "second": "s",
+        "seconds": "s",
+        "minute": "minute",
+        "minutes": "minute",
+        "hour": "hour",
+        "hours": "hour",
+        "byte": "byte",
+        "bytes": "byte",
+        "sample": "sample",
+        "samples": "sample",
+        "item": "item",
+        "items": "item",
+        "run": "run",
+        "runs": "run",
+        "test": "test",
+        "tests": "test",
+        "case": "case",
+        "cases": "case",
+        "row": "row",
+        "rows": "row",
+    }
+    return aliases.get(unit, unit)
+
+
+def _semantic_numeric_inventory(
+    value: str,
+) -> tuple[set[str], set[tuple[str, str]]]:
+    values: set[str] = set()
+    quantities: set[tuple[str, str]] = set()
+    for number, (_, end) in _semantic_numeric_mentions(value):
+        values.add(number)
+        unit_match = _SEMANTIC_UNIT_RE.match(value, end)
+        if unit_match is not None:
+            quantities.add(
+                (number, _canonical_semantic_unit(unit_match.group(1)))
+            )
+        if number.startswith("v"):
+            quantities.add((number, "version"))
+    return values, quantities
 
 
 def _semantic_cjk_fragments(value: str) -> set[str]:
     normalized = value
     for connector in _CJK_CONNECTORS:
-        normalized = normalized.replace(connector, "")
+        normalized = normalized.replace(connector, " ")
     chunks = re.findall(r"[\u4e00-\u9fff]+", normalized)
     result: set[str] = set()
     for chunk in chunks:
-        compact = re.sub(r"[的了和与及是在于而更这该]", "", chunk)
-        if len(compact) == 1:
-            result.add(compact)
+        if len(chunk) == 1:
+            result.add(chunk)
             continue
         result.update(
-            compact[index : index + 2]
-            for index in range(len(compact) - 1)
+            chunk[index : index + 2]
+            for index in range(len(chunk) - 1)
         )
     return result
 
 
-def _semantic_source_covered(
-    sentence: str,
-    trusted_fragments: Sequence[str],
-) -> bool:
-    trusted_text = " ".join(
-        item for item in trusted_fragments if isinstance(item, str)
+def _semantic_unit_covered(sentence: str, source_unit: str) -> bool:
+    sentence_numbers, sentence_quantities = _semantic_numeric_inventory(
+        sentence
     )
-    sentence_numbers = {
-        value.lstrip("+").casefold()
-        for value, _ in iter_numeric_tokens(sentence)
-    }
-    source_numbers = {
-        value.lstrip("+").casefold()
-        for value, _ in iter_numeric_tokens(trusted_text)
-    }
-    if not sentence_numbers <= source_numbers:
+    source_numbers, source_quantities = _semantic_numeric_inventory(
+        source_unit
+    )
+    if (
+        not sentence_numbers <= source_numbers
+        or not sentence_quantities <= source_quantities
+    ):
         return False
 
-    source_english = _semantic_english_tokens(trusted_text)
+    source_english = _semantic_english_tokens(source_unit)
     sentence_english = _semantic_english_tokens(sentence)
-    if sentence_english:
-        required = max(1, (len(sentence_english) * 3 + 4) // 5)
-        if len(sentence_english & source_english) < required:
-            return False
+    if not sentence_english <= source_english:
+        return False
 
     sentence_entities = {
         match.group(0).casefold()
         for match in _PROPER_ENTITY_RE.finditer(sentence)
-        if match.start() != 0
-        and match.group(0).casefold() not in _SEMANTIC_STOP_TOKENS
+        if match.group(0).casefold()
+        not in (
+            _SEMANTIC_FUNCTION_TOKENS
+            | _SEMANTIC_DISCOURSE_TOKENS
+        )
     }
     source_entities = {
         token.casefold()
-        for token in _PROPER_ENTITY_RE.findall(trusted_text)
+        for token in _PROPER_ENTITY_RE.findall(source_unit)
     }
     if not sentence_entities <= source_entities:
         return False
 
     sentence_cjk = _semantic_cjk_fragments(sentence)
     if sentence_cjk:
-        source_cjk = _semantic_cjk_fragments(trusted_text)
-        required = max(1, (len(sentence_cjk) + 1) // 2)
-        if len(sentence_cjk & source_cjk) < required:
+        source_cjk = _semantic_cjk_fragments(source_unit)
+        if not sentence_cjk <= source_cjk:
             return False
     return True
+
+
+def _semantic_source_covered(
+    sentence: str,
+    trusted_fragments: Sequence[str],
+) -> bool:
+    source_units: list[str] = []
+    for fragment in trusted_fragments:
+        if not isinstance(fragment, str) or not fragment.strip():
+            continue
+        spans = split_narrative_sentence_spans(fragment)
+        if spans:
+            source_units.extend(text for text, _ in spans)
+        else:
+            source_units.append(fragment.strip())
+    return any(
+        _semantic_unit_covered(sentence, source_unit)
+        for source_unit in source_units
+    )
 
 
 def _valid_decision_identifier(value: object) -> bool:
