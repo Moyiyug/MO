@@ -340,6 +340,7 @@ async def test_chinese_root_change_intent_requires_full_regeneration(
         ("Update the research scope.", "root-update-scope-en-0001"),
         ("Redefine the research question.", "root-redefine-question-en-0001"),
         ("Add research data sources.", "root-add-data-sources-en-0001"),
+        ("Change only the research scope.", "root-only-scope-en-0001"),
         ("更新研究范围。", "root-update-scope-zh-0001"),
         ("重新界定研究问题。", "root-redefine-question-zh-0001"),
         ("添加研究数据源。", "root-add-data-sources-zh-0001"),
@@ -387,8 +388,14 @@ async def test_clause_local_root_mutations_require_full_regeneration(
             "Do not change the research scope; clarify its limitations.",
             "ordinary-local-negation-en-0001",
         ),
+        (
+            "Do not ever change research scope.",
+            "ordinary-local-negation-ever-en-0001",
+        ),
         ("更新结论以澄清研究范围限制。", "ordinary-update-conclusion-zh-0001"),
         ("不要修改研究范围；说明其限制。", "ordinary-local-negation-zh-0001"),
+        ("不应修改研究范围。", "ordinary-local-negation-should-not-zh-0001"),
+        ("请勿修改研究范围。", "ordinary-local-negation-do-not-zh-0001"),
     ],
 )
 async def test_ordinary_root_terms_do_not_force_full_regeneration(

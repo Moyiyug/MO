@@ -88,7 +88,7 @@ _ERROR_NEXT_ACTIONS = {
 _ROOT_MUTATION_PHRASE_RE = re.compile(
     r"\b(?:change|changing|redefine|redefining|replace|replacing|alter|altering|"
     r"revise|revising|modify|modifying|update|updating|expand|expanding|narrow|"
-    r"narrowing|remove|removing|add|adding)\s+(?:the\s+)?(?:current\s+|"
+    r"narrowing|remove|removing|add|adding)\s+(?:only\s+)?(?:the\s+)?(?:current\s+|"
     r"approved\s+)?(?:research\s+question|research\s+scope|scope|source\s+set|"
     r"research\s+sources?|research\s+data\s+sources?|data\s+sources?|"
     r"root\s+constraints?|research\s+constraints?)\b|"
@@ -98,9 +98,11 @@ _ROOT_MUTATION_PHRASE_RE = re.compile(
 )
 _CLAUSE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
 _LOCAL_ENGLISH_NEGATION_RE = re.compile(
-    r"(?:\bdo\s+not|\bdon't|\bnever|\bwithout)\s*$"
+    r"(?:\bdo\s+not(?:\s+ever)?|\bdon't(?:\s+ever)?|\bnever|\bwithout)\s*$"
 )
-_LOCAL_CHINESE_NEGATION_RE = re.compile(r"(?:不要|无需|不|别)\s*$")
+_LOCAL_CHINESE_NEGATION_RE = re.compile(
+    r"(?:不要|无需|不应(?:该|当)?|请勿|不|别)\s*$"
+)
 _NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
     {"depth", "structure", "examples", "repetition"}
 )
