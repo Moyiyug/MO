@@ -15,6 +15,7 @@ from mo_api.models.report_v3 import ReportSnapshotStatus
 from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_v3_renderer import ReportNarrativeRenderer
 from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
+from mo_api.services.reader_report_pipeline import ReaderReportPipelineUnavailable
 from mo_api.services.research_quality import ReportQualityGate
 from mo_api.storage.report_v3_repository import (
     GenerationOperationAmbiguous,
@@ -300,4 +301,62 @@ async def test_narrative_restart_reuses_committed_artifacts(engine):
             )
             for kind in ArtifactType
         } == {kind: 1 for kind in ArtifactType}
+
+
+@pytest.mark.asyncio
+async def test_unavailable_reader_pipeline_fails_closed_without_completing_operation(
+    engine,
+):
+    def unavailable_factory(session, **kwargs):
+        raise ReaderReportPipelineUnavailable("missing configured route")
+
+    with Session(engine) as session:
+        _seed_context(session)
+        context = ReportContextService(session).build("t1")
+        key = ResearchReportOrchestrationService.operation_key("t1", context)
+        with pytest.raises(ReaderReportPipelineUnavailable):
+            await ResearchReportOrchestrationService(
+                session,
+                reader_pipeline_factory=unavailable_factory,
+            ).generate_for_workflow("t1")
+        assert ReportSnapshotRepository(session).get_latest("t1") is None
+        operation = ResearchGenerationOperationRepository(session).get(key)
+    assert operation.status is GenerationOperationStatus.RUNNING
+    assert operation.result_snapshot_id is None
+
+
+@pytest.mark.asyncio
+async def test_legacy_fallback_requires_explicit_opt_in(engine):
+    def unavailable_factory(session, **kwargs):
+        raise ReaderReportPipelineUnavailable("missing configured route")
+
+    with Session(engine) as session:
+        _seed_context(session)
+        snapshot = await ResearchReportOrchestrationService(
+            session,
+            reader_pipeline_factory=unavailable_factory,
+            allow_legacy_reader_fallback=True,
+        ).generate_for_workflow("t1")
+    assert snapshot.reader_ready is False
+
+
+@pytest.mark.asyncio
+async def test_planless_legacy_opt_in_never_constructs_paid_reader_pipeline(engine):
+    calls = []
+
+    def forbidden_factory(session, **kwargs):
+        calls.append(kwargs)
+        raise AssertionError("planless compatibility must not start paid stages")
+
+    with Session(engine) as session:
+        _seed_context(session)
+        session.delete(session.exec(select(PlanTable)).one())
+        session.commit()
+        snapshot = await ResearchReportOrchestrationService(
+            session,
+            reader_pipeline_factory=forbidden_factory,
+            allow_legacy_reader_fallback=True,
+        ).generate_for_workflow("t1")
+    assert calls == []
+    assert snapshot.reader_ready is False
 

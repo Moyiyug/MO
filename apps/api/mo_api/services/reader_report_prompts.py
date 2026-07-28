@@ -93,11 +93,22 @@ def _request(name: str, route: str, payload: dict[str, Any]) -> PromptRequest:
     )
 
 
-def build_outline_messages(context: Any, artifact_summaries: Any) -> PromptRequest:
+def build_outline_messages(
+    context: Any,
+    artifact_summaries: Any,
+    *,
+    attempt: int = 1,
+    retry_feedback: list[str] | None = None,
+) -> PromptRequest:
     return _request(
         "outline",
         "report_outline",
-        {"context": context, "artifact_summaries": artifact_summaries},
+        {
+            "context": context,
+            "artifact_summaries": artifact_summaries,
+            "attempt": attempt,
+            "retry_feedback": retry_feedback or [],
+        },
     )
 
 

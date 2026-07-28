@@ -345,9 +345,21 @@ class _ReaderReportStageClient:
 
 
 class ReaderReportOutlinePlanner(_ReaderReportStageClient):
-    async def plan(self, context: Any, artifact_summaries: Any) -> ReaderReportOutline:
+    async def plan(
+        self,
+        context: Any,
+        artifact_summaries: Any,
+        *,
+        attempt: int = 1,
+        retry_feedback: list[str] | None = None,
+    ) -> ReaderReportOutline:
         request = self._build_request(
-            lambda: build_outline_messages(context, artifact_summaries),
+            lambda: build_outline_messages(
+                context,
+                artifact_summaries,
+                attempt=attempt,
+                retry_feedback=retry_feedback,
+            ),
             prompt_name="outline",
         )
         return await self._complete_structured(request, ReaderReportOutline)

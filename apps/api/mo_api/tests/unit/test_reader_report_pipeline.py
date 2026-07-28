@@ -26,6 +26,7 @@ from mo_api.models.report_v3 import (
 )
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.models.report_generation_stage import ReportGenerationStageStatus
+from mo_api.services.artifact_validation import ValidationIssue
 from mo_api.services.artifact_builders import (
     ArtifactBuildRequest,
     ArtifactBuilderRegistry,
@@ -35,6 +36,9 @@ from mo_api.services.reader_report_pipeline import (
     ReaderReportPipelineError,
     ReaderReportStageIdentity,
 )
+from mo_api.services.reader_report_outline import OutlineFinalizationResult
+from mo_api.services.reader_report_validation import narrative_report_fingerprint
+from mo_api.services.reader_report_evidence import SectionEvidencePacketBuilder
 from mo_api.services.report_context import ReportContextService
 from mo_api.storage.report_v3_repository import (
     ReportQualityEvaluationRepository,
@@ -260,7 +264,17 @@ class FakeStages:
 
     async def review_grounding(self, payload):
         self._called("grounding")
-        return GroundingReview(status="pass", summary="grounded")
+        return GroundingReview(
+            review_stage=payload["review_stage"],
+            status="pass",
+            summary="grounded",
+            draft_fingerprint=narrative_report_fingerprint(
+                [
+                    NarrativeSectionDraft.model_validate(item)
+                    for item in payload["drafts"]
+                ]
+            ),
+        )
 
     async def review_pedagogy(self, payload):
         self._called("pedagogy")
@@ -304,6 +318,28 @@ async def test_success_commits_each_stage_before_next_and_appends_one_snapshot(e
             ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
             is not None
         )
+        grounding_rows = session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.stage_name.in_(
+                    ["grounding_review", "grounding_review_post_edit"]
+                )
+            )
+        ).all()
+        assert {row.stage_name for row in grounding_rows} == {
+            "grounding_review",
+            "grounding_review_post_edit",
+        }
+        post = next(
+            row
+            for row in grounding_rows
+            if row.stage_name == "grounding_review_post_edit"
+        )
+        assert post.structured_output["review_stage"] == "post_edit"
+        assert post.structured_output["draft_fingerprint"] == (
+            narrative_report_fingerprint(
+                [_draft(key) for key in CANONICAL_SECTION_KEYS]
+            )
+        )
 
 
 @pytest.mark.asyncio
@@ -316,6 +352,51 @@ async def test_restart_reuses_every_completed_stage_with_exact_call_counts(engin
         first_counts = stages.call_counts.copy()
         await pipeline.generate("t1")
         assert stages.call_counts == first_counts
+
+
+@pytest.mark.asyncio
+async def test_changed_logical_route_reclaims_and_recalls_the_stage(engine):
+    first_stages = FakeStages()
+
+    class ReroutedStages(FakeStages):
+        def identity(self, stage_name: str) -> ReaderReportStageIdentity:
+            identity = super().identity(stage_name)
+            if stage_name == "outline_candidate":
+                return ReaderReportStageIdentity(
+                    logical_route="route:outline_candidate:v2",
+                    prompt_version=identity.prompt_version,
+                    model_profile_id=identity.model_profile_id,
+                    paid=identity.paid,
+                )
+            return identity
+
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        first = _pipeline(session, first_stages)
+        await first.generate("t1")
+        context = ReportContextService(session).build("t1")
+        artifacts = ResearchArtifactRepository(session).list_latest_set("t1")
+        rerouted_stages = ReroutedStages()
+        await ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:test",
+            stages=rerouted_stages,
+            validator=_PassValidator(),
+        ).generate("t1")
+        rows = session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.stage_name == "outline_candidate"
+            )
+        ).all()
+
+    assert rerouted_stages.call_counts["outline"] == 1
+    assert {row.logical_route for row in rows} == {
+        "route:outline_candidate",
+        "route:outline_candidate:v2",
+    }
+    assert len({row.input_fingerprint for row in rows}) == 2
 
 
 @pytest.mark.asyncio
@@ -430,3 +511,246 @@ async def test_chinese_outline_and_output_language_are_preserved(engine):
     assert snapshot.reader_ready is True
     assert snapshot.output_language is OutputLanguage.ZH
     assert snapshot.markdown.startswith("# 面向读者的方法评估")
+
+
+@pytest.mark.asyncio
+async def test_versioned_unapproved_plan_stops_before_every_stage(engine):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        row = session.exec(select(PlanTable)).one()
+        row.approved = False
+        session.add(row)
+        session.commit()
+        context, artifacts = _build_artifacts(session)
+        pipeline = ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:unapproved",
+            stages=stages,
+            validator=_PassValidator(),
+        )
+        with pytest.raises(ReaderReportPipelineError, match="approved PlanMode"):
+            await pipeline.generate("t1")
+    assert stages.call_counts == Counter()
+
+
+@pytest.mark.asyncio
+async def test_outline_retry_passes_attempt_and_finalizer_feedback_to_stage(engine):
+    class RetryStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.outline_inputs = []
+
+        async def plan_outline(
+            self,
+            context,
+            artifact_summaries,
+            *,
+            attempt=1,
+            retry_feedback=None,
+        ):
+            self.outline_inputs.append((attempt, list(retry_feedback or [])))
+            return await super().plan_outline(context, artifact_summaries)
+
+    class RetryFinalizer:
+        def __init__(self):
+            self.calls = 0
+
+        def finalize(self, outline, context, *, artifacts):
+            self.calls += 1
+            retry = self.calls == 1
+            return OutlineFinalizationResult(
+                outline=outline,
+                score=80 if retry else 100,
+                blocking_issue_codes=["OBJECT_MISSING"] if retry else [],
+                retry_feedback=["Name the approved research object."] if retry else [],
+                retry_required=retry,
+            )
+
+        def choose_best(self, candidates, context, *, artifacts):
+            raise AssertionError("second candidate should pass")
+
+    stages = RetryStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        pipeline.outline_finalizer = RetryFinalizer()
+        await pipeline.generate("t1")
+    assert stages.outline_inputs == [
+        (1, []),
+        (2, ["Name the approved research object."]),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_nonblocking_reader_validation_issue_is_persisted_in_quality_evaluation(
+    engine,
+):
+    class WarningValidator(_PassValidator):
+        def validate(self, **kwargs):
+            return [
+                ValidationIssue(
+                    code="PEDAGOGY_REVIEW_WARNING",
+                    message="A teaching transition could be clearer.",
+                    blocking=False,
+                    section_key="research_landscape",
+                )
+            ]
+
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(
+            session,
+            stages,
+            validator=WarningValidator(),
+        ).generate("t1")
+        evaluation = ReportQualityEvaluationRepository(
+            session
+        ).get_for_snapshot(snapshot.id)
+    assert {
+        issue.code for issue in evaluation.non_blocking_issues
+    } >= {"PEDAGOGY_REVIEW_WARNING"}
+    assert "PEDAGOGY_REVIEW_WARNING" not in {
+        issue.code for issue in evaluation.blocking_issues
+    }
+
+
+@pytest.mark.asyncio
+async def test_pipeline_default_validator_accepts_a_fully_bound_reader_report(engine):
+    from .test_artifact_validation import _context
+    from .test_reader_report_validation import _valid_inputs
+
+    inputs = _valid_inputs()
+    context = _context().model_copy(
+        update={
+            "evidence_items": inputs["evidence_items"],
+            "plan_version": 1,
+            "plan_approved": True,
+        }
+    )
+    source = context.source_fingerprint()
+    artifacts = {
+        kind: artifact.model_copy(
+            update={
+                "provenance": artifact.provenance.model_copy(
+                    update={"source_fingerprint": source}
+                )
+            }
+        )
+        for kind, artifact in inputs["artifacts"].items()
+    }
+
+    class FixtureStages(FakeStages):
+        async def plan_outline(self, context, artifact_summaries, **kwargs):
+            self._called("outline")
+            return inputs["outline"]
+
+        async def write_section(self, outline, packet, *, revision=None):
+            self._called(f"section:{packet.section_key}")
+            return next(
+                draft
+                for draft in inputs["drafts"]
+                if draft.section_key == packet.section_key
+            )
+
+        async def review_grounding(self, payload):
+            self._called("grounding")
+            return inputs["reviews"][0].model_copy(
+                update={"review_stage": payload["review_stage"]}
+            )
+
+        async def review_pedagogy(self, payload):
+            self._called("pedagogy")
+            return inputs["reviews"][1]
+
+        async def edit(self, outline, drafts):
+            self._called("editor")
+            return GlobalEditResult(
+                edited_section_drafts=inputs["edited_drafts"],
+                change_summary="Retained all approved bindings.",
+            )
+
+    class FixturePackets:
+        def build(self, **kwargs):
+            return SectionEvidencePacketBuilder().build(**kwargs)
+
+    class PassingFinalizer:
+        def finalize(self, outline, context, *, artifacts):
+            return OutlineFinalizationResult(
+                outline=outline,
+                score=100,
+                retry_required=False,
+            )
+
+        def choose_best(self, candidates, context, *, artifacts):
+            raise AssertionError("first candidate should pass")
+
+    with Session(engine) as session:
+        snapshot = await ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:real-validator",
+            stages=FixtureStages(),
+            packet_builder=FixturePackets(),
+            outline_finalizer=PassingFinalizer(),
+        ).generate("t1")
+    assert snapshot.reader_ready is True
+
+
+@pytest.mark.asyncio
+async def test_append_snapshot_reuses_completed_winner_across_real_sessions(
+    engine,
+    monkeypatch,
+):
+    stages = FakeStages()
+    with Session(engine) as winner_session:
+        _seed_approved_context(winner_session)
+        winner = await _pipeline(winner_session, stages).generate("t1")
+        winner_evaluation = ReportQualityEvaluationRepository(
+            winner_session
+        ).get_for_snapshot(winner.id)
+
+    with Session(engine) as contender_session:
+        context = ReportContextService(contender_session).build("t1")
+        artifacts = ResearchArtifactRepository(
+            contender_session
+        ).list_latest_set("t1")
+
+        class NeverRender:
+            def render(self, **kwargs):
+                raise AssertionError(
+                    "a contender must reuse the completed winner snapshot"
+                )
+
+        contender = ReaderReadyReportPipeline(
+            contender_session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:test",
+            stages=stages,
+            validator=_PassValidator(),
+            renderer=NeverRender(),
+        )
+        original_find = contender.stage_repo.find_reusable
+
+        def stale_append_only(**boundary):
+            if boundary["stage_name"] == "append_snapshot":
+                return None
+            return original_find(**boundary)
+
+        monkeypatch.setattr(
+            contender.stage_repo,
+            "find_reusable",
+            stale_append_only,
+        )
+        reused = await contender.generate("t1")
+        reused_evaluation = ReportQualityEvaluationRepository(
+            contender_session
+        ).get_for_snapshot(reused.id)
+
+    assert reused.id == winner.id
+    assert reused_evaluation.id == winner_evaluation.id

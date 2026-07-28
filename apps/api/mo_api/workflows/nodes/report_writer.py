@@ -66,6 +66,11 @@ async def report_writer(state: MOState) -> MOState:
     # 不能在没有报告产物时提前进入 REPORT_DRAFT。
     with Session(db.get_engine()) as session:
         snapshot = await ResearchReportOrchestrationService(
-            session
+            session,
+            allow_legacy_reader_fallback=getattr(
+                ctx,
+                "allow_legacy_reader_fallback",
+                False,
+            ),
         ).generate_for_workflow(task_id)
     return {"report_id": snapshot.id, "report_snapshot_id": snapshot.id}

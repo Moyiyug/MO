@@ -66,11 +66,97 @@ def upgrade_sqlite_report_snapshot_columns(engine: Engine) -> None:
                 )
 
 
+def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
+    """Add the logical route to legacy durable-stage identity boundaries."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    with engine.begin() as connection:
+        table_exists = connection.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'report_generation_stages'"
+        ).first()
+        if table_exists is None:
+            return
+        existing_columns = {
+            row[1]
+            for row in connection.exec_driver_sql(
+                "PRAGMA table_info(report_generation_stages)"
+            )
+        }
+        if "logical_route" in existing_columns:
+            return
+        # SQLite cannot drop the old anonymous unique auto-index. Rebuild the
+        # table so route changes create a distinct durable ownership boundary.
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE report_generation_stages_route_upgrade (
+                id TEXT NOT NULL PRIMARY KEY,
+                operation_key TEXT NOT NULL,
+                task_id TEXT NOT NULL,
+                plan_version INTEGER NOT NULL,
+                artifact_source_fingerprint TEXT NOT NULL,
+                stage_name TEXT NOT NULL,
+                section_key TEXT NOT NULL,
+                input_fingerprint TEXT NOT NULL,
+                prompt_version TEXT NOT NULL,
+                logical_route TEXT NOT NULL,
+                model_profile_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL,
+                structured_output JSON,
+                output_fingerprint TEXT,
+                error_summary TEXT,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                CONSTRAINT uq_report_generation_stage_input UNIQUE (
+                    task_id, plan_version, artifact_source_fingerprint,
+                    stage_name, section_key, input_fingerprint, prompt_version,
+                    logical_route, model_profile_id
+                )
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            """
+            INSERT INTO report_generation_stages_route_upgrade (
+                id, operation_key, task_id, plan_version,
+                artifact_source_fingerprint, stage_name, section_key,
+                input_fingerprint, prompt_version, logical_route,
+                model_profile_id, status, attempt_number, structured_output,
+                output_fingerprint, error_summary, created_at, updated_at
+            )
+            SELECT
+                id, operation_key, task_id, plan_version,
+                artifact_source_fingerprint, stage_name, section_key,
+                input_fingerprint, prompt_version, 'legacy',
+                model_profile_id, status, attempt_number, structured_output,
+                output_fingerprint, error_summary, created_at, updated_at
+            FROM report_generation_stages
+            """
+        )
+        connection.exec_driver_sql("DROP TABLE report_generation_stages")
+        connection.exec_driver_sql(
+            "ALTER TABLE report_generation_stages_route_upgrade "
+            "RENAME TO report_generation_stages"
+        )
+        for column in (
+            "operation_key", "task_id", "plan_version", "stage_name",
+            "section_key", "status", "created_at", "updated_at",
+        ):
+            connection.exec_driver_sql(
+                "CREATE INDEX "
+                f"ix_report_generation_stages_{column} "
+                f"ON report_generation_stages ({column})"
+            )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
     engine = get_engine()
     SQLModel.metadata.create_all(engine)
     upgrade_sqlite_report_snapshot_columns(engine)
+    upgrade_sqlite_report_generation_stage_route(engine)
 
 
 def get_session() -> Iterator[Session]:

@@ -361,6 +361,7 @@ def _row_to_generation_stage(
             "section_key": row.section_key or None,
             "input_fingerprint": row.input_fingerprint,
             "prompt_version": row.prompt_version,
+            "logical_route": row.logical_route,
             "model_profile_id": row.model_profile_id,
             "status": row.status,
             "attempt_number": row.attempt_number,
@@ -393,6 +394,7 @@ class ReportGenerationStageRepository:
         section_key: str | None,
         input_fingerprint: str,
         prompt_version: str,
+        logical_route: str,
         model_profile_id: str,
     ) -> ReportGenerationStageTable | None:
         return self.session.exec(
@@ -410,6 +412,7 @@ class ReportGenerationStageRepository:
             )
             .where(ReportGenerationStageTable.input_fingerprint == input_fingerprint)
             .where(ReportGenerationStageTable.prompt_version == prompt_version)
+            .where(ReportGenerationStageTable.logical_route == logical_route)
             .where(ReportGenerationStageTable.model_profile_id == model_profile_id)
         ).first()
 
@@ -426,6 +429,7 @@ class ReportGenerationStageRepository:
             section_key=stage.section_key,
             input_fingerprint=stage.input_fingerprint,
             prompt_version=stage.prompt_version,
+            logical_route=stage.logical_route,
             model_profile_id=stage.model_profile_id,
         )
         if existing is not None:
@@ -443,6 +447,7 @@ class ReportGenerationStageRepository:
             section_key=_persisted_section_key(stage.section_key),
             input_fingerprint=stage.input_fingerprint,
             prompt_version=stage.prompt_version,
+            logical_route=stage.logical_route,
             model_profile_id=stage.model_profile_id,
             status=stage.status.value,
             attempt_number=stage.attempt_number,
@@ -465,6 +470,7 @@ class ReportGenerationStageRepository:
                 section_key=stage.section_key,
                 input_fingerprint=stage.input_fingerprint,
                 prompt_version=stage.prompt_version,
+                logical_route=stage.logical_route,
                 model_profile_id=stage.model_profile_id,
             )
             if existing is not None:
@@ -484,6 +490,7 @@ class ReportGenerationStageRepository:
         section_key: str | None,
         input_fingerprint: str,
         prompt_version: str,
+        logical_route: str,
         model_profile_id: str,
     ) -> ReportGenerationStageResult | None:
         row = self._find_row(
@@ -494,6 +501,7 @@ class ReportGenerationStageRepository:
             section_key=section_key,
             input_fingerprint=input_fingerprint,
             prompt_version=prompt_version,
+            logical_route=logical_route,
             model_profile_id=model_profile_id,
         )
         if row is None or row.status != ReportGenerationStageStatus.COMPLETED.value:

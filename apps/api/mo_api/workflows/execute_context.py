@@ -31,6 +31,7 @@ class ExecuteContext:
     model_gateway: ModelGateway
     vector_store_factory: Callable[[str], TaskVectorStore]
     sandbox_runner: SandboxRunner
+    allow_legacy_reader_fallback: bool = False
 
 
 def register_context(task_id: str, ctx: ExecuteContext) -> None:

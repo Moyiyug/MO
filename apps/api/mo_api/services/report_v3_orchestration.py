@@ -37,6 +37,7 @@ class ResearchReportOrchestrationService:
         *,
         builder_registry=None,
         reader_pipeline_factory=None,
+        allow_legacy_reader_fallback: bool = False,
         owner_id: str | None = None,
     ) -> None:
         self.session = session
@@ -44,6 +45,7 @@ class ResearchReportOrchestrationService:
         self.reader_pipeline_factory = (
             reader_pipeline_factory or ReaderReadyReportPipeline
         )
+        self.allow_legacy_reader_fallback = allow_legacy_reader_fallback
         self.owner_id = owner_id or uuid.uuid4().hex
 
     @staticmethod
@@ -165,6 +167,10 @@ class ResearchReportOrchestrationService:
                 # paid narrative stage can be claimed.
                 self.session.commit()
             if context.plan_version is None:
+                if not self.allow_legacy_reader_fallback:
+                    raise ReaderReportPipelineUnavailable(
+                        "Reader-ready generation requires a versioned approved plan"
+                    )
                 snapshot = self._append_legacy_snapshot(
                     task_id=task_id,
                     context=context,
@@ -179,10 +185,8 @@ class ResearchReportOrchestrationService:
                         operation_key=key,
                     )
                 except ReaderReportPipelineUnavailable:
-                    # Backward-compatible injected adapters without a profile
-                    # store cannot resolve logical narrative routes. They may
-                    # still produce the legacy artifact projection, which is
-                    # explicitly not marked reader-ready.
+                    if not self.allow_legacy_reader_fallback:
+                        raise
                     snapshot = self._append_legacy_snapshot(
                         task_id=task_id,
                         context=context,

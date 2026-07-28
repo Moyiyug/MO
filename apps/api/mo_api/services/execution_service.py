@@ -565,6 +565,7 @@ class ExecutionService:
     def _build_execute_context(self, task_id: str, session: Session) -> ExecuteContext:
         settings = get_settings()
         chroma_base = settings.chroma_index_dir
+        model_gateway = get_model_gateway()
 
         def _vector_factory(tid: str) -> TaskVectorStore:
             return TaskVectorStore(tid, persist_dir=chroma_base)
@@ -574,11 +575,14 @@ class ExecutionService:
             event_bus=self.event_bus,
             evidence_service=EvidenceService(session),
             repo_adapter=GitingestAdapter(),
-            paper_adapter=PaperQAAdapter(model_gateway=get_model_gateway()),
+            paper_adapter=PaperQAAdapter(model_gateway=model_gateway),
             web_adapter=GPTResearcherAdapter(),
-            model_gateway=get_model_gateway(),
+            model_gateway=model_gateway,
             vector_store_factory=_vector_factory,
             sandbox_runner=SandboxRunner(settings),
+            allow_legacy_reader_fallback=bool(
+                getattr(model_gateway, "allow_legacy_reader_fallback", False)
+            ),
         )
 
     @staticmethod

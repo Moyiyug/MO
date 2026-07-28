@@ -222,6 +222,7 @@ class ReportGenerationStageTable(SQLModel, table=True):
             "section_key",
             "input_fingerprint",
             "prompt_version",
+            "logical_route",
             "model_profile_id",
             name="uq_report_generation_stage_input",
         ),
@@ -238,6 +239,7 @@ class ReportGenerationStageTable(SQLModel, table=True):
     section_key: str = Field(default="", index=True)
     input_fingerprint: str
     prompt_version: str
+    logical_route: str = Field(default="legacy")
     model_profile_id: str
     status: str = Field(index=True)
     attempt_number: int = Field(default=1)

@@ -54,7 +54,10 @@ async def seeded_v3_task(engine) -> str:
     task_id = "api-v3-task"
     with Session(engine) as session:
         _seed_inputs(session, task_id)
-        await ResearchReportOrchestrationService(session).generate_for_workflow(task_id)
+        await ResearchReportOrchestrationService(
+            session,
+            allow_legacy_reader_fallback=True,
+        ).generate_for_workflow(task_id)
     return task_id
 
 

@@ -205,6 +205,8 @@ async def test_graph_direct_invoke(
         id = "fake"
 
     class _FakeGateway:
+        allow_legacy_reader_fallback = True
+
         def select(self, **kwargs):
             return _FakeProfile()
 
@@ -232,11 +234,12 @@ async def test_graph_direct_invoke(
                 paper_adapter=PaperQAAdapter(model_gateway=_FakeGateway()),
                 web_adapter=GPTResearcherAdapter(),
                 model_gateway=_FakeGateway(),
-                vector_store_factory=lambda tid: TaskVectorStore(
-                    tid, persist_dir=chroma_dir
+                    vector_store_factory=lambda tid: TaskVectorStore(
+                        tid, persist_dir=chroma_dir
+                    ),
+                    sandbox_runner=SandboxRunner(),
+                    allow_legacy_reader_fallback=True,
                 ),
-                sandbox_runner=SandboxRunner(),
-            ),
         )
         try:
             result = await execute_graph.ainvoke(state, config)

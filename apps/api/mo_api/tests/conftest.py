@@ -98,6 +98,8 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
         id = "fake"
 
     class _FakeGateway:
+        allow_legacy_reader_fallback = True
+
         def select(self, **kwargs):
             return _FakeProfile()
 

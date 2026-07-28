@@ -18,7 +18,10 @@ from mo_api.models.report_v3 import (
     ReportSnapshotStatus,
 )
 from mo_api.models.reader_report import ReportConclusionStatus
-from mo_api.storage.db import upgrade_sqlite_report_snapshot_columns
+from mo_api.storage.db import (
+    upgrade_sqlite_report_generation_stage_route,
+    upgrade_sqlite_report_snapshot_columns,
+)
 from mo_api.models.research_artifact import ArtifactType, AuthoringSource
 from mo_api.models.research_generation import GenerationOperationStatus, ResearchGenerationOperation
 from mo_api.storage.report_v3_repository import (
@@ -147,6 +150,64 @@ def test_snapshot_column_upgrade_adds_only_missing_nullable_columns(tmp_path):
         "reader_ready",
         "output_language",
     } <= column_names
+
+
+def test_generation_stage_route_upgrade_rebuilds_legacy_unique_boundary(tmp_path):
+    legacy_engine = create_engine(f"sqlite:///{tmp_path / 'legacy-stages.db'}")
+    with legacy_engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE report_generation_stages (
+                id TEXT PRIMARY KEY, operation_key TEXT NOT NULL,
+                task_id TEXT NOT NULL, plan_version INTEGER NOT NULL,
+                artifact_source_fingerprint TEXT NOT NULL,
+                stage_name TEXT NOT NULL, section_key TEXT NOT NULL,
+                input_fingerprint TEXT NOT NULL, prompt_version TEXT NOT NULL,
+                model_profile_id TEXT NOT NULL, status TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL, structured_output JSON,
+                output_fingerprint TEXT, error_summary TEXT,
+                created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+                UNIQUE (
+                    task_id, plan_version, artifact_source_fingerprint,
+                    stage_name, section_key, input_fingerprint,
+                    prompt_version, model_profile_id
+                )
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            """
+            INSERT INTO report_generation_stages VALUES (
+                'old', 'op-old', 't1', 1, 'artifact', 'outline', '',
+                'input', 'prompt', 'profile', 'completed', 1, NULL, NULL,
+                NULL, '2026-01-01', '2026-01-01'
+            )
+            """
+        )
+
+    upgrade_sqlite_report_generation_stage_route(legacy_engine)
+    upgrade_sqlite_report_generation_stage_route(legacy_engine)
+
+    with legacy_engine.begin() as connection:
+        restored_route = connection.exec_driver_sql(
+            "SELECT logical_route FROM report_generation_stages WHERE id = 'old'"
+        ).scalar_one()
+        connection.exec_driver_sql(
+            """
+            INSERT INTO report_generation_stages (
+                id, operation_key, task_id, plan_version,
+                artifact_source_fingerprint, stage_name, section_key,
+                input_fingerprint, prompt_version, logical_route,
+                model_profile_id, status, attempt_number, created_at, updated_at
+            ) VALUES (
+                'new', 'op-new', 't1', 1, 'artifact', 'outline', '',
+                'input', 'prompt', 'report_outline', 'profile', 'running', 1,
+                '2026-01-01', '2026-01-01'
+            )
+            """
+        )
+
+    assert restored_route == "legacy"
 
 
 def test_snapshot_output_language_survives_repository_restart(tmp_path):

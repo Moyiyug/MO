@@ -26,6 +26,7 @@ def _stage(
     operation_key: str = "operation-1",
     input_fingerprint: str = "sha256:section-input-v1",
     prompt_version: str = "narrative-v1",
+    logical_route: str = "report_section",
 ) -> ReportGenerationStageResult:
     return ReportGenerationStageResult(
         id=id,
@@ -37,6 +38,7 @@ def _stage(
         section_key="research_landscape",
         input_fingerprint=input_fingerprint,
         prompt_version=prompt_version,
+        logical_route=logical_route,
         model_profile_id="research-writer",
         status=ReportGenerationStageStatus.RUNNING,
         created_at=NOW,
@@ -64,6 +66,7 @@ def test_completed_stage_is_reused_by_the_full_fingerprint_boundary(engine):
             section_key=stage.section_key,
             input_fingerprint=stage.input_fingerprint,
             prompt_version=stage.prompt_version,
+            logical_route=stage.logical_route,
             model_profile_id=stage.model_profile_id,
         )
         reclaimed = repo.claim(
@@ -91,6 +94,7 @@ def test_database_rejects_a_second_row_with_the_same_full_boundary(engine):
                 section_key=duplicate.section_key,
                 input_fingerprint=duplicate.input_fingerprint,
                 prompt_version=duplicate.prompt_version,
+                logical_route=duplicate.logical_route,
                 model_profile_id=duplicate.model_profile_id,
                 status=duplicate.status.value,
                 attempt_number=duplicate.attempt_number,
@@ -148,12 +152,20 @@ def test_changed_prompt_or_section_input_fingerprint_creates_distinct_stage(engi
                 prompt_version="narrative-v2",
             )
         )
+        changed_route = repo.claim(
+            _stage(
+                id="stage-4",
+                operation_key="operation-4",
+                logical_route="report_section_v2",
+            )
+        )
         session.commit()
 
-    assert {first.id, changed_input.id, changed_prompt.id} == {
+    assert {first.id, changed_input.id, changed_prompt.id, changed_route.id} == {
         "stage-1",
         "stage-2",
         "stage-3",
+        "stage-4",
     }
 
 

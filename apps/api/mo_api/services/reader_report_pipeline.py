@@ -16,7 +16,7 @@ from sqlmodel import Session
 
 from ..adapters.model_gateway import gateway as model_gateway_module
 from ..adapters.model_gateway.gateway import ModelGateway
-from ..models.enums import OutputLanguage, TaskStatus
+from ..models.enums import OutputLanguage
 from ..models.reader_report import (
     GlobalEditResult,
     GroundingReview,
@@ -54,7 +54,11 @@ from .reader_report_llm import (
 from .reader_report_outline import ReaderReportOutlineFinalizer
 from .reader_report_prompts import ReaderReportPromptLoader
 from .reader_report_renderer import ReaderReadyReportRenderer
-from .reader_report_validation import ReaderReportValidator
+from .reader_report_validation import (
+    ReaderReportValidator,
+    narrative_report_fingerprint,
+)
+from .artifact_validation import ValidationIssue
 from .report_context import ReportContext, source_fingerprint
 from .research_quality import ReportQualityGate
 
@@ -82,6 +86,7 @@ _PROMPT_ROUTES = {
     "section_grounding_regeneration": ("section", "report_section"),
     "section_pedagogy_regeneration": ("section", "report_section"),
     "grounding_review": ("grounding", "report_grounding"),
+    "grounding_review_post_edit": ("grounding", "report_grounding"),
     "pedagogy_review": ("pedagogy", "report_pedagogy"),
     "constrained_editor": ("editor", "report_editor"),
 }
@@ -145,8 +150,20 @@ class DefaultReaderReportStages:
             paid=True,
         )
 
-    async def plan_outline(self, context, artifact_summaries):
-        return await self._outline.plan(context, artifact_summaries)
+    async def plan_outline(
+        self,
+        context,
+        artifact_summaries,
+        *,
+        attempt: int = 1,
+        retry_feedback: list[str] | None = None,
+    ):
+        return await self._outline.plan(
+            context,
+            artifact_summaries,
+            attempt=attempt,
+            retry_feedback=retry_feedback,
+        )
 
     async def write_section(self, outline, packet, *, revision=None):
         del revision
@@ -230,16 +247,11 @@ class ReaderReadyReportPipeline:
     def _preconditions(self, task_id: str) -> None:
         if task_id != self.context.task.task_id:
             raise ReaderReportPipelineError("Reader-ready task context does not match")
-        approved_workflow_states = {
-            TaskStatus.EXECUTING,
-            TaskStatus.REPORT_DRAFT,
-            TaskStatus.REVIEW_REQUIRED,
-            TaskStatus.DONE,
-        }
-        if (
-            not self.context.plan_approved
-            and self.context.task.status not in approved_workflow_states
-        ):
+        if self.context.plan_version is None:
+            raise ReaderReportPipelineError(
+                "Reader-ready generation requires a versioned approved plan"
+            )
+        if not self.context.plan_approved:
             raise ReaderReportPipelineError(
                 "Reader-ready generation requires approved PlanMode state"
             )
@@ -294,6 +306,7 @@ class ReaderReadyReportPipeline:
             section_key=section_key,
             input_fingerprint=input_fingerprint,
             prompt_version=identity.prompt_version,
+            logical_route=identity.logical_route,
             model_profile_id=identity.model_profile_id,
             status=ReportGenerationStageStatus.RUNNING,
             created_at=now,
@@ -311,7 +324,9 @@ class ReaderReadyReportPipeline:
         dump: Callable[[_T], dict[str, object]] | None = None,
     ) -> _T:
         identity = self.stages.identity(stage_name)
-        input_fingerprint = _fingerprint(inputs)
+        input_fingerprint = _fingerprint(
+            {"logical_route": identity.logical_route, "inputs": inputs}
+        )
         lookup = {
             "task_id": self.context.task.task_id,
             "plan_version": self._plan_version,
@@ -320,6 +335,7 @@ class ReaderReadyReportPipeline:
             "section_key": section_key,
             "input_fingerprint": input_fingerprint,
             "prompt_version": identity.prompt_version,
+            "logical_route": identity.logical_route,
             "model_profile_id": identity.model_profile_id,
         }
         reusable = self.stage_repo.find_reusable(**lookup)
@@ -420,6 +436,27 @@ class ReaderReadyReportPipeline:
         candidates: list[ReaderReportOutline] = []
         feedback: list[str] = []
         for attempt in (1, 2):
+            def call_outline(
+                *,
+                attempt: int = attempt,
+                feedback: list[str] = feedback,
+            ):
+                method = self.stages.plan_outline
+                parameters = inspect.signature(method).parameters.values()
+                supports_kwargs = any(
+                    parameter.kind is inspect.Parameter.VAR_KEYWORD
+                    for parameter in parameters
+                )
+                names = {parameter.name for parameter in parameters}
+                if supports_kwargs or {"attempt", "retry_feedback"} & names:
+                    kwargs: dict[str, object] = {}
+                    if supports_kwargs or "attempt" in names:
+                        kwargs["attempt"] = attempt
+                    if supports_kwargs or "retry_feedback" in names:
+                        kwargs["retry_feedback"] = list(feedback)
+                    return method(self.context, artifact_summaries, **kwargs)
+                return method(self.context, artifact_summaries)
+
             candidate = await self._stage(
                 stage_name="outline_candidate",
                 section_key=None,
@@ -429,9 +466,7 @@ class ReaderReadyReportPipeline:
                     "attempt": attempt,
                     "feedback": feedback,
                 },
-                call=lambda: self.stages.plan_outline(
-                    self.context, artifact_summaries
-                ),
+                call=call_outline,
                 load=ReaderReportOutline.model_validate,
             )
             candidates.append(candidate)
@@ -441,6 +476,8 @@ class ReaderReadyReportPipeline:
                 inputs={
                     "candidate": candidate.model_dump(mode="json"),
                     "context_fingerprint": self.context.source_fingerprint(),
+                    "attempt": attempt,
+                    "retry_feedback": feedback,
                 },
                 call=lambda candidate=candidate: self.outline_finalizer.finalize(
                     candidate, self.context, artifacts=self.artifacts
@@ -540,21 +577,35 @@ class ReaderReadyReportPipeline:
         self,
         drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
+        *,
+        review_stage: str = "pre_edit",
+        allowed_resolution_fingerprints: Sequence[str] = (),
     ) -> GroundingReview:
         payload = {
-            "review_stage": "pre_edit",
+            "review_stage": review_stage,
             "drafts": [
                 drafts[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
             ],
             "packets": [
                 packets[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
             ],
-            "section_output_fingerprints": {
-                key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
-            },
+            "draft_fingerprint": narrative_report_fingerprint(
+                [drafts[key] for key in CANONICAL_SECTION_KEYS]
+            ),
+            "allowed_resolution_fingerprints": list(
+                allowed_resolution_fingerprints
+            ),
         }
+        if review_stage == "pre_edit":
+            payload["section_output_fingerprints"] = {
+                key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
+            }
         return await self._stage(
-            stage_name="grounding_review",
+            stage_name=(
+                "grounding_review"
+                if review_stage == "pre_edit"
+                else "grounding_review_post_edit"
+            ),
             section_key=None,
             inputs=payload,
             call=lambda: self.stages.review_grounding(payload),
@@ -589,6 +640,7 @@ class ReaderReadyReportPipeline:
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
         drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
         reviews: Sequence[GroundingReview | PedagogyReview],
+        validation_issues: Sequence[ValidationIssue],
     ) -> ReportSnapshot:
         identity = self.stages.identity("append_snapshot")
         inputs = {
@@ -599,8 +651,13 @@ class ReaderReadyReportPipeline:
                 for key in CANONICAL_SECTION_KEYS
             },
             "reviews": [review.model_dump(mode="json") for review in reviews],
+            "validation_issues": [
+                issue.model_dump(mode="json") for issue in validation_issues
+            ],
         }
-        input_fingerprint = _fingerprint(inputs)
+        input_fingerprint = _fingerprint(
+            {"logical_route": identity.logical_route, "inputs": inputs}
+        )
         lookup = {
             "task_id": task_id,
             "plan_version": self._plan_version,
@@ -609,15 +666,14 @@ class ReaderReadyReportPipeline:
             "section_key": None,
             "input_fingerprint": input_fingerprint,
             "prompt_version": identity.prompt_version,
+            "logical_route": identity.logical_route,
             "model_profile_id": identity.model_profile_id,
         }
         reusable = self.stage_repo.find_reusable(**lookup)
         if reusable and reusable.structured_output:
-            snapshot_id = reusable.structured_output.get("snapshot_id")
-            if isinstance(snapshot_id, str):
-                snapshot = ReportSnapshotRepository(self.session).get_by_id(snapshot_id)
-                if snapshot is not None:
-                    return snapshot
+            snapshot = self._completed_snapshot(reusable)
+            if snapshot is not None:
+                return snapshot
         stage = self._new_stage(
             stage_name="append_snapshot",
             section_key=None,
@@ -625,7 +681,14 @@ class ReaderReadyReportPipeline:
             identity=identity,
         )
         try:
-            self.stage_repo.claim(stage)
+            claimed = self.stage_repo.claim(stage)
+            if claimed.id != stage.id:
+                snapshot = self._completed_snapshot(claimed)
+                if snapshot is None:
+                    raise ReaderReportPipelineError(
+                        "Reader-ready snapshot append requires review"
+                    )
+                return snapshot
             self.session.commit()
         except ReportGenerationStageAmbiguous as exc:
             self.session.rollback()
@@ -672,6 +735,7 @@ class ReaderReadyReportPipeline:
                 evidence_items=self.context.evidence_items,
                 snapshot=snapshot,
                 output_language=self.context.task.output_language.value,
+                reader_validation_issues=list(validation_issues),
             )
             snapshot = snapshot.model_copy(
                 update={
@@ -709,6 +773,31 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(
                 "Reader-ready snapshot stage requires review"
             ) from exc
+
+    def _completed_snapshot(
+        self,
+        stage: ReportGenerationStageResult,
+    ) -> ReportSnapshot | None:
+        if (
+            stage.status is not ReportGenerationStageStatus.COMPLETED
+            or stage.structured_output is None
+        ):
+            return None
+        snapshot_id = stage.structured_output.get("snapshot_id")
+        if not isinstance(snapshot_id, str):
+            return None
+        snapshot = ReportSnapshotRepository(self.session).get_by_id(snapshot_id)
+        if snapshot is None:
+            return None
+        evaluation = ReportQualityEvaluationRepository(
+            self.session
+        ).get_for_snapshot(snapshot_id)
+        if (
+            evaluation is None
+            or snapshot.quality_evaluation_id != evaluation.id
+        ):
+            return None
+        return snapshot
 
     async def generate(self, task_id: str) -> ReportSnapshot:
         self._preconditions(task_id)
@@ -779,7 +868,21 @@ class ReaderReadyReportPipeline:
                 "Reader-ready editor omitted a required section"
             )
 
-        reviews: list[GroundingReview | PedagogyReview] = [grounding, pedagogy]
+        post_grounding = await self._review_grounding(
+            edited,
+            packets,
+            review_stage="post_edit",
+            allowed_resolution_fingerprints=[
+                issue.issue_fingerprint
+                for issue in grounding.issues
+                if issue.issue_fingerprint is not None
+            ],
+        )
+        reviews: list[GroundingReview | PedagogyReview] = [
+            grounding,
+            pedagogy,
+            post_grounding,
+        ]
         validation_inputs = {
             "outline": outline.model_dump(mode="json"),
             "packets": {
@@ -822,7 +925,10 @@ class ReaderReadyReportPipeline:
                 ]
             },
         )
-        if any(issue.get("blocking", True) for issue in issues):
+        validation_issues = [
+            ValidationIssue.model_validate(issue) for issue in issues
+        ]
+        if any(issue.blocking for issue in validation_issues):
             raise ReaderReportPipelineError(
                 "Reader-ready deterministic validation is blocked"
             )
@@ -832,4 +938,5 @@ class ReaderReadyReportPipeline:
             packets=packets,
             drafts=edited,
             reviews=reviews,
+            validation_issues=validation_issues,
         )

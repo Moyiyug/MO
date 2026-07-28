@@ -37,6 +37,7 @@ class ReportGenerationStageResult(BaseModel):
     section_key: CanonicalSectionKey | None = None
     input_fingerprint: str
     prompt_version: str
+    logical_route: str
     model_profile_id: str
     status: ReportGenerationStageStatus
     attempt_number: int = Field(default=1, ge=1)
