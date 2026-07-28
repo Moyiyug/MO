@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..models.report_v3 import RevisionDirective
+
 
 PROMPT_NAMES = ("outline", "section", "grounding", "pedagogy", "editor")
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
@@ -112,11 +114,20 @@ def build_outline_messages(
     )
 
 
-def build_section_messages(outline: Any, packet: Any) -> PromptRequest:
+def build_section_messages(
+    outline: Any,
+    packet: Any,
+    *,
+    revision_request: RevisionDirective | None = None,
+) -> PromptRequest:
     return _request(
         "section",
         "report_section",
-        {"outline": outline, "section_evidence_packet": packet},
+        {
+            "outline": outline,
+            "section_evidence_packet": packet,
+            "revision_request": revision_request,
+        },
     )
 
 

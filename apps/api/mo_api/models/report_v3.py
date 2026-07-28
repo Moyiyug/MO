@@ -41,6 +41,15 @@ FeedbackCategory: TypeAlias = Literal[
     "repetition",
     "evidence_boundary",
 ]
+RevisionFeedbackCategory: TypeAlias = FeedbackCategory | Literal["unspecified"]
+
+
+class RevisionDirective(BaseModel):
+    """Bounded user revision data for one canonical narrative section."""
+
+    target_section: CanonicalSectionKey
+    feedback_category: RevisionFeedbackCategory = "unspecified"
+    feedback: str = Field(min_length=1, max_length=4000)
 
 
 class ReportSnapshotStatus(str, Enum):

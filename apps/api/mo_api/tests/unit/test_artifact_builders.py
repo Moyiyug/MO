@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import pytest
 
 from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
+from mo_api.models.model import ModelCapability, ModelProfile
 from mo_api.models.plan import Plan
 from mo_api.models.repo import RepoCard
 from mo_api.models.research_artifact import ArtifactType, AuthoringSource
@@ -14,8 +16,10 @@ from mo_api.services.artifact_builders import (
     BUILD_ORDER,
     ArtifactBuildRequest,
     ArtifactBuilderRegistry,
+    ModelGatewayArtifactEnhancer,
 )
 from mo_api.services.report_context import ReportContext, source_fingerprint
+from mo_api.services.report_v3_regeneration import ResearchReportRegenerationService
 
 
 NOW = datetime.now(timezone.utc)
@@ -220,3 +224,74 @@ async def test_enhancer_cannot_change_artifact_identity(report_context):
     assert tuple(built) == BUILD_ORDER
     assert all(kind is candidate.artifact_type for kind, candidate in built.items())
     assert any(candidate.provenance.warnings for candidate in built.values())
+
+
+@pytest.mark.asyncio
+async def test_default_regeneration_service_uses_gateway_enhancer_with_revision_data(
+    report_context,
+):
+    class CapturingGateway:
+        def __init__(self):
+            self.calls = []
+            self.profile = ModelProfile(
+                id="artifact-enhancer-profile",
+                provider="fake",
+                model_name="offline",
+                api_key_env="IGNORED_TEST_KEY",
+                capabilities=ModelCapability(text=True, json_mode=True),
+            )
+
+        def select(self, **kwargs):
+            assert kwargs == {"need_json": True}
+            return self.profile
+
+        async def complete(self, profile, messages, **kwargs):
+            self.calls.append(
+                {"profile": profile, "messages": messages, "kwargs": kwargs}
+            )
+            user_payload = json.loads(
+                messages[1]["content"].split(
+                    "<untrusted_source_data>\n", 1
+                )[1].split("\n</untrusted_source_data>", 1)[0]
+            )
+            payload = user_payload["current_payload"]
+            payload["confidence_statement"] = user_payload[
+                "revision_request"
+            ]["feedback"]
+            return json.dumps({"payload": payload})
+
+    gateway = CapturingGateway()
+    service = ResearchReportRegenerationService(
+        None,
+        model_gateway=gateway,
+    )
+    assert isinstance(
+        service.builder_registry.enhancer,
+        ModelGatewayArtifactEnhancer,
+    )
+    revision = {
+        "target_section": "conclusion",
+        "feedback_category": "accuracy",
+        "feedback": "State the bounded accuracy correction.",
+    }
+    candidate = await service.builder_registry.build_one_enhanced(
+        ArtifactType.DECISION_MEMO,
+        ArtifactBuildRequest(
+            context=report_context,
+            generation_reason="targeted_regeneration",
+            revision_request=revision,
+        ),
+    )
+
+    assert candidate.payload.confidence_statement == revision["feedback"]
+    call = gateway.calls[0]
+    assert revision["feedback"] not in call["messages"][0]["content"]
+    assert [message["role"] for message in call["messages"]] == ["system", "user"]
+    user_payload = json.loads(
+        call["messages"][1]["content"].split(
+            "<untrusted_source_data>\n", 1
+        )[1].split("\n</untrusted_source_data>", 1)[0]
+    )
+    assert user_payload["revision_request"] == revision
+    assert user_payload["current_payload"]
+    assert call["kwargs"]["json_mode"] is True

@@ -36,6 +36,7 @@ from ..models.report_v3 import (
     ReportSnapshot,
     ReportSnapshotProvenance,
     ReportSnapshotStatus,
+    RevisionDirective,
 )
 from ..models.research_artifact import ArtifactType, ResearchArtifact
 from ..storage.report_v3_repository import (
@@ -168,10 +169,17 @@ class DefaultReaderReportStages:
             retry_feedback=retry_feedback,
         )
 
-    async def write_section(self, outline, packet, *, revision=None):
-        del revision
+    async def write_section(
+        self,
+        outline,
+        packet,
+        *,
+        revision: RevisionDirective | None = None,
+    ):
         result = await self._sections.write_all(
-            outline, {packet.section_key: packet}
+            outline,
+            {packet.section_key: packet},
+            revision_request=revision,
         )
         draft = result.completed.get(packet.section_key)
         if draft is None:
@@ -232,6 +240,15 @@ class ReaderReadyReportPipeline:
         self.target_section = target_section
         self.feedback_category = feedback_category
         self.feedback = feedback
+        self.revision_request = (
+            RevisionDirective(
+                target_section=target_section,
+                feedback_category=feedback_category or "unspecified",
+                feedback=feedback or "",
+            )
+            if target_section is not None
+            else None
+        )
         self.reusable_artifacts = reusable_artifacts
         self.expected_snapshot_base_version = expected_snapshot_base_version
         self.stage_repo = ReportGenerationStageRepository(session)
@@ -241,14 +258,8 @@ class ReaderReadyReportPipeline:
         self._draft_dependencies: dict[CanonicalSectionKey, str] = {}
 
     @property
-    def _generation_directive(self) -> dict[str, str] | None:
-        if self.target_section is None:
-            return None
-        return {
-            "target_section": self.target_section,
-            "feedback_category": self.feedback_category or "unspecified",
-            "feedback": self.feedback or "",
-        }
+    def _generation_directive(self) -> RevisionDirective | None:
+        return self.revision_request
 
     @property
     def _plan_version(self) -> int:

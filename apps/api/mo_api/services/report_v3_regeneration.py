@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pydantic import ValidationError
 from sqlmodel import Session
 
+from ..adapters.model_gateway import gateway as model_gateway_module
+from ..adapters.model_gateway.gateway import ModelGateway
 from ..models.report_v3 import (
     FeedbackCategory,
     RegenerationResult,
@@ -18,6 +20,7 @@ from ..models.report_v3 import (
     ReportSnapshot,
     ReportSnapshotSummary,
     ReportSnapshotStatus,
+    RevisionDirective,
 )
 from ..models.research_artifact import ArtifactType, AuthoringSource
 from ..models.research_generation import GenerationOperationStatus, ResearchGenerationOperation
@@ -35,7 +38,13 @@ from ..storage.research_artifact_repository import (
     ArtifactVersionConflict,
     ResearchArtifactRepository,
 )
-from .artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry, BUILD_ORDER
+from .artifact_builders import (
+    ArtifactBuildRequest,
+    ArtifactBuilderRegistry,
+    ArtifactModelEnhancer,
+    BUILD_ORDER,
+    ModelGatewayArtifactEnhancer,
+)
 from .reader_report_pipeline import ReaderReadyReportPipeline
 from .report_context import ReportContextService, source_fingerprint
 from .report_v3_renderer import ReportNarrativeRenderer, SECTION_ARTIFACT_OWNER
@@ -76,34 +85,38 @@ _ERROR_NEXT_ACTIONS = {
 }
 
 
-_ROOT_CHANGE_ACTION_RE = re.compile(
-    r"\b(?:change|redefine|replace|alter|revise|modify|update|expand|"
-    r"narrow|remove|add)\b|(?:修改|更改|重新定义|重定义|替换|调整|扩大|"
-    r"缩小|删除|增加)"
+_ROOT_MUTATION_PHRASE_RE = re.compile(
+    r"\b(?:change|changing|redefine|redefining|replace|replacing|alter|altering|"
+    r"revise|revising|modify|modifying|update|updating|expand|expanding|narrow|"
+    r"narrowing|remove|removing|add|adding)\s+(?:the\s+)?(?:current\s+|"
+    r"approved\s+)?(?:research\s+question|research\s+scope|scope|source\s+set|"
+    r"research\s+sources?|research\s+data\s+sources?|data\s+sources?|"
+    r"root\s+constraints?|research\s+constraints?)\b|"
+    r"(?:修改|更新|重新界定|重新定义|重定义|更改|替换|调整|扩大|缩小|删除|"
+    r"增加|添加)(?:当前|现有|已批准|该|本|的)*(?:研究问题|研究范围|范围|"
+    r"来源集合|研究来源|研究数据源|数据源|根约束|研究约束)"
 )
-_ROOT_RESEARCH_OBJECT_RE = re.compile(
-    r"\b(?:research question|research scope|scope|source set|research sources|"
-    r"data sources?|sources?|root constraints?|research constraints?)\b|"
-    r"(?:研究问题|研究范围|范围|来源集合|研究来源|数据源|来源|根约束|研究约束)"
+_CLAUSE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
+_LOCAL_ENGLISH_NEGATION_RE = re.compile(
+    r"(?:\bdo\s+not|\bdon't|\bnever|\bwithout)\s*$"
 )
-_NEGATED_ROOT_CHANGE_RE = re.compile(
-    r"\b(?:do not|don't|without)\s+(?:changing|change|redefining|redefine|"
-    r"modifying|modify|updating|update)\b|"
-    r"(?:不修改|不更改|不调整|无需修改|无需更改|保持[^。；;]*(?:范围|研究问题|来源|约束))"
-)
+_LOCAL_CHINESE_NEGATION_RE = re.compile(r"(?:不要|无需|不|别)\s*$")
 _NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
     {"depth", "structure", "examples", "repetition"}
 )
 
 
 def _changes_root_research_input(feedback: str) -> bool:
-    normalized = feedback.lower()
-    if _NEGATED_ROOT_CHANGE_RE.search(normalized):
-        return False
-    return bool(
-        _ROOT_CHANGE_ACTION_RE.search(normalized)
-        and _ROOT_RESEARCH_OBJECT_RE.search(normalized)
-    )
+    for clause in _CLAUSE_SPLIT_RE.split(feedback.lower()):
+        for match in _ROOT_MUTATION_PHRASE_RE.finditer(clause):
+            prefix = clause[: match.start()]
+            if (
+                _LOCAL_ENGLISH_NEGATION_RE.search(prefix)
+                or _LOCAL_CHINESE_NEGATION_RE.search(prefix)
+            ):
+                continue
+            return True
+    return False
 
 
 class ResearchReportRegenerationService:
@@ -112,13 +125,23 @@ class ResearchReportRegenerationService:
         session: Session,
         *,
         builder_registry=None,
+        model_gateway: ModelGateway | None = None,
+        artifact_enhancer: ArtifactModelEnhancer | None = None,
         renderer: ReportNarrativeRenderer | None = None,
         quality_gate: ReportQualityGate | None = None,
         reader_pipeline_factory=None,
         owner_id: str | None = None,
     ) -> None:
         self.session = session
-        self.builder_registry = builder_registry or ArtifactBuilderRegistry.deterministic()
+        if builder_registry is not None:
+            self.builder_registry = builder_registry
+        else:
+            enhancer = artifact_enhancer or ModelGatewayArtifactEnhancer(
+                model_gateway or model_gateway_module.get_model_gateway()
+            )
+            self.builder_registry = ArtifactBuilderRegistry.deterministic(
+                enhancer=enhancer
+            )
         self.renderer = renderer or ReportNarrativeRenderer()
         self.quality_gate = quality_gate or ReportQualityGate("deterministic-v1")
         self.reader_pipeline_factory = (
@@ -439,9 +462,19 @@ class ResearchReportRegenerationService:
         try:
             artifact_repo = ResearchArtifactRepository(self.session)
             reusable_artifacts = artifact_repo.list_latest_set(task_id)
+            revision_request = (
+                RevisionDirective(
+                    target_section=target_key,
+                    feedback_category=request.feedback_category or "unspecified",
+                    feedback=request.feedback,
+                )
+                if target_kind == "section"
+                else None
+            )
             build_request = ArtifactBuildRequest(
                 context=context,
-                generation_reason=f"targeted_regeneration:{request.feedback}",
+                generation_reason="targeted_regeneration",
+                revision_request=revision_request,
             )
             if not target_types:
                 candidates = {}

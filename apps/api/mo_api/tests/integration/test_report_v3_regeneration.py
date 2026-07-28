@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import mo_api.models.report_v3 as report_v3_models
 import pytest
 import pytest_asyncio
 from sqlmodel import Session
@@ -96,6 +97,29 @@ def test_regeneration_feedback_category_is_typed_and_optional():
             feedback="Guess the route.",
             feedback_category="style",
             idempotency_key="typed-feedback-3",
+        )
+
+
+def test_revision_directive_is_typed_and_uses_request_feedback_bounds():
+    assert hasattr(report_v3_models, "RevisionDirective")
+    directive_type = report_v3_models.RevisionDirective
+
+    directive = directive_type(
+        target_section="conclusion",
+        feedback_category="accuracy",
+        feedback="Correct the supported conclusion.",
+    )
+
+    assert directive.model_dump(mode="json") == {
+        "target_section": "conclusion",
+        "feedback_category": "accuracy",
+        "feedback": "Correct the supported conclusion.",
+    }
+    with pytest.raises(ValidationError):
+        directive_type(
+            target_section="conclusion",
+            feedback_category="accuracy",
+            feedback="x" * 4001,
         )
 
 
@@ -311,6 +335,39 @@ async def test_chinese_root_change_intent_requires_full_regeneration(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("feedback", "idempotency_key"),
+    [
+        ("Update the research scope.", "root-update-scope-en-0001"),
+        ("Redefine the research question.", "root-redefine-question-en-0001"),
+        ("Add research data sources.", "root-add-data-sources-en-0001"),
+        ("更新研究范围。", "root-update-scope-zh-0001"),
+        ("重新界定研究问题。", "root-redefine-question-zh-0001"),
+        ("添加研究数据源。", "root-add-data-sources-zh-0001"),
+        (
+            "Do not change citations; change research scope.",
+            "root-local-negation-mixed-0001",
+        ),
+        ("不要修改引用；更新研究范围。", "root-local-negation-zh-0001"),
+    ],
+)
+async def test_clause_local_root_mutations_require_full_regeneration(
+    client, seeded_v3_task, feedback, idempotency_key,
+):
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={
+            "base_version": 1,
+            "feedback": feedback,
+            "idempotency_key": idempotency_key,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "feedback,idempotency_key",
     [
         ("Clarify the scope limitations.", "ordinary-scope-en-0001"),
@@ -322,6 +379,16 @@ async def test_chinese_root_change_intent_requires_full_regeneration(
         ("解释研究范围的限制。", "ordinary-scope-zh-0001"),
         ("比较引用来源并说明方法局限。", "ordinary-source-zh-0001"),
         ("修改方法局限与约束说明。", "ordinary-method-zh-0001"),
+        (
+            "Update the conclusion to clarify research scope limitations.",
+            "ordinary-update-conclusion-en-0001",
+        ),
+        (
+            "Do not change the research scope; clarify its limitations.",
+            "ordinary-local-negation-en-0001",
+        ),
+        ("更新结论以澄清研究范围限制。", "ordinary-update-conclusion-zh-0001"),
+        ("不要修改研究范围；说明其限制。", "ordinary-local-negation-zh-0001"),
     ],
 )
 async def test_ordinary_root_terms_do_not_force_full_regeneration(

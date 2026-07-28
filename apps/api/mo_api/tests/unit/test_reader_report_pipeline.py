@@ -446,6 +446,65 @@ async def test_narrative_feedback_reuses_unchanged_sections_and_reruns_global_st
 
 
 @pytest.mark.asyncio
+async def test_different_feedback_changes_section_stage_identity_and_draft(engine):
+    class FeedbackAwareStages(FakeStages):
+        async def write_section(self, outline, packet, *, revision=None):
+            key = packet.section_key
+            self._called(f"section:{key}")
+            feedback = revision.feedback if revision else ""
+            return _draft(key, revision=feedback)
+
+    stages = FeedbackAwareStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        first = await _pipeline(session, stages).generate("t1")
+        context = ReportContextService(session).build("t1")
+        artifacts = ResearchArtifactRepository(session).list_latest_set("t1")
+        second = await ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:feedback-a",
+            stages=stages,
+            validator=_PassValidator(),
+            target_section="conclusion",
+            feedback_category="depth",
+            feedback="Explain mechanism A.",
+            expected_snapshot_base_version=first.version,
+        ).generate("t1")
+        third = await ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:feedback-b",
+            stages=stages,
+            validator=_PassValidator(),
+            target_section="conclusion",
+            feedback_category="depth",
+            feedback="Explain mechanism B.",
+            expected_snapshot_base_version=second.version,
+        ).generate("t1")
+
+        rows = session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.stage_name == "section_write",
+                ReportGenerationStageTable.section_key == "conclusion",
+            )
+        ).all()
+
+    assert len({row.input_fingerprint for row in rows}) == 3
+    second_conclusion = next(
+        section for section in second.sections if section.key == "conclusion"
+    )
+    third_conclusion = next(
+        section for section in third.sections if section.key == "conclusion"
+    )
+    assert "Explain mechanism A" in second_conclusion.markdown
+    assert "Explain mechanism B" in third_conclusion.markdown
+    assert second_conclusion.markdown != third_conclusion.markdown
+
+
+@pytest.mark.asyncio
 async def test_narrative_snapshot_append_enforces_expected_base_version(engine):
     stages = FakeStages()
     with Session(engine) as session:

@@ -23,7 +23,11 @@ from ..models.reader_report import (
     ReaderReportOutline,
     SectionEvidencePacket,
 )
-from ..models.report_v3 import CANONICAL_SECTION_KEYS, CanonicalSectionKey
+from ..models.report_v3 import (
+    CANONICAL_SECTION_KEYS,
+    CanonicalSectionKey,
+    RevisionDirective,
+)
 from ..models.research_generation import sanitize_generation_error_summary
 from .reader_report_prompts import (
     PromptRequest,
@@ -382,7 +386,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         self,
         outline: ReaderReportOutline,
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
+        *,
+        revision_request: RevisionDirective | dict[str, object] | None = None,
     ) -> SectionWriteBatchResult:
+        revision = (
+            RevisionDirective.model_validate(revision_request)
+            if revision_request is not None
+            else None
+        )
         semaphore = asyncio.Semaphore(self._max_concurrency)
 
         async def write_one(
@@ -392,7 +403,16 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             try:
                 profile = self._resolve_profile("report_section")
                 request = self._build_request(
-                    lambda: build_section_messages(outline, packet),
+                    lambda: build_section_messages(
+                        outline,
+                        packet,
+                        revision_request=(
+                            revision
+                            if revision is not None
+                            and revision.target_section == key
+                            else None
+                        ),
+                    ),
                     prompt_name="section",
                 )
                 async with semaphore:
