@@ -126,3 +126,69 @@ def test_live_failure_artifact_has_only_allowlisted_code_not_exception_text(tmp_
     )
 
     assert secret not in paths["snapshot_summary"].read_text(encoding="utf-8")
+
+
+def test_live_failure_artifact_allows_only_sorted_outline_finalization_codes(tmp_path):
+    secret = "candidate text api_key=top-secret"
+    paths = write_live_acceptance_artifacts(
+        tmp_path / "live-deepseek",
+        call_summary={
+            "route_profile_call_counts": [],
+            "total_calls": 0,
+            "http_max_retries": 0,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": 24,
+            "phase_call_deltas": {},
+            "phase_route_deltas": {},
+        },
+        snapshot_summary={
+            "error": {"code": "OUTLINE_FINALIZATION", "stage": "outline_candidate"},
+            "outline_finalization_attempts": [
+                {
+                    "attempt": 1,
+                    "blocking_issue_codes": [
+                        "OUTLINE_LANGUAGE_MISMATCH",
+                        "REQUIRED_CLAIM_MISSING",
+                    ],
+                }
+            ],
+        },
+        report_before="",
+        report_after="",
+        acceptance_note="Stopped after first failure.",
+    )
+
+    summary = json.loads(paths["snapshot_summary"].read_text(encoding="utf-8"))
+    assert summary["outline_finalization_attempts"] == [
+        {
+            "attempt": 1,
+            "blocking_issue_codes": [
+                "OUTLINE_LANGUAGE_MISMATCH",
+                "REQUIRED_CLAIM_MISSING",
+            ],
+        }
+    ]
+    assert secret not in paths["snapshot_summary"].read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="outline finalization"):
+        write_live_acceptance_artifacts(
+            tmp_path / "invalid-live-deepseek",
+            call_summary={
+                "route_profile_call_counts": [],
+                "total_calls": 0,
+                "http_max_retries": 0,
+                "counts_are_logical_calls": True,
+                "logical_call_budget": 24,
+                "phase_call_deltas": {},
+                "phase_route_deltas": {},
+            },
+            snapshot_summary={
+                "error": {"code": "OUTLINE_FINALIZATION", "stage": "outline_candidate"},
+                "outline_finalization_attempts": [
+                    {"attempt": 1, "blocking_issue_codes": [secret]}
+                ],
+            },
+            report_before="",
+            report_after="",
+            acceptance_note="Stopped after first failure.",
+        )

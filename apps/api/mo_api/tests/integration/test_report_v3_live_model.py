@@ -23,6 +23,7 @@ from mo_api.models.repo import RepoCard
 from mo_api.models.reader_report import (
     GlobalEditResult,
     NarrativeSectionDraft,
+    ReaderReportOutline,
     SectionEvidencePacket,
 )
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, RegenerateSectionRequest
@@ -32,6 +33,7 @@ from mo_api.services.reader_report_pipeline import (
     DefaultReaderReportStages,
     ReaderReadyReportPipeline,
 )
+from mo_api.services.reader_report_outline import ReaderReportOutlineFinalizer
 from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_v3_regeneration import ResearchReportRegenerationService
 from mo_api.storage.report_v3_repository import (
@@ -123,6 +125,7 @@ class _CountingReaderReportStages:
         self._gateway = gateway
         self.last_stage = "setup"
         self.failure_code: str | None = None
+        self.outline_candidates: dict[int, ReaderReportOutline] = {}
 
     def identity(self, stage_name: str):
         return self._delegate.identity(stage_name)
@@ -139,7 +142,13 @@ class _CountingReaderReportStages:
             self._gateway.current_route = None
 
     async def plan_outline(self, *args, **kwargs):
-        return await self._call("outline_candidate", self._delegate.plan_outline, *args, **kwargs)
+        candidate = await self._call(
+            "outline_candidate", self._delegate.plan_outline, *args, **kwargs
+        )
+        attempt = kwargs.get("attempt", len(self.outline_candidates) + 1)
+        if isinstance(candidate, ReaderReportOutline) and isinstance(attempt, int):
+            self.outline_candidates[attempt] = candidate
+        return candidate
 
     async def write_section(self, *args, **kwargs):
         return await self._call("section_write", self._delegate.write_section, *args, **kwargs)
@@ -372,6 +381,9 @@ def _write_failure_artifacts(
     gateway: _CountingModelGateway | None,
     stages: _CountingReaderReportStages | None,
     exc: Exception,
+    *,
+    context=None,
+    artifacts=None,
 ) -> None:
     retry_limit = gateway._delegate.max_retries if gateway is not None else 0
     failure_code = (
@@ -379,6 +391,22 @@ def _write_failure_artifacts(
         if stages is not None and stages.failure_code is not None
         else classify_live_failure(exc)
     )
+    snapshot_summary: dict[str, object] = {
+        "error": {
+            "code": failure_code,
+            "stage": stages.last_stage if stages is not None else "setup",
+        }
+    }
+    if stages is not None and context is not None and artifacts is not None:
+        snapshot_summary["outline_finalization_attempts"] = [
+            {
+                "attempt": attempt,
+                "blocking_issue_codes": ReaderReportOutlineFinalizer()
+                .finalize(candidate, context, artifacts=artifacts)
+                .blocking_issue_codes,
+            }
+            for attempt, candidate in sorted(stages.outline_candidates.items())
+        ]
     write_live_acceptance_artifacts(
         _LIVE_ARTIFACT_DIR,
         call_summary={
@@ -402,12 +430,7 @@ def _write_failure_artifacts(
                 for phase in (gateway.phase_calls if gateway else [])
             },
         },
-        snapshot_summary={
-            "error": {
-                "code": failure_code,
-                "stage": stages.last_stage if stages is not None else "setup",
-            }
-        },
+        snapshot_summary=snapshot_summary,
         report_before="",
         report_after="",
         acceptance_note="Live acceptance stopped after the first failure; no automatic retry was attempted.",
@@ -423,6 +446,8 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
     stages: _CountingReaderReportStages | None = None
     before_snapshot = None
     after_snapshot = None
+    context = None
+    artifacts = None
     try:
         if os.getenv("MODEL_CALL_MAX_RETRIES") != "0":
             raise _LiveLogicalCallBudgetExceeded(
@@ -616,7 +641,13 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                 assert 13 <= gateway.phase_calls["full"] <= 14
             assert all(profile_id == configured_profile_id for _, profile_id in gateway.calls)
     except Exception as exc:
-        _write_failure_artifacts(gateway, stages, exc)
+        _write_failure_artifacts(
+            gateway,
+            stages,
+            exc,
+            context=context,
+            artifacts=artifacts,
+        )
         pytest.fail(
             "live reader-report acceptance stopped at "
             f"{stages.last_stage if stages is not None else 'setup'}: "

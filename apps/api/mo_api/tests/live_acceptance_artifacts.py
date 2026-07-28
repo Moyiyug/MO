@@ -26,6 +26,20 @@ _FAILURE_CODES = {
     "UNKNOWN_SAFE",
 }
 
+_OUTLINE_FINALIZATION_CODES = {
+    "CANONICAL_SECTION_ORDER_INVALID",
+    "LEARNING_OBJECTIVE_DUPLICATE",
+    "LEARNING_OBJECTIVE_UNCOVERED",
+    "CHAPTER_PURPOSE_QUESTION_DUPLICATE",
+    "CHAPTER_REQUIRED_IDEA_MISSING",
+    "OUTLINE_LANGUAGE_MISMATCH",
+    "RESEARCH_OBJECT_CONTEXT_INSUFFICIENT",
+    "RESEARCH_OBJECT_MISMATCH",
+    "REQUIRED_CLAIM_CONTEXT_MISSING",
+    "REQUIRED_CLAIM_MISSING",
+    "EVIDENCE_TOPIC_UNSUPPORTED",
+}
+
 
 def classify_live_failure(exc: Exception) -> str:
     """Collapse a live failure to an allowlisted, non-sensitive diagnostic code."""
@@ -173,8 +187,47 @@ def _validated_nested_delta_map(
     return result
 
 
+def _validated_outline_finalization_attempts(
+    value: object,
+) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        raise ValueError("unsupported outline finalization attempts")
+    attempts: list[dict[str, object]] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise ValueError("unsupported outline finalization attempt")
+        _require_exact_keys(
+            item,
+            {"attempt", "blocking_issue_codes"},
+            "outline finalization attempt",
+        )
+        attempt = item["attempt"]
+        codes = item["blocking_issue_codes"]
+        if (
+            not isinstance(attempt, int)
+            or attempt < 1
+            or not isinstance(codes, list)
+            or not all(code in _OUTLINE_FINALIZATION_CODES for code in codes)
+            or codes != sorted(set(codes))
+        ):
+            raise ValueError("unsupported outline finalization attempt values")
+        attempts.append({"attempt": attempt, "blocking_issue_codes": codes})
+    if [item["attempt"] for item in attempts] != sorted(
+        item["attempt"] for item in attempts
+    ):
+        raise ValueError("outline finalization attempts must be sorted")
+    return attempts
+
+
 def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object]:
-    if set(value) == {"error"}:
+    if "error" in value:
+        _require_exact_keys(
+            value,
+            {"error", "outline_finalization_attempts"}
+            if "outline_finalization_attempts" in value
+            else {"error"},
+            "error summary",
+        )
         error = value["error"]
         if not isinstance(error, Mapping):
             raise ValueError("unsupported error summary")
@@ -183,7 +236,16 @@ def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object
             raise ValueError("unsupported error summary code")
         if not all(isinstance(error[item], str) and error[item] for item in error):
             raise ValueError("unsupported error summary values")
-        return {"error": {"code": error["code"], "stage": error["stage"]}}
+        result: dict[str, object] = {
+            "error": {"code": error["code"], "stage": error["stage"]}
+        }
+        if "outline_finalization_attempts" in value:
+            result["outline_finalization_attempts"] = (
+                _validated_outline_finalization_attempts(
+                    value["outline_finalization_attempts"]
+                )
+            )
+        return result
 
     _require_exact_keys(
         value,
