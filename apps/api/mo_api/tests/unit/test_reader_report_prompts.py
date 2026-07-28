@@ -49,7 +49,15 @@ def test_prompt_version_is_stable_across_line_endings(tmp_path) -> None:
 
 def test_outline_prompt_enumerates_exact_canonical_sections_and_artifact_types() -> None:
     outline = ReaderReportPromptLoader().load("outline").content
+    expected_sections = (
+        '["conclusion","problem_framing","research_landscape",'
+        '"method_comparison","gaps_and_contradictions","experiment_plan",'
+        '"decision_path","limitations_and_references"]'
+    )
 
+    assert "canonical key" not in outline
+    assert "artifact type" not in outline
+    assert expected_sections in outline
     for section_key in CANONICAL_SECTION_KEYS:
         assert f'"{section_key}"' in outline
     for artifact_type in ArtifactType:

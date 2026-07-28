@@ -6,6 +6,8 @@ import pytest
 
 from mo_api.adapters.model_gateway.gateway import ModelCallError
 from mo_api.adapters.model_gateway.profiles import ModelConfigError
+from mo_api.services.reader_report_llm import ReaderReportStageError
+from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
 from mo_api.tests.live_acceptance_artifacts import (
     classify_live_failure,
     write_live_acceptance_artifacts,
@@ -85,6 +87,9 @@ def test_live_acceptance_artifacts_reject_unapproved_summary_fields(tmp_path):
     [
         (ModelConfigError("api_key=top-secret"), "MODEL_CONFIG"),
         (ModelCallError("provider response top-secret"), "MODEL_CALL"),
+        (ReaderReportStageError("Reader-report model call failed; retry"), "MODEL_CALL"),
+        (ReaderReportPipelineError("Reader-report ModelGateway call failed"), "MODEL_CALL"),
+        (RuntimeError("Reader-report model call failed; api_key=top-secret"), "MODEL_CALL"),
         (RuntimeError("duplicate JSON object key"), "JSON_DUPLICATE_KEYS"),
         (RuntimeError("valid JSON after one syntax-only repair"), "JSON_SYNTAX"),
         (RuntimeError("required schema validation failed"), "SCHEMA_VALIDATION"),

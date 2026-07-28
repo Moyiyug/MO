@@ -36,6 +36,8 @@ def classify_live_failure(exc: Exception) -> str:
         return "MODEL_CONFIG"
     if name == "ModelCallError":
         return "MODEL_CALL"
+    if "modelgateway" in message or "model gateway" in message or "model call" in message:
+        return "MODEL_CALL"
     if "duplicate json" in message:
         return "JSON_DUPLICATE_KEYS"
     if "syntax" in message or "valid json" in message:

@@ -15,7 +15,7 @@ Return one JSON object conforming to `ReaderReportOutline`:
   "core_terms": ["string"],
   "central_question": "string",
   "argument_thesis": "string",
-  "chapter_plans": [{"section_key":"canonical key","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["artifact type"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string or null","next_connection":"string or null","forbidden_overclaims":["string"],"required_ideas":["string"]}],
+  "chapter_plans": [{"section_key":"conclusion","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["research_brief","evidence_map"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string or null","next_connection":"string or null","forbidden_overclaims":["string"],"required_ideas":["string"]}],
   "common_misconceptions": ["string"],
   "expected_conclusion_status": "supported|conditional|insufficient",
   "evidence_gap_summary": ["string"],

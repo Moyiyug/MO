@@ -20,7 +20,11 @@ from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, Ta
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
 from mo_api.models.repo import RepoCard
-from mo_api.models.reader_report import NarrativeSectionDraft, SectionEvidencePacket
+from mo_api.models.reader_report import (
+    GlobalEditResult,
+    NarrativeSectionDraft,
+    SectionEvidencePacket,
+)
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, RegenerateSectionRequest
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry
@@ -339,6 +343,31 @@ def _latest_packet(
     return SectionEvidencePacket.model_validate(rows[-1].structured_output)
 
 
+def _contains_cjk_prose(value: str) -> bool:
+    return any("\u4e00" <= character <= "\u9fff" for character in value)
+
+
+def _targeted_editor_output(
+    session: Session,
+    task_id: str,
+    existing_editor_ids: set[str],
+) -> GlobalEditResult:
+    rows = [
+        row
+        for row in session.exec(
+            select(ReportGenerationStageTable)
+            .where(ReportGenerationStageTable.task_id == task_id)
+            .where(ReportGenerationStageTable.stage_name == "constrained_editor")
+            .order_by(ReportGenerationStageTable.created_at, ReportGenerationStageTable.id)
+        ).all()
+        if row.id not in existing_editor_ids
+    ]
+    assert len(rows) == 1
+    assert rows[0].operation_key.startswith(f"{task_id}:regen:")
+    assert rows[0].structured_output is not None
+    return GlobalEditResult.model_validate(rows[0].structured_output)
+
+
 def _write_failure_artifacts(
     gateway: _CountingModelGateway | None,
     stages: _CountingReaderReportStages | None,
@@ -454,6 +483,14 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
             )
             gateway.begin_phase("targeted")
             before_targeted_stages = _stage_name_counts(session, task_id)
+            existing_editor_ids = {
+                row.id
+                for row in session.exec(
+                    select(ReportGenerationStageTable)
+                    .where(ReportGenerationStageTable.task_id == task_id)
+                    .where(ReportGenerationStageTable.stage_name == "constrained_editor")
+                ).all()
+            }
             regeneration = await ResearchReportRegenerationService(
                 session,
                 reader_pipeline_factory=reader_pipeline_factory,
@@ -476,6 +513,15 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
             assert initial_draft.model_dump(mode="json") != targeted_draft.model_dump(mode="json")
             assert targeted_draft.misconception_corrections
             assert targeted_draft.teaching_examples or len(targeted_draft.paragraphs) > len(initial_draft.paragraphs)
+            targeted_editor = _targeted_editor_output(
+                session, task_id, existing_editor_ids
+            )
+            targeted_editor_draft = next(
+                draft
+                for draft in targeted_editor.edited_section_drafts
+                if draft.section_key == _TARGET_SECTION
+            )
+            assert targeted_editor_draft.misconception_corrections
 
             before_reuse_calls = gateway.total_calls
             before_reuse_versions = [
@@ -518,6 +564,25 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
             assert [section.key for section in before_snapshot.sections] == list(CANONICAL_SECTION_KEYS)
             assert [section.key for section in after_snapshot.sections] == list(CANONICAL_SECTION_KEYS)
             assert after_snapshot.output_language is OutputLanguage.ZH
+            assert all(
+                _contains_cjk_prose(section.markdown)
+                for section in before_snapshot.sections
+            )
+            assert all(
+                _contains_cjk_prose(section.markdown)
+                for section in after_snapshot.sections
+            )
+            before_final_target = next(
+                section
+                for section in before_snapshot.sections
+                if section.key == _TARGET_SECTION
+            )
+            after_final_target = next(
+                section
+                for section in after_snapshot.sections
+                if section.key == _TARGET_SECTION
+            )
+            assert before_final_target.markdown != after_final_target.markdown
             for snapshot in (before_snapshot, after_snapshot):
                 for section in snapshot.sections:
                     for claim in section.claims:
