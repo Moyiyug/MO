@@ -150,6 +150,16 @@ class ModelGateway:
                 parts.append(cap_attr)
         return ", ".join(parts) if parts else "none"
 
+    @staticmethod
+    async def _complete_provider_call(
+        litellm: Any,
+        kwargs: dict[str, Any],
+        call_timeout: float,
+    ) -> Any:
+        """Await LiteLLM directly so the gateway owns a cancellable deadline."""
+        async with asyncio.timeout(call_timeout):
+            return await litellm.acompletion(**kwargs)
+
     async def complete(
         self,
         profile: ModelProfile,
@@ -184,6 +194,7 @@ class ModelGateway:
                     "api_key": api_key,
                     "max_tokens": max_tokens,
                     "timeout": call_timeout,
+                    "num_retries": 0,
                 }
                 if base_url:
                     kwargs["api_base"] = base_url
@@ -194,9 +205,13 @@ class ModelGateway:
                 if json_mode and profile.capabilities.json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
 
-                response = await asyncio.to_thread(litellm.completion, **kwargs)
+                response = await self._complete_provider_call(
+                    litellm, kwargs, call_timeout
+                )
                 content = response.choices[0].message.content
                 return content or ""
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
                 # 认证/参数/资源不存在等永久性错误不重试，直接抛出
                 try:
@@ -263,6 +278,7 @@ class ModelGateway:
                     "api_key": api_key,
                     "max_tokens": max_tokens,
                     "timeout": call_timeout,
+                    "num_retries": 0,
                     "tools": provider_tools,
                     "tool_choice": "auto",
                 }
@@ -272,8 +288,12 @@ class ModelGateway:
                     kwargs["temperature"] = temp
                 if profile.reasoning_effort is not None:
                     kwargs["reasoning_effort"] = profile.reasoning_effort
-                response = await asyncio.to_thread(litellm.completion, **kwargs)
+                response = await self._complete_provider_call(
+                    litellm, kwargs, call_timeout
+                )
                 return self._normalize_tool_turn(response.choices[0].message)
+            except asyncio.CancelledError:
+                raise
             except ModelCallError:
                 raise
             except Exception as exc:

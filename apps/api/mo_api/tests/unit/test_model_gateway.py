@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 import traceback
 from pathlib import Path
 
@@ -164,7 +166,7 @@ async def test_complete_uses_api_key_env(
     class _Response:
         choices = [_Choice()]
 
-    def fake_completion(*_args, **kwargs):
+    async def fake_acompletion(**kwargs):
         assert kwargs["api_key"] == "secret-key-value"
         assert "response_format" not in kwargs
         return _Response()
@@ -175,7 +177,7 @@ async def test_complete_uses_api_key_env(
         GW,
         "_import_litellm",
         staticmethod(
-            lambda: type("L", (), {"completion": fake_completion})(),
+            lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})(),
         ),
     )
 
@@ -199,14 +201,14 @@ async def test_complete_json_mode_is_explicit(
 
     captured: dict = {}
 
-    def fake_completion(*_args, **kwargs):
+    async def fake_acompletion(**kwargs):
         captured.update(kwargs)
         return _Response()
 
     monkeypatch.setattr(
         ModelGateway,
         "_import_litellm",
-        staticmethod(lambda: type("L", (), {"completion": fake_completion})()),
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
     )
 
     result = await gateway.complete(
@@ -242,7 +244,7 @@ async def test_complete_wraps_call_errors(
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "secret-key-value")
 
-    def boom(*_args, **_kwargs):
+    async def boom(**_kwargs):
         raise RuntimeError("provider exploded with sk-secret")
 
     from mo_api.adapters.model_gateway.gateway import ModelGateway as GW
@@ -250,7 +252,7 @@ async def test_complete_wraps_call_errors(
     monkeypatch.setattr(
         GW,
         "_import_litellm",
-        staticmethod(lambda: type("L", (), {"completion": boom})()),
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(boom)})()),
     )
     gw = ModelGateway(store)
     gw.max_retries = 0
@@ -259,6 +261,130 @@ async def test_complete_wraps_call_errors(
         await gw.complete(profile, [{"role": "user", "content": "hi"}])
     assert "sk-secret" not in str(exc.value)
     assert "sk-secret" not in "".join(traceback.format_exception(exc.value))
+
+
+@pytest.mark.asyncio
+async def test_complete_uses_async_provider_call_and_preserves_content(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+
+    class _Choice:
+        message = type("M", (), {"content": "async hello"})()
+
+    class _Response:
+        choices = [_Choice()]
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return _Response()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
+    )
+
+    result = await gateway.complete(
+        profile,
+        [{"role": "user", "content": "hi"}],
+        timeout=0.2,
+        retry_ambiguous=False,
+    )
+
+    assert result == "async hello"
+    assert captured["timeout"] == 0.2
+    assert captured["num_retries"] == 0
+
+
+@pytest.mark.asyncio
+async def test_complete_enforces_async_deadline_and_cancels_provider(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    calls: list[dict] = []
+    cancelled = asyncio.Event()
+
+    async def fake_acompletion(**kwargs):
+        calls.append(kwargs)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    def slow_sync_completion(**_kwargs):
+        time.sleep(0.25)
+        raise RuntimeError("raw provider secret")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {
+                    "acompletion": staticmethod(fake_acompletion),
+                    "completion": staticmethod(slow_sync_completion),
+                },
+            )()
+        ),
+    )
+
+    started = time.perf_counter()
+    with pytest.raises(ModelCallError) as exc:
+        await gateway.complete(
+            profile,
+            [{"role": "user", "content": "do not leak this prompt"}],
+            timeout=0.02,
+            retry_ambiguous=False,
+        )
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 0.12
+    assert len(calls) == 1
+    assert calls[0]["num_retries"] == 0
+    assert cancelled.is_set()
+    assert "secret" not in str(exc.value).lower()
+    assert "prompt" not in str(exc.value).lower()
+
+
+@pytest.mark.asyncio
+async def test_complete_propagates_caller_cancellation_to_async_provider(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def fake_acompletion(**_kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
+    )
+
+    pending = asyncio.create_task(
+        gateway.complete(profile, [{"role": "user", "content": "cancel me"}])
+    )
+    await asyncio.wait_for(started.wait(), timeout=0.1)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert cancelled.is_set()
 
 
 # ── select() explicit profile_id ──
@@ -379,14 +505,14 @@ async def test_complete_with_base_url(
 
     captured: dict = {}
 
-    def fake_completion(*args, **kwargs):
+    async def fake_acompletion(**kwargs):
         captured.update(kwargs)
         return _Response()
 
     monkeypatch.setattr(
         ModelGateway,
         "_import_litellm",
-        staticmethod(lambda: type("L", (), {"completion": fake_completion})()),
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
     )
 
     result = await gateway.complete(profile, [{"role": "user", "content": "hi"}])
@@ -411,7 +537,7 @@ async def test_complete_retry_transient_succeeds(
 
     call_count = 0
 
-    def fake_completion(*args, **kwargs):
+    async def fake_acompletion(**kwargs):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
@@ -421,7 +547,7 @@ async def test_complete_retry_transient_succeeds(
     monkeypatch.setattr(
         ModelGateway,
         "_import_litellm",
-        staticmethod(lambda: type("L", (), {"completion": fake_completion})()),
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
     )
 
     gw = ModelGateway(store)
@@ -444,7 +570,7 @@ async def test_complete_no_retry_on_auth_error(
 
     from litellm import exceptions as litellm_exc
 
-    def fake_completion(*args, **kwargs):
+    async def fake_acompletion(**kwargs):
         nonlocal call_count
         call_count += 1
         raise litellm_exc.AuthenticationError(
@@ -453,7 +579,7 @@ async def test_complete_no_retry_on_auth_error(
             model="deepseek-v4-flash",
         )
 
-    _fake_litellm = type("L", (), {"completion": staticmethod(fake_completion)})()
+    _fake_litellm = type("L", (), {"acompletion": staticmethod(fake_acompletion)})()
 
     monkeypatch.setattr(
         ModelGateway, "_import_litellm", staticmethod(lambda: _fake_litellm)
@@ -486,14 +612,14 @@ async def test_complete_with_tools_normalizes_provider_tool_calls(
     message = type("Message", (), {"content": None, "tool_calls": [tool_call]})()
     response = type("Response", (), {"choices": [type("Choice", (), {"message": message})()]})()
 
-    def fake_completion(*args, **kwargs):
+    async def fake_acompletion(**kwargs):
         captured.update(kwargs)
         return response
 
     monkeypatch.setattr(
         ModelGateway,
         "_import_litellm",
-        staticmethod(lambda: type("L", (), {"completion": fake_completion})()),
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
     )
 
     result = await gateway.complete_with_tools(
@@ -522,6 +648,106 @@ async def test_complete_with_tools_normalizes_provider_tool_calls(
 
 
 @pytest.mark.asyncio
+async def test_complete_with_tools_uses_async_provider_call_and_parses_tools(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    from mo_api.models.model import ModelToolDefinition
+
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+    function = type("Function", (), {"name": "task.read", "arguments": '{"id":"a"}'})()
+    tool_call = type("ToolCall", (), {"id": "call-a", "function": function})()
+    message = type("Message", (), {"content": "done", "tool_calls": [tool_call]})()
+    response = type("Response", (), {"choices": [type("Choice", (), {"message": message})()]})()
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return response
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
+    )
+
+    result = await gateway.complete_with_tools(
+        profile,
+        [{"role": "user", "content": "read a"}],
+        tools=[
+            ModelToolDefinition(
+                name="task.read",
+                description="Read a task",
+                parameters={"type": "object"},
+            )
+        ],
+        timeout=0.2,
+        retry_ambiguous=False,
+    )
+
+    assert result.content == "done"
+    assert result.tool_calls[0].arguments == {"id": "a"}
+    assert captured["timeout"] == 0.2
+    assert captured["num_retries"] == 0
+
+
+@pytest.mark.asyncio
+async def test_complete_with_tools_enforces_async_deadline_and_cancels_provider(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    calls: list[dict] = []
+    cancelled = asyncio.Event()
+
+    async def fake_acompletion(**kwargs):
+        calls.append(kwargs)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    def slow_sync_completion(**_kwargs):
+        time.sleep(0.25)
+        raise RuntimeError("raw provider secret")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {
+                    "acompletion": staticmethod(fake_acompletion),
+                    "completion": staticmethod(slow_sync_completion),
+                },
+            )()
+        ),
+    )
+
+    started = time.perf_counter()
+    with pytest.raises(ModelCallError) as exc:
+        await gateway.complete_with_tools(
+            profile,
+            [{"role": "user", "content": "do not leak this prompt"}],
+            tools=[],
+            timeout=0.02,
+            retry_ambiguous=False,
+        )
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 0.12
+    assert len(calls) == 1
+    assert calls[0]["num_retries"] == 0
+    assert cancelled.is_set()
+    assert "secret" not in str(exc.value).lower()
+    assert "prompt" not in str(exc.value).lower()
+
+
+@pytest.mark.asyncio
 async def test_complete_with_tools_can_disable_ambiguous_retry(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
@@ -530,7 +756,7 @@ async def test_complete_with_tools_can_disable_ambiguous_retry(
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     calls = 0
 
-    def fail_after_possible_send(*args, **kwargs):
+    async def fail_after_possible_send(**kwargs):
         nonlocal calls
         calls += 1
         raise TimeoutError("ambiguous provider completion")
@@ -540,7 +766,7 @@ async def test_complete_with_tools_can_disable_ambiguous_retry(
         "_import_litellm",
         staticmethod(
             lambda: type(
-                "L", (), {"completion": staticmethod(fail_after_possible_send)}
+                "L", (), {"acompletion": staticmethod(fail_after_possible_send)}
             )()
         ),
     )
@@ -575,10 +801,19 @@ async def test_complete_with_tools_rejects_invalid_provider_arguments(
     message = type("Message", (), {"content": None, "tool_calls": [tool_call]})()
     response = type("Response", (), {"choices": [type("Choice", (), {"message": message})()]})()
 
+    async def fake_acompletion(**_kwargs):
+        return response
+
     monkeypatch.setattr(
         ModelGateway,
         "_import_litellm",
-        staticmethod(lambda: type("L", (), {"completion": lambda *a, **k: response})()),
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"acompletion": staticmethod(fake_acompletion)},
+            )()
+        ),
     )
 
     with pytest.raises(ModelCallError, match="invalid tool arguments"):

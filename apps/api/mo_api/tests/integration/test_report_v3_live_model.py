@@ -7,6 +7,7 @@ the normal suite never instantiate a provider client or make a network call.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections import Counter
 from datetime import datetime, timezone
@@ -456,6 +457,8 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
         gateway = _CountingModelGateway(get_model_gateway())
         if gateway._delegate.max_retries != 0:
             raise _LiveLogicalCallBudgetExceeded("live lane retry policy is not fail-closed")
+        assert asyncio.iscoroutinefunction(gateway._delegate._complete_provider_call)
+        assert gateway._delegate.timeout_seconds > 0
         configured_profile_id = gateway.store.default_routes["report_outline"]
         configured_profile = gateway.store.by_id(configured_profile_id)
         assert configured_profile is not None
