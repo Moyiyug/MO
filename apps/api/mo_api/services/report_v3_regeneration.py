@@ -71,6 +71,7 @@ _ERROR_NEXT_ACTIONS = {
     "QUALITY_GATE_BLOCKED": "Resolve the listed blocking issues before confirmation.",
     "REPORT_NOT_READY": "Complete the required workflow or review transition first.",
     "GENERATION_NEEDS_REVIEW": "Inspect the prior generation before starting another paid attempt.",
+    "INVALID_FEEDBACK_CATEGORY": "Use a narrative feedback category on a report section endpoint.",
 }
 
 
@@ -81,6 +82,11 @@ _FULL_REGENERATION_TERMS = (
 _NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
     {"depth", "structure", "examples", "repetition"}
 )
+
+
+def _changes_root_research_input(feedback: str) -> bool:
+    normalized = feedback.lower()
+    return any(term in normalized for term in _FULL_REGENERATION_TERMS)
 
 
 class ResearchReportRegenerationService:
@@ -113,6 +119,17 @@ class ResearchReportRegenerationService:
         target_key: str | None = None,
     ) -> RegenerationResult:
         target_key = target_key or artifact_type.value
+        if _changes_root_research_input(request.feedback):
+            raise ReportV3Error(
+                "FULL_REGENERATION_REQUIRED",
+                "feedback changes a root research input",
+            )
+        if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
+            raise ReportV3Error(
+                "INVALID_FEEDBACK_CATEGORY",
+                "narrative feedback requires a report section target",
+                status_code=422,
+            )
         reused = self._reuse_feedback(
             task_id, target_kind, target_key, request
         )
@@ -128,15 +145,6 @@ class ResearchReportRegenerationService:
             )
         if latest.version != request.base_version:
             raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale")
-        normalized_feedback = request.feedback.lower()
-        if (
-            artifact_type is ArtifactType.RESEARCH_BRIEF
-            and any(term in normalized_feedback for term in _FULL_REGENERATION_TERMS)
-        ):
-            raise ReportV3Error(
-                "FULL_REGENERATION_REQUIRED",
-                "feedback changes a root research input",
-            )
         snapshot = await self._regenerate(
             task_id=task_id,
             target_types=(artifact_type,),
@@ -160,6 +168,11 @@ class ResearchReportRegenerationService:
             raise ReportV3Error(
                 "ARTIFACT_NOT_FOUND", "section owner not found", status_code=404
             )
+        if _changes_root_research_input(request.feedback):
+            raise ReportV3Error(
+                "FULL_REGENERATION_REQUIRED",
+                "feedback changes a root research input",
+            )
         if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
             reused = self._reuse_feedback(
                 task_id, "section", section_key, request
@@ -176,9 +189,18 @@ class ResearchReportRegenerationService:
                     "section owner artifact not found",
                     status_code=404,
                 )
-            if latest.version != request.base_version:
+            latest_snapshot = ReportSnapshotRepository(self.session).get_latest(
+                task_id
+            )
+            if latest_snapshot is None:
                 raise ReportV3Error(
-                    "VERSION_CONFLICT", "artifact base version is stale"
+                    "REPORT_SNAPSHOT_NOT_FOUND",
+                    "report snapshot not found",
+                    status_code=404,
+                )
+            if latest_snapshot.version != request.base_version:
+                raise ReportV3Error(
+                    "VERSION_CONFLICT", "report snapshot base version is stale"
                 )
             snapshot = await self._regenerate(
                 task_id=task_id,
@@ -314,7 +336,11 @@ class ResearchReportRegenerationService:
         result_artifact_type: ArtifactType | None = None,
     ) -> ReportSnapshot:
         context = ReportContextService(self.session).build(task_id)
-        if not target_types and context.plan_version is None:
+        if (
+            target_kind == "section"
+            and request.feedback_category is not None
+            and context.plan_version is None
+        ):
             raise ReportV3Error(
                 "REPORT_NOT_READY",
                 "narrative regeneration requires a reader-ready approved plan",
@@ -367,6 +393,8 @@ class ResearchReportRegenerationService:
             ) from exc
 
         try:
+            artifact_repo = ResearchArtifactRepository(self.session)
+            reusable_artifacts = artifact_repo.list_latest_set(task_id)
             build_request = ArtifactBuildRequest(
                 context=context,
                 generation_reason=f"targeted_regeneration:{request.feedback}",
@@ -382,7 +410,6 @@ class ResearchReportRegenerationService:
                         artifact_type, build_request
                     )
                 }
-            artifact_repo = ResearchArtifactRepository(self.session)
             regenerated = {}
             for artifact_type in target_types:
                 candidate = candidates[artifact_type]
@@ -414,6 +441,16 @@ class ResearchReportRegenerationService:
                     ),
                     feedback_category=request.feedback_category,
                     feedback=request.feedback,
+                    reusable_artifacts=(
+                        reusable_artifacts
+                        if target_kind == "section" and bool(target_types)
+                        else None
+                    ),
+                    expected_snapshot_base_version=(
+                        request.base_version
+                        if target_kind == "section" and not target_types
+                        else latest_snapshot.version
+                    ),
                 )
                 snapshot = await pipeline.generate(task_id)
             else:

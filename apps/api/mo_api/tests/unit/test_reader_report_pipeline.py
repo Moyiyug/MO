@@ -56,6 +56,7 @@ from mo_api.storage.report_v3_repository import (
     ReportFeedbackRepository,
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
+    SnapshotVersionConflict,
 )
 from mo_api.storage.research_artifact_repository import ResearchArtifactRepository
 from mo_api.storage.db import upgrade_sqlite_report_generation_stage_route
@@ -442,6 +443,43 @@ async def test_narrative_feedback_reuses_unchanged_sections_and_reruns_global_st
 
 
 @pytest.mark.asyncio
+async def test_narrative_snapshot_append_enforces_expected_base_version(engine):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        first = await _pipeline(session, stages).generate("t1")
+        context = ReportContextService(session).build("t1")
+        artifacts = ResearchArtifactRepository(session).list_latest_set("t1")
+        contender = ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:stale-snapshot",
+            stages=stages,
+            validator=_PassValidator(),
+            target_section="conclusion",
+            feedback_category="depth",
+            feedback="Explain the mechanism.",
+            expected_snapshot_base_version=first.version,
+        )
+        ReportSnapshotRepository(session).create_next(
+            first.model_copy(
+                update={
+                    "id": "competing-snapshot",
+                    "quality_evaluation_id": None,
+                }
+            ),
+            expected_base_version=first.version,
+        )
+        session.commit()
+
+        with pytest.raises(SnapshotVersionConflict):
+            await contender.generate("t1")
+
+        assert len(ReportSnapshotRepository(session).list_versions("t1")) == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "category", ["depth", "structure", "examples", "repetition"]
 )
@@ -497,6 +535,16 @@ async def test_narrative_regeneration_service_preserves_artifacts_and_is_idempot
         assert feedback is not None
         assert feedback.feedback_category == category
         assert feedback.applied_artifact_version == before[ArtifactType.DECISION_MEMO]
+
+        with pytest.raises(ReportV3Error) as stale_snapshot:
+            await service.regenerate_section(
+                "t1",
+                "conclusion",
+                request.model_copy(
+                    update={"idempotency_key": f"narrative-{category}-stale-snapshot"}
+                ),
+            )
+        assert stale_snapshot.value.code == "VERSION_CONFLICT"
 
         with pytest.raises(ReportV3Error) as idempotency_conflict:
             await service.regenerate_section(
@@ -575,6 +623,72 @@ async def test_accuracy_feedback_versions_owned_artifact(engine, category):
             after[kind] == version
             for kind, version in before.items()
             if kind is not ArtifactType.DECISION_MEMO
+        )
+        assert stages.call_counts["outline"] == 1
+        assert stages.call_counts["section:conclusion"] == 2
+        assert all(
+            stages.call_counts[f"section:{key}"] == 1
+            for key in CANONICAL_SECTION_KEYS
+            if key != "conclusion"
+        )
+        assert stages.call_counts["grounding"] == 4
+        assert stages.call_counts["pedagogy"] == 2
+        assert stages.call_counts["editor"] == 2
+
+
+@pytest.mark.asyncio
+async def test_research_brief_accuracy_reuses_unrelated_section_stages(engine):
+    stages = FakeStages()
+
+    class ChangedBriefRegistry:
+        def __init__(self):
+            self.delegate = ArtifactBuilderRegistry.deterministic()
+
+        async def build_one_enhanced(self, artifact_type, request):
+            candidate = await self.delegate.build_one_enhanced(
+                artifact_type, request
+            )
+            return candidate.model_copy(
+                update={
+                    "payload": candidate.payload.model_copy(
+                        update={"scope": ["corrected approved object"]}
+                    )
+                }
+            )
+
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+
+        def pipeline_factory(session, **kwargs):
+            return ReaderReadyReportPipeline(
+                session,
+                stages=stages,
+                validator=_PassValidator(),
+                **kwargs,
+            )
+
+        await ResearchReportRegenerationService(
+            session,
+            builder_registry=ChangedBriefRegistry(),
+            reader_pipeline_factory=pipeline_factory,
+        ).regenerate_section(
+            "t1",
+            "problem_framing",
+            RegenerateSectionRequest(
+                base_version=1,
+                feedback="Correct a factual framing detail.",
+                feedback_category="accuracy",
+                idempotency_key="brief-accuracy-0001",
+            ),
+        )
+
+        assert stages.call_counts["outline"] == 1
+        assert stages.call_counts["section:problem_framing"] == 2
+        assert all(
+            stages.call_counts[f"section:{key}"] == 1
+            for key in CANONICAL_SECTION_KEYS
+            if key != "problem_framing"
         )
 
 

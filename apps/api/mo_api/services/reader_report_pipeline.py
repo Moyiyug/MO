@@ -43,6 +43,7 @@ from ..storage.report_v3_repository import (
     ReportGenerationStageRepository,
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
+    SnapshotVersionConflict,
 )
 from .reader_report_evidence import SectionEvidencePacketBuilder
 from .reader_report_llm import (
@@ -209,6 +210,8 @@ class ReaderReadyReportPipeline:
         target_section: CanonicalSectionKey | None = None,
         feedback_category: FeedbackCategory | None = None,
         feedback: str | None = None,
+        reusable_artifacts: Mapping[ArtifactType, ResearchArtifact] | None = None,
+        expected_snapshot_base_version: int | None = None,
         **kwargs,
     ) -> None:
         del kwargs
@@ -229,6 +232,8 @@ class ReaderReadyReportPipeline:
         self.target_section = target_section
         self.feedback_category = feedback_category
         self.feedback = feedback
+        self.reusable_artifacts = reusable_artifacts
+        self.expected_snapshot_base_version = expected_snapshot_base_version
         self.stage_repo = ReportGenerationStageRepository(session)
         self._stage_output_fingerprints: dict[
             tuple[str, CanonicalSectionKey | None], str
@@ -253,18 +258,40 @@ class ReaderReadyReportPipeline:
 
     @property
     def _artifact_fingerprint(self) -> str:
+        return self._fingerprint_artifacts(self.artifacts)
+
+    @staticmethod
+    def _fingerprint_artifacts(
+        artifacts: Mapping[ArtifactType, ResearchArtifact],
+    ) -> str:
         return _fingerprint(
             {
                 kind.value: {
-                    "id": self.artifacts[kind].id,
-                    "version": self.artifacts[kind].version,
+                    "id": artifacts[kind].id,
+                    "version": artifacts[kind].version,
                     "source_fingerprint": (
-                        self.artifacts[kind].provenance.source_fingerprint
+                        artifacts[kind].provenance.source_fingerprint
                     ),
                 }
                 for kind in ArtifactType
             }
         )
+
+    def _stage_artifact_fingerprint(
+        self,
+        stage_name: str,
+        section_key: CanonicalSectionKey | None,
+    ) -> str:
+        if self.reusable_artifacts is None or self.target_section is None:
+            return self._artifact_fingerprint
+        if stage_name in {"outline_candidate", "outline_finalization"}:
+            return self._fingerprint_artifacts(self.reusable_artifacts)
+        if (
+            stage_name in {"evidence_packet", "section_write"}
+            and section_key != self.target_section
+        ):
+            return self._fingerprint_artifacts(self.reusable_artifacts)
+        return self._artifact_fingerprint
 
     def _preconditions(self, task_id: str) -> None:
         if task_id != self.context.task.task_id:
@@ -281,6 +308,17 @@ class ReaderReadyReportPipeline:
         if set(self.artifacts) != set(ArtifactType):
             raise ReaderReportPipelineError(
                 "Reader-ready generation requires the complete research artifact set"
+            )
+        if self.reusable_artifacts is not None and (
+            set(self.reusable_artifacts) != set(ArtifactType)
+            or any(
+                artifact.task_id != task_id
+                or artifact.artifact_type is not artifact_type
+                for artifact_type, artifact in self.reusable_artifacts.items()
+            )
+        ):
+            raise ReaderReportPipelineError(
+                "Reader-ready reusable research objects do not match the current task"
             )
         if any(
             artifact.task_id != task_id
@@ -316,6 +354,7 @@ class ReaderReadyReportPipeline:
         section_key: CanonicalSectionKey | None,
         input_fingerprint: str,
         identity: ReaderReportStageIdentity,
+        artifact_source_fingerprint: str | None = None,
     ) -> ReportGenerationStageResult:
         now = datetime.now(timezone.utc)
         return ReportGenerationStageResult(
@@ -323,7 +362,9 @@ class ReaderReadyReportPipeline:
             operation_key=self.operation_key,
             task_id=self.context.task.task_id,
             plan_version=self._plan_version,
-            artifact_source_fingerprint=self._artifact_fingerprint,
+            artifact_source_fingerprint=(
+                artifact_source_fingerprint or self._artifact_fingerprint
+            ),
             stage_name=stage_name,
             section_key=section_key,
             input_fingerprint=input_fingerprint,
@@ -346,13 +387,16 @@ class ReaderReadyReportPipeline:
         dump: Callable[[_T], dict[str, object]] | None = None,
     ) -> _T:
         identity = self.stages.identity(stage_name)
+        artifact_source_fingerprint = self._stage_artifact_fingerprint(
+            stage_name, section_key
+        )
         input_fingerprint = _fingerprint(
             {"logical_route": identity.logical_route, "inputs": inputs}
         )
         lookup = {
             "task_id": self.context.task.task_id,
             "plan_version": self._plan_version,
-            "artifact_source_fingerprint": self._artifact_fingerprint,
+            "artifact_source_fingerprint": artifact_source_fingerprint,
             "stage_name": stage_name,
             "section_key": section_key,
             "input_fingerprint": input_fingerprint,
@@ -396,6 +440,7 @@ class ReaderReadyReportPipeline:
             section_key=section_key,
             input_fingerprint=input_fingerprint,
             identity=identity,
+            artifact_source_fingerprint=artifact_source_fingerprint,
         )
         try:
             claimed = self.stage_repo.claim(stage)
@@ -468,13 +513,14 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(message) from exc
 
     async def _outline(self) -> ReaderReportOutline:
+        outline_artifacts = self.reusable_artifacts or self.artifacts
         artifact_summaries = [
             {
                 "artifact_type": kind.value,
-                "version": self.artifacts[kind].version,
+                "version": outline_artifacts[kind].version,
                 "claims": [
                     claim.model_dump(mode="json")
-                    for claim in self.artifacts[kind].claims
+                    for claim in outline_artifacts[kind].claims
                 ],
             }
             for kind in ArtifactType
@@ -547,15 +593,35 @@ class ReaderReadyReportPipeline:
     async def _packets(
         self, outline: ReaderReportOutline,
     ) -> dict[CanonicalSectionKey, SectionEvidencePacket]:
-        scope = list(
+        current_scope = list(
             getattr(
                 self.artifacts[ArtifactType.RESEARCH_BRIEF].payload,
                 "scope",
                 [],
             )
         )
+        reusable_scope = (
+            list(
+                getattr(
+                    self.reusable_artifacts[
+                        ArtifactType.RESEARCH_BRIEF
+                    ].payload,
+                    "scope",
+                    [],
+                )
+            )
+            if self.reusable_artifacts is not None
+            else current_scope
+        )
         packets: dict[CanonicalSectionKey, SectionEvidencePacket] = {}
         for chapter in outline.chapter_plans:
+            scope = (
+                reusable_scope
+                if self.reusable_artifacts is not None
+                and self.target_section is not None
+                and chapter.section_key != self.target_section
+                else current_scope
+            )
             packet = await self._stage(
                 stage_name="evidence_packet",
                 section_key=chapter.section_key,
@@ -563,10 +629,12 @@ class ReaderReadyReportPipeline:
                     "chapter": chapter.model_dump(mode="json"),
                     "outline_question": outline.central_question,
                     "scope": scope,
-                    "artifacts": self._artifact_fingerprint,
+                    "artifacts": self._stage_artifact_fingerprint(
+                        "evidence_packet", chapter.section_key
+                    ),
                     "evidence": [item.id for item in self.context.evidence_items],
                 },
-                call=lambda chapter=chapter: self.packet_builder.build(
+                call=lambda chapter=chapter, scope=scope: self.packet_builder.build(
                     task_id=self.context.task.task_id,
                     chapter_plan=chapter,
                     research_question=outline.central_question,
@@ -586,22 +654,28 @@ class ReaderReadyReportPipeline:
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
         stage_name: str = "section_write",
         revision: object | None = None,
+        revisions: Mapping[CanonicalSectionKey, object] | None = None,
         only: Sequence[CanonicalSectionKey] | None = None,
         existing: Mapping[CanonicalSectionKey, NarrativeSectionDraft] | None = None,
     ) -> dict[CanonicalSectionKey, NarrativeSectionDraft]:
         drafts = dict(existing or {})
         keys = list(only or CANONICAL_SECTION_KEYS)
         for key in keys:
+            section_revision = (
+                revisions.get(key, revision) if revisions is not None else revision
+            )
             draft = await self._stage(
                 stage_name=stage_name,
                 section_key=key,
                 inputs={
                     "outline": outline.model_dump(mode="json"),
                     "packet": packets[key].model_dump(mode="json"),
-                    "revision": revision,
+                    "revision": section_revision,
                 },
-                call=lambda key=key: self.stages.write_section(
-                    outline, packets[key], revision=revision
+                call=lambda key=key, section_revision=section_revision: (
+                    self.stages.write_section(
+                        outline, packets[key], revision=section_revision
+                    )
                 ),
                 load=NarrativeSectionDraft.model_validate,
             )
@@ -741,6 +815,9 @@ class ReaderReadyReportPipeline:
                 issue.model_dump(mode="json") for issue in validation_issues
             ],
             "generation_directive": self._generation_directive,
+            "expected_snapshot_base_version": (
+                self.expected_snapshot_base_version
+            ),
         }
         input_fingerprint = _fingerprint(
             {"logical_route": identity.logical_route, "inputs": inputs}
@@ -761,6 +838,16 @@ class ReaderReadyReportPipeline:
             snapshot = self._completed_snapshot(reusable)
             if snapshot is not None:
                 return snapshot
+        if self.expected_snapshot_base_version is not None:
+            latest_snapshot = ReportSnapshotRepository(
+                self.session
+            ).get_latest(task_id)
+            if (
+                latest_snapshot is None
+                or latest_snapshot.version
+                != self.expected_snapshot_base_version
+            ):
+                raise SnapshotVersionConflict(task_id)
         stage = self._new_stage(
             stage_name="append_snapshot",
             section_key=None,
@@ -834,7 +921,10 @@ class ReaderReadyReportPipeline:
                     "quality_evaluation_id": evaluation.id,
                 }
             )
-            snapshot = ReportSnapshotRepository(self.session).create_next(snapshot)
+            snapshot = ReportSnapshotRepository(self.session).create_next(
+                snapshot,
+                expected_base_version=self.expected_snapshot_base_version,
+            )
             ReportQualityEvaluationRepository(self.session).add(evaluation)
             self.stage_repo.complete(
                 stage.id,
@@ -857,6 +947,8 @@ class ReaderReadyReportPipeline:
                 self.session.commit()
             except Exception:
                 self.session.rollback()
+            if isinstance(exc, SnapshotVersionConflict):
+                raise
             raise ReaderReportPipelineError(
                 "Reader-ready snapshot stage requires review"
             ) from exc
@@ -890,16 +982,15 @@ class ReaderReadyReportPipeline:
         self._preconditions(task_id)
         outline = await self._outline()
         packets = await self._packets(outline)
-        drafts = await self._write_sections(outline=outline, packets=packets)
-        if self.target_section is not None:
-            drafts = await self._write_sections(
-                outline=outline,
-                packets=packets,
-                stage_name="section_write",
-                revision=self._generation_directive,
-                only=[self.target_section],
-                existing=drafts,
-            )
+        drafts = await self._write_sections(
+            outline=outline,
+            packets=packets,
+            revisions=(
+                {self.target_section: self._generation_directive}
+                if self.target_section is not None
+                else None
+            ),
+        )
 
         pre_grounding_draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]

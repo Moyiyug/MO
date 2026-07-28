@@ -212,6 +212,87 @@ async def test_narrative_feedback_does_not_silently_use_legacy_renderer(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["accuracy", "evidence_boundary"])
+async def test_accuracy_feedback_does_not_silently_use_legacy_renderer(
+    client, seeded_v3_task, category,
+):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={
+            "base_version": before["decision_memo"],
+            "feedback": "Correct the conclusion.",
+            "feedback_category": category,
+            "idempotency_key": f"legacy-{category}-0001",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "REPORT_NOT_READY"
+    assert await _artifact_versions(client, seeded_v3_task) == before
+
+
+@pytest.mark.asyncio
+async def test_narrative_category_is_rejected_on_artifact_endpoint(
+    client, seeded_v3_task,
+):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/artifacts/decision_memo/regenerate",
+        json={
+            "base_version": before["decision_memo"],
+            "feedback": "Explain the mechanism.",
+            "feedback_category": "depth",
+            "idempotency_key": "artifact-depth-0001",
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "INVALID_FEEDBACK_CATEGORY"
+    assert await _artifact_versions(client, seeded_v3_task) == before
+
+
+@pytest.mark.asyncio
+async def test_scope_changing_section_feedback_requires_full_regeneration(
+    client, seeded_v3_task,
+):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={
+            "base_version": before["decision_memo"],
+            "feedback": "Change the research question and scope.",
+            "feedback_category": "depth",
+            "idempotency_key": "section-scope-change-0001",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert await _artifact_versions(client, seeded_v3_task) == before
+
+
+@pytest.mark.asyncio
+async def test_scope_change_precedes_artifact_category_rejection(
+    client, seeded_v3_task,
+):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/artifacts/decision_memo/regenerate",
+        json={
+            "base_version": before["decision_memo"],
+            "feedback": "Change the research scope.",
+            "feedback_category": "depth",
+            "idempotency_key": "artifact-scope-change-0001",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert await _artifact_versions(client, seeded_v3_task) == before
+
+
+@pytest.mark.asyncio
 async def test_full_regeneration_versions_all_six(client, seeded_v3_task):
     before = await _artifact_versions(client, seeded_v3_task)
     response = await client.post(f"/api/tasks/{seeded_v3_task}/regenerate-report")
