@@ -1202,6 +1202,7 @@ class ReaderReportValidator:
         evidence_items: Sequence[EvidenceItem],
         output_language: OutputLanguage,
         snapshot: ReportSnapshot | None = None,
+        pre_grounding_draft_fingerprint: str | None = None,
     ) -> list[ValidationIssue]:
         language = OutputLanguage(output_language)
         packet_by_section = _packet_map(packets)
@@ -1283,6 +1284,9 @@ class ReaderReportValidator:
                 grounding_reviews,
                 drafts=drafts,
                 edited_drafts=edited_drafts,
+                pre_grounding_draft_fingerprint=(
+                    pre_grounding_draft_fingerprint
+                ),
             )
         )
         for review in reviews:
@@ -2073,8 +2077,12 @@ class ReaderReportValidator:
         *,
         drafts: Sequence[NarrativeSectionDraft],
         edited_drafts: Sequence[NarrativeSectionDraft],
+        pre_grounding_draft_fingerprint: str | None = None,
     ) -> list[ValidationIssue]:
-        pre_fingerprint = narrative_report_fingerprint(drafts)
+        pre_fingerprint = (
+            pre_grounding_draft_fingerprint
+            or narrative_report_fingerprint(drafts)
+        )
         edited_fingerprint = narrative_report_fingerprint(edited_drafts)
         edited_sentence_hashes = Counter(
             narrative_sentence_hash(annotation.text)

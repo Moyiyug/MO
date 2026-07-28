@@ -84,7 +84,52 @@ def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
                 "PRAGMA table_info(report_generation_stages)"
             )
         }
+
+        def normalize_legacy_paid_rows() -> None:
+            connection.exec_driver_sql(
+                """
+                UPDATE report_generation_stages
+                SET
+                    status = 'needs_review',
+                    error_summary = 'Narrative generation stage requires review'
+                WHERE logical_route = 'legacy'
+                    AND status = 'running'
+                    AND stage_name IN (
+                    'outline_candidate',
+                    'section_write',
+                    'section_grounding_regeneration',
+                    'section_pedagogy_regeneration',
+                    'grounding_review',
+                    'pedagogy_review',
+                    'constrained_editor'
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                UPDATE report_generation_stages
+                SET logical_route = CASE
+                    WHEN stage_name = 'outline_candidate'
+                        THEN 'report_outline'
+                    WHEN stage_name IN (
+                        'section_write',
+                        'section_grounding_regeneration',
+                        'section_pedagogy_regeneration'
+                    ) THEN 'report_section'
+                    WHEN stage_name = 'grounding_review'
+                        THEN 'report_grounding'
+                    WHEN stage_name = 'pedagogy_review'
+                        THEN 'report_pedagogy'
+                    WHEN stage_name = 'constrained_editor'
+                        THEN 'report_editor'
+                    ELSE logical_route
+                END
+                WHERE logical_route = 'legacy'
+                """
+            )
+
         if "logical_route" in existing_columns:
+            normalize_legacy_paid_rows()
             return
         # SQLite cannot drop the old anonymous unique auto-index. Rebuild the
         # table so route changes create a distinct durable ownership boundary.
@@ -129,9 +174,50 @@ def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
             SELECT
                 id, operation_key, task_id, plan_version,
                 artifact_source_fingerprint, stage_name, section_key,
-                input_fingerprint, prompt_version, 'legacy',
-                model_profile_id, status, attempt_number, structured_output,
-                output_fingerprint, error_summary, created_at, updated_at
+                input_fingerprint, prompt_version,
+                CASE
+                    WHEN stage_name = 'outline_candidate'
+                        THEN 'report_outline'
+                    WHEN stage_name IN (
+                        'section_write',
+                        'section_grounding_regeneration',
+                        'section_pedagogy_regeneration'
+                    ) THEN 'report_section'
+                    WHEN stage_name = 'grounding_review'
+                        THEN 'report_grounding'
+                    WHEN stage_name = 'pedagogy_review'
+                        THEN 'report_pedagogy'
+                    WHEN stage_name = 'constrained_editor'
+                        THEN 'report_editor'
+                    ELSE 'legacy'
+                END,
+                model_profile_id,
+                CASE
+                    WHEN status = 'running' AND stage_name IN (
+                        'outline_candidate',
+                        'section_write',
+                        'section_grounding_regeneration',
+                        'section_pedagogy_regeneration',
+                        'grounding_review',
+                        'pedagogy_review',
+                        'constrained_editor'
+                    ) THEN 'needs_review'
+                    ELSE status
+                END,
+                attempt_number, structured_output, output_fingerprint,
+                CASE
+                    WHEN status = 'running' AND stage_name IN (
+                        'outline_candidate',
+                        'section_write',
+                        'section_grounding_regeneration',
+                        'section_pedagogy_regeneration',
+                        'grounding_review',
+                        'pedagogy_review',
+                        'constrained_editor'
+                    ) THEN 'Narrative generation stage requires review'
+                    ELSE error_summary
+                END,
+                created_at, updated_at
             FROM report_generation_stages
             """
         )
@@ -149,6 +235,7 @@ def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
                 f"ix_report_generation_stages_{column} "
                 f"ON report_generation_stages ({column})"
             )
+        normalize_legacy_paid_rows()
 
 
 def init_db() -> None:

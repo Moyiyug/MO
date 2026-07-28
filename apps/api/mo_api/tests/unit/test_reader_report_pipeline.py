@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import SQLModel, Session, create_engine, select
 
 from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
@@ -12,11 +12,13 @@ from mo_api.models.plan import Plan
 from mo_api.models.reader_report import (
     GlobalEditResult,
     GroundingReview,
+    GroundingReviewIssue,
     NarrativeParagraph,
     NarrativeSectionDraft,
     PedagogyReview,
     ReaderReportChapterPlan,
     ReaderReportOutline,
+    ReviewSeverity,
 )
 from mo_api.models.repo import RepoCard
 from mo_api.models.report_v3 import (
@@ -35,9 +37,14 @@ from mo_api.services.reader_report_pipeline import (
     ReaderReadyReportPipeline,
     ReaderReportPipelineError,
     ReaderReportStageIdentity,
+    _fingerprint,
 )
 from mo_api.services.reader_report_outline import OutlineFinalizationResult
-from mo_api.services.reader_report_validation import narrative_report_fingerprint
+from mo_api.services.reader_report_validation import (
+    canonical_grounding_issue_fingerprint,
+    narrative_report_fingerprint,
+    narrative_sentence_hash,
+)
 from mo_api.services.reader_report_evidence import SectionEvidencePacketBuilder
 from mo_api.services.report_context import ReportContextService
 from mo_api.storage.report_v3_repository import (
@@ -45,6 +52,7 @@ from mo_api.storage.report_v3_repository import (
     ReportSnapshotRepository,
 )
 from mo_api.storage.research_artifact_repository import ResearchArtifactRepository
+from mo_api.storage.db import upgrade_sqlite_report_generation_stage_route
 from mo_api.storage.tables import (
     EvidenceTable,
     PlanTable,
@@ -400,6 +408,136 @@ async def test_changed_logical_route_reclaims_and_recalls_the_stage(engine):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_status", ["running", "needs_review"])
+async def test_migrated_ambiguous_paid_stage_blocks_replay_before_model_call(
+    tmp_path,
+    legacy_status,
+):
+    database = tmp_path / f"legacy-{legacy_status}.db"
+    engine = create_engine(
+        f"sqlite:///{database}",
+        connect_args={"check_same_thread": False},
+    )
+    SQLModel.metadata.create_all(engine)
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        context, artifacts = _build_artifacts(session)
+    artifact_summaries = [
+        {
+            "artifact_type": kind.value,
+            "version": artifacts[kind].version,
+            "claims": [
+                claim.model_dump(mode="json")
+                for claim in artifacts[kind].claims
+            ],
+        }
+        for kind in ArtifactType
+    ]
+    legacy_input_fingerprint = _fingerprint(
+        {
+            "context": context.model_dump(mode="json"),
+            "artifact_summaries": artifact_summaries,
+            "attempt": 1,
+            "feedback": [],
+        }
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE report_generation_stages")
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE report_generation_stages (
+                id TEXT PRIMARY KEY, operation_key TEXT NOT NULL,
+                task_id TEXT NOT NULL, plan_version INTEGER NOT NULL,
+                artifact_source_fingerprint TEXT NOT NULL,
+                stage_name TEXT NOT NULL, section_key TEXT NOT NULL,
+                input_fingerprint TEXT NOT NULL, prompt_version TEXT NOT NULL,
+                model_profile_id TEXT NOT NULL, status TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL, structured_output JSON,
+                output_fingerprint TEXT, error_summary TEXT,
+                created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+                UNIQUE (
+                    task_id, plan_version, artifact_source_fingerprint,
+                    stage_name, section_key, input_fingerprint,
+                    prompt_version, model_profile_id
+                )
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            """
+            INSERT INTO report_generation_stages (
+                id, operation_key, task_id, plan_version,
+                artifact_source_fingerprint, stage_name, section_key,
+                input_fingerprint, prompt_version, model_profile_id,
+                status, attempt_number, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """,
+            (
+                f"legacy-{legacy_status}",
+                "t1:reader-ready:legacy",
+                "t1",
+                1,
+                _fingerprint(
+                    {
+                        kind.value: {
+                            "id": artifacts[kind].id,
+                            "version": artifacts[kind].version,
+                            "source_fingerprint": (
+                                artifacts[kind].provenance.source_fingerprint
+                            ),
+                        }
+                        for kind in ArtifactType
+                    }
+                ),
+                "outline_candidate",
+                "",
+                legacy_input_fingerprint,
+                "fake-v1",
+                "fake-profile",
+                legacy_status,
+                NOW.isoformat(),
+                NOW.isoformat(),
+            ),
+        )
+
+    upgrade_sqlite_report_generation_stage_route(engine)
+
+    class ProductionRouteStages(FakeStages):
+        def identity(self, stage_name):
+            identity = super().identity(stage_name)
+            if stage_name == "outline_candidate":
+                return ReaderReportStageIdentity(
+                    logical_route="report_outline",
+                    prompt_version=identity.prompt_version,
+                    model_profile_id=identity.model_profile_id,
+                    paid=True,
+                )
+            return identity
+
+    stages = ProductionRouteStages()
+    with Session(engine) as session:
+        pipeline = ReaderReadyReportPipeline(
+            session,
+            context=ReportContextService(session).build("t1"),
+            artifacts=ResearchArtifactRepository(session).list_latest_set("t1"),
+            operation_key="t1:reader-ready:legacy",
+            stages=stages,
+            validator=_PassValidator(),
+        )
+        with pytest.raises(ReaderReportPipelineError, match="requires review"):
+            await pipeline.generate("t1")
+        migrated = session.get(
+            ReportGenerationStageTable,
+            f"legacy-{legacy_status}",
+        )
+
+    assert stages.call_counts == Counter()
+    assert migrated.status == ReportGenerationStageStatus.NEEDS_REVIEW.value
+    assert migrated.logical_route == "report_outline"
+
+
+@pytest.mark.asyncio
 async def test_restart_calls_only_the_missing_section_when_output_is_unchanged(engine):
     stages = FakeStages()
     with Session(engine) as session:
@@ -699,6 +837,207 @@ async def test_pipeline_default_validator_accepts_a_fully_bound_reader_report(en
             outline_finalizer=PassingFinalizer(),
         ).generate("t1")
     assert snapshot.reader_ready is True
+
+
+def _critical_grounding_fixture(resolution_mode: str):
+    from .test_artifact_validation import _context
+    from .test_reader_report_validation import (
+        _supported_binding_assessments,
+        _sync_section_sentences,
+        _valid_inputs,
+    )
+
+    inputs = _valid_inputs()
+    context = _context().model_copy(
+        update={
+            "evidence_items": inputs["evidence_items"],
+            "plan_version": 1,
+            "plan_approved": True,
+        }
+    )
+    source = context.source_fingerprint()
+    artifacts = {
+        kind: artifact.model_copy(
+            update={
+                "provenance": artifact.provenance.model_copy(
+                    update={"source_fingerprint": source}
+                )
+            }
+        )
+        for kind, artifact in inputs["artifacts"].items()
+    }
+    critical = GroundingReviewIssue(
+        issue_code="UNSUPPORTED_CLAIM",
+        severity=ReviewSeverity.CRITICAL,
+        section_key="conclusion",
+        paragraph_anchor="p-conclusion",
+        claim_id="source-e1",
+        revision_instruction="Regenerate the section with exact support.",
+        message="The conclusion overstates the available support.",
+        evidence_ids=["e1"],
+        issue_fingerprint="sha256:" + "f" * 64,
+    )
+
+    class CriticalStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.post_allowed: list[str] = []
+
+        async def plan_outline(self, context, artifact_summaries, **kwargs):
+            self._called("outline")
+            return inputs["outline"]
+
+        async def write_section(self, outline, packet, *, revision=None):
+            self._called(f"section:{packet.section_key}")
+            draft = next(
+                draft
+                for draft in inputs["drafts"]
+                if draft.section_key == packet.section_key
+            )
+            if revision is not None and packet.section_key == "conclusion":
+                draft = draft.model_copy(deep=True)
+                draft.limitations[0] = draft.paragraphs[0].text
+                _sync_section_sentences(draft)
+            return draft
+
+        async def review_grounding(self, payload):
+            self._called("grounding")
+            if payload["review_stage"] == "pre_edit":
+                drafts = [
+                    NarrativeSectionDraft.model_validate(item)
+                    for item in payload["drafts"]
+                ]
+                return GroundingReview(
+                    review_stage="pre_edit",
+                    status="needs_revision",
+                    summary="One critical issue requires targeted regeneration.",
+                    issues=[critical],
+                    draft_fingerprint=narrative_report_fingerprint(drafts),
+                )
+            self.post_allowed = list(
+                payload["allowed_resolution_fingerprints"]
+            )
+            if resolution_mode == "canonical":
+                resolved = self.post_allowed
+            elif resolution_mode == "forged":
+                resolved = [critical.issue_fingerprint]
+            else:
+                resolved = []
+            drafts = [
+                NarrativeSectionDraft.model_validate(item)
+                for item in payload["drafts"]
+            ]
+            return inputs["reviews"][0].model_copy(
+                update={
+                    "review_stage": "post_edit",
+                    "resolved_issue_fingerprints": resolved,
+                    "draft_fingerprint": narrative_report_fingerprint(drafts),
+                    "reviewed_sentence_hashes": [
+                        narrative_sentence_hash(annotation.text)
+                        for draft in drafts
+                        for annotation in draft.sentence_annotations
+                    ],
+                    "binding_assessments": _supported_binding_assessments(
+                        drafts
+                    ),
+                }
+            )
+
+        async def review_pedagogy(self, payload):
+            self._called("pedagogy")
+            return inputs["reviews"][1]
+
+        async def edit(self, outline, drafts):
+            self._called("editor")
+            return GlobalEditResult(
+                edited_section_drafts=list(drafts),
+                change_summary="Retained exact evidence bindings.",
+            )
+
+    class FixturePackets:
+        def build(self, **kwargs):
+            return SectionEvidencePacketBuilder().build(**kwargs)
+
+    class PassingFinalizer:
+        def finalize(self, outline, context, *, artifacts):
+            return OutlineFinalizationResult(
+                outline=outline,
+                score=100,
+                retry_required=False,
+            )
+
+        def choose_best(self, candidates, context, *, artifacts):
+            raise AssertionError("first candidate should pass")
+
+    stages = CriticalStages()
+    return (
+        context,
+        artifacts,
+        stages,
+        FixturePackets(),
+        PassingFinalizer(),
+        critical,
+    )
+
+
+@pytest.mark.asyncio
+async def test_critical_regeneration_resolves_with_server_canonical_fingerprint(
+    engine,
+):
+    context, artifacts, stages, packets, finalizer, critical = (
+        _critical_grounding_fixture("canonical")
+    )
+    with Session(engine) as session:
+        pipeline = ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:critical-canonical",
+            stages=stages,
+            packet_builder=packets,
+            outline_finalizer=finalizer,
+        )
+        snapshot = await pipeline.generate("t1")
+        pre = session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.stage_name == "grounding_review"
+            )
+        ).one()
+    pre_review = GroundingReview.model_validate(pre.structured_output)
+    expected = canonical_grounding_issue_fingerprint(
+        critical,
+        draft_fingerprint=pre_review.draft_fingerprint,
+    )
+    assert stages.post_allowed == [expected]
+    assert stages.call_counts["section:conclusion"] == 2
+    assert snapshot.reader_ready is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resolution_mode", ["forged", "unresolved"])
+async def test_critical_regeneration_rejects_noncanonical_resolution(
+    engine,
+    resolution_mode,
+):
+    context, artifacts, stages, packets, finalizer, _ = (
+        _critical_grounding_fixture(resolution_mode)
+    )
+    with Session(engine) as session:
+        pipeline = ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key=f"t1:reader-ready:critical-{resolution_mode}",
+            stages=stages,
+            packet_builder=packets,
+            outline_finalizer=finalizer,
+        )
+        with pytest.raises(
+            ReaderReportPipelineError,
+            match="deterministic validation is blocked",
+        ):
+            await pipeline.generate("t1")
+        assert ReportSnapshotRepository(session).get_latest("t1") is None
 
 
 @pytest.mark.asyncio

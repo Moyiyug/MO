@@ -32,7 +32,10 @@ from mo_api.storage.report_v3_repository import (
     ResearchGenerationOperationRepository,
     SnapshotVersionConflict,
 )
-from mo_api.storage.tables import ReportSnapshotTable
+from mo_api.storage.tables import (
+    ReportGenerationStageTable,
+    ReportSnapshotTable,
+)
 
 
 NOW = datetime.now(timezone.utc)
@@ -208,6 +211,64 @@ def test_generation_stage_route_upgrade_rebuilds_legacy_unique_boundary(tmp_path
         )
 
     assert restored_route == "legacy"
+
+
+def test_generation_stage_route_upgrade_normalizes_prior_legacy_route_schema(
+    tmp_path,
+):
+    engine = create_engine(f"sqlite:///{tmp_path / 'prior-route-upgrade.db'}")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            ReportGenerationStageTable(
+                id="legacy-running",
+                operation_key="legacy-operation",
+                task_id="t1",
+                plan_version=1,
+                artifact_source_fingerprint="sha256:artifact",
+                stage_name="outline_candidate",
+                section_key="",
+                input_fingerprint="sha256:legacy-input",
+                prompt_version="prompt-v1",
+                logical_route="legacy",
+                model_profile_id="writer",
+                status="running",
+                attempt_number=1,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+        session.add(
+            ReportGenerationStageTable(
+                id="current-running",
+                operation_key="current-operation",
+                task_id="t1",
+                plan_version=1,
+                artifact_source_fingerprint="sha256:artifact",
+                stage_name="outline_candidate",
+                section_key="",
+                input_fingerprint="sha256:current-input",
+                prompt_version="prompt-v1",
+                logical_route="report_outline",
+                model_profile_id="writer",
+                status="running",
+                attempt_number=1,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+        session.commit()
+
+    upgrade_sqlite_report_generation_stage_route(engine)
+
+    with Session(engine) as session:
+        restored = session.get(ReportGenerationStageTable, "legacy-running")
+        current = session.get(ReportGenerationStageTable, "current-running")
+    assert restored.logical_route == "report_outline"
+    assert restored.status == "needs_review"
+    assert restored.error_summary == "Narrative generation stage requires review"
+    assert current.logical_route == "report_outline"
+    assert current.status == "running"
 
 
 def test_snapshot_output_language_survives_repository_restart(tmp_path):

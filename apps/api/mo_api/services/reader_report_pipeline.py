@@ -56,6 +56,7 @@ from .reader_report_prompts import ReaderReportPromptLoader
 from .reader_report_renderer import ReaderReadyReportRenderer
 from .reader_report_validation import (
     ReaderReportValidator,
+    canonical_grounding_issue_fingerprint,
     narrative_report_fingerprint,
 )
 from .artifact_validation import ValidationIssue
@@ -345,6 +346,30 @@ class ReaderReadyReportPipeline:
                     (stage_name, section_key)
                 ] = reusable.output_fingerprint
             return load(reusable.structured_output)
+        legacy = self.stage_repo.find_legacy_stage(
+            task_id=self.context.task.task_id,
+            plan_version=self._plan_version,
+            artifact_source_fingerprint=self._artifact_fingerprint,
+            stage_name=stage_name,
+            section_key=section_key,
+            legacy_input_fingerprint=_fingerprint(inputs),
+            prompt_version=identity.prompt_version,
+            logical_route=identity.logical_route,
+            model_profile_id=identity.model_profile_id,
+        )
+        if legacy is not None:
+            if (
+                legacy.status is ReportGenerationStageStatus.COMPLETED
+                and legacy.structured_output is not None
+            ):
+                if legacy.output_fingerprint is not None:
+                    self._stage_output_fingerprints[
+                        (stage_name, section_key)
+                    ] = legacy.output_fingerprint
+                return load(legacy.structured_output)
+            raise ReaderReportPipelineError(
+                "Reader-ready narrative stage requires review before retry"
+            )
         stage = self._new_stage(
             stage_name=stage_name,
             section_key=section_key,
@@ -581,6 +606,9 @@ class ReaderReadyReportPipeline:
         review_stage: str = "pre_edit",
         allowed_resolution_fingerprints: Sequence[str] = (),
     ) -> GroundingReview:
+        draft_fingerprint = narrative_report_fingerprint(
+            [drafts[key] for key in CANONICAL_SECTION_KEYS]
+        )
         payload = {
             "review_stage": review_stage,
             "drafts": [
@@ -589,9 +617,7 @@ class ReaderReadyReportPipeline:
             "packets": [
                 packets[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
             ],
-            "draft_fingerprint": narrative_report_fingerprint(
-                [drafts[key] for key in CANONICAL_SECTION_KEYS]
-            ),
+            "draft_fingerprint": draft_fingerprint,
             "allowed_resolution_fingerprints": list(
                 allowed_resolution_fingerprints
             ),
@@ -600,6 +626,43 @@ class ReaderReadyReportPipeline:
             payload["section_output_fingerprints"] = {
                 key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
             }
+
+        def bind_review(value: object) -> GroundingReview:
+            review = GroundingReview.model_validate(value)
+            updates: dict[str, object] = {
+                "review_stage": review_stage,
+                "draft_fingerprint": draft_fingerprint,
+            }
+            if review_stage == "pre_edit":
+                updates["issues"] = [
+                    issue.model_copy(
+                        update={
+                            "issue_fingerprint": (
+                                canonical_grounding_issue_fingerprint(
+                                    issue,
+                                    draft_fingerprint=draft_fingerprint,
+                                )
+                            )
+                        }
+                    )
+                    for issue in review.issues
+                ]
+                updates["resolved_issue_fingerprints"] = []
+            else:
+                allowed = set(allowed_resolution_fingerprints)
+                updates["resolved_issue_fingerprints"] = [
+                    fingerprint
+                    for fingerprint in review.resolved_issue_fingerprints
+                    if fingerprint in allowed
+                ]
+            return review.model_copy(update=updates)
+
+        async def call_review() -> GroundingReview:
+            value = self.stages.review_grounding(payload)
+            if inspect.isawaitable(value):
+                value = await value
+            return bind_review(value)
+
         return await self._stage(
             stage_name=(
                 "grounding_review"
@@ -608,8 +671,8 @@ class ReaderReadyReportPipeline:
             ),
             section_key=None,
             inputs=payload,
-            call=lambda: self.stages.review_grounding(payload),
-            load=GroundingReview.model_validate,
+            call=call_review,
+            load=bind_review,
         )
 
     async def _review_pedagogy(
@@ -805,6 +868,9 @@ class ReaderReadyReportPipeline:
         packets = await self._packets(outline)
         drafts = await self._write_sections(outline=outline, packets=packets)
 
+        pre_grounding_draft_fingerprint = narrative_report_fingerprint(
+            [drafts[key] for key in CANONICAL_SECTION_KEYS]
+        )
         grounding = await self._review_grounding(drafts, packets)
         grounding_targets = list(
             dict.fromkeys(issue.section_key for issue in grounding.issues)
@@ -873,9 +939,12 @@ class ReaderReadyReportPipeline:
             packets,
             review_stage="post_edit",
             allowed_resolution_fingerprints=[
-                issue.issue_fingerprint
+                canonical_grounding_issue_fingerprint(
+                    issue,
+                    draft_fingerprint=pre_grounding_draft_fingerprint,
+                )
                 for issue in grounding.issues
-                if issue.issue_fingerprint is not None
+                if issue.severity.value == "critical"
             ],
         )
         reviews: list[GroundingReview | PedagogyReview] = [
@@ -898,6 +967,9 @@ class ReaderReadyReportPipeline:
                 for key in CANONICAL_SECTION_KEYS
             },
             "reviews": [review.model_dump(mode="json") for review in reviews],
+            "pre_grounding_draft_fingerprint": (
+                pre_grounding_draft_fingerprint
+            ),
         }
         issues = await self._stage(
             stage_name="deterministic_validation",
@@ -913,6 +985,9 @@ class ReaderReadyReportPipeline:
                 evidence_items=self.context.evidence_items,
                 output_language=OutputLanguage(
                     self.context.task.output_language.value
+                ),
+                pre_grounding_draft_fingerprint=(
+                    pre_grounding_draft_fingerprint
                 ),
             ),
             load=lambda value: list(value.get("issues", [])),

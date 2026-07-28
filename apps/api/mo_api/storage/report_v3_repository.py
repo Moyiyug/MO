@@ -508,6 +508,33 @@ class ReportGenerationStageRepository:
             return None
         return _row_to_generation_stage(row)
 
+    def find_legacy_stage(
+        self,
+        *,
+        task_id: str,
+        plan_version: int,
+        artifact_source_fingerprint: str,
+        stage_name: str,
+        section_key: str | None,
+        legacy_input_fingerprint: str,
+        prompt_version: str,
+        logical_route: str,
+        model_profile_id: str,
+    ) -> ReportGenerationStageResult | None:
+        """Read the pre-route fingerprint boundary without replaying ambiguity."""
+        row = self._find_row(
+            task_id=task_id,
+            plan_version=plan_version,
+            artifact_source_fingerprint=artifact_source_fingerprint,
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=legacy_input_fingerprint,
+            prompt_version=prompt_version,
+            logical_route=logical_route,
+            model_profile_id=model_profile_id,
+        )
+        return _row_to_generation_stage(row) if row is not None else None
+
     def list_for_operation(
         self, operation_key: str,
     ) -> list[ReportGenerationStageResult]:
