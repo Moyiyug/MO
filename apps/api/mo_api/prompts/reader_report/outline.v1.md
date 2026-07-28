@@ -24,3 +24,15 @@ Return one JSON object conforming to `ReaderReportOutline`:
 ```
 
 Include every canonical chapter exactly once, in canonical order. Do not add claims absent from the supplied evidence.
+
+Use these exact `section_key` values in this exact order:
+
+```json
+["conclusion","problem_framing","research_landscape","method_comparison","gaps_and_contradictions","experiment_plan","decision_path","limitations_and_references"]
+```
+
+Each `allowed_artifact_types` value must be one of these exact enum values:
+
+```json
+["research_brief","research_landscape","evidence_map","method_assessment","experiment_plan","decision_memo"]
+```

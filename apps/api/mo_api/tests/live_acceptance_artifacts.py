@@ -15,6 +15,43 @@ _FILENAMES = {
     "acceptance_note": "acceptance-note.txt",
 }
 
+_FAILURE_CODES = {
+    "MODEL_CONFIG",
+    "MODEL_CALL",
+    "JSON_SYNTAX",
+    "JSON_DUPLICATE_KEYS",
+    "SCHEMA_VALIDATION",
+    "OUTLINE_FINALIZATION",
+    "STAGE_CONTRACT",
+    "UNKNOWN_SAFE",
+}
+
+
+def classify_live_failure(exc: Exception) -> str:
+    """Collapse a live failure to an allowlisted, non-sensitive diagnostic code."""
+
+    name = type(exc).__name__
+    message = str(exc).casefold()
+    if name == "ModelConfigError":
+        return "MODEL_CONFIG"
+    if name == "ModelCallError":
+        return "MODEL_CALL"
+    if "duplicate json" in message:
+        return "JSON_DUPLICATE_KEYS"
+    if "syntax" in message or "valid json" in message:
+        return "JSON_SYNTAX"
+    if "schema" in message or "validation" in message:
+        return "SCHEMA_VALIDATION"
+    if "outline" in message and "final" in message:
+        return "OUTLINE_FINALIZATION"
+    if name in {
+        "ReaderReportStageError",
+        "ReaderReportPipelineError",
+        "_LiveLogicalCallBudgetExceeded",
+    }:
+        return "STAGE_CONTRACT"
+    return "UNKNOWN_SAFE"
+
 
 def _write_text(path: Path, content: str) -> None:
     temporary = path.with_suffix(f"{path.suffix}.tmp")
@@ -38,12 +75,36 @@ def _require_exact_keys(value: Mapping[str, object], expected: set[str], name: s
 def _validated_call_summary(value: Mapping[str, object]) -> dict[str, object]:
     _require_exact_keys(
         value,
-        {"route_profile_call_counts", "total_calls"},
+        {
+            "route_profile_call_counts",
+            "total_calls",
+            "http_max_retries",
+            "counts_are_logical_calls",
+            "logical_call_budget",
+            "phase_call_deltas",
+            "phase_route_deltas",
+        },
         "call summary",
     )
     records = value["route_profile_call_counts"]
     total_calls = value["total_calls"]
-    if not isinstance(records, list) or not isinstance(total_calls, int) or total_calls < 0:
+    retries = value["http_max_retries"]
+    logical = value["counts_are_logical_calls"]
+    budget = value["logical_call_budget"]
+    phase_calls = value["phase_call_deltas"]
+    phase_routes = value["phase_route_deltas"]
+    if (
+        not isinstance(records, list)
+        or not isinstance(total_calls, int)
+        or total_calls < 0
+        or not isinstance(retries, int)
+        or retries < 0
+        or not isinstance(logical, bool)
+        or not isinstance(budget, int)
+        or budget < 1
+        or not isinstance(phase_calls, Mapping)
+        or not isinstance(phase_routes, Mapping)
+    ):
         raise ValueError("unsupported call summary values")
     sanitized_records: list[dict[str, object]] = []
     for record in records:
@@ -69,7 +130,45 @@ def _validated_call_summary(value: Mapping[str, object]) -> dict[str, object]:
         )
     if sum(record["call_count"] for record in sanitized_records) != total_calls:
         raise ValueError("call-count total does not match records")
-    return {"route_profile_call_counts": sanitized_records, "total_calls": total_calls}
+    sanitized_phase_calls = _validated_delta_map(phase_calls, "phase call delta")
+    sanitized_phase_routes = _validated_nested_delta_map(
+        phase_routes, "phase route delta"
+    )
+    if sum(sanitized_phase_calls.values()) != total_calls:
+        raise ValueError("phase call deltas do not match total")
+    return {
+        "route_profile_call_counts": sanitized_records,
+        "total_calls": total_calls,
+        "http_max_retries": retries,
+        "counts_are_logical_calls": logical,
+        "logical_call_budget": budget,
+        "phase_call_deltas": sanitized_phase_calls,
+        "phase_route_deltas": sanitized_phase_routes,
+    }
+
+
+def _validated_delta_map(
+    value: Mapping[str, object],
+    name: str,
+) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for key, count in value.items():
+        if not isinstance(key, str) or not isinstance(count, int) or count < 0:
+            raise ValueError(f"unsupported {name} values")
+        result[key] = count
+    return result
+
+
+def _validated_nested_delta_map(
+    value: Mapping[str, object],
+    name: str,
+) -> dict[str, dict[str, int]]:
+    result: dict[str, dict[str, int]] = {}
+    for key, nested in value.items():
+        if not isinstance(key, str) or not isinstance(nested, Mapping):
+            raise ValueError(f"unsupported {name} values")
+        result[key] = _validated_delta_map(nested, name)
+    return result
 
 
 def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object]:
@@ -77,18 +176,26 @@ def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object
         error = value["error"]
         if not isinstance(error, Mapping):
             raise ValueError("unsupported error summary")
-        _require_exact_keys(error, {"class", "stage"}, "error summary")
+        _require_exact_keys(error, {"code", "stage"}, "error summary")
+        if error["code"] not in _FAILURE_CODES:
+            raise ValueError("unsupported error summary code")
         if not all(isinstance(error[item], str) and error[item] for item in error):
             raise ValueError("unsupported error summary values")
-        return {"error": {"class": error["class"], "stage": error["stage"]}}
+        return {"error": {"code": error["code"], "stage": error["stage"]}}
 
-    _require_exact_keys(value, {"snapshot_versions", "quality"}, "snapshot summary")
+    _require_exact_keys(
+        value,
+        {"snapshot_versions", "quality", "phase_stage_deltas"},
+        "snapshot summary",
+    )
     versions = value["snapshot_versions"]
     quality = value["quality"]
+    stage_deltas = value["phase_stage_deltas"]
     if (
         not isinstance(versions, list)
         or not all(isinstance(version, int) and version >= 1 for version in versions)
         or not isinstance(quality, Mapping)
+        or not isinstance(stage_deltas, Mapping)
     ):
         raise ValueError("unsupported snapshot summary values")
     _require_exact_keys(
@@ -107,6 +214,9 @@ def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object
             "evaluator_version": quality["evaluator_version"],
             "deterministic_gate_passed": quality["deterministic_gate_passed"],
         },
+        "phase_stage_deltas": _validated_nested_delta_map(
+            stage_deltas, "phase stage delta"
+        ),
     }
 
 

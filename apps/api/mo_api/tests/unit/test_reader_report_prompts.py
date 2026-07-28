@@ -17,6 +17,8 @@ from mo_api.services.reader_report_prompts import (
     build_review_messages,
     build_section_messages,
 )
+from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+from mo_api.models.research_artifact import ArtifactType
 
 
 def _combined_messages(request) -> str:
@@ -43,6 +45,15 @@ def test_prompt_version_is_stable_across_line_endings(tmp_path) -> None:
 
     expected = hashlib.sha256(contents.replace("\r\n", "\n").encode("utf-8")).hexdigest()[:12]
     assert prompt.version == expected
+
+
+def test_outline_prompt_enumerates_exact_canonical_sections_and_artifact_types() -> None:
+    outline = ReaderReportPromptLoader().load("outline").content
+
+    for section_key in CANONICAL_SECTION_KEYS:
+        assert f'"{section_key}"' in outline
+    for artifact_type in ArtifactType:
+        assert f'"{artifact_type.value}"' in outline
 
 
 @pytest.mark.parametrize(

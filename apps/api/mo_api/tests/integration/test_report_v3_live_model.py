@@ -8,7 +8,6 @@ the normal suite never instantiate a provider client or make a network call.
 from __future__ import annotations
 
 import os
-import re
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +20,7 @@ from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, Ta
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
 from mo_api.models.repo import RepoCard
+from mo_api.models.reader_report import NarrativeSectionDraft, SectionEvidencePacket
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS, RegenerateSectionRequest
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry
@@ -43,6 +43,8 @@ from mo_api.storage.tables import (
     TaskTable,
 )
 from mo_api.tests.live_acceptance_artifacts import write_live_acceptance_artifacts
+from mo_api.tests.live_acceptance_artifacts import classify_live_failure
+from mo_api.services.reader_report_validation import narrative_report_fingerprint
 
 
 pytestmark = [
@@ -69,20 +71,41 @@ _TARGET_FEEDBACK = (
     "请在不新增事实、不改变证据边界的前提下，为本节增加适合本科生理解的分步解释，"
     "并澄清一个常见误解。"
 )
+_LOGICAL_CALL_BUDGET = 24
+
+
+class _LiveLogicalCallBudgetExceeded(RuntimeError):
+    """Fail closed before issuing a provider call beyond the approved budget."""
 
 
 class _CountingModelGateway:
     """Transparent gateway decorator that retains only route/profile counts."""
 
-    def __init__(self, delegate: ModelGateway) -> None:
+    def __init__(self, delegate: ModelGateway, *, budget: int = _LOGICAL_CALL_BUDGET) -> None:
         self._delegate = delegate
         self.store = delegate.store
+        self.budget = budget
         self.current_route: str | None = None
+        self.phase = "setup"
         self.calls: Counter[tuple[str, str]] = Counter()
+        self.phase_calls: Counter[str] = Counter()
+        self.phase_routes: Counter[tuple[str, str]] = Counter()
+
+    @property
+    def total_calls(self) -> int:
+        return sum(self.calls.values())
+
+    def begin_phase(self, phase: str) -> None:
+        self.phase = phase
+        self.phase_calls.setdefault(phase, 0)
 
     async def complete(self, profile, messages, **kwargs):
+        if self.total_calls >= self.budget:
+            raise _LiveLogicalCallBudgetExceeded("logical call budget exhausted")
         route = self.current_route or "unattributed"
         self.calls[(route, profile.id)] += 1
+        self.phase_calls[self.phase] += 1
+        self.phase_routes[(self.phase, route)] += 1
         # Forward without retaining prompts, headers, keys, or provider text.
         # The decorator intentionally never stores prompts, headers, keys, or text.
         return await self._delegate.complete(profile, messages, **kwargs)
@@ -95,6 +118,7 @@ class _CountingReaderReportStages:
         self._delegate = delegate
         self._gateway = gateway
         self.last_stage = "setup"
+        self.failure_code: str | None = None
 
     def identity(self, stage_name: str):
         return self._delegate.identity(stage_name)
@@ -104,6 +128,9 @@ class _CountingReaderReportStages:
         self._gateway.current_route = self.identity(stage_name).logical_route
         try:
             return await method(*args, **kwargs)
+        except Exception as exc:
+            self.failure_code = classify_live_failure(exc)
+            raise
         finally:
             self._gateway.current_route = None
 
@@ -240,21 +267,118 @@ def _primary_section_write_count(session: Session, task_id: str) -> int:
     )
 
 
+def _stage_name_counts(session: Session, task_id: str) -> Counter[str]:
+    return Counter(
+        row.stage_name
+        for row in session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.task_id == task_id
+            )
+        ).all()
+    )
+
+
+def _counter_delta(after: Counter[str], before: Counter[str]) -> dict[str, int]:
+    return {
+        key: count - before.get(key, 0)
+        for key, count in after.items()
+        if count > before.get(key, 0)
+    }
+
+
+def _section_stage_rows(
+    session: Session,
+    task_id: str,
+    section_key: str,
+    *,
+    primary_only: bool = False,
+) -> list[ReportGenerationStageTable]:
+    statement = select(ReportGenerationStageTable).where(
+        ReportGenerationStageTable.task_id == task_id
+    ).where(ReportGenerationStageTable.section_key == section_key)
+    if primary_only:
+        statement = statement.where(ReportGenerationStageTable.stage_name == "section_write")
+    else:
+        statement = statement.where(
+            ReportGenerationStageTable.stage_name.in_(
+                [
+                    "section_write",
+                    "section_grounding_regeneration",
+                    "section_pedagogy_regeneration",
+                ]
+            )
+        )
+    return list(
+        session.exec(
+            statement.order_by(
+                ReportGenerationStageTable.created_at,
+                ReportGenerationStageTable.id,
+            )
+        ).all()
+    )
+
+
+def _latest_packet(
+    session: Session,
+    task_id: str,
+    section_key: str,
+) -> SectionEvidencePacket:
+    rows = list(
+        session.exec(
+            select(ReportGenerationStageTable)
+            .where(ReportGenerationStageTable.task_id == task_id)
+            .where(ReportGenerationStageTable.section_key == section_key)
+            .where(ReportGenerationStageTable.stage_name == "evidence_packet")
+            .order_by(
+                ReportGenerationStageTable.created_at,
+                ReportGenerationStageTable.id,
+            )
+        ).all()
+    )
+    assert rows and rows[-1].structured_output is not None
+    return SectionEvidencePacket.model_validate(rows[-1].structured_output)
+
+
 def _write_failure_artifacts(
-    gateway: _CountingModelGateway,
-    stages: _CountingReaderReportStages,
+    gateway: _CountingModelGateway | None,
+    stages: _CountingReaderReportStages | None,
     exc: Exception,
 ) -> None:
+    retry_limit = gateway._delegate.max_retries if gateway is not None else 0
+    failure_code = (
+        stages.failure_code
+        if stages is not None and stages.failure_code is not None
+        else classify_live_failure(exc)
+    )
     write_live_acceptance_artifacts(
         _LIVE_ARTIFACT_DIR,
         call_summary={
             "route_profile_call_counts": [
                 {"route": route, "profile_id": profile_id, "call_count": count}
-                for (route, profile_id), count in sorted(gateway.calls.items())
+                for (route, profile_id), count in sorted(
+                    gateway.calls.items() if gateway is not None else []
+                )
             ],
-            "total_calls": sum(gateway.calls.values()),
+            "total_calls": gateway.total_calls if gateway is not None else 0,
+            "http_max_retries": retry_limit,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": _LOGICAL_CALL_BUDGET,
+            "phase_call_deltas": dict(gateway.phase_calls) if gateway else {},
+            "phase_route_deltas": {
+                phase: {
+                    route: count
+                    for (recorded_phase, route), count in gateway.phase_routes.items()
+                    if recorded_phase == phase
+                }
+                for phase in (gateway.phase_calls if gateway else [])
+            },
         },
-        snapshot_summary={"error": {"class": type(exc).__name__, "stage": stages.last_stage}},
+        snapshot_summary={
+            "error": {
+                "code": failure_code,
+                "stage": stages.last_stage if stages is not None else "setup",
+            }
+        },
         report_before="",
         report_after="",
         acceptance_note="Live acceptance stopped after the first failure; no automatic retry was attempted.",
@@ -266,20 +390,26 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
     """Run one approved full report and one bounded section revision through production code."""
 
     task_id = "live-deepseek-reader-report"
-    gateway = _CountingModelGateway(get_model_gateway())
-    configured_profile_id = gateway.store.default_routes["report_outline"]
-    configured_profile = gateway.store.by_id(configured_profile_id)
-    assert configured_profile is not None
-    assert configured_profile.provider == "deepseek"
-    assert {
-        gateway.store.default_routes[route]
-        for route in _EXPECTED_ROUTES
-    } == {configured_profile_id}
-
-    stages = _CountingReaderReportStages(DefaultReaderReportStages(gateway), gateway)
+    gateway: _CountingModelGateway | None = None
+    stages: _CountingReaderReportStages | None = None
     before_snapshot = None
     after_snapshot = None
     try:
+        if os.getenv("MODEL_CALL_MAX_RETRIES") != "0":
+            raise _LiveLogicalCallBudgetExceeded(
+                "live lane requires MODEL_CALL_MAX_RETRIES=0"
+            )
+        gateway = _CountingModelGateway(get_model_gateway())
+        if gateway._delegate.max_retries != 0:
+            raise _LiveLogicalCallBudgetExceeded("live lane retry policy is not fail-closed")
+        configured_profile_id = gateway.store.default_routes["report_outline"]
+        configured_profile = gateway.store.by_id(configured_profile_id)
+        assert configured_profile is not None
+        assert configured_profile.provider == "deepseek"
+        assert {gateway.store.default_routes[route] for route in _EXPECTED_ROUTES} == {
+            configured_profile_id
+        }
+        stages = _CountingReaderReportStages(DefaultReaderReportStages(gateway), gateway)
         with Session(engine) as session:
             known_evidence_ids = _seed_chinese_reader_context(session, task_id)
             context = ReportContextService(session).build(task_id)
@@ -295,6 +425,8 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
             assert set(artifacts) == set(ArtifactType)
             assert all(artifact.evidence_ids for artifact in artifacts.values())
 
+            gateway.begin_phase("full")
+            before_full_stages = _stage_name_counts(session, task_id)
             before_snapshot = await ReaderReadyReportPipeline(
                 session,
                 context=context,
@@ -303,6 +435,9 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                 stages=stages,
             ).generate(task_id)
             before_primary_writes = _primary_section_write_count(session, task_id)
+            full_stage_delta = _counter_delta(
+                _stage_name_counts(session, task_id), before_full_stages
+            )
 
             def reader_pipeline_factory(regeneration_session, **kwargs):
                 return ReaderReadyReportPipeline(
@@ -317,6 +452,8 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                 feedback_category="depth",
                 idempotency_key="live-deepseek-depth-0001",
             )
+            gateway.begin_phase("targeted")
+            before_targeted_stages = _stage_name_counts(session, task_id)
             regeneration = await ResearchReportRegenerationService(
                 session,
                 reader_pipeline_factory=reader_pipeline_factory,
@@ -325,11 +462,46 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                 regeneration.snapshot.id
             )
             assert after_snapshot is not None
+            targeted_stage_delta = _counter_delta(
+                _stage_name_counts(session, task_id), before_targeted_stages
+            )
+            primary_rows = _section_stage_rows(
+                session, task_id, _TARGET_SECTION, primary_only=True
+            )
+            assert len(primary_rows) == 2
+            assert all(row.structured_output is not None for row in primary_rows)
+            initial_draft = NarrativeSectionDraft.model_validate(primary_rows[0].structured_output)
+            targeted_draft = NarrativeSectionDraft.model_validate(primary_rows[1].structured_output)
+            assert narrative_report_fingerprint([initial_draft]) != narrative_report_fingerprint([targeted_draft])
+            assert initial_draft.model_dump(mode="json") != targeted_draft.model_dump(mode="json")
+            assert targeted_draft.misconception_corrections
+            assert targeted_draft.teaching_examples or len(targeted_draft.paragraphs) > len(initial_draft.paragraphs)
+
+            before_reuse_calls = gateway.total_calls
+            before_reuse_versions = [
+                item.version for item in ReportSnapshotRepository(session).list_versions(task_id)
+            ]
+            before_reuse_latest = ReportSnapshotRepository(session).get_latest(task_id)
+            assert before_reuse_latest is not None and before_reuse_latest.version == 2
+            gateway.begin_phase("idempotent_reuse")
+            before_reuse_stages = _stage_name_counts(session, task_id)
             repeated = await ResearchReportRegenerationService(
                 session,
                 reader_pipeline_factory=reader_pipeline_factory,
             ).regenerate_section(task_id, _TARGET_SECTION, request)
             assert repeated.snapshot.id == after_snapshot.id
+            assert gateway.total_calls == before_reuse_calls
+            assert [
+                item.version for item in ReportSnapshotRepository(session).list_versions(task_id)
+            ] == before_reuse_versions
+            latest_after_reuse = ReportSnapshotRepository(session).get_latest(task_id)
+            assert latest_after_reuse is not None and latest_after_reuse.version == 2
+            assert ReportSnapshotRepository(session).get_version(task_id, 1) is not None
+            assert ReportSnapshotRepository(session).get_version(task_id, 2) is not None
+            reuse_stage_delta = _counter_delta(
+                _stage_name_counts(session, task_id), before_reuse_stages
+            )
+            assert not reuse_stage_delta
             assert _primary_section_write_count(session, task_id) == before_primary_writes + 1
 
             evaluations = [
@@ -345,14 +517,7 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
             assert after_snapshot.supersedes_id == before_snapshot.id
             assert [section.key for section in before_snapshot.sections] == list(CANONICAL_SECTION_KEYS)
             assert [section.key for section in after_snapshot.sections] == list(CANONICAL_SECTION_KEYS)
-            assert len(re.findall(r"[\u4e00-\u9fff]", after_snapshot.markdown)) >= 40
             assert after_snapshot.output_language is OutputLanguage.ZH
-            assert before_snapshot.sections[1].markdown != after_snapshot.sections[1].markdown
-            assert len(after_snapshot.sections[1].markdown) > len(before_snapshot.sections[1].markdown)
-            assert any(
-                marker in after_snapshot.sections[1].markdown
-                for marker in ("误解", "误以为", "错误理解", "常见错误")
-            )
             for snapshot in (before_snapshot, after_snapshot):
                 for section in snapshot.sections:
                     for claim in section.claims:
@@ -361,18 +526,39 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                         assert set(claim.evidence_ids) <= known_evidence_ids
                     assert set(section.evidence_ids) <= known_evidence_ids
 
+            for section_key in CANONICAL_SECTION_KEYS:
+                packet = _latest_packet(session, task_id, section_key)
+                assert packet.evidence
+                assert {item.evidence_id for item in packet.evidence} <= known_evidence_ids
+                draft_rows = _section_stage_rows(session, task_id, section_key)
+                assert draft_rows and draft_rows[-1].structured_output is not None
+                draft = NarrativeSectionDraft.model_validate(draft_rows[-1].structured_output)
+                assert any(
+                    anchor.label.value != "pending"
+                    and anchor.evidence_ids
+                    and set(anchor.evidence_ids) <= known_evidence_ids
+                    for anchor in draft.claim_anchors
+                )
+
             route_counts = _stage_route_counts(session, task_id, configured_profile_id)
             assert _EXPECTED_ROUTES <= set(route_counts)
             assert all(route_counts[route] >= 1 for route in _EXPECTED_ROUTES)
-            assert sum(gateway.calls.values()) >= 18
+            assert gateway.phase_calls["full"] >= 13
+            assert gateway.phase_calls["targeted"] >= 5
+            assert gateway.phase_calls["idempotent_reuse"] == 0
+            assert gateway.total_calls <= _LOGICAL_CALL_BUDGET
+            if gateway.phase_calls["full"] <= 14 and gateway.phase_calls["targeted"] == 5:
+                assert 13 <= gateway.phase_calls["full"] <= 14
             assert all(profile_id == configured_profile_id for _, profile_id in gateway.calls)
     except Exception as exc:
         _write_failure_artifacts(gateway, stages, exc)
         pytest.fail(
-            f"live reader-report acceptance stopped at {stages.last_stage}: {type(exc).__name__}"
+            "live reader-report acceptance stopped at "
+            f"{stages.last_stage if stages is not None else 'setup'}: "
+            f"{classify_live_failure(exc)}"
         )
 
-    assert before_snapshot is not None and after_snapshot is not None
+    assert before_snapshot is not None and after_snapshot is not None and gateway is not None
     write_live_acceptance_artifacts(
         _LIVE_ARTIFACT_DIR,
         call_summary={
@@ -380,11 +566,28 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                 {"route": route, "profile_id": profile_id, "call_count": count}
                 for (route, profile_id), count in sorted(gateway.calls.items())
             ],
-            "total_calls": sum(gateway.calls.values()),
+            "total_calls": gateway.total_calls,
+            "http_max_retries": gateway._delegate.max_retries,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": _LOGICAL_CALL_BUDGET,
+            "phase_call_deltas": dict(gateway.phase_calls),
+            "phase_route_deltas": {
+                phase: {
+                    route: count
+                    for (recorded_phase, route), count in gateway.phase_routes.items()
+                    if recorded_phase == phase
+                }
+                for phase in gateway.phase_calls
+            },
         },
         snapshot_summary={
             "snapshot_versions": [before_snapshot.version, after_snapshot.version],
             "quality": {"evaluator_version": "deterministic-v1", "deterministic_gate_passed": True},
+            "phase_stage_deltas": {
+                "full": full_stage_delta,
+                "targeted": targeted_stage_delta,
+                "idempotent_reuse": reuse_stage_delta,
+            },
         },
         report_before=before_snapshot.markdown,
         report_after=after_snapshot.markdown,

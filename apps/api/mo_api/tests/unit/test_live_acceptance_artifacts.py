@@ -4,7 +4,12 @@ import json
 
 import pytest
 
-from mo_api.tests.live_acceptance_artifacts import write_live_acceptance_artifacts
+from mo_api.adapters.model_gateway.gateway import ModelCallError
+from mo_api.adapters.model_gateway.profiles import ModelConfigError
+from mo_api.tests.live_acceptance_artifacts import (
+    classify_live_failure,
+    write_live_acceptance_artifacts,
+)
 
 
 def test_live_acceptance_artifacts_write_only_expected_sanitized_files(tmp_path):
@@ -19,6 +24,11 @@ def test_live_acceptance_artifacts_write_only_expected_sanitized_files(tmp_path)
                 }
             ],
             "total_calls": 1,
+            "http_max_retries": 2,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": 24,
+            "phase_call_deltas": {"full": 1, "targeted": 0, "idempotent_reuse": 0},
+            "phase_route_deltas": {"full": {"report_outline": 1}, "targeted": {}, "idempotent_reuse": {}},
         },
         snapshot_summary={
             "snapshot_versions": [1, 2],
@@ -26,6 +36,7 @@ def test_live_acceptance_artifacts_write_only_expected_sanitized_files(tmp_path)
                 "evaluator_version": "deterministic-v1",
                 "deterministic_gate_passed": True,
             },
+            "phase_stage_deltas": {"full": {"outline_candidate": 1}, "targeted": {}, "idempotent_reuse": {}},
         },
         report_before="# 中文初稿\n\n正文。\n",
         report_after="# 中文定向修订稿\n\n正文更详细。\n",
@@ -48,6 +59,11 @@ def test_live_acceptance_artifacts_write_only_expected_sanitized_files(tmp_path)
             }
         ],
         "total_calls": 1,
+        "http_max_retries": 2,
+        "counts_are_logical_calls": True,
+        "logical_call_budget": 24,
+        "phase_call_deltas": {"full": 1, "idempotent_reuse": 0, "targeted": 0},
+        "phase_route_deltas": {"full": {"report_outline": 1}, "idempotent_reuse": {}, "targeted": {}},
     }
     assert paths["report_after"].read_text(encoding="utf-8") == "# 中文定向修订稿\n\n正文更详细。\n"
 
@@ -57,8 +73,51 @@ def test_live_acceptance_artifacts_reject_unapproved_summary_fields(tmp_path):
         write_live_acceptance_artifacts(
             tmp_path / "live-deepseek",
             call_summary={"prompt": "must not persist", "total_calls": 1},
-            snapshot_summary={"error": {"class": "ModelCallError", "stage": "editor"}},
+            snapshot_summary={"error": {"code": "MODEL_CALL", "stage": "editor"}},
             report_before="",
             report_after="",
             acceptance_note="Stopped after the first failure.",
         )
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (ModelConfigError("api_key=top-secret"), "MODEL_CONFIG"),
+        (ModelCallError("provider response top-secret"), "MODEL_CALL"),
+        (RuntimeError("duplicate JSON object key"), "JSON_DUPLICATE_KEYS"),
+        (RuntimeError("valid JSON after one syntax-only repair"), "JSON_SYNTAX"),
+        (RuntimeError("required schema validation failed"), "SCHEMA_VALIDATION"),
+        (RuntimeError("outline finalization requires review"), "OUTLINE_FINALIZATION"),
+        (RuntimeError("api_key=top-secret provider response"), "UNKNOWN_SAFE"),
+    ],
+)
+def test_live_failure_classification_is_allowlisted_and_never_echoes_message(exc, expected):
+    code = classify_live_failure(exc)
+
+    assert code == expected
+    assert "secret" not in code.lower()
+    assert "provider" not in code.lower()
+
+
+def test_live_failure_artifact_has_only_allowlisted_code_not_exception_text(tmp_path):
+    secret = "top-secret-provider-response"
+    code = classify_live_failure(RuntimeError(secret))
+    paths = write_live_acceptance_artifacts(
+        tmp_path / "live-deepseek",
+        call_summary={
+            "route_profile_call_counts": [],
+            "total_calls": 0,
+            "http_max_retries": 0,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": 24,
+            "phase_call_deltas": {},
+            "phase_route_deltas": {},
+        },
+        snapshot_summary={"error": {"code": code, "stage": "outline_candidate"}},
+        report_before="",
+        report_after="",
+        acceptance_note="Stopped after first failure.",
+    )
+
+    assert secret not in paths["snapshot_summary"].read_text(encoding="utf-8")
