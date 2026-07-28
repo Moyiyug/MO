@@ -33,6 +33,14 @@ CanonicalSectionKey: TypeAlias = Literal[
     "gaps_and_contradictions", "experiment_plan", "decision_path",
     "limitations_and_references",
 ]
+FeedbackCategory: TypeAlias = Literal[
+    "depth",
+    "accuracy",
+    "structure",
+    "examples",
+    "repetition",
+    "evidence_boundary",
+]
 
 
 class ReportSnapshotStatus(str, Enum):
@@ -175,6 +183,7 @@ class ReportFeedback(BaseModel):
     target_key: str
     base_version: int = Field(ge=1)
     feedback: str = Field(min_length=1, max_length=4000)
+    feedback_category: FeedbackCategory | None = None
     idempotency_key: str = Field(min_length=8, max_length=200)
     authoring_source: AuthoringSource
     created_at: datetime
@@ -278,6 +287,7 @@ class ArtifactVersionDiffResponse(BaseModel):
 class RegenerateArtifactRequest(BaseModel):
     base_version: int = Field(ge=1)
     feedback: str = Field(min_length=1, max_length=4000)
+    feedback_category: FeedbackCategory | None = None
     idempotency_key: str = Field(min_length=8, max_length=200)
 
 

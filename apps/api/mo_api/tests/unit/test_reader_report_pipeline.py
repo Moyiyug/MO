@@ -23,6 +23,7 @@ from mo_api.models.reader_report import (
 from mo_api.models.repo import RepoCard
 from mo_api.models.report_v3 import (
     CANONICAL_SECTION_KEYS,
+    RegenerateSectionRequest,
     ReportConclusionStatus,
     ReportSnapshotStatus,
 )
@@ -47,7 +48,12 @@ from mo_api.services.reader_report_validation import (
 )
 from mo_api.services.reader_report_evidence import SectionEvidencePacketBuilder
 from mo_api.services.report_context import ReportContextService
+from mo_api.services.report_v3_regeneration import (
+    ReportV3Error,
+    ResearchReportRegenerationService,
+)
 from mo_api.storage.report_v3_repository import (
+    ReportFeedbackRepository,
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
 )
@@ -296,15 +302,27 @@ class FakeStages:
         )
 
 
-def _pipeline(session: Session, stages: FakeStages, *, validator=None):
+def _pipeline(
+    session: Session,
+    stages: FakeStages,
+    *,
+    validator=None,
+    operation_key: str = "t1:reader-ready:test",
+    target_section: str | None = None,
+    feedback_category: str | None = None,
+    feedback: str | None = None,
+):
     context, artifacts = _build_artifacts(session)
     return ReaderReadyReportPipeline(
         session,
         context=context,
         artifacts=artifacts,
-        operation_key="t1:reader-ready:test",
+        operation_key=operation_key,
         stages=stages,
         validator=validator or _PassValidator(),
+        target_section=target_section,
+        feedback_category=feedback_category,
+        feedback=feedback,
     )
 
 
@@ -360,6 +378,204 @@ async def test_restart_reuses_every_completed_stage_with_exact_call_counts(engin
         first_counts = stages.call_counts.copy()
         await pipeline.generate("t1")
         assert stages.call_counts == first_counts
+
+
+@pytest.mark.asyncio
+async def test_narrative_feedback_reuses_unchanged_sections_and_reruns_global_stages(
+    engine,
+):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        first = await _pipeline(session, stages).generate("t1")
+        first_counts = stages.call_counts.copy()
+        artifact_versions = {
+            kind: artifact.version
+            for kind, artifact in ResearchArtifactRepository(
+                session
+            ).list_latest_set("t1").items()
+        }
+
+        context = ReportContextService(session).build("t1")
+        artifacts = ResearchArtifactRepository(session).list_latest_set("t1")
+        second = await ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=artifacts,
+            operation_key="t1:reader-ready:depth-feedback",
+            stages=stages,
+            validator=_PassValidator(),
+            target_section="conclusion",
+            feedback_category="depth",
+            feedback="Explain the mechanism before the trade-off.",
+        ).generate("t1")
+
+        assert second.version == first.version + 1
+        assert {
+            kind: artifact.version
+            for kind, artifact in ResearchArtifactRepository(
+                session
+            ).list_latest_set("t1").items()
+        } == artifact_versions
+        assert stages.call_counts["section:conclusion"] == (
+            first_counts["section:conclusion"] + 1
+        )
+        assert all(
+            stages.call_counts[f"section:{key}"] == first_counts[f"section:{key}"]
+            for key in CANONICAL_SECTION_KEYS
+            if key != "conclusion"
+        )
+        assert stages.call_counts["outline"] == first_counts["outline"]
+        assert stages.call_counts["grounding"] == first_counts["grounding"] + 2
+        assert stages.call_counts["pedagogy"] == first_counts["pedagogy"] + 1
+        assert stages.call_counts["editor"] == first_counts["editor"] + 1
+        assert len(ReportSnapshotRepository(session).list_versions("t1")) == 2
+        first_evaluation = ReportQualityEvaluationRepository(
+            session
+        ).get_for_snapshot(first.id)
+        second_evaluation = ReportQualityEvaluationRepository(
+            session
+        ).get_for_snapshot(second.id)
+        assert first_evaluation is not None
+        assert second_evaluation is not None
+        assert second_evaluation.id != first_evaluation.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "category", ["depth", "structure", "examples", "repetition"]
+)
+async def test_narrative_regeneration_service_preserves_artifacts_and_is_idempotent(
+    engine, category,
+):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+        before = {
+            kind: artifact.version
+            for kind, artifact in ResearchArtifactRepository(
+                session
+            ).list_latest_set("t1").items()
+        }
+
+        def pipeline_factory(session, **kwargs):
+            return ReaderReadyReportPipeline(
+                session,
+                stages=stages,
+                validator=_PassValidator(),
+                **kwargs,
+            )
+
+        service = ResearchReportRegenerationService(
+            session, reader_pipeline_factory=pipeline_factory
+        )
+        request = RegenerateSectionRequest(
+            base_version=before[ArtifactType.DECISION_MEMO],
+            feedback="Explain why the confidence remains conditional.",
+            feedback_category=category,
+            idempotency_key=f"narrative-{category}-0001",
+        )
+        first = await service.regenerate_section("t1", "conclusion", request)
+        second = await service.regenerate_section("t1", "conclusion", request)
+
+        assert second.snapshot.id == first.snapshot.id
+        assert second.artifact.id == first.artifact.id
+        assert second.evaluation.id == first.evaluation.id
+        assert second.feedback_id == first.feedback_id
+        assert first.artifact.version == before[ArtifactType.DECISION_MEMO]
+        assert first.snapshot.version == 2
+        assert {
+            kind: artifact.version
+            for kind, artifact in ResearchArtifactRepository(
+                session
+            ).list_latest_set("t1").items()
+        } == before
+        feedback = ReportFeedbackRepository(session).get_by_idempotency_key(
+            "t1", request.idempotency_key
+        )
+        assert feedback is not None
+        assert feedback.feedback_category == category
+        assert feedback.applied_artifact_version == before[ArtifactType.DECISION_MEMO]
+
+        with pytest.raises(ReportV3Error) as idempotency_conflict:
+            await service.regenerate_section(
+                "t1",
+                "conclusion",
+                request.model_copy(
+                    update={
+                        "feedback_category": (
+                            "structure" if category != "structure" else "depth"
+                        )
+                    }
+                ),
+            )
+        assert idempotency_conflict.value.code == "IDEMPOTENCY_CONFLICT"
+
+        with pytest.raises(ReportV3Error) as stale:
+            await service.regenerate_section(
+                "t1",
+                "conclusion",
+                request.model_copy(
+                    update={
+                        "base_version": 99,
+                        "idempotency_key": "narrative-depth-stale",
+                    }
+                ),
+            )
+        assert stale.value.code == "VERSION_CONFLICT"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["accuracy", "evidence_boundary"])
+async def test_accuracy_feedback_versions_owned_artifact(engine, category):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+        before = {
+            kind: artifact.version
+            for kind, artifact in ResearchArtifactRepository(
+                session
+            ).list_latest_set("t1").items()
+        }
+
+        def pipeline_factory(session, **kwargs):
+            return ReaderReadyReportPipeline(
+                session,
+                stages=stages,
+                validator=_PassValidator(),
+                **kwargs,
+            )
+
+        result = await ResearchReportRegenerationService(
+            session, reader_pipeline_factory=pipeline_factory
+        ).regenerate_section(
+            "t1",
+            "conclusion",
+            RegenerateSectionRequest(
+                base_version=before[ArtifactType.DECISION_MEMO],
+                feedback="Correct the evidence boundary for the conclusion.",
+                feedback_category=category,
+                idempotency_key=f"narrative-{category}-0001",
+            ),
+        )
+        after = {
+            kind: artifact.version
+            for kind, artifact in ResearchArtifactRepository(
+                session
+            ).list_latest_set("t1").items()
+        }
+
+        assert result.artifact.version == before[ArtifactType.DECISION_MEMO] + 1
+        assert after[ArtifactType.DECISION_MEMO] == (
+            before[ArtifactType.DECISION_MEMO] + 1
+        )
+        assert all(
+            after[kind] == version
+            for kind, version in before.items()
+            if kind is not ArtifactType.DECISION_MEMO
+        )
 
 
 @pytest.mark.asyncio

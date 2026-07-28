@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from sqlmodel import Session
 
 from ..models.report_v3 import (
+    FeedbackCategory,
     RegenerationResult,
     RegenerateArtifactRequest,
     ReportFeedback,
@@ -34,6 +35,7 @@ from ..storage.research_artifact_repository import (
     ResearchArtifactRepository,
 )
 from .artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry, BUILD_ORDER
+from .reader_report_pipeline import ReaderReadyReportPipeline
 from .report_context import ReportContextService, source_fingerprint
 from .report_v3_renderer import ReportNarrativeRenderer, SECTION_ARTIFACT_OWNER
 from .research_quality import ReportQualityGate
@@ -76,6 +78,9 @@ _FULL_REGENERATION_TERMS = (
     "research question", "scope", "source set", "sources", "constraint",
     "研究问题", "范围", "来源", "约束",
 )
+_NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
+    {"depth", "structure", "examples", "repetition"}
+)
 
 
 class ResearchReportRegenerationService:
@@ -86,12 +91,16 @@ class ResearchReportRegenerationService:
         builder_registry=None,
         renderer: ReportNarrativeRenderer | None = None,
         quality_gate: ReportQualityGate | None = None,
+        reader_pipeline_factory=None,
         owner_id: str | None = None,
     ) -> None:
         self.session = session
         self.builder_registry = builder_registry or ArtifactBuilderRegistry.deterministic()
         self.renderer = renderer or ReportNarrativeRenderer()
         self.quality_gate = quality_gate or ReportQualityGate("deterministic-v1")
+        self.reader_pipeline_factory = (
+            reader_pipeline_factory or ReaderReadyReportPipeline
+        )
         self.owner_id = owner_id or uuid.uuid4().hex
 
     async def regenerate_artifact(
@@ -150,6 +159,38 @@ class ResearchReportRegenerationService:
         if artifact_type is None:
             raise ReportV3Error(
                 "ARTIFACT_NOT_FOUND", "section owner not found", status_code=404
+            )
+        if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
+            reused = self._reuse_feedback(
+                task_id, "section", section_key, request
+            )
+            if reused is not None:
+                return self._result_for_feedback(
+                    task_id, artifact_type, reused, request.idempotency_key
+                )
+            artifact_repo = ResearchArtifactRepository(self.session)
+            latest = artifact_repo.get_latest(task_id, artifact_type)
+            if latest is None:
+                raise ReportV3Error(
+                    "ARTIFACT_NOT_FOUND",
+                    "section owner artifact not found",
+                    status_code=404,
+                )
+            if latest.version != request.base_version:
+                raise ReportV3Error(
+                    "VERSION_CONFLICT", "artifact base version is stale"
+                )
+            snapshot = await self._regenerate(
+                task_id=task_id,
+                target_types=(),
+                request=request,
+                target_kind="section",
+                target_key=section_key,
+                expected_versions={},
+                result_artifact_type=artifact_type,
+            )
+            return self._result_for_feedback(
+                task_id, artifact_type, snapshot, request.idempotency_key
             )
         return await self.regenerate_artifact(
             task_id,
@@ -243,6 +284,7 @@ class ResearchReportRegenerationService:
             or existing.target_key != target_key
             or existing.base_version != request.base_version
             or existing.feedback != request.feedback
+            or existing.feedback_category != request.feedback_category
         ):
             raise ReportV3Error(
                 "IDEMPOTENCY_CONFLICT", "idempotency key was used for another request"
@@ -269,8 +311,14 @@ class ResearchReportRegenerationService:
         target_kind: str,
         target_key: str,
         expected_versions: dict[ArtifactType, int],
+        result_artifact_type: ArtifactType | None = None,
     ) -> ReportSnapshot:
         context = ReportContextService(self.session).build(task_id)
+        if not target_types and context.plan_version is None:
+            raise ReportV3Error(
+                "REPORT_NOT_READY",
+                "narrative regeneration requires a reader-ready approved plan",
+            )
         fingerprint = source_fingerprint(
             {
                 "task_id": task_id,
@@ -278,6 +326,7 @@ class ResearchReportRegenerationService:
                 "target_key": target_key,
                 "base_version": request.base_version,
                 "feedback": request.feedback,
+                "feedback_category": request.feedback_category,
                 "context": context.source_fingerprint(),
             }
         )
@@ -289,6 +338,7 @@ class ResearchReportRegenerationService:
             target_key=target_key,
             base_version=request.base_version,
             feedback=request.feedback,
+            feedback_category=request.feedback_category,
             idempotency_key=request.idempotency_key,
             authoring_source=AuthoringSource.USER_REVISION,
             created_at=datetime.now(timezone.utc),
@@ -321,7 +371,9 @@ class ResearchReportRegenerationService:
                 context=context,
                 generation_reason=f"targeted_regeneration:{request.feedback}",
             )
-            if set(target_types) == set(ArtifactType):
+            if not target_types:
+                candidates = {}
+            elif set(target_types) == set(ArtifactType):
                 candidates = await self.builder_registry.build_all_enhanced(build_request)
             else:
                 artifact_type = target_types[0]
@@ -351,36 +403,56 @@ class ResearchReportRegenerationService:
             latest_snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
             if latest_snapshot is None:
                 raise ReportV3Error("REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found")
-            snapshot = self.renderer.render(
-                task_id=task_id,
-                template=context.task.template or "research_landscape",
-                artifacts=artifacts,
-                output_language=context.task.output_language.value,
+            if context.plan_version is not None:
+                pipeline = self.reader_pipeline_factory(
+                    self.session,
+                    context=context,
+                    artifacts=artifacts,
+                    operation_key=operation_key,
+                    target_section=(
+                        target_key if target_kind == "section" else None
+                    ),
+                    feedback_category=request.feedback_category,
+                    feedback=request.feedback,
+                )
+                snapshot = await pipeline.generate(task_id)
+            else:
+                snapshot = self.renderer.render(
+                    task_id=task_id,
+                    template=context.task.template or "research_landscape",
+                    artifacts=artifacts,
+                    output_language=context.task.output_language.value,
+                )
+                evaluation = self.quality_gate.evaluate(
+                    task_id=task_id,
+                    snapshot_id=snapshot.id,
+                    artifacts=artifacts,
+                    evidence_items=context.evidence_items,
+                    snapshot=snapshot,
+                    output_language=context.task.output_language.value,
+                )
+                snapshot = snapshot.model_copy(
+                    update={
+                        "status": ReportSnapshotStatus.BLOCKED if evaluation.is_blocked else ReportSnapshotStatus.DRAFT,
+                        "quality_evaluation_id": evaluation.id,
+                    }
+                )
+                snapshot = ReportSnapshotRepository(self.session).create_next(
+                    snapshot, expected_base_version=latest_snapshot.version
+                )
+                ReportQualityEvaluationRepository(self.session).add(evaluation)
+            applied_artifact_type = result_artifact_type or (
+                target_types[0] if len(target_types) == 1 else None
             )
-            evaluation = self.quality_gate.evaluate(
-                task_id=task_id,
-                snapshot_id=snapshot.id,
-                artifacts=artifacts,
-                evidence_items=context.evidence_items,
-                snapshot=snapshot,
-                output_language=context.task.output_language.value,
+            applied_artifact_version = (
+                artifacts[applied_artifact_type].version
+                if applied_artifact_type is not None
+                else None
             )
-            snapshot = snapshot.model_copy(
-                update={
-                    "status": ReportSnapshotStatus.BLOCKED if evaluation.is_blocked else ReportSnapshotStatus.DRAFT,
-                    "quality_evaluation_id": evaluation.id,
-                }
-            )
-            snapshot = ReportSnapshotRepository(self.session).create_next(
-                snapshot, expected_base_version=latest_snapshot.version
-            )
-            ReportQualityEvaluationRepository(self.session).add(evaluation)
             feedback_repo.mark_applied(
                 task_id,
                 request.idempotency_key,
-                artifact_version=(
-                    regenerated[target_types[0]].version if len(target_types) == 1 else None
-                ),
+                artifact_version=applied_artifact_version,
                 snapshot_version=snapshot.version,
             )
             operation_repo.complete(

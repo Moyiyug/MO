@@ -32,6 +32,7 @@ from ..models.report_generation_stage import (
 from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
     CanonicalSectionKey,
+    FeedbackCategory,
     ReportSnapshot,
     ReportSnapshotProvenance,
     ReportSnapshotStatus,
@@ -205,6 +206,9 @@ class ReaderReadyReportPipeline:
         packet_builder=None,
         renderer=None,
         quality_gate=None,
+        target_section: CanonicalSectionKey | None = None,
+        feedback_category: FeedbackCategory | None = None,
+        feedback: str | None = None,
         **kwargs,
     ) -> None:
         del kwargs
@@ -218,11 +222,28 @@ class ReaderReadyReportPipeline:
         self.packet_builder = packet_builder or SectionEvidencePacketBuilder()
         self.renderer = renderer or ReaderReadyReportRenderer()
         self.quality_gate = quality_gate or ReportQualityGate("deterministic-v1")
+        if target_section is not None and target_section not in CANONICAL_SECTION_KEYS:
+            raise ReaderReportPipelineError(
+                "Reader-ready regeneration target section is invalid"
+            )
+        self.target_section = target_section
+        self.feedback_category = feedback_category
+        self.feedback = feedback
         self.stage_repo = ReportGenerationStageRepository(session)
         self._stage_output_fingerprints: dict[
             tuple[str, CanonicalSectionKey | None], str
         ] = {}
         self._draft_dependencies: dict[CanonicalSectionKey, str] = {}
+
+    @property
+    def _generation_directive(self) -> dict[str, str] | None:
+        if self.target_section is None:
+            return None
+        return {
+            "target_section": self.target_section,
+            "feedback_category": self.feedback_category or "unspecified",
+            "feedback": self.feedback or "",
+        }
 
     @property
     def _plan_version(self) -> int:
@@ -621,6 +642,7 @@ class ReaderReadyReportPipeline:
             "allowed_resolution_fingerprints": list(
                 allowed_resolution_fingerprints
             ),
+            "generation_directive": self._generation_directive,
         }
         if review_stage == "pre_edit":
             payload["section_output_fingerprints"] = {
@@ -686,6 +708,7 @@ class ReaderReadyReportPipeline:
             "section_output_fingerprints": {
                 key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
             },
+            "generation_directive": self._generation_directive,
         }
         return await self._stage(
             stage_name="pedagogy_review",
@@ -717,6 +740,7 @@ class ReaderReadyReportPipeline:
             "validation_issues": [
                 issue.model_dump(mode="json") for issue in validation_issues
             ],
+            "generation_directive": self._generation_directive,
         }
         input_fingerprint = _fingerprint(
             {"logical_route": identity.logical_route, "inputs": inputs}
@@ -867,6 +891,15 @@ class ReaderReadyReportPipeline:
         outline = await self._outline()
         packets = await self._packets(outline)
         drafts = await self._write_sections(outline=outline, packets=packets)
+        if self.target_section is not None:
+            drafts = await self._write_sections(
+                outline=outline,
+                packets=packets,
+                stage_name="section_write",
+                revision=self._generation_directive,
+                only=[self.target_section],
+                existing=drafts,
+            )
 
         pre_grounding_draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
@@ -919,6 +952,7 @@ class ReaderReadyReportPipeline:
                     key: self._draft_dependencies[key]
                     for key in CANONICAL_SECTION_KEYS
                 },
+                "generation_directive": self._generation_directive,
             },
             call=lambda: self.stages.edit(
                 outline, [drafts[key] for key in CANONICAL_SECTION_KEYS]
@@ -970,6 +1004,7 @@ class ReaderReadyReportPipeline:
             "pre_grounding_draft_fingerprint": (
                 pre_grounding_draft_fingerprint
             ),
+            "generation_directive": self._generation_directive,
         }
         issues = await self._stage(
             stage_name="deterministic_validation",

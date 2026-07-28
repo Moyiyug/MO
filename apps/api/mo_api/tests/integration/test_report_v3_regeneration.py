@@ -7,7 +7,13 @@ import pytest_asyncio
 from sqlmodel import Session
 
 from mo_api.models.enums import TaskStatus
-from mo_api.models.report_v3 import RegenerateArtifactRequest, ReportSnapshotStatus
+from pydantic import ValidationError
+
+from mo_api.models.report_v3 import (
+    RegenerateArtifactRequest,
+    RegenerateSectionRequest,
+    ReportSnapshotStatus,
+)
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.report_v3_renderer import ReportNarrativeRenderer
 from mo_api.services.report_v3_compatibility import ReportV3CompatibilityMapper
@@ -50,6 +56,7 @@ async def test_targeted_regeneration_only_versions_target(client, seeded_v3_task
         json={
             "base_version": before["method_assessment"],
             "feedback": "Separate evidence from maturity.",
+            "feedback_category": "accuracy",
             "idempotency_key": "method-regen-0001",
         },
     )
@@ -63,6 +70,33 @@ async def test_targeted_regeneration_only_versions_target(client, seeded_v3_task
     after = await _artifact_versions(client, seeded_v3_task)
     assert after["method_assessment"] == before["method_assessment"] + 1
     assert all(after[key] == value for key, value in before.items() if key != "method_assessment")
+
+
+def test_regeneration_feedback_category_is_typed_and_optional():
+    assert (
+        RegenerateSectionRequest(
+            base_version=1,
+            feedback="Add an example.",
+            feedback_category="examples",
+            idempotency_key="typed-feedback-1",
+        ).feedback_category
+        == "examples"
+    )
+    assert (
+        RegenerateSectionRequest(
+            base_version=1,
+            feedback="Keep the current safe behavior.",
+            idempotency_key="typed-feedback-2",
+        ).feedback_category
+        is None
+    )
+    with pytest.raises(ValidationError):
+        RegenerateSectionRequest(
+            base_version=1,
+            feedback="Guess the route.",
+            feedback_category="style",
+            idempotency_key="typed-feedback-3",
+        )
 
 
 @pytest.mark.asyncio
@@ -155,6 +189,26 @@ async def test_section_regeneration_versions_primary_owner(client, seeded_v3_tas
     after = await _artifact_versions(client, seeded_v3_task)
     assert after["decision_memo"] == before["decision_memo"] + 1
     assert all(after[key] == value for key, value in before.items() if key != "decision_memo")
+
+
+@pytest.mark.asyncio
+async def test_narrative_feedback_does_not_silently_use_legacy_renderer(
+    client, seeded_v3_task,
+):
+    before = await _artifact_versions(client, seeded_v3_task)
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={
+            "base_version": before["decision_memo"],
+            "feedback": "Explain the mechanism in more depth.",
+            "feedback_category": "depth",
+            "idempotency_key": "legacy-narrative-0001",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "REPORT_NOT_READY"
+    assert await _artifact_versions(client, seeded_v3_task) == before
 
 
 @pytest.mark.asyncio
