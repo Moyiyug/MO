@@ -30,6 +30,9 @@ async def test_report_writer_returns_snapshot_identity(monkeypatch, engine):
     result = await report_writer_module.report_writer({"task_id": "t1"})
     assert result == {"report_id": "snapshot-1", "report_snapshot_id": "snapshot-1"}
     generate.assert_awaited_once_with("t1")
+    running_event = report_writer_module.publish_node_event.await_args
+    assert "结构化科研产物" in running_event.kwargs["input_summary"]
+    assert running_event.kwargs["logs"] == ["reader-ready report_writer started"]
 
 
 @pytest.mark.asyncio

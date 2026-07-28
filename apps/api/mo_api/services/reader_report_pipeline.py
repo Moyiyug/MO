@@ -1,0 +1,835 @@
+"""Durable orchestration for the reader-ready Report V3 narrative projection."""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import json
+import uuid
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
+from sqlmodel import Session
+
+from ..adapters.model_gateway import gateway as model_gateway_module
+from ..adapters.model_gateway.gateway import ModelGateway
+from ..models.enums import OutputLanguage, TaskStatus
+from ..models.reader_report import (
+    GlobalEditResult,
+    GroundingReview,
+    NarrativeSectionDraft,
+    PedagogyReview,
+    ReaderReportOutline,
+    SectionEvidencePacket,
+)
+from ..models.report_generation_stage import (
+    ReportGenerationStageResult,
+    ReportGenerationStageStatus,
+)
+from ..models.report_v3 import (
+    CANONICAL_SECTION_KEYS,
+    CanonicalSectionKey,
+    ReportSnapshot,
+    ReportSnapshotProvenance,
+    ReportSnapshotStatus,
+)
+from ..models.research_artifact import ArtifactType, ResearchArtifact
+from ..storage.report_v3_repository import (
+    ReportGenerationStageAmbiguous,
+    ReportGenerationStageRepository,
+    ReportQualityEvaluationRepository,
+    ReportSnapshotRepository,
+)
+from .reader_report_evidence import SectionEvidencePacketBuilder
+from .reader_report_llm import (
+    ReaderReportGlobalEditor,
+    ReaderReportGroundingReviewer,
+    ReaderReportOutlinePlanner,
+    ReaderReportPedagogyReviewer,
+    ReaderReportSectionWriter,
+)
+from .reader_report_outline import ReaderReportOutlineFinalizer
+from .reader_report_prompts import ReaderReportPromptLoader
+from .reader_report_renderer import ReaderReadyReportRenderer
+from .reader_report_validation import ReaderReportValidator
+from .report_context import ReportContext, source_fingerprint
+from .research_quality import ReportQualityGate
+
+
+class ReaderReportPipelineError(RuntimeError):
+    """A safe orchestration failure that requires an explicit recovery action."""
+
+
+class ReaderReportPipelineUnavailable(ReaderReportPipelineError):
+    """The injected gateway cannot resolve reader-report routes safely."""
+
+
+@dataclass(frozen=True)
+class ReaderReportStageIdentity:
+    logical_route: str
+    prompt_version: str
+    model_profile_id: str
+    paid: bool
+
+
+_T = TypeVar("_T")
+_PROMPT_ROUTES = {
+    "outline_candidate": ("outline", "report_outline"),
+    "section_write": ("section", "report_section"),
+    "section_grounding_regeneration": ("section", "report_section"),
+    "section_pedagogy_regeneration": ("section", "report_section"),
+    "grounding_review": ("grounding", "report_grounding"),
+    "pedagogy_review": ("pedagogy", "report_pedagogy"),
+    "constrained_editor": ("editor", "report_editor"),
+}
+
+
+def _fingerprint(value: object) -> str:
+    raw = json.dumps(
+        value,
+        default=lambda item: (
+            item.model_dump(mode="json") if isinstance(item, BaseModel) else str(item)
+        ),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+
+
+class DefaultReaderReportStages:
+    """Configured ModelGateway clients behind a small orchestration protocol."""
+
+    def __init__(self, gateway: ModelGateway | None = None) -> None:
+        gateway = gateway or model_gateway_module.get_model_gateway()
+        if not hasattr(gateway, "store"):
+            raise ReaderReportPipelineUnavailable(
+                "Reader-ready model routing is unavailable"
+            )
+        self._gateway = gateway
+        self._prompts = ReaderReportPromptLoader()
+        self._outline = ReaderReportOutlinePlanner(gateway=gateway)
+        self._sections = ReaderReportSectionWriter(gateway=gateway)
+        self._grounding = ReaderReportGroundingReviewer(gateway=gateway)
+        self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
+        self._editor = ReaderReportGlobalEditor(gateway=gateway)
+
+    def identity(self, stage_name: str) -> ReaderReportStageIdentity:
+        if stage_name not in _PROMPT_ROUTES:
+            return ReaderReportStageIdentity(
+                logical_route="deterministic",
+                prompt_version="deterministic-v1",
+                model_profile_id="deterministic",
+                paid=False,
+            )
+        prompt_name, route = _PROMPT_ROUTES[stage_name]
+        profile_id = self._gateway.store.default_routes.get(route)
+        if not profile_id:
+            raise ReaderReportPipelineError(
+                "Reader-ready report model route is not configured"
+            )
+        # Resolve before ownership is claimed so a configuration error cannot be
+        # mistaken for an ambiguous paid call.
+        profile = self._gateway.store.by_id(profile_id)
+        if not profile or not profile.capabilities.text or not profile.capabilities.json_mode:
+            raise ReaderReportPipelineError(
+                "Reader-ready report model profile lacks required capabilities"
+            )
+        return ReaderReportStageIdentity(
+            logical_route=route,
+            prompt_version=self._prompts.load(prompt_name).version,
+            model_profile_id=profile.id,
+            paid=True,
+        )
+
+    async def plan_outline(self, context, artifact_summaries):
+        return await self._outline.plan(context, artifact_summaries)
+
+    async def write_section(self, outline, packet, *, revision=None):
+        del revision
+        result = await self._sections.write_all(
+            outline, {packet.section_key: packet}
+        )
+        draft = result.completed.get(packet.section_key)
+        if draft is None:
+            raise ReaderReportPipelineError(
+                result.failed.get(
+                    packet.section_key,
+                    "Reader-ready required section generation failed",
+                )
+            )
+        return draft
+
+    async def review_grounding(self, payload):
+        return await self._grounding.review(payload)
+
+    async def review_pedagogy(self, payload):
+        return await self._pedagogy.review(payload)
+
+    async def edit(self, outline, drafts):
+        return await self._editor.edit(outline, list(drafts))
+
+
+class ReaderReadyReportPipeline:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        context,
+        artifacts,
+        operation_key: str,
+        stages=None,
+        validator=None,
+        outline_finalizer=None,
+        packet_builder=None,
+        renderer=None,
+        quality_gate=None,
+        **kwargs,
+    ) -> None:
+        del kwargs
+        self.session = session
+        self.context: ReportContext = context
+        self.artifacts: Mapping[ArtifactType, ResearchArtifact] = artifacts
+        self.operation_key = operation_key
+        self.stages = stages or DefaultReaderReportStages()
+        self.validator = validator or ReaderReportValidator()
+        self.outline_finalizer = outline_finalizer or ReaderReportOutlineFinalizer()
+        self.packet_builder = packet_builder or SectionEvidencePacketBuilder()
+        self.renderer = renderer or ReaderReadyReportRenderer()
+        self.quality_gate = quality_gate or ReportQualityGate("deterministic-v1")
+        self.stage_repo = ReportGenerationStageRepository(session)
+        self._stage_output_fingerprints: dict[
+            tuple[str, CanonicalSectionKey | None], str
+        ] = {}
+        self._draft_dependencies: dict[CanonicalSectionKey, str] = {}
+
+    @property
+    def _plan_version(self) -> int:
+        # Legacy M14 fixtures may only retain the already-approved EXECUTING
+        # task state. New workflow runs always carry the actual plan version.
+        return self.context.plan_version or 0
+
+    @property
+    def _artifact_fingerprint(self) -> str:
+        return _fingerprint(
+            {
+                kind.value: {
+                    "id": self.artifacts[kind].id,
+                    "version": self.artifacts[kind].version,
+                    "source_fingerprint": (
+                        self.artifacts[kind].provenance.source_fingerprint
+                    ),
+                }
+                for kind in ArtifactType
+            }
+        )
+
+    def _preconditions(self, task_id: str) -> None:
+        if task_id != self.context.task.task_id:
+            raise ReaderReportPipelineError("Reader-ready task context does not match")
+        approved_workflow_states = {
+            TaskStatus.EXECUTING,
+            TaskStatus.REPORT_DRAFT,
+            TaskStatus.REVIEW_REQUIRED,
+            TaskStatus.DONE,
+        }
+        if (
+            not self.context.plan_approved
+            and self.context.task.status not in approved_workflow_states
+        ):
+            raise ReaderReportPipelineError(
+                "Reader-ready generation requires approved PlanMode state"
+            )
+        _ = self._plan_version
+        if set(self.artifacts) != set(ArtifactType):
+            raise ReaderReportPipelineError(
+                "Reader-ready generation requires the complete research artifact set"
+            )
+        if any(
+            artifact.task_id != task_id
+            or artifact.artifact_type is not artifact_type
+            for artifact_type, artifact in self.artifacts.items()
+        ):
+            raise ReaderReportPipelineError(
+                "Reader-ready research objects do not match the current task"
+            )
+        task_repo_urls = {url.rstrip("/").casefold() for url in self.context.task.repo_urls}
+        context_repo_urls = {
+            card.repo_url.rstrip("/").casefold() for card in self.context.repo_cards
+        }
+        if task_repo_urls and (
+            not context_repo_urls or not context_repo_urls <= task_repo_urls
+        ):
+            raise ReaderReportPipelineError(
+                "Reader-ready research object context conflicts with the approved task"
+            )
+        expected_source = self.context.source_fingerprint()
+        if any(
+            artifact.provenance.source_fingerprint != expected_source
+            for artifact in self.artifacts.values()
+        ):
+            raise ReaderReportPipelineError(
+                "Reader-ready research objects are stale for the current context"
+            )
+
+    def _new_stage(
+        self,
+        *,
+        stage_name: str,
+        section_key: CanonicalSectionKey | None,
+        input_fingerprint: str,
+        identity: ReaderReportStageIdentity,
+    ) -> ReportGenerationStageResult:
+        now = datetime.now(timezone.utc)
+        return ReportGenerationStageResult(
+            id=uuid.uuid4().hex,
+            operation_key=self.operation_key,
+            task_id=self.context.task.task_id,
+            plan_version=self._plan_version,
+            artifact_source_fingerprint=self._artifact_fingerprint,
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=input_fingerprint,
+            prompt_version=identity.prompt_version,
+            model_profile_id=identity.model_profile_id,
+            status=ReportGenerationStageStatus.RUNNING,
+            created_at=now,
+            updated_at=now,
+        )
+
+    async def _stage(
+        self,
+        *,
+        stage_name: str,
+        section_key: CanonicalSectionKey | None,
+        inputs: object,
+        call: Callable[[], _T | Awaitable[_T]],
+        load: Callable[[dict[str, object]], _T],
+        dump: Callable[[_T], dict[str, object]] | None = None,
+    ) -> _T:
+        identity = self.stages.identity(stage_name)
+        input_fingerprint = _fingerprint(inputs)
+        lookup = {
+            "task_id": self.context.task.task_id,
+            "plan_version": self._plan_version,
+            "artifact_source_fingerprint": self._artifact_fingerprint,
+            "stage_name": stage_name,
+            "section_key": section_key,
+            "input_fingerprint": input_fingerprint,
+            "prompt_version": identity.prompt_version,
+            "model_profile_id": identity.model_profile_id,
+        }
+        reusable = self.stage_repo.find_reusable(**lookup)
+        if reusable is not None and reusable.structured_output is not None:
+            if reusable.output_fingerprint is not None:
+                self._stage_output_fingerprints[
+                    (stage_name, section_key)
+                ] = reusable.output_fingerprint
+            return load(reusable.structured_output)
+        stage = self._new_stage(
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=input_fingerprint,
+            identity=identity,
+        )
+        try:
+            claimed = self.stage_repo.claim(stage)
+            if claimed.id != stage.id:
+                if claimed.structured_output is None:
+                    raise ReaderReportPipelineError(
+                        "Reader-ready narrative stage requires review"
+                    )
+                if claimed.output_fingerprint is not None:
+                    self._stage_output_fingerprints[
+                        (stage_name, section_key)
+                    ] = claimed.output_fingerprint
+                return load(claimed.structured_output)
+            self.session.commit()
+        except ReportGenerationStageAmbiguous as exc:
+            self.session.rollback()
+            raise ReaderReportPipelineError(
+                "Reader-ready narrative stage requires review before retry"
+            ) from exc
+
+        try:
+            value = call()
+            if inspect.isawaitable(value):
+                value = await value
+            if value is None:
+                raise ReaderReportPipelineError(
+                    "Reader-ready required section output is missing"
+                )
+            structured = (
+                dump(value)
+                if dump is not None
+                else (
+                    value.model_dump(mode="json")
+                    if isinstance(value, BaseModel)
+                    else dict(value)
+                )
+            )
+            loaded = load(structured)
+            completed = self.stage_repo.complete(
+                stage.id,
+                structured_output=structured,
+                output_fingerprint=_fingerprint(structured),
+                completed_at=datetime.now(timezone.utc),
+            )
+            self.session.commit()
+            if completed.output_fingerprint is not None:
+                self._stage_output_fingerprints[
+                    (stage_name, section_key)
+                ] = completed.output_fingerprint
+            return loaded
+        except BaseException as exc:
+            self.session.rollback()
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            try:
+                self.stage_repo.mark_needs_review(
+                    stage.id,
+                    error_summary=f"{type(exc).__name__}: {exc}",
+                    updated_at=datetime.now(timezone.utc),
+                )
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
+            message = (
+                "Reader-ready required section requires review"
+                if isinstance(exc, ReaderReportPipelineError)
+                and "required section output is missing" in str(exc)
+                else "Reader-ready narrative stage requires review"
+            )
+            raise ReaderReportPipelineError(message) from exc
+
+    async def _outline(self) -> ReaderReportOutline:
+        artifact_summaries = [
+            {
+                "artifact_type": kind.value,
+                "version": self.artifacts[kind].version,
+                "claims": [
+                    claim.model_dump(mode="json")
+                    for claim in self.artifacts[kind].claims
+                ],
+            }
+            for kind in ArtifactType
+        ]
+        candidates: list[ReaderReportOutline] = []
+        feedback: list[str] = []
+        for attempt in (1, 2):
+            candidate = await self._stage(
+                stage_name="outline_candidate",
+                section_key=None,
+                inputs={
+                    "context": self.context.model_dump(mode="json"),
+                    "artifact_summaries": artifact_summaries,
+                    "attempt": attempt,
+                    "feedback": feedback,
+                },
+                call=lambda: self.stages.plan_outline(
+                    self.context, artifact_summaries
+                ),
+                load=ReaderReportOutline.model_validate,
+            )
+            candidates.append(candidate)
+            result = await self._stage(
+                stage_name="outline_finalization",
+                section_key=None,
+                inputs={
+                    "candidate": candidate.model_dump(mode="json"),
+                    "context_fingerprint": self.context.source_fingerprint(),
+                },
+                call=lambda candidate=candidate: self.outline_finalizer.finalize(
+                    candidate, self.context, artifacts=self.artifacts
+                ),
+                load=lambda value: value,
+                dump=lambda value: value.model_dump(mode="json"),
+            )
+            retry_required = bool(result.get("retry_required"))
+            feedback = list(result.get("retry_feedback", []))
+            if not retry_required:
+                return candidate
+        best = self.outline_finalizer.choose_best(
+            candidates, self.context, artifacts=self.artifacts
+        )
+        if best.retry_required:
+            raise ReaderReportPipelineError(
+                "Reader-ready outline did not pass deterministic finalization"
+            )
+        return best.outline
+
+    async def _packets(
+        self, outline: ReaderReportOutline,
+    ) -> dict[CanonicalSectionKey, SectionEvidencePacket]:
+        scope = list(
+            getattr(
+                self.artifacts[ArtifactType.RESEARCH_BRIEF].payload,
+                "scope",
+                [],
+            )
+        )
+        packets: dict[CanonicalSectionKey, SectionEvidencePacket] = {}
+        for chapter in outline.chapter_plans:
+            packet = await self._stage(
+                stage_name="evidence_packet",
+                section_key=chapter.section_key,
+                inputs={
+                    "chapter": chapter.model_dump(mode="json"),
+                    "outline_question": outline.central_question,
+                    "scope": scope,
+                    "artifacts": self._artifact_fingerprint,
+                    "evidence": [item.id for item in self.context.evidence_items],
+                },
+                call=lambda chapter=chapter: self.packet_builder.build(
+                    task_id=self.context.task.task_id,
+                    chapter_plan=chapter,
+                    research_question=outline.central_question,
+                    scope=scope,
+                    artifacts=self.artifacts,
+                    evidence_items=self.context.evidence_items,
+                ),
+                load=SectionEvidencePacket.model_validate,
+            )
+            packets[chapter.section_key] = packet
+        return packets
+
+    async def _write_sections(
+        self,
+        *,
+        outline: ReaderReportOutline,
+        packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
+        stage_name: str = "section_write",
+        revision: object | None = None,
+        only: Sequence[CanonicalSectionKey] | None = None,
+        existing: Mapping[CanonicalSectionKey, NarrativeSectionDraft] | None = None,
+    ) -> dict[CanonicalSectionKey, NarrativeSectionDraft]:
+        drafts = dict(existing or {})
+        keys = list(only or CANONICAL_SECTION_KEYS)
+        for key in keys:
+            draft = await self._stage(
+                stage_name=stage_name,
+                section_key=key,
+                inputs={
+                    "outline": outline.model_dump(mode="json"),
+                    "packet": packets[key].model_dump(mode="json"),
+                    "revision": revision,
+                },
+                call=lambda key=key: self.stages.write_section(
+                    outline, packets[key], revision=revision
+                ),
+                load=NarrativeSectionDraft.model_validate,
+            )
+            if draft.section_key != key:
+                raise ReaderReportPipelineError(
+                    "Reader-ready required section key does not match"
+                )
+            drafts[key] = draft
+            dependency = self._stage_output_fingerprints.get((stage_name, key))
+            if dependency is not None:
+                self._draft_dependencies[key] = dependency
+        if set(drafts) != set(CANONICAL_SECTION_KEYS):
+            raise ReaderReportPipelineError(
+                "Reader-ready required section set is incomplete"
+            )
+        return {key: drafts[key] for key in CANONICAL_SECTION_KEYS}
+
+    async def _review_grounding(
+        self,
+        drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+        packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
+    ) -> GroundingReview:
+        payload = {
+            "review_stage": "pre_edit",
+            "drafts": [
+                drafts[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
+            ],
+            "packets": [
+                packets[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
+            ],
+            "section_output_fingerprints": {
+                key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
+            },
+        }
+        return await self._stage(
+            stage_name="grounding_review",
+            section_key=None,
+            inputs=payload,
+            call=lambda: self.stages.review_grounding(payload),
+            load=GroundingReview.model_validate,
+        )
+
+    async def _review_pedagogy(
+        self,
+        drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+    ) -> PedagogyReview:
+        payload = {
+            "drafts": [
+                drafts[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
+            ],
+            "section_output_fingerprints": {
+                key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
+            },
+        }
+        return await self._stage(
+            stage_name="pedagogy_review",
+            section_key=None,
+            inputs=payload,
+            call=lambda: self.stages.review_pedagogy(payload),
+            load=PedagogyReview.model_validate,
+        )
+
+    async def _append_snapshot(
+        self,
+        *,
+        task_id: str,
+        outline: ReaderReportOutline,
+        packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
+        drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+        reviews: Sequence[GroundingReview | PedagogyReview],
+    ) -> ReportSnapshot:
+        identity = self.stages.identity("append_snapshot")
+        inputs = {
+            "outline": outline.model_dump(mode="json"),
+            "packets": {key: packets[key].fingerprint for key in CANONICAL_SECTION_KEYS},
+            "drafts": {
+                key: drafts[key].model_dump(mode="json")
+                for key in CANONICAL_SECTION_KEYS
+            },
+            "reviews": [review.model_dump(mode="json") for review in reviews],
+        }
+        input_fingerprint = _fingerprint(inputs)
+        lookup = {
+            "task_id": task_id,
+            "plan_version": self._plan_version,
+            "artifact_source_fingerprint": self._artifact_fingerprint,
+            "stage_name": "append_snapshot",
+            "section_key": None,
+            "input_fingerprint": input_fingerprint,
+            "prompt_version": identity.prompt_version,
+            "model_profile_id": identity.model_profile_id,
+        }
+        reusable = self.stage_repo.find_reusable(**lookup)
+        if reusable and reusable.structured_output:
+            snapshot_id = reusable.structured_output.get("snapshot_id")
+            if isinstance(snapshot_id, str):
+                snapshot = ReportSnapshotRepository(self.session).get_by_id(snapshot_id)
+                if snapshot is not None:
+                    return snapshot
+        stage = self._new_stage(
+            stage_name="append_snapshot",
+            section_key=None,
+            input_fingerprint=input_fingerprint,
+            identity=identity,
+        )
+        try:
+            self.stage_repo.claim(stage)
+            self.session.commit()
+        except ReportGenerationStageAmbiguous as exc:
+            self.session.rollback()
+            raise ReaderReportPipelineError(
+                "Reader-ready snapshot append requires review"
+            ) from exc
+
+        conclusion_status = self.validator.derive_conclusion_status(
+            edited_drafts=list(drafts.values()),
+            artifacts=self.artifacts,
+            evidence_items=self.context.evidence_items,
+        )
+        profile_ids = sorted(
+            {
+                row.model_profile_id
+                for row in self.stage_repo.list_for_operation(self.operation_key)
+                if row.model_profile_id != "deterministic"
+            }
+        )
+        provenance = ReportSnapshotProvenance(
+            renderer_name="reader-ready-pipeline",
+            renderer_version="1.0",
+            source_fingerprint=_fingerprint(inputs),
+            generation_reason="workflow",
+            model_profile_id=",".join(profile_ids) if profile_ids else None,
+        )
+        try:
+            snapshot = self.renderer.render(
+                task_id=task_id,
+                template=self.context.task.template or "research_landscape",
+                artifacts=self.artifacts,
+                outline=outline,
+                drafts=drafts,
+                conclusion_status=conclusion_status,
+                section_evidence_counts={
+                    key: len(packets[key].evidence) for key in CANONICAL_SECTION_KEYS
+                },
+                generation_provenance=provenance,
+            )
+            evaluation = self.quality_gate.evaluate(
+                task_id=task_id,
+                snapshot_id=snapshot.id,
+                artifacts=self.artifacts,
+                evidence_items=self.context.evidence_items,
+                snapshot=snapshot,
+                output_language=self.context.task.output_language.value,
+            )
+            snapshot = snapshot.model_copy(
+                update={
+                    "status": (
+                        ReportSnapshotStatus.BLOCKED
+                        if evaluation.is_blocked
+                        else ReportSnapshotStatus.DRAFT
+                    ),
+                    "quality_evaluation_id": evaluation.id,
+                }
+            )
+            snapshot = ReportSnapshotRepository(self.session).create_next(snapshot)
+            ReportQualityEvaluationRepository(self.session).add(evaluation)
+            self.stage_repo.complete(
+                stage.id,
+                structured_output={"snapshot_id": snapshot.id},
+                output_fingerprint=_fingerprint({"snapshot_id": snapshot.id}),
+                completed_at=datetime.now(timezone.utc),
+            )
+            self.session.commit()
+            return snapshot
+        except BaseException as exc:
+            self.session.rollback()
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            try:
+                self.stage_repo.mark_needs_review(
+                    stage.id,
+                    error_summary=f"{type(exc).__name__}: {exc}",
+                    updated_at=datetime.now(timezone.utc),
+                )
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
+            raise ReaderReportPipelineError(
+                "Reader-ready snapshot stage requires review"
+            ) from exc
+
+    async def generate(self, task_id: str) -> ReportSnapshot:
+        self._preconditions(task_id)
+        outline = await self._outline()
+        packets = await self._packets(outline)
+        drafts = await self._write_sections(outline=outline, packets=packets)
+
+        grounding = await self._review_grounding(drafts, packets)
+        grounding_targets = list(
+            dict.fromkeys(issue.section_key for issue in grounding.issues)
+        )
+        if grounding.status == "needs_revision" and grounding_targets:
+            drafts = await self._write_sections(
+                outline=outline,
+                packets=packets,
+                stage_name="section_grounding_regeneration",
+                revision=grounding.model_dump(mode="json"),
+                only=grounding_targets,
+                existing=drafts,
+            )
+
+        pedagogy = await self._review_pedagogy(drafts)
+        pedagogy_issues = self.validator.validate_pedagogy(
+            pedagogy, list(drafts.values())
+        )
+        pedagogy_targets = list(
+            dict.fromkeys(
+                issue.regeneration_target
+                for issue in pedagogy_issues
+                if issue.regeneration_target is not None
+            )
+        )
+        if pedagogy_targets:
+            drafts = await self._write_sections(
+                outline=outline,
+                packets=packets,
+                stage_name="section_pedagogy_regeneration",
+                revision=pedagogy.model_dump(mode="json"),
+                only=pedagogy_targets,
+                existing=drafts,
+            )
+
+        edit_result = await self._stage(
+            stage_name="constrained_editor",
+            section_key=None,
+            inputs={
+                "outline": outline.model_dump(mode="json"),
+                "drafts": [
+                    drafts[key].model_dump(mode="json")
+                    for key in CANONICAL_SECTION_KEYS
+                ],
+                "section_output_fingerprints": {
+                    key: self._draft_dependencies[key]
+                    for key in CANONICAL_SECTION_KEYS
+                },
+            },
+            call=lambda: self.stages.edit(
+                outline, [drafts[key] for key in CANONICAL_SECTION_KEYS]
+            ),
+            load=GlobalEditResult.model_validate,
+        )
+        edited = {
+            draft.section_key: draft
+            for draft in edit_result.edited_section_drafts
+        }
+        if set(edited) != set(CANONICAL_SECTION_KEYS):
+            raise ReaderReportPipelineError(
+                "Reader-ready editor omitted a required section"
+            )
+
+        reviews: list[GroundingReview | PedagogyReview] = [grounding, pedagogy]
+        validation_inputs = {
+            "outline": outline.model_dump(mode="json"),
+            "packets": {
+                key: packets[key].model_dump(mode="json")
+                for key in CANONICAL_SECTION_KEYS
+            },
+            "drafts": {
+                key: drafts[key].model_dump(mode="json")
+                for key in CANONICAL_SECTION_KEYS
+            },
+            "edited": {
+                key: edited[key].model_dump(mode="json")
+                for key in CANONICAL_SECTION_KEYS
+            },
+            "reviews": [review.model_dump(mode="json") for review in reviews],
+        }
+        issues = await self._stage(
+            stage_name="deterministic_validation",
+            section_key=None,
+            inputs=validation_inputs,
+            call=lambda: self.validator.validate(
+                outline=outline,
+                packets=packets,
+                drafts=list(drafts.values()),
+                reviews=reviews,
+                edited_drafts=[edited[key] for key in CANONICAL_SECTION_KEYS],
+                artifacts=self.artifacts,
+                evidence_items=self.context.evidence_items,
+                output_language=OutputLanguage(
+                    self.context.task.output_language.value
+                ),
+            ),
+            load=lambda value: list(value.get("issues", [])),
+            dump=lambda value: {
+                "issues": [
+                    issue.model_dump(mode="json")
+                    if isinstance(issue, BaseModel)
+                    else dict(issue)
+                    for issue in value
+                ]
+            },
+        )
+        if any(issue.get("blocking", True) for issue in issues):
+            raise ReaderReportPipelineError(
+                "Reader-ready deterministic validation is blocked"
+            )
+        return await self._append_snapshot(
+            task_id=task_id,
+            outline=outline,
+            packets=packets,
+            drafts=edited,
+            reviews=reviews,
+        )

@@ -31,8 +31,8 @@ async def report_writer(state: MOState) -> MOState:
         ctx,
         NODE_ID,
         NodeStatus.RUNNING,
-        input_summary="生成最终报告",
-        logs=["report_writer started"],
+        input_summary="基于结构化科研产物生成读者就绪报告",
+        logs=["reader-ready report_writer started"],
     )
     try:
         with Session(db.get_engine()) as session:
