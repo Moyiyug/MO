@@ -293,6 +293,53 @@ async def test_scope_change_precedes_artifact_category_rejection(
 
 
 @pytest.mark.asyncio
+async def test_chinese_root_change_intent_requires_full_regeneration(
+    client, seeded_v3_task,
+):
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={
+            "base_version": 1,
+            "feedback": "修改研究问题和研究范围。",
+            "idempotency_key": "section-root-change-zh-0001",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "feedback,idempotency_key",
+    [
+        ("Clarify the scope limitations.", "ordinary-scope-en-0001"),
+        ("Compare citations and sources.", "ordinary-source-en-0001"),
+        (
+            "Update the method limitations and constraints.",
+            "ordinary-method-en-0001",
+        ),
+        ("解释研究范围的限制。", "ordinary-scope-zh-0001"),
+        ("比较引用来源并说明方法局限。", "ordinary-source-zh-0001"),
+        ("修改方法局限与约束说明。", "ordinary-method-zh-0001"),
+    ],
+)
+async def test_ordinary_root_terms_do_not_force_full_regeneration(
+    client, seeded_v3_task, feedback, idempotency_key,
+):
+    response = await client.post(
+        f"/api/tasks/{seeded_v3_task}/report/sections/conclusion/regenerate",
+        json={
+            "base_version": 1,
+            "feedback": feedback,
+            "idempotency_key": idempotency_key,
+        },
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_full_regeneration_versions_all_six(client, seeded_v3_task):
     before = await _artifact_versions(client, seeded_v3_task)
     response = await client.post(f"/api/tasks/{seeded_v3_task}/regenerate-report")

@@ -58,7 +58,10 @@ from mo_api.storage.report_v3_repository import (
     ReportSnapshotRepository,
     SnapshotVersionConflict,
 )
-from mo_api.storage.research_artifact_repository import ResearchArtifactRepository
+from mo_api.storage.research_artifact_repository import (
+    ArtifactCandidate,
+    ResearchArtifactRepository,
+)
 from mo_api.storage.db import upgrade_sqlite_report_generation_stage_route
 from mo_api.storage.tables import (
     EvidenceTable,
@@ -690,6 +693,175 @@ async def test_research_brief_accuracy_reuses_unrelated_section_stages(engine):
             for key in CANONICAL_SECTION_KEYS
             if key != "problem_framing"
         )
+
+
+@pytest.mark.asyncio
+async def test_depth_snapshot_base_then_accuracy_regenerates_referenced_owner(
+    engine,
+):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+
+        def pipeline_factory(session, **kwargs):
+            return ReaderReadyReportPipeline(
+                session,
+                stages=stages,
+                validator=_PassValidator(),
+                **kwargs,
+            )
+
+        service = ResearchReportRegenerationService(
+            session, reader_pipeline_factory=pipeline_factory
+        )
+        depth = await service.regenerate_section(
+            "t1",
+            "conclusion",
+            RegenerateSectionRequest(
+                base_version=1,
+                feedback="Explain the decision boundary.",
+                feedback_category="depth",
+                idempotency_key="depth-before-accuracy-1",
+            ),
+        )
+        accuracy = await service.regenerate_section(
+            "t1",
+            "conclusion",
+            RegenerateSectionRequest(
+                base_version=depth.snapshot.version,
+                feedback="Correct the bounded conclusion.",
+                feedback_category="accuracy",
+                idempotency_key="depth-before-accuracy-2",
+            ),
+        )
+
+        assert depth.snapshot.version == 2
+        assert depth.artifact.version == 1
+        assert accuracy.snapshot.version == 3
+        assert accuracy.artifact.version == 2
+        with pytest.raises(ReportV3Error) as stale:
+            await service.regenerate_section(
+                "t1",
+                "conclusion",
+                RegenerateSectionRequest(
+                    base_version=depth.snapshot.version,
+                    feedback="Another correction from the old report.",
+                    feedback_category="accuracy",
+                    idempotency_key="depth-before-accuracy-stale",
+                ),
+            )
+        assert stale.value.code == "VERSION_CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_accuracy_snapshot_base_then_depth_preserves_new_owner(engine):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+
+        def pipeline_factory(session, **kwargs):
+            return ReaderReadyReportPipeline(
+                session,
+                stages=stages,
+                validator=_PassValidator(),
+                **kwargs,
+            )
+
+        service = ResearchReportRegenerationService(
+            session, reader_pipeline_factory=pipeline_factory
+        )
+        accuracy = await service.regenerate_section(
+            "t1",
+            "conclusion",
+            RegenerateSectionRequest(
+                base_version=1,
+                feedback="Correct the bounded conclusion.",
+                feedback_category="accuracy",
+                idempotency_key="accuracy-before-depth-1",
+            ),
+        )
+        depth = await service.regenerate_section(
+            "t1",
+            "conclusion",
+            RegenerateSectionRequest(
+                base_version=accuracy.snapshot.version,
+                feedback="Explain the corrected boundary.",
+                feedback_category="depth",
+                idempotency_key="accuracy-before-depth-2",
+            ),
+        )
+
+        assert accuracy.snapshot.version == 2
+        assert accuracy.artifact.version == 2
+        assert depth.snapshot.version == 3
+        assert depth.artifact.version == 2
+        with pytest.raises(ReportV3Error) as stale:
+            await service.regenerate_section(
+                "t1",
+                "conclusion",
+                RegenerateSectionRequest(
+                    base_version=accuracy.snapshot.version,
+                    feedback="Explain from the old report.",
+                    feedback_category="depth",
+                    idempotency_key="accuracy-before-depth-stale",
+                ),
+            )
+        assert stale.value.code == "VERSION_CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_section_feedback_does_not_bind_owner_newer_than_base_snapshot(
+    engine,
+):
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+        artifact_repo = ResearchArtifactRepository(session)
+        owner = artifact_repo.get_latest("t1", ArtifactType.DECISION_MEMO)
+        assert owner is not None
+        artifact_repo.create_next(
+            ArtifactCandidate(
+                task_id=owner.task_id,
+                artifact_type=owner.artifact_type,
+                payload=owner.payload,
+                claims=owner.claims,
+                evidence_ids=owner.evidence_ids,
+                provenance=owner.provenance,
+                created_at=NOW,
+            ),
+            expected_base_version=owner.version,
+        )
+        session.commit()
+
+        with pytest.raises(ReportV3Error) as conflict:
+            await ResearchReportRegenerationService(
+                session,
+                reader_pipeline_factory=lambda session, **kwargs: (
+                    ReaderReadyReportPipeline(
+                        session,
+                        stages=stages,
+                        validator=_PassValidator(),
+                        **kwargs,
+                    )
+                ),
+            ).regenerate_section(
+                "t1",
+                "conclusion",
+                RegenerateSectionRequest(
+                    base_version=1,
+                    feedback="Correct the conclusion from this report.",
+                    feedback_category="accuracy",
+                    idempotency_key="stale-owner-binding-0001",
+                ),
+            )
+
+        assert conflict.value.code == "VERSION_CONFLICT"
+        assert artifact_repo.get_latest(
+            "t1", ArtifactType.DECISION_MEMO
+        ).version == 2
 
 
 @pytest.mark.asyncio

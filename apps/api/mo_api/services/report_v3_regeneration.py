@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -75,9 +76,20 @@ _ERROR_NEXT_ACTIONS = {
 }
 
 
-_FULL_REGENERATION_TERMS = (
-    "research question", "scope", "source set", "sources", "constraint",
-    "研究问题", "范围", "来源", "约束",
+_ROOT_CHANGE_ACTION_RE = re.compile(
+    r"\b(?:change|redefine|replace|alter|revise|modify|update|expand|"
+    r"narrow|remove|add)\b|(?:修改|更改|重新定义|重定义|替换|调整|扩大|"
+    r"缩小|删除|增加)"
+)
+_ROOT_RESEARCH_OBJECT_RE = re.compile(
+    r"\b(?:research question|research scope|scope|source set|research sources|"
+    r"data sources?|sources?|root constraints?|research constraints?)\b|"
+    r"(?:研究问题|研究范围|范围|来源集合|研究来源|数据源|来源|根约束|研究约束)"
+)
+_NEGATED_ROOT_CHANGE_RE = re.compile(
+    r"\b(?:do not|don't|without)\s+(?:changing|change|redefining|redefine|"
+    r"modifying|modify|updating|update)\b|"
+    r"(?:不修改|不更改|不调整|无需修改|无需更改|保持[^。；;]*(?:范围|研究问题|来源|约束))"
 )
 _NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
     {"depth", "structure", "examples", "repetition"}
@@ -86,7 +98,12 @@ _NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
 
 def _changes_root_research_input(feedback: str) -> bool:
     normalized = feedback.lower()
-    return any(term in normalized for term in _FULL_REGENERATION_TERMS)
+    if _NEGATED_ROOT_CHANGE_RE.search(normalized):
+        return False
+    return bool(
+        _ROOT_CHANGE_ACTION_RE.search(normalized)
+        and _ROOT_RESEARCH_OBJECT_RE.search(normalized)
+    )
 
 
 class ResearchReportRegenerationService:
@@ -173,35 +190,58 @@ class ResearchReportRegenerationService:
                 "FULL_REGENERATION_REQUIRED",
                 "feedback changes a root research input",
             )
+        reused = self._reuse_feedback(task_id, "section", section_key, request)
+        if reused is not None:
+            return self._result_for_feedback(
+                task_id, artifact_type, reused, request.idempotency_key
+            )
+        snapshot_repo = ReportSnapshotRepository(self.session)
+        base_snapshot = snapshot_repo.get_version(task_id, request.base_version)
+        latest_snapshot = snapshot_repo.get_latest(task_id)
+        if (
+            base_snapshot is None
+            or latest_snapshot is None
+            or latest_snapshot.version != request.base_version
+        ):
+            raise ReportV3Error(
+                "VERSION_CONFLICT", "report snapshot base version is stale"
+            )
+        owner_reference = next(
+            (
+                reference
+                for reference in base_snapshot.artifact_references
+                if reference.artifact_type is artifact_type
+            ),
+            None,
+        )
+        if owner_reference is None:
+            raise ReportV3Error(
+                "ARTIFACT_NOT_FOUND",
+                "section owner artifact is absent from the base report",
+                status_code=404,
+            )
+        artifact_repo = ResearchArtifactRepository(self.session)
+        referenced_owner = artifact_repo.get_version(
+            task_id, artifact_type, owner_reference.version
+        )
+        latest_owner = artifact_repo.get_latest(task_id, artifact_type)
+        if referenced_owner is None:
+            raise ReportV3Error(
+                "ARTIFACT_NOT_FOUND",
+                "section owner artifact version not found",
+                status_code=404,
+            )
+        if (
+            referenced_owner.id != owner_reference.artifact_id
+            or latest_owner is None
+            or latest_owner.id != owner_reference.artifact_id
+            or latest_owner.version != owner_reference.version
+        ):
+            raise ReportV3Error(
+                "VERSION_CONFLICT",
+                "section owner artifact no longer matches the base report",
+            )
         if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
-            reused = self._reuse_feedback(
-                task_id, "section", section_key, request
-            )
-            if reused is not None:
-                return self._result_for_feedback(
-                    task_id, artifact_type, reused, request.idempotency_key
-                )
-            artifact_repo = ResearchArtifactRepository(self.session)
-            latest = artifact_repo.get_latest(task_id, artifact_type)
-            if latest is None:
-                raise ReportV3Error(
-                    "ARTIFACT_NOT_FOUND",
-                    "section owner artifact not found",
-                    status_code=404,
-                )
-            latest_snapshot = ReportSnapshotRepository(self.session).get_latest(
-                task_id
-            )
-            if latest_snapshot is None:
-                raise ReportV3Error(
-                    "REPORT_SNAPSHOT_NOT_FOUND",
-                    "report snapshot not found",
-                    status_code=404,
-                )
-            if latest_snapshot.version != request.base_version:
-                raise ReportV3Error(
-                    "VERSION_CONFLICT", "report snapshot base version is stale"
-                )
             snapshot = await self._regenerate(
                 task_id=task_id,
                 target_types=(),
@@ -214,12 +254,16 @@ class ResearchReportRegenerationService:
             return self._result_for_feedback(
                 task_id, artifact_type, snapshot, request.idempotency_key
             )
-        return await self.regenerate_artifact(
-            task_id,
-            artifact_type,
-            request,
+        snapshot = await self._regenerate(
+            task_id=task_id,
+            target_types=(artifact_type,),
+            request=request,
             target_kind="section",
             target_key=section_key,
+            expected_versions={artifact_type: owner_reference.version},
+        )
+        return self._result_for_feedback(
+            task_id, artifact_type, snapshot, request.idempotency_key
         )
 
     def _result_for_feedback(
@@ -448,7 +492,7 @@ class ResearchReportRegenerationService:
                     ),
                     expected_snapshot_base_version=(
                         request.base_version
-                        if target_kind == "section" and not target_types
+                        if target_kind == "section"
                         else latest_snapshot.version
                     ),
                 )
