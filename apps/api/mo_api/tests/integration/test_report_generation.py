@@ -13,6 +13,7 @@ from mo_api.models.research_generation import GenerationOperationStatus
 from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
 from mo_api.storage.report_v3_repository import (
+    ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
     ResearchGenerationOperationRepository,
 )
@@ -20,6 +21,7 @@ from mo_api.storage.repositories import (
     PlanRepository,
     ReportSectionSeedRepository,
 )
+from mo_api.storage.tables import ReportSnapshotTable
 
 
 async def _approve_plan_flow(client, task_id: str) -> None:
@@ -71,6 +73,24 @@ async def _run_full_execute(client, task_id: str, engine) -> None:
     assert exec_resp.status_code == 200
     await _approve_all_waiting_steps(client, task_id, engine)
     await _wait_for_report_draft(client, task_id)
+
+
+def _mark_latest_snapshot_reader_ready(engine, task_id: str) -> None:
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(task_id)
+        assert snapshot is not None
+        assert [section.key for section in snapshot.sections] == list(CANONICAL_SECTION_KEYS)
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+        assert evaluation is not None
+        assert evaluation.deterministic_gate_passed is True
+        row = session.get(ReportSnapshotTable, snapshot.id)
+        assert row is not None
+        row.reader_ready = True
+        row.narrative_workflow_version = "reader-v1"
+        row.conclusion_status = "insufficient"
+        row.reading_time_minutes = 6
+        session.add(row)
+        session.commit()
 
 
 @pytest.mark.asyncio
@@ -137,11 +157,10 @@ async def test_report_generation_and_export(client, created_task_id, engine) -> 
     assert len(body) > 800
     assert "结论先行" in body or "结论" in body
 
-    confirm_resp = await client.post(
-        f"/api/tasks/{created_task_id}/confirm-report"
-    )
-    assert confirm_resp.status_code == 200
-    assert confirm_resp.json()["status"] == "DONE"
+    confirm_resp = await client.post(f"/api/tasks/{created_task_id}/confirm-report")
+    assert confirm_resp.status_code == 409
+    assert confirm_resp.json()["error"] == "QUALITY_GATE_BLOCKED"
+    assert "READER_NARRATIVE_REQUIRED" in confirm_resp.json()["issue_codes"]
 
     with Session(engine) as session:
         saved = ReportSnapshotRepository(session).get_latest(created_task_id)
@@ -179,6 +198,7 @@ async def test_confirm_after_done_rejects(client, created_task_id, engine) -> No
     await _run_full_execute(client, created_task_id, engine)
     # F-011 / F-019: 显式推进到报告审阅
     await client.post(f"/api/tasks/{created_task_id}/generate-report")
+    _mark_latest_snapshot_reader_ready(engine, created_task_id)
     # 确认
     confirm = await client.post(
         f"/api/tasks/{created_task_id}/confirm-report"
@@ -205,11 +225,8 @@ async def test_regenerate_report_endpoint(client, created_task_id, engine) -> No
     regen = await client.post(
         f"/api/tasks/{created_task_id}/regenerate-report"
     )
-    assert regen.status_code == 200
-    # 重新生成应产生新 id（除非内容完全一致，概率极低）
-    # 主要验证端点可用且返回 200
-    assert regen.json()["task_id"] == created_task_id
-    assert len(regen.json()["sections"]) in {
-        len(CANONICAL_SECTION_KEYS),
-        13,  # Legacy force-regeneration remains until Task 8 switches the write path.
-    }
+    assert regen.status_code == 409
+    assert regen.json()["error"] == "GENERATION_NEEDS_REVIEW"
+    latest = await client.get(f"/api/tasks/{created_task_id}/report")
+    assert latest.status_code == 200
+    assert latest.json()["id"] == first_id
