@@ -190,7 +190,7 @@ describe('ReportOverviewView', () => {
     for (let index = 1; index <= 8; index += 1) {
       expect(screen.getByRole('heading', { name: `Section ${index}` })).toBeInTheDocument()
     }
-    expect(screen.getAllByRole('link', { name: '查看本节证据 1' }).some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-1&claim=claim-1&relationship=support')).toBe(true)
+    expect(screen.getAllByRole('link', { name: '查看本节证据 1' }).some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-1&claim=claim-1')).toBe(true)
     expect(screen.queryByText('ev-1')).not.toBeInTheDocument()
     expect(screen.queryByText('Claim 1')).not.toBeInTheDocument()
   })
@@ -206,6 +206,29 @@ describe('ReportOverviewView', () => {
     expect(screen.getByText('这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。')).toBeInTheDocument()
     expect(screen.getByText('该报告叙事不完整，不能作为最终确认版本。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认报告版本 2' })).toBeDisabled()
+  })
+
+  it('shows exact evidence-index loading and unavailable states without inventing a relationship', async () => {
+    const readerSnapshot = completeReaderSnapshot(2)
+    readerSnapshot.sections[0] = {
+      ...readerSnapshot.sections[0],
+      evidence_ids: ['ev-private'],
+    }
+    vi.mocked(useReportVersion).mockReturnValue({ data: readerSnapshot, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: undefined, isLoading: true, isError: false, error: null, refetch: vi.fn() } as never)
+    const loading = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByText('正在加载本版证据索引。')).toBeInTheDocument()
+    loading.unmount()
+
+    const refetch = vi.fn()
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('index unavailable'), refetch } as never)
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByText('本版证据索引暂不可用；证据关系尚未标示。')).toBeInTheDocument()
+    const fallback = screen.getByRole('link', { name: '查看本节证据 1' })
+    expect(fallback).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-private')
+    expect(fallback.getAttribute('href')).not.toContain('relationship=')
+    await userEvent.click(screen.getByRole('button', { name: '重试证据索引' }))
+    expect(refetch).toHaveBeenCalled()
   })
 
   it('renders loading, error, and empty report states without falling back to a stale article', async () => {

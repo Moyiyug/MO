@@ -11,8 +11,10 @@ from mo_api.models.enums import TaskStatus
 from pydantic import ValidationError
 
 from mo_api.models.report_v3 import (
+    CANONICAL_SECTION_KEYS,
     RegenerateArtifactRequest,
     RegenerateSectionRequest,
+    ReportConclusionStatus,
     ReportSnapshotStatus,
 )
 from mo_api.models.research_artifact import ArtifactType
@@ -30,7 +32,7 @@ from mo_api.storage.report_v3_repository import (
 )
 from mo_api.storage.research_artifact_repository import ArtifactCandidate, ResearchArtifactRepository
 from mo_api.storage.repositories import EvidenceRepository, ReportRepository
-from mo_api.storage.tables import ReportQualityEvaluationTable, TaskTable
+from mo_api.storage.tables import ReportQualityEvaluationTable, ReportSnapshotTable, TaskTable
 
 from .test_research_artifacts_api import seeded_v3_task  # noqa: F401
 
@@ -45,6 +47,21 @@ def _set_status(engine, task_id: str, status: TaskStatus) -> None:
     with Session(engine) as session:
         row = session.get(TaskTable, task_id)
         row.status = status.value
+        session.add(row)
+        session.commit()
+
+
+def _mark_reader_ready(engine, task_id: str, *, conclusion_status: str = "insufficient") -> None:
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(task_id)
+        assert snapshot is not None
+        assert [section.key for section in snapshot.sections] == list(CANONICAL_SECTION_KEYS)
+        row = session.get(ReportSnapshotTable, snapshot.id)
+        assert row is not None
+        row.reader_ready = True
+        row.narrative_workflow_version = "reader-v1"
+        row.conclusion_status = conclusion_status
+        row.reading_time_minutes = 6
         session.add(row)
         session.commit()
 
@@ -473,11 +490,18 @@ async def blocked_v3_task(engine, seeded_v3_task) -> str:
         snapshot = ReportNarrativeRenderer().render(
             task_id=task_id, template="method_selection", artifacts=artifacts, output_language="en"
         )
+        snapshot = snapshot.model_copy(update={
+            "status": ReportSnapshotStatus.BLOCKED,
+            "reader_ready": True,
+            "narrative_workflow_version": "reader-v1",
+            "conclusion_status": ReportConclusionStatus.INSUFFICIENT,
+            "reading_time_minutes": 6,
+        })
         evaluation = ReportQualityGate("deterministic-v1").evaluate(
             task_id=task_id, snapshot_id=snapshot.id, artifacts=artifacts,
             evidence_items=EvidenceRepository(session).list_by_task(task_id), snapshot=snapshot,
         )
-        snapshot = snapshot.model_copy(update={"status": ReportSnapshotStatus.BLOCKED, "quality_evaluation_id": evaluation.id})
+        snapshot = snapshot.model_copy(update={"quality_evaluation_id": evaluation.id})
         ReportSnapshotRepository(session).create_next(snapshot, expected_base_version=1)
         ReportQualityEvaluationRepository(session).add(evaluation)
         row = session.get(TaskTable, task_id)
@@ -492,17 +516,58 @@ async def test_blocked_snapshot_cannot_confirm(client, blocked_v3_task):
     response = await client.post(f"/api/tasks/{blocked_v3_task}/confirm-report", json={})
     assert response.status_code == 409
     assert response.json()["error"] == "QUALITY_GATE_BLOCKED"
-    assert "FALSIFICATION_CRITERIA_REQUIRED" in response.json()["issue_codes"]
+    assert "DETERMINISTIC_GATE_REQUIRED" in response.json()["issue_codes"]
 
 
 @pytest.mark.asyncio
 async def test_unblocked_snapshot_confirms(client, seeded_v3_task, engine):
+    _mark_reader_ready(engine, seeded_v3_task)
     _set_status(engine, seeded_v3_task, TaskStatus.REVIEW_REQUIRED)
     response = await client.post(f"/api/tasks/{seeded_v3_task}/confirm-report", json={})
     assert response.status_code == 200
     assert response.json()["status"] == "DONE"
     latest = await client.get(f"/api/tasks/{seeded_v3_task}/report/versions/1")
     assert latest.json()["status"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_legacy_compatible_snapshot_remains_readable_but_cannot_confirm(
+    client, seeded_v3_task, engine,
+):
+    _set_status(engine, seeded_v3_task, TaskStatus.REVIEW_REQUIRED)
+
+    readable = await client.get(f"/api/tasks/{seeded_v3_task}/report/versions/1")
+    rejected = await client.post(f"/api/tasks/{seeded_v3_task}/confirm-report", json={})
+
+    assert readable.status_code == 200
+    assert readable.json()["reader_ready"] is False
+    assert rejected.status_code == 409
+    assert rejected.json()["error"] == "QUALITY_GATE_BLOCKED"
+    assert "READER_NARRATIVE_REQUIRED" in rejected.json()["issue_codes"]
+
+
+@pytest.mark.asyncio
+async def test_persisted_non_deterministic_quality_cannot_confirm(
+    client, seeded_v3_task, engine,
+):
+    _mark_reader_ready(engine, seeded_v3_task)
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(seeded_v3_task)
+        assert snapshot is not None
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+        assert evaluation is not None
+        row = session.get(ReportQualityEvaluationTable, evaluation.id)
+        assert row is not None
+        row.evaluation_data = {**row.evaluation_data, "deterministic_gate_passed": False}
+        session.add(row)
+        session.commit()
+    _set_status(engine, seeded_v3_task, TaskStatus.REVIEW_REQUIRED)
+
+    rejected = await client.post(f"/api/tasks/{seeded_v3_task}/confirm-report", json={})
+
+    assert rejected.status_code == 409
+    assert rejected.json()["error"] == "QUALITY_GATE_BLOCKED"
+    assert "DETERMINISTIC_GATE_REQUIRED" in rejected.json()["issue_codes"]
 
 
 @pytest.mark.asyncio

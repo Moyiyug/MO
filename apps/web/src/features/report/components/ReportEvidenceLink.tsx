@@ -9,14 +9,14 @@ export function reportEvidencePath(
   section: CanonicalReportSectionKey,
   evidenceId: string,
   claimId?: string,
-  relationship: ReportEvidenceRelationship = 'support',
+  relationship?: ReportEvidenceRelationship,
 ): string {
   const params = new URLSearchParams({
     reportVersion: String(reportVersion),
     section,
     evidence: evidenceId,
     ...(claimId ? { claim: claimId } : {}),
-    relationship,
+    ...(relationship ? { relationship } : {}),
   })
   return `${routePaths.tasks.section(taskId, 'evidence')}?${params}`
 }
@@ -41,7 +41,7 @@ export function ReportEvidenceLink({
   ordinal: number
 }) {
   const label = evidence ? `证据 ${evidence.reader_ref} · ${evidence.source_title}` : `查看本节证据 ${ordinal}`
-  const resolvedRelationship = relationship ?? evidence?.relationship ?? 'support'
+  const resolvedRelationship = relationship ?? evidence?.relationship
   return <Link
     to={reportEvidencePath(taskId, reportVersion, section, evidenceId, claimId, resolvedRelationship)}
     className="mo-report-evidence-link"

@@ -71,7 +71,7 @@ describe('ReportSectionReviewView', () => {
     expect(screen.getByText('A contradiction remains open.')).toBeInTheDocument()
     expect(screen.getByLabelText('论断标签：待确认')).toBeInTheDocument()
     const evidenceLinks = screen.getAllByRole('link', { name: '查看本节证据 1' })
-    expect(evidenceLinks.some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=gaps_and_contradictions&evidence=ev-2&claim=claim-gap&relationship=support')).toBe(true)
+    expect(evidenceLinks.some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=gaps_and_contradictions&evidence=ev-2&claim=claim-gap')).toBe(true)
     expect(screen.queryByText('ev-2')).not.toBeInTheDocument()
     expect(screen.queryByText('Conclusion content.')).not.toBeInTheDocument()
   })
@@ -80,6 +80,16 @@ describe('ReportSectionReviewView', () => {
     renderRoute(1)
 
     expect(useReportVersion).toHaveBeenLastCalledWith('task-1', 1)
+  })
+
+  it('shows a retryable unavailable state when the exact evidence index cannot load', async () => {
+    const refetch = vi.fn()
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('index unavailable'), refetch } as never)
+    renderRoute()
+
+    expect(screen.getByText('本版证据索引暂不可用；证据关系尚未标示。')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '重试证据索引' }))
+    expect(refetch).toHaveBeenCalled()
   })
 
   it('refetches exact versions and selects the new snapshot returned by section regeneration', async () => {

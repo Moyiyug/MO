@@ -38,6 +38,7 @@ from ..models.report import (
     ScenarioRecommendation,
 )
 from ..models.report_seed import ReportSectionSeed
+from ..models.report_v3 import CANONICAL_SECTION_KEYS
 from ..models.research_artifact import ArtifactType
 from ..models.task import TaskResponse
 from ..storage.repositories import (
@@ -433,6 +434,21 @@ class ReportService:
             raise ReportV3Error(
                 "GENERATION_NEEDS_REVIEW",
                 "report snapshot has no matching quality evaluation",
+            )
+        if (
+            not snapshot.reader_ready
+            or [section.key for section in snapshot.sections] != list(CANONICAL_SECTION_KEYS)
+        ):
+            raise ReportV3Error(
+                "QUALITY_GATE_BLOCKED",
+                "reader-ready report narrative required before confirmation",
+                issue_codes=["READER_NARRATIVE_REQUIRED"],
+            )
+        if not persisted_evaluation.deterministic_gate_passed:
+            raise ReportV3Error(
+                "QUALITY_GATE_BLOCKED",
+                "matching deterministic quality gate did not pass",
+                issue_codes=["DETERMINISTIC_GATE_REQUIRED"],
             )
         artifact_repo = ResearchArtifactRepository(self.session)
         artifacts = {}

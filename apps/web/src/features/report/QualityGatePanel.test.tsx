@@ -33,20 +33,30 @@ describe('QualityGatePanel', () => {
     expect(screen.getByText('Pending manual review remains visible.')).toBeInTheDocument()
   })
 
-  it('links affected artifacts, claims, and evidence and disables blocked confirmation', () => {
+  it('uses reader-friendly evidence context and hides raw claim/evidence ids', () => {
     render(
       <MemoryRouter>
-        <QualityGatePanel taskId="task-1" evaluation={evaluation} />
+        <QualityGatePanel taskId="task-1" reportVersion={2} evaluation={evaluation} evidenceIndex={[{
+          reader_ref: 'E01', evidence_id: 'ev-missing', source_title: '原始实验论文', source_type: 'paper', source_uri: 'https://example.com', locator: '表 2', strength: 'strong', relationship: 'gap', excerpt: '', captured_at: '', affected_section_keys: ['conclusion'], affected_claim_ids: ['claim-1'], artifact_references: [], artifact_provenance: [], also_used_in_report_versions: [],
+        }]} />
         <ReportConfirmBar snapshotVersion={2} blocked qualityMatches status="blocked" pending={false} onConfirm={vi.fn()} />
       </MemoryRouter>,
     )
 
     const issue = screen.getByRole('listitem', { name: 'EVIDENCE_REFERENCE_MISSING' })
     expect(within(issue).getByRole('link', { name: '证据图谱' })).toHaveAttribute('href', '/tasks/task-1/artifacts?artifact=evidence_map')
-    expect(within(issue).getByRole('link', { name: 'claim-1' })).toHaveAttribute('href', '/tasks/task-1/evidence?claim=claim-1')
-    expect(within(issue).getByRole('link', { name: 'ev-missing' })).toHaveAttribute('href', '/tasks/task-1/evidence?evidence=ev-missing')
+    expect(within(issue).getByRole('link', { name: '查看相关论断' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&claim=claim-1')
+    expect(within(issue).getByRole('link', { name: '证据 E01 · 原始实验论文（表 2）' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&evidence=ev-missing&relationship=gap')
+    expect(within(issue).queryByText('claim-1')).not.toBeInTheDocument()
+    expect(within(issue).queryByText('ev-missing')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认报告版本 2' })).toBeDisabled()
     expect(screen.getByText('存在关键质量问题，不能确认。')).toBeInTheDocument()
+  })
+
+  it('does not call a non-deterministic evaluation passed', () => {
+    render(<MemoryRouter><QualityGatePanel taskId="task-1" reportVersion={2} evaluation={{ ...evaluation, blocking_issues: [], deterministic_gate_passed: false }} /></MemoryRouter>)
+
+    expect(screen.getByText('确定性门禁未通过')).toBeInTheDocument()
   })
 
   it('treats a blocked snapshot status as authoritative even if issue data is inconsistent', () => {
