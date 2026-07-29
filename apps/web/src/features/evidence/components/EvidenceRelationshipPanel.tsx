@@ -1,4 +1,5 @@
 import { AlertTriangle, ExternalLink } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
@@ -14,6 +15,8 @@ interface EvidenceRelationshipPanelProps {
   relationship?: EvidenceRelationship
   missingTargetId?: string
   relationshipLoadFailed: boolean
+  reportVersion?: number
+  reportSection?: string
 }
 
 function artifactPath(taskId: string, artifactType: EvidenceRelationship['artifacts'][number]['artifactType'], version: number) {
@@ -27,7 +30,10 @@ export function EvidenceRelationshipPanel({
   relationship,
   missingTargetId,
   relationshipLoadFailed,
+  reportVersion,
+  reportSection,
 }: EvidenceRelationshipPanelProps) {
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false)
   return (
     <aside className="min-w-0 border-l border-blue-200 pl-5" role="region" aria-label="证据关系">
       <p className="font-mono text-xs uppercase text-blue-700">RELATION / CLAIM / ARTIFACT</p>
@@ -44,8 +50,22 @@ export function EvidenceRelationshipPanel({
       {evidence && (
         <>
           <div className="mt-4 border-t border-[var(--mo-line)] pt-3">
-            <p className="font-mono text-xs break-all text-[var(--mo-ink-muted)]">{evidence.id}</p>
             <p className="mt-2 text-sm">{evidence.quote_or_summary}</p>
+            {reportVersion && reportSection && (
+              <Link
+                to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence.id)}
+                className="mt-3 inline-flex text-xs text-blue-800 hover:underline"
+              >
+                在报告中查看
+              </Link>
+            )}
+            <details
+              className="mt-3 text-xs text-[var(--mo-ink-muted)]"
+              onToggle={(event) => setShowTechnicalDetails(event.currentTarget.open)}
+            >
+              <summary className="cursor-pointer">技术详情</summary>
+              {showTechnicalDetails && <p className="mt-2 break-all font-mono">{evidence.id}</p>}
+            </details>
             {evidence.used_by.length > 0 && (
               <div className="mt-3">
                 <h3 className="text-xs font-medium text-[var(--mo-ink-muted)]">执行使用位置</h3>

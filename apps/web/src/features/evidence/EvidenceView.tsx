@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useEvidence } from '@/api/evidence'
+import { useReportEvidenceIndex } from '@/api/reportV3'
 import { QueryState } from '@/components/common/QueryState'
 import { MetricChip } from '@/components/common/visual'
 import type { ArtifactType, EvidenceItem } from '@/types'
@@ -12,62 +13,146 @@ import { EvidenceRelationshipPanel } from './components/EvidenceRelationshipPane
 import {
   DEFAULT_EVIDENCE_FILTERS,
   filterEvidence,
+  parseEvidenceRouteState,
   type EvidenceFilters,
 } from './evidenceFilters'
+import type { EvidenceRelationshipIndex } from './evidenceRelationships'
 import { useEvidenceRelationships } from './useEvidenceRelationships'
 
 const EMPTY_EVIDENCE_ITEMS: EvidenceItem[] = []
 
 export function EvidenceView({ taskId }: { taskId: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const routeState = useMemo(() => parseEvidenceRouteState(searchParams), [searchParams])
   const [filters, setFilters] = useState<EvidenceFilters>(() => ({
     ...DEFAULT_EVIDENCE_FILTERS,
-    claimId: searchParams.get('claim') ?? 'all',
+    claimId: routeState.claimId,
+    relationship: routeState.relationship,
   }))
   const evidenceQuery = useEvidence(taskId)
+  const reportEvidenceQuery = useReportEvidenceIndex(taskId, routeState.reportVersion)
   const relationshipQuery = useEvidenceRelationships(taskId)
-  const targetEvidenceId = searchParams.get('evidence')
-  const evidenceItems = evidenceQuery.data ?? EMPTY_EVIDENCE_ITEMS
+  const targetEvidenceId = routeState.evidenceId
+  const evidenceItems = useMemo(() => {
+    if (!routeState.reportVersion) return evidenceQuery.data ?? EMPTY_EVIDENCE_ITEMS
+    return (reportEvidenceQuery.data?.items ?? []).map((item) => ({
+      id: item.evidence_id,
+      task_id: taskId,
+      source_type: item.source_type,
+      source_uri: item.source_uri,
+      locator: item.locator,
+      quote_or_summary: item.excerpt,
+      strength: item.strength,
+      material_type: null,
+      used_by: [],
+      created_at: item.captured_at,
+    }))
+  }, [evidenceQuery.data, reportEvidenceQuery.data, routeState.reportVersion, taskId])
+  const readerItems = useMemo(
+    () => Object.fromEntries((reportEvidenceQuery.data?.items ?? []).map((item) => [item.evidence_id, item])),
+    [reportEvidenceQuery.data],
+  )
+  const reportRelationships = useMemo(
+    () => Object.fromEntries((reportEvidenceQuery.data?.items ?? []).map((item) => [item.evidence_id, item.relationship])),
+    [reportEvidenceQuery.data],
+  )
+  const exactRelationships = useMemo<EvidenceRelationshipIndex>(() => Object.fromEntries(
+    (reportEvidenceQuery.data?.items ?? []).map((item) => [item.evidence_id, {
+      evidenceId: item.evidence_id,
+      artifacts: item.artifact_references.map((reference) => ({
+        artifactType: reference.artifact_type,
+        artifactId: reference.artifact_id,
+        version: reference.version,
+      })),
+      claims: [],
+      missingClaimIds: [],
+    }]),
+  ), [reportEvidenceQuery.data])
+  const exactClaimIds = useMemo(
+    () => Object.fromEntries((reportEvidenceQuery.data?.items ?? []).map((item) => [
+      item.evidence_id,
+      item.affected_claim_ids,
+    ])),
+    [reportEvidenceQuery.data],
+  )
+  const activeRelationships = routeState.reportVersion
+    ? exactRelationships
+    : relationshipQuery.relationships
+  const effectiveFilters = useMemo(() => ({
+    ...filters,
+    claimId: routeState.claimId,
+    relationship: routeState.relationship,
+  }), [filters, routeState.claimId, routeState.relationship])
+
+  useEffect(() => {
+    setFilters((current) => current.claimId === routeState.claimId && current.relationship === routeState.relationship
+      ? current
+      : { ...current, claimId: routeState.claimId, relationship: routeState.relationship })
+  }, [routeState.claimId, routeState.relationship])
+
+  const updateSearchParams = (changes: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(searchParams)
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value)
+      else next.delete(key)
+    }
+    setSearchParams(next)
+  }
+  const handleFiltersChange = (nextFilters: EvidenceFilters) => {
+    setFilters(nextFilters)
+    updateSearchParams({
+      claim: nextFilters.claimId === 'all' ? undefined : nextFilters.claimId,
+      relationship: nextFilters.relationship === 'all' ? undefined : nextFilters.relationship,
+    })
+  }
   const filteredItems = useMemo(
     () => filterEvidence(
       evidenceItems,
-      filters,
-      relationshipQuery.relationships,
+      effectiveFilters,
+      activeRelationships,
       targetEvidenceId,
+      reportRelationships,
+      routeState.reportVersion ? exactClaimIds : undefined,
     ),
-    [evidenceItems, filters, relationshipQuery.relationships, targetEvidenceId],
+    [evidenceItems, effectiveFilters, activeRelationships, targetEvidenceId, reportRelationships, routeState.reportVersion, exactClaimIds],
   )
   const selectedEvidenceId = targetEvidenceId && evidenceItems.some((item) => item.id === targetEvidenceId)
     ? targetEvidenceId
     : filteredItems[0]?.id
   const selectedEvidence = evidenceItems.find((item) => item.id === selectedEvidenceId)
   const selectedRelationship = selectedEvidenceId
-    ? relationshipQuery.relationships[selectedEvidenceId]
+    ? activeRelationships[selectedEvidenceId]
     : undefined
 
   const claimOptions = useMemo(() => {
+    if (routeState.reportVersion) {
+      return [...new Set(Object.values(exactClaimIds).flat())].map((id) => ({ id, label: id }))
+    }
     const byId = new Map<string, string>()
-    for (const relationship of Object.values(relationshipQuery.relationships)) {
+    for (const relationship of Object.values(activeRelationships)) {
       for (const claim of relationship.claims) byId.set(claim.claimId, claim.claim)
     }
     return [...byId].map(([id, label]) => ({ id, label }))
-  }, [relationshipQuery.relationships])
+  }, [activeRelationships, exactClaimIds, routeState.reportVersion])
   const artifactOptions = useMemo(() => {
     const types = new Set<ArtifactType>()
-    for (const relationship of Object.values(relationshipQuery.relationships)) {
+    for (const relationship of Object.values(activeRelationships)) {
       for (const artifact of relationship.artifacts) types.add(artifact.artifactType)
     }
     return [...types]
-  }, [relationshipQuery.relationships])
+  }, [activeRelationships])
   const weakCount = evidenceItems.filter((item) => item.strength === 'weak').length
   const missingCount = evidenceItems.filter((item) => item.strength === 'missing').length
 
   return (
     <QueryState
-      isLoading={evidenceQuery.isLoading}
-      isError={evidenceQuery.isError}
-      error={evidenceQuery.error}
-      onRetry={() => void evidenceQuery.refetch()}
+      isLoading={routeState.reportVersion ? reportEvidenceQuery.isLoading : evidenceQuery.isLoading}
+      isError={routeState.reportVersion ? reportEvidenceQuery.isError : evidenceQuery.isError}
+      error={routeState.reportVersion ? reportEvidenceQuery.error : evidenceQuery.error}
+      onRetry={() => {
+        if (routeState.reportVersion) void reportEvidenceQuery.refetch()
+        else void evidenceQuery.refetch()
+      }}
       isEmpty={evidenceItems.length === 0}
       emptyTitle="尚无证据"
       emptyDescription="工作流产生的仓库、论文、Web、运行日志与用户确认证据会在此统一索引。"
@@ -88,7 +173,13 @@ export function EvidenceView({ taskId }: { taskId: string }) {
             </div>
           </header>
 
-          <EvidenceFilterBar filters={filters} claimOptions={claimOptions} artifactOptions={artifactOptions} onChange={setFilters} />
+          <EvidenceFilterBar filters={filters} claimOptions={claimOptions} artifactOptions={artifactOptions} onChange={handleFiltersChange} />
+
+          {routeState.reportVersion && reportEvidenceQuery.data && reportEvidenceQuery.data.later_versions.length > 0 && (
+            <div className="mt-4 border border-blue-300 bg-blue-50 p-3 text-sm text-blue-950">
+              正在查看报告 v{routeState.reportVersion} 的历史证据
+            </div>
+          )}
 
           {targetEvidenceId && !selectedEvidence && (
             <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
@@ -100,13 +191,14 @@ export function EvidenceView({ taskId }: { taskId: string }) {
             <section className="min-w-0" aria-labelledby="evidence-results-title">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <h2 id="evidence-results-title" className="text-base font-semibold">证据索引</h2>
-                {relationshipQuery.isLoading && <span className="text-xs text-[var(--mo-ink-muted)]">正在对齐产物关系…</span>}
+                {!routeState.reportVersion && relationshipQuery.isLoading && <span className="text-xs text-[var(--mo-ink-muted)]">正在对齐产物关系…</span>}
               </div>
               <EvidenceList
                 items={filteredItems}
                 selectedEvidenceId={selectedEvidenceId}
                 targetEvidenceId={targetEvidenceId}
-                onSelect={(evidenceId) => setSearchParams({ evidence: evidenceId })}
+                readerItems={readerItems}
+                onSelect={(evidenceId) => updateSearchParams({ evidence: evidenceId })}
               />
             </section>
 
@@ -115,7 +207,9 @@ export function EvidenceView({ taskId }: { taskId: string }) {
               evidence={selectedEvidence}
               relationship={selectedRelationship}
               missingTargetId={targetEvidenceId ?? undefined}
-              relationshipLoadFailed={relationshipQuery.hasError}
+              relationshipLoadFailed={!routeState.reportVersion && relationshipQuery.hasError}
+              reportVersion={routeState.reportVersion}
+              reportSection={routeState.section}
             />
           </div>
         </div>

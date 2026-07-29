@@ -22,6 +22,8 @@ export type CanonicalReportSectionKey = (typeof CANONICAL_REPORT_SECTION_KEYS)[n
 
 export type ReportSnapshotStatus = 'draft' | 'blocked' | 'confirmed'
 
+export type ReportConclusionStatus = 'supported' | 'conditional' | 'insufficient'
+
 export interface ReportSectionV3 {
   key: CanonicalReportSectionKey
   title: string
@@ -57,6 +59,12 @@ export interface ReportSnapshot {
   created_at: string
   confirmed_at: string | null
   supersedes_id: string | null
+  /** Reader metadata is absent on snapshots created before the reader pipeline. */
+  conclusion_status?: ReportConclusionStatus | null
+  reading_time_minutes?: number | null
+  narrative_workflow_version?: string | null
+  reader_ready?: boolean
+  output_language?: 'zh' | 'en' | null
 }
 
 export const QUALITY_DIMENSIONS = [

@@ -7,16 +7,19 @@ import { artifactKeys } from './artifacts'
 import { reportKeys } from './report'
 import {
   confirmReportSnapshot,
+  fetchReportEvidenceIndex,
   fetchReportQuality,
   fetchReportVersion,
   fetchReportVersions,
   regenerateReportSection,
   reportV3Keys,
   useConfirmReportSnapshot,
+  useReportEvidenceIndex,
   useRegenerateReportSection,
   useReportVersions,
 } from './reportV3'
 import { taskKeys } from './tasks'
+import type { ReportSnapshot } from '@/types'
 
 const taskId = 'task /?#'
 
@@ -63,6 +66,36 @@ describe('Report V3 HTTP API', () => {
     })
   })
 
+  it('keeps reader metadata optional for snapshots created before reader-ready reports', () => {
+    const legacySnapshot: ReportSnapshot = {
+      id: 'snapshot-legacy', task_id: taskId, version: 1, schema_version: '1.0',
+      report_template: 'report-v3', artifact_references: [], sections: [], markdown: '',
+      pending_warnings: [], dependency_warnings: [], status: 'draft', quality_evaluation_id: null,
+      provenance: {
+        renderer_name: 'renderer', renderer_version: '1', source_fingerprint: 'source',
+        generation_reason: 'workflow', model_profile_id: null,
+      },
+      created_at: '2026-07-14T00:00:00Z', confirmed_at: null, supersedes_id: null,
+    }
+
+    expect(legacySnapshot.reader_ready).toBeUndefined()
+    expect(legacySnapshot.conclusion_status).toBeUndefined()
+  })
+
+  it('reads the evidence index pinned to the exact report version', async () => {
+    mockJson({ task_id: taskId, report_version: 4, snapshot_id: 'snapshot-4', items: [], prior_versions: [3], later_versions: [] })
+
+    await fetchReportEvidenceIndex(taskId, 4)
+
+    expect(fetch).toHaveBeenLastCalledWith(
+      '/api/tasks/task%20%2F%3F%23/report/versions/4/evidence-index',
+      { headers: { 'Content-Type': 'application/json' } },
+    )
+    expect(reportV3Keys.evidenceIndex(taskId, 4)).toEqual([
+      'report-v3', taskId, 'version', 4, 'evidence-index',
+    ])
+  })
+
   it('regenerates a canonical section with the exact feedback envelope', async () => {
     const payload = {
       base_version: 4,
@@ -98,6 +131,22 @@ describe('Report V3 HTTP API', () => {
   it('cannot enable report reads without a task ID', async () => {
     const queryClient = makeQueryClient()
     renderHook(() => useReportVersions(undefined, { enabled: true }), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('does not read an evidence index without both a task and exact positive version', async () => {
+    const queryClient = makeQueryClient()
+    renderHook(() => useReportEvidenceIndex(undefined, undefined, { enabled: true }), {
+      wrapper: makeWrapper(queryClient),
+    })
+    renderHook(() => useReportEvidenceIndex(taskId, Number.NaN, { enabled: true }), {
       wrapper: makeWrapper(queryClient),
     })
 

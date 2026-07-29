@@ -1,9 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useEvidence } from '@/api/evidence'
+import { useReportEvidenceIndex } from '@/api/reportV3'
 import { useEvidenceRelationships } from '@/features/evidence/useEvidenceRelationships'
 import type { EvidenceItem } from '@/types'
 
@@ -13,6 +14,10 @@ vi.mock('@/api/evidence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/evidence')>()
   return { ...actual, useEvidence: vi.fn() }
 })
+
+vi.mock('@/api/reportV3', () => ({
+  useReportEvidenceIndex: vi.fn(),
+}))
 
 vi.mock('@/features/evidence/useEvidenceRelationships', () => ({
   useEvidenceRelationships: vi.fn(),
@@ -33,6 +38,10 @@ const items: EvidenceItem[] = [
   },
 ]
 
+function LocationProbe() {
+  return <output data-testid="location-search">{useLocation().search}</output>
+}
+
 describe('EvidenceView', () => {
   beforeEach(() => {
     vi.mocked(useEvidence).mockReturnValue({
@@ -44,6 +53,19 @@ describe('EvidenceView', () => {
     } as never)
     vi.mocked(useEvidenceRelationships).mockReturnValue({
       relationships: {
+        'ev-weak': {
+          evidenceId: 'ev-weak',
+          artifacts: [],
+          claims: [{
+            claimId: 'claim-gamma',
+            claim: 'Gamma is production ready',
+            label: 'pending',
+            artifactType: 'evidence_map',
+            artifactId: 'map-1',
+            artifactVersion: 2,
+          }],
+          missingClaimIds: [],
+        },
         'ev-missing': {
           evidenceId: 'ev-missing',
           artifacts: [{ artifactType: 'evidence_map', artifactId: 'map-1', version: 2 }],
@@ -61,6 +83,31 @@ describe('EvidenceView', () => {
       isLoading: false,
       hasError: false,
     })
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({
+      data: {
+        task_id: 'task-1',
+        report_version: 1,
+        snapshot_id: 'snapshot-1',
+        items: [{
+          reader_ref: 'E01', evidence_id: 'ev-strong', source_title: 'alpha/readme',
+          source_type: 'repo_file', source_uri: 'repo://alpha/readme', locator: 'README.md:10',
+          strength: 'strong', relationship: 'support', excerpt: 'Alpha implementation details',
+          captured_at: '2026-07-14T00:00:00Z', affected_section_keys: ['method_comparison'],
+          affected_claim_ids: ['claim-alpha'], artifact_references: [], artifact_provenance: [],
+          also_used_in_report_versions: [],
+        }, {
+          reader_ref: 'E02', evidence_id: 'ev-weak', source_title: 'beta paper',
+          source_type: 'paper', source_uri: 'paper://beta', locator: null,
+          strength: 'weak', relationship: 'support', excerpt: 'Beta benchmark is small',
+          captured_at: '2026-07-14T00:01:00Z', affected_section_keys: ['method_comparison'],
+          affected_claim_ids: ['claim-alpha'], artifact_references: [], artifact_provenance: [],
+          also_used_in_report_versions: [],
+        }],
+        prior_versions: [], later_versions: [2],
+      },
+      isLoading: false,
+      isError: false,
+    } as never)
   })
 
   it('keeps weak and missing evidence visible and focuses the query-string target', async () => {
@@ -118,5 +165,67 @@ describe('EvidenceView', () => {
     expect(within(list).getByText('Gamma claim has no primary source')).toBeInTheDocument()
     expect(within(list).queryByText('Alpha implementation details')).not.toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: '关联论断' })).toHaveValue('claim-gamma')
+  })
+
+  it('renders reader references for an exact report version and keeps UUIDs in technical details', async () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=1&section=method_comparison&evidence=ev-strong']}>
+        <EvidenceView taskId="task-1" />
+      </MemoryRouter>,
+    )
+
+    expect(useReportEvidenceIndex).toHaveBeenCalledWith('task-1', 1)
+    expect(screen.getByText('正在查看报告 v1 的历史证据')).toBeInTheDocument()
+    expect(screen.getByText('E01')).toBeInTheDocument()
+    expect(screen.getByText('alpha/readme')).toBeInTheDocument()
+    expect(screen.queryByText('Gamma claim has no primary source')).not.toBeInTheDocument()
+    expect(screen.queryByText('ev-strong')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ev-strong/ })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByText('技术详情'))
+    expect(screen.getByText('ev-strong')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '在报告中查看' })).toHaveAttribute(
+      'href',
+      '/tasks/task-1/report/method_comparison?reportVersion=1&evidence=ev-strong',
+    )
+  })
+
+  it('preserves reader report query state when selecting another evidence item', async () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=1&section=method_comparison&evidence=ev-strong&claim=claim-alpha&relationship=support']}>
+        <EvidenceView taskId="task-1" />
+        <LocationProbe />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: /E02/ }))
+    expect(screen.getByTestId('location-search')).toHaveTextContent(
+      '?reportVersion=1&section=method_comparison&evidence=ev-weak&claim=claim-alpha&relationship=support',
+    )
+  })
+
+  it('writes claim filter changes back to the URL without dropping reader state', async () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=1&section=method_comparison&evidence=ev-strong&claim=claim-alpha&relationship=support']}>
+        <EvidenceView taskId="task-1" />
+        <LocationProbe />
+      </MemoryRouter>,
+    )
+
+    await userEvent.selectOptions(screen.getAllByRole('combobox')[2], 'all')
+    expect(screen.getByTestId('location-search')).toHaveTextContent(
+      '?reportVersion=1&section=method_comparison&evidence=ev-strong&relationship=support',
+    )
+  })
+
+  it('does not let latest artifact claims filter an exact historical evidence index', () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=1&claim=claim-gamma']}>
+        <EvidenceView taskId="task-1" />
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByText('Beta benchmark is small')).not.toBeInTheDocument()
+    expect(screen.queryByText('Gamma claim has no primary source')).not.toBeInTheDocument()
   })
 })

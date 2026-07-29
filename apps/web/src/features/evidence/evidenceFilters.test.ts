@@ -5,6 +5,7 @@ import type { EvidenceItem } from '@/types'
 import {
   DEFAULT_EVIDENCE_FILTERS,
   filterEvidence,
+  parseEvidenceRouteState,
   type EvidenceRelationshipIndex,
 } from './evidenceFilters'
 
@@ -95,5 +96,25 @@ describe('filterEvidence', () => {
       'ev-missing',
       'ev-strong',
     ])
+  })
+
+  it('round-trips reader report URL state and safely ignores invalid values', () => {
+    expect(parseEvidenceRouteState(new URLSearchParams(
+      'reportVersion=4&section=method_comparison&evidence=ev-strong&claim=claim-alpha&relationship=contradiction',
+    ))).toMatchObject({
+      reportVersion: 4,
+      section: 'method_comparison',
+      evidenceId: 'ev-strong',
+      claimId: 'claim-alpha',
+      relationship: 'contradiction',
+    })
+    expect(parseEvidenceRouteState(new URLSearchParams(
+      'reportVersion=0&section=not-a-section&evidence=&relationship=unsupported',
+    ))).toMatchObject({
+      reportVersion: undefined,
+      section: undefined,
+      evidenceId: undefined,
+      relationship: 'all',
+    })
   })
 })

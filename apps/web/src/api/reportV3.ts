@@ -10,6 +10,7 @@ import type {
   RegenerateSectionRequest,
   RegenerationResult,
   ReportQualityEvaluation,
+  ReportEvidenceIndexResponse,
   ReportSnapshot,
   ReportSnapshotSummary,
 } from '@/types'
@@ -29,6 +30,8 @@ export const reportV3Keys = {
   version: (taskId: string, version: number) =>
     ['report-v3', taskId, 'version', version] as const,
   quality: (taskId: string) => ['report-v3', taskId, 'quality'] as const,
+  evidenceIndex: (taskId: string, version: number) =>
+    ['report-v3', taskId, 'version', version, 'evidence-index'] as const,
 }
 
 export function fetchReportVersions(taskId: string): Promise<ReportSnapshotSummary[]> {
@@ -44,6 +47,15 @@ export function fetchReportVersion(
 
 export function fetchReportQuality(taskId: string): Promise<ReportQualityEvaluation> {
   return api<ReportQualityEvaluation>(`${taskReportPath(taskId)}/quality`)
+}
+
+export function fetchReportEvidenceIndex(
+  taskId: string,
+  version: number,
+): Promise<ReportEvidenceIndexResponse> {
+  return api<ReportEvidenceIndexResponse>(
+    `${taskReportPath(taskId)}/versions/${version}/evidence-index`,
+  )
 }
 
 export function regenerateReportSection(
@@ -106,6 +118,21 @@ export function useReportQuality(
     ...options,
     queryKey: reportV3Keys.quality(taskId ?? ''),
     queryFn: () => fetchReportQuality(taskId!),
+    enabled,
+  })
+}
+
+export function useReportEvidenceIndex(
+  taskId: string | undefined,
+  version: number | undefined,
+  options?: Omit<UseQueryOptions<ReportEvidenceIndexResponse>, 'queryKey' | 'queryFn'>,
+) {
+  const hasExactVersion = typeof version === 'number' && Number.isInteger(version) && version > 0
+  const enabled = Boolean(taskId && hasExactVersion && options?.enabled !== false)
+  return useQuery({
+    ...options,
+    queryKey: reportV3Keys.evidenceIndex(taskId ?? '', version ?? 0),
+    queryFn: () => fetchReportEvidenceIndex(taskId!, version!),
     enabled,
   })
 }

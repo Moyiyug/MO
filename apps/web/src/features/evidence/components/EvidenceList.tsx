@@ -5,12 +5,14 @@ import { isExternalEvidenceSource } from '@/lib/evidenceIndex'
 import { cn } from '@/lib/utils'
 import { EVIDENCE_STRENGTH_COPY, SOURCE_TYPE_COPY } from '@/lib/uiCopy'
 import type { EvidenceItem } from '@/types'
+import type { ReportEvidenceIndexItem } from '@/types'
 
 interface EvidenceListProps {
   items: EvidenceItem[]
   selectedEvidenceId?: string
   targetEvidenceId?: string | null
   onSelect: (evidenceId: string) => void
+  readerItems?: Readonly<Record<string, ReportEvidenceIndexItem>>
 }
 
 const STRENGTH_CLASS: Record<string, string> = {
@@ -25,6 +27,7 @@ export function EvidenceList({
   selectedEvidenceId,
   targetEvidenceId,
   onSelect,
+  readerItems = {},
 }: EvidenceListProps) {
   const selectedRef = useRef<HTMLButtonElement | null>(null)
 
@@ -45,6 +48,7 @@ export function EvidenceList({
         const targeted = item.id === targetEvidenceId
         const source = SOURCE_TYPE_COPY[item.source_type]
         const strength = EVIDENCE_STRENGTH_COPY[item.strength]
+        const readerItem = readerItems[item.id]
         return (
           <li key={item.id}>
             <article
@@ -56,7 +60,7 @@ export function EvidenceList({
               aria-current={selected ? 'true' : undefined}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-blue-700">E-{String(index + 1).padStart(2, '0')}</span>
+                <span className="font-mono text-xs text-blue-700">{readerItem?.reader_ref ?? `E-${String(index + 1).padStart(2, '0')}`}</span>
                 <span className="border border-[var(--mo-line)] bg-background px-2 py-0.5 text-xs">{source?.label ?? item.source_type}</span>
                 <span className={cn('border px-2 py-0.5 text-xs', STRENGTH_CLASS[item.strength])}>{strength?.label ?? item.strength}</span>
                 {targeted && <span className="text-xs text-blue-800">链接目标</span>}
@@ -64,13 +68,16 @@ export function EvidenceList({
               <button
                 ref={selected ? selectedRef : undefined}
                 type="button"
-                aria-label={`查看证据 ${item.id}`}
+                aria-label={readerItem
+                  ? `查看证据 ${readerItem.reader_ref}：${readerItem.source_title}`
+                  : `查看证据 ${item.id}`}
                 className="mt-3 block w-full text-left"
                 onClick={() => onSelect(item.id)}
               >
                 <p className="text-sm leading-6">{item.quote_or_summary}</p>
               </button>
               <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
+                {readerItem && <span className="font-medium text-[var(--mo-ink)]">{readerItem.source_title}</span>}
                 {isExternalEvidenceSource(item.source_uri) ? (
                   <a href={item.source_uri} target="_blank" rel="noreferrer" className="inline-flex min-w-0 max-w-full items-center gap-1 text-blue-800 hover:underline">
                     <span className="truncate">{item.source_uri}</span><ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
