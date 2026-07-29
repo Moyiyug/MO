@@ -21,6 +21,20 @@ import { useEvidenceRelationships } from './useEvidenceRelationships'
 
 const EMPTY_EVIDENCE_ITEMS: EvidenceItem[] = []
 
+function TechnicalDetails({ evidenceId }: { evidenceId: string }) {
+  const [isOpen, setIsOpen] = useState(false)
+
+  return (
+    <details
+      className="mt-2 text-xs text-amber-950"
+      onToggle={(event) => setIsOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer">技术详情</summary>
+      {isOpen && <p className="mt-2 break-all font-mono">{evidenceId}</p>}
+    </details>
+  )
+}
+
 export function EvidenceView({ taskId }: { taskId: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const routeState = useMemo(() => parseEvidenceRouteState(searchParams), [searchParams])
@@ -29,7 +43,6 @@ export function EvidenceView({ taskId }: { taskId: string }) {
     claimId: routeState.claimId,
     relationship: routeState.relationship,
   }))
-  const [showMissingTargetDetails, setShowMissingTargetDetails] = useState(false)
   const evidenceQuery = useEvidence(taskId)
   const reportEvidenceQuery = useReportEvidenceIndex(taskId, routeState.reportVersion)
   const relationshipQuery = useEvidenceRelationships(taskId)
@@ -185,13 +198,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
           {targetEvidenceId && !selectedEvidence && (
             <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
               <p>链接指向的证据当前不存在，其他证据仍可浏览。</p>
-              <details
-                className="mt-2 text-xs text-amber-950"
-                onToggle={(event) => setShowMissingTargetDetails(event.currentTarget.open)}
-              >
-                <summary className="cursor-pointer">技术详情</summary>
-                {showMissingTargetDetails && <p className="mt-2 break-all font-mono">{targetEvidenceId}</p>}
-              </details>
+              <TechnicalDetails key={targetEvidenceId} evidenceId={targetEvidenceId} />
             </div>
           )}
 

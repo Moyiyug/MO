@@ -24,6 +24,17 @@ function artifactPath(taskId: string, artifactType: EvidenceRelationship['artifa
   return `${routePaths.tasks.section(taskId, 'artifacts')}?${search.toString()}`
 }
 
+function TechnicalDetails({ evidenceId, className }: { evidenceId: string, className: string }) {
+  const [isOpen, setIsOpen] = useState(false)
+
+  return (
+    <details className={className} onToggle={(event) => setIsOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer">技术详情</summary>
+      {isOpen && <p className="mt-2 break-all font-mono">{evidenceId}</p>}
+    </details>
+  )
+}
+
 export function EvidenceRelationshipPanel({
   taskId,
   evidence,
@@ -33,7 +44,6 @@ export function EvidenceRelationshipPanel({
   reportVersion,
   reportSection,
 }: EvidenceRelationshipPanelProps) {
-  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false)
   return (
     <aside className="min-w-0 border-l border-blue-200 pl-5" role="region" aria-label="证据关系">
       <p className="font-mono text-xs uppercase text-blue-700">RELATION / CLAIM / ARTIFACT</p>
@@ -43,13 +53,11 @@ export function EvidenceRelationshipPanel({
         <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
           <p className="font-medium">链接的证据不存在</p>
           <p className="mt-1">可清除链接目标或等待工作流恢复该对象。</p>
-          <details
+          <TechnicalDetails
+            key={missingTargetId}
+            evidenceId={missingTargetId}
             className="mt-2 text-xs text-amber-950"
-            onToggle={(event) => setShowTechnicalDetails(event.currentTarget.open)}
-          >
-            <summary className="cursor-pointer">技术详情</summary>
-            {showTechnicalDetails && <p className="mt-2 break-all font-mono">{missingTargetId}</p>}
-          </details>
+          />
         </div>
       )}
 
@@ -65,13 +73,11 @@ export function EvidenceRelationshipPanel({
                 在报告中查看
               </Link>
             )}
-            <details
+            <TechnicalDetails
+              key={evidence.id}
+              evidenceId={evidence.id}
               className="mt-3 text-xs text-[var(--mo-ink-muted)]"
-              onToggle={(event) => setShowTechnicalDetails(event.currentTarget.open)}
-            >
-              <summary className="cursor-pointer">技术详情</summary>
-              {showTechnicalDetails && <p className="mt-2 break-all font-mono">{evidence.id}</p>}
-            </details>
+            />
             {evidence.used_by.length > 0 && (
               <div className="mt-3">
                 <h3 className="text-xs font-medium text-[var(--mo-ink-muted)]">执行使用位置</h3>

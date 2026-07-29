@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useEvidence } from '@/api/evidence'
@@ -41,6 +41,14 @@ const items: EvidenceItem[] = [
 
 function LocationProbe() {
   return <output data-testid="location-search">{useLocation().search}</output>
+}
+
+function MissingTargetHarness() {
+  const navigate = useNavigate()
+  return <>
+    <button type="button" onClick={() => navigate('/tasks/task-1/evidence?evidence=ev-missing-b')}>switch missing target</button>
+    <EvidenceView taskId="task-1" />
+  </>
 }
 
 describe('EvidenceView', () => {
@@ -258,5 +266,35 @@ describe('EvidenceView', () => {
     expect(screen.queryByText('ev-panel-missing-uuid')).not.toBeInTheDocument()
     await userEvent.click(screen.getByText(/技术详情/))
     expect(screen.getByText('ev-panel-missing-uuid')).toBeInTheDocument()
+  })
+
+  it('resets valid evidence technical details when the selected evidence changes', async () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence']}>
+        <EvidenceView taskId="task-1" />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByText(/技术详情/))
+    expect(screen.getByText('ev-strong')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /E02/ }))
+
+    expect(screen.queryByText('ev-strong')).not.toBeInTheDocument()
+    expect(screen.queryByText('ev-weak')).not.toBeInTheDocument()
+  })
+
+  it('resets both missing-target technical detail disclosures when the target changes', async () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?evidence=ev-missing-a']}>
+        <MissingTargetHarness />
+      </MemoryRouter>,
+    )
+
+    for (const details of screen.getAllByText(/技术详情/)) await userEvent.click(details)
+    expect(screen.getAllByText('ev-missing-a')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'switch missing target' }))
+
+    expect(screen.queryAllByText('ev-missing-a')).toHaveLength(0)
+    expect(screen.queryAllByText('ev-missing-b')).toHaveLength(0)
   })
 })
