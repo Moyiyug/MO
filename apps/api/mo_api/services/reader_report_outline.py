@@ -17,6 +17,7 @@ from .report_context import ReportContext
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+", re.IGNORECASE)
 _CJK_SEQUENCE_RE = re.compile(r"^[\u4e00-\u9fff]+$")
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 _QUALIFIED_IDENTIFIER_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?![A-Za-z0-9_.-])"
 )
@@ -44,6 +45,7 @@ _IDEA_GROUPS = {
         "gap", "不确定", "局限", "风险", "假设", "缺口",
     },
 }
+_BARE_CJK_IDEAS = {"机制", "对比", "不确定"}
 
 
 class OutlineFinalizationResult(BaseModel):
@@ -67,7 +69,7 @@ def _tokens(value: str) -> set[str]:
                 )
             continue
         normalized = token.lower()
-        if normalized not in _STOP_TOKENS:
+        if len(normalized) > 1 and normalized not in _STOP_TOKENS:
             terms.add(normalized)
     return terms
 
@@ -123,16 +125,21 @@ class ReaderReportOutlineFinalizer:
         if outline.language != context.task.output_language.value:
             codes.append("OUTLINE_LANGUAGE_MISMATCH")
 
-        coverage_text = " ".join(
-            part
+        coverage_fields = [
+            field
             for chapter in chapters
-            for part in (
+            for field in (
                 [chapter.purpose, *chapter.questions, *chapter.concepts, *chapter.required_ideas]
             )
-        )
+        ]
+        coverage_text = " ".join(coverage_fields)
         coverage_terms = _tokens(coverage_text)
         if any(
-            not (_tokens(objective) & coverage_terms)
+            not self._objective_is_covered(
+                objective,
+                coverage_fields,
+                coverage_terms,
+            )
             for objective in outline.learning_objectives
         ):
             codes.append("LEARNING_OBJECTIVE_UNCOVERED")
@@ -207,7 +214,7 @@ class ReaderReportOutlineFinalizer:
     def _has_required_ideas(required_ideas: list[str]) -> bool:
         text = " ".join(required_ideas)
         terms = _tokens(text)
-        return all(
+        has_category_coverage = all(
             any(
                 keyword in text
                 if _CJK_SEQUENCE_RE.fullmatch(keyword)
@@ -216,6 +223,26 @@ class ReaderReportOutlineFinalizer:
             )
             for group in _IDEA_GROUPS.values()
         )
+        has_substantive_idea = any(
+            idea.strip() not in _BARE_CJK_IDEAS
+            and len(_compact(idea)) >= 4
+            for idea in required_ideas
+        )
+        return has_category_coverage and has_substantive_idea
+
+    @staticmethod
+    def _objective_is_covered(
+        objective: str,
+        coverage_fields: Iterable[str],
+        coverage_terms: set[str],
+    ) -> bool:
+        if _CJK_CHAR_RE.search(objective):
+            compact_objective = _compact(objective)
+            return bool(compact_objective) and any(
+                compact_objective in _compact(field)
+                for field in coverage_fields
+            )
+        return bool(_tokens(objective) & coverage_terms)
 
     @staticmethod
     def _topic_support_term_sets(

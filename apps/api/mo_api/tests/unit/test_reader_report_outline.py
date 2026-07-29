@@ -111,7 +111,7 @@ def _chinese_outline() -> ReaderReportOutline:
         chapter.purpose = f"第 {index + 1} 章解释 repo-a 检索增强生成的核心机制"
         chapter.questions = [f"第 {index + 1} 章如何比较方法差异与证据局限？"]
         chapter.concepts = [
-            "说明检索增强生成的核心工作机制",
+            "理解检索增强生成机制，并说明核心工作流程",
             "方法对比",
             "证据不确定性",
         ]
@@ -246,13 +246,49 @@ def test_chinese_required_idea_keywords_match_inside_longer_phrases() -> None:
     assert "CHAPTER_REQUIRED_IDEA_MISSING" not in result.blocking_issue_codes
 
 
-def test_related_chinese_chapter_phrase_covers_learning_objective() -> None:
+def test_verbatim_chinese_objective_with_suffix_is_covered() -> None:
     result = ReaderReportOutlineFinalizer().finalize(
         _chinese_outline(),
         _chinese_context(),
     )
 
     assert "LEARNING_OBJECTIVE_UNCOVERED" not in result.blocking_issue_codes
+
+
+def test_unrelated_chinese_objective_with_shared_bigram_is_uncovered() -> None:
+    outline = _chinese_outline()
+    outline.learning_objectives = ["理解图像分类机制"]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _chinese_context(),
+    )
+
+    assert "LEARNING_OBJECTIVE_UNCOVERED" in result.blocking_issue_codes
+
+
+def test_reordered_chinese_objective_terms_are_uncovered() -> None:
+    outline = _chinese_outline()
+    outline.learning_objectives = ["理解生成增强检索机制"]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _chinese_context(),
+    )
+
+    assert "LEARNING_OBJECTIVE_UNCOVERED" in result.blocking_issue_codes
+
+
+def test_bare_generic_chinese_required_ideas_are_not_substantive() -> None:
+    outline = _chinese_outline()
+    outline.chapter_plans[2].required_ideas = ["机制", "对比", "不确定"]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _chinese_context(),
+    )
+
+    assert "CHAPTER_REQUIRED_IDEA_MISSING" in result.blocking_issue_codes
 
 
 def test_wrong_language_requires_retry() -> None:
@@ -374,6 +410,28 @@ def test_single_evidence_item_can_cover_every_required_topic_term() -> None:
     )
 
     assert "EVIDENCE_TOPIC_UNSUPPORTED" not in result.blocking_issue_codes
+
+
+def test_single_character_english_or_numeric_topic_is_not_a_token() -> None:
+    for topic in ("x", "1"):
+        outline = _outline()
+        outline.chapter_plans[1].required_evidence_topics = [topic]
+        evidence = EvidenceItem(
+            id=f"e-single-{topic}",
+            task_id="task-1",
+            source_type=SourceType.REPO_FILE,
+            source_uri=f"repo://repo-a/{topic}",
+            quote_or_summary=topic,
+            strength=EvidenceStrength.STRONG,
+            created_at=NOW,
+        )
+
+        result = ReaderReportOutlineFinalizer().finalize(
+            outline,
+            _context(evidence_items=[evidence]),
+        )
+
+        assert "EVIDENCE_TOPIC_UNSUPPORTED" in result.blocking_issue_codes
 
 
 def test_contiguous_chinese_evidence_phrase_supports_topic() -> None:
