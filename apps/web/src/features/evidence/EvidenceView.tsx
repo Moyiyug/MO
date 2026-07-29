@@ -29,6 +29,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
     claimId: routeState.claimId,
     relationship: routeState.relationship,
   }))
+  const [showMissingTargetDetails, setShowMissingTargetDetails] = useState(false)
   const evidenceQuery = useEvidence(taskId)
   const reportEvidenceQuery = useReportEvidenceIndex(taskId, routeState.reportVersion)
   const relationshipQuery = useEvidenceRelationships(taskId)
@@ -116,8 +117,8 @@ export function EvidenceView({ taskId }: { taskId: string }) {
     ),
     [evidenceItems, effectiveFilters, activeRelationships, targetEvidenceId, reportRelationships, routeState.reportVersion, exactClaimIds],
   )
-  const selectedEvidenceId = targetEvidenceId && evidenceItems.some((item) => item.id === targetEvidenceId)
-    ? targetEvidenceId
+  const selectedEvidenceId = targetEvidenceId
+    ? evidenceItems.some((item) => item.id === targetEvidenceId) ? targetEvidenceId : undefined
     : filteredItems[0]?.id
   const selectedEvidence = evidenceItems.find((item) => item.id === selectedEvidenceId)
   const selectedRelationship = selectedEvidenceId
@@ -183,7 +184,14 @@ export function EvidenceView({ taskId }: { taskId: string }) {
 
           {targetEvidenceId && !selectedEvidence && (
             <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-              链接指向的证据 <code className="break-all">{targetEvidenceId}</code> 当前不存在，其他证据仍可浏览。
+              <p>链接指向的证据当前不存在，其他证据仍可浏览。</p>
+              <details
+                className="mt-2 text-xs text-amber-950"
+                onToggle={(event) => setShowMissingTargetDetails(event.currentTarget.open)}
+              >
+                <summary className="cursor-pointer">技术详情</summary>
+                {showMissingTargetDetails && <p className="mt-2 break-all font-mono">{targetEvidenceId}</p>}
+              </details>
             </div>
           )}
 

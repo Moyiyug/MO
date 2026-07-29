@@ -70,7 +70,7 @@ export function EvidenceList({
                 type="button"
                 aria-label={readerItem
                   ? `查看证据 ${readerItem.reader_ref}：${readerItem.source_title}`
-                  : `查看证据 ${item.id}`}
+                  : `查看证据 ${source?.label ?? item.source_type}：${item.quote_or_summary}`}
                 className="mt-3 block w-full text-left"
                 onClick={() => onSelect(item.id)}
               >

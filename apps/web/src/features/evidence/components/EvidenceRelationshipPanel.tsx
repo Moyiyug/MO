@@ -42,8 +42,14 @@ export function EvidenceRelationshipPanel({
       {missingTargetId && !evidence && (
         <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
           <p className="font-medium">链接的证据不存在</p>
-          <p className="mt-1 break-all">{missingTargetId}</p>
           <p className="mt-1">可清除链接目标或等待工作流恢复该对象。</p>
+          <details
+            className="mt-2 text-xs text-amber-950"
+            onToggle={(event) => setShowTechnicalDetails(event.currentTarget.open)}
+          >
+            <summary className="cursor-pointer">技术详情</summary>
+            {showTechnicalDetails && <p className="mt-2 break-all font-mono">{missingTargetId}</p>}
+          </details>
         </div>
       )}
 

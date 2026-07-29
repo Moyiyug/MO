@@ -30,7 +30,7 @@ export const routePaths = {
       reportVersion: number,
       evidenceId: string,
     ) => {
-      const query = new URLSearchParams({ reportVersion: String(reportVersion), evidence: evidenceId })
+      const query = new URLSearchParams({ version: String(reportVersion), evidence: evidenceId })
       return `/tasks/${segment(taskId)}/report/${segment(sectionKey)}?${query.toString()}`
     },
   },

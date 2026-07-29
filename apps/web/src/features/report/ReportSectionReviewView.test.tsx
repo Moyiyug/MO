@@ -43,9 +43,9 @@ function LocationProbe() {
   return <output data-testid="location">{location.pathname}{location.search}</output>
 }
 
-function renderRoute() {
+function renderRoute(version = 2) {
   return render(
-    <MemoryRouter initialEntries={['/tasks/task-1/report/gaps_and_contradictions?version=2']}>
+    <MemoryRouter initialEntries={[`/tasks/task-1/report/gaps_and_contradictions?version=${version}`]}>
       <Routes>
         <Route path="/tasks/:taskId/report/:sectionKey" element={<><TaskReportSectionRoute /><LocationProbe /></>} />
       </Routes>
@@ -80,6 +80,12 @@ describe('ReportSectionReviewView', () => {
       expect(link).toHaveAttribute('href', '/tasks/task-1/evidence?evidence=ev-2')
     }
     expect(screen.queryByText('Conclusion content.')).not.toBeInTheDocument()
+  })
+
+  it('reads an exact historical version from the report section query parameter', () => {
+    renderRoute(1)
+
+    expect(useReportVersion).toHaveBeenLastCalledWith('task-1', 1)
   })
 
   it('refetches exact versions and selects the new snapshot returned by section regeneration', async () => {

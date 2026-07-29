@@ -9,6 +9,7 @@ import { useEvidenceRelationships } from '@/features/evidence/useEvidenceRelatio
 import type { EvidenceItem } from '@/types'
 
 import { EvidenceView } from './EvidenceView'
+import { EvidenceRelationshipPanel } from './components/EvidenceRelationshipPanel'
 
 vi.mock('@/api/evidence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/evidence')>()
@@ -122,7 +123,8 @@ describe('EvidenceView', () => {
     expect(within(evidenceList).getByText('弱证据')).toBeInTheDocument()
     expect(within(evidenceList).getByText('Gamma claim has no primary source')).toBeInTheDocument()
     expect(within(evidenceList).getByText('缺失证据')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('button', { name: '查看证据 ev-missing' })).toHaveFocus())
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gamma claim has no primary source/ })).toHaveFocus())
+    expect(screen.queryByRole('button', { name: /ev-missing/ })).not.toBeInTheDocument()
 
     await userEvent.selectOptions(screen.getByRole('combobox', { name: '来源类型' }), 'repo_file')
     expect(within(screen.getByRole('list', { name: '证据列表' })).getByText('Gamma claim has no primary source')).toBeInTheDocument()
@@ -186,7 +188,7 @@ describe('EvidenceView', () => {
     expect(screen.getByText('ev-strong')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '在报告中查看' })).toHaveAttribute(
       'href',
-      '/tasks/task-1/report/method_comparison?reportVersion=1&evidence=ev-strong',
+      '/tasks/task-1/report/method_comparison?version=1&evidence=ev-strong',
     )
   })
 
@@ -227,5 +229,34 @@ describe('EvidenceView', () => {
 
     expect(screen.queryByText('Beta benchmark is small')).not.toBeInTheDocument()
     expect(screen.queryByText('Gamma claim has no primary source')).not.toBeInTheDocument()
+  })
+
+  it('hides a missing evidence deep-link UUID until technical details are expanded', async () => {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-1/evidence?evidence=ev-not-found-uuid']}>
+        <EvidenceView taskId="task-1" />
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByText('ev-not-found-uuid')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ev-not-found-uuid/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getAllByText(/技术详情/)[0])
+    expect(screen.getByText('ev-not-found-uuid')).toBeInTheDocument()
+  })
+
+  it('hides a missing relationship target UUID until technical details are expanded', async () => {
+    render(
+      <MemoryRouter>
+        <EvidenceRelationshipPanel
+          taskId="task-1"
+          missingTargetId="ev-panel-missing-uuid"
+          relationshipLoadFailed={false}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByText('ev-panel-missing-uuid')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText(/技术详情/))
+    expect(screen.getByText('ev-panel-missing-uuid')).toBeInTheDocument()
   })
 })
