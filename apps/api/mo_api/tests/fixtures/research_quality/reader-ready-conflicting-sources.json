@@ -5,15 +5,21 @@
   "narrative_language": "zh",
   "conclusion_status": "conditional",
   "evidence": [
-    {"id": "paper-result", "source_type": "paper"},
-    {"id": "repo-doc", "source_type": "repo_file"}
+    {"id": "paper-result", "source_type": "paper", "summary": "论文报告方法带来稳定收益。", "strength": "strong", "locator": "results"},
+    {"id": "repo-doc", "source_type": "repo_file", "summary": "仓库限制说明该收益依赖未提供的数据。", "strength": "strong", "locator": "LIMITATIONS.md"}
   ],
-  "claims": [
-    {"id": "conflicted-conclusion", "label": "inference", "evidence_ids": ["paper-result", "repo-doc"]}
-  ],
+  "claims": [{"id": "conflicted-conclusion", "claim": "The method has conditional evidence with an unresolved conflict.", "label": "inference", "evidence_ids": ["paper-result", "repo-doc"]}],
   "relationships": [
-    {"claim_id": "conflicted-conclusion", "evidence_ids": ["paper-result"], "relationship": "support"},
-    {"claim_id": "conflicted-conclusion", "evidence_ids": ["repo-doc"], "relationship": "contradiction"}
+    {"claim_id": "conflicted-conclusion", "evidence_ids": ["paper-result"], "relationship": "support", "topic": "reported method gain"},
+    {"claim_id": "conflicted-conclusion", "evidence_ids": ["repo-doc"], "relationship": "contradiction", "topic": "reported method gain", "reason": "Repository limitations contradict the paper's generality."}
   ],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": [],
+    "uncertainty_contradiction_handling": [],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": true
 }

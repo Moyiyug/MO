@@ -4,12 +4,16 @@
   "output_language": "zh",
   "narrative_language": "zh",
   "conclusion_status": "conditional",
-  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
-  "claims": [
-    {"id": "static-assessment", "label": "inference", "evidence_ids": ["repo-doc"]}
-  ],
-  "relationships": [
-    {"claim_id": "static-assessment", "evidence_ids": ["repo-doc"], "relationship": "support"}
-  ],
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file", "summary": "仓库静态文件描述了安装与入口，但没有执行记录。", "strength": "strong", "locator": "README.md"}],
+  "claims": [{"id": "static-assessment", "claim": "Static repository inspection indicates a documented execution path.", "label": "inference", "evidence_ids": ["repo-doc"]}],
+  "relationships": [{"claim_id": "static-assessment", "evidence_ids": ["repo-doc"], "relationship": "support", "topic": "static reproducibility assessment"}],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
+    "uncertainty_contradiction_handling": ["UNCERTAINTY_HANDLING_LIMITED"],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": true
 }

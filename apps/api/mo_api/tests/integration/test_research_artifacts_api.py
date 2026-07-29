@@ -107,6 +107,31 @@ async def test_artifact_gets_do_not_write(client, seeded_v3_task, engine):
 
 
 @pytest.mark.asyncio
+async def test_exact_report_version_get_executes_no_sql_writes(
+    client, seeded_v3_task, engine,
+):
+    writes: list[str] = []
+
+    def _track_writes(
+        _conn, _cursor, statement, _parameters, _context, _executemany,
+    ):
+        if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+            writes.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _track_writes)
+    try:
+        response = await client.get(
+            f"/api/tasks/{seeded_v3_task}/report/versions/1"
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", _track_writes)
+
+    assert response.status_code == 200
+    assert response.json()["version"] == 1
+    assert writes == []
+
+
+@pytest.mark.asyncio
 async def test_compare_returns_structured_paths(client, task_with_two_briefs):
     response = await client.get(
         f"/api/tasks/{task_with_two_briefs}/artifacts/research_brief/compare"

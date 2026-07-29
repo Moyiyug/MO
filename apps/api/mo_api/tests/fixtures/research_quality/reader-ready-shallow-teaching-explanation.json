@@ -4,14 +4,18 @@
   "output_language": "zh",
   "narrative_language": "zh",
   "conclusion_status": "conditional",
-  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
-  "claims": [{"id": "bounded-conclusion", "label": "inference", "evidence_ids": ["repo-doc"]}],
-  "relationships": [
-    {"claim_id": "bounded-conclusion", "evidence_ids": ["repo-doc"], "relationship": "support"}
-  ],
-  "validation_issues": [
-    {"code": "MECHANISM_EXPLANATION_SHALLOW", "message": "The mechanism is named but not taught.", "blocking": false, "section_key": "research_landscape", "regeneration_target": "research_landscape"}
-  ],
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file", "summary": "仓库文档支持方法存在，但不足以替代机制教学。", "strength": "strong", "locator": "README.md"}],
+  "claims": [{"id": "bounded-conclusion", "claim": "The documented mechanism is conditionally relevant.", "label": "inference", "evidence_ids": ["repo-doc"]}],
+  "relationships": [{"claim_id": "bounded-conclusion", "evidence_ids": ["repo-doc"], "relationship": "support", "topic": "mechanism relevance"}],
+  "validation_issues": [{"code": "MECHANISM_EXPLANATION_SHALLOW", "message": "The mechanism is named but not taught.", "blocking": false, "section_key": "research_landscape", "regeneration_target": "research_landscape"}],
   "expected_non_blocking_issue_codes": ["MECHANISM_EXPLANATION_SHALLOW"],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
+    "uncertainty_contradiction_handling": ["UNCERTAINTY_HANDLING_LIMITED"],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": true
 }

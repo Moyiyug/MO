@@ -4,14 +4,18 @@
   "output_language": "zh",
   "narrative_language": "zh",
   "conclusion_status": "supported",
-  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
-  "claims": [
-    {"id": "reproduction-claim", "label": "fact", "evidence_ids": ["repo-doc"]}
-  ],
-  "relationships": [
-    {"claim_id": "reproduction-claim", "evidence_ids": ["repo-doc"], "relationship": "support"}
-  ],
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file", "summary": "仓库静态文档描述了复现步骤，但没有运行日志。", "strength": "strong", "locator": "README.md"}],
+  "claims": [{"id": "reproduction-claim", "claim": "The selected method is reproducible.", "label": "fact", "evidence_ids": ["repo-doc"]}],
+  "relationships": [{"claim_id": "reproduction-claim", "evidence_ids": ["repo-doc"], "relationship": "support", "topic": "reproduction result"}],
   "mutations": ["reproduction_without_run_log"],
   "expected_blocking_issue_codes": ["REPRODUCTION_RUN_LOG_REQUIRED"],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
+    "uncertainty_contradiction_handling": ["UNCERTAINTY_HANDLING_LIMITED"],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": false
 }

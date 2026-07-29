@@ -252,6 +252,8 @@ apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/te
 
 `unit/test_reader_ready_regression_fixtures.py` 通过 Pydantic 构造 claim/evidence/relationship，并把 deterministic validator 与 reader validation issue 送入 `ReportQualityGate("deterministic-v1")`。断言对象关系可解析、`support | contradiction | gap` 语义、confirmable 状态、六维 issue codes 和稳定 blocking/non-blocking codes；禁止只用 Markdown 关键词快照代替领域断言。
 
+当前生产 `EvidenceItem` 没有独立 paper-version 字段，也没有专用版本缺失 blocker。回归夹具因此把未知版本明确编码为 `locator=version:unknown`，同时创建 `pending` claim 和 decision-controlling `CoverageGap`，并断言所需的版本/commit 证据；不得为满足测试虚构一个生产 gate code。
+
 完整离线门禁还必须覆盖：
 
 - schema 1.0 快照可读，reader-ready snapshot 追加而非覆盖；

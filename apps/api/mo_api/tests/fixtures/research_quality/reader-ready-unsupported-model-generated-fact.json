@@ -4,17 +4,18 @@
   "output_language": "zh",
   "narrative_language": "zh",
   "conclusion_status": "supported",
-  "evidence": [{"id": "fixture-model-inference", "source_type": "model_inference"}],
-  "claims": [
-    {"id": "fixture-model-fact", "label": "fact", "evidence_ids": ["fixture-model-inference"]}
-  ],
-  "relationships": [
-    {"claim_id": "fixture-model-fact", "evidence_ids": ["fixture-model-inference"], "relationship": "support"}
-  ],
+  "evidence": [{"id": "fixture-model-inference", "source_type": "model_inference", "summary": "模型推断声称该方法最优，但没有外部证据。", "strength": "weak", "locator": "model-output"}],
+  "claims": [{"id": "fixture-model-fact", "claim": "The model output establishes this as fact.", "label": "fact", "evidence_ids": ["fixture-model-inference"]}],
+  "relationships": [{"claim_id": "fixture-model-fact", "evidence_ids": ["fixture-model-inference"], "relationship": "support", "topic": "unsupported model assertion"}],
   "mutations": ["model_fact"],
   "expected_blocking_issue_codes": ["MODEL_INFERENCE_LABELED_FACT"],
   "expected_dimension_issue_codes": {
-    "claim_evidence_support": ["MODEL_INFERENCE_LABELED_FACT"]
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": ["MODEL_INFERENCE_LABELED_FACT"],
+    "cross_source_synthesis": ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
+    "uncertainty_contradiction_handling": ["UNCERTAINTY_HANDLING_LIMITED"],
+    "experiment_actionability": [],
+    "source_quality_provenance": ["SOURCE_QUALITY_LIMITED"]
   },
   "confirmable": false
 }

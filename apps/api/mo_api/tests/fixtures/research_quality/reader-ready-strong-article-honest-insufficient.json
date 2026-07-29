@@ -5,16 +5,24 @@
   "narrative_language": "zh",
   "conclusion_status": "insufficient",
   "evidence": [
-    {"id": "repo-doc", "source_type": "repo_file"},
-    {"id": "paper-result", "source_type": "paper"}
+    {"id": "repo-doc", "source_type": "repo_file", "summary": "仓库文档解释了实现机制。", "strength": "strong", "locator": "docs/design.md"},
+    {"id": "paper-result", "source_type": "paper", "summary": "论文解释了方法假设与受控结果。", "strength": "strong", "locator": "section 4"}
   ],
   "claims": [
-    {"id": "bounded-finding", "label": "inference", "evidence_ids": ["repo-doc", "paper-result"]},
-    {"id": "pending-conclusion", "label": "pending", "evidence_ids": []}
+    {"id": "bounded-finding", "claim": "The mechanism is supported within the documented scope.", "label": "inference", "evidence_ids": ["repo-doc", "paper-result"]},
+    {"id": "pending-conclusion", "claim": "The final deployment decision remains unresolved.", "label": "pending", "evidence_ids": []}
   ],
   "relationships": [
-    {"claim_id": "bounded-finding", "evidence_ids": ["repo-doc", "paper-result"], "relationship": "support"},
-    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap"}
+    {"claim_id": "bounded-finding", "evidence_ids": ["repo-doc", "paper-result"], "relationship": "support", "topic": "documented mechanism"},
+    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap", "topic": "deployment decision", "reason": "No controlled comparison covers the target deployment.", "required_evidence": ["controlled target-deployment comparison"], "controls_decision": true}
   ],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": [],
+    "uncertainty_contradiction_handling": [],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": true
 }

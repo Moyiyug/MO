@@ -4,10 +4,16 @@
   "output_language": "zh",
   "narrative_language": "zh",
   "conclusion_status": "insufficient",
-  "evidence": [{"id": "paper-without-version", "source_type": "paper"}],
-  "claims": [{"id": "pending-conclusion", "label": "pending", "evidence_ids": []}],
-  "relationships": [
-    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap"}
-  ],
+  "evidence": [{"id": "paper-without-version", "source_type": "paper", "summary": "论文描述了方法，但无法确认其版本与仓库提交的对应关系。", "strength": "medium", "locator": "version:unknown"}],
+  "claims": [{"id": "pending-conclusion", "claim": "The paper-to-repository version relationship is unresolved.", "label": "pending", "evidence_ids": []}],
+  "relationships": [{"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap", "topic": "paper version mapping", "reason": "The paper does not identify a matching repository version.", "required_evidence": ["paper version or matching commit"], "controls_decision": true}],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
+    "uncertainty_contradiction_handling": [],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": true
 }

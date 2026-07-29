@@ -373,15 +373,35 @@ async def test_success_commits_each_stage_before_next_and_appends_one_snapshot(e
 
 
 @pytest.mark.asyncio
-async def test_restart_reuses_every_completed_stage_with_exact_call_counts(engine):
-    stages = FakeStages()
-    with Session(engine) as session:
-        _seed_approved_context(session)
-        pipeline = _pipeline(session, stages)
-        await pipeline.generate("t1")
-        first_counts = stages.call_counts.copy()
-        await pipeline.generate("t1")
-        assert stages.call_counts == first_counts
+async def test_restart_reuses_completed_paid_stages_with_fresh_runtime_objects(
+    engine,
+):
+    first_stages = FakeStages()
+    with Session(engine) as first_session:
+        _seed_approved_context(first_session)
+        first_snapshot = await _pipeline(
+            first_session, first_stages,
+        ).generate("t1")
+        assert sum(first_stages.call_counts.values()) > 0
+
+    restarted_stages = FakeStages()
+    with Session(engine) as restarted_session:
+        restarted_context = ReportContextService(restarted_session).build("t1")
+        restarted_artifacts = ResearchArtifactRepository(
+            restarted_session
+        ).list_latest_set("t1")
+        restarted_pipeline = ReaderReadyReportPipeline(
+            restarted_session,
+            context=restarted_context,
+            artifacts=restarted_artifacts,
+            operation_key="t1:reader-ready:test",
+            stages=restarted_stages,
+            validator=_PassValidator(),
+        )
+        reused_snapshot = await restarted_pipeline.generate("t1")
+
+    assert reused_snapshot.id == first_snapshot.id
+    assert restarted_stages.call_counts == Counter()
 
 
 @pytest.mark.asyncio

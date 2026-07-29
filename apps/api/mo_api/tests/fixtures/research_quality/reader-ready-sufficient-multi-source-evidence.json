@@ -5,15 +5,19 @@
   "narrative_language": "zh",
   "conclusion_status": "supported",
   "evidence": [
-    {"id": "repo-doc", "source_type": "repo_file"},
-    {"id": "paper-result", "source_type": "paper"},
-    {"id": "run-log", "source_type": "run_log"}
+    {"id": "repo-doc", "source_type": "repo_file", "summary": "仓库文档描述了实现与配置。", "strength": "strong", "locator": "docs/config.md"},
+    {"id": "paper-result", "source_type": "paper", "summary": "论文报告了受控实验结果。", "strength": "strong", "locator": "table 2"},
+    {"id": "run-log", "source_type": "run_log", "summary": "批准的本地运行日志复核了关键路径。", "strength": "strong", "locator": "run 2026-07-29"}
   ],
-  "claims": [
-    {"id": "supported-conclusion", "label": "inference", "evidence_ids": ["repo-doc", "paper-result", "run-log"]}
-  ],
-  "relationships": [
-    {"claim_id": "supported-conclusion", "evidence_ids": ["repo-doc", "paper-result", "run-log"], "relationship": "support"}
-  ],
+  "claims": [{"id": "supported-conclusion", "claim": "The method is supported for the approved scope.", "label": "inference", "evidence_ids": ["repo-doc", "paper-result", "run-log"]}],
+  "relationships": [{"claim_id": "supported-conclusion", "evidence_ids": ["repo-doc", "paper-result", "run-log"], "relationship": "support", "topic": "approved-scope suitability"}],
+  "expected_dimension_issue_codes": {
+    "research_question_coverage": ["QUESTION_COVERAGE_INCOMPLETE"],
+    "claim_evidence_support": [],
+    "cross_source_synthesis": [],
+    "uncertainty_contradiction_handling": ["UNCERTAINTY_HANDLING_LIMITED"],
+    "experiment_actionability": [],
+    "source_quality_provenance": []
+  },
   "confirmable": true
 }
