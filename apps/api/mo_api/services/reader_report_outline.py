@@ -46,6 +46,24 @@ _IDEA_GROUPS = {
     },
 }
 _BARE_CJK_IDEAS = {"机制", "对比", "不确定"}
+_CJK_IDEA_KEYWORDS = {
+    keyword
+    for group in _IDEA_GROUPS.values()
+    for keyword in group
+    if _CJK_SEQUENCE_RE.fullmatch(keyword)
+}
+_GENERIC_CJK_IDEA_FILLERS = {
+    "本章",
+    "内容",
+    "说明",
+    "相关",
+    "一般",
+    "核心",
+    "概述",
+    "方面",
+    "部分",
+    "问题",
+}
 
 
 class OutlineFinalizationResult(BaseModel):
@@ -212,23 +230,40 @@ class ReaderReportOutlineFinalizer:
 
     @staticmethod
     def _has_required_ideas(required_ideas: list[str]) -> bool:
-        text = " ".join(required_ideas)
-        terms = _tokens(text)
-        has_category_coverage = all(
+        return all(
             any(
-                keyword in text
-                if _CJK_SEQUENCE_RE.fullmatch(keyword)
-                else keyword in terms
-                for keyword in group
+                ReaderReportOutlineFinalizer._idea_matches_group(idea, group)
+                and ReaderReportOutlineFinalizer._idea_has_chapter_semantics(
+                    idea
+                )
+                for idea in required_ideas
             )
             for group in _IDEA_GROUPS.values()
         )
-        has_substantive_idea = any(
-            idea.strip() not in _BARE_CJK_IDEAS
-            and len(_compact(idea)) >= 4
-            for idea in required_ideas
+
+    @staticmethod
+    def _idea_matches_group(idea: str, group: set[str]) -> bool:
+        terms = _tokens(idea)
+        return any(
+            keyword in idea
+            if _CJK_SEQUENCE_RE.fullmatch(keyword)
+            else keyword in terms
+            for keyword in group
         )
-        return has_category_coverage and has_substantive_idea
+
+    @staticmethod
+    def _idea_has_chapter_semantics(idea: str) -> bool:
+        normalized = idea.strip()
+        if normalized in _BARE_CJK_IDEAS:
+            return False
+        if not _CJK_CHAR_RE.search(normalized):
+            return len(_compact(normalized)) >= 4
+        residue = normalized
+        for keyword in sorted(_CJK_IDEA_KEYWORDS, key=len, reverse=True):
+            residue = residue.replace(keyword, "")
+        for filler in sorted(_GENERIC_CJK_IDEA_FILLERS, key=len, reverse=True):
+            residue = residue.replace(filler, "")
+        return len(_compact(residue)) >= 2
 
     @staticmethod
     def _objective_is_covered(

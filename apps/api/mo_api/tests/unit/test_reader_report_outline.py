@@ -291,6 +291,26 @@ def test_bare_generic_chinese_required_ideas_are_not_substantive() -> None:
     assert "CHAPTER_REQUIRED_IDEA_MISSING" in result.blocking_issue_codes
 
 
+def test_category_coverage_cannot_be_split_from_substantive_idea() -> None:
+    adversarial_ideas = (
+        ["机制", "对比", "不确定", "本章内容"],
+        ["核心机制", "对比", "不确定", "相关说明"],
+        ["机制", "方法对比", "不确定", "本章内容"],
+        ["机制", "对比", "证据不确定性", "本章内容"],
+        ["机制对比不确定", "一般内容说明"],
+    )
+    for required_ideas in adversarial_ideas:
+        outline = _chinese_outline()
+        outline.chapter_plans[2].required_ideas = required_ideas
+
+        result = ReaderReportOutlineFinalizer().finalize(
+            outline,
+            _chinese_context(),
+        )
+
+        assert "CHAPTER_REQUIRED_IDEA_MISSING" in result.blocking_issue_codes
+
+
 def test_wrong_language_requires_retry() -> None:
     outline = _outline().model_copy(update={"language": "zh"})
 
