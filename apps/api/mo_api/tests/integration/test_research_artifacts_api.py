@@ -4,14 +4,17 @@ from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import event
 from sqlmodel import Session, select
 
 from mo_api.models.enums import EvidenceStrength, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.repo import RepoCard
 from mo_api.models.research_artifact import ArtifactType
+from mo_api.models.report_v3 import ArtifactReference
 from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
 from mo_api.storage.research_artifact_repository import ArtifactCandidate, ResearchArtifactRepository
+from mo_api.storage.report_v3_repository import ReportSnapshotRepository
 from mo_api.storage.tables import (
     EvidenceTable,
     ReportFeedbackTable,
@@ -144,3 +147,148 @@ async def test_read_routes_return_typed_versions_and_404(client, seeded_v3_task)
     assert missing.status_code == 404
     assert missing.json()["error"] == "ARTIFACT_NOT_FOUND"
     assert missing.json()["next_action"]
+
+
+@pytest.mark.asyncio
+async def test_evidence_index_uses_the_snapshot_exact_artifacts_and_is_read_only(
+    client, seeded_v3_task, engine,
+):
+    """Task 11: historical evidence must never drift to a later artifact version."""
+    with Session(engine) as session:
+        artifact_repo = ResearchArtifactRepository(session)
+        snapshot_repo = ReportSnapshotRepository(session)
+        first_brief = artifact_repo.get_version(
+            seeded_v3_task, ArtifactType.RESEARCH_BRIEF, 1,
+        )
+        snapshot_v1 = snapshot_repo.get_version(seeded_v3_task, 1)
+        assert first_brief is not None
+        assert snapshot_v1 is not None
+
+        newer_evidence = EvidenceItem(
+            id=f"{seeded_v3_task}-new",
+            task_id=seeded_v3_task,
+            source_type=SourceType.PAPER,
+            source_uri="https://arxiv.org/abs/2401.01234",
+            locator="abstract",
+            quote_or_summary="newer artifact-only evidence",
+            strength=EvidenceStrength.MEDIUM,
+            created_at=NOW,
+        )
+        session.add(EvidenceTable(
+            id=newer_evidence.id,
+            task_id=newer_evidence.task_id,
+            source_uri=newer_evidence.source_uri,
+            locator=newer_evidence.locator,
+            evidence_data=newer_evidence.model_dump(mode="json"),
+        ))
+        second_brief = artifact_repo.create_next(
+            ArtifactCandidate(
+                task_id=seeded_v3_task,
+                artifact_type=ArtifactType.RESEARCH_BRIEF,
+                payload=first_brief.payload,
+                claims=first_brief.claims,
+                evidence_ids=[newer_evidence.id],
+                provenance=first_brief.provenance.model_copy(
+                    update={"generation_reason": "test-newer-version"},
+                ),
+                created_at=NOW,
+            ),
+            expected_base_version=1,
+        )
+        snapshot_repo.create_next(
+            snapshot_v1.model_copy(
+                update={
+                    "id": "snapshot-v2-exact-evidence-index",
+                    "artifact_references": [
+                        ArtifactReference(
+                            artifact_type=reference.artifact_type,
+                            artifact_id=(
+                                second_brief.id
+                                if reference.artifact_type is ArtifactType.RESEARCH_BRIEF
+                                else reference.artifact_id
+                            ),
+                            version=(
+                                second_brief.version
+                                if reference.artifact_type is ArtifactType.RESEARCH_BRIEF
+                                else reference.version
+                            ),
+                        )
+                        for reference in snapshot_v1.artifact_references
+                    ],
+                    "created_at": NOW,
+                }
+            ),
+            expected_base_version=1,
+        )
+        session.commit()
+
+    before = _v3_counts(engine, seeded_v3_task)
+    writes: list[str] = []
+
+    def _track_writes(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+            writes.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _track_writes)
+    try:
+        historical = await client.get(
+            f"/api/tasks/{seeded_v3_task}/report/versions/1/evidence-index"
+        )
+        current = await client.get(
+            f"/api/tasks/{seeded_v3_task}/report/versions/2/evidence-index"
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", _track_writes)
+
+    assert historical.status_code == 200
+    assert current.status_code == 200
+    historical_body = historical.json()
+    current_body = current.json()
+    assert historical_body["snapshot_id"] == snapshot_v1.id
+    assert {item["evidence_id"] for item in historical_body["items"]} == {
+        f"{seeded_v3_task}-e1", f"{seeded_v3_task}-run",
+    }
+    assert newer_evidence.id not in {
+        item["evidence_id"] for item in historical_body["items"]
+    }
+    assert newer_evidence.id in {
+        item["evidence_id"] for item in current_body["items"]
+    }
+    historical_repo_item = next(
+        item for item in historical_body["items"]
+        if item["evidence_id"] == f"{seeded_v3_task}-e1"
+    )
+    assert historical_repo_item["reader_ref"] == "E01"
+    assert historical_repo_item["source_title"] == "a"
+    assert historical_repo_item["also_used_in_report_versions"] == [2]
+    current_repo_item = next(
+        item for item in current_body["items"]
+        if item["evidence_id"] == f"{seeded_v3_task}-e1"
+    )
+    assert current_repo_item["also_used_in_report_versions"] == [1]
+    assert {
+        "artifact_type": "research_brief",
+        "artifact_id": first_brief.id,
+        "version": 1,
+    } in historical_repo_item["artifact_references"]
+    assert all(
+        reference["artifact_id"] != second_brief.id
+        for reference in historical_repo_item["artifact_references"]
+    )
+    assert before == _v3_counts(engine, seeded_v3_task)
+    assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_evidence_index_returns_404_for_missing_task_or_snapshot(
+    client, seeded_v3_task,
+):
+    missing_task = await client.get(
+        "/api/tasks/missing-task/report/versions/1/evidence-index"
+    )
+    missing_snapshot = await client.get(
+        f"/api/tasks/{seeded_v3_task}/report/versions/99/evidence-index"
+    )
+
+    assert missing_task.status_code == 404
+    assert missing_snapshot.status_code == 404

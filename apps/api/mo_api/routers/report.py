@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from ..models.enums import TaskStatus
 from ..models.report import Report
+from ..models.report_evidence_index import ReportEvidenceIndexResponse
 from ..models.report_v3 import (
     ConfirmReportRequest,
     RegenerationResult,
@@ -18,6 +19,10 @@ from ..models.report_v3 import (
 )
 from ..models.task import TaskResponse
 from ..services.report_service import ReportNotReadyError, ReportService
+from ..services.report_evidence_index import (
+    ReportEvidenceIndexNotFound,
+    ReportEvidenceIndexService,
+)
 from ..services.report_v3_regeneration import (
     ReportV3Error,
     ResearchReportRegenerationService,
@@ -64,6 +69,26 @@ def list_report_versions(
             )
         )
     return result
+
+
+@router.get(
+    "/{task_id}/report/versions/{version}/evidence-index",
+    response_model=ReportEvidenceIndexResponse,
+)
+def get_report_evidence_index(
+    task_id: str,
+    version: int,
+    session: Session = Depends(get_session),
+) -> ReportEvidenceIndexResponse:
+    _get_task_or_404(session, task_id)
+    try:
+        return ReportEvidenceIndexService(session).get(task_id, version)
+    except ReportEvidenceIndexNotFound as exc:
+        raise ReportV3Error(
+            "REPORT_SNAPSHOT_NOT_FOUND",
+            "report version not found",
+            status_code=404,
+        ) from exc
 
 
 @router.get("/{task_id}/report/versions/{version}", response_model=ReportSnapshot)
