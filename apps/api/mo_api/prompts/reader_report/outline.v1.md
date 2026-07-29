@@ -15,15 +15,37 @@ Return one JSON object conforming to `ReaderReportOutline`:
   "core_terms": ["string"],
   "central_question": "string",
   "argument_thesis": "string",
-  "chapter_plans": [{"section_key":"conclusion","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["research_brief","evidence_map"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string or null","next_connection":"string or null","forbidden_overclaims":["string"],"required_ideas":["string"]}],
+  "chapter_plans": [
+    {"section_key":"conclusion","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["research_brief","evidence_map"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":null,"next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"problem_framing","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["research_brief"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"research_landscape","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["research_landscape","evidence_map"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"method_comparison","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["method_assessment","evidence_map"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"gaps_and_contradictions","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["evidence_map","method_assessment"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"experiment_plan","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["experiment_plan","method_assessment"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"decision_path","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["decision_memo","method_assessment"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":"string","forbidden_overclaims":["string"],"required_ideas":["string"]},
+    {"section_key":"limitations_and_references","purpose":"string","questions":["string"],"concepts":["string"],"allowed_artifact_types":["evidence_map","decision_memo"],"required_claim_ids":["string"],"required_evidence_topics":["string"],"planned_examples":["string"],"previous_connection":"string","next_connection":null,"forbidden_overclaims":["string"],"required_ideas":["string"]}
+  ],
   "common_misconceptions": ["string"],
-  "expected_conclusion_status": "supported|conditional|insufficient",
+  "expected_conclusion_status": "conditional",
   "evidence_gap_summary": ["string"],
   "language": "zh"
 }
 ```
 
+Every top-level field and every chapter field is required. Never omit a field. Never use null for a list field; use `[]` when the supplied evidence does not support a list item. Only `previous_connection` and `next_connection` may be null.
+`expected_conclusion_status` must be exactly one of `"supported"`, `"conditional"`, or `"insufficient"`; select the value justified by the supplied evidence and gaps.
+
 Include every canonical chapter exactly once, in canonical order. Do not add claims absent from the supplied evidence.
+
+## Deterministic finalization contract
+
+- For every substantive chapter other than `conclusion` and `limitations_and_references`, make `required_ideas` collectively cover: a mechanism or process; a comparison, distinction, or trade-off; and an uncertainty, limitation, risk, assumption, or evidence gap.
+- In `central_question`, preserve an exact research-object identifier from the approved repository or paper context. Never substitute a different repository, paper, owner/name pair, or generic project label.
+- `required_claim_ids` may contain only claim IDs present in the supplied artifact summaries; use `[]` when no known claim ID is required.
+- Every `required_evidence_topics` item must be supported by supplied evidence or artifacts. If it is unsupported, explicitly repeat that topic in `evidence_gap_summary` rather than presenting it as supported.
+- Learning objectives must be unique, and each objective must be covered by at least one chapter concept, question, or required idea.
+- Each chapter must have a distinct purpose and combined question set; do not reuse the same purpose/question pair across chapters.
+- When `retry_feedback` is present in the source data, use it only to correct these structural constraints. It never authorizes new claims, identifiers, or evidence.
 
 Use these exact `section_key` values in this exact order:
 

@@ -40,6 +40,44 @@ _OUTLINE_FINALIZATION_CODES = {
     "EVIDENCE_TOPIC_UNSUPPORTED",
 }
 
+_OUTLINE_SCHEMA_LOCATION_FIELDS = {
+    "title",
+    "audience_level",
+    "learning_objectives",
+    "prerequisite_concepts",
+    "core_terms",
+    "central_question",
+    "argument_thesis",
+    "chapter_plans",
+    "common_misconceptions",
+    "expected_conclusion_status",
+    "evidence_gap_summary",
+    "language",
+    "section_key",
+    "purpose",
+    "questions",
+    "concepts",
+    "allowed_artifact_types",
+    "required_claim_ids",
+    "required_evidence_topics",
+    "planned_examples",
+    "previous_connection",
+    "next_connection",
+    "forbidden_overclaims",
+    "required_ideas",
+}
+
+_OUTLINE_SCHEMA_ERROR_TYPES = {
+    "missing",
+    "literal_error",
+    "enum",
+    "list_type",
+    "string_type",
+    "model_type",
+    "value_error",
+    "canonical_chapter_plan_order",
+}
+
 
 def classify_live_failure(exc: Exception) -> str:
     """Collapse a live failure to an allowlisted, non-sensitive diagnostic code."""
@@ -219,13 +257,58 @@ def _validated_outline_finalization_attempts(
     return attempts
 
 
+def _validated_schema_validation_errors(
+    value: object,
+) -> list[dict[str, object]]:
+    if not isinstance(value, list) or not value or len(value) > 64:
+        raise ValueError("unsupported schema validation errors")
+    result: list[dict[str, object]] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise ValueError("unsupported schema validation error")
+        _require_exact_keys(
+            item,
+            {"location", "type"},
+            "schema validation error",
+        )
+        location = item["location"]
+        error_type = item["type"]
+        if (
+            not isinstance(location, list)
+            or len(location) > 8
+            or not isinstance(error_type, str)
+            or error_type not in _OUTLINE_SCHEMA_ERROR_TYPES
+        ):
+            raise ValueError("unsupported schema validation error values")
+        safe_location: list[str | int] = []
+        for segment in location:
+            if (
+                isinstance(segment, int)
+                and not isinstance(segment, bool)
+                and 0 <= segment <= 255
+            ):
+                safe_location.append(segment)
+            elif (
+                isinstance(segment, str)
+                and segment in _OUTLINE_SCHEMA_LOCATION_FIELDS
+            ):
+                safe_location.append(segment)
+            else:
+                raise ValueError("unsupported schema validation error location")
+        result.append({"location": safe_location, "type": error_type})
+    return result
+
+
 def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object]:
     if "error" in value:
+        allowed_fields = {"error"}
+        if "outline_finalization_attempts" in value:
+            allowed_fields.add("outline_finalization_attempts")
+        if "schema_validation_errors" in value:
+            allowed_fields.add("schema_validation_errors")
         _require_exact_keys(
             value,
-            {"error", "outline_finalization_attempts"}
-            if "outline_finalization_attempts" in value
-            else {"error"},
+            allowed_fields,
             "error summary",
         )
         error = value["error"]
@@ -243,6 +326,19 @@ def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object
             result["outline_finalization_attempts"] = (
                 _validated_outline_finalization_attempts(
                     value["outline_finalization_attempts"]
+                )
+            )
+        if "schema_validation_errors" in value:
+            if (
+                error["code"] != "SCHEMA_VALIDATION"
+                or error["stage"] != "outline_candidate"
+            ):
+                raise ValueError(
+                    "schema validation errors require an outline schema failure"
+                )
+            result["schema_validation_errors"] = (
+                _validated_schema_validation_errors(
+                    value["schema_validation_errors"]
                 )
             )
         return result

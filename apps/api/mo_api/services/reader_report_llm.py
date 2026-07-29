@@ -64,6 +64,8 @@ _CONFIG_CALL_ERROR = (
     "Reader-report model configuration is unavailable at call time; verify the "
     "selected profile credentials and endpoint configuration, then retry."
 )
+_SCHEMA_DIAGNOSTIC_LIMIT = 64
+_PYDANTIC_ERROR_TYPE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 
 
 class ReaderReportStageError(RuntimeError):
@@ -71,6 +73,27 @@ class ReaderReportStageError(RuntimeError):
 
     def __init__(self, summary: str) -> None:
         super().__init__(sanitize_generation_error_summary(summary))
+        self.schema_validation_errors: tuple[dict[str, object], ...] = ()
+
+    @classmethod
+    def from_validation_error(
+        cls,
+        summary: str,
+        *,
+        validation_error: ValidationError,
+        output_type: type[BaseModel],
+    ) -> "ReaderReportStageError":
+        error = cls(summary)
+        error.schema_validation_errors = tuple(
+            {
+                "location": list(diagnostic["location"]),
+                "type": diagnostic["type"],
+            }
+            for diagnostic in _structural_validation_errors(
+                validation_error, output_type
+            )
+        )
+        return error
 
 
 class _DuplicateJsonKeyError(ValueError):
@@ -128,6 +151,68 @@ def _reject_duplicate_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, An
 
 def _load_json_strict(raw: str) -> Any:
     return json.loads(raw, object_pairs_hook=_reject_duplicate_object_pairs)
+
+
+def _schema_property_names(output_type: type[BaseModel]) -> set[str]:
+    """Collect package-owned field names without retaining provider input."""
+
+    names: set[str] = set()
+
+    def visit(value: object) -> None:
+        if isinstance(value, Mapping):
+            properties = value.get("properties")
+            if isinstance(properties, Mapping):
+                names.update(
+                    key for key in properties if isinstance(key, str)
+                )
+            for nested in value.values():
+                visit(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                visit(nested)
+
+    visit(output_type.model_json_schema())
+    return names
+
+
+def _structural_validation_errors(
+    exc: ValidationError,
+    output_type: type[BaseModel],
+) -> tuple[dict[str, object], ...]:
+    """Return only schema-owned locations and Pydantic error type codes."""
+
+    allowed_names = _schema_property_names(output_type)
+    diagnostics: list[dict[str, object]] = []
+    for error in exc.errors(
+        include_url=False,
+        include_context=False,
+        include_input=False,
+    ):
+        error_type = error.get("type")
+        location = error.get("loc")
+        if (
+            not isinstance(error_type, str)
+            or _PYDANTIC_ERROR_TYPE.fullmatch(error_type) is None
+            or not isinstance(location, tuple)
+        ):
+            continue
+        safe_location: list[str | int] = []
+        for segment in location:
+            if isinstance(segment, int) and not isinstance(segment, bool):
+                if segment < 0:
+                    break
+                safe_location.append(segment)
+            elif isinstance(segment, str) and segment in allowed_names:
+                safe_location.append(segment)
+            else:
+                break
+        else:
+            diagnostics.append(
+                {"location": safe_location, "type": error_type}
+            )
+        if len(diagnostics) >= _SCHEMA_DIAGNOSTIC_LIMIT:
+            break
+    return tuple(diagnostics)
 
 
 def _normalize_trailing_comma_json(raw: str) -> Any | None:
@@ -294,10 +379,12 @@ class _ReaderReportStageClient:
 
         try:
             return output_type.model_validate(payload)
-        except ValidationError:
-            raise ReaderReportStageError(
+        except ValidationError as exc:
+            raise ReaderReportStageError.from_validation_error(
                 "Reader-report output does not match the required schema; retry the "
-                "stage without inventing missing fields."
+                "stage without inventing missing fields.",
+                validation_error=exc,
+                output_type=output_type,
             ) from None
 
     async def _repair_json_syntax(

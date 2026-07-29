@@ -763,6 +763,70 @@ async def test_semantic_validation_failure_is_not_repaired(
     assert len(gateway.calls) == 1
 
 
+@pytest.mark.asyncio
+async def test_schema_validation_failure_retains_only_structural_diagnostics(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    secret = "provider-response api_key=top-secret https://private.example/model"
+    payload = outline.model_dump(mode="json")
+    payload["title"] = secret
+    payload["chapter_plans"][0].pop("required_ideas")
+    payload["chapter_plans"][1]["allowed_artifact_types"] = [secret]
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(payload))
+
+    with pytest.raises(ReaderReportStageError, match="schema") as captured:
+        await ReaderReportOutlinePlanner(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    assert captured.value.schema_validation_errors == (
+        {
+            "location": ["chapter_plans", 0, "required_ideas"],
+            "type": "missing",
+        },
+        {
+            "location": ["chapter_plans", 1, "allowed_artifact_types", 0],
+            "type": "enum",
+        },
+    )
+    public_state = json.dumps(
+        {
+            "message": str(captured.value),
+            "diagnostics": captured.value.schema_validation_errors,
+        },
+        ensure_ascii=False,
+    )
+    assert secret not in public_state
+    assert "provider-response" not in public_state
+    assert "api_key" not in public_state
+    assert "private.example" not in public_state
+    assert len(gateway.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_outline_order_validation_has_specific_safe_pydantic_error_type(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    payload = outline.model_dump(mode="json")
+    payload["chapter_plans"] = payload["chapter_plans"][:1]
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(payload))
+
+    with pytest.raises(ReaderReportStageError, match="schema") as captured:
+        await ReaderReportOutlinePlanner(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    assert captured.value.schema_validation_errors == (
+        {
+            "location": [],
+            "type": "canonical_chapter_plan_order",
+        },
+    )
+    assert len(gateway.calls) == 1
+
+
 @pytest.mark.parametrize(
     ("routes", "profiles", "match"),
     [

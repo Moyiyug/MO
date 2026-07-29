@@ -34,6 +34,7 @@ from mo_api.services.reader_report_pipeline import (
     DefaultReaderReportStages,
     ReaderReadyReportPipeline,
 )
+from mo_api.services.reader_report_llm import ReaderReportStageError
 from mo_api.services.reader_report_outline import ReaderReportOutlineFinalizer
 from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_v3_regeneration import ResearchReportRegenerationService
@@ -126,6 +127,7 @@ class _CountingReaderReportStages:
         self._gateway = gateway
         self.last_stage = "setup"
         self.failure_code: str | None = None
+        self.schema_validation_errors: tuple[dict[str, object], ...] = ()
         self.outline_candidates: dict[int, ReaderReportOutline] = {}
 
     def identity(self, stage_name: str):
@@ -138,6 +140,8 @@ class _CountingReaderReportStages:
             return await method(*args, **kwargs)
         except Exception as exc:
             self.failure_code = classify_live_failure(exc)
+            if isinstance(exc, ReaderReportStageError):
+                self.schema_validation_errors = exc.schema_validation_errors
             raise
         finally:
             self._gateway.current_route = None
@@ -408,6 +412,15 @@ def _write_failure_artifacts(
             }
             for attempt, candidate in sorted(stages.outline_candidates.items())
         ]
+    if (
+        stages is not None
+        and failure_code == "SCHEMA_VALIDATION"
+        and stages.last_stage == "outline_candidate"
+        and stages.schema_validation_errors
+    ):
+        snapshot_summary["schema_validation_errors"] = list(
+            stages.schema_validation_errors
+        )
     write_live_acceptance_artifacts(
         _LIVE_ARTIFACT_DIR,
         call_summary={

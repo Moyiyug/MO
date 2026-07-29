@@ -128,6 +128,118 @@ def test_live_failure_artifact_has_only_allowlisted_code_not_exception_text(tmp_
     assert secret not in paths["snapshot_summary"].read_text(encoding="utf-8")
 
 
+def test_live_schema_failure_artifact_allows_only_structural_diagnostics(tmp_path):
+    secret = "provider response api_key=top-secret https://private.example/model"
+    paths = write_live_acceptance_artifacts(
+        tmp_path / "live-deepseek",
+        call_summary={
+            "route_profile_call_counts": [],
+            "total_calls": 0,
+            "http_max_retries": 0,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": 24,
+            "phase_call_deltas": {},
+            "phase_route_deltas": {},
+        },
+        snapshot_summary={
+            "error": {
+                "code": "SCHEMA_VALIDATION",
+                "stage": "outline_candidate",
+            },
+            "schema_validation_errors": [
+                {
+                    "location": [
+                        "chapter_plans",
+                        0,
+                        "required_ideas",
+                    ],
+                    "type": "missing",
+                },
+                {
+                    "location": [
+                        "chapter_plans",
+                        1,
+                        "allowed_artifact_types",
+                        0,
+                    ],
+                    "type": "enum",
+                },
+                {
+                    "location": [],
+                    "type": "canonical_chapter_plan_order",
+                },
+            ],
+        },
+        report_before="",
+        report_after="",
+        acceptance_note="Stopped after first failure.",
+    )
+
+    summary_text = paths["snapshot_summary"].read_text(encoding="utf-8")
+    assert json.loads(summary_text)["schema_validation_errors"] == [
+        {
+            "location": ["chapter_plans", 0, "required_ideas"],
+            "type": "missing",
+        },
+        {
+            "location": ["chapter_plans", 1, "allowed_artifact_types", 0],
+            "type": "enum",
+        },
+        {
+            "location": [],
+            "type": "canonical_chapter_plan_order",
+        },
+    ]
+    assert secret not in summary_text
+
+
+@pytest.mark.parametrize(
+    "diagnostic",
+    [
+        {
+            "location": ["chapter_plans", 0, "required_ideas"],
+            "type": "missing",
+            "input": "provider response",
+        },
+        {
+            "location": ["provider response api_key=top-secret"],
+            "type": "missing",
+        },
+        {
+            "location": ["chapter_plans"],
+            "type": "provider_error",
+        },
+    ],
+)
+def test_live_schema_failure_artifact_rejects_non_allowlisted_diagnostics(
+    tmp_path,
+    diagnostic,
+):
+    with pytest.raises(ValueError, match="schema validation"):
+        write_live_acceptance_artifacts(
+            tmp_path / "live-deepseek",
+            call_summary={
+                "route_profile_call_counts": [],
+                "total_calls": 0,
+                "http_max_retries": 0,
+                "counts_are_logical_calls": True,
+                "logical_call_budget": 24,
+                "phase_call_deltas": {},
+                "phase_route_deltas": {},
+            },
+            snapshot_summary={
+                "error": {
+                    "code": "SCHEMA_VALIDATION",
+                    "stage": "outline_candidate",
+                },
+                "schema_validation_errors": [diagnostic],
+            },
+            report_before="",
+            report_after="",
+            acceptance_note="Stopped after first failure.",
+        )
+
+
 def test_live_failure_artifact_allows_only_sorted_outline_finalization_codes(tmp_path):
     secret = "candidate text api_key=top-secret"
     paths = write_live_acceptance_artifacts(

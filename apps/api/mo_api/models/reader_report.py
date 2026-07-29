@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from .enums import ClaimLabel, SourceType
 from .report_v3 import (
@@ -210,9 +211,10 @@ class ReaderReportOutline(BaseModel):
     def _canonical_chapter_plan_order(self) -> "ReaderReportOutline":
         section_keys = [plan.section_key for plan in self.chapter_plans]
         if section_keys != list(CANONICAL_SECTION_KEYS):
-            raise ValueError(
+            raise PydanticCustomError(
+                "canonical_chapter_plan_order",
                 "chapter plans must contain each canonical section exactly once "
-                "in canonical order"
+                "in canonical order",
             )
         return self
 

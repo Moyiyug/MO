@@ -18,6 +18,13 @@ from mo_api.services.reader_report_prompts import (
     build_section_messages,
 )
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+from mo_api.models.reader_report import (
+    GlobalEditResult,
+    GroundingReview,
+    NarrativeSectionDraft,
+    PedagogyReview,
+    ReaderReportOutline,
+)
 from mo_api.models.research_artifact import ArtifactType
 
 
@@ -62,6 +69,77 @@ def test_outline_prompt_enumerates_exact_canonical_sections_and_artifact_types()
         assert f'"{section_key}"' in outline
     for artifact_type in ArtifactType:
         assert f'"{artifact_type.value}"' in outline
+
+
+def test_outline_prompt_schema_example_has_all_chapters_and_exact_required_fields() -> None:
+    outline = ReaderReportPromptLoader().load("outline").content
+    schema_example = outline.split("```json", 1)[1].split("```", 1)[0]
+    parsed = json.loads(schema_example)
+
+    assert [chapter["section_key"] for chapter in parsed["chapter_plans"]] == list(
+        CANONICAL_SECTION_KEYS
+    )
+    assert ReaderReportOutline.model_validate(parsed).language == "zh"
+    expected_chapter_fields = {
+        "section_key",
+        "purpose",
+        "questions",
+        "concepts",
+        "allowed_artifact_types",
+        "required_claim_ids",
+        "required_evidence_topics",
+        "planned_examples",
+        "previous_connection",
+        "next_connection",
+        "forbidden_overclaims",
+        "required_ideas",
+    }
+    assert all(
+        set(chapter) == expected_chapter_fields
+        for chapter in parsed["chapter_plans"]
+    )
+    assert "Every top-level field and every chapter field is required" in outline
+    assert "Never use null for a list field" in outline
+
+
+def test_outline_prompt_declares_deterministic_finalization_constraints() -> None:
+    outline = ReaderReportPromptLoader().load("outline").content
+
+    required_contracts = (
+        "mechanism or process",
+        "comparison, distinction, or trade-off",
+        "uncertainty, limitation, risk, assumption, or evidence gap",
+        "preserve an exact research-object identifier",
+        "`required_claim_ids` may contain only claim IDs present",
+        "use `[]` when no known claim ID is required",
+        "must be supported by supplied evidence or artifacts",
+        "explicitly repeat that topic in `evidence_gap_summary`",
+        "Learning objectives must be unique",
+        "covered by at least one chapter concept, question, or required idea",
+        "Each chapter must have a distinct purpose and combined question set",
+    )
+    for contract in required_contracts:
+        assert contract in outline
+
+
+@pytest.mark.parametrize(
+    ("prompt_name", "output_type"),
+    [
+        ("outline", ReaderReportOutline),
+        ("section", NarrativeSectionDraft),
+        ("grounding", GroundingReview),
+        ("pedagogy", PedagogyReview),
+        ("editor", GlobalEditResult),
+    ],
+)
+def test_packaged_prompt_json_example_validates_against_production_output_model(
+    prompt_name,
+    output_type,
+) -> None:
+    prompt = ReaderReportPromptLoader().load(prompt_name).content
+    schema_example = prompt.split("```json", 1)[1].split("```", 1)[0]
+
+    output_type.model_validate(json.loads(schema_example))
 
 
 @pytest.mark.parametrize(

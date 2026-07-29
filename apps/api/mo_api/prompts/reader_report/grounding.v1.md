@@ -9,16 +9,30 @@ Return one JSON object with this schema:
 ```json
 {
   "review_kind": "grounding",
-  "review_stage": "pre_edit|post_edit",
-  "status": "pass|needs_revision",
+  "review_stage": "pre_edit",
+  "status": "needs_revision",
   "summary": "string",
-  "issues": [{"issue_code":"UPPER_SNAKE_CASE","severity":"info|warning|critical","section_key":"canonical key","paragraph_anchor":"string or null","claim_id":"string or null","revision_instruction":"string (1..500 chars)","message":"string","evidence_ids":["string"]}],
-  "resolved_issue_fingerprints": ["server-supplied canonical fingerprint"],
-  "draft_fingerprint": "server-supplied sha256 fingerprint of the exact reviewed draft",
-  "reviewed_sentence_hashes": ["sha256 hash for every exact reviewed sentence"],
-  "binding_assessments": [{"location":{"field":"typed field","paragraph_anchor":"string or null","item_index":"integer or null","sentence_index":0},"sentence_hash":"sha256:64 lowercase hex","claim_id":"string","evidence_ids":["string"],"relationship":"support|contradiction|gap","status":"supported|unsupported","rationale":"bounded string (1..500 chars)"}]
+  "issues": [{"issue_code":"SOURCE_SCOPE_MISMATCH","severity":"warning","section_key":"conclusion","paragraph_anchor":null,"claim_id":null,"revision_instruction":"string","message":"string","evidence_ids":["string"]}],
+  "resolved_issue_fingerprints": [],
+  "draft_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "reviewed_sentence_hashes": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+  "binding_assessments": [{"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"sentence_hash":"sha256:1111111111111111111111111111111111111111111111111111111111111111","claim_id":"string","evidence_ids":["string"],"relationship":"support","status":"supported","rationale":"string"}]
 }
 ```
+
+The JSON above uses one legal value for each enum and valid hash/coordinate shapes.
+Allowed alternatives (never return the pipe-delimited text as a value):
+
+- `review_stage`: `pre_edit | post_edit`
+- review `status`: `pass | needs_revision`
+- issue `severity`: `info | warning | critical`
+- `section_key`: `conclusion | problem_framing | research_landscape | method_comparison | gaps_and_contradictions | experiment_plan | decision_path | limitations_and_references`
+- location `field`: `title | lead | paragraph | teaching_example | misconception_correction | project_implication | limitation | follow_up_question`
+- `relationship`: `support | contradiction | gap`
+- `"status":"supported|unsupported"`
+
+Use the exact server-supplied fingerprints, hashes, locations, claim IDs, evidence IDs,
+relationships, and section keys; never copy illustrative identifiers or hashes.
 
 Never invent or alter issue fingerprints or draft fingerprints. For a post-edit pass,
 return only server-supplied resolution fingerprints, bind the exact edited draft
