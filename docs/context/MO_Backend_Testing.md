@@ -240,10 +240,28 @@ contracts 与 8 个 HTTP/SSE operations 由本地真实 FastAPI/SQLite/Service �
 
 ```powershell
 $env:MO_RUN_LIVE_MODEL_TESTS='1'
+$env:MODEL_CALL_MAX_RETRIES='0'
 apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/test_report_v3_live_model.py -m live_model -q
 ```
 
-该通道严格执行两次 ModelGateway 调用：一次 structured ResearchBrief enhancement，一次完整 V3 orchestration 中的单次 selective enhancement。断言 typed schema、evidence 关联、profile ID provenance、snapshot persistence 和 evaluator version；不得打印 profile、key、model name 或 base URL。2026-07-11 批准运行结果为 `2 passed`。
+当前通道执行一份完整中文 reader-ready 报告、一次定向 depth 再生成和一次幂等复用检查；逻辑模型调用总预算 fail-closed 为 24，并要求 `MODEL_CALL_MAX_RETRIES=0`，避免 SDK 重试绕过预算。断言 typed schema、evidence 关联、profile ID provenance、snapshot/stage persistence、定向复用和 evaluator version；不得打印 profile、key、model name 或 base URL。该真实验收当前仍待成功跑通，既往失败或超时诊断不得写成通过记录。
+
+### Reader-ready 报告回归（M14 补充）
+
+`fixtures/research_quality/reader-ready-*.json` 固定 12 个具名场景：多源充分证据、仅静态仓库分析、来源冲突、问题/仓库错配、论文版本缺失、无 run log 的复现事实、无可行 baseline、模型推断冒充事实、重复 artifact dump、中文任务英文漂移、教学解释浅薄、强文章但诚实 `insufficient`。
+
+`unit/test_reader_ready_regression_fixtures.py` 通过 Pydantic 构造 claim/evidence/relationship，并把 deterministic validator 与 reader validation issue 送入 `ReportQualityGate("deterministic-v1")`。断言对象关系可解析、`support | contradiction | gap` 语义、confirmable 状态、六维 issue codes 和稳定 blocking/non-blocking codes；禁止只用 Markdown 关键词快照代替领域断言。
+
+完整离线门禁还必须覆盖：
+
+- schema 1.0 快照可读，reader-ready snapshot 追加而非覆盖；
+- generation-stage service 重启后复用 completed paid stage；
+- 指定版本 report GET 与 evidence-index GET 零写；
+- reader Markdown 无 raw evidence UUID；
+- 正确界定的 `insufficient` 可确认，compatibility/fallback draft 不可确认；
+- PlanMode 与 step approval 仍是执行前置条件。
+
+默认 `pytest` 不启用 `MO_RUN_LIVE_MODEL_TESTS`；必要时使用 `-m "not live_model"` 明确排除。离线 deterministic fixture/人工复审可以独立执行且不扣费；真实模型 lane 是经用户批准、显式 opt-in 的补充验收，不替代离线回归，也不得由离线结果推断其通过。
 
 ## 4. 新增测试模板
 

@@ -1,0 +1,15 @@
+{
+  "case_id": "reader-ready-static-repository-analysis-only",
+  "scenario": "static_repository_analysis_only",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "conditional",
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
+  "claims": [
+    {"id": "static-assessment", "label": "inference", "evidence_ids": ["repo-doc"]}
+  ],
+  "relationships": [
+    {"claim_id": "static-assessment", "evidence_ids": ["repo-doc"], "relationship": "support"}
+  ],
+  "confirmable": true
+}

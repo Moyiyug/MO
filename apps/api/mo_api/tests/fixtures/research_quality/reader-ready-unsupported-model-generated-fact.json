@@ -1,0 +1,20 @@
+{
+  "case_id": "reader-ready-unsupported-model-generated-fact",
+  "scenario": "unsupported_model_generated_fact",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "supported",
+  "evidence": [{"id": "fixture-model-inference", "source_type": "model_inference"}],
+  "claims": [
+    {"id": "fixture-model-fact", "label": "fact", "evidence_ids": ["fixture-model-inference"]}
+  ],
+  "relationships": [
+    {"claim_id": "fixture-model-fact", "evidence_ids": ["fixture-model-inference"], "relationship": "support"}
+  ],
+  "mutations": ["model_fact"],
+  "expected_blocking_issue_codes": ["MODEL_INFERENCE_LABELED_FACT"],
+  "expected_dimension_issue_codes": {
+    "claim_evidence_support": ["MODEL_INFERENCE_LABELED_FACT"]
+  },
+  "confirmable": false
+}

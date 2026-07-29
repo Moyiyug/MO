@@ -1,0 +1,17 @@
+{
+  "case_id": "reader-ready-chinese-task-with-english-drift",
+  "scenario": "chinese_task_with_english_drift",
+  "output_language": "zh",
+  "narrative_language": "en",
+  "conclusion_status": "conditional",
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
+  "claims": [{"id": "bounded-conclusion", "label": "inference", "evidence_ids": ["repo-doc"]}],
+  "relationships": [
+    {"claim_id": "bounded-conclusion", "evidence_ids": ["repo-doc"], "relationship": "support"}
+  ],
+  "validation_issues": [
+    {"code": "REPORT_LANGUAGE_MISMATCH", "message": "The Chinese task drifted into English narrative.", "blocking": true}
+  ],
+  "expected_blocking_issue_codes": ["REPORT_LANGUAGE_MISMATCH"],
+  "confirmable": false
+}

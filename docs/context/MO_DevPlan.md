@@ -312,7 +312,7 @@
 
 ### M14 科研产物与报告 V3 ✅（F-018~F-020, P-007, P-011）
 
-完成时间：2026-07-11。实现证据：六类 append-only typed artifacts、五张 V3 表、operation-first 单事务 report orchestration、八 section snapshot renderer、六维 deterministic quality gate、富 artifact 索引/版本/结构化 diff API、typed feedback/idempotent artifact/section/full regeneration 与确认时 gate 复查。主智能体独立审查后最终默认全量后端回归为 `462 passed, 2 skipped`；用户批准且显式 opt-in 的 bounded live-model lane 已验证为 `2 passed`。
+完成时间：2026-07-11。实现证据：六类 append-only typed artifacts、五张 V3 表、operation-first 单事务 report orchestration、八 section snapshot renderer、六维 deterministic quality gate、富 artifact 索引/版本/结构化 diff API、typed feedback/idempotent artifact/section/full regeneration 与确认时 gate 复查。旧版 M14 曾记录默认全量后端回归 `462 passed, 2 skipped`；reader-ready 工作流已替换原有真实模型验收语义，当前完整中文报告、定向 depth 再生成与幂等复用的 live lane 仍待成功跑通。
 
 目标：让输出从仓库参数说明升级为可审阅的科研问题、证据地图、方法评估、实验计划与决策建议。
 
@@ -333,6 +333,14 @@
 - 质量评估按维度保存；critical gate 不能被总分覆盖。
 - 24 个离线 fixture 构成四模板 x 六条件完整矩阵；默认 pytest 不联网、不扣费。
 - M14 只交付后端 schema/service/storage/API；ResearchArtifacts/Report V3 UI 与 canonical routes 仍由 M16 完成。
+
+#### M14 读者报告升级补充（2026-07-29）
+
+- 在 artifact-first 真相源之上增加读者大纲、章节证据包、长文叙事、grounding/pedagogy/editor 复审和 reader-ready 投影；最终文章本身教授概念、机制、差异、权衡与开放问题，数据细节退到精确版本证据页。
+- 五条模型逻辑路由为 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`；章节并发与大纲尝试分别由 `REPORT_NARRATIVE_CONCURRENCY`、`REPORT_OUTLINE_MAX_ATTEMPTS` 控制。
+- generation stage 按输入指纹持久化，服务重启和定向再生成复用已完成付费阶段；版本追加而不覆盖，旧 schema 1.0 与 cached legacy report 保持兼容读取。
+- 新增指定版本 evidence-index 零写 GET 与前端报告/证据双向导航；文章不泄露 raw UUID，支持/矛盾/缺口关系在证据页溯源。
+- 新增 12 个具名 reader-ready 离线回归场景，与既有 24 个四模板质量矩阵互补。真实模型 lane 继续默认关闭，只能在用户批准后显式启用。
 
 ### M15 Agent 对话与 skill/tool runtime（F-016~F-017, P-010）
 

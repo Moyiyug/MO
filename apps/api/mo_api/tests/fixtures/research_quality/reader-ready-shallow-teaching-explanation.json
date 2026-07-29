@@ -1,0 +1,17 @@
+{
+  "case_id": "reader-ready-shallow-teaching-explanation",
+  "scenario": "shallow_teaching_explanation",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "conditional",
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
+  "claims": [{"id": "bounded-conclusion", "label": "inference", "evidence_ids": ["repo-doc"]}],
+  "relationships": [
+    {"claim_id": "bounded-conclusion", "evidence_ids": ["repo-doc"], "relationship": "support"}
+  ],
+  "validation_issues": [
+    {"code": "MECHANISM_EXPLANATION_SHALLOW", "message": "The mechanism is named but not taught.", "blocking": false, "section_key": "research_landscape", "regeneration_target": "research_landscape"}
+  ],
+  "expected_non_blocking_issue_codes": ["MECHANISM_EXPLANATION_SHALLOW"],
+  "confirmable": true
+}

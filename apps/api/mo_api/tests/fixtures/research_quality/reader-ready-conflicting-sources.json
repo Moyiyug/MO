@@ -1,0 +1,19 @@
+{
+  "case_id": "reader-ready-conflicting-sources",
+  "scenario": "conflicting_sources",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "conditional",
+  "evidence": [
+    {"id": "paper-result", "source_type": "paper"},
+    {"id": "repo-doc", "source_type": "repo_file"}
+  ],
+  "claims": [
+    {"id": "conflicted-conclusion", "label": "inference", "evidence_ids": ["paper-result", "repo-doc"]}
+  ],
+  "relationships": [
+    {"claim_id": "conflicted-conclusion", "evidence_ids": ["paper-result"], "relationship": "support"},
+    {"claim_id": "conflicted-conclusion", "evidence_ids": ["repo-doc"], "relationship": "contradiction"}
+  ],
+  "confirmable": true
+}

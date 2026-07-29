@@ -1,0 +1,17 @@
+{
+  "case_id": "reader-ready-repetitive-artifact-dump-prose",
+  "scenario": "repetitive_artifact_dump_prose",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "conditional",
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
+  "claims": [{"id": "bounded-conclusion", "label": "inference", "evidence_ids": ["repo-doc"]}],
+  "relationships": [
+    {"claim_id": "bounded-conclusion", "evidence_ids": ["repo-doc"], "relationship": "support"}
+  ],
+  "validation_issues": [
+    {"code": "REPEATED_BOILERPLATE", "message": "The article repeats artifact-shaped boilerplate.", "blocking": false, "section_key": "method_comparison", "regeneration_target": "method_comparison"}
+  ],
+  "expected_non_blocking_issue_codes": ["REPEATED_BOILERPLATE"],
+  "confirmable": true
+}

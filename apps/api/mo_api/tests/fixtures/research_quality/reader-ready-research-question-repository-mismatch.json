@@ -1,0 +1,17 @@
+{
+  "case_id": "reader-ready-research-question-repository-mismatch",
+  "scenario": "research_question_repository_mismatch",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "insufficient",
+  "evidence": [{"id": "unrelated-repo", "source_type": "repo_file"}],
+  "claims": [{"id": "pending-conclusion", "label": "pending", "evidence_ids": []}],
+  "relationships": [
+    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap"}
+  ],
+  "validation_issues": [
+    {"code": "RESEARCH_OBJECT_MISMATCH", "message": "The repository does not answer the approved research question.", "blocking": true}
+  ],
+  "expected_blocking_issue_codes": ["RESEARCH_OBJECT_MISMATCH"],
+  "confirmable": false
+}

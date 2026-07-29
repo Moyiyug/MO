@@ -1,0 +1,18 @@
+{
+  "case_id": "reader-ready-no-feasible-baseline",
+  "scenario": "no_feasible_baseline",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "insufficient",
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
+  "claims": [{"id": "pending-conclusion", "label": "pending", "evidence_ids": []}],
+  "relationships": [
+    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap"}
+  ],
+  "mutations": ["no_feasible_baseline"],
+  "expected_blocking_issue_codes": ["EXPERIMENT_FIELD_REQUIRED"],
+  "expected_dimension_issue_codes": {
+    "experiment_actionability": ["ACTIONABILITY_INCOMPLETE"]
+  },
+  "confirmable": false
+}

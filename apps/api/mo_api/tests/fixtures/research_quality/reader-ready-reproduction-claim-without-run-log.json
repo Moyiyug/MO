@@ -1,0 +1,17 @@
+{
+  "case_id": "reader-ready-reproduction-claim-without-run-log",
+  "scenario": "reproduction_claim_without_run_log",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "supported",
+  "evidence": [{"id": "repo-doc", "source_type": "repo_file"}],
+  "claims": [
+    {"id": "reproduction-claim", "label": "fact", "evidence_ids": ["repo-doc"]}
+  ],
+  "relationships": [
+    {"claim_id": "reproduction-claim", "evidence_ids": ["repo-doc"], "relationship": "support"}
+  ],
+  "mutations": ["reproduction_without_run_log"],
+  "expected_blocking_issue_codes": ["REPRODUCTION_RUN_LOG_REQUIRED"],
+  "confirmable": false
+}

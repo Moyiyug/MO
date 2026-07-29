@@ -1,0 +1,13 @@
+{
+  "case_id": "reader-ready-missing-paper-version",
+  "scenario": "missing_paper_version",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "insufficient",
+  "evidence": [{"id": "paper-without-version", "source_type": "paper"}],
+  "claims": [{"id": "pending-conclusion", "label": "pending", "evidence_ids": []}],
+  "relationships": [
+    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap"}
+  ],
+  "confirmable": true
+}

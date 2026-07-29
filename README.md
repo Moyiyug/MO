@@ -65,6 +65,9 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 | `DEMO_MODE=true` | 后端启动时自动写入离线 demo |
 | `SANDBOX_ENABLED=true` | 允许沙箱模块工作，仍需任务权限与审批 |
 | `MO_RUN_AGENT_LIVE_MODEL_TESTS=1` | 显式启用有界 Agent 真实模型测试（默认关闭） |
+| `MO_RUN_LIVE_MODEL_TESTS=1` | 经审批后显式启用读者报告真实模型验收（默认关闭；离线复审不需要） |
+| `REPORT_NARRATIVE_CONCURRENCY` | 读者报告章节叙事的最大并发数，默认 `3` |
+| `REPORT_OUTLINE_MAX_ATTEMPTS` | 大纲候选的最大尝试次数（含有界重试），默认 `2` |
 | `VITE_API_BASE_URL` | 前端请求的后端地址，默认 `http://localhost:8000` |
 
 完整说明见 [`.env.example`](.env.example)。
@@ -117,7 +120,17 @@ npm run dev
 - `/tasks/{task_id}/workflow`：开始执行并查看节点状态；审批暂停点在这里处理。
 - `/tasks/{task_id}/comparison`：查看多仓库对比与权重。
 - `/tasks/{task_id}/report`：生成/查看/确认/导出报告。
+- `/tasks/{task_id}/report?version={version}`：阅读指定版本的学习型文章；旧 schema 1.0 快照继续以兼容视图读取。
+- `/tasks/{task_id}/evidence?reportVersion={version}&section={section}`：从文章进入该版本的证据索引。历史模式只读取精确快照，不混用最新证据。
 - `/history`：打开、重开、删除历史任务；也可加载离线 demo。
+
+### 读者报告与证据
+
+六类版本化 `ResearchArtifact` 是报告的领域真相源；读者文章、Markdown 和旧版报告仅是单向投影，不得把编辑后的正文回写成科研事实。生成流程依次完成研究包、读者大纲、章节证据包、章节叙事、事实落地复审、教学复审、编辑定稿、确定性门禁和版本化持久化。已完成的付费阶段按输入指纹持久化，进程重启或定向再生成时复用，不重复扣费。
+
+五条逻辑模型路由是 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`；它们只在 `model_profiles.json` 映射到配置 profile，业务代码不声明供应商、模型名、地址或密钥。默认测试和夹具复审完全离线；真实模型验收是经审批后的显式 opt-in 补充，两者不能互相替代。
+
+指定版本证据索引接口为 `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index`。它与指定版本报告 GET 都严格零写入，只解析该快照引用的 artifact/evidence，返回稳定的读者编号、来源摘要、support/contradiction/gap 关系和后续版本提示。正文不显示原始 evidence UUID；需要细节时再进入证据页。
 
 ## 配置原则
 

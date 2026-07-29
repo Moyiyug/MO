@@ -1,0 +1,19 @@
+{
+  "case_id": "reader-ready-sufficient-multi-source-evidence",
+  "scenario": "sufficient_multi_source_evidence",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "supported",
+  "evidence": [
+    {"id": "repo-doc", "source_type": "repo_file"},
+    {"id": "paper-result", "source_type": "paper"},
+    {"id": "run-log", "source_type": "run_log"}
+  ],
+  "claims": [
+    {"id": "supported-conclusion", "label": "inference", "evidence_ids": ["repo-doc", "paper-result", "run-log"]}
+  ],
+  "relationships": [
+    {"claim_id": "supported-conclusion", "evidence_ids": ["repo-doc", "paper-result", "run-log"], "relationship": "support"}
+  ],
+  "confirmable": true
+}

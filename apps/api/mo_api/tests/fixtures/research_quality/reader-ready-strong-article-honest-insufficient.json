@@ -1,0 +1,20 @@
+{
+  "case_id": "reader-ready-strong-article-honest-insufficient",
+  "scenario": "strong_article_with_honest_insufficient",
+  "output_language": "zh",
+  "narrative_language": "zh",
+  "conclusion_status": "insufficient",
+  "evidence": [
+    {"id": "repo-doc", "source_type": "repo_file"},
+    {"id": "paper-result", "source_type": "paper"}
+  ],
+  "claims": [
+    {"id": "bounded-finding", "label": "inference", "evidence_ids": ["repo-doc", "paper-result"]},
+    {"id": "pending-conclusion", "label": "pending", "evidence_ids": []}
+  ],
+  "relationships": [
+    {"claim_id": "bounded-finding", "evidence_ids": ["repo-doc", "paper-result"], "relationship": "support"},
+    {"claim_id": "pending-conclusion", "evidence_ids": [], "relationship": "gap"}
+  ],
+  "confirmable": true
+}

@@ -238,7 +238,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
 - report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
 - M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
-- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode；2026-07-11 M14 最终全量默认离线回归为 `456 passed, 2 skipped`，显式批准的 live-model lane 为 `2 passed`。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
 
 ### 6.2 P2 Agent runtime 边界
 
@@ -299,6 +299,16 @@ ReportV3CompatibilityMapper
 - confirm 会按指定 snapshot 重载其精确 artifact 引用并重新运行 deterministic gate，blocked snapshot 保持不可确认。
 - generation error summary 在持久化前脱敏并限制为 1000 字符，避免错误处理本身破坏 `needs_review` durable 状态。
 - M16 才实现 ResearchArtifactsPage、版本/质量/定向再生成 UI；M14 未修改前端路由或创建第二套前端状态。
+
+### 6.4 读者报告工作流与精确证据索引
+
+- `ResearchArtifact`/`ReportSnapshot` 仍是唯一持久化真相源；读者文章、Markdown 与 schema 1.0 兼容报告是单向投影。渲染或编辑不得反向改写 artifact、claim、evidence 或任务状态。
+- durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。
+- 五条逻辑模型路由固定为 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`。路由到具体 profile 的映射只存在于 `apps/api/model_profiles.json`，调用仍统一经过 ModelGateway。
+- `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含有界重试），默认 `2`。通用超时和重试继续使用 `MODEL_CALL_TIMEOUT_SECONDS`、`MODEL_CALL_MAX_RETRIES`。
+- `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index` 只读取指定 snapshot 的精确 artifact/evidence 引用，返回稳定读者编号、来源摘要、claim/section、`support | contradiction | gap` 关系和后续版本提示。它和指定版本 report GET 都不得创建 artifact、snapshot、quality evaluation、operation、feedback 或修改 task。
+- reader validation/quality gate 的稳定关键 code 包括 `RESEARCH_OBJECT_MISMATCH`、`NARRATIVE_SECTION_MISSING`、`NARRATIVE_CLAIM_ANCHOR_INVALID`、`NUMERIC_SOURCE_CONTEXT_MISSING`、`STATIC_EVIDENCE_PRESENTED_AS_RUNTIME`、`PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED`、`CONCLUSION_STATUS_MISMATCH`、`INTERNAL_ID_LEAKED`、`REPORT_LANGUAGE_MISMATCH`、`GROUNDING_CRITICAL_UNRESOLVED`、`NARRATIVE_GENERATION_INCOMPLETE`、`EDITOR_UNAPPROVED_CLAIM`；教学复审另使用 `CORE_TERM_UNEXPLAINED`、`MECHANISM_EXPLANATION_SHALLOW`、`REPEATED_BOILERPLATE` 等非阻塞 code。
+- `MO_RUN_LIVE_MODEL_TESTS=1` 仅在用户批准后启用有界真实模型验收。默认回归、夹具评估和离线复审不联网、不扣费；离线复审与真实调用互补，不能把 mock/fixture 通过描述成真实模型通过。
 
 ## 7. Adapter 规范
 

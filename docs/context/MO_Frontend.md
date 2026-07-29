@@ -172,3 +172,12 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - 生产预览 QA 覆盖 390x844、768x1024、1280x800、1440x900、1600x1000：每个视口均为一个 `main`、一个 normal Canvas、零 body/main 横向溢出，六张素材加载成功，双 CTA 与下一章信号可见。四章滚动依次激活四张章节图；Canvas 像素非空且 350 ms 后变化。
 - `/welcome -> /agent/new -> back/forward -> /tasks` 验证离开后 Canvas 为 0、返回后恢复为 1；Agent/Task API 均返回 200。真实 `prefers-reduced-motion` 浏览器上下文验证 Canvas 为 0、static fallback 为 1、装饰动画为 `none`。
 - 已知限制：固定 `@react-three/fiber`/Three 版本在 normal Canvas 初始化时输出一个上游 `THREE.Clock` deprecation warning；强制 WebGL context failure 的真实浏览器截图未保留，但 error boundary、pending/rejected lazy scene 和 static fallback 有组件/生命周期测试覆盖。
+
+## 12. 读者报告与证据导航
+
+- `/tasks/:taskId/report?version=:version` 以八章学习型文章为主要阅读面；标题区显示研究范围、版本、结论状态与预计阅读时间。质量和确认操作置于正文之后，详细数据不抢占文章主线。
+- 文章证据入口携带 `reportVersion`、`section`，需要时再携带 `evidence`、`claim` 与 `relationship`。`/tasks/:taskId/evidence` 在历史模式只请求该版本的 evidence-index，不得把最新 Evidence API 或最新 claim 关系混入旧报告。
+- 读者可见标签使用 `E01` 等稳定编号与来源标题，不显示原始 evidence/claim UUID；技术详情由显式 disclosure 控制，切换证据时默认收起。
+- schema 1.0 或缺少 reader-ready 字段的快照显示兼容提示并保持可读，但属于 fallback draft，不能确认；完整读者报告可以按 `supported | conditional | insufficient` 展示。诚实且边界清楚的 `insufficient` 可以确认，兼容/不完整叙事不能。
+- Markdown 一律经 `SafeMarkdown` sanitize；正文限制可读行宽并允许长文本换行，桌面使用 sticky 章节导航，移动端使用折叠菜单且不得产生横向溢出。
+- loading/error/empty/fallback 都必须显式呈现；GET 查询不触发生成或迁移写入，生成、定向再生成和确认只走对应 POST。
