@@ -47,6 +47,23 @@ def _context(*, evidence_items: list[EvidenceItem] | None = None) -> ReportConte
     )
 
 
+def _chinese_context(
+    *,
+    evidence_items: list[EvidenceItem] | None = None,
+) -> ReportContext:
+    context = _context(evidence_items=evidence_items)
+    return context.model_copy(
+        update={
+            "task": context.task.model_copy(
+                update={
+                    "goal": "研究 repo-a 的检索机制、方法对比与证据不确定性",
+                    "output_language": OutputLanguage.ZH,
+                }
+            )
+        }
+    )
+
+
 def _outline() -> ReaderReportOutline:
     return ReaderReportOutline(
         title="Teaching repo-a architecture",
@@ -79,6 +96,31 @@ def _outline() -> ReaderReportOutline:
         evidence_gap_summary=[],
         language="en",
     )
+
+
+def _chinese_outline() -> ReaderReportOutline:
+    outline = _outline()
+    outline.title = "repo-a 检索机制教学报告"
+    outline.learning_objectives = ["理解检索增强生成机制"]
+    outline.prerequisite_concepts = ["向量检索"]
+    outline.core_terms = ["检索机制", "方法对比", "证据不确定性"]
+    outline.central_question = "repo-a 的检索机制如何工作，方法差异与局限是什么？"
+    outline.argument_thesis = "现有证据支持对 repo-a 进行有边界的机制解释。"
+    outline.language = "zh"
+    for index, chapter in enumerate(outline.chapter_plans):
+        chapter.purpose = f"第 {index + 1} 章解释 repo-a 检索增强生成的核心机制"
+        chapter.questions = [f"第 {index + 1} 章如何比较方法差异与证据局限？"]
+        chapter.concepts = [
+            "说明检索增强生成的核心工作机制",
+            "方法对比",
+            "证据不确定性",
+        ]
+        chapter.required_ideas = [
+            "解释核心检索机制与处理流程",
+            "对比两种方法的差异与取舍",
+            "说明证据不足带来的不确定性",
+        ]
+    return outline
 
 
 def _artifacts_with_claim(
@@ -193,6 +235,24 @@ def test_shallow_chapter_requires_required_ideas() -> None:
     result = ReaderReportOutlineFinalizer().finalize(outline, _context())
 
     assert "CHAPTER_REQUIRED_IDEA_MISSING" in result.blocking_issue_codes
+
+
+def test_chinese_required_idea_keywords_match_inside_longer_phrases() -> None:
+    result = ReaderReportOutlineFinalizer().finalize(
+        _chinese_outline(),
+        _chinese_context(),
+    )
+
+    assert "CHAPTER_REQUIRED_IDEA_MISSING" not in result.blocking_issue_codes
+
+
+def test_related_chinese_chapter_phrase_covers_learning_objective() -> None:
+    result = ReaderReportOutlineFinalizer().finalize(
+        _chinese_outline(),
+        _chinese_context(),
+    )
+
+    assert "LEARNING_OBJECTIVE_UNCOVERED" not in result.blocking_issue_codes
 
 
 def test_wrong_language_requires_retry() -> None:
@@ -314,6 +374,49 @@ def test_single_evidence_item_can_cover_every_required_topic_term() -> None:
     )
 
     assert "EVIDENCE_TOPIC_UNSUPPORTED" not in result.blocking_issue_codes
+
+
+def test_contiguous_chinese_evidence_phrase_supports_topic() -> None:
+    outline = _chinese_outline()
+    outline.chapter_plans[1].required_evidence_topics = ["文档检索"]
+    evidence = EvidenceItem(
+        id="e-chinese-retrieval",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/retrieval",
+        quote_or_summary="系统通过向量索引完成文档检索并生成答案。",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _chinese_context(evidence_items=[evidence]),
+    )
+
+    assert "EVIDENCE_TOPIC_UNSUPPORTED" not in result.blocking_issue_codes
+
+
+def test_reordered_or_unrelated_chinese_topic_remains_unsupported() -> None:
+    evidence = EvidenceItem(
+        id="e-chinese-vector-index",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/retrieval",
+        quote_or_summary="系统使用向量索引完成文档检索。",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+    for unsupported_topic in ("索引向量", "图像分类"):
+        outline = _chinese_outline()
+        outline.chapter_plans[1].required_evidence_topics = [unsupported_topic]
+
+        result = ReaderReportOutlineFinalizer().finalize(
+            outline,
+            _chinese_context(evidence_items=[evidence]),
+        )
+
+        assert "EVIDENCE_TOPIC_UNSUPPORTED" in result.blocking_issue_codes
 
 
 def test_object_prefix_or_suffix_is_not_a_current_repository_match() -> None:

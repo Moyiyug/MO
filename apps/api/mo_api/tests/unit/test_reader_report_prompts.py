@@ -117,6 +117,11 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
         "Learning objectives must be unique",
         "covered by at least one chapter concept, question, or required idea",
         "Each chapter must have a distinct purpose and combined question set",
+        "standalone `required_ideas` values `机制`, `对比`, and `不确定`",
+        "Copy every `learning_objectives` string verbatim",
+        "Default `required_evidence_topics` to `[]`",
+        "exact contiguous phrase copied from supplied evidence or artifact text",
+        "copy the unsupported topic verbatim into `evidence_gap_summary`",
     )
     for contract in required_contracts:
         assert contract in outline

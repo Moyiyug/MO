@@ -16,6 +16,7 @@ from .report_context import ReportContext
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+", re.IGNORECASE)
+_CJK_SEQUENCE_RE = re.compile(r"^[\u4e00-\u9fff]+$")
 _QUALIFIED_IDENTIFIER_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?![A-Za-z0-9_.-])"
 )
@@ -54,11 +55,21 @@ class OutlineFinalizationResult(BaseModel):
 
 
 def _tokens(value: str) -> set[str]:
-    return {
-        token.lower()
-        for token in _TOKEN_RE.findall(value)
-        if token.lower() not in _STOP_TOKENS and (len(token) > 1 or "\u4e00" <= token <= "\u9fff")
-    }
+    terms: set[str] = set()
+    for token in _TOKEN_RE.findall(value):
+        if _CJK_SEQUENCE_RE.fullmatch(token):
+            if len(token) == 1:
+                terms.add(token)
+            else:
+                terms.update(
+                    token[index : index + 2]
+                    for index in range(len(token) - 1)
+                )
+            continue
+        normalized = token.lower()
+        if normalized not in _STOP_TOKENS:
+            terms.add(normalized)
+    return terms
 
 
 def _compact(value: str) -> str:
@@ -194,8 +205,17 @@ class ReaderReportOutlineFinalizer:
 
     @staticmethod
     def _has_required_ideas(required_ideas: list[str]) -> bool:
-        terms = _tokens(" ".join(required_ideas))
-        return all(terms & group for group in _IDEA_GROUPS.values())
+        text = " ".join(required_ideas)
+        terms = _tokens(text)
+        return all(
+            any(
+                keyword in text
+                if _CJK_SEQUENCE_RE.fullmatch(keyword)
+                else keyword in terms
+                for keyword in group
+            )
+            for group in _IDEA_GROUPS.values()
+        )
 
     @staticmethod
     def _topic_support_term_sets(
