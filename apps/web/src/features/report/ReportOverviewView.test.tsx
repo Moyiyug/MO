@@ -5,11 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   useConfirmReportSnapshot,
+  useReportEvidenceIndex,
   useReportQuality,
   useReportVersion,
   useReportVersions,
 } from '@/api/reportV3'
 import {
+  CANONICAL_REPORT_SECTION_KEYS,
   QUALITY_DIMENSIONS,
   type ReportQualityEvaluation,
   type ReportSnapshot,
@@ -22,6 +24,7 @@ vi.mock('@/api/reportV3', async (importOriginal) => {
   return {
     ...actual,
     useConfirmReportSnapshot: vi.fn(),
+    useReportEvidenceIndex: vi.fn(),
     useReportQuality: vi.fn(),
     useReportVersion: vi.fn(),
     useReportVersions: vi.fn(),
@@ -40,6 +43,25 @@ function snapshot(version: number): ReportSnapshot {
     status: version === 2 ? 'blocked' : 'draft', quality_evaluation_id: version === 2 ? 'quality-2' : 'quality-1',
     provenance: { renderer_name: 'renderer', renderer_version: '1', source_fingerprint: 'safe', generation_reason: 'workflow', model_profile_id: null },
     created_at: '2026-07-14T01:00:00Z', confirmed_at: null, supersedes_id: version > 1 ? `snapshot-${version - 1}` : null,
+  }
+}
+
+function completeReaderSnapshot(version: number): ReportSnapshot {
+  return {
+    ...snapshot(version),
+    reader_ready: true,
+    narrative_workflow_version: 'reader-v1',
+    conclusion_status: 'supported',
+    reading_time_minutes: 8,
+    sections: CANONICAL_REPORT_SECTION_KEYS.map((key, index) => ({
+      key,
+      title: `Reader section ${index + 1}`,
+      markdown: `Reader content ${index + 1}`,
+      primary_artifact_type: 'decision_memo',
+      claims: [],
+      evidence_ids: [],
+      warnings: [],
+    })),
   }
 }
 
@@ -66,6 +88,7 @@ describe('ReportOverviewView', () => {
     ], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
     vi.mocked(useReportVersion).mockImplementation((_taskId, version) => ({ data: snapshot(version ?? 2), isLoading: false, isError: false, error: null, refetch: vi.fn() }) as never)
     vi.mocked(useReportQuality).mockReturnValue({ data: evaluation, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: { items: [] }, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
     vi.mocked(useConfirmReportSnapshot).mockReturnValue({ mutateAsync: confirm, isPending: false } as never)
   })
 
@@ -73,29 +96,23 @@ describe('ReportOverviewView', () => {
     const { container } = render(<MemoryRouter initialEntries={['/tasks/task-1/report']}><ReportOverviewView taskId="task-1" /><LocationProbe /></MemoryRouter>)
 
     expect(container.querySelector('.mo-report-workspace')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '报告审阅' }).closest('header')).toHaveClass(
-      'mo-workbench-header',
+    expect(screen.getByRole('heading', { name: '研究报告' }).closest('header')).toHaveClass(
+      'mo-report-article-header',
     )
-    expect(screen.getByRole('heading', { name: '报告审阅' }).closest('header')).toHaveAttribute(
+    expect(screen.getByRole('heading', { name: '研究报告' }).closest('header')).toHaveAttribute(
       'data-atlas-code',
       'R-06',
     )
     expect(screen.getByRole('navigation', { name: '报告章节' })).toHaveClass(
       'mo-report-section-index',
     )
-    expect(screen.getByRole('heading', { name: '结论预览' }).closest('section')).toHaveClass(
-      'mo-report-preview',
-    )
     expect(screen.getByRole('combobox', { name: '选择报告版本' })).toHaveDisplayValue(
       '版本 2 · 受阻',
     )
     expect(screen.getByText('受阻')).toBeInTheDocument()
-    expect(screen.getByText('当前版本 2')).toBeInTheDocument()
-    expect(screen.getByText('Pending recommendation remains visible.')).toBeInTheDocument()
-    expect(screen.getByText('Paper version unclear.')).toBeInTheDocument()
     expect(screen.getByText('Evidence-backed conclusion.')).toBeInTheDocument()
     expect(document.querySelector('script')).toBeNull()
-    expect(screen.getByRole('link', { name: /结论/ })).toHaveAttribute('href', '/tasks/task-1/report/conclusion?version=2')
+    expect(screen.getByRole('link', { name: '01结论' })).toHaveAttribute('href', '#report-section-conclusion')
     expect(screen.getByRole('button', { name: '确认报告版本 2' })).toBeDisabled()
   })
 
@@ -113,7 +130,7 @@ describe('ReportOverviewView', () => {
   it('confirms the exact selected snapshot only when its matching quality gate passes', async () => {
     confirm.mockResolvedValue({ task_id: 'task-1', status: 'DONE' })
     vi.mocked(useReportVersion).mockImplementation((_taskId, version) => ({
-      data: { ...snapshot(version ?? 2), status: 'draft' },
+      data: { ...completeReaderSnapshot(version ?? 2), status: 'draft' },
       isLoading: false,
       isError: false,
       error: null,
@@ -134,5 +151,79 @@ describe('ReportOverviewView', () => {
       taskId: 'task-1',
       snapshotVersion: 2,
     }))
+  })
+
+  it('renders every canonical section as a reader-ready article with versioned evidence links', () => {
+    const readerSnapshot: ReportSnapshot = {
+      ...snapshot(2),
+      reader_ready: true,
+      conclusion_status: 'insufficient',
+      reading_time_minutes: 12,
+      output_language: 'zh',
+      sections: CANONICAL_REPORT_SECTION_KEYS.map((key, index) => ({
+        key,
+        title: `Section ${index + 1}`,
+        markdown: `Reader content ${index + 1}`,
+        primary_artifact_type: 'decision_memo',
+        claims: [{
+          id: `claim-${index + 1}`,
+          claim: `Claim ${index + 1}`,
+          label: 'inference',
+          confidence: 0.8,
+          evidence_ids: [`ev-${index + 1}`],
+          requires_user_review: false,
+        }],
+        evidence_ids: [`ev-${index + 1}`],
+        warnings: index === 0 ? ['需要补充直接实验或权威来源。'] : [],
+      })),
+    }
+    vi.mocked(useReportVersion).mockReturnValue({ data: readerSnapshot, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+
+    render(<MemoryRouter initialEntries={['/tasks/task-1/report?version=2']}><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+
+    expect(screen.queryByRole('heading', { name: '结论预览' })).not.toBeInTheDocument()
+    expect(screen.getByRole('article', { name: '研究报告正文' })).toBeInTheDocument()
+    expect(screen.getByText('预计阅读 12 分钟')).toBeInTheDocument()
+    expect(screen.getByText(/研究范围：研究全景/)).toBeInTheDocument()
+    expect(screen.getByText('证据不足，暂不能形成最终结论')).toBeInTheDocument()
+    expect(screen.getByText('需要补充直接实验或权威来源。')).toBeInTheDocument()
+    for (let index = 1; index <= 8; index += 1) {
+      expect(screen.getByRole('heading', { name: `Section ${index}` })).toBeInTheDocument()
+    }
+    expect(screen.getAllByRole('link', { name: '查看本节证据 1' }).some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-1&claim=claim-1&relationship=support')).toBe(true)
+    expect(screen.queryByText('ev-1')).not.toBeInTheDocument()
+    expect(screen.queryByText('Claim 1')).not.toBeInTheDocument()
+  })
+
+  it('keeps legacy snapshots readable and disables final confirmation for incomplete narratives', () => {
+    vi.mocked(useReportVersion).mockReturnValue({
+      data: { ...snapshot(2), reader_ready: false, narrative_workflow_version: null },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+
+    expect(screen.getByText('这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。')).toBeInTheDocument()
+    expect(screen.getByText('该报告叙事不完整，不能作为最终确认版本。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认报告版本 2' })).toBeDisabled()
+  })
+
+  it('renders loading, error, and empty report states without falling back to a stale article', async () => {
+    vi.mocked(useReportVersions).mockReturnValue({ data: undefined, isLoading: true, isError: false, error: null, refetch: vi.fn() } as never)
+    const loading = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByText('正在准备页面')).toBeInTheDocument()
+    loading.unmount()
+
+    const refetch = vi.fn()
+    vi.mocked(useReportVersions).mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('无法读取报告'), refetch } as never)
+    const error = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByText('加载失败')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(refetch).toHaveBeenCalled()
+    error.unmount()
+
+    vi.mocked(useReportVersions).mockReturnValue({ data: [], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByText('报告尚未生成')).toBeInTheDocument()
   })
 })

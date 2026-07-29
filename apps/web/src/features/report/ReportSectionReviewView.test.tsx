@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useEvidence } from '@/api/evidence'
 import {
+  useReportEvidenceIndex,
   useRegenerateReportSection,
   useReportVersion,
   useReportVersions,
@@ -13,13 +13,9 @@ import { createIdempotencyKey } from '@/lib/idempotencyKey'
 import type { ReportSnapshot } from '@/types'
 import { TaskReportSectionRoute } from '@/app/routes/TaskReportSectionRoute'
 
-vi.mock('@/api/evidence', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/api/evidence')>()
-  return { ...actual, useEvidence: vi.fn() }
-})
 vi.mock('@/api/reportV3', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/reportV3')>()
-  return { ...actual, useRegenerateReportSection: vi.fn(), useReportVersion: vi.fn(), useReportVersions: vi.fn() }
+  return { ...actual, useRegenerateReportSection: vi.fn(), useReportEvidenceIndex: vi.fn(), useReportVersion: vi.fn(), useReportVersions: vi.fn() }
 })
 vi.mock('@/lib/idempotencyKey', () => ({ createIdempotencyKey: vi.fn(() => 'section:gaps:uuid-1') }))
 
@@ -62,7 +58,7 @@ describe('ReportSectionReviewView', () => {
       { id: 'snapshot-1', task_id: 'task-1', version: 1, status: 'draft', aggregate_score: 75, created_at: '2026-07-14T00:00:00Z' },
     ], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
     vi.mocked(useReportVersion).mockImplementation((_taskId, version) => ({ data: snapshot(version ?? 2), isLoading: false, isError: false, error: null, refetch: vi.fn() }) as never)
-    vi.mocked(useEvidence).mockReturnValue({ data: [], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: { items: [] }, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
     vi.mocked(useRegenerateReportSection).mockReturnValue({ mutateAsync: regenerate, isPending: false } as never)
   })
 
@@ -74,11 +70,9 @@ describe('ReportSectionReviewView', () => {
     expect(document.querySelector('script')).toBeNull()
     expect(screen.getByText('A contradiction remains open.')).toBeInTheDocument()
     expect(screen.getByLabelText('论断标签：待确认')).toBeInTheDocument()
-    const evidenceLinks = screen.getAllByRole('link', { name: 'ev-2' })
-    expect(evidenceLinks).not.toHaveLength(0)
-    for (const link of evidenceLinks) {
-      expect(link).toHaveAttribute('href', '/tasks/task-1/evidence?evidence=ev-2')
-    }
+    const evidenceLinks = screen.getAllByRole('link', { name: '查看本节证据 1' })
+    expect(evidenceLinks.some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=gaps_and_contradictions&evidence=ev-2&claim=claim-gap&relationship=support')).toBe(true)
+    expect(screen.queryByText('ev-2')).not.toBeInTheDocument()
     expect(screen.queryByText('Conclusion content.')).not.toBeInTheDocument()
   })
 
@@ -101,12 +95,13 @@ describe('ReportSectionReviewView', () => {
     await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
     const dialog = screen.getByRole('dialog', { name: '定向再生成缺口与矛盾' })
     expect(within(dialog).getByText(/创建新报告版本/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '准确性' }))
     await userEvent.type(within(dialog).getByRole('textbox', { name: '本节反馈' }), '补充矛盾来源与处理建议。')
     await userEvent.click(within(dialog).getByRole('button', { name: '创建新版本' }))
 
     await waitFor(() => expect(regenerate).toHaveBeenCalledWith({
       taskId: 'task-1', sectionKey: 'gaps_and_contradictions',
-      payload: { base_version: 2, feedback: '补充矛盾来源与处理建议。', idempotency_key: 'section:gaps:uuid-1' },
+      payload: { base_version: 2, feedback: '补充矛盾来源与处理建议。', feedback_category: 'accuracy', idempotency_key: 'section:gaps:uuid-1' },
     }))
     expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/tasks/task-1/report/gaps_and_contradictions?version=3'))

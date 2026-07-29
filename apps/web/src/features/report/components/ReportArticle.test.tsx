@@ -1,0 +1,58 @@
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, expect, it } from 'vitest'
+
+import { CANONICAL_REPORT_SECTION_KEYS, type ReportConclusionStatus, type ReportSnapshot } from '@/types'
+import styles from '@/index.css?raw'
+
+import { ReportArticle } from './ReportArticle'
+import { ReportArticleHeader } from './ReportArticleHeader'
+
+function report(status: ReportConclusionStatus): ReportSnapshot {
+  return {
+    id: 'snapshot-7', task_id: 'task-1', version: 7, schema_version: '1.0', report_template: 'method_selection', artifact_references: [],
+    sections: CANONICAL_REPORT_SECTION_KEYS.map((key, index) => ({
+      key, title: `章节 ${index + 1}`, markdown: index === 0 ? '<script>unsafe()</script>\n\n安全的正文。' : `正文 ${index + 1}`,
+      primary_artifact_type: 'decision_memo', evidence_ids: index === 0 ? ['evidence-secret-id'] : [], warnings: [],
+      claims: index === 0 ? [{ id: 'claim-secret-id', claim: '结构化论断不应重复到正文。', label: 'inference', confidence: 0.8, evidence_ids: ['evidence-secret-id'], requires_user_review: false }] : [],
+    })),
+    markdown: '', pending_warnings: ['缺少直接实验。'], dependency_warnings: [], status: 'draft', quality_evaluation_id: null,
+    provenance: { renderer_name: 'renderer', renderer_version: '1', source_fingerprint: 'safe', generation_reason: 'workflow', model_profile_id: null },
+    created_at: '2026-07-29T00:00:00Z', confirmed_at: null, supersedes_id: null, reader_ready: true, narrative_workflow_version: 'reader-v1', conclusion_status: status, reading_time_minutes: 9, output_language: 'zh',
+  }
+}
+
+describe('ReportArticle', () => {
+  it('renders canonical narrative safely and uses reader-friendly exact evidence links', () => {
+    const snapshot = report('insufficient')
+    const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{
+      reader_ref: 'E01', evidence_id: 'evidence-secret-id', source_title: '原始实验论文', source_type: 'paper', source_uri: 'https://example.com', locator: null, strength: 'strong', relationship: 'gap', excerpt: '', captured_at: '', affected_section_keys: ['conclusion'], affected_claim_ids: ['claim-secret-id'], artifact_references: [], artifact_provenance: [], also_used_in_report_versions: [],
+    }]} /></MemoryRouter>)
+
+    expect(container.querySelector('.mo-report-article')).toHaveClass('mo-report-article')
+    expect(screen.getByText('安全的正文。')).toBeInTheDocument()
+    expect(document.querySelector('script')).toBeNull()
+    expect(screen.queryByText('结构化论断不应重复到正文。')).not.toBeInTheDocument()
+    expect(screen.queryByText('evidence-secret-id')).not.toBeInTheDocument()
+    expect(screen.queryByText('claim-secret-id')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '证据 E01 · 原始实验论文' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=conclusion&evidence=evidence-secret-id&claim=claim-secret-id&relationship=gap')
+    expect(screen.getByText('为什么目前不能下最终结论')).toBeInTheDocument()
+    expect(screen.getByText('缺少直接实验。')).toBeInTheDocument()
+    expect(styles).toContain('.mo-report-article {')
+    expect(styles).toContain('max-width: 46rem;')
+    expect(styles).toContain('overflow-wrap: anywhere;')
+  })
+
+  it.each([
+    ['supported', '结论有充分支持'],
+    ['conditional', '结论需附条件理解'],
+    ['insufficient', '证据不足，暂不能形成最终结论'],
+  ] as const)('explains the %s conclusion status in reader language', (status, copy) => {
+    const snapshot = report(status)
+    render(<ReportArticleHeader snapshot={snapshot} sectionCount={8} />)
+
+    expect(screen.getByText(copy)).toBeInTheDocument()
+    expect(screen.getByText(/研究范围：方法选择/)).toBeInTheDocument()
+    expect(screen.getByText('预计阅读 9 分钟')).toBeInTheDocument()
+  })
+})

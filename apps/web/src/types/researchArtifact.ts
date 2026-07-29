@@ -289,5 +289,6 @@ export interface ArtifactVersionDiffResponse {
 export interface RegenerateArtifactRequest {
   base_version: number
   feedback: string
+  feedback_category?: 'depth' | 'accuracy' | 'structure' | 'examples' | 'repetition' | 'evidence_boundary'
   idempotency_key: string
 }

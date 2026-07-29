@@ -611,6 +611,121 @@
     color: var(--mo-blueprint-blue);
   }
 
+  .mo-report-reader-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 15rem) minmax(0, 46rem);
+    justify-content: center;
+    gap: clamp(1.5rem, 4vw, 4rem);
+    min-width: 0;
+  }
+
+  .mo-report-reader-nav {
+    min-width: 0;
+  }
+
+  .mo-report-reader-version {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 1rem;
+  }
+
+  .mo-report-article-header {
+    min-width: 0;
+    padding: clamp(1.25rem, 3vw, 2.25rem);
+    border-top: 2px solid var(--mo-blueprint-blue);
+    background: var(--mo-paper-strong);
+  }
+
+  .mo-report-reading-time {
+    flex: none;
+    padding: 0.45rem 0.65rem;
+    color: var(--mo-blueprint-blue);
+    border: 1px solid var(--mo-blueprint-blue);
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  .mo-report-conclusion-status,
+  .mo-report-compatibility,
+  .mo-report-incomplete,
+  .mo-report-insufficient,
+  .mo-report-section-warning {
+    margin-top: 1rem;
+    padding: 0.9rem 1rem;
+    border-left: 0.25rem solid var(--mo-blueprint-blue);
+    background: color-mix(in oklch, var(--mo-blue-faint) 42%, white);
+    font-size: 0.9rem;
+    line-height: 1.65;
+  }
+
+  .mo-report-conclusion-status p { margin: 0.3rem 0 0; }
+  .mo-report-conclusion-status--green { border-color: #20744a; background: #edf9f1; }
+  .mo-report-conclusion-status--amber,
+  .mo-report-incomplete { border-color: #b76d00; background: #fff8e8; }
+  .mo-report-conclusion-status--red,
+  .mo-report-insufficient { border-color: #b42318; background: #fff1f0; }
+
+  .mo-report-article {
+    min-width: 0;
+    max-width: 46rem;
+    margin-top: 1.5rem;
+  }
+
+  .mo-report-article-section {
+    min-width: 0;
+    padding: clamp(1.5rem, 4vw, 3rem) 0;
+    border-bottom: 1px solid var(--mo-line);
+    scroll-margin-top: 6rem;
+  }
+
+  .mo-report-article-section > h2 {
+    margin: 0.35rem 0 1rem;
+    font-size: clamp(1.4rem, 3vw, 1.8rem);
+    line-height: 1.25;
+  }
+
+  .mo-report-chapter-number {
+    margin: 0;
+    color: var(--mo-blueprint-blue);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+
+  .mo-report-article-markdown,
+  .mo-report-article-markdown * {
+    overflow-wrap: anywhere;
+  }
+
+  .mo-report-evidence-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+
+  .mo-report-evidence-link {
+    max-width: 100%;
+    padding: 0.3rem 0.5rem;
+    color: var(--mo-blueprint-blue);
+    border: 1px solid color-mix(in oklch, var(--mo-blueprint-blue) 35%, white);
+    background: var(--mo-blue-faint);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+  }
+
+  .mo-report-evidence-link:hover,
+  .mo-report-evidence-link:focus-visible { text-decoration: underline; }
+
+  .mo-report-reader-controls { margin-top: 2.5rem; }
+  .mo-report-section-mobile { display: none; }
+
+  @media (min-width: 1024px) {
+    .mo-report-reader-nav { position: sticky; top: 6rem; align-self: start; }
+  }
+
   @media (min-width: 1024px) {
     .mo-task-stage-rail {
       position: sticky;
@@ -623,6 +738,14 @@
     .mo-task-workspace {
       background: var(--mo-paper);
     }
+
+    .mo-report-reader-layout { display: block; }
+    .mo-report-reader-nav { margin-bottom: 1rem; }
+    .mo-report-section-desktop { display: none; }
+    .mo-report-section-mobile { display: block; padding: 0.75rem 1rem; }
+    .mo-report-section-mobile summary { cursor: pointer; }
+    .mo-report-section-mobile ol { margin-top: 0.75rem; }
+    .mo-report-section-mobile a { display: block; padding: 0.45rem 0; }
 
     .mo-task-stage-list {
       padding: 0.45rem 1.25rem 0.7rem 0.25rem;
@@ -685,6 +808,9 @@
     .mo-report-preview {
       box-shadow: 0.35rem 0.35rem 0 color-mix(in oklch, var(--mo-blueprint-blue) 7%, transparent);
     }
+
+    .mo-report-reader-version { justify-content: flex-start; }
+    .mo-report-article-header { padding: 1.1rem; }
   }
 
   .mo-blueprint-panel {
