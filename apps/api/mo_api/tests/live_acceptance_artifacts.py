@@ -77,12 +77,26 @@ _SECRET_ENV_NAMES = (
 _FAILURE_CODES = {
     "MODEL_CONFIG",
     "MODEL_CALL",
+    "MODEL_TIMEOUT",
+    "MODEL_RATE_LIMIT",
+    "MODEL_CONNECTION",
+    "MODEL_REQUEST",
+    "MODEL_PROVIDER",
     "JSON_SYNTAX",
     "JSON_DUPLICATE_KEYS",
     "SCHEMA_VALIDATION",
     "OUTLINE_FINALIZATION",
     "STAGE_CONTRACT",
     "UNKNOWN_SAFE",
+}
+
+_MODEL_FAILURE_CODES = {
+    "timeout": "MODEL_TIMEOUT",
+    "rate_limit": "MODEL_RATE_LIMIT",
+    "connection": "MODEL_CONNECTION",
+    "request": "MODEL_REQUEST",
+    "provider": "MODEL_PROVIDER",
+    "unknown": "MODEL_CALL",
 }
 
 _OUTLINE_FINALIZATION_CODES = {
@@ -143,6 +157,14 @@ def classify_live_failure(exc: Exception) -> str:
 
     name = type(exc).__name__
     message = str(exc).casefold()
+    failure_kind = getattr(exc, "kind", None) or getattr(
+        exc, "model_failure_kind", None
+    )
+    failure_kind_value = getattr(failure_kind, "value", failure_kind)
+    if isinstance(failure_kind_value, str):
+        failure_code = _MODEL_FAILURE_CODES.get(failure_kind_value)
+        if failure_code is not None:
+            return failure_code
     if name == "ModelConfigError":
         return "MODEL_CONFIG"
     if name == "ModelCallError":

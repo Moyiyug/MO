@@ -115,6 +115,11 @@ def test_outline_prompt_schema_example_has_all_chapters_and_exact_required_field
     )
     assert "Every top-level field and every chapter field is required" in outline
     assert "Never use null for a list field" in outline
+    assert (
+        "`planned_examples` must always be a JSON array of plain strings"
+        in outline
+    )
+    assert '"planned_examples":["用一个受证据约束的例子解释本章概念"]' in outline
 
 
 def test_outline_prompt_declares_deterministic_finalization_constraints() -> None:

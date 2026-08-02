@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from enum import StrEnum
 from functools import lru_cache
 from typing import Any
 
@@ -21,8 +22,59 @@ from .profiles import ModelConfigError, ProfileStore, get_profile_store
 logger = logging.getLogger("mo_api.model_gateway")
 
 
+class ModelCallFailureKind(StrEnum):
+    """Safe provider-failure taxonomy; never includes provider payload text."""
+
+    TIMEOUT = "timeout"
+    RATE_LIMIT = "rate_limit"
+    CONNECTION = "connection"
+    REQUEST = "request"
+    PROVIDER = "provider"
+    UNKNOWN = "unknown"
+
+
 class ModelCallError(Exception):
     """模型调用失败（脱敏，不含 key/堆栈）。"""
+
+    def __init__(
+        self,
+        summary: str,
+        *,
+        kind: ModelCallFailureKind = ModelCallFailureKind.UNKNOWN,
+    ) -> None:
+        super().__init__(summary)
+        self.kind = kind
+
+
+def _safe_provider_failure_kind(exc: Exception) -> ModelCallFailureKind:
+    """Classify by exception type only, never by sensitive exception text."""
+
+    if isinstance(exc, TimeoutError):
+        return ModelCallFailureKind.TIMEOUT
+    name = type(exc).__name__.casefold().replace("_", "")
+    if "ratelimit" in name:
+        return ModelCallFailureKind.RATE_LIMIT
+    if "timeout" in name:
+        return ModelCallFailureKind.TIMEOUT
+    if "connection" in name:
+        return ModelCallFailureKind.CONNECTION
+    if any(
+        marker in name
+        for marker in (
+            "authentication",
+            "badrequest",
+            "invalidrequest",
+            "notfound",
+            "permission",
+        )
+    ):
+        return ModelCallFailureKind.REQUEST
+    if any(
+        marker in name
+        for marker in ("serviceunavailable", "internalserver", "apierror", "servererror")
+    ):
+        return ModelCallFailureKind.PROVIDER
+    return ModelCallFailureKind.UNKNOWN
 
 
 _CAPABILITY_CHECKS: list[tuple[str, str]] = [
@@ -186,6 +238,7 @@ class ModelGateway:
 
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
         retry_count = self.max_retries if retry_ambiguous else 0
+        last_failure_kind = ModelCallFailureKind.UNKNOWN
         for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
@@ -212,7 +265,10 @@ class ModelGateway:
                 return content or ""
             except asyncio.CancelledError:
                 raise
+            except ModelCallError:
+                raise
             except Exception as exc:
+                last_failure_kind = _safe_provider_failure_kind(exc)
                 # 认证/参数/资源不存在等永久性错误不重试，直接抛出
                 try:
                     from litellm.exceptions import (
@@ -228,7 +284,8 @@ class ModelGateway:
                     (AuthenticationError, BadRequestError, InvalidRequestError, NotFoundError),
                 ):
                     raise ModelCallError(
-                        f"model call failed for profile {profile.id}: request unsuccessful"
+                        f"model call failed for profile {profile.id}: request unsuccessful",
+                        kind=ModelCallFailureKind.REQUEST,
                     ) from None
                 logger.warning(
                     "model call attempt %s failed for profile %s",
@@ -239,7 +296,8 @@ class ModelGateway:
                     await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(
-            f"model call failed for profile {profile.id}: request unsuccessful"
+            f"model call failed for profile {profile.id}: request unsuccessful",
+            kind=last_failure_kind,
         ) from None
 
     async def complete_with_tools(
@@ -270,6 +328,7 @@ class ModelGateway:
         provider_tools = [tool.to_provider_schema() for tool in tools]
 
         retry_count = self.max_retries if retry_ambiguous else 0
+        last_failure_kind = ModelCallFailureKind.UNKNOWN
         for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
@@ -297,6 +356,7 @@ class ModelGateway:
             except ModelCallError:
                 raise
             except Exception as exc:
+                last_failure_kind = _safe_provider_failure_kind(exc)
                 try:
                     from litellm.exceptions import (
                         AuthenticationError,
@@ -311,7 +371,8 @@ class ModelGateway:
                     (AuthenticationError, BadRequestError, InvalidRequestError, NotFoundError),
                 ):
                     raise ModelCallError(
-                        f"model call failed for profile {profile.id}: request unsuccessful"
+                        f"model call failed for profile {profile.id}: request unsuccessful",
+                        kind=ModelCallFailureKind.REQUEST,
                     ) from None
                 logger.warning(
                     "tool model call attempt %s failed for profile %s",
@@ -322,7 +383,8 @@ class ModelGateway:
                     await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(
-            f"model call failed for profile {profile.id}: request unsuccessful"
+            f"model call failed for profile {profile.id}: request unsuccessful",
+            kind=last_failure_kind,
         ) from None
 
     @staticmethod

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from mo_api.adapters.model_gateway.gateway import ModelCallError
+from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelCallFailureKind
 from mo_api.adapters.model_gateway.profiles import ModelConfigError
 from mo_api.services.reader_report_llm import ReaderReportStageError
 from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
@@ -184,6 +184,22 @@ def test_task_flow_artifacts_reject_profile_ids_and_extra_fields(tmp_path) -> No
     [
         (ModelConfigError("api_key=top-secret"), "MODEL_CONFIG"),
         (ModelCallError("provider response top-secret"), "MODEL_CALL"),
+        (
+            ModelCallError(
+                "provider response top-secret",
+                kind=ModelCallFailureKind.TIMEOUT,
+            ),
+            "MODEL_TIMEOUT",
+        ),
+        (
+            ReaderReportStageError.from_model_call(
+                ModelCallError(
+                    "provider response top-secret",
+                    kind=ModelCallFailureKind.RATE_LIMIT,
+                )
+            ),
+            "MODEL_RATE_LIMIT",
+        ),
         (ReaderReportStageError("Reader-report model call failed; retry"), "MODEL_CALL"),
         (ReaderReportPipelineError("Reader-report ModelGateway call failed"), "MODEL_CALL"),
         (RuntimeError("Reader-report model call failed; api_key=top-secret"), "MODEL_CALL"),

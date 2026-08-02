@@ -53,6 +53,7 @@ from .reader_report_llm import (
     ReaderReportOutlinePlanner,
     ReaderReportPedagogyReviewer,
     ReaderReportSectionWriter,
+    ReaderReportStageError,
 )
 from .reader_report_outline import ReaderReportOutlineFinalizer
 from .reader_report_prompts import ReaderReportPromptLoader
@@ -183,12 +184,14 @@ class DefaultReaderReportStages:
         )
         draft = result.completed.get(packet.section_key)
         if draft is None:
-            raise ReaderReportPipelineError(
+            failure = ReaderReportStageError(
                 result.failed.get(
                     packet.section_key,
                     "Reader-ready required section generation failed",
                 )
             )
+            failure.model_failure_kind = result.failure_kinds.get(packet.section_key)
+            raise failure
         return draft
 
     async def review_grounding(self, payload):

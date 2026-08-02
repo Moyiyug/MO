@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelCallFailureKind
 from mo_api.adapters.model_gateway.profiles import ModelConfigError
 from mo_api.models.model import ModelCapability, ModelProfile
 from mo_api.models.reader_report import (
@@ -122,6 +123,56 @@ class AsyncFakeGateway:
             return await response if inspect.isawaitable(response) else response
         finally:
             self.in_flight -= 1
+
+
+@pytest.mark.asyncio
+async def test_stage_error_preserves_safe_model_failure_kind(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    def timeout_response(*_args):
+        raise ModelCallError(
+            "sanitized provider failure",
+            kind=ModelCallFailureKind.TIMEOUT,
+        )
+
+    gateway = AsyncFakeGateway(timeout_response)
+
+    with pytest.raises(ReaderReportStageError) as captured:
+        await ReaderReportOutlinePlanner(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    assert captured.value.model_failure_kind is ModelCallFailureKind.TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_section_batch_and_pipeline_preserve_safe_model_failure_kind(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    def timeout_response(*_args):
+        raise ModelCallError(
+            "sanitized provider failure",
+            kind=ModelCallFailureKind.TIMEOUT,
+        )
+
+    gateway = AsyncFakeGateway(timeout_response)
+    writer = ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    )
+    packet = packets["conclusion"]
+
+    batch = await writer.write_all(outline, {"conclusion": packet})
+
+    assert batch.failure_kinds["conclusion"] is ModelCallFailureKind.TIMEOUT
+
+    stages = DefaultReaderReportStages(gateway)
+    with pytest.raises(ReaderReportStageError) as captured:
+        await stages.write_section(outline, packet)
+
+    assert captured.value.model_failure_kind is ModelCallFailureKind.TIMEOUT
 
 
 @pytest.fixture

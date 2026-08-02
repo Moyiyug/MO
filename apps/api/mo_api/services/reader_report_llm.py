@@ -9,9 +9,13 @@ import json
 import re
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from ..adapters.model_gateway.gateway import ModelGateway
+from ..adapters.model_gateway.gateway import (
+    ModelCallError,
+    ModelCallFailureKind,
+    ModelGateway,
+)
 from ..adapters.model_gateway.profiles import ModelConfigError
 from ..models.model import ModelProfile
 from ..models.reader_report import (
@@ -74,6 +78,16 @@ class ReaderReportStageError(RuntimeError):
     def __init__(self, summary: str) -> None:
         super().__init__(sanitize_generation_error_summary(summary))
         self.schema_validation_errors: tuple[dict[str, object], ...] = ()
+        self.model_failure_kind: ModelCallFailureKind | None = None
+
+    @classmethod
+    def from_model_call(cls, exc: ModelCallError) -> "ReaderReportStageError":
+        error = cls(
+            "Reader-report model call failed; retry the stage or check model "
+            "availability."
+        )
+        error.model_failure_kind = exc.kind
+        return error
 
     @classmethod
     def from_validation_error(
@@ -103,6 +117,9 @@ class _DuplicateJsonKeyError(ValueError):
 class SectionWriteBatchResult(BaseModel):
     completed: dict[CanonicalSectionKey, NarrativeSectionDraft]
     failed: dict[CanonicalSectionKey, str]
+    failure_kinds: dict[CanonicalSectionKey, ModelCallFailureKind] = Field(
+        default_factory=dict
+    )
 
     @model_validator(mode="after")
     def _canonical_key_order(self) -> "SectionWriteBatchResult":
@@ -113,6 +130,11 @@ class SectionWriteBatchResult(BaseModel):
         }
         self.failed = {
             key: self.failed[key] for key in CANONICAL_SECTION_KEYS if key in self.failed
+        }
+        self.failure_kinds = {
+            key: self.failure_kinds[key]
+            for key in CANONICAL_SECTION_KEYS
+            if key in self.failure_kinds
         }
         return self
 
@@ -357,6 +379,8 @@ class _ReaderReportStageClient:
             )
         except ModelConfigError:
             raise ModelConfigError(_CONFIG_CALL_ERROR) from None
+        except ModelCallError as exc:
+            raise ReaderReportStageError.from_model_call(exc) from None
         except Exception:
             raise ReaderReportStageError(
                 "Reader-report model call failed; retry the stage or check model "
@@ -414,6 +438,8 @@ class _ReaderReportStageClient:
             )
         except ModelConfigError:
             raise ModelConfigError(_CONFIG_CALL_ERROR) from None
+        except ModelCallError as exc:
+            raise ReaderReportStageError.from_model_call(exc) from None
         except Exception:
             raise ReaderReportStageError(
                 "Reader-report JSON syntax repair failed; retry the stage."
@@ -486,7 +512,12 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         async def write_one(
             key: CanonicalSectionKey,
             packet: SectionEvidencePacket,
-        ) -> tuple[CanonicalSectionKey, NarrativeSectionDraft | None, str | None]:
+        ) -> tuple[
+            CanonicalSectionKey,
+            NarrativeSectionDraft | None,
+            str | None,
+            ModelCallFailureKind | None,
+        ]:
             try:
                 profile = self._resolve_profile("report_section")
                 request = self._build_request(
@@ -514,11 +545,20 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         "Reader-report section output used the wrong canonical section "
                         "key; retry this section."
                     )
-                return key, draft, None
+                return key, draft, None, None
             except asyncio.CancelledError:
                 raise
             except (ModelConfigError, ReaderReportStageError) as exc:
-                return key, None, sanitize_generation_error_summary(str(exc))
+                return (
+                    key,
+                    None,
+                    sanitize_generation_error_summary(str(exc)),
+                    (
+                        exc.model_failure_kind
+                        if isinstance(exc, ReaderReportStageError)
+                        else None
+                    ),
+                )
             except Exception:
                 return (
                     key,
@@ -526,6 +566,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     sanitize_generation_error_summary(
                         "Reader-report section generation failed; retry this section."
                     ),
+                    None,
                 )
 
         expected_keys = [plan.section_key for plan in outline.chapter_plans]
@@ -542,10 +583,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
-        outcome_by_key = {key: (draft, error) for key, draft, error in outcomes}
+        outcome_by_key = {
+            key: (draft, error, failure_kind)
+            for key, draft, error, failure_kind in outcomes
+        }
 
         completed: dict[CanonicalSectionKey, NarrativeSectionDraft] = {}
         failed: dict[CanonicalSectionKey, str] = {}
+        failure_kinds: dict[CanonicalSectionKey, ModelCallFailureKind] = {}
         for key in expected_keys:
             if key not in packets:
                 failed[key] = sanitize_generation_error_summary(
@@ -553,15 +598,21 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     "this section."
                 )
                 continue
-            draft, error = outcome_by_key[key]
+            draft, error, failure_kind = outcome_by_key[key]
             if draft is not None:
                 completed[key] = draft
             else:
                 failed[key] = error or sanitize_generation_error_summary(
                     "Reader-report section generation failed; retry this section."
                 )
+                if failure_kind is not None:
+                    failure_kinds[key] = failure_kind
 
-        return SectionWriteBatchResult(completed=completed, failed=failed)
+        return SectionWriteBatchResult(
+            completed=completed,
+            failed=failed,
+            failure_kinds=failure_kinds,
+        )
 
 
 class ReaderReportGroundingReviewer(_ReaderReportStageClient):

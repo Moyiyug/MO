@@ -33,6 +33,7 @@ Return one JSON object conforming to `ReaderReportOutline`:
 ```
 
 Every top-level field and every chapter field is required. Never omit a field. Never use null for a list field; use `[]` when the supplied evidence does not support a list item. Only `previous_connection` and `next_connection` may be null.
+`planned_examples` must always be a JSON array of plain strings, even when there is only one example. Never return a single string or an array of objects for this field. Valid shape: `"planned_examples":["用一个受证据约束的例子解释本章概念"]`. Use `[]` when no example is justified.
 `expected_conclusion_status` must be exactly one of `"supported"`, `"conditional"`, or `"insufficient"`; select the value justified by the supplied evidence and gaps.
 
 Include every canonical chapter exactly once, in canonical order. Do not add claims absent from the supplied evidence.

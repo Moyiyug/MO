@@ -10,7 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelGateway
+from mo_api.adapters.model_gateway.gateway import (
+    ModelCallError,
+    ModelCallFailureKind,
+    ModelGateway,
+)
 from mo_api.adapters.model_gateway.profiles import (
     ModelConfigError,
     ProfileStore,
@@ -352,6 +356,50 @@ async def test_complete_enforces_async_deadline_and_cancels_provider(
     assert cancelled.is_set()
     assert "secret" not in str(exc.value).lower()
     assert "prompt" not in str(exc.value).lower()
+    assert exc.value.kind is ModelCallFailureKind.TIMEOUT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exception_type_name", "expected_kind"),
+    [
+        ("RateLimitError", ModelCallFailureKind.RATE_LIMIT),
+        ("APIConnectionError", ModelCallFailureKind.CONNECTION),
+        ("ServiceUnavailableError", ModelCallFailureKind.PROVIDER),
+        ("UnexpectedBackendFailure", ModelCallFailureKind.UNKNOWN),
+    ],
+)
+async def test_complete_retains_only_safe_provider_failure_kind(
+    gateway: ModelGateway,
+    store: ProfileStore,
+    monkeypatch,
+    exception_type_name: str,
+    expected_kind: ModelCallFailureKind,
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    provider_error_type = type(exception_type_name, (RuntimeError,), {})
+
+    async def fake_acompletion(**_kwargs):
+        raise provider_error_type("provider payload api_key=must-not-leak")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L", (), {"acompletion": staticmethod(fake_acompletion)}
+            )()
+        ),
+    )
+    gateway.max_retries = 0
+
+    with pytest.raises(ModelCallError) as captured:
+        await gateway.complete(profile, [{"role": "user", "content": "hi"}])
+
+    assert captured.value.kind is expected_kind
+    assert "must-not-leak" not in str(captured.value)
 
 
 @pytest.mark.asyncio
@@ -587,9 +635,10 @@ async def test_complete_no_retry_on_auth_error(
 
     gw = ModelGateway(store)
     gw.max_retries = 2
-    with pytest.raises(ModelCallError):
+    with pytest.raises(ModelCallError) as captured:
         await gw.complete(profile, [{"role": "user", "content": "hi"}])
     assert call_count == 1  # 仅一次，无重试
+    assert captured.value.kind is ModelCallFailureKind.REQUEST
 
 
 @pytest.mark.asyncio
