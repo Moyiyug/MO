@@ -277,10 +277,6 @@ class ModelGateway:
                     if finish_reason in {"length", "max_tokens"}
                     else ModelCallFailureKind.EMPTY_RESPONSE
                 )
-                if failure_kind is ModelCallFailureKind.EMPTY_RESPONSE and attempt < retry_count:
-                    last_failure_kind = failure_kind
-                    await asyncio.sleep(0.5 * (2**attempt))
-                    continue
                 raise ModelCallError(
                     f"model call failed for profile {profile.id}: empty response",
                     kind=failure_kind,

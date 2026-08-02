@@ -360,6 +360,48 @@ async def test_complete_rejects_empty_text_with_safe_finish_classification(
 
 
 @pytest.mark.asyncio
+async def test_complete_does_not_hide_empty_response_inside_http_retry_count(
+    gateway: ModelGateway,
+    store: ProfileStore,
+    monkeypatch,
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    calls = 0
+    choice = type(
+        "Choice",
+        (),
+        {
+            "message": type("Message", (), {"content": ""})(),
+            "finish_reason": "stop",
+        },
+    )()
+
+    async def fake_acompletion(**_kwargs):
+        nonlocal calls
+        calls += 1
+        return type("Response", (), {"choices": [choice]})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L", (), {"acompletion": staticmethod(fake_acompletion)}
+            )()
+        ),
+    )
+    gateway.max_retries = 2
+
+    with pytest.raises(ModelCallError) as captured:
+        await gateway.complete(profile, [{"role": "user", "content": "hi"}])
+
+    assert captured.value.kind is ModelCallFailureKind.EMPTY_RESPONSE
+    assert calls == 1
+
+
+@pytest.mark.asyncio
 async def test_complete_enforces_async_deadline_and_cancels_provider(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:

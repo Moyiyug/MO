@@ -146,6 +146,51 @@ async def test_stage_error_preserves_safe_model_failure_kind(
 
 
 @pytest.mark.asyncio
+async def test_stage_explicitly_retries_one_empty_response(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    def respond(*_args):
+        if len(gateway.calls) == 1:
+            raise ModelCallError(
+                "sanitized empty response",
+                kind=ModelCallFailureKind.EMPTY_RESPONSE,
+            )
+        return outline.model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+
+    result = await ReaderReportOutlinePlanner(
+        gateway=gateway, prompt_loader=prompt_loader
+    ).plan({}, [])
+
+    assert result == outline
+    assert len(gateway.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_stage_does_not_retry_output_limit(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    gateway = AsyncFakeGateway(
+        lambda *_: (_ for _ in ()).throw(
+            ModelCallError(
+                "sanitized output limit",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+            )
+        )
+    )
+
+    with pytest.raises(ReaderReportStageError) as captured:
+        await ReaderReportOutlinePlanner(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).plan({}, [])
+
+    assert captured.value.model_failure_kind is ModelCallFailureKind.OUTPUT_LIMIT
+    assert len(gateway.calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_section_batch_and_pipeline_preserve_safe_model_failure_kind(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

@@ -381,22 +381,34 @@ class _ReaderReportStageClient:
     ) -> _OutputModel:
         selected_profile = profile or self._resolve_profile(request.logical_route)
         output_token_budget = _stage_output_token_budget(request.logical_route)
-        try:
-            raw = await self._gateway.complete(
-                selected_profile,
-                request.messages,
-                json_mode=True,
-                max_tokens=output_token_budget,
-            )
-        except ModelConfigError:
-            raise ModelConfigError(_CONFIG_CALL_ERROR) from None
-        except ModelCallError as exc:
-            raise ReaderReportStageError.from_model_call(exc) from None
-        except Exception:
+        for semantic_attempt in range(2):
+            try:
+                raw = await self._gateway.complete(
+                    selected_profile,
+                    request.messages,
+                    json_mode=True,
+                    max_tokens=output_token_budget,
+                )
+                break
+            except ModelConfigError:
+                raise ModelConfigError(_CONFIG_CALL_ERROR) from None
+            except ModelCallError as exc:
+                if (
+                    semantic_attempt == 0
+                    and exc.kind is ModelCallFailureKind.EMPTY_RESPONSE
+                ):
+                    continue
+                raise ReaderReportStageError.from_model_call(exc) from None
+            except Exception:
+                raise ReaderReportStageError(
+                    "Reader-report model call failed; retry the stage or check model "
+                    "availability."
+                ) from None
+        else:  # pragma: no cover - the bounded loop either succeeds or raises
             raise ReaderReportStageError(
                 "Reader-report model call failed; retry the stage or check model "
                 "availability."
-            ) from None
+            )
 
         normalized = _normalize_json_text(raw)
         try:
