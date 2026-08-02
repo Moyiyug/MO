@@ -122,6 +122,8 @@ def test_outline_prompt_schema_example_has_all_chapters_and_exact_required_field
     assert '"planned_examples":["用一个受证据约束的例子解释本章概念"]' in outline
     assert "Keep the complete JSON compact" in outline
     assert "exactly three concise `required_ideas` strings" in outline
+    assert "one-element JSON string array for `questions`" in outline
+    assert "one-element JSON string array for `forbidden_overclaims`" in outline
 
 
 def test_outline_prompt_declares_deterministic_finalization_constraints() -> None:
