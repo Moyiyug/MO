@@ -17,6 +17,7 @@ from mo_api.services.reader_report_prompts import (
     build_review_messages,
     build_section_messages,
 )
+from mo_api.services.reader_report_validation import bind_narrative_draft_fingerprints
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
 from mo_api.models.reader_report import (
     GlobalEditResult,
@@ -170,6 +171,20 @@ def test_packaged_prompt_json_example_validates_against_production_output_model(
     schema_example = prompt.split("```json", 1)[1].split("```", 1)[0]
 
     output_type.model_validate(json.loads(schema_example))
+
+
+def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
+    prompt = ReaderReportPromptLoader().load("section").content
+    schema_example = prompt.split("```json", 1)[1].split("```", 1)[0]
+    draft = NarrativeSectionDraft.model_validate(json.loads(schema_example))
+
+    bound = bind_narrative_draft_fingerprints(draft)
+
+    assert len(bound.sentence_annotations) == 3
+    assert len(bound.claim_anchors) == 3
+    assert all(anchor.sentence_content_hash for anchor in bound.claim_anchors)
+    assert all(anchor.section_draft_fingerprint for anchor in bound.claim_anchors)
+    assert "Always return\n`sentence_content_hash`" in prompt
 
 
 @pytest.mark.parametrize(

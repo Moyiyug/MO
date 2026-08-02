@@ -14,13 +14,21 @@ Return one JSON object conforming to `NarrativeSectionDraft`:
   "title": "string",
   "lead": "string",
   "paragraphs": [{"anchor":"p1","text":"string"}],
-  "teaching_examples": ["string"],
-  "misconception_corrections": ["string"],
-  "project_implications": ["string"],
-  "sentence_annotations": [{"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"text":"string","kind":"claim"}],
-  "claim_anchors": [{"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"paragraph_anchor":"p1","sentence_index":0,"sentence_content_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","section_draft_fingerprint":"sha256:1111111111111111111111111111111111111111111111111111111111111111","claim_id":"string","evidence_ids":["string"],"label":"fact","relationship":"support","requires_user_review":false}],
-  "limitations": ["string"],
-  "follow_up_questions": ["string"]
+  "teaching_examples": [],
+  "misconception_corrections": [],
+  "project_implications": [],
+  "sentence_annotations": [
+    {"location":{"field":"title","paragraph_anchor":null,"item_index":null,"sentence_index":0},"text":"string","kind":"teaching"},
+    {"location":{"field":"lead","paragraph_anchor":null,"item_index":null,"sentence_index":0},"text":"string","kind":"claim"},
+    {"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"text":"string","kind":"claim"}
+  ],
+  "claim_anchors": [
+    {"location":{"field":"title","paragraph_anchor":null,"item_index":null,"sentence_index":0},"paragraph_anchor":null,"sentence_index":0,"sentence_content_hash":null,"section_draft_fingerprint":null,"claim_id":"string","evidence_ids":["string"],"label":"fact","relationship":"support","requires_user_review":false},
+    {"location":{"field":"lead","paragraph_anchor":null,"item_index":null,"sentence_index":0},"paragraph_anchor":null,"sentence_index":0,"sentence_content_hash":null,"section_draft_fingerprint":null,"claim_id":"string","evidence_ids":["string"],"label":"fact","relationship":"support","requires_user_review":false},
+    {"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"paragraph_anchor":"p1","sentence_index":0,"sentence_content_hash":null,"section_draft_fingerprint":null,"claim_id":"string","evidence_ids":["string"],"label":"fact","relationship":"support","requires_user_review":false}
+  ],
+  "limitations": [],
+  "follow_up_questions": []
 }
 ```
 
@@ -33,13 +41,17 @@ Allowed alternatives (never return the pipe-delimited text as a value):
 - `label`: `fact | inference | recommendation | pending`
 - `relationship`: `support | contradiction | gap`
 
-Use only the exact section key, anchors, hashes, claim IDs, and evidence IDs supplied for
-the current section; never copy the illustrative literals above.
+Use only the exact section key, paragraph anchors, claim IDs, and evidence IDs supplied
+for the current section; never copy the illustrative literals above. Always return
+`sentence_content_hash` and `section_draft_fingerprint` as null; the server binds both
+values to the accepted prose after validating all typed locations.
 
 Emit exactly one sentence annotation for every sentence in every report-owned field.
 Every report-owned sentence must have at least one anchor at the exact same typed
 location, regardless of its model-selected sentence kind. Bind each anchor to the exact
-sentence content hash and the exact section draft fingerprint. Use `runtime_claim` only
+typed location; the server derives the exact sentence content hash and section draft
+fingerprint. Keep each title, lead, paragraph text, and list item to one complete sentence
+so its typed coordinate is unambiguous. Use `runtime_claim` only
 for MO/current-task run results and only with current-task run-log evidence. Use
 `source_attributed_claim` for prior work explicitly attributed to a supplied source. Use
 `proposal` for future experiments. Use unique paragraph anchors. Never cite an evidence
