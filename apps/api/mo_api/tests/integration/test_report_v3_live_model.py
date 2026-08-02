@@ -262,16 +262,24 @@ def _seed_chinese_reader_context(session: Session, task_id: str) -> set[str]:
     return known_ids
 
 
-def _stage_route_counts(session: Session, task_id: str, profile_id: str) -> Counter[str]:
+def _stage_route_counts(session: Session, task_id: str) -> Counter[str]:
     rows = session.exec(
         select(ReportGenerationStageTable).where(
             ReportGenerationStageTable.task_id == task_id
         )
     ).all()
-    return Counter(
-        row.logical_route
-        for row in rows
-        if row.model_profile_id == profile_id
+    return Counter(row.logical_route for row in rows)
+
+
+def _report_stage_rows(
+    session: Session, task_id: str
+) -> list[ReportGenerationStageTable]:
+    return list(
+        session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.task_id == task_id
+            )
+        ).all()
     )
 
 
@@ -472,13 +480,21 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
             raise _LiveLogicalCallBudgetExceeded("live lane retry policy is not fail-closed")
         assert asyncio.iscoroutinefunction(gateway._delegate._complete_provider_call)
         assert gateway._delegate.timeout_seconds > 0
-        configured_profile_id = gateway.store.default_routes["report_outline"]
-        configured_profile = gateway.store.by_id(configured_profile_id)
-        assert configured_profile is not None
-        assert configured_profile.provider == "deepseek"
-        assert {gateway.store.default_routes[route] for route in _EXPECTED_ROUTES} == {
-            configured_profile_id
+        configured_profile_ids = {
+            route: gateway.store.default_routes[route] for route in _EXPECTED_ROUTES
         }
+        configured_profiles = {
+            route: gateway.store.by_id(profile_id)
+            for route, profile_id in configured_profile_ids.items()
+        }
+        assert all(profile is not None for profile in configured_profiles.values())
+        assert all(
+            profile.provider == "deepseek"
+            and profile.capabilities.text
+            and profile.capabilities.json_mode
+            for profile in configured_profiles.values()
+            if profile is not None
+        )
         stages = _CountingReaderReportStages(DefaultReaderReportStages(gateway), gateway)
         with Session(engine) as session:
             known_evidence_ids = _seed_chinese_reader_context(session, task_id)
@@ -646,16 +662,24 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                     for anchor in draft.claim_anchors
                 )
 
-            route_counts = _stage_route_counts(session, task_id, configured_profile_id)
+            route_counts = _stage_route_counts(session, task_id)
             assert _EXPECTED_ROUTES <= set(route_counts)
             assert all(route_counts[route] >= 1 for route in _EXPECTED_ROUTES)
+            assert all(
+                row.model_profile_id == configured_profile_ids[row.logical_route]
+                for row in _report_stage_rows(session, task_id)
+                if row.logical_route in configured_profile_ids
+            )
             assert gateway.phase_calls["full"] >= 13
             assert gateway.phase_calls["targeted"] >= 5
             assert gateway.phase_calls["idempotent_reuse"] == 0
             assert gateway.total_calls <= _LOGICAL_CALL_BUDGET
             if gateway.phase_calls["full"] <= 14 and gateway.phase_calls["targeted"] == 5:
                 assert 13 <= gateway.phase_calls["full"] <= 14
-            assert all(profile_id == configured_profile_id for _, profile_id in gateway.calls)
+            assert all(
+                profile_id == configured_profile_ids[route]
+                for route, profile_id in gateway.calls
+            )
     except Exception as exc:
         _write_failure_artifacts(
             gateway,

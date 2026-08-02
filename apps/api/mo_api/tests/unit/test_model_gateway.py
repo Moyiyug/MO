@@ -111,15 +111,20 @@ def test_reader_report_logical_routes_resolve_to_configured_profiles() -> None:
     store = ProfileStore(load_profiles(profiles_path))
     routes = store.default_routes
 
-    for route in (
-        "report_outline",
-        "report_section",
-        "report_grounding",
-        "report_pedagogy",
-        "report_editor",
-    ):
+    expected_routes = {
+        "report_outline": "deepseek-flash",
+        "report_section": "deepseek-flash",
+        "report_grounding": "deepseek-flash",
+        "report_pedagogy": "deepseek-flash",
+        "report_editor": "deepseek-reasoning",
+    }
+    for route, expected_profile_id in expected_routes.items():
         profile_id = routes[route]
-        assert store.by_id(profile_id) is not None
+        profile = store.by_id(profile_id)
+        assert profile is not None
+        assert profile_id == expected_profile_id
+        assert profile.provider == "deepseek"
+        assert profile.capabilities.text and profile.capabilities.json_mode
 
 
 def test_select_reasoning_uses_default_route(gateway: ModelGateway) -> None:
