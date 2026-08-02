@@ -310,6 +310,56 @@ async def test_complete_uses_async_provider_call_and_preserves_content(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "expected_kind"),
+    [
+        ("length", ModelCallFailureKind.OUTPUT_LIMIT),
+        ("max_tokens", ModelCallFailureKind.OUTPUT_LIMIT),
+        ("stop", ModelCallFailureKind.EMPTY_RESPONSE),
+        (None, ModelCallFailureKind.EMPTY_RESPONSE),
+    ],
+)
+async def test_complete_rejects_empty_text_with_safe_finish_classification(
+    gateway: ModelGateway,
+    store: ProfileStore,
+    monkeypatch,
+    finish_reason: str | None,
+    expected_kind: ModelCallFailureKind,
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    choice = type(
+        "Choice",
+        (),
+        {
+            "message": type("Message", (), {"content": ""})(),
+            "finish_reason": finish_reason,
+        },
+    )()
+    response = type("Response", (), {"choices": [choice]})()
+
+    async def fake_acompletion(**_kwargs):
+        return response
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L", (), {"acompletion": staticmethod(fake_acompletion)}
+            )()
+        ),
+    )
+    gateway.max_retries = 0
+
+    with pytest.raises(ModelCallError) as captured:
+        await gateway.complete(profile, [{"role": "user", "content": "hi"}])
+
+    assert captured.value.kind is expected_kind
+
+
+@pytest.mark.asyncio
 async def test_complete_enforces_async_deadline_and_cancels_provider(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:

@@ -82,6 +82,8 @@ _FAILURE_CODES = {
     "MODEL_CONNECTION",
     "MODEL_REQUEST",
     "MODEL_PROVIDER",
+    "MODEL_OUTPUT_LIMIT",
+    "MODEL_EMPTY_RESPONSE",
     "JSON_SYNTAX",
     "JSON_DUPLICATE_KEYS",
     "SCHEMA_VALIDATION",
@@ -96,6 +98,8 @@ _MODEL_FAILURE_CODES = {
     "connection": "MODEL_CONNECTION",
     "request": "MODEL_REQUEST",
     "provider": "MODEL_PROVIDER",
+    "output_limit": "MODEL_OUTPUT_LIMIT",
+    "empty_response": "MODEL_EMPTY_RESPONSE",
     "unknown": "MODEL_CALL",
 }
 

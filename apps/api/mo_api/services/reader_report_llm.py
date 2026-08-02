@@ -50,6 +50,8 @@ from .reader_report_validation import (
 
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
 _STAGE_MAX_TOKENS = 8192
+_LONG_FORM_STAGE_MAX_TOKENS = 16384
+_LONG_FORM_ROUTES = {"report_outline", "report_editor"}
 _FENCED_JSON = re.compile(
     r"\A\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*\Z",
     flags=re.IGNORECASE | re.DOTALL,
@@ -155,6 +157,14 @@ def _resolved_request(
     messages = [dict(message) for message in request.messages]
     messages[0]["content"] = prompt.content
     return replace(request, messages=messages, prompt_version=prompt.version)
+
+
+def _stage_output_token_budget(logical_route: str) -> int:
+    return (
+        _LONG_FORM_STAGE_MAX_TOKENS
+        if logical_route in _LONG_FORM_ROUTES
+        else _STAGE_MAX_TOKENS
+    )
 
 
 def _normalize_json_text(raw: str) -> str:
@@ -370,12 +380,13 @@ class _ReaderReportStageClient:
         profile: ModelProfile | None = None,
     ) -> _OutputModel:
         selected_profile = profile or self._resolve_profile(request.logical_route)
+        output_token_budget = _stage_output_token_budget(request.logical_route)
         try:
             raw = await self._gateway.complete(
                 selected_profile,
                 request.messages,
                 json_mode=True,
-                max_tokens=_STAGE_MAX_TOKENS,
+                max_tokens=output_token_budget,
             )
         except ModelConfigError:
             raise ModelConfigError(_CONFIG_CALL_ERROR) from None
@@ -399,6 +410,7 @@ class _ReaderReportStageClient:
             payload = await self._repair_json_syntax(
                 profile=selected_profile,
                 malformed_json=normalized,
+                max_tokens=output_token_budget,
             )
 
         try:
@@ -416,6 +428,7 @@ class _ReaderReportStageClient:
         *,
         profile: ModelProfile,
         malformed_json: str,
+        max_tokens: int,
     ) -> Any:
         proven_original = _normalize_trailing_comma_json(malformed_json)
         messages = [
@@ -434,7 +447,7 @@ class _ReaderReportStageClient:
                 profile,
                 messages,
                 json_mode=True,
-                max_tokens=_STAGE_MAX_TOKENS,
+                max_tokens=max_tokens,
             )
         except ModelConfigError:
             raise ModelConfigError(_CONFIG_CALL_ERROR) from None

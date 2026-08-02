@@ -200,6 +200,20 @@ def test_task_flow_artifacts_reject_profile_ids_and_extra_fields(tmp_path) -> No
             ),
             "MODEL_RATE_LIMIT",
         ),
+        (
+            ModelCallError(
+                "provider response top-secret",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+            ),
+            "MODEL_OUTPUT_LIMIT",
+        ),
+        (
+            ModelCallError(
+                "provider response top-secret",
+                kind=ModelCallFailureKind.EMPTY_RESPONSE,
+            ),
+            "MODEL_EMPTY_RESPONSE",
+        ),
         (ReaderReportStageError("Reader-report model call failed; retry"), "MODEL_CALL"),
         (ReaderReportPipelineError("Reader-report ModelGateway call failed"), "MODEL_CALL"),
         (RuntimeError("Reader-report model call failed; api_key=top-secret"), "MODEL_CALL"),

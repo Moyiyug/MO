@@ -518,7 +518,17 @@ async def test_all_five_stages_resolve_logical_routes_and_return_exact_types(
         ROUTE_PROFILE_IDS.values()
     )
     assert all(call["kwargs"]["json_mode"] is True for call in gateway.calls)
-    assert all(call["kwargs"]["max_tokens"] >= 4096 for call in gateway.calls)
+    expected_output_budgets = {
+        "outline-profile": 16384,
+        "section-profile": 8192,
+        "grounding-profile": 8192,
+        "pedagogy-profile": 8192,
+        "editor-profile": 16384,
+    }
+    assert all(
+        call["kwargs"]["max_tokens"] == expected_output_budgets[call["profile_id"]]
+        for call in gateway.calls
+    )
 
 
 @pytest.mark.asyncio

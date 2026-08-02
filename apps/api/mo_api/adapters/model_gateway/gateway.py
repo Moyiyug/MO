@@ -30,6 +30,8 @@ class ModelCallFailureKind(StrEnum):
     CONNECTION = "connection"
     REQUEST = "request"
     PROVIDER = "provider"
+    OUTPUT_LIMIT = "output_limit"
+    EMPTY_RESPONSE = "empty_response"
     UNKNOWN = "unknown"
 
 
@@ -261,8 +263,28 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
-                content = response.choices[0].message.content
-                return content or ""
+                choice = response.choices[0]
+                content = choice.message.content
+                if content:
+                    return content
+                finish_reason = (
+                    choice.get("finish_reason")
+                    if isinstance(choice, dict)
+                    else getattr(choice, "finish_reason", None)
+                )
+                failure_kind = (
+                    ModelCallFailureKind.OUTPUT_LIMIT
+                    if finish_reason in {"length", "max_tokens"}
+                    else ModelCallFailureKind.EMPTY_RESPONSE
+                )
+                if failure_kind is ModelCallFailureKind.EMPTY_RESPONSE and attempt < retry_count:
+                    last_failure_kind = failure_kind
+                    await asyncio.sleep(0.5 * (2**attempt))
+                    continue
+                raise ModelCallError(
+                    f"model call failed for profile {profile.id}: empty response",
+                    kind=failure_kind,
+                )
             except asyncio.CancelledError:
                 raise
             except ModelCallError:
