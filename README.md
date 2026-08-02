@@ -66,6 +66,7 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 | `SANDBOX_ENABLED=true` | 允许沙箱模块工作，仍需任务权限与审批 |
 | `MO_RUN_AGENT_LIVE_MODEL_TESTS=1` | 显式启用有界 Agent 真实模型测试（默认关闭） |
 | `MO_RUN_LIVE_MODEL_TESTS=1` | 经审批后显式启用读者报告真实模型验收（默认关闭；离线复审不需要） |
+| `MO_RUN_LIVE_TASK_FLOW_TESTS=1` | 经审批后显式启用 MO 原生任务创建、GitHub 调研到中文报告的产品级真实全链验收（默认关闭；RAG 仅作稳定验收样例） |
 | `REPORT_NARRATIVE_CONCURRENCY` | 读者报告章节叙事的最大并发数，默认 `3` |
 | `REPORT_OUTLINE_MAX_ATTEMPTS` | 大纲候选的最大尝试次数（含有界重试），默认 `2` |
 | `VITE_API_BASE_URL` | 前端请求的后端地址，默认 `http://localhost:8000` |

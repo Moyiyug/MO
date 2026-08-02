@@ -69,9 +69,6 @@ _RAW_FALLBACK_FILES: tuple[str, ...] = (
 
 _RAW_FALLBACK_BRANCHES: tuple[str, ...] = ("main", "master")
 _RAW_FALLBACK_FILE_BYTES = 250_000
-_RAW_FIRST_REPOS: set[tuple[str, str]] = {
-    ("run-llama", "llama_index"),
-}
 
 
 def _parse_gitingest_content(raw: str | dict[str, str]) -> dict[str, str]:
@@ -158,14 +155,6 @@ def _owner_repo(repo_url: str) -> tuple[str, str] | None:
     if len(parts) < 2:
         return None
     return parts[0], parts[1]
-
-
-def _should_try_raw_first(repo_url: str) -> bool:
-    owner_repo = _owner_repo(repo_url)
-    if owner_repo is None:
-        return False
-    owner, repo = owner_repo
-    return (owner.lower(), repo.lower()) in _RAW_FIRST_REPOS
 
 
 def _fetch_raw_file(url: str, token: str | None = None) -> str | None:
@@ -258,15 +247,6 @@ class GitingestAdapter(RepoIngestAdapter):
         effective_token = token
         if effective_token is None:
             effective_token = os.environ.get("GITHUB_TOKEN", "").strip() or None
-
-        if _should_try_raw_first(repo_url):
-            fallback = await _raw_github_fallback_digest(
-                repo_url,
-                token=effective_token,
-                max_bytes=self._max_bytes,
-            )
-            if fallback is not None:
-                return fallback
 
         # BUG-009: Windows schannel 与代理冲突 → 强制 git 用 OpenSSL
         # BUG-011: LFS 仓库 smudge 失败 → 跳过 LFS 文件

@@ -210,13 +210,15 @@ async def paper_research(state: MOState) -> MOState:
         logs=["paper research started"],
     )
 
-    # 收集 repo docs_paths + README 文件作为 PaperQA 输入
+    # RepoCard.docs_paths are source-repository locators, not materialized local
+    # files. Passing values such as "README.md" to PaperQA can accidentally
+    # ingest an unrelated file from MO's own working directory. Repository
+    # documentation is already represented by RepoIngest evidence; PaperQA
+    # receives only user-declared paper/document sources until a future adapter
+    # provides a typed, materialized document reference.
     with Session(db.get_engine()) as session:
         repo_cards = RepoCardRepository(session).list_by_task(task_id)
     doc_paths: list[str] = list(paper_urls)
-    for card in repo_cards:
-        for dp in card.docs_paths:
-            doc_paths.append(dp)
 
     materials: list[PaperMaterial] = []
     evidence_ids: list[str] = []

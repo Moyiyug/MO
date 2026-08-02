@@ -246,6 +246,15 @@ apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/te
 
 当前通道执行一份完整中文 reader-ready 报告、一次定向 depth 再生成和一次幂等复用检查；逻辑模型调用总预算 fail-closed 为 24，并要求 `MODEL_CALL_MAX_RETRIES=0`，避免 SDK 重试绕过预算。断言 typed schema、evidence 关联、profile ID provenance、snapshot/stage persistence、定向复用和 evaluator version；不得打印 profile、key、model name 或 base URL。该真实验收当前仍待成功跑通，既往失败或超时诊断不得写成通过记录。
 
+项目级真实全链使用独立开关 `MO_RUN_LIVE_TASK_FLOW_TESTS=1`。它必须从
+TaskCreate 的空仓库输入开始，经真实 GitHub RepoDiscovery、候选选择与
+PlanMode 审批、真实公开仓库摄取、ExecuteMode 调研节点、Evidence 与
+ResearchArtifacts，一直生成 reader-ready 中文报告。验收还必须比较
+constrained editor 前的章节草稿与最终持久化报告，证明润色阶段实际产生
+内容变化且 post-edit grounding 与 deterministic gate 通过。内置 RAG
+方向只是稳定的产品 canary，不得成为提示词、模板、质量门禁或支持领域的
+硬编码；通用性继续由跨研究场景 regression fixtures 覆盖。
+
 ### Reader-ready 报告回归（M14 补充）
 
 `fixtures/research_quality/reader-ready-*.json` 固定 12 个具名场景：多源充分证据、仅静态仓库分析、来源冲突、问题/仓库错配、论文版本缺失、无 run log 的复现事实、无可行 baseline、模型推断冒充事实、重复 artifact dump、中文任务英文漂移、教学解释浅薄、强文章但诚实 `insufficient`。
@@ -263,7 +272,11 @@ apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/te
 - 正确界定的 `insufficient` 可确认，compatibility/fallback draft 不可确认；
 - PlanMode 与 step approval 仍是执行前置条件。
 
-默认 `pytest` 不启用 `MO_RUN_LIVE_MODEL_TESTS`；必要时使用 `-m "not live_model"` 明确排除。离线 deterministic fixture/人工复审可以独立执行且不扣费；真实模型 lane 是经用户批准、显式 opt-in 的补充验收，不替代离线回归，也不得由离线结果推断其通过。
+默认 `pytest` 不启用 `MO_RUN_LIVE_MODEL_TESTS` 或
+`MO_RUN_LIVE_TASK_FLOW_TESTS`；必要时使用 `-m "not live_model"`
+明确排除。离线 deterministic fixture/人工复审可以独立执行且不扣费；
+真实模型 lane 是经用户批准、显式 opt-in 的补充验收，不替代离线回归，
+也不得由离线结果推断其通过。
 
 ## 4. 新增测试模板
 

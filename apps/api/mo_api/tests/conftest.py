@@ -86,6 +86,49 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
     """Mock 仓库摄取与模型调用，避免真实联网/扣费。"""
     module = request.node.module.__name__
     live_model = request.node.get_closest_marker("live_model") is not None
+    live_task_flow = module.endswith("test_task_to_report_live_model")
+    if live_task_flow:
+        # The explicitly enabled project-level acceptance lane must exercise
+        # production adapters.  Keep only runtime indexes isolated so a live
+        # run cannot pollute the developer's normal MO workspace.
+        from mo_api.config import get_settings
+
+        live_settings = get_settings().model_copy(
+            update={
+                "chroma_index_dir": str(tmp_path / "chroma"),
+                "paper_index_dir": str(tmp_path / "paper_idx"),
+                "repo_discovery_max_candidates": 8,
+                "repo_discovery_per_query": 2,
+                "repo_ingest_max_bytes": 12_000_000,
+                "repo_ingest_include_patterns": (
+                    "README.md,README.rst,pyproject.toml,"
+                    "libs/core/langchain_core/**/*.py,"
+                    "haystack/core/**/*.py,haystack/components/**/*.py"
+                ),
+            }
+        )
+        monkeypatch.setattr(
+            "mo_api.storage.vector_store.get_settings",
+            lambda: live_settings,
+        )
+        monkeypatch.setattr(
+            "mo_api.services.execution_service.get_settings",
+            lambda: live_settings,
+        )
+        monkeypatch.setattr(
+            "mo_api.adapters.repo_ingest.gitingest_adapter.get_settings",
+            lambda: live_settings,
+        )
+        monkeypatch.setattr(
+            "mo_api.workflows.nodes.repo_discovery.get_settings",
+            lambda: live_settings,
+        )
+        monkeypatch.setattr(
+            "mo_api.adapters.repo_discovery.github_search_adapter.get_settings",
+            lambda: live_settings,
+        )
+        yield
+        return
     if module.endswith("test_repo_ingest_adapter") or module.endswith(
         "test_model_gateway"
     ) or module.endswith("test_paperqa_adapter") or module.endswith("test_paperqa_real"):

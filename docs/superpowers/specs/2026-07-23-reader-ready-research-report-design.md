@@ -432,9 +432,12 @@ Required behavior:
 - full regeneration creates new artifacts only when research context changes enough to require it;
 - narrative-only regeneration creates a new snapshot without mutating source artifacts.
 
-## 9. OpenMAIC Workflow Mapping
+## 9. MO-Native Report Workflow Contract
 
-The design borrows the following generation logic from the official OpenMAIC two-stage pipeline and the user's modified local fork:
+The reader-report workflow is defined entirely by MO research tasks, approved
+plans, durable research artifacts, evidence boundaries, and report snapshots.
+Neither report generation nor acceptance testing depends on an external agent
+project. The native generation contract is:
 
 - outline first, content units second;
 - retry a weak first-pass outline with explicit feedback;
@@ -446,30 +449,36 @@ The design borrows the following generation logic from the official OpenMAIC two
 - expose stage progress;
 - use file-backed prompt templates;
 - propagate one language directive across all stages;
-- omit disabled capabilities from prompts instead of relying on negative instructions.
+- omit disabled capabilities from prompts instead of relying on negative instructions;
+- never insert fallback material as support for a fact or recommendation;
+- allow an incomplete draft to remain recoverable, but never confirm it as a
+  final report.
 
-The mapping is:
+The acceptance path must originate from MO's built-in research direction and
+exercise the native task lifecycle:
 
-| OpenMAIC concept | MO report concept |
-|---|---|
-| classroom requirement | research brief and task scope |
-| scene outline | reader-report chapter plan |
-| finalized outline | approved and validated teaching outline |
-| scene content | narrative section draft |
-| scene actions | claim anchors and evidence-entry links |
-| missing scene retry | missing/failed section retry |
-| scene fingerprint reuse | section evidence-packet fingerprint reuse |
-| classroom draft review | reader-report draft review and quality gate |
+```text
+TaskCreate
+-> RepoDiscovery and candidate selection
+-> PlanMode approval
+-> RepoIngest and research nodes
+-> evidence and ResearchArtifacts
+-> reader-report outline and section drafting
+-> grounding and pedagogy review
+-> constrained final editing
+-> quality gate and versioned ReportSnapshot
+```
 
-MO intentionally differs in two places:
+The built-in RAG comparison is only a stable product canary for exercising
+that path. It is not a report template, prompt assumption, supported-domain
+allowlist, or product boundary. Report stages must continue to derive the
+research question, terminology, methods, evidence limits, and teaching
+explanations from the current MO task and its ResearchArtifacts so the same
+workflow applies to other scientific and engineering research directions.
 
-- OpenMAIC may insert fallback source material; MO may not use fallback material to support a fact or recommendation.
-- OpenMAIC may expose a draft with missing scenes; MO may expose an incomplete draft for recovery, but may not confirm it as a final report.
-
-Reference:
-
-- https://github.com/THU-MAIC/OpenMAIC
-- https://github.com/THU-MAIC/OpenMAIC/blob/main/README-zh.md
+The live acceptance record must prove that the review and constrained editing
+stages ran and that the final persisted article differs materially from the
+pre-edit draft without introducing unsupported claims.
 
 ## 10. Final Article Structure
 

@@ -152,31 +152,16 @@ def test_sanitize_error_redacts_basic_auth_header() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ingest_prefers_raw_fallback_for_known_long_path_repo(
-    monkeypatch,
-) -> None:
-    calls = {"gitingest": 0}
+async def test_ingest_uses_gitingest_before_any_raw_fallback(monkeypatch) -> None:
+    calls = {"gitingest": 0, "raw": 0}
 
     async def fake_ingest_async(repo_url: str, **kwargs):
         calls["gitingest"] += 1
         return ("summary text", "tree text", {"README.md": "from gitingest"})
 
-    class FakeResponse:
-        status = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb) -> None:
-            return None
-
-        def read(self, size: int = -1) -> bytes:
-            return b"# LlamaIndex\nRaw fallback content."
-
     def fake_urlopen(request, timeout: int = 20):
-        if request.full_url.endswith("/README.md"):
-            return FakeResponse()
-        raise RuntimeError("404")
+        calls["raw"] += 1
+        raise AssertionError("raw fallback must not run after successful gitingest")
 
     monkeypatch.setitem(
         __import__("sys").modules,
@@ -191,8 +176,8 @@ async def test_ingest_prefers_raw_fallback_for_known_long_path_repo(
     adapter = GitingestAdapter()
     digest = await adapter.ingest("https://github.com/run-llama/llama_index")
 
-    assert digest.content["README.md"].startswith("# LlamaIndex")
-    assert calls["gitingest"] == 0
+    assert digest.content["README.md"] == "from gitingest"
+    assert calls == {"gitingest": 1, "raw": 0}
 
 
 @pytest.mark.asyncio

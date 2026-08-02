@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
 from typing import Mapping
 
@@ -14,6 +16,63 @@ _FILENAMES = {
     "report_after": "report-after.md",
     "acceptance_note": "acceptance-note.txt",
 }
+
+_TASK_FLOW_FILENAMES = {
+    "summary": "summary.json",
+    "pre_edit": "pre-edit-draft.md",
+    "final_report": "final-report.md",
+    "acceptance_note": "acceptance-note.txt",
+}
+
+_TASK_FLOW_NODES = {
+    "repo_ingest",
+    "code_understanding",
+    "paper_research",
+    "reproducibility",
+    "sandbox_runner",
+    "comparison_builder",
+    "report_writer",
+}
+
+_TASK_FLOW_REPORT_ROUTES = {
+    "report_outline",
+    "report_section",
+    "report_grounding",
+    "report_pedagogy",
+    "report_editor",
+}
+
+_TASK_FLOW_SECTIONS = {
+    "conclusion",
+    "problem_framing",
+    "research_landscape",
+    "method_comparison",
+    "gaps_and_contradictions",
+    "experiment_plan",
+    "decision_path",
+    "limitations_and_references",
+}
+
+_WINDOWS_ABSOLUTE_PATH = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:[A-Z]:[\\/])(?:[^\s<>:\"|?*]+[\\/]?)+"
+)
+_POSIX_ABSOLUTE_PATH = re.compile(r"(?<![\w:/])/(?:[^/\s]+/)+[^/\s]+")
+_CREDENTIAL_ASSIGNMENT = re.compile(
+    r"(?i)\b(api[_-]?key|token|secret|password)\s*[:=]\s*\S+"
+)
+_AUTHORIZATION_BEARER = re.compile(
+    r"(?i)\bauthorization\s*:\s*bearer\s+\S+"
+)
+_TOKEN_LITERAL = re.compile(
+    r"\b(?:ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{12,})\b"
+)
+_SECRET_ENV_NAMES = (
+    "DEEPSEEK_API_KEY",
+    "GITHUB_TOKEN",
+    "QWEN_API_KEY",
+    "KIMI_API_KEY",
+    "OPENAI_API_KEY",
+)
 
 _FAILURE_CODES = {
     "MODEL_CONFIG",
@@ -380,6 +439,129 @@ def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object
     }
 
 
+def _sanitize_task_flow_text(value: str) -> str:
+    text = value.replace("\x00", "")
+    text = _AUTHORIZATION_BEARER.sub("authorization: <redacted>", text)
+    text = _CREDENTIAL_ASSIGNMENT.sub(
+        lambda match: f"{match.group(1)}=<redacted>",
+        text,
+    )
+    text = _TOKEN_LITERAL.sub("<redacted>", text)
+    for env_name in _SECRET_ENV_NAMES:
+        secret = os.getenv(env_name, "").strip()
+        if len(secret) >= 8:
+            text = text.replace(secret, "<redacted>")
+    text = _WINDOWS_ABSOLUTE_PATH.sub("<absolute-path>", text)
+    return _POSIX_ABSOLUTE_PATH.sub("<absolute-path>", text)
+
+
+def _validated_task_flow_summary(
+    value: Mapping[str, object],
+) -> dict[str, object]:
+    expected = {
+        "schema_version",
+        "task_status",
+        "research_direction",
+        "selected_repository_count",
+        "github_search_calls",
+        "github_query_count",
+        "github_result_count",
+        "repository_ingest_calls",
+        "ingested_file_count",
+        "ingested_code_repository_count",
+        "ingested_content_bytes",
+        "completed_nodes",
+        "evidence_count",
+        "artifact_count",
+        "model_logical_call_count",
+        "model_provider_call_counts",
+        "report_route_call_counts",
+        "editor_changed_section_count",
+        "editor_changed_section_keys",
+        "post_edit_grounding_completed",
+        "evidence_index_item_count",
+        "evidence_index_version_pinned",
+        "quality_evaluator",
+        "deterministic_gate_passed",
+        "report_version",
+        "reader_ready",
+        "output_language",
+    }
+    _require_exact_keys(value, expected, "task-flow summary")
+
+    exact_strings = {
+        "task_status": "REPORT_DRAFT",
+        "research_direction": "builtin_rag_framework_comparison",
+        "quality_evaluator": "deterministic-v1",
+        "output_language": "zh",
+    }
+    for field, expected_value in exact_strings.items():
+        if value[field] != expected_value:
+            raise ValueError("unsupported task-flow summary values")
+
+    integer_fields = expected - {
+        *exact_strings,
+        "completed_nodes",
+        "model_provider_call_counts",
+        "report_route_call_counts",
+        "editor_changed_section_keys",
+        "post_edit_grounding_completed",
+        "evidence_index_version_pinned",
+        "deterministic_gate_passed",
+        "reader_ready",
+    }
+    for field in integer_fields:
+        item = value[field]
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            raise ValueError("unsupported task-flow summary values")
+    if value["schema_version"] != 1 or value["report_version"] < 1:
+        raise ValueError("unsupported task-flow summary values")
+
+    for field in (
+        "post_edit_grounding_completed",
+        "evidence_index_version_pinned",
+        "deterministic_gate_passed",
+        "reader_ready",
+    ):
+        if not isinstance(value[field], bool):
+            raise ValueError("unsupported task-flow summary values")
+
+    nodes = value["completed_nodes"]
+    changed = value["editor_changed_section_keys"]
+    providers = value["model_provider_call_counts"]
+    routes = value["report_route_call_counts"]
+    if (
+        not isinstance(nodes, list)
+        or nodes != sorted(_TASK_FLOW_NODES)
+        or not isinstance(changed, list)
+        or changed != sorted(set(changed))
+        or not set(changed) <= _TASK_FLOW_SECTIONS
+        or value["editor_changed_section_count"] != len(changed)
+        or not changed
+        or not isinstance(providers, Mapping)
+        or set(providers) != {"deepseek"}
+        or not isinstance(routes, Mapping)
+        or set(routes) != _TASK_FLOW_REPORT_ROUTES
+    ):
+        raise ValueError("unsupported task-flow summary values")
+    safe_providers = _validated_delta_map(
+        providers, "task-flow provider count"
+    )
+    safe_routes = _validated_delta_map(routes, "task-flow report route count")
+    if (
+        sum(safe_providers.values()) != value["model_logical_call_count"]
+        or any(count < 1 for count in safe_routes.values())
+    ):
+        raise ValueError("unsupported task-flow summary values")
+
+    result = dict(value)
+    result["completed_nodes"] = list(nodes)
+    result["editor_changed_section_keys"] = list(changed)
+    result["model_provider_call_counts"] = safe_providers
+    result["report_route_call_counts"] = safe_routes
+    return result
+
+
 def write_live_acceptance_artifacts(
     output_dir: Path,
     *,
@@ -398,4 +580,29 @@ def write_live_acceptance_artifacts(
     _write_text(paths["report_before"], report_before)
     _write_text(paths["report_after"], report_after)
     _write_text(paths["acceptance_note"], acceptance_note.rstrip() + "\n")
+    return paths
+
+
+def write_task_flow_acceptance_artifacts(
+    output_dir: Path,
+    *,
+    summary: Mapping[str, object],
+    pre_edit_report: str,
+    final_report: str,
+    acceptance_note: str,
+) -> dict[str, Path]:
+    """Write a strictly allowlisted, redacted MO full-flow acceptance record."""
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    paths = {
+        key: output_dir / filename
+        for key, filename in _TASK_FLOW_FILENAMES.items()
+    }
+    _write_json(paths["summary"], _validated_task_flow_summary(summary))
+    _write_text(paths["pre_edit"], _sanitize_task_flow_text(pre_edit_report))
+    _write_text(paths["final_report"], _sanitize_task_flow_text(final_report))
+    _write_text(
+        paths["acceptance_note"],
+        _sanitize_task_flow_text(acceptance_note).rstrip() + "\n",
+    )
     return paths

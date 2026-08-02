@@ -328,6 +328,9 @@ ReportV3CompatibilityMapper
 ### Paper/Web Research
 
 - `PaperQAAdapter` 用 ModelGateway 选择 LLM 与 embedding profile。
+- `RepoCard.docs_paths` 是远端仓库内的证据定位符，不是本地文件路径；不得
+  直接传给 PaperQA。PaperQA 只接收用户明确提供的论文/文档源，直到 adapter
+  能提供带来源归属的 typed materialized document reference。
 - 每条 paper/web context 转为 `EvidenceItem`，保留 source/locator。
 - `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用。
 - 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。

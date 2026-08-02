@@ -29,10 +29,11 @@ from mo_api.adapters.paper_research.base import (
 )
 from mo_api.models.enums import MaterialType, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
+from mo_api.models.repo import RepoCard
 from mo_api.models.reproducibility import PaperMaterial
 from mo_api.models.research_synthesis import PaperQAAnswerRecord
 from mo_api.services.evidence_service import EvidenceService
-from mo_api.storage.repositories import ReportSectionSeedRepository
+from mo_api.storage.repositories import RepoCardRepository, ReportSectionSeedRepository
 from mo_api.storage.tables import TaskTable
 from mo_api.workflows.nodes.paper_research import (
     _build_deep_research_questions,
@@ -363,6 +364,45 @@ async def test_paper_research_narrative_contains_answer_summary(engine) -> None:
     assert "PaperQA" in narrative
     assert "资料表明" in narrative or "综合回答" in narrative or "demo paper answer" in narrative
 
+    clear_context(task_id)
+
+
+@pytest.mark.asyncio
+async def test_paper_research_does_not_treat_remote_repo_locator_as_local_file(
+    engine,
+) -> None:
+    task_id = uuid.uuid4().hex
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        RepoCardRepository(session).create(
+            RepoCard(
+                id=uuid.uuid4().hex,
+                task_id=task_id,
+                repo_url="https://github.com/owner/repo-a",
+                repo_name="owner/repo-a",
+                summary="remote repository",
+                project_type="library",
+                docs_paths=["README.md", "docs/guide.md"],
+            )
+        )
+        paper_adapter = _make_paper_adapter()
+        ctx = _make_execute_context(
+            session,
+            task_id,
+            paper_adapter=paper_adapter,
+        )
+
+    await paper_research(
+        {
+            "task_id": task_id,
+            "goal": "研究任意科研软件方向",
+            "repo_urls": ["https://github.com/owner/repo-a"],
+            "paper_urls": [],
+            "permissions": {"allow_web_search": False},
+        }
+    )
+
+    paper_adapter.query_papers.assert_not_awaited()
     clear_context(task_id)
 
 

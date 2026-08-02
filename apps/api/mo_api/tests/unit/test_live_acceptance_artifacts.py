@@ -11,6 +11,7 @@ from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
 from mo_api.tests.live_acceptance_artifacts import (
     classify_live_failure,
     write_live_acceptance_artifacts,
+    write_task_flow_acceptance_artifacts,
 )
 
 
@@ -79,6 +80,102 @@ def test_live_acceptance_artifacts_reject_unapproved_summary_fields(tmp_path):
             report_before="",
             report_after="",
             acceptance_note="Stopped after the first failure.",
+        )
+
+
+def _task_flow_summary() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "task_status": "REPORT_DRAFT",
+        "research_direction": "builtin_rag_framework_comparison",
+        "selected_repository_count": 2,
+        "github_search_calls": 2,
+        "github_query_count": 6,
+        "github_result_count": 8,
+        "repository_ingest_calls": 2,
+        "ingested_file_count": 20,
+        "ingested_code_repository_count": 2,
+        "ingested_content_bytes": 12000,
+        "completed_nodes": sorted(
+            [
+                "repo_ingest",
+                "code_understanding",
+                "paper_research",
+                "reproducibility",
+                "sandbox_runner",
+                "comparison_builder",
+                "report_writer",
+            ]
+        ),
+        "evidence_count": 12,
+        "artifact_count": 6,
+        "model_logical_call_count": 30,
+        "model_provider_call_counts": {"deepseek": 30},
+        "report_route_call_counts": {
+            "report_outline": 1,
+            "report_section": 8,
+            "report_grounding": 2,
+            "report_pedagogy": 1,
+            "report_editor": 1,
+        },
+        "editor_changed_section_count": 1,
+        "editor_changed_section_keys": ["conclusion"],
+        "post_edit_grounding_completed": True,
+        "evidence_index_item_count": 8,
+        "evidence_index_version_pinned": True,
+        "quality_evaluator": "deterministic-v1",
+        "deterministic_gate_passed": True,
+        "report_version": 1,
+        "reader_ready": True,
+        "output_language": "zh",
+    }
+
+
+def test_task_flow_artifacts_are_allowlisted_and_redact_sensitive_text(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "secret-live-key-123")
+    paths = write_task_flow_acceptance_artifacts(
+        tmp_path / "live-task",
+        summary=_task_flow_summary(),
+        pre_edit_report=(
+            "# 初稿\napi_key=visible C:\\Users\\Admin\\project\\file.py "
+            "secret-live-key-123"
+        ),
+        final_report="# 终稿\nAuthorization: Bearer dangerous-token /srv/mo/report.txt",
+        acceptance_note="Completed at D:\\MyProject\\MO.",
+    )
+
+    assert {path.name for path in paths.values()} == {
+        "summary.json",
+        "pre-edit-draft.md",
+        "final-report.md",
+        "acceptance-note.txt",
+    }
+    combined = "\n".join(
+        path.read_text(encoding="utf-8") for path in paths.values()
+    )
+    assert "secret-live-key-123" not in combined
+    assert "dangerous-token" not in combined
+    assert "C:\\Users\\Admin" not in combined
+    assert "/srv/mo/report.txt" not in combined
+    assert json.loads(paths["summary"].read_text(encoding="utf-8")) == (
+        _task_flow_summary()
+    )
+
+
+def test_task_flow_artifacts_reject_profile_ids_and_extra_fields(tmp_path) -> None:
+    summary = _task_flow_summary()
+    summary["model_profile_id"] = "must-not-persist"
+
+    with pytest.raises(ValueError, match="task-flow summary"):
+        write_task_flow_acceptance_artifacts(
+            tmp_path / "live-task",
+            summary=summary,
+            pre_edit_report="",
+            final_report="",
+            acceptance_note="stopped",
         )
 
 

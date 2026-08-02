@@ -42,6 +42,21 @@ def test_versioned_reader_prompt_declares_structured_output_and_audience(name: s
     assert "undergraduate and graduate" in prompt.content
 
 
+@pytest.mark.parametrize("name", PROMPT_NAMES)
+def test_reader_prompt_is_not_hardcoded_to_builtin_rag_canary(name: str) -> None:
+    prompt = ReaderReportPromptLoader().load(name).content.casefold()
+
+    for canary_term in (
+        "langchain",
+        "llamaindex",
+        "llama_index",
+        "haystack",
+        "rag framework",
+        "检索增强生成",
+    ):
+        assert canary_term not in prompt
+
+
 def test_prompt_version_is_stable_across_line_endings(tmp_path) -> None:
     prompt_root = tmp_path / "reader_report"
     prompt_root.mkdir()
