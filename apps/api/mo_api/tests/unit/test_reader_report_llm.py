@@ -1127,23 +1127,19 @@ async def test_fenced_json_is_normalized_before_validation(
 
 
 @pytest.mark.asyncio
-async def test_syntax_error_gets_only_one_bounded_repair_attempt(
+async def test_trailing_comma_gets_one_deterministic_local_repair(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
 ) -> None:
     malformed = outline.model_dump_json()[:-1] + ",}"
-    responses = iter([malformed, outline.model_dump_json()])
-    gateway = AsyncFakeGateway(lambda *_: next(responses))
+    gateway = AsyncFakeGateway(lambda *_: malformed)
 
     result = await ReaderReportOutlinePlanner(
         gateway=gateway, prompt_loader=prompt_loader
     ).plan({}, [])
 
     assert result == outline
-    assert len(gateway.calls) == 2
-    repair_messages = gateway.calls[1]["messages"]
-    assert "syntax only" in repair_messages[0]["content"].lower()
-    assert "must not add" in repair_messages[0]["content"].lower()
+    assert len(gateway.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -1163,14 +1159,8 @@ async def test_syntax_error_gets_only_one_bounded_repair_attempt(
             lambda valid: valid.replace("Reader-ready report", r"Reader-\q report"),
             lambda valid: valid,
         ),
-        (
-            lambda valid: valid[:-1] + ",}",
-            lambda valid: valid.replace(',"language":"en"', "")
-            .removesuffix("}")
-            + ',"extra":{"language":"en"}}',
-        ),
     ],
-    ids=["bare-token-deleted", "invalid-escape", "field-reparented"],
+    ids=["bare-token-deleted", "invalid-escape"],
 )
 @pytest.mark.asyncio
 async def test_unprovable_syntax_repairs_are_rejected_without_raw_error(
@@ -1192,7 +1182,7 @@ async def test_unprovable_syntax_repairs_are_rejected_without_raw_error(
         ).plan({}, [])
 
     public_error = str(captured.value).lower()
-    assert len(gateway.calls) == 2
+    assert len(gateway.calls) == 1
     assert len(public_error) <= 1000
     assert "bare" not in public_error
     assert "\\q" not in public_error
@@ -1206,12 +1196,12 @@ async def test_second_syntax_error_returns_bounded_failure(
 ) -> None:
     gateway = AsyncFakeGateway(lambda *_: '{"title":')
 
-    with pytest.raises(ReaderReportStageError, match="valid JSON") as captured:
+    with pytest.raises(ReaderReportStageError, match="could not be proven") as captured:
         await ReaderReportOutlinePlanner(
             gateway=gateway, prompt_loader=prompt_loader
         ).plan({}, [])
 
-    assert len(gateway.calls) == 2
+    assert len(gateway.calls) == 1
     public_error = str(captured.value)
     assert len(public_error) <= 1000
     assert "title" not in public_error
@@ -1234,43 +1224,32 @@ async def test_syntax_repair_cannot_change_semantic_values(
             gateway=gateway, prompt_loader=prompt_loader
         ).plan({}, [])
 
-    assert len(gateway.calls) == 2
+    assert len(gateway.calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_syntax_repair_cannot_alter_claim_or_evidence_references(
+async def test_local_trailing_comma_repair_preserves_claim_and_evidence_references(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
 ) -> None:
-    anchored = _draft("conclusion").model_copy(
-        update={
-            "claim_anchors": [
-                NarrativeClaimAnchor(
-                    paragraph_anchor="conclusion-p1",
-                    claim_id="claim-original",
-                    evidence_ids=["evidence-original"],
-                    label="fact",
-                    relationship="support",
-                )
-            ]
-        }
-    )
+    anchored = _draft("conclusion").model_copy(deep=True)
+    for anchor in anchored.claim_anchors:
+        anchor.claim_id = "claim-original"
+        anchor.evidence_ids = ["evidence-original"]
     original = GlobalEditResult(
         edited_section_drafts=[anchored],
         change_summary="Kept evidence bindings.",
     ).model_dump_json()
-    repaired = original.replace("claim-original", "claim-altered").replace(
-        "evidence-original", "evidence-altered"
-    )
-    responses = iter([original[:-1] + ",}", repaired])
-    gateway = AsyncFakeGateway(lambda *_: next(responses))
+    gateway = AsyncFakeGateway(lambda *_: original[:-1] + ",}")
 
-    with pytest.raises(ReaderReportStageError, match="semantic"):
-        await ReaderReportGlobalEditor(
-            gateway=gateway, prompt_loader=prompt_loader
-        ).edit(outline, [anchored])
+    result = await ReaderReportGlobalEditor(
+        gateway=gateway, prompt_loader=prompt_loader
+    ).edit(outline, [anchored])
 
-    assert len(gateway.calls) == 2
+    repaired_anchor = result.edited_section_drafts[0].claim_anchors[0]
+    assert repaired_anchor.claim_id == "claim-original"
+    assert repaired_anchor.evidence_ids == ["evidence-original"]
+    assert len(gateway.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -1313,7 +1292,7 @@ async def test_malformed_original_rejects_nested_duplicate_claim_anchors_key(
         max_concurrency=1,
     ).write_all(outline, {"conclusion": packets["conclusion"]})
 
-    assert len(gateway.calls) == 2
+    assert len(gateway.calls) == 1
     assert "conclusion" in result.failed
     assert "conclusion" not in result.completed
 
@@ -1345,15 +1324,14 @@ async def test_repaired_json_rejects_nested_duplicate_evidence_ids_key(
         '"evidence_ids":["evidence-original"],'
         '"evidence_ids":["evidence-original"]',
     )
-    responses = iter([valid[:-1] + ",}", duplicated])
-    gateway = AsyncFakeGateway(lambda *_: next(responses))
+    gateway = AsyncFakeGateway(lambda *_: duplicated[:-1] + ",}")
 
     with pytest.raises(ReaderReportStageError, match="duplicate"):
         await ReaderReportGlobalEditor(
             gateway=gateway, prompt_loader=prompt_loader
         ).edit(outline, [anchored])
 
-    assert len(gateway.calls) == 2
+    assert len(gateway.calls) == 1
 
 
 @pytest.mark.parametrize("mutation", ["delete_optional_item", "reorder_items"])
@@ -1385,7 +1363,7 @@ async def test_syntax_repair_requires_exact_semantic_sequence(
             gateway=gateway, prompt_loader=prompt_loader
         ).plan({}, [])
 
-    assert len(gateway.calls) == 2
+    assert len(gateway.calls) == 1
 
 
 @pytest.mark.asyncio

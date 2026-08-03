@@ -75,12 +75,6 @@ _FENCED_JSON = re.compile(
     r"\A\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*\Z",
     flags=re.IGNORECASE | re.DOTALL,
 )
-_REPAIR_SYSTEM_MESSAGE = (
-    "Repair JSON syntax only and return only the repaired JSON. Preserve every "
-    "field, scalar value, list item, claim, and evidence reference from the input. "
-    "You MUST NOT add, remove, rename, infer, or reorder semantic content. If the "
-    "input lacks a required semantic field, you must not add it."
-)
 _CONFIG_RESOLUTION_ERROR = (
     "Reader-report model configuration is unavailable; configure the required "
     "logical route and a profile with text and json_mode capabilities."
@@ -674,25 +668,6 @@ def _normalize_trailing_comma_json(raw: str) -> Any | None:
         return None
 
 
-def _ordered_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-def _validate_syntax_only_repair(proven_original: Any | None, repaired: Any) -> None:
-    """Accept only repairs proven equal to a whitelisted local normalization."""
-
-    if proven_original is None:
-        raise ReaderReportStageError(
-            "Reader-report JSON repair equivalence could not be proven; retry the "
-            "stage with valid structured output."
-        )
-    if _ordered_json(repaired) != _ordered_json(proven_original):
-        raise ReaderReportStageError(
-            "Reader-report syntax repair introduced or changed semantic content and "
-            "was rejected; retry the stage."
-        )
-
-
 class _ReaderReportStageClient:
     def __init__(
         self,
@@ -804,11 +779,12 @@ class _ReaderReportStageClient:
                 "stage."
             ) from None
         except json.JSONDecodeError:
-            payload = await self._repair_json_syntax(
-                profile=selected_profile,
-                malformed_json=normalized,
-                max_tokens=output_token_budget,
-            )
+            payload = _normalize_trailing_comma_json(normalized)
+            if payload is None:
+                raise ReaderReportStageError(
+                    "Reader-report JSON repair equivalence could not be proven; retry "
+                    "the stage with valid structured output."
+                ) from None
 
         try:
             return output_type.model_validate(payload)
@@ -819,57 +795,6 @@ class _ReaderReportStageClient:
                 validation_error=exc,
                 output_type=output_type,
             ) from None
-
-    async def _repair_json_syntax(
-        self,
-        *,
-        profile: ModelProfile,
-        malformed_json: str,
-        max_tokens: int,
-    ) -> Any:
-        proven_original = _normalize_trailing_comma_json(malformed_json)
-        messages = [
-            {"role": "system", "content": _REPAIR_SYSTEM_MESSAGE},
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {"malformed_json": malformed_json},
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ),
-            },
-        ]
-        try:
-            repaired_raw = await self._gateway.complete(
-                profile,
-                messages,
-                json_mode=True,
-                max_tokens=max_tokens,
-            )
-        except ModelConfigError:
-            raise ModelConfigError(_CONFIG_CALL_ERROR) from None
-        except ModelCallError as exc:
-            raise ReaderReportStageError.from_model_call(exc) from None
-        except Exception:
-            raise ReaderReportStageError(
-                "Reader-report JSON syntax repair failed; retry the stage."
-            ) from None
-
-        try:
-            repaired = _load_json_strict(_normalize_json_text(repaired_raw))
-        except _DuplicateJsonKeyError:
-            raise ReaderReportStageError(
-                "Reader-report syntax repair contains duplicate JSON object keys and "
-                "was rejected; retry the stage."
-            ) from None
-        except json.JSONDecodeError:
-            raise ReaderReportStageError(
-                "Reader-report stage did not return valid JSON after one syntax-only "
-                "repair attempt; retry the stage."
-            ) from None
-        _validate_syntax_only_repair(proven_original, repaired)
-        return repaired
-
 
 class ReaderReportOutlinePlanner(_ReaderReportStageClient):
     async def plan(
