@@ -111,6 +111,28 @@ def _fingerprint(value: object) -> str:
     return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
+def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ReaderReportStageError):
+            if current.schema_validation_errors:
+                return True
+            summary = str(current).casefold()
+            return any(
+                marker in summary
+                for marker in (
+                    "json repair",
+                    "syntax repair",
+                    "valid json",
+                    "duplicate json",
+                )
+            )
+        current = current.__cause__
+    return False
+
+
 class DefaultReaderReportStages:
     """Configured ModelGateway clients behind a small orchestration protocol."""
 
@@ -545,7 +567,8 @@ class ReaderReadyReportPipeline:
         ]
         candidates: list[ReaderReportOutline] = []
         feedback: list[str] = []
-        for attempt in range(1, get_settings().report_outline_max_attempts + 1):
+        max_attempts = get_settings().report_outline_max_attempts
+        for attempt in range(1, max_attempts + 1):
             def call_outline(
                 *,
                 attempt: int = attempt,
@@ -567,18 +590,33 @@ class ReaderReadyReportPipeline:
                     return method(self.context, artifact_summaries, **kwargs)
                 return method(self.context, artifact_summaries)
 
-            candidate = await self._stage(
-                stage_name="outline_candidate",
-                section_key=None,
-                inputs={
-                    "context": self.context.model_dump(mode="json"),
-                    "artifact_summaries": artifact_summaries,
-                    "attempt": attempt,
-                    "feedback": feedback,
-                },
-                call=call_outline,
-                load=ReaderReportOutline.model_validate,
-            )
+            try:
+                candidate = await self._stage(
+                    stage_name="outline_candidate",
+                    section_key=None,
+                    inputs={
+                        "context": self.context.model_dump(mode="json"),
+                        "artifact_summaries": artifact_summaries,
+                        "attempt": attempt,
+                        "feedback": feedback,
+                    },
+                    call=call_outline,
+                    load=ReaderReportOutline.model_validate,
+                )
+            except ReaderReportPipelineError as exc:
+                if (
+                    attempt >= max_attempts
+                    or not _is_retryable_outline_contract_failure(exc)
+                ):
+                    raise
+                contract_feedback = (
+                    "Previous outline candidate failed the server-owned JSON/schema "
+                    "contract. Return one complete compact JSON object with every "
+                    "required field and exact array type; do not add research content."
+                )
+                if contract_feedback not in feedback:
+                    feedback = [*feedback, contract_feedback]
+                continue
             candidates.append(candidate)
             result = await self._stage(
                 stage_name="outline_finalization",

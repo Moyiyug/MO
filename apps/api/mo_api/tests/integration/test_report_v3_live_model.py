@@ -454,7 +454,10 @@ def _write_failure_artifacts(
         snapshot_summary=snapshot_summary,
         report_before="",
         report_after="",
-        acceptance_note="Live acceptance stopped after the first failure; no automatic retry was attempted.",
+        acceptance_note=(
+            "Live acceptance stopped after a bounded logical failure; hidden HTTP "
+            "retries were disabled and every model call was counted."
+        ),
     )
 
 

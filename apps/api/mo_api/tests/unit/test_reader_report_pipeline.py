@@ -40,6 +40,7 @@ from mo_api.services.reader_report_pipeline import (
     ReaderReportStageIdentity,
     _fingerprint,
 )
+from mo_api.services.reader_report_llm import ReaderReportStageError
 from mo_api.services.reader_report_outline import OutlineFinalizationResult
 from mo_api.services.reader_report_validation import (
     canonical_grounding_issue_fingerprint,
@@ -1302,6 +1303,43 @@ async def test_outline_retry_passes_attempt_and_finalizer_feedback_to_stage(engi
         (2, ["Name the approved research object."]),
         (3, ["Name the approved research object."]),
     ]
+
+
+@pytest.mark.asyncio
+async def test_outline_uses_next_bounded_attempt_after_schema_contract_failure(engine):
+    class SchemaOnceStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.outline_inputs = []
+
+        async def plan_outline(
+            self,
+            context,
+            artifact_summaries,
+            *,
+            attempt=1,
+            retry_feedback=None,
+        ):
+            self.outline_inputs.append((attempt, list(retry_feedback or [])))
+            if attempt == 1:
+                error = ReaderReportStageError(
+                    "Reader-report output does not match the required schema."
+                )
+                error.schema_validation_errors = (
+                    {"location": ["chapter_plans"], "type": "missing"},
+                )
+                raise error
+            return await super().plan_outline(context, artifact_summaries)
+
+    stages = SchemaOnceStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+
+    assert snapshot.reader_ready is True
+    assert stages.outline_inputs[0] == (1, [])
+    assert stages.outline_inputs[1][0] == 2
+    assert any("JSON/schema" in item for item in stages.outline_inputs[1][1])
 
 
 @pytest.mark.asyncio

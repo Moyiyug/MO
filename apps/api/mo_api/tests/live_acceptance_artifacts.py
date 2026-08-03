@@ -255,7 +255,7 @@ def classify_live_failure(exc: Exception) -> str:
         return "MODEL_CALL"
     if "duplicate json" in message:
         return "JSON_DUPLICATE_KEYS"
-    if "syntax" in message or "valid json" in message:
+    if "syntax" in message or "valid json" in message or "json repair" in message:
         return "JSON_SYNTAX"
     if "schema" in message or "validation" in message:
         return "SCHEMA_VALIDATION"
