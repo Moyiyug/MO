@@ -280,6 +280,65 @@ class NarrativeAnchorRepair(BaseModel):
     claim_anchors: list[NarrativeClaimAnchor] = Field(default_factory=list)
 
 
+class NarrativeAnchorBinding(BaseModel):
+    """Compact model-authored evidence binding for one generated sentence."""
+
+    claim_id: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    label: ClaimLabel
+    relationship: NarrativeSupportRelationship
+    requires_user_review: bool = False
+
+    @model_validator(mode="after")
+    def _evidence_required(self) -> "NarrativeAnchorBinding":
+        if self.label is not ClaimLabel.PENDING and not self.evidence_ids:
+            raise ValueError("non-pending narrative binding must have evidence_ids")
+        return self
+
+
+class NarrativeSentenceBinding(BaseModel):
+    location: NarrativeSentenceLocation
+    kind: NarrativeSentenceKind
+    anchors: list[NarrativeAnchorBinding] = Field(min_length=1, max_length=2)
+
+
+class NarrativeSectionGeneration(BaseModel):
+    """Compact model output materialized into a full server-owned draft."""
+
+    section_key: CanonicalSectionKey
+    title: str = Field(min_length=1, max_length=160)
+    lead: str = Field(min_length=1, max_length=500)
+    paragraphs: list[NarrativeParagraph] = Field(max_length=4)
+    teaching_examples: list[str] = Field(default_factory=list, max_length=2)
+    misconception_corrections: list[str] = Field(default_factory=list, max_length=2)
+    project_implications: list[str] = Field(default_factory=list, max_length=2)
+    limitations: list[str] = Field(default_factory=list, max_length=2)
+    follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
+    sentence_bindings: list[NarrativeSentenceBinding] = Field(
+        default_factory=list,
+        max_length=16,
+    )
+    # Accepted only to resume older persisted/test responses; new prompts never emit
+    # these duplicated fields.
+    claim_anchors: list[NarrativeClaimAnchor] = Field(
+        default_factory=list,
+        max_length=24,
+        exclude=True,
+    )
+    sentence_annotations: list[NarrativeSentence] = Field(
+        default_factory=list,
+        max_length=16,
+        exclude=True,
+    )
+
+    @model_validator(mode="after")
+    def _paragraph_anchor_integrity(self) -> "NarrativeSectionGeneration":
+        anchors = [paragraph.anchor for paragraph in self.paragraphs]
+        if len(anchors) != len(set(anchors)):
+            raise ValueError("paragraph anchors must be unique within a section")
+        return self
+
+
 class NarrativeSectionDraft(BaseModel):
     section_key: CanonicalSectionKey
     title: str = Field(min_length=1, max_length=160)

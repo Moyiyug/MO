@@ -451,6 +451,61 @@ async def test_section_writer_retries_one_duplicate_json_contract_failure(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_materializes_compact_sentence_bindings(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    draft = _draft("conclusion")
+    payload = draft.model_dump(
+        mode="json",
+        exclude={"sentence_annotations", "claim_anchors"},
+    )
+    anchors_by_location: dict[str, list[NarrativeClaimAnchor]] = {}
+    for anchor in draft.claim_anchors:
+        assert anchor.location is not None
+        anchors_by_location.setdefault(anchor.location.model_dump_json(), []).append(
+            anchor
+        )
+    payload["sentence_bindings"] = [
+        {
+            "location": annotation.location.model_dump(mode="json"),
+            "kind": annotation.kind.value,
+            "anchors": [
+                {
+                    "claim_id": anchor.claim_id,
+                    "evidence_ids": anchor.evidence_ids,
+                    "label": anchor.label.value,
+                    "relationship": anchor.relationship.value,
+                    "requires_user_review": anchor.requires_user_review,
+                }
+                for anchor in anchors_by_location[
+                    annotation.location.model_dump_json()
+                ]
+            ],
+        }
+        for annotation in draft.sentence_annotations
+    ]
+    compact_json = json.dumps(payload)
+    gateway = AsyncFakeGateway(lambda *_: compact_json)
+
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    materialized = result.completed["conclusion"]
+    assert [item.text for item in materialized.sentence_annotations] == [
+        item.text for item in draft.sentence_annotations
+    ]
+    assert all(anchor.sentence_content_hash for anchor in materialized.claim_anchors)
+    assert all(
+        anchor.section_draft_fingerprint for anchor in materialized.claim_anchors
+    )
+    assert len(compact_json) < len(draft.model_dump_json())
+
+
+@pytest.mark.asyncio
 async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

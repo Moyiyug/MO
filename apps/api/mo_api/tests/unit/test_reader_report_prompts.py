@@ -19,6 +19,7 @@ from mo_api.services.reader_report_prompts import (
     build_section_anchor_repair_messages,
     build_section_messages,
 )
+from mo_api.services.reader_report_llm import _materialize_section_generation
 from mo_api.services.reader_report_validation import bind_narrative_draft_fingerprints
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
 from mo_api.models.reader_report import (
@@ -26,6 +27,7 @@ from mo_api.models.reader_report import (
     GroundingReview,
     NarrativeAnchorRepair,
     NarrativeSectionDraft,
+    NarrativeSectionGeneration,
     PedagogyReview,
     ReaderReportOutline,
     ReaderReportOutlineRepair,
@@ -162,7 +164,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
     [
         ("outline", ReaderReportOutline),
         ("outline_repair", ReaderReportOutlineRepair),
-        ("section", NarrativeSectionDraft),
+        ("section", NarrativeSectionGeneration),
         ("section_anchor_repair", NarrativeAnchorRepair),
         ("grounding", GroundingReview),
         ("pedagogy", PedagogyReview),
@@ -182,7 +184,8 @@ def test_packaged_prompt_json_example_validates_against_production_output_model(
 def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
     prompt = ReaderReportPromptLoader().load("section").content
     schema_example = prompt.split("```json", 1)[1].split("```", 1)[0]
-    draft = NarrativeSectionDraft.model_validate(json.loads(schema_example))
+    generated = NarrativeSectionGeneration.model_validate(json.loads(schema_example))
+    draft = _materialize_section_generation(generated)
 
     bound = bind_narrative_draft_fingerprints(draft)
 
@@ -190,7 +193,10 @@ def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
     assert len(bound.claim_anchors) == 3
     assert all(anchor.sentence_content_hash for anchor in bound.claim_anchors)
     assert all(anchor.section_draft_fingerprint for anchor in bound.claim_anchors)
-    assert "Always return\n`sentence_content_hash`" in prompt
+    assert '"sentence_bindings"' in schema_example
+    assert '"sentence_annotations"' not in schema_example
+    assert '"sentence_content_hash"' not in schema_example
+    assert "server derives sentence text" in prompt
     assert "contract_retry_feedback" in prompt
     assert "never authorizes a new claim or evidence ID" in prompt
     assert "Preserve the rejected draft's prose" in prompt
@@ -217,12 +223,12 @@ def test_section_schema_rejects_unbounded_prose_collections() -> None:
     ]
 
     with pytest.raises(ValidationError):
-        NarrativeSectionDraft.model_validate(payload)
+        NarrativeSectionGeneration.model_validate(payload)
 
     payload = json.loads(schema_example)
     payload["teaching_examples"] = ["one", "two", "three"]
     with pytest.raises(ValidationError):
-        NarrativeSectionDraft.model_validate(payload)
+        NarrativeSectionGeneration.model_validate(payload)
 
 
 def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
@@ -422,16 +428,17 @@ def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> 
 def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> None:
     section = ReaderReportPromptLoader().load("section").content
 
-    assert '"sentence_annotations"' in section
+    assert '"sentence_bindings"' in section
     assert (
         '"kind":"claim|runtime_claim|source_attributed_claim|teaching|'
         'transition|question|limitation|proposal"'
         in section
     )
     assert '"location"' in section
-    assert '"sentence_content_hash"' in section
-    assert '"section_draft_fingerprint"' in section
-    assert "Every report-owned sentence must have at least one anchor" in section
+    assert "server derives sentence text" in section
+    assert "`sentence_content_hash`" in section
+    assert "`section_draft_fingerprint`" in section
+    assert "Every binding must have one or two anchors" in section
     assert "source-faithful terminology" in section
     assert "relation and direction terms" in section
     assert "negation" in section

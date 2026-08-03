@@ -23,8 +23,11 @@ from ..models.reader_report import (
     GroundingBindingAssessment,
     GroundingReview,
     NarrativeAnchorRepair,
+    NarrativeClaimAnchor,
+    NarrativeSentence,
     NarrativeSentenceField,
     NarrativeSectionDraft,
+    NarrativeSectionGeneration,
     PedagogyReview,
     ReaderReportOutline,
     ReaderReportOutlineRepair,
@@ -239,6 +242,72 @@ def _apply_outline_repair(
                 if objective not in chapter.concepts:
                     chapter.concepts.append(objective)
     return repaired
+
+
+def _materialize_section_generation(
+    generated: NarrativeSectionGeneration,
+) -> NarrativeSectionDraft:
+    """Restore duplicated sentence text and anchor coordinates server-side."""
+
+    prose = {
+        "section_key": generated.section_key,
+        "title": generated.title,
+        "lead": generated.lead,
+        "paragraphs": generated.paragraphs,
+        "teaching_examples": generated.teaching_examples,
+        "misconception_corrections": generated.misconception_corrections,
+        "project_implications": generated.project_implications,
+        "limitations": generated.limitations,
+        "follow_up_questions": generated.follow_up_questions,
+    }
+    if not generated.sentence_bindings:
+        return NarrativeSectionDraft(
+            **prose,
+            sentence_annotations=generated.sentence_annotations,
+            claim_anchors=generated.claim_anchors,
+        )
+
+    empty = NarrativeSectionDraft(**prose)
+    sentence_text = {
+        location.model_dump_json(): text
+        for location, text in iter_narrative_sentences(empty)
+    }
+    annotations: list[NarrativeSentence] = []
+    anchors: list[NarrativeClaimAnchor] = []
+    for binding in generated.sentence_bindings:
+        location_key = binding.location.model_dump_json()
+        text = sentence_text.get(location_key)
+        if text is None:
+            continue
+        annotations.append(
+            NarrativeSentence(
+                location=binding.location,
+                text=text,
+                kind=binding.kind,
+            )
+        )
+        for compact_anchor in binding.anchors:
+            anchors.append(
+                NarrativeClaimAnchor(
+                    location=binding.location,
+                    paragraph_anchor=(
+                        binding.location.paragraph_anchor
+                        if binding.location.field is NarrativeSentenceField.PARAGRAPH
+                        else None
+                    ),
+                    sentence_index=binding.location.sentence_index,
+                    claim_id=compact_anchor.claim_id,
+                    evidence_ids=list(compact_anchor.evidence_ids),
+                    label=compact_anchor.label,
+                    relationship=compact_anchor.relationship,
+                    requires_user_review=compact_anchor.requires_user_review,
+                )
+            )
+    return NarrativeSectionDraft(
+        **prose,
+        sentence_annotations=annotations,
+        claim_anchors=anchors,
+    )
 
 
 class ReaderReportStageError(RuntimeError):
@@ -778,11 +847,12 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             prompt_name="section",
                         )
                         try:
-                            return await self._complete_structured(
+                            generated = await self._complete_structured(
                                 request,
-                                NarrativeSectionDraft,
+                                NarrativeSectionGeneration,
                                 profile=profile,
                             )
+                            return _materialize_section_generation(generated)
                         except ReaderReportStageError as exc:
                             safe_feedback = _safe_structured_retry_feedback(exc)
                             if schema_attempt == 0 and safe_feedback:
