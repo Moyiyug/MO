@@ -14,9 +14,7 @@ Return one JSON object with this schema:
   "summary": "string",
   "issues": [{"issue_code":"SOURCE_SCOPE_MISMATCH","severity":"warning","section_key":"conclusion","paragraph_anchor":null,"claim_id":null,"revision_instruction":"string","message":"string","evidence_ids":["string"]}],
   "resolved_issue_fingerprints": [],
-  "draft_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-  "reviewed_sentence_hashes": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
-  "binding_assessments": [{"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"sentence_hash":"sha256:1111111111111111111111111111111111111111111111111111111111111111","claim_id":"string","evidence_ids":["string"],"relationship":"support","status":"supported","rationale":"string"}]
+  "binding_judgments": [{"status":"supported","rationale":"string"}]
 }
 ```
 
@@ -31,15 +29,18 @@ Allowed alternatives (never return the pipe-delimited text as a value):
 - `relationship`: `support | contradiction | gap`
 - `"status":"supported|unsupported"`
 
-Use the exact server-supplied fingerprints, hashes, locations, claim IDs, evidence IDs,
-relationships, and section keys; never copy illustrative identifiers or hashes.
+Use only server-supplied issue fingerprints, claim IDs, evidence IDs, and section keys in
+issue records; never copy illustrative identifiers. Do not return draft fingerprints,
+sentence hashes, locations, claim IDs, evidence IDs, or relationships for routine binding
+judgments. The server already owns those fields and binds each judgment by list position.
 
 Never invent or alter issue fingerprints or draft fingerprints. For a post-edit pass,
 return only server-supplied resolution fingerprints, bind the exact edited draft
-fingerprint, cover every supplied sentence hash, and emit exactly one assessment for
-every supplied anchor in supplied order. Judge only `status` and `rationale`; the server binds all assessment identifiers (location, sentence hash, claim, evidence, and
-relationship) and ignores model changes to them. A post-edit pass requires every binding
-to be `supported`; any unsupported or omitted binding requires `needs_revision`.
+context, and emit exactly one compact `binding_judgments` item for every supplied anchor
+in supplied order. Judge only `status` and a concise `rationale` of at most 80 Chinese
+characters; the server binds all assessment identifiers (location, sentence hash, claim,
+evidence, and relationship). A post-edit pass requires every binding to be `supported`;
+any unsupported, extra, or omitted judgment is forced to `needs_revision` by the server.
 `needs_revision` never resolves a critical issue. Check that sentence kinds match their
 semantics, especially current-task runtime claims, source-attributed prior work, and
 proposed experiments. Every issue that asserts a source relationship must identify

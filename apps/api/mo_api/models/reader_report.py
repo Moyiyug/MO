@@ -425,6 +425,40 @@ class GroundingReview(BaseModel):
     )
 
 
+class GroundingBindingJudgment(BaseModel):
+    """Compact semantic judgment bound to server identifiers by list position."""
+
+    status: Literal["supported", "unsupported"]
+    rationale: str = Field(min_length=1, max_length=300)
+
+
+class GroundingReviewGeneration(BaseModel):
+    """Compact grounding output with backward-compatible legacy fields."""
+
+    review_kind: Literal["grounding"] = "grounding"
+    review_stage: Literal["pre_edit", "post_edit"] = "pre_edit"
+    status: Literal["pass", "needs_revision"]
+    summary: str = Field(min_length=1, max_length=1_000)
+    issues: list[GroundingReviewIssue] = Field(default_factory=list, max_length=32)
+    resolved_issue_fingerprints: list[str] = Field(default_factory=list)
+    binding_judgments: list[GroundingBindingJudgment] = Field(
+        default_factory=list,
+        max_length=96,
+    )
+    # Legacy fields remain input-compatible for resumed stages and tests. New
+    # prompts omit them because the server owns every identifier and hash.
+    draft_fingerprint: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        exclude=True,
+    )
+    reviewed_sentence_hashes: list[str] = Field(default_factory=list, exclude=True)
+    binding_assessments: list[GroundingBindingAssessment] = Field(
+        default_factory=list,
+        exclude=True,
+    )
+
+
 class PedagogyReviewIssue(BaseModel):
     issue_code: str = Field(pattern=r"^[A-Z][A-Z0-9_]{2,63}$")
     severity: ReviewSeverity

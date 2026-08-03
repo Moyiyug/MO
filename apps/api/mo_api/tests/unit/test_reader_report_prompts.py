@@ -25,6 +25,7 @@ from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
 from mo_api.models.reader_report import (
     GlobalEditResult,
     GroundingReview,
+    GroundingReviewGeneration,
     NarrativeAnchorRepair,
     NarrativeSectionDraft,
     NarrativeSectionGeneration,
@@ -166,7 +167,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
         ("outline_repair", ReaderReportOutlineRepair),
         ("section", NarrativeSectionGeneration),
         ("section_anchor_repair", NarrativeAnchorRepair),
-        ("grounding", GroundingReview),
+        ("grounding", GroundingReviewGeneration),
         ("pedagogy", PedagogyReview),
         ("editor", GlobalEditResult),
     ],
@@ -410,11 +411,20 @@ def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> 
         assert '"paragraph_anchor"' in prompt
         assert '"revision_instruction"' in prompt
     assert '"evidence_ids"' in grounding
-    assert '"draft_fingerprint"' in grounding
-    assert '"reviewed_sentence_hashes"' in grounding
     assert '"resolved_issue_fingerprints"' in grounding
-    assert '"binding_assessments"' in grounding
+    assert '"binding_judgments"' in grounding
+    schema_example = grounding.split("```json", 1)[1].split("```", 1)[0]
+    assert '"binding_assessments"' not in schema_example
+    assert '"draft_fingerprint"' not in schema_example
+    assert '"reviewed_sentence_hashes"' not in schema_example
+    assert '"sentence_hash"' not in schema_example
+    grounding_schema = json.loads(schema_example)
+    assert set(grounding_schema["binding_judgments"][0]) == {
+        "status",
+        "rationale",
+    }
     assert '"status":"supported|unsupported"' in grounding
+    assert "Do not return draft fingerprints" in grounding
     assert "server binds all assessment identifiers" in grounding
     assert '"edited_section_drafts"' in editor
     assert '"claim_anchors"' in editor

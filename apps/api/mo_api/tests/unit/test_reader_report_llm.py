@@ -816,6 +816,72 @@ async def test_grounding_reviewer_uses_server_draft_binding_and_ignores_model_ha
 
 
 @pytest.mark.asyncio
+async def test_grounding_reviewer_materializes_compact_binding_judgments(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    draft = _draft("conclusion")
+    compact_review = {
+        "review_kind": "grounding",
+        "review_stage": "pre_edit",
+        "status": "pass",
+        "summary": "All supplied bindings were reviewed.",
+        "issues": [],
+        "resolved_issue_fingerprints": [],
+        "binding_judgments": [
+            {"status": "supported", "rationale": "Bound evidence supports it."}
+            for _ in draft.claim_anchors
+        ],
+    }
+    reviewer = ReaderReportGroundingReviewer(
+        gateway=AsyncFakeGateway(lambda *_: json.dumps(compact_review)),
+        prompt_loader=prompt_loader,
+    )
+
+    result = await reviewer.review(
+        {"drafts": [draft], "review_stage": "pre_edit"}
+    )
+
+    assert result.status == "pass"
+    assert len(result.binding_assessments) == len(draft.claim_anchors)
+    for assessment, anchor in zip(
+        result.binding_assessments,
+        draft.claim_anchors,
+        strict=True,
+    ):
+        assert assessment.location == anchor.location
+        assert assessment.sentence_hash == anchor.sentence_content_hash
+        assert assessment.claim_id == anchor.claim_id
+        assert assessment.evidence_ids == anchor.evidence_ids
+
+
+@pytest.mark.asyncio
+async def test_grounding_reviewer_marks_omitted_compact_judgment_for_revision(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    draft = _draft("conclusion")
+    compact_review = {
+        "review_kind": "grounding",
+        "review_stage": "pre_edit",
+        "status": "pass",
+        "summary": "Incomplete model review.",
+        "issues": [],
+        "resolved_issue_fingerprints": [],
+        "binding_judgments": [],
+    }
+    reviewer = ReaderReportGroundingReviewer(
+        gateway=AsyncFakeGateway(lambda *_: json.dumps(compact_review)),
+        prompt_loader=prompt_loader,
+    )
+
+    result = await reviewer.review(
+        {"drafts": [draft], "review_stage": "pre_edit"}
+    )
+
+    assert result.status == "needs_revision"
+    assert result.binding_assessments == []
+
+
+@pytest.mark.asyncio
 async def test_section_writer_server_binds_anchor_hashes_to_returned_draft(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
@@ -1008,7 +1074,20 @@ async def test_grounding_review_batches_large_reports_and_merges_server_bindings
 ) -> None:
     drafts = [_draft(key) for key in CANONICAL_SECTION_KEYS]
     gateway = AsyncFakeGateway(
-        lambda *_: GroundingReview(status="pass", summary="Batch grounded.").model_dump_json()
+        lambda *_: json.dumps(
+            {
+                "review_kind": "grounding",
+                "review_stage": "pre_edit",
+                "status": "pass",
+                "summary": "Batch grounded.",
+                "issues": [],
+                "resolved_issue_fingerprints": [],
+                "binding_judgments": [
+                    {"status": "supported", "rationale": "Supported."}
+                    for _ in range(12)
+                ],
+            }
+        )
     )
 
     result = await ReaderReportGroundingReviewer(
@@ -1024,6 +1103,9 @@ async def test_grounding_review_batches_large_reports_and_merges_server_bindings
         for draft in drafts
         for annotation in draft.sentence_annotations
     ]
+    assert len(result.binding_assessments) == sum(
+        len(draft.claim_anchors) for draft in drafts
+    )
 
 
 @pytest.mark.asyncio

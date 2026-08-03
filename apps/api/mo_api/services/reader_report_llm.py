@@ -22,6 +22,7 @@ from ..models.reader_report import (
     GlobalEditResult,
     GroundingBindingAssessment,
     GroundingReview,
+    GroundingReviewGeneration,
     NarrativeAnchorRepair,
     NarrativeClaimAnchor,
     NarrativeSentence,
@@ -1104,7 +1105,20 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             lambda: build_review_messages("grounding", payload),
             prompt_name="grounding",
         )
-        review = await self._complete_structured(request, GroundingReview)
+        generated = await self._complete_structured(
+            request,
+            GroundingReviewGeneration,
+        )
+        review = GroundingReview(
+            review_stage=generated.review_stage,
+            status=generated.status,
+            summary=generated.summary,
+            issues=generated.issues,
+            resolved_issue_fingerprints=generated.resolved_issue_fingerprints,
+            draft_fingerprint=generated.draft_fingerprint,
+            reviewed_sentence_hashes=generated.reviewed_sentence_hashes,
+            binding_assessments=generated.binding_assessments,
+        )
         if not isinstance(payload, Mapping):
             return review
         raw_drafts = payload.get("drafts")
@@ -1161,7 +1175,25 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     }
                 )
         binding_assessments = review.binding_assessments
-        if len(binding_assessments) == len(server_bindings):
+        complete_binding_review = False
+        if generated.binding_judgments:
+            binding_assessments = [
+                GroundingBindingAssessment.model_validate(
+                    server_binding
+                    | {
+                        "status": judgment.status,
+                        "rationale": judgment.rationale,
+                    }
+                )
+                for judgment, server_binding in zip(
+                    generated.binding_judgments,
+                    server_bindings,
+                )
+            ]
+            complete_binding_review = (
+                len(generated.binding_judgments) == len(server_bindings)
+            )
+        elif len(binding_assessments) == len(server_bindings):
             binding_assessments = [
                 GroundingBindingAssessment.model_validate(
                     assessment.model_dump()
@@ -1173,26 +1205,31 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     strict=True,
                 )
             ]
-        return review.model_copy(
-            update={
-                "review_stage": review_stage,
-                "issues": [
-                    item.model_copy(update={"issue_fingerprint": None})
-                    for item in review.issues
-                ],
-                "resolved_issue_fingerprints": [
-                    item
-                    for item in review.resolved_issue_fingerprints
-                    if item in allowed_resolutions
-                ],
-                "draft_fingerprint": narrative_report_fingerprint(drafts),
-                "reviewed_sentence_hashes": [
-                    narrative_sentence_hash(annotation.text)
-                    for draft in drafts
-                    for annotation in draft.sentence_annotations
-                ],
-                "binding_assessments": binding_assessments,
-            }
+            complete_binding_review = True
+        return GroundingReview(
+            review_stage=review_stage,
+            status=(
+                generated.status
+                if complete_binding_review
+                else "needs_revision"
+            ),
+            summary=generated.summary,
+            issues=[
+                item.model_copy(update={"issue_fingerprint": None})
+                for item in generated.issues
+            ],
+            resolved_issue_fingerprints=[
+                item
+                for item in generated.resolved_issue_fingerprints
+                if item in allowed_resolutions
+            ],
+            draft_fingerprint=narrative_report_fingerprint(drafts),
+            reviewed_sentence_hashes=[
+                narrative_sentence_hash(annotation.text)
+                for draft in drafts
+                for annotation in draft.sentence_annotations
+            ],
+            binding_assessments=binding_assessments,
         )
 
 
