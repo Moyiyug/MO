@@ -192,6 +192,9 @@ class DefaultReaderReportStages:
                 )
             )
             failure.model_failure_kind = result.failure_kinds.get(packet.section_key)
+            failure.schema_validation_errors = tuple(
+                result.failure_diagnostics.get(packet.section_key, [])
+            )
             raise failure
         return draft
 

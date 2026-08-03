@@ -221,6 +221,32 @@ async def test_section_batch_and_pipeline_preserve_safe_model_failure_kind(
 
 
 @pytest.mark.asyncio
+async def test_section_batch_and_pipeline_preserve_safe_schema_diagnostics(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    gateway = AsyncFakeGateway(lambda *_: "{}")
+    writer = ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    )
+    packet = packets["conclusion"]
+
+    batch = await writer.write_all(outline, {"conclusion": packet})
+
+    diagnostics = batch.failure_diagnostics["conclusion"]
+    assert diagnostics
+    assert all(set(item) == {"location", "type"} for item in diagnostics)
+
+    stages = DefaultReaderReportStages(gateway)
+    with pytest.raises(ReaderReportStageError) as captured:
+        await stages.write_section(outline, packet)
+
+    assert list(captured.value.schema_validation_errors) == diagnostics
+
+
+@pytest.mark.asyncio
 async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

@@ -212,6 +212,9 @@ class SectionWriteBatchResult(BaseModel):
     failure_kinds: dict[CanonicalSectionKey, ModelCallFailureKind] = Field(
         default_factory=dict
     )
+    failure_diagnostics: dict[
+        CanonicalSectionKey, list[dict[str, object]]
+    ] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _canonical_key_order(self) -> "SectionWriteBatchResult":
@@ -227,6 +230,11 @@ class SectionWriteBatchResult(BaseModel):
             key: self.failure_kinds[key]
             for key in CANONICAL_SECTION_KEYS
             if key in self.failure_kinds
+        }
+        self.failure_diagnostics = {
+            key: self.failure_diagnostics[key]
+            for key in CANONICAL_SECTION_KEYS
+            if key in self.failure_diagnostics
         }
         return self
 
@@ -632,6 +640,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             NarrativeSectionDraft | None,
             str | None,
             ModelCallFailureKind | None,
+            list[dict[str, object]],
         ]:
             try:
                 profile = self._resolve_profile("report_section")
@@ -716,7 +725,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         "Reader-report section output used the wrong canonical section "
                         "key; retry this section."
                     )
-                return key, draft, None, None
+                return key, draft, None, None, []
             except asyncio.CancelledError:
                 raise
             except (ModelConfigError, ReaderReportStageError) as exc:
@@ -729,6 +738,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         if isinstance(exc, ReaderReportStageError)
                         else None
                     ),
+                    (
+                        [dict(item) for item in exc.schema_validation_errors]
+                        if isinstance(exc, ReaderReportStageError)
+                        else []
+                    ),
                 )
             except Exception:
                 return (
@@ -738,6 +752,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         "Reader-report section generation failed; retry this section."
                     ),
                     None,
+                    [],
                 )
 
         expected_keys = [plan.section_key for plan in outline.chapter_plans]
@@ -755,13 +770,16 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         outcome_by_key = {
-            key: (draft, error, failure_kind)
-            for key, draft, error, failure_kind in outcomes
+            key: (draft, error, failure_kind, diagnostics)
+            for key, draft, error, failure_kind, diagnostics in outcomes
         }
 
         completed: dict[CanonicalSectionKey, NarrativeSectionDraft] = {}
         failed: dict[CanonicalSectionKey, str] = {}
         failure_kinds: dict[CanonicalSectionKey, ModelCallFailureKind] = {}
+        failure_diagnostics: dict[
+            CanonicalSectionKey, list[dict[str, object]]
+        ] = {}
         for key in expected_keys:
             if key not in packets:
                 failed[key] = sanitize_generation_error_summary(
@@ -769,7 +787,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     "this section."
                 )
                 continue
-            draft, error, failure_kind = outcome_by_key[key]
+            draft, error, failure_kind, diagnostics = outcome_by_key[key]
             if draft is not None:
                 completed[key] = draft
             else:
@@ -778,11 +796,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                 )
                 if failure_kind is not None:
                     failure_kinds[key] = failure_kind
+                if diagnostics:
+                    failure_diagnostics[key] = diagnostics
 
         return SectionWriteBatchResult(
             completed=completed,
             failed=failed,
             failure_kinds=failure_kinds,
+            failure_diagnostics=failure_diagnostics,
         )
 
 
