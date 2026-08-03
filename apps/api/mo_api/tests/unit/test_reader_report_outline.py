@@ -279,6 +279,25 @@ def test_chinese_required_idea_keywords_match_inside_longer_phrases() -> None:
     assert "CHAPTER_REQUIRED_IDEA_MISSING" not in result.blocking_issue_codes
 
 
+def test_common_chinese_research_synonyms_satisfy_required_idea_categories() -> None:
+    outline = _chinese_outline()
+    for chapter in outline.chapter_plans:
+        if chapter.section_key in {"conclusion", "limitations_and_references"}:
+            continue
+        chapter.required_ideas = [
+            "解释系统的处理步骤与信息传递方式",
+            "比较方案差异与各自适用条件",
+            "说明证据限制与仍待验证的问题",
+        ]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _chinese_context(),
+    )
+
+    assert "CHAPTER_REQUIRED_IDEA_MISSING" not in result.blocking_issue_codes
+
+
 def test_verbatim_chinese_objective_with_suffix_is_covered() -> None:
     result = ReaderReportOutlineFinalizer().finalize(
         _chinese_outline(),

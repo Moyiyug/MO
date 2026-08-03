@@ -35,14 +35,16 @@ _STOP_TOKENS = {
 _IDEA_GROUPS = {
     "mechanism": {
         "mechanism", "process", "causal", "architecture", "how", "机制", "原理", "流程",
+        "步骤", "运作", "处理", "链路",
     },
     "distinction": {
         "tradeoff", "trade", "comparison", "contrast", "distinction", "difference", "versus",
-        "vs", "取舍", "对比", "区别",
+        "vs", "取舍", "对比", "区别", "比较", "差异", "权衡", "优劣", "不同",
     },
     "uncertainty": {
         "uncertainty", "unknown", "risk", "assumption", "caveat", "limitation", "pending",
-        "gap", "不确定", "局限", "风险", "假设", "缺口",
+        "gap", "不确定", "局限", "风险", "假设", "缺口", "限制", "边界", "不足",
+        "未知", "待验证", "证据不足",
     },
 }
 _BARE_CJK_IDEAS = {"机制", "对比", "不确定"}
