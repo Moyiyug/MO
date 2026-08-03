@@ -65,6 +65,19 @@ ID absent from the section evidence packet.
 `teaching_examples`, `misconception_corrections`, `project_implications`,
 `limitations`, and `follow_up_questions` must always be JSON arrays of plain strings,
 never arrays of objects. Use `[]` when a list has no justified content.
+
+Keep the section compact enough to teach directly without turning it into a data dump.
+Write exactly three substantive explanation paragraphs. Use at most one item in each auxiliary list:
+`teaching_examples`, `misconception_corrections`, `project_implications`, `limitations`,
+and `follow_up_questions`. Aim for one teaching example, one misconception correction,
+and one project implication whenever the supplied evidence packet supports them. Across the
+title, lead, paragraphs, and auxiliary lists, emit between six and ten report-owned sentences.
+Keep the title concise, the lead under 120 Chinese characters, and each paragraph or list item
+under 240 Chinese characters. Use exactly one evidence anchor per sentence when one supplied
+relationship supports it; a sentence may use a second separately supplied relationship only
+when genuinely necessary, and never more than two anchors for one sentence. These bounds also
+apply during revision and contract repair.
+
 Use source-faithful terminology: preserve supplied entities, numbers, units, versions,
 technical terms, and relation and direction terms. Preserve negation, comparison, and
 causal/support direction exactly as supplied; use only a transparent grammatical

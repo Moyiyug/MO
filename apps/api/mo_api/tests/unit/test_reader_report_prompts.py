@@ -198,6 +198,33 @@ def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
     assert "arrays of plain strings" in prompt
 
 
+def test_section_prompt_sets_a_bounded_teaching_shape() -> None:
+    prompt = ReaderReportPromptLoader().load("section").content
+
+    assert "exactly three substantive explanation paragraphs" in prompt
+    assert "at most one item in each auxiliary list" in prompt
+    assert "between six and ten report-owned sentences" in prompt
+    assert "never more than two anchors for one sentence" in prompt
+
+
+def test_section_schema_rejects_unbounded_prose_collections() -> None:
+    prompt = ReaderReportPromptLoader().load("section").content
+    schema_example = prompt.split("```json", 1)[1].split("```", 1)[0]
+    payload = json.loads(schema_example)
+    payload["paragraphs"] = [
+        {"anchor": f"p{index}", "text": "bounded sentence"}
+        for index in range(5)
+    ]
+
+    with pytest.raises(ValidationError):
+        NarrativeSectionDraft.model_validate(payload)
+
+    payload = json.loads(schema_example)
+    payload["teaching_examples"] = ["one", "two", "three"]
+    with pytest.raises(ValidationError):
+        NarrativeSectionDraft.model_validate(payload)
+
+
 def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
     prompt = ReaderReportPromptLoader().load("section_anchor_repair").content
 

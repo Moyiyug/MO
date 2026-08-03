@@ -76,7 +76,7 @@ class NarrativeSentenceLocation(BaseModel):
 
 class NarrativeSentence(BaseModel):
     location: NarrativeSentenceLocation
-    text: str = Field(min_length=1)
+    text: str = Field(min_length=1, max_length=800)
     kind: NarrativeSentenceKind
 
 
@@ -245,8 +245,8 @@ class ReaderReportOutline(BaseModel):
 
 
 class NarrativeParagraph(BaseModel):
-    anchor: str
-    text: str
+    anchor: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=1, max_length=800)
 
 
 class NarrativeClaimAnchor(BaseModel):
@@ -282,16 +282,19 @@ class NarrativeAnchorRepair(BaseModel):
 
 class NarrativeSectionDraft(BaseModel):
     section_key: CanonicalSectionKey
-    title: str
-    lead: str
-    paragraphs: list[NarrativeParagraph]
-    teaching_examples: list[str] = Field(default_factory=list)
-    misconception_corrections: list[str] = Field(default_factory=list)
-    project_implications: list[str] = Field(default_factory=list)
-    claim_anchors: list[NarrativeClaimAnchor] = Field(default_factory=list)
-    limitations: list[str] = Field(default_factory=list)
-    follow_up_questions: list[str] = Field(default_factory=list)
-    sentence_annotations: list[NarrativeSentence] = Field(default_factory=list)
+    title: str = Field(min_length=1, max_length=160)
+    lead: str = Field(min_length=1, max_length=500)
+    paragraphs: list[NarrativeParagraph] = Field(max_length=4)
+    teaching_examples: list[str] = Field(default_factory=list, max_length=2)
+    misconception_corrections: list[str] = Field(default_factory=list, max_length=2)
+    project_implications: list[str] = Field(default_factory=list, max_length=2)
+    claim_anchors: list[NarrativeClaimAnchor] = Field(default_factory=list, max_length=24)
+    limitations: list[str] = Field(default_factory=list, max_length=2)
+    follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
+    sentence_annotations: list[NarrativeSentence] = Field(
+        default_factory=list,
+        max_length=16,
+    )
 
     @model_validator(mode="after")
     def _paragraph_anchor_integrity(self) -> "NarrativeSectionDraft":
