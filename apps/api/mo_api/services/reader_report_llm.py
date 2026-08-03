@@ -43,6 +43,7 @@ from .reader_report_prompts import (
 )
 from .reader_report_validation import (
     bind_narrative_draft_fingerprints,
+    iter_narrative_sentences,
     narrative_report_fingerprint,
     narrative_sentence_hash,
 )
@@ -72,12 +73,44 @@ _CONFIG_CALL_ERROR = (
 )
 _SCHEMA_DIAGNOSTIC_LIMIT = 64
 _PYDANTIC_ERROR_TYPE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
-_NARRATIVE_BINDING_FAILURE_MESSAGES = {
-    "narrative sentence annotations do not match draft prose",
-    "every narrative sentence requires an evidence anchor",
-    "narrative claim anchor lacks a typed location",
-    "narrative claim anchor location is absent",
+_NARRATIVE_BINDING_FAILURE_CODES = {
+    "narrative sentence annotations do not match draft prose": (
+        "NARRATIVE_ANNOTATION_MISMATCH"
+    ),
+    "every narrative sentence requires an evidence anchor": (
+        "NARRATIVE_SENTENCE_UNANCHORED"
+    ),
+    "narrative claim anchor lacks a typed location": (
+        "NARRATIVE_ANCHOR_LOCATION_MISSING"
+    ),
+    "narrative claim anchor location is absent": (
+        "NARRATIVE_ANCHOR_LOCATION_ABSENT"
+    ),
 }
+
+
+def _binding_retry_feedback(
+    draft: NarrativeSectionDraft,
+    *,
+    code: str,
+) -> dict[str, object]:
+    required_location_pairs = [
+        (location.model_dump(mode="json"), location.model_dump_json())
+        for location, _ in iter_narrative_sentences(draft)
+    ]
+    anchored_locations = {
+        anchor.location.model_dump_json()
+        for anchor in draft.claim_anchors
+        if anchor.location is not None
+    }
+    missing_anchor_locations = [
+        location for location, key in required_location_pairs if key not in anchored_locations
+    ]
+    return {
+        "code": code,
+        "required_locations": [location for location, _ in required_location_pairs],
+        "missing_anchor_locations": missing_anchor_locations,
+    }
 
 
 class ReaderReportStageError(RuntimeError):
@@ -551,32 +584,45 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         ]:
             try:
                 profile = self._resolve_profile("report_section")
-                request = self._build_request(
-                    lambda: build_section_messages(
-                        outline,
-                        packet,
-                        revision_request=(
-                            revision
-                            if revision is not None
-                            and revision.target_section == key
-                            else None
+                contract_retry_feedback: dict[str, object] | None = None
+                for contract_attempt in range(2):
+                    request = self._build_request(
+                        lambda: build_section_messages(
+                            outline,
+                            packet,
+                            revision_request=(
+                                revision
+                                if revision is not None
+                                and revision.target_section == key
+                                else None
+                            ),
+                            contract_retry_feedback=contract_retry_feedback,
                         ),
-                    ),
-                    prompt_name="section",
-                )
-                async with semaphore:
-                    draft = await self._complete_structured(
-                        request,
-                        NarrativeSectionDraft,
-                        profile=profile,
+                        prompt_name="section",
                     )
-                    try:
-                        draft = bind_narrative_draft_fingerprints(draft)
-                    except ValueError as exc:
-                        safe_message = str(exc)
-                        if safe_message in _NARRATIVE_BINDING_FAILURE_MESSAGES:
+                    async with semaphore:
+                        draft = await self._complete_structured(
+                            request,
+                            NarrativeSectionDraft,
+                            profile=profile,
+                        )
+                        try:
+                            draft = bind_narrative_draft_fingerprints(draft)
+                        except ValueError as exc:
+                            safe_message = str(exc)
+                            failure_code = _NARRATIVE_BINDING_FAILURE_CODES.get(
+                                safe_message
+                            )
+                            if failure_code is None:
+                                raise
+                            if contract_attempt == 0:
+                                contract_retry_feedback = _binding_retry_feedback(
+                                    draft,
+                                    code=failure_code,
+                                )
+                                continue
                             raise ReaderReportStageError(safe_message) from None
-                        raise
+                    break
                 if draft.section_key != key:
                     raise ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "

@@ -185,6 +185,8 @@ def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
     assert all(anchor.sentence_content_hash for anchor in bound.claim_anchors)
     assert all(anchor.section_draft_fingerprint for anchor in bound.claim_anchors)
     assert "Always return\n`sentence_content_hash`" in prompt
+    assert "contract_retry_feedback" in prompt
+    assert "never authorizes a new claim or evidence ID" in prompt
 
 
 @pytest.mark.parametrize(

@@ -119,6 +119,7 @@ def build_section_messages(
     packet: Any,
     *,
     revision_request: RevisionDirective | None = None,
+    contract_retry_feedback: dict[str, Any] | None = None,
 ) -> PromptRequest:
     return _request(
         "section",
@@ -127,6 +128,7 @@ def build_section_messages(
             "outline": outline,
             "section_evidence_packet": packet,
             "revision_request": revision_request,
+            "contract_retry_feedback": contract_retry_feedback,
         },
     )
 

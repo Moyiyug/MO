@@ -241,6 +241,57 @@ async def test_section_writer_preserves_server_owned_binding_failure(
     )
 
 
+@pytest.mark.asyncio
+async def test_section_writer_retries_one_binding_contract_failure_with_locations(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    valid = _draft("conclusion")
+    invalid = valid.model_copy(deep=True)
+    missing_location = invalid.claim_anchors[-1].location
+    assert missing_location is not None
+    invalid.claim_anchors.pop()
+
+    def respond(_profile, _messages, index):
+        return (invalid if index == 0 else valid).model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert "conclusion" not in result.failed
+    assert len(gateway.calls) == 2
+    retry_payload = gateway.calls[1]["messages"][1]["content"]
+    assert "NARRATIVE_SENTENCE_UNANCHORED" in retry_payload
+    assert missing_location.field.value in retry_payload
+    assert "contract_retry_feedback" in retry_payload
+
+
+@pytest.mark.asyncio
+async def test_section_writer_stops_after_one_binding_contract_retry(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    invalid = _draft("conclusion").model_copy(deep=True)
+    invalid.claim_anchors.pop()
+    gateway = AsyncFakeGateway(lambda *_: invalid.model_dump_json())
+
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert result.failed["conclusion"] == (
+        "every narrative sentence requires an evidence anchor"
+    )
+    assert len(gateway.calls) == 2
+
+
 @pytest.fixture
 def prompt_loader() -> ReaderReportPromptLoader:
     return ReaderReportPromptLoader()
