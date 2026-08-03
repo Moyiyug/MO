@@ -89,6 +89,10 @@ _FAILURE_CODES = {
     "SCHEMA_VALIDATION",
     "OUTLINE_FINALIZATION",
     "STAGE_CONTRACT",
+    "NARRATIVE_ANNOTATION_MISMATCH",
+    "NARRATIVE_SENTENCE_UNANCHORED",
+    "NARRATIVE_ANCHOR_LOCATION_MISSING",
+    "NARRATIVE_ANCHOR_LOCATION_ABSENT",
     "UNKNOWN_SAFE",
 }
 
@@ -101,6 +105,21 @@ _MODEL_FAILURE_CODES = {
     "output_limit": "MODEL_OUTPUT_LIMIT",
     "empty_response": "MODEL_EMPTY_RESPONSE",
     "unknown": "MODEL_CALL",
+}
+
+_NARRATIVE_BINDING_FAILURE_CODES = {
+    "narrative sentence annotations do not match draft prose": (
+        "NARRATIVE_ANNOTATION_MISMATCH"
+    ),
+    "every narrative sentence requires an evidence anchor": (
+        "NARRATIVE_SENTENCE_UNANCHORED"
+    ),
+    "narrative claim anchor lacks a typed location": (
+        "NARRATIVE_ANCHOR_LOCATION_MISSING"
+    ),
+    "narrative claim anchor location is absent": (
+        "NARRATIVE_ANCHOR_LOCATION_ABSENT"
+    ),
 }
 
 _OUTLINE_FINALIZATION_CODES = {
@@ -169,6 +188,9 @@ def classify_live_failure(exc: Exception) -> str:
         failure_code = _MODEL_FAILURE_CODES.get(failure_kind_value)
         if failure_code is not None:
             return failure_code
+    narrative_binding_code = _NARRATIVE_BINDING_FAILURE_CODES.get(message)
+    if narrative_binding_code is not None:
+        return narrative_binding_code
     if name == "ModelConfigError":
         return "MODEL_CONFIG"
     if name == "ModelCallError":

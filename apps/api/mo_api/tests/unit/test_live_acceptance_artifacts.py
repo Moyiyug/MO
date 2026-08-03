@@ -221,6 +221,26 @@ def test_task_flow_artifacts_reject_profile_ids_and_extra_fields(tmp_path) -> No
         (RuntimeError("valid JSON after one syntax-only repair"), "JSON_SYNTAX"),
         (RuntimeError("required schema validation failed"), "SCHEMA_VALIDATION"),
         (RuntimeError("outline finalization requires review"), "OUTLINE_FINALIZATION"),
+        (
+            ReaderReportStageError(
+                "narrative sentence annotations do not match draft prose"
+            ),
+            "NARRATIVE_ANNOTATION_MISMATCH",
+        ),
+        (
+            ReaderReportStageError(
+                "every narrative sentence requires an evidence anchor"
+            ),
+            "NARRATIVE_SENTENCE_UNANCHORED",
+        ),
+        (
+            ReaderReportStageError("narrative claim anchor lacks a typed location"),
+            "NARRATIVE_ANCHOR_LOCATION_MISSING",
+        ),
+        (
+            ReaderReportStageError("narrative claim anchor location is absent"),
+            "NARRATIVE_ANCHOR_LOCATION_ABSENT",
+        ),
         (RuntimeError("api_key=top-secret provider response"), "UNKNOWN_SAFE"),
     ],
 )

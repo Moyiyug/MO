@@ -72,6 +72,12 @@ _CONFIG_CALL_ERROR = (
 )
 _SCHEMA_DIAGNOSTIC_LIMIT = 64
 _PYDANTIC_ERROR_TYPE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
+_NARRATIVE_BINDING_FAILURE_MESSAGES = {
+    "narrative sentence annotations do not match draft prose",
+    "every narrative sentence requires an evidence anchor",
+    "narrative claim anchor lacks a typed location",
+    "narrative claim anchor location is absent",
+}
 
 
 class ReaderReportStageError(RuntimeError):
@@ -564,7 +570,13 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                         NarrativeSectionDraft,
                         profile=profile,
                     )
-                    draft = bind_narrative_draft_fingerprints(draft)
+                    try:
+                        draft = bind_narrative_draft_fingerprints(draft)
+                    except ValueError as exc:
+                        safe_message = str(exc)
+                        if safe_message in _NARRATIVE_BINDING_FAILURE_MESSAGES:
+                            raise ReaderReportStageError(safe_message) from None
+                        raise
                 if draft.section_key != key:
                     raise ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "

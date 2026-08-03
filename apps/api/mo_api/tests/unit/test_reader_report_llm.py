@@ -220,6 +220,27 @@ async def test_section_batch_and_pipeline_preserve_safe_model_failure_kind(
     assert captured.value.model_failure_kind is ModelCallFailureKind.TIMEOUT
 
 
+@pytest.mark.asyncio
+async def test_section_writer_preserves_server_owned_binding_failure(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    invalid = _draft("conclusion").model_copy(deep=True)
+    invalid.sentence_annotations[0].text = "not the title in the draft"
+    gateway = AsyncFakeGateway(lambda *_: invalid.model_dump_json())
+    packet = packets["conclusion"]
+
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packet})
+
+    assert result.failed["conclusion"] == (
+        "narrative sentence annotations do not match draft prose"
+    )
+
+
 @pytest.fixture
 def prompt_loader() -> ReaderReportPromptLoader:
     return ReaderReportPromptLoader()
