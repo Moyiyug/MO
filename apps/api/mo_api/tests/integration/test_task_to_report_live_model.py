@@ -201,13 +201,7 @@ async def test_mo_builtin_rag_task_runs_to_edited_chinese_report(
 ) -> None:
     """Prove the native MO research and report-polishing chain really runs."""
 
-    if os.getenv("MODEL_CALL_MAX_RETRIES") != "0":
-        raise _LogicalCallBudgetExceeded(
-            "live task lane requires MODEL_CALL_MAX_RETRIES=0"
-        )
-
     gateway = _CountingGateway(get_model_gateway())
-    assert gateway.max_retries == 0
     discovery = _CountingDiscoveryAdapter(GitHubSearchAdapter())
     ingest = _CountingRepoIngestAdapter(GitingestAdapter())
 

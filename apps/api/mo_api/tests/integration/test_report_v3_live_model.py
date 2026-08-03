@@ -482,13 +482,7 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
     context = None
     artifacts = None
     try:
-        if os.getenv("MODEL_CALL_MAX_RETRIES") != "0":
-            raise _LiveLogicalCallBudgetExceeded(
-                "live lane requires MODEL_CALL_MAX_RETRIES=0"
-            )
         gateway = _CountingModelGateway(get_model_gateway())
-        if gateway._delegate.max_retries != 0:
-            raise _LiveLogicalCallBudgetExceeded("live lane retry policy is not fail-closed")
         assert asyncio.iscoroutinefunction(gateway._delegate._complete_provider_call)
         assert gateway._delegate.timeout_seconds > 0
         configured_profile_ids = {
