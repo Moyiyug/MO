@@ -170,6 +170,17 @@ def _apply_anchor_repair(
     return repaired
 
 
+def _safe_structured_retry_feedback(
+    exc: ReaderReportStageError,
+) -> list[dict[str, object]]:
+    if exc.schema_validation_errors:
+        return [dict(item) for item in exc.schema_validation_errors]
+    summary = str(exc).casefold()
+    if "duplicate json" in summary:
+        return [{"location": [], "type": "duplicate_json_keys"}]
+    return []
+
+
 class ReaderReportStageError(RuntimeError):
     """A bounded reader-report stage failure safe for returned/stored summaries."""
 
@@ -678,11 +689,9 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 profile=profile,
                             )
                         except ReaderReportStageError as exc:
-                            if schema_attempt == 0 and exc.schema_validation_errors:
-                                schema_retry_feedback = [
-                                    dict(item)
-                                    for item in exc.schema_validation_errors
-                                ]
+                            safe_feedback = _safe_structured_retry_feedback(exc)
+                            if schema_attempt == 0 and safe_feedback:
+                                schema_retry_feedback = safe_feedback
                                 continue
                             raise
                     raise ReaderReportStageError(

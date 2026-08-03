@@ -324,6 +324,32 @@ async def test_section_writer_retries_one_safe_schema_contract_failure(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_retries_one_duplicate_json_contract_failure(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    valid = _draft("conclusion")
+    duplicate_json = '{"section_key":"conclusion","section_key":"conclusion"}'
+
+    gateway = AsyncFakeGateway(
+        lambda _profile, _messages, index: (
+            duplicate_json if index == 0 else valid.model_dump_json()
+        )
+    )
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 2
+    retry_payload = gateway.calls[1]["messages"][1]["content"]
+    assert "duplicate_json_keys" in retry_payload
+    assert duplicate_json not in retry_payload
+
+
+@pytest.mark.asyncio
 async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
