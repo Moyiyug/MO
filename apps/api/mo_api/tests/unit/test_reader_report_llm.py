@@ -169,6 +169,53 @@ async def test_stage_explicitly_retries_one_empty_response(
 
 
 @pytest.mark.asyncio
+async def test_stage_allows_two_bounded_empty_response_retries(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    def respond(*_args):
+        if len(gateway.calls) <= 2:
+            raise ModelCallError(
+                "sanitized empty response",
+                kind=ModelCallFailureKind.EMPTY_RESPONSE,
+            )
+        return outline.model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+
+    result = await ReaderReportOutlinePlanner(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).plan({}, [])
+
+    assert result == outline
+    assert len(gateway.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_stage_stops_after_three_empty_responses(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    gateway = AsyncFakeGateway(
+        lambda *_: (_ for _ in ()).throw(
+            ModelCallError(
+                "sanitized empty response",
+                kind=ModelCallFailureKind.EMPTY_RESPONSE,
+            )
+        )
+    )
+
+    with pytest.raises(ReaderReportStageError) as captured:
+        await ReaderReportOutlinePlanner(
+            gateway=gateway,
+            prompt_loader=prompt_loader,
+        ).plan({}, [])
+
+    assert captured.value.model_failure_kind is ModelCallFailureKind.EMPTY_RESPONSE
+    assert len(gateway.calls) == 3
+
+
+@pytest.mark.asyncio
 async def test_stage_does_not_retry_output_limit(
     prompt_loader: ReaderReportPromptLoader,
 ) -> None:

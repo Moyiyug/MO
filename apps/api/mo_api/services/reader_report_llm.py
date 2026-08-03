@@ -56,6 +56,7 @@ _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
 _STAGE_MAX_TOKENS = 8192
 _LONG_FORM_STAGE_MAX_TOKENS = 16384
 _LONG_FORM_ROUTES = {"report_outline", "report_section", "report_editor"}
+_EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 _FENCED_JSON = re.compile(
     r"\A\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*\Z",
     flags=re.IGNORECASE | re.DOTALL,
@@ -479,7 +480,7 @@ class _ReaderReportStageClient:
     ) -> _OutputModel:
         selected_profile = profile or self._resolve_profile(request.logical_route)
         output_token_budget = _stage_output_token_budget(request.logical_route)
-        for semantic_attempt in range(2):
+        for semantic_attempt in range(_EMPTY_RESPONSE_MAX_ATTEMPTS):
             try:
                 raw = await self._gateway.complete(
                     selected_profile,
@@ -492,7 +493,7 @@ class _ReaderReportStageClient:
                 raise ModelConfigError(_CONFIG_CALL_ERROR) from None
             except ModelCallError as exc:
                 if (
-                    semantic_attempt == 0
+                    semantic_attempt + 1 < _EMPTY_RESPONSE_MAX_ATTEMPTS
                     and exc.kind is ModelCallFailureKind.EMPTY_RESPONSE
                 ):
                     continue
