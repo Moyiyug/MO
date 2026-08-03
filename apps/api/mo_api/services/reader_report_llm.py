@@ -738,12 +738,13 @@ class _ReaderReportStageClient:
         *,
         profile: ModelProfile | None = None,
         max_tokens: int | None = None,
+        empty_response_max_attempts: int = _EMPTY_RESPONSE_MAX_ATTEMPTS,
     ) -> _OutputModel:
         selected_profile = profile or self._resolve_profile(request.logical_route)
         output_token_budget = max_tokens or _stage_output_token_budget(
             request.logical_route
         )
-        for semantic_attempt in range(_EMPTY_RESPONSE_MAX_ATTEMPTS):
+        for semantic_attempt in range(empty_response_max_attempts):
             try:
                 raw = await self._gateway.complete(
                     selected_profile,
@@ -756,7 +757,7 @@ class _ReaderReportStageClient:
                 raise ModelConfigError(_CONFIG_CALL_ERROR) from None
             except ModelCallError as exc:
                 if (
-                    semantic_attempt + 1 < _EMPTY_RESPONSE_MAX_ATTEMPTS
+                    semantic_attempt + 1 < empty_response_max_attempts
                     and exc.kind is ModelCallFailureKind.EMPTY_RESPONSE
                 ):
                     continue
@@ -902,6 +903,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     schema_retry_feedback: list[dict[str, object]] = []
                     schema_retry_used = False
                     output_limit_retry_used = False
+                    empty_response_retry_used = False
                     effective_contract_feedback = contract_retry_feedback
                     while True:
                         request = self._build_request(
@@ -921,9 +923,33 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 request,
                                 NarrativeSectionGeneration,
                                 profile=profile,
+                                empty_response_max_attempts=1,
                             )
                             return _materialize_section_generation(generated)
                         except ReaderReportStageError as exc:
+                            if (
+                                not empty_response_retry_used
+                                and exc.model_failure_kind
+                                is ModelCallFailureKind.EMPTY_RESPONSE
+                            ):
+                                empty_response_retry_used = True
+                                effective_contract_feedback = dict(
+                                    contract_retry_feedback or {}
+                                )
+                                effective_contract_feedback.update(
+                                    {
+                                        "failure_code": "SECTION_EMPTY_RESPONSE",
+                                        "repair_instruction": (
+                                            "The prior response was empty and was "
+                                            "discarded. Return the complete section as "
+                                            "exactly eight report-owned sentences with "
+                                            "compact JSON and no preamble, commentary, "
+                                            "or duplicated sentence text."
+                                        ),
+                                    }
+                                )
+                                schema_retry_feedback = []
+                                continue
                             if (
                                 not output_limit_retry_used
                                 and exc.model_failure_kind
