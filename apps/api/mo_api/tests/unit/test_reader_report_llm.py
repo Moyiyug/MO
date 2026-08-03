@@ -396,6 +396,59 @@ async def test_section_batch_and_pipeline_preserve_safe_schema_diagnostics(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_retries_one_output_limit_with_compact_contract(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    valid = _draft("conclusion")
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            raise ModelCallError(
+                "sanitized output limit",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+            )
+        return valid.model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 2
+    retry_payload = gateway.calls[1]["messages"][1]["content"]
+    assert "SECTION_OUTPUT_LIMIT" in retry_payload
+    assert "exactly eight report-owned sentences" in retry_payload
+
+
+@pytest.mark.asyncio
+async def test_section_writer_stops_after_one_output_limit_retry(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    gateway = AsyncFakeGateway(
+        lambda *_: (_ for _ in ()).throw(
+            ModelCallError(
+                "sanitized output limit",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+            )
+        )
+    )
+
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert result.failure_kinds["conclusion"] is ModelCallFailureKind.OUTPUT_LIMIT
+    assert len(gateway.calls) == 2
+
+
+@pytest.mark.asyncio
 async def test_section_writer_retries_one_safe_schema_contract_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

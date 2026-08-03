@@ -900,13 +900,18 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     contract_retry_feedback: dict[str, object] | None = None,
                 ) -> NarrativeSectionDraft:
                     schema_retry_feedback: list[dict[str, object]] = []
-                    for schema_attempt in range(2):
+                    schema_retry_used = False
+                    output_limit_retry_used = False
+                    effective_contract_feedback = contract_retry_feedback
+                    while True:
                         request = self._build_request(
                             lambda: build_section_messages(
                                 outline,
                                 packet,
                                 revision_request=section_revision,
-                                contract_retry_feedback=contract_retry_feedback,
+                                contract_retry_feedback=(
+                                    effective_contract_feedback
+                                ),
                                 schema_retry_feedback=schema_retry_feedback,
                             ),
                             prompt_name="section",
@@ -919,14 +924,36 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             )
                             return _materialize_section_generation(generated)
                         except ReaderReportStageError as exc:
+                            if (
+                                not output_limit_retry_used
+                                and exc.model_failure_kind
+                                is ModelCallFailureKind.OUTPUT_LIMIT
+                            ):
+                                output_limit_retry_used = True
+                                effective_contract_feedback = dict(
+                                    contract_retry_feedback or {}
+                                )
+                                effective_contract_feedback.update(
+                                    {
+                                        "failure_code": "SECTION_OUTPUT_LIMIT",
+                                        "repair_instruction": (
+                                            "The prior response exceeded the output "
+                                            "limit and was discarded. Regenerate the "
+                                            "complete section as exactly eight "
+                                            "report-owned sentences with compact JSON, "
+                                            "without preamble, commentary, or duplicated "
+                                            "sentence text."
+                                        ),
+                                    }
+                                )
+                                schema_retry_feedback = []
+                                continue
                             safe_feedback = _safe_structured_retry_feedback(exc)
-                            if schema_attempt == 0 and safe_feedback:
+                            if not schema_retry_used and safe_feedback:
+                                schema_retry_used = True
                                 schema_retry_feedback = safe_feedback
                                 continue
                             raise
-                    raise ReaderReportStageError(
-                        "Reader-report section schema retry was exhausted."
-                    )
 
                 async with semaphore:
                     draft = await complete_section()

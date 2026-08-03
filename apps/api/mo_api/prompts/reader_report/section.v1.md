@@ -10,6 +10,13 @@ The optional `contract_retry_feedback` is server-owned structural feedback from 
 
 When `contract_retry_feedback.anchor_repair_unavailable` is true, the frozen draft contained one or more sentences that could not be safely bound to any supplied claim relationship. Rewrite only those `missing_anchor_locations` so each sentence derives from an existing supplied claim relationship, then regenerate compact bindings for the complete section. Preserve all other prose and never expand the evidence boundary.
 
+When `contract_retry_feedback.failure_code` is `SECTION_OUTPUT_LIMIT`, the prior response
+was discarded before parsing. Return the entire section again as compact JSON with exactly
+eight report-owned sentences total. Do not add a preamble, commentary, optional explanation,
+duplicate sentence text, or unused fields. Preserve the evidence and teaching requirements;
+teach through the three substantive paragraphs and use only the best-supported auxiliary
+items needed to reach exactly eight sentences.
+
 ## Structured output schema
 
 Return one compact JSON object conforming to `NarrativeSectionGeneration`:
