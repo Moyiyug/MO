@@ -117,6 +117,75 @@ def _fingerprint(value: object) -> str:
     return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
+def _bounded_revision_feedback(header: str, lines: Sequence[str]) -> str:
+    feedback = header.strip()
+    for raw_line in lines:
+        line = " ".join(raw_line.split()).strip()
+        if not line:
+            continue
+        addition = f"\n- {line}"
+        if len(feedback) + len(addition) > 4000:
+            break
+        feedback += addition
+    return feedback
+
+
+def _grounding_revision_directives(
+    review: GroundingReview,
+    targets: Sequence[CanonicalSectionKey],
+) -> dict[CanonicalSectionKey, RevisionDirective]:
+    directives: dict[CanonicalSectionKey, RevisionDirective] = {}
+    for target in targets:
+        lines = []
+        for issue in review.issues:
+            if issue.section_key != target:
+                continue
+            context = [f"code={issue.issue_code}"]
+            if issue.paragraph_anchor:
+                context.append(f"paragraph={issue.paragraph_anchor}")
+            if issue.claim_id:
+                context.append(f"claim={issue.claim_id}")
+            if issue.evidence_ids:
+                context.append(f"evidence={','.join(issue.evidence_ids)}")
+            lines.append(
+                f"{' '.join(context)}; {issue.revision_instruction}"
+            )
+        directives[target] = RevisionDirective(
+            target_section=target,
+            feedback_category="evidence_boundary",
+            feedback=_bounded_revision_feedback(
+                "Revise only this section's flagged sentences. Keep the supplied "
+                "SectionEvidencePacket authoritative and do not add claims, entities, "
+                "numbers, or evidence IDs.",
+                lines,
+            ),
+        )
+    return directives
+
+
+def _pedagogy_revision_directives(
+    review: PedagogyReview,
+    targets: Sequence[CanonicalSectionKey],
+) -> dict[CanonicalSectionKey, RevisionDirective]:
+    directives: dict[CanonicalSectionKey, RevisionDirective] = {}
+    for target in targets:
+        lines = [
+            f"code={issue.issue_code}; {issue.revision_instruction}"
+            for issue in review.issues
+            if issue.section_key == target
+        ]
+        directives[target] = RevisionDirective(
+            target_section=target,
+            feedback_category="structure",
+            feedback=_bounded_revision_feedback(
+                "Improve only the teaching structure of this section while preserving "
+                "its exact evidence boundary, claims, uncertainty, and limitations.",
+                lines,
+            ),
+        )
+    return directives
+
+
 def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     current: BaseException | None = exc
     seen: set[int] = set()
@@ -1121,7 +1190,10 @@ class ReaderReadyReportPipeline:
                 outline=outline,
                 packets=packets,
                 stage_name="section_grounding_regeneration",
-                revision=grounding.model_dump(mode="json"),
+                revisions=_grounding_revision_directives(
+                    grounding,
+                    grounding_targets,
+                ),
                 only=grounding_targets,
                 existing=drafts,
             )
@@ -1142,7 +1214,10 @@ class ReaderReadyReportPipeline:
                 outline=outline,
                 packets=packets,
                 stage_name="section_pedagogy_regeneration",
-                revision=pedagogy.model_dump(mode="json"),
+                revisions=_pedagogy_revision_directives(
+                    pedagogy,
+                    pedagogy_targets,
+                ),
                 only=pedagogy_targets,
                 existing=drafts,
             )

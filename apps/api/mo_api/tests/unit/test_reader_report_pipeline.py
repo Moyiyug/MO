@@ -1446,6 +1446,120 @@ async def test_nonblocking_reader_validation_issue_is_persisted_in_quality_evalu
 
 
 @pytest.mark.asyncio
+async def test_grounding_regeneration_uses_section_typed_revision_directive(engine):
+    class GroundingStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.revisions = []
+            self.grounding_calls = 0
+
+        async def write_section(self, outline, packet, *, revision=None):
+            if revision is not None:
+                self.revisions.append(revision)
+            return await super().write_section(
+                outline,
+                packet,
+                revision=revision,
+            )
+
+        async def review_grounding(self, payload):
+            self.grounding_calls += 1
+            if self.grounding_calls == 1:
+                return GroundingReview(
+                    status="needs_revision",
+                    summary="One section needs evidence-bound revision.",
+                    issues=[
+                        GroundingReviewIssue(
+                            issue_code="SOURCE_SCOPE_MISMATCH",
+                            severity="warning",
+                            section_key="problem_framing",
+                            revision_instruction=(
+                                "Narrow the sentence to the supplied evidence scope."
+                            ),
+                            message="The prose is broader than its evidence.",
+                            evidence_ids=["e1"],
+                        )
+                    ],
+                )
+            return await super().review_grounding(payload)
+
+    stages = GroundingStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+
+    assert len(stages.revisions) == 1
+    revision = stages.revisions[0]
+    assert revision.target_section == "problem_framing"
+    assert revision.feedback_category == "evidence_boundary"
+    assert "SOURCE_SCOPE_MISMATCH" in revision.feedback
+    assert "Narrow the sentence" in revision.feedback
+
+
+@pytest.mark.asyncio
+async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engine):
+    class PedagogyStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.revisions = []
+
+        async def write_section(self, outline, packet, *, revision=None):
+            if revision is not None:
+                self.revisions.append(revision)
+            return await super().write_section(
+                outline,
+                packet,
+                revision=revision,
+            )
+
+        async def review_pedagogy(self, payload):
+            self._called("pedagogy")
+            return PedagogyReview(
+                status="needs_revision",
+                summary="One explanation needs a clearer bridge.",
+                issues=[
+                    {
+                        "issue_code": "MISSING_CONCEPT_BRIDGE",
+                        "severity": "critical",
+                        "section_key": "method_comparison",
+                        "revision_instruction": (
+                            "Explain the comparison bridge without adding claims."
+                        ),
+                        "message": "The transition skips a prerequisite concept.",
+                    }
+                ],
+            )
+
+    class PedagogyValidator(_PassValidator):
+        def validate_pedagogy(self, review, drafts):
+            return [
+                ValidationIssue(
+                    code="MISSING_CONCEPT_BRIDGE",
+                    message="Regenerate the method comparison explanation.",
+                    blocking=False,
+                    section_key="method_comparison",
+                    regeneration_target="method_comparison",
+                )
+            ]
+
+    stages = PedagogyStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(
+            session,
+            stages,
+            validator=PedagogyValidator(),
+        ).generate("t1")
+
+    assert len(stages.revisions) == 1
+    revision = stages.revisions[0]
+    assert revision.target_section == "method_comparison"
+    assert revision.feedback_category == "structure"
+    assert "MISSING_CONCEPT_BRIDGE" in revision.feedback
+    assert "Explain the comparison bridge" in revision.feedback
+
+
+@pytest.mark.asyncio
 async def test_pipeline_default_validator_accepts_a_fully_bound_reader_report(engine):
     from .test_artifact_validation import _context
     from .test_reader_report_validation import _valid_inputs
