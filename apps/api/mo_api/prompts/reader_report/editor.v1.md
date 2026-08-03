@@ -8,7 +8,7 @@ Return one JSON object with this schema:
 
 ```json
 {
-  "edited_section_drafts": [{"section_key":"conclusion","title":"string","lead":"string","paragraphs":[{"anchor":"p1","text":"string"}],"teaching_examples":["string"],"misconception_corrections":["string"],"project_implications":["string"],"sentence_annotations":[{"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"text":"string","kind":"claim"}],"claim_anchors":[{"location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"paragraph_anchor":"p1","sentence_index":0,"sentence_content_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","section_draft_fingerprint":"sha256:1111111111111111111111111111111111111111111111111111111111111111","claim_id":"string","evidence_ids":["string"],"label":"fact","relationship":"support","requires_user_review":false}],"limitations":["string"],"follow_up_questions":["string"]}],
+  "sentence_edits": [{"section_key":"conclusion","location":{"field":"paragraph","paragraph_anchor":"p1","item_index":null,"sentence_index":0},"replacement_text":"string"}],
   "change_summary": "string",
   "warnings": ["string"]
 }
@@ -19,16 +19,18 @@ Allowed alternatives (never return the pipe-delimited text as a value):
 
 - `section_key`: `conclusion | problem_framing | research_landscape | method_comparison | gaps_and_contradictions | experiment_plan | decision_path | limitations_and_references`
 - location `field`: `title | lead | paragraph | teaching_example | misconception_correction | project_implication | limitation | follow_up_question`
-- sentence `kind`: `claim | runtime_claim | source_attributed_claim | teaching | transition | question | limitation | proposal`
-- claim `label`: `fact | inference | recommendation | pending`
-- claim `relationship`: `support | contradiction | gap`
 
-Use only exact section keys, anchors, hashes, claim IDs, evidence IDs, and relationships
-from the supplied drafts; never copy illustrative literals or hashes.
+Use only exact section keys and typed sentence locations from the supplied drafts; never
+copy illustrative locations. Return at most two sentence edits per section and at most
+sixteen edits for the complete report. Return `sentence_edits: []` when no change is both
+useful and evidence-safe. Every `replacement_text` value must remain one complete sentence.
 
 Do not merge contradictory evidence into a stronger conclusion. Do not introduce new claims,
-claim anchors, or evidence IDs. Preserve every supplied claim relationship and
-evidence ID. If prose changes, update the exact sentence annotations, sentence content
-hashes, and section draft fingerprints. Preserve at least one exact anchor for every
-report-owned sentence regardless of sentence kind. Do not remove required limitations
-or unsupported-claim warnings.
+claim anchors, evidence IDs, entities, numbers, units, versions, predicates, comparisons,
+negations, or causal/support relationships. Preserve the meaning and scope of every bound
+claim and keep required limitations and unsupported-claim warnings. Improve only clarity,
+transitions, terminology consistency, and unnecessary repetition. The server preserves claim
+and evidence bindings, applies each replacement to the exact source sentence, reconstructs
+sentence annotations, and recalculates sentence hashes and section fingerprints. Any edit
+that changes the typed sentence structure is rejected, and the complete edited report is
+grounded again after this stage.

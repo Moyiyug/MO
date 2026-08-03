@@ -24,6 +24,7 @@ from mo_api.services.reader_report_validation import bind_narrative_draft_finger
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
 from mo_api.models.reader_report import (
     GlobalEditResult,
+    GlobalEditGeneration,
     GroundingReview,
     GroundingReviewGeneration,
     NarrativeAnchorRepair,
@@ -169,7 +170,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
         ("section_anchor_repair", NarrativeAnchorRepair),
         ("grounding", GroundingReviewGeneration),
         ("pedagogy", PedagogyReview),
-        ("editor", GlobalEditResult),
+        ("editor", GlobalEditGeneration),
     ],
 )
 def test_packaged_prompt_json_example_validates_against_production_output_model(
@@ -426,12 +427,16 @@ def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> 
     assert '"status":"supported|unsupported"' in grounding
     assert "Do not return draft fingerprints" in grounding
     assert "server binds all assessment identifiers" in grounding
-    assert '"edited_section_drafts"' in editor
-    assert '"claim_anchors"' in editor
-    assert '"sentence_annotations"' in editor
+    editor_schema = editor.split("```json", 1)[1].split("```", 1)[0]
+    assert '"sentence_edits"' in editor_schema
+    assert '"edited_section_drafts"' not in editor_schema
+    assert '"claim_anchors"' not in editor_schema
+    assert '"sentence_annotations"' not in editor_schema
     assert '"location"' in editor
-    assert '"sentence_content_hash"' in editor
-    assert '"evidence_ids"' in editor
+    assert '"replacement_text"' in editor
+    assert "server preserves claim and evidence bindings" in " ".join(
+        editor.lower().split()
+    )
     assert "Do not introduce new claims" in editor
 
 

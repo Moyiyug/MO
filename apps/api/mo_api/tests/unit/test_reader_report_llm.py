@@ -21,6 +21,7 @@ from mo_api.models.reader_report import (
     NarrativeClaimAnchor,
     NarrativeParagraph,
     NarrativeSentence,
+    NarrativeSentenceField,
     NarrativeSentenceKind,
     NarrativeSectionDraft,
     PedagogyReview,
@@ -1857,6 +1858,62 @@ async def test_global_editor_requires_complete_ordered_input_section_set(
         ).edit(outline, input_drafts)
 
     assert len(str(captured.value)) <= 1000
+
+
+@pytest.mark.asyncio
+async def test_global_editor_materializes_compact_sentence_edits(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    input_drafts = [_draft("conclusion"), _draft("problem_framing")]
+    replacement = "A clearer evidence-bounded lead."
+    compact_edit = {
+        "sentence_edits": [
+            {
+                "section_key": "conclusion",
+                "location": {
+                    "field": "lead",
+                    "paragraph_anchor": None,
+                    "item_index": None,
+                    "sentence_index": 0,
+                },
+                "replacement_text": replacement,
+            }
+        ],
+        "change_summary": "Clarified one transition without changing evidence.",
+        "warnings": [],
+    }
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(compact_edit))
+
+    result = await ReaderReportGlobalEditor(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).edit(outline, input_drafts)
+
+    assert [draft.section_key for draft in result.edited_section_drafts] == [
+        "conclusion",
+        "problem_framing",
+    ]
+    edited = result.edited_section_drafts[0]
+    assert edited.lead == replacement
+    assert result.edited_section_drafts[1] == input_drafts[1]
+    original_bindings = [
+        (anchor.claim_id, anchor.evidence_ids, anchor.label, anchor.relationship)
+        for anchor in input_drafts[0].claim_anchors
+    ]
+    edited_bindings = [
+        (anchor.claim_id, anchor.evidence_ids, anchor.label, anchor.relationship)
+        for anchor in edited.claim_anchors
+    ]
+    assert edited_bindings == original_bindings
+    lead_anchor = next(
+        anchor
+        for anchor in edited.claim_anchors
+        if anchor.location is not None
+        and anchor.location.field is NarrativeSentenceField.LEAD
+    )
+    assert lead_anchor.sentence_content_hash == narrative_sentence_hash(replacement)
+    assert len(gateway.calls) == 1
 
 
 @pytest.mark.asyncio

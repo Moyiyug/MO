@@ -479,3 +479,36 @@ class GlobalEditResult(BaseModel):
     edited_section_drafts: list[NarrativeSectionDraft]
     change_summary: str = Field(min_length=1, max_length=2_000)
     warnings: list[str] = Field(default_factory=list)
+
+
+class NarrativeSentenceEdit(BaseModel):
+    section_key: CanonicalSectionKey
+    location: NarrativeSentenceLocation
+    replacement_text: str = Field(min_length=1, max_length=800)
+
+
+class GlobalEditGeneration(BaseModel):
+    """Compact sentence patches materialized against server-owned drafts."""
+
+    sentence_edits: list[NarrativeSentenceEdit] = Field(
+        default_factory=list,
+        max_length=16,
+    )
+    change_summary: str = Field(min_length=1, max_length=2_000)
+    warnings: list[str] = Field(default_factory=list, max_length=16)
+    # Backward-compatible input for persisted/test outputs from the previous
+    # full-draft editor contract. New prompts omit this field.
+    edited_section_drafts: list[NarrativeSectionDraft] = Field(
+        default_factory=list,
+        exclude=True,
+    )
+
+    @model_validator(mode="after")
+    def _unique_sentence_edits(self) -> "GlobalEditGeneration":
+        keys = [
+            (edit.section_key, edit.location.model_dump_json())
+            for edit in self.sentence_edits
+        ]
+        if len(keys) != len(set(keys)):
+            raise ValueError("global editor sentence locations must be unique")
+        return self

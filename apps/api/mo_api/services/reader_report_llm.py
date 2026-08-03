@@ -20,6 +20,7 @@ from ..adapters.model_gateway.profiles import ModelConfigError
 from ..models.model import ModelProfile
 from ..models.reader_report import (
     GlobalEditResult,
+    GlobalEditGeneration,
     GroundingBindingAssessment,
     GroundingReview,
     GroundingReviewGeneration,
@@ -309,6 +310,142 @@ def _materialize_section_generation(
         sentence_annotations=annotations,
         claim_anchors=anchors,
     )
+
+
+def _editable_field_value(
+    draft: NarrativeSectionDraft,
+    location,
+) -> str:
+    if location.field is NarrativeSentenceField.TITLE:
+        return draft.title
+    if location.field is NarrativeSentenceField.LEAD:
+        return draft.lead
+    if location.field is NarrativeSentenceField.PARAGRAPH:
+        paragraph = next(
+            (
+                item
+                for item in draft.paragraphs
+                if item.anchor == location.paragraph_anchor
+            ),
+            None,
+        )
+        if paragraph is None:
+            raise ReaderReportStageError(
+                "Reader-report editor referenced an unknown sentence location."
+            )
+        return paragraph.text
+    field_names = {
+        NarrativeSentenceField.TEACHING_EXAMPLE: "teaching_examples",
+        NarrativeSentenceField.MISCONCEPTION_CORRECTION: (
+            "misconception_corrections"
+        ),
+        NarrativeSentenceField.PROJECT_IMPLICATION: "project_implications",
+        NarrativeSentenceField.LIMITATION: "limitations",
+        NarrativeSentenceField.FOLLOW_UP_QUESTION: "follow_up_questions",
+    }
+    values = getattr(draft, field_names[location.field])
+    if location.item_index is None or location.item_index >= len(values):
+        raise ReaderReportStageError(
+            "Reader-report editor referenced an unknown sentence location."
+        )
+    return values[location.item_index]
+
+
+def _set_editable_field_value(
+    draft: NarrativeSectionDraft,
+    location,
+    value: str,
+) -> None:
+    if location.field is NarrativeSentenceField.TITLE:
+        draft.title = value
+        return
+    if location.field is NarrativeSentenceField.LEAD:
+        draft.lead = value
+        return
+    if location.field is NarrativeSentenceField.PARAGRAPH:
+        paragraph = next(
+            item
+            for item in draft.paragraphs
+            if item.anchor == location.paragraph_anchor
+        )
+        paragraph.text = value
+        return
+    field_names = {
+        NarrativeSentenceField.TEACHING_EXAMPLE: "teaching_examples",
+        NarrativeSentenceField.MISCONCEPTION_CORRECTION: (
+            "misconception_corrections"
+        ),
+        NarrativeSentenceField.PROJECT_IMPLICATION: "project_implications",
+        NarrativeSentenceField.LIMITATION: "limitations",
+        NarrativeSentenceField.FOLLOW_UP_QUESTION: "follow_up_questions",
+    }
+    values = getattr(draft, field_names[location.field])
+    values[location.item_index] = value
+
+
+def _apply_global_sentence_edits(
+    drafts: list[NarrativeSectionDraft],
+    generated: GlobalEditGeneration,
+) -> list[NarrativeSectionDraft]:
+    edited = [draft.model_copy(deep=True) for draft in drafts]
+    by_key = {draft.section_key: draft for draft in edited}
+    for sentence_edit in generated.sentence_edits:
+        draft = by_key.get(sentence_edit.section_key)
+        if draft is None:
+            raise ReaderReportStageError(
+                "Reader-report editor referenced an unknown section."
+            )
+        location_key = sentence_edit.location.model_dump_json()
+        annotation = next(
+            (
+                item
+                for item in draft.sentence_annotations
+                if item.location.model_dump_json() == location_key
+            ),
+            None,
+        )
+        if annotation is None:
+            raise ReaderReportStageError(
+                "Reader-report editor referenced an unknown sentence location."
+            )
+        field_value = _editable_field_value(draft, sentence_edit.location)
+        if field_value.count(annotation.text) != 1:
+            raise ReaderReportStageError(
+                "Reader-report editor could not bind a sentence edit exactly."
+            )
+        _set_editable_field_value(
+            draft,
+            sentence_edit.location,
+            field_value.replace(
+                annotation.text,
+                sentence_edit.replacement_text,
+                1,
+            ),
+        )
+
+    materialized: list[NarrativeSectionDraft] = []
+    for draft in edited:
+        kinds = {
+            item.location.model_dump_json(): item.kind
+            for item in draft.sentence_annotations
+        }
+        sentences = list(iter_narrative_sentences(draft))
+        if [location.model_dump_json() for location, _ in sentences] != list(kinds):
+            raise ReaderReportStageError(
+                "Reader-report editor changed the typed sentence structure."
+            )
+        draft.sentence_annotations = [
+            NarrativeSentence(
+                location=location,
+                text=text,
+                kind=kinds[location.model_dump_json()],
+            )
+            for location, text in sentences
+        ]
+        materialized.append(
+            NarrativeSectionDraft.model_validate(draft.model_dump(mode="json"))
+        )
+    return materialized
 
 
 class ReaderReportStageError(RuntimeError):
@@ -1266,7 +1403,25 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
             lambda: build_editor_messages(outline, drafts),
             prompt_name="editor",
         )
-        result = await self._complete_structured(request, GlobalEditResult)
+        generated = await self._complete_structured(
+            request,
+            GlobalEditGeneration,
+        )
+        if "edited_section_drafts" in generated.model_fields_set:
+            result = GlobalEditResult(
+                edited_section_drafts=generated.edited_section_drafts,
+                change_summary=generated.change_summary,
+                warnings=generated.warnings,
+            )
+        else:
+            result = GlobalEditResult(
+                edited_section_drafts=_apply_global_sentence_edits(
+                    drafts,
+                    generated,
+                ),
+                change_summary=generated.change_summary,
+                warnings=generated.warnings,
+            )
         actual_keys = [
             draft.section_key for draft in result.edited_section_drafts
         ]
