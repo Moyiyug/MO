@@ -645,25 +645,47 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         ]:
             try:
                 profile = self._resolve_profile("report_section")
-                request = self._build_request(
-                    lambda: build_section_messages(
-                        outline,
-                        packet,
-                        revision_request=(
-                            revision
-                            if revision is not None
-                            and revision.target_section == key
-                            else None
-                        ),
-                    ),
-                    prompt_name="section",
+                section_revision = (
+                    revision
+                    if revision is not None and revision.target_section == key
+                    else None
                 )
-                async with semaphore:
-                    draft = await self._complete_structured(
-                        request,
-                        NarrativeSectionDraft,
-                        profile=profile,
+
+                async def complete_section(
+                    contract_retry_feedback: dict[str, object] | None = None,
+                ) -> NarrativeSectionDraft:
+                    schema_retry_feedback: list[dict[str, object]] = []
+                    for schema_attempt in range(2):
+                        request = self._build_request(
+                            lambda: build_section_messages(
+                                outline,
+                                packet,
+                                revision_request=section_revision,
+                                contract_retry_feedback=contract_retry_feedback,
+                                schema_retry_feedback=schema_retry_feedback,
+                            ),
+                            prompt_name="section",
+                        )
+                        try:
+                            return await self._complete_structured(
+                                request,
+                                NarrativeSectionDraft,
+                                profile=profile,
+                            )
+                        except ReaderReportStageError as exc:
+                            if schema_attempt == 0 and exc.schema_validation_errors:
+                                schema_retry_feedback = [
+                                    dict(item)
+                                    for item in exc.schema_validation_errors
+                                ]
+                                continue
+                            raise
+                    raise ReaderReportStageError(
+                        "Reader-report section schema retry was exhausted."
                     )
+
+                async with semaphore:
+                    draft = await complete_section()
                     try:
                         draft = bind_narrative_draft_fingerprints(draft)
                     except ValueError as exc:
@@ -706,46 +728,12 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                         ),
                                     }
                                 )
-                                rewrite_request = self._build_request(
-                                    lambda: build_section_messages(
-                                        outline,
-                                        packet,
-                                        revision_request=(
-                                            revision
-                                            if revision is not None
-                                            and revision.target_section == key
-                                            else None
-                                        ),
-                                        contract_retry_feedback=rewrite_feedback,
-                                    ),
-                                    prompt_name="section",
-                                )
-                                draft = await self._complete_structured(
-                                    rewrite_request,
-                                    NarrativeSectionDraft,
-                                    profile=profile,
+                                draft = await complete_section(
+                                    rewrite_feedback
                                 )
                         else:
-                            retry_request = self._build_request(
-                                lambda: build_section_messages(
-                                    outline,
-                                    packet,
-                                    revision_request=(
-                                        revision
-                                        if revision is not None
-                                        and revision.target_section == key
-                                        else None
-                                    ),
-                                    contract_retry_feedback=(
-                                        contract_retry_feedback
-                                    ),
-                                ),
-                                prompt_name="section",
-                            )
-                            draft = await self._complete_structured(
-                                retry_request,
-                                NarrativeSectionDraft,
-                                profile=profile,
+                            draft = await complete_section(
+                                contract_retry_feedback
                             )
                         try:
                             draft = bind_narrative_draft_fingerprints(draft)

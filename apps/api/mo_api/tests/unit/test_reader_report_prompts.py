@@ -191,6 +191,8 @@ def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
     assert "contract_retry_feedback" in prompt
     assert "never authorizes a new claim or evidence ID" in prompt
     assert "Preserve the rejected draft's prose" in prompt
+    assert "schema_retry_feedback" in prompt
+    assert "arrays of plain strings" in prompt
 
 
 def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:

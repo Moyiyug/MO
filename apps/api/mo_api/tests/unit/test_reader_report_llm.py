@@ -294,6 +294,36 @@ async def test_section_batch_and_pipeline_preserve_safe_schema_diagnostics(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_retries_one_safe_schema_contract_failure(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    valid = _draft("conclusion")
+    invalid_payload = valid.model_dump(mode="json")
+    invalid_payload["teaching_examples"] = [
+        {"unsafe_provider_text": "must-not-enter-the-retry-prompt"}
+    ]
+
+    def respond(_profile, _messages, index):
+        return json.dumps(invalid_payload) if index == 0 else valid.model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 2
+    retry_payload = gateway.calls[1]["messages"][1]["content"]
+    assert "schema_retry_feedback" in retry_payload
+    assert "teaching_examples" in retry_payload
+    assert "string_type" in retry_payload
+    assert "must-not-enter-the-retry-prompt" not in retry_payload
+
+
+@pytest.mark.asyncio
 async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
