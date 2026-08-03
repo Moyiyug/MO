@@ -174,6 +174,62 @@ _OUTLINE_SCHEMA_ERROR_TYPES = {
     "canonical_chapter_plan_order",
 }
 
+_REPORT_SCHEMA_LOCATION_FIELDS = _OUTLINE_SCHEMA_LOCATION_FIELDS | {
+    "lead",
+    "paragraphs",
+    "teaching_examples",
+    "misconception_corrections",
+    "project_implications",
+    "claim_anchors",
+    "limitations",
+    "follow_up_questions",
+    "sentence_annotations",
+    "anchor",
+    "text",
+    "location",
+    "kind",
+    "field",
+    "paragraph_anchor",
+    "item_index",
+    "sentence_index",
+    "sentence_content_hash",
+    "section_draft_fingerprint",
+    "claim_id",
+    "evidence_ids",
+    "label",
+    "relationship",
+    "requires_user_review",
+    "review_kind",
+    "review_stage",
+    "draft_fingerprint",
+    "reviewed_sentence_hashes",
+    "issues",
+    "binding_assessments",
+    "resolved_issue_fingerprints",
+    "warnings",
+    "issue_code",
+    "severity",
+    "revision_instruction",
+    "message",
+    "issue_fingerprint",
+    "sentence_hash",
+    "status",
+    "rationale",
+    "summary",
+    "edited_section_drafts",
+    "change_summary",
+}
+
+_REPORT_SCHEMA_ERROR_TYPES = _OUTLINE_SCHEMA_ERROR_TYPES | {
+    "too_short",
+    "bool_type",
+    "int_type",
+    "greater_than_equal",
+    "string_too_short",
+    "string_too_long",
+    "string_pattern_mismatch",
+}
+
 
 def classify_live_failure(exc: Exception) -> str:
     """Collapse a live failure to an allowlisted, non-sensitive diagnostic code."""
@@ -384,7 +440,7 @@ def _validated_schema_validation_errors(
             not isinstance(location, list)
             or len(location) > 8
             or not isinstance(error_type, str)
-            or error_type not in _OUTLINE_SCHEMA_ERROR_TYPES
+            or error_type not in _REPORT_SCHEMA_ERROR_TYPES
         ):
             raise ValueError("unsupported schema validation error values")
         safe_location: list[str | int] = []
@@ -397,7 +453,7 @@ def _validated_schema_validation_errors(
                 safe_location.append(segment)
             elif (
                 isinstance(segment, str)
-                and segment in _OUTLINE_SCHEMA_LOCATION_FIELDS
+                and segment in _REPORT_SCHEMA_LOCATION_FIELDS
             ):
                 safe_location.append(segment)
             else:
@@ -436,12 +492,9 @@ def _validated_snapshot_summary(value: Mapping[str, object]) -> dict[str, object
                 )
             )
         if "schema_validation_errors" in value:
-            if (
-                error["code"] != "SCHEMA_VALIDATION"
-                or error["stage"] != "outline_candidate"
-            ):
+            if error["code"] != "SCHEMA_VALIDATION":
                 raise ValueError(
-                    "schema validation errors require an outline schema failure"
+                    "schema validation errors require a schema failure"
                 )
             result["schema_validation_errors"] = (
                 _validated_schema_validation_errors(

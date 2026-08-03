@@ -355,6 +355,38 @@ async def test_section_anchor_repair_cannot_replace_an_existing_location(
     )
 
 
+@pytest.mark.asyncio
+async def test_empty_anchor_repair_triggers_one_bounded_section_rewrite(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    valid = _draft("conclusion")
+    invalid = valid.model_copy(deep=True)
+    invalid.claim_anchors.pop()
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            return invalid.model_dump_json()
+        if index == 1:
+            return json.dumps({"claim_anchors": []})
+        return valid.model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 3
+    rewrite_system = gateway.calls[2]["messages"][0]["content"]
+    rewrite_payload = gateway.calls[2]["messages"][1]["content"]
+    assert "reader-report section author" in rewrite_system.casefold()
+    assert "anchor_repair_unavailable" in rewrite_payload
+    assert invalid.title in rewrite_payload
+
+
 @pytest.fixture
 def prompt_loader() -> ReaderReportPromptLoader:
     return ReaderReportPromptLoader()

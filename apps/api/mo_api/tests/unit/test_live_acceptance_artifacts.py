@@ -340,6 +340,35 @@ def test_live_schema_failure_artifact_allows_only_structural_diagnostics(tmp_pat
     assert secret not in summary_text
 
 
+def test_live_section_schema_failure_allows_only_structural_diagnostics(tmp_path):
+    paths = write_live_acceptance_artifacts(
+        tmp_path / "live-deepseek",
+        call_summary={
+            "route_profile_call_counts": [],
+            "total_calls": 0,
+            "http_max_retries": 0,
+            "counts_are_logical_calls": True,
+            "logical_call_budget": 24,
+            "phase_call_deltas": {},
+            "phase_route_deltas": {},
+        },
+        snapshot_summary={
+            "error": {"code": "SCHEMA_VALIDATION", "stage": "section_write"},
+            "schema_validation_errors": [
+                {"location": ["claim_anchors"], "type": "too_short"}
+            ],
+        },
+        report_before="",
+        report_after="",
+        acceptance_note="Stopped after first failure.",
+    )
+
+    summary = json.loads(paths["snapshot_summary"].read_text(encoding="utf-8"))
+    assert summary["schema_validation_errors"] == [
+        {"location": ["claim_anchors"], "type": "too_short"}
+    ]
+
+
 @pytest.mark.parametrize(
     "diagnostic",
     [

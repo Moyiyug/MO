@@ -690,7 +690,40 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 NarrativeAnchorRepair,
                                 profile=profile,
                             )
-                            draft = _apply_anchor_repair(draft, repair)
+                            if repair.claim_anchors:
+                                draft = _apply_anchor_repair(draft, repair)
+                            else:
+                                rewrite_feedback = dict(contract_retry_feedback)
+                                rewrite_feedback.update(
+                                    {
+                                        "anchor_repair_unavailable": True,
+                                        "repair_instruction": (
+                                            "Rewrite only unsupported sentences at the "
+                                            "missing typed locations so each derives from "
+                                            "a supplied claim relationship; preserve all "
+                                            "other prose and the evidence boundary."
+                                        ),
+                                    }
+                                )
+                                rewrite_request = self._build_request(
+                                    lambda: build_section_messages(
+                                        outline,
+                                        packet,
+                                        revision_request=(
+                                            revision
+                                            if revision is not None
+                                            and revision.target_section == key
+                                            else None
+                                        ),
+                                        contract_retry_feedback=rewrite_feedback,
+                                    ),
+                                    prompt_name="section",
+                                )
+                                draft = await self._complete_structured(
+                                    rewrite_request,
+                                    NarrativeSectionDraft,
+                                    profile=profile,
+                                )
                         else:
                             retry_request = self._build_request(
                                 lambda: build_section_messages(

@@ -252,7 +252,7 @@ class NarrativeClaimAnchor(BaseModel):
 class NarrativeAnchorRepair(BaseModel):
     """A bounded model response that can only add anchors to frozen prose."""
 
-    claim_anchors: list[NarrativeClaimAnchor] = Field(min_length=1)
+    claim_anchors: list[NarrativeClaimAnchor] = Field(default_factory=list)
 
 
 class NarrativeSectionDraft(BaseModel):
