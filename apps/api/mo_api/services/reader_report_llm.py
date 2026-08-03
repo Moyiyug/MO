@@ -22,6 +22,8 @@ from ..models.reader_report import (
     GlobalEditResult,
     GroundingBindingAssessment,
     GroundingReview,
+    NarrativeAnchorRepair,
+    NarrativeSentenceField,
     NarrativeSectionDraft,
     PedagogyReview,
     ReaderReportOutline,
@@ -39,6 +41,7 @@ from .reader_report_prompts import (
     build_editor_messages,
     build_outline_messages,
     build_review_messages,
+    build_section_anchor_repair_messages,
     build_section_messages,
 )
 from .reader_report_validation import (
@@ -112,6 +115,53 @@ def _binding_retry_feedback(
         "missing_anchor_locations": missing_anchor_locations,
         "rejected_draft": draft.model_dump(mode="json"),
     }
+
+
+def _apply_anchor_repair(
+    draft: NarrativeSectionDraft,
+    repair: NarrativeAnchorRepair,
+) -> NarrativeSectionDraft:
+    required_locations = {
+        location.model_dump_json()
+        for location, _ in iter_narrative_sentences(draft)
+    }
+    anchored_locations = {
+        anchor.location.model_dump_json()
+        for anchor in draft.claim_anchors
+        if anchor.location is not None
+    }
+    missing_locations = required_locations - anchored_locations
+    repair_locations = {
+        anchor.location.model_dump_json()
+        for anchor in repair.claim_anchors
+        if anchor.location is not None
+    }
+    if (
+        not missing_locations
+        or any(anchor.location is None for anchor in repair.claim_anchors)
+        or repair_locations != missing_locations
+    ):
+        raise ReaderReportStageError(
+            "Section anchor repair did not cover exactly the missing typed locations."
+        )
+    repaired = draft.model_copy(deep=True)
+    for supplied_anchor in repair.claim_anchors:
+        anchor = supplied_anchor.model_copy(deep=True)
+        location = anchor.location
+        if location is None:  # Kept explicit even if the set check above changes.
+            raise ReaderReportStageError(
+                "Section anchor repair omitted a required typed location."
+            )
+        anchor.paragraph_anchor = (
+            location.paragraph_anchor
+            if location.field is NarrativeSentenceField.PARAGRAPH
+            else None
+        )
+        anchor.sentence_index = location.sentence_index
+        anchor.sentence_content_hash = None
+        anchor.section_draft_fingerprint = None
+        repaired.claim_anchors.append(anchor)
+    return repaired
 
 
 class ReaderReportStageError(RuntimeError):
@@ -585,45 +635,82 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         ]:
             try:
                 profile = self._resolve_profile("report_section")
-                contract_retry_feedback: dict[str, object] | None = None
-                for contract_attempt in range(2):
-                    request = self._build_request(
-                        lambda: build_section_messages(
-                            outline,
-                            packet,
-                            revision_request=(
-                                revision
-                                if revision is not None
-                                and revision.target_section == key
-                                else None
-                            ),
-                            contract_retry_feedback=contract_retry_feedback,
+                request = self._build_request(
+                    lambda: build_section_messages(
+                        outline,
+                        packet,
+                        revision_request=(
+                            revision
+                            if revision is not None
+                            and revision.target_section == key
+                            else None
                         ),
-                        prompt_name="section",
+                    ),
+                    prompt_name="section",
+                )
+                async with semaphore:
+                    draft = await self._complete_structured(
+                        request,
+                        NarrativeSectionDraft,
+                        profile=profile,
                     )
-                    async with semaphore:
-                        draft = await self._complete_structured(
-                            request,
-                            NarrativeSectionDraft,
-                            profile=profile,
+                    try:
+                        draft = bind_narrative_draft_fingerprints(draft)
+                    except ValueError as exc:
+                        safe_message = str(exc)
+                        failure_code = _NARRATIVE_BINDING_FAILURE_CODES.get(
+                            safe_message
                         )
+                        if failure_code is None:
+                            raise
+                        contract_retry_feedback = _binding_retry_feedback(
+                            draft,
+                            code=failure_code,
+                        )
+                        if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
+                            repair_request = self._build_request(
+                                lambda: build_section_anchor_repair_messages(
+                                    outline,
+                                    packet,
+                                    contract_retry_feedback=contract_retry_feedback,
+                                ),
+                                prompt_name="section_anchor_repair",
+                            )
+                            repair = await self._complete_structured(
+                                repair_request,
+                                NarrativeAnchorRepair,
+                                profile=profile,
+                            )
+                            draft = _apply_anchor_repair(draft, repair)
+                        else:
+                            retry_request = self._build_request(
+                                lambda: build_section_messages(
+                                    outline,
+                                    packet,
+                                    revision_request=(
+                                        revision
+                                        if revision is not None
+                                        and revision.target_section == key
+                                        else None
+                                    ),
+                                    contract_retry_feedback=(
+                                        contract_retry_feedback
+                                    ),
+                                ),
+                                prompt_name="section",
+                            )
+                            draft = await self._complete_structured(
+                                retry_request,
+                                NarrativeSectionDraft,
+                                profile=profile,
+                            )
                         try:
                             draft = bind_narrative_draft_fingerprints(draft)
-                        except ValueError as exc:
-                            safe_message = str(exc)
-                            failure_code = _NARRATIVE_BINDING_FAILURE_CODES.get(
-                                safe_message
-                            )
-                            if failure_code is None:
-                                raise
-                            if contract_attempt == 0:
-                                contract_retry_feedback = _binding_retry_feedback(
-                                    draft,
-                                    code=failure_code,
-                                )
-                                continue
-                            raise ReaderReportStageError(safe_message) from None
-                    break
+                        except ValueError as retry_exc:
+                            retry_message = str(retry_exc)
+                            if retry_message in _NARRATIVE_BINDING_FAILURE_CODES:
+                                raise ReaderReportStageError(retry_message) from None
+                            raise
                 if draft.section_key != key:
                     raise ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "

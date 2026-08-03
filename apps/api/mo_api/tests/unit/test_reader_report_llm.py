@@ -251,10 +251,15 @@ async def test_section_writer_retries_one_binding_contract_failure_with_location
     invalid = valid.model_copy(deep=True)
     missing_location = invalid.claim_anchors[-1].location
     assert missing_location is not None
+    missing_anchor = invalid.claim_anchors[-1].model_copy(deep=True)
     invalid.claim_anchors.pop()
 
     def respond(_profile, _messages, index):
-        return (invalid if index == 0 else valid).model_dump_json()
+        if index == 0:
+            return invalid.model_dump_json()
+        return json.dumps(
+            {"claim_anchors": [missing_anchor.model_dump(mode="json")]}
+        )
 
     gateway = AsyncFakeGateway(respond)
     result = await ReaderReportSectionWriter(
@@ -265,11 +270,14 @@ async def test_section_writer_retries_one_binding_contract_failure_with_location
     assert list(result.completed) == ["conclusion"]
     assert "conclusion" not in result.failed
     assert len(gateway.calls) == 2
+    assert "frozen" in gateway.calls[1]["messages"][0]["content"].casefold()
     retry_payload = gateway.calls[1]["messages"][1]["content"]
-    assert "NARRATIVE_SENTENCE_UNANCHORED" in retry_payload
-    assert missing_location.field.value in retry_payload
+    assert "missing_anchor_locations" in retry_payload
     assert "contract_retry_feedback" in retry_payload
     assert "rejected_draft" in retry_payload
+    assert "revision_request" not in retry_payload
+    assert '"contract_retry_feedback":null' not in retry_payload
+    assert missing_location.field.value in retry_payload
     assert invalid.title in retry_payload
 
 
@@ -289,9 +297,36 @@ async def test_section_writer_stops_after_one_binding_contract_retry(
     ).write_all(outline, {"conclusion": packets["conclusion"]})
 
     assert result.failed["conclusion"] == (
-        "every narrative sentence requires an evidence anchor"
+        "Section anchor repair did not cover exactly the missing typed locations."
     )
     assert len(gateway.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_section_anchor_repair_cannot_replace_an_existing_location(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    invalid = _draft("conclusion").model_copy(deep=True)
+    invalid.claim_anchors.pop()
+    unrelated_existing_anchor = invalid.claim_anchors[0].model_copy(deep=True)
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            return invalid.model_dump_json()
+        return json.dumps(
+            {"claim_anchors": [unrelated_existing_anchor.model_dump(mode="json")]}
+        )
+
+    result = await ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(respond),
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert result.failed["conclusion"] == (
+        "Section anchor repair did not cover exactly the missing typed locations."
+    )
 
 
 @pytest.fixture

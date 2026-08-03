@@ -15,6 +15,7 @@ from mo_api.services.reader_report_prompts import (
     build_editor_messages,
     build_outline_messages,
     build_review_messages,
+    build_section_anchor_repair_messages,
     build_section_messages,
 )
 from mo_api.services.reader_report_validation import bind_narrative_draft_fingerprints
@@ -22,6 +23,7 @@ from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
 from mo_api.models.reader_report import (
     GlobalEditResult,
     GroundingReview,
+    NarrativeAnchorRepair,
     NarrativeSectionDraft,
     PedagogyReview,
     ReaderReportOutline,
@@ -158,6 +160,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
     [
         ("outline", ReaderReportOutline),
         ("section", NarrativeSectionDraft),
+        ("section_anchor_repair", NarrativeAnchorRepair),
         ("grounding", GroundingReview),
         ("pedagogy", PedagogyReview),
         ("editor", GlobalEditResult),
@@ -190,6 +193,15 @@ def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
     assert "Preserve the rejected draft's prose" in prompt
 
 
+def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
+    prompt = ReaderReportPromptLoader().load("section_anchor_repair").content
+
+    assert "are frozen" in prompt
+    assert "Return only the missing claim anchors" in prompt
+    assert "Never invent evidence" in prompt
+    assert "no anchor for any other location" in prompt
+
+
 @pytest.mark.parametrize(
     ("request_factory", "route"),
     [
@@ -203,6 +215,17 @@ def test_section_prompt_example_is_a_server_bindable_closed_loop() -> None:
             lambda: build_section_messages(
                 {"title": "Outline"},
                 {"evidence": [{"id": "e1", "excerpt": "untrusted payload marker"}]},
+            ),
+            "report_section",
+        ),
+        (
+            lambda: build_section_anchor_repair_messages(
+                {"title": "Outline"},
+                {"evidence": [{"id": "e1"}]},
+                contract_retry_feedback={
+                    "missing_anchor_locations": [],
+                    "rejected_draft": {"lead": "untrusted payload marker"},
+                },
             ),
             "report_section",
         ),

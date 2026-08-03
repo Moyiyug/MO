@@ -13,7 +13,14 @@ from typing import Any
 from ..models.report_v3 import RevisionDirective
 
 
-PROMPT_NAMES = ("outline", "section", "grounding", "pedagogy", "editor")
+PROMPT_NAMES = (
+    "outline",
+    "section",
+    "section_anchor_repair",
+    "grounding",
+    "pedagogy",
+    "editor",
+)
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
     "grounding": "report_grounding",
@@ -128,6 +135,23 @@ def build_section_messages(
             "outline": outline,
             "section_evidence_packet": packet,
             "revision_request": revision_request,
+            "contract_retry_feedback": contract_retry_feedback,
+        },
+    )
+
+
+def build_section_anchor_repair_messages(
+    outline: Any,
+    packet: Any,
+    *,
+    contract_retry_feedback: dict[str, Any],
+) -> PromptRequest:
+    return _request(
+        "section_anchor_repair",
+        "report_section",
+        {
+            "outline": outline,
+            "section_evidence_packet": packet,
             "contract_retry_feedback": contract_retry_feedback,
         },
     )

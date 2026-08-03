@@ -249,6 +249,12 @@ class NarrativeClaimAnchor(BaseModel):
         return self
 
 
+class NarrativeAnchorRepair(BaseModel):
+    """A bounded model response that can only add anchors to frozen prose."""
+
+    claim_anchors: list[NarrativeClaimAnchor] = Field(min_length=1)
+
+
 class NarrativeSectionDraft(BaseModel):
     section_key: CanonicalSectionKey
     title: str
