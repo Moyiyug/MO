@@ -269,6 +269,8 @@ async def test_section_writer_retries_one_binding_contract_failure_with_location
     assert "NARRATIVE_SENTENCE_UNANCHORED" in retry_payload
     assert missing_location.field.value in retry_payload
     assert "contract_retry_feedback" in retry_payload
+    assert "rejected_draft" in retry_payload
+    assert invalid.title in retry_payload
 
 
 @pytest.mark.asyncio

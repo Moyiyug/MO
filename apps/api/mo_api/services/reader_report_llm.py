@@ -110,6 +110,7 @@ def _binding_retry_feedback(
         "code": code,
         "required_locations": [location for location, _ in required_location_pairs],
         "missing_anchor_locations": missing_anchor_locations,
+        "rejected_draft": draft.model_dump(mode="json"),
     }
 
 
