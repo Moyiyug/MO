@@ -423,7 +423,6 @@ def _write_failure_artifacts(
     if (
         stages is not None
         and failure_code == "SCHEMA_VALIDATION"
-        and stages.last_stage == "outline_candidate"
         and stages.schema_validation_errors
     ):
         snapshot_summary["schema_validation_errors"] = list(
