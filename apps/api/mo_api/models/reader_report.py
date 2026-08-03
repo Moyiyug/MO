@@ -95,6 +95,31 @@ class ReaderReportChapterPlan(BaseModel):
     required_ideas: list[str]
 
 
+class ReaderReportOutlineChapterRepair(BaseModel):
+    """A bounded patch for one outline chapter's teaching contract."""
+
+    section_key: CanonicalSectionKey
+    required_ideas: list[str] | None = Field(default=None, min_length=3, max_length=3)
+    covered_learning_objectives: list[str] = Field(default_factory=list, max_length=3)
+
+
+class ReaderReportOutlineRepair(BaseModel):
+    """Small model-authored patch; all other outline fields remain server-frozen."""
+
+    central_question: str | None = None
+    chapter_repairs: list[ReaderReportOutlineChapterRepair] = Field(
+        default_factory=list,
+        max_length=len(CANONICAL_SECTION_KEYS),
+    )
+
+    @model_validator(mode="after")
+    def _unique_chapter_repairs(self) -> "ReaderReportOutlineRepair":
+        keys = [repair.section_key for repair in self.chapter_repairs]
+        if len(keys) != len(set(keys)):
+            raise ValueError("outline repair chapter keys must be unique")
+        return self
+
+
 class SectionEvidenceItem(BaseModel):
     """An ephemeral, reader-facing reference to source evidence."""
 

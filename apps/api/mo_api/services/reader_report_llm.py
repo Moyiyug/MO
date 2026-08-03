@@ -27,6 +27,7 @@ from ..models.reader_report import (
     NarrativeSectionDraft,
     PedagogyReview,
     ReaderReportOutline,
+    ReaderReportOutlineRepair,
     SectionEvidencePacket,
 )
 from ..models.report_v3 import (
@@ -40,10 +41,12 @@ from .reader_report_prompts import (
     ReaderReportPromptLoader,
     build_editor_messages,
     build_outline_messages,
+    build_outline_repair_messages,
     build_review_messages,
     build_section_anchor_repair_messages,
     build_section_messages,
 )
+from .reader_report_outline import ReaderReportOutlineFinalizer
 from .reader_report_validation import (
     bind_narrative_draft_fingerprints,
     iter_narrative_sentences,
@@ -55,6 +58,7 @@ from .reader_report_validation import (
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
 _STAGE_MAX_TOKENS = 8192
 _LONG_FORM_STAGE_MAX_TOKENS = 16384
+_OUTLINE_REPAIR_MAX_TOKENS = 4096
 _LONG_FORM_ROUTES = {
     "report_outline",
     "report_section",
@@ -179,6 +183,62 @@ def _safe_structured_retry_feedback(
     if "duplicate json" in summary:
         return [{"location": [], "type": "duplicate_json_keys"}]
     return []
+
+
+def _apply_outline_repair(
+    outline: ReaderReportOutline,
+    patch: ReaderReportOutlineRepair,
+    *,
+    blocking_issue_codes: list[str],
+) -> ReaderReportOutline:
+    """Apply only fields authorized by deterministic outline findings."""
+
+    allowed = set(blocking_issue_codes)
+    repaired = outline.model_copy(deep=True)
+    if patch.central_question is not None:
+        if "RESEARCH_OBJECT_MISMATCH" not in allowed:
+            raise ReaderReportStageError(
+                "Reader-report outline repair changed a field not authorized by "
+                "deterministic validation."
+            )
+        repaired.central_question = patch.central_question.strip()
+
+    chapters = {chapter.section_key: chapter for chapter in repaired.chapter_plans}
+    known_objectives = set(repaired.learning_objectives)
+    for chapter_patch in patch.chapter_repairs:
+        chapter = chapters[chapter_patch.section_key]
+        if chapter_patch.required_ideas is not None:
+            if "CHAPTER_REQUIRED_IDEA_MISSING" not in allowed:
+                raise ReaderReportStageError(
+                    "Reader-report outline repair changed a field not authorized by "
+                    "deterministic validation."
+                )
+            if not ReaderReportOutlineFinalizer._missing_idea_groups(
+                chapter.required_ideas
+            ):
+                raise ReaderReportStageError(
+                    "Reader-report outline repair targeted a chapter that already "
+                    "passed deterministic idea validation."
+                )
+            chapter.required_ideas = list(chapter_patch.required_ideas)
+        if chapter_patch.covered_learning_objectives:
+            if "LEARNING_OBJECTIVE_UNCOVERED" not in allowed:
+                raise ReaderReportStageError(
+                    "Reader-report outline repair changed a field not authorized by "
+                    "deterministic validation."
+                )
+            if any(
+                objective not in known_objectives
+                for objective in chapter_patch.covered_learning_objectives
+            ):
+                raise ReaderReportStageError(
+                    "Reader-report outline repair referenced an unapproved learning "
+                    "objective."
+                )
+            for objective in chapter_patch.covered_learning_objectives:
+                if objective not in chapter.concepts:
+                    chapter.concepts.append(objective)
+    return repaired
 
 
 class ReaderReportStageError(RuntimeError):
@@ -493,9 +553,12 @@ class _ReaderReportStageClient:
         output_type: type[_OutputModel],
         *,
         profile: ModelProfile | None = None,
+        max_tokens: int | None = None,
     ) -> _OutputModel:
         selected_profile = profile or self._resolve_profile(request.logical_route)
-        output_token_budget = _stage_output_token_budget(request.logical_route)
+        output_token_budget = max_tokens or _stage_output_token_budget(
+            request.logical_route
+        )
         for semantic_attempt in range(_EMPTY_RESPONSE_MAX_ATTEMPTS):
             try:
                 raw = await self._gateway.complete(
@@ -620,6 +683,38 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
             prompt_name="outline",
         )
         return await self._complete_structured(request, ReaderReportOutline)
+
+    async def repair(
+        self,
+        outline: ReaderReportOutline,
+        context: Any,
+        artifact_summaries: Any,
+        *,
+        blocking_issue_codes: list[str],
+        retry_feedback: list[str],
+    ) -> ReaderReportOutline:
+        request = self._build_request(
+            lambda: build_outline_repair_messages(
+                outline,
+                context,
+                artifact_summaries,
+                blocking_issue_codes=blocking_issue_codes,
+                retry_feedback=retry_feedback,
+            ),
+            prompt_name="outline_repair",
+        )
+        profile = self._resolve_profile("report_outline")
+        patch = await self._complete_structured(
+            request,
+            ReaderReportOutlineRepair,
+            profile=profile,
+            max_tokens=_OUTLINE_REPAIR_MAX_TOKENS,
+        )
+        return _apply_outline_repair(
+            outline,
+            patch,
+            blocking_issue_codes=blocking_issue_codes,
+        )
 
 
 class ReaderReportSectionWriter(_ReaderReportStageClient):

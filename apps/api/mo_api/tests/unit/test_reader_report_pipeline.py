@@ -240,6 +240,7 @@ class FakeStages:
     def identity(self, stage_name: str) -> ReaderReportStageIdentity:
         paid = stage_name in {
             "outline_candidate",
+            "outline_repair",
             "section_write",
             "grounding_review",
             "pedagogy_review",
@@ -1303,6 +1304,74 @@ async def test_outline_retry_passes_attempt_and_finalizer_feedback_to_stage(engi
         (2, ["Name the approved research object."]),
         (3, ["Name the approved research object."]),
     ]
+
+
+@pytest.mark.asyncio
+async def test_outline_retry_prefers_targeted_repair_when_stage_supports_it(engine):
+    class RepairStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.plan_attempts = []
+            self.repairs = []
+
+        async def plan_outline(
+            self,
+            context,
+            artifact_summaries,
+            *,
+            attempt=1,
+            retry_feedback=None,
+        ):
+            self.plan_attempts.append(attempt)
+            outline = await super().plan_outline(context, artifact_summaries)
+            return outline.model_copy(
+                update={"central_question": "How should other/wrong-object be assessed?"}
+            )
+
+        async def repair_outline(
+            self,
+            outline,
+            context,
+            artifact_summaries,
+            *,
+            blocking_issue_codes,
+            retry_feedback,
+        ):
+            self._called("outline_repair")
+            self.repairs.append(
+                (list(blocking_issue_codes), list(retry_feedback))
+            )
+            return outline.model_copy(
+                update={"central_question": "How should owner/method-a be assessed?"}
+            )
+
+    class RepairFinalizer:
+        def finalize(self, outline, context, *, artifacts):
+            retry = "owner/method-a" not in outline.central_question
+            return OutlineFinalizationResult(
+                outline=outline,
+                score=90 if retry else 100,
+                blocking_issue_codes=["RESEARCH_OBJECT_MISMATCH"] if retry else [],
+                retry_feedback=["Use owner/method-a exactly."] if retry else [],
+                retry_required=retry,
+            )
+
+        def choose_best(self, candidates, context, *, artifacts):
+            raise AssertionError("targeted repair should pass")
+
+    stages = RepairStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        pipeline.outline_finalizer = RepairFinalizer()
+        await pipeline.generate("t1")
+
+    assert stages.plan_attempts == [1]
+    assert stages.repairs == [
+        (["RESEARCH_OBJECT_MISMATCH"], ["Use owner/method-a exactly."])
+    ]
+    assert stages.call_counts["outline"] == 1
+    assert stages.call_counts["outline_repair"] == 1
 
 
 @pytest.mark.asyncio

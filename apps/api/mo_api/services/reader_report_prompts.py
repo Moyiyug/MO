@@ -15,6 +15,7 @@ from ..models.report_v3 import RevisionDirective
 
 PROMPT_NAMES = (
     "outline",
+    "outline_repair",
     "section",
     "section_anchor_repair",
     "grounding",
@@ -117,6 +118,27 @@ def build_outline_messages(
             "artifact_summaries": artifact_summaries,
             "attempt": attempt,
             "retry_feedback": retry_feedback or [],
+        },
+    )
+
+
+def build_outline_repair_messages(
+    outline: Any,
+    context: Any,
+    artifact_summaries: Any,
+    *,
+    blocking_issue_codes: list[str],
+    retry_feedback: list[str],
+) -> PromptRequest:
+    return _request(
+        "outline_repair",
+        "report_outline",
+        {
+            "outline": outline,
+            "context": context,
+            "artifact_summaries": artifact_summaries,
+            "blocking_issue_codes": blocking_issue_codes,
+            "retry_feedback": retry_feedback,
         },
     )
 

@@ -26,6 +26,7 @@ from mo_api.models.reader_report import (
     PedagogyReview,
     ReaderReportChapterPlan,
     ReaderReportOutline,
+    ReaderReportOutlineRepair,
     ReviewSeverity,
     SectionEvidencePacket,
 )
@@ -235,6 +236,106 @@ async def test_stage_does_not_retry_output_limit(
 
     assert captured.value.model_failure_kind is ModelCallFailureKind.OUTPUT_LIMIT
     assert len(gateway.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_outline_repair_applies_only_server_authorized_fields(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    target = next(
+        chapter
+        for chapter in outline.chapter_plans
+        if chapter.section_key == "problem_framing"
+    )
+    target.required_ideas = ["method comparison", "evidence uncertainty"]
+    original = outline.model_copy(deep=True)
+    objective = outline.learning_objectives[0]
+    patch = ReaderReportOutlineRepair.model_validate(
+        {
+            "central_question": "How should owner/method-a be assessed?",
+            "chapter_repairs": [
+                {
+                    "section_key": "problem_framing",
+                    "required_ideas": [
+                        "retrieval mechanism",
+                        "method comparison",
+                        "evidence uncertainty",
+                    ],
+                    "covered_learning_objectives": [objective],
+                }
+            ],
+        }
+    )
+    gateway = AsyncFakeGateway(lambda *_: patch.model_dump_json())
+
+    repaired = await ReaderReportOutlinePlanner(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).repair(
+        outline,
+        {"repo_urls": ["https://github.com/owner/method-a"]},
+        [{"artifact_type": "research_brief"}],
+        blocking_issue_codes=[
+            "RESEARCH_OBJECT_MISMATCH",
+            "CHAPTER_REQUIRED_IDEA_MISSING",
+            "LEARNING_OBJECTIVE_UNCOVERED",
+        ],
+        retry_feedback=["Repair only the blocked fields."],
+    )
+
+    repaired_chapter = next(
+        chapter
+        for chapter in repaired.chapter_plans
+        if chapter.section_key == "problem_framing"
+    )
+    original_chapter = next(
+        chapter
+        for chapter in original.chapter_plans
+        if chapter.section_key == "problem_framing"
+    )
+    assert repaired.central_question == "How should owner/method-a be assessed?"
+    assert repaired_chapter.required_ideas == [
+        "retrieval mechanism",
+        "method comparison",
+        "evidence uncertainty",
+    ]
+    assert objective in repaired_chapter.concepts
+    assert repaired_chapter.required_claim_ids == original_chapter.required_claim_ids
+    assert repaired_chapter.required_evidence_topics == original_chapter.required_evidence_topics
+    assert outline == original
+    assert len(gateway.calls) == 1
+    assert gateway.calls[0]["kwargs"]["max_tokens"] == 4096
+
+
+@pytest.mark.asyncio
+async def test_outline_repair_rejects_unapproved_objective_insertion(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    patch = {
+        "central_question": None,
+        "chapter_repairs": [
+            {
+                "section_key": "problem_framing",
+                "required_ideas": None,
+                "covered_learning_objectives": ["invented objective"],
+            }
+        ],
+    }
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(patch))
+
+    with pytest.raises(ReaderReportStageError, match="approved learning objective"):
+        await ReaderReportOutlinePlanner(
+            gateway=gateway,
+            prompt_loader=prompt_loader,
+        ).repair(
+            outline,
+            {},
+            [],
+            blocking_issue_codes=["LEARNING_OBJECTIVE_UNCOVERED"],
+            retry_feedback=[],
+        )
 
 
 @pytest.mark.asyncio

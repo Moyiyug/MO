@@ -88,6 +88,7 @@ class ReaderReportStageIdentity:
 _T = TypeVar("_T")
 _PROMPT_ROUTES = {
     "outline_candidate": ("outline", "report_outline"),
+    "outline_repair": ("outline_repair", "report_outline"),
     "section_write": ("section", "report_section"),
     "section_grounding_regeneration": ("section", "report_section"),
     "section_pedagogy_regeneration": ("section", "report_section"),
@@ -95,6 +96,11 @@ _PROMPT_ROUTES = {
     "grounding_review_post_edit": ("grounding", "report_grounding"),
     "pedagogy_review": ("pedagogy", "report_pedagogy"),
     "constrained_editor": ("editor", "report_editor"),
+}
+_SUPPORTED_OUTLINE_REPAIR_CODES = {
+    "RESEARCH_OBJECT_MISMATCH",
+    "CHAPTER_REQUIRED_IDEA_MISSING",
+    "LEARNING_OBJECTIVE_UNCOVERED",
 }
 
 
@@ -190,6 +196,23 @@ class DefaultReaderReportStages:
             context,
             artifact_summaries,
             attempt=attempt,
+            retry_feedback=retry_feedback,
+        )
+
+    async def repair_outline(
+        self,
+        outline,
+        context,
+        artifact_summaries,
+        *,
+        blocking_issue_codes: list[str],
+        retry_feedback: list[str],
+    ):
+        return await self._outline.repair(
+            outline,
+            context,
+            artifact_summaries,
+            blocking_issue_codes=blocking_issue_codes,
             retry_feedback=retry_feedback,
         )
 
@@ -324,7 +347,11 @@ class ReaderReadyReportPipeline:
     ) -> str:
         if self.reusable_artifacts is None or self.target_section is None:
             return self._artifact_fingerprint
-        if stage_name in {"outline_candidate", "outline_finalization"}:
+        if stage_name in {
+            "outline_candidate",
+            "outline_repair",
+            "outline_finalization",
+        }:
             return self._fingerprint_artifacts(self.reusable_artifacts)
         if (
             stage_name in {"evidence_packet", "section_write"}
@@ -567,6 +594,8 @@ class ReaderReadyReportPipeline:
         ]
         candidates: list[ReaderReportOutline] = []
         feedback: list[str] = []
+        candidate_to_repair: ReaderReportOutline | None = None
+        repair_issue_codes: list[str] = []
         max_attempts = get_settings().report_outline_max_attempts
         for attempt in range(1, max_attempts + 1):
             def call_outline(
@@ -590,19 +619,49 @@ class ReaderReadyReportPipeline:
                     return method(self.context, artifact_summaries, **kwargs)
                 return method(self.context, artifact_summaries)
 
+            repair_method = getattr(self.stages, "repair_outline", None)
+            use_targeted_repair = (
+                candidate_to_repair is not None
+                and callable(repair_method)
+                and bool(repair_issue_codes)
+                and set(repair_issue_codes) <= _SUPPORTED_OUTLINE_REPAIR_CODES
+            )
             try:
-                candidate = await self._stage(
-                    stage_name="outline_candidate",
-                    section_key=None,
-                    inputs={
-                        "context": self.context.model_dump(mode="json"),
-                        "artifact_summaries": artifact_summaries,
-                        "attempt": attempt,
-                        "feedback": feedback,
-                    },
-                    call=call_outline,
-                    load=ReaderReportOutline.model_validate,
-                )
+                if use_targeted_repair:
+                    repair_candidate = candidate_to_repair
+                    candidate = await self._stage(
+                        stage_name="outline_repair",
+                        section_key=None,
+                        inputs={
+                            "outline": repair_candidate.model_dump(mode="json"),
+                            "context": self.context.model_dump(mode="json"),
+                            "artifact_summaries": artifact_summaries,
+                            "attempt": attempt,
+                            "blocking_issue_codes": repair_issue_codes,
+                            "retry_feedback": feedback,
+                        },
+                        call=lambda: repair_method(
+                            repair_candidate,
+                            self.context,
+                            artifact_summaries,
+                            blocking_issue_codes=list(repair_issue_codes),
+                            retry_feedback=list(feedback),
+                        ),
+                        load=ReaderReportOutline.model_validate,
+                    )
+                else:
+                    candidate = await self._stage(
+                        stage_name="outline_candidate",
+                        section_key=None,
+                        inputs={
+                            "context": self.context.model_dump(mode="json"),
+                            "artifact_summaries": artifact_summaries,
+                            "attempt": attempt,
+                            "feedback": feedback,
+                        },
+                        call=call_outline,
+                        load=ReaderReportOutline.model_validate,
+                    )
             except ReaderReportPipelineError as exc:
                 if (
                     attempt >= max_attempts
@@ -634,9 +693,11 @@ class ReaderReadyReportPipeline:
                 dump=lambda value: value.model_dump(mode="json"),
             )
             retry_required = bool(result.get("retry_required"))
+            repair_issue_codes = list(result.get("blocking_issue_codes", []))
             feedback = list(result.get("retry_feedback", []))
             if not retry_required:
                 return candidate
+            candidate_to_repair = candidate
         best = self.outline_finalizer.choose_best(
             candidates, self.context, artifacts=self.artifacts
         )

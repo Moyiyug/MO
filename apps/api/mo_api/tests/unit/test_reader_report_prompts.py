@@ -14,6 +14,7 @@ from mo_api.services.reader_report_prompts import (
     ReaderReportPromptLoader,
     build_editor_messages,
     build_outline_messages,
+    build_outline_repair_messages,
     build_review_messages,
     build_section_anchor_repair_messages,
     build_section_messages,
@@ -27,6 +28,7 @@ from mo_api.models.reader_report import (
     NarrativeSectionDraft,
     PedagogyReview,
     ReaderReportOutline,
+    ReaderReportOutlineRepair,
 )
 from mo_api.models.research_artifact import ArtifactType
 
@@ -159,6 +161,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
     ("prompt_name", "output_type"),
     [
         ("outline", ReaderReportOutline),
+        ("outline_repair", ReaderReportOutlineRepair),
         ("section", NarrativeSectionDraft),
         ("section_anchor_repair", NarrativeAnchorRepair),
         ("grounding", GroundingReview),
@@ -210,6 +213,16 @@ def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
         (
             lambda: build_outline_messages(
                 {"topic": "untrusted payload marker"}, [{"id": "a1"}]
+            ),
+            "report_outline",
+        ),
+        (
+            lambda: build_outline_repair_messages(
+                {"title": "untrusted payload marker"},
+                {"repo_urls": ["https://github.com/owner/method-a"]},
+                [{"artifact_type": "research_brief"}],
+                blocking_issue_codes=["RESEARCH_OBJECT_MISMATCH"],
+                retry_feedback=["Use the approved identifier."],
             ),
             "report_outline",
         ),

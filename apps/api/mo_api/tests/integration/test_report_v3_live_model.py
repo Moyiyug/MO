@@ -155,6 +155,15 @@ class _CountingReaderReportStages:
             self.outline_candidates[attempt] = candidate
         return candidate
 
+    async def repair_outline(self, *args, **kwargs):
+        candidate = await self._call(
+            "outline_repair", self._delegate.repair_outline, *args, **kwargs
+        )
+        if isinstance(candidate, ReaderReportOutline):
+            attempt = max(self.outline_candidates, default=0) + 1
+            self.outline_candidates[attempt] = candidate
+        return candidate
+
     async def write_section(self, *args, **kwargs):
         return await self._call("section_write", self._delegate.write_section, *args, **kwargs)
 
