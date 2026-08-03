@@ -84,6 +84,8 @@ _CONFIG_CALL_ERROR = (
     "selected profile credentials and endpoint configuration, then retry."
 )
 _SCHEMA_DIAGNOSTIC_LIMIT = 64
+_GROUNDING_BATCH_MAX_SECTIONS = 4
+_GROUNDING_BATCH_MAX_ANCHORS = 24
 _PYDANTIC_ERROR_TYPE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 _NARRATIVE_BINDING_FAILURE_CODES = {
     "narrative sentence annotations do not match draft prose": (
@@ -1072,16 +1074,50 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
 
 
 class ReaderReportGroundingReviewer(_ReaderReportStageClient):
+    @staticmethod
+    def _anchor_count(draft: NarrativeSectionDraft | Mapping[str, Any]) -> int:
+        if isinstance(draft, NarrativeSectionDraft):
+            return len(draft.claim_anchors)
+        anchors = draft.get("claim_anchors")
+        return len(anchors) if isinstance(anchors, list) else 0
+
+    @classmethod
+    def _bounded_batches(
+        cls,
+        drafts: list[NarrativeSectionDraft | Mapping[str, Any]],
+    ) -> list[list[NarrativeSectionDraft | Mapping[str, Any]]]:
+        batches: list[list[NarrativeSectionDraft | Mapping[str, Any]]] = []
+        current: list[NarrativeSectionDraft | Mapping[str, Any]] = []
+        current_anchor_count = 0
+        for draft in drafts:
+            anchor_count = cls._anchor_count(draft)
+            if current and (
+                len(current) >= _GROUNDING_BATCH_MAX_SECTIONS
+                or current_anchor_count + anchor_count
+                > _GROUNDING_BATCH_MAX_ANCHORS
+            ):
+                batches.append(current)
+                current = []
+                current_anchor_count = 0
+            current.append(draft)
+            current_anchor_count += anchor_count
+        if current:
+            batches.append(current)
+        return batches
+
     async def review(self, payload: Any) -> GroundingReview:
         if not isinstance(payload, Mapping):
             return await self._review_batch(payload)
         raw_drafts = payload.get("drafts")
-        if not isinstance(raw_drafts, list) or len(raw_drafts) <= 4:
+        if not isinstance(raw_drafts, list):
+            return await self._review_batch(payload)
+
+        batches = self._bounded_batches(raw_drafts)
+        if len(batches) <= 1:
             return await self._review_batch(payload)
 
         reviews: list[GroundingReview] = []
-        for start in range(0, len(raw_drafts), 4):
-            batch_drafts = raw_drafts[start : start + 4]
+        for batch_drafts in batches:
             section_keys = {
                 (
                     item.section_key

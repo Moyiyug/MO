@@ -1110,6 +1110,65 @@ async def test_grounding_review_batches_large_reports_and_merges_server_bindings
 
 
 @pytest.mark.asyncio
+async def test_grounding_review_batches_by_anchor_budget(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    drafts = []
+    for key in CANONICAL_SECTION_KEYS:
+        draft = _draft(key)
+        draft = draft.model_copy(
+            update={"claim_anchors": draft.claim_anchors * 4}
+        )
+        drafts.append(draft)
+
+    def respond(_profile, messages, _call_index):
+        user_content = messages[-1]["content"]
+        payload_text = user_content.split(
+            "<untrusted_source_data>\n", 1
+        )[1].split("\n</untrusted_source_data>", 1)[0]
+        payload = json.loads(payload_text)["review_payload"]
+        binding_count = sum(
+            len(draft["claim_anchors"]) for draft in payload["drafts"]
+        )
+        return json.dumps(
+            {
+                "review_kind": "grounding",
+                "review_stage": "pre_edit",
+                "status": "pass",
+                "summary": "Bounded batch grounded.",
+                "issues": [],
+                "resolved_issue_fingerprints": [],
+                "binding_judgments": [
+                    {"status": "supported", "rationale": "Supported."}
+                    for _ in range(binding_count)
+                ],
+            }
+        )
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportGroundingReviewer(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).review({"review_stage": "pre_edit", "drafts": drafts})
+
+    assert len(gateway.calls) == 4
+    assert all(
+        sum(
+            len(draft["claim_anchors"])
+            for draft in json.loads(
+                call["messages"][-1]["content"]
+                .split("<untrusted_source_data>\n", 1)[1]
+                .split("\n</untrusted_source_data>", 1)[0]
+            )["review_payload"]["drafts"]
+        )
+        <= 24
+        for call in gateway.calls
+    )
+    assert result.status == "pass"
+    assert len(result.binding_assessments) == 96
+
+
+@pytest.mark.asyncio
 async def test_fenced_json_is_normalized_before_validation(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
