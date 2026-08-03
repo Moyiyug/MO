@@ -810,7 +810,7 @@ async def test_all_five_stages_resolve_logical_routes_and_return_exact_types(
     expected_output_budgets = {
         "outline-profile": 16384,
         "section-profile": 16384,
-        "grounding-profile": 8192,
+        "grounding-profile": 16384,
         "pedagogy-profile": 8192,
         "editor-profile": 16384,
     }
