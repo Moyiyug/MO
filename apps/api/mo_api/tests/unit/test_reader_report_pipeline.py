@@ -1279,7 +1279,7 @@ async def test_outline_retry_passes_attempt_and_finalizer_feedback_to_stage(engi
 
         def finalize(self, outline, context, *, artifacts):
             self.calls += 1
-            retry = self.calls == 1
+            retry = self.calls < 3
             return OutlineFinalizationResult(
                 outline=outline,
                 score=80 if retry else 100,
@@ -1289,7 +1289,7 @@ async def test_outline_retry_passes_attempt_and_finalizer_feedback_to_stage(engi
             )
 
         def choose_best(self, candidates, context, *, artifacts):
-            raise AssertionError("second candidate should pass")
+            raise AssertionError("third candidate should pass")
 
     stages = RetryStages()
     with Session(engine) as session:
@@ -1300,6 +1300,7 @@ async def test_outline_retry_passes_attempt_and_finalizer_feedback_to_stage(engi
     assert stages.outline_inputs == [
         (1, []),
         (2, ["Name the approved research object."]),
+        (3, ["Name the approved research object."]),
     ]
 
 

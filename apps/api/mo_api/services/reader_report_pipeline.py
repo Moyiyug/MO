@@ -14,6 +14,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel
 from sqlmodel import Session
 
+from ..config import get_settings
 from ..adapters.model_gateway import gateway as model_gateway_module
 from ..adapters.model_gateway.gateway import ModelGateway
 from ..models.enums import OutputLanguage
@@ -541,7 +542,7 @@ class ReaderReadyReportPipeline:
         ]
         candidates: list[ReaderReportOutline] = []
         feedback: list[str] = []
-        for attempt in (1, 2):
+        for attempt in range(1, get_settings().report_outline_max_attempts + 1):
             def call_outline(
                 *,
                 attempt: int = attempt,

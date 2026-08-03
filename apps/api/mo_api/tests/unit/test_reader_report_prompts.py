@@ -320,7 +320,7 @@ def test_reader_prompt_settings_have_safe_defaults_and_bounds() -> None:
     settings = Settings()
 
     assert settings.report_narrative_concurrency == 3
-    assert settings.report_outline_max_attempts == 2
+    assert settings.report_outline_max_attempts == 3
     with pytest.raises(ValidationError):
         Settings(report_narrative_concurrency=0)
     with pytest.raises(ValidationError):
