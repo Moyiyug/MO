@@ -836,6 +836,96 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
 
 class ReaderReportGroundingReviewer(_ReaderReportStageClient):
     async def review(self, payload: Any) -> GroundingReview:
+        if not isinstance(payload, Mapping):
+            return await self._review_batch(payload)
+        raw_drafts = payload.get("drafts")
+        if not isinstance(raw_drafts, list) or len(raw_drafts) <= 4:
+            return await self._review_batch(payload)
+
+        reviews: list[GroundingReview] = []
+        for start in range(0, len(raw_drafts), 4):
+            batch_drafts = raw_drafts[start : start + 4]
+            section_keys = {
+                (
+                    item.section_key
+                    if isinstance(item, NarrativeSectionDraft)
+                    else item.get("section_key")
+                )
+                for item in batch_drafts
+                if isinstance(item, (NarrativeSectionDraft, Mapping))
+            }
+            batch_payload = dict(payload)
+            batch_payload["drafts"] = batch_drafts
+            raw_packets = payload.get("packets")
+            if isinstance(raw_packets, list):
+                batch_payload["packets"] = [
+                    item
+                    for item in raw_packets
+                    if (
+                        item.section_key
+                        if isinstance(item, SectionEvidencePacket)
+                        else item.get("section_key")
+                        if isinstance(item, Mapping)
+                        else None
+                    )
+                    in section_keys
+                ]
+            raw_fingerprints = payload.get("section_output_fingerprints")
+            if isinstance(raw_fingerprints, Mapping):
+                batch_payload["section_output_fingerprints"] = {
+                    key: value
+                    for key, value in raw_fingerprints.items()
+                    if key in section_keys
+                }
+            reviews.append(await self._review_batch(batch_payload))
+
+        drafts = [
+            (
+                item
+                if isinstance(item, NarrativeSectionDraft)
+                else NarrativeSectionDraft.model_validate(item)
+            )
+            for item in raw_drafts
+        ]
+        requested_stage = payload.get("review_stage", "pre_edit")
+        review_stage = (
+            requested_stage
+            if requested_stage in {"pre_edit", "post_edit"}
+            else "pre_edit"
+        )
+        return GroundingReview(
+            review_stage=review_stage,
+            status=(
+                "needs_revision"
+                if any(review.status == "needs_revision" for review in reviews)
+                else "pass"
+            ),
+            summary=(
+                f"Grounding review completed in {len(reviews)} bounded section "
+                "batches."
+            ),
+            issues=[issue for review in reviews for issue in review.issues],
+            resolved_issue_fingerprints=list(
+                dict.fromkeys(
+                    fingerprint
+                    for review in reviews
+                    for fingerprint in review.resolved_issue_fingerprints
+                )
+            ),
+            draft_fingerprint=narrative_report_fingerprint(drafts),
+            reviewed_sentence_hashes=[
+                sentence_hash
+                for review in reviews
+                for sentence_hash in review.reviewed_sentence_hashes
+            ],
+            binding_assessments=[
+                assessment
+                for review in reviews
+                for assessment in review.binding_assessments
+            ],
+        )
+
+    async def _review_batch(self, payload: Any) -> GroundingReview:
         request = self._build_request(
             lambda: build_review_messages("grounding", payload),
             prompt_name="grounding",

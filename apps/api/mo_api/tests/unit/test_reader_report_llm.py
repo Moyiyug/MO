@@ -821,6 +821,30 @@ async def test_all_five_stages_resolve_logical_routes_and_return_exact_types(
 
 
 @pytest.mark.asyncio
+async def test_grounding_review_batches_large_reports_and_merges_server_bindings(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    drafts = [_draft(key) for key in CANONICAL_SECTION_KEYS]
+    gateway = AsyncFakeGateway(
+        lambda *_: GroundingReview(status="pass", summary="Batch grounded.").model_dump_json()
+    )
+
+    result = await ReaderReportGroundingReviewer(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).review({"review_stage": "pre_edit", "drafts": drafts})
+
+    assert len(gateway.calls) == 2
+    assert all(call["profile_id"] == "grounding-profile" for call in gateway.calls)
+    assert result.status == "pass"
+    assert result.reviewed_sentence_hashes == [
+        narrative_sentence_hash(annotation.text)
+        for draft in drafts
+        for annotation in draft.sentence_annotations
+    ]
+
+
+@pytest.mark.asyncio
 async def test_fenced_json_is_normalized_before_validation(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
