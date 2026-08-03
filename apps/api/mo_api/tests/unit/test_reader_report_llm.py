@@ -637,7 +637,7 @@ async def test_all_five_stages_resolve_logical_routes_and_return_exact_types(
     assert all(call["kwargs"]["json_mode"] is True for call in gateway.calls)
     expected_output_budgets = {
         "outline-profile": 16384,
-        "section-profile": 8192,
+        "section-profile": 16384,
         "grounding-profile": 8192,
         "pedagogy-profile": 8192,
         "editor-profile": 16384,

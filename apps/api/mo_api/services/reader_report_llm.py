@@ -52,7 +52,7 @@ from .reader_report_validation import (
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
 _STAGE_MAX_TOKENS = 8192
 _LONG_FORM_STAGE_MAX_TOKENS = 16384
-_LONG_FORM_ROUTES = {"report_outline", "report_editor"}
+_LONG_FORM_ROUTES = {"report_outline", "report_section", "report_editor"}
 _FENCED_JSON = re.compile(
     r"\A\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*\Z",
     flags=re.IGNORECASE | re.DOTALL,
