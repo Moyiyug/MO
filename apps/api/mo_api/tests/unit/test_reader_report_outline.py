@@ -237,6 +237,39 @@ def test_shallow_chapter_requires_required_ideas() -> None:
     assert "CHAPTER_REQUIRED_IDEA_MISSING" in result.blocking_issue_codes
 
 
+def test_required_idea_retry_feedback_names_chapter_and_missing_categories() -> None:
+    outline = _outline()
+    target = outline.chapter_plans[2]
+    target.required_ideas = ["Explain the chapter-specific processing mechanism"]
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    detailed_feedback = [
+        item for item in result.retry_feedback if target.section_key in item
+    ]
+    assert len(detailed_feedback) == 1
+    assert "distinction" in detailed_feedback[0]
+    assert "uncertainty" in detailed_feedback[0]
+    assert "mechanism" not in detailed_feedback[0]
+    assert all(
+        chapter.section_key not in detailed_feedback[0]
+        for chapter in outline.chapter_plans
+        if chapter.section_key != target.section_key
+    )
+
+
+def test_any_outline_retry_feedback_locks_exact_approved_research_object() -> None:
+    outline = _outline()
+    outline.chapter_plans[2].required_ideas = ["overview"]
+
+    result = ReaderReportOutlineFinalizer().finalize(outline, _context())
+
+    assert any(
+        "example/repo-a" in item and "central_question" in item
+        for item in result.retry_feedback
+    )
+
+
 def test_chinese_required_idea_keywords_match_inside_longer_phrases() -> None:
     result = ReaderReportOutlineFinalizer().finalize(
         _chinese_outline(),

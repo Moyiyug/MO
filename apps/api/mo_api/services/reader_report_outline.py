@@ -199,11 +199,37 @@ class ReaderReportOutlineFinalizer:
             codes.append("EVIDENCE_TOPIC_UNSUPPORTED")
 
         codes = sorted(set(codes))
+        retry_feedback = [self._feedback(code) for code in codes]
+        if "CHAPTER_REQUIRED_IDEA_MISSING" in codes:
+            for chapter in chapters:
+                if chapter.section_key in _NON_SUBSTANTIVE_SECTIONS:
+                    continue
+                missing_groups = self._missing_idea_groups(chapter.required_ideas)
+                if missing_groups:
+                    retry_feedback.append(
+                        f"Chapter {chapter.section_key} is missing required_ideas "
+                        f"categories: {', '.join(missing_groups)}. Add one "
+                        "chapter-specific phrase for each missing category."
+                    )
+        if codes:
+            qualified_identifiers, fallback_identifiers = self._approved_identifiers(
+                context
+            )
+            approved_identifier = next(
+                iter(sorted(qualified_identifiers or fallback_identifiers)),
+                None,
+            )
+            if approved_identifier:
+                retry_feedback.append(
+                    "Keep central_question bound to the current research object by "
+                    "including this exact approved identifier: "
+                    f"{approved_identifier}."
+                )
         return OutlineFinalizationResult(
             outline=outline,
             score=max(0.0, 100.0 - 10.0 * len(codes)),
             blocking_issue_codes=codes,
-            retry_feedback=[self._feedback(code) for code in codes],
+            retry_feedback=retry_feedback,
             retry_required=bool(codes),
         )
 
@@ -228,18 +254,21 @@ class ReaderReportOutlineFinalizer:
             ),
         )
 
-    @staticmethod
-    def _has_required_ideas(required_ideas: list[str]) -> bool:
-        return all(
-            any(
-                ReaderReportOutlineFinalizer._idea_matches_group(idea, group)
-                and ReaderReportOutlineFinalizer._idea_has_chapter_semantics(
-                    idea
-                )
+    @classmethod
+    def _has_required_ideas(cls, required_ideas: list[str]) -> bool:
+        return not cls._missing_idea_groups(required_ideas)
+
+    @classmethod
+    def _missing_idea_groups(cls, required_ideas: list[str]) -> list[str]:
+        return [
+            name
+            for name, group in _IDEA_GROUPS.items()
+            if not any(
+                cls._idea_matches_group(idea, group)
+                and cls._idea_has_chapter_semantics(idea)
                 for idea in required_ideas
             )
-            for group in _IDEA_GROUPS.values()
-        )
+        ]
 
     @staticmethod
     def _idea_matches_group(idea: str, group: set[str]) -> bool:
@@ -324,8 +353,34 @@ class ReaderReportOutlineFinalizer:
         topic_terms = _tokens(topic)
         return bool(topic_terms) and any(topic_terms <= _tokens(gap) for gap in gaps)
 
+    @classmethod
+    def _object_issue(
+        cls, outline: ReaderReportOutline, context: ReportContext
+    ) -> str | None:
+        qualified_identifiers, fallback_identifiers = cls._approved_identifiers(
+            context
+        )
+        if not qualified_identifiers and not fallback_identifiers:
+            return "RESEARCH_OBJECT_CONTEXT_INSUFFICIENT"
+        question = outline.central_question
+        if any(
+            _bounded_identifier_match(question, identifier)
+            for identifier in qualified_identifiers
+        ):
+            return None
+        if qualified_identifiers and _QUALIFIED_IDENTIFIER_RE.search(question):
+            return "RESEARCH_OBJECT_MISMATCH"
+        if any(
+            _bounded_identifier_match(question, identifier)
+            for identifier in fallback_identifiers
+        ):
+            return None
+        return "RESEARCH_OBJECT_MISMATCH"
+
     @staticmethod
-    def _object_issue(outline: ReaderReportOutline, context: ReportContext) -> str | None:
+    def _approved_identifiers(
+        context: ReportContext,
+    ) -> tuple[set[str], set[str]]:
         qualified_identifiers: set[str] = set()
         fallback_identifiers: set[str] = set()
         for url in [*(card.repo_url for card in context.repo_cards), *context.task.repo_urls]:
@@ -344,22 +399,7 @@ class ReaderReportOutlineFinalizer:
                 qualified_identifiers.add(qualified)
             if name and _identifier_is_specific(name):
                 fallback_identifiers.add(name)
-        if not qualified_identifiers and not fallback_identifiers:
-            return "RESEARCH_OBJECT_CONTEXT_INSUFFICIENT"
-        question = outline.central_question
-        if any(
-            _bounded_identifier_match(question, identifier)
-            for identifier in qualified_identifiers
-        ):
-            return None
-        if qualified_identifiers and _QUALIFIED_IDENTIFIER_RE.search(question):
-            return "RESEARCH_OBJECT_MISMATCH"
-        if any(
-            _bounded_identifier_match(question, identifier)
-            for identifier in fallback_identifiers
-        ):
-            return None
-        return "RESEARCH_OBJECT_MISMATCH"
+        return qualified_identifiers, fallback_identifiers
 
     @staticmethod
     def _feedback(code: str) -> str:
