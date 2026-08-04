@@ -85,7 +85,7 @@ _CONFIG_CALL_ERROR = (
 )
 _SCHEMA_DIAGNOSTIC_LIMIT = 64
 _GROUNDING_BATCH_MAX_SECTIONS = 4
-_GROUNDING_BATCH_MAX_ANCHORS = 24
+_GROUNDING_BATCH_MAX_ANCHORS = 12
 _PYDANTIC_ERROR_TYPE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 _NARRATIVE_BINDING_FAILURE_CODES = {
     "narrative sentence annotations do not match draft prose": (
@@ -1134,6 +1134,30 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
         anchors = draft.get("claim_anchors")
         return len(anchors) if isinstance(anchors, list) else 0
 
+    @staticmethod
+    def _anchor_slices(
+        draft: NarrativeSectionDraft | Mapping[str, Any],
+    ) -> list[NarrativeSectionDraft | Mapping[str, Any]]:
+        anchors = (
+            list(draft.claim_anchors)
+            if isinstance(draft, NarrativeSectionDraft)
+            else draft.get("claim_anchors")
+        )
+        if not isinstance(anchors, list) or len(anchors) <= _GROUNDING_BATCH_MAX_ANCHORS:
+            return [draft]
+        slices: list[NarrativeSectionDraft | Mapping[str, Any]] = []
+        for start in range(0, len(anchors), _GROUNDING_BATCH_MAX_ANCHORS):
+            anchor_slice = anchors[
+                start : start + _GROUNDING_BATCH_MAX_ANCHORS
+            ]
+            if isinstance(draft, NarrativeSectionDraft):
+                slices.append(
+                    draft.model_copy(update={"claim_anchors": anchor_slice})
+                )
+            else:
+                slices.append(dict(draft) | {"claim_anchors": anchor_slice})
+        return slices
+
     @classmethod
     def _bounded_batches(
         cls,
@@ -1142,18 +1166,19 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
         batches: list[list[NarrativeSectionDraft | Mapping[str, Any]]] = []
         current: list[NarrativeSectionDraft | Mapping[str, Any]] = []
         current_anchor_count = 0
-        for draft in drafts:
-            anchor_count = cls._anchor_count(draft)
-            if current and (
-                len(current) >= _GROUNDING_BATCH_MAX_SECTIONS
-                or current_anchor_count + anchor_count
-                > _GROUNDING_BATCH_MAX_ANCHORS
-            ):
-                batches.append(current)
-                current = []
-                current_anchor_count = 0
-            current.append(draft)
-            current_anchor_count += anchor_count
+        for original_draft in drafts:
+            for draft in cls._anchor_slices(original_draft):
+                anchor_count = cls._anchor_count(draft)
+                if current and (
+                    len(current) >= _GROUNDING_BATCH_MAX_SECTIONS
+                    or current_anchor_count + anchor_count
+                    > _GROUNDING_BATCH_MAX_ANCHORS
+                ):
+                    batches.append(current)
+                    current = []
+                    current_anchor_count = 0
+                current.append(draft)
+                current_anchor_count += anchor_count
         if current:
             batches.append(current)
         return batches
@@ -1240,9 +1265,9 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             ),
             draft_fingerprint=narrative_report_fingerprint(drafts),
             reviewed_sentence_hashes=[
-                sentence_hash
-                for review in reviews
-                for sentence_hash in review.reviewed_sentence_hashes
+                narrative_sentence_hash(annotation.text)
+                for draft in drafts
+                for annotation in draft.sentence_annotations
             ],
             binding_assessments=[
                 assessment

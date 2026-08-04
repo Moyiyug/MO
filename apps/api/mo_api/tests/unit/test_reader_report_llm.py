@@ -1257,7 +1257,7 @@ async def test_grounding_review_batches_by_anchor_budget(
         prompt_loader=prompt_loader,
     ).review({"review_stage": "pre_edit", "drafts": drafts})
 
-    assert len(gateway.calls) == 4
+    assert len(gateway.calls) == 8
     assert all(
         sum(
             len(draft["claim_anchors"])
@@ -1267,11 +1267,59 @@ async def test_grounding_review_batches_by_anchor_budget(
                 .split("\n</untrusted_source_data>", 1)[0]
             )["review_payload"]["drafts"]
         )
-        <= 24
+        <= 12
         for call in gateway.calls
     )
     assert result.status == "pass"
     assert len(result.binding_assessments) == 96
+
+
+@pytest.mark.asyncio
+async def test_grounding_review_splits_one_section_by_anchor_budget(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    draft = _draft("conclusion")
+    draft = draft.model_copy(
+        update={"claim_anchors": draft.claim_anchors * 8}
+    )
+
+    def respond(_profile, messages, _call_index):
+        user_content = messages[-1]["content"]
+        payload_text = user_content.split(
+            "<untrusted_source_data>\n", 1
+        )[1].split("\n</untrusted_source_data>", 1)[0]
+        payload = json.loads(payload_text)["review_payload"]
+        binding_count = sum(
+            len(item["claim_anchors"]) for item in payload["drafts"]
+        )
+        return json.dumps(
+            {
+                "review_kind": "grounding",
+                "review_stage": "post_edit",
+                "status": "pass",
+                "summary": "Bounded section slice grounded.",
+                "issues": [],
+                "resolved_issue_fingerprints": [],
+                "binding_judgments": [
+                    {"status": "supported", "rationale": "Supported."}
+                    for _ in range(binding_count)
+                ],
+            }
+        )
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportGroundingReviewer(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).review({"review_stage": "post_edit", "drafts": [draft]})
+
+    assert len(gateway.calls) == 2
+    assert result.status == "pass"
+    assert len(result.binding_assessments) == 24
+    assert result.reviewed_sentence_hashes == [
+        narrative_sentence_hash(annotation.text)
+        for annotation in draft.sentence_annotations
+    ]
 
 
 @pytest.mark.asyncio
