@@ -79,7 +79,7 @@ _TARGET_FEEDBACK = (
     "请在不新增事实、不改变证据边界的前提下，为本节增加适合本科生理解的分步解释，"
     "并澄清一个常见误解。"
 )
-_LOGICAL_CALL_BUDGET = 24
+_LOGICAL_CALL_BUDGET = 80
 
 
 class _LiveLogicalCallBudgetExceeded(RuntimeError):

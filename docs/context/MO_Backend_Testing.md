@@ -243,7 +243,7 @@ $env:MO_RUN_LIVE_MODEL_TESTS='1'
 apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/test_report_v3_live_model.py -m live_model -q
 ```
 
-当前通道执行一份完整中文 reader-ready 报告、一次定向 depth 再生成和一次幂等复用检查；逻辑模型调用总预算 fail-closed 为 24。网络、限流或供应商瞬时故障使用当前用户环境的 `MODEL_CALL_MAX_RETRIES`，并在脱敏调用摘要中记录该配置；逻辑调用预算不把同一调用内部的传输重试误算为新的报告阶段。结构错误、输出上限、证据约束和质量门禁仍然 fail-closed。断言 typed schema、evidence 关联、profile ID provenance、snapshot/stage persistence、定向复用和 evaluator version；不得打印 profile、key、model name 或 base URL。该真实验收当前仍待成功跑通，既往失败或超时诊断不得写成通过记录。
+当前通道执行一份完整中文 reader-ready 报告、一次定向 depth 再生成和一次幂等复用检查；逻辑模型调用总预算 fail-closed 为 80，以覆盖按证据锚点切片的初版与编辑后完整 grounding 审查。网络、限流或供应商瞬时故障使用当前用户环境的 `MODEL_CALL_MAX_RETRIES`，并在脱敏调用摘要中记录该配置；逻辑调用预算不把同一调用内部的传输重试误算为新的报告阶段。结构错误、输出上限、证据约束和质量门禁仍然 fail-closed。断言 typed schema、evidence 关联、profile ID provenance、snapshot/stage persistence、定向复用和 evaluator version；不得打印 profile、key、model name 或 base URL。该真实验收当前仍待成功跑通，既往失败或超时诊断不得写成通过记录。
 
 项目级真实全链使用独立开关 `MO_RUN_LIVE_TASK_FLOW_TESTS=1`。它必须从
 TaskCreate 的空仓库输入开始，经真实 GitHub RepoDiscovery、候选选择与
