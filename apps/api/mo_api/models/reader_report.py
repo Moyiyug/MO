@@ -261,7 +261,7 @@ class NarrativeClaimAnchor(BaseModel):
         default=None,
         pattern=r"^sha256:[0-9a-f]{64}$",
     )
-    claim_id: str
+    claim_id: str = Field(min_length=1)
     evidence_ids: list[str] = Field(default_factory=list)
     label: ClaimLabel
     relationship: NarrativeSupportRelationship
@@ -283,7 +283,7 @@ class NarrativeAnchorRepair(BaseModel):
 class NarrativeAnchorBinding(BaseModel):
     """Compact model-authored evidence binding for one generated sentence."""
 
-    claim_id: str
+    claim_id: str = Field(min_length=1)
     evidence_ids: list[str] = Field(default_factory=list)
     label: ClaimLabel
     relationship: NarrativeSupportRelationship

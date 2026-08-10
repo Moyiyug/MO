@@ -137,6 +137,18 @@ def test_narrative_anchor_requires_pending_or_evidence() -> None:
         )
 
 
+def test_narrative_anchor_rejects_empty_claim_id() -> None:
+    with pytest.raises(ValidationError, match="claim_id"):
+        NarrativeClaimAnchor(
+            paragraph_anchor="p1",
+            claim_id="",
+            evidence_ids=[],
+            label="pending",
+            relationship="gap",
+            requires_user_review=True,
+        )
+
+
 def test_narrative_section_rejects_duplicate_paragraph_anchors() -> None:
     with pytest.raises(ValidationError, match="paragraph"):
         NarrativeSectionDraft(

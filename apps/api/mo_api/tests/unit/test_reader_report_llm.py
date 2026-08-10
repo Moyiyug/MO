@@ -568,6 +568,51 @@ async def test_section_writer_retries_one_safe_schema_contract_failure(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_retries_empty_compact_claim_ids(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    valid = _draft("conclusion")
+    invalid_payload = valid.model_dump(
+        mode="json",
+        exclude={"sentence_annotations", "claim_anchors"},
+    )
+    invalid_payload["sentence_bindings"] = [
+        {
+            "location": annotation.location.model_dump(mode="json"),
+            "kind": annotation.kind.value,
+            "anchors": [
+                {
+                    "claim_id": "",
+                    "evidence_ids": [],
+                    "label": "pending",
+                    "relationship": "gap",
+                    "requires_user_review": True,
+                }
+            ],
+        }
+        for annotation in valid.sentence_annotations
+    ]
+
+    gateway = AsyncFakeGateway(
+        lambda _profile, _messages, index: (
+            json.dumps(invalid_payload) if index == 0 else valid.model_dump_json()
+        )
+    )
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 2
+    retry_payload = gateway.calls[1]["messages"][1]["content"]
+    assert "claim_id" in retry_payload
+    assert "string_too_short" in retry_payload
+
+
+@pytest.mark.asyncio
 async def test_section_writer_retries_one_duplicate_json_contract_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
