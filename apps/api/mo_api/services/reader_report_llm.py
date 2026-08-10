@@ -450,6 +450,7 @@ class ReaderReportStageError(RuntimeError):
     def __init__(self, summary: str) -> None:
         super().__init__(sanitize_generation_error_summary(summary))
         self.schema_validation_errors: tuple[dict[str, object], ...] = ()
+        self.schema_validation_failed = False
         self.model_failure_kind: ModelCallFailureKind | None = None
 
     @classmethod
@@ -470,6 +471,7 @@ class ReaderReportStageError(RuntimeError):
         output_type: type[BaseModel],
     ) -> "ReaderReportStageError":
         error = cls(summary)
+        error.schema_validation_failed = True
         error.schema_validation_errors = tuple(
             {
                 "location": list(diagnostic["location"]),
@@ -1282,14 +1284,33 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
         )
 
     async def _review_batch(self, payload: Any) -> GroundingReview:
-        request = self._build_request(
-            lambda: build_review_messages("grounding", payload),
-            prompt_name="grounding",
-        )
-        generated = await self._complete_structured(
-            request,
-            GroundingReviewGeneration,
-        )
+        schema_retry_feedback: list[dict[str, object]] | None = None
+        for attempt in range(2):
+            request = self._build_request(
+                lambda: build_review_messages(
+                    "grounding",
+                    payload,
+                    schema_retry_feedback=schema_retry_feedback,
+                ),
+                prompt_name="grounding",
+            )
+            try:
+                generated = await self._complete_structured(
+                    request,
+                    GroundingReviewGeneration,
+                )
+                break
+            except ReaderReportStageError as exc:
+                if attempt == 0 and exc.schema_validation_failed:
+                    schema_retry_feedback = _safe_structured_retry_feedback(exc) or [
+                        {"location": [], "type": "schema_contract_mismatch"}
+                    ]
+                    continue
+                raise
+        else:  # pragma: no cover - the bounded loop either succeeds or raises
+            raise ReaderReportStageError(
+                "Reader-report grounding review did not satisfy its schema."
+            )
         review = GroundingReview(
             review_stage=generated.review_stage,
             status=generated.status,

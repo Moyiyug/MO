@@ -181,11 +181,19 @@ def build_section_anchor_repair_messages(
     )
 
 
-def build_review_messages(review_kind: str, payload: Any) -> PromptRequest:
+def build_review_messages(
+    review_kind: str,
+    payload: Any,
+    *,
+    schema_retry_feedback: list[dict[str, object]] | None = None,
+) -> PromptRequest:
     route = _REVIEW_ROUTES.get(review_kind)
     if route is None:
         raise ValueError(f"unknown reader-report review kind: {review_kind}")
-    return _request(review_kind, route, {"review_payload": payload})
+    request_payload: dict[str, object] = {"review_payload": payload}
+    if schema_retry_feedback:
+        request_payload["schema_retry_feedback"] = schema_retry_feedback
+    return _request(review_kind, route, request_payload)
 
 
 def build_editor_messages(outline: Any, drafts: Any) -> PromptRequest:

@@ -1054,6 +1054,53 @@ async def test_grounding_reviewer_materializes_compact_binding_judgments(
 
 
 @pytest.mark.asyncio
+async def test_grounding_reviewer_retries_one_safe_schema_contract_failure(
+    prompt_loader: ReaderReportPromptLoader,
+) -> None:
+    draft = _draft("conclusion")
+    valid_review = {
+        "review_kind": "grounding",
+        "review_stage": "pre_edit",
+        "status": "pass",
+        "summary": "All supplied bindings were reviewed.",
+        "issues": [],
+        "resolved_issue_fingerprints": [],
+        "binding_judgments": [
+            {"status": "supported", "rationale": "Bound evidence supports it."}
+            for _ in draft.claim_anchors
+        ],
+    }
+    invalid_review = dict(valid_review)
+    invalid_review["binding_judgments"] = [
+        {"status": "invalid-provider-value", "rationale": "must-not-be-replayed"}
+    ]
+
+    gateway = AsyncFakeGateway(
+        lambda _profile, _messages, index: json.dumps(
+            invalid_review if index == 0 else valid_review
+        )
+    )
+    result = await ReaderReportGroundingReviewer(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).review({"drafts": [draft], "review_stage": "pre_edit"})
+
+    assert result.status == "pass"
+    assert len(gateway.calls) == 2
+    retry_payload_text = gateway.calls[1]["messages"][1]["content"].split(
+        "<untrusted_source_data>\n", 1
+    )[1].split("\n</untrusted_source_data>", 1)[0]
+    retry_payload = json.loads(retry_payload_text)
+    assert retry_payload["schema_retry_feedback"] == [
+        {
+            "location": ["binding_judgments", 0, "status"],
+            "type": "literal_error",
+        }
+    ]
+    assert "must-not-be-replayed" not in retry_payload_text
+
+
+@pytest.mark.asyncio
 async def test_grounding_reviewer_marks_omitted_compact_judgment_for_revision(
     prompt_loader: ReaderReportPromptLoader,
 ) -> None:
