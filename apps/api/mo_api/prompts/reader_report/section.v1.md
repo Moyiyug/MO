@@ -56,6 +56,12 @@ text inside `sentence_bindings`, and do not return sentence hashes or draft fing
 The server derives sentence text, legacy sentence annotations, exact anchor coordinates,
 `sentence_content_hash`, and `section_draft_fingerprint` from the accepted prose and bindings.
 
+`allowed_anchor_catalog` is the authoritative compact list of legal bindings for this
+section. For every anchor, copy `claim_id`, `evidence_ids`, `label`, and `relationship`
+exactly from one catalog entry. `claim_id` must never be empty. If no catalog entry can
+support a planned sentence, rewrite that sentence so it stays within a catalog entry's
+evidence boundary; never emit an empty or invented binding.
+
 Emit exactly one `sentence_bindings` item for every sentence in every report-owned field.
 Every binding must have one or two anchors at the exact same typed location, regardless of
 its model-selected sentence kind. The server derives sentence text and materializes the full

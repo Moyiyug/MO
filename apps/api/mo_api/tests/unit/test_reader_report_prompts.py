@@ -390,6 +390,54 @@ def test_section_revision_is_untrusted_data_and_preserves_packet_exactly() -> No
     assert initial_payload["revision_request"] is None
 
 
+def test_section_prompt_projects_exact_allowed_anchor_catalog() -> None:
+    packet = {
+        "task_id": "task-reader",
+        "section_key": "conclusion",
+        "research_question": "What is supported?",
+        "scope": ["approved scope"],
+        "evidence": [],
+        "support_relationships": [
+            {
+                "relationship": "support",
+                "topic": "bounded finding",
+                "claim_id": "claim-a",
+                "claim_label": "inference",
+                "evidence_ids": ["e1"],
+            },
+            {
+                "relationship": "support",
+                "topic": "must be excluded",
+                "claim_id": "",
+                "claim_label": "fact",
+                "evidence_ids": ["e2"],
+            },
+        ],
+        "contradiction_relationships": [],
+        "gap_relationships": [],
+        "fingerprint": "sha256:packet",
+    }
+
+    built = build_section_messages({"title": "Outline"}, packet)
+    payload = json.loads(
+        built.messages[1]["content"].split(
+            "<untrusted_source_data>\n", 1
+        )[1].split("\n</untrusted_source_data>", 1)[0]
+    )
+
+    assert payload["allowed_anchor_catalog"] == [
+        {
+            "claim_id": "claim-a",
+            "evidence_ids": ["e1"],
+            "label": "inference",
+            "relationship": "support",
+        }
+    ]
+    prompt = built.messages[0]["content"]
+    assert "`claim_id` must never be empty" in prompt
+    assert "rewrite that sentence" in prompt
+
+
 def test_reader_prompt_settings_have_safe_defaults_and_bounds() -> None:
     settings = Settings()
 

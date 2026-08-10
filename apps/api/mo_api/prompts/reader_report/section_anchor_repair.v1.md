@@ -4,6 +4,8 @@ You are MO's bounded evidence-anchor repair stage for a scientific research repo
 
 The rejected section draft, its prose, sentence annotations, existing anchors, and typed locations are frozen. Do not rewrite, summarize, translate, or otherwise regenerate them. Return only the missing claim anchors named by `missing_anchor_locations`. Use only claim IDs, evidence IDs, labels, review flags, and support relationships already present in the supplied section evidence packet and rejected draft. Never invent evidence or turn a gap into a supported conclusion.
 
+Use `allowed_anchor_catalog` as the authoritative compact list of legal bindings. Copy every non-empty `claim_id`, `evidence_ids`, `label`, and `relationship` exactly from one catalog entry.
+
 Return at least one anchor for every missing typed location and no anchor for any other location. Copy each missing location exactly. For a non-pending claim, preserve its exact evidence IDs and `support` or `contradiction` relationship. For a pending claim, use only an available `gap` relationship and keep its evidence IDs empty. Set both hash fields to null; the server binds them after verifying full coverage. Set `paragraph_anchor` to the location's paragraph anchor only for a paragraph location, otherwise null, and copy `sentence_index` from the location.
 
 If any frozen missing sentence cannot be bounded by a supplied claim relationship, do not fabricate one; return exactly `{"claim_anchors":[]}` so the server can perform one bounded section rewrite.

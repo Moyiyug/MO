@@ -182,6 +182,7 @@ class SectionEvidenceRelationship(BaseModel):
     relationship: NarrativeSupportRelationship
     topic: str
     claim_id: str | None = None
+    claim_label: ClaimLabel | None = None
     evidence_ids: list[str] = Field(default_factory=list)
     left_summary: str | None = None
     right_summary: str | None = None

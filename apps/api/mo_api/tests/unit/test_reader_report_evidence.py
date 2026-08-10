@@ -151,6 +151,7 @@ def test_builds_scoped_packet_with_short_refs_relationships_and_forbidden_claims
     assert "42%" not in packet.allowed_numeric_observations
     assert packet.forbidden_claims
     assert {item.claim_id for item in packet.support_relationships} == {"claim-supported"}
+    assert packet.support_relationships[0].claim_label is ClaimLabel.FACT
     assert [item.topic for item in packet.contradiction_relationships] == ["architecture trade-off"]
     assert packet.gap_relationships == []
     assert all(item.evidence_id != "e-other-task" for item in packet.evidence)

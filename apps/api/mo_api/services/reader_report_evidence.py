@@ -264,6 +264,7 @@ class SectionEvidencePacketBuilder:
                 relationship=NarrativeSupportRelationship.SUPPORT,
                 topic=claim.claim,
                 claim_id=claim.id,
+                claim_label=claim.label,
                 evidence_ids=valid_ids,
             ))
 

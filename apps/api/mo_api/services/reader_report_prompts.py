@@ -143,6 +143,60 @@ def build_outline_repair_messages(
     )
 
 
+def _allowed_anchor_catalog(packet: Any) -> list[dict[str, object]]:
+    if hasattr(packet, "model_dump"):
+        raw_packet = packet.model_dump(mode="json")
+    elif isinstance(packet, dict):
+        raw_packet = packet
+    else:
+        return []
+
+    catalog: list[dict[str, object]] = []
+    seen: set[tuple[str, tuple[str, ...], str, str]] = set()
+    for field in (
+        "support_relationships",
+        "contradiction_relationships",
+        "gap_relationships",
+    ):
+        relationships = raw_packet.get(field, [])
+        if not isinstance(relationships, list):
+            continue
+        for item in relationships:
+            if not isinstance(item, dict):
+                continue
+            claim_id = item.get("claim_id")
+            claim_label = item.get("claim_label")
+            relationship = item.get("relationship")
+            evidence_ids = item.get("evidence_ids")
+            if (
+                not isinstance(claim_id, str)
+                or not claim_id
+                or claim_label not in {"fact", "inference", "recommendation", "pending"}
+                or relationship not in {"support", "contradiction", "gap"}
+                or not isinstance(evidence_ids, list)
+                or any(not isinstance(value, str) or not value for value in evidence_ids)
+            ):
+                continue
+            identity = (
+                claim_id,
+                tuple(evidence_ids),
+                claim_label,
+                relationship,
+            )
+            if identity in seen:
+                continue
+            seen.add(identity)
+            catalog.append(
+                {
+                    "claim_id": claim_id,
+                    "evidence_ids": list(evidence_ids),
+                    "label": claim_label,
+                    "relationship": relationship,
+                }
+            )
+    return catalog
+
+
 def build_section_messages(
     outline: Any,
     packet: Any,
@@ -157,6 +211,7 @@ def build_section_messages(
         {
             "outline": outline,
             "section_evidence_packet": packet,
+            "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "revision_request": revision_request,
             "contract_retry_feedback": contract_retry_feedback,
             "schema_retry_feedback": schema_retry_feedback or [],
@@ -176,6 +231,7 @@ def build_section_anchor_repair_messages(
         {
             "outline": outline,
             "section_evidence_packet": packet,
+            "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "contract_retry_feedback": contract_retry_feedback,
         },
     )
