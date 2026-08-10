@@ -146,6 +146,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
         "`required_claim_ids` may contain only claim IDs present",
         "use `[]` when no known claim ID is required",
         "must contain at least one exact ID from those allowed artifacts",
+        "Every chapter's `allowed_artifact_types` must include at least one listed value",
         "must be supported by supplied evidence or artifacts",
         "explicitly repeat that topic in `evidence_gap_summary`",
         "Learning objectives must be unique",

@@ -430,6 +430,35 @@ def test_no_usable_evidence_backed_claim_keeps_empty_chapter_selection_legal() -
     )
 
     assert "CHAPTER_REQUIRED_CLAIM_MISSING" not in result.blocking_issue_codes
+    assert "CHAPTER_CLAIM_SOURCE_MISSING" not in result.blocking_issue_codes
+
+
+def test_eligible_chapter_must_allow_an_artifact_with_a_usable_claim() -> None:
+    outline = _outline()
+    for chapter in outline.chapter_plans:
+        chapter.allowed_artifact_types = [ArtifactType.DECISION_MEMO]
+    evidence = EvidenceItem(
+        id="e1",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/docs",
+        quote_or_summary="The implementation exposes a bounded mechanism.",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _context(evidence_items=[evidence]),
+        artifacts=_artifacts_with_claim("claim-1", evidence_ids=["e1"]),
+    )
+
+    assert "CHAPTER_CLAIM_SOURCE_MISSING" in result.blocking_issue_codes
+    assert "CHAPTER_REQUIRED_CLAIM_MISSING" not in result.blocking_issue_codes
+    assert any(
+        "decision_path" in item and "artifact" in item.casefold()
+        for item in result.retry_feedback
+    )
 
 
 def test_each_eligible_chapter_can_select_the_same_evidence_backed_claim() -> None:

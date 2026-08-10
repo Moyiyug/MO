@@ -308,6 +308,14 @@ The packet builder is pure and deterministic.
 - Evidence is selected by claim links, artifact ownership, source topics, and outline requirements.
 - When usable evidence-backed claims exist, every chapter packet contains at least one
   support relationship derived from its server-validated `required_claim_ids`.
+- If a draft chapter restricts `allowed_artifact_types` to claim-free artifacts while
+  another current artifact owns a usable evidence-backed claim, deterministic outline
+  finalization rejects the candidate and requests a full re-plan. A targeted patch must
+  not silently broaden the chapter's evidence scope. The claim-free path remains legal
+  only when the complete current artifact set has no usable claim.
+- Section prompts receive a server-derived `allowed_anchor_catalog` containing only exact
+  current `claim_id`, `evidence_ids`, claim label, and relationship tuples. The catalog is
+  guidance for copying valid bindings, not authority to invent or upgrade a claim.
 - Duplicate evidence is collapsed.
 - Numeric data retains unit, sample, version, timestamp, and source context where available.
 - Weak, missing, conflicting, and run-log evidence are distinguished.

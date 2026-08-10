@@ -327,13 +327,29 @@ def _materialize_section_generation(
         )
 
     empty = NarrativeSectionDraft(**prose)
+    expected_sentences = iter_narrative_sentences(empty)
+    binding_by_location = {}
+    duplicate_locations: set[str] = set()
+    for binding in generated.sentence_bindings:
+        location_key = binding.location.model_dump_json()
+        if location_key in binding_by_location:
+            duplicate_locations.add(location_key)
+        binding_by_location[location_key] = binding
+    ordered_bindings = (
+        generated.sentence_bindings
+        if duplicate_locations
+        else [
+            binding_by_location[location.model_dump_json()]
+            for location, _ in expected_sentences
+            if location.model_dump_json() in binding_by_location
+        ]
+    )
     sentence_text = {
-        location.model_dump_json(): text
-        for location, text in iter_narrative_sentences(empty)
+        location.model_dump_json(): text for location, text in expected_sentences
     }
     annotations: list[NarrativeSentence] = []
     anchors: list[NarrativeClaimAnchor] = []
-    for binding in generated.sentence_bindings:
+    for binding in ordered_bindings:
         location_key = binding.location.model_dump_json()
         text = sentence_text.get(location_key)
         if text is None:

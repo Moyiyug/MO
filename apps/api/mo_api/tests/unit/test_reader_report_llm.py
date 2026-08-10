@@ -786,6 +786,64 @@ async def test_section_writer_materializes_compact_sentence_bindings(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_canonicalizes_compact_binding_order(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    draft = _draft("conclusion")
+    payload = draft.model_dump(
+        mode="json",
+        exclude={"sentence_annotations", "claim_anchors"},
+    )
+    anchors_by_location = {
+        anchor.location.model_dump_json(): anchor
+        for anchor in draft.claim_anchors
+        if anchor.location is not None
+    }
+    payload["sentence_bindings"] = list(
+        reversed(
+            [
+                {
+                    "location": annotation.location.model_dump(mode="json"),
+                    "kind": annotation.kind.value,
+                    "anchors": [
+                        {
+                            "claim_id": anchors_by_location[
+                                annotation.location.model_dump_json()
+                            ].claim_id,
+                            "evidence_ids": anchors_by_location[
+                                annotation.location.model_dump_json()
+                            ].evidence_ids,
+                            "label": anchors_by_location[
+                                annotation.location.model_dump_json()
+                            ].label.value,
+                            "relationship": anchors_by_location[
+                                annotation.location.model_dump_json()
+                            ].relationship.value,
+                            "requires_user_review": False,
+                        }
+                    ],
+                }
+                for annotation in draft.sentence_annotations
+            ]
+        )
+    )
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(payload))
+
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 1
+    assert [item.location for item in result.completed["conclusion"].sentence_annotations] == [
+        item.location for item in draft.sentence_annotations
+    ]
+
+
+@pytest.mark.asyncio
 async def test_section_writer_repairs_empty_compact_binding_anchors(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

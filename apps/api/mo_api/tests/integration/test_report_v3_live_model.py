@@ -464,8 +464,9 @@ def _write_failure_artifacts(
         report_before="",
         report_after="",
         acceptance_note=(
-            "Live acceptance stopped after a bounded logical failure; hidden HTTP "
-            "retries were disabled and every model call was counted."
+            "Live acceptance stopped after a bounded logical failure; provider HTTP "
+            f"retries were bounded at {retry_limit} and every logical model call "
+            "was counted."
         ),
     )
 

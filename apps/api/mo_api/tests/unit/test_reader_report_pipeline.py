@@ -1439,6 +1439,41 @@ async def test_outline_missing_claim_plan_uses_targeted_repair(engine):
 
 
 @pytest.mark.asyncio
+async def test_outline_claim_free_artifact_scope_uses_full_replan(engine):
+    class SourceScopeStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.plan_attempts = 0
+
+        async def plan_outline(self, context, artifact_summaries, **kwargs):
+            self.plan_attempts += 1
+            candidate = await super().plan_outline(context, artifact_summaries)
+            if self.plan_attempts == 1:
+                claim_free_type = next(
+                    ArtifactType(item["artifact_type"])
+                    for item in artifact_summaries
+                    if not item.get("claims")
+                )
+                candidate = candidate.model_copy(deep=True)
+                for chapter in candidate.chapter_plans:
+                    chapter.allowed_artifact_types = [claim_free_type]
+                    chapter.required_claim_ids = []
+            return candidate
+
+        async def repair_outline(self, *args, **kwargs):
+            raise AssertionError("claim-free artifact scope requires full re-plan")
+
+    stages = SourceScopeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+
+    assert snapshot.reader_ready is True
+    assert stages.plan_attempts == 2
+    assert stages.call_counts["outline_repair"] == 0
+
+
+@pytest.mark.asyncio
 async def test_outline_uses_next_bounded_attempt_after_schema_contract_failure(engine):
     class SchemaOnceStages(FakeStages):
         def __init__(self):

@@ -383,6 +383,9 @@ Deterministic checks must cover:
 - when the current artifacts contain evidence-backed non-pending claims, every chapter
   selects at least one exact claim ID from an allowed artifact type; missing selections
   produce `CHAPTER_REQUIRED_CLAIM_MISSING` and use a bounded targeted outline repair;
+- when a chapter's allowed artifact types contain no usable claim but another current
+  artifact type does, produce `CHAPTER_CLAIM_SOURCE_MISSING` and use a full outline
+  re-plan so a bounded repair cannot silently expand evidence scope;
 - when no evidence-backed non-pending claim exists, empty selections remain valid and
   the outline must preserve the `insufficient` conclusion path;
 - factual topics without a source are moved to `evidence_gap_summary` or rejected.

@@ -211,17 +211,23 @@ class ReaderReportOutlineFinalizer:
                     artifact.artifact_type,
                     set(),
                 ).update(usable_claim_ids)
+        chapters_missing_claim_sources: list[str] = []
         chapters_missing_claims: list[str] = []
+        has_usable_claims = bool(usable_claim_ids_by_artifact_type)
         for chapter in chapters:
             eligible_claim_ids: set[str] = set()
             for artifact_type in chapter.allowed_artifact_types:
                 eligible_claim_ids.update(
                     usable_claim_ids_by_artifact_type.get(artifact_type, set())
                 )
-            if eligible_claim_ids and not (
+            if has_usable_claims and not eligible_claim_ids:
+                chapters_missing_claim_sources.append(chapter.section_key)
+            elif eligible_claim_ids and not (
                 set(chapter.required_claim_ids) & eligible_claim_ids
             ):
                 chapters_missing_claims.append(chapter.section_key)
+        if chapters_missing_claim_sources:
+            codes.append("CHAPTER_CLAIM_SOURCE_MISSING")
         if chapters_missing_claims:
             codes.append("CHAPTER_REQUIRED_CLAIM_MISSING")
 
@@ -253,6 +259,14 @@ class ReaderReportOutlineFinalizer:
                 "allowed artifacts: "
                 f"{', '.join(chapters_missing_claims)}. Select at least one exact "
                 "current claim ID for each named chapter."
+            )
+        if chapters_missing_claim_sources:
+            retry_feedback.append(
+                "Chapters whose allowed_artifact_types contain no current "
+                "evidence-backed claim: "
+                f"{', '.join(chapters_missing_claim_sources)}. Re-plan each named "
+                "chapter so it allows at least one artifact type containing a "
+                "usable claim, then select that exact claim ID."
             )
         if codes:
             qualified_identifiers, fallback_identifiers = self._approved_identifiers(
@@ -466,6 +480,10 @@ class ReaderReportOutlineFinalizer:
             "CHAPTER_REQUIRED_CLAIM_MISSING": (
                 "Select at least one exact evidence-backed current claim ID for every "
                 "eligible chapter."
+            ),
+            "CHAPTER_CLAIM_SOURCE_MISSING": (
+                "Every chapter must allow at least one current artifact type that "
+                "contains an evidence-backed claim."
             ),
             "EVIDENCE_TOPIC_UNSUPPORTED": "Support each factual topic with current artifacts or evidence, or mark it as an evidence gap.",
         }[code]
