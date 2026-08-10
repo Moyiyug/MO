@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
 import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
+import { useReportProgress } from '@/api/reportV3'
 import { usePlan, useTask } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
@@ -24,6 +25,7 @@ import { useWorkflowStore } from '@/stores/workflowStore'
 import { buildStepGraph, stepStatusToDisplayStatus } from './buildGraph'
 import { StepNode } from './StepNode'
 import { WorkflowNodeDetailPanel } from './WorkflowNodeDetailPanel'
+import { ReportGenerationProgressCard } from './components/ReportGenerationProgressCard'
 import { WorkflowStatusGuide } from './components/WorkflowStatusGuide'
 
 const nodeTypes = { stepNode: StepNode }
@@ -44,6 +46,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   const taskQuery = useTask(taskId)
   const startExecution = useStartExecution()
   const approveStep = useApproveStep()
+  const reportProgressQuery = useReportProgress(taskId)
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const {
     drawerOpen,
@@ -168,6 +171,10 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   const reportPath = routePaths.tasks.section(taskId, 'report')
   const reportReady =
     task?.status === 'REPORT_DRAFT' || task?.status === 'REVIEW_REQUIRED' || task?.status === 'DONE'
+  const reportProgress = reportProgressQuery.data
+  const showReportProgress =
+    reportProgress?.status === 'running' || reportProgress?.status === 'needs_review'
+  const reportWriterRunning = nodeStatuses.report_writer === 'running'
 
   return (
     <QueryState
@@ -195,6 +202,19 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
             onStart={() => void handleStart()}
             startPending={startExecution.isPending}
           />
+
+          {showReportProgress && reportProgress && (
+            <div className="mt-5">
+              <ReportGenerationProgressCard
+                progress={reportProgress}
+              />
+            </div>
+          )}
+          {reportWriterRunning && reportProgressQuery.isError && (
+            <p className="mt-5 border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              暂时无法读取细粒度报告进度；后台工作流仍会继续，请稍后刷新查看。
+            </p>
+          )}
 
           <div className="mt-6 flex flex-wrap gap-2 border-y border-[var(--mo-line)] py-3">
             <MetricChip label="总节点" value={plan.proposed_steps.length} tone="slate" />

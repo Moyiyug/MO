@@ -1,0 +1,72 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+
+import type { ReportGenerationProgress } from '@/types'
+
+import { ReportGenerationProgressCard } from './ReportGenerationProgressCard'
+
+
+const runningProgress: ReportGenerationProgress = {
+  task_id: 'task-1',
+  status: 'running',
+  phase: 'section_writing',
+  phase_label: '分章节撰写',
+  message: '正在处理“研究全景”章节。',
+  progress_percent: 36,
+  phase_index: 4,
+  phase_count: 8,
+  phase_completed_items: 2,
+  phase_total_items: 8,
+  current_section_key: 'research_landscape',
+  current_section_label: '研究全景',
+  started_at: '2026-08-10T11:40:00Z',
+  updated_at: '2026-08-10T11:54:00Z',
+  observed_at: '2026-08-10T12:00:00Z',
+  elapsed_seconds: 1200,
+  stage_elapsed_seconds: 360,
+  estimated_remaining_seconds_low: 600,
+  estimated_remaining_seconds_high: 1200,
+  wait_state: 'long_running',
+  can_leave_page: true,
+}
+
+
+describe('ReportGenerationProgressCard', () => {
+  it('shows durable phase progress, elapsed time, estimate range and safe leave guidance', () => {
+    render(
+      <ReportGenerationProgressCard
+        progress={runningProgress}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: '正在生成最终科研报告' })).toBeInTheDocument()
+    expect(screen.getByText('分章节撰写')).toBeInTheDocument()
+    expect(screen.getByText('已完成 2 / 8 个章节')).toBeInTheDocument()
+    expect(screen.getByText('已用时 20 分钟')).toBeInTheDocument()
+    expect(screen.getByText('预计剩余 10–20 分钟')).toBeInTheDocument()
+    expect(screen.getByText(/本阶段响应较慢/)).toBeInTheDocument()
+    expect(screen.getByText(/可以安全离开此页面/)).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '36')
+    expect(screen.getByText(/百分比来自已持久化阶段/)).toBeInTheDocument()
+  })
+
+  it('does not pretend work continues when generation needs review', () => {
+    render(
+      <ReportGenerationProgressCard
+        progress={{
+          ...runningProgress,
+          status: 'needs_review',
+          wait_state: 'needs_review',
+          message: '报告生成已暂停，需要检查当前阶段后再继续。',
+          can_leave_page: false,
+          estimated_remaining_seconds_low: null,
+          estimated_remaining_seconds_high: null,
+        }}
+      />,
+    )
+
+    expect(screen.getByText(/报告生成已暂停/)).toBeInTheDocument()
+    expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/预计剩余/)).not.toBeInTheDocument()
+  })
+})

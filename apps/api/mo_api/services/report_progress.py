@@ -1,0 +1,279 @@
+"""Derive truthful report progress from durable operation and stage records."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+
+from sqlmodel import Session, select
+
+from ..models.report_generation_stage import ReportGenerationStageStatus
+from ..models.report_progress import ReportGenerationProgress
+from ..models.research_generation import GenerationOperationStatus
+from ..models.report_v3 import CANONICAL_SECTION_KEYS
+from ..storage.report_v3_repository import ReportGenerationStageRepository
+from ..storage.tables import ResearchGenerationOperationTable
+
+
+_SECTION_LABELS = {
+    "conclusion": "核心结论",
+    "problem_framing": "问题界定",
+    "research_landscape": "研究全景",
+    "method_comparison": "方法比较",
+    "gaps_and_contradictions": "缺口与矛盾",
+    "experiment_plan": "实验计划",
+    "decision_path": "决策路径",
+    "limitations_and_references": "局限与参考",
+}
+
+_PHASES = {
+    "not_started": (0, "尚未开始", 0),
+    "artifact_preparation": (1, "整理证据与科研产物", 4),
+    "outline": (2, "规划教学型大纲", 10),
+    "evidence_packets": (3, "建立章节证据边界", 18),
+    "section_writing": (4, "分章节撰写", 25),
+    "grounding": (5, "证据与教学复审", 58),
+    "editing": (6, "全局编辑", 80),
+    "final_validation": (7, "最终校验", 96),
+    "completed": (8, "报告已生成", 100),
+}
+
+_STAGE_PHASE = {
+    "outline_candidate": "outline",
+    "outline_repair": "outline",
+    "outline_finalization": "outline",
+    "evidence_packet": "evidence_packets",
+    "section_write": "section_writing",
+    "grounding_review": "grounding",
+    "section_grounding_regeneration": "grounding",
+    "pedagogy_review": "grounding",
+    "section_pedagogy_regeneration": "grounding",
+    "constrained_editor": "editing",
+    "grounding_review_post_edit": "editing",
+    "section_post_edit_grounding_regeneration": "editing",
+    "grounding_review_final": "editing",
+    "deterministic_validation": "final_validation",
+    "append_snapshot": "final_validation",
+}
+
+_SECTION_STAGE_RANGES = {
+    "evidence_packet": (15, 25),
+    "section_write": (25, 55),
+    "section_grounding_regeneration": (58, 68),
+    "section_pedagogy_regeneration": (70, 78),
+    "section_post_edit_grounding_regeneration": (84, 93),
+}
+
+_FIXED_STAGE_PROGRESS = {
+    "outline_candidate": 8,
+    "outline_repair": 10,
+    "outline_finalization": 12,
+    "grounding_review": 58,
+    "pedagogy_review": 70,
+    "constrained_editor": 80,
+    "grounding_review_post_edit": 84,
+    "grounding_review_final": 94,
+    "deterministic_validation": 97,
+    "append_snapshot": 99,
+}
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _rounded_minute(value: float) -> int:
+    return max(60, int(round(value / 60.0)) * 60)
+
+
+class ReportProgressService:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.session = session
+        self._now = now or (lambda: datetime.now(timezone.utc))
+
+    def _latest_operation(
+        self,
+        task_id: str,
+    ) -> ResearchGenerationOperationTable | None:
+        return self.session.exec(
+            select(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.task_id == task_id)
+            .where(
+                ResearchGenerationOperationTable.target_kind.in_(
+                    ["report", "section"]
+                )
+            )
+            .order_by(ResearchGenerationOperationTable.started_at.desc())
+        ).first()
+
+    def get(self, task_id: str) -> ReportGenerationProgress:
+        now = _as_utc(self._now())
+        operation = self._latest_operation(task_id)
+        if operation is None:
+            return ReportGenerationProgress(
+                task_id=task_id,
+                status="not_started",
+                phase="not_started",
+                phase_label=_PHASES["not_started"][1],
+                message="报告生成尚未开始。",
+                progress_percent=0,
+                phase_index=0,
+                observed_at=now,
+                wait_state="idle",
+                can_leave_page=False,
+            )
+
+        started_at = _as_utc(operation.started_at)
+        operation_end = (
+            _as_utc(operation.completed_at)
+            if operation.completed_at is not None
+            else now
+        )
+        elapsed_seconds = max(
+            0,
+            int((operation_end - started_at).total_seconds()),
+        )
+        stages = ReportGenerationStageRepository(
+            self.session
+        ).list_for_operation(operation.operation_key)
+
+        if operation.status == GenerationOperationStatus.COMPLETED.value:
+            return ReportGenerationProgress(
+                task_id=task_id,
+                status="completed",
+                phase="completed",
+                phase_label=_PHASES["completed"][1],
+                message="最终报告已生成，可以进入报告页阅读。",
+                progress_percent=100,
+                phase_index=8,
+                started_at=started_at,
+                updated_at=operation_end,
+                observed_at=now,
+                elapsed_seconds=elapsed_seconds,
+                wait_state="complete",
+                can_leave_page=False,
+            )
+
+        latest = stages[-1] if stages else None
+        stage_needs_review = latest is not None and latest.status in {
+            ReportGenerationStageStatus.FAILED,
+            ReportGenerationStageStatus.NEEDS_REVIEW,
+        }
+        operation_needs_review = (
+            operation.status == GenerationOperationStatus.NEEDS_REVIEW.value
+        )
+        needs_review = stage_needs_review or operation_needs_review
+
+        phase = (
+            _STAGE_PHASE.get(latest.stage_name, "artifact_preparation")
+            if latest is not None
+            else "artifact_preparation"
+        )
+        phase_index, phase_label, base_progress = _PHASES[phase]
+        progress_percent = base_progress
+        completed_items: int | None = None
+        total_items: int | None = None
+        if latest is not None and latest.stage_name in _SECTION_STAGE_RANGES:
+            total_items = len(CANONICAL_SECTION_KEYS)
+            completed_items = sum(
+                item.stage_name == latest.stage_name
+                and item.status is ReportGenerationStageStatus.COMPLETED
+                for item in stages
+            )
+            low, high = _SECTION_STAGE_RANGES[latest.stage_name]
+            progress_percent = low + round(
+                (high - low) * completed_items / total_items
+            )
+        elif latest is not None:
+            progress_percent = _FIXED_STAGE_PROGRESS.get(
+                latest.stage_name,
+                base_progress,
+            )
+            if latest.status is ReportGenerationStageStatus.COMPLETED:
+                progress_percent = min(99, progress_percent + 2)
+
+        updated_at = (
+            _as_utc(latest.updated_at)
+            if latest is not None
+            else started_at
+        )
+        stage_started_at = (
+            _as_utc(latest.created_at)
+            if latest is not None
+            else started_at
+        )
+        stage_elapsed_seconds = max(
+            0,
+            int((now - stage_started_at).total_seconds()),
+        )
+        current_section_key = latest.section_key if latest is not None else None
+        current_section_label = (
+            _SECTION_LABELS.get(current_section_key)
+            if current_section_key is not None
+            else None
+        )
+        if needs_review:
+            wait_state = "needs_review"
+            message = "报告生成已暂停，需要检查当前阶段后再继续。"
+            status = "needs_review"
+            estimate_low = None
+            estimate_high = None
+        else:
+            status = "running"
+            if latest is not None and latest.status is ReportGenerationStageStatus.RUNNING:
+                if stage_elapsed_seconds >= 180:
+                    wait_state = "long_running"
+                elif stage_elapsed_seconds >= 30:
+                    wait_state = "waiting_model"
+                else:
+                    wait_state = "active"
+            else:
+                wait_state = "active"
+            if current_section_label:
+                message = f"正在处理“{current_section_label}”章节。"
+            elif wait_state == "long_running":
+                message = "本阶段响应时间较长，系统仍在等待模型或执行受控重试。"
+            else:
+                message = "正在按已批准的科研工作流生成最终报告。"
+            if progress_percent >= 10 and elapsed_seconds >= 30:
+                projected = (
+                    elapsed_seconds
+                    * (100 - progress_percent)
+                    / max(progress_percent, 1)
+                )
+                estimate_low = _rounded_minute(projected * 0.65)
+                estimate_high = max(
+                    estimate_low + 60,
+                    _rounded_minute(projected * 1.6),
+                )
+            else:
+                estimate_low = None
+                estimate_high = None
+
+        return ReportGenerationProgress(
+            task_id=task_id,
+            status=status,
+            phase=phase,
+            phase_label=phase_label,
+            message=message,
+            progress_percent=progress_percent,
+            phase_index=phase_index,
+            phase_completed_items=completed_items,
+            phase_total_items=total_items,
+            current_section_key=current_section_key,
+            current_section_label=current_section_label,
+            started_at=started_at,
+            updated_at=updated_at,
+            observed_at=now,
+            elapsed_seconds=elapsed_seconds,
+            stage_elapsed_seconds=stage_elapsed_seconds,
+            estimated_remaining_seconds_low=estimate_low,
+            estimated_remaining_seconds_high=estimate_high,
+            wait_state=wait_state,
+            can_leave_page=status == "running",
+        )

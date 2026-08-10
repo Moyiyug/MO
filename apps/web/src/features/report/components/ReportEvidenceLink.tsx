@@ -1,25 +1,8 @@
 import { Link } from 'react-router-dom'
 
-import { routePaths } from '@/app/routePaths'
 import type { CanonicalReportSectionKey, ReportEvidenceIndexItem, ReportEvidenceRelationship } from '@/types'
 
-export function reportEvidencePath(
-  taskId: string,
-  reportVersion: number,
-  section: CanonicalReportSectionKey,
-  evidenceId: string,
-  claimId?: string,
-  relationship?: ReportEvidenceRelationship,
-): string {
-  const params = new URLSearchParams({
-    reportVersion: String(reportVersion),
-    section,
-    evidence: evidenceId,
-    ...(claimId ? { claim: claimId } : {}),
-    ...(relationship ? { relationship } : {}),
-  })
-  return `${routePaths.tasks.section(taskId, 'evidence')}?${params}`
-}
+import { reportEvidencePath } from './reportEvidencePath'
 
 export function ReportEvidenceLink({
   taskId,

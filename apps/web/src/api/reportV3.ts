@@ -11,6 +11,7 @@ import type {
   RegenerationResult,
   ReportQualityEvaluation,
   ReportEvidenceIndexResponse,
+  ReportGenerationProgress,
   ReportSnapshot,
   ReportSnapshotSummary,
 } from '@/types'
@@ -30,6 +31,7 @@ export const reportV3Keys = {
   version: (taskId: string, version: number) =>
     ['report-v3', taskId, 'version', version] as const,
   quality: (taskId: string) => ['report-v3', taskId, 'quality'] as const,
+  progress: (taskId: string) => ['report-v3', taskId, 'progress'] as const,
   evidenceIndex: (taskId: string, version: number) =>
     ['report-v3', taskId, 'version', version, 'evidence-index'] as const,
 }
@@ -47,6 +49,10 @@ export function fetchReportVersion(
 
 export function fetchReportQuality(taskId: string): Promise<ReportQualityEvaluation> {
   return api<ReportQualityEvaluation>(`${taskReportPath(taskId)}/quality`)
+}
+
+export function fetchReportProgress(taskId: string): Promise<ReportGenerationProgress> {
+  return api<ReportGenerationProgress>(`${taskReportPath(taskId)}/progress`)
 }
 
 export function fetchReportEvidenceIndex(
@@ -119,6 +125,22 @@ export function useReportQuality(
     queryKey: reportV3Keys.quality(taskId ?? ''),
     queryFn: () => fetchReportQuality(taskId!),
     enabled,
+  })
+}
+
+export function useReportProgress(
+  taskId: string | undefined,
+  options?: Omit<UseQueryOptions<ReportGenerationProgress>, 'queryKey' | 'queryFn'>,
+) {
+  const enabled = Boolean(taskId && options?.enabled !== false)
+  return useQuery({
+    ...options,
+    queryKey: reportV3Keys.progress(taskId ?? ''),
+    queryFn: () => fetchReportProgress(taskId!),
+    enabled,
+    refetchInterval:
+      options?.refetchInterval ??
+      ((query) => (query.state.data?.status === 'running' ? 5000 : false)),
   })
 }
 

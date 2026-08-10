@@ -175,6 +175,8 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 
 ## 12. 读者报告与证据导航
 
+- 工作流进入 `report_writer` 后显示独立报告进度卡：轮询只读 progress API，展示真实阶段、当前章节、已持久化完成数、已耗时和动态剩余区间。百分比要标明是阶段估算；质量复审触发定向修订时允许延长，不能伪装成线性精确进度。
+- 模型响应超过阈值时显示“仍在等待模型/受控重试”，并明确页面可安全离开、后台继续、返回后按服务端状态恢复。progress API 暂时失败时只降级细粒度展示，不得宣称任务失败或停止。
 - `/tasks/:taskId/report?version=:version` 以八章学习型文章为主要阅读面；标题区显示研究范围、版本、结论状态与预计阅读时间。质量和确认操作置于正文之后，详细数据不抢占文章主线。
 - 文章证据入口携带 `reportVersion`、`section`，需要时再携带 `evidence`、`claim` 与 `relationship`。`/tasks/:taskId/evidence` 在历史模式只请求该版本的 evidence-index，不得把最新 Evidence API 或最新 claim 关系混入旧报告。
 - 读者可见标签使用 `E01` 等稳定编号与来源标题，不显示原始 evidence/claim UUID；技术详情由显式 disclosure 控制，切换证据时默认收起。

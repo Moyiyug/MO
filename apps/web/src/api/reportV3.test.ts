@@ -7,6 +7,7 @@ import { artifactKeys } from './artifacts'
 import { reportKeys } from './report'
 import {
   confirmReportSnapshot,
+  fetchReportProgress,
   fetchReportEvidenceIndex,
   fetchReportQuality,
   fetchReportVersion,
@@ -64,6 +65,13 @@ describe('Report V3 HTTP API', () => {
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/quality', {
       headers: { 'Content-Type': 'application/json' },
     })
+
+    mockJson({ status: 'running', phase: 'section_writing' })
+    await fetchReportProgress(taskId)
+    expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/progress', {
+      headers: { 'Content-Type': 'application/json' },
+    })
+    expect(reportV3Keys.progress(taskId)).toEqual(['report-v3', taskId, 'progress'])
   })
 
   it('keeps reader metadata optional for snapshots created before reader-ready reports', () => {

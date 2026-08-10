@@ -1,0 +1,50 @@
+"""Safe reader-facing progress for long-running report generation."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from .report_v3 import CanonicalSectionKey
+
+
+ReportProgressStatus = Literal[
+    "not_started",
+    "running",
+    "needs_review",
+    "completed",
+]
+ReportProgressWaitState = Literal[
+    "idle",
+    "active",
+    "waiting_model",
+    "long_running",
+    "needs_review",
+    "complete",
+]
+
+
+class ReportGenerationProgress(BaseModel):
+    task_id: str
+    status: ReportProgressStatus
+    phase: str
+    phase_label: str
+    message: str
+    progress_percent: int = Field(ge=0, le=100)
+    phase_index: int = Field(ge=0)
+    phase_count: int = Field(default=8, ge=1)
+    phase_completed_items: int | None = Field(default=None, ge=0)
+    phase_total_items: int | None = Field(default=None, ge=1)
+    current_section_key: CanonicalSectionKey | None = None
+    current_section_label: str | None = None
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    observed_at: datetime
+    elapsed_seconds: int = Field(default=0, ge=0)
+    stage_elapsed_seconds: int = Field(default=0, ge=0)
+    estimated_remaining_seconds_low: int | None = Field(default=None, ge=0)
+    estimated_remaining_seconds_high: int | None = Field(default=None, ge=0)
+    wait_state: ReportProgressWaitState
+    can_leave_page: bool

@@ -24,6 +24,40 @@ export type ReportSnapshotStatus = 'draft' | 'blocked' | 'confirmed'
 
 export type ReportConclusionStatus = 'supported' | 'conditional' | 'insufficient'
 
+export type ReportProgressStatus = 'not_started' | 'running' | 'needs_review' | 'completed'
+
+export type ReportProgressWaitState =
+  | 'idle'
+  | 'active'
+  | 'waiting_model'
+  | 'long_running'
+  | 'needs_review'
+  | 'complete'
+
+export interface ReportGenerationProgress {
+  task_id: string
+  status: ReportProgressStatus
+  phase: string
+  phase_label: string
+  message: string
+  progress_percent: number
+  phase_index: number
+  phase_count: number
+  phase_completed_items: number | null
+  phase_total_items: number | null
+  current_section_key: CanonicalReportSectionKey | null
+  current_section_label: string | null
+  started_at: string | null
+  updated_at: string | null
+  observed_at: string
+  elapsed_seconds: number
+  stage_elapsed_seconds: number
+  estimated_remaining_seconds_low: number | null
+  estimated_remaining_seconds_high: number | null
+  wait_state: ReportProgressWaitState
+  can_leave_page: boolean
+}
+
 export interface ReportSectionV3 {
   key: CanonicalReportSectionKey
   title: string

@@ -9,6 +9,7 @@ from sqlmodel import Session
 from ..models.enums import TaskStatus
 from ..models.report import Report
 from ..models.report_evidence_index import ReportEvidenceIndexResponse
+from ..models.report_progress import ReportGenerationProgress
 from ..models.report_v3 import (
     ConfirmReportRequest,
     RegenerationResult,
@@ -19,6 +20,7 @@ from ..models.report_v3 import (
 )
 from ..models.task import TaskResponse
 from ..services.report_service import ReportNotReadyError, ReportService
+from ..services.report_progress import ReportProgressService
 from ..services.report_evidence_index import (
     ReportEvidenceIndexNotFound,
     ReportEvidenceIndexService,
@@ -121,6 +123,20 @@ def get_report_quality(
             "report quality evaluation not found",
         )
     return evaluation
+
+
+@router.get(
+    "/{task_id}/report/progress",
+    response_model=ReportGenerationProgress,
+)
+def get_report_progress(
+    task_id: str,
+    session: Session = Depends(get_session),
+) -> ReportGenerationProgress:
+    """Read durable generation progress without starting or retrying work."""
+
+    _get_task_or_404(session, task_id)
+    return ReportProgressService(session).get(task_id)
 
 
 @router.get("/{task_id}/report", response_model=Report)

@@ -691,6 +691,20 @@ The report page becomes a long-form reading surface.
 - Desktop: readable line length with a stable chapter rail.
 - Mobile: single-column article and dedicated evidence detail route; no horizontal overflow.
 
+### 12.1 Long-running generation progress
+
+The workflow page reads a zero-write progress projection built from the current durable
+research-generation operation and narrative stages. It presents the current research
+phase, current chapter, persisted chapter count, elapsed time, and a rolling remaining
+time range. The percentage is explicitly a stage estimate and may pause while quality
+review runs or extend when bounded remediation is required.
+
+When a model response is slow, the UI states that the task is still active and may be
+waiting for the model or a controlled provider retry. It also states that the page can
+be left safely and progress will recover from server state. Missing timing evidence
+produces no estimate; the UI never invents an exact countdown. Internal operation keys,
+model profile IDs, prompts, paths, and provider diagnostics are excluded from the API.
+
 Loading, error, empty, old-version, incomplete-draft, and model-fallback states require explicit reader-facing copy.
 
 ## 13. Prompt and Model Routing

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useEvidence } from '@/api/evidence'
@@ -98,12 +98,6 @@ export function EvidenceView({ taskId }: { taskId: string }) {
     relationship: routeState.relationship,
   }), [filters, routeState.claimId, routeState.relationship])
 
-  useEffect(() => {
-    setFilters((current) => current.claimId === routeState.claimId && current.relationship === routeState.relationship
-      ? current
-      : { ...current, claimId: routeState.claimId, relationship: routeState.relationship })
-  }, [routeState.claimId, routeState.relationship])
-
   const updateSearchParams = (changes: Record<string, string | undefined>) => {
     const next = new URLSearchParams(searchParams)
     for (const [key, value] of Object.entries(changes)) {
@@ -187,7 +181,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
             </div>
           </header>
 
-          <EvidenceFilterBar filters={filters} claimOptions={claimOptions} artifactOptions={artifactOptions} onChange={handleFiltersChange} />
+          <EvidenceFilterBar filters={effectiveFilters} claimOptions={claimOptions} artifactOptions={artifactOptions} onChange={handleFiltersChange} />
 
           {routeState.reportVersion && reportEvidenceQuery.data && reportEvidenceQuery.data.later_versions.length > 0 && (
             <div className="mt-4 border border-blue-300 bg-blue-50 p-3 text-sm text-blue-950">

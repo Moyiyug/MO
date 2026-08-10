@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
+import { useReportProgress } from '@/api/reportV3'
 import { usePlan, useTask } from '@/api/tasks'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import type { NodeEvent, Plan, TaskResponse } from '@/types'
@@ -25,6 +26,11 @@ vi.mock('@/api/events', async (importOriginal) => {
     useApproveStep: vi.fn(),
     useStartExecution: vi.fn(),
   }
+})
+
+vi.mock('@/api/reportV3', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/reportV3')>()
+  return { ...actual, useReportProgress: vi.fn() }
 })
 
 vi.mock('@xyflow/react', () => ({
@@ -143,6 +149,34 @@ describe('WorkflowView', () => {
     } as never)
     vi.mocked(useApproveStep).mockReturnValue({ mutateAsync: approve, isPending: false } as never)
     vi.mocked(useStartExecution).mockReturnValue({ mutateAsync: vi.fn(), isPending: false } as never)
+    vi.mocked(useReportProgress).mockReturnValue({
+      data: {
+        task_id: task.task_id,
+        status: 'not_started',
+        phase: 'not_started',
+        phase_label: '尚未开始',
+        message: '报告生成尚未开始。',
+        progress_percent: 0,
+        phase_index: 0,
+        phase_count: 8,
+        phase_completed_items: null,
+        phase_total_items: null,
+        current_section_key: null,
+        current_section_label: null,
+        started_at: null,
+        updated_at: null,
+        observed_at: '2026-08-10T12:00:00Z',
+        elapsed_seconds: 0,
+        stage_elapsed_seconds: 0,
+        estimated_remaining_seconds_low: null,
+        estimated_remaining_seconds_high: null,
+        wait_state: 'idle',
+        can_leave_page: false,
+      },
+      dataUpdatedAt: Date.parse('2026-08-10T12:00:00Z'),
+      isError: false,
+      isLoading: false,
+    } as never)
     vi.mocked(subscribeEvents).mockImplementation((_taskId, onEvent) => {
       eventHandler = onEvent
       return vi.fn()
@@ -179,5 +213,45 @@ describe('WorkflowView', () => {
     for (const link of screen.getAllByRole('link', { name: '查看报告' })) {
       expect(link).toHaveAttribute('href', '/tasks/task-1/report')
     }
+  })
+
+  it('shows durable report progress and long-wait guidance during generation', () => {
+    vi.mocked(useReportProgress).mockReturnValue({
+      data: {
+        task_id: task.task_id,
+        status: 'running',
+        phase: 'section_writing',
+        phase_label: '分章节撰写',
+        message: '正在处理“研究全景”章节。',
+        progress_percent: 36,
+        phase_index: 4,
+        phase_count: 8,
+        phase_completed_items: 2,
+        phase_total_items: 8,
+        current_section_key: 'research_landscape',
+        current_section_label: '研究全景',
+        started_at: '2026-08-10T11:40:00Z',
+        updated_at: '2026-08-10T11:54:00Z',
+        observed_at: '2026-08-10T12:00:00Z',
+        elapsed_seconds: 1200,
+        stage_elapsed_seconds: 360,
+        estimated_remaining_seconds_low: 600,
+        estimated_remaining_seconds_high: 1200,
+        wait_state: 'long_running',
+        can_leave_page: true,
+      },
+      dataUpdatedAt: Date.parse('2026-08-10T12:00:00Z'),
+      isError: false,
+      isLoading: false,
+    } as never)
+
+    renderView()
+
+    expect(screen.getByRole('progressbar', { name: '最终报告生成进度' })).toHaveAttribute(
+      'aria-valuenow',
+      '36',
+    )
+    expect(screen.getByText('已完成 2 / 8 个章节')).toBeInTheDocument()
+    expect(screen.getByText(/可以安全离开此页面/)).toBeInTheDocument()
   })
 })

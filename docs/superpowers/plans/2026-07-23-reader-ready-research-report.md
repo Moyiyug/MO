@@ -1263,6 +1263,22 @@ Do not commit runtime databases, screenshots, caches, private configuration, or 
 
 ---
 
+## Task 15: Surface durable progress for long report generation
+
+- Add a zero-write report-progress API derived only from the latest durable research
+  operation and narrative stages.
+- Return stage-derived percentage, current chapter, persisted item count, elapsed time,
+  and a dynamic remaining-time range. Omit the range until enough progress exists.
+- Exclude operation keys, model profiles, prompts, paths, credentials, and provider
+  diagnostics from the response.
+- Poll through TanStack Query while generation is running and show progress on the
+  workflow page. Explain long model waits, bounded retries, quality-remediation time,
+  safe page exit, and server-state recovery without inventing a precise countdown.
+- Cover backend projection/API behavior, frontend API paths, card states, workflow
+  integration, lint, TypeScript, and production build.
+
+---
+
 ## Completion checklist
 
 - A student can learn concepts, mechanisms, differences, trade-offs, and open questions from the article itself.
