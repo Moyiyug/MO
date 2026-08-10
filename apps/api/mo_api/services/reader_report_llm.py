@@ -27,7 +27,9 @@ from ..models.reader_report import (
     NarrativeAnchorRepair,
     NarrativeClaimAnchor,
     NarrativeSentence,
+    NarrativeSentenceEdit,
     NarrativeSentenceField,
+    NarrativeSentenceKind,
     NarrativeSectionDraft,
     NarrativeSectionGeneration,
     PedagogyReview,
@@ -88,6 +90,15 @@ _SCHEMA_DIAGNOSTIC_LIMIT = 64
 _GROUNDING_BATCH_MAX_SECTIONS = 4
 _GROUNDING_BATCH_MAX_ANCHORS = 12
 _PYDANTIC_ERROR_TYPE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
+
+_SERVER_OWNED_SENTENCE_KINDS = {
+    NarrativeSentenceField.TITLE: NarrativeSentenceKind.TEACHING,
+    NarrativeSentenceField.TEACHING_EXAMPLE: NarrativeSentenceKind.TEACHING,
+    NarrativeSentenceField.MISCONCEPTION_CORRECTION: NarrativeSentenceKind.TEACHING,
+    NarrativeSentenceField.PROJECT_IMPLICATION: NarrativeSentenceKind.PROPOSAL,
+    NarrativeSentenceField.LIMITATION: NarrativeSentenceKind.LIMITATION,
+    NarrativeSentenceField.FOLLOW_UP_QUESTION: NarrativeSentenceKind.QUESTION,
+}
 _NARRATIVE_BINDING_FAILURE_CODES = {
     "narrative sentence annotations do not match draft prose": (
         "NARRATIVE_ANNOTATION_MISMATCH"
@@ -350,7 +361,10 @@ def _materialize_section_generation(
             NarrativeSentence(
                 location=binding.location,
                 text=text,
-                kind=binding.kind,
+                kind=_SERVER_OWNED_SENTENCE_KINDS.get(
+                    binding.location.field,
+                    binding.kind,
+                ),
             )
         )
         for compact_anchor in binding.anchors:
@@ -511,6 +525,58 @@ def _apply_global_sentence_edits(
             NarrativeSectionDraft.model_validate(draft.model_dump(mode="json"))
         )
     return materialized
+
+
+def _apply_bounded_section_revision(
+    previous: NarrativeSectionDraft,
+    candidate: NarrativeSectionDraft,
+    *,
+    allowed_location_keys: set[str],
+) -> NarrativeSectionDraft:
+    """Merge only explicitly reviewed sentence locations into frozen prose."""
+
+    if previous.section_key != candidate.section_key:
+        raise ReaderReportStageError(
+            "Reader-report bounded revision changed the target section."
+        )
+    previous_annotations = {
+        item.location.model_dump_json(): item
+        for item in previous.sentence_annotations
+    }
+    candidate_annotations = {
+        item.location.model_dump_json(): item
+        for item in candidate.sentence_annotations
+    }
+    if not allowed_location_keys <= previous_annotations.keys():
+        raise ReaderReportStageError(
+            "Reader-report bounded revision referenced an unknown prior sentence."
+        )
+    if not allowed_location_keys <= candidate_annotations.keys():
+        raise ReaderReportStageError(
+            "Reader-report bounded revision omitted an authorized sentence location."
+        )
+    sentence_edits = [
+        NarrativeSentenceEdit(
+            section_key=previous.section_key,
+            location=previous_annotations[key].location,
+            replacement_text=candidate_annotations[key].text,
+        )
+        for key in sorted(allowed_location_keys)
+        if candidate_annotations[key].text != previous_annotations[key].text
+    ]
+    merged = _apply_global_sentence_edits(
+        [previous],
+        GlobalEditGeneration(
+            sentence_edits=sentence_edits,
+            change_summary="Applied only server-authorized evidence-bound sentences.",
+        ),
+    )[0]
+    try:
+        return bind_narrative_draft_fingerprints(merged)
+    except ValueError as exc:
+        raise ReaderReportStageError(
+            "Reader-report bounded revision could not preserve exact bindings."
+        ) from exc
 
 
 class ReaderReportStageError(RuntimeError):

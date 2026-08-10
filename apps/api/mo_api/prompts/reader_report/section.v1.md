@@ -109,3 +109,12 @@ polarity markers must be retained exactly, with contractions treated as `not`; n
 remove, or replace a supplied negation. Teaching connectors are welcome, but do not
 introduce a new entity, number, unit, version, predicate, comparison, metric, negation,
 or causal/support relationship absent from the bound claim and evidence.
+
+For a Chinese factual sentence, preserve the source clause's core subject-predicate-object
+and relationship construction verbatim. Do not turn `将……列为……` into `……是……`, and do
+not add strength or scope words such as `明确`, `严格`, `成功`, `外部`, `关键`, or `所需`
+unless they occur in that exact source clause. For a factual synthesis with two anchors,
+write two visibly separate clauses joined by the Chinese semicolon `；`, each
+source-faithful to one anchor; never compress both sources into a new joint predicate. Put
+interpretation and explanation in a correctly typed
+`teaching`, `transition`, `question`, `limitation`, or `proposal` sentence instead.

@@ -62,6 +62,14 @@ number, unit, version, predicate, comparison, metric, negation, or causal/suppor
 relationship that is absent from the bound claim and evidence, even when the prose
 sounds pedagogically plausible.
 
+Before returning `binding_judgments`, group all anchors that share the same typed
+sentence location as one evidence group. Judge whether the clauses of that sentence are
+supported by the union of the group's supplied claims and evidence. A multi-source
+synthesis is supported when each clause is faithfully covered by at least one anchor in
+the group. Return the same sentence-level status for every binding in that group. Do not
+require each anchor to support the entire multi-source sentence by itself, and do not use
+one anchor to excuse a clause that no anchor supports.
+
 Apply that exact source-clause rule to `claim`, `runtime_claim`, and
 `source_attributed_claim`. For `teaching`, `transition`, `question`, `limitation`, and
 `proposal`, allow a pedagogical explanation or reasoning scaffold when it stays within

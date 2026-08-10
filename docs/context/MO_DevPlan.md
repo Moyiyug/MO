@@ -336,6 +336,7 @@
 
 #### M14 读者报告升级补充（2026-07-29）
 - 2026-08-10 增加 durable report progress 只读投影与工作流进度卡：覆盖证据/产物、大纲、证据包、八章撰写、grounding/pedagogy、编辑、最终校验；显示耗时、动态估时区间、长响应、后台继续与恢复提示，不建立第二套前端状态真相源。
+- 2026-08-11 收紧报告修复边界并降低重复审阅：跨来源句按 evidence group 逐子句核验，确定性失败坐标并入首次 grounding 修复；模型仍返回完整候选章，但服务器只合并被点名句子并冻结其余 prose/kind/binding；最终 grounding 只调用变更章节，未变章节复用精确句子哈希与绑定判断。
 
 - 在 artifact-first 真相源之上增加读者大纲、章节证据包、长文叙事、grounding/pedagogy/editor 复审和 reader-ready 投影；最终文章本身教授概念、机制、差异、权衡与开放问题，数据细节退到精确版本证据页。
 - 五条模型逻辑路由为 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`；章节并发与大纲尝试分别由 `REPORT_NARRATIVE_CONCURRENCY`、`REPORT_OUTLINE_MAX_ATTEMPTS` 控制。

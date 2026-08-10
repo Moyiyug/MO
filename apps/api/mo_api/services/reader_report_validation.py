@@ -298,6 +298,11 @@ _CJK_CLAUSE_BOUNDARY_RE = re.compile(
 _CJK_POLARITY_RE = re.compile(
     r"并非|并不|从未|未曾|没有|不能|无法|不是|不|未|无|非"
 )
+_CJK_REVIEWED_PREDICATE_RE = re.compile(
+    r"支持|反驳|提高|降低|优于|公开|列出|指出|要求|确认|提供|说明|影响|"
+    r"包含|达到|测得|加速|稳定|改善|减少|导致|阻止|通过|验证|评估"
+)
+_CJK_COMMA_RE = re.compile("，")
 _NUMBER_WORD_VALUES = {
     "zero": 0,
     "one": 1,
@@ -732,6 +737,35 @@ def _semantic_cjk_clause_sequences(
     return tuple(result)
 
 
+def _cjk_fragment_has_complete_semantic_span(value: str) -> bool:
+    return (
+        len(re.findall(r"[\u4e00-\u9fff]", value)) >= 4
+        and _CJK_REVIEWED_PREDICATE_RE.search(value) is not None
+    )
+
+
+def _semantic_cjk_reader_clause_spans(value: str) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    for start, end in _semantic_clause_spans(value, _CJK_CLAUSE_BOUNDARY_RE):
+        clause_start = start
+        for comma in _CJK_COMMA_RE.finditer(value, start, end):
+            if not (
+                _cjk_fragment_has_complete_semantic_span(
+                    value[clause_start : comma.start()]
+                )
+                and _cjk_fragment_has_complete_semantic_span(
+                    value[comma.end() : end]
+                )
+            ):
+                continue
+            if clause_start < comma.start():
+                result.append((clause_start, comma.start()))
+            clause_start = comma.end()
+        if clause_start < end:
+            result.append((clause_start, end))
+    return result
+
+
 def _is_ordered_semantic_subsequence(
     reader: Sequence[tuple[str, tuple[str, ...]]],
     source: Sequence[tuple[str, tuple[str, ...]]],
@@ -826,9 +860,31 @@ def _semantic_source_covered(
             source_units.extend(text for text, _ in spans)
         else:
             source_units.append(fragment.strip())
-    return any(
+    if any(
         _semantic_unit_covered(sentence, source_unit)
         for source_unit in source_units
+    ):
+        return True
+
+    contains_cjk = re.search(r"[\u4e00-\u9fff]", sentence) is not None
+    clause_spans = (
+        _semantic_cjk_reader_clause_spans(sentence)
+        if contains_cjk
+        else _semantic_clause_spans(sentence, _ENGLISH_CLAUSE_BOUNDARY_RE)
+    )
+    reader_clauses = [
+        sentence[start:end].strip()
+        for start, end in clause_spans
+        if sentence[start:end].strip()
+    ]
+    if len(reader_clauses) <= 1:
+        return False
+    return all(
+        any(
+            _semantic_unit_covered(reader_clause, source_unit)
+            for source_unit in source_units
+        )
+        for reader_clause in reader_clauses
     )
 
 
@@ -1189,6 +1245,30 @@ def _anchor_signature(section_key: str, anchor) -> tuple:
 
 
 class ReaderReportValidator:
+    def semantic_revision_locations(
+        self,
+        *,
+        drafts: Sequence[NarrativeSectionDraft],
+        artifacts: Mapping[ArtifactType, ResearchArtifact],
+        evidence_items: Sequence[EvidenceItem],
+    ) -> dict[CanonicalSectionKey, set[str]]:
+        """Return exact factual sentence locations that fail source coverage."""
+
+        task_ids = {artifact.task_id for artifact in artifacts.values()}
+        _, invalid_signatures = self._validate_semantic_source_coverage(
+            stage_name="drafts",
+            drafts=drafts,
+            claims=_claim_index(artifacts),
+            evidence_by_id={item.id: item for item in evidence_items},
+            task_id=next(iter(task_ids), None),
+        )
+        result: dict[CanonicalSectionKey, set[str]] = {}
+        for section_key, location_key, *_ in invalid_signatures:
+            if location_key is None:
+                continue
+            result.setdefault(section_key, set()).add(location_key)
+        return result
+
     def validate(
         self,
         *,
@@ -1201,6 +1281,7 @@ class ReaderReportValidator:
         artifacts: Mapping[ArtifactType, ResearchArtifact],
         evidence_items: Sequence[EvidenceItem],
         output_language: OutputLanguage,
+        editor_drafts: Sequence[NarrativeSectionDraft] | None = None,
         snapshot: ReportSnapshot | None = None,
         pre_grounding_draft_fingerprint: str | None = None,
     ) -> list[ValidationIssue]:
@@ -1263,7 +1344,7 @@ class ReaderReportValidator:
         issues.extend(
             self._validate_editor_integrity(
                 drafts,
-                edited_drafts,
+                editor_drafts or edited_drafts,
                 invalid_anchor_signatures,
             )
         )

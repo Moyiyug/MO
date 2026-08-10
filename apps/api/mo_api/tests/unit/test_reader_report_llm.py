@@ -40,6 +40,7 @@ from mo_api.services.reader_report_llm import (
     ReaderReportPedagogyReviewer,
     ReaderReportSectionWriter,
     ReaderReportStageError,
+    _apply_bounded_section_revision,
 )
 from mo_api.services.reader_report_pipeline import DefaultReaderReportStages
 from mo_api.services.reader_report_prompts import ReaderReportPromptLoader
@@ -830,6 +831,84 @@ async def test_section_writer_materializes_compact_sentence_bindings(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_server_owns_structural_sentence_kinds(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    draft = _draft("conclusion")
+    draft.teaching_examples = ["A bounded example."]
+    draft.project_implications = ["Consider a bounded follow-up."]
+    draft.follow_up_questions = ["What remains unknown?"]
+    draft.sentence_annotations = [
+        NarrativeSentence(location=location, text=text, kind="claim")
+        for location, text in iter_narrative_sentences(draft)
+    ]
+    draft.claim_anchors = [
+        NarrativeClaimAnchor(
+            location=annotation.location,
+            paragraph_anchor=annotation.location.paragraph_anchor,
+            sentence_index=annotation.location.sentence_index,
+            claim_id="claim-a",
+            evidence_ids=["e1"],
+            label="fact",
+            relationship="support",
+        )
+        for annotation in draft.sentence_annotations
+    ]
+    draft = bind_narrative_draft_fingerprints(draft)
+    payload = draft.model_dump(
+        mode="json",
+        exclude={"sentence_annotations", "claim_anchors"},
+    )
+    anchors_by_location: dict[str, list[NarrativeClaimAnchor]] = {}
+    for anchor in draft.claim_anchors:
+        assert anchor.location is not None
+        anchors_by_location.setdefault(anchor.location.model_dump_json(), []).append(
+            anchor
+        )
+    payload["sentence_bindings"] = [
+        {
+            "location": annotation.location.model_dump(mode="json"),
+            "kind": "claim",
+            "anchors": [
+                {
+                    "claim_id": anchor.claim_id,
+                    "evidence_ids": anchor.evidence_ids,
+                    "label": anchor.label.value,
+                    "relationship": anchor.relationship.value,
+                    "requires_user_review": anchor.requires_user_review,
+                }
+                for anchor in anchors_by_location[
+                    annotation.location.model_dump_json()
+                ]
+            ],
+        }
+        for annotation in draft.sentence_annotations
+    ]
+
+    result = await ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(lambda *_: json.dumps(payload)),
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    kinds = {
+        item.location.field: item.kind
+        for item in result.completed["conclusion"].sentence_annotations
+    }
+    assert kinds[NarrativeSentenceField.TITLE] is NarrativeSentenceKind.TEACHING
+    assert (
+        kinds[NarrativeSentenceField.TEACHING_EXAMPLE]
+        is NarrativeSentenceKind.TEACHING
+    )
+    assert (
+        kinds[NarrativeSentenceField.PROJECT_IMPLICATION]
+        is NarrativeSentenceKind.PROPOSAL
+    )
+    assert kinds[NarrativeSentenceField.FOLLOW_UP_QUESTION] is NarrativeSentenceKind.QUESTION
+
+
+@pytest.mark.asyncio
 async def test_section_writer_canonicalizes_compact_binding_order(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
@@ -1172,6 +1251,38 @@ def _draft(section_key: str, *, lead: str = "A bounded lead.") -> NarrativeSecti
         for annotation in draft.sentence_annotations
     ]
     return bind_narrative_draft_fingerprints(draft)
+
+
+def test_bounded_section_revision_preserves_every_unflagged_sentence_and_binding() -> None:
+    previous = _draft("conclusion")
+    candidate = previous.model_copy(deep=True)
+    candidate.lead = "The model changed an unflagged lead."
+    candidate.paragraphs[0].text = "The flagged sentence now stays within evidence."
+    for annotation in candidate.sentence_annotations:
+        if annotation.location.field is NarrativeSentenceField.LEAD:
+            annotation.text = candidate.lead
+        if annotation.location.field is NarrativeSentenceField.PARAGRAPH:
+            annotation.text = candidate.paragraphs[0].text
+    candidate.claim_anchors = []
+    paragraph_location = next(
+        annotation.location
+        for annotation in previous.sentence_annotations
+        if annotation.location.field is NarrativeSentenceField.PARAGRAPH
+    )
+
+    revised = _apply_bounded_section_revision(
+        previous,
+        candidate,
+        allowed_location_keys={paragraph_location.model_dump_json()},
+    )
+
+    assert revised.lead == previous.lead
+    assert revised.paragraphs[0].text == candidate.paragraphs[0].text
+    assert [anchor.claim_id for anchor in revised.claim_anchors] == [
+        anchor.claim_id for anchor in previous.claim_anchors
+    ]
+    assert all(anchor.sentence_content_hash for anchor in revised.claim_anchors)
+    assert all(anchor.section_draft_fingerprint for anchor in revised.claim_anchors)
 
 
 def _section_key_from_messages(messages: list[dict[str, Any]]) -> str:

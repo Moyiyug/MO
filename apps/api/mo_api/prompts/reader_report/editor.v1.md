@@ -34,3 +34,10 @@ and evidence bindings, applies each replacement to the exact source sentence, re
 sentence annotations, and recalculates sentence hashes and section fingerprints. Any edit
 that changes the typed sentence structure is rejected, and the complete edited report is
 grounded again after this stage.
+
+Prefer editing `teaching`, `transition`, `question`, `limitation`, and `proposal`
+sentences. For `claim`, `runtime_claim`, and `source_attributed_claim`, return no edit
+unless the replacement preserves the exact source-faithful subject, predicate, object,
+relationship construction, entity order, number, unit, and polarity. Never add a Chinese
+strength or scope modifier such as `明确`, `严格`, `成功`, `外部`, `关键`, or `所需` unless it
+already appears in the sentence.

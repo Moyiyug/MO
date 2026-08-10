@@ -40,6 +40,7 @@ from mo_api.services.reader_report_pipeline import (
     ReaderReportPipelineError,
     ReaderReportStageIdentity,
     _fingerprint,
+    _merge_grounding_reviews,
 )
 from mo_api.services.reader_report_llm import ReaderReportStageError
 from mo_api.services.reader_report_outline import OutlineFinalizationResult
@@ -1615,6 +1616,7 @@ async def test_post_edit_grounding_gets_one_bounded_section_rewrite_and_final_re
         def __init__(self):
             super().__init__()
             self.grounding_calls = 0
+            self.grounding_payload_sections = []
             self.revisions = []
             self.previous_drafts = []
 
@@ -1637,6 +1639,9 @@ async def test_post_edit_grounding_gets_one_bounded_section_rewrite_and_final_re
 
         async def review_grounding(self, payload):
             self.grounding_calls += 1
+            self.grounding_payload_sections.append(
+                [item["section_key"] for item in payload["drafts"]]
+            )
             if self.grounding_calls == 2:
                 return GroundingReview(
                     review_stage="post_edit",
@@ -1679,8 +1684,70 @@ async def test_post_edit_grounding_gets_one_bounded_section_rewrite_and_final_re
     assert "field=paragraph" in stages.revisions[0].feedback
     assert "changes the evidence relationship" in stages.revisions[0].feedback
     assert stages.previous_drafts[0].section_key == "conclusion"
+    assert stages.grounding_payload_sections[2] == ["conclusion"]
     assert "section_post_edit_grounding_regeneration" in stage_names
     assert "grounding_review_final" in stage_names
+
+
+def test_final_grounding_merge_reuses_only_unchanged_section_judgments() -> None:
+    shared = {
+        "location": {
+            "field": "paragraph",
+            "paragraph_anchor": "p1",
+            "sentence_index": 0,
+        },
+        "sentence_hash": "sha256:" + "a" * 64,
+        "claim_id": "claim-e1",
+        "evidence_ids": ["e1"],
+        "relationship": "support",
+        "rationale": "Bounded fixture.",
+    }
+    previous = GroundingReview(
+        review_stage="post_edit",
+        status="needs_revision",
+        summary="Conclusion needs revision.",
+        binding_assessments=[
+            GroundingBindingAssessment(
+                section_key="problem_framing",
+                status="supported",
+                **shared,
+            ),
+            GroundingBindingAssessment(
+                section_key="conclusion",
+                status="unsupported",
+                **shared,
+            ),
+        ],
+    )
+    refreshed = GroundingReview(
+        review_stage="post_edit",
+        status="pass",
+        summary="Changed conclusion now passes.",
+        binding_assessments=[
+            GroundingBindingAssessment(
+                section_key="conclusion",
+                status="supported",
+                **shared,
+            )
+        ],
+    )
+    drafts = {key: _draft(key) for key in CANONICAL_SECTION_KEYS}
+
+    merged = _merge_grounding_reviews(
+        previous,
+        refreshed,
+        drafts=drafts,
+        refreshed_sections=["conclusion"],
+    )
+
+    assert merged.status == "pass"
+    assert [item.section_key for item in merged.binding_assessments] == [
+        "problem_framing",
+        "conclusion",
+    ]
+    assert merged.draft_fingerprint == narrative_report_fingerprint(
+        list(drafts.values())
+    )
 
 
 @pytest.mark.asyncio

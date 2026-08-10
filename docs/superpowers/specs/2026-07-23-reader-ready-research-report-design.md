@@ -372,6 +372,13 @@ not require a non-factual teaching scaffold to be a token-for-token source subse
 but it still rejects any scaffold that smuggles in factual content or upgrades the
 evidence.
 
+Bindings at the same typed sentence location form one evidence group. A cross-source
+synthesis passes only when every factual clause is source-faithful to at least one bound
+source; an individual anchor is not required to entail unrelated sibling clauses, and
+the group cannot hide a clause that no anchor supports. The deterministic semantic gate
+uses the same per-clause rule and feeds exact failing sentence locations into the first
+bounded grounding rewrite instead of waiting until final publication validation.
+
 ### 7.7 Stage 6: Pedagogy review
 
 The pedagogy reviewer receives:
@@ -413,10 +420,13 @@ current anchor catalog. The previous draft never becomes evidence or expands sco
 
 After global editing, one bounded post-edit remediation round is allowed. The server
 maps every unsupported binding back to its exact section and typed sentence location,
-rewrites only affected sections from the edited draft, and runs one final grounding
-review. The final review must bind the exact resulting draft, cover every binding, and
-mark every binding supported. Any remaining issue blocks publication; there is no
-unbounded repair loop and no deterministic-gate bypass.
+rewrites only affected sections from the edited draft, and server-merges only the
+authorized sentence replacements while freezing every other sentence, kind, coordinate,
+claim, and evidence binding. The final grounding call reviews only changed sections;
+exact prior judgments for byte-identical unchanged sections are reused and combined into
+one full-draft result. The combined review must bind the exact resulting draft, cover
+every binding, and mark every binding supported. Any remaining issue blocks publication;
+there is no unbounded repair loop and no deterministic-gate bypass.
 
 ### 7.9 Stage 8: Rendering and final gate
 

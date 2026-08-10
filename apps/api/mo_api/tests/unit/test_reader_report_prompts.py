@@ -544,6 +544,7 @@ def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> N
 
 def test_grounding_prompt_requires_source_faithful_terminology() -> None:
     grounding = ReaderReportPromptLoader().load("grounding").content
+    compact = " ".join(grounding.split())
 
     assert "source-faithful terminology" in grounding
     assert "relation and direction terms" in grounding
@@ -553,3 +554,8 @@ def test_grounding_prompt_requires_source_faithful_terminology() -> None:
     assert "single source clause" in grounding
     assert "contractions" in grounding
     assert "single-character labels" in grounding
+    assert "same typed sentence location as one evidence group" in compact
+    assert (
+        "Do not require each anchor to support the entire multi-source sentence"
+        in compact
+    )

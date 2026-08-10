@@ -305,7 +305,7 @@ ReportV3CompatibilityMapper
 
 - `ResearchArtifact`/`ReportSnapshot` 仍是唯一持久化真相源；读者文章、Markdown 与 schema 1.0 兼容报告是单向投影。渲染或编辑不得反向改写 artifact、claim、evidence 或任务状态。
 - 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。
-- durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。
+- durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。跨来源 factual 句按同一 typed location 的 evidence group 逐子句核验；有界修复只合并服务器授权的句子坐标，最终 grounding 只重审变更章节并复用未变章节的精确判断。
 - 五条逻辑模型路由固定为 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`。路由到具体 profile 的映射只存在于 `apps/api/model_profiles.json`，调用仍统一经过 ModelGateway。
 - `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含有界重试），默认 `2`。通用超时和重试继续使用 `MODEL_CALL_TIMEOUT_SECONDS`、`MODEL_CALL_MAX_RETRIES`。
 - `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index` 只读取指定 snapshot 的精确 artifact/evidence 引用，返回稳定读者编号、来源摘要、claim/section、`support | contradiction | gap` 关系和后续版本提示。它和指定版本 report GET 都不得创建 artifact、snapshot、quality evaluation、operation、feedback 或修改 task。

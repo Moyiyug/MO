@@ -17,6 +17,7 @@ from mo_api.models.reader_report import (
     NarrativeClaimAnchor,
     NarrativeParagraph,
     NarrativeSentence,
+    NarrativeSentenceField,
     NarrativeSentenceKind,
     NarrativeSectionDraft,
     NarrativeSupportRelationship,
@@ -43,6 +44,7 @@ from mo_api.models.research_artifact import (
 )
 from mo_api.services.reader_report_evidence import SectionEvidencePacketBuilder
 from mo_api.services.reader_report_validation import (
+    _semantic_source_covered,
     PEDAGOGY_CRITICAL_REGENERATION_THRESHOLD,
     PEDAGOGY_REPEATED_REGENERATION_THRESHOLD,
     ReaderReportValidator,
@@ -610,6 +612,53 @@ def test_hostile_total_pass_cannot_hide_semantically_unrelated_sentence() -> Non
     ]
 
     assert "GROUNDING_CRITICAL_UNRESOLVED" in _blocking_codes(inputs)
+
+
+def test_cross_source_sentence_allows_each_clause_to_bind_its_own_source() -> None:
+    sources = [
+        "Method A supports Alpha.",
+        "Method B supports Beta.",
+    ]
+
+    assert _semantic_source_covered(
+        "Method A supports Alpha, and Method B supports Beta.",
+        sources,
+    )
+    assert not _semantic_source_covered(
+        "Method A supports Beta, and Method B supports Alpha.",
+        sources,
+    )
+
+    chinese_sources = [
+        "流程 A 公开了索引、检索与生成三个可复查步骤。",
+        "流程 B 公开了分块策略、检索接口与评估入口。",
+    ]
+    assert _semantic_source_covered(
+        "流程 A 公开了索引、检索与生成三个可复查步骤，"
+        "流程 B 公开了分块策略、检索接口与评估入口。",
+        chinese_sources,
+    )
+
+
+def test_semantic_revision_locations_return_exact_typed_sentence_keys() -> None:
+    inputs = _valid_inputs()
+    _replace_conclusion_paragraph(
+        inputs,
+        "The lunar calendar determines the approved conclusion.",
+    )
+    paragraph = next(
+        item
+        for item in inputs["drafts"][0].sentence_annotations
+        if item.location.field is NarrativeSentenceField.PARAGRAPH
+    )
+
+    locations = ReaderReportValidator().semantic_revision_locations(
+        drafts=inputs["drafts"],
+        artifacts=inputs["artifacts"],
+        evidence_items=inputs["evidence_items"],
+    )
+
+    assert locations["conclusion"] == {paragraph.location.model_dump_json()}
 
 
 @pytest.mark.parametrize(

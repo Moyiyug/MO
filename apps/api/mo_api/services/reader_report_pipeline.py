@@ -55,6 +55,7 @@ from .reader_report_llm import (
     ReaderReportPedagogyReviewer,
     ReaderReportSectionWriter,
     ReaderReportStageError,
+    _apply_bounded_section_revision,
 )
 from .reader_report_outline import ReaderReportOutlineFinalizer
 from .reader_report_prompts import ReaderReportPromptLoader
@@ -63,6 +64,7 @@ from .reader_report_validation import (
     ReaderReportValidator,
     canonical_grounding_issue_fingerprint,
     narrative_report_fingerprint,
+    narrative_sentence_hash,
 )
 from .artifact_validation import ValidationIssue
 from .report_context import ReportContext, source_fingerprint
@@ -139,6 +141,8 @@ def _bounded_revision_feedback(header: str, lines: Sequence[str]) -> str:
 def _grounding_revision_directives(
     review: GroundingReview,
     targets: Sequence[CanonicalSectionKey],
+    *,
+    semantic_locations: Mapping[CanonicalSectionKey, set[str]] | None = None,
 ) -> dict[CanonicalSectionKey, RevisionDirective]:
     directives: dict[CanonicalSectionKey, RevisionDirective] = {}
     for target in targets:
@@ -181,6 +185,15 @@ def _grounding_revision_directives(
                 f"{' '.join(context)}; rewrite only this exact sentence so "
                 f"it is source-faithful: {assessment.rationale}"
             )
+        for location_key in sorted(
+            (semantic_locations or {}).get(target, set())
+        ):
+            lines.append(
+                "code=DETERMINISTIC_SOURCE_CLAUSE_MISMATCH "
+                f"location={location_key}; rewrite only this exact factual "
+                "sentence so its core subject, predicate, object, relationship, "
+                "scope, and strength follow the bound source clause verbatim"
+            )
         directives[target] = RevisionDirective(
             target_section=target,
             feedback_category="evidence_boundary",
@@ -192,6 +205,99 @@ def _grounding_revision_directives(
             ),
         )
     return directives
+
+
+def _grounding_revision_location_keys(
+    review: GroundingReview,
+    drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+    targets: Sequence[CanonicalSectionKey],
+) -> dict[CanonicalSectionKey, set[str]]:
+    result = {target: set() for target in targets}
+    for assessment in review.binding_assessments:
+        if (
+            assessment.status == "unsupported"
+            and assessment.section_key in result
+        ):
+            result[assessment.section_key].add(
+                assessment.location.model_dump_json()
+            )
+    for issue in review.issues:
+        if issue.section_key not in result:
+            continue
+        draft = drafts[issue.section_key]
+        matches: set[str] = set()
+        if issue.paragraph_anchor:
+            matches.update(
+                annotation.location.model_dump_json()
+                for annotation in draft.sentence_annotations
+                if annotation.location.paragraph_anchor == issue.paragraph_anchor
+            )
+        if issue.claim_id:
+            matches.update(
+                anchor.location.model_dump_json()
+                for anchor in draft.claim_anchors
+                if anchor.location is not None
+                and anchor.claim_id == issue.claim_id
+            )
+        if not matches and not result[issue.section_key]:
+            matches.update(
+                annotation.location.model_dump_json()
+                for annotation in draft.sentence_annotations
+            )
+        result[issue.section_key].update(matches)
+    return result
+
+
+def _merge_grounding_reviews(
+    previous: GroundingReview,
+    refreshed: GroundingReview,
+    *,
+    drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+    refreshed_sections: Sequence[CanonicalSectionKey],
+) -> GroundingReview:
+    refreshed_set = set(refreshed_sections)
+    issues = [
+        issue for issue in previous.issues if issue.section_key not in refreshed_set
+    ] + list(refreshed.issues)
+    assessments = [
+        item
+        for item in previous.binding_assessments
+        if item.section_key not in refreshed_set
+    ] + list(refreshed.binding_assessments)
+    return GroundingReview(
+        review_stage="post_edit",
+        status=(
+            "needs_revision"
+            if (
+                refreshed.status == "needs_revision"
+                or issues
+                or any(item.status == "unsupported" for item in assessments)
+            )
+            else "pass"
+        ),
+        summary=(
+            "Grounding review refreshed only changed sections and reused exact "
+            "unchanged-section judgments."
+        ),
+        issues=issues,
+        resolved_issue_fingerprints=list(
+            dict.fromkeys(
+                [
+                    *previous.resolved_issue_fingerprints,
+                    *refreshed.resolved_issue_fingerprints,
+                ]
+            )
+        ),
+        draft_fingerprint=narrative_report_fingerprint(
+            [drafts[key] for key in CANONICAL_SECTION_KEYS]
+        ),
+        reviewed_sentence_hashes=[
+            narrative_sentence_hash(annotation.text)
+            for key in CANONICAL_SECTION_KEYS
+            for annotation in drafts[key].sentence_annotations
+        ],
+        binding_assessments=assessments,
+    )
 
 
 def _pedagogy_revision_directives(
@@ -880,6 +986,9 @@ class ReaderReadyReportPipeline:
         revisions: Mapping[CanonicalSectionKey, object] | None = None,
         only: Sequence[CanonicalSectionKey] | None = None,
         existing: Mapping[CanonicalSectionKey, NarrativeSectionDraft] | None = None,
+        authorized_revision_locations: Mapping[
+            CanonicalSectionKey, set[str]
+        ] | None = None,
     ) -> dict[CanonicalSectionKey, NarrativeSectionDraft]:
         drafts = dict(existing or {})
         keys = list(only or CANONICAL_SECTION_KEYS)
@@ -889,7 +998,7 @@ class ReaderReadyReportPipeline:
             )
             previous_draft = drafts.get(key)
 
-            def call_write_section(
+            async def call_write_section(
                 *,
                 key: CanonicalSectionKey = key,
                 section_revision: object | None = section_revision,
@@ -905,7 +1014,21 @@ class ReaderReadyReportPipeline:
                 kwargs: dict[str, object] = {"revision": section_revision}
                 if supports_kwargs or "previous_draft" in names:
                     kwargs["previous_draft"] = previous_draft
-                return method(outline, packets[key], **kwargs)
+                result = method(outline, packets[key], **kwargs)
+                if inspect.isawaitable(result):
+                    result = await result
+                if (
+                    previous_draft is not None
+                    and previous_draft.sentence_annotations
+                    and authorized_revision_locations is not None
+                    and authorized_revision_locations.get(key)
+                ):
+                    return _apply_bounded_section_revision(
+                        previous_draft,
+                        NarrativeSectionDraft.model_validate(result),
+                        allowed_location_keys=authorized_revision_locations[key],
+                    )
+                return result
 
             draft = await self._stage(
                 stage_name=stage_name,
@@ -945,17 +1068,20 @@ class ReaderReadyReportPipeline:
         review_stage: str = "pre_edit",
         allowed_resolution_fingerprints: Sequence[str] = (),
         stage_name: str | None = None,
+        only: Sequence[CanonicalSectionKey] | None = None,
+        previous_review: GroundingReview | None = None,
     ) -> GroundingReview:
+        review_keys = list(only or CANONICAL_SECTION_KEYS)
         draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
         )
         payload = {
             "review_stage": review_stage,
             "drafts": [
-                drafts[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
+                drafts[key].model_dump(mode="json") for key in review_keys
             ],
             "packets": [
-                packets[key].model_dump(mode="json") for key in CANONICAL_SECTION_KEYS
+                packets[key].model_dump(mode="json") for key in review_keys
             ],
             "draft_fingerprint": draft_fingerprint,
             "allowed_resolution_fingerprints": list(
@@ -967,6 +1093,10 @@ class ReaderReadyReportPipeline:
             payload["section_output_fingerprints"] = {
                 key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
             }
+        if previous_review is not None:
+            payload["previous_review_fingerprint"] = _fingerprint(
+                previous_review.model_dump(mode="json")
+            )
 
         def bind_review(value: object) -> GroundingReview:
             review = GroundingReview.model_validate(value)
@@ -996,7 +1126,15 @@ class ReaderReadyReportPipeline:
                     for fingerprint in review.resolved_issue_fingerprints
                     if fingerprint in allowed
                 ]
-            return review.model_copy(update=updates)
+            bound = review.model_copy(update=updates)
+            if previous_review is not None and only is not None:
+                return _merge_grounding_reviews(
+                    previous_review,
+                    bound,
+                    drafts=drafts,
+                    refreshed_sections=review_keys,
+                )
+            return bound
 
         async def call_review() -> GroundingReview:
             value = self.stages.review_grounding(payload)
@@ -1014,7 +1152,7 @@ class ReaderReadyReportPipeline:
             section_key=None,
             inputs=payload,
             call=call_review,
-            load=bind_review,
+            load=GroundingReview.model_validate,
         )
 
     async def _review_pedagogy(
@@ -1242,10 +1380,40 @@ class ReaderReadyReportPipeline:
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
         )
         grounding = await self._review_grounding(drafts, packets)
-        grounding_targets = list(
-            dict.fromkeys(issue.section_key for issue in grounding.issues)
+        semantic_location_validator = getattr(
+            self.validator,
+            "semantic_revision_locations",
+            None,
         )
-        if grounding.status == "needs_revision" and grounding_targets:
+        semantic_locations = (
+            semantic_location_validator(
+                drafts=list(drafts.values()),
+                artifacts=self.artifacts,
+                evidence_items=self.context.evidence_items,
+            )
+            if callable(semantic_location_validator)
+            else {}
+        )
+        grounding_targets = list(
+            dict.fromkeys(
+                [issue.section_key for issue in grounding.issues]
+                + [
+                    assessment.section_key
+                    for assessment in grounding.binding_assessments
+                    if assessment.status == "unsupported"
+                    and assessment.section_key is not None
+                ]
+                + list(semantic_locations)
+            )
+        )
+        if grounding_targets:
+            grounding_location_keys = _grounding_revision_location_keys(
+                grounding,
+                drafts,
+                grounding_targets,
+            )
+            for key, locations in semantic_locations.items():
+                grounding_location_keys.setdefault(key, set()).update(locations)
             drafts = await self._write_sections(
                 outline=outline,
                 packets=packets,
@@ -1253,9 +1421,13 @@ class ReaderReadyReportPipeline:
                 revisions=_grounding_revision_directives(
                     grounding,
                     grounding_targets,
+                    semantic_locations=semantic_locations,
                 ),
                 only=grounding_targets,
                 existing=drafts,
+                authorized_revision_locations=(
+                    grounding_location_keys
+                ),
             )
 
         pedagogy = await self._review_pedagogy(drafts)
@@ -1310,6 +1482,10 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(
                 "Reader-ready editor omitted a required section"
             )
+        editor_drafts = {
+            key: edited[key].model_copy(deep=True)
+            for key in CANONICAL_SECTION_KEYS
+        }
 
         post_grounding = await self._review_grounding(
             edited,
@@ -1353,6 +1529,13 @@ class ReaderReadyReportPipeline:
                 ),
                 only=post_grounding_targets,
                 existing=edited,
+                authorized_revision_locations=(
+                    _grounding_revision_location_keys(
+                        post_grounding,
+                        edited,
+                        post_grounding_targets,
+                    )
+                ),
             )
             final_grounding = await self._review_grounding(
                 edited,
@@ -1369,6 +1552,8 @@ class ReaderReadyReportPipeline:
                     if issue.severity.value == "critical"
                 ],
                 stage_name="grounding_review_final",
+                only=post_grounding_targets,
+                previous_review=post_grounding,
             )
         reviews: list[GroundingReview | PedagogyReview] = [
             grounding,
@@ -1391,6 +1576,10 @@ class ReaderReadyReportPipeline:
                 key: edited[key].model_dump(mode="json")
                 for key in CANONICAL_SECTION_KEYS
             },
+            "editor_drafts": {
+                key: editor_drafts[key].model_dump(mode="json")
+                for key in CANONICAL_SECTION_KEYS
+            },
             "reviews": [review.model_dump(mode="json") for review in reviews],
             "pre_grounding_draft_fingerprint": (
                 pre_grounding_draft_fingerprint
@@ -1407,6 +1596,9 @@ class ReaderReadyReportPipeline:
                 drafts=list(drafts.values()),
                 reviews=reviews,
                 edited_drafts=[edited[key] for key in CANONICAL_SECTION_KEYS],
+                editor_drafts=[
+                    editor_drafts[key] for key in CANONICAL_SECTION_KEYS
+                ],
                 artifacts=self.artifacts,
                 evidence_items=self.context.evidence_items,
                 output_language=OutputLanguage(
