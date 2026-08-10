@@ -1550,11 +1550,20 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
         def __init__(self):
             super().__init__()
             self.revisions = []
+            self.previous_drafts = []
             self.grounding_calls = 0
 
-        async def write_section(self, outline, packet, *, revision=None):
+        async def write_section(
+            self,
+            outline,
+            packet,
+            *,
+            revision=None,
+            previous_draft=None,
+        ):
             if revision is not None:
                 self.revisions.append(revision)
+                self.previous_drafts.append(previous_draft)
             return await super().write_section(
                 outline,
                 packet,
@@ -1593,6 +1602,8 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
     assert revision.feedback_category == "evidence_boundary"
     assert "SOURCE_SCOPE_MISMATCH" in revision.feedback
     assert "Narrow the sentence" in revision.feedback
+    assert len(stages.previous_drafts) == 1
+    assert stages.previous_drafts[0].section_key == "problem_framing"
 
 
 @pytest.mark.asyncio

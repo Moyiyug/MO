@@ -166,15 +166,20 @@ def _allowed_anchor_catalog(packet: Any) -> list[dict[str, object]]:
                 continue
             claim_id = item.get("claim_id")
             claim_label = item.get("claim_label")
+            requires_user_review = item.get("claim_requires_user_review")
             relationship = item.get("relationship")
             evidence_ids = item.get("evidence_ids")
+            topic = item.get("topic")
             if (
                 not isinstance(claim_id, str)
                 or not claim_id
                 or claim_label not in {"fact", "inference", "recommendation", "pending"}
+                or not isinstance(requires_user_review, bool)
                 or relationship not in {"support", "contradiction", "gap"}
                 or not isinstance(evidence_ids, list)
                 or any(not isinstance(value, str) or not value for value in evidence_ids)
+                or not isinstance(topic, str)
+                or not topic.strip()
             ):
                 continue
             identity = (
@@ -192,6 +197,8 @@ def _allowed_anchor_catalog(packet: Any) -> list[dict[str, object]]:
                     "evidence_ids": list(evidence_ids),
                     "label": claim_label,
                     "relationship": relationship,
+                    "requires_user_review": requires_user_review,
+                    "topic": topic,
                 }
             )
     return catalog
@@ -202,6 +209,7 @@ def build_section_messages(
     packet: Any,
     *,
     revision_request: RevisionDirective | None = None,
+    previous_draft: Any = None,
     contract_retry_feedback: dict[str, Any] | None = None,
     schema_retry_feedback: list[dict[str, Any]] | None = None,
 ) -> PromptRequest:
@@ -213,6 +221,7 @@ def build_section_messages(
             "section_evidence_packet": packet,
             "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "revision_request": revision_request,
+            "previous_draft": previous_draft,
             "contract_retry_feedback": contract_retry_feedback,
             "schema_retry_feedback": schema_retry_feedback or [],
         },

@@ -314,8 +314,9 @@ The packet builder is pure and deterministic.
   not silently broaden the chapter's evidence scope. The claim-free path remains legal
   only when the complete current artifact set has no usable claim.
 - Section prompts receive a server-derived `allowed_anchor_catalog` containing only exact
-  current `claim_id`, `evidence_ids`, claim label, and relationship tuples. The catalog is
-  guidance for copying valid bindings, not authority to invent or upgrade a claim.
+  current `claim_id`, `evidence_ids`, claim label, review flag, relationship, and topic
+  tuples. The topic is the factual boundary for the binding. The catalog is guidance for
+  copying valid bindings, not authority to invent or upgrade a claim.
 - Duplicate evidence is collapsed.
 - Numeric data retains unit, sample, version, timestamp, and source context where available.
 - Weak, missing, conflicting, and run-log evidence are distinguished.
@@ -344,6 +345,14 @@ Sections that contain framing or evidence-index metadata may remain deterministi
 
 Each completed section is persisted immediately. Partial completion is visible as draft progress but not exposed as a final report.
 
+Every report-owned sentence remains typed and anchored. Factual sentence kinds
+(`claim`, `runtime_claim`, and `source_attributed_claim`) must be source-faithful and
+pass exact semantic source-coverage checks. Pedagogical kinds (`teaching`, `transition`,
+`question`, `limitation`, and `proposal`) may add bounded explanation or reasoning
+scaffolds inside the anchored topic, but may not introduce a new empirical result,
+research object, metric, number, attribution, completed action, stronger certainty, or
+changed evidence relationship.
+
 ### 7.6 Stage 5: Grounding review
 
 The grounding reviewer evaluates structured drafts against their exact evidence packets. Large reports may be reviewed in bounded chunks, but each issue is mapped back to a section and claim anchor.
@@ -357,6 +366,11 @@ Deterministic validation then:
 - rejects unsupported numeric claims;
 - rejects completed-result language without run-log evidence;
 - rejects facts sourced only from model prose.
+
+The grounding reviewer applies the same factual-versus-pedagogical distinction. It does
+not require a non-factual teaching scaffold to be a token-for-token source subsequence,
+but it still rejects any scaffold that smuggles in factual content or upgrades the
+evidence.
 
 ### 7.7 Stage 6: Pedagogy review
 
@@ -391,6 +405,11 @@ The editor may not:
 - describe proposed work as completed.
 
 The final editor output is revalidated against the set of allowed claim anchors.
+
+When grounding or pedagogy requests a targeted rewrite, the section writer receives the
+previous accepted draft as frozen revision context. It preserves unflagged prose, typed
+locations, and valid bindings, and rewrites only the flagged sentences against the
+current anchor catalog. The previous draft never becomes evidence or expands scope.
 
 ### 7.9 Stage 8: Rendering and final gate
 

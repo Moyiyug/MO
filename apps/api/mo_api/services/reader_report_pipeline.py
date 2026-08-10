@@ -292,11 +292,17 @@ class DefaultReaderReportStages:
         packet,
         *,
         revision: RevisionDirective | None = None,
+        previous_draft: NarrativeSectionDraft | None = None,
     ):
         result = await self._sections.write_all(
             outline,
             {packet.section_key: packet},
             revision_request=revision,
+            previous_drafts=(
+                {packet.section_key: previous_draft}
+                if previous_draft is not None
+                else None
+            ),
         )
         draft = result.completed.get(packet.section_key)
         if draft is None:
@@ -851,6 +857,26 @@ class ReaderReadyReportPipeline:
             section_revision = (
                 revisions.get(key, revision) if revisions is not None else revision
             )
+            previous_draft = drafts.get(key)
+
+            def call_write_section(
+                *,
+                key: CanonicalSectionKey = key,
+                section_revision: object | None = section_revision,
+                previous_draft: NarrativeSectionDraft | None = previous_draft,
+            ):
+                method = self.stages.write_section
+                parameters = inspect.signature(method).parameters.values()
+                supports_kwargs = any(
+                    parameter.kind is inspect.Parameter.VAR_KEYWORD
+                    for parameter in parameters
+                )
+                names = {parameter.name for parameter in parameters}
+                kwargs: dict[str, object] = {"revision": section_revision}
+                if supports_kwargs or "previous_draft" in names:
+                    kwargs["previous_draft"] = previous_draft
+                return method(outline, packets[key], **kwargs)
+
             draft = await self._stage(
                 stage_name=stage_name,
                 section_key=key,
@@ -858,12 +884,13 @@ class ReaderReadyReportPipeline:
                     "outline": outline.model_dump(mode="json"),
                     "packet": packets[key].model_dump(mode="json"),
                     "revision": section_revision,
+                    "previous_draft": (
+                        previous_draft.model_dump(mode="json")
+                        if previous_draft is not None
+                        else None
+                    ),
                 },
-                call=lambda key=key, section_revision=section_revision: (
-                    self.stages.write_section(
-                        outline, packets[key], revision=section_revision
-                    )
-                ),
+                call=call_write_section,
                 load=NarrativeSectionDraft.model_validate,
             )
             if draft.section_key != key:

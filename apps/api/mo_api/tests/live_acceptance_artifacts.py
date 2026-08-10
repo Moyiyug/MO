@@ -87,6 +87,7 @@ _FAILURE_CODES = {
     "JSON_SYNTAX",
     "JSON_DUPLICATE_KEYS",
     "SCHEMA_VALIDATION",
+    "DETERMINISTIC_QUALITY_GATE",
     "OUTLINE_FINALIZATION",
     "STAGE_CONTRACT",
     "NARRATIVE_ANNOTATION_MISMATCH",
@@ -257,6 +258,8 @@ def classify_live_failure(exc: Exception) -> str:
         return "MODEL_CALL"
     if "duplicate json" in message:
         return "JSON_DUPLICATE_KEYS"
+    if "deterministic validation is blocked" in message:
+        return "DETERMINISTIC_QUALITY_GATE"
     if "syntax" in message or "valid json" in message or "json repair" in message:
         return "JSON_SYNTAX"
     if "schema" in message or "validation" in message:

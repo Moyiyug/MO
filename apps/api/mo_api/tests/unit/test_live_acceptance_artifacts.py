@@ -220,6 +220,10 @@ def test_task_flow_artifacts_reject_profile_ids_and_extra_fields(tmp_path) -> No
         (RuntimeError("duplicate JSON object key"), "JSON_DUPLICATE_KEYS"),
         (RuntimeError("valid JSON after one syntax-only repair"), "JSON_SYNTAX"),
         (RuntimeError("required schema validation failed"), "SCHEMA_VALIDATION"),
+        (
+            RuntimeError("Reader-ready deterministic validation is blocked"),
+            "DETERMINISTIC_QUALITY_GATE",
+        ),
         (RuntimeError("outline finalization requires review"), "OUTLINE_FINALIZATION"),
         (
             ReaderReportStageError(

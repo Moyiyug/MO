@@ -183,6 +183,7 @@ class SectionEvidenceRelationship(BaseModel):
     topic: str
     claim_id: str | None = None
     claim_label: ClaimLabel | None = None
+    claim_requires_user_review: bool | None = None
     evidence_ids: list[str] = Field(default_factory=list)
     left_summary: str | None = None
     right_summary: str | None = None

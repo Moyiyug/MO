@@ -1439,7 +1439,11 @@ class ReaderReportValidator:
             rebuilt = SectionEvidencePacketBuilder().build(
                 task_id=task_id,
                 chapter_plan=chapter,
-                research_question=brief.research_question,
+                # Packet integrity and outline/packet agreement are separate
+                # contracts. Rebuild from the packet's declared question here;
+                # _validate_research_object reports any outline drift without
+                # also misclassifying it as a corrupted packet projection.
+                research_question=packet.research_question,
                 scope=brief.scope,
                 artifacts=artifacts,
                 evidence_items=list(evidence_items),
@@ -1754,6 +1758,12 @@ class ReaderReportValidator:
                     annotation.location.model_dump_json(), []
                 )
                 if not sentence_anchors:
+                    continue
+                if annotation.kind not in {
+                    NarrativeSentenceKind.CLAIM,
+                    NarrativeSentenceKind.RUNTIME_CLAIM,
+                    NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM,
+                }:
                     continue
                 trusted_fragments: list[str] = []
                 for anchor in sentence_anchors:

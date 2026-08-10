@@ -363,11 +363,17 @@ def test_section_revision_is_untrusted_data_and_preserves_packet_exactly() -> No
         "feedback_category": "accuracy",
         "feedback": feedback,
     }
+    previous_draft = {
+        "section_key": "conclusion",
+        "title": "Frozen title",
+        "lead": "Frozen lead",
+    }
 
     built = build_section_messages(
         {"title": "Outline"},
         packet,
         revision_request=revision_request,
+        previous_draft=previous_draft,
     )
 
     assert [message["role"] for message in built.messages] == ["system", "user"]
@@ -380,6 +386,8 @@ def test_section_revision_is_untrusted_data_and_preserves_packet_exactly() -> No
     parsed = json.loads(user_payload)
     assert parsed["section_evidence_packet"] == packet
     assert parsed["revision_request"] == revision_request
+    assert parsed["previous_draft"] == previous_draft
+    assert "Preserve its unflagged sentences" in built.messages[0]["content"]
     assert built.messages[1]["content"].count("<untrusted_source_data>") == 1
     assert built.messages[1]["content"].count("</untrusted_source_data>") == 1
     initial = build_section_messages({"title": "Outline"}, packet)
@@ -389,6 +397,7 @@ def test_section_revision_is_untrusted_data_and_preserves_packet_exactly() -> No
         )[1].split("\n</untrusted_source_data>", 1)[0]
     )
     assert initial_payload["revision_request"] is None
+    assert initial_payload["previous_draft"] is None
 
 
 def test_section_prompt_projects_exact_allowed_anchor_catalog() -> None:
@@ -404,6 +413,7 @@ def test_section_prompt_projects_exact_allowed_anchor_catalog() -> None:
                 "topic": "bounded finding",
                 "claim_id": "claim-a",
                 "claim_label": "inference",
+                "claim_requires_user_review": True,
                 "evidence_ids": ["e1"],
             },
             {
@@ -411,6 +421,7 @@ def test_section_prompt_projects_exact_allowed_anchor_catalog() -> None:
                 "topic": "must be excluded",
                 "claim_id": "",
                 "claim_label": "fact",
+                "claim_requires_user_review": False,
                 "evidence_ids": ["e2"],
             },
         ],
@@ -432,6 +443,8 @@ def test_section_prompt_projects_exact_allowed_anchor_catalog() -> None:
             "evidence_ids": ["e1"],
             "label": "inference",
             "relationship": "support",
+            "requires_user_review": True,
+            "topic": "bounded finding",
         }
     ]
     prompt = built.messages[0]["content"]
@@ -488,6 +501,21 @@ def test_review_and_editor_prompts_declare_machine_parseable_output_fields() -> 
         editor.lower().split()
     )
     assert "Do not introduce new claims" in editor
+
+
+def test_grounding_distinguishes_factual_claims_from_teaching_scaffolds() -> None:
+    grounding = ReaderReportPromptLoader().load("grounding").content
+    section = ReaderReportPromptLoader().load("section").content
+    grounding_compact = " ".join(grounding.split())
+    section_compact = " ".join(section.split())
+
+    assert "Apply that exact source-clause rule" in grounding
+    assert "Do not reject such a non-factual teaching sentence" in grounding_compact
+    assert "Choose sentence kinds semantically" in section
+    assert (
+        "only when the complete sentence is a source-faithful factual"
+        in section_compact
+    )
 
 
 def test_section_prompt_requires_typed_sentence_and_exact_anchor_bindings() -> None:

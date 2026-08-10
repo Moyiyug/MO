@@ -413,10 +413,15 @@ def _write_failure_artifacts(
         if stages is not None and stages.failure_code is not None
         else classify_live_failure(exc)
     )
+    failure_stage = (
+        "deterministic_validation"
+        if failure_code == "DETERMINISTIC_QUALITY_GATE"
+        else stages.last_stage if stages is not None else "setup"
+    )
     snapshot_summary: dict[str, object] = {
         "error": {
             "code": failure_code,
-            "stage": stages.last_stage if stages is not None else "setup",
+            "stage": failure_stage,
         }
     }
     if stages is not None and context is not None and artifacts is not None:
@@ -687,6 +692,12 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
                 for route, profile_id in gateway.calls
             )
     except Exception as exc:
+        failure_code = classify_live_failure(exc)
+        failure_stage = (
+            "deterministic_validation"
+            if failure_code == "DETERMINISTIC_QUALITY_GATE"
+            else stages.last_stage if stages is not None else "setup"
+        )
         _write_failure_artifacts(
             gateway,
             stages,
@@ -696,8 +707,7 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
         )
         pytest.fail(
             "live reader-report acceptance stopped at "
-            f"{stages.last_stage if stages is not None else 'setup'}: "
-            f"{classify_live_failure(exc)}"
+            f"{failure_stage}: {failure_code}"
         )
 
     assert before_snapshot is not None and after_snapshot is not None and gateway is not None

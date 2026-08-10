@@ -265,6 +265,7 @@ class SectionEvidencePacketBuilder:
                 topic=claim.claim,
                 claim_id=claim.id,
                 claim_label=claim.label,
+                claim_requires_user_review=claim.requires_user_review,
                 evidence_ids=valid_ids,
             ))
 

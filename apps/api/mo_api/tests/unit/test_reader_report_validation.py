@@ -1405,6 +1405,23 @@ def test_same_object_different_research_question_is_rejected() -> None:
     assert {issue.code for issue in issues} == {"RESEARCH_OBJECT_MISMATCH"}
 
 
+def test_packet_integrity_rebuilds_with_finalized_outline_question() -> None:
+    inputs = _valid_inputs()
+    finalized_question = "How should repo:a be assessed for teaching?"
+    inputs["outline"].central_question = finalized_question
+    for section_key, packet in inputs["packets"].items():
+        packet.research_question = finalized_question
+        _refresh_packet_fingerprint(inputs, section_key)
+
+    issues = ReaderReportValidator().validate(**inputs)
+
+    assert not any(
+        issue.code == "NARRATIVE_GENERATION_INCOMPLETE"
+        and issue.section_key is not None
+        for issue in issues
+    )
+
+
 def test_claim_anchor_rejects_stale_packet_evidence_projection() -> None:
     inputs = _valid_inputs()
     inputs["packets"]["conclusion"].evidence[0].source_uri = "repo://stale"
@@ -1471,6 +1488,35 @@ def test_every_unanchored_list_or_teaching_sentence_is_blocking() -> None:
         annotation.kind = NarrativeSentenceKind.TEACHING
     _refresh_post_edit_grounding(teaching)
     assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in _blocking_codes(teaching)
+
+
+def test_anchored_teaching_explanation_can_use_pedagogical_vocabulary() -> None:
+    inputs = _valid_inputs()
+    _replace_conclusion_paragraph(
+        inputs,
+        "A teaching scaffold separates mechanism reasoning from evaluation uncertainty.",
+    )
+    for stage in ("drafts", "edited_drafts"):
+        draft = next(
+            item for item in inputs[stage] if item.section_key == "conclusion"
+        )
+        paragraph = next(
+            item
+            for item in draft.sentence_annotations
+            if item.location.field.value == "paragraph"
+        )
+        paragraph.kind = NarrativeSentenceKind.TEACHING
+        _rebind_section(draft)
+    _refresh_post_edit_grounding(inputs)
+
+    issues = ReaderReportValidator().validate(**inputs)
+
+    assert not any(
+        issue.code == "NARRATIVE_CLAIM_ANCHOR_INVALID"
+        and issue.section_key == "conclusion"
+        and issue.regeneration_target == "conclusion"
+        for issue in issues
+    )
 
 
 def test_title_and_structural_lead_do_not_hide_embedded_factual_claims() -> None:

@@ -956,6 +956,9 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
         *,
         revision_request: RevisionDirective | dict[str, object] | None = None,
+        previous_drafts: (
+            Mapping[CanonicalSectionKey, NarrativeSectionDraft] | None
+        ) = None,
     ) -> SectionWriteBatchResult:
         revision = (
             RevisionDirective.model_validate(revision_request)
@@ -981,6 +984,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     if revision is not None and revision.target_section == key
                     else None
                 )
+                previous_draft = (
+                    previous_drafts.get(key)
+                    if previous_drafts is not None
+                    else None
+                )
 
                 async def complete_section(
                     contract_retry_feedback: dict[str, object] | None = None,
@@ -996,6 +1004,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 outline,
                                 packet,
                                 revision_request=section_revision,
+                                previous_draft=previous_draft,
                                 contract_retry_feedback=(
                                     effective_contract_feedback
                                 ),

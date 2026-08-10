@@ -61,3 +61,12 @@ negation is unsupported. A binding is unsupported when its sentence adds an enti
 number, unit, version, predicate, comparison, metric, negation, or causal/support
 relationship that is absent from the bound claim and evidence, even when the prose
 sounds pedagogically plausible.
+
+Apply that exact source-clause rule to `claim`, `runtime_claim`, and
+`source_attributed_claim`. For `teaching`, `transition`, `question`, `limitation`, and
+`proposal`, allow a pedagogical explanation or reasoning scaffold when it stays within
+the anchored topic and adds no empirical result, named research object, metric, number,
+source attribution, or completed action. Do not reject such a non-factual teaching
+sentence merely because its explanatory wording is not a token-for-token source
+subsequence. It remains unsupported if it upgrades uncertainty, asserts performance,
+changes a relationship, or presents a proposal as completed work.

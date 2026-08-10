@@ -711,6 +711,13 @@ Implement:
   - `conditional` when all recommendations have explicit conditions and evidence;
   - otherwise `insufficient`.
 
+Keep exact source-clause coverage for factual sentence kinds (`claim`,
+`runtime_claim`, and `source_attributed_claim`). Anchored pedagogical kinds may explain
+reasoning inside their topic boundary, but may not add empirical assertions, entities,
+metrics, numbers, source attribution, completed actions, stronger certainty, or changed
+evidence relationships. The server-derived anchor catalog must carry exact claim label,
+review flag, relationship, evidence IDs, and topic metadata.
+
 Map critical or repeated pedagogy issues to targeted regeneration with deterministic thresholds stored as module constants and asserted in tests. Do not add a seventh aggregate quality dimension; preserve the current six-dimensional API.
 
 ### Step 4: Run focused tests and commit
@@ -902,6 +909,11 @@ Use deterministic category routing:
 - no category: retain current safe behavior and infer nothing beyond the existing root-input/full-regeneration guard.
 
 All paths retain `ReportFeedback`, `ResearchGenerationOperation`, base-version, and idempotency semantics.
+
+For targeted narrative rewrites, pass the previous accepted section draft as frozen
+revision context. Preserve unflagged sentences, typed locations, and valid bindings;
+only flagged sentences may be rewritten against the current anchor catalog. The prior
+draft is not evidence and cannot expand research scope.
 
 ### Step 4: Run focused tests and commit
 
