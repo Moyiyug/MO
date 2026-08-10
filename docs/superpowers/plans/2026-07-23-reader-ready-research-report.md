@@ -915,6 +915,12 @@ revision context. Preserve unflagged sentences, typed locations, and valid bindi
 only flagged sentences may be rewritten against the current anchor catalog. The prior
 draft is not evidence and cannot expand research scope.
 
+Allow exactly one post-editor grounding remediation round. Server-bind every grounding
+assessment to its section, route unsupported bindings and critical issues to exact
+section revision directives, preserve the edited draft as revision context, then run a
+distinct final grounding stage. Persist both reviews for audit and block the report if
+the final exact-draft review is not a complete pass.
+
 ### Step 4: Run focused tests and commit
 
 ```powershell

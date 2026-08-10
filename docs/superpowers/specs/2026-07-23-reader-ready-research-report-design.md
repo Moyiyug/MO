@@ -411,6 +411,13 @@ previous accepted draft as frozen revision context. It preserves unflagged prose
 locations, and valid bindings, and rewrites only the flagged sentences against the
 current anchor catalog. The previous draft never becomes evidence or expands scope.
 
+After global editing, one bounded post-edit remediation round is allowed. The server
+maps every unsupported binding back to its exact section and typed sentence location,
+rewrites only affected sections from the edited draft, and runs one final grounding
+review. The final review must bind the exact resulting draft, cover every binding, and
+mark every binding supported. Any remaining issue blocks publication; there is no
+unbounded repair loop and no deterministic-gate bypass.
+
 ### 7.9 Stage 8: Rendering and final gate
 
 The pure reader-ready renderer maps the approved narrative into the existing eight `ReportSectionV3` keys, generates sanitized Markdown, and records:

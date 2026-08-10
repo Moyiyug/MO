@@ -410,6 +410,7 @@ class GroundingReviewIssue(BaseModel):
 class GroundingBindingAssessment(BaseModel):
     """Grounding judgment for one exact server-bound narrative anchor."""
 
+    section_key: CanonicalSectionKey | None = None
     location: NarrativeSentenceLocation
     sentence_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     claim_id: str = Field(min_length=1)

@@ -1202,6 +1202,7 @@ async def test_grounding_reviewer_uses_server_draft_binding_and_ignores_model_ha
         drafts[0].claim_anchors,
         strict=True,
     ):
+        assert assessment.section_key == "conclusion"
         assert assessment.location == anchor.location
         assert assessment.sentence_hash == anchor.sentence_content_hash
         assert assessment.claim_id == anchor.claim_id

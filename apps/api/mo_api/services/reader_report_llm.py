@@ -1454,6 +1454,7 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     continue
                 server_bindings.append(
                     {
+                        "section_key": draft.section_key,
                         "location": anchor.location,
                         "sentence_hash": narrative_sentence_hash(
                             annotation.text

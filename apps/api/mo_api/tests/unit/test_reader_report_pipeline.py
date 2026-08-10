@@ -11,6 +11,7 @@ from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
 from mo_api.models.reader_report import (
     GlobalEditResult,
+    GroundingBindingAssessment,
     GroundingReview,
     GroundingReviewIssue,
     NarrativeParagraph,
@@ -1604,6 +1605,82 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
     assert "Narrow the sentence" in revision.feedback
     assert len(stages.previous_drafts) == 1
     assert stages.previous_drafts[0].section_key == "problem_framing"
+
+
+@pytest.mark.asyncio
+async def test_post_edit_grounding_gets_one_bounded_section_rewrite_and_final_review(
+    engine,
+):
+    class PostEditGroundingStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.grounding_calls = 0
+            self.revisions = []
+            self.previous_drafts = []
+
+        async def write_section(
+            self,
+            outline,
+            packet,
+            *,
+            revision=None,
+            previous_draft=None,
+        ):
+            if revision is not None:
+                self.revisions.append(revision)
+                self.previous_drafts.append(previous_draft)
+            return await super().write_section(
+                outline,
+                packet,
+                revision=revision,
+            )
+
+        async def review_grounding(self, payload):
+            self.grounding_calls += 1
+            if self.grounding_calls == 2:
+                return GroundingReview(
+                    review_stage="post_edit",
+                    status="needs_revision",
+                    summary="One edited sentence remains outside its source.",
+                    binding_assessments=[
+                        GroundingBindingAssessment(
+                            section_key="conclusion",
+                            location={
+                                "field": "paragraph",
+                                "paragraph_anchor": "conclusion-p1",
+                                "sentence_index": 0,
+                            },
+                            sentence_hash="sha256:" + "a" * 64,
+                            claim_id="claim-e1",
+                            evidence_ids=["e1"],
+                            relationship="support",
+                            status="unsupported",
+                            rationale=(
+                                "The sentence changes the evidence relationship."
+                            ),
+                        )
+                    ],
+                )
+            return await super().review_grounding(payload)
+
+    stages = PostEditGroundingStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        await _pipeline(session, stages).generate("t1")
+        stage_names = {
+            row.stage_name
+            for row in session.exec(select(ReportGenerationStageTable)).all()
+        }
+
+    assert stages.grounding_calls == 3
+    assert len(stages.revisions) == 1
+    assert stages.revisions[0].target_section == "conclusion"
+    assert "UNSUPPORTED_BINDING" in stages.revisions[0].feedback
+    assert "field=paragraph" in stages.revisions[0].feedback
+    assert "changes the evidence relationship" in stages.revisions[0].feedback
+    assert stages.previous_drafts[0].section_key == "conclusion"
+    assert "section_post_edit_grounding_regeneration" in stage_names
+    assert "grounding_review_final" in stage_names
 
 
 @pytest.mark.asyncio

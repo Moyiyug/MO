@@ -91,9 +91,14 @@ _PROMPT_ROUTES = {
     "outline_repair": ("outline_repair", "report_outline"),
     "section_write": ("section", "report_section"),
     "section_grounding_regeneration": ("section", "report_section"),
+    "section_post_edit_grounding_regeneration": (
+        "section",
+        "report_section",
+    ),
     "section_pedagogy_regeneration": ("section", "report_section"),
     "grounding_review": ("grounding", "report_grounding"),
     "grounding_review_post_edit": ("grounding", "report_grounding"),
+    "grounding_review_final": ("grounding", "report_grounding"),
     "pedagogy_review": ("pedagogy", "report_pedagogy"),
     "constrained_editor": ("editor", "report_editor"),
 }
@@ -150,6 +155,31 @@ def _grounding_revision_directives(
                 context.append(f"evidence={','.join(issue.evidence_ids)}")
             lines.append(
                 f"{' '.join(context)}; {issue.revision_instruction}"
+            )
+        for assessment in review.binding_assessments:
+            if (
+                assessment.section_key != target
+                or assessment.status != "unsupported"
+            ):
+                continue
+            location = assessment.location
+            context = [
+                "code=UNSUPPORTED_BINDING",
+                f"field={location.field.value}",
+                f"sentence={location.sentence_index}",
+                f"claim={assessment.claim_id}",
+            ]
+            if location.paragraph_anchor:
+                context.append(f"paragraph={location.paragraph_anchor}")
+            if location.item_index is not None:
+                context.append(f"item={location.item_index}")
+            if assessment.evidence_ids:
+                context.append(
+                    f"evidence={','.join(assessment.evidence_ids)}"
+                )
+            lines.append(
+                f"{' '.join(context)}; rewrite only this exact sentence so "
+                f"it is source-faithful: {assessment.rationale}"
             )
         directives[target] = RevisionDirective(
             target_section=target,
@@ -914,6 +944,7 @@ class ReaderReadyReportPipeline:
         *,
         review_stage: str = "pre_edit",
         allowed_resolution_fingerprints: Sequence[str] = (),
+        stage_name: str | None = None,
     ) -> GroundingReview:
         draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
@@ -974,7 +1005,8 @@ class ReaderReadyReportPipeline:
             return bind_review(value)
 
         return await self._stage(
-            stage_name=(
+            stage_name=stage_name
+            or (
                 "grounding_review"
                 if review_stage == "pre_edit"
                 else "grounding_review_post_edit"
@@ -1292,11 +1324,59 @@ class ReaderReadyReportPipeline:
                 if issue.severity.value == "critical"
             ],
         )
+        post_grounding_targets = list(
+            dict.fromkeys(
+                [
+                    issue.section_key
+                    for issue in post_grounding.issues
+                ]
+                + [
+                    assessment.section_key
+                    for assessment in post_grounding.binding_assessments
+                    if assessment.status == "unsupported"
+                    and assessment.section_key is not None
+                ]
+            )
+        )
+        final_grounding = post_grounding
+        if (
+            post_grounding.status == "needs_revision"
+            and post_grounding_targets
+        ):
+            edited = await self._write_sections(
+                outline=outline,
+                packets=packets,
+                stage_name="section_post_edit_grounding_regeneration",
+                revisions=_grounding_revision_directives(
+                    post_grounding,
+                    post_grounding_targets,
+                ),
+                only=post_grounding_targets,
+                existing=edited,
+            )
+            final_grounding = await self._review_grounding(
+                edited,
+                packets,
+                review_stage="post_edit",
+                allowed_resolution_fingerprints=[
+                    canonical_grounding_issue_fingerprint(
+                        issue,
+                        draft_fingerprint=(
+                            pre_grounding_draft_fingerprint
+                        ),
+                    )
+                    for issue in grounding.issues
+                    if issue.severity.value == "critical"
+                ],
+                stage_name="grounding_review_final",
+            )
         reviews: list[GroundingReview | PedagogyReview] = [
             grounding,
             pedagogy,
             post_grounding,
         ]
+        if final_grounding is not post_grounding:
+            reviews.append(final_grounding)
         validation_inputs = {
             "outline": outline.model_dump(mode="json"),
             "packets": {
