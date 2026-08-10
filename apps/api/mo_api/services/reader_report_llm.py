@@ -828,28 +828,33 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
         blocking_issue_codes: list[str],
         retry_feedback: list[str],
     ) -> ReaderReportOutline:
-        request = self._build_request(
-            lambda: build_outline_repair_messages(
-                outline,
-                context,
-                artifact_summaries,
-                blocking_issue_codes=blocking_issue_codes,
-                retry_feedback=retry_feedback,
-            ),
-            prompt_name="outline_repair",
-        )
         profile = self._resolve_profile("report_outline")
-        patch = await self._complete_structured(
-            request,
-            ReaderReportOutlineRepair,
-            profile=profile,
-            max_tokens=_OUTLINE_REPAIR_MAX_TOKENS,
-        )
-        return _apply_outline_repair(
-            outline,
-            patch,
-            blocking_issue_codes=blocking_issue_codes,
-        )
+        repaired = outline
+        for issue_code in dict.fromkeys(blocking_issue_codes):
+            request = self._build_request(
+                lambda issue_code=issue_code, repaired=repaired: (
+                    build_outline_repair_messages(
+                        repaired,
+                        context,
+                        artifact_summaries,
+                        blocking_issue_codes=[issue_code],
+                        retry_feedback=retry_feedback,
+                    )
+                ),
+                prompt_name="outline_repair",
+            )
+            patch = await self._complete_structured(
+                request,
+                ReaderReportOutlineRepair,
+                profile=profile,
+                max_tokens=_OUTLINE_REPAIR_MAX_TOKENS,
+            )
+            repaired = _apply_outline_repair(
+                repaired,
+                patch,
+                blocking_issue_codes=[issue_code],
+            )
+        return repaired.model_copy(deep=True)
 
 
 class ReaderReportSectionWriter(_ReaderReportStageClient):

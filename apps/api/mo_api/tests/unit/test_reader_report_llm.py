@@ -268,7 +268,43 @@ async def test_outline_repair_applies_only_server_authorized_fields(
             ],
         }
     )
-    gateway = AsyncFakeGateway(lambda *_: patch.model_dump_json())
+    def respond(_profile, messages, index):
+        user_content = messages[-1]["content"]
+        payload_text = user_content.split(
+            "<untrusted_source_data>\n", 1
+        )[1].split("\n</untrusted_source_data>", 1)[0]
+        blocking_codes = json.loads(payload_text)["blocking_issue_codes"]
+        assert len(blocking_codes) == 1
+        if index == 0:
+            response = {
+                "central_question": patch.central_question,
+                "chapter_repairs": [],
+            }
+        elif index == 1:
+            response = {
+                "central_question": None,
+                "chapter_repairs": [
+                    {
+                        "section_key": "problem_framing",
+                        "required_ideas": patch.chapter_repairs[0].required_ideas,
+                        "covered_learning_objectives": [],
+                    }
+                ],
+            }
+        else:
+            response = {
+                "central_question": None,
+                "chapter_repairs": [
+                    {
+                        "section_key": "problem_framing",
+                        "required_ideas": None,
+                        "covered_learning_objectives": [objective],
+                    }
+                ],
+            }
+        return json.dumps(response)
+
+    gateway = AsyncFakeGateway(respond)
 
     repaired = await ReaderReportOutlinePlanner(
         gateway=gateway,
@@ -305,8 +341,8 @@ async def test_outline_repair_applies_only_server_authorized_fields(
     assert repaired_chapter.required_claim_ids == original_chapter.required_claim_ids
     assert repaired_chapter.required_evidence_topics == original_chapter.required_evidence_topics
     assert outline == original
-    assert len(gateway.calls) == 1
-    assert gateway.calls[0]["kwargs"]["max_tokens"] == 4096
+    assert len(gateway.calls) == 3
+    assert all(call["kwargs"]["max_tokens"] == 4096 for call in gateway.calls)
 
 
 @pytest.mark.asyncio
