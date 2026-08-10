@@ -165,7 +165,12 @@ def _build_artifacts(session: Session, task_id: str = "t1"):
     return context, artifacts
 
 
-def _outline(language: str = "en") -> ReaderReportOutline:
+def _outline(
+    language: str = "en",
+    *,
+    required_claim_ids: list[str] | None = None,
+) -> ReaderReportOutline:
+    selected_claim_ids = list(required_claim_ids or [])
     return ReaderReportOutline(
         title="Reader-ready method assessment" if language == "en" else "面向读者的方法评估",
         audience_level="undergraduate_and_graduate",
@@ -185,7 +190,7 @@ def _outline(language: str = "en") -> ReaderReportOutline:
                 questions=[f"What matters in {key}?"],
                 concepts=["mechanism", "tradeoff", "uncertainty"],
                 allowed_artifact_types=list(ArtifactType),
-                required_claim_ids=[],
+                required_claim_ids=selected_claim_ids,
                 required_evidence_topics=[],
                 planned_examples=[],
                 forbidden_overclaims=[],
@@ -269,7 +274,18 @@ class FakeStages:
 
     async def plan_outline(self, context, artifact_summaries):
         self._called("outline")
-        return _outline(self.language)
+        usable_claim_ids = [
+            claim["id"]
+            for artifact in artifact_summaries
+            for claim in artifact.get("claims", [])
+            if claim.get("label") != "pending"
+            and claim.get("evidence_ids")
+            and claim.get("id")
+        ]
+        return _outline(
+            self.language,
+            required_claim_ids=usable_claim_ids[:1],
+        )
 
     async def write_section(self, outline, packet, *, revision=None):
         key = packet.section_key
@@ -1372,6 +1388,54 @@ async def test_outline_retry_prefers_targeted_repair_when_stage_supports_it(engi
     ]
     assert stages.call_counts["outline"] == 1
     assert stages.call_counts["outline_repair"] == 1
+
+
+@pytest.mark.asyncio
+async def test_outline_missing_claim_plan_uses_targeted_repair(engine):
+    class ClaimRepairStages(FakeStages):
+        def __init__(self):
+            super().__init__()
+            self.plan_attempts = 0
+            self.repair_issue_codes: list[list[str]] = []
+
+        async def plan_outline(self, context, artifact_summaries):
+            self._called("outline")
+            self.plan_attempts += 1
+            return _outline(required_claim_ids=[])
+
+        async def repair_outline(
+            self,
+            outline,
+            context,
+            artifact_summaries,
+            *,
+            blocking_issue_codes,
+            retry_feedback,
+        ):
+            self._called("outline_repair")
+            self.repair_issue_codes.append(list(blocking_issue_codes))
+            claim_id = next(
+                claim["id"]
+                for artifact in artifact_summaries
+                for claim in artifact.get("claims", [])
+                if claim.get("label") != "pending"
+                and claim.get("evidence_ids")
+                and claim.get("id")
+            )
+            repaired = outline.model_copy(deep=True)
+            for chapter in repaired.chapter_plans:
+                chapter.required_claim_ids = [claim_id]
+            return repaired
+
+    stages = ClaimRepairStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+
+    assert snapshot.reader_ready is True
+    assert stages.plan_attempts == 1
+    assert stages.call_counts["outline_repair"] == 1
+    assert stages.repair_issue_codes == [["CHAPTER_REQUIRED_CLAIM_MISSING"]]
 
 
 @pytest.mark.asyncio

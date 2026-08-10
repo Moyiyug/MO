@@ -145,6 +145,7 @@ def test_outline_prompt_declares_deterministic_finalization_constraints() -> Non
         "preserve an exact research-object identifier",
         "`required_claim_ids` may contain only claim IDs present",
         "use `[]` when no known claim ID is required",
+        "must contain at least one exact ID from those allowed artifacts",
         "must be supported by supplied evidence or artifacts",
         "explicitly repeat that topic in `evidence_gap_summary`",
         "Learning objectives must be unique",

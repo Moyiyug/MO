@@ -41,6 +41,7 @@ from ..models.report_v3 import (
     RevisionDirective,
 )
 from ..models.research_generation import sanitize_generation_error_summary
+from ..models.research_artifact import ArtifactType
 from .reader_report_prompts import (
     PromptRequest,
     ReaderReportPromptLoader,
@@ -186,11 +187,44 @@ def _safe_structured_retry_feedback(
     return []
 
 
+def _usable_claim_ids_by_artifact_type(
+    artifact_summaries: Any,
+) -> dict[ArtifactType, set[str]]:
+    result: dict[ArtifactType, set[str]] = {}
+    if not isinstance(artifact_summaries, list):
+        return result
+    for summary in artifact_summaries:
+        if not isinstance(summary, Mapping):
+            continue
+        try:
+            artifact_type = ArtifactType(summary.get("artifact_type"))
+        except (TypeError, ValueError):
+            continue
+        raw_claims = summary.get("claims")
+        if not isinstance(raw_claims, list):
+            continue
+        for claim in raw_claims:
+            if not isinstance(claim, Mapping):
+                continue
+            claim_id = claim.get("id")
+            evidence_ids = claim.get("evidence_ids")
+            if (
+                isinstance(claim_id, str)
+                and claim_id
+                and claim.get("label") != "pending"
+                and isinstance(evidence_ids, list)
+                and bool(evidence_ids)
+            ):
+                result.setdefault(artifact_type, set()).add(claim_id)
+    return result
+
+
 def _apply_outline_repair(
     outline: ReaderReportOutline,
     patch: ReaderReportOutlineRepair,
     *,
     blocking_issue_codes: list[str],
+    artifact_summaries: Any = None,
 ) -> ReaderReportOutline:
     """Apply only fields authorized by deterministic outline findings."""
 
@@ -206,6 +240,9 @@ def _apply_outline_repair(
 
     chapters = {chapter.section_key: chapter for chapter in repaired.chapter_plans}
     known_objectives = set(repaired.learning_objectives)
+    claim_ids_by_artifact_type = _usable_claim_ids_by_artifact_type(
+        artifact_summaries
+    )
     for chapter_patch in patch.chapter_repairs:
         chapter = chapters[chapter_patch.section_key]
         if chapter_patch.required_ideas is not None:
@@ -239,6 +276,30 @@ def _apply_outline_repair(
             for objective in chapter_patch.covered_learning_objectives:
                 if objective not in chapter.concepts:
                     chapter.concepts.append(objective)
+        if chapter_patch.required_claim_ids is not None:
+            if "CHAPTER_REQUIRED_CLAIM_MISSING" not in allowed:
+                raise ReaderReportStageError(
+                    "Reader-report outline repair changed a field not authorized by "
+                    "deterministic validation."
+                )
+            if chapter.required_claim_ids:
+                raise ReaderReportStageError(
+                    "Reader-report outline repair targeted a chapter that already "
+                    "selected required claims."
+                )
+            allowed_claim_ids: set[str] = set()
+            for artifact_type in chapter.allowed_artifact_types:
+                allowed_claim_ids.update(
+                    claim_ids_by_artifact_type.get(artifact_type, set())
+                )
+            if not set(chapter_patch.required_claim_ids) <= allowed_claim_ids:
+                raise ReaderReportStageError(
+                    "Reader-report outline repair selected a claim outside the "
+                    "chapter's allowed artifact claims."
+                )
+            chapter.required_claim_ids = list(
+                dict.fromkeys(chapter_patch.required_claim_ids)
+            )
     return repaired
 
 
@@ -855,6 +916,7 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
                 repaired,
                 patch,
                 blocking_issue_codes=[issue_code],
+                artifact_summaries=artifact_summaries,
             )
         return repaired.model_copy(deep=True)
 

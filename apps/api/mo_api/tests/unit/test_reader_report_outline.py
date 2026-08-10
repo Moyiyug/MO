@@ -391,6 +391,71 @@ def test_unknown_required_claim_id_is_rejected_against_explicit_artifact_set() -
     assert "REQUIRED_CLAIM_MISSING" in result.blocking_issue_codes
 
 
+def test_evidence_backed_claims_require_each_eligible_chapter_to_select_one() -> None:
+    outline = _outline()
+    for chapter in outline.chapter_plans:
+        chapter.allowed_artifact_types = [ArtifactType.RESEARCH_BRIEF]
+    evidence = EvidenceItem(
+        id="e1",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/docs",
+        quote_or_summary="The implementation exposes a bounded mechanism.",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _context(evidence_items=[evidence]),
+        artifacts=_artifacts_with_claim("claim-1", evidence_ids=["e1"]),
+    )
+
+    assert "CHAPTER_REQUIRED_CLAIM_MISSING" in result.blocking_issue_codes
+    assert any(
+        "conclusion" in item and "claim" in item.casefold()
+        for item in result.retry_feedback
+    )
+
+
+def test_no_usable_evidence_backed_claim_keeps_empty_chapter_selection_legal() -> None:
+    outline = _outline()
+    for chapter in outline.chapter_plans:
+        chapter.allowed_artifact_types = [ArtifactType.RESEARCH_BRIEF]
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _context(),
+        artifacts=_artifacts_with_claim("pending-claim"),
+    )
+
+    assert "CHAPTER_REQUIRED_CLAIM_MISSING" not in result.blocking_issue_codes
+
+
+def test_each_eligible_chapter_can_select_the_same_evidence_backed_claim() -> None:
+    outline = _outline()
+    for chapter in outline.chapter_plans:
+        chapter.allowed_artifact_types = [ArtifactType.RESEARCH_BRIEF]
+        chapter.required_claim_ids = ["claim-1"]
+    evidence = EvidenceItem(
+        id="e1",
+        task_id="task-1",
+        source_type=SourceType.REPO_FILE,
+        source_uri="repo://repo-a/docs",
+        quote_or_summary="The implementation exposes a bounded mechanism.",
+        strength=EvidenceStrength.STRONG,
+        created_at=NOW,
+    )
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _context(evidence_items=[evidence]),
+        artifacts=_artifacts_with_claim("claim-1", evidence_ids=["e1"]),
+    )
+
+    assert "CHAPTER_REQUIRED_CLAIM_MISSING" not in result.blocking_issue_codes
+
+
 def test_supported_evidence_topic_can_be_used_and_an_unmarked_topic_cannot() -> None:
     outline = _outline()
     outline.chapter_plans[1].required_evidence_topics = ["architecture", "unsupported topic"]

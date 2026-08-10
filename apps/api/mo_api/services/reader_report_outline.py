@@ -191,6 +191,40 @@ class ReaderReportOutlineFinalizer:
         elif required_claim_ids - known_claim_ids:
             codes.append("REQUIRED_CLAIM_MISSING")
 
+        current_evidence_ids = {
+            item.id
+            for item in context.evidence_items
+            if item.task_id == context.task.task_id
+        }
+        usable_claim_ids_by_artifact_type: dict[ArtifactType, set[str]] = {}
+        for artifact in artifact_values:
+            usable_claim_ids = {
+                claim.id
+                for claim in artifact.claims
+                if claim.id
+                and claim.label is not ClaimLabel.PENDING
+                and claim.evidence_ids
+                and set(claim.evidence_ids) <= current_evidence_ids
+            }
+            if usable_claim_ids:
+                usable_claim_ids_by_artifact_type.setdefault(
+                    artifact.artifact_type,
+                    set(),
+                ).update(usable_claim_ids)
+        chapters_missing_claims: list[str] = []
+        for chapter in chapters:
+            eligible_claim_ids: set[str] = set()
+            for artifact_type in chapter.allowed_artifact_types:
+                eligible_claim_ids.update(
+                    usable_claim_ids_by_artifact_type.get(artifact_type, set())
+                )
+            if eligible_claim_ids and not (
+                set(chapter.required_claim_ids) & eligible_claim_ids
+            ):
+                chapters_missing_claims.append(chapter.section_key)
+        if chapters_missing_claims:
+            codes.append("CHAPTER_REQUIRED_CLAIM_MISSING")
+
         topic_support_sets = self._topic_support_term_sets(context, artifact_values)
         if any(
             not self._topic_supported(topic, topic_support_sets)
@@ -213,6 +247,13 @@ class ReaderReportOutlineFinalizer:
                         f"categories: {', '.join(missing_groups)}. Add one "
                         "chapter-specific phrase for each missing category."
                     )
+        if chapters_missing_claims:
+            retry_feedback.append(
+                "Chapters missing an evidence-backed required claim from their "
+                "allowed artifacts: "
+                f"{', '.join(chapters_missing_claims)}. Select at least one exact "
+                "current claim ID for each named chapter."
+            )
         if codes:
             qualified_identifiers, fallback_identifiers = self._approved_identifiers(
                 context
@@ -422,5 +463,9 @@ class ReaderReportOutlineFinalizer:
                 "Provide the current research artifact set before validating required claim IDs."
             ),
             "REQUIRED_CLAIM_MISSING": "Reference only claim IDs in the current research artifacts.",
+            "CHAPTER_REQUIRED_CLAIM_MISSING": (
+                "Select at least one exact evidence-backed current claim ID for every "
+                "eligible chapter."
+            ),
             "EVIDENCE_TOPIC_UNSUPPORTED": "Support each factual topic with current artifacts or evidence, or mark it as an evidence gap.",
         }[code]

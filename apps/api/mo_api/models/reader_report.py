@@ -101,6 +101,11 @@ class ReaderReportOutlineChapterRepair(BaseModel):
     section_key: CanonicalSectionKey
     required_ideas: list[str] | None = Field(default=None, min_length=3, max_length=3)
     covered_learning_objectives: list[str] = Field(default_factory=list, max_length=3)
+    required_claim_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=3,
+    )
 
 
 class ReaderReportOutlineRepair(BaseModel):

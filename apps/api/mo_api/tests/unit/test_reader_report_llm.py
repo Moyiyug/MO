@@ -32,6 +32,7 @@ from mo_api.models.reader_report import (
     SectionEvidencePacket,
 )
 from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.reader_report_llm import (
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
@@ -372,6 +373,97 @@ async def test_outline_repair_rejects_unapproved_objective_insertion(
             [],
             blocking_issue_codes=["LEARNING_OBJECTIVE_UNCOVERED"],
             retry_feedback=[],
+        )
+
+
+@pytest.mark.asyncio
+async def test_outline_repair_adds_only_allowed_current_claim_ids(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    target = outline.chapter_plans[0]
+    target.allowed_artifact_types = [ArtifactType.RESEARCH_BRIEF]
+    patch = {
+        "central_question": None,
+        "chapter_repairs": [
+            {
+                "section_key": target.section_key,
+                "required_ideas": None,
+                "covered_learning_objectives": [],
+                "required_claim_ids": ["claim-a"],
+            }
+        ],
+    }
+    artifact_summaries = [
+        {
+            "artifact_type": ArtifactType.RESEARCH_BRIEF.value,
+            "claims": [
+                {
+                    "id": "claim-a",
+                    "label": "fact",
+                    "evidence_ids": ["e1"],
+                }
+            ],
+        }
+    ]
+
+    repaired = await ReaderReportOutlinePlanner(
+        gateway=AsyncFakeGateway(lambda *_: json.dumps(patch)),
+        prompt_loader=prompt_loader,
+    ).repair(
+        outline,
+        {},
+        artifact_summaries,
+        blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"],
+        retry_feedback=["Select one exact current claim for conclusion."],
+    )
+
+    assert repaired.chapter_plans[0].required_claim_ids == ["claim-a"]
+    assert all(
+        not chapter.required_claim_ids for chapter in repaired.chapter_plans[1:]
+    )
+
+
+@pytest.mark.asyncio
+async def test_outline_repair_rejects_claim_from_disallowed_artifact_type(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    outline.chapter_plans[0].allowed_artifact_types = [ArtifactType.RESEARCH_BRIEF]
+    patch = {
+        "central_question": None,
+        "chapter_repairs": [
+            {
+                "section_key": "conclusion",
+                "required_ideas": None,
+                "covered_learning_objectives": [],
+                "required_claim_ids": ["claim-other"],
+            }
+        ],
+    }
+    artifact_summaries = [
+        {
+            "artifact_type": ArtifactType.DECISION_MEMO.value,
+            "claims": [
+                {
+                    "id": "claim-other",
+                    "label": "fact",
+                    "evidence_ids": ["e2"],
+                }
+            ],
+        }
+    ]
+
+    with pytest.raises(ReaderReportStageError, match="allowed artifact"):
+        await ReaderReportOutlinePlanner(
+            gateway=AsyncFakeGateway(lambda *_: json.dumps(patch)),
+            prompt_loader=prompt_loader,
+        ).repair(
+            outline,
+            {},
+            artifact_summaries,
+            blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"],
+            retry_feedback=["Select one exact current claim for conclusion."],
         )
 
 
