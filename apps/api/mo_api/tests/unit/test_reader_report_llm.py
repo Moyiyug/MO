@@ -347,6 +347,50 @@ async def test_outline_repair_applies_only_server_authorized_fields(
 
 
 @pytest.mark.asyncio
+async def test_outline_repair_ignores_model_fields_outside_current_issue_code(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    target = outline.chapter_plans[0]
+    target.required_ideas = ["method comparison", "evidence uncertainty"]
+    original_claim_ids = list(target.required_claim_ids)
+    patch = {
+        "central_question": "An unauthorized replacement question",
+        "chapter_repairs": [
+            {
+                "section_key": target.section_key,
+                "required_ideas": [
+                    "retrieval mechanism",
+                    "method comparison",
+                    "evidence uncertainty",
+                ],
+                "covered_learning_objectives": [],
+                "required_claim_ids": ["model-added-claim"],
+            }
+        ],
+    }
+
+    repaired = await ReaderReportOutlinePlanner(
+        gateway=AsyncFakeGateway(lambda *_: json.dumps(patch)),
+        prompt_loader=prompt_loader,
+    ).repair(
+        outline,
+        {},
+        [],
+        blocking_issue_codes=["CHAPTER_REQUIRED_IDEA_MISSING"],
+        retry_feedback=["Repair only the missing idea group."],
+    )
+
+    assert repaired.central_question == outline.central_question
+    assert repaired.chapter_plans[0].required_ideas == [
+        "retrieval mechanism",
+        "method comparison",
+        "evidence uncertainty",
+    ]
+    assert repaired.chapter_plans[0].required_claim_ids == original_claim_ids
+
+
+@pytest.mark.asyncio
 async def test_outline_repair_rejects_unapproved_objective_insertion(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

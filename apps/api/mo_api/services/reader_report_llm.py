@@ -230,12 +230,10 @@ def _apply_outline_repair(
 
     allowed = set(blocking_issue_codes)
     repaired = outline.model_copy(deep=True)
-    if patch.central_question is not None:
-        if "RESEARCH_OBJECT_MISMATCH" not in allowed:
-            raise ReaderReportStageError(
-                "Reader-report outline repair changed a field not authorized by "
-                "deterministic validation."
-            )
+    if (
+        patch.central_question is not None
+        and "RESEARCH_OBJECT_MISMATCH" in allowed
+    ):
         repaired.central_question = patch.central_question.strip()
 
     chapters = {chapter.section_key: chapter for chapter in repaired.chapter_plans}
@@ -245,12 +243,10 @@ def _apply_outline_repair(
     )
     for chapter_patch in patch.chapter_repairs:
         chapter = chapters[chapter_patch.section_key]
-        if chapter_patch.required_ideas is not None:
-            if "CHAPTER_REQUIRED_IDEA_MISSING" not in allowed:
-                raise ReaderReportStageError(
-                    "Reader-report outline repair changed a field not authorized by "
-                    "deterministic validation."
-                )
+        if (
+            chapter_patch.required_ideas is not None
+            and "CHAPTER_REQUIRED_IDEA_MISSING" in allowed
+        ):
             if not ReaderReportOutlineFinalizer._missing_idea_groups(
                 chapter.required_ideas
             ):
@@ -259,12 +255,10 @@ def _apply_outline_repair(
                     "passed deterministic idea validation."
                 )
             chapter.required_ideas = list(chapter_patch.required_ideas)
-        if chapter_patch.covered_learning_objectives:
-            if "LEARNING_OBJECTIVE_UNCOVERED" not in allowed:
-                raise ReaderReportStageError(
-                    "Reader-report outline repair changed a field not authorized by "
-                    "deterministic validation."
-                )
+        if (
+            chapter_patch.covered_learning_objectives
+            and "LEARNING_OBJECTIVE_UNCOVERED" in allowed
+        ):
             if any(
                 objective not in known_objectives
                 for objective in chapter_patch.covered_learning_objectives
@@ -276,12 +270,10 @@ def _apply_outline_repair(
             for objective in chapter_patch.covered_learning_objectives:
                 if objective not in chapter.concepts:
                     chapter.concepts.append(objective)
-        if chapter_patch.required_claim_ids is not None:
-            if "CHAPTER_REQUIRED_CLAIM_MISSING" not in allowed:
-                raise ReaderReportStageError(
-                    "Reader-report outline repair changed a field not authorized by "
-                    "deterministic validation."
-                )
+        if (
+            chapter_patch.required_claim_ids is not None
+            and "CHAPTER_REQUIRED_CLAIM_MISSING" in allowed
+        ):
             if chapter.required_claim_ids:
                 raise ReaderReportStageError(
                     "Reader-report outline repair targeted a chapter that already "
