@@ -380,6 +380,11 @@ Deterministic checks must cover:
 - output language;
 - research question and normalized repo/paper research-object overlap;
 - every required claim ID exists in the current artifact set;
+- when the current artifacts contain evidence-backed non-pending claims, every chapter
+  selects at least one exact claim ID from an allowed artifact type; missing selections
+  produce `CHAPTER_REQUIRED_CLAIM_MISSING` and use a bounded targeted outline repair;
+- when no evidence-backed non-pending claim exists, empty selections remain valid and
+  the outline must preserve the `insufficient` conclusion path;
 - factual topics without a source are moved to `evidence_gap_summary` or rejected.
 
 Do not use word count as the sole depth metric.

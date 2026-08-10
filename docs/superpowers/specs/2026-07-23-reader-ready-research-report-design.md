@@ -174,6 +174,13 @@ Each `ReaderReportChapterPlan` contains:
 - forbidden overclaims;
 - target depth, expressed as required ideas rather than a word-count-only target.
 
+When the current artifact set contains at least one non-pending claim with evidence,
+every chapter plan must select at least one exact claim ID from an artifact type that
+the chapter allows. An empty selection is a blocking outline defect and is repaired by
+a bounded claim-selection patch whose IDs are checked server-side. When the artifact
+set contains no such claim, empty selections remain legal and the report follows the
+explicit `insufficient`/`无法下结论` path instead of inventing support.
+
 ### 6.3 Evidence packet
 
 `SectionEvidencePacket` is built deterministically from the approved outline, artifacts, and evidence:
@@ -213,6 +220,9 @@ Each `NarrativeClaimAnchor` contains:
 - `claim_id`;
 - `evidence_ids`;
 - claim label;
+
+`claim_id` is always a non-empty, current artifact claim identifier. Empty IDs are
+rejected at section-output validation before grounding review.
 - support relationship;
 - whether user review is required.
 
@@ -296,6 +306,8 @@ If the first pass is too shallow or invalid, the planner may be retried with exp
 The packet builder is pure and deterministic.
 
 - Evidence is selected by claim links, artifact ownership, source topics, and outline requirements.
+- When usable evidence-backed claims exist, every chapter packet contains at least one
+  support relationship derived from its server-validated `required_claim_ids`.
 - Duplicate evidence is collapsed.
 - Numeric data retains unit, sample, version, timestamp, and source context where available.
 - Weak, missing, conflicting, and run-log evidence are distinguished.
