@@ -299,7 +299,11 @@ class NarrativeAnchorBinding(BaseModel):
 class NarrativeSentenceBinding(BaseModel):
     location: NarrativeSentenceLocation
     kind: NarrativeSentenceKind
-    anchors: list[NarrativeAnchorBinding] = Field(min_length=1, max_length=2)
+    # Some providers occasionally preserve the sentence coordinate but omit its
+    # compact anchors. Accept that intermediate shape so the existing bounded
+    # anchor-repair stage can bind the frozen prose; the final draft validator
+    # still rejects any sentence that remains unanchored.
+    anchors: list[NarrativeAnchorBinding] = Field(default_factory=list, max_length=2)
 
 
 class NarrativeSectionGeneration(BaseModel):

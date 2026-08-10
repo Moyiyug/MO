@@ -649,6 +649,62 @@ async def test_section_writer_materializes_compact_sentence_bindings(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_repairs_empty_compact_binding_anchors(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    draft = _draft("conclusion")
+    payload = draft.model_dump(
+        mode="json",
+        exclude={"sentence_annotations", "claim_anchors"},
+    )
+    anchors_by_location: dict[str, list[NarrativeClaimAnchor]] = {}
+    for anchor in draft.claim_anchors:
+        assert anchor.location is not None
+        anchors_by_location.setdefault(anchor.location.model_dump_json(), []).append(
+            anchor
+        )
+    payload["sentence_bindings"] = [
+        {
+            "location": annotation.location.model_dump(mode="json"),
+            "kind": annotation.kind.value,
+            "anchors": [],
+        }
+        for annotation in draft.sentence_annotations
+    ]
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            return json.dumps(payload)
+        return json.dumps(
+            {
+                "claim_anchors": [
+                    anchor.model_dump(mode="json")
+                    for anchors in anchors_by_location.values()
+                    for anchor in anchors
+                ]
+            }
+        )
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert list(result.completed) == ["conclusion"]
+    assert len(gateway.calls) == 2
+    assert "section anchor repair" in gateway.calls[1]["messages"][0][
+        "content"
+    ].casefold()
+    assert all(
+        anchor.sentence_content_hash
+        for anchor in result.completed["conclusion"].claim_anchors
+    )
+
+
+@pytest.mark.asyncio
 async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

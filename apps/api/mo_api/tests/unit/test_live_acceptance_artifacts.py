@@ -355,7 +355,10 @@ def test_live_section_schema_failure_allows_only_structural_diagnostics(tmp_path
         snapshot_summary={
             "error": {"code": "SCHEMA_VALIDATION", "stage": "section_write"},
             "schema_validation_errors": [
-                {"location": ["claim_anchors"], "type": "too_short"}
+                {
+                    "location": ["sentence_bindings", 0, "anchors"],
+                    "type": "too_short",
+                }
             ],
         },
         report_before="",
@@ -365,7 +368,10 @@ def test_live_section_schema_failure_allows_only_structural_diagnostics(tmp_path
 
     summary = json.loads(paths["snapshot_summary"].read_text(encoding="utf-8"))
     assert summary["schema_validation_errors"] == [
-        {"location": ["claim_anchors"], "type": "too_short"}
+        {
+            "location": ["sentence_bindings", 0, "anchors"],
+            "type": "too_short",
+        }
     ]
 
 
