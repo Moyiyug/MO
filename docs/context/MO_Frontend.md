@@ -73,7 +73,7 @@ Canonical routes:
 - 行内展示标题、安全状态、更新时间及可用 activity metadata；
 - selected 行使用不规则钴蓝填充、白字和轻微横向位移；
 - hover/focus 绘制短连接线，不改变列宽；
-- loading 是线稿骨架，empty 引导新建会话；
+- loading 是单一、可访问的连接状态板，不伪装成多条持久会话；empty 引导新建会话；
 - error 区分配置缺失、服务不可达和 typed API error，统一使用安全可操作文案，不显示 URL 值、路径或堆栈。
 
 `/agent/new` 使用非对称标题、编号 prompt slices 与研究终端式 composer。提交后表现层收束为稳定对话工作台，不能丢失或重复首条消息。
@@ -140,3 +140,13 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - `AgentNewView`：`.mo-agent-entry-*` 非对称标题、`.mo-prompt-slice` 编号研究切片与 composer focus line。
 - 全局 reduced-motion 继续把动效压缩到近似静态；窄屏按功能优先降级，桌面端承担完整 B 强度构图。
 - M16-C 继续负责 A 强度 Research Task 工作台；M16-D 继续负责 `/welcome` WebGL/Canvas 与跨路由最终统一。
+
+## 10. M16-B 交互可靠性补强（2026-07-14）
+
+- 会话列表 loading 不再绘制 `C-01` 等假会话行；普通 API 请求具有 10 秒 transport timeout，超时进入可重试诊断，SSE 继续使用独立重连策略。
+- `/agent/new` 创建 conversation 后立即写入短生命周期 handoff、切换到对象路由，再以同一幂等键提交首条消息；持久 user message 按 `idempotency_key` 精确对账，失败重试不创建重复 conversation/message。
+- 创建 conversation 的等待阶段显示“正在创建会话”和旋转发送图标；进入 conversation 后，首条问题、提交/接收状态和首个 Assistant delta 前的处理状态都可见。
+- handoff 只保存在 Zustand 内存中，不持久化 Assistant/tool/approval/task 状态；TanStack Query、REST 与 SSE 仍是服务端数据真相源。
+- 对话阅读面使用最大 `52rem` 的居中正文列：用户消息为紧凑浅钴蓝消息块，Assistant 回复为无外层卡片的正文流，失败为列内紧凑提示；“编辑后再次发送”只恢复最近问题到草稿，不伪造服务端重试成功。
+- fresh 前端门禁：64 contract tests、28 个 Vitest files 中 278 tests 全部通过；TypeScript、ESLint 与 Vite 8.0.16 production build 退出码均为 0，build 转换 2787 modules。
+- 本轮已用隔离 SQLite、真实 FastAPI/Vite 和本地失败端点完成 Playwright 复验：空历史、创建中、对象路由跳转、handoff、持久消息单次对账、安全失败恢复、Assistant Markdown、移动端 drawer/overflow 与 reduced-motion 均通过；无 page/console error，390px viewport 的 document/body width 均为 390px，reduced-motion 下无限动画为 0。截图位于 `output/playwright/m16b-*.png`。经单独 R-004 批准的一次生产 `select_skill` live probe 已在无重试、无工具调用条件下返回目录内 `evidence-qa@1`；完整 live Agent tool/approval lane 未运行。

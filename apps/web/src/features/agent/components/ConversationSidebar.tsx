@@ -132,16 +132,16 @@ function ConversationRow({
   )
 }
 
-function ConversationSkeleton() {
+function ConversationIndexLoading() {
   return (
-    <div role="status" aria-label="正在加载会话" className="space-y-2 py-3">
-      <span className="sr-only">正在加载会话</span>
-      {Array.from({ length: 4 }, (_, index) => (
-        <div key={index} data-testid="conversation-skeleton" className="mo-conversation-skeleton">
-          <span>C-{String(index + 1).padStart(2, '0')}</span>
-          <i />
-        </div>
-      ))}
+    <div
+      role="status"
+      aria-label="正在连接会话服务"
+      className="mo-conversation-loading"
+    >
+      <span className="mo-conversation-loading-line" aria-hidden="true" />
+      <strong>正在连接会话服务</strong>
+      <p>读取已保存的研究会话…</p>
     </div>
   )
 }
@@ -187,7 +187,7 @@ export function ConversationSidebar() {
       </div>
 
       <div className="mo-conversation-scroll">
-        {conversations.isLoading ? <ConversationSkeleton /> : null}
+        {conversations.isLoading ? <ConversationIndexLoading /> : null}
         {errorPresentation ? (
           <div role="alert" className={`mo-connection-plate mo-connection-plate--${errorPresentation.kind}`}>
             <span className="mo-connection-code" aria-hidden="true">LINK / 00</span>

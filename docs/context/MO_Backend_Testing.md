@@ -236,6 +236,17 @@ exactly-once resume 与 event persistence，最多 2 次模型调用。生产 18
 contracts 与 8 个 HTTP/SSE operations 由本地真实 FastAPI/SQLite/Service 测试
 覆盖；live lane 只发送合成 fixture prompt/schema，不执行外部工具副作用。
 
+M16-B 交互可靠性补强实测（2026-07-14）：ModelGateway、生产 skill selection、
+Agent runtime、conversation service/API/SSE 聚焦套件为 `63 passed`；最终默认离线
+后端 suite 为 `551 passed, 3 skipped`。新增测试覆盖认证、无效请求、模型不存在、
+超时、上游不可用、配置缺失、畸形 provider response，以及未知 skill/version；断言
+持久化与 SSE/REST failure projection 不包含供应商原文、环境变量名、模型名或其他
+敏感细节。opt-in Agent live lane 已删除 `select_skill` 覆写，启用后会执行一次生产
+skill selection 和两次 tool-calling turn，共 3 次有界 ModelGateway 调用。本轮经
+R-004 批准的单次生产 `select_skill` probe 已真实返回目录内 `evidence-qa@1`，证明
+真实供应商的 reasoning + JSON selection 路径可用；完整 3-call tool/approval lane
+仍保持 skip，不能据此声称整条真实 Agent 工具链已验收。
+
 经用户明确批准后，可运行有界真实模型通道：
 
 ```powershell

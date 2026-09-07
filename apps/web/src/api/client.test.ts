@@ -11,8 +11,30 @@ describe('api client', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('fails a hanging request with a safe retryable timeout error', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'))
+          })
+        }),
+    )
+
+    const request = api('/api/conversations', undefined, undefined, 25)
+    const rejected = expect(request).rejects.toMatchObject({
+      errorCode: 'transport_timeout',
+      retryable: true,
+    })
+    await vi.advanceTimersByTimeAsync(25)
+
+    await rejected
   })
 
   it('returns undefined for a successful 204 response', async () => {

@@ -2,7 +2,12 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { Archive, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { conversationKeys, fetchConversationMessages, useConversation } from '@/api/conversations'
+import {
+  conversationKeys,
+  fetchConversationMessages,
+  useConversation,
+  useSubmitConversationMessage,
+} from '@/api/conversations'
 import { Button } from '@/components/ui/button'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import { MESSAGE_LIST_QUERY_CONSTRAINTS, type ConversationEvent } from '@/types/agent'
@@ -55,6 +60,7 @@ export interface AgentConversationViewProps { conversationId: string }
 
 export function AgentConversationView({ conversationId }: AgentConversationViewProps) {
   const conversation = useConversation(conversationId)
+  const submitMessage = useSubmitConversationMessage()
   const refetchConversation = conversation.refetch
   const stream = useConversationStream(conversationId)
   const detailEventSeq = conversation.data?.last_event_seq ?? 0
@@ -64,6 +70,12 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   >({})
   const closeContext = useAgentUiStore((state) => state.closeContext)
   const openContext = useAgentUiStore((state) => state.openContext)
+  const setDraft = useAgentUiStore((state) => state.setDraft)
+  const handoff = useAgentUiStore((state) => state.handoffs[conversationId])
+  const beginHandoff = useAgentUiStore((state) => state.beginHandoff)
+  const acceptHandoff = useAgentUiStore((state) => state.acceptHandoff)
+  const failHandoff = useAgentUiStore((state) => state.failHandoff)
+  const clearHandoff = useAgentUiStore((state) => state.clearHandoff)
   const initialMessageCursor = tailPageStart(conversation.data?.last_message_seq ?? 0)
   const messagePages = useInfiniteQuery({
     queryKey: [...conversationKeys.messages(conversationId), 'timeline', initialMessageCursor],
@@ -108,6 +120,17 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
       (left, right) => left.seq - right.seq || left.id.localeCompare(right.id),
     )
   }, [messagePages.data])
+  const handoffReconciled = Boolean(
+    handoff && messages.some(
+      (message) =>
+        message.role === 'user' &&
+        message.idempotency_key === handoff.idempotencyKey,
+    ),
+  )
+
+  useEffect(() => {
+    if (handoffReconciled) clearHandoff(conversationId)
+  }, [clearHandoff, conversationId, handoffReconciled])
   const evidenceTaskIds = useMemo(() => {
     const mapping: Record<string, string> = {}
     for (const message of messages) {
@@ -151,6 +174,9 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const toolCards = Object.entries(stream.toolEvents)
     .filter(([id]) => !persistedToolCallIds.has(id))
     .map(([id, event]) => genericToolCardFromEvent(id, event))
+  const latestUserMessage = [...messages]
+    .reverse()
+    .find((message) => message.role === 'user')
   const activeTurn = archived
     ? false
     : freshLifecycle
@@ -162,6 +188,33 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const failurePresentation = freshLifecycle?.phase === 'failed'
     ? stream.failure
     : conversation.data?.failure
+  const hasAssistantDraft = Object.values(stream.draftByTurn).some(
+    (content) => content.trim().length > 0,
+  )
+  const showProcessing =
+    activeTurn &&
+    !approval &&
+    !approvalRestoring &&
+    !hasAssistantDraft &&
+    toolCards.length === 0 &&
+    handoff?.status !== 'submitting'
+
+  const retryHandoff = async () => {
+    if (!handoff || handoff.status !== 'failed' || submitMessage.isPending) return
+    beginHandoff({ ...handoff, status: 'submitting' })
+    try {
+      await submitMessage.mutateAsync({
+        conversationId,
+        payload: {
+          content: handoff.content,
+          idempotency_key: handoff.idempotencyKey,
+        },
+      })
+      acceptHandoff(conversationId)
+    } catch {
+      failHandoff(conversationId)
+    }
+  }
 
   if (conversation.isLoading) {
     return <div className="flex h-full min-h-0 items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在恢复会话…</div>
@@ -200,17 +253,27 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
 
       <section className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label="会话内容">
         {turnFailed ? (
-          <div className="px-3 pt-4 sm:px-6"><AgentErrorCard error={failurePresentation ? {
-            code: failurePresentation.error_code,
-            message: failurePresentation.message,
-            resolution: failurePresentation.resolution,
-            retryable: failurePresentation.retryable,
-          } : {
-            code: 'AGENT_TURN_FAILED',
-            message: '本轮研究未能完成。',
-            resolution: '请刷新会话并查看当前审计状态；未知失败不会自动重试。',
-            retryable: false,
-          }} /></div>
+          <div className="mx-auto max-w-[52rem] px-3 pt-4 sm:px-6">
+            <AgentErrorCard
+              error={failurePresentation ? {
+                code: failurePresentation.error_code,
+                message: failurePresentation.message,
+                resolution: failurePresentation.resolution,
+                retryable: failurePresentation.retryable,
+              } : {
+                code: 'AGENT_TURN_FAILED',
+                message: '本轮研究未能完成。',
+                resolution: '请刷新会话并查看当前审计状态；未知失败不会自动重试。',
+                retryable: false,
+              }}
+              onRecover={
+                failurePresentation?.retryable && latestUserMessage
+                  ? () => setDraft(conversationId, latestUserMessage.content)
+                  : undefined
+              }
+              recoverLabel="编辑后再次发送"
+            />
+          </div>
         ) : null}
         {approvalRestoring ? (
           <p role="status" aria-label="正在恢复审批信息…" className="px-3 pt-4 text-sm text-[var(--mo-ink-muted)] sm:px-6">正在恢复审批信息…</p>
@@ -219,7 +282,29 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
         {toolCards.length > 0 ? <div className="space-y-3 px-3 pt-4 sm:px-6">{toolCards.map((tool) => <ToolCallCard key={tool.id} model={tool} />)}</div> : null}
         {messagePages.isLoading ? <p role="status" className="px-6 py-10">正在加载消息…</p> : null}
         {messagePages.isError ? <div role="alert" className="px-6 py-8"><p>消息暂时无法加载。</p><Button className="mt-3" type="button" size="sm" variant="outline" onClick={() => void messagePages.refetch()}>重试加载消息</Button></div> : null}
-        {!messagePages.isLoading && !messagePages.isError ? <MessageTimeline messages={messages} draftByTurn={stream.draftByTurn} /> : null}
+        {!messagePages.isLoading && !messagePages.isError ? (
+          <MessageTimeline
+            messages={messages}
+            draftByTurn={stream.draftByTurn}
+            handoff={handoffReconciled ? undefined : handoff}
+            onRetryHandoff={() => void retryHandoff()}
+            handoffRetrying={submitMessage.isPending}
+          />
+        ) : null}
+        {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
+          <div
+            role="status"
+            aria-label="Agent 正在处理请求"
+            className="mo-agent-processing"
+          >
+            <span className="mo-agent-processing-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>正在选择研究路径并准备回复</span>
+          </div>
+        ) : null}
 
         {messagePages.hasPreviousPage ? (
           <div className="flex justify-center px-4 pb-4">

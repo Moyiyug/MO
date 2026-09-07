@@ -452,6 +452,16 @@ npm.cmd run build
 - 合并前审查补强：typed resolution/next_action 再经过 `safeBusinessText`；窄屏保留 Agent/任务/设置全部全局入口；短屏 `/agent/new` 提供纵向滚动路径；sidebar 单独覆盖未配置且无 retry 的诊断状态。
 - QA 截图：`docs/superpowers/qa/m16-b-agent-atlas-desktop.png` 与 `m16-b-agent-atlas-mobile.png`。M16-C/D 仍为未完成状态。
 
+#### M16-B Agent 交互可靠性补强（2026-07-14）
+
+- 空会话 loading 已移除四条伪 conversation skeleton，改为单一可访问连接状态；普通 REST 请求有 10 秒安全 timeout 和可重试诊断，SSE 仍独立续传。
+- 首次发送在 conversation 创建后立即写入内存 handoff 并跳转对象路由，再使用同一幂等键提交消息；持久 user message 按 `idempotency_key` 精确替换 handoff，传输失败复用原 identity，不重复创建会话或消息。
+- 创建阶段、提交/接收阶段和首个 Assistant delta 前均有可见状态；对话 UI 收束为 `52rem` 居中阅读列、紧凑浅色 user message、无外层卡片的 Assistant 正文和列内 failure recovery，替换旧版全宽红色错误面板与深色横幅消息。
+- ModelGateway 新增安全失败分类和 `ModelCallError.code`；runtime 持久化具体安全码，模型配置缺失也会结束 turn；provider 文本、key、base URL、模型名和 stack 不进入事件或前端。生产 `select_skill` 现在校验返回值属于传入目录，opt-in live lane 不再覆写该路径。
+- fresh 前端门禁：64 contract tests + 278 Vitest tests，TypeScript、ESLint、Vite build 全绿，Vite 8.0.16 转换 2787 modules。后端 Agent focused suite `63 passed`；默认离线全量 `551 passed, 3 skipped`。
+- 本轮已用隔离 SQLite、真实 FastAPI/Vite、仅指向本机失败端点的 ModelGateway 配置和 Playwright 完成 desktop/mobile/reduced-motion 复验：空历史、创建中、即时路由、handoff、单次持久消息、安全 failure recovery 与 Assistant Markdown 全部通过；desktop 阅读列 832px、failure 784px、user message 382px，390px mobile 无横向溢出，reduced-motion 无限动画为 0，page/console errors 均为空。证据截图位于 `output/playwright/m16b-*.png`。经 R-004 批准的一次生产 `select_skill` live probe 在无重试、无工具调用条件下真实返回目录内 `evidence-qa@1`；完整 3-call live Agent tool/approval lane 仍未运行，不将单次 selection 扩大解释为整链验收。
+- 范围边界不变：M16-C Research Task workspace 与 M16-D `/welcome`/最终统一仍为 pending。
+
 ## 3. 依赖关系图
 
 ```text

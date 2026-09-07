@@ -1,4 +1,4 @@
-import { SendHorizontal } from 'lucide-react'
+import { LoaderCircle, SendHorizontal } from 'lucide-react'
 import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -40,6 +40,9 @@ export function AgentComposer({
   const draft = useAgentUiStore((state) => state.drafts[draftKey] ?? '')
   const setDraft = useAgentUiStore((state) => state.setDraft)
   const clearDraft = useAgentUiStore((state) => state.clearDraft)
+  const beginHandoff = useAgentUiStore((state) => state.beginHandoff)
+  const acceptHandoff = useAgentUiStore((state) => state.acceptHandoff)
+  const failHandoff = useAgentUiStore((state) => state.failHandoff)
   const submittingRef = useRef(false)
   const pendingSubmissionRef = useRef<PendingSubmission | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -68,18 +71,31 @@ export function AgentComposer({
           }
     pendingSubmissionRef.current = submission
 
+    let targetConversationId = conversationId ?? submission.targetConversationId
     try {
-      const targetConversationId =
-        conversationId ?? submission.targetConversationId ??
-        (
+      if (!targetConversationId) {
+        targetConversationId = (
           await createConversation.mutateAsync({
             title: content.slice(0, 48),
           })
         ).id
+      }
       const targetedSubmission = { ...submission, targetConversationId }
       pendingSubmissionRef.current = targetedSubmission
 
-      const accepted = await submitMessage.mutateAsync({
+      if (!conversationId) {
+        beginHandoff({
+          conversationId: targetConversationId,
+          content,
+          idempotencyKey: targetedSubmission.idempotencyKey,
+          status: 'submitting',
+        })
+        navigate(routePaths.agent.conversation(targetConversationId), {
+          replace: true,
+        })
+      }
+
+      await submitMessage.mutateAsync({
         conversationId: targetConversationId,
         payload: {
           content,
@@ -95,11 +111,12 @@ export function AgentComposer({
       }
       pendingSubmissionRef.current = null
       if (!conversationId) {
-        navigate(routePaths.agent.conversation(accepted.conversation_id), {
-          replace: true,
-        })
+        acceptHandoff(targetConversationId)
       }
     } catch {
+      if (!conversationId && targetConversationId) {
+        failHandoff(targetConversationId)
+      }
       setSubmitFailed(true)
     } finally {
       submittingRef.current = false
@@ -148,10 +165,22 @@ export function AgentComposer({
           disabled={disabled || !draft.trim()}
           className="shrink-0"
         >
-          <SendHorizontal aria-hidden="true" />
+          {isSubmitting ? (
+            <LoaderCircle aria-hidden="true" className="animate-spin" />
+          ) : (
+            <SendHorizontal aria-hidden="true" />
+          )}
         </Button>
       </div>
       <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--mo-ink-muted)]">
+        {isSubmitting ? (
+          <span
+            role="status"
+            aria-label={conversationId ? '正在发送消息' : '正在创建会话'}
+          >
+            {conversationId ? '正在发送消息…' : '正在创建会话…'}
+          </span>
+        ) : null}
         <span>Enter 发送 · Shift + Enter 换行</span>
         {activeTurn ? <span role="status">Agent 正在回复，请稍候。</span> : null}
         {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}

@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from ..adapters.model_gateway.gateway import ModelCallError
+from ..adapters.model_gateway.profiles import ModelConfigError
 from ..models.agent import (
     AgentToolError,
     ConversationEventType,
@@ -241,8 +242,10 @@ class AgentTurnRuntime:
                         task_id=result.task_id,
                         evidence_ids=result.evidence_ids,
                     )
-        except ModelCallError:
-            return self._fail(turn_id, "MODEL_CALL_FAILED")
+        except ModelCallError as exc:
+            return self._fail(turn_id, exc.code)
+        except ModelConfigError:
+            return self._fail(turn_id, "MODEL_CONFIG_INVALID")
         except LookupError:
             return self._fail(turn_id, "SKILL_NOT_FOUND")
 

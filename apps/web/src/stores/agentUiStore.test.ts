@@ -6,6 +6,7 @@ describe('agentUiStore', () => {
   beforeEach(() => {
     useAgentUiStore.setState({
       drafts: {},
+      handoffs: {},
       sidebarOpen: false,
       contextDrawer: null,
     })
@@ -42,5 +43,47 @@ describe('agentUiStore', () => {
 
     closeContext()
     expect(useAgentUiStore.getState().contextDrawer).toBeNull()
+  })
+
+  it('tracks a first-message handoff only for its conversation', () => {
+    const { beginHandoff, acceptHandoff, failHandoff, clearHandoff } =
+      useAgentUiStore.getState()
+
+    beginHandoff({
+      conversationId: 'conversation-1',
+      content: 'Compare the evidence',
+      idempotencyKey: 'message:key-1',
+      status: 'submitting',
+    })
+    beginHandoff({
+      conversationId: 'conversation-2',
+      content: 'Design an experiment',
+      idempotencyKey: 'message:key-2',
+      status: 'submitting',
+    })
+
+    acceptHandoff('conversation-1')
+    failHandoff('conversation-2')
+
+    expect(useAgentUiStore.getState().handoffs).toMatchObject({
+      'conversation-1': { status: 'accepted' },
+      'conversation-2': { status: 'failed' },
+    })
+
+    clearHandoff('conversation-1')
+    expect(useAgentUiStore.getState().handoffs['conversation-1']).toBeUndefined()
+    expect(useAgentUiStore.getState().handoffs['conversation-2']).toMatchObject({
+      status: 'failed',
+    })
+  })
+
+  it('ignores handoff updates for an unknown conversation', () => {
+    const { acceptHandoff, failHandoff, clearHandoff } = useAgentUiStore.getState()
+
+    acceptHandoff('missing')
+    failHandoff('missing')
+    clearHandoff('missing')
+
+    expect(useAgentUiStore.getState().handoffs).toEqual({})
   })
 })

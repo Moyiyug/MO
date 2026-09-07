@@ -57,6 +57,23 @@ class MockEventSource {
   }
 }
 
+function pathAndSearch(value: string | URL | Request): string {
+  const url = new URL(String(value), 'http://mo.test')
+  return `${url.pathname}${url.search}`
+}
+
+function expectFetchPathAt(index: number, expected: string) {
+  const calls = vi.mocked(fetch).mock.calls
+  const call = index < 0 ? calls.at(index) : calls[index]
+  expect(pathAndSearch(call?.[0] as string)).toBe(expected)
+  expect(call?.[1]).toEqual(
+    expect.objectContaining({
+      headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
+    }),
+  )
+}
+
 function event(
   seq: number,
   eventType: ConversationEvent['event_type'],
@@ -138,7 +155,7 @@ describe('subscribeConversationEvents', () => {
       onEvent: vi.fn(),
     })
 
-    expect(MockEventSource.instances[0]?.url).toBe(
+    expect(pathAndSearch(MockEventSource.instances[0]?.url ?? '')).toBe(
       '/api/conversations/conversation%20%2F%3F%23/events?since=17',
     )
 
@@ -341,10 +358,9 @@ describe('useConversationStream', () => {
     await flushPromises()
 
     const maxLimit = MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
+    expectFetchPathAt(
+      0,
       `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=200`,
-      { headers: { 'Content-Type': 'application/json' } },
     )
     expect(result.current.draftByTurn['turn-final']).toBeUndefined()
     const timeline = queryClient.getQueryData<{
@@ -397,9 +413,9 @@ describe('useConversationStream', () => {
     })
     await flushPromises()
 
-    expect(fetch).toHaveBeenCalledWith(
+    expectFetchPathAt(
+      0,
       `/api/conversations/conversation%20%2F%3F%23/messages?limit=${MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max}`,
-      { headers: { 'Content-Type': 'application/json' } },
     )
     expect(result.current.draftByTurn['turn-gap']).toBeUndefined()
   })
@@ -439,9 +455,9 @@ describe('useConversationStream', () => {
     await flushPromises()
 
     expect(fetch).toHaveBeenCalledTimes(50)
-    expect(fetch).toHaveBeenLastCalledWith(
+    expectFetchPathAt(
+      -1,
       `/api/conversations/conversation%20%2F%3F%23/messages?limit=${MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max}&cursor=9800`,
-      { headers: { 'Content-Type': 'application/json' } },
     )
     expect(result.current.draftByTurn['turn-beyond-limit']).toBe('bounded draft')
   })
@@ -515,9 +531,9 @@ describe('useConversationStream', () => {
     })
     await flushPromises()
 
-    expect(fetch).toHaveBeenCalledWith(
+    expectFetchPathAt(
+      0,
       `/api/conversations/conversation%20%2F%3F%23/messages?limit=${MESSAGE_LIST_QUERY_CONSTRAINTS.limit.max}`,
-      { headers: { 'Content-Type': 'application/json' } },
     )
     expect(result.current.draftByTurn['turn-1']).toBeUndefined()
   })

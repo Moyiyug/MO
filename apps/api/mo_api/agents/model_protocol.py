@@ -75,11 +75,23 @@ class GatewayAgentModelClient:
         )
         try:
             parsed = json.loads(content)
-            return str(parsed["skill_id"]), str(parsed["skill_version"])
+            skill_id = parsed["skill_id"]
+            skill_version = parsed["skill_version"]
+            if not isinstance(skill_id, str) or not isinstance(skill_version, str):
+                raise TypeError("skill selection fields must be strings")
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             raise ModelCallError(
-                "model returned an invalid skill selection; ask the user to clarify"
+                "model returned an invalid skill selection; ask the user to clarify",
+                code="MODEL_RESPONSE_INVALID",
             ) from None
+        if (skill_id, skill_version) not in {
+            (skill.id, skill.version) for skill in skills
+        }:
+            raise ModelCallError(
+                "model returned an unknown skill selection; ask the user to clarify",
+                code="MODEL_RESPONSE_INVALID",
+            ) from None
+        return skill_id, skill_version
 
     async def complete(
         self,

@@ -1,5 +1,7 @@
 const BASE = import.meta.env.VITE_API_BASE_URL as string | undefined
 
+export const DEFAULT_API_TIMEOUT_MS = 10_000
+
 if (!BASE) {
   console.warn(
     'VITE_API_BASE_URL is not set; API calls may fail. Set it in apps/web/.env',
@@ -82,26 +84,55 @@ export async function api<T>(
   path: string,
   init?: RequestInit,
   expectedStatus?: number,
+  timeoutMs = DEFAULT_API_TIMEOUT_MS,
 ): Promise<T> {
-  const url = `${BASE ?? ''}${path}`
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-    ...init,
-  })
-  if (!res.ok) {
-    throw await toMOError(res)
+  const timeoutController = new AbortController()
+  const callerSignal = init?.signal
+  let didTimeout = false
+  const timeoutId = globalThis.setTimeout(() => {
+    didTimeout = true
+    timeoutController.abort()
+  }, timeoutMs)
+  const abortFromCaller = () => timeoutController.abort(callerSignal?.reason)
+
+  if (callerSignal?.aborted) {
+    abortFromCaller()
+  } else {
+    callerSignal?.addEventListener('abort', abortFromCaller, { once: true })
   }
-  if (expectedStatus !== undefined && res.status !== expectedStatus) {
-    throw new MOError(
-      res.status,
-      'unexpected_status',
-      `Expected status ${expectedStatus} but received ${res.status}`,
-    )
+
+  try {
+    const res = await fetch(`${BASE ?? ''}${path}`, {
+      headers: { 'Content-Type': 'application/json', ...init?.headers },
+      ...init,
+      signal: timeoutController.signal,
+    })
+    if (!res.ok) {
+      throw await toMOError(res)
+    }
+    if (expectedStatus !== undefined && res.status !== expectedStatus) {
+      throw new MOError(
+        res.status,
+        'unexpected_status',
+        `Expected status ${expectedStatus} but received ${res.status}`,
+      )
+    }
+    if (res.status === 204) {
+      return undefined as T
+    }
+    return res.json() as Promise<T>
+  } catch (error) {
+    if (didTimeout) {
+      throw new MOError(0, 'transport_timeout', 'Agent service timed out', {
+        resolution: 'Retry after confirming the Agent service is running',
+        retryable: true,
+      })
+    }
+    throw error
+  } finally {
+    globalThis.clearTimeout(timeoutId)
+    callerSignal?.removeEventListener('abort', abortFromCaller)
   }
-  if (res.status === 204) {
-    return undefined as T
-  }
-  return res.json() as Promise<T>
 }
 
 export function getApiBaseUrl(): string {

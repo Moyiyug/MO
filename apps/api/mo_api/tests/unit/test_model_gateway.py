@@ -445,9 +445,76 @@ async def test_complete_no_retry_on_auth_error(
 
     gw = ModelGateway(store)
     gw.max_retries = 2
-    with pytest.raises(ModelCallError):
+    with pytest.raises(ModelCallError) as caught:
         await gw.complete(profile, [{"role": "user", "content": "hi"}])
+    assert caught.value.code == "MODEL_AUTH_FAILED"
     assert call_count == 1  # 仅一次，无重试
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_error", "expected_code"),
+    [
+        ("bad_request", "MODEL_REQUEST_INVALID"),
+        ("not_found", "MODEL_NOT_FOUND"),
+        ("timeout", "MODEL_TIMEOUT"),
+        ("unavailable", "MODEL_UPSTREAM_UNAVAILABLE"),
+    ],
+)
+async def test_complete_classifies_provider_failures_safely(
+    gateway: ModelGateway,
+    store: ProfileStore,
+    monkeypatch,
+    provider_error: str,
+    expected_code: str,
+) -> None:
+    from litellm import exceptions as litellm_exc
+
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    errors = {
+        "bad_request": litellm_exc.BadRequestError(
+            message="secret request body",
+            model="private-model",
+            llm_provider="deepseek",
+        ),
+        "not_found": litellm_exc.NotFoundError(
+            message="secret model name",
+            model="private-model",
+            llm_provider="deepseek",
+        ),
+        "timeout": litellm_exc.Timeout(
+            message="secret upstream host",
+            model="private-model",
+            llm_provider="deepseek",
+        ),
+        "unavailable": litellm_exc.ServiceUnavailableError(
+            message="secret provider response",
+            model="private-model",
+            llm_provider="deepseek",
+        ),
+    }
+
+    def fail(*args, **kwargs):
+        raise errors[provider_error]
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"completion": staticmethod(fail)})()),
+    )
+
+    with pytest.raises(ModelCallError) as caught:
+        await gateway.complete(
+            profile,
+            [{"role": "user", "content": "hi"}],
+            retry_ambiguous=False,
+        )
+
+    assert caught.value.code == expected_code
+    assert "secret" not in str(caught.value)
+    assert "private-model" not in str(caught.value)
 
 
 @pytest.mark.asyncio
@@ -565,7 +632,7 @@ async def test_complete_with_tools_rejects_invalid_provider_arguments(
         staticmethod(lambda: type("L", (), {"completion": lambda *a, **k: response})()),
     )
 
-    with pytest.raises(ModelCallError, match="invalid tool arguments"):
+    with pytest.raises(ModelCallError, match="invalid tool arguments") as caught:
         await gateway.complete_with_tools(
             profile,
             [{"role": "user", "content": "show task"}],
@@ -577,6 +644,69 @@ async def test_complete_with_tools_rejects_invalid_provider_arguments(
                 )
             ],
         )
+
+    assert caught.value.code == "MODEL_RESPONSE_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_complete_rejects_malformed_provider_response(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"completion": staticmethod(lambda *args, **kwargs: object())},
+            )()
+        ),
+    )
+
+    with pytest.raises(ModelCallError) as caught:
+        await gateway.complete(
+            profile,
+            [{"role": "user", "content": "hi"}],
+            retry_ambiguous=False,
+        )
+
+    assert caught.value.code == "MODEL_RESPONSE_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_complete_with_tools_rejects_malformed_provider_response(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"completion": staticmethod(lambda *args, **kwargs: object())},
+            )()
+        ),
+    )
+
+    with pytest.raises(ModelCallError) as caught:
+        await gateway.complete_with_tools(
+            profile,
+            [{"role": "user", "content": "hi"}],
+            tools=[],
+            retry_ambiguous=False,
+        )
+
+    assert caught.value.code == "MODEL_RESPONSE_INVALID"
 
 
 @pytest.fixture

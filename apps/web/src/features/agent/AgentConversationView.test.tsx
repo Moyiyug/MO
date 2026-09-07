@@ -8,6 +8,7 @@ import {
   fetchConversationMessages,
   useConversation,
   useDecideConversationApproval,
+  useSubmitConversationMessage,
 } from '@/api/conversations'
 import { useConversationStream } from '@/features/agent/stream/useConversationStream'
 import { useAgentUiStore } from '@/stores/agentUiStore'
@@ -22,6 +23,7 @@ vi.mock('@/api/conversations', async (importOriginal) => {
     fetchConversationMessages: vi.fn(),
     useConversation: vi.fn(),
     useDecideConversationApproval: vi.fn(),
+    useSubmitConversationMessage: vi.fn(),
   }
 })
 
@@ -94,13 +96,21 @@ function renderView() {
 
 describe('AgentConversationView', () => {
   beforeEach(() => {
-    useAgentUiStore.setState({ drafts: {}, contextDrawer: null, sidebarOpen: false })
+    useAgentUiStore.setState({
+      drafts: {},
+      handoffs: {},
+      contextDrawer: null,
+      sidebarOpen: false,
+    })
     vi.mocked(useConversation).mockReturnValue({
       data: conversation, isLoading: false, isError: false, error: null, refetch: vi.fn(),
     } as never)
     vi.mocked(fetchConversationMessages).mockResolvedValue({ items: messages, next_cursor: null })
     vi.mocked(useConversationStream).mockReturnValue(emptyStream)
     vi.mocked(useDecideConversationApproval).mockReturnValue({
+      mutateAsync: vi.fn(), isPending: false,
+    } as never)
+    vi.mocked(useSubmitConversationMessage).mockReturnValue({
       mutateAsync: vi.fn(), isPending: false,
     } as never)
   })
@@ -122,6 +132,104 @@ describe('AgentConversationView', () => {
       'href', '/tasks/task%2F1/evidence#evidence-evidence%2F1',
     )
     expect(document.body).not.toHaveTextContent('workflow graph')
+  })
+
+  it('shows the first question and submission status immediately after navigation', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'idle', last_message_seq: 0, last_event_seq: 0 },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(fetchConversationMessages).mockResolvedValue({ items: [], next_cursor: null })
+    useAgentUiStore.getState().beginHandoff({
+      conversationId: conversation.id,
+      content: '先比较证据链完整性',
+      idempotencyKey: 'message:handoff-1',
+      status: 'submitting',
+    })
+
+    renderView()
+
+    expect(await screen.findByText('先比较证据链完整性')).toBeInTheDocument()
+    expect(
+      screen.getByRole('status', { name: '正在提交研究请求' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows visible processing feedback before the first assistant delta arrives', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: {
+        ...conversation,
+        status: 'responding',
+        active_turn_id: 'turn-processing',
+        last_message_seq: 1,
+      },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(fetchConversationMessages).mockResolvedValue({
+      items: [messages[0]],
+      next_cursor: null,
+    })
+
+    renderView()
+
+    expect(
+      await screen.findByRole('status', { name: 'Agent 正在处理请求' }),
+    ).toBeInTheDocument()
+  })
+
+  it('removes a reconciled handoff without duplicating the persisted user message', async () => {
+    useAgentUiStore.getState().beginHandoff({
+      conversationId: conversation.id,
+      content: '比较两个 Agent 框架',
+      idempotencyKey: 'key-1',
+      status: 'accepted',
+    })
+
+    renderView()
+
+    expect(await screen.findAllByText('比较两个 Agent 框架')).toHaveLength(1)
+    await waitFor(() => {
+      expect(useAgentUiStore.getState().handoffs[conversation.id]).toBeUndefined()
+    })
+  })
+
+  it('retries a failed handoff with the same message identity', async () => {
+    const user = userEvent.setup()
+    const mutateAsync = vi.fn().mockResolvedValue({
+      conversation_id: conversation.id,
+      message_id: 'message-retried',
+      turn_id: 'turn-retried',
+      status: 'accepted',
+    })
+    vi.mocked(useSubmitConversationMessage).mockReturnValue({
+      mutateAsync,
+      isPending: false,
+    } as never)
+    vi.mocked(useConversation).mockReturnValue({
+      data: { ...conversation, status: 'idle', last_message_seq: 0, last_event_seq: 0 },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    vi.mocked(fetchConversationMessages).mockResolvedValue({ items: [], next_cursor: null })
+    useAgentUiStore.getState().beginHandoff({
+      conversationId: conversation.id,
+      content: '重试这个研究问题',
+      idempotencyKey: 'message:handoff-retry',
+      status: 'failed',
+    })
+
+    renderView()
+    await user.click(await screen.findByRole('button', { name: '重新提交研究请求' }))
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      conversationId: conversation.id,
+      payload: {
+        content: '重试这个研究问题',
+        idempotency_key: 'message:handoff-retry',
+      },
+    })
+    await waitFor(() => {
+      expect(useAgentUiStore.getState().handoffs[conversation.id]?.status).toBe('accepted')
+    })
   })
 
   it('renders a real waiting payload as an actionable approval without inventing risk', async () => {
@@ -604,5 +712,29 @@ describe('AgentConversationView', () => {
     expect(await screen.findByText('无法确认上一次工具操作是否已经产生副作用。')).toBeInTheDocument()
     expect(screen.getByText(/人工确认前不要直接重试/)).toBeInTheDocument()
     expect(screen.queryByText('可以重试')).not.toBeInTheDocument()
+  })
+
+  it('restores the latest question for an explicit retryable model failure', async () => {
+    const user = userEvent.setup()
+    vi.mocked(useConversation).mockReturnValue({
+      data: {
+        ...conversation,
+        status: 'failed',
+        failure: {
+          turn_id: 'turn-2', error_code: 'MODEL_CALL_FAILED',
+          message: '模型暂时未能完成本轮处理。',
+          resolution: '请稍后重新提交本轮请求。',
+          retryable: true,
+        },
+      },
+      isLoading: false, isError: false, error: null, refetch: vi.fn(),
+    } as never)
+    renderView()
+
+    await user.click(await screen.findByRole('button', { name: '编辑后再次发送' }))
+
+    expect(screen.getByRole('textbox', { name: '发送给 Agent' })).toHaveValue(
+      '比较两个 Agent 框架',
+    )
   })
 })
