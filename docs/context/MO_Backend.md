@@ -2,7 +2,7 @@
 
 > 本文件描述当前后端实现形态与后续改动规范。它必须与 `MO_PRD.md`、`MO_Tech.md` 保持一致；改后端前必须先读这三份文档。
 
-文中标为“当前”的内容描述已落地基线；M13 durable workflow、M14 ResearchArtifact/Report V3 与 M15 Agent runtime 已完成。M16 前端双工作台仍是后续目标，禁止提前描述为已完成。
+文中标为“当前”的内容描述已落地基线；M13 durable workflow、M14 ResearchArtifact/Report V3 与 M15 Agent runtime 已完成。M16-A 路由基础与 M16-B Agent workspace 已完成，M16-C Research Task workspace 与 M16-D 最终统一仍是后续目标；禁止把整个 M16 提前描述为已完成。
 
 ## 0. Context Check
 
@@ -267,6 +267,8 @@ approval 并进入 `waiting_user`，批准后以 tool-call CAS 领取执行权�
 重复副作用；拒绝则记录 typed tool error 后继续 turn。模型由 ModelGateway 按
 `reasoning/json_mode/tool_calling/long_context` 能力选择，Agent 层不声明 provider、
 profile、model name、base URL 或 key。
+
+M16-B 交互可靠性补强（2026-07-14）：ModelGateway 只按异常类型生成稳定安全码，不读取或持久化供应商异常文本。`MODEL_CONFIG_INVALID`、`MODEL_AUTH_FAILED`、`MODEL_REQUEST_INVALID`、`MODEL_NOT_FOUND` 为不可自动重试类别；`MODEL_TIMEOUT`、`MODEL_UPSTREAM_UNAVAILABLE` 与通用瞬态失败沿用有界重试；畸形文本、tool call 或 skill selection 返回 `MODEL_RESPONSE_INVALID`。日志只记录安全码、attempt 与 profile ID。`AgentTurnRuntime` 持久化安全码并生成白名单 failure presentation；配置缺失不再让 turn 留在 `running`。`GatewayAgentModelClient.select_skill` 必须校验模型返回的 skill/version 确实存在于本次目录，live integration lane 不得覆写该生产选择路径。经 R-004 批准的单次生产 selection probe 已在无重试、无 tool 条件下返回目录内 `evidence-qa@1`；完整 live tool/approval lane 仍需独立验收。
 
 ### 6.3 M14 研究产物与报告服务（已完成）
 

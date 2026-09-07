@@ -1,8 +1,10 @@
-import { Bot, UserRound } from 'lucide-react'
+import { Bot, RotateCcw, UserRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
+import { Button } from '@/components/ui/button'
+import type { AgentMessageHandoff } from '@/stores/agentUiStore'
 import type { ConversationMessage } from '@/types/agent'
 
 import {
@@ -23,6 +25,56 @@ export interface MessageTimelineProps {
   messages: ConversationMessage[]
   draftByTurn?: Record<string, string>
   toolCardsById?: Record<string, ToolCardModel>
+  handoff?: AgentMessageHandoff
+  onRetryHandoff?: () => void
+  handoffRetrying?: boolean
+}
+
+function HandoffMessage({
+  handoff,
+  onRetry,
+  retrying,
+}: {
+  handoff: AgentMessageHandoff
+  onRetry?: () => void
+  retrying?: boolean
+}) {
+  const statusCopy = handoff.status === 'submitting'
+    ? '正在提交研究请求'
+    : handoff.status === 'accepted'
+      ? '请求已接收，正在启动 Agent'
+      : '研究请求未能提交'
+
+  return (
+    <div className="mo-agent-message-user mo-agent-message-handoff">
+      <div className="mo-agent-message-user-meta">
+        <UserRound aria-hidden="true" className="size-3.5" />
+        你
+      </div>
+      <p className="whitespace-pre-wrap break-words">{handoff.content}</p>
+      <p
+        role={handoff.status === 'failed' ? 'alert' : 'status'}
+        aria-label={statusCopy}
+        className="mt-2 text-xs text-blue-700"
+      >
+        {statusCopy}
+      </p>
+      {handoff.status === 'failed' && onRetry ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="mt-3 border-blue-200 bg-white/70 text-blue-800 hover:bg-blue-100 hover:text-blue-950"
+          disabled={retrying}
+          onClick={onRetry}
+          aria-label="重新提交研究请求"
+        >
+          <RotateCcw aria-hidden="true" />
+          {retrying ? '正在重新提交…' : '重新提交'}
+        </Button>
+      ) : null}
+    </div>
+  )
 }
 
 function buildTimeline(
@@ -124,8 +176,8 @@ function MessageCard({
 
   if (message.role === 'user') {
     return (
-      <div className="ml-auto min-w-0 max-w-[92%] rounded-l-xl rounded-br-xl bg-slate-900 px-4 py-3 text-sm text-white sm:max-w-[78%]">
-        <div className="mb-1.5 flex items-center gap-1.5 text-xs text-slate-300">
+      <div className="mo-agent-message-user">
+        <div className="mo-agent-message-user-meta">
           <UserRound aria-hidden="true" className="size-3.5" />
           你
         </div>
@@ -135,8 +187,8 @@ function MessageCard({
   }
 
   return (
-    <div className="min-w-0 max-w-full rounded-r-xl rounded-bl-xl border border-[var(--mo-line)] bg-white/80 px-4 py-3 shadow-sm sm:max-w-[88%]">
-      <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-blue-800">
+    <div className="mo-agent-message-assistant">
+      <div className="mo-agent-message-assistant-meta">
         <Bot aria-hidden="true" className="size-3.5" />
         MO Agent
       </div>
@@ -156,10 +208,13 @@ export function MessageTimeline({
   messages,
   draftByTurn = {},
   toolCardsById = {},
+  handoff,
+  onRetryHandoff,
+  handoffRetrying = false,
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
 
-  if (items.length === 0) {
+  if (items.length === 0 && !handoff) {
     return (
       <div className="px-4 py-12 text-center text-sm text-[var(--mo-ink-muted)]">
         从一个研究问题开始，Agent 会在需要调用能力或审批时明确说明。
@@ -168,7 +223,16 @@ export function MessageTimeline({
   }
 
   return (
-    <ol aria-label="Agent 消息记录" className="min-w-0 space-y-4 px-3 py-5 sm:px-6">
+    <ol aria-label="Agent 消息记录" className="mo-agent-thread">
+      {handoff ? (
+        <li key={`handoff:${handoff.idempotencyKey}`} className="min-w-0">
+          <HandoffMessage
+            handoff={handoff}
+            onRetry={onRetryHandoff}
+            retrying={handoffRetrying}
+          />
+        </li>
+      ) : null}
       {items.map((item) => (
         <li
           key={item.kind === 'message' ? `message:${item.message.id}` : `draft:${item.turnId}`}

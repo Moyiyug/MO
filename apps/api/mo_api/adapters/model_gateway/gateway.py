@@ -35,48 +35,139 @@ class ModelCallFailureKind(StrEnum):
     UNKNOWN = "unknown"
 
 
+_DEFAULT_CODE_BY_KIND: dict[ModelCallFailureKind, str] = {
+    ModelCallFailureKind.TIMEOUT: "MODEL_TIMEOUT",
+    ModelCallFailureKind.RATE_LIMIT: "MODEL_UPSTREAM_UNAVAILABLE",
+    ModelCallFailureKind.CONNECTION: "MODEL_UPSTREAM_UNAVAILABLE",
+    ModelCallFailureKind.REQUEST: "MODEL_REQUEST_INVALID",
+    ModelCallFailureKind.PROVIDER: "MODEL_UPSTREAM_UNAVAILABLE",
+    ModelCallFailureKind.OUTPUT_LIMIT: "MODEL_RESPONSE_INVALID",
+    ModelCallFailureKind.EMPTY_RESPONSE: "MODEL_RESPONSE_INVALID",
+    ModelCallFailureKind.UNKNOWN: "MODEL_CALL_FAILED",
+}
+
+
 class ModelCallError(Exception):
     """模型调用失败（脱敏，不含 key/堆栈）。"""
 
     def __init__(
         self,
-        summary: str,
+        summary: str = "model request failed",
         *,
         kind: ModelCallFailureKind = ModelCallFailureKind.UNKNOWN,
+        code: str | None = None,
     ) -> None:
         super().__init__(summary)
         self.kind = kind
+        self.code = code or _DEFAULT_CODE_BY_KIND[kind]
 
 
-def _safe_provider_failure_kind(exc: Exception) -> ModelCallFailureKind:
-    """Classify by exception type only, never by sensitive exception text."""
-
+def _provider_failure(
+    exc: Exception,
+) -> tuple[ModelCallFailureKind, str, bool]:
+    """Return a safe kind, public code, and retry decision from exception type."""
     if isinstance(exc, TimeoutError):
-        return ModelCallFailureKind.TIMEOUT
+        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", True
+
+    try:
+        from litellm import exceptions as litellm_exc
+    except ImportError:
+        litellm_exc = None
+
+    def exception_types(*names: str) -> tuple[type[BaseException], ...]:
+        if litellm_exc is None:
+            return ()
+        return tuple(
+            error_type
+            for name in names
+            if isinstance((error_type := getattr(litellm_exc, name, None)), type)
+        )
+
+    rules: tuple[
+        tuple[
+            tuple[type[BaseException], ...],
+            ModelCallFailureKind,
+            str,
+            bool,
+        ],
+        ...,
+    ] = (
+        (
+            exception_types("AuthenticationError", "PermissionDeniedError"),
+            ModelCallFailureKind.REQUEST,
+            "MODEL_AUTH_FAILED",
+            False,
+        ),
+        (
+            exception_types(
+                "BadRequestError",
+                "InvalidRequestError",
+                "ContentPolicyViolationError",
+            ),
+            ModelCallFailureKind.REQUEST,
+            "MODEL_REQUEST_INVALID",
+            False,
+        ),
+        (
+            exception_types("NotFoundError"),
+            ModelCallFailureKind.REQUEST,
+            "MODEL_NOT_FOUND",
+            False,
+        ),
+        (
+            exception_types("Timeout"),
+            ModelCallFailureKind.TIMEOUT,
+            "MODEL_TIMEOUT",
+            True,
+        ),
+        (
+            exception_types("RateLimitError"),
+            ModelCallFailureKind.RATE_LIMIT,
+            "MODEL_UPSTREAM_UNAVAILABLE",
+            True,
+        ),
+        (
+            exception_types("APIConnectionError"),
+            ModelCallFailureKind.CONNECTION,
+            "MODEL_UPSTREAM_UNAVAILABLE",
+            True,
+        ),
+        (
+            exception_types(
+                "ServiceUnavailableError",
+                "InternalServerError",
+                "APIError",
+            ),
+            ModelCallFailureKind.PROVIDER,
+            "MODEL_UPSTREAM_UNAVAILABLE",
+            True,
+        ),
+    )
+    for error_types, kind, code, retryable in rules:
+        if error_types and isinstance(exc, error_types):
+            return kind, code, retryable
+
+    # Test doubles and provider-specific subclasses may not inherit LiteLLM's
+    # public exceptions. Fall back to the type name without reading its message.
     name = type(exc).__name__.casefold().replace("_", "")
     if "ratelimit" in name:
-        return ModelCallFailureKind.RATE_LIMIT
+        return ModelCallFailureKind.RATE_LIMIT, "MODEL_UPSTREAM_UNAVAILABLE", True
     if "timeout" in name:
-        return ModelCallFailureKind.TIMEOUT
+        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", True
     if "connection" in name:
-        return ModelCallFailureKind.CONNECTION
-    if any(
-        marker in name
-        for marker in (
-            "authentication",
-            "badrequest",
-            "invalidrequest",
-            "notfound",
-            "permission",
-        )
-    ):
-        return ModelCallFailureKind.REQUEST
+        return ModelCallFailureKind.CONNECTION, "MODEL_UPSTREAM_UNAVAILABLE", True
+    if any(marker in name for marker in ("authentication", "permission")):
+        return ModelCallFailureKind.REQUEST, "MODEL_AUTH_FAILED", False
+    if any(marker in name for marker in ("badrequest", "invalidrequest")):
+        return ModelCallFailureKind.REQUEST, "MODEL_REQUEST_INVALID", False
+    if "notfound" in name:
+        return ModelCallFailureKind.REQUEST, "MODEL_NOT_FOUND", False
     if any(
         marker in name
         for marker in ("serviceunavailable", "internalserver", "apierror", "servererror")
     ):
-        return ModelCallFailureKind.PROVIDER
-    return ModelCallFailureKind.UNKNOWN
+        return ModelCallFailureKind.PROVIDER, "MODEL_UPSTREAM_UNAVAILABLE", True
+    return ModelCallFailureKind.UNKNOWN, "MODEL_CALL_FAILED", True
 
 
 _CAPABILITY_CHECKS: list[tuple[str, str]] = [
@@ -210,9 +301,18 @@ class ModelGateway:
         kwargs: dict[str, Any],
         call_timeout: float,
     ) -> Any:
-        """Await LiteLLM directly so the gateway owns a cancellable deadline."""
+        """Prefer LiteLLM async calls; keep a bounded fallback for test doubles."""
+        async_completion = getattr(litellm, "acompletion", None)
         async with asyncio.timeout(call_timeout):
-            return await litellm.acompletion(**kwargs)
+            if callable(async_completion):
+                return await async_completion(**kwargs)
+            sync_completion = getattr(litellm, "completion", None)
+            if not callable(sync_completion):
+                raise ModelCallError(
+                    "model provider does not expose a completion method",
+                    code="MODEL_RESPONSE_INVALID",
+                )
+            return await asyncio.to_thread(sync_completion, **kwargs)
 
     async def complete(
         self,
@@ -241,6 +341,7 @@ class ModelGateway:
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
         retry_count = self.max_retries if retry_ambiguous else 0
         last_failure_kind = ModelCallFailureKind.UNKNOWN
+        last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
@@ -263,59 +364,30 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
-                choice = response.choices[0]
-                content = choice.message.content
-                if content:
-                    return content
-                finish_reason = (
-                    choice.get("finish_reason")
-                    if isinstance(choice, dict)
-                    else getattr(choice, "finish_reason", None)
-                )
-                failure_kind = (
-                    ModelCallFailureKind.OUTPUT_LIMIT
-                    if finish_reason in {"length", "max_tokens"}
-                    else ModelCallFailureKind.EMPTY_RESPONSE
-                )
-                raise ModelCallError(
-                    f"model call failed for profile {profile.id}: empty response",
-                    kind=failure_kind,
-                )
+                return self._normalize_text_response(response)
             except asyncio.CancelledError:
                 raise
             except ModelCallError:
                 raise
             except Exception as exc:
-                last_failure_kind = _safe_provider_failure_kind(exc)
-                # 认证/参数/资源不存在等永久性错误不重试，直接抛出
-                try:
-                    from litellm.exceptions import (
-                        AuthenticationError,
-                        BadRequestError,
-                        InvalidRequestError,
-                        NotFoundError,
-                    )
-                except ImportError:
-                    AuthenticationError = BadRequestError = InvalidRequestError = NotFoundError = ()  # type: ignore[misc]
-                if isinstance(
-                    exc,
-                    (AuthenticationError, BadRequestError, InvalidRequestError, NotFoundError),
-                ):
-                    raise ModelCallError(
-                        f"model call failed for profile {profile.id}: request unsuccessful",
-                        kind=ModelCallFailureKind.REQUEST,
-                    ) from None
+                last_failure_kind, last_code, retryable = _provider_failure(exc)
                 logger.warning(
-                    "model call attempt %s failed for profile %s",
+                    "model call failed code=%s attempt=%s profile_id=%s",
+                    last_code,
                     attempt + 1,
                     profile.id,
                 )
-                if attempt < retry_count:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                if not retryable or attempt >= retry_count:
+                    raise ModelCallError(
+                        kind=last_failure_kind,
+                        code=last_code,
+                    ) from None
+                await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
             kind=last_failure_kind,
+            code=last_code,
         ) from None
 
     async def complete_with_tools(
@@ -347,6 +419,7 @@ class ModelGateway:
 
         retry_count = self.max_retries if retry_ambiguous else 0
         last_failure_kind = ModelCallFailureKind.UNKNOWN
+        last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
             try:
                 kwargs: dict[str, Any] = {
@@ -368,42 +441,84 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
-                return self._normalize_tool_turn(response.choices[0].message)
+                return self._normalize_tool_response(response)
             except asyncio.CancelledError:
                 raise
             except ModelCallError:
                 raise
             except Exception as exc:
-                last_failure_kind = _safe_provider_failure_kind(exc)
-                try:
-                    from litellm.exceptions import (
-                        AuthenticationError,
-                        BadRequestError,
-                        InvalidRequestError,
-                        NotFoundError,
-                    )
-                except ImportError:
-                    AuthenticationError = BadRequestError = InvalidRequestError = NotFoundError = ()  # type: ignore[misc]
-                if isinstance(
-                    exc,
-                    (AuthenticationError, BadRequestError, InvalidRequestError, NotFoundError),
-                ):
-                    raise ModelCallError(
-                        f"model call failed for profile {profile.id}: request unsuccessful",
-                        kind=ModelCallFailureKind.REQUEST,
-                    ) from None
+                last_failure_kind, last_code, retryable = _provider_failure(exc)
                 logger.warning(
-                    "tool model call attempt %s failed for profile %s",
+                    "tool model call failed code=%s attempt=%s profile_id=%s",
+                    last_code,
                     attempt + 1,
                     profile.id,
                 )
-                if attempt < retry_count:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                if not retryable or attempt >= retry_count:
+                    raise ModelCallError(
+                        kind=last_failure_kind,
+                        code=last_code,
+                    ) from None
+                await asyncio.sleep(0.5 * (2**attempt))
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
             kind=last_failure_kind,
+            code=last_code,
         ) from None
+
+    @staticmethod
+    def _normalize_tool_response(response: Any) -> ModelAssistantTurn:
+        try:
+            message = response.choices[0].message
+        except (AttributeError, IndexError, KeyError, TypeError):
+            raise ModelCallError(
+                "model returned an invalid response",
+                code="MODEL_RESPONSE_INVALID",
+            ) from None
+        return ModelGateway._normalize_tool_turn(message)
+
+    @staticmethod
+    def _normalize_text_response(response: Any) -> str:
+        try:
+            choice = response.choices[0]
+            message = (
+                choice.get("message")
+                if isinstance(choice, dict)
+                else choice.message
+            )
+            content = (
+                message.get("content")
+                if isinstance(message, dict)
+                else message.content
+            )
+        except (AttributeError, IndexError, KeyError, TypeError):
+            raise ModelCallError(
+                "model returned an invalid response",
+                code="MODEL_RESPONSE_INVALID",
+            ) from None
+        if content:
+            if not isinstance(content, str):
+                raise ModelCallError(
+                    "model returned an invalid response",
+                    code="MODEL_RESPONSE_INVALID",
+                )
+            return content
+        finish_reason = (
+            choice.get("finish_reason")
+            if isinstance(choice, dict)
+            else getattr(choice, "finish_reason", None)
+        )
+        failure_kind = (
+            ModelCallFailureKind.OUTPUT_LIMIT
+            if finish_reason in {"length", "max_tokens"}
+            else ModelCallFailureKind.EMPTY_RESPONSE
+        )
+        raise ModelCallError(
+            "model returned an empty response",
+            kind=failure_kind,
+            code="MODEL_RESPONSE_INVALID",
+        )
 
     @staticmethod
     def _normalize_tool_turn(message: Any) -> ModelAssistantTurn:
@@ -422,20 +537,34 @@ class ModelGateway:
                 )
             except (json.JSONDecodeError, TypeError, ValueError):
                 raise ModelCallError(
-                    "model returned invalid tool arguments; retry with a valid registered schema"
+                    "model returned invalid tool arguments; retry with a valid registered schema",
+                    code="MODEL_RESPONSE_INVALID",
                 ) from None
             if not isinstance(arguments, dict):
                 raise ModelCallError(
-                    "model returned invalid tool arguments; retry with a JSON object"
+                    "model returned invalid tool arguments; retry with a JSON object",
+                    code="MODEL_RESPONSE_INVALID",
                 )
-            calls.append(
-                ModelToolCall(
-                    id=str(field(raw_call, "id", "")),
-                    name=str(field(function, "name", "")),
-                    arguments=arguments,
+            try:
+                calls.append(
+                    ModelToolCall(
+                        id=str(field(raw_call, "id", "")),
+                        name=str(field(function, "name", "")),
+                        arguments=arguments,
+                    )
                 )
-            )
-        return ModelAssistantTurn(content=field(message, "content"), tool_calls=calls)
+            except Exception:
+                raise ModelCallError(
+                    "model returned an invalid tool call",
+                    code="MODEL_RESPONSE_INVALID",
+                ) from None
+        try:
+            return ModelAssistantTurn(content=field(message, "content"), tool_calls=calls)
+        except Exception:
+            raise ModelCallError(
+                "model returned an invalid response",
+                code="MODEL_RESPONSE_INVALID",
+            ) from None
 
     @staticmethod
     def _import_litellm() -> Any:

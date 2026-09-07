@@ -51,7 +51,12 @@ function renderComposer(
 
 describe('AgentComposer', () => {
   beforeEach(() => {
-    useAgentUiStore.setState({ drafts: {}, sidebarOpen: false, contextDrawer: null })
+    useAgentUiStore.setState({
+      drafts: {},
+      handoffs: {},
+      sidebarOpen: false,
+      contextDrawer: null,
+    })
     createMutateAsync.mockReset()
     submitMutateAsync.mockReset()
     vi.mocked(createIdempotencyKey).mockReset()
@@ -292,15 +297,10 @@ describe('AgentComposer', () => {
     })
   })
 
-  it('creates a conversation on /agent/new, then navigates to the accepted conversation', async () => {
+  it('navigates after conversation creation while message acceptance is still pending', async () => {
     const user = userEvent.setup()
     createMutateAsync.mockResolvedValue({ id: 'conversation /1' })
-    submitMutateAsync.mockResolvedValue({
-      conversation_id: 'conversation /1',
-      message_id: 'message-1',
-      turn_id: 'turn-1',
-      status: 'accepted',
-    })
+    submitMutateAsync.mockReturnValue(new Promise(() => undefined))
     renderComposer({}, '/agent/new')
 
     await user.type(screen.getByRole('textbox', { name: '发送给 Agent' }), 'New question')
@@ -320,6 +320,29 @@ describe('AgentComposer', () => {
       },
     })
     expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
+    expect(useAgentUiStore.getState().handoffs['conversation /1']).toEqual({
+      conversationId: 'conversation /1',
+      content: 'New question',
+      idempotencyKey: 'message:uuid-1',
+      status: 'submitting',
+    })
+  })
+
+  it('announces progress while a new conversation is being created', async () => {
+    const user = userEvent.setup()
+    createMutateAsync.mockReturnValue(new Promise(() => undefined))
+    renderComposer({}, '/agent/new')
+
+    await user.type(
+      screen.getByRole('textbox', { name: '发送给 Agent' }),
+      'New question',
+    )
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    expect(
+      await screen.findByRole('status', { name: '正在创建会话' }),
+    ).toHaveTextContent('正在创建会话')
+    expect(screen.getByRole('button', { name: '发送消息' })).toBeDisabled()
   })
 
   it('disables submission while a turn is active or the conversation is archived', () => {

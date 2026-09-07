@@ -17,9 +17,9 @@ export function AssistantStream({ content }: AssistantStreamProps) {
     <div
       role="status"
       aria-label="Agent 正在回复"
-      className="min-w-0 rounded-r-xl rounded-bl-xl border border-blue-200/80 bg-blue-50/45 px-4 py-3 shadow-sm motion-safe:animate-in motion-safe:fade-in motion-reduce:transition-none"
+      className="mo-agent-message-assistant mo-agent-message-stream motion-safe:animate-in motion-safe:fade-in motion-reduce:transition-none"
     >
-      <div className="mb-2 flex items-center gap-2 text-xs font-medium text-blue-700">
+      <div className="mo-agent-message-assistant-meta">
         <LoaderCircle
           aria-hidden="true"
           className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"

@@ -149,6 +149,16 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - 全局 reduced-motion 继续把动效压缩到近似静态；窄屏按功能优先降级，桌面端承担完整 B 强度构图。
 - M16-C A 强度 Research Task 工作台后续已按 §10 交付；M16-D `/welcome` WebGL/Canvas 与跨路由最终统一其后已按 §11 交付。
 
+### M16-B 交互可靠性补强（2026-07-14）
+
+- 会话列表 loading 不再绘制 `C-01` 等假会话行；普通 API 请求具有 10 秒 transport timeout，超时进入可重试诊断，SSE 继续使用独立重连策略。
+- `/agent/new` 创建 conversation 后立即写入短生命周期 handoff、切换到对象路由，再以同一幂等键提交首条消息；持久 user message 按 `idempotency_key` 精确对账，失败重试不创建重复 conversation/message。
+- 创建 conversation 的等待阶段显示“正在创建会话”和旋转发送图标；进入 conversation 后，首条问题、提交/接收状态和首个 Assistant delta 前的处理状态都可见。
+- handoff 只保存在 Zustand 内存中，不持久化 Assistant/tool/approval/task 状态；TanStack Query、REST 与 SSE 仍是服务端数据真相源。
+- 对话阅读面使用最大 `52rem` 的居中正文列：用户消息为紧凑浅钴蓝消息块，Assistant 回复为无外层卡片的正文流，失败为列内紧凑提示；“编辑后再次发送”只恢复最近问题到草稿，不伪造服务端重试成功。
+- 原 M16-B 独立门禁为 64 contract tests、28 个 Vitest files 中 278 tests；TypeScript、ESLint 与 Vite 8.0.16 production build 均通过。合并后的真实结果以当前发布运维记录为准。
+- 隔离 SQLite/FastAPI/Vite 验证曾覆盖空历史、对象路由跳转、handoff、消息对账、安全失败恢复、移动端 overflow 与 reduced-motion；完整 live Agent tool/approval lane 仍需按 R-004 单独审批。
+
 ## 10. M16-C 已交付任务工作台（2026-07-14）
 
 - Task list/create 已迁移到 feature 边界；`updated_at` 是 task 与最新 NodeEvent 的只读投影，不新增可变状态时钟。

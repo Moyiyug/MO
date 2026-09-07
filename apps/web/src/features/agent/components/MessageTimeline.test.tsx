@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { MOError } from '@/api/client'
 import type { AgentToolCall, ConversationMessage } from '@/types/agent'
@@ -61,6 +62,27 @@ function toolCall(): AgentToolCall {
 }
 
 describe('MessageTimeline', () => {
+  it('uses a centered research thread with compact user and editorial assistant messages', () => {
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('user', 1, 'user', 'Compact question'),
+            message('assistant', 2, 'assistant', 'Editorial answer'),
+          ]}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('list', { name: 'Agent 消息记录' })).toHaveClass(
+      'mo-agent-thread',
+    )
+    expect(screen.getByText('Compact question').closest('div')).toHaveClass(
+      'mo-agent-message-user',
+    )
+    expect(screen.getByText('Editorial answer').closest('.mo-agent-message-assistant')).toBeInTheDocument()
+  })
+
   it('sorts persisted messages by numeric seq and inserts a draft after its turn', () => {
     render(
       <MemoryRouter>
@@ -255,6 +277,28 @@ describe('MessageTimeline', () => {
 })
 
 describe('AgentErrorCard', () => {
+  it('offers a real recovery command when a callback is supplied', async () => {
+    const user = userEvent.setup()
+    const onRecover = vi.fn()
+
+    render(
+      <AgentErrorCard
+        error={{
+          code: 'MODEL_CALL_FAILED',
+          message: '模型暂时未能完成本轮处理。',
+          resolution: '请稍后重试。',
+          retryable: true,
+        }}
+        onRecover={onRecover}
+        recoverLabel="编辑后再次发送"
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '编辑后再次发送' }))
+    expect(onRecover).toHaveBeenCalledOnce()
+    expect(screen.getByRole('alert')).toHaveClass('mo-agent-turn-error')
+  })
+
   it('shows only safe actionable MOError fields', () => {
     const error = new MOError(
       500,

@@ -386,7 +386,9 @@ async def test_model_failure_is_sanitized_and_persisted(engine) -> None:
     from mo_api.adapters.model_gateway.gateway import ModelCallError
     from mo_api.agents.runtime import AgentTurnRuntime
 
-    model = _ScriptedModel([ModelCallError("provider failed with secret")])
+    model = _ScriptedModel(
+        [ModelCallError("provider failed with secret", code="MODEL_TIMEOUT")]
+    )
     with Session(engine) as session:
         repo = AgentRepository(session)
         conversation, accepted = _accepted(repo)
@@ -402,13 +404,43 @@ async def test_model_failure_is_sanitized_and_persisted(engine) -> None:
         events = repo.list_events_since(conversation.id, 0)
 
     assert outcome.status == TurnStatus.FAILED
-    assert outcome.error_code == "MODEL_CALL_FAILED"
+    assert outcome.error_code == "MODEL_TIMEOUT"
     assert "secret" not in str([event.payload for event in events])
     failure = next(event for event in events if event.event_type.value == "turn.failed")
     assert failure.payload == {
         "turn_id": accepted.turn.id,
-        "error_code": "MODEL_CALL_FAILED",
-        "message": "模型暂时未能完成本轮处理。",
-        "resolution": "请稍后重新提交本轮请求。",
+        "error_code": "MODEL_TIMEOUT",
+        "message": "模型响应超时，本轮处理未完成。",
+        "resolution": "请确认网络与模型服务状态后重新提交本轮请求。",
         "retryable": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_model_configuration_failure_is_sanitized_and_persisted(engine) -> None:
+    from mo_api.adapters.model_gateway.profiles import ModelConfigError
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [ModelConfigError("API key not configured: set DEEPSEEK_API_KEY")]
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+
+        outcome = await runtime.run(accepted.turn.id)
+        events = repo.list_events_since(conversation.id, 0)
+
+    assert outcome.status == TurnStatus.FAILED
+    assert outcome.error_code == "MODEL_CONFIG_INVALID"
+    failure = next(event for event in events if event.event_type.value == "turn.failed")
+    assert failure.payload["error_code"] == "MODEL_CONFIG_INVALID"
+    assert failure.payload["retryable"] is False
+    assert "DEEPSEEK_API_KEY" not in str(failure.payload)

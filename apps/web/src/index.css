@@ -2046,3 +2046,13 @@
     transform: translate3d(0, 0, 0);
   }
 }
+
+@keyframes mo-conversation-scan {
+  from { transform: translateX(-105%); }
+  to { transform: translateX(265%); }
+}
+
+@keyframes mo-agent-thinking {
+  from { opacity: .35; transform: translateY(0); }
+  to { opacity: 1; transform: translateY(-.18rem); }
+}

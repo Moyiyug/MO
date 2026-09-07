@@ -98,7 +98,7 @@ describe('ConversationSidebar', () => {
     )
   })
 
-  it('renders a line skeleton while the server list is loading', () => {
+  it('shows one connection status without fake conversation rows while loading', () => {
     vi.mocked(useConversations).mockReturnValue({
       data: undefined,
       isLoading: true,
@@ -110,8 +110,11 @@ describe('ConversationSidebar', () => {
 
     render(<MemoryRouter><ConversationSidebar /></MemoryRouter>)
 
-    expect(screen.getByRole('status', { name: '正在加载会话' })).toBeInTheDocument()
-    expect(screen.getAllByTestId('conversation-skeleton')).toHaveLength(4)
+    expect(
+      screen.getByRole('status', { name: '正在连接会话服务' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('conversation-skeleton')).not.toBeInTheDocument()
+    expect(screen.queryByText('C-01')).not.toBeInTheDocument()
   })
 
   it('shows a safe service diagnostic with retry for a configured transport failure', () => {

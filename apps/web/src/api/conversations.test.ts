@@ -71,6 +71,14 @@ function mockJson(body: unknown, status = 200) {
   vi.mocked(fetch).mockResolvedValueOnce(Response.json(body, { status }))
 }
 
+function expectLastFetch(path: string, init: RequestInit) {
+  const [input, actualInit] = vi.mocked(fetch).mock.calls.at(-1) ?? []
+  const url = new URL(String(input), 'http://mo.test')
+  expect(`${url.pathname}${url.search}`).toBe(path)
+  expect(actualInit).toEqual(expect.objectContaining(init))
+  expect(actualInit?.signal).toBeInstanceOf(AbortSignal)
+}
+
 function makeQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -102,7 +110,7 @@ describe('conversation HTTP API', () => {
     await expect(createConversation({ title: 'Agent conversation' })).resolves.toEqual(
       conversation,
     )
-    expect(fetch).toHaveBeenCalledWith('/api/conversations', {
+    expectLastFetch('/api/conversations', {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
       body: JSON.stringify({ title: 'Agent conversation' }),
@@ -113,7 +121,7 @@ describe('conversation HTTP API', () => {
     mockJson(conversationPage)
 
     await expect(fetchConversations()).resolves.toEqual(conversationPage)
-    expect(fetch).toHaveBeenCalledWith('/api/conversations?limit=20', {
+    expectLastFetch('/api/conversations?limit=20', {
       headers: { 'Content-Type': 'application/json' },
     })
   })
@@ -122,7 +130,7 @@ describe('conversation HTTP API', () => {
     mockJson(conversation)
 
     await expect(fetchConversation(conversation.id)).resolves.toEqual(conversation)
-    expect(fetch).toHaveBeenCalledWith('/api/conversations/conversation%20%2F%3F%23', {
+    expectLastFetch('/api/conversations/conversation%20%2F%3F%23', {
       headers: { 'Content-Type': 'application/json' },
     })
   })
@@ -131,7 +139,7 @@ describe('conversation HTTP API', () => {
     mockJson(messagePage)
 
     await expect(fetchConversationMessages(conversation.id)).resolves.toEqual(messagePage)
-    expect(fetch).toHaveBeenCalledWith(
+    expectLastFetch(
       '/api/conversations/conversation%20%2F%3F%23/messages?limit=50',
       { headers: { 'Content-Type': 'application/json' } },
     )
@@ -147,7 +155,7 @@ describe('conversation HTTP API', () => {
     await expect(submitConversationMessage(conversation.id, payload)).resolves.toEqual(
       messageAccepted,
     )
-    expect(fetch).toHaveBeenCalledWith(
+    expectLastFetch(
       '/api/conversations/conversation%20%2F%3F%23/messages',
       {
         headers: { 'Content-Type': 'application/json' },
@@ -167,7 +175,7 @@ describe('conversation HTTP API', () => {
     await expect(
       decideConversationApproval(conversation.id, approvalDecision.approval_id, payload),
     ).resolves.toEqual(approvalDecision)
-    expect(fetch).toHaveBeenCalledWith(
+    expectLastFetch(
       '/api/conversations/conversation%20%2F%3F%23/approvals/approval%20%2F%3F%23',
       {
         headers: { 'Content-Type': 'application/json' },
@@ -181,7 +189,7 @@ describe('conversation HTTP API', () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }))
 
     await expect(archiveConversation(conversation.id)).resolves.toBeUndefined()
-    expect(fetch).toHaveBeenCalledWith('/api/conversations/conversation%20%2F%3F%23', {
+    expectLastFetch('/api/conversations/conversation%20%2F%3F%23', {
       headers: { 'Content-Type': 'application/json' },
       method: 'DELETE',
     })

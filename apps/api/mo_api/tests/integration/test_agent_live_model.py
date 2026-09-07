@@ -55,7 +55,7 @@ async def _wait_status(client, conversation_id: str, status: str) -> None:
 async def test_live_agent_http_runtime_approval_and_event_flow(
     engine, client
 ) -> None:
-    """Use real FastAPI/SQLite/runtime and two bounded synthetic model calls."""
+    """Use real FastAPI/SQLite/runtime and three bounded synthetic model calls."""
     effects: list[str] = []
     model_calls = 0
 
@@ -91,16 +91,24 @@ async def test_live_agent_http_runtime_approval_and_event_flow(
         ]
     )
 
-    class _LiveModel(GatewayAgentModelClient):
-        async def select_skill(self, messages, available_skills):
-            return "fixture-workflow", "1"
+    class _CountingGateway:
+        def __init__(self, gateway):
+            self.gateway = gateway
+
+        def select(self, **kwargs):
+            return self.gateway.select(**kwargs)
 
         async def complete(self, *args, **kwargs):
             nonlocal model_calls
             model_calls += 1
-            return await super().complete(*args, **kwargs)
+            return await self.gateway.complete(*args, **kwargs)
 
-    live_model = _LiveModel(get_model_gateway())
+        async def complete_with_tools(self, *args, **kwargs):
+            nonlocal model_calls
+            model_calls += 1
+            return await self.gateway.complete_with_tools(*args, **kwargs)
+
+    live_model = GatewayAgentModelClient(_CountingGateway(get_model_gateway()))
 
     def runtime_factory(repo: AgentRepository):
         return AgentTurnRuntime(
@@ -165,4 +173,4 @@ async def test_live_agent_http_runtime_approval_and_event_flow(
     ]
     assert any(event.event_type.value == "waiting_user" for event in events)
     assert any(event.event_type.value == "assistant.completed" for event in events)
-    assert model_calls <= 2
+    assert model_calls == 3
