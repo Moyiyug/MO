@@ -7,6 +7,7 @@ from sqlmodel import Session
 
 from mo_api.demo.fixtures import DEMO_TASK_ID
 from mo_api.models.enums import TaskStatus
+from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.demo_service import DemoService
 from mo_api.storage.repositories import (
     ComparisonRepository,
@@ -20,7 +21,7 @@ from mo_api.storage.repositories import (
 @pytest.mark.asyncio
 async def test_seed_demo_offline_readable(client, engine) -> None:
     with Session(engine) as session:
-        resp = DemoService(session).seed_demo_task()
+        resp = await DemoService(session).seed_demo_task()
         assert resp.task_id == DEMO_TASK_ID
         assert resp.status is TaskStatus.DONE
 
@@ -32,6 +33,20 @@ async def test_seed_demo_offline_readable(client, engine) -> None:
     assert report.status_code == 200
     assert report.json()["task_id"] == DEMO_TASK_ID
     assert report.json()["markdown"]
+
+    artifacts = await client.get(f"/api/tasks/{DEMO_TASK_ID}/artifacts")
+    assert artifacts.status_code == 200
+    assert {item["artifact_type"] for item in artifacts.json()} == {
+        artifact_type.value for artifact_type in ArtifactType
+    }
+
+    versions = await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")
+    assert versions.status_code == 200
+    assert len(versions.json()) == 1
+
+    quality = await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/quality")
+    assert quality.status_code == 200
+    assert quality.json()["snapshot_id"] == versions.json()[0]["id"]
 
     comparison = await client.get(f"/api/tasks/{DEMO_TASK_ID}/comparison")
     assert comparison.status_code == 200
@@ -53,6 +68,10 @@ async def test_demo_seed_endpoint_idempotent(client) -> None:
     r2 = await client.post("/api/demo/seed")
     assert r2.status_code == 200
     assert r1.json()["task_id"] == r2.json()["task_id"] == DEMO_TASK_ID
+
+    versions = await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")
+    assert versions.status_code == 200
+    assert len(versions.json()) == 1
 
 
 @pytest.mark.asyncio

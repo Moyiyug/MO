@@ -69,7 +69,7 @@ async def lifespan(app: FastAPI):
         from .storage.db import get_engine
 
         with Session(get_engine()) as session:
-            DemoService(session).seed_demo_task()
+            await DemoService(session).seed_demo_task()
     await app.state.execution_service.reconcile_startup()
     await app.state.conversation_service.reconcile_startup()
     yield

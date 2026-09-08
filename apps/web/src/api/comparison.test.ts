@@ -14,12 +14,14 @@ describe('Comparison HTTP API', () => {
     await fetchComparison('task /?#')
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/comparison', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
 
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ id: 'comparison-1' }))
     await recomputeComparison('task /?#', { weights: { quality: 1 } })
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/comparison', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
       method: 'POST',
       body: JSON.stringify({ weights: { quality: 1 } }),
     })

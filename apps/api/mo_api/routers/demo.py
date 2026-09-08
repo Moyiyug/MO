@@ -17,8 +17,8 @@ def get_demo_service(session: Session = Depends(get_session)) -> DemoService:
 
 
 @router.post("/seed", response_model=TaskCreateResponse)
-def seed_demo(
+async def seed_demo(
     service: DemoService = Depends(get_demo_service),
 ) -> TaskCreateResponse:
     """写入/刷新离线 demo 任务数据。"""
-    return service.seed_demo_task()
+    return await service.seed_demo_task()

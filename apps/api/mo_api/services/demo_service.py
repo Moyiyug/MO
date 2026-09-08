@@ -17,13 +17,14 @@ from ..storage.repositories import (
 )
 from ..storage.tables import TaskTable
 from ..models.enums import TaskStatus
+from .report_v3_orchestration import ResearchReportOrchestrationService
 
 
 class DemoService:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def seed_demo_task(self) -> TaskCreateResponse:
+    async def seed_demo_task(self) -> TaskCreateResponse:
         """幂等写入 demo 任务及关联产物，返回固定 demo task_id。"""
         bundle = build_demo_bundle()
         task_data = bundle["task"]
@@ -57,5 +58,10 @@ class DemoService:
         if not existing:
             for event in bundle["node_events"]:
                 event_repo.append(event)
+
+        await ResearchReportOrchestrationService(
+            self.session,
+            allow_legacy_reader_fallback=True,
+        ).generate_for_workflow(DEMO_TASK_ID)
 
         return TaskCreateResponse(task_id=DEMO_TASK_ID, status=TaskStatus.DONE)

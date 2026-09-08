@@ -52,24 +52,28 @@ describe('Report V3 HTTP API', () => {
     await fetchReportVersions(taskId)
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/versions', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
 
     mockJson({ version: 4 })
     await fetchReportVersion(taskId, 4)
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/versions/4', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
 
     mockJson({ aggregate_score: 80 })
     await fetchReportQuality(taskId)
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/quality', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
 
     mockJson({ status: 'running', phase: 'section_writing' })
     await fetchReportProgress(taskId)
     expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/progress', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
     expect(reportV3Keys.progress(taskId)).toEqual(['report-v3', taskId, 'progress'])
   })
@@ -97,7 +101,10 @@ describe('Report V3 HTTP API', () => {
 
     expect(fetch).toHaveBeenLastCalledWith(
       '/api/tasks/task%20%2F%3F%23/report/versions/4/evidence-index',
-      { headers: { 'Content-Type': 'application/json' } },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      },
     )
     expect(reportV3Keys.evidenceIndex(taskId, 4)).toEqual([
       'report-v3', taskId, 'version', 4, 'evidence-index',
@@ -118,6 +125,7 @@ describe('Report V3 HTTP API', () => {
       '/api/tasks/task%20%2F%3F%23/report/sections/gaps_and_contradictions/regenerate',
       {
         headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
         method: 'POST',
         body: JSON.stringify(payload),
       },
@@ -131,6 +139,7 @@ describe('Report V3 HTTP API', () => {
 
     expect(fetch).toHaveBeenCalledWith('/api/tasks/task%20%2F%3F%23/confirm-report', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
       method: 'POST',
       body: JSON.stringify({ snapshot_version: 4 }),
     })

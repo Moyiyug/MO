@@ -45,6 +45,7 @@ describe('ResearchArtifact HTTP API', () => {
     await expect(fetchArtifactIndex(taskId)).resolves.toEqual([])
     expect(fetch).toHaveBeenCalledWith('/api/tasks/task%20%2F%3F%23/artifacts', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
   })
 
@@ -53,14 +54,20 @@ describe('ResearchArtifact HTTP API', () => {
     await fetchArtifact(taskId, 'decision_memo')
     expect(fetch).toHaveBeenLastCalledWith(
       '/api/tasks/task%20%2F%3F%23/artifacts/decision_memo',
-      { headers: { 'Content-Type': 'application/json' } },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      },
     )
 
     mockJson({ version: 2 })
     await fetchArtifact(taskId, 'decision_memo', 2)
     expect(fetch).toHaveBeenLastCalledWith(
       '/api/tasks/task%20%2F%3F%23/artifacts/decision_memo?version=2',
-      { headers: { 'Content-Type': 'application/json' } },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      },
     )
   })
 
@@ -69,14 +76,20 @@ describe('ResearchArtifact HTTP API', () => {
     await fetchArtifactVersions(taskId, 'evidence_map')
     expect(fetch).toHaveBeenLastCalledWith(
       '/api/tasks/task%20%2F%3F%23/artifacts/evidence_map/versions',
-      { headers: { 'Content-Type': 'application/json' } },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      },
     )
 
     mockJson({ differences: [] })
     await compareArtifactVersions(taskId, 'evidence_map', 1, 3)
     expect(fetch).toHaveBeenLastCalledWith(
       '/api/tasks/task%20%2F%3F%23/artifacts/evidence_map/compare?from_version=1&to_version=3',
-      { headers: { 'Content-Type': 'application/json' } },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      },
     )
   })
 
@@ -94,6 +107,7 @@ describe('ResearchArtifact HTTP API', () => {
       '/api/tasks/task%20%2F%3F%23/artifacts/decision_memo/regenerate',
       {
         headers: { 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
         method: 'POST',
         body: JSON.stringify(payload),
       },

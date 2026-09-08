@@ -16,6 +16,7 @@ describe('Model capabilities HTTP API', () => {
 
     expect(fetch).toHaveBeenCalledWith('/api/models/capabilities', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
   })
 })

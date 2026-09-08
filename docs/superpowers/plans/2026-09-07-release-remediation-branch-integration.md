@@ -78,8 +78,8 @@
 - Consumes: the integrated release candidate and runbook.
 - Produces: a locally merged `master` with fresh verification evidence.
 
-- [ ] **Step 1: Run the complete backend suite with all live flags disabled.**
-- [ ] **Step 2: Run frontend contracts, bounded-worker unit tests, lint, and production build.**
-- [ ] **Step 3: Run offline API/UI smoke checks for health, demo seed, task creation, plan approval, Agent terminal failure, and report endpoints.**
-- [ ] **Step 4: Fast-forward `master` to the verified integration commit without touching unrelated working-tree files.**
-- [ ] **Step 5: Verify the final branch ancestry, status, and test evidence; keep source and rescue branches until a later explicit cleanup.**
+- [x] **Step 1: Run the complete backend suite with all live flags disabled.**
+- [x] **Step 2: Run frontend contracts, bounded-worker unit tests, lint, and production build.**
+- [x] **Step 3: Run offline API/UI smoke checks for health, demo seed, task creation, plan approval, Agent terminal failure, and report endpoints.**
+- [x] **Step 4: Fast-forward `master` to the verified integration commit without touching unrelated working-tree files.**
+- [x] **Step 5: Verify the final branch ancestry, status, and test evidence; keep source and rescue branches until a later explicit cleanup.**

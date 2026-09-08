@@ -203,3 +203,15 @@ npm.cmd run build
 - Live 黄金任务审批与结果：
 - 已知限制：
 - GO/NO-GO 与责任人：
+
+### 2026-09-08 本地集成候选记录
+
+- Release commit：`codex/release-remediation` 合并后的 `master` 头提交；以 `git rev-parse HEAD` 的现场输出为准。
+- 数据备份：本次仅使用 `runtime/audit-20260908/release-smoke-v2/` 下的隔离数据库，未改写或迁移正式运行数据，因此不适用正式数据备份。
+- 后端测试：1083 passed，3 个需显式授权的 live-model 用例 skipped，0 failed；JUnit 结果位于本地忽略目录 `runtime/audit-20260908/release-backend-after-demo.xml`。
+- 前端测试：契约测试 62/62，单元测试 472/472，lint 退出码 0。
+- 构建：Vite production build 退出码 0，共转换 3406 modules。
+- 离线冒烟：通过。`/health` 正常；Demo 重复 seed 后保持 6 类 ResearchArtifact、1 个 report snapshot，质量分 81.25，浏览器可读 8 个章节；任务可从创建推进到 `PLAN_APPROVED`；空模型配置下 Agent 进入 `failed` 并返回 `MODEL_CONFIG_INVALID`。
+- Live 黄金任务审批与结果：未执行；三个 live 开关保持关闭，未产生真实模型费用或外部仓库访问。
+- 已知限制：Demo 使用确定性旧版叙事 fallback，适合离线演示数据与证据链，不代表真实模型行文质量；真实论文 URL、仓库拉取、单仓库与双仓库完整执行链仍需按第 8 节验收。
+- GO/NO-GO 与责任人：**本地代码集成 GO；对外邀请发布保持条件性 NO-GO，直至责任人完成真实模型黄金任务、生产数据备份和部署环境预检。**

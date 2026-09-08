@@ -16,6 +16,7 @@ describe('RepoCard HTTP API', () => {
 
     expect(fetch).toHaveBeenCalledWith('/api/tasks/task%20%2F%3F%23/repos', {
       headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
     })
   })
 })
