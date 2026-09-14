@@ -26,6 +26,9 @@ runtime/repos/
 runtime/reports/
 runtime/indexes/
 runtime/*.db
+runtime/*.db-shm
+runtime/*.db-wal
+runtime/audit-*/
 
 # IDE / 系统
 .DS_Store
@@ -33,11 +36,29 @@ Thumbs.db
 .idea/
 .vscode/
 
-# 项目上下文文档与智能体配置（Cursor / Claude Code 本地镜像，不入库）
-docs/
-AGENTS.md
-CLAUDE.md
+# 智能体本地配置与本地镜像（机器相关，不入库）
 /.cursor
 /.claude
 .mcp.json
 /.worktrees/
+.agents/
+.codex/
+.workbuddy/
+
+# 项目文档：Markdown 上下文入库；体积较大的二进制验收件保持本地
+docs/**/*.pdf
+docs/**/*.docx
+docs/**/*.jpg
+docs/**/*.jpeg
+
+# 本地工具与临时产物
+.playwright-mcp/
+.vite/
+.tmp/
+.tmp-m15-merge/
+output/
+
+# 本地素材与散落截图
+images/
+m16-d-image2-prompts/
+m16-c-atlas-*.png

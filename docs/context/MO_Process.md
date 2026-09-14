@@ -1,0 +1,374 @@
+# MO 开发进度日志
+
+> 本文件记录 MO 项目的**里程碑完成情况、验收证据与下一步**。与 `MO_DevPlan.md`（计划）互补：DevPlan 写「要做什么」，Process 写「做到了什么」。
+> 更新原则：每完成一个里程碑或重要 PR 切片，追加一条日志；claim 需有 run log 或测试证据（R-003）。
+
+---
+
+## 当前快照（2026-07-10）
+
+| 里程碑 | 状态 | 关键 PRD ID |
+|--------|------|-------------|
+| M0 环境与脚手架 | ✅ 已完成 | — |
+| M1 后端骨架与契约 | ✅ 已完成 | F-001, §5 |
+| M2 PlanMode（mock） | ✅ P1 baseline；durable executing replan 已由 M13 补齐 | F-002, F-003, R-001 |
+| M3 前端骨架与四页 | ✅ 已完成 | P-001, P-002, P-003, P-007 |
+| M4 SSE 与工作流可视化 | ✅ 已完成 | F-010, P-003 |
+| M5 ModelGateway | ✅ 已完成 | F-012 |
+| M6 RepoIngest + 证据链 | ✅ 已完成 | F-004, F-005, F-009 |
+| M7 报告生成与导出 | ✅ legacy baseline；Report V3 待 M14 | F-011 |
+| M8 多仓库对比 | ✅ 已完成 | F-008, P-005 |
+| M9 论文/网络调研 | ✅ 已完成 | F-006, F-007 |
+| M10 历史 + Demo + 沙箱 | ✅ 已完成 | F-013, F-014, R-004 |
+| M11 RepoDiscovery 仓库自动发现 | ✅ 已完成 | F-001, F-015 |
+| M12 前端体验与信息架构优化 | 🚧 部分进行中，剩余并入 M16 | P-001~P-009 |
+| M13 架构与持久化加固 | ✅ 已完成 | F-003, F-010, F-019, R-001~R-004 |
+| M14 科研产物与报告 V3 | 🔜 待实现 | F-018~F-020, P-007, P-011 |
+| M15 Agent 对话与 skills/tools | ✅ 已完成 | F-016~F-017, P-010 |
+| M16 前端与路由全量重构 | 🔜 待实现 | P-001~P-011 |
+
+**当前可演示闭环（fact，有代码与测试证据）：**
+
+`TaskCreate → PlanMode（mock）→ 澄清/批准 → 开始执行（Execute LangGraph: repo_ingest → code_understanding → paper_research → reproducibility → sandbox_runner → comparison_builder → report_writer）→ RepoCard + EvidenceItem + 报告落库 → REPORT_DRAFT → 人工审阅 → REVIEW_REQUIRED → 导出 / 确认 → DONE`。执行中可在节点边界 durable replan，并在批准新计划后从 checkpoint 恢复。
+
+**已批准 P2 方向（recommendation，部分实现）：** M13 已交付 durable workflow 底座；后续仍按固定研究任务与独立 Agent 对话并行，Agent 通过 skills/typed tools 调现有 Service/API，报告迁移到 ResearchArtifact + deterministic quality gate，前端重构为 `/agent/*` 与 `/tasks/*` 双工作台。
+
+**建议下一步：** M13-M15 后端基线已经完成，继续推进 M16 Agent/Task 双工作台、canonical routes 与前端全量重构。完整范围见 `MO_PRD.md` v0.4 与 `MO_DevPlan.md` v0.2。
+
+### 2026-07-10 架构审计结论（inference/recommendation）
+
+- 当前固定 LangGraph 研究链路适合作为审计型任务 workflow，不应改造成自由聊天图。
+- 当前报告更偏仓库参数/实现说明；P2 应以 ResearchBrief、Landscape、EvidenceMap、MethodAssessment、ExperimentPlan、DecisionMemo 为领域产物，再渲染报告。
+- 执行中 replan、durable pending/run 控制状态和真实 report node 已在 M13 修复；本地 registry 仅为缓存，SQL + checkpoint 是真相源。
+- 当前前端 pathname 分支、散落 URL、巨型 route page 与混合报告视图是 M16 重构对象。
+- F-019 的真实 workflow report node 验收项已实现；F-018、F-019 的版本化 Research Report V3 其余能力、F-020 与 P-010~P-011 仍未标记完成。
+
+---
+
+## 里程碑日志
+
+### M13 架构与持久化加固 ✅
+
+**完成时间：** 2026-07-10
+
+**交付事实与证据：**
+
+- 新增 SQL `ExecutionLease` / `PendingInterrupt` 控制面；lease 使用原子 CAS 且不抢未过期 owner，步骤 approve/reject 使用条件更新保证唯一决策，reject 与 task FAILED 同事务。
+- 启动 reconciliation 可恢复 stale `EXECUTING`，保留 `waiting_user` 暂停，并恢复 `RESUME_PENDING` replan；Service 重建后 step approval 仍可继续。
+- 执行中 replan 在节点边界暂停，API 可达 `REPLANNING -> WAITING_USER_APPROVAL`，批准后经合法批准门禁恢复 `EXECUTING`，已完成 repo ingest 不重复。
+- `report_writer` 在 LangGraph 内生成并持久化报告；报告不存在时禁止进入 `REPORT_DRAFT`；GET report 保持无副作用。
+- 报告生成 operation 以 task/plan version 为幂等边界；无法证明旧付费调用是否完成时阻断自动重试，通过显式 replan 新版本恢复。
+- 清理代码/测试注释中的非规范或误用 PRD ID；根 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode。
+- 新鲜回归证据：`apps\api\.venv\Scripts\python.exe -m pytest -q` → `351 passed in 120.05s`。
+
+**明确未包含：** ResearchArtifact/ReportSnapshot 版本、定向再生成、deterministic quality gate 属于 M14；Agent conversation/skills/tools 属于 M15；前端和路由全量重构属于 M16。
+
+### M0 环境与脚手架 ✅
+
+**完成时间：** 项目初始化阶段
+
+**交付物：**
+- Python 3.13 venv（`apps/api/.venv`）、FastAPI 依赖
+- Vite 8 + React 19 + TypeScript 前端脚手架（`apps/web`）
+- 5 个上游仓库克隆至 `external/`
+- 上下文文档：`MO_PRD.md`、`MO_Tech.md`、`MO_Backend.md`、`MO_Frontend.md`、`MO_DevPlan.md`
+
+---
+
+### M1 后端骨架与契约 ✅
+
+**完成时间：** 2026-06（M2 之前）
+
+**实现 PRD：** F-001、PRD §5
+
+**交付物：**
+- `mo_api/config.py` — pydantic-settings，env 驱动，CORS 默认 `http://localhost:5173`
+- `mo_api/models/` — Task/Plan 相关 Pydantic 模型与枚举（`enums.py` 为前后端共用真相源）
+- `mo_api/main.py` — FastAPI、CORS、统一异常处理（不泄密）
+- `mo_api/routers/tasks.py` — `POST/GET /api/tasks`、`GET /api/tasks/{id}`
+- `mo_api/storage/` — SQLite 持久化（`db.py`、`repositories.py`、`tables.py`）
+- `mo_api/services/task_service.py` — 创建任务 `CREATED→PLANNING`，不触发副作用
+- `mo_api/models/validators.py` — repo URL 校验（GitHub HTTPS、0–5 个；空列表触发 RepoDiscovery）
+
+**验收证据：**
+- `pytest mo_api/tests` 含 `test_tasks_api.py`、`test_repo_url_validation.py`（2026-06-11 全量 57 passed）
+
+---
+
+### M2 PlanMode（mock） ✅
+
+**完成时间：** 2026-06（M3 之前）
+
+**实现 PRD：** F-002、F-003、R-001
+
+**交付物：**
+- `mo_api/workflows/state.py` — `MOState`（可序列化）
+- `mo_api/workflows/graph.py` — `task_intake → plan_builder` + SQLite checkpointer
+- `mo_api/workflows/nodes/plan_builder.py` — 规则 mock 生成结构化 `Plan`（不接真实模型）
+- `mo_api/routers/plans.py` — `/plan`、`/clarifications`、`/approve-plan`、`/replan`
+- `mo_api/services/plan_service.py` — PlanMode 编排；`plan_builder` 后 interrupt → `WAITING_USER_APPROVAL` / `WAITING_USER_CLARIFICATION`
+- `mo_api/services/state_machine.py` — 任务状态机转换校验
+
+**行为要点：**
+- 返回结构化 Plan（confirmed_context / unknowns / questions / steps / risk / rubric）
+- 未批准不得进入 ExecuteMode（R-001）
+- 多仓库任务触发必填澄清问题 `comparison_focus`
+- ReplanMode 可达（F-003）
+
+**验收证据：**
+- `test_plan_flow.py`、`test_state_machine.py`、`test_interrupt_resume.py`、`test_plan_builder.py`、`test_plan_service.py` 全部通过（2026-06-11）
+
+---
+
+### M3 前端骨架与四页 ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** P-001、P-002、P-003、P-007；遵守 R-001、R-003
+
+**技术栈：**
+- Tailwind CSS v4（`@tailwindcss/vite`）+ shadcn/ui 风格基础组件
+- `react-router-dom`、`@tanstack/react-query`、`zustand`、`@xyflow/react`
+- `react-markdown` + `remark-gfm` + `rehype-sanitize`（安全渲染）
+
+**目录与关键文件：**
+```text
+apps/web/src/
+  api/client.ts, api/tasks.ts          # 可配置 base URL + Query hooks
+  types/                               # 镜像后端 enums / task / plan
+  pages/TaskCreatePage.tsx             # P-001
+  pages/PlanReviewPage.tsx             # P-002
+  pages/WorkflowPage.tsx               # P-003（静态计划节点图）
+  pages/ReportPage.tsx                 # P-007（empty + 组件预览）
+  stores/planDraftStore.ts, workflowStore.ts
+  components/common/QueryState, StatusBadge, ClaimLabel, SafeMarkdown
+  features/workflow/buildGraph.ts, StepNode.tsx, statusColor.ts
+```
+
+**页面与路由：**
+| 路由 | 页面 | 说明 |
+|------|------|------|
+| `/` | TaskCreatePage | 创建任务 → `POST /plan` → 跳转审阅 |
+| `/tasks/:id/plan` | PlanReviewPage | 澄清 / 批准 / 重规划 / 重生成；Zustand 草稿 |
+| `/tasks/:id/workflow` | WorkflowPage | `@xyflow/react` 按 `depends_on` 静态布局 |
+| `/tasks/:id/report` | ReportPage | empty 态 + ClaimLabel / SafeMarkdown 预览 |
+
+**铁律落实情况：**
+- 后端任务状态为唯一真相源（TanStack Query，mutation 后 invalidate）
+- `WAITING_USER_*` 状态高亮阻断并提示返回计划页
+- 权限开关默认保守（联网/冒烟/装依赖默认关）
+- Markdown 经 `rehype-sanitize`；不渲染原始 HTML
+- `VITE_API_BASE_URL` 从 env 读取，不硬编码
+- Workflow 节点仅显示计划态 `pending`，不伪造 running/completed（M4 前刻意限制）
+
+**验收证据：**
+- `npm run build` — tsc + vite build 通过（2026-06-11）
+- `npm run lint` — 通过（2026-06-11）
+- 后端 `test_plan_flow.py` 通过，前后端契约对齐
+
+**环境：**
+- `apps/web/.env`：`VITE_API_BASE_URL=http://localhost:8000`
+- 本地联调：后端 `uvicorn mo_api.main:app --reload --port 8000` + 前端 `npm run dev`
+
+### M4 SSE 与工作流可视化 ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** F-010、P-003；遵守 R-001/R-003/R-004
+
+**交付物（后端）：**
+- `mo_api/models/events.py` — `NodeEvent`、执行/审批请求响应模型
+- `mo_api/storage/tables.py` — `NodeEventTable`（事件持久化）
+- `mo_api/storage/repositories.py` — `EventRepository`（append / list_since / max_seq）
+- `mo_api/services/event_bus.py` — 进程内 pub/sub + DB 持久化
+- `mo_api/services/execution_service.py` — mock ExecuteMode（拓扑序推进、skipped 跳过、requires_approval → waiting_user、步骤审批恢复、reject → FAILED、完成 → REPORT_DRAFT）
+- `mo_api/routers/events.py` — `GET /events`（SSE + `?since` 重放）、`POST /execute`、`POST /steps/{id}/approve`
+
+**交付物（前端）：**
+- `api/events.ts` — EventSource 订阅、`useStartExecution`、`useApproveStep`
+- `stores/workflowStore.ts` — `nodeStatuses` / `eventsByNode` / `applyEvent`
+- `features/workflow/buildGraph.ts` — 接受 `statusMap` 实时着色
+- `pages/WorkflowPage.tsx` — 开始执行、SSE 订阅、waiting_user 高亮 banner、节点抽屉审批
+
+**行为要点：**
+- 节点事件字段：node / status / input_summary / output_summary / evidence_ids / logs / error_message / next_action
+- 事件 `seq` 单调递增，断线可通过 `?since=` 从 DB 补发
+- 执行引擎为 mock，不接 gitingest/模型；服务重启会中断在途执行
+
+**验收证据：**
+- `pytest mo_api/tests` — 71 passed（含 `test_sse_events.py`、`test_execution_service.py`、`test_event_repository.py`）
+- `npm run build` / `npm run lint` — 通过（2026-06-11）
+
+### M5 ModelGateway ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** F-012
+
+**交付物：**
+- `apps/api/model_profiles.json` — deepseek-reasoning / deepseek-flash / kimi-vision + `default_routes`（模型名仅在此，key 只存 `api_key_env`）
+- `mo_api/models/model.py` — `ModelCapability` / `ModelProfile` / 对外响应模型（不含 key）
+- `mo_api/adapters/model_gateway/profiles.py` — `ProfileStore` 加载与 `has_api_key` 检测
+- `mo_api/adapters/model_gateway/gateway.py` — 按 capability 路由、`litellm` 调用、超时/重试/fallback、脱敏错误
+- `mo_api/routers/models.py` — `GET /api/models/capabilities`、`POST /api/models/test`（真实最小请求）
+- `config.py` — `model_call_timeout_seconds` / `model_call_max_retries`
+
+**行为要点：**
+- `need_vision=True` 且无 vision profile → `ModelConfigError`（可操作，不静默降级）
+- capabilities 响应仅暴露 `has_api_key:bool`，绝不返回 key
+- `/api/models/test` 缺 key 返回 409 config error；有 key 时发 1 token 真实请求验证连通性
+
+**验收证据：**
+- `pytest mo_api/tests` — 87 passed（含 `test_model_gateway.py`）
+- `litellm` 已安装于 venv（requirements.txt 已有声明）
+
+### M6 RepoIngest + 证据链 ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** F-004, F-005, F-009
+
+**交付物：**
+- `mo_api/models/repo.py` — `RepoDigest` / `RepoCard`（PRD F-004）
+- `mo_api/models/evidence.py` — `EvidenceItem` / `ReportClaim`（含非 pending 必有 evidence_ids 校验）
+- `mo_api/storage/tables.py` — `RepoCardTable` / `EvidenceTable`
+- `mo_api/storage/repositories.py` — `RepoCardRepository` / `EvidenceRepository`
+- `mo_api/storage/vector_store.py` — Chroma 按 task 隔离、切块保留路径 locator
+- `mo_api/services/evidence_service.py` — 统一写证据、去重、used_by 反向链
+- `mo_api/adapters/repo_ingest/` — `GitingestAdapter`（exclude/体积 enforce、token 脱敏）
+- `mo_api/agents/repo_card.py` — 确定性字段标 fact + repo_file 证据；LLM 推断标 inference
+- `mo_api/workflows/nodes/repo_ingest.py` — `allow_repo_clone` interrupt + 幂等
+- `mo_api/workflows/nodes/code_understanding.py` — Chroma 检索 + ModelGateway 推断
+- `mo_api/workflows/execute_graph.py` — Execute LangGraph（独立 checkpoint）
+- `mo_api/services/execution_service.py` — 替换 mock 循环，astream + __interrupt__ chunk 审批
+- `mo_api/routers/repos_evidence.py` — `GET /repos`、`GET /evidence`
+- `config.py` — `chroma_index_dir` / `repo_ingest_max_bytes` / `repo_ingest_exclude_patterns`
+
+**行为要点：**
+- `allow_repo_clone=False` 时 repo_ingest 节点 `interrupt`，审批后 resume，不重复 clone（幂等）
+- ≥2 repo 生成 RepoCard，关键字段附 `evidence_ids`；推断字段（project_type/entrypoints/risks）标 `inference`
+- 单测 mock 上游，不真实联网/扣费；adapter 具备真实 gitingest 能力（需 `GITHUB_TOKEN` + 审批）
+
+**验收证据：**
+- `pytest mo_api/tests` — 105 passed（含 `test_repo_ingest_adapter.py`、`test_evidence_store.py`、`test_execute_graph.py`）
+- `gitingest` 已加入 requirements.txt；GITHUB_TOKEN 从 env 读取并脱敏
+
+### M7 报告生成与导出 ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** F-011
+
+**交付物：**
+- `mo_api/models/report.py` — `Report` / `ReportSection`（13 段固定 key）
+- `mo_api/storage/tables.py` — `ReportTable`（按 task 唯一持久化）
+- `mo_api/storage/repositories.py` — `ReportRepository`（upsert_by_task / get_by_task）
+- `mo_api/services/report_service.py` — 确定性模板 + LLM 叙述段（执行摘要/技术路线）；缺数据段标 pending + 警告；生成后 `REPORT_DRAFT → REVIEW_REQUIRED`
+- `mo_api/routers/report.py` — `GET /report`、`POST /export`、`POST /confirm-report`
+- `apps/web/src/api/report.ts` — `useReport` / 导出 / 确认
+- `apps/web/src/pages/ReportPage.tsx` — SafeMarkdown 渲染、claim 标签徽章、evidence 跳转、pending 警告条、导出与确认按钮
+
+**行为要点：**
+- 13 段报告：有数据段从 Task/Plan/RepoCard/Evidence/Events 组装；M8/M9 段（对比/复现/论文/推荐）标 `pending` 并触发 `pending_warnings`
+- claim 标签在 Markdown 与结构化 `claims` 中保留；无 evidence 的论断自动降级为 `pending`（R-003）
+- 推荐段不构成最终强推荐，需用户 `confirm-report` 后 `DONE`（R-004）
+
+**验收证据：**
+- `pytest mo_api/tests` — 119 passed（含 `test_report_generation.py`、`test_report_service.py`）
+
+### M8 多仓库对比 ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** F-008, P-005
+
+**交付物：**
+- `mo_api/models/comparison.py` — `DimensionScore` / `RepoRanking` / `ComparisonMatrix`（8 维 + rubric 权重）
+- `mo_api/storage/tables.py` — `ComparisonTable`；`ComparisonRepository`（upsert/get_by_task）
+- `mo_api/services/comparison_service.py` — 加权排名、推荐/局限生成、权重重算
+- `mo_api/workflows/nodes/comparison_builder.py` — 2-5 仓库 LLM 逐维打分 + 证据；<2 仓库 SKIPPED
+- `mo_api/workflows/execute_graph.py` — 接入 `comparison_builder` 节点
+- `mo_api/routers/comparison.py` — `GET /comparison`、`POST /comparison`（重算权重，不重跑 LLM）
+- `report_service._section_comparison_matrix` — 接入真实对比数据
+- `apps/web/src/pages/ComparisonPage.tsx` — 矩阵表、权重编辑、推荐与局限
+
+**行为要点：**
+- 8 默认维度；5 项 rubric 权重参与加权总分；出报告前可通过 POST 重算权重
+- 推荐含局限说明与 `recommendation_evidence_ids`（F-008）；单仓库任务跳过对比节点
+
+**验收证据：**
+- `pytest mo_api/tests` — 126 passed（含 `test_comparison.py`）
+
+---
+
+### M9 论文/网络调研与复现评估 ✅
+
+**完成时间：** 2026-06-11
+
+**实现 PRD：** F-006, F-007
+
+**交付物：**
+- `mo_api/models/enums.py` — `MaterialType`（5 类资料）、`REPRO_DIMENSIONS`（8 维）
+- `mo_api/models/reproducibility.py` — `ReproducibilityScore` / `ReproducibilityReport` / `PaperMaterial`
+- `mo_api/adapters/paper_research/` — `PaperQAAdapter` + `GPTResearcherAdapter`（懒加载、脱敏、未安装降级）
+- `mo_api/workflows/nodes/paper_research.py` — PaperQA + web（`allow_web_search` 门控）、资料分类、关系不明 pending
+- `mo_api/workflows/nodes/reproducibility.py` — 8 维 LLM 静态打分、`static_reproducibility_assessment` 标签
+- `mo_api/storage/tables.py` — `ReproducibilityTable`；`ReproducibilityRepository`
+- `mo_api/routers/research.py` — `GET /api/tasks/{id}/reproducibility`
+- `report_service` — `_section_paper_supplement` / `_section_reproducibility` 接入真实数据
+- `requirements.txt` — 声明 `paper-qa`、`gpt-researcher`（安装需 R-004 审批）
+
+**行为要点：**
+- 用户 `paper_urls` + README 链接走 PaperQA；`allow_web_search=true` 时启用 gpt-researcher
+- 资料分 5 类；仓库-论文关系不明标 `unverified_reference` / pending
+- 无 run log 的复现评估一律标 `static_reproducibility_assessment`（非实测复现）
+
+**验收证据：**
+- `pytest mo_api/tests` — 含 `test_paperqa_adapter.py`、`test_reproducibility.py`（mock 上游，不联网/不扣费）
+
+---
+
+## 刻意未实现（按 DevPlan 排期）
+
+| 能力 | 归属里程碑 | 说明 |
+|------|------------|------|
+| SettingsPage 只读展示 | P-008 | `/capabilities` API 已就绪，前端页未做 |
+| RepoDetail / Evidence 页 | M6/M9 | 后端 API 已就绪，前端页未做 |
+| paper-qa / gpt-researcher pip 安装 | M9+ | adapter 已接、懒加载；生产环境安装需审批 |
+| plan_builder 真实用模 | M7/M9 | plan_builder 仍为规则 mock |
+
+---
+
+## 风险与待关注项
+
+| 项 | 状态 | 备注 |
+|----|------|------|
+| Tailwind v4 与 MO_Frontend §2 文档差异 | 已处理 | 实际用 `@tailwindcss/vite`，非 v3 `init -p` |
+| React Flow 包名 | 已处理 | 使用 `@xyflow/react`（非旧 `reactflow`） |
+| 前端 bundle > 500 kB | pending | build 有 chunk size 警告，M4 后可考虑 code-split |
+| `MO_DevPlan.md` 里程碑表状态 | 已处理 | M13 状态与本文件已同步；后续里程碑完成时继续同时更新 |
+| async 函数内同步 SQLModel Session | known | 20+ 处同步 DB 调用在 async 上下文中执行，SQLite 下影响可忽略；切换到 PostgreSQL 前需统一 `asyncio.to_thread` 包装 |
+
+---
+
+## 变更记录
+
+| 日期 | 事件 |
+|------|------|
+| 2026-07-10 | 完成 M13：durable lease/interrupt、启动恢复、执行中 replan、真实 report_writer、PRD ID 对齐；后端全量 351 tests passed |
+| 2026-07-10 | 批准 P2 产品/架构方向：固定研究任务与 Agent 对话并行；新增 F-016~F-020、P-009~P-011；规划 M13-M16；同步前后端、测试与路由重构上下文 |
+| 2026-06-11 | 初始化本文件；记录 M0–M3 完成状态与验收证据 |
+| 2026-06-11 | M3 前端四页落地：TaskCreate / PlanReview / Workflow / Report |
+| 2026-06-11 | M4 SSE + mock ExecuteMode：事件持久化、工作流实时着色与步骤审批 |
+| 2026-06-11 | M5 ModelGateway：config 驱动路由、litellm 调用、capabilities/test API |
+| 2026-06-11 | M5 代码审查修复：[1m]后缀移除、路由纯配置驱动、重试排除永久异常、补全10个测试、添加 reasoning_effort 支持 |
+| 2026-06-11 | M6 RepoIngest + 证据链：gitingest adapter、EvidenceStore、Execute LangGraph、RepoCard/inference 标签 |
+| 2026-06-11 | M6 全量修复：astream 事件驱动、GITHUB_TOKEN env 读取、EvidenceItem 完整性、多仓库归因、state 去重、include_patterns、Chroma overlap、线程安全、测试补全 |
+| 2026-06-11 | M7 报告生成与导出：13 段 Report、claim 标签、pending 警告、Markdown 导出、ReportPage 完整化 |
+| 2026-06-11 | M7 全量修复：FACT/PENDING 标签修正、evidence_ids 保留、共享常量耦合消除、DI 注入、LLM fallback、后台预生成、regenerate 端点 |
+| 2026-06-11 | M8 多仓库对比：comparison_builder 节点、ComparisonTable、权重重算 API、ComparisonPage、报告对比段接入 |
+| 2026-06-11 | M8 全量修复：LLM 单维失败兜底、code_insights 加 repo_url 消除跨仓库泄漏、ComparisonRepository.delete_by_task、URL→repo_name、recompute 状态校验、前端 404 空态 |
+| 2026-06-11 | M9 论文/网络调研与复现评估：paper_research + reproducibility 节点、5 类资料分类、8 维静态复现评分、报告段接入 |
+| 2026-06-11 | M9 全量修复：PaperQA URL 支持、reproducibility LLM 单维兜底、docs_paths 接入、web relationship_clear 修正、_parse_classification 5 种完整、_card_signals None 兜底、env 隔离、gpt-researcher 脱敏 |
+| 2026-06-11 | M10 历史 + Demo + 沙箱：clone_task/rerun、HistoryPage、DemoMode fixtures+seed、SandboxRunner guard+subprocess、sandbox_runner 节点 6 节点链 |
+| 2026-06-11 | M10 全量修复：沙箱正则缩小、reproducibility 标签更新、clone_task 权限重置、MOState sandbox_completed、repo_slug 复用、Demo fixtures 补全维度 |

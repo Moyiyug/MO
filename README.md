@@ -2,7 +2,9 @@
 
 MO 是一个本地优先的科研仓库调研工作台。用户创建调研任务后，系统先进入 **PlanMode** 生成结构化计划；用户批准后进入 **ExecuteMode**，执行仓库摄取、代码理解、论文/资料补充、复现评估、多仓库对比，最后生成带证据链的 Markdown 报告。
 
-当前重点：核心前后端链路已跑通，后续主要优化前端展示、信息层级和交互体验。
+当前状态：M0–M16 与 Reader-Ready 报告流水线已合入 `master`，本地发布门禁（后端 1083 passed、
+前端契约 62 + 单元 472 passed）全绿。代码集成已具备发布条件；对外邀请发布仍需先完成真实模型
+黄金任务验收、生产数据备份与部署环境预检，详见 [发布修复与运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)。
 
 ## 功能概览
 
@@ -11,7 +13,8 @@ MO 是一个本地优先的科研仓库调研工作台。用户创建调研任�
 - PlanMode：计划、风险、澄清问题、候选仓库确认、步骤开关与 rubric 权重。
 - ExecuteMode：LangGraph 节点执行，SSE 推送工作流事件，`waiting_user` 节点等待审批。
 - Evidence/Report：证据链、claim 标签、报告生成/重新生成/确认/导出。
-- History/Demo：历史任务打开、重开、删除；离线 demo 任务可一键加载。
+- History/Demo：任务列表页（`/tasks`）支持打开、重开与删除；`/history` 仅为兼容旧书签的重定向。
+  离线 demo 目前只有后端 `POST /api/demo/seed`（或启动时设置 `DEMO_MODE=true` 自动写入），前端尚无入口。
 - Optional Sandbox：默认关闭；启用后仍需任务权限与节点审批。
 - Agent 工作台后端（M15）：持久会话、SSE 续传、5 个 versioned skills、18 个 typed
   tools、审批恢复和 Task bridge；所有模型调用继续统一走 ModelGateway。
@@ -113,17 +116,19 @@ npm run dev
 ## 使用流程
 
 ```text
-创建任务 -> 审阅计划 -> 选择候选仓库 -> 批准计划 -> 执行工作流 -> 查看对比/报告 -> 历史管理
+创建任务 -> 审阅计划 -> 选择候选仓库 -> 批准计划 -> 执行工作流 -> 查看对比/报告 -> 任务列表管理
 ```
 
-- 首页 `/`：创建任务；仓库 URL 可留空以触发 RepoDiscovery。
+- `/`：重定向到 `/agent/new`（Agent 对话工作台）。
+- `/tasks`：任务列表，支持打开、重开与删除。
+- `/tasks/new`：创建任务；仓库 URL 可留空以触发 RepoDiscovery。
 - `/tasks/{task_id}/plan`：审阅计划、回答澄清、确认候选仓库、批准计划。
 - `/tasks/{task_id}/workflow`：开始执行并查看节点状态；审批暂停点在这里处理。
 - `/tasks/{task_id}/comparison`：查看多仓库对比与权重。
 - `/tasks/{task_id}/report`：生成/查看/确认/导出报告。
 - `/tasks/{task_id}/report?version={version}`：阅读指定版本的学习型文章；旧 schema 1.0 快照继续以兼容视图读取。
 - `/tasks/{task_id}/evidence?reportVersion={version}&section={section}`：从文章进入该版本的证据索引。历史模式只读取精确快照，不混用最新证据。
-- `/history`：打开、重开、删除历史任务；也可加载离线 demo。
+- `/history`：仅为兼容旧书签的重定向，指向 `/tasks`。
 
 ### 读者报告与证据
 
@@ -162,6 +167,8 @@ MO/
 ├── apps/api/          # FastAPI 后端与 mo_api 包
 ├── apps/web/          # React/Vite 前端
 ├── docs/context/      # PRD、技术、前后端与测试上下文
+├── docs/operations/   # 发布与运维手册
+├── docs/superpowers/  # 里程碑设计与逐文件实施计划
 ├── external/          # 上游参考仓库（可选，不入库）
 ├── runtime/           # 运行时数据（不入库）
 ├── .env.example       # 后端环境变量模板
@@ -178,7 +185,15 @@ MO/
 | [docs/context/MO_Backend.md](docs/context/MO_Backend.md) | 后端规范、API、存储、上游集成 |
 | [docs/context/MO_Frontend.md](docs/context/MO_Frontend.md) | 前端架构、展示规范、重构约束 |
 | [docs/context/MO_Backend_Testing.md](docs/context/MO_Backend_Testing.md) | 后端测试规范 |
+| [docs/context/MO_DevPlan.md](docs/context/MO_DevPlan.md) | 里程碑开发计划与完成证据 |
+| [docs/context/MO_BUGS.md](docs/context/MO_BUGS.md) | 已知问题与修复记录 |
+| [docs/context/MO_Process.md](docs/context/MO_Process.md) | 开发流程约定 |
+| [docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md) | 发布预检、冒烟、故障处置、回滚与签字 |
+| [docs/MO_操作指南.md](docs/MO_操作指南.md) | 本地启动与操作指南 |
 | [AGENTS.md](AGENTS.md) | 智能体/贡献者开发约定 |
+
+> 说明：`docs/` 下的 Markdown 均已入库；体积较大的二进制验收件（`.pdf` / `.docx` / 素材图片）
+> 按 `.gitignore` 保留在本地，需要时另行提供。
 
 ## 安全提醒
 
