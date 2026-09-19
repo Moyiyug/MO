@@ -1,4 +1,4 @@
-"""repo_discovery 节点（PRD F-015）：点名抽取 -> DiscoveryBrief -> 召回解析 -> 补漏搜索 -> 去镜像 -> 结构过滤。
+"""repo_discovery 节点（PRD F-015）：点名抽取 -> DiscoveryBrief -> 召回解析 -> 补漏搜索 -> 去镜像 -> 结构过滤 -> keep/drop 重排。
 
 仅取仓库元数据（低成本、不克隆），产出 RepoCandidate 候选清单写入图状态，
 随后在 PlanMode 中由用户确认（R-001/R-002）。所有外部调用失败均降级，
@@ -189,10 +189,32 @@ async def _resolve_extracted_names(
     return out
 
 
+_RERANK_LABELS = (
+    "software_project",
+    "off_topic",
+    "mirror_or_copy",
+    "non_code",
+    "listicle",
+)
+
+
+def _is_protected_from_rerank_drop(
+    candidate: RepoCandidate, protected_urls: set[str]
+) -> bool:
+    if candidate.discovered_by == "user_seed":
+        return True
+    return _is_user_seed_url(candidate, protected_urls)
+
+
 async def _rerank(
-    goal: str, candidates: list[RepoCandidate], gateway: ModelGateway
+    goal: str,
+    candidates: list[RepoCandidate],
+    gateway: ModelGateway,
+    *,
+    repo_urls: list[str] | None = None,
+    builtin_urls: set[str] | None = None,
 ) -> None:
-    """用 LLM 给候选打相关性分；失败则按 stars 归一化兜底。原地修改 candidates。"""
+    """LLM keep/drop + 相关性分；失败则 stars 归一化且不删除。原地修改 candidates。"""
     if not candidates:
         return
 
@@ -202,6 +224,10 @@ async def _rerank(
             c.relevance_score = round(min(1.0, c.stars / max_stars), 3)
             if not c.relevance_reason:
                 c.relevance_reason = "按 stars 热度排序（未启用模型相关性评估）"
+
+    if builtin_urls is None:
+        builtin_urls = {c.repo_url for c in _rag_framework_candidates()}
+    protected_urls = _seed_url_set([*(repo_urls or []), *builtin_urls])
 
     try:
         profile = gateway.select(need_json=True)
@@ -217,15 +243,24 @@ async def _rerank(
         f"{(c.description or '')[:160]}"
         for i, c in enumerate(candidates)
     )
+    labels = " | ".join(_RERANK_LABELS)
     prompt = (
-        "Rate each repository's relevance to the research goal from 0 to 1.\n"
-        'Return ONLY a JSON array like [{"index":0,"score":0.9,"reason":"..."}].\n\n'
+        "Judge whether each repository is a software project relevant to the research goal.\n"
+        "Use only the repository name, description, and language. "
+        "Do not do political classification.\n"
+        "Return ONLY a JSON array of objects:\n"
+        '[{"index":0,"keep":true,"score":0.9,"label":"software_project","reason":"..."}].\n'
+        f"label must be one of: {labels}.\n"
+        "keep=true for an on-topic software project; keep=false to drop "
+        "(off_topic, mirror_or_copy, non_code, or listicle).\n"
+        "score is relevance from 0 to 1.\n\n"
         f"Research goal: {goal}\n\nRepositories:\n{listing}"
     )
     try:
         raw = await gateway.complete(
             profile,
             [{"role": "user", "content": prompt}],
+            json_mode=True,
             max_tokens=1024,
         )
     except Exception:  # noqa: BLE001
@@ -243,23 +278,50 @@ async def _rerank(
         _stars_fallback()
         return
 
-    applied = False
+    parsed: dict[int, tuple[bool, float, str]] = {}
     for entry in data:
         if not isinstance(entry, dict):
             continue
         idx = entry.get("index")
         if not isinstance(idx, int) or not (0 <= idx < len(candidates)):
             continue
+        if idx in parsed:
+            continue
+        keep = entry.get("keep")
+        if not isinstance(keep, bool):
+            continue
         try:
             score = float(entry.get("score", 0.0))
         except (TypeError, ValueError):
             continue
-        candidates[idx].relevance_score = max(0.0, min(1.0, score))
-        candidates[idx].relevance_reason = str(entry.get("reason", ""))[:300]
-        applied = True
+        parsed[idx] = (
+            keep,
+            max(0.0, min(1.0, score)),
+            str(entry.get("reason", ""))[:300],
+        )
 
-    if not applied:
+    if not parsed:
         _stars_fallback()
+        return
+
+    # keep=True 全是 1.0 且 ≥3 条：模型未区分，回退且不删除
+    keep_true_scores = [score for keep, score, _ in parsed.values() if keep]
+    if len(keep_true_scores) >= 3 and all(score == 1.0 for score in keep_true_scores):
+        _stars_fallback()
+        return
+
+    kept: list[RepoCandidate] = []
+    for i, candidate in enumerate(candidates):
+        entry = parsed.get(i)
+        if entry is None:
+            kept.append(candidate)
+            continue
+        keep, score, reason = entry
+        candidate.relevance_score = score
+        candidate.relevance_reason = reason
+        if keep or _is_protected_from_rerank_drop(candidate, protected_urls):
+            kept.append(candidate)
+    candidates[:] = kept
 
 
 def _merge_seeds_and_selection(
@@ -426,7 +488,13 @@ async def discover_candidates(
                     filter_note = f"已过滤 {dropped_n} 个非工程仓"
                     note = f"{note}；{filter_note}" if note else filter_note
             if discovered:
-                await _rerank(goal, discovered, gateway)
+                await _rerank(
+                    goal,
+                    discovered,
+                    gateway,
+                    repo_urls=repo_urls,
+                    builtin_urls={c.repo_url for c in _rag_framework_candidates()},
+                )
                 if builtins:
                     builtin_urls = {c.repo_url for c in builtins}
                     discovered = builtins + [

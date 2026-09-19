@@ -36,8 +36,14 @@ _DEFAULT_BRIEF = {
 
 
 class _FakeGateway:
-    def __init__(self, brief: dict | None = None) -> None:
+    def __init__(
+        self,
+        brief: dict | None = None,
+        *,
+        rerank: list[dict] | str | None = None,
+    ) -> None:
         self._brief = brief
+        self._rerank = rerank
 
     def select(self, **kwargs):
         return _FakeProfile()
@@ -49,10 +55,28 @@ class _FakeGateway:
             return json.dumps(payload)
         if "search queries" in content:
             return '["llm agent framework", "rag pipeline"]'
-        if "relevance" in content.lower():
-            return (
-                '[{"index":0,"score":0.95,"reason":"strong match"},'
-                '{"index":1,"score":0.40,"reason":"weak match"}]'
+        if "relevance" in content.lower() or "keep" in content.lower():
+            if isinstance(self._rerank, str):
+                return self._rerank
+            if self._rerank is not None:
+                return json.dumps(self._rerank)
+            return json.dumps(
+                [
+                    {
+                        "index": 0,
+                        "keep": True,
+                        "score": 0.95,
+                        "label": "software_project",
+                        "reason": "strong match",
+                    },
+                    {
+                        "index": 1,
+                        "keep": True,
+                        "score": 0.40,
+                        "label": "software_project",
+                        "reason": "weak match",
+                    },
+                ]
             )
         return "[]"
 
@@ -555,4 +579,120 @@ async def test_discover_keeps_when_inspect_returns_none(stub_settings) -> None:
     assert any(c.repo_name == "mystery/repo" for c in candidates)
     assert note is None
     assert adapter.inspect_calls == ["mystery/repo"]
+
+
+async def test_rerank_drops_off_topic_keep_false(stub_settings) -> None:
+    adapter = _FakeAdapter(
+        [_candidate("psf/requests", 51000), _candidate("news/off-topic", 40000)]
+    )
+    gateway = _FakeGateway(
+        rerank=[
+            {
+                "index": 0,
+                "keep": True,
+                "score": 0.92,
+                "label": "software_project",
+                "reason": "http client library",
+            },
+            {
+                "index": 1,
+                "keep": False,
+                "score": 0.05,
+                "label": "off_topic",
+                "reason": "not a software project for this goal",
+            },
+        ]
+    )
+
+    candidates, note = await node.discover_candidates(
+        "python http client library", [], adapter=adapter, gateway=gateway
+    )
+
+    assert [c.repo_name for c in candidates] == ["psf/requests"]
+    assert candidates[0].relevance_score == 0.92
+    assert note is None
+
+
+async def test_rerank_all_ones_falls_back_to_stars_without_dropping(stub_settings) -> None:
+    adapter = _FakeAdapter(
+        [
+            _candidate("low/alpha", 300),
+            _candidate("mid/beta", 800),
+            _candidate("high/gamma", 5000),
+        ]
+    )
+    gateway = _FakeGateway(
+        rerank=[
+            {
+                "index": 0,
+                "keep": True,
+                "score": 1.0,
+                "label": "software_project",
+                "reason": "a",
+            },
+            {
+                "index": 1,
+                "keep": True,
+                "score": 1.0,
+                "label": "software_project",
+                "reason": "b",
+            },
+            {
+                "index": 2,
+                "keep": True,
+                "score": 1.0,
+                "label": "software_project",
+                "reason": "c",
+            },
+        ]
+    )
+
+    candidates, note = await node.discover_candidates(
+        "software research", [], adapter=adapter, gateway=gateway
+    )
+
+    assert [c.repo_name for c in candidates] == ["high/gamma", "mid/beta", "low/alpha"]
+    assert all("stars 热度" in c.relevance_reason for c in candidates)
+    assert note is None
+
+
+async def test_rerank_never_drops_user_seed(stub_settings) -> None:
+    seed = RepoCandidate(
+        repo_url="https://github.com/hobby/toy",
+        repo_name="hobby/toy",
+        stars=50,
+        discovered_by="user_seed",
+        selected=True,
+    )
+    adapter = _FakeAdapter([seed, _candidate("other/lib", 400)])
+    gateway = _FakeGateway(
+        rerank=[
+            {
+                "index": 0,
+                "keep": False,
+                "score": 0.0,
+                "label": "off_topic",
+                "reason": "drop seed",
+            },
+            {
+                "index": 1,
+                "keep": False,
+                "score": 0.0,
+                "label": "off_topic",
+                "reason": "drop other",
+            },
+        ]
+    )
+
+    candidates, _ = await node.discover_candidates(
+        "goal", [], adapter=adapter, gateway=gateway
+    )
+
+    names = [c.repo_name for c in candidates]
+    assert "hobby/toy" in names
+    assert "other/lib" not in names
+    toy = next(c for c in candidates if c.repo_name == "hobby/toy")
+    assert toy.selected is True
+    assert toy.stars == 50
+    assert toy.discovered_by == "user_seed"
 
