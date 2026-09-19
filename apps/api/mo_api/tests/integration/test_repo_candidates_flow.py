@@ -39,6 +39,8 @@ async def test_seed_listed_as_candidate(client) -> None:
     assert cand["repo_url"] == "https://github.com/owner/seed"
     assert cand["selected"] is True
     assert cand["discovered_by"] == "user_seed"
+    assert body["discovery_note"] is not None
+    assert "内置 RAG" in body["discovery_note"]
 
 
 async def test_empty_repos_blocks_approval(client) -> None:

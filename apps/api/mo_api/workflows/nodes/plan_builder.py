@@ -57,6 +57,8 @@ def build_plan_from_state(state: MOState) -> Plan:
     candidates = [
         RepoCandidate.model_validate(c) for c in (state.get("repo_candidates") or [])
     ]
+    raw_note = state.get("discovery_note")
+    discovery_note = raw_note if isinstance(raw_note, str) and raw_note else None
     selected = [c for c in candidates if c.selected]
     # 计划步骤数量依据：已选 > 全部候选 > 用户直接提供的 repo_urls
     effective = selected or candidates
@@ -218,6 +220,7 @@ def build_plan_from_state(state: MOState) -> Plan:
         risk_summary=risk_summary,
         approval_required=True,
         repo_candidates=candidates,
+        discovery_note=discovery_note,
         created_at=datetime.now(timezone.utc),
     )
 

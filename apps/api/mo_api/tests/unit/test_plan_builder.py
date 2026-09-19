@@ -86,3 +86,8 @@ def test_clarification_answer_removes_required_question() -> None:
         q.id == "comparison_focus" and q.required and not q.answer
         for q in plan.clarifying_questions
     )
+
+
+def test_plan_copies_discovery_note_from_state() -> None:
+    plan = build_plan_from_state(_state(discovery_note="已过滤 2 个非工程仓"))
+    assert plan.discovery_note == "已过滤 2 个非工程仓"

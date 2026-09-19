@@ -225,9 +225,7 @@ async def _rerank(
             if not c.relevance_reason:
                 c.relevance_reason = "按 stars 热度排序（未启用模型相关性评估）"
 
-    if builtin_urls is None:
-        builtin_urls = {c.repo_url for c in _rag_framework_candidates()}
-    protected_urls = _seed_url_set([*(repo_urls or []), *builtin_urls])
+    protected_urls = _seed_url_set([*(repo_urls or []), *(builtin_urls or set())])
 
     try:
         profile = gateway.select(need_json=True)
@@ -349,6 +347,24 @@ def _merge_seeds_and_selection(
     return merged
 
 
+def _cap_to_max_candidates(
+    merged: list[RepoCandidate], max_candidates: int
+) -> list[RepoCandidate]:
+    """Keep every selected/user_seed row, then fill remaining slots up to max."""
+    if max_candidates < 0 or len(merged) <= max_candidates:
+        return merged
+    pinned: list[RepoCandidate] = []
+    rest: list[RepoCandidate] = []
+    for candidate in merged:
+        if candidate.selected or candidate.discovered_by == "user_seed":
+            pinned.append(candidate)
+        else:
+            rest.append(candidate)
+    if len(pinned) >= max_candidates:
+        return pinned
+    return pinned + rest[: max_candidates - len(pinned)]
+
+
 def _is_rag_framework_topic(goal: str, template: str | None = None) -> bool:
     text = f"{goal} {template or ''}".lower()
     return "rag" in text and any(
@@ -431,7 +447,10 @@ async def discover_candidates(
             discovered = builtins + [
                 c for c in discovered if c.repo_url not in builtin_urls
             ]
-        merged = _merge_seeds_and_selection(discovered, repo_urls)
+        merged = _cap_to_max_candidates(
+            _merge_seeds_and_selection(discovered, repo_urls),
+            settings.repo_discovery_max_candidates,
+        )
         return merged, "DemoMode：使用离线预烤候选仓库。"
 
     if settings.repo_discovery_enabled and goal.strip():
@@ -442,17 +461,25 @@ async def discover_candidates(
         except Exception:  # noqa: BLE001 - brief 失败则降级为 goal 查询
             brief = None
 
+        def _goal_fallback_queries() -> list[str]:
+            fallback = goal.strip()[:120]
+            cleaned = sanitize_fill_in_query(fallback) if fallback else ""
+            return [cleaned] if cleaned else []
+
         recalled: list[RepoCandidate] = []
         if brief is None:
-            fallback = goal.strip()[:120]
-            fill_in_queries = [sanitize_fill_in_query(fallback)] if fallback else []
+            fill_in_queries = _goal_fallback_queries()
         else:
             recalled = await resolve_recalled(brief, adapter, min_stars=min_stars)
-            fill_in_queries = [
-                sanitize_fill_in_query(query)
-                for query in brief.fill_in_queries
-                if str(query).strip()
-            ]
+            fill_in_queries = []
+            for query in brief.fill_in_queries:
+                if not str(query).strip():
+                    continue
+                cleaned = sanitize_fill_in_query(query)
+                if cleaned:
+                    fill_in_queries.append(cleaned)
+            if not fill_in_queries:
+                fill_in_queries = _goal_fallback_queries()
 
         named_resolved = await _resolve_extracted_names(
             named,
@@ -473,42 +500,45 @@ async def discover_candidates(
         except RepoDiscoveryError as exc:
             note = f"自动发现失败，已降级：{exc}"
             logger.warning("repo discovery failed: %s", exc)
-            discovered = []
-        else:
-            discovered = drop_dot_github(
-                dedupe_by_repo_name(
-                    _merge_discovered_by_url(recalled + named_resolved, searched)
-                )
+
+        discovered = drop_dot_github(
+            dedupe_by_repo_name(
+                _merge_discovered_by_url(recalled + named_resolved, searched)
             )
-            if discovered:
-                discovered, dropped_n = await filter_non_engineering(
-                    discovered, adapter, repo_urls=repo_urls
-                )
-                if dropped_n > 0:
-                    filter_note = f"已过滤 {dropped_n} 个非工程仓"
-                    note = f"{note}；{filter_note}" if note else filter_note
-            if discovered:
-                await _rerank(
-                    goal,
-                    discovered,
-                    gateway,
-                    repo_urls=repo_urls,
-                    builtin_urls={c.repo_url for c in _rag_framework_candidates()},
-                )
-                if builtins:
-                    builtin_urls = {c.repo_url for c in builtins}
-                    discovered = builtins + [
-                        c for c in discovered if c.repo_url not in builtin_urls
-                    ]
-                discovered.sort(key=lambda c: (not c.selected, -c.relevance_score, -c.stars))
+        )
+        if discovered:
+            discovered, dropped_n = await filter_non_engineering(
+                discovered, adapter, repo_urls=repo_urls
+            )
+            if dropped_n > 0:
+                filter_note = f"已过滤 {dropped_n} 个非工程仓"
+                note = f"{note}；{filter_note}" if note else filter_note
+        if discovered:
+            await _rerank(
+                goal,
+                discovered,
+                gateway,
+                repo_urls=repo_urls,
+                builtin_urls={c.repo_url for c in builtins} if builtins else set(),
+            )
+            if builtins:
+                builtin_urls = {c.repo_url for c in builtins}
+                discovered = builtins + [
+                    c for c in discovered if c.repo_url not in builtin_urls
+                ]
+            discovered.sort(key=lambda c: (not c.selected, -c.relevance_score, -c.stars))
     elif not settings.repo_discovery_enabled:
         note = "自动发现已禁用（REPO_DISCOVERY_ENABLED=false），仅使用用户提供的仓库。"
 
     if builtins and not discovered:
         discovered = builtins
-        note = "使用内置 RAG 架构调研候选仓库；可在计划页改选。"
+        builtin_note = "使用内置 RAG 架构调研候选仓库；可在计划页改选。"
+        note = f"{note}；{builtin_note}" if note else builtin_note
 
-    merged = _merge_seeds_and_selection(discovered, repo_urls)
+    merged = _cap_to_max_candidates(
+        _merge_seeds_and_selection(discovered, repo_urls),
+        settings.repo_discovery_max_candidates,
+    )
     if not merged and not note:
         note = "未发现相关仓库，请在创建任务时补充仓库 URL 或调整研究目标。"
     return merged, note
@@ -549,6 +579,7 @@ def repo_discovery(state: MOState) -> MOState:
         "repo_candidates": [c.model_dump(mode="json") for c in candidates]
     }
     if note:
+        update["discovery_note"] = note
         errors = list(state.get("errors") or [])
         errors.append({"node": NODE_ID, "message": note})
         update["errors"] = errors

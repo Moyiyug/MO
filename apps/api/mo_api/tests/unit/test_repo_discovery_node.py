@@ -696,3 +696,239 @@ async def test_rerank_never_drops_user_seed(stub_settings) -> None:
     assert toy.stars == 50
     assert toy.discovered_by == "user_seed"
 
+
+async def test_search_error_keeps_recalled_and_named(stub_settings) -> None:
+    recalled = _candidate("ultralytics/ultralytics", 30000)
+    named = _candidate("psf/requests", 51000)
+    adapter = _FakeAdapter(
+        error=True,
+        resolve_map={
+            "ultralytics/ultralytics": recalled,
+            "psf/requests": named,
+        },
+    )
+    gateway = _FakeGateway(_brief_with_recalled("ultralytics/ultralytics"))
+
+    candidates, note = await node.discover_candidates(
+        "compare ultralytics/ultralytics with psf/requests",
+        ["https://github.com/o/seed"],
+        adapter=adapter,
+        gateway=gateway,
+    )
+
+    names = [c.repo_name for c in candidates]
+    assert "ultralytics/ultralytics" in names
+    assert "psf/requests" in names
+    assert "o/seed" in names
+    assert note is not None and "降级" in note
+    assert adapter.calls
+    ultra = next(c for c in candidates if c.repo_name == "ultralytics/ultralytics")
+    assert ultra.discovered_by == "model_recall"
+
+
+async def test_rag_builtin_fallback_appends_degraded_note(stub_settings) -> None:
+    adapter = _FakeAdapter(error=True)
+
+    candidates, note = await node.discover_candidates(
+        "RAG 架构调研：对比主流框架",
+        [],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+        template="rag_framework_comparison",
+    )
+
+    assert [c.repo_url for c in candidates[:3]] == [
+        "https://github.com/langchain-ai/langchain",
+        "https://github.com/run-llama/llama_index",
+        "https://github.com/deepset-ai/haystack",
+    ]
+    assert note is not None
+    assert "降级" in note
+    assert "内置 RAG" in note
+
+
+async def test_rag_builtin_fallback_appends_filter_note(stub_settings) -> None:
+    html = _candidate("cirosantilli/china-dictatorship", 50000)
+    adapter = _FakeAdapter(
+        [html],
+        inspect_map={
+            "cirosantilli/china-dictatorship": _html_structure(
+                "cirosantilli/china-dictatorship"
+            )
+        },
+    )
+
+    candidates, note = await node.discover_candidates(
+        "RAG 架构调研：对比主流框架",
+        [],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+        template="rag_framework_comparison",
+    )
+
+    urls = [c.repo_url for c in candidates]
+    assert "https://github.com/langchain-ai/langchain" in urls
+    assert "cirosantilli/china-dictatorship" not in urls
+    assert note is not None
+    assert "已过滤" in note
+    assert "内置 RAG" in note
+
+
+async def test_caps_auto_discovered_keeps_selected_seeds(stub_settings) -> None:
+    stub_settings.repo_discovery_max_candidates = 2
+    adapter = _FakeAdapter(
+        [_candidate("o/a", 1000), _candidate("o/b", 900), _candidate("o/c", 800)]
+    )
+
+    candidates, _ = await node.discover_candidates(
+        "software research",
+        ["https://github.com/o/seed"],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+    )
+
+    assert [c.repo_name for c in candidates] == ["o/seed", "o/a"]
+    assert candidates[0].selected is True
+    assert candidates[0].discovered_by == "user_seed"
+
+
+async def test_selected_may_exceed_max_candidates(stub_settings) -> None:
+    stub_settings.repo_discovery_max_candidates = 2
+    adapter = _FakeAdapter([_candidate("random/repo", 999999)])
+
+    candidates, _ = await node.discover_candidates(
+        "RAG 架构调研：对比主流框架",
+        [],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+        template="rag_framework_comparison",
+    )
+
+    urls = [c.repo_url for c in candidates]
+    assert urls[:3] == [
+        "https://github.com/langchain-ai/langchain",
+        "https://github.com/run-llama/llama_index",
+        "https://github.com/deepset-ai/haystack",
+    ]
+    assert "https://github.com/random/repo" not in urls
+    assert all(c.selected for c in candidates)
+
+
+async def test_empty_sanitized_fill_in_queries_fallback_to_goal(stub_settings) -> None:
+    adapter = _FakeAdapter([_candidate("o/found", 500)])
+    gateway = _FakeGateway(
+        {
+            "intent": "other",
+            "domain": "software",
+            "named_in_user_text": [],
+            "recalled": [],
+            "fill_in_queries": ["stars:>=200", "   "],
+        }
+    )
+
+    candidates, note = await node.discover_candidates(
+        "compare python http libraries",
+        [],
+        adapter=adapter,
+        gateway=gateway,
+    )
+
+    assert adapter.calls
+    assert adapter.calls[0] == ["compare python http libraries"]
+    assert any(c.repo_name == "o/found" for c in candidates)
+    assert note is None
+
+
+async def test_rerank_can_drop_rag_builtin_on_non_rag_topic(stub_settings) -> None:
+    langchain = RepoCandidate(
+        repo_url="https://github.com/langchain-ai/langchain",
+        repo_name="langchain-ai/langchain",
+        stars=95000,
+        discovered_by="github_search",
+    )
+    adapter = _FakeAdapter([langchain, _candidate("psf/requests", 51000)])
+    gateway = _FakeGateway(
+        rerank=[
+            {
+                "index": 0,
+                "keep": False,
+                "score": 0.01,
+                "label": "off_topic",
+                "reason": "not an http client",
+            },
+            {
+                "index": 1,
+                "keep": True,
+                "score": 0.9,
+                "label": "software_project",
+                "reason": "http library",
+            },
+        ]
+    )
+
+    candidates, _ = await node.discover_candidates(
+        "python http client library",
+        [],
+        adapter=adapter,
+        gateway=gateway,
+    )
+
+    assert [c.repo_name for c in candidates] == ["psf/requests"]
+
+
+async def test_rerank_never_drops_rag_builtins_on_rag_topic(stub_settings) -> None:
+    langchain = RepoCandidate(
+        repo_url="https://github.com/langchain-ai/langchain",
+        repo_name="langchain-ai/langchain",
+        stars=95000,
+        discovered_by="github_search",
+    )
+    adapter = _FakeAdapter([langchain, _candidate("other/lib", 400)])
+    gateway = _FakeGateway(
+        rerank=[
+            {
+                "index": 0,
+                "keep": False,
+                "score": 0.0,
+                "label": "off_topic",
+                "reason": "drop langchain",
+            },
+            {
+                "index": 1,
+                "keep": False,
+                "score": 0.0,
+                "label": "off_topic",
+                "reason": "drop other",
+            },
+        ]
+    )
+
+    candidates, _ = await node.discover_candidates(
+        "RAG 架构调研：对比主流框架",
+        [],
+        adapter=adapter,
+        gateway=gateway,
+        template="rag_framework_comparison",
+    )
+
+    urls = [c.repo_url for c in candidates]
+    assert "https://github.com/langchain-ai/langchain" in urls
+    assert "https://github.com/run-llama/llama_index" in urls
+    assert "https://github.com/deepset-ai/haystack" in urls
+    assert "https://github.com/other/lib" not in urls
+
+
+def test_repo_discovery_node_writes_discovery_note(monkeypatch, stub_settings) -> None:
+    async def _fake_discover(goal, repo_urls, **kwargs):
+        return [_candidate("o/a", 400)], "已过滤 1 个非工程仓"
+
+    monkeypatch.setattr(node, "discover_candidates", _fake_discover)
+    monkeypatch.setattr(node, "get_repo_discovery_adapter", lambda: object())
+    monkeypatch.setattr(node, "get_model_gateway", lambda: object())
+
+    update = node.repo_discovery({"goal": "research software", "repo_urls": []})
+
+    assert update["discovery_note"] == "已过滤 1 个非工程仓"
+    assert update["repo_candidates"][0]["repo_name"] == "o/a"
+    assert update["errors"][0]["message"] == "已过滤 1 个非工程仓"
+
