@@ -1,4 +1,4 @@
-"""repo_discovery 节点（PRD F-015）：研究目标 -> 关键词 -> GitHub 搜索 -> 相关性重排。
+"""repo_discovery 节点（PRD F-015）：点名抽取 -> DiscoveryBrief -> 召回解析 -> 补漏搜索 -> 去镜像。
 
 仅取仓库元数据（低成本、不克隆），产出 RepoCandidate 候选清单写入图状态，
 随后在 PlanMode 中由用户确认（R-001/R-002）。所有外部调用失败均降级，
@@ -20,8 +20,13 @@ from ...adapters.repo_discovery import (
     get_repo_discovery_adapter,
 )
 from ...config import get_settings
-from ...models.repo_discovery import RepoCandidate
+from ...models.repo_discovery import DiscoveryBrief, RepoCandidate
 from ..state import MOState
+from .repo_discovery_brief import (
+    extract_named_repos,
+    generate_discovery_brief,
+    sanitize_fill_in_query,
+)
 
 logger = logging.getLogger("mo_api.repo_discovery")
 
@@ -43,46 +48,144 @@ def _strip_code_fence(text: str) -> str:
     return text.strip()
 
 
-async def _generate_queries(goal: str, gateway: ModelGateway) -> list[str]:
-    """用 LLM 把研究目标拆成 3-5 个 GitHub 搜索查询；失败则回退为目标文本。"""
-    fallback = [goal.strip()[:120]] if goal.strip() else []
-    try:
-        profile = gateway.select(need_json=True)
-    except Exception:  # noqa: BLE001 - 无可用模型时降级
+def _normalize_name_token(value: str) -> str:
+    return value.lower().replace("-", "").replace("_", "")
+
+
+def _repo_segment(repo_name: str) -> str:
+    return repo_name.rsplit("/", 1)[-1]
+
+
+def _brand_matches_repo(brand_name: str, repo_name: str) -> bool:
+    brand = _normalize_name_token(brand_name)
+    segment = _normalize_name_token(_repo_segment(repo_name))
+    if not brand or not segment:
+        return False
+    return brand == segment or brand in segment or segment in brand
+
+
+def _seed_url_set(repo_urls: list[str]) -> set[str]:
+    seeds: set[str] = set()
+    for raw in repo_urls:
+        url = raw.strip()
+        if not url:
+            continue
+        seeds.add(url)
+        if url.endswith(".git"):
+            seeds.add(url[: -len(".git")])
+        else:
+            seeds.add(f"{url}.git")
+    return seeds
+
+
+def _is_user_seed_url(candidate: RepoCandidate, seed_urls: set[str]) -> bool:
+    if candidate.repo_url in seed_urls:
+        return True
+    github_url = f"https://github.com/{candidate.repo_name}"
+    return github_url in seed_urls or f"{github_url}.git" in seed_urls
+
+
+def _merge_discovered_by_url(
+    preferred: list[RepoCandidate], extra: list[RepoCandidate]
+) -> list[RepoCandidate]:
+    by_url: dict[str, RepoCandidate] = {}
+    for candidate in preferred:
+        by_url[candidate.repo_url] = candidate
+    for candidate in extra:
+        if candidate.repo_url not in by_url:
+            by_url[candidate.repo_url] = candidate
+    return list(by_url.values())
+
+
+async def resolve_recalled(
+    brief: DiscoveryBrief,
+    adapter: RepoDiscoveryAdapter,
+    *,
+    min_stars: int,
+) -> list[RepoCandidate]:
+    """落实模型召回：解析成功且达到星级门槛才保留。"""
+    resolved: list[RepoCandidate] = []
+    for item in brief.recalled:
+        owner_repo = (item.owner_repo or "").strip()
+        candidate: RepoCandidate | None = None
         try:
-            profile = gateway.select()
-        except Exception:  # noqa: BLE001
-            return fallback
-
-    prompt = (
-        "You generate GitHub repository search queries for a research goal.\n"
-        "Return ONLY a JSON array of 3-5 short English keyword queries "
-        '(no owner/repo, just topic keywords), e.g. ["llm agent framework", "rag pipeline"].\n\n'
-        f"Research goal: {goal}"
-    )
-    try:
-        raw = await gateway.complete(
-            profile,
-            [{"role": "user", "content": prompt}],
-            max_tokens=256,
+            if owner_repo:
+                candidate = await adapter.resolve_repo(owner_repo)
+            elif item.brand_name.strip():
+                hits = await adapter.search_by_name(item.brand_name, limit=3)
+                matched = [
+                    hit for hit in hits if _brand_matches_repo(item.brand_name, hit.repo_name)
+                ]
+                if matched:
+                    candidate = max(matched, key=lambda hit: hit.stars)
+        except RepoDiscoveryError:
+            logger.debug("resolve recalled failed: %s", item.brand_name)
+            continue
+        if candidate is None:
+            continue
+        if min_stars > 0 and candidate.stars < min_stars:
+            continue
+        resolved.append(
+            candidate.model_copy(
+                update={
+                    "discovered_by": "model_recall",
+                    "relevance_reason": item.reason,
+                }
+            )
         )
-    except Exception:  # noqa: BLE001 - 模型不可用/调用失败 -> 降级
-        logger.debug("query generation failed; falling back to goal text")
-        return fallback
+    return resolved
 
-    text = _strip_code_fence(raw)
-    try:
-        data = json.loads(text)
-        if isinstance(data, list):
-            queries = [str(q).strip() for q in data if str(q).strip()]
-            if queries:
-                return queries[:5]
-    except json.JSONDecodeError:
-        # 退而求其次：从文本中抽取引号内的关键词
-        quoted = re.findall(r'"([^"]+)"', text)
-        if quoted:
-            return quoted[:5]
-    return fallback
+
+def dedupe_by_repo_name(candidates: list[RepoCandidate]) -> list[RepoCandidate]:
+    """同一 repo 名（忽略 owner、大小写）只留 stars 最高者。"""
+    best: dict[str, RepoCandidate] = {}
+    order: list[str] = []
+    for candidate in candidates:
+        key = _repo_segment(candidate.repo_name).lower()
+        existing = best.get(key)
+        if existing is None:
+            best[key] = candidate
+            order.append(key)
+        elif candidate.stars > existing.stars:
+            best[key] = candidate
+    return [best[key] for key in order]
+
+
+def drop_dot_github(candidates: list[RepoCandidate]) -> list[RepoCandidate]:
+    """丢掉仓库名为 .github 的 profile 仓。"""
+    return [c for c in candidates if _repo_segment(c.repo_name).lower() != ".github"]
+
+
+async def _resolve_extracted_names(
+    names: list[str],
+    adapter: RepoDiscoveryAdapter,
+    *,
+    min_stars: int,
+    seed_urls: set[str],
+    skip_names: set[str],
+) -> list[RepoCandidate]:
+    out: list[RepoCandidate] = []
+    seen = {name.lower() for name in skip_names}
+    for full_name in names:
+        key = full_name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            candidate = await adapter.resolve_repo(full_name)
+        except RepoDiscoveryError:
+            logger.debug("resolve named repo failed: %s", full_name)
+            continue
+        if candidate is None:
+            continue
+        if (
+            min_stars > 0
+            and candidate.stars < min_stars
+            and not _is_user_seed_url(candidate, seed_urls)
+        ):
+            continue
+        out.append(candidate)
+    return out
 
 
 async def _rerank(
@@ -269,25 +372,59 @@ async def discover_candidates(
         return merged, "DemoMode：使用离线预烤候选仓库。"
 
     if settings.repo_discovery_enabled and goal.strip():
-        queries = await _generate_queries(goal, gateway)
+        min_stars = int(getattr(settings, "repo_discovery_min_stars", 200) or 0)
+        named = extract_named_repos(goal)
         try:
-            discovered = await adapter.search(
-                queries,
-                per_query=settings.repo_discovery_per_query,
-                limit=settings.repo_discovery_max_candidates,
-            )
+            brief = await generate_discovery_brief(goal, gateway)
+        except Exception:  # noqa: BLE001 - brief 失败则降级为 goal 查询
+            brief = None
+
+        recalled: list[RepoCandidate] = []
+        if brief is None:
+            fallback = goal.strip()[:120]
+            fill_in_queries = [sanitize_fill_in_query(fallback)] if fallback else []
+        else:
+            recalled = await resolve_recalled(brief, adapter, min_stars=min_stars)
+            fill_in_queries = [
+                sanitize_fill_in_query(query)
+                for query in brief.fill_in_queries
+                if str(query).strip()
+            ]
+
+        named_resolved = await _resolve_extracted_names(
+            named,
+            adapter,
+            min_stars=min_stars,
+            seed_urls=_seed_url_set(repo_urls),
+            skip_names={candidate.repo_name for candidate in recalled},
+        )
+
+        searched: list[RepoCandidate] = []
+        try:
+            if fill_in_queries:
+                searched = await adapter.search(
+                    fill_in_queries,
+                    per_query=settings.repo_discovery_per_query,
+                    limit=settings.repo_discovery_max_candidates,
+                )
         except RepoDiscoveryError as exc:
             note = f"自动发现失败，已降级：{exc}"
             logger.warning("repo discovery failed: %s", exc)
             discovered = []
-        if discovered:
-            await _rerank(goal, discovered, gateway)
-            if builtins:
-                builtin_urls = {c.repo_url for c in builtins}
-                discovered = builtins + [
-                    c for c in discovered if c.repo_url not in builtin_urls
-                ]
-            discovered.sort(key=lambda c: (not c.selected, -c.relevance_score, -c.stars))
+        else:
+            discovered = drop_dot_github(
+                dedupe_by_repo_name(
+                    _merge_discovered_by_url(recalled + named_resolved, searched)
+                )
+            )
+            if discovered:
+                await _rerank(goal, discovered, gateway)
+                if builtins:
+                    builtin_urls = {c.repo_url for c in builtins}
+                    discovered = builtins + [
+                        c for c in discovered if c.repo_url not in builtin_urls
+                    ]
+                discovered.sort(key=lambda c: (not c.selected, -c.relevance_score, -c.stars))
     elif not settings.repo_discovery_enabled:
         note = "自动发现已禁用（REPO_DISCOVERY_ENABLED=false），仅使用用户提供的仓库。"
 

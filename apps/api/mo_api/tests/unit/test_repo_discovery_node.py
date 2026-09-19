@@ -5,13 +5,15 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from mo_api.adapters.repo_discovery.base import (
     RepoDiscoveryAdapter,
     RepoDiscoveryError,
 )
-from mo_api.models.repo_discovery import RepoCandidate
+from mo_api.models.repo_discovery import DiscoveryBrief, RecalledProject, RepoCandidate
 from mo_api.workflows.nodes import repo_discovery as node
 
 
@@ -19,12 +21,27 @@ class _FakeProfile:
     id = "fake"
 
 
+_DEFAULT_BRIEF = {
+    "intent": "other",
+    "domain": "software",
+    "named_in_user_text": [],
+    "recalled": [],
+    "fill_in_queries": ["llm agent framework", "rag pipeline"],
+}
+
+
 class _FakeGateway:
+    def __init__(self, brief: dict | None = None) -> None:
+        self._brief = brief
+
     def select(self, **kwargs):
         return _FakeProfile()
 
     async def complete(self, profile, messages, **kwargs):
         content = messages[0]["content"]
+        if "fill_in_queries" in content or "recalled" in content:
+            payload = self._brief if self._brief is not None else _DEFAULT_BRIEF
+            return json.dumps(payload)
         if "search queries" in content:
             return '["llm agent framework", "rag pipeline"]'
         if "relevance" in content.lower():
@@ -36,16 +53,35 @@ class _FakeGateway:
 
 
 class _FakeAdapter(RepoDiscoveryAdapter):
-    def __init__(self, candidates=None, *, error: bool = False) -> None:
+    def __init__(
+        self,
+        candidates=None,
+        *,
+        error: bool = False,
+        resolve_map: dict[str, RepoCandidate] | None = None,
+        name_results: dict[str, list[RepoCandidate]] | None = None,
+    ) -> None:
         self._candidates = candidates or []
         self._error = error
+        self._resolve_map = resolve_map or {}
+        self._name_results = name_results or {}
         self.calls: list[list[str]] = []
+        self.resolve_calls: list[str] = []
+        self.search_by_name_calls: list[str] = []
 
     async def search(self, queries, *, per_query=5, limit=15):
         self.calls.append(list(queries))
         if self._error:
             raise RepoDiscoveryError("boom")
         return list(self._candidates)
+
+    async def resolve_repo(self, full_name: str) -> RepoCandidate | None:
+        self.resolve_calls.append(full_name)
+        return self._resolve_map.get(full_name)
+
+    async def search_by_name(self, brand: str, *, limit: int = 3) -> list[RepoCandidate]:
+        self.search_by_name_calls.append(brand)
+        return list(self._name_results.get(brand, []))[:limit]
 
 
 def _candidate(name: str, stars: int) -> RepoCandidate:
@@ -57,6 +93,29 @@ def _candidate(name: str, stars: int) -> RepoCandidate:
     )
 
 
+def _brief_with_recalled(
+    owner_repo: str | None,
+    *,
+    brand: str = "Ultralytics",
+    reason: str = "canonical YOLO implementation",
+    fill_in_queries: list[str] | None = None,
+) -> dict:
+    return {
+        "intent": "algorithm_survey",
+        "domain": "cv",
+        "named_in_user_text": [],
+        "recalled": [
+            {
+                "brand_name": brand,
+                "owner_repo": owner_repo,
+                "reason": reason,
+                "confidence": "high",
+            }
+        ],
+        "fill_in_queries": fill_in_queries or ["object detection"],
+    }
+
+
 @pytest.fixture
 def stub_settings(monkeypatch):
     settings = type(
@@ -66,6 +125,8 @@ def stub_settings(monkeypatch):
             "repo_discovery_enabled": True,
             "repo_discovery_per_query": 5,
             "repo_discovery_max_candidates": 15,
+            "repo_discovery_min_stars": 200,
+            "demo_mode": False,
         },
     )()
     monkeypatch.setattr(node, "get_settings", lambda: settings)
@@ -126,6 +187,8 @@ async def test_discovery_disabled_uses_seeds_only(monkeypatch) -> None:
             "repo_discovery_enabled": False,
             "repo_discovery_per_query": 5,
             "repo_discovery_max_candidates": 15,
+            "repo_discovery_min_stars": 200,
+            "demo_mode": False,
         },
     )()
     monkeypatch.setattr(node, "get_settings", lambda: settings)
@@ -141,6 +204,7 @@ async def test_discovery_disabled_uses_seeds_only(monkeypatch) -> None:
     assert note is not None and "已禁用" in note
     assert [c.repo_name for c in candidates] == ["o/seed"]
     assert adapter.calls == []  # 未触发搜索
+    assert adapter.resolve_calls == []
 
 
 async def test_no_candidates_returns_note(stub_settings) -> None:
@@ -187,6 +251,8 @@ async def test_rerank_falls_back_to_stars_when_llm_returns_bad_json(
 
         async def complete(self, profile, messages, **kwargs):
             content = messages[0]["content"]
+            if "fill_in_queries" in content or "recalled" in content:
+                return json.dumps(_DEFAULT_BRIEF)
             if "search queries" in content:
                 return '["test query"]'
             # _rerank 收到非 JSON 文本 → 应触发 _stars_fallback
@@ -203,3 +269,172 @@ async def test_rerank_falls_back_to_stars_when_llm_returns_bad_json(
     # 回退时 relevance_reason 应包含 "stars 热度"
     assert "stars 热度" in candidates[0].relevance_reason
     assert note is None
+
+
+async def test_model_recall_resolved_repo_marked_and_kept(stub_settings) -> None:
+    recalled = _candidate("ultralytics/ultralytics", 30000)
+    search_hit = _candidate("random/search-hit", 500)
+    adapter = _FakeAdapter(
+        [search_hit],
+        resolve_map={"ultralytics/ultralytics": recalled},
+    )
+    gateway = _FakeGateway(_brief_with_recalled("ultralytics/ultralytics"))
+
+    candidates, note = await node.discover_candidates(
+        "yolo research", [], adapter=adapter, gateway=gateway
+    )
+
+    names = [c.repo_name for c in candidates]
+    assert note is None
+    assert "ultralytics/ultralytics" in names
+    assert "random/search-hit" in names
+    assert names.index("ultralytics/ultralytics") < names.index("random/search-hit")
+    ultra = next(c for c in candidates if c.repo_name == "ultralytics/ultralytics")
+    assert ultra.discovered_by == "model_recall"
+    assert ultra.stars == 30000
+
+
+async def test_recalled_repo_below_min_stars_dropped(stub_settings) -> None:
+    adapter = _FakeAdapter(
+        [_candidate("random/search-hit", 500)],
+        resolve_map={"hobby/toy": _candidate("hobby/toy", 50)},
+    )
+    gateway = _FakeGateway(_brief_with_recalled("hobby/toy", brand="Toy"))
+
+    candidates, note = await node.discover_candidates(
+        "toy research", [], adapter=adapter, gateway=gateway
+    )
+
+    names = [c.repo_name for c in candidates]
+    assert "hobby/toy" not in names
+    assert "random/search-hit" in names
+    assert note is None
+
+
+async def test_same_repo_name_keeps_highest_stars(stub_settings) -> None:
+    adapter = _FakeAdapter([
+        _candidate("lobehub/lobe-chat", 70000),
+        _candidate("isaccanedo/lobe-chat", 59),
+    ])
+
+    candidates, note = await node.discover_candidates(
+        "lobe chat research", [], adapter=adapter, gateway=_FakeGateway()
+    )
+
+    names = [c.repo_name for c in candidates]
+    assert names == ["lobehub/lobe-chat"]
+    assert candidates[0].stars == 70000
+    assert "isaccanedo/lobe-chat" not in names
+    assert note is None
+
+
+async def test_named_owner_repo_in_goal_is_resolved(stub_settings) -> None:
+    named = _candidate("langchain-ai/langchain", 95000)
+    adapter = _FakeAdapter(
+        [_candidate("random/search-hit", 400)],
+        resolve_map={"langchain-ai/langchain": named},
+    )
+
+    candidates, note = await node.discover_candidates(
+        "对比 langchain-ai/langchain 和其它框架",
+        [],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+    )
+
+    by_name = {c.repo_name: c for c in candidates}
+    assert "langchain-ai/langchain" in by_name
+    assert "langchain-ai/langchain" in adapter.resolve_calls
+    assert by_name["langchain-ai/langchain"].stars == 95000
+    assert note is None
+
+
+async def test_user_seed_below_min_stars_still_present(stub_settings) -> None:
+    adapter = _FakeAdapter(
+        [],
+        resolve_map={"hobby/toy": _candidate("hobby/toy", 50)},
+    )
+
+    candidates, _ = await node.discover_candidates(
+        "inspect hobby/toy",
+        ["https://github.com/hobby/toy"],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+    )
+
+    tiny = next(c for c in candidates if c.repo_name == "hobby/toy")
+    assert tiny.selected is True
+    assert tiny.stars == 50
+    assert tiny.repo_url == "https://github.com/hobby/toy"
+
+
+async def test_resolve_recalled_sets_model_recall_and_reason() -> None:
+    brief = DiscoveryBrief(
+        intent="algorithm_survey",
+        domain="cv",
+        recalled=[
+            RecalledProject(
+                brand_name="Ultralytics",
+                owner_repo="ultralytics/ultralytics",
+                reason="canonical YOLO implementation",
+                confidence="high",
+            )
+        ],
+        fill_in_queries=["yolo"],
+    )
+    adapter = _FakeAdapter(
+        resolve_map={
+            "ultralytics/ultralytics": _candidate("ultralytics/ultralytics", 30000)
+        }
+    )
+
+    out = await node.resolve_recalled(brief, adapter, min_stars=200)
+
+    assert len(out) == 1
+    assert out[0].discovered_by == "model_recall"
+    assert out[0].relevance_reason == "canonical YOLO implementation"
+    assert out[0].stars == 30000
+
+
+async def test_resolve_recalled_brand_name_skips_unrelated_top_hit() -> None:
+    brief = DiscoveryBrief(
+        intent="algorithm_survey",
+        domain="cv",
+        recalled=[
+            RecalledProject(
+                brand_name="Ultralytics",
+                owner_repo=None,
+                reason="canonical YOLO implementation",
+                confidence="high",
+            )
+        ],
+        fill_in_queries=["yolo"],
+    )
+    adapter = _FakeAdapter(
+        name_results={
+            "Ultralytics": [
+                _candidate("edu/learn-yolo", 50000),
+                _candidate("ultralytics/ultralytics", 30000),
+            ]
+        }
+    )
+
+    out = await node.resolve_recalled(brief, adapter, min_stars=200)
+
+    assert [c.repo_name for c in out] == ["ultralytics/ultralytics"]
+    assert out[0].discovered_by == "model_recall"
+    assert adapter.search_by_name_calls == ["Ultralytics"]
+
+
+def test_drop_dot_github_filters_profile_repo() -> None:
+    kept = _candidate("psf/requests", 50000)
+    dropped = _candidate("org/.github", 200)
+    assert [c.repo_name for c in node.drop_dot_github([kept, dropped])] == ["psf/requests"]
+
+
+def test_dedupe_by_repo_name_keeps_highest_stars() -> None:
+    high = _candidate("lobehub/lobe-chat", 70000)
+    low = _candidate("isaccanedo/lobe-chat", 59)
+    out = node.dedupe_by_repo_name([low, high])
+    assert [c.repo_name for c in out] == ["lobehub/lobe-chat"]
+    assert out[0].stars == 70000
