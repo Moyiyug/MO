@@ -125,10 +125,14 @@ async def test_generate_discovery_brief_valid_json() -> None:
     assert brief.named_in_user_text == ["YOLO"]
     assert brief.recalled[0].owner_repo == "ultralytics/ultralytics"
     assert brief.fill_in_queries == ["object detection pytorch", "yolo v8"]
-    assert gateway.select_kwargs == {"need_json": True}
+    assert gateway.select_kwargs == {
+        "profile_id": "deepseek-flash",
+        "need_json": True,
+    }
     assert gateway.complete_kwargs is not None
     assert gateway.complete_kwargs.get("json_mode") is True
-    assert gateway.complete_kwargs.get("max_tokens") == 1024
+    assert gateway.complete_kwargs.get("thinking") == {"type": "disabled"}
+    assert gateway.complete_kwargs.get("reasoning_effort") == "none"
     assert gateway.messages == [{"role": "user", "content": _EXPECTED_PROMPT}]
 
 

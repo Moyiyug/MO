@@ -324,6 +324,8 @@ class ModelGateway:
         timeout: float | None = None,
         json_mode: bool = False,
         retry_ambiguous: bool = True,
+        thinking: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         api_key = self.store.resolve_api_key(profile)
         base_url = self.store.resolve_base_url(profile)
@@ -356,8 +358,15 @@ class ModelGateway:
                     kwargs["api_base"] = base_url
                 if temp is not None:
                     kwargs["temperature"] = temp
-                if profile.reasoning_effort is not None:
-                    kwargs["reasoning_effort"] = profile.reasoning_effort
+                effort = (
+                    reasoning_effort
+                    if reasoning_effort is not None
+                    else profile.reasoning_effort
+                )
+                if effort is not None:
+                    kwargs["reasoning_effort"] = effort
+                if thinking is not None:
+                    kwargs["extra_body"] = {"thinking": thinking}
                 if json_mode and profile.capabilities.json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
 

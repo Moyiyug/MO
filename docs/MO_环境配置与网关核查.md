@@ -2,7 +2,7 @@
 
 > 核查日期：2026-09-19  
 > 性质：问题清单，供后续逐条讨论和修复。  
-> 代码进度：`REPO_DISCOVERY_MIN_STARS=200` 硬门槛已写入环境变量与 GitHub 搜索适配器；DISC-002/003 的发现质量六拍（召回、结构过滤、keep/drop）已在本分支落地。ING-001 浅摄取与其余条目仍待讨论。  
+> 代码进度：`REPO_DISCOVERY_MIN_STARS=200` 硬门槛已写入环境变量与 GitHub 搜索适配器；DISC-002/003 的发现质量六拍（召回、结构过滤、keep/drop）已在本分支落地。2026-09-19 真实发现探测确认 Brief JSON 失败主因是 **thinking 吃光 `max_tokens=1024`、`content` 为空**（DISC-005 / GW-002 / GW-008），不是提示词格式或 Pydantic schema。ING-001 浅摄取与其余条目仍待讨论。  
 > 状态：`待讨论` = 需要先定方向；`待修复` = 方向较清楚，可直接开切片；`运维` = 换密钥/额度即可；`记录` = 行为说明，不一定是缺陷。  
 > 约束：密钥、token、绝对路径、上游账号标识不得写入本文。真实值只在仓库根 `.env`（不入库）。
 
@@ -35,6 +35,7 @@
 | DISC-002 | B | 部分已修 | P1 | LLM 重排可把垃圾仓打到 `relevance_score=1.0` |
 | DISC-003 | B | 部分已修 | P1 | 搜索结果跑题（语音、Telegram、政治宣传仓） |
 | DISC-004 | B | 记录 | P2 | 候选 description「乱码感」主要是 emoji + 240 字截断 |
+| DISC-005 | B | 待修复 | P0 | 真实发现 Brief/重排 JSON 失败：`max_tokens=1024` 被 thinking 吃光，`content` 为空 |
 | ING-001 | B | 待讨论 | P0 | LlamaIndex 等巨仓 checkout 失败后只剩 README，对比数据不对等 |
 | ING-002 | B | 待讨论 | P1 | 摄取白名单过宽，LangChain/Haystack 一次数千文件 |
 | EMB-001 | D | 记录 | — | Qwen embedding 只服务 PaperQA，不服务代码检索 |
@@ -47,6 +48,7 @@
 | GW-005 | C | 待讨论 | P2 | Flash 已原生视觉，profile 仍 `vision: false`，vision 仍走 Kimi |
 | GW-006 | C | 待修复 | P2 | paper-qa / gpt-researcher 仍硬编码 `deepseek-v4-*` |
 | GW-007 | C | 记录 | — | LiteLLM `reasoning_effort=none` 未真正关掉 thinking，需 `thinking.type=disabled` |
+| GW-008 | C | 待讨论 | P1 | `complete()` 不接受调用方传入 thinking / effort；职责边界缺口 |
 
 ---
 
@@ -173,6 +175,18 @@ goal + repo_urls
 - **历史**：GitHub `description` 过长曾撑爆 UI。后端已截 240 字，前端 `line-clamp-2`。  
 - **本次**：历史候选里大量「乱码感」来自 emoji（如 🌊🧠）和中英文被截在句中，不是 UTF-8 误解码。  
 - **待讨论**：是否对 description 做 emoji 剥离/规范化，避免再被看成乱码。不必作为 P0。
+
+### DISC-005 — 真实发现 Brief JSON 失败（已定位，不是格式不守）
+
+- **状态**：待修复 / P0  
+- **证据**：`scripts/live_repo_discovery.py --diagnose-brief` → `runtime/live_brief_diagnose.json`（2026-09-19）。三个失败目标（Rust 异步、聊天智能体、图像识别）生产路径三次相同。  
+- **生产调用**：`gateway.select(need_json=True)` → profile `deepseek-reasoning`（`deepseek-v4-pro`，`reasoning_effort=high`）+ `json_mode=True` + `max_tokens=1024`。  
+- **实测**：`finish_reason=length`，`reasoning_tokens=1024`，`content_len=0`。网关抛 `ModelCallError` / `output_limit` / `model returned an empty response`。**没有进入 `json.loads` / Pydantic。**  
+- **对照**（同一套现用提示词）：关 thinking 后三次都得到完整 JSON 且 Pydantic 通过。只补官网 EXAMPLE、thinking 仍开，会得到半截 JSON 或仍为空。  
+- **官网**：JSON Output 要求 `response_format=json_object`、prompt 含 `json` 与样例、`max_tokens` 足够；Thinking 文档写明 `max_tokens` **包含思维链**，默认 thinking=on、effort=high。  
+- **结论**：主因是「推理 profile + 高 effort + 1024 上限」把额度用在 CoT 上，不是模型拒绝 schema。提示词缺 EXAMPLE 是次要风险。  
+- **职责**：发现拍应自己决定是否关 thinking、以及 JSON 调用的 `max_tokens`。网关现状见 GW-002 / GW-008：调用方目前传不进 `thinking`。  
+- **待修复**：发现侧不要用会强制 high-effort 的 profile 做短 JSON；或提高 `max_tokens`；失败时 `discovery_note` 写明「结构化输出被截断/为空」，不要静默把整句中文当 GitHub 查询。
 
 ### ING-001 — 巨仓 checkout 失败后浅摄取，对比数据不对等
 
@@ -305,6 +319,19 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 7. Preflight 只检查 reasoning+json、json、对应 key、git。不测 embedding、Kimi，不发真实 ping。  
 8. `POST /api/models/test`：对选中 profile 发 `ping`，`max_tokens=1`。
 
+### 网关 vs 功能职责（设计边界）
+
+网关是统一入口，不是业务策略层。
+
+| 归网关 | 归调用功能（如 RepoDiscovery） |
+|---|---|
+| 读 `model_profiles.json` + env，解析 key/base_url | 写提示词、要不要 JSON、schema 校验 |
+| `select(need_*)` 按能力选 profile | 选 `need_json` / `need_reasoning` 等能力意图 |
+| 组 LiteLLM 请求、超时重试、错误码脱敏 | 本拍的 `max_tokens`、温度覆盖、是否关 thinking |
+| 把上游响应收成字符串 / tool turn | 解析 JSON、降级策略、写给用户看的 note |
+
+**当前缺口（GW-008）**：`complete()` 只从 **profile** 读 `reasoning_effort`，不接受本拍传入 `thinking` / effort。发现即使想关 thinking，入口也传不进去。
+
 ### GW-001 — Flash 规范名是 `deepseek-flash`
 
 - **状态**：待修复 / P1  
@@ -319,12 +346,13 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 ### GW-002 — 默认 thinking 与「非推理」标签冲突
 
 - **状态**：待修复 / P0  
-- **官方**：Flash/Pro 默认 thinking=on、effort=high。关闭需 `thinking: {type: disabled}` 或 `reasoning_effort: none`。thinking 模式下 temperature 被忽略。  
-- **配置**：`deepseek-flash` profile `reasoning: false`，网关不发 thinking 开关。  
-- **实测**：默认 thinking + `max_tokens=1` 或 8 → `content` 空、token 全进 `reasoning_content` → 网关判空响应失败。  
-  HTTP 直连 `thinking.disabled` 或 `reasoning_effort=none` 能出正文。  
-- **影响**：读者报告小节、`/models/test`、任何小 `max_tokens` 的 Flash 调用。  
-- **待讨论**：Flash 非推理路由是否默认关 thinking；推理路由是否显式 `reasoning_effort`；网关是否应把 `reasoning_content` 纳入空响应判断。
+- **官方**：Flash/Pro 默认 thinking=on、effort=high。关闭需 `thinking: {type: disabled}` 或 `reasoning_effort: none`。thinking 模式下 temperature 被忽略。`max_tokens` **计入思维链**。  
+- **配置**：`deepseek-flash` profile `reasoning: false`，网关不发 thinking 开关。`deepseek-reasoning` 名片带 `reasoning_effort: high`，网关会原样转发给 LiteLLM。  
+- **实测（小 max_tokens）**：默认 thinking + `max_tokens=1` 或 8 → `content` 空、token 全进 `reasoning_content` → 网关判空响应失败。  
+- **实测（发现 Brief，2026-09-19）**：`need_json=True` 选中 Pro + `reasoning_effort=high` + `max_tokens=1024` → `finish_reason=length`，1024 token 全是 reasoning，`content` 空。关 thinking 后同一提示词 JSON 合法。见 DISC-005。  
+- **网关具体行为**：只把 `message.content` 当成功正文；`content` 空且 `finish_reason=length` → `ModelCallError(output_limit)`。不读 `reasoning_content`。  
+- **影响**：发现 Brief/重排、读者报告小节、`/models/test`、任何「thinking 开着 + max_tokens 偏小」的调用。  
+- **待讨论**：网关是否只做透传（调用方传 thinking/effort）；还是对 `json_mode=True` 默认关 thinking。按产品设计，策略应归调用功能，网关至少要允许传入。
 
 ### GW-003 — 模型探测误报
 
@@ -358,6 +386,14 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 - 实测：经 LiteLLM 传 `reasoning_effort=none` 仍出 reasoning、正文为空。  
 - 关 thinking 需 `extra_body` / 顶层 `thinking`。当前 `gateway.py` 无此字段。
 
+### GW-008 — `complete()` 不接受本拍的 thinking / effort
+
+- **状态**：待讨论 / P1  
+- **设计意图**：网关是统一入口；thinking 开不开、effort 多高，应由**本次功能调用**决定，而不是网关替业务猜。  
+- **现状**：`complete()` 可传 `json_mode`、`max_tokens`、`temperature`；`reasoning_effort` 只来自 profile；没有 `thinking` 参数。发现侧即使知道该关 thinking，也传不进去。  
+- **与 DISC-005 的关系**：失败是「发现选了 high-effort profile + 1024」和「网关无法覆盖 thinking」叠在一起。修法二选一或都做：发现改选非推理 profile / 加大 `max_tokens` / 关 thinking；网关增加可选透传。  
+- **待讨论**：在 `complete(..., thinking=..., reasoning_effort=...)` 增加可选覆盖，还是为 JSON 拍单独建一张无 reasoning_effort 的名片。
+
 ---
 
 ## 6. 明确不是「密钥过期」的项
@@ -369,6 +405,7 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 | 文件特别多 | 白名单过宽（ING-002） |
 | 搜出作业仓 | 无质量门 + LLM 重排（DISC-001/002） |
 | `/models/test` 失败 | thinking 吃光 `max_tokens=1`（GW-003） |
+| 真实发现 Brief 空、非 RAG 主题搜不到仓 | thinking 吃光 `max_tokens=1024`，content 空（DISC-005），不是密钥或 200 星门槛 |
 | Kimi 调用失败 | 温度不是 1（ENV-003），不是 key 过期 |
 | 论文 RAG 空 | Plus 403 且不降级（ENV-002 + EMB-002） |
 
@@ -394,5 +431,6 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 | 2026-09-19 | DISC-003 | 镜像/宣传仓拟用仓库根目录结构（GitHub Contents/Languages，不克隆）做非工程过滤。待方案拍板。 | 否 |
 | 2026-09-19 | DISC-002 | 本分支落地 keep/drop 重排：`keep=false` 删除跑题仓；user_seed 与 RAG 内置 URL 不删；非法 JSON / `keep=true` 全 1.0 回退 stars。 | 是：发现质量六拍 |
 | 2026-09-19 | DISC-003 | 本分支落地点名抽取 + 著名仓召回解析 + 同名去镜像 + 根目录结构过滤（不克隆）。不做政治黑名单。ING-001 不在本切片。 | 是：发现质量六拍 |
+| 2026-09-19 | DISC-005 / GW-002 / GW-008 | 真实探测：Brief 失败不是 JSON schema，是 Pro+high-effort 下 1024 token 全进 thinking、content 空。网关只读 content 且不接受调用方 thinking。发现拍应自管 effort/max_tokens；网关至少要能透传。 | 否（仅记录） |
 
 讨论时建议每次只拍一条或一个紧密相关组（例如 GW-001～003 可一起定）。拍板后再改代码。

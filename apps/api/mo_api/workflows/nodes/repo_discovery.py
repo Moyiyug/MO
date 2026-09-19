@@ -23,9 +23,11 @@ from ...config import get_settings
 from ...models.repo_discovery import DiscoveryBrief, RepoCandidate
 from ..state import MOState
 from .repo_discovery_brief import (
+    complete_discovery_json,
     extract_named_repos,
     generate_discovery_brief,
     sanitize_fill_in_query,
+    select_discovery_profile,
 )
 from .repo_discovery_structure import filter_non_engineering
 
@@ -228,10 +230,10 @@ async def _rerank(
     protected_urls = _seed_url_set([*(repo_urls or []), *(builtin_urls or set())])
 
     try:
-        profile = gateway.select(need_json=True)
+        profile = select_discovery_profile(gateway)
     except Exception:  # noqa: BLE001
         try:
-            profile = gateway.select()
+            profile = gateway.select(need_json=True)
         except Exception:  # noqa: BLE001
             _stars_fallback()
             return
@@ -255,11 +257,10 @@ async def _rerank(
         f"Research goal: {goal}\n\nRepositories:\n{listing}"
     )
     try:
-        raw = await gateway.complete(
+        raw = await complete_discovery_json(
+            gateway,
             profile,
             [{"role": "user", "content": prompt}],
-            json_mode=True,
-            max_tokens=1024,
         )
     except Exception:  # noqa: BLE001
         _stars_fallback()
