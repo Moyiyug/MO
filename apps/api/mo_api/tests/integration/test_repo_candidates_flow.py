@@ -154,6 +154,15 @@ async def test_full_discovery_flow_select_and_approve(client, monkeypatch) -> No
         async def search(self, queries, *, per_query=5, limit=15):
             return list(fake_candidates)
 
+        async def resolve_repo(self, full_name: str):
+            return None
+
+        async def search_by_name(self, brand: str, *, limit: int = 3):
+            return []
+
+        async def inspect_structure(self, full_name: str):
+            return None
+
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_discovery.get_repo_discovery_adapter",
         lambda: _NonEmptyAdapter(),

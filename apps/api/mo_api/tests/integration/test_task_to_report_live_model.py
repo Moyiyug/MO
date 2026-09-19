@@ -131,6 +131,15 @@ class _CountingDiscoveryAdapter(RepoDiscoveryAdapter):
         self.result_count += len(result)
         return result
 
+    async def resolve_repo(self, full_name: str):
+        return await self.delegate.resolve_repo(full_name)
+
+    async def search_by_name(self, brand: str, *, limit: int = 3):
+        return await self.delegate.search_by_name(brand, limit=limit)
+
+    async def inspect_structure(self, full_name: str):
+        return await self.delegate.inspect_structure(full_name)
+
 
 class _CountingRepoIngestAdapter:
     def __init__(self, delegate) -> None:

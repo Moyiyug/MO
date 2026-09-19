@@ -70,7 +70,7 @@ apps/api/mo_api/
 - 应用：`APP_ENV`, `API_BASE_URL`, `CORS_ALLOW_ORIGINS`, `CORS_ALLOW_ORIGIN_REGEX`
 - 存储：`DATABASE_URL`, `CHECKPOINT_DB_PATH`, `EXECUTE_CHECKPOINT_DB_PATH`, `CHROMA_INDEX_DIR`, `PAPER_INDEX_DIR`, `RUNTIME_DIR`
 - 模型：`MODEL_PROFILES_PATH`, `MODEL_CALL_TIMEOUT_SECONDS`, `MODEL_CALL_MAX_RETRIES`
-- RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`
+- RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`（含 `REPO_DISCOVERY_MIN_STARS`，自动发现硬门槛，用户 seed URL 豁免）
 - RepoIngest：`REPO_INGEST_MAX_BYTES`, `REPO_INGEST_EXCLUDE_PATTERNS`, `REPO_INGEST_INCLUDE_PATTERNS`
 - 权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
@@ -215,6 +215,21 @@ Plan graph 当前路径：
 task_intake -> repo_discovery -> plan_builder -> approval_gate(interrupt)
 ```
 
+`repo_discovery` 六拍（只读 GitHub 公开元数据，不克隆）：
+
+```text
+goal + repo_urls
+  → 正则抽取 GitHub URL / owner/repo
+  → LLM DiscoveryBrief（意图 + 著名仓召回 + 最多 3 条补漏查询）
+  → resolve_repo / search_by_name 落实召回（解析失败丢弃；自动发现仍受 min stars）
+  → adapter.search(fill_in_queries)（stars:>=REPO_DISCOVERY_MIN_STARS，默认 200）
+  → URL 去重、同名去镜像、丢掉名为 .github 的仓
+  → 结构过滤（contents + languages；user_seed 豁免；API 失败则保留）
+  → LLM keep/drop 重排（user_seed 与 RAG builtins 不删）
+  → 合并 seed / builtins，截断 max_candidates
+  → PlanMode 用户勾选后才克隆（R-001）
+```
+
 Execute graph 当前核心节点：
 
 ```text
@@ -223,7 +238,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 
 实现要求：
 
-- PlanMode 中 RepoDiscovery 只取 GitHub 元数据，不克隆。
+- PlanMode 中 RepoDiscovery 只取 GitHub 元数据，不克隆；流程为点名抽取 → DiscoveryBrief → 召回解析 → 补漏搜索 → 去镜像/结构过滤 → keep/drop 重排，再由用户勾选。
 - 执行前必须检查模型 key、profile 能力、git 可用性。
 - 节点开始、运行、等待用户、完成、失败都要通过 `EventBus`/`NodeEvent` 留痕。
 - `waiting_user` 必须提供 `next_action`，让前端能解释为什么暂停。
@@ -318,9 +333,13 @@ ReportV3CompatibilityMapper
 
 ### RepoDiscovery
 
-- `GithubSearchAdapter` 只访问 GitHub Search metadata。
+- `GitHubSearchAdapter` 只读 GitHub 公开元数据（Search / repos / contents / languages），不克隆、不 gitingest。
+- 发现编排为六拍：抽取用户点名 → 一次 LLM 产出 `DiscoveryBrief`（意图/召回/最多 3 条补漏查询）→ `resolve_repo` / `search_by_name` 落实召回 → 关键词补漏搜索（`stars:>=REPO_DISCOVERY_MIN_STARS`，默认 200）→ 同名去镜像与根目录结构过滤 → LLM keep/drop 重排。
+- `DiscoveredBy`：`github_search` | `user_seed` | `model_recall`。模型不得编造 `owner/repo`；GitHub 解析失败的召回项丢弃。
+- 用户 seed URL 豁免星级门槛与结构过滤；keep/drop 不得删除 seed / RAG 内置三件套 URL。
+- 结构 API 失败保留该仓；Brief JSON 失败回退为 goal 截断当查询；重排非法 JSON 或 `keep=true` 全 1.0 回退 stars 且不删除。
 - `GITHUB_TOKEN` 可选，必须脱敏。
-- 失败应降级为候选为空/提示，不硬中断 PlanMode。
+- 失败应降级为候选为空/提示，不硬中断 PlanMode。候选仍须 PlanMode 用户勾选后才克隆（R-001 / F-015）。
 
 ### RepoIngest
 

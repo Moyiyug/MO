@@ -64,6 +64,7 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 | `KIMI_API_KEY` / `KIMI_BASE_URL` | vision/video 能力 |
 | `QWEN_API_KEY` / `QWEN_BASE_URL` | DashScope embedding |
 | `GITHUB_TOKEN` | GitHub Search 提额、私有仓库授权 |
+| `REPO_DISCOVERY_MIN_STARS` | 自动发现候选的最低 star 数，默认 `200`；用户手动填写的仓库 URL 不受此限制 |
 | `TAVILY_API_KEY` | gpt-researcher 联网检索 |
 | `DEMO_MODE=true` | 后端启动时自动写入离线 demo |
 | `SANDBOX_ENABLED=true` | 允许沙箱模块工作，仍需任务权限与审批 |

@@ -211,6 +211,17 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
                     '{"score": 0.72, "reason": "demo repro score", '
                     '"missing_info": []}'
                 )
+            if "fill_in_queries" in content or "recalled" in content:
+                return (
+                    '{"intent":"other","domain":"software",'
+                    '"named_in_user_text":[],"recalled":[],'
+                    '"fill_in_queries":["software project","github library"]}'
+                )
+            if "relevance" in content.lower():
+                return (
+                    '[{"index":0,"keep":true,"score":0.9,'
+                    '"label":"software_project","reason":"on-topic"}]'
+                )
             return '{"project_type":"library","entrypoints":["main.py"],"risks":[]}'
 
     class _FakeProfileStore:
@@ -276,6 +287,15 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
     class _FakeDiscoveryAdapter(RepoDiscoveryAdapter):
         async def search(self, queries, *, per_query=5, limit=15):
             return []
+
+        async def resolve_repo(self, full_name: str):
+            return None
+
+        async def search_by_name(self, brand: str, *, limit: int = 3):
+            return []
+
+        async def inspect_structure(self, full_name: str):
+            return None
 
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_discovery.get_repo_discovery_adapter",
