@@ -64,6 +64,7 @@ class Plan(BaseModel):
     approval_required: bool = True
     # F-015：候选仓库清单（PlanMode 中供用户确认后写回 task.repo_urls）
     repo_candidates: list[RepoCandidate] = Field(default_factory=list)
+    discovery_note: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 

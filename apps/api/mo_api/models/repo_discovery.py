@@ -10,7 +10,17 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-DiscoveredBy = Literal["github_search", "user_seed"]
+DiscoveredBy = Literal["github_search", "user_seed", "model_recall"]
+
+DiscoveryIntent = Literal[
+    "named_repo",
+    "framework_comparison",
+    "algorithm_survey",
+    "tooling",
+    "other",
+]
+
+RecallConfidence = Literal["high", "medium"]
 
 
 class RepoCandidate(BaseModel):
@@ -27,6 +37,38 @@ class RepoCandidate(BaseModel):
     relevance_reason: str = ""
     selected: bool = False
     discovered_by: DiscoveredBy = "github_search"
+
+
+class RecalledProject(BaseModel):
+    """模型召回的著名项目（尚未经 GitHub 解析）。"""
+
+    brand_name: str
+    owner_repo: str | None = None
+    reason: str
+    confidence: RecallConfidence
+
+
+class DiscoveryBrief(BaseModel):
+    """一次 LLM 产出的发现简报：意图、点名、召回与补漏查询。"""
+
+    intent: DiscoveryIntent
+    domain: str
+    named_in_user_text: list[str] = Field(default_factory=list)
+    recalled: list[RecalledProject] = Field(default_factory=list, max_length=8)
+    fill_in_queries: list[str] = Field(default_factory=list, max_length=3)
+
+
+class RepoStructure(BaseModel):
+    """GitHub 元数据探查结果（根目录与语言占比，用于非工程过滤）。"""
+
+    owner: str
+    repo: str
+    language: str | None = None
+    languages: dict[str, int] = Field(default_factory=dict)
+    root_names: list[str] = Field(default_factory=list)
+    size_kb: int
+    fork: bool
+    archived: bool
 
 
 class RepoCandidateListResponse(BaseModel):

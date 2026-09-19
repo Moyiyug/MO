@@ -353,8 +353,8 @@ class PlanService:
         plan = self.plan_repo.get_latest_by_task(task_id)
         if plan is None:
             raise PlanNotFoundError(task_id)
-        note = None
-        if not plan.repo_candidates:
+        note = plan.discovery_note
+        if not plan.repo_candidates and not note:
             note = "尚无候选仓库，请重新生成计划或在创建任务时提供仓库 URL。"
         return RepoCandidateListResponse(
             task_id=task_id,
@@ -413,4 +413,8 @@ class PlanService:
         )
         if updated is None:
             raise PlanNotFoundError(task_id)
-        return RepoCandidateListResponse(task_id=task_id, candidates=updated.repo_candidates)
+        return RepoCandidateListResponse(
+            task_id=task_id,
+            candidates=updated.repo_candidates,
+            discovery_note=updated.discovery_note,
+        )

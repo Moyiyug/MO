@@ -230,6 +230,43 @@ async def test_complete_json_mode_is_explicit(
 
 
 @pytest.mark.asyncio
+async def test_complete_forwards_thinking_override(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "secret-key-value")
+
+    class _Choice:
+        message = type("M", (), {"content": "ok"})()
+
+    class _Response:
+        choices = [_Choice()]
+
+    captured: dict = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return _Response()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
+    )
+
+    result = await gateway.complete(
+        profile,
+        [{"role": "user", "content": "hi"}],
+        thinking={"type": "disabled"},
+        reasoning_effort="none",
+    )
+    assert result == "ok"
+    assert captured["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert captured["reasoning_effort"] == "none"
+
+
+@pytest.mark.asyncio
 async def test_complete_missing_key_raises_config_error(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:

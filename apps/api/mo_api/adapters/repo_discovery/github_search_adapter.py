@@ -12,10 +12,28 @@ import re
 import httpx
 
 from ...config import get_settings
-from ...models.repo_discovery import RepoCandidate
+from ...models.repo_discovery import RepoCandidate, RepoStructure
 from .base import RepoDiscoveryAdapter, RepoDiscoveryError
 
 _TOKEN_RE = re.compile(r"(gh[a-z]_[A-Za-z0-9]+)")
+_STARS_QUALIFIER_RE = re.compile(r"\bstars\s*:", re.IGNORECASE)
+_FULL_NAME_RE = re.compile(r"^[^/]+/[^/]+$")
+
+
+def apply_min_stars_qualifier(query: str, min_stars: int) -> str:
+    """Append stars:>=N unless the query already sets a stars qualifier."""
+    text = (query or "").strip()
+    if min_stars <= 0 or not text or _STARS_QUALIFIER_RE.search(text):
+        return text
+    return f"{text} stars:>={min_stars}"
+
+
+def _parse_full_name(full_name: str) -> tuple[str, str] | None:
+    text = (full_name or "").strip()
+    if not _FULL_NAME_RE.fullmatch(text):
+        return None
+    owner, repo = text.split("/", 1)
+    return owner, repo
 
 
 def _sanitize_error(message: str) -> str:
@@ -55,6 +73,7 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
         self._base_url = (base_url or settings.github_api_base_url).rstrip("/")
         self._token_env = settings.github_token_env
         self._timeout = float(settings.repo_discovery_timeout_seconds)
+        self._min_stars = int(getattr(settings, "repo_discovery_min_stars", 200) or 0)
 
     def _headers(self) -> dict[str, str]:
         headers = {
@@ -84,7 +103,7 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
                     resp = await client.get(
                         f"{self._base_url}/search/repositories",
                         params={
-                            "q": query,
+                            "q": apply_min_stars_qualifier(query, self._min_stars),
                             "sort": "stars",
                             "order": "desc",
                             "per_page": max(1, min(per_query, 50)),
@@ -97,6 +116,8 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
                         candidate = _to_candidate(item)
                         if candidate is None:
                             continue
+                        if self._min_stars > 0 and candidate.stars < self._min_stars:
+                            continue
                         # 去重：保留 stars 更高者
                         existing = deduped.get(candidate.repo_url)
                         if existing is None or candidate.stars > existing.stars:
@@ -108,3 +129,89 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
 
         ranked = sorted(deduped.values(), key=lambda c: c.stars, reverse=True)
         return ranked[:limit]
+
+    async def resolve_repo(self, full_name: str) -> RepoCandidate | None:
+        parsed = _parse_full_name(full_name)
+        if parsed is None:
+            return None
+        owner, repo = parsed
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                resp = await client.get(
+                    f"{self._base_url}/repos/{owner}/{repo}",
+                    headers=self._headers(),
+                )
+                if resp.status_code == 404:
+                    return None
+                resp.raise_for_status()
+                return _to_candidate(resp.json())
+        except httpx.HTTPError as exc:
+            raise RepoDiscoveryError(_sanitize_error(str(exc))) from exc
+        except Exception as exc:  # noqa: BLE001 - 统一包成 MO 错误对象
+            raise RepoDiscoveryError(_sanitize_error(str(exc))) from exc
+
+    async def search_by_name(self, brand: str, *, limit: int = 3) -> list[RepoCandidate]:
+        text = (brand or "").strip()
+        if not text:
+            return []
+        return await self.search([f"{text} in:name"], per_query=limit, limit=limit)
+
+    async def inspect_structure(self, full_name: str) -> RepoStructure | None:
+        parsed = _parse_full_name(full_name)
+        if parsed is None:
+            return None
+        owner, repo = parsed
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                headers = self._headers()
+                repo_resp = await client.get(
+                    f"{self._base_url}/repos/{owner}/{repo}",
+                    headers=headers,
+                )
+                repo_resp.raise_for_status()
+                repo_data = repo_resp.json()
+                if not isinstance(repo_data, dict):
+                    return None
+
+                contents_resp = await client.get(
+                    f"{self._base_url}/repos/{owner}/{repo}/contents/",
+                    headers=headers,
+                )
+                if contents_resp.status_code == 404:
+                    return None
+                contents_resp.raise_for_status()
+                contents_data = contents_resp.json()
+                if not isinstance(contents_data, list):
+                    return None
+
+                langs_resp = await client.get(
+                    f"{self._base_url}/repos/{owner}/{repo}/languages",
+                    headers=headers,
+                )
+                langs_resp.raise_for_status()
+                langs_data = langs_resp.json()
+                if not isinstance(langs_data, dict):
+                    return None
+
+                root_names = [
+                    str(item["name"])
+                    for item in contents_data
+                    if isinstance(item, dict) and item.get("name")
+                ]
+                languages = {
+                    str(name): int(bytes_count)
+                    for name, bytes_count in langs_data.items()
+                    if isinstance(bytes_count, int)
+                }
+                return RepoStructure(
+                    owner=owner,
+                    repo=repo,
+                    language=repo_data.get("language"),
+                    languages=languages,
+                    root_names=root_names,
+                    size_kb=int(repo_data.get("size") or 0),
+                    fork=bool(repo_data.get("fork")),
+                    archived=bool(repo_data.get("archived")),
+                )
+        except Exception:  # noqa: BLE001 - 结构检查失败则降级
+            return None

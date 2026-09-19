@@ -10,6 +10,7 @@ class MOState(TypedDict, total=False):
     goal: str
     repo_urls: list[str]
     repo_candidates: list[dict[str, Any]]
+    discovery_note: str | None
     paper_urls: list[str]
     output_language: str
     template: str | None

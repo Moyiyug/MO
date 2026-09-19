@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     repo_discovery_max_candidates: int = 15
     repo_discovery_per_query: int = 5
     repo_discovery_timeout_seconds: int = 15
+    # Hard floor for auto-discovered candidates. 0 disables the qualifier.
+    # User-provided seed URLs are not filtered by this value.
+    repo_discovery_min_stars: int = Field(default=200, ge=0)
 
     # RepoIngest（gitingest）
     repo_ingest_max_bytes: int = 50_000_000

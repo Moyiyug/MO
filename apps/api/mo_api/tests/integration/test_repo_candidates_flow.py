@@ -39,6 +39,8 @@ async def test_seed_listed_as_candidate(client) -> None:
     assert cand["repo_url"] == "https://github.com/owner/seed"
     assert cand["selected"] is True
     assert cand["discovered_by"] == "user_seed"
+    assert body["discovery_note"] is not None
+    assert "内置 RAG" in body["discovery_note"]
 
 
 async def test_empty_repos_blocks_approval(client) -> None:
@@ -153,6 +155,15 @@ async def test_full_discovery_flow_select_and_approve(client, monkeypatch) -> No
     class _NonEmptyAdapter(RepoDiscoveryAdapter):
         async def search(self, queries, *, per_query=5, limit=15):
             return list(fake_candidates)
+
+        async def resolve_repo(self, full_name: str):
+            return None
+
+        async def search_by_name(self, brand: str, *, limit: int = 3):
+            return []
+
+        async def inspect_structure(self, full_name: str):
+            return None
 
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_discovery.get_repo_discovery_adapter",
