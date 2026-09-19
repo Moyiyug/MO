@@ -1,4 +1,4 @@
-"""repo_discovery 节点（PRD F-015）：点名抽取 -> DiscoveryBrief -> 召回解析 -> 补漏搜索 -> 去镜像。
+"""repo_discovery 节点（PRD F-015）：点名抽取 -> DiscoveryBrief -> 召回解析 -> 补漏搜索 -> 去镜像 -> 结构过滤。
 
 仅取仓库元数据（低成本、不克隆），产出 RepoCandidate 候选清单写入图状态，
 随后在 PlanMode 中由用户确认（R-001/R-002）。所有外部调用失败均降级，
@@ -27,6 +27,7 @@ from .repo_discovery_brief import (
     generate_discovery_brief,
     sanitize_fill_in_query,
 )
+from .repo_discovery_structure import filter_non_engineering
 
 logger = logging.getLogger("mo_api.repo_discovery")
 
@@ -417,6 +418,13 @@ async def discover_candidates(
                     _merge_discovered_by_url(recalled + named_resolved, searched)
                 )
             )
+            if discovered:
+                discovered, dropped_n = await filter_non_engineering(
+                    discovered, adapter, repo_urls=repo_urls
+                )
+                if dropped_n > 0:
+                    filter_note = f"已过滤 {dropped_n} 个非工程仓"
+                    note = f"{note}；{filter_note}" if note else filter_note
             if discovered:
                 await _rerank(goal, discovered, gateway)
                 if builtins:

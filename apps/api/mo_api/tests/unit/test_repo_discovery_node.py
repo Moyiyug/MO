@@ -13,7 +13,12 @@ from mo_api.adapters.repo_discovery.base import (
     RepoDiscoveryAdapter,
     RepoDiscoveryError,
 )
-from mo_api.models.repo_discovery import DiscoveryBrief, RecalledProject, RepoCandidate
+from mo_api.models.repo_discovery import (
+    DiscoveryBrief,
+    RecalledProject,
+    RepoCandidate,
+    RepoStructure,
+)
 from mo_api.workflows.nodes import repo_discovery as node
 
 
@@ -52,6 +57,34 @@ class _FakeGateway:
         return "[]"
 
 
+def _engineering_structure(full_name: str) -> RepoStructure:
+    owner, _, repo = full_name.partition("/")
+    return RepoStructure(
+        owner=owner or "o",
+        repo=repo or full_name,
+        language="Python",
+        languages={"Python": 1000},
+        root_names=["pyproject.toml"],
+        size_kb=100,
+        fork=False,
+        archived=False,
+    )
+
+
+def _html_structure(full_name: str) -> RepoStructure:
+    owner, _, repo = full_name.partition("/")
+    return RepoStructure(
+        owner=owner or "o",
+        repo=repo or full_name,
+        language="HTML",
+        languages={"HTML": 9000},
+        root_names=["README.md", "index.html"],
+        size_kb=100,
+        fork=False,
+        archived=False,
+    )
+
+
 class _FakeAdapter(RepoDiscoveryAdapter):
     def __init__(
         self,
@@ -60,14 +93,17 @@ class _FakeAdapter(RepoDiscoveryAdapter):
         error: bool = False,
         resolve_map: dict[str, RepoCandidate] | None = None,
         name_results: dict[str, list[RepoCandidate]] | None = None,
+        inspect_map: dict[str, RepoStructure | None] | None = None,
     ) -> None:
         self._candidates = candidates or []
         self._error = error
         self._resolve_map = resolve_map or {}
         self._name_results = name_results or {}
+        self._inspect_map = inspect_map or {}
         self.calls: list[list[str]] = []
         self.resolve_calls: list[str] = []
         self.search_by_name_calls: list[str] = []
+        self.inspect_calls: list[str] = []
 
     async def search(self, queries, *, per_query=5, limit=15):
         self.calls.append(list(queries))
@@ -82,6 +118,12 @@ class _FakeAdapter(RepoDiscoveryAdapter):
     async def search_by_name(self, brand: str, *, limit: int = 3) -> list[RepoCandidate]:
         self.search_by_name_calls.append(brand)
         return list(self._name_results.get(brand, []))[:limit]
+
+    async def inspect_structure(self, full_name: str) -> RepoStructure | None:
+        self.inspect_calls.append(full_name)
+        if full_name in self._inspect_map:
+            return self._inspect_map[full_name]
+        return _engineering_structure(full_name)
 
 
 def _candidate(name: str, stars: int) -> RepoCandidate:
@@ -438,3 +480,79 @@ def test_dedupe_by_repo_name_keeps_highest_stars() -> None:
     out = node.dedupe_by_repo_name([low, high])
     assert [c.repo_name for c in out] == ["lobehub/lobe-chat"]
     assert out[0].stars == 70000
+
+
+async def test_discover_drops_non_engineering_and_notes(stub_settings) -> None:
+    html = _candidate("cirosantilli/china-dictatorship", 50000)
+    py = _candidate("psf/requests", 51000)
+    adapter = _FakeAdapter(
+        [html, py],
+        inspect_map={
+            "cirosantilli/china-dictatorship": _html_structure(
+                "cirosantilli/china-dictatorship"
+            ),
+            "psf/requests": _engineering_structure("psf/requests"),
+        },
+    )
+
+    candidates, note = await node.discover_candidates(
+        "research software projects",
+        [],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+    )
+
+    names = [c.repo_name for c in candidates]
+    assert "cirosantilli/china-dictatorship" not in names
+    assert "psf/requests" in names
+    assert note == "已过滤 1 个非工程仓"
+    assert "cirosantilli/china-dictatorship" in adapter.inspect_calls
+    assert "psf/requests" in adapter.inspect_calls
+
+
+async def test_discover_keeps_user_pasted_url_even_if_html(stub_settings) -> None:
+    html = _candidate("cirosantilli/china-dictatorship", 50000)
+    adapter = _FakeAdapter(
+        [],
+        resolve_map={"cirosantilli/china-dictatorship": html},
+        inspect_map={
+            "cirosantilli/china-dictatorship": _html_structure(
+                "cirosantilli/china-dictatorship"
+            )
+        },
+    )
+
+    candidates, note = await node.discover_candidates(
+        "inspect cirosantilli/china-dictatorship",
+        ["https://github.com/cirosantilli/china-dictatorship"],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+    )
+
+    kept = next(
+        c for c in candidates if c.repo_name == "cirosantilli/china-dictatorship"
+    )
+    assert kept.selected is True
+    assert kept.stars == 50000
+    assert "cirosantilli/china-dictatorship" not in adapter.inspect_calls
+    assert note is None or "非工程仓" not in note
+
+
+async def test_discover_keeps_when_inspect_returns_none(stub_settings) -> None:
+    mystery = _candidate("mystery/repo", 400)
+    adapter = _FakeAdapter(
+        [mystery],
+        inspect_map={"mystery/repo": None},
+    )
+
+    candidates, note = await node.discover_candidates(
+        "goal",
+        [],
+        adapter=adapter,
+        gateway=_FakeGateway(),
+    )
+
+    assert any(c.repo_name == "mystery/repo" for c in candidates)
+    assert note is None
+    assert adapter.inspect_calls == ["mystery/repo"]
+
