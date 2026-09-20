@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections import deque
 
 import pytest
 from pydantic import BaseModel
 from sqlmodel import Session
 
-from mo_api.agents.model_protocol import AgentModelTurn
+from mo_api.agents.model_protocol import AgentModelTurn, GatewayAgentModelClient
 from mo_api.agents.policy import AgentResearchClaim
 from mo_api.agents.skills.catalog import build_skill_catalog
 from mo_api.agents.tools.contracts import (
@@ -37,6 +38,7 @@ class _ScriptedModel:
         self.select_calls = 0
         self.complete_calls = 0
         self.complete_messages: list[list[dict]] = []
+        self.need_reasoning_calls: list[bool] = []
 
     async def select_skill(self, messages, skills):
         self.select_calls += 1
@@ -44,6 +46,7 @@ class _ScriptedModel:
 
     async def complete(self, messages, tools, *, need_reasoning, long_context):
         self.complete_calls += 1
+        self.need_reasoning_calls.append(need_reasoning)
         self.complete_messages.append(messages)
         item = self.turns.popleft()
         if isinstance(item, Exception):
@@ -444,3 +447,98 @@ async def test_model_configuration_failure_is_sanitized_and_persisted(engine) ->
     assert failure.payload["error_code"] == "MODEL_CONFIG_INVALID"
     assert failure.payload["retryable"] is False
     assert "DEEPSEEK_API_KEY" not in str(failure.payload)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("skill_id", "expect_reasoning"),
+    [
+        ("research-design", True),
+        ("report-critic", True),
+        ("task-workflow", False),
+        ("evidence-qa", False),
+    ],
+)
+async def test_runtime_maps_deep_reasoning_skills_to_need_reasoning(
+    engine, skill_id: str, expect_reasoning: bool
+) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [
+            AgentModelTurn(
+                content="Ready for the next action.",
+                response_kind="navigation",
+            )
+        ],
+        skill_id=skill_id,
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        _conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+        outcome = await runtime.run(accepted.turn.id)
+
+    assert outcome.status == TurnStatus.COMPLETED
+    assert model.need_reasoning_calls == [expect_reasoning]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("skill_id", "turn_recipe"),
+    [
+        ("research-design", "agent.turn_thinking"),
+        ("report-critic", "agent.turn_thinking"),
+        ("task-workflow", "agent.turn_fast"),
+    ],
+)
+async def test_deep_reasoning_skill_uses_turn_thinking_recipe(
+    engine, skill_id: str, turn_recipe: str
+) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    captured: dict = {}
+
+    class _Gateway:
+        def select(self, **kwargs):
+            captured["select"] = kwargs
+            return object()
+
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            captured["select_skill"] = recipe_id
+            return json.dumps({"skill_id": skill_id, "skill_version": "1"})
+
+        async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
+            captured["turn"] = recipe_id
+            return ModelAssistantTurn(
+                content=json.dumps(
+                    {
+                        "content": "Ready for the next action.",
+                        "response_kind": "navigation",
+                        "claims": [],
+                    }
+                )
+            )
+
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        _conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=GatewayAgentModelClient(_Gateway()),
+            evidence_loader=lambda task_id: {},
+        )
+        outcome = await runtime.run(accepted.turn.id)
+
+    assert outcome.status == TurnStatus.COMPLETED
+    assert captured["select_skill"] == "agent.select_skill"
+    assert captured["turn"] == turn_recipe
+    assert "select" not in captured
