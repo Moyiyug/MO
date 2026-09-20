@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from mo_api.adapters.paper_research import PaperQAAdapter, PaperResearchError
+from mo_api.models.model import ModelRole
 
 
 class _FakeProfile:
@@ -27,6 +30,9 @@ class _FakeGateway:
     store = _FakeStore()
 
     def select(self, **kwargs):
+        return _FakeProfile()
+
+    def resolve_role(self, role):
         return _FakeProfile()
 
 
@@ -139,3 +145,60 @@ async def test_paperqa_adapter_sanitizes_errors(monkeypatch, tmp_path) -> None:
         await adapter.query_papers([str(pdf)], question="q", task_id="t1")
     assert "secret123" not in str(exc.value)
     assert "[REDACTED]" in str(exc.value)
+
+
+class _RoleProfile:
+    def __init__(self, provider: str, model_name: str) -> None:
+        self.provider = provider
+        self.model_name = model_name
+
+
+class _RoleGateway:
+    def __init__(self, thinking: _RoleProfile) -> None:
+        self.thinking = thinking
+        self.roles: list[object] = []
+
+    def resolve_role(self, role):
+        self.roles.append(role)
+        return self.thinking
+
+
+def test_llm_model_string_uses_thinking_role() -> None:
+    gateway = _RoleGateway(_RoleProfile("deepseek", "deepseek-flash"))
+    adapter = PaperQAAdapter(model_gateway=gateway)
+
+    llm_str = adapter._llm_model_string()
+
+    assert llm_str == "deepseek/deepseek-flash"
+    assert gateway.roles == [ModelRole.THINKING]
+
+
+def test_llm_model_string_follows_role_slot() -> None:
+    adapter = PaperQAAdapter(
+        model_gateway=_RoleGateway(_RoleProfile("deepseek", "deepseek-v4-pro"))
+    )
+    assert adapter._llm_model_string() == "deepseek/deepseek-v4-pro"
+
+    adapter = PaperQAAdapter(
+        model_gateway=_RoleGateway(_RoleProfile("openai", "gpt-test"))
+    )
+    assert adapter._llm_model_string() == "openai/gpt-test"
+
+
+def test_build_llm_config_uses_provider_not_model_name() -> None:
+    adapter = PaperQAAdapter(model_gateway=_RoleGateway(_RoleProfile("x", "y")))
+    expected = {"max_input_tokens": 1_000_000, "max_output_tokens": 384_000}
+
+    assert adapter._build_llm_config("deepseek/deepseek-flash") == expected
+    assert adapter._build_llm_config("deepseek/deepseek-v4-pro") == expected
+    assert adapter._build_llm_config("openai/gpt-4o") == {}
+    assert adapter._build_llm_config("deepseek-flash") == {}
+
+
+def test_paperqa_request_path_has_no_hardcoded_flash_alias() -> None:
+    llm_src = inspect.getsource(PaperQAAdapter._llm_model_string)
+    config_src = inspect.getsource(PaperQAAdapter._build_llm_config)
+    assert "deepseek-v4-flash" not in llm_src
+    assert "deepseek-v4-flash" not in config_src
+    assert 'select(' not in llm_src
+    assert "deepseek-v4" not in config_src

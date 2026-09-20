@@ -13,90 +13,52 @@ from ...adapters.embeddings.dashscope_embedding import DashScopeEmbeddingModel
 from ...adapters.model_gateway.gateway import ModelGateway, get_model_gateway
 from ...adapters.model_gateway.profiles import get_profile_store
 from ...config import get_settings
+from ...models.model import ModelRole
 from .base import PaperAnswer, PaperContext, PaperResearchAdapter, PaperResearchError
 
 
-# ── DeepSeek V4 模型元数据 ────────────────────────────────────────────────
-# deepseek-v4-pro / deepseek-v4-flash 于 2026-04-24 上线，
-# 当前 LiteLLM 本地备份尚不含这两个模型；注册到 model_cost 确保
-# paper-qa (via lmi → litellm.model_cost) 与 ModelGateway.litellm.completion()
-# 都能正确获取上下文窗口等元数据。
+# LiteLLM's local catalog may lack DeepSeek long-context metadata.
+# Register deepseek-flash and deepseek-v4-pro (not a retired flash alias).
 # 来源: https://api-docs.deepseek.com/quick_start/pricing
 
+_DEEPSEEK_PRO_COST = {
+    "max_input_tokens": 1_000_000,
+    "max_output_tokens": 384_000,
+    "max_tokens": 1_000_000,
+    "input_cost_per_token": 4.35e-7,
+    "output_cost_per_token": 8.7e-7,
+    "supports_function_calling": True,
+    "supports_parallel_function_calling": True,
+    "supports_vision": False,
+}
+_DEEPSEEK_FLASH_COST = {
+    "max_input_tokens": 1_000_000,
+    "max_output_tokens": 384_000,
+    "max_tokens": 1_000_000,
+    "input_cost_per_token": 1.4e-7,
+    "output_cost_per_token": 2.8e-7,
+    "supports_function_calling": True,
+    "supports_parallel_function_calling": True,
+    "supports_vision": False,
+}
+
 _DEEPSEEK_V4_MODEL_COST = {
-    "deepseek/deepseek-v4-pro": {
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-        "max_tokens": 1_000_000,
-        "input_cost_per_token": 4.35e-7,
-        "output_cost_per_token": 8.7e-7,
-        "supports_function_calling": True,
-        "supports_parallel_function_calling": True,
-        "supports_vision": False,
-    },
-    "deepseek/deepseek-v4-flash": {
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-        "max_tokens": 1_000_000,
-        "input_cost_per_token": 1.4e-7,
-        "output_cost_per_token": 2.8e-7,
-        "supports_function_calling": True,
-        "supports_parallel_function_calling": True,
-        "supports_vision": False,
-    },
-    # 无 provider 前缀的别名（LiteLLM 内部查找也以这些 key 为准）
-    "deepseek-v4-pro": {
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-        "max_tokens": 1_000_000,
-        "input_cost_per_token": 4.35e-7,
-        "output_cost_per_token": 8.7e-7,
-        "supports_function_calling": True,
-        "supports_parallel_function_calling": True,
-        "supports_vision": False,
-    },
-    "deepseek-v4-flash": {
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-        "max_tokens": 1_000_000,
-        "input_cost_per_token": 1.4e-7,
-        "output_cost_per_token": 2.8e-7,
-        "supports_function_calling": True,
-        "supports_parallel_function_calling": True,
-        "supports_vision": False,
-    },
+    "deepseek/deepseek-v4-pro": {**_DEEPSEEK_PRO_COST},
+    "deepseek-v4-pro": {**_DEEPSEEK_PRO_COST},
+    "deepseek/deepseek-flash": {**_DEEPSEEK_FLASH_COST},
+    "deepseek-flash": {**_DEEPSEEK_FLASH_COST},
 }
 
 _DEEPSEEK_V4_MODEL_INFO = {
-    "deepseek-v4-pro": {
-        "mode": "chat",
-        "max_tokens": 1_000_000,
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-        "input_cost_per_token": 4.35e-7,
-        "output_cost_per_token": 8.7e-7,
-        "supports_function_calling": True,
-        "supports_parallel_function_calling": True,
-        "supports_vision": False,
-    },
-    "deepseek-v4-flash": {
-        "mode": "chat",
-        "max_tokens": 1_000_000,
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-        "input_cost_per_token": 1.4e-7,
-        "output_cost_per_token": 2.8e-7,
-        "supports_function_calling": True,
-        "supports_parallel_function_calling": True,
-        "supports_vision": False,
-    },
+    "deepseek-v4-pro": {"mode": "chat", **_DEEPSEEK_PRO_COST},
+    "deepseek-flash": {"mode": "chat", **_DEEPSEEK_FLASH_COST},
 }
 
 
 def _register_deepseek_v4_models() -> None:
-    """将 deepseek-v4-pro / v4-flash 注册到 LiteLLM 模型元数据库中。
+    """Register DeepSeek long-context metadata in LiteLLM's local catalog.
 
-    幂等：重复调用不报错。仅在新模型不在库中时写入。
+    Idempotent: repeated calls are no-ops for keys already present.
     """
     try:
         import litellm
@@ -133,13 +95,8 @@ class PaperQAAdapter(PaperResearchAdapter):
         return self._gateway
 
     def _llm_model_string(self) -> str:
-        """返回 LiteLLM 兼容的 provider/model 字符串。
-
-        model_profiles.json 中的 model_name（如 deepseek-v4-pro）已经是
-        DeepSeek API 原生模型名，与 provider 拼接后即为 LiteLLM 可用的格式。
-        """
-        profile = self._ensure_gateway().select(need_reasoning=True, need_json=True)
-        # 确保新模型在 LiteLLM 元数据库中注册
+        """Return a LiteLLM provider/model string from the thinking role slot."""
+        profile = self._ensure_gateway().resolve_role(ModelRole.THINKING)
         _register_deepseek_v4_models()
         return f"{profile.provider}/{profile.model_name}"
 
@@ -195,13 +152,14 @@ class PaperQAAdapter(PaperResearchAdapter):
         return self._embedding_model
 
     def _build_llm_config(self, llm_str: str) -> dict[str, Any]:
-        """构建 paper-qa llm_config，显式传入 max_input_tokens。
+        """Build paper-qa llm_config with an explicit context window.
 
-        对 deepseek-v4 系列模型提供 1M 上下文窗口，绕过 LiteLLM 本地备份
-        缺失该模型元数据的问题。对其他模型返回空配置（由 lmi/litellm 自行查询）。
+        DeepSeek models use a 1M window regardless of catalog id. Match on
+        provider, not a model-name substring, so flash and pro both qualify.
+        Other providers keep an empty config (lmi/litellm look them up).
         """
-        model_name = llm_str.split("/", 1)[-1] if "/" in llm_str else llm_str
-        if "deepseek-v4" in model_name.lower():
+        provider = llm_str.split("/", 1)[0].lower() if "/" in llm_str else ""
+        if provider == "deepseek":
             return {"max_input_tokens": 1_000_000, "max_output_tokens": 384_000}
         return {}
 

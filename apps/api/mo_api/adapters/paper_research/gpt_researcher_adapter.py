@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 
+from ...adapters.model_gateway.gateway import ModelGateway, get_model_gateway
+from ...models.model import ModelProfile, ModelRole
 from .base import PaperResearchError, WebResearchAdapter, WebResearchResult, WebSource
 
 
@@ -14,7 +17,26 @@ def _sanitize_error(message: str) -> str:
     return text[:500]
 
 
+def _llm_env_value(profile: ModelProfile) -> str:
+    return f"{profile.provider}:{profile.model_name}"
+
+
 class GPTResearcherAdapter(WebResearchAdapter):
+    def __init__(self, model_gateway: ModelGateway | None = None) -> None:
+        self._gateway = model_gateway
+
+    def _ensure_gateway(self) -> ModelGateway:
+        if self._gateway is None:
+            self._gateway = get_model_gateway()
+        return self._gateway
+
+    def _role_llm_env(self) -> tuple[str, str]:
+        """FAST_LLM from the fast slot; SMART/STRATEGIC from thinking."""
+        gateway = self._ensure_gateway()
+        fast = gateway.resolve_role(ModelRole.FAST)
+        thinking = gateway.resolve_role(ModelRole.THINKING)
+        return _llm_env_value(fast), _llm_env_value(thinking)
+
     async def research(
         self,
         query: str,
@@ -28,14 +50,14 @@ class GPTResearcherAdapter(WebResearchAdapter):
                 "gpt-researcher is not installed; add gpt-researcher to requirements"
             ) from exc
 
-        # BUG-010: 覆盖 gpt-researcher 默认的 openai:gpt-4.1 为 DeepSeek 模型
-        import os as _os
-        _prev_fast = _os.environ.get("FAST_LLM")
-        _prev_smart = _os.environ.get("SMART_LLM")
-        _prev_strategic = _os.environ.get("STRATEGIC_LLM")
-        _os.environ["FAST_LLM"] = "deepseek:deepseek-v4-flash"
-        _os.environ["SMART_LLM"] = "deepseek:deepseek-v4-pro"
-        _os.environ["STRATEGIC_LLM"] = "deepseek:deepseek-v4-pro"
+        # BUG-010: override gpt-researcher default openai:gpt-4.1 from role slots.
+        fast_llm, thinking_llm = self._role_llm_env()
+        prev_fast = os.environ.get("FAST_LLM")
+        prev_smart = os.environ.get("SMART_LLM")
+        prev_strategic = os.environ.get("STRATEGIC_LLM")
+        os.environ["FAST_LLM"] = fast_llm
+        os.environ["SMART_LLM"] = thinking_llm
+        os.environ["STRATEGIC_LLM"] = thinking_llm
 
         try:
             researcher = GPTResearcher(query=query, report_type=report_type)
@@ -47,12 +69,15 @@ class GPTResearcherAdapter(WebResearchAdapter):
         except Exception as exc:
             raise PaperResearchError(_sanitize_error(str(exc))) from exc
         finally:
-            # 恢复环境变量
-            for _key, _prev in [("FAST_LLM", _prev_fast), ("SMART_LLM", _prev_smart), ("STRATEGIC_LLM", _prev_strategic)]:
-                if _prev is None:
-                    _os.environ.pop(_key, None)
+            for key, prev in (
+                ("FAST_LLM", prev_fast),
+                ("SMART_LLM", prev_smart),
+                ("STRATEGIC_LLM", prev_strategic),
+            ):
+                if prev is None:
+                    os.environ.pop(key, None)
                 else:
-                    _os.environ[_key] = _prev
+                    os.environ[key] = prev
 
         sources = [
             WebSource(url=str(url), summary=f"Web source: {url}")
