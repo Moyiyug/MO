@@ -242,6 +242,25 @@ def test_select_reasoning_uses_default_route(gateway: ModelGateway) -> None:
     assert profile.id == "deepseek-reasoning"
 
 
+def test_select_need_reasoning_returns_flash_when_thinking_slot_is_flash(
+    profiles_file: Path,
+) -> None:
+    """Thinking slot may be Flash (capabilities.reasoning=false); role map still wins."""
+    store = ProfileStore(
+        load_profiles(profiles_file),
+        roles={
+            "thinking": "deepseek-flash",
+            "fast": "deepseek-flash",
+            "vision": "kimi-vision",
+            "embedding": "deepseek-flash",
+        },
+    )
+    gateway = ModelGateway(store)
+    profile = gateway.select(need_reasoning=True)
+    assert profile.id == "deepseek-flash"
+    assert profile.capabilities.reasoning is False
+
+
 def test_select_vision_uses_kimi(gateway: ModelGateway) -> None:
     profile = gateway.select(need_vision=True)
     assert profile.id == "kimi-vision"

@@ -18,7 +18,7 @@ from mo_api.adapters.model_gateway.profiles import (
     ProfileStore,
     load_profiles,
 )
-from mo_api.adapters.model_gateway.recipes import RECIPES, get_recipe
+from mo_api.adapters.model_gateway.recipes import CallRecipe, RECIPES, get_recipe
 from mo_api.adapters.model_gateway.vendor import build_completion_kwargs
 from mo_api.models.model import ModelRole, ModelToolDefinition, ThinkingLevel
 
@@ -249,6 +249,44 @@ def test_select_need_json_uses_fast(gateway: ModelGateway) -> None:
 
 def test_select_empty_uses_fast(gateway: ModelGateway) -> None:
     assert gateway.select().id == "deepseek-flash"
+
+
+def test_select_need_reasoning_returns_flash_when_thinking_slot_is_flash(
+    profiles_file: Path,
+) -> None:
+    store = ProfileStore(
+        load_profiles(profiles_file),
+        roles={
+            "thinking": "deepseek-flash",
+            "fast": "deepseek-flash",
+            "vision": "kimi-vision",
+            "embedding": "deepseek-flash",
+        },
+    )
+    gateway = ModelGateway(store)
+    profile = gateway.select(need_reasoning=True)
+    assert profile.id == "deepseek-flash"
+    assert profile.capabilities.reasoning is False
+
+
+@pytest.mark.asyncio
+async def test_embedding_role_cannot_complete_recipe(
+    gateway: ModelGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedding_recipe = CallRecipe(
+        id="ops.embed",
+        role=ModelRole.EMBEDDING,
+        thinking=ThinkingLevel.OFF,
+        max_tokens=8,
+    )
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.get_recipe",
+        lambda _recipe_id: embedding_recipe,
+    )
+    with pytest.raises(
+        ModelConfigError, match="embedding role cannot be used for completion"
+    ):
+        await gateway.complete_recipe("ops.embed", _BRIEF_MESSAGES)
 
 
 # ── complete_recipe kwargs (vendor, not a parallel translator) ─────────────

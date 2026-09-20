@@ -222,9 +222,11 @@ class ModelGateway:
             role = ModelRole.FAST
 
         profile = self.resolve_role(role)
+        # Role map is the reasoning intent. Do not require capabilities.reasoning:
+        # the thinking slot may be Flash (reasoning=false) while recipes still run.
         self._ensure_capabilities(
             profile,
-            need_reasoning=need_reasoning,
+            need_reasoning=False,
             need_vision=need_vision,
             need_json=need_json,
             long_context=long_context,
