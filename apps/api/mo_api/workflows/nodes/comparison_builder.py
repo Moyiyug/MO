@@ -272,7 +272,6 @@ async def comparison_builder(state: MOState) -> MOState:
         else default_weights()
     )
 
-    profile = ctx.model_gateway.select(need_reasoning=True, need_json=True)
     scores: list[DimensionScore] = []
     all_evidence_ids: list[str] = []
 
@@ -286,11 +285,9 @@ async def comparison_builder(state: MOState) -> MOState:
                     'Respond JSON: {"score": 0.0-1.0, "rationale": "..."}\n\n'
                     f"{context}"
                 )
-                raw = await ctx.model_gateway.complete(
-                    profile,
+                raw = await ctx.model_gateway.complete_recipe(
+                    "comparison.score_dimension",
                     [{"role": "user", "content": prompt}],
-                    max_tokens=256,
-                    json_mode=True,
                 )
                 score_val, rationale = _parse_score(raw)
                 if _needs_score_fallback(score_val, rationale):

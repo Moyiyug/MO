@@ -58,12 +58,29 @@ def mock_gateway(monkeypatch):
             return '{"score": 0.7, "reason": "demo", "missing_info": []}'
         return '{"project_type":"library","entrypoints":["main.py"],"risks":["low test coverage"]}'
 
+    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
+        if recipe_id == "code.understanding":
+            return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
+        if recipe_id == "comparison.score_dimension":
+            return '{"score": 0.75, "rationale": "demo comparison score"}'
+        if recipe_id == "paper.classify_material":
+            return '{"material_type": "background_reference", "relationship_clear": true}'
+        if recipe_id == "reproducibility.score_dimension":
+            return '{"score": 0.7, "reason": "demo", "missing_info": []}'
+        if recipe_id == "repo.card_infer":
+            return '{"project_type":"library","entrypoints":["main.py"],"risks":["low test coverage"]}'
+        return await fake_complete(self, None, messages, **kwargs)
+
     def fake_select(self, **kwargs):
         return _FakeProfile()
 
     monkeypatch.setattr(
         "mo_api.adapters.model_gateway.gateway.ModelGateway.complete",
         fake_complete,
+    )
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.ModelGateway.complete_recipe",
+        fake_complete_recipe,
     )
     monkeypatch.setattr(
         "mo_api.adapters.model_gateway.gateway.ModelGateway.select",
@@ -207,10 +224,28 @@ async def test_graph_direct_invoke(
     class _FakeGateway:
         allow_legacy_reader_fallback = True
 
+        def __init__(self) -> None:
+            self.recipe_ids: list[str] = []
+
         def select(self, **kwargs):
             return _FakeProfile()
 
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            self.recipe_ids.append(recipe_id)
+            return await self.complete(None, messages, **kwargs)
+
         async def complete(self, profile, messages, **kwargs):
+            recipe_id = self.recipe_ids[-1] if self.recipe_ids else None
+            if recipe_id == "code.understanding":
+                return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
+            if recipe_id == "comparison.score_dimension":
+                return '{"score": 0.75, "rationale": "demo"}'
+            if recipe_id == "paper.classify_material":
+                return '{"material_type": "background_reference", "relationship_clear": true}'
+            if recipe_id == "reproducibility.score_dimension":
+                return '{"score": 0.7, "reason": "demo", "missing_info": []}'
+            if recipe_id == "repo.card_infer":
+                return '{"project_type":"library","entrypoints":["main.py"],"risks":[]}'
             content = messages[0]["content"]
             if "core_modules" in content:
                 return '{"core_modules":["main.py"], "execution_path":"main -> run"}'

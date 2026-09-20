@@ -387,18 +387,15 @@ async def build_repo_card(
     entrypoints: list[str] = []
     risks: list[str] = []
 
-    profile = gateway.select(need_reasoning=True, need_json=True)
     prompt = (
         "Analyze this repository digest and respond with JSON only:\n"
         '{"project_type": "...", "entrypoints": ["..."], "risks": ["..."]}\n\n'
         f"Summary:\n{digest.summary[:4000]}\n\nTree:\n{digest.tree[:4000]}"
     )
     try:
-        raw = await gateway.complete(
-            profile,
+        raw = await gateway.complete_recipe(
+            "repo.card_infer",
             [{"role": "user", "content": prompt}],
-            max_tokens=512,
-            json_mode=True,
         )
         parsed = _parse_jsonish(raw)
         project_type = parsed.get("project_type")

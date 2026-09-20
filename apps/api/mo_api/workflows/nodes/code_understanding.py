@@ -70,17 +70,14 @@ async def code_understanding(state: MOState) -> MOState:
         f"[{h['locator']}]\n{h['document'][:800]}" for h in hits
     )
 
-    profile = ctx.model_gateway.select(need_reasoning=True, need_json=True)
     prompt = (
         "Given the research goal and code snippets, respond with JSON:\n"
         '{"core_modules":["..."], "execution_path":"..."}\n\n'
         f"Goal: {goal}\n\nSnippets:\n{context_snippets[:6000]}"
     )
-    raw = await ctx.model_gateway.complete(
-        profile,
+    raw = await ctx.model_gateway.complete_recipe(
+        "code.understanding",
         [{"role": "user", "content": prompt}],
-        max_tokens=512,
-        json_mode=True,
     )
     parsed = _parse_insights(raw)
     core_modules = parsed.get("core_modules") or []

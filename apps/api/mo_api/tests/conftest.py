@@ -139,12 +139,20 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
 
     class _FakeProfile:
         id = "fake"
+        api_key_env = "FAKE_API_KEY"
 
     class _FakeGateway:
         allow_legacy_reader_fallback = True
 
+        def __init__(self) -> None:
+            self.recipe_ids: list[str] = []
+
         def select(self, **kwargs):
             return _FakeProfile()
+
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            self.recipe_ids.append(recipe_id)
+            return await self.complete(None, messages, **kwargs)
 
         async def complete(self, profile, messages, **kwargs):
             content = messages[0]["content"]
@@ -227,6 +235,9 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
     class _FakeProfileStore:
         def has_api_key(self, profile) -> bool:
             return True
+
+        def profile_for_role(self, role):
+            return _FakeProfile()
 
     async def fake_ingest(self, repo_url: str, *, token: str | None = None):
         return RepoDigest(

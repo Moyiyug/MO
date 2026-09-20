@@ -47,34 +47,23 @@ _VALID_PAYLOAD = {
 }
 
 
-class _FakeProfile:
-    id = "fake"
-
-
 class _FakeGateway:
     def __init__(
         self,
         raw: str = "",
         *,
-        select_error: Exception | None = None,
         complete_error: Exception | None = None,
     ) -> None:
         self.raw = raw
-        self.select_error = select_error
         self.complete_error = complete_error
-        self.select_kwargs: dict | None = None
-        self.complete_kwargs: dict | None = None
+        self.recipe_ids: list[str] = []
+        self.complete_recipe_kwargs: dict | None = None
         self.messages: list | None = None
 
-    def select(self, **kwargs):
-        self.select_kwargs = kwargs
-        if self.select_error is not None:
-            raise self.select_error
-        return _FakeProfile()
-
-    async def complete(self, profile, messages, **kwargs):
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.recipe_ids.append(recipe_id)
+        self.complete_recipe_kwargs = kwargs
         self.messages = messages
-        self.complete_kwargs = kwargs
         if self.complete_error is not None:
             raise self.complete_error
         return self.raw
@@ -125,14 +114,10 @@ async def test_generate_discovery_brief_valid_json() -> None:
     assert brief.named_in_user_text == ["YOLO"]
     assert brief.recalled[0].owner_repo == "ultralytics/ultralytics"
     assert brief.fill_in_queries == ["object detection pytorch", "yolo v8"]
-    assert gateway.select_kwargs == {
-        "profile_id": "deepseek-flash",
-        "need_json": True,
-    }
-    assert gateway.complete_kwargs is not None
-    assert gateway.complete_kwargs.get("json_mode") is True
-    assert gateway.complete_kwargs.get("thinking") == {"type": "disabled"}
-    assert gateway.complete_kwargs.get("reasoning_effort") == "none"
+    assert gateway.recipe_ids == ["discovery.brief"]
+    assert gateway.complete_recipe_kwargs == {}
+    assert "thinking" not in gateway.complete_recipe_kwargs
+    assert "max_tokens" not in gateway.complete_recipe_kwargs
     assert gateway.messages == [{"role": "user", "content": _EXPECTED_PROMPT}]
 
 
@@ -175,7 +160,7 @@ async def test_generate_discovery_brief_strips_markdown_fence() -> None:
 
 
 async def test_generate_discovery_brief_model_config_error_returns_none() -> None:
-    gateway = _FakeGateway(select_error=ModelConfigError("no json profile"))
+    gateway = _FakeGateway(complete_error=ModelConfigError("no json profile"))
     assert await generate_discovery_brief(_GOAL, gateway) is None
 
 
