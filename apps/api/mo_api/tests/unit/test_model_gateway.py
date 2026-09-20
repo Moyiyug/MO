@@ -18,11 +18,24 @@ from mo_api.adapters.model_gateway.gateway import (
 from mo_api.adapters.model_gateway.profiles import (
     ModelConfigError,
     ProfileStore,
+    derive_default_routes,
+    get_profile_store,
     load_profiles,
     reset_profiles_cache,
+    roles_from_settings,
 )
 from mo_api.adapters.model_gateway.gateway import reset_model_gateway_cache
 from mo_api.config import get_settings
+from mo_api.models.model import ModelRole
+
+# Fixture roles keep legacy select() preference (thinking → Pro) for Task 1.
+# Task 3 remaps select(); production defaults bind thinking to flash via Settings.
+_FIXTURE_ROLES = {
+    "thinking": "deepseek-reasoning",
+    "fast": "deepseek-flash",
+    "vision": "kimi-vision",
+    "embedding": "deepseek-flash",
+}
 
 
 @pytest.fixture
@@ -52,9 +65,9 @@ def profiles_file(tmp_path: Path) -> Path:
             {
                 "id": "deepseek-flash",
                 "provider": "deepseek",
-                "model_name": "deepseek-v4-flash",
+                "model_name": "deepseek-flash",
                 "api_key_env": "DEEPSEEK_API_KEY",
-                "capabilities": {"text": True, "json_mode": True},
+                "capabilities": {"text": True, "json_mode": True, "tool_calling": True},
                 "default_temperature": 0.1,
             },
             {
@@ -92,7 +105,7 @@ def no_vision_profiles_file(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def store(profiles_file: Path) -> ProfileStore:
-    return ProfileStore(load_profiles(profiles_file))
+    return ProfileStore(load_profiles(profiles_file), roles=_FIXTURE_ROLES)
 
 
 @pytest.fixture
@@ -106,25 +119,122 @@ def test_load_profiles_parses_json(profiles_file: Path) -> None:
     assert config.default_routes["vision"] == "kimi-vision"
 
 
-def test_reader_report_logical_routes_resolve_to_configured_profiles() -> None:
-    profiles_path = Path(__file__).resolve().parents[3] / "model_profiles.json"
-    store = ProfileStore(load_profiles(profiles_path))
-    routes = store.default_routes
+def test_default_settings_roles_bind_thinking_and_fast_to_flash(monkeypatch) -> None:
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
+    get_settings.cache_clear()
+    reset_profiles_cache()
+    try:
+        store = get_profile_store()
+        assert store.roles["thinking"] == "deepseek-flash"
+        assert store.roles["fast"] == "deepseek-flash"
+        assert store.roles["vision"] == "kimi-vision"
+        assert store.roles["embedding"] == "qwen-embedding-vision-flash"
+    finally:
+        get_settings.cache_clear()
+        reset_profiles_cache()
 
-    expected_routes = {
-        "report_outline": "deepseek-flash",
-        "report_section": "deepseek-flash",
-        "report_grounding": "deepseek-flash",
-        "report_pedagogy": "deepseek-flash",
-        "report_editor": "deepseek-reasoning",
+
+def test_model_role_thinking_env_resolves_to_pro_profile(monkeypatch) -> None:
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-reasoning")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
+    get_settings.cache_clear()
+    reset_profiles_cache()
+    try:
+        store = get_profile_store()
+        assert store.roles["thinking"] == "deepseek-reasoning"
+        profile = store.profile_for_role(ModelRole.THINKING)
+        assert profile.id == "deepseek-reasoning"
+        assert profile.model_name == "deepseek-v4-pro"
+    finally:
+        get_settings.cache_clear()
+        reset_profiles_cache()
+
+
+def test_role_unknown_profile_raises_without_fallback(profiles_file: Path) -> None:
+    store = ProfileStore(
+        load_profiles(profiles_file),
+        roles={
+            "thinking": "does-not-exist",
+            "fast": "deepseek-flash",
+            "vision": "kimi-vision",
+            "embedding": "deepseek-flash",
+        },
+    )
+    with pytest.raises(ModelConfigError, match="unknown profile: does-not-exist"):
+        store.profile_for_role(ModelRole.THINKING)
+    # Must not silently fall back to the fast slot.
+    assert store.profile_for_role(ModelRole.FAST).id == "deepseek-flash"
+
+
+def test_derive_default_routes_covers_reader_report_keys() -> None:
+    roles = {
+        "thinking": "deepseek-flash",
+        "fast": "deepseek-flash",
+        "vision": "kimi-vision",
+        "embedding": "qwen-embedding-vision-flash",
     }
-    for route, expected_profile_id in expected_routes.items():
-        profile_id = routes[route]
-        profile = store.by_id(profile_id)
-        assert profile is not None
-        assert profile_id == expected_profile_id
-        assert profile.provider == "deepseek"
-        assert profile.capabilities.text and profile.capabilities.json_mode
+    routes = derive_default_routes(roles)
+    for key in (
+        "report_outline",
+        "report_section",
+        "report_grounding",
+        "report_pedagogy",
+        "report_editor",
+        "planning",
+        "reasoning",
+        "report",
+        "summarize",
+        "classify",
+        "vision",
+        "embedding",
+    ):
+        assert key in routes
+    assert routes["report_editor"] == "deepseek-flash"
+    assert routes["report_outline"] == "deepseek-flash"
+    assert routes["embedding"] == "qwen-embedding-vision-flash"
+    assert routes == derive_default_routes(roles)
+
+
+def test_reader_report_logical_routes_resolve_to_configured_profiles(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
+    get_settings.cache_clear()
+    reset_profiles_cache()
+    try:
+        profiles_path = Path(__file__).resolve().parents[3] / "model_profiles.json"
+        store = ProfileStore(
+            load_profiles(profiles_path),
+            roles=roles_from_settings(),
+        )
+        routes = store.default_routes
+        expected = derive_default_routes(store.roles)
+
+        for route in (
+            "report_outline",
+            "report_section",
+            "report_grounding",
+            "report_pedagogy",
+            "report_editor",
+        ):
+            profile_id = routes[route]
+            assert profile_id == expected[route]
+            assert profile_id == "deepseek-flash"
+            profile = store.by_id(profile_id)
+            assert profile is not None
+            assert profile.provider == "deepseek"
+            assert profile.capabilities.text and profile.capabilities.json_mode
+    finally:
+        get_settings.cache_clear()
+        reset_profiles_cache()
 
 
 def test_select_reasoning_uses_default_route(gateway: ModelGateway) -> None:
@@ -140,7 +250,15 @@ def test_select_vision_uses_kimi(gateway: ModelGateway) -> None:
 def test_select_vision_without_profile_raises(
     no_vision_profiles_file: Path,
 ) -> None:
-    store = ProfileStore(load_profiles(no_vision_profiles_file))
+    store = ProfileStore(
+        load_profiles(no_vision_profiles_file),
+        roles={
+            "thinking": "deepseek-reasoning",
+            "fast": "deepseek-reasoning",
+            "vision": "deepseek-reasoning",
+            "embedding": "deepseek-reasoning",
+        },
+    )
     gw = ModelGateway(store)
     with pytest.raises(ModelConfigError, match="no model profile satisfies"):
         gw.select(need_vision=True)
@@ -611,7 +729,15 @@ def test_select_tool_calling_uses_unified_capability_routing(
 def test_select_tool_calling_without_capable_profile_raises(
     no_vision_profiles_file: Path,
 ) -> None:
-    store = ProfileStore(load_profiles(no_vision_profiles_file))
+    store = ProfileStore(
+        load_profiles(no_vision_profiles_file),
+        roles={
+            "thinking": "deepseek-reasoning",
+            "fast": "deepseek-reasoning",
+            "vision": "deepseek-reasoning",
+            "embedding": "deepseek-reasoning",
+        },
+    )
     gateway = ModelGateway(store)
 
     with pytest.raises(ModelConfigError, match="tool_calling"):

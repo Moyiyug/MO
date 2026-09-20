@@ -67,6 +67,11 @@ class Settings(BaseSettings):
 
     # 模型 profile 表路径（M5 ModelGateway 使用，此处仅声明）
     model_profiles_path: str = "./apps/api/model_profiles.json"
+    # F-012 角色槽：值为 model_profiles.json 中的 profile id（非上游模型名）
+    model_role_thinking: str = "deepseek-flash"
+    model_role_fast: str = "deepseek-flash"
+    model_role_vision: str = "kimi-vision"
+    model_role_embedding: str = "qwen-embedding-vision-flash"
     model_call_timeout_seconds: int = 30
     model_call_max_retries: int = 2
     report_narrative_concurrency: int = Field(default=3, ge=1, le=8)
