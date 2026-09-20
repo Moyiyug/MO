@@ -1,0 +1,207 @@
+"""Call-recipe catalog (PRD F-012).
+
+Business callers pass a recipe id; they do not choose a model or vendor thinking fields.
+timeout_seconds=None means the gateway default (Settings.model_call_timeout_seconds).
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from ...models.model import ModelRole, ThinkingLevel
+from .profiles import ModelConfigError
+
+_DEFAULT_TIMEOUT: float | None = None
+_LONG_TIMEOUT_SECONDS = 120.0
+
+
+class CallRecipe(BaseModel):
+    id: str
+    role: ModelRole
+    thinking: ThinkingLevel
+    json_mode: bool = False
+    max_tokens: int
+    timeout_seconds: float | None = None
+    tool_calling: bool = False
+
+
+def _recipe(
+    recipe_id: str,
+    *,
+    role: ModelRole,
+    thinking: ThinkingLevel,
+    max_tokens: int,
+    json_mode: bool = False,
+    timeout_seconds: float | None = _DEFAULT_TIMEOUT,
+    tool_calling: bool = False,
+) -> CallRecipe:
+    return CallRecipe(
+        id=recipe_id,
+        role=role,
+        thinking=thinking,
+        json_mode=json_mode,
+        max_tokens=max_tokens,
+        timeout_seconds=timeout_seconds,
+        tool_calling=tool_calling,
+    )
+
+
+_RECIPE_LIST: tuple[CallRecipe, ...] = (
+    _recipe("ops.ping", role=ModelRole.FAST, thinking=ThinkingLevel.OFF, max_tokens=32),
+    _recipe(
+        "discovery.brief",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+    ),
+    _recipe(
+        "discovery.rerank",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+    ),
+    _recipe(
+        "repo.card_infer",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=1024,
+    ),
+    _recipe(
+        "code.understanding",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=1024,
+    ),
+    _recipe(
+        "paper.classify_material",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=512,
+    ),
+    _recipe(
+        "comparison.score_dimension",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=512,
+    ),
+    _recipe(
+        "reproducibility.score_dimension",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=512,
+    ),
+    _recipe(
+        "agent.select_skill",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=512,
+    ),
+    _recipe(
+        "agent.turn_fast",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        max_tokens=2048,
+        tool_calling=True,
+    ),
+    _recipe(
+        "agent.turn_thinking",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.HIGH,
+        max_tokens=16384,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+        tool_calling=True,
+    ),
+    _recipe(
+        "artifact.enhance",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=4096,
+    ),
+    _recipe(
+        "report.execution_summary",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        max_tokens=1024,
+    ),
+    _recipe(
+        "report.section_polish",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.HIGH,
+        json_mode=True,
+        max_tokens=16384,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.final_polish",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.HIGH,
+        max_tokens=32768,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.research_synthesis",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.HIGH,
+        json_mode=True,
+        max_tokens=16384,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.outline",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=32768,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.section",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=32768,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.grounding",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=16384,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.pedagogy",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=16384,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
+        "report.editor",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.HIGH,
+        json_mode=True,
+        max_tokens=32768,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+)
+
+RECIPES: dict[str, CallRecipe] = {recipe.id: recipe for recipe in _RECIPE_LIST}
+
+
+def get_recipe(recipe_id: str) -> CallRecipe:
+    recipe = RECIPES.get(recipe_id)
+    if recipe is None:
+        raise ModelConfigError(f"unknown model recipe: {recipe_id}")
+    return recipe

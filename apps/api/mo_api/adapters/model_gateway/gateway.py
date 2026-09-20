@@ -14,10 +14,14 @@ from ...config import get_settings
 from ...models.model import (
     ModelAssistantTurn,
     ModelProfile,
+    ModelRole,
     ModelToolCall,
     ModelToolDefinition,
+    ThinkingLevel,
 )
 from .profiles import ModelConfigError, ProfileStore, get_profile_store
+from .recipes import CallRecipe, get_recipe
+from .vendor import build_completion_kwargs
 
 logger = logging.getLogger("mo_api.model_gateway")
 
@@ -210,43 +214,32 @@ class ModelGateway:
             )
             return profile
 
-        requirements = {
-            "need_reasoning": need_reasoning,
-            "need_vision": need_vision,
-            "need_json": need_json,
-            "long_context": long_context,
-            "need_tool_calling": need_tool_calling,
-        }
+        if need_reasoning:
+            role = ModelRole.THINKING
+        elif need_vision:
+            role = ModelRole.VISION
+        else:
+            role = ModelRole.FAST
 
-        preferred_ids = self._preferred_profile_ids(requirements)
-        for pid in preferred_ids:
-            profile = self.store.by_id(pid)
-            if profile and self._matches_requirements(profile, requirements):
-                return profile
-
-        for profile in self.store.all():
-            if self._matches_requirements(profile, requirements):
-                return profile
-
-        missing = self._missing_capability_message(requirements)
-        raise ModelConfigError(
-            f"no model profile satisfies required capabilities ({missing}); "
-            "add a matching profile in model_profiles.json"
+        profile = self.resolve_role(role)
+        self._ensure_capabilities(
+            profile,
+            need_reasoning=need_reasoning,
+            need_vision=need_vision,
+            need_json=need_json,
+            long_context=long_context,
+            need_tool_calling=need_tool_calling,
         )
+        return profile
 
-    def _preferred_profile_ids(self, requirements: dict[str, bool]) -> list[str]:
-        """返回 default_routes 中按 key 出现顺序归约出引用到的所有 profile ID（去重）。
+    def resolve_role(self, role: ModelRole) -> ModelProfile:
+        return self.store.profile_for_role(role)
 
-        调用方 select() 会对每个候选执行 _matches_requirements 过滤，
-        因此该方法只需返回有优先级的候选 ID 列表——能力匹配由调用方负责。
-        """
-        seen: set[str] = set()
-        result: list[str] = []
-        for pid in self.store.default_routes.values():
-            if pid not in seen:
-                seen.add(pid)
-                result.append(pid)
-        return result
+    def _profile_for_completion(self, role: ModelRole) -> ModelProfile:
+        role_key = role.value if isinstance(role, ModelRole) else role
+        if role_key == ModelRole.EMBEDDING.value:
+            raise ModelConfigError("embedding role cannot be used for completion")
+        return self.resolve_role(role)
 
     def _matches_requirements(
         self, profile: ModelProfile, requirements: dict[str, bool]
@@ -314,6 +307,61 @@ class ModelGateway:
                 )
             return await asyncio.to_thread(sync_completion, **kwargs)
 
+    async def _invoke_provider(
+        self,
+        profile: ModelProfile,
+        kwargs: dict[str, Any],
+        *,
+        call_timeout: float,
+        retry_ambiguous: bool,
+    ) -> Any:
+        try:
+            litellm = self._import_litellm()
+        except ModelConfigError:
+            raise
+        except Exception as exc:
+            raise ModelConfigError(
+                "litellm is not available; install litellm to enable model calls"
+            ) from exc
+
+        retry_count = self.max_retries if retry_ambiguous else 0
+        last_failure_kind = ModelCallFailureKind.UNKNOWN
+        last_code = "MODEL_CALL_FAILED"
+        for attempt in range(retry_count + 1):
+            try:
+                return await self._complete_provider_call(
+                    litellm, kwargs, call_timeout
+                )
+            except asyncio.CancelledError:
+                raise
+            except ModelCallError:
+                raise
+            except Exception as exc:
+                last_failure_kind, last_code, retryable = _provider_failure(exc)
+                logger.warning(
+                    "model call failed code=%s attempt=%s profile_id=%s",
+                    last_code,
+                    attempt + 1,
+                    profile.id,
+                )
+                if not retryable or attempt >= retry_count:
+                    raise ModelCallError(
+                        kind=last_failure_kind,
+                        code=last_code,
+                    ) from None
+                await asyncio.sleep(0.5 * (2**attempt))
+
+        raise ModelCallError(
+            f"model call failed for profile {profile.id}: request unsuccessful",
+            kind=last_failure_kind,
+            code=last_code,
+        ) from None
+
+    def _recipe_timeout(self, recipe: CallRecipe) -> float:
+        if recipe.timeout_seconds is not None:
+            return float(recipe.timeout_seconds)
+        return float(self.timeout_seconds)
+
     async def complete(
         self,
         profile: ModelProfile,
@@ -373,7 +421,7 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
-                return self._normalize_text_response(response)
+                return self._normalize_text_response(response, json_mode=json_mode)
             except asyncio.CancelledError:
                 raise
             except ModelCallError:
@@ -398,6 +446,132 @@ class ModelGateway:
             kind=last_failure_kind,
             code=last_code,
         ) from None
+
+    async def complete_recipe(
+        self,
+        recipe_id: str,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int | None = None,
+        retry_ambiguous: bool = True,
+    ) -> str:
+        recipe = get_recipe(recipe_id)
+        profile = self._profile_for_completion(recipe.role)
+        self._ensure_capabilities(
+            profile,
+            need_reasoning=False,
+            need_vision=False,
+            need_json=recipe.json_mode,
+            long_context=False,
+            need_tool_calling=False,
+        )
+        tokens = recipe.max_tokens if max_tokens is None else max_tokens
+        call_timeout = self._recipe_timeout(recipe)
+        try:
+            return await self._complete_recipe_attempt(
+                profile,
+                messages,
+                recipe=recipe,
+                thinking=recipe.thinking,
+                max_tokens=tokens,
+                call_timeout=call_timeout,
+                retry_ambiguous=retry_ambiguous,
+            )
+        except ModelCallError as exc:
+            if (
+                recipe.json_mode
+                and recipe.thinking != ThinkingLevel.OFF
+                and exc.kind is ModelCallFailureKind.OUTPUT_LIMIT
+            ):
+                return await self._complete_recipe_attempt(
+                    profile,
+                    messages,
+                    recipe=recipe,
+                    thinking=ThinkingLevel.OFF,
+                    max_tokens=tokens,
+                    call_timeout=call_timeout,
+                    retry_ambiguous=retry_ambiguous,
+                )
+            raise
+
+    async def complete_recipe_with_tools(
+        self,
+        recipe_id: str,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[ModelToolDefinition],
+        retry_ambiguous: bool = True,
+    ) -> ModelAssistantTurn:
+        recipe = get_recipe(recipe_id)
+        if not recipe.tool_calling:
+            raise ModelConfigError(
+                f"recipe {recipe_id} does not support tool calling"
+            )
+        profile = self._profile_for_completion(recipe.role)
+        self._ensure_capabilities(
+            profile,
+            need_reasoning=False,
+            need_vision=False,
+            need_json=recipe.json_mode,
+            long_context=False,
+            need_tool_calling=True,
+        )
+        api_key = self.store.resolve_api_key(profile)
+        base_url = self.store.resolve_base_url(profile)
+        call_timeout = self._recipe_timeout(recipe)
+        provider_tools = [tool.to_provider_schema() for tool in tools]
+        kwargs = build_completion_kwargs(
+            profile,
+            messages=messages,
+            thinking=recipe.thinking,
+            json_mode=recipe.json_mode,
+            max_tokens=recipe.max_tokens,
+            timeout=call_timeout,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=None,
+            tools=provider_tools,
+        )
+        kwargs["tool_choice"] = "auto"
+        response = await self._invoke_provider(
+            profile,
+            kwargs,
+            call_timeout=call_timeout,
+            retry_ambiguous=retry_ambiguous,
+        )
+        return self._normalize_tool_response(response)
+
+    async def _complete_recipe_attempt(
+        self,
+        profile: ModelProfile,
+        messages: list[dict[str, Any]],
+        *,
+        recipe: CallRecipe,
+        thinking: ThinkingLevel,
+        max_tokens: int,
+        call_timeout: float,
+        retry_ambiguous: bool,
+    ) -> str:
+        api_key = self.store.resolve_api_key(profile)
+        base_url = self.store.resolve_base_url(profile)
+        kwargs = build_completion_kwargs(
+            profile,
+            messages=messages,
+            thinking=thinking,
+            json_mode=recipe.json_mode,
+            max_tokens=max_tokens,
+            timeout=call_timeout,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=None,
+        )
+        response = await self._invoke_provider(
+            profile,
+            kwargs,
+            call_timeout=call_timeout,
+            retry_ambiguous=retry_ambiguous,
+        )
+        return self._normalize_text_response(response, json_mode=recipe.json_mode)
 
     async def complete_with_tools(
         self,
@@ -488,7 +662,7 @@ class ModelGateway:
         return ModelGateway._normalize_tool_turn(message)
 
     @staticmethod
-    def _normalize_text_response(response: Any) -> str:
+    def _normalize_text_response(response: Any, *, json_mode: bool = False) -> str:
         try:
             choice = response.choices[0]
             message = (
@@ -501,11 +675,23 @@ class ModelGateway:
                 if isinstance(message, dict)
                 else message.content
             )
+            finish_reason = (
+                choice.get("finish_reason")
+                if isinstance(choice, dict)
+                else getattr(choice, "finish_reason", None)
+            )
         except (AttributeError, IndexError, KeyError, TypeError):
             raise ModelCallError(
                 "model returned an invalid response",
                 code="MODEL_RESPONSE_INVALID",
             ) from None
+        truncated = finish_reason in {"length", "max_tokens"}
+        if json_mode and truncated:
+            raise ModelCallError(
+                "model response was truncated",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+                code="MODEL_RESPONSE_INVALID",
+            )
         if content:
             if not isinstance(content, str):
                 raise ModelCallError(
@@ -513,14 +699,9 @@ class ModelGateway:
                     code="MODEL_RESPONSE_INVALID",
                 )
             return content
-        finish_reason = (
-            choice.get("finish_reason")
-            if isinstance(choice, dict)
-            else getattr(choice, "finish_reason", None)
-        )
         failure_kind = (
             ModelCallFailureKind.OUTPUT_LIMIT
-            if finish_reason in {"length", "max_tokens"}
+            if truncated
             else ModelCallFailureKind.EMPTY_RESPONSE
         )
         raise ModelCallError(
@@ -587,13 +768,12 @@ class ModelGateway:
         return litellm
 
     async def test_profile(self, profile: ModelProfile) -> tuple[bool, str, int]:
-        """最小真实请求验证连通性。"""
+        """最小真实请求验证连通性（ops.ping: 32 tokens, thinking off）。"""
         started = time.perf_counter()
         try:
-            content = await self.complete(
-                profile,
+            content = await self.complete_recipe(
+                "ops.ping",
                 [{"role": "user", "content": "ping"}],
-                max_tokens=1,
             )
             latency_ms = int((time.perf_counter() - started) * 1000)
             preview = (content or "").strip()[:32]

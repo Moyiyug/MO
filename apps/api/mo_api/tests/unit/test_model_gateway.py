@@ -28,8 +28,8 @@ from mo_api.adapters.model_gateway.gateway import reset_model_gateway_cache
 from mo_api.config import get_settings
 from mo_api.models.model import ModelRole
 
-# Fixture roles keep legacy select() preference (thinking → Pro) for Task 1.
-# Task 3 remaps select(); production defaults bind thinking to flash via Settings.
+# Fixture roles keep thinking → Pro so need_reasoning still hits the Pro card.
+# select() maps need_reasoning→thinking, need_vision→vision, else FAST.
 _FIXTURE_ROLES = {
     "thinking": "deepseek-reasoning",
     "fast": "deepseek-flash",
@@ -260,7 +260,7 @@ def test_select_vision_without_profile_raises(
         },
     )
     gw = ModelGateway(store)
-    with pytest.raises(ModelConfigError, match="no model profile satisfies"):
+    with pytest.raises(ModelConfigError, match="does not satisfy"):
         gw.select(need_vision=True)
 
 
@@ -723,7 +723,7 @@ def test_select_tool_calling_uses_unified_capability_routing(
     profile = gateway.select(need_tool_calling=True)
 
     assert profile.capabilities.tool_calling is True
-    assert profile.id == "deepseek-reasoning"
+    assert profile.id == "deepseek-flash"
 
 
 def test_select_tool_calling_without_capable_profile_raises(
@@ -744,11 +744,16 @@ def test_select_tool_calling_without_capable_profile_raises(
         gateway.select(need_tool_calling=True)
 
 
-def test_default_routes_order_respected(gateway: ModelGateway, store: ProfileStore) -> None:
-    """不需要特定能力时，以 default_routes 中首次出现的 profile 为准。"""
+def test_select_empty_uses_fast_role(gateway: ModelGateway) -> None:
+    """Empty select maps to the fast role, not default_routes value order."""
     profile = gateway.select()
-    # deepseek-reasoning 在 default_routes 中出现最早
-    assert profile.id == "deepseek-reasoning"
+    assert profile.id == "deepseek-flash"
+
+
+def test_select_need_json_uses_fast_role(gateway: ModelGateway) -> None:
+    """need_json alone maps to fast (Flash), not the thinking/Pro card."""
+    profile = gateway.select(need_json=True)
+    assert profile.id == "deepseek-flash"
 
 
 # ── gateway.test_profile ──
@@ -758,15 +763,16 @@ def test_default_routes_order_respected(gateway: ModelGateway, store: ProfileSto
 async def test_test_profile_success(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
-    """test_profile 在 complete 成功时返回 ok=True 及响应预览和延迟。"""
+    """test_profile 在 complete_recipe(ops.ping) 成功时返回 ok=True 及响应预览和延迟。"""
     profile = store.by_id("deepseek-flash")
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_complete(self, profile, messages, **kwargs):
+    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
+        assert recipe_id == "ops.ping"
         return "pong"
 
-    monkeypatch.setattr(ModelGateway, "complete", fake_complete)
+    monkeypatch.setattr(ModelGateway, "complete_recipe", fake_complete_recipe)
     ok, message, latency = await gateway.test_profile(profile)
     assert ok is True
     assert "pong" in message
@@ -777,15 +783,15 @@ async def test_test_profile_success(
 async def test_test_profile_failure(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
-    """test_profile 在 complete 抛 ModelCallError 时返回 ok=False。"""
+    """test_profile 在 complete_recipe 抛 ModelCallError 时返回 ok=False。"""
     profile = store.by_id("deepseek-flash")
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_complete(self, profile, messages, **kwargs):
+    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
         raise ModelCallError("provider error")
 
-    monkeypatch.setattr(ModelGateway, "complete", fake_complete)
+    monkeypatch.setattr(ModelGateway, "complete_recipe", fake_complete_recipe)
     ok, message, latency = await gateway.test_profile(profile)
     assert ok is False
     assert "provider error" in message
