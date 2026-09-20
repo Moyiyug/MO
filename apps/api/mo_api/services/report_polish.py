@@ -188,14 +188,11 @@ class SectionPolisher:
         *,
         output_language: str,
     ) -> PolishedSection:
-        profile = self.gateway.select(need_reasoning=True, long_context=True)
         prompt = build_section_polish_prompt(draft, output_language=output_language)
         try:
-            raw = await self.gateway.complete(
-                profile,
+            raw = await self.gateway.complete_recipe(
+                "report.section_polish",
                 [{"role": "user", "content": prompt}],
-                max_tokens=1800,
-                json_mode=True,
             )
             data = parse_jsonish(raw)
             reader = str(data.get("reader_markdown") or "").strip()
@@ -241,7 +238,6 @@ class FinalReportPolisher:
         research_synthesis: ResearchSynthesis | None = None,
         research_quality: ResearchQuality | None = None,
     ) -> str:
-        profile = self.gateway.select(need_reasoning=True, long_context=True)
         prompt = build_final_report_polish_prompt(
             executive_summary=executive_summary,
             sections=sections,
@@ -252,10 +248,9 @@ class FinalReportPolisher:
         )
         try:
             text = (
-                await self.gateway.complete(
-                    profile,
+                await self.gateway.complete_recipe(
+                    "report.final_polish",
                     [{"role": "user", "content": prompt}],
-                    max_tokens=6000,
                 )
             ).strip()
             if not text:

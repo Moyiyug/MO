@@ -20,6 +20,7 @@ import pytest
 from sqlmodel import Session, select
 
 from mo_api.adapters.model_gateway.gateway import get_model_gateway
+from mo_api.adapters.model_gateway.recipes import get_recipe
 from mo_api.adapters.repo_discovery.base import RepoDiscoveryAdapter
 from mo_api.adapters.repo_discovery.github_search_adapter import GitHubSearchAdapter
 from mo_api.adapters.repo_ingest.gitingest_adapter import GitingestAdapter
@@ -69,11 +70,11 @@ _SELECTED_REPOS = (
     "https://github.com/deepset-ai/haystack",
 )
 _REPORT_ROUTES = {
-    "report_outline",
-    "report_section",
-    "report_grounding",
-    "report_pedagogy",
-    "report_editor",
+    "report.outline",
+    "report.section",
+    "report.grounding",
+    "report.pedagogy",
+    "report.editor",
 }
 _DRAFT_STAGE_NAMES = {
     "section_write",
@@ -105,6 +106,16 @@ class _CountingGateway:
 
     def select(self, **kwargs):
         return self._delegate.select(**kwargs)
+
+    def resolve_role(self, role):
+        return self._delegate.resolve_role(role)
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        if self.total_calls >= self.budget:
+            raise _LogicalCallBudgetExceeded("logical call budget exhausted")
+        profile = self.resolve_role(get_recipe(recipe_id).role)
+        self.calls[profile.id] += 1
+        return await self._delegate.complete_recipe(recipe_id, messages, **kwargs)
 
     async def complete(self, profile, messages, **kwargs):
         if self.total_calls >= self.budget:
@@ -235,9 +246,8 @@ async def test_mo_builtin_rag_task_runs_to_edited_chinese_report(
         lambda: gateway,
     )
 
-    for route in _REPORT_ROUTES:
-        profile_id = gateway.store.default_routes[route]
-        profile = gateway.store.by_id(profile_id)
+    for recipe_id in _REPORT_ROUTES:
+        profile = gateway.resolve_role(get_recipe(recipe_id).role)
         assert profile is not None and profile.provider == "deepseek"
 
     create = await client.post(

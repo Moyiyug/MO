@@ -98,15 +98,18 @@ async def test_live_agent_http_runtime_approval_and_event_flow(
         def select(self, **kwargs):
             return self.gateway.select(**kwargs)
 
-        async def complete(self, *args, **kwargs):
-            nonlocal model_calls
-            model_calls += 1
-            return await self.gateway.complete(*args, **kwargs)
+        def resolve_role(self, role):
+            return self.gateway.resolve_role(role)
 
-        async def complete_with_tools(self, *args, **kwargs):
+        async def complete_recipe(self, *args, **kwargs):
             nonlocal model_calls
             model_calls += 1
-            return await self.gateway.complete_with_tools(*args, **kwargs)
+            return await self.gateway.complete_recipe(*args, **kwargs)
+
+        async def complete_recipe_with_tools(self, *args, **kwargs):
+            nonlocal model_calls
+            model_calls += 1
+            return await self.gateway.complete_recipe_with_tools(*args, **kwargs)
 
     live_model = GatewayAgentModelClient(_CountingGateway(get_model_gateway()))
 

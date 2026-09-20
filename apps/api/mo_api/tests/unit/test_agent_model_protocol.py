@@ -14,7 +14,7 @@ from mo_api.models.model import ModelAssistantTurn
 
 
 @pytest.mark.asyncio
-async def test_select_skill_uses_json_reasoning_and_returns_catalog_entry() -> None:
+async def test_select_skill_uses_recipe_and_returns_catalog_entry() -> None:
     captured: dict = {}
 
     class _Gateway:
@@ -22,9 +22,10 @@ async def test_select_skill_uses_json_reasoning_and_returns_catalog_entry() -> N
             captured["select"] = kwargs
             return object()
 
-        async def complete(self, profile, messages, **kwargs):
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            captured["recipe_id"] = recipe_id
             captured["messages"] = messages
-            captured["complete"] = kwargs
+            captured["complete_recipe"] = kwargs
             return json.dumps(
                 {"skill_id": "evidence-qa", "skill_version": "1"}
             )
@@ -36,9 +37,12 @@ async def test_select_skill_uses_json_reasoning_and_returns_catalog_entry() -> N
     )
 
     assert selected == ("evidence-qa", "1")
-    assert captured["select"] == {"need_reasoning": True, "need_json": True}
-    assert captured["complete"]["json_mode"] is True
-    assert captured["complete"]["retry_ambiguous"] is False
+    assert captured["recipe_id"] == "agent.select_skill"
+    assert "select" not in captured
+    assert captured["complete_recipe"] == {"retry_ambiguous": False}
+    assert "need_reasoning" not in captured["complete_recipe"]
+    assert "thinking" not in captured["complete_recipe"]
+    assert "max_tokens" not in captured["complete_recipe"]
     assert "evidence-qa" in captured["messages"][0]["content"]
 
 
@@ -53,10 +57,7 @@ async def test_select_skill_uses_json_reasoning_and_returns_catalog_entry() -> N
 )
 async def test_select_skill_rejects_invalid_or_unknown_response(response: str) -> None:
     class _Gateway:
-        def select(self, **kwargs):
-            return object()
-
-        async def complete(self, profile, messages, **kwargs):
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
             return response
 
     with pytest.raises(ModelCallError) as caught:
@@ -69,14 +70,25 @@ async def test_select_skill_rejects_invalid_or_unknown_response(response: str) -
 
 
 @pytest.mark.asyncio
-async def test_final_response_contract_requires_structured_claim_metadata() -> None:
+@pytest.mark.parametrize(
+    ("need_reasoning", "recipe_id"),
+    [
+        (True, "agent.turn_thinking"),
+        (False, "agent.turn_fast"),
+    ],
+)
+async def test_complete_routes_tool_turn_to_recipe(
+    need_reasoning: bool, recipe_id: str
+) -> None:
     captured: dict = {}
 
     class _Gateway:
         def select(self, **kwargs):
+            captured["select"] = kwargs
             return object()
 
-        async def complete_with_tools(self, profile, messages, **kwargs):
+        async def complete_recipe_with_tools(self, call_recipe_id, messages, **kwargs):
+            captured["recipe_id"] = call_recipe_id
             captured["messages"] = messages
             captured["kwargs"] = kwargs
             return ModelAssistantTurn(
@@ -99,23 +111,24 @@ async def test_final_response_contract_requires_structured_claim_metadata() -> N
     result = await GatewayAgentModelClient(_Gateway()).complete(
         [{"role": "user", "content": "Assess task-1"}],
         [],
-        need_reasoning=True,
+        need_reasoning=need_reasoning,
         long_context=True,
     )
 
     assert result.claims[0].label is ClaimLabel.PENDING
+    assert captured["recipe_id"] == recipe_id
+    assert "select" not in captured
+    assert captured["kwargs"]["retry_ambiguous"] is False
+    assert "thinking" not in captured["kwargs"]
+    assert "max_tokens" not in captured["kwargs"]
     assert "claims" in captured["messages"][0]["content"]
     assert "evidence_ids" in captured["messages"][0]["content"]
-    assert captured["kwargs"]["retry_ambiguous"] is False
 
 
 @pytest.mark.asyncio
 async def test_unstructured_gateway_final_is_replaced_by_safe_clarification() -> None:
     class _Gateway:
-        def select(self, **kwargs):
-            return object()
-
-        async def complete_with_tools(self, profile, messages, **kwargs):
+        async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
             return ModelAssistantTurn(
                 content="This unsupported method is definitely the best choice."
             )

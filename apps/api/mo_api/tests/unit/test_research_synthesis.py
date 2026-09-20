@@ -156,11 +156,10 @@ def _make_fake_gateway(
     '"evidence_ids":["e1"]}',
 ) -> MagicMock:
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
     if isinstance(response, Exception):
-        gateway.complete = AsyncMock(side_effect=response)
+        gateway.complete_recipe = AsyncMock(side_effect=response)
     else:
-        gateway.complete = AsyncMock(return_value=response)
+        gateway.complete_recipe = AsyncMock(return_value=response)
     return gateway
 
 
@@ -481,6 +480,10 @@ async def test_synthesize_returns_valid_synthesis() -> None:
     assert len(synthesis.next_questions) == 1
     assert quality.research_depth in ("shallow", "medium", "deep")
     assert warnings == []
+    gateway.complete_recipe.assert_awaited()
+    assert gateway.complete_recipe.await_args.args[0] == "report.research_synthesis"
+    assert "max_tokens" not in gateway.complete_recipe.await_args.kwargs
+    assert "thinking" not in gateway.complete_recipe.await_args.kwargs
 
 
 @pytest.mark.asyncio

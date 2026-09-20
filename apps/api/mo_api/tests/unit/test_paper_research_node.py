@@ -94,13 +94,23 @@ def _make_paper_adapter(
     return adapter
 
 
-def _make_model_gateway() -> MagicMock:
-    gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(
-        return_value='{"material_type":"background_reference","relationship_clear":true}'
-    )
-    return gateway
+class _FakeModelGateway:
+    def __init__(
+        self,
+        raw: str = '{"material_type":"background_reference","relationship_clear":true}',
+    ) -> None:
+        self.raw = raw
+        self.recipe_ids: list[str] = []
+        self.complete_recipe_kwargs: dict | None = None
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.recipe_ids.append(recipe_id)
+        self.complete_recipe_kwargs = kwargs
+        return self.raw
+
+
+def _make_model_gateway() -> _FakeModelGateway:
+    return _FakeModelGateway()
 
 
 def _make_execute_context(
@@ -108,7 +118,7 @@ def _make_execute_context(
     task_id: str,
     *,
     paper_adapter: MagicMock | None = None,
-    model_gateway: MagicMock | None = None,
+    model_gateway: _FakeModelGateway | None = None,
     web_adapter: MagicMock | None = None,
 ) -> ExecuteContext:
     event_bus = MagicMock()
@@ -288,7 +298,7 @@ async def test_query_paperqa_answers_creates_evidence_for_contexts(engine) -> No
         questions=["Q1"],
         task_id=task_id,
         repo_urls=["https://github.com/owner/repo-a"],
-        paper_urls=[],
+        paper_urls=["paper.pdf"],
         repo_cards=[],
     )
 
@@ -298,6 +308,8 @@ async def test_query_paperqa_answers_creates_evidence_for_contexts(engine) -> No
     assert len(materials) >= 1
     assert materials[0].source_uri == "paper.pdf"
     assert materials[0].evidence_id in evidence_ids
+    assert ctx.model_gateway.recipe_ids == ["paper.classify_material"]
+    assert ctx.model_gateway.complete_recipe_kwargs == {}
 
     clear_context(task_id)
 

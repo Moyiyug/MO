@@ -46,9 +46,7 @@ async def test_generate_async_pending_warnings(engine) -> None:
         _seed_reportable_task(session, task_id)
 
     fake_gateway = MagicMock()
-    fake_profile = MagicMock()
-    fake_gateway.select.return_value = fake_profile
-    fake_gateway.complete = AsyncMock(
+    fake_gateway.complete_recipe = AsyncMock(
         side_effect=lambda *a, **k: "LLM 叙述段落。"
     )
 
@@ -91,8 +89,7 @@ async def test_workflow_generation_does_not_repeat_ambiguous_paid_attempt(
         session.commit()
 
     fake_gateway = MagicMock()
-    fake_gateway.select.return_value = MagicMock()
-    fake_gateway.complete = AsyncMock(return_value="must not be called")
+    fake_gateway.complete_recipe = AsyncMock(return_value="must not be called")
 
     with Session(engine) as session:
         with pytest.raises(GenerationOperationAmbiguous):
@@ -101,7 +98,7 @@ async def test_workflow_generation_does_not_repeat_ambiguous_paid_attempt(
                 gateway=fake_gateway,
             ).generate_for_workflow(task_id)
 
-    fake_gateway.complete.assert_not_awaited()
+    fake_gateway.complete_recipe.assert_not_awaited()
 
 
 def test_evidence_to_label_mapping() -> None:
@@ -191,9 +188,7 @@ async def test_generate_handles_llm_failure(engine) -> None:
         _seed_reportable_task(session, task_id)
 
     fake_gateway = MagicMock()
-    fake_profile = MagicMock()
-    fake_gateway.select.return_value = fake_profile
-    fake_gateway.complete = AsyncMock(
+    fake_gateway.complete_recipe = AsyncMock(
         side_effect=Exception("LLM timeout")
     )
 
@@ -214,8 +209,7 @@ async def test_task_background_claim_is_fact(engine) -> None:
         _seed_reportable_task(session, task_id)
 
     fake_gateway = MagicMock()
-    fake_gateway.select.return_value = MagicMock()
-    fake_gateway.complete = AsyncMock(return_value="叙述。")
+    fake_gateway.complete_recipe = AsyncMock(return_value="叙述。")
 
     with Session(engine) as session:
         service = ReportService(session, gateway=fake_gateway)

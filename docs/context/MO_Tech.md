@@ -240,11 +240,14 @@ report_writer
 MUST:
 
 - Use config-driven provider/model/base_url/api_key.
-- Route by capability: text, reasoning, vision, video, tool_calling, json_mode, long_context.
-- Support DeepSeek V4 for reasoning/text tasks.
-- Support Kimi K2.6 for image/video/vision tasks.
+- Bind four roles via env (`MODEL_ROLE_THINKING` / `FAST` / `VISION` / `EMBEDDING`); values are profile ids, not upstream model names. No frontend or config API.
+- Route production calls by recipe id → role slot, not a capability priority queue over JSON `default_routes`.
+- Translate vendor fields in the gateway (DeepSeek `extra_body.thinking` + `reasoning_effort`; Kimi k2.6 temperature 1.0); business code never writes them.
+- Support DeepSeek V4.1 Flash as the default thinking/fast slot; keep the Pro card (`deepseek-reasoning`) for an env switch.
+- Support Kimi K2.6 for image/video/vision tasks (vision slot; not merged into Flash this round).
 - Never hardcode secrets.
 - Return structured errors.
+- Echo current `roles` on `GET /api/models/capabilities` (read-only).
 
 Capability schema:
 
@@ -442,11 +445,12 @@ Before accepting AI-generated code, verify:
 
 ### ModelGateway
 
-- model names in config only.
+- role bindings in env only; vendor cards in `model_profiles.json`.
 - API keys from env only.
-- vision tasks route to vision model.
+- production callers use `complete_recipe(recipe_id)`; no `select(need_*)`.
+- vision tasks route to the vision role.
 - JSON output validates with Pydantic.
-- timeout/retry/fallback implemented.
+- timeout/retry/fallback implemented; long recipes may override timeout to 120s.
 
 ### Repo ingest
 

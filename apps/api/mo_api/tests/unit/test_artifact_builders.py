@@ -7,7 +7,7 @@ import pytest
 
 from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
-from mo_api.models.model import ModelCapability, ModelProfile
+from mo_api.models.model import ModelCapability, ModelProfile, ModelRole
 from mo_api.models.plan import Plan
 from mo_api.models.repo import RepoCard
 from mo_api.models.research_artifact import ArtifactType, AuthoringSource
@@ -241,13 +241,17 @@ async def test_default_regeneration_service_uses_gateway_enhancer_with_revision_
                 capabilities=ModelCapability(text=True, json_mode=True),
             )
 
-        def select(self, **kwargs):
-            assert kwargs == {"need_json": True}
+        def resolve_role(self, role):
+            assert role is ModelRole.FAST
             return self.profile
 
-        async def complete(self, profile, messages, **kwargs):
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
             self.calls.append(
-                {"profile": profile, "messages": messages, "kwargs": kwargs}
+                {
+                    "recipe_id": recipe_id,
+                    "messages": messages,
+                    "kwargs": kwargs,
+                }
             )
             user_payload = json.loads(
                 messages[1]["content"].split(
@@ -294,4 +298,8 @@ async def test_default_regeneration_service_uses_gateway_enhancer_with_revision_
     )
     assert user_payload["revision_request"] == revision
     assert user_payload["current_payload"]
-    assert call["kwargs"]["json_mode"] is True
+    assert call["recipe_id"] == "artifact.enhance"
+    assert "max_tokens" not in call["kwargs"]
+    assert "thinking" not in call["kwargs"]
+    assert "json_mode" not in call["kwargs"]
+    assert candidate.provenance.model_profile_id == "artifact-enhancer-profile"

@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -26,6 +25,14 @@ from mo_api.adapters.model_gateway.profiles import (
     reset_profiles_cache,
 )
 from mo_api.models.model import ModelProfilesConfig
+
+
+_FIXTURE_ROLES = {
+    "thinking": "deepseek-flash",
+    "fast": "deepseek-flash",
+    "vision": "deepseek-flash",
+    "embedding": "deepseek-flash",
+}
 
 
 # ──▸ model_profiles.json 测试 fixture ◂──────────────────────────────
@@ -56,7 +63,7 @@ def model_profiles_path(tmp_path: Path) -> str:
             {
                 "id": "deepseek-flash",
                 "provider": "deepseek",
-                "model_name": "deepseek-v4-flash",
+                "model_name": "deepseek-flash",
                 "api_key_env": "DEEPSEEK_API_KEY",
                 "base_url_env": "DEEPSEEK_BASE_URL",
                 "capabilities": {"text": True, "json_mode": True},
@@ -71,26 +78,19 @@ def model_profiles_path(tmp_path: Path) -> str:
 
 @pytest.fixture
 def gateway_with_profiles(model_profiles_path: str, monkeypatch):
-    """注入临时 model_profiles.json + 重置缓存，构建真实 ModelGateway。"""
-    monkeypatch.setattr(
-        "mo_api.adapters.model_gateway.profiles.get_settings",
-        lambda: type(
-            "S",
-            (),
-            {"model_profiles_path": model_profiles_path},
-        )(),
+    """Inject a real ModelGateway with explicit role slots (no Settings fallback)."""
+    config = ModelProfilesConfig.model_validate(
+        json.loads(Path(model_profiles_path).read_text(encoding="utf-8"))
     )
+    store = ProfileStore(config, roles=_FIXTURE_ROLES)
+    gateway = ModelGateway(store)
     monkeypatch.setattr(
         "mo_api.adapters.paper_research.paperqa_adapter.get_model_gateway",
-        lambda: ModelGateway(
-            ProfileStore(ModelProfilesConfig.model_validate(json.loads(
-                Path(model_profiles_path).read_text(encoding="utf-8")
-            )))
-        ),
+        lambda: gateway,
     )
     reset_profiles_cache()
     reset_model_gateway_cache()
-    yield
+    yield gateway
     reset_profiles_cache()
     reset_model_gateway_cache()
 
@@ -133,9 +133,8 @@ def test_llm_model_string_format(gateway_with_profiles):
     adapter = PaperQAAdapter()
     llm_str = adapter._llm_model_string()
 
-    assert llm_str, "LLM model string 不应为空"
-    assert "/" in llm_str, f"LLM model string 缺少 provider/model 分隔符: {llm_str!r}"
-    assert "deepseek" in llm_str.lower(), f"期望 deepseek 模型，得到: {llm_str!r}"
+    assert llm_str == "deepseek/deepseek-flash"
+    assert "deepseek-v4-flash" not in llm_str
 
     # 验证该字符串能被 paper-qa Settings 接受
     from paperqa import Settings
@@ -152,6 +151,30 @@ def test_llm_model_string_consistent(gateway_with_profiles):
     a = adapter._llm_model_string()
     b = adapter._llm_model_string()
     assert a == b, "多次调用 _llm_model_string() 应返回一致结果"
+
+
+def test_llm_model_string_follows_thinking_role(model_profiles_path: str):
+    """Thinking role slot changes the LiteLLM string (F-012)."""
+    from mo_api.adapters.paper_research import PaperQAAdapter
+
+    config = ModelProfilesConfig.model_validate(
+        json.loads(Path(model_profiles_path).read_text(encoding="utf-8"))
+    )
+    store = ProfileStore(
+        config,
+        roles={
+            "thinking": "deepseek-reasoning",
+            "fast": "deepseek-flash",
+            "vision": "deepseek-flash",
+            "embedding": "deepseek-flash",
+        },
+    )
+    adapter = PaperQAAdapter(model_gateway=ModelGateway(store))
+    assert adapter._llm_model_string() == "deepseek/deepseek-v4-pro"
+    assert adapter._build_llm_config("deepseek/deepseek-v4-pro") == {
+        "max_input_tokens": 1_000_000,
+        "max_output_tokens": 384_000,
+    }
 
 
 # ──▸ 3. 适配器与真实 paper-qa 对象交互 ◂───────────────────────────
@@ -214,6 +237,9 @@ async def test_nonexistent_file_graceful_degradation(monkeypatch, tmp_path):
         def select(self, **kwargs):
             return _FakeProfile()
 
+        def resolve_role(self, role):
+            return _FakeProfile()
+
     # 设置环境变量避免 ModelConfigError
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-dummy")
 
@@ -251,6 +277,9 @@ async def test_paperqa_not_installed_fallback(monkeypatch):
         def select(self, **kwargs):
             return type("P", (), {"provider": "x", "model_name": "y"})()
 
+        def resolve_role(self, role):
+            return type("P", (), {"provider": "x", "model_name": "y"})()
+
     adapter = PaperQAAdapter(model_gateway=_FakeGateway())
 
     with pytest.raises(PaperResearchError, match="not installed"):
@@ -265,6 +294,9 @@ async def test_sanitize_error_messages(monkeypatch, tmp_path):
 
     class _FakeGateway:
         def select(self, **kwargs):
+            return type("P", (), {"provider": "x", "model_name": "y"})()
+
+        def resolve_role(self, role):
             return type("P", (), {"provider": "x", "model_name": "y"})()
 
     # Mock paperqa 模块使其 aquery 抛出带敏感信息的异常

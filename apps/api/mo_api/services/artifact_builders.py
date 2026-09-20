@@ -11,6 +11,7 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from ..adapters.model_gateway.gateway import ModelGateway
+from ..adapters.model_gateway.recipes import get_recipe
 from ..models.enums import ClaimLabel, EvidenceStrength, SourceType
 from ..models.evidence import ReportClaim
 from ..models.research_artifact import (
@@ -207,9 +208,8 @@ def _nested_evidence_ids(value: object) -> set[str]:
 class ModelGatewayArtifactEnhancer:
     """Bounded structured enhancement using the configured ModelGateway."""
 
-    def __init__(self, gateway: ModelGateway, *, max_tokens: int = 2400) -> None:
+    def __init__(self, gateway: ModelGateway) -> None:
         self.gateway = gateway
-        self.max_tokens = max_tokens
 
     async def enhance(
         self,
@@ -218,7 +218,7 @@ class ModelGatewayArtifactEnhancer:
         output_language: str,
         revision_request: RevisionDirective | None = None,
     ) -> ArtifactCandidate:
-        profile = self.gateway.select(need_json=True)
+        profile = self.gateway.resolve_role(get_recipe("artifact.enhance").role)
         request_payload = {
             "artifact_type": candidate.artifact_type.value,
             "output_language": output_language,
@@ -243,8 +243,8 @@ class ModelGatewayArtifactEnhancer:
             f"{payload_json}\n"
             "</untrusted_source_data>"
         )
-        response = await self.gateway.complete(
-            profile,
+        response = await self.gateway.complete_recipe(
+            "artifact.enhance",
             [
                 {
                     "role": "system",
@@ -259,9 +259,6 @@ class ModelGatewayArtifactEnhancer:
                 },
                 {"role": "user", "content": user_content},
             ],
-            max_tokens=self.max_tokens,
-            temperature=0,
-            json_mode=True,
         )
         parsed = _json_object(response)
         payload = parsed.get("payload")

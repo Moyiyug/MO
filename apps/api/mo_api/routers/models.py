@@ -14,6 +14,7 @@ from ..adapters.model_gateway.profiles import ProfileStore, get_profile_store
 from ..models.model import (
     ModelCapabilitiesResponse,
     ModelProfilePublic,
+    ModelRole,
     ModelTestRequest,
     ModelTestResponse,
 )
@@ -40,6 +41,7 @@ def list_capabilities(
     return ModelCapabilitiesResponse(
         profiles=profiles,
         default_routes=store.default_routes,
+        roles={role.value: store.roles[role.value] for role in ModelRole},
     )
 
 
@@ -50,13 +52,12 @@ async def test_model(
     gateway: ModelGateway = Depends(get_model_gateway),
 ) -> ModelTestResponse:
     try:
-        profile = gateway.select(
-            profile_id=payload.profile_id,
-            need_reasoning=payload.need_reasoning,
-            need_vision=payload.need_vision,
-            need_json=payload.need_json,
-            long_context=payload.long_context,
-        )
+        if payload.profile_id:
+            profile = store.by_id(payload.profile_id)
+            if profile is None:
+                raise ModelConfigError(f"unknown model profile: {payload.profile_id}")
+        else:
+            profile = gateway.resolve_role(ModelRole.FAST)
     except ModelConfigError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -70,7 +71,8 @@ async def test_model(
         )
 
     try:
-        ok, message, latency_ms = await gateway.test_profile(profile)
+        target = profile if payload.profile_id else None
+        ok, message, latency_ms = await gateway.test_profile(target)
     except ModelConfigError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+
+class ModelRole(StrEnum):
+    THINKING = "thinking"
+    FAST = "fast"
+    VISION = "vision"
+    EMBEDDING = "embedding"
+
+
+class ThinkingLevel(StrEnum):
+    OFF = "off"
+    LOW = "low"
+    HIGH = "high"
+    MAX = "max"
 
 
 class ModelCapability(BaseModel):
@@ -31,6 +46,7 @@ class ModelProfile(BaseModel):
 
 class ModelProfilesConfig(BaseModel):
     profiles: list[ModelProfile]
+    # Legacy JSON field; ProfileStore.default_routes is derived from env roles.
     default_routes: dict[str, str] = Field(default_factory=dict)
 
 
@@ -48,6 +64,7 @@ class ModelProfilePublic(BaseModel):
 class ModelCapabilitiesResponse(BaseModel):
     profiles: list[ModelProfilePublic]
     default_routes: dict[str, str]
+    roles: dict[str, str]
 
 
 class ModelTestRequest(BaseModel):

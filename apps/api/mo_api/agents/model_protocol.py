@@ -41,7 +41,7 @@ class AgentModelClient(Protocol):
 
 
 class GatewayAgentModelClient:
-    """Capability-bundle router; it never names a provider or profile."""
+    """Recipe router; it never names a provider or profile."""
 
     def __init__(self, gateway: ModelGateway) -> None:
         self.gateway = gateway
@@ -51,13 +51,12 @@ class GatewayAgentModelClient:
         messages: list[dict[str, Any]],
         skills: list[SkillDefinition],
     ) -> tuple[str, str]:
-        profile = self.gateway.select(need_reasoning=True, need_json=True)
         choices = [
             {"id": skill.id, "version": skill.version, "purpose": skill.purpose}
             for skill in skills
         ]
-        content = await self.gateway.complete(
-            profile,
+        content = await self.gateway.complete_recipe(
+            "agent.select_skill",
             [
                 {
                     "role": "system",
@@ -69,8 +68,6 @@ class GatewayAgentModelClient:
                 },
                 *messages,
             ],
-            max_tokens=128,
-            json_mode=True,
             retry_ambiguous=False,
         )
         try:
@@ -99,13 +96,9 @@ class GatewayAgentModelClient:
         tools: list[AgentToolDefinition[Any, Any]],
         *,
         need_reasoning: bool,
-        long_context: bool,
+        long_context: bool,  # kept for AgentModelClient; recipe budget replaces it
     ) -> AgentModelTurn:
-        profile = self.gateway.select(
-            need_tool_calling=True,
-            need_reasoning=need_reasoning,
-            long_context=long_context,
-        )
+        recipe_id = "agent.turn_thinking" if need_reasoning else "agent.turn_fast"
         provider_tools = [
             ModelToolDefinition(
                 name=tool.name,
@@ -114,8 +107,8 @@ class GatewayAgentModelClient:
             )
             for tool in tools
         ]
-        turn = await self.gateway.complete_with_tools(
-            profile,
+        turn = await self.gateway.complete_recipe_with_tools(
+            recipe_id,
             [
                 {
                     "role": "system",

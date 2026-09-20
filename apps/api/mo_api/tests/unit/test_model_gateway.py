@@ -18,11 +18,24 @@ from mo_api.adapters.model_gateway.gateway import (
 from mo_api.adapters.model_gateway.profiles import (
     ModelConfigError,
     ProfileStore,
+    derive_default_routes,
+    get_profile_store,
     load_profiles,
     reset_profiles_cache,
+    roles_from_settings,
 )
 from mo_api.adapters.model_gateway.gateway import reset_model_gateway_cache
 from mo_api.config import get_settings
+from mo_api.models.model import ModelRole
+
+# Fixture roles keep thinking → Pro so need_reasoning still hits the Pro card.
+# select() maps need_reasoning→thinking, need_vision→vision, else FAST.
+_FIXTURE_ROLES = {
+    "thinking": "deepseek-reasoning",
+    "fast": "deepseek-flash",
+    "vision": "kimi-vision",
+    "embedding": "deepseek-flash",
+}
 
 
 @pytest.fixture
@@ -52,9 +65,9 @@ def profiles_file(tmp_path: Path) -> Path:
             {
                 "id": "deepseek-flash",
                 "provider": "deepseek",
-                "model_name": "deepseek-v4-flash",
+                "model_name": "deepseek-flash",
                 "api_key_env": "DEEPSEEK_API_KEY",
-                "capabilities": {"text": True, "json_mode": True},
+                "capabilities": {"text": True, "json_mode": True, "tool_calling": True},
                 "default_temperature": 0.1,
             },
             {
@@ -92,7 +105,7 @@ def no_vision_profiles_file(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def store(profiles_file: Path) -> ProfileStore:
-    return ProfileStore(load_profiles(profiles_file))
+    return ProfileStore(load_profiles(profiles_file), roles=_FIXTURE_ROLES)
 
 
 @pytest.fixture
@@ -106,30 +119,146 @@ def test_load_profiles_parses_json(profiles_file: Path) -> None:
     assert config.default_routes["vision"] == "kimi-vision"
 
 
-def test_reader_report_logical_routes_resolve_to_configured_profiles() -> None:
-    profiles_path = Path(__file__).resolve().parents[3] / "model_profiles.json"
-    store = ProfileStore(load_profiles(profiles_path))
-    routes = store.default_routes
+def test_default_settings_roles_bind_thinking_and_fast_to_flash(monkeypatch) -> None:
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
+    get_settings.cache_clear()
+    reset_profiles_cache()
+    try:
+        store = get_profile_store()
+        assert store.roles["thinking"] == "deepseek-flash"
+        assert store.roles["fast"] == "deepseek-flash"
+        assert store.roles["vision"] == "kimi-vision"
+        assert store.roles["embedding"] == "qwen-embedding-vision-flash"
+    finally:
+        get_settings.cache_clear()
+        reset_profiles_cache()
 
-    expected_routes = {
-        "report_outline": "deepseek-flash",
-        "report_section": "deepseek-flash",
-        "report_grounding": "deepseek-flash",
-        "report_pedagogy": "deepseek-flash",
-        "report_editor": "deepseek-reasoning",
+
+def test_model_role_thinking_env_resolves_to_pro_profile(monkeypatch) -> None:
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-reasoning")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
+    get_settings.cache_clear()
+    reset_profiles_cache()
+    try:
+        store = get_profile_store()
+        assert store.roles["thinking"] == "deepseek-reasoning"
+        profile = store.profile_for_role(ModelRole.THINKING)
+        assert profile.id == "deepseek-reasoning"
+        assert profile.model_name == "deepseek-v4-pro"
+    finally:
+        get_settings.cache_clear()
+        reset_profiles_cache()
+
+
+def test_role_unknown_profile_raises_without_fallback(profiles_file: Path) -> None:
+    store = ProfileStore(
+        load_profiles(profiles_file),
+        roles={
+            "thinking": "does-not-exist",
+            "fast": "deepseek-flash",
+            "vision": "kimi-vision",
+            "embedding": "deepseek-flash",
+        },
+    )
+    with pytest.raises(ModelConfigError, match="unknown profile: does-not-exist"):
+        store.profile_for_role(ModelRole.THINKING)
+    # Must not silently fall back to the fast slot.
+    assert store.profile_for_role(ModelRole.FAST).id == "deepseek-flash"
+
+
+def test_derive_default_routes_covers_reader_report_keys() -> None:
+    roles = {
+        "thinking": "deepseek-flash",
+        "fast": "deepseek-flash",
+        "vision": "kimi-vision",
+        "embedding": "qwen-embedding-vision-flash",
     }
-    for route, expected_profile_id in expected_routes.items():
-        profile_id = routes[route]
-        profile = store.by_id(profile_id)
-        assert profile is not None
-        assert profile_id == expected_profile_id
-        assert profile.provider == "deepseek"
-        assert profile.capabilities.text and profile.capabilities.json_mode
+    routes = derive_default_routes(roles)
+    for key in (
+        "report_outline",
+        "report_section",
+        "report_grounding",
+        "report_pedagogy",
+        "report_editor",
+        "planning",
+        "reasoning",
+        "report",
+        "summarize",
+        "classify",
+        "vision",
+        "embedding",
+    ):
+        assert key in routes
+    assert routes["report_editor"] == "deepseek-flash"
+    assert routes["report_outline"] == "deepseek-flash"
+    assert routes["embedding"] == "qwen-embedding-vision-flash"
+    assert routes == derive_default_routes(roles)
+
+
+def test_reader_report_logical_routes_resolve_to_configured_profiles(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
+    get_settings.cache_clear()
+    reset_profiles_cache()
+    try:
+        profiles_path = Path(__file__).resolve().parents[3] / "model_profiles.json"
+        store = ProfileStore(
+            load_profiles(profiles_path),
+            roles=roles_from_settings(),
+        )
+        routes = store.default_routes
+        expected = derive_default_routes(store.roles)
+
+        for route in (
+            "report_outline",
+            "report_section",
+            "report_grounding",
+            "report_pedagogy",
+            "report_editor",
+        ):
+            profile_id = routes[route]
+            assert profile_id == expected[route]
+            assert profile_id == "deepseek-flash"
+            profile = store.by_id(profile_id)
+            assert profile is not None
+            assert profile.provider == "deepseek"
+            assert profile.capabilities.text and profile.capabilities.json_mode
+    finally:
+        get_settings.cache_clear()
+        reset_profiles_cache()
 
 
 def test_select_reasoning_uses_default_route(gateway: ModelGateway) -> None:
     profile = gateway.select(need_reasoning=True)
     assert profile.id == "deepseek-reasoning"
+
+
+def test_select_need_reasoning_returns_flash_when_thinking_slot_is_flash(
+    profiles_file: Path,
+) -> None:
+    """Thinking slot may be Flash (capabilities.reasoning=false); role map still wins."""
+    store = ProfileStore(
+        load_profiles(profiles_file),
+        roles={
+            "thinking": "deepseek-flash",
+            "fast": "deepseek-flash",
+            "vision": "kimi-vision",
+            "embedding": "deepseek-flash",
+        },
+    )
+    gateway = ModelGateway(store)
+    profile = gateway.select(need_reasoning=True)
+    assert profile.id == "deepseek-flash"
+    assert profile.capabilities.reasoning is False
 
 
 def test_select_vision_uses_kimi(gateway: ModelGateway) -> None:
@@ -140,9 +269,17 @@ def test_select_vision_uses_kimi(gateway: ModelGateway) -> None:
 def test_select_vision_without_profile_raises(
     no_vision_profiles_file: Path,
 ) -> None:
-    store = ProfileStore(load_profiles(no_vision_profiles_file))
+    store = ProfileStore(
+        load_profiles(no_vision_profiles_file),
+        roles={
+            "thinking": "deepseek-reasoning",
+            "fast": "deepseek-reasoning",
+            "vision": "deepseek-reasoning",
+            "embedding": "deepseek-reasoning",
+        },
+    )
     gw = ModelGateway(store)
-    with pytest.raises(ModelConfigError, match="no model profile satisfies"):
+    with pytest.raises(ModelConfigError, match="does not satisfy"):
         gw.select(need_vision=True)
 
 
@@ -605,24 +742,37 @@ def test_select_tool_calling_uses_unified_capability_routing(
     profile = gateway.select(need_tool_calling=True)
 
     assert profile.capabilities.tool_calling is True
-    assert profile.id == "deepseek-reasoning"
+    assert profile.id == "deepseek-flash"
 
 
 def test_select_tool_calling_without_capable_profile_raises(
     no_vision_profiles_file: Path,
 ) -> None:
-    store = ProfileStore(load_profiles(no_vision_profiles_file))
+    store = ProfileStore(
+        load_profiles(no_vision_profiles_file),
+        roles={
+            "thinking": "deepseek-reasoning",
+            "fast": "deepseek-reasoning",
+            "vision": "deepseek-reasoning",
+            "embedding": "deepseek-reasoning",
+        },
+    )
     gateway = ModelGateway(store)
 
     with pytest.raises(ModelConfigError, match="tool_calling"):
         gateway.select(need_tool_calling=True)
 
 
-def test_default_routes_order_respected(gateway: ModelGateway, store: ProfileStore) -> None:
-    """不需要特定能力时，以 default_routes 中首次出现的 profile 为准。"""
+def test_select_empty_uses_fast_role(gateway: ModelGateway) -> None:
+    """Empty select maps to the fast role, not default_routes value order."""
     profile = gateway.select()
-    # deepseek-reasoning 在 default_routes 中出现最早
-    assert profile.id == "deepseek-reasoning"
+    assert profile.id == "deepseek-flash"
+
+
+def test_select_need_json_uses_fast_role(gateway: ModelGateway) -> None:
+    """need_json alone maps to fast (Flash), not the thinking/Pro card."""
+    profile = gateway.select(need_json=True)
+    assert profile.id == "deepseek-flash"
 
 
 # ── gateway.test_profile ──
@@ -632,15 +782,16 @@ def test_default_routes_order_respected(gateway: ModelGateway, store: ProfileSto
 async def test_test_profile_success(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
-    """test_profile 在 complete 成功时返回 ok=True 及响应预览和延迟。"""
+    """test_profile with a card uses ping_profile and returns ok=True."""
     profile = store.by_id("deepseek-flash")
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_complete(self, profile, messages, **kwargs):
+    async def fake_ping(self, pinged):
+        assert pinged.id == "deepseek-flash"
         return "pong"
 
-    monkeypatch.setattr(ModelGateway, "complete", fake_complete)
+    monkeypatch.setattr(ModelGateway, "ping_profile", fake_ping)
     ok, message, latency = await gateway.test_profile(profile)
     assert ok is True
     assert "pong" in message
@@ -651,19 +802,74 @@ async def test_test_profile_success(
 async def test_test_profile_failure(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
-    """test_profile 在 complete 抛 ModelCallError 时返回 ok=False。"""
+    """test_profile 在 ping_profile 抛 ModelCallError 时返回 ok=False。"""
     profile = store.by_id("deepseek-flash")
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_complete(self, profile, messages, **kwargs):
+    async def fake_ping(self, pinged):
         raise ModelCallError("provider error")
 
-    monkeypatch.setattr(ModelGateway, "complete", fake_complete)
+    monkeypatch.setattr(ModelGateway, "ping_profile", fake_ping)
     ok, message, latency = await gateway.test_profile(profile)
     assert ok is False
     assert "provider error" in message
     assert latency >= 0
+
+
+@pytest.mark.asyncio
+async def test_test_profile_without_card_uses_ops_ping(
+    gateway: ModelGateway, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
+        assert recipe_id == "ops.ping"
+        return "pong"
+
+    monkeypatch.setattr(ModelGateway, "complete_recipe", fake_complete_recipe)
+    ok, message, latency = await gateway.test_profile()
+    assert ok is True
+    assert "pong" in message
+    assert latency >= 0
+
+
+@pytest.mark.asyncio
+async def test_ping_explicit_thinking_card_uses_32_tokens_thinking_off(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        choice = type(
+            "C",
+            (),
+            {
+                "message": type("M", (), {"content": "pong"})(),
+                "finish_reason": "stop",
+            },
+        )()
+        return type("R", (), {"choices": [choice]})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
+    )
+
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    ok, message, latency = await gateway.test_profile(profile)
+    assert ok is True
+    assert "pong" in message
+    assert latency >= 0
+    assert captured["max_tokens"] == 32
+    assert captured["max_tokens"] != 1
+    assert captured["model"] == "deepseek/deepseek-v4-pro"
+    assert captured["extra_body"]["thinking"]["type"] == "disabled"
+    assert captured["reasoning_effort"] == "none"
 
 
 # ── complete() with base_url / retry ──
@@ -1146,6 +1352,10 @@ async def test_complete_with_tools_rejects_malformed_provider_response(
 @pytest.fixture
 def patched_profiles(monkeypatch, profiles_file: Path):
     monkeypatch.setenv("MODEL_PROFILES_PATH", str(profiles_file))
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-reasoning")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
     get_settings.cache_clear()
     reset_profiles_cache()
     reset_model_gateway_cache()
@@ -1155,6 +1365,22 @@ def patched_profiles(monkeypatch, profiles_file: Path):
     reset_model_gateway_cache()
 
 
+def _fake_pong_acompletion(captured: dict):
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        choice = type(
+            "C",
+            (),
+            {
+                "message": type("M", (), {"content": "pong"})(),
+                "finish_reason": "stop",
+            },
+        )()
+        return type("R", (), {"choices": [choice]})()
+
+    return fake_acompletion
+
+
 @pytest.mark.asyncio
 async def test_capabilities_endpoint(client, patched_profiles) -> None:
     resp = await client.get("/api/models/capabilities")
@@ -1162,6 +1388,15 @@ async def test_capabilities_endpoint(client, patched_profiles) -> None:
     body = resp.json()
     assert len(body["profiles"]) == 3
     assert "default_routes" in body
+    roles = body["roles"]
+    assert set(roles) == {"thinking", "fast", "vision", "embedding"}
+    assert roles["fast"] == "deepseek-flash"
+    assert roles["thinking"] == "deepseek-reasoning"
+    assert roles["vision"] == "kimi-vision"
+    assert roles["embedding"] == "qwen-embedding-vision-flash"
+    store = get_profile_store()
+    assert roles == store.roles
+    assert body["default_routes"] == store.default_routes
     for profile in body["profiles"]:
         assert "api_key" not in profile
         assert "api_key_env" not in profile
@@ -1204,3 +1439,64 @@ async def test_test_endpoint_success_mocked(
     assert body["ok"] is True
     assert body["profile_id"] == "deepseek-flash"
     assert body["latency_ms"] == 12
+
+
+@pytest.mark.asyncio
+async def test_test_endpoint_without_profile_id_uses_ops_ping(
+    client, patched_profiles, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"acompletion": staticmethod(_fake_pong_acompletion(captured))},
+            )()
+        ),
+    )
+
+    resp = await client.post("/api/models/test", json={})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["profile_id"] == "deepseek-flash"
+    assert captured["max_tokens"] == 32
+    assert captured["max_tokens"] != 1
+    assert captured["model"] == "deepseek/deepseek-flash"
+    assert captured["extra_body"]["thinking"]["type"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_test_endpoint_with_profile_id_pings_that_card(
+    client, patched_profiles, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"acompletion": staticmethod(_fake_pong_acompletion(captured))},
+            )()
+        ),
+    )
+
+    resp = await client.post(
+        "/api/models/test",
+        json={"profile_id": "deepseek-reasoning"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["profile_id"] == "deepseek-reasoning"
+    assert captured["max_tokens"] == 32
+    assert captured["max_tokens"] != 1
+    assert captured["model"] == "deepseek/deepseek-v4-pro"
+    assert captured["extra_body"]["thinking"]["type"] == "disabled"

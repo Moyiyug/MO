@@ -1,9 +1,9 @@
 # MO 环境配置、仓库发现与 ModelGateway 核查
 
-> 核查日期：2026-09-19  
+> 核查日期：2026-09-19（网关条目状态更新 2026-09-20）  
 > 性质：问题清单，供后续逐条讨论和修复。  
-> 代码进度：`REPO_DISCOVERY_MIN_STARS=200` 硬门槛已写入环境变量与 GitHub 搜索适配器；DISC-002/003 的发现质量六拍（召回、结构过滤、keep/drop）已在本分支落地。2026-09-19 真实发现探测确认 Brief JSON 失败主因是 **thinking 吃光 `max_tokens=1024`、`content` 为空**（DISC-005 / GW-002 / GW-008），不是提示词格式或 Pydantic schema。ING-001 浅摄取与其余条目仍待讨论。  
-> 状态：`待讨论` = 需要先定方向；`待修复` = 方向较清楚，可直接开切片；`运维` = 换密钥/额度即可；`记录` = 行为说明，不一定是缺陷。  
+> 代码进度：`REPO_DISCOVERY_MIN_STARS=200` 硬门槛已写入环境变量与 GitHub 搜索适配器；DISC-002/003 的发现质量六拍（召回、结构过滤、keep/drop）已在本分支落地。2026-09-20 ModelGateway 角色槽 + 配方已落地：GW-001～004、GW-006～008、DISC-005、ENV-003 已修。embedding 默认切到 Flash（768 维），换维须删除重建 `runtime/indexes/paper/`。ING-001 浅摄取、GW-005 视觉槽、EMB-002 403 降级仍待讨论。  
+> 状态：`待讨论` = 需要先定方向；`待修复` = 方向较清楚，可直接开切片；`已修` = 本分支已落地；`运维` = 换密钥/额度即可；`记录` = 行为说明，不一定是缺陷。  
 > 约束：密钥、token、绝对路径、上游账号标识不得写入本文。真实值只在仓库根 `.env`（不入库）。
 
 相关上下文：`docs/context/MO_PRD.md`（F-012 / F-015 / R-001～R-004）、`docs/context/MO_Backend.md`、`docs/context/MO_BUGS.md`（FIX-002 / FIX-003）、`apps/api/model_profiles.json`。
@@ -29,26 +29,26 @@
 |---|---|---|---|---|
 | ENV-001 | A | 运维 | P0 | `GITHUB_TOKEN` 已 401，且会污染公开搜索 |
 | ENV-002 | A | 运维 | P1 | DashScope Plus embedding 免费额度耗尽 |
-| ENV-003 | A | 待修复 | P1 | Kimi 密钥有效，但 `default_temperature=0.2` 会被上游 400 |
+| ENV-003 | A | 已修 | P1 | Kimi 密钥有效，但 `default_temperature=0.2` 会被上游 400 |
 | ENV-004 | A | 记录 | — | DeepSeek / Tavily / 前端 `VITE_API_BASE_URL` 可用 |
 | DISC-001 | B | 部分已修 | P0 | RepoDiscovery 几乎无质量/合规门，搜出 0～1 星作业仓 |
 | DISC-002 | B | 部分已修 | P1 | LLM 重排可把垃圾仓打到 `relevance_score=1.0` |
 | DISC-003 | B | 部分已修 | P1 | 搜索结果跑题（语音、Telegram、政治宣传仓） |
 | DISC-004 | B | 记录 | P2 | 候选 description「乱码感」主要是 emoji + 240 字截断 |
-| DISC-005 | B | 待修复 | P0 | 真实发现 Brief/重排 JSON 失败：`max_tokens=1024` 被 thinking 吃光，`content` 为空 |
+| DISC-005 | B | 已修 | P0 | 真实发现 Brief/重排 JSON 失败：`max_tokens=1024` 被 thinking 吃光，`content` 为空 |
 | ING-001 | B | 待讨论 | P0 | LlamaIndex 等巨仓 checkout 失败后只剩 README，对比数据不对等 |
 | ING-002 | B | 待讨论 | P1 | 摄取白名单过宽，LangChain/Haystack 一次数千文件 |
 | EMB-001 | D | 记录 | — | Qwen embedding 只服务 PaperQA，不服务代码检索 |
 | EMB-002 | D | 待讨论 | P1 | Plus 403 时不会降级到 sparse / Flash |
 | EMB-003 | D | 待讨论 | P2 | 论文场景用多模态 vision embedding 过剩 |
-| GW-001 | C | 待修复 | P1 | Flash 规范 ID 是 `deepseek-flash`，配置仍用临时别名 `deepseek-v4-flash` |
-| GW-002 | C | 待修复 | P0 | V4.1 Flash 默认 thinking=on，网关当非推理模型用，小 `max_tokens` 会空正文 |
-| GW-003 | C | 待修复 | P1 | `POST /api/models/test` 用 `max_tokens=1`，Flash/Pro 会误报失败 |
-| GW-004 | C | 记录 | — | `gateway.select(need_*)` 不按路由名选模型；`summarize`/`classify` 对日常节点几乎无约束 |
+| GW-001 | C | 已修 | P1 | Flash 规范 ID 是 `deepseek-flash`，配置仍用临时别名 `deepseek-v4-flash` |
+| GW-002 | C | 已修 | P0 | V4.1 Flash 默认 thinking=on，网关当非推理模型用，小 `max_tokens` 会空正文 |
+| GW-003 | C | 已修 | P1 | `POST /api/models/test` 用 `max_tokens=1`，Flash/Pro 会误报失败 |
+| GW-004 | C | 已修 | — | `gateway.select(need_*)` 不按路由名选模型；`summarize`/`classify` 对日常节点几乎无约束 |
 | GW-005 | C | 待讨论 | P2 | Flash 已原生视觉，profile 仍 `vision: false`，vision 仍走 Kimi |
-| GW-006 | C | 待修复 | P2 | paper-qa / gpt-researcher 仍硬编码 `deepseek-v4-*` |
-| GW-007 | C | 记录 | — | LiteLLM `reasoning_effort=none` 未真正关掉 thinking，需 `thinking.type=disabled` |
-| GW-008 | C | 待讨论 | P1 | `complete()` 不接受调用方传入 thinking / effort；职责边界缺口 |
+| GW-006 | C | 已修 | P2 | paper-qa / gpt-researcher 仍硬编码 `deepseek-v4-*` |
+| GW-007 | C | 已修 | — | LiteLLM `reasoning_effort=none` 未真正关掉 thinking，需 `thinking.type=disabled` |
+| GW-008 | C | 已修 | P1 | `complete()` 不接受调用方传入 thinking / effort；职责边界缺口 |
 
 ---
 
@@ -71,7 +71,7 @@
 
 - **状态**：运维 + 待讨论 / P1  
 - **PRD**：F-006 论文 RAG  
-- **默认模型**：`tongyi-embedding-vision-plus-2026-03-06`（`qwen-embedding-vision-plus`）  
+- **当时默认模型**：`tongyi-embedding-vision-plus-2026-03-06`（`qwen-embedding-vision-plus`）  
 - **实测**：
 
   | 模型 | 结果 |
@@ -81,18 +81,17 @@
   | `tongyi-embedding-vision-flash` | 成功，768 维 |
 
 - **运维动作**：百炼控制台关闭「仅使用免费额度」或给 Plus 充值。  
-- **待讨论**：见 EMB-002 / EMB-003。不想充值时可把默认路由改到 Flash。
+- **本分支默认**：embedding 角色槽默认 `qwen-embedding-vision-flash`（768 维，实测可通）。换维后必须删除重建 `runtime/indexes/paper/`，否则 PaperQA 维度不匹配。403 自动降级仍未做（EMB-002）。
 
 ### ENV-003 — Kimi key 有效，网关温度不合法
 
-- **状态**：待修复 / P1  
+- **状态**：已修 / P1  
 - **PRD**：F-012 vision  
 - **现象**：`GET /v1/models` 成功，账号可见 `kimi-k2.6`、`kimi-k3`、`kimi-k2.7-code`、`kimi-k2.7-code-highspeed`。  
   聊天在 `temperature=0.2` 时返回：`invalid temperature: only 1 is allowed for this model`。  
   `temperature=1` 时 `kimi-k2.6` 可通。  
-- **配置**：`model_profiles.json` → `kimi-vision.default_temperature = 0.2`。`ModelGateway.complete()` 会把该值发给 LiteLLM。  
-- **附带**：该账号 RPM=3，容易 429；这是配额不是密钥过期。  
-- **待讨论**：温度改为 `1` 是否足够；thinking 默认开启时小 `max_tokens` 同样可能空正文（与 GW-002 同类）。
+- **本分支已落地**：`kimi-vision.default_temperature = 1.0`；`vendor.py` 对 `kimi-k2.6*` 强制温度 1.0。  
+- **附带**：该账号 RPM=3，容易 429；这是配额不是密钥过期。
 
 ### ENV-004 — 目前可用、不必换的项
 
@@ -178,15 +177,14 @@ goal + repo_urls
 
 ### DISC-005 — 真实发现 Brief JSON 失败（已定位，不是格式不守）
 
-- **状态**：待修复 / P0  
+- **状态**：已修 / P0  
 - **证据**：`scripts/live_repo_discovery.py --diagnose-brief` → `runtime/live_brief_diagnose.json`（2026-09-19）。三个失败目标（Rust 异步、聊天智能体、图像识别）生产路径三次相同。  
-- **生产调用**：`gateway.select(need_json=True)` → profile `deepseek-reasoning`（`deepseek-v4-pro`，`reasoning_effort=high`）+ `json_mode=True` + `max_tokens=1024`。  
+- **当时生产调用**：`gateway.select(need_json=True)` → profile `deepseek-reasoning`（`deepseek-v4-pro`，`reasoning_effort=high`）+ `json_mode=True` + `max_tokens=1024`。  
 - **实测**：`finish_reason=length`，`reasoning_tokens=1024`，`content_len=0`。网关抛 `ModelCallError` / `output_limit` / `model returned an empty response`。**没有进入 `json.loads` / Pydantic。**  
 - **对照**（同一套现用提示词）：关 thinking 后三次都得到完整 JSON 且 Pydantic 通过。只补官网 EXAMPLE、thinking 仍开，会得到半截 JSON 或仍为空。  
 - **官网**：JSON Output 要求 `response_format=json_object`、prompt 含 `json` 与样例、`max_tokens` 足够；Thinking 文档写明 `max_tokens` **包含思维链**，默认 thinking=on、effort=high。  
-- **结论**：主因是「推理 profile + 高 effort + 1024 上限」把额度用在 CoT 上，不是模型拒绝 schema。提示词缺 EXAMPLE 是次要风险。  
-- **职责**：发现拍应自己决定是否关 thinking、以及 JSON 调用的 `max_tokens`。网关现状见 GW-002 / GW-008：调用方目前传不进 `thinking`。  
-- **待修复**：发现侧不要用会强制 high-effort 的 profile 做短 JSON；或提高 `max_tokens`；失败时 `discovery_note` 写明「结构化输出被截断/为空」，不要静默把整句中文当 GitHub 查询。
+- **结论**：主因是「推理 profile + 高 effort + 1024 上限」把额度用在 CoT 上，不是模型拒绝 schema。  
+- **本分支已落地**：发现 Brief/重排改为 `complete_recipe("discovery.brief"|"discovery.rerank")`，fast 角色 + thinking=off + `max_tokens=2048`。已删除 `DISCOVERY_LLM_PROFILE_ID` / `complete_discovery_json`。JSON 截断仍视为失败，Brief 失败回退 goal 截断当查询。
 
 ### ING-001 — 巨仓 checkout 失败后浅摄取，对比数据不对等
 
@@ -227,8 +225,9 @@ goal + repo_urls
   ```
 
 - **结论**：改 Qwen embedding **不会**影响 PlanMode、DeepSeek 报告、Agent 对话、仓库语义搜索。  
-- **解析**：`PaperQAAdapter._resolve_embedding_model()` 读 `default_routes.embedding`，**不**走 `gateway.complete()`。`QWEN_BASE_URL` 几乎未用于这条调用；URL 写死在 `dashscope_embedding.py` 的 multimodal 端点。  
-- **`_meta.dimension`**：`ModelProfile` 未声明该字段，JSON 里的 `_meta` 会被丢掉。实际维度来自 adapter 内 `_MODEL_DIMENSIONS`。
+- **解析**：`PaperQAAdapter._resolve_embedding_model()` 读派生后的 `default_routes.embedding`（来自 `MODEL_ROLE_EMBEDDING`），**不**走 `gateway.complete()`。`QWEN_BASE_URL` 几乎未用于这条调用；URL 写死在 `dashscope_embedding.py` 的 multimodal 端点。  
+- **`_meta.dimension`**：`ModelProfile` 未声明该字段，JSON 里的 `_meta` 会被丢掉。实际维度来自 adapter 内 `_MODEL_DIMENSIONS`。  
+- **换默认维数**：Flash 为 768 维，旧 Plus 索引为 1152 维。必须删除重建 `runtime/indexes/paper/`，不要混用。
 
 ### EMB-002 — Plus 调用失败不会降级
 
@@ -245,7 +244,7 @@ goal + repo_urls
 
 | 层级 | 改动 | 索引 |
 |---|---|---|
-| 同厂商换模型名（如切到已通的 `tongyi-embedding-vision-flash`） | `model_profiles.json` 的 `default_routes.embedding` 或 `model_name`；必要时补 `_MODEL_DIMENSIONS` | 维度变化必须重建 `runtime/indexes/paper/` |
+| 同厂商换模型名（如切到已通的 `tongyi-embedding-vision-flash`） | 改 `MODEL_ROLE_EMBEDDING`（profile id）；必要时补 `_MODEL_DIMENSIONS` | 维度变化必须重建 `runtime/indexes/paper/` |
 | 百炼文本向量 `text-embedding-v4` | 新/扩 adapter（OpenAI 兼容 `/embeddings`，不是 multimodal REST） | 重建 paper index |
 | 外厂或本地 BGE | 新 adapter + 新 `api_key_env` + `.env.example` | 重建 paper index |
 
@@ -264,60 +263,46 @@ goal + repo_urls
 
 ## 5. C 组：ModelGateway 工作逻辑（供判断修改方向）
 
-业务代码原则上不写死模型名。例外：读者报告按逻辑路由名取 profile；PaperQA embedding 按 `default_routes.embedding` 旁路。
+业务代码原则上不写死模型名。生产路径只报配方 ID；PaperQA / gpt-researcher 从角色槽解析模型字符串；embedding 按派生的 `default_routes.embedding` 旁路。
 
 ```text
 业务节点
-  → ModelGateway.select(need_*) 或 default_routes[逻辑名]
-  → ProfileStore（model_profiles.json + env）
-  → LiteLLM（deepseek/... 或 moonshot/...）
+  → complete_recipe(recipe_id, messages)
+  → recipes.py（角色 / 思考档 / json / max_tokens / timeout）
+  → Settings.MODEL_ROLE_* → profile
+  → vendor.translate（DeepSeek thinking / Kimi 温度）
+  → LiteLLM
 ```
 
 当前 profile：
 
 | id | 上游 `model_name` | 能力标签 | 意图 |
 |---|---|---|---|
-| `deepseek-reasoning` | `deepseek-v4-pro` | reasoning + json + tools | 规划/推理/主编 |
-| `deepseek-flash` | `deepseek-v4-flash` | json + tools，无 vision/reasoning | 摘要/报告小节 |
-| `kimi-vision` | `kimi-k2.6` | vision + video | 看图 |
-| `qwen-embedding-vision-plus` | DashScope plus | 不走 chat | 论文向量（默认） |
-| `qwen-embedding-vision-flash` | DashScope flash | 不走 chat | 未默认使用 |
+| `deepseek-reasoning` | `deepseek-v4-pro` | reasoning + json + tools | 保留名片；改 `MODEL_ROLE_THINKING` 即可切回 |
+| `deepseek-flash` | `deepseek-flash` | json + tools，无 vision/reasoning | 默认 thinking + fast |
+| `kimi-vision` | `kimi-k2.6` | vision + video | 视觉槽 |
+| `qwen-embedding-vision-plus` | DashScope plus（1152 维） | 不走 chat | 保留名片 |
+| `qwen-embedding-vision-flash` | DashScope flash（768 维） | 不走 chat | 默认 embedding |
 
-### 两条选路（容易误判）
+用户绑定只改仓库根 `.env` 的 `MODEL_ROLE_*`。`GET /api/models/capabilities` 只读回显 `roles`。`default_routes` 由角色槽派生，不再按 JSON 书写顺序当优先队列。
 
-**路 A — 能力选择（大多数节点）**
+短 JSON（发现 Brief/重排、RepoCard、对比等）走 fast + thinking=off。长文/主编/Agent 深推理走 thinking + high，`max_tokens` 16k～32k，timeout 120s。业务不传 `thinking={`。
 
-```python
-profile = gateway.select(need_reasoning=True, need_json=True)
-```
+**历史路 A（已迁走）**：原先 `gateway.select(need_*)` 把 `default_routes` 值按 JSON 顺序当优先队列，`need_json=True` 会打到 Pro。生产路径已清零；`select()` 仅保留兼容映射给单测（`need_reasoning`→thinking，`need_vision`→vision，其余→fast）。
 
-规则：指定 `profile_id` 则校验能力；否则把 `default_routes` **值**按 JSON 顺序去重当优先队列，第一个满足 `need_*` 的获胜。
+**embedding 旁路**：见 EMB-001。换默认维数（1152→768）必须重建 `runtime/indexes/paper/`。
 
-当前优先队列：`deepseek-reasoning` → `deepseek-flash` → `kimi-vision` → qwen embedding。
+### 一次 `complete_recipe()` 内部
 
-因此 `need_json=True`（不要 reasoning）**仍会选 Pro**，因为 Pro 排在前面且也有 json_mode。  
-`summarize` / `classify` 路由名对 RepoCard、PlanMode 等日常节点 **几乎无约束**。
-
-使用者：PlanMode 查询生成与重排、RepoCard、code_understanding、comparison、reproducibility、Agent skill/tool、preflight。
-
-**路 B — 逻辑路由名（读者报告）**
-
-`reader_report_llm.py` 用 `default_routes.get("report_outline")` 等。  
-`report_outline` / `report_section` / `report_grounding` / `report_pedagogy` 走 Flash；`report_editor` 走 Pro。  
-这是 Flash 被稳定用到的主路径。
-
-**路 C — embedding 旁路**：见 EMB-001。
-
-### 一次 `complete()` 内部
-
-1. `api_key_env` / `base_url_env` 从环境变量取值。  
-2. LiteLLM 模型串：`{provider}/{model_name}`，如 `deepseek/deepseek-v4-flash`。  
-3. 可传 temperature、`reasoning_effort`、`response_format=json_object`。  
-4. **不传** DeepSeek `thinking: {type: disabled}`。  
-5. 超时/限流/连接失败可重试；鉴权/400/模型不存在不重试。  
-6. 只取 `message.content`；`reasoning_content` 丢弃。  
-7. Preflight 只检查 reasoning+json、json、对应 key、git。不测 embedding、Kimi，不发真实 ping。  
-8. `POST /api/models/test`：对选中 profile 发 `ping`，`max_tokens=1`。
+1. 配方给出角色、思考档、json_mode、max_tokens、timeout（未写则用全局 30s）。  
+2. `api_key_env` / `base_url_env` 从环境变量取值。  
+3. LiteLLM 模型串：`{provider}/{model_name}`，如 `deepseek/deepseek-flash`。  
+4. DeepSeek：`extra_body.thinking.type` **和** `reasoning_effort` 一起发（关思考为 `disabled` + `none`）。  
+5. Kimi k2.6 温度强制 1.0。JSON 拍带 `response_format=json_object`。  
+6. 超时/限流/连接失败可重试；鉴权/400/模型不存在不重试。  
+7. 只取 `message.content`；`reasoning_content` 丢弃。JSON 且 `finish_reason` 为 length 视为 `output_limit`。  
+8. Preflight 检查 thinking + fast 角色有 profile 且有 key，以及 git。不测 embedding、Kimi，不发真实 ping。  
+9. `POST /api/models/test`：无 `profile_id` 走 `ops.ping`（fast，thinking off，`max_tokens=32`）。
 
 ### 网关 vs 功能职责（设计边界）
 
@@ -325,47 +310,36 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 
 | 归网关 | 归调用功能（如 RepoDiscovery） |
 |---|---|
-| 读 `model_profiles.json` + env，解析 key/base_url | 写提示词、要不要 JSON、schema 校验 |
-| `select(need_*)` 按能力选 profile | 选 `need_json` / `need_reasoning` 等能力意图 |
-| 组 LiteLLM 请求、超时重试、错误码脱敏 | 本拍的 `max_tokens`、温度覆盖、是否关 thinking |
-| 把上游响应收成字符串 / tool turn | 解析 JSON、降级策略、写给用户看的 note |
-
-**当前缺口（GW-008）**：`complete()` 只从 **profile** 读 `reasoning_effort`，不接受本拍传入 `thinking` / effort。发现即使想关 thinking，入口也传不进去。
+| 读角色槽 + 名片，解析 key/base_url | 写提示词、schema 校验 |
+| 按配方 ID 解析角色/思考档/配额 | 只报配方 ID 和 messages |
+| 组 LiteLLM 请求、超时重试、错误码脱敏 | 解析 JSON、降级策略、写给用户看的 note |
+| 把上游响应收成字符串 / tool turn | 失败回退（Brief 失败用 goal 截断当查询等） |
 
 ### GW-001 — Flash 规范名是 `deepseek-flash`
 
-- **状态**：待修复 / P1  
+- **状态**：已修 / P1  
 - **官方**（2026-09-10）：V4.1 Flash 的 API 名为 **`deepseek-flash`**。`deepseek-v4-flash` / `deepseek-v4-flash-vision-exp` 是临时别名，请求已被路由到 V4.1 Flash。  
 - **`deepseek-v4.1-flash` 不是合法名**，实测 400。  
-- **实测** `GET /models`：仅 `deepseek-flash`、`deepseek-v4-pro`。  
-  请求 `deepseek-v4-flash` 成功，响应 `model=deepseek-flash`。  
-- **`deepseek-v4-pro` 仍是独立模型**，没有被切到 Flash。reasoning profile 可暂留 Pro。  
-- LiteLLM 1.88.1 已认识 `deepseek/deepseek-flash` 与别名。  
-- **待讨论**：名片 `model_name` 是否改为 `deepseek-flash`；别名可保留多久。
+- **本分支已落地**：`deepseek-flash.model_name="deepseek-flash"`。生产请求路径不再使用字面量 `deepseek-v4-flash`。Pro 名片保留为 `deepseek-reasoning`（`deepseek-v4-pro`）。
 
 ### GW-002 — 默认 thinking 与「非推理」标签冲突
 
-- **状态**：待修复 / P0  
+- **状态**：已修 / P0  
 - **官方**：Flash/Pro 默认 thinking=on、effort=high。关闭需 `thinking: {type: disabled}` 或 `reasoning_effort: none`。thinking 模式下 temperature 被忽略。`max_tokens` **计入思维链**。  
-- **配置**：`deepseek-flash` profile `reasoning: false`，网关不发 thinking 开关。`deepseek-reasoning` 名片带 `reasoning_effort: high`，网关会原样转发给 LiteLLM。  
-- **实测（小 max_tokens）**：默认 thinking + `max_tokens=1` 或 8 → `content` 空、token 全进 `reasoning_content` → 网关判空响应失败。  
 - **实测（发现 Brief，2026-09-19）**：`need_json=True` 选中 Pro + `reasoning_effort=high` + `max_tokens=1024` → `finish_reason=length`，1024 token 全是 reasoning，`content` 空。关 thinking 后同一提示词 JSON 合法。见 DISC-005。  
-- **网关具体行为**：只把 `message.content` 当成功正文；`content` 空且 `finish_reason=length` → `ModelCallError(output_limit)`。不读 `reasoning_content`。  
-- **影响**：发现 Brief/重排、读者报告小节、`/models/test`、任何「thinking 开着 + max_tokens 偏小」的调用。  
-- **待讨论**：网关是否只做透传（调用方传 thinking/effort）；还是对 `json_mode=True` 默认关 thinking。按产品设计，策略应归调用功能，网关至少要允许传入。
+- **本分支已落地**：思考档由配方决定，不由 profile 的 `reasoning` 标签猜测。短 JSON 配方 `thinking=off`；长文/主编 `thinking=high`。网关只读 `content`；JSON 截断即使有半截正文也判 `output_limit`。
 
 ### GW-003 — 模型探测误报
 
-- **状态**：待修复 / P1  
-- **代码**：`ModelGateway.test_profile()` → `complete(..., max_tokens=1)`。  
-- **后果**：密钥有效也会被判失败。  
-- **待讨论**：关 thinking 再探测，或提高 `max_tokens`，或把仅有 reasoning 的响应视为连通成功。
+- **状态**：已修 / P1  
+- **当时代码**：`ModelGateway.test_profile()` → `complete(..., max_tokens=1)`，thinking 吃光额度后误报失败。  
+- **本分支已落地**：`POST /api/models/test` 与 `ops.ping` 使用 thinking off、`max_tokens=32`。无 `profile_id` 打 fast 槽；显式 `profile_id` 打该名片，预算相同。
 
 ### GW-004 — `default_routes` 名字对路 A 几乎无约束
 
-- **状态**：记录 / 若要让日常节点用 Flash 则升级为待讨论  
-- **含义**：改 `summarize` 指向的 profile，不会让 `select(need_json=True)` 改选 Flash。  
-- **若目标是「摘要走 Flash、规划走 Pro」**：要改调用方 `need_*`，或改 `select()` 优先规则，不能只改 JSON 路由名。
+- **状态**：已修  
+- **当时含义**：改 `summarize` 指向的 profile，不会让 `select(need_json=True)` 改选 Flash。  
+- **本分支已落地**：生产不再走 `select(need_*)` 能力队列。业务报配方 ID；角色槽决定 profile。兼容 `select()` 仅用于单测：`need_json` / 空 select → fast。
 
 ### GW-005 — V4.1 Flash 已有视觉，名片未更新
 
@@ -375,24 +349,21 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 
 ### GW-006 — 上游 adapter 硬编码旧模型名
 
-- **状态**：待修复 / P2  
-- `gpt_researcher_adapter.py`：`FAST_LLM=deepseek:deepseek-v4-flash`，`SMART_LLM`/`STRATEGIC_LLM=deepseek:deepseek-v4-pro`。  
-- `paperqa_adapter.py`：LiteLLM 元数据按 `deepseek-v4-*` 注册，且仅当名字含 `deepseek-v4` 才给 1M 窗口。改成 `deepseek-flash` 后这段匹配会失效。  
-- `_register_deepseek_v4_models()` 把 Flash 写成 `supports_vision: False`；若 key 已在 LiteLLM 中则不会覆盖。
+- **状态**：已修 / P2  
+- **当时**：`gpt_researcher_adapter.py` 写死 `FAST_LLM=deepseek:deepseek-v4-flash`；PaperQA 仅当名字含 `deepseek-v4` 才给 1M 窗口。  
+- **本分支已落地**：PaperQA LLM 字符串来自 THINKING 角色；gpt-researcher `FAST_LLM` 来自 FAST、`SMART_LLM`/`STRATEGIC_LLM` 来自 THINKING。1M 窗口按 `provider==deepseek` 判断，不按名字子串。请求路径不再出现字面量 `deepseek-v4-flash`。
 
 ### GW-007 — LiteLLM 关 thinking 不可靠
 
-- **状态**：记录 / 与 GW-002 一起修  
-- 实测：经 LiteLLM 传 `reasoning_effort=none` 仍出 reasoning、正文为空。  
-- 关 thinking 需 `extra_body` / 顶层 `thinking`。当前 `gateway.py` 无此字段。
+- **状态**：已修  
+- **当时实测**：经 LiteLLM 传 `reasoning_effort=none` 仍出 reasoning、正文为空。关 thinking 需 `extra_body.thinking`。  
+- **本分支已落地**：`vendor.py` 对 DeepSeek 同时发 `extra_body={"thinking": {"type": ...}}` 和 `reasoning_effort`。不依赖 LiteLLM 是否已修 `none`。
 
 ### GW-008 — `complete()` 不接受本拍的 thinking / effort
 
-- **状态**：待讨论 / P1  
-- **设计意图**：网关是统一入口；thinking 开不开、effort 多高，应由**本次功能调用**决定，而不是网关替业务猜。  
-- **现状**：`complete()` 可传 `json_mode`、`max_tokens`、`temperature`；`reasoning_effort` 只来自 profile；没有 `thinking` 参数。发现侧即使知道该关 thinking，也传不进去。  
-- **与 DISC-005 的关系**：失败是「发现选了 high-effort profile + 1024」和「网关无法覆盖 thinking」叠在一起。修法二选一或都做：发现改选非推理 profile / 加大 `max_tokens` / 关 thinking；网关增加可选透传。  
-- **待讨论**：在 `complete(..., thinking=..., reasoning_effort=...)` 增加可选覆盖，还是为 JSON 拍单独建一张无 reasoning_effort 的名片。
+- **状态**：已修 / P1  
+- **设计意图**：thinking 开不开、effort 多高，应由**本次功能调用**决定，而不是网关替业务猜。业务仍不写供应商字段。  
+- **本分支已落地**：生产走 `complete_recipe`；思考档写在配方里，由 vendor 翻译。低层 `complete()` 保留给单测，不再作为业务入口。未给 `complete()` 增加 `thinking=` 透传。
 
 ---
 
@@ -404,10 +375,10 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 | 对比数据乱 | LlamaIndex 浅摄取 vs LangChain 全量（ING-001） |
 | 文件特别多 | 白名单过宽（ING-002） |
 | 搜出作业仓 | 无质量门 + LLM 重排（DISC-001/002） |
-| `/models/test` 失败 | thinking 吃光 `max_tokens=1`（GW-003） |
-| 真实发现 Brief 空、非 RAG 主题搜不到仓 | thinking 吃光 `max_tokens=1024`，content 空（DISC-005），不是密钥或 200 星门槛 |
-| Kimi 调用失败 | 温度不是 1（ENV-003），不是 key 过期 |
-| 论文 RAG 空 | Plus 403 且不降级（ENV-002 + EMB-002） |
+| `/models/test` 失败 | 历史：thinking 吃光 `max_tokens=1`（GW-003，已修为 ping 32 + thinking off） |
+| 真实发现 Brief 空、非 RAG 主题搜不到仓 | 历史：thinking 吃光 `max_tokens=1024`（DISC-005，已改为 discovery 配方关思考） |
+| Kimi 调用失败 | 历史：温度不是 1（ENV-003，已修）；仍可能是 RPM=3 导致 429 |
+| 论文 RAG 空 | Plus 403 且不降级（ENV-002 + EMB-002）。默认已切 Flash，换维须重建 `runtime/indexes/paper/` |
 
 ---
 
@@ -431,6 +402,7 @@ profile = gateway.select(need_reasoning=True, need_json=True)
 | 2026-09-19 | DISC-003 | 镜像/宣传仓拟用仓库根目录结构（GitHub Contents/Languages，不克隆）做非工程过滤。待方案拍板。 | 否 |
 | 2026-09-19 | DISC-002 | 本分支落地 keep/drop 重排：`keep=false` 删除跑题仓；user_seed 与 RAG 内置 URL 不删；非法 JSON / `keep=true` 全 1.0 回退 stars。 | 是：发现质量六拍 |
 | 2026-09-19 | DISC-003 | 本分支落地点名抽取 + 著名仓召回解析 + 同名去镜像 + 根目录结构过滤（不克隆）。不做政治黑名单。ING-001 不在本切片。 | 是：发现质量六拍 |
-| 2026-09-19 | DISC-005 / GW-002 / GW-008 | 真实探测：Brief 失败不是 JSON schema，是 Pro+high-effort 下 1024 token 全进 thinking、content 空。网关只读 content 且不接受调用方 thinking。发现拍应自管 effort/max_tokens；网关至少要能透传。 | 否（仅记录） |
+| 2026-09-19 | DISC-005 / GW-002 / GW-008 | 真实探测：Brief 失败不是 JSON schema，是 Pro+high-effort 下 1024 token 全进 thinking、content 空。网关只读 content 且不接受调用方 thinking。发现拍应自管 effort/max_tokens；网关至少要能透传。 | 否（当时仅记录） |
+| 2026-09-20 | GW-001～004、007、008、DISC-005、ENV-003、GW-006 | 角色槽仅 env；业务 `complete_recipe`；vendor 翻译 DeepSeek thinking 与 Kimi 温度；Flash 官方名；探测 `ops.ping` 32 token；PaperQA/gpt-researcher 从角色槽解析。embedding 默认 Flash，换维重建 `runtime/indexes/paper/`。不做前端配置、不做 GW-005、不做 EMB-002 自动降级。 | 是：feat/model-gateway-recipes |
 
-讨论时建议每次只拍一条或一个紧密相关组（例如 GW-001～003 可一起定）。拍板后再改代码。
+讨论时建议每次只拍一条或一个紧密相关组。拍板后再改代码。

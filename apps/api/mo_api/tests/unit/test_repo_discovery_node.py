@@ -44,11 +44,45 @@ class _FakeGateway:
     ) -> None:
         self._brief = brief
         self._rerank = rerank
+        self.recipe_ids: list[str] = []
+        self.select_calls: list[dict] = []
 
     def select(self, **kwargs):
+        self.select_calls.append(kwargs)
         return _FakeProfile()
 
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.recipe_ids.append(recipe_id)
+        return await self.complete(None, messages, **kwargs)
+
     async def complete(self, profile, messages, **kwargs):
+        if recipe_id := (self.recipe_ids[-1] if self.recipe_ids else None):
+            if recipe_id == "discovery.brief":
+                payload = self._brief if self._brief is not None else _DEFAULT_BRIEF
+                return json.dumps(payload)
+            if recipe_id == "discovery.rerank":
+                if isinstance(self._rerank, str):
+                    return self._rerank
+                if self._rerank is not None:
+                    return json.dumps(self._rerank)
+                return json.dumps(
+                    [
+                        {
+                            "index": 0,
+                            "keep": True,
+                            "score": 0.95,
+                            "label": "software_project",
+                            "reason": "strong match",
+                        },
+                        {
+                            "index": 1,
+                            "keep": True,
+                            "score": 0.40,
+                            "label": "software_project",
+                            "reason": "weak match",
+                        },
+                    ]
+                )
         content = messages[0]["content"]
         if "fill_in_queries" in content or "recalled" in content:
             payload = self._brief if self._brief is not None else _DEFAULT_BRIEF
@@ -212,6 +246,8 @@ async def test_discover_ranks_by_relevance(stub_settings) -> None:
     assert candidates[0].relevance_score == 0.95
     assert candidates[1].relevance_score == 0.40
     assert adapter.calls  # 调用了搜索
+    assert gateway.recipe_ids == ["discovery.brief", "discovery.rerank"]
+    assert gateway.select_calls == []
 
 
 async def test_seeds_marked_selected_and_first(stub_settings) -> None:
@@ -302,6 +338,33 @@ async def test_rag_framework_topic_pins_builtin_top_three(stub_settings) -> None
     assert all(c.selected for c in candidates[:3])
 
 
+async def test_rerank_recipe_failure_falls_back_to_stars_without_select(
+    stub_settings,
+) -> None:
+    adapter = _FakeAdapter([
+        _candidate("popular", stars=1000),
+        _candidate("niche", stars=10),
+    ])
+
+    class _FailRerankGateway(_FakeGateway):
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            self.recipe_ids.append(recipe_id)
+            if recipe_id == "discovery.rerank":
+                raise RuntimeError("upstream")
+            return await self.complete(None, messages, **kwargs)
+
+    gateway = _FailRerankGateway()
+    candidates, note = await node.discover_candidates(
+        "goal", [], adapter=adapter, gateway=gateway
+    )
+
+    assert [c.repo_name for c in candidates] == ["popular", "niche"]
+    assert "stars 热度" in candidates[0].relevance_reason
+    assert gateway.recipe_ids == ["discovery.brief", "discovery.rerank"]
+    assert gateway.select_calls == []
+    assert note is None
+
+
 async def test_rerank_falls_back_to_stars_when_llm_returns_bad_json(
     stub_settings,
 ) -> None:
@@ -311,16 +374,10 @@ async def test_rerank_falls_back_to_stars_when_llm_returns_bad_json(
         _candidate("niche", stars=10),
     ])
 
-    class _BadJsonGateway:
-        def select(self, **kwargs):
-            return _FakeProfile()
-
+    class _BadJsonGateway(_FakeGateway):
         async def complete(self, profile, messages, **kwargs):
-            content = messages[0]["content"]
-            if "fill_in_queries" in content or "recalled" in content:
+            if self.recipe_ids and self.recipe_ids[-1] == "discovery.brief":
                 return json.dumps(_DEFAULT_BRIEF)
-            if "search queries" in content:
-                return '["test query"]'
             # _rerank 收到非 JSON 文本 → 应触发 _stars_fallback
             return "this is not valid json at all"
 

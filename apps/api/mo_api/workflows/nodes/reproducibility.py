@@ -112,7 +112,6 @@ async def reproducibility(state: MOState) -> MOState:
         )
         return {"reproducibility": None}
 
-    profile = ctx.model_gateway.select(need_reasoning=True, need_json=True)
     scores: list[ReproducibilityScore] = []
     all_evidence_ids: list[str] = []
 
@@ -131,11 +130,9 @@ async def reproducibility(state: MOState) -> MOState:
                     'Respond JSON: {"score": 0.0-1.0, "reason": "...", "missing_info": ["..."]}\n\n'
                     f"{context}"
                 )
-                raw = await ctx.model_gateway.complete(
-                    profile,
+                raw = await ctx.model_gateway.complete_recipe(
+                    "reproducibility.score_dimension",
                     [{"role": "user", "content": prompt}],
-                    max_tokens=256,
-                    json_mode=True,
                 )
                 score_val, reason, missing = _parse_dimension(raw)
                 dimension_scores[dimension] = score_val

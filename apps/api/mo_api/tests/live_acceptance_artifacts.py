@@ -35,11 +35,11 @@ _TASK_FLOW_NODES = {
 }
 
 _TASK_FLOW_REPORT_ROUTES = {
-    "report_outline",
-    "report_section",
-    "report_grounding",
-    "report_pedagogy",
-    "report_editor",
+    "report.outline",
+    "report.section",
+    "report.grounding",
+    "report.pedagogy",
+    "report.editor",
 }
 
 _TASK_FLOW_SECTIONS = {

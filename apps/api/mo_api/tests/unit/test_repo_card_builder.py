@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlmodel import Session
@@ -34,17 +33,25 @@ def _digest(**kw) -> RepoDigest:
     return RepoDigest(**defaults)
 
 
-def _fake_gateway(*, llm_ok: bool = True, llm_result: str | None = None):
-    gw = MagicMock()
-    gw.select = MagicMock(return_value=MagicMock(id="fake"))
-    if llm_ok:
-        gw.complete = AsyncMock(
-            return_value=llm_result
-            or '{"project_type":"library","entrypoints":["main.py"],"risks":["low coverage"]}'
+class _FakeGateway:
+    def __init__(self, *, llm_ok: bool = True, llm_result: str | None = None) -> None:
+        self.llm_ok = llm_ok
+        self.llm_result = llm_result or (
+            '{"project_type":"library","entrypoints":["main.py"],"risks":["low coverage"]}'
         )
-    else:
-        gw.complete = AsyncMock(side_effect=Exception("LLM error"))
-    return gw
+        self.recipe_ids: list[str] = []
+        self.complete_recipe_kwargs: dict | None = None
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.recipe_ids.append(recipe_id)
+        self.complete_recipe_kwargs = kwargs
+        if not self.llm_ok:
+            raise Exception("LLM error")
+        return self.llm_result
+
+
+def _fake_gateway(*, llm_ok: bool = True, llm_result: str | None = None):
+    return _FakeGateway(llm_ok=llm_ok, llm_result=llm_result)
 
 
 @pytest.mark.asyncio
@@ -107,10 +114,13 @@ async def test_llm_fields_are_inference(engine) -> None:
     """LLM 推断字段（project_type/entrypoints/risks）应标 INFERENCE。"""
     task_id = "rc-inf"
     digest = _digest()
+    gateway = _fake_gateway()
     with Session(engine) as session:
         svc = EvidenceService(session)
-        card = await build_repo_card(task_id, digest, _fake_gateway(), svc)
+        card = await build_repo_card(task_id, digest, gateway, svc)
 
+    assert gateway.recipe_ids == ["repo.card_infer"]
+    assert gateway.complete_recipe_kwargs == {}
     assert card.field_labels.get("project_type") == ClaimLabel.INFERENCE.value
     assert card.field_labels.get("entrypoints") == ClaimLabel.INFERENCE.value
     assert card.field_labels.get("risks") == ClaimLabel.INFERENCE.value

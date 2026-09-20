@@ -30,8 +30,6 @@ _QUALIFIER_RE = re.compile(
     re.IGNORECASE,
 )
 
-DISCOVERY_LLM_PROFILE_ID = "deepseek-flash"
-
 _DISCOVERY_BRIEF_PROMPT = """You help a research assistant pick GitHub software projects.
 Return ONLY JSON with keys:
   intent: named_repo | framework_comparison | algorithm_survey | tooling | other
@@ -87,29 +85,6 @@ def extract_named_repos(text: str) -> list[str]:
     return unique
 
 
-def select_discovery_profile(gateway: ModelGateway):
-    """发现拍固定走 Flash + json，不走 reasoning profile。"""
-    return gateway.select(profile_id=DISCOVERY_LLM_PROFILE_ID, need_json=True)
-
-
-async def complete_discovery_json(
-    gateway: ModelGateway,
-    profile,
-    messages: list[dict],
-    *,
-    max_tokens: int = 2048,
-) -> str:
-    """发现用的 JSON 补全：关 thinking，effort=none。"""
-    return await gateway.complete(
-        profile,
-        messages,
-        json_mode=True,
-        max_tokens=max_tokens,
-        thinking={"type": "disabled"},
-        reasoning_effort="none",
-    )
-
-
 def sanitize_fill_in_query(q: str) -> str:
     """去掉 GitHub 搜索限定符片段（stars/fork/archived/org/user）。"""
     cleaned = _QUALIFIER_RE.sub(" ", q)
@@ -120,10 +95,8 @@ async def generate_discovery_brief(goal: str, gateway: ModelGateway) -> Discover
     """一次 JSON 调用生成 DiscoveryBrief；失败或校验失败返回 None。"""
     prompt = _DISCOVERY_BRIEF_PROMPT.replace("{goal}", goal)
     try:
-        profile = select_discovery_profile(gateway)
-        raw = await complete_discovery_json(
-            gateway,
-            profile,
+        raw = await gateway.complete_recipe(
+            "discovery.brief",
             [{"role": "user", "content": prompt}],
         )
         data = json.loads(_strip_code_fence(raw))

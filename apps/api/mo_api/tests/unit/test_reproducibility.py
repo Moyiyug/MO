@@ -24,13 +24,28 @@ class _FakeProfile:
 
 
 class _FakeGateway:
+    def __init__(self) -> None:
+        self.recipe_ids: list[str] = []
+        self.select_calls: list[dict] = []
+        self.complete_recipe_kwargs: dict | None = None
+
     def select(self, **kwargs):
+        self.select_calls.append(kwargs)
         return _FakeProfile()
 
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.recipe_ids.append(recipe_id)
+        self.complete_recipe_kwargs = kwargs
+        return await self.complete(None, messages, **kwargs)
+
     async def complete(self, profile, messages, **kwargs):
+        if self.recipe_ids and self.recipe_ids[-1] == "reproducibility.score_dimension":
+            return '{"score": 0.8, "reason": "demo repro score", "missing_info": []}'
         content = messages[0]["content"]
         if "Score reproducibility dimension" in content:
             return '{"score": 0.8, "reason": "demo repro score", "missing_info": []}'
+        if "Classify this research material" in content:
+            return '{"material_type": "official_repo_paper", "relationship_clear": true}'
         return "{}"
 
 
@@ -80,6 +95,7 @@ async def test_reproducibility_eight_dimensions_and_label(
 
     task_id = "repro-node-test"
     _seed_task_with_card(engine, task_id)
+    gateway = _FakeGateway()
 
     chroma_dir = str(tmp_path / "chroma")
     with Session(engine) as session:
@@ -90,9 +106,9 @@ async def test_reproducibility_eight_dimensions_and_label(
                 event_bus=EventBus(),
                 evidence_service=EvidenceService(session),
                 repo_adapter=GitingestAdapter(),
-                paper_adapter=PaperQAAdapter(model_gateway=_FakeGateway()),
+                paper_adapter=PaperQAAdapter(model_gateway=gateway),
                 web_adapter=GPTResearcherAdapter(),
-                model_gateway=_FakeGateway(),
+                model_gateway=gateway,
                 vector_store_factory=lambda tid: type(
                     "VS", (), {"add_texts": lambda *a, **k: None}
                 )(),
@@ -105,6 +121,11 @@ async def test_reproducibility_eight_dimensions_and_label(
             result = await reproducibility({"task_id": task_id})
         finally:
             clear_context(task_id)
+
+    assert gateway.recipe_ids
+    assert all(rid == "reproducibility.score_dimension" for rid in gateway.recipe_ids)
+    assert gateway.select_calls == []
+    assert gateway.complete_recipe_kwargs == {}
 
     repro = result.get("reproducibility") or {}
     scores = repro.get("scores") or []
@@ -139,6 +160,8 @@ async def test_paper_research_pending_when_relationship_unclear(
 
     class _UnclearGateway(_FakeGateway):
         async def complete(self, profile, messages, **kwargs):
+            if self.recipe_ids and self.recipe_ids[-1] == "paper.classify_material":
+                return '{"material_type": "official_repo_paper", "relationship_clear": false}'
             content = messages[0]["content"]
             if "Classify this research material" in content:
                 return '{"material_type": "official_repo_paper", "relationship_clear": false}'

@@ -1106,7 +1106,6 @@ class ReportService:
             for ev in events
         ) or "（无执行事件）"
         gateway = self._ensure_gateway()
-        profile = gateway.select(need_reasoning=True, long_context=True)
         if lang == "en":
             prompt = (
                 "Write a concise execution summary paragraph based ONLY on the node events below. "
@@ -1124,10 +1123,9 @@ class ReportService:
             )
         narrative = ""
         try:
-            narrative = await gateway.complete(
-                profile,
+            narrative = await gateway.complete_recipe(
+                "report.execution_summary",
                 [{"role": "user", "content": prompt}],
-                max_tokens=512,
             )
         except Exception as exc:
             logger.warning("execution_summary LLM failed: %s", exc)
@@ -1437,16 +1435,14 @@ class ReportService:
 
         # LLM 合成整体技术路线概述（可选，失败不阻塞）
         gateway = self._ensure_gateway()
-        profile = gateway.select(need_reasoning=True, long_context=True)
         route_context = "\n".join(
             f"{card.repo_name}: {card.primary_language or '?'}, {card.project_type or '?'}, entry={card.entrypoints[:3]}"
             for card in repo_cards
         )
         try:
-            narrative = await gateway.complete(
-                profile,
+            narrative = await gateway.complete_recipe(
+                "report.execution_summary",
                 [{"role": "user", "content": f"根据以下仓库信息，用中文用一段话概括整体技术路线。不得编造。\n\n{route_context}"}],
-                max_tokens=512,
             )
             lines.insert(0, narrative.strip())
             lines.insert(1, "")

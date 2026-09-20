@@ -251,7 +251,7 @@ def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
             lambda: build_outline_messages(
                 {"topic": "untrusted payload marker"}, [{"id": "a1"}]
             ),
-            "report_outline",
+            "report.outline",
         ),
         (
             lambda: build_outline_repair_messages(
@@ -261,14 +261,14 @@ def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
                 blocking_issue_codes=["RESEARCH_OBJECT_MISMATCH"],
                 retry_feedback=["Use the approved identifier."],
             ),
-            "report_outline",
+            "report.outline",
         ),
         (
             lambda: build_section_messages(
                 {"title": "Outline"},
                 {"evidence": [{"id": "e1", "excerpt": "untrusted payload marker"}]},
             ),
-            "report_section",
+            "report.section",
         ),
         (
             lambda: build_section_anchor_repair_messages(
@@ -279,25 +279,25 @@ def test_anchor_repair_prompt_freezes_prose_and_forbids_new_evidence() -> None:
                     "rejected_draft": {"lead": "untrusted payload marker"},
                 },
             ),
-            "report_section",
+            "report.section",
         ),
         (
             lambda: build_review_messages(
                 "grounding", {"evidence": [{"id": "e1", "excerpt": "untrusted payload marker"}]}
             ),
-            "report_grounding",
+            "report.grounding",
         ),
         (
             lambda: build_review_messages(
                 "pedagogy", {"draft": {"title": "untrusted payload marker"}}
             ),
-            "report_pedagogy",
+            "report.pedagogy",
         ),
         (
             lambda: build_editor_messages(
                 {"title": "Outline"}, [{"title": "untrusted payload marker"}]
             ),
-            "report_editor",
+            "report.editor",
         ),
     ],
 )

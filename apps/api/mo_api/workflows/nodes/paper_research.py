@@ -69,7 +69,6 @@ async def _classify_material(
             return MaterialType.OFFICIAL_DOC, True
         return MaterialType.MODEL_SUGGESTED_REFERENCE, False
 
-    profile = ctx.model_gateway.select(need_reasoning=True, need_json=True)
     prompt = (
         "Classify this research material. Respond JSON only:\n"
         '{"material_type": "official_repo_paper|official_doc|background_reference|'
@@ -79,11 +78,9 @@ async def _classify_material(
         f"summary: {summary[:500]}\n"
         "If repo-paper relationship is unclear, set relationship_clear=false."
     )
-    raw = await ctx.model_gateway.complete(
-        profile,
+    raw = await ctx.model_gateway.complete_recipe(
+        "paper.classify_material",
         [{"role": "user", "content": prompt}],
-        max_tokens=128,
-        json_mode=True,
     )
     return _parse_classification(raw)
 

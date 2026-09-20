@@ -17,6 +17,7 @@ from ..adapters.model_gateway.gateway import (
     ModelGateway,
 )
 from ..adapters.model_gateway.profiles import ModelConfigError
+from ..adapters.model_gateway.recipes import get_recipe
 from ..models.model import ModelProfile
 from ..models.reader_report import (
     GlobalEditResult,
@@ -64,15 +65,6 @@ from .reader_report_validation import (
 
 
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
-_STAGE_MAX_TOKENS = 8192
-_LONG_FORM_STAGE_MAX_TOKENS = 16384
-_OUTLINE_REPAIR_MAX_TOKENS = 4096
-_LONG_FORM_ROUTES = {
-    "report_outline",
-    "report_section",
-    "report_grounding",
-    "report_editor",
-}
 _EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 _FENCED_JSON = re.compile(
     r"\A\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*\Z",
@@ -674,14 +666,6 @@ def _resolved_request(
     return replace(request, messages=messages, prompt_version=prompt.version)
 
 
-def _stage_output_token_budget(logical_route: str) -> int:
-    return (
-        _LONG_FORM_STAGE_MAX_TOKENS
-        if logical_route in _LONG_FORM_ROUTES
-        else _STAGE_MAX_TOKENS
-    )
-
-
 def _normalize_json_text(raw: str) -> str:
     fenced = _FENCED_JSON.fullmatch(raw)
     return fenced.group("body").strip() if fenced else raw.strip()
@@ -838,23 +822,12 @@ class _ReaderReportStageClient:
 
     def _resolve_profile(self, logical_route: str) -> ModelProfile:
         try:
-            profile_id = self._gateway.store.default_routes.get(logical_route)
+            recipe = get_recipe(logical_route)
+            profile = self._gateway.resolve_role(recipe.role)
+        except ModelConfigError:
+            raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
         except Exception:
             raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
-        if not profile_id:
-            raise ModelConfigError(
-                "reader-report stage cannot run: configure logical route "
-                f"'{logical_route}' in model_profiles.json"
-            )
-        try:
-            profile = self._gateway.store.by_id(profile_id)
-        except Exception:
-            raise ModelConfigError(_CONFIG_RESOLUTION_ERROR) from None
-        if profile is None:
-            raise ModelConfigError(
-                f"reader-report logical route '{logical_route}' references an unknown "
-                "profile; update model_profiles.json"
-            )
         try:
             supports_required_output = (
                 profile.capabilities.text and profile.capabilities.json_mode
@@ -874,20 +847,15 @@ class _ReaderReportStageClient:
         output_type: type[_OutputModel],
         *,
         profile: ModelProfile | None = None,
-        max_tokens: int | None = None,
         empty_response_max_attempts: int = _EMPTY_RESPONSE_MAX_ATTEMPTS,
     ) -> _OutputModel:
-        selected_profile = profile or self._resolve_profile(request.logical_route)
-        output_token_budget = max_tokens or _stage_output_token_budget(
-            request.logical_route
-        )
+        if profile is None:
+            self._resolve_profile(request.logical_route)
         for semantic_attempt in range(empty_response_max_attempts):
             try:
-                raw = await self._gateway.complete(
-                    selected_profile,
+                raw = await self._gateway.complete_recipe(
+                    request.logical_route,
                     request.messages,
-                    json_mode=True,
-                    max_tokens=output_token_budget,
                 )
                 break
             except ModelConfigError:
@@ -936,6 +904,7 @@ class _ReaderReportStageClient:
                 output_type=output_type,
             ) from None
 
+
 class ReaderReportOutlinePlanner(_ReaderReportStageClient):
     async def plan(
         self,
@@ -965,7 +934,7 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
         blocking_issue_codes: list[str],
         retry_feedback: list[str],
     ) -> ReaderReportOutline:
-        profile = self._resolve_profile("report_outline")
+        profile = self._resolve_profile("report.outline")
         repaired = outline
         for issue_code in dict.fromkeys(blocking_issue_codes):
             request = self._build_request(
@@ -984,7 +953,6 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
                 request,
                 ReaderReportOutlineRepair,
                 profile=profile,
-                max_tokens=_OUTLINE_REPAIR_MAX_TOKENS,
             )
             repaired = _apply_outline_repair(
                 repaired,
@@ -1036,7 +1004,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             list[dict[str, object]],
         ]:
             try:
-                profile = self._resolve_profile("report_section")
+                profile = self._resolve_profile("report.section")
                 section_revision = (
                     revision
                     if revision is not None and revision.target_section == key
