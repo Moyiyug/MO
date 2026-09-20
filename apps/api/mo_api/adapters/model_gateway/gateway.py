@@ -769,14 +769,32 @@ class ModelGateway:
         litellm.suppress_debug_info = True
         return litellm
 
-    async def test_profile(self, profile: ModelProfile) -> tuple[bool, str, int]:
-        """最小真实请求验证连通性（ops.ping: 32 tokens, thinking off）。"""
+    async def ping_profile(self, profile: ModelProfile) -> str:
+        """Ping an explicit card with the ops.ping budget (thinking off, 32 tokens)."""
+        recipe = get_recipe("ops.ping")
+        return await self._complete_recipe_attempt(
+            profile,
+            [{"role": "user", "content": "ping"}],
+            recipe=recipe,
+            thinking=recipe.thinking,
+            max_tokens=recipe.max_tokens,
+            call_timeout=self._recipe_timeout(recipe),
+            retry_ambiguous=True,
+        )
+
+    async def test_profile(
+        self, profile: ModelProfile | None = None
+    ) -> tuple[bool, str, int]:
+        """Connectivity probe: ops.ping on fast, or the same budget on an explicit card."""
         started = time.perf_counter()
         try:
-            content = await self.complete_recipe(
-                "ops.ping",
-                [{"role": "user", "content": "ping"}],
-            )
+            if profile is None:
+                content = await self.complete_recipe(
+                    "ops.ping",
+                    [{"role": "user", "content": "ping"}],
+                )
+            else:
+                content = await self.ping_profile(profile)
             latency_ms = int((time.perf_counter() - started) * 1000)
             preview = (content or "").strip()[:32]
             return True, f"ok: {preview or 'empty response'}", latency_ms

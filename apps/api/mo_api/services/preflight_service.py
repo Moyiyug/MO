@@ -12,8 +12,9 @@ import subprocess
 
 logger = logging.getLogger("mo_api.preflight")
 
-from ..adapters.model_gateway.gateway import ModelGateway, ModelConfigError
-from ..adapters.model_gateway.profiles import ProfileStore
+from ..adapters.model_gateway.gateway import ModelGateway
+from ..adapters.model_gateway.profiles import ModelConfigError, ProfileStore
+from ..models.model import ModelRole
 
 
 class PreflightError(Exception):
@@ -26,18 +27,13 @@ class PreflightService:
         self.store = store
 
     def check_required_model_profiles(self) -> list[str]:
-        """检查执行所需的最起码模型能力是否已配置且 API 密钥已设置。"""
+        """Check thinking and fast role cards exist and have API keys."""
         errors: list[str] = []
-
-        checks: list[dict] = [
-            {"need_reasoning": True, "need_json": True},
-            {"need_json": True},
-        ]
-        for req in checks:
+        for role in (ModelRole.THINKING, ModelRole.FAST):
             try:
-                profile = self.gateway.select(**req)
+                profile = self.store.profile_for_role(role)
             except ModelConfigError as exc:
-                errors.append(f"缺少能力配置文件 {req}: {exc}")
+                errors.append(f"缺少角色配置 {role.value}: {exc}")
                 continue
             if not self.store.has_api_key(profile):
                 errors.append(

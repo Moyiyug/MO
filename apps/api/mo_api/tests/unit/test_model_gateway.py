@@ -782,16 +782,16 @@ def test_select_need_json_uses_fast_role(gateway: ModelGateway) -> None:
 async def test_test_profile_success(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
-    """test_profile 在 complete_recipe(ops.ping) 成功时返回 ok=True 及响应预览和延迟。"""
+    """test_profile with a card uses ping_profile and returns ok=True."""
     profile = store.by_id("deepseek-flash")
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
-        assert recipe_id == "ops.ping"
+    async def fake_ping(self, pinged):
+        assert pinged.id == "deepseek-flash"
         return "pong"
 
-    monkeypatch.setattr(ModelGateway, "complete_recipe", fake_complete_recipe)
+    monkeypatch.setattr(ModelGateway, "ping_profile", fake_ping)
     ok, message, latency = await gateway.test_profile(profile)
     assert ok is True
     assert "pong" in message
@@ -802,19 +802,74 @@ async def test_test_profile_success(
 async def test_test_profile_failure(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:
-    """test_profile 在 complete_recipe 抛 ModelCallError 时返回 ok=False。"""
+    """test_profile 在 ping_profile 抛 ModelCallError 时返回 ok=False。"""
     profile = store.by_id("deepseek-flash")
     assert profile is not None
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
+    async def fake_ping(self, pinged):
         raise ModelCallError("provider error")
 
-    monkeypatch.setattr(ModelGateway, "complete_recipe", fake_complete_recipe)
+    monkeypatch.setattr(ModelGateway, "ping_profile", fake_ping)
     ok, message, latency = await gateway.test_profile(profile)
     assert ok is False
     assert "provider error" in message
     assert latency >= 0
+
+
+@pytest.mark.asyncio
+async def test_test_profile_without_card_uses_ops_ping(
+    gateway: ModelGateway, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
+        assert recipe_id == "ops.ping"
+        return "pong"
+
+    monkeypatch.setattr(ModelGateway, "complete_recipe", fake_complete_recipe)
+    ok, message, latency = await gateway.test_profile()
+    assert ok is True
+    assert "pong" in message
+    assert latency >= 0
+
+
+@pytest.mark.asyncio
+async def test_ping_explicit_thinking_card_uses_32_tokens_thinking_off(
+    gateway: ModelGateway, store: ProfileStore, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        choice = type(
+            "C",
+            (),
+            {
+                "message": type("M", (), {"content": "pong"})(),
+                "finish_reason": "stop",
+            },
+        )()
+        return type("R", (), {"choices": [choice]})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(fake_acompletion)})()),
+    )
+
+    profile = store.by_id("deepseek-reasoning")
+    assert profile is not None
+    ok, message, latency = await gateway.test_profile(profile)
+    assert ok is True
+    assert "pong" in message
+    assert latency >= 0
+    assert captured["max_tokens"] == 32
+    assert captured["max_tokens"] != 1
+    assert captured["model"] == "deepseek/deepseek-v4-pro"
+    assert captured["extra_body"]["thinking"]["type"] == "disabled"
+    assert captured["reasoning_effort"] == "none"
 
 
 # ── complete() with base_url / retry ──
@@ -1297,6 +1352,10 @@ async def test_complete_with_tools_rejects_malformed_provider_response(
 @pytest.fixture
 def patched_profiles(monkeypatch, profiles_file: Path):
     monkeypatch.setenv("MODEL_PROFILES_PATH", str(profiles_file))
+    monkeypatch.setenv("MODEL_ROLE_THINKING", "deepseek-reasoning")
+    monkeypatch.setenv("MODEL_ROLE_FAST", "deepseek-flash")
+    monkeypatch.setenv("MODEL_ROLE_VISION", "kimi-vision")
+    monkeypatch.setenv("MODEL_ROLE_EMBEDDING", "qwen-embedding-vision-flash")
     get_settings.cache_clear()
     reset_profiles_cache()
     reset_model_gateway_cache()
@@ -1306,6 +1365,22 @@ def patched_profiles(monkeypatch, profiles_file: Path):
     reset_model_gateway_cache()
 
 
+def _fake_pong_acompletion(captured: dict):
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        choice = type(
+            "C",
+            (),
+            {
+                "message": type("M", (), {"content": "pong"})(),
+                "finish_reason": "stop",
+            },
+        )()
+        return type("R", (), {"choices": [choice]})()
+
+    return fake_acompletion
+
+
 @pytest.mark.asyncio
 async def test_capabilities_endpoint(client, patched_profiles) -> None:
     resp = await client.get("/api/models/capabilities")
@@ -1313,6 +1388,15 @@ async def test_capabilities_endpoint(client, patched_profiles) -> None:
     body = resp.json()
     assert len(body["profiles"]) == 3
     assert "default_routes" in body
+    roles = body["roles"]
+    assert set(roles) == {"thinking", "fast", "vision", "embedding"}
+    assert roles["fast"] == "deepseek-flash"
+    assert roles["thinking"] == "deepseek-reasoning"
+    assert roles["vision"] == "kimi-vision"
+    assert roles["embedding"] == "qwen-embedding-vision-flash"
+    store = get_profile_store()
+    assert roles == store.roles
+    assert body["default_routes"] == store.default_routes
     for profile in body["profiles"]:
         assert "api_key" not in profile
         assert "api_key_env" not in profile
@@ -1355,3 +1439,64 @@ async def test_test_endpoint_success_mocked(
     assert body["ok"] is True
     assert body["profile_id"] == "deepseek-flash"
     assert body["latency_ms"] == 12
+
+
+@pytest.mark.asyncio
+async def test_test_endpoint_without_profile_id_uses_ops_ping(
+    client, patched_profiles, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"acompletion": staticmethod(_fake_pong_acompletion(captured))},
+            )()
+        ),
+    )
+
+    resp = await client.post("/api/models/test", json={})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["profile_id"] == "deepseek-flash"
+    assert captured["max_tokens"] == 32
+    assert captured["max_tokens"] != 1
+    assert captured["model"] == "deepseek/deepseek-flash"
+    assert captured["extra_body"]["thinking"]["type"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_test_endpoint_with_profile_id_pings_that_card(
+    client, patched_profiles, monkeypatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    captured: dict = {}
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(
+            lambda: type(
+                "L",
+                (),
+                {"acompletion": staticmethod(_fake_pong_acompletion(captured))},
+            )()
+        ),
+    )
+
+    resp = await client.post(
+        "/api/models/test",
+        json={"profile_id": "deepseek-reasoning"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["profile_id"] == "deepseek-reasoning"
+    assert captured["max_tokens"] == 32
+    assert captured["max_tokens"] != 1
+    assert captured["model"] == "deepseek/deepseek-v4-pro"
+    assert captured["extra_body"]["thinking"]["type"] == "disabled"

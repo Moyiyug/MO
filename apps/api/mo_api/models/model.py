@@ -64,6 +64,7 @@ class ModelProfilePublic(BaseModel):
 class ModelCapabilitiesResponse(BaseModel):
     profiles: list[ModelProfilePublic]
     default_routes: dict[str, str]
+    roles: dict[str, str]
 
 
 class ModelTestRequest(BaseModel):
