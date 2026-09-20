@@ -24,7 +24,7 @@
 | M2 | PlanMode（mock） | LangGraph 计划图 + 计划生成（P1 baseline；durable executing replan 归 M13） | F-002, F-003, R-001 | ✅ |
 | M3 | 前端骨架与四页 | 路由 + TaskCreate/PlanReview/Workflow/Report | P-001~P-003, P-007 | ✅ |
 | M4 | SSE 与工作流可视化 | 事件流 + React Flow 状态 | F-010, P-003 | ✅ |
-| M5 | ModelGateway | 能力路由 + LiteLLM 接入 | F-012 | ✅ |
+| M5 | ModelGateway | 角色槽 + 配方 + LiteLLM 接入 | F-012 | ✅ |
 | M6 | RepoIngest + 证据链 | gitingest adapter + EvidenceStore | F-004, F-005, F-009 | ✅ |
 | M7 | 报告生成与导出 | legacy Markdown/13-section baseline；artifact-first V3 归 M14 | F-011 | ✅ |
 | M8 | 多仓库对比 | 对比矩阵 + 权重 | F-008, P-005 | ✅ |
@@ -111,14 +111,15 @@
 任务：
 
 1. `model_profiles.json` + `adapters/model_gateway/profiles.py`。
-2. `gateway.py`：按 capability 路由 + litellm 调用 + 超时/重试/fallback。
-3. `routers/models.py`：`/api/models/capabilities`、`/api/models/test`。
+2. `gateway.py`：四个 env 角色槽 + 配方目录 + 供应商翻译 + litellm 调用 + 超时/重试。
+3. `routers/models.py`：`/api/models/capabilities` 只读回显 `roles`；`/api/models/test` 走 `ops.ping`。
 
 验收：
 
-- 模型名只在 config，key 只从 env（F-012）。
+- 角色槽 + 配方：业务只报配方 ID；绑定只改 `MODEL_ROLE_*`（F-012）。
+- 模型名只在 `model_profiles.json`，key 只从 env。
 - 需要 vision 而无 vision 模型 → 返回可操作 config error。
-- 测试：`test_model_gateway.py`。
+- 测试：`test_model_gateway.py`、`test_model_recipes.py`、`test_vendor_request.py`。
 
 ### M6 RepoIngest + 证据链（F-004, F-005, F-009）
 

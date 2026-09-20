@@ -33,7 +33,7 @@ I will not bypass PlanMode or approval gates.
 | Workflow | LangGraph 1.2.x + SQLite checkpointer |
 | Storage | SQLite 主库 + Chroma task 级索引 |
 | Events | `sse-starlette` SSE |
-| Model | `ModelGateway` + `apps/api/model_profiles.json` |
+| Model | `ModelGateway` + env 角色槽 + `recipes.py` + `apps/api/model_profiles.json` |
 | Upstream | gitingest, paper-qa, gpt-researcher, sandbox adapter |
 | Runtime | `runtime/mo.db`, checkpoints, `runtime/indexes`, `runtime/repos` |
 
@@ -69,17 +69,24 @@ apps/api/mo_api/
 
 - 应用：`APP_ENV`, `API_BASE_URL`, `CORS_ALLOW_ORIGINS`, `CORS_ALLOW_ORIGIN_REGEX`
 - 存储：`DATABASE_URL`, `CHECKPOINT_DB_PATH`, `EXECUTE_CHECKPOINT_DB_PATH`, `CHROMA_INDEX_DIR`, `PAPER_INDEX_DIR`, `RUNTIME_DIR`
-- 模型：`MODEL_PROFILES_PATH`, `MODEL_CALL_TIMEOUT_SECONDS`, `MODEL_CALL_MAX_RETRIES`
+- 模型：`MODEL_PROFILES_PATH`, `MODEL_ROLE_THINKING`, `MODEL_ROLE_FAST`, `MODEL_ROLE_VISION`, `MODEL_ROLE_EMBEDDING`, `MODEL_CALL_TIMEOUT_SECONDS`, `MODEL_CALL_MAX_RETRIES`
 - RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`（含 `REPO_DISCOVERY_MIN_STARS`，自动发现硬门槛，用户 seed URL 豁免）
 - RepoIngest：`REPO_INGEST_MAX_BYTES`, `REPO_INGEST_EXCLUDE_PATTERNS`, `REPO_INGEST_INCLUDE_PATTERNS`
 - 权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
 
-`model_profiles.json` 是模型路由真相源：
+模型调用边界（F-012）：
 
-- `default_routes` 决定 planning/reasoning/report/summarize/classify/vision/embedding 默认 profile。
+- 用户绑定入口只有仓库根 `.env` 的四个 `MODEL_ROLE_*`（无前端、无配置 API）。值为 `model_profiles.json` 的 **profile id**，不是上游模型名。默认 thinking/fast 均为 `deepseek-flash`；vision=`kimi-vision`；embedding=`qwen-embedding-vision-flash`。切回 Pro 只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。
+- `model_profiles.json` 只存供应商名片（provider / model_name / capabilities / 温度 / `api_key_env` / `base_url_env`）。JSON 里的 `default_routes` 不再是绑定真相源；`ProfileStore.default_routes` 一律由角色槽派生（thinking → planning/reasoning/report/report_editor；fast → summarize/classify 与读者报告 outline/section/grounding/pedagogy；vision/embedding 各一槽）。
 - `api_key_env` / `base_url_env` 只存变量名，真实值只从 `.env` 或进程环境读取。
-- `PreflightService` 会在执行前检查必需模型 key 和 git 可用性。
+- 业务节点只报配方 ID 和 messages：`gateway.complete_recipe("discovery.brief", messages)`；工具拍用 `complete_recipe_with_tools`。不选模型、不写供应商 `thinking` 字段。配方目录在 `adapters/model_gateway/recipes.py`（角色、思考档、json_mode、max_tokens、timeout）。
+- 供应商翻译在 `vendor.py`：DeepSeek 必须同时发 `extra_body.thinking` 与 `reasoning_effort`；Kimi k2.6 温度强制 1.0。网关只把 `content` / tool_calls 传回；JSON 且 `finish_reason` 为 length 视为截断失败。
+- 角色指向的 profile id 不存在 → `ModelConfigError`，禁止改打另一个角色。
+- 全局 `MODEL_CALL_TIMEOUT_SECONDS` 默认 30s（短调用）。长文配方（读者报告、润色、研究综合、`agent.turn_thinking`）自带 120s，不提高全局默认。
+- `GET /api/models/capabilities` 只读回显 `roles` 与派生 `default_routes`；`POST /api/models/test` 走 `ops.ping`（thinking off，`max_tokens=32`）。
+- `PreflightService` 检查 thinking + fast 角色有 profile 且有 key（同一把 DeepSeek key 绑两个 Flash 槽合法）；vision/embedding 不是硬门。
+- 低层 `complete()` / `select(need_*)` 仅保留给单测与配方实现；生产路径不得再 `select(need_*)`。
 
 ## 4. API 契约现状
 
@@ -279,9 +286,9 @@ M15 当前实现补充：`ConversationService -> AgentTurnRuntime -> SkillCatalo
 AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。5 个 skill 与 18 个
 tool 均为 version `1`；每 turn 最多接受 6 个模型 tool proposals。高风险动作先持久化
 approval 并进入 `waiting_user`，批准后以 tool-call CAS 领取执行权，重复相同决策不会
-重复副作用；拒绝则记录 typed tool error 后继续 turn。模型由 ModelGateway 按
-`reasoning/json_mode/tool_calling/long_context` 能力选择，Agent 层不声明 provider、
-profile、model name、base URL 或 key。
+重复副作用；拒绝则记录 typed tool error 后继续 turn。模型由 ModelGateway 按配方 ID
+（`agent.select_skill` / `agent.turn_fast` / `agent.turn_thinking`）调用，Agent 层不声明
+provider、profile、model name、base URL 或 key。
 
 M16-B 交互可靠性补强（2026-07-14）：ModelGateway 只按异常类型生成稳定安全码，不读取或持久化供应商异常文本。`MODEL_CONFIG_INVALID`、`MODEL_AUTH_FAILED`、`MODEL_REQUEST_INVALID`、`MODEL_NOT_FOUND` 为不可自动重试类别；`MODEL_TIMEOUT`、`MODEL_UPSTREAM_UNAVAILABLE` 与通用瞬态失败沿用有界重试；畸形文本、tool call 或 skill selection 返回 `MODEL_RESPONSE_INVALID`。日志只记录安全码、attempt 与 profile ID。`AgentTurnRuntime` 持久化安全码并生成白名单 failure presentation；配置缺失不再让 turn 留在 `running`。`GatewayAgentModelClient.select_skill` 必须校验模型返回的 skill/version 确实存在于本次目录，live integration lane 不得覆写该生产选择路径。经 R-004 批准的单次生产 selection probe 已在无重试、无 tool 条件下返回目录内 `evidence-qa@1`；完整 live tool/approval lane 仍需独立验收。
 
@@ -323,8 +330,8 @@ ReportV3CompatibilityMapper
 - `ResearchArtifact`/`ReportSnapshot` 仍是唯一持久化真相源；读者文章、Markdown 与 schema 1.0 兼容报告是单向投影。渲染或编辑不得反向改写 artifact、claim、evidence 或任务状态。
 - 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。
 - durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。跨来源 factual 句按同一 typed location 的 evidence group 逐子句核验；有界修复只合并服务器授权的句子坐标，最终 grounding 只重审变更章节并复用未变章节的精确判断。
-- 五条逻辑模型路由固定为 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`。路由到具体 profile 的映射只存在于 `apps/api/model_profiles.json`，调用仍统一经过 ModelGateway。
-- `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含有界重试），默认 `2`。通用超时和重试继续使用 `MODEL_CALL_TIMEOUT_SECONDS`、`MODEL_CALL_MAX_RETRIES`。
+- 五条读者报告配方为 `report.outline`、`report.section`、`report.grounding`、`report.pedagogy`、`report.editor`。业务只报配方 ID；角色槽决定实际 profile id（provenance 仍记 profile id，不记角色名）。长配方 timeout 120s、`max_tokens` 16k～32k。
+- `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含有界重试），默认 `2`。短调用超时仍用 `MODEL_CALL_TIMEOUT_SECONDS`（默认 30s）；长配方自带 120s。
 - `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index` 只读取指定 snapshot 的精确 artifact/evidence 引用，返回稳定读者编号、来源摘要、claim/section、`support | contradiction | gap` 关系和后续版本提示。它和指定版本 report GET 都不得创建 artifact、snapshot、quality evaluation、operation、feedback 或修改 task。
 - reader validation/quality gate 的稳定关键 code 包括 `RESEARCH_OBJECT_MISMATCH`、`NARRATIVE_SECTION_MISSING`、`NARRATIVE_CLAIM_ANCHOR_INVALID`、`NUMERIC_SOURCE_CONTEXT_MISSING`、`STATIC_EVIDENCE_PRESENTED_AS_RUNTIME`、`PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED`、`CONCLUSION_STATUS_MISMATCH`、`INTERNAL_ID_LEAKED`、`REPORT_LANGUAGE_MISMATCH`、`GROUNDING_CRITICAL_UNRESOLVED`、`NARRATIVE_GENERATION_INCOMPLETE`、`EDITOR_UNAPPROVED_CLAIM`；教学复审另使用 `CORE_TERM_UNEXPLAINED`、`MECHANISM_EXPLANATION_SHALLOW`、`REPEATED_BOILERPLATE` 等非阻塞 code。
 - `MO_RUN_LIVE_MODEL_TESTS=1` 仅在用户批准后启用有界真实模型验收。默认回归、夹具评估和离线复审不联网、不扣费；离线复审与真实调用互补，不能把 mock/fixture 通过描述成真实模型通过。
@@ -348,14 +355,20 @@ ReportV3CompatibilityMapper
 - Windows 下临时设置 `GIT_SSL_BACKEND=openssl`、`GIT_LFS_SKIP_SMUDGE=1` 后必须恢复环境。
 - 未确认字段在 RepoCard/报告中标 `inference` 或 `pending`。
 
+### ModelGateway
+
+- 业务只调用 `complete_recipe` / `complete_recipe_with_tools`，配方 ID 见 `recipes.py`。网关不写 prompt、不解析业务 JSON、不出现「仓库发现」等产品词。
+- 供应商翻译在 `vendor.py`：DeepSeek thinking 必须 `extra_body` + `reasoning_effort` 同时发；Kimi k2.6 温度 1.0。JSON 配方若 `finish_reason` 为 length，即使有半截 content 也视为 `output_limit`；json 且 thinking≠off 时网关可再打一次 off。
+- PaperQA / gpt-researcher 不走 `complete_recipe`（上游库自己打网），但模型字符串必须从角色槽解析。embedding 不走 `complete()`，仍走 DashScope REST。
+
 ### Paper/Web Research
 
-- `PaperQAAdapter` 用 ModelGateway 选择 LLM 与 embedding profile。
+- `PaperQAAdapter` 从 THINKING 角色槽解析 LLM 字符串、从 EMBEDDING 角色槽（经派生 `default_routes.embedding`）解析向量名片。
 - `RepoCard.docs_paths` 是远端仓库内的证据定位符，不是本地文件路径；不得
   直接传给 PaperQA。PaperQA 只接收用户明确提供的论文/文档源，直到 adapter
   能提供带来源归属的 typed materialized document reference。
 - 每条 paper/web context 转为 `EvidenceItem`，保留 source/locator。
-- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用。
+- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用；`FAST_LLM` 来自 FAST 角色，`SMART_LLM` / `STRATEGIC_LLM` 来自 THINKING 角色。
 - 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。
 
 ### Sandbox
