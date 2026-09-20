@@ -42,8 +42,7 @@ def test_has_required_report_sections_requires_numbered_sections() -> None:
 @pytest.mark.asyncio
 async def test_section_polisher_parses_json() -> None:
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(
+    gateway.complete_recipe = AsyncMock(
         return_value=(
             '{"summary":"摘要","reader_markdown":"润色后的正文","warnings":["w1"]}'
         )
@@ -60,13 +59,16 @@ async def test_section_polisher_parses_json() -> None:
     assert polished.summary == "摘要"
     assert polished.warnings == ["w1"]
     assert polished.polish_status == "polished"
+    gateway.complete_recipe.assert_awaited()
+    assert gateway.complete_recipe.await_args.args[0] == "report.section_polish"
+    assert "max_tokens" not in gateway.complete_recipe.await_args.kwargs
+    assert "thinking" not in gateway.complete_recipe.await_args.kwargs
 
 
 @pytest.mark.asyncio
 async def test_section_polisher_falls_back_on_failure() -> None:
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(side_effect=RuntimeError("timeout"))
+    gateway.complete_recipe = AsyncMock(side_effect=RuntimeError("timeout"))
     draft = SectionDraft(
         key="technical_route",
         title="技术路线",
@@ -83,8 +85,7 @@ async def test_section_polisher_falls_back_on_failure() -> None:
 @pytest.mark.asyncio
 async def test_final_report_polisher_falls_back_on_failure() -> None:
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(side_effect=RuntimeError("timeout"))
+    gateway.complete_recipe = AsyncMock(side_effect=RuntimeError("timeout"))
     section = ReportSection(
         key="repo_overview",
         title="仓库概览",
@@ -105,8 +106,7 @@ async def test_final_report_polisher_falls_back_on_failure() -> None:
 @pytest.mark.asyncio
 async def test_final_report_polisher_rejects_non_report_markdown() -> None:
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(return_value='{"reader_markdown":"not a report"}')
+    gateway.complete_recipe = AsyncMock(return_value='{"reader_markdown":"not a report"}')
     section = ReportSection(
         key="repo_overview",
         title="仓库概览",
@@ -409,8 +409,7 @@ def test_build_safe_deep_research_fallback_without_synthesis() -> None:
 async def test_final_report_polisher_rejects_forbidden_terms() -> None:
     """包含禁词的 markdown 应触发 validate_deep_research_markdown 失败 → fallback。"""
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(
+    gateway.complete_recipe = AsyncMock(
         return_value=(
             "# MO 深度调研报告\n\n"
             "## 结论先行\n\nRepoCard source_uri score=0.8\n\n"
@@ -464,8 +463,7 @@ async def test_final_report_polisher_accepts_valid_deep_research() -> None:
         "补充弱证据相关的文档和代码验证；结合具体业务场景进行概念验证开发。\n"
     )
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(return_value=valid)
+    gateway.complete_recipe = AsyncMock(return_value=valid)
     section = ReportSection(
         key="repo_overview",
         title="仓库概览",
@@ -484,6 +482,8 @@ async def test_final_report_polisher_accepts_valid_deep_research() -> None:
     assert markdown == valid.rstrip()
     assert "## 结论先行" in markdown
     assert "## 不确定性与边界" in markdown
+    assert gateway.complete_recipe.await_args.args[0] == "report.final_polish"
+    assert "max_tokens" not in gateway.complete_recipe.await_args.kwargs
 
 
 @pytest.mark.asyncio
@@ -520,8 +520,7 @@ async def test_final_report_polisher_with_synthesis_quality() -> None:
         "补充弱证据相关的文档和代码验证；结合具体业务场景进行概念验证开发。\n"
     )
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(return_value=valid)
+    gateway.complete_recipe = AsyncMock(return_value=valid)
     section = ReportSection(
         key="repo_overview",
         title="仓库概览",

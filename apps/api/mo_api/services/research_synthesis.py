@@ -162,14 +162,9 @@ class ResearchSynthesisService:
         quality = self.evaluate_quality(context, evidence_digest=evidence_digest)
         prompt = build_research_synthesis_prompt(context, quality, evidence_digest)
         try:
-            profile = self.gateway.select(
-                need_reasoning=True, need_json=True, long_context=True
-            )
-            raw = await self.gateway.complete(
-                profile,
+            raw = await self.gateway.complete_recipe(
+                "report.research_synthesis",
                 [{"role": "user", "content": prompt}],
-                max_tokens=3000,
-                json_mode=True,
             )
             data = parse_json_object(raw)
             synthesis = ResearchSynthesis.model_validate(data)

@@ -12,7 +12,8 @@ import pytest
 
 from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelCallFailureKind
 from mo_api.adapters.model_gateway.profiles import ModelConfigError
-from mo_api.models.model import ModelCapability, ModelProfile
+from mo_api.adapters.model_gateway.recipes import get_recipe
+from mo_api.models.model import ModelCapability, ModelProfile, ModelRole
 from mo_api.models.reader_report import (
     GlobalEditResult,
     GroundingBindingAssessment,
@@ -53,36 +54,53 @@ from mo_api.services.reader_report_validation import (
 )
 
 
-ROUTE_PROFILE_IDS = {
-    "report_outline": "outline-profile",
-    "report_section": "section-profile",
-    "report_grounding": "grounding-profile",
-    "report_pedagogy": "pedagogy-profile",
-    "report_editor": "editor-profile",
+ROLE_PROFILE_IDS = {
+    ModelRole.FAST.value: "fast-profile",
+    ModelRole.THINKING.value: "thinking-profile",
 }
+
+
+def _offline_profile(profile_id: str, *, json_mode: bool = True) -> ModelProfile:
+    return ModelProfile(
+        id=profile_id,
+        provider="fake",
+        model_name="offline",
+        api_key_env="IGNORED_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=json_mode),
+    )
 
 
 class FakeProfileStore:
     def __init__(
         self,
         *,
-        routes: dict[str, str] | None = None,
+        roles: dict[str, str] | None = None,
         profiles: dict[str, ModelProfile] | None = None,
     ) -> None:
-        self.default_routes = dict(routes if routes is not None else ROUTE_PROFILE_IDS)
+        self._roles = dict(roles if roles is not None else ROLE_PROFILE_IDS)
         self._profiles = profiles or {
-            profile_id: ModelProfile(
-                id=profile_id,
-                provider="fake",
-                model_name="offline",
-                api_key_env="IGNORED_TEST_KEY",
-                capabilities=ModelCapability(text=True, json_mode=True),
-            )
-            for profile_id in ROUTE_PROFILE_IDS.values()
+            profile_id: _offline_profile(profile_id)
+            for profile_id in ROLE_PROFILE_IDS.values()
         }
+
+    @property
+    def roles(self) -> dict[str, str]:
+        return dict(self._roles)
 
     def by_id(self, profile_id: str) -> ModelProfile | None:
         return self._profiles.get(profile_id)
+
+    def profile_for_role(self, role: ModelRole | str) -> ModelProfile:
+        role_key = role.value if isinstance(role, ModelRole) else role
+        profile_id = self._roles.get(role_key)
+        if not profile_id:
+            raise ModelConfigError(f"unknown model role: {role_key}")
+        profile = self.by_id(profile_id)
+        if profile is None:
+            raise ModelConfigError(
+                f"role {role_key} points to unknown profile: {profile_id}"
+            )
+        return profile
 
 
 class AsyncFakeGateway:
@@ -104,6 +122,23 @@ class AsyncFakeGateway:
         self.in_flight = 0
         self.maximum_in_flight = 0
 
+    def resolve_role(self, role: ModelRole) -> ModelProfile:
+        return self.store.profile_for_role(role)
+
+    async def complete_recipe(
+        self,
+        recipe_id: str,
+        messages: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> str:
+        profile = self.resolve_role(get_recipe(recipe_id).role)
+        return await self.complete(
+            profile,
+            messages,
+            recipe_id=recipe_id,
+            **kwargs,
+        )
+
     async def complete(
         self,
         profile: ModelProfile,
@@ -111,9 +146,14 @@ class AsyncFakeGateway:
         **kwargs: Any,
     ) -> str:
         call_index = len(self.calls)
+        recipe_id = kwargs.pop("recipe_id", None)
         self.calls.append(
             {
                 "profile_id": profile.id,
+                "recipe_id": recipe_id,
+                "role": (
+                    get_recipe(recipe_id).role.value if recipe_id is not None else None
+                ),
                 "messages": messages,
                 "kwargs": kwargs,
             }
@@ -127,6 +167,28 @@ class AsyncFakeGateway:
             return await response if inspect.isawaitable(response) else response
         finally:
             self.in_flight -= 1
+
+
+def test_pipeline_identity_uses_recipe_ids_and_role_profiles() -> None:
+    gateway = AsyncFakeGateway(lambda *_: "{}")
+    stages = DefaultReaderReportStages(gateway)
+
+    outline = stages.identity("outline_candidate")
+    section = stages.identity("section_write")
+    grounding = stages.identity("grounding_review")
+    pedagogy = stages.identity("pedagogy_review")
+    editor = stages.identity("constrained_editor")
+
+    assert outline.logical_route == "report.outline"
+    assert section.logical_route == "report.section"
+    assert grounding.logical_route == "report.grounding"
+    assert pedagogy.logical_route == "report.pedagogy"
+    assert editor.logical_route == "report.editor"
+    assert outline.model_profile_id == ROLE_PROFILE_IDS[ModelRole.FAST.value]
+    assert section.model_profile_id == ROLE_PROFILE_IDS[ModelRole.FAST.value]
+    assert grounding.model_profile_id == ROLE_PROFILE_IDS[ModelRole.FAST.value]
+    assert pedagogy.model_profile_id == ROLE_PROFILE_IDS[ModelRole.FAST.value]
+    assert editor.model_profile_id == ROLE_PROFILE_IDS[ModelRole.THINKING.value]
 
 
 @pytest.mark.asyncio
@@ -170,6 +232,8 @@ async def test_stage_explicitly_retries_one_empty_response(
 
     assert result == outline
     assert len(gateway.calls) == 2
+    assert all(call["recipe_id"] == "report.outline" for call in gateway.calls)
+    assert all(call["role"] == ModelRole.FAST.value for call in gateway.calls)
 
 
 @pytest.mark.asyncio
@@ -344,7 +408,9 @@ async def test_outline_repair_applies_only_server_authorized_fields(
     assert repaired_chapter.required_evidence_topics == original_chapter.required_evidence_topics
     assert outline == original
     assert len(gateway.calls) == 3
-    assert all(call["kwargs"]["max_tokens"] == 4096 for call in gateway.calls)
+    assert all(call["recipe_id"] == "report.outline" for call in gateway.calls)
+    assert all(call["role"] == ModelRole.FAST.value for call in gateway.calls)
+    assert all("max_tokens" not in call["kwargs"] for call in gateway.calls)
 
 
 @pytest.mark.asyncio
@@ -1606,17 +1672,18 @@ async def test_all_five_stages_resolve_logical_routes_and_return_exact_types(
     )
 
     def respond(profile: ModelProfile, messages: list[dict[str, Any]], _: int) -> str:
-        if profile.id == "outline-profile":
+        recipe_id = gateway.calls[-1]["recipe_id"]
+        if recipe_id == "report.outline":
             return outline.model_dump_json()
-        if profile.id == "section-profile":
+        if recipe_id == "report.section":
             return _draft(_section_key_from_messages(messages)).model_dump_json()
-        if profile.id == "grounding-profile":
+        if recipe_id == "report.grounding":
             return grounding.model_dump_json()
-        if profile.id == "pedagogy-profile":
+        if recipe_id == "report.pedagogy":
             return pedagogy.model_dump_json()
-        if profile.id == "editor-profile":
+        if recipe_id == "report.editor":
             return edited.model_dump_json()
-        raise AssertionError(f"unexpected profile {profile.id}")
+        raise AssertionError(f"unexpected recipe {recipe_id} profile {profile.id}")
 
     gateway = AsyncFakeGateway(respond)
     planner = ReaderReportOutlinePlanner(gateway=gateway, prompt_loader=prompt_loader)
@@ -1648,21 +1715,26 @@ async def test_all_five_stages_resolve_logical_routes_and_return_exact_types(
     assert type(grounding_result) is GroundingReview
     assert type(pedagogy_result) is PedagogyReview
     assert type(edit_result) is GlobalEditResult
-    assert {call["profile_id"] for call in gateway.calls} == set(
-        ROUTE_PROFILE_IDS.values()
-    )
-    assert all(call["kwargs"]["json_mode"] is True for call in gateway.calls)
-    expected_output_budgets = {
-        "outline-profile": 16384,
-        "section-profile": 16384,
-        "grounding-profile": 16384,
-        "pedagogy-profile": 8192,
-        "editor-profile": 16384,
+    recipe_ids = {call["recipe_id"] for call in gateway.calls}
+    assert recipe_ids == {
+        "report.outline",
+        "report.section",
+        "report.grounding",
+        "report.pedagogy",
+        "report.editor",
     }
     assert all(
-        call["kwargs"]["max_tokens"] == expected_output_budgets[call["profile_id"]]
+        call["role"] == ModelRole.FAST.value
         for call in gateway.calls
+        if call["recipe_id"] != "report.editor"
     )
+    assert all(
+        call["role"] == ModelRole.THINKING.value
+        for call in gateway.calls
+        if call["recipe_id"] == "report.editor"
+    )
+    assert all("max_tokens" not in call["kwargs"] for call in gateway.calls)
+    assert all("thinking" not in call["kwargs"] for call in gateway.calls)
 
 
 @pytest.mark.asyncio
@@ -1693,7 +1765,8 @@ async def test_grounding_review_batches_large_reports_and_merges_server_bindings
     ).review({"review_stage": "pre_edit", "drafts": drafts})
 
     assert len(gateway.calls) == 2
-    assert all(call["profile_id"] == "grounding-profile" for call in gateway.calls)
+    assert all(call["recipe_id"] == "report.grounding" for call in gateway.calls)
+    assert all(call["role"] == ModelRole.FAST.value for call in gateway.calls)
     assert result.status == "pass"
     assert result.reviewed_sentence_hashes == [
         narrative_sentence_hash(annotation.text)
@@ -2148,24 +2221,18 @@ async def test_outline_order_validation_has_specific_safe_pydantic_error_type(
 
 
 @pytest.mark.parametrize(
-    ("routes", "profiles", "match"),
+    ("roles", "profiles", "match"),
     [
-        ({}, None, "configure logical route 'report_outline'"),
+        ({}, None, "configuration is unavailable"),
         (
-            {"report_outline": "missing-profile"},
+            {ModelRole.FAST.value: "missing-profile"},
             {},
-            "unknown profile",
+            "configuration is unavailable",
         ),
         (
-            {"report_outline": "outline-profile"},
+            {ModelRole.FAST.value: "fast-profile"},
             {
-                "outline-profile": ModelProfile(
-                    id="outline-profile",
-                    provider="fake",
-                    model_name="offline",
-                    api_key_env="IGNORED_TEST_KEY",
-                    capabilities=ModelCapability(text=True, json_mode=False),
-                )
+                "fast-profile": _offline_profile("fast-profile", json_mode=False),
             },
             "json_mode",
         ),
@@ -2174,13 +2241,13 @@ async def test_outline_order_validation_has_specific_safe_pydantic_error_type(
 @pytest.mark.asyncio
 async def test_route_profile_and_capability_errors_are_actionable(
     prompt_loader: ReaderReportPromptLoader,
-    routes: dict[str, str],
+    roles: dict[str, str],
     profiles: dict[str, ModelProfile] | None,
     match: str,
 ) -> None:
     gateway = AsyncFakeGateway(
         lambda *_: "{}",
-        store=FakeProfileStore(routes=routes, profiles=profiles),
+        store=FakeProfileStore(roles=roles, profiles=profiles),
     )
 
     with pytest.raises(ModelConfigError, match=match):
@@ -2202,8 +2269,7 @@ async def test_external_config_errors_are_wrapped_without_untrusted_values(
     )
 
     class FailingRouteStore:
-        @property
-        def default_routes(self):
+        def profile_for_role(self, role):
             raise ModelConfigError(hostile)
 
         def by_id(self, profile_id: str):
@@ -2254,11 +2320,10 @@ async def test_all_clients_sanitize_ordinary_profile_lookup_exceptions(
     hostile = r"D:\private\profiles.json api_key_env=SECRET_KEY token=secret"
 
     class FailingStore:
-        @property
-        def default_routes(self):
+        def profile_for_role(self, role):
             if failure_mode == "routes_oserror":
                 raise OSError(hostile)
-            return ROUTE_PROFILE_IDS
+            raise RuntimeError(hostile)
 
         def by_id(self, profile_id: str):
             raise RuntimeError(hostile)
@@ -2595,6 +2660,8 @@ async def test_global_editor_materializes_compact_sentence_edits(
     )
     assert lead_anchor.sentence_content_hash == narrative_sentence_hash(replacement)
     assert len(gateway.calls) == 1
+    assert gateway.calls[0]["recipe_id"] == "report.editor"
+    assert gateway.calls[0]["role"] == ModelRole.THINKING.value
 
 
 @pytest.mark.asyncio

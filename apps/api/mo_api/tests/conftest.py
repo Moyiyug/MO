@@ -150,6 +150,9 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
         def select(self, **kwargs):
             return _FakeProfile()
 
+        def resolve_role(self, role):
+            return _FakeProfile()
+
         async def complete_recipe(self, recipe_id, messages, **kwargs):
             self.recipe_ids.append(recipe_id)
             return await self.complete(None, messages, **kwargs)

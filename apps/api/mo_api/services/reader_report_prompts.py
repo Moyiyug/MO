@@ -24,8 +24,8 @@ PROMPT_NAMES = (
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
-    "grounding": "report_grounding",
-    "pedagogy": "report_pedagogy",
+    "grounding": "report.grounding",
+    "pedagogy": "report.pedagogy",
 }
 
 
@@ -112,7 +112,7 @@ def build_outline_messages(
 ) -> PromptRequest:
     return _request(
         "outline",
-        "report_outline",
+        "report.outline",
         {
             "context": context,
             "artifact_summaries": artifact_summaries,
@@ -132,7 +132,7 @@ def build_outline_repair_messages(
 ) -> PromptRequest:
     return _request(
         "outline_repair",
-        "report_outline",
+        "report.outline",
         {
             "outline": outline,
             "context": context,
@@ -215,7 +215,7 @@ def build_section_messages(
 ) -> PromptRequest:
     return _request(
         "section",
-        "report_section",
+        "report.section",
         {
             "outline": outline,
             "section_evidence_packet": packet,
@@ -236,7 +236,7 @@ def build_section_anchor_repair_messages(
 ) -> PromptRequest:
     return _request(
         "section_anchor_repair",
-        "report_section",
+        "report.section",
         {
             "outline": outline,
             "section_evidence_packet": packet,
@@ -264,6 +264,6 @@ def build_review_messages(
 def build_editor_messages(outline: Any, drafts: Any) -> PromptRequest:
     return _request(
         "editor",
-        "report_editor",
+        "report.editor",
         {"outline": outline, "section_drafts": drafts},
     )

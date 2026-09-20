@@ -17,6 +17,7 @@ from sqlmodel import Session
 from ..config import get_settings
 from ..adapters.model_gateway import gateway as model_gateway_module
 from ..adapters.model_gateway.gateway import ModelGateway
+from ..adapters.model_gateway.recipes import get_recipe
 from ..models.enums import OutputLanguage
 from ..models.reader_report import (
     GlobalEditResult,
@@ -89,20 +90,20 @@ class ReaderReportStageIdentity:
 
 _T = TypeVar("_T")
 _PROMPT_ROUTES = {
-    "outline_candidate": ("outline", "report_outline"),
-    "outline_repair": ("outline_repair", "report_outline"),
-    "section_write": ("section", "report_section"),
-    "section_grounding_regeneration": ("section", "report_section"),
+    "outline_candidate": ("outline", "report.outline"),
+    "outline_repair": ("outline_repair", "report.outline"),
+    "section_write": ("section", "report.section"),
+    "section_grounding_regeneration": ("section", "report.section"),
     "section_post_edit_grounding_regeneration": (
         "section",
-        "report_section",
+        "report.section",
     ),
-    "section_pedagogy_regeneration": ("section", "report_section"),
-    "grounding_review": ("grounding", "report_grounding"),
-    "grounding_review_post_edit": ("grounding", "report_grounding"),
-    "grounding_review_final": ("grounding", "report_grounding"),
-    "pedagogy_review": ("pedagogy", "report_pedagogy"),
-    "constrained_editor": ("editor", "report_editor"),
+    "section_pedagogy_regeneration": ("section", "report.section"),
+    "grounding_review": ("grounding", "report.grounding"),
+    "grounding_review_post_edit": ("grounding", "report.grounding"),
+    "grounding_review_final": ("grounding", "report.grounding"),
+    "pedagogy_review": ("pedagogy", "report.pedagogy"),
+    "constrained_editor": ("editor", "report.editor"),
 }
 _SUPPORTED_OUTLINE_REPAIR_CODES = {
     "RESEARCH_OBJECT_MISMATCH",
@@ -370,21 +371,22 @@ class DefaultReaderReportStages:
                 model_profile_id="deterministic",
                 paid=False,
             )
-        prompt_name, route = _PROMPT_ROUTES[stage_name]
-        profile_id = self._gateway.store.default_routes.get(route)
-        if not profile_id:
+        prompt_name, recipe_id = _PROMPT_ROUTES[stage_name]
+        try:
+            recipe = get_recipe(recipe_id)
+            profile = self._gateway.resolve_role(recipe.role)
+        except Exception:
             raise ReaderReportPipelineError(
                 "Reader-ready report model route is not configured"
-            )
+            ) from None
         # Resolve before ownership is claimed so a configuration error cannot be
         # mistaken for an ambiguous paid call.
-        profile = self._gateway.store.by_id(profile_id)
         if not profile or not profile.capabilities.text or not profile.capabilities.json_mode:
             raise ReaderReportPipelineError(
                 "Reader-ready report model profile lacks required capabilities"
             )
         return ReaderReportStageIdentity(
-            logical_route=route,
+            logical_route=recipe_id,
             prompt_version=self._prompts.load(prompt_name).version,
             model_profile_id=profile.id,
             paid=True,

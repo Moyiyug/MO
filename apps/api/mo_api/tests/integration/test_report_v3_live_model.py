@@ -17,6 +17,7 @@ import pytest
 from sqlmodel import Session, select
 
 from mo_api.adapters.model_gateway.gateway import ModelGateway, get_model_gateway
+from mo_api.adapters.model_gateway.recipes import get_recipe
 from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
@@ -68,11 +69,11 @@ _LIVE_ARTIFACT_DIR = (
     Path(__file__).resolve().parents[5] / ".superpowers" / "sdd" / "live-deepseek"
 )
 _EXPECTED_ROUTES = {
-    "report_outline",
-    "report_section",
-    "report_grounding",
-    "report_pedagogy",
-    "report_editor",
+    "report.outline",
+    "report.section",
+    "report.grounding",
+    "report.pedagogy",
+    "report.editor",
 }
 _TARGET_SECTION = "problem_framing"
 _TARGET_FEEDBACK = (
@@ -106,6 +107,19 @@ class _CountingModelGateway:
     def begin_phase(self, phase: str) -> None:
         self.phase = phase
         self.phase_calls.setdefault(phase, 0)
+
+    def resolve_role(self, role):
+        return self._delegate.resolve_role(role)
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        if self.total_calls >= self.budget:
+            raise _LiveLogicalCallBudgetExceeded("logical call budget exhausted")
+        profile = self.resolve_role(get_recipe(recipe_id).role)
+        route = self.current_route or recipe_id
+        self.calls[(route, profile.id)] += 1
+        self.phase_calls[self.phase] += 1
+        self.phase_routes[(self.phase, route)] += 1
+        return await self._delegate.complete_recipe(recipe_id, messages, **kwargs)
 
     async def complete(self, profile, messages, **kwargs):
         if self.total_calls >= self.budget:
@@ -492,7 +506,8 @@ async def test_live_deepseek_chinese_reader_report_and_targeted_regeneration(eng
         assert asyncio.iscoroutinefunction(gateway._delegate._complete_provider_call)
         assert gateway._delegate.timeout_seconds > 0
         configured_profile_ids = {
-            route: gateway.store.default_routes[route] for route in _EXPECTED_ROUTES
+            recipe_id: gateway.resolve_role(get_recipe(recipe_id).role).id
+            for recipe_id in _EXPECTED_ROUTES
         }
         configured_profiles = {
             route: gateway.store.by_id(profile_id)

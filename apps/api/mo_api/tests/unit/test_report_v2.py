@@ -87,9 +87,11 @@ def _valid_v2_gateway() -> MagicMock:
             return "技术叙述。"
         return "叙述。"
 
+    async def _complete_recipe(recipe_id, messages, **kwargs):
+        return await _complete(None, messages, **kwargs)
+
     gateway = MagicMock()
-    gateway.select.return_value = MagicMock()
-    gateway.complete = AsyncMock(side_effect=_complete)
+    gateway.complete_recipe = AsyncMock(side_effect=_complete_recipe)
     return gateway
 
 
