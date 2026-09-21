@@ -545,7 +545,7 @@
       ],
       "expectations": [
         {
-          "max_chunks": 9,
+          "max_chunks": 10,
           "requires_full": false,
           "selected": [
             "LICENSE",
@@ -556,17 +556,84 @@
             "pyproject.toml",
             "src/copy_a.py",
             "src/main.py",
-            "tests/test_main.py"
+            "tests/test_main.py",
+            "vendor/bundle.min.js"
           ],
           "deferred_reasons": {
-            "src/copy_b.py": "duplicate_text",
-            "vendor/bundle.min.js": "minified_deprioritized"
+            "src/copy_b.py": "duplicate_text"
           }
         },
         {
           "max_chunks": 5000,
           "requires_full": false,
           "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "generated_only_representatives",
+      "phenomenon": "generated or minified file is the only docs, examples, tests, config, or source-dir file",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "docs/generated_api.md",
+        "examples/widget.min.js",
+        "tests/bundle.min.js",
+        "config/generated_settings.toml",
+        "tools/generated_client.py",
+        "data/sample.json"
+      ],
+      "queries": [
+        {
+          "id": "keep_only_generated_zh",
+          "query": "类别里只有生成或压缩文件时仍要留下代表",
+          "lang": "zh",
+          "must_have": [
+            "README.md",
+            "src/main.py",
+            "docs/generated_api.md",
+            "examples/widget.min.js",
+            "tests/bundle.min.js",
+            "config/generated_settings.toml",
+            "tools/generated_client.py"
+          ]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 9,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/generated_settings.toml",
+            "docs/generated_api.md",
+            "examples/widget.min.js",
+            "pyproject.toml",
+            "src/main.py",
+            "tests/bundle.min.js",
+            "tools/generated_client.py"
+          ],
+          "deferred_reasons": {
+            "data/sample.json": "over_budget"
+          }
+        },
+        {
+          "max_chunks": 8,
+          "requires_full": true,
+          "selected_is_all": true
+        },
+        {
+          "max_chunks": 8,
+          "raises": "INDEX_EXPANSION_APPROVAL_REQUIRED",
+          "budget": {
+            "approved_seconds": 1,
+            "seconds_per_chunk": 1,
+            "elapsed_seconds": 0
+          }
         }
       ]
     },

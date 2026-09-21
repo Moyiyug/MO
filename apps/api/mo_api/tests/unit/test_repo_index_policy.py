@@ -23,6 +23,7 @@ _REQUIRED_CASES = {
     "goal_names_paths",
     "directory_goal",
     "repeated_minified",
+    "generated_only_representatives",
     "suppressed_only_source",
     "no_representative",
     "mandatory_over_budget",

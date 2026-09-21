@@ -433,13 +433,13 @@ def _structural_category(path: str) -> str | None:
 
 
 def _coverage_category(path: str, text: str) -> str | None:
+    """Category seat. Generated and minified files still count, at a lower rank."""
+    del text
     if (
         _is_readme(path)
         or _is_license(path)
         or _is_dependency(path)
         or _is_entrypoint(path)
-        or _is_generated(path)
-        or _is_minified(path, text)
     ):
         return None
     return _structural_category(path)
@@ -543,15 +543,18 @@ def _add_source_representatives(
     copies: set[str],
     selected: set[str],
 ) -> None:
+    """One source file per top-level directory. Clean files outrank generated ones."""
     grouped: dict[str, list[str]] = {}
     for path, text in content.items():
         top = _top(path)
-        if top and _usable_source(path, text):
+        if top and _has_source_ext(path):
             grouped.setdefault(top, []).append(path)
     for paths in grouped.values():
-        if any(path in selected for path in paths):
+        clean = [path for path in paths if _usable_source(path, content[path])]
+        pool = clean or paths
+        if any(path in selected for path in pool):
             continue
-        selected.add(min(paths, key=lambda path: _rank(path, content[path], copies)))
+        selected.add(min(pool, key=lambda path: _rank(path, content[path], copies)))
 
 
 def _goal_hits(tokens: tuple[str, ...], path: str, text: str) -> int:
