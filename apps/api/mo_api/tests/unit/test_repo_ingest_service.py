@@ -490,3 +490,119 @@ async def test_static_fallback_skips_the_model_when_selected(ingest_harness) -> 
     labels = dict(row.card_data.get("field_labels") or {})
     assert labels.get("risks") == "pending"
     assert row.card_data.get("risks") == []
+
+
+def _published_labels(h) -> tuple[str, dict]:
+    record = h.current_record()
+    with Session(h.engine) as session:
+        row = session.get(RepoCardTable, record.card_id)
+    assert row is not None
+    return row.id, dict(row.card_data.get("field_labels") or {})
+
+
+@pytest.mark.asyncio
+async def test_card_infer_invokes_retryable_provider_once(monkeypatch) -> None:
+    """A timeout inside repo.card_infer is not resent before needs_review."""
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.adapters.model_gateway.profiles import ProfileStore
+    from mo_api.models.model import (
+        ModelCapability,
+        ModelProfile,
+        ModelProfilesConfig,
+    )
+
+    profile = ModelProfile(
+        id="card-fast",
+        provider="fake",
+        model_name="card-test",
+        api_key_env="MO_CARD_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=True),
+    )
+    store = ProfileStore(
+        ModelProfilesConfig(profiles=[profile]),
+        roles={
+            "fast": "card-fast",
+            "thinking": "card-fast",
+            "vision": "card-fast",
+            "embedding": "card-fast",
+        },
+    )
+    monkeypatch.setenv("MO_CARD_TEST_KEY", "test-key")
+    gateway = ModelGateway(store)
+    gateway.max_retries = 2
+    calls = {"n": 0}
+
+    class Timeout(Exception):
+        """Name matches the gateway's retryable timeout classification."""
+
+    async def acompletion(**_kwargs):
+        calls["n"] += 1
+        raise Timeout("provider timed out")
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        staticmethod(lambda: type("L", (), {"acompletion": staticmethod(acompletion)})()),
+    )
+    digest = _plain_digest()
+    draft = prepare_repo_card("retry-once", digest)
+    with pytest.raises(ModelCallError) as caught:
+        await infer_repo_card(draft, digest, gateway)
+    assert calls["n"] == 1
+    assert caught.value.kind is ModelCallFailureKind.TIMEOUT
+    assert caught.value.code == "MODEL_TIMEOUT"
+
+
+@pytest.mark.asyncio
+async def test_static_then_model_publishes_the_paid_card(ingest_harness) -> None:
+    h = ingest_harness
+    h.static_fallback = True
+    await h.restart_and_resume()
+    assert h.gateway.call_count == 0
+    static_id, static_labels = _published_labels(h)
+    assert static_labels["risks"] == "pending"
+    assert h.published_repo_count() == 1
+
+    h.static_fallback = False
+    await h.restart_and_resume()
+    assert h.gateway.call_count == 1
+    model_id, model_labels = _published_labels(h)
+    assert model_id != static_id
+    assert model_labels["project_type"] == "inference"
+    assert model_labels["entrypoints"] == "inference"
+    assert model_labels["risks"] == "inference"
+    assert h.current_record().card_id == model_id
+    assert h.published_repo_count() == 1
+    assert h.card_count() == 2
+
+    await h.restart_and_resume()
+    assert h.gateway.call_count == 1
+    assert h.current_record().card_id == model_id
+    again_id, again_labels = _published_labels(h)
+    assert again_id == model_id
+    assert again_labels["risks"] == "inference"
+
+
+@pytest.mark.asyncio
+async def test_model_then_static_publishes_the_pending_card(ingest_harness) -> None:
+    h = ingest_harness
+    await h.restart_and_resume()
+    assert h.gateway.call_count == 1
+    model_id, model_labels = _published_labels(h)
+    assert model_labels["risks"] == "inference"
+
+    h.static_fallback = True
+    await h.restart_and_resume()
+    assert h.gateway.call_count == 1
+    static_id, static_labels = _published_labels(h)
+    assert static_id != model_id
+    assert static_labels["risks"] == "pending"
+    assert h.current_record().card_id == static_id
+    assert h.published_repo_count() == 1
+
+    await h.restart_and_resume()
+    assert h.gateway.call_count == 1
+    assert h.current_record().card_id == static_id
+    again_id, again_labels = _published_labels(h)
+    assert again_id == static_id
+    assert again_labels["risks"] == "pending"

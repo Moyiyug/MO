@@ -355,8 +355,9 @@ def card_input_hash(
     recipe_id: str,
     profile_id: str,
     prompt_version: str,
+    static_fallback: bool = False,
 ) -> str:
-    """Hash of digest plus recipe, profile, and prompt. A version change misses."""
+    """Hash of digest, recipe, profile, prompt, and static vs model mode."""
     files = [
         f"{path}:{hashlib.sha256(body.encode('utf-8')).hexdigest()}"
         for path, body in sorted(digest.content.items())
@@ -368,6 +369,7 @@ def card_input_hash(
         "prompt_version": prompt_version,
         "recipe_id": recipe_id,
         "source_uri": canonical_source_uri(digest.source_uri),
+        "static_fallback": bool(static_fallback),
         "summary_sha256": hashlib.sha256(digest.summary.encode("utf-8")).hexdigest(),
         "tree_sha256": hashlib.sha256(digest.tree.encode("utf-8")).hexdigest(),
     }
@@ -604,6 +606,7 @@ async def infer_repo_card(
     raw = await gateway.complete_recipe(
         CARD_RECIPE_ID,
         [{"role": "user", "content": card_prompt(digest)}],
+        retry_ambiguous=False,
     )
     if not isinstance(raw, str):
         raise CardOutputInvalid()

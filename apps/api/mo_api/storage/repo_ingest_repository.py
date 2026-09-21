@@ -39,7 +39,13 @@ from .tables import EvidenceTable, ExecutionLeaseTable, RepoCardTable, TaskTable
 
 _CAS_MERGE_LIMIT = 8
 _STAGE_ANNOTATION_KEYS = frozenset(
-    {"recipe_id", "profile_id", "prompt_version", "request_dispatched"}
+    {
+        "recipe_id",
+        "profile_id",
+        "prompt_version",
+        "request_dispatched",
+        "card_mode",
+    }
 )
 
 T = TypeVar("T")
@@ -442,6 +448,7 @@ class RepoIngestRepository:
         candidate_collection: str,
         publish_output_hash: str,
         card_input_hash: str,
+        card_mode: str,
         before_commit: Callable[[Session], None] | None = None,
     ) -> RepoCard:
         """Insert evidence and the card, then set card_id and published_collection.
@@ -455,6 +462,7 @@ class RepoIngestRepository:
         candidate_name = _safe_text(candidate_collection)
         output_hash = _safe_text(publish_output_hash)
         input_hash = _safe_text(card_input_hash)
+        mode = _safe_text(card_mode)
         card_id = _safe_text(card.id)
         for _ in range(_CAS_MERGE_LIMIT):
             with Session(self.engine) as session:
@@ -471,6 +479,7 @@ class RepoIngestRepository:
                         candidate_collection=candidate_name,
                         publish_output_hash=output_hash,
                         card_input_hash=input_hash,
+                        card_mode=mode,
                     )
                 except _RevisionMoved:
                     continue
@@ -615,6 +624,7 @@ class RepoIngestRepository:
         candidate_collection: str,
         publish_output_hash: str,
         card_input_hash: str,
+        card_mode: str,
     ) -> tuple[RepoCard, bool]:
         row = session.get(RepoIngestRecordTable, record_id)
         if row is None:
@@ -627,6 +637,7 @@ class RepoIngestRepository:
             row.card_id
             and row.published_collection
             and publish_stage.get("input_hash") == card_input_hash
+            and publish_stage.get("card_mode") == card_mode
         ):
             existing = session.get(RepoCardTable, row.card_id)
             if existing is None:
@@ -656,6 +667,8 @@ class RepoIngestRepository:
             now_text,
             "$.publish.input_hash",
             card_input_hash,
+            "$.publish.card_mode",
+            card_mode,
         ]
         statement = (
             update(RepoIngestRecordTable)

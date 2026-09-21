@@ -170,6 +170,7 @@ class RepoIngestService:
             candidate_collection=candidate.collection_name,
             publish_output_hash=candidate.chunk_manifest_hash,
             card_input_hash=self._input_hash,
+            card_mode=self._card_mode(draft),
             before_commit=before_commit,
         )
 
@@ -180,6 +181,7 @@ class RepoIngestService:
             recipe_id=identity.recipe_id,
             profile_id=identity.profile_id,
             prompt_version=identity.prompt_version,
+            static_fallback=self.static_fallback,
         )
         record = self.repo.get_or_create(
             self.task_id,
@@ -300,6 +302,7 @@ class RepoIngestService:
             and stage.get("recipe_id") == identity.recipe_id
             and stage.get("profile_id") == identity.profile_id
             and stage.get("prompt_version") == identity.prompt_version
+            and stage.get("card_mode") == self._card_mode()
             and str(stage.get("request_dispatched")) != "1"
             and isinstance(record.attempt_id, str)
             and bool(record.attempt_id)
@@ -319,6 +322,7 @@ class RepoIngestService:
                 "recipe_id": identity.recipe_id,
                 "profile_id": identity.profile_id,
                 "prompt_version": identity.prompt_version,
+                "card_mode": self._card_mode(),
                 "request_dispatched": "0",
             },
         )
@@ -363,6 +367,8 @@ class RepoIngestService:
         if stage.get("profile_id") != identity.profile_id:
             return False
         if stage.get("prompt_version") != identity.prompt_version:
+            return False
+        if stage.get("card_mode") != self._card_mode():
             return False
         if not isinstance(output, dict):
             return False
@@ -500,6 +506,14 @@ class RepoIngestService:
         data.setdefault("task_id", row.task_id)
         data.setdefault("repo_url", row.repo_url)
         return RepoCard.model_validate(data)
+
+    def _card_mode(self, draft: RepoCardDraft | None = None) -> str:
+        """Static and model runs must not share a publish identity."""
+        if draft is not None:
+            output = draft.card_output or {}
+            if (output.get("static_fallback") is True) != self.static_fallback:
+                raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+        return "static" if self.static_fallback else "model"
 
     @staticmethod
     def _card_stage(record: RepoIngestRecord) -> dict:
