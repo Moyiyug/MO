@@ -174,6 +174,35 @@ class RepoIngestService:
         except _CardBoundary:
             return None
 
+    async def ingest_snapshot(
+        self,
+        attempt_dir,
+        settings_snapshot: dict,
+        deadline: float,
+        *,
+        snapshot_base,
+        client=None,
+    ) -> str:
+        """Isolated ingest boundary. Does not claim the card stage or call a model."""
+        from ..adapters.repo_ingest.worker_client import (
+            ISOLATED_WORKER_ENABLED,
+            RepoIngestWorkerClient,
+            RepoIngestWorkerError,
+        )
+
+        if client is None and not ISOLATED_WORKER_ENABLED:
+            raise RepoIngestWorkerError("WORKER_DISABLED")
+        active = client or RepoIngestWorkerClient(
+            task_id=self.task_id,
+            snapshot_base=snapshot_base,
+        )
+        return await active.ingest(
+            self.source_uri,
+            attempt_dir,
+            settings_snapshot,
+            deadline,
+        )
+
     def select_index(self, goal: str | None = None, **kwargs) -> IndexSelection:
         """Index view only. The stored digest and the card still see every path."""
         chosen = self.goal if goal is None else goal

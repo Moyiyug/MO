@@ -16,6 +16,32 @@ from .base import RepoIngestAdapter
 class RepoIngestError(Exception):
     """仓库摄取失败（脱敏消息）。"""
 
+    code = "INGEST_FAILED"
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        if code is not None:
+            self.code = code
+        super().__init__(message or self.code)
+
+
+class RepoIngestTimeout(RepoIngestError):
+    """网络或 clone 超时。受控失败，不降级为 raw README。"""
+
+    code = "INGEST_TIMEOUT"
+
+
+class RepoIngestSizeLimit(RepoIngestError):
+    """成功取回内容后超过 MO 体积上限。不再发起一次完整 clone。"""
+
+    code = "INGEST_SIZE_LIMIT"
+
+
+class RepoIngestWorkerError(RepoIngestError):
+    """父进程可见的 worker 失败。消息只有安全代码，不含 stderr 或路径。"""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code, code=code)
+
 
 def _normalize_glob_pattern(pattern: str) -> str:
     """将 `.md` 规范为 `*.md`，避免白名单误配导致摄取为空。"""
@@ -121,7 +147,14 @@ def _sanitize_error(message: str, token: str | None = None) -> str:
     return text[:500]
 
 
+def _is_timeout_message(message: str) -> bool:
+    lower = (message or "").lower()
+    return any(marker in lower for marker in ("timed out", "timeout"))
+
+
 def _should_retry_lightweight(message: str) -> bool:
+    # gitingest 公共 API 只有 ingest / ingest_async，不能拆开 clone 与读文件。
+    # 超时保留这一次 lightweight 重试，不改走 raw README；不承诺因此省下 60 秒。
     lower = (message or "").lower()
     return any(
         marker in lower
@@ -218,17 +251,38 @@ async def _raw_github_fallback_digest(
     return None
 
 
+def _isolated_worker_enabled() -> bool:
+    from .worker_client import isolated_worker_enabled
+
+    return isolated_worker_enabled()
+
+
 class GitingestAdapter(RepoIngestAdapter):
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        max_bytes: int | None = None,
+        exclude_patterns: str | None = None,
+        include_patterns: str | None = None,
+    ) -> None:
         settings = get_settings()
-        self._max_bytes = settings.repo_ingest_max_bytes
-        patterns = settings.repo_ingest_exclude_patterns
+        self._max_bytes = (
+            settings.repo_ingest_max_bytes if max_bytes is None else max_bytes
+        )
+        patterns = (
+            settings.repo_ingest_exclude_patterns
+            if exclude_patterns is None
+            else exclude_patterns
+        )
         self._exclude_patterns = [
             _normalize_glob_pattern(p)
             for p in patterns.split(",")
             if p.strip()
         ]
-        include_raw = getattr(settings, "repo_ingest_include_patterns", "")
+        if include_patterns is None:
+            include_raw = getattr(settings, "repo_ingest_include_patterns", "")
+        else:
+            include_raw = include_patterns
         self._include_patterns = (
             [
                 _normalize_glob_pattern(p)
@@ -242,7 +296,73 @@ class GitingestAdapter(RepoIngestAdapter):
             _normalize_glob_pattern(p) for p in _LIGHTWEIGHT_INCLUDE_PATTERNS
         ]
 
-    async def ingest(self, repo_url: str, *, token: str | None = None) -> RepoDigest:
+    async def ingest(
+        self,
+        repo_url: str,
+        *,
+        token: str | None = None,
+        attempt_dir: str | None = None,
+        settings_snapshot: dict | None = None,
+        deadline: float | None = None,
+        task_id: str | None = None,
+        snapshot_base: str | None = None,
+        worker_client: object | None = None,
+    ) -> RepoDigest:
+        # 显式 worker 或开关打开时走子进程。默认开关关闭，节点仍走进程内路径。
+        # 进程内路径会改子进程才该碰的 Git 环境；不要把这段丢进父进程线程池。
+        if worker_client is not None or _isolated_worker_enabled():
+            return await self._ingest_via_worker(
+                repo_url,
+                token=token,
+                attempt_dir=attempt_dir,
+                settings_snapshot=settings_snapshot,
+                deadline=deadline,
+                task_id=task_id,
+                snapshot_base=snapshot_base,
+                worker_client=worker_client,
+            )
+        return await self._ingest_in_process(repo_url, token=token)
+
+    async def _ingest_via_worker(
+        self,
+        repo_url: str,
+        *,
+        token: str | None,
+        attempt_dir: str | None,
+        settings_snapshot: dict | None,
+        deadline: float | None,
+        task_id: str | None,
+        snapshot_base: str | None,
+        worker_client: object | None,
+    ) -> RepoDigest:
+        from ...storage.repo_snapshot_store import RepoSnapshotStore
+        from .worker_client import RepoIngestWorkerClient
+
+        if (
+            attempt_dir is None
+            or settings_snapshot is None
+            or deadline is None
+            or not task_id
+            or snapshot_base is None
+            or (worker_client is None and not _isolated_worker_enabled())
+        ):
+            raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
+        client = worker_client or RepoIngestWorkerClient(
+            task_id=task_id,
+            snapshot_base=snapshot_base,
+        )
+        ref = await client.ingest(
+            repo_url,
+            attempt_dir,
+            settings_snapshot,
+            deadline,
+            token=token,
+        )
+        return RepoSnapshotStore(snapshot_base).load(task_id, ref)
+
+    async def _ingest_in_process(
+        self, repo_url: str, token: str | None = None
+    ) -> RepoDigest:
         # 读取 GITHUB_TOKEN（参数优先，其次 env）
         effective_token = token
         if effective_token is None:
@@ -342,10 +462,12 @@ class GitingestAdapter(RepoIngestAdapter):
                         )
                         if fallback is not None:
                             return fallback
-                    raise RepoIngestError(
-                        retry_message
-                    ) from retry_exc
+                    if _is_timeout_message(retry_message):
+                        raise RepoIngestTimeout(retry_message) from retry_exc
+                    raise RepoIngestError(retry_message) from retry_exc
             else:
+                if _is_timeout_message(message):
+                    raise RepoIngestTimeout(message) from exc
                 raise RepoIngestError(message) from exc
         finally:
             # 恢复环境变量
@@ -380,6 +502,7 @@ class GitingestAdapter(RepoIngestAdapter):
             len(v.encode("utf-8", errors="ignore")) for v in content.values()
         )
         if total_size > self._max_bytes:
+            # 内容已经取回。只再跑一次更窄的 lightweight，不再完整 clone。
             if set(self._include_patterns) != set(self._lightweight_include_patterns):
                 try:
                     summary, tree, raw_content = await _run_ingest(
@@ -399,7 +522,7 @@ class GitingestAdapter(RepoIngestAdapter):
                         _format_ingest_error(exc, effective_token)
                     ) from exc
             if total_size > self._max_bytes:
-                raise RepoIngestError(
+                raise RepoIngestSizeLimit(
                     f"repository content exceeds max size ({self._max_bytes} bytes)"
                 )
 
