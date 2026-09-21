@@ -116,5 +116,787 @@
         "must_have": ["examples/quickstart.py"]
       }
     ]
-  }
+  },
+  "index_policy_cases": [
+    {
+      "id": "entrypoint_install",
+      "phenomenon": "baseline entry, install manifests, huge generated JSON, rare extension",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "requirements.txt",
+        "package.json",
+        "src/main.py",
+        "src/app.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml",
+        "data/sample.json",
+        "shaders/effect.wgsl",
+        "generated/catalog.json"
+      ],
+      "chunks": {"generated/catalog.json": 40},
+      "queries": [
+        {
+          "id": "install_zh",
+          "query": "如何安装？",
+          "lang": "zh",
+          "must_have": ["README.md", "pyproject.toml", "requirements.txt"]
+        },
+        {
+          "id": "entry_zh",
+          "query": "程序入口在哪？",
+          "lang": "zh",
+          "must_have": ["src/main.py"]
+        },
+        {
+          "id": "license_en",
+          "query": "What license applies?",
+          "lang": "en",
+          "must_have": ["LICENSE"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 5000,
+          "requires_full": false,
+          "selected_is_all": true
+        },
+        {
+          "max_chunks": 11,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/settings.toml",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "package.json",
+            "pyproject.toml",
+            "requirements.txt",
+            "src/app.py",
+            "src/main.py",
+            "tests/test_main.py"
+          ],
+          "deferred_reasons": {
+            "data/sample.json": "over_budget",
+            "generated/catalog.json": "generated_deprioritized",
+            "shaders/effect.wgsl": "over_budget",
+            "src/util.py": "over_budget"
+          }
+        }
+      ]
+    },
+    {
+      "id": "same_name_readmes",
+      "phenomenon": "same-name READMEs in different directories",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "docs/README.md",
+        "notes/cli/README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml",
+        "generated/dump.json",
+        "data/sample.json"
+      ],
+      "queries": [
+        {
+          "id": "readmes_zh",
+          "query": "每个同名 README 都要留下",
+          "lang": "zh",
+          "must_have": ["README.md", "docs/README.md", "notes/cli/README.md"]
+        },
+        {
+          "id": "install_en",
+          "query": "Where are the install manifests?",
+          "lang": "en",
+          "must_have": ["README.md", "pyproject.toml"]
+        }
+      ],
+      "summary": {
+        "selected_by_category": {
+          "readme": 3,
+          "license": 1,
+          "dependency": 1,
+          "entrypoint": 1,
+          "core": 1,
+          "docs": 1,
+          "examples": 1,
+          "tests": 1,
+          "config": 1
+        },
+        "deferred_by_reason": {
+          "over_budget": 1,
+          "generated_deprioritized": 1
+        }
+      },
+      "expectations": [
+        {
+          "max_chunks": 11,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/settings.toml",
+            "docs/README.md",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "notes/cli/README.md",
+            "pyproject.toml",
+            "src/main.py",
+            "src/util.py",
+            "tests/test_main.py"
+          ],
+          "deferred_reasons": {
+            "data/sample.json": "over_budget",
+            "generated/dump.json": "generated_deprioritized"
+          }
+        }
+      ]
+    },
+    {
+      "id": "no_readme",
+      "phenomenon": "repository with no README",
+      "goal": "检查入口与安装方式",
+      "absent": ["README.md"],
+      "paths": [
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml",
+        "data/sample.json"
+      ],
+      "queries": [
+        {
+          "id": "entry_en",
+          "query": "What is the entrypoint without a README?",
+          "lang": "en",
+          "must_have": ["src/main.py", "pyproject.toml", "LICENSE"]
+        },
+        {
+          "id": "docs_zh",
+          "query": "文档和测试在哪？",
+          "lang": "zh",
+          "must_have": ["docs/guide.md", "tests/test_main.py"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 5000,
+          "requires_full": false,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "multilang",
+      "phenomenon": "multi-language project",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "go.mod",
+        "Cargo.toml",
+        "src/main.py",
+        "cmd/tool/main.go",
+        "rust/src/main.rs",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml"
+      ],
+      "queries": [
+        {
+          "id": "entries_en",
+          "query": "Python Go and Rust entrypoints",
+          "lang": "en",
+          "must_have": ["src/main.py", "cmd/tool/main.go", "rust/src/main.rs"]
+        },
+        {
+          "id": "manifests_zh",
+          "query": "三种语言的依赖清单",
+          "lang": "zh",
+          "must_have": ["pyproject.toml", "go.mod", "Cargo.toml"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 5000,
+          "requires_full": false,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "deep_source_and_rare",
+      "phenomenon": "deep source plus a rare extension",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "lib/engine.py",
+        "src/pkg/internal/engine/parser.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml",
+        "shaders/effect.wgsl"
+      ],
+      "queries": [
+        {
+          "id": "deep_en",
+          "query": "Where is the deep parser implemented?",
+          "lang": "en",
+          "must_have": ["src/pkg/internal/engine/parser.py", "lib/engine.py"]
+        },
+        {
+          "id": "rare_zh",
+          "query": "罕见着色器不是必需入口",
+          "lang": "zh",
+          "must_have": ["README.md", "docs/guide.md"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 9,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/settings.toml",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "lib/engine.py",
+            "pyproject.toml",
+            "src/pkg/internal/engine/parser.py",
+            "tests/test_main.py"
+          ],
+          "deferred_reasons": {
+            "shaders/effect.wgsl": "over_budget"
+          }
+        }
+      ]
+    },
+    {
+      "id": "goal_names_paths",
+      "phenomenon": "goal names tests, data, config, and a generated file",
+      "goal": "核对 tests/test_named.py、data/measurements.csv 与 config/app.toml，包含 generated/schema.json",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "tests/test_named.py",
+        "data/measurements.csv",
+        "config/app.toml",
+        "generated/schema.json",
+        "generated/catalog.json"
+      ],
+      "queries": [
+        {
+          "id": "named_zh",
+          "query": "点名的测试数据和配置",
+          "lang": "zh",
+          "must_have": [
+            "tests/test_named.py",
+            "data/measurements.csv",
+            "config/app.toml",
+            "generated/schema.json"
+          ]
+        },
+        {
+          "id": "entry_en",
+          "query": "Keep the entrypoint too",
+          "lang": "en",
+          "must_have": ["src/main.py", "README.md"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 11,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/app.toml",
+            "data/measurements.csv",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "generated/schema.json",
+            "pyproject.toml",
+            "src/main.py",
+            "src/util.py",
+            "tests/test_named.py"
+          ],
+          "deferred_reasons": {
+            "generated/catalog.json": "generated_deprioritized",
+            "tests/test_main.py": "over_budget"
+          }
+        }
+      ]
+    },
+    {
+      "id": "directory_goal",
+      "phenomenon": "goal names the tests, data, and config directories",
+      "goal": "请覆盖 tests/ data/ config/",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_a.py",
+        "tests/test_b.py",
+        "data/one.csv",
+        "data/two.json",
+        "config/app.toml",
+        "config/extra.yaml",
+        "generated/catalog.json"
+      ],
+      "queries": [
+        {
+          "id": "dirs_zh",
+          "query": "tests data config 目录里的文件",
+          "lang": "zh",
+          "must_have": [
+            "tests/test_a.py",
+            "tests/test_b.py",
+            "data/one.csv",
+            "data/two.json",
+            "config/app.toml",
+            "config/extra.yaml"
+          ]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 13,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/app.toml",
+            "config/extra.yaml",
+            "data/one.csv",
+            "data/two.json",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "pyproject.toml",
+            "src/main.py",
+            "src/util.py",
+            "tests/test_a.py",
+            "tests/test_b.py"
+          ],
+          "deferred_reasons": {
+            "generated/catalog.json": "generated_deprioritized"
+          }
+        }
+      ]
+    },
+    {
+      "id": "repeated_minified",
+      "phenomenon": "repeated text and minified bundle, lowered not banned",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/copy_a.py",
+        "src/copy_b.py",
+        "vendor/bundle.min.js",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml"
+      ],
+      "shared_text": [["src/copy_a.py", "src/copy_b.py"]],
+      "queries": [
+        {
+          "id": "canonical_copy_en",
+          "query": "Keep one copy of the repeated module",
+          "lang": "en",
+          "must_have": ["src/copy_a.py", "src/main.py", "README.md"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 9,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/settings.toml",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "pyproject.toml",
+            "src/copy_a.py",
+            "src/main.py",
+            "tests/test_main.py"
+          ],
+          "deferred_reasons": {
+            "src/copy_b.py": "duplicate_text",
+            "vendor/bundle.min.js": "minified_deprioritized"
+          }
+        },
+        {
+          "max_chunks": 5000,
+          "requires_full": false,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "suppressed_only_source",
+      "phenomenon": "the only source file is minified, so no clean representative",
+      "goal": "检查入口与安装方式",
+      "paths": ["README.md", "LICENSE", "vendor/bundle.min.js"],
+      "queries": [
+        {
+          "id": "keep_bundle_zh",
+          "query": "唯一实现是压缩文件时不裁掉",
+          "lang": "zh",
+          "must_have": ["README.md", "LICENSE", "vendor/bundle.min.js"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 2,
+          "requires_full": true,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "no_representative",
+      "phenomenon": "conventional source root without a recognizable source file",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/deep/effect.wgsl"
+      ],
+      "queries": [
+        {
+          "id": "keep_manifests_zh",
+          "query": "无法判别源码代表时保留全部材料",
+          "lang": "zh",
+          "must_have": ["README.md", "LICENSE", "pyproject.toml", "src/deep/effect.wgsl"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 5000,
+          "requires_full": true,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "mandatory_over_budget",
+      "phenomenon": "mandatory layer already exceeds the soft chunk budget",
+      "goal": "检查入口与安装方式",
+      "paths": ["README.md", "LICENSE", "notes/extra.md"],
+      "chunks": {"README.md": 8},
+      "queries": [
+        {
+          "id": "readme_kept_en",
+          "query": "Do not truncate the README",
+          "lang": "en",
+          "must_have": ["README.md", "LICENSE"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 3,
+          "requires_full": true,
+          "selected_is_all": true
+        },
+        {
+          "max_chunks": 3,
+          "requires_full": true,
+          "selected_is_all": true,
+          "budget": {
+            "approved_seconds": 10,
+            "seconds_per_chunk": 1,
+            "elapsed_seconds": 0
+          }
+        },
+        {
+          "max_chunks": 3,
+          "raises": "INDEX_EXPANSION_APPROVAL_REQUIRED",
+          "budget": {
+            "approved_seconds": 1,
+            "seconds_per_chunk": 1,
+            "elapsed_seconds": 0
+          }
+        },
+        {
+          "max_chunks": 3,
+          "raises": "INDEX_EXPANSION_APPROVAL_REQUIRED",
+          "budget": {
+            "approved_seconds": 10,
+            "seconds_per_chunk": 1,
+            "elapsed_seconds": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "unrecognized_goal",
+      "phenomenon": "goal cannot be recognized",
+      "goal": "???",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml"
+      ],
+      "queries": [
+        {
+          "id": "all_kept_zh",
+          "query": "目标无法识别时不裁材料",
+          "lang": "zh",
+          "must_have": ["README.md", "src/main.py", "tests/test_main.py"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 5000,
+          "requires_full": true,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "unrecognized_layout",
+      "phenomenon": "layout cannot be recognized",
+      "goal": "检查入口与安装方式",
+      "paths": ["blobs/a.xyz", "blobs/b.qqq"],
+      "queries": [
+        {
+          "id": "blobs_en",
+          "query": "Unknown layout stays complete",
+          "lang": "en",
+          "must_have": ["blobs/a.xyz", "blobs/b.qqq"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 5000,
+          "requires_full": true,
+          "selected_is_all": true
+        }
+      ]
+    },
+    {
+      "id": "goal_word_rank",
+      "phenomenon": "layer 3 prefers goal-word hits",
+      "goal": "explain specialtoken handling",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml",
+        "notes/other.md",
+        "notes/specialtoken.md"
+      ],
+      "queries": [
+        {
+          "id": "token_en",
+          "query": "specialtoken",
+          "lang": "en",
+          "must_have": ["notes/specialtoken.md", "src/main.py"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 10,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/settings.toml",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "notes/specialtoken.md",
+            "pyproject.toml",
+            "src/main.py",
+            "src/util.py",
+            "tests/test_main.py"
+          ],
+          "deferred_reasons": {
+            "notes/other.md": "over_budget"
+          }
+        }
+      ]
+    },
+    {
+      "id": "directory_coverage",
+      "phenomenon": "layer 3 prefers an uncovered directory",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/a_core.py",
+        "src/z_extra.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml",
+        "data/aaa.json"
+      ],
+      "queries": [
+        {
+          "id": "data_dir_en",
+          "query": "Cover the data directory before another src file",
+          "lang": "en",
+          "must_have": ["data/aaa.json", "src/a_core.py", "src/main.py"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 10,
+          "requires_full": false,
+          "selected": [
+            "LICENSE",
+            "README.md",
+            "config/settings.toml",
+            "data/aaa.json",
+            "docs/guide.md",
+            "examples/quickstart.py",
+            "pyproject.toml",
+            "src/a_core.py",
+            "src/main.py",
+            "tests/test_main.py"
+          ],
+          "deferred_reasons": {
+            "src/z_extra.py": "over_budget"
+          }
+        }
+      ]
+    },
+    {
+      "id": "explicit_full",
+      "phenomenon": "full policy keeps every path",
+      "goal": "检查入口与安装方式",
+      "policy": "full",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "data/sample.json"
+      ],
+      "queries": [
+        {
+          "id": "full_zh",
+          "query": "全量策略不看软预算",
+          "lang": "zh",
+          "must_have": ["README.md", "data/sample.json", "src/util.py"]
+        }
+      ],
+      "expectations": [
+        {
+          "max_chunks": 1,
+          "policy": "full",
+          "requires_full": false,
+          "selected_is_all": true,
+          "budget": {
+            "approved_seconds": 0,
+            "seconds_per_chunk": 1,
+            "elapsed_seconds": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "soft_budgets",
+      "phenomenon": "compare soft budgets 2000, 5000, and full",
+      "goal": "检查入口与安装方式",
+      "paths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml"
+      ],
+      "filler": {"directory": "pad", "count": 3000, "prefix": "f_", "ext": ".txt"},
+      "must_select": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/main.py",
+        "src/util.py",
+        "docs/guide.md",
+        "examples/quickstart.py",
+        "tests/test_main.py",
+        "config/settings.toml"
+      ],
+      "queries": [
+        {
+          "id": "install_en",
+          "query": "How is it installed?",
+          "lang": "en",
+          "must_have": ["README.md", "pyproject.toml"]
+        },
+        {
+          "id": "entry_zh",
+          "query": "入口、测试和配置",
+          "lang": "zh",
+          "must_have": ["src/main.py", "tests/test_main.py", "config/settings.toml"]
+        },
+        {
+          "id": "examples_en",
+          "query": "Is there an example?",
+          "lang": "en",
+          "must_have": ["examples/quickstart.py", "docs/guide.md"]
+        }
+      ],
+      "expectations": []
+    }
+  ]
 }

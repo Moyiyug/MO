@@ -1,0 +1,603 @@
+"""Deterministic tiered index selection (F-004/F-005/F-020).
+
+Pure: no network, model, or database. A file is kept whole or deferred.
+Generated, minified, and repeated text only sort later. Goal-named paths
+and the mandatory layer are not dropped to fit the soft chunk budget.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+
+from ..models.repo import RepoDigest
+from ..models.repo_ingest import IndexSelection
+from ..storage.repo_chunking import chunk_text
+
+INDEX_POLICY_VERSION = "index-policy-v1"
+
+_README = re.compile(r"^readme(\.[^.]+)?$", re.IGNORECASE)
+_LICENSE = re.compile(
+    r"^(license|licence|copying|unlicense)(\.[^.]+)?$",
+    re.IGNORECASE,
+)
+_GOAL_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}|[\u4e00-\u9fff]{2,}")
+_GOAL_LETTER = re.compile(r"[A-Za-z\u4e00-\u9fff]")
+
+_DEPENDENCY_BASENAMES = frozenset(
+    {
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "requirements.txt",
+        "pipfile",
+        "pipfile.lock",
+        "poetry.lock",
+        "uv.lock",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "go.mod",
+        "go.sum",
+        "cargo.toml",
+        "cargo.lock",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "gemfile",
+        "gemfile.lock",
+        "composer.json",
+        "composer.lock",
+        "environment.yml",
+        "environment.yaml",
+        "dockerfile",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+    }
+)
+_ROOT_ENTRIES = frozenset(
+    {
+        "main.py",
+        "app.py",
+        "cli.py",
+        "manage.py",
+        "wsgi.py",
+        "asgi.py",
+        "__main__.py",
+        "main.go",
+        "main.rs",
+        "lib.rs",
+        "main.java",
+        "main.ts",
+        "main.js",
+        "index.ts",
+        "index.js",
+        "program.cs",
+    }
+)
+_NESTED_ENTRY_SUFFIXES = (
+    "/main.py",
+    "/cli.py",
+    "/__main__.py",
+    "/main.go",
+    "/main.rs",
+    "/lib.rs",
+    "/main.java",
+    "/main.ts",
+    "/main.js",
+    "/index.ts",
+    "/index.js",
+    "/program.cs",
+)
+_SOURCE_EXTS = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".go",
+        ".rs",
+        ".java",
+        ".kt",
+        ".kts",
+        ".c",
+        ".h",
+        ".cc",
+        ".cpp",
+        ".hpp",
+        ".cs",
+        ".rb",
+        ".php",
+        ".swift",
+        ".scala",
+        ".lua",
+        ".sh",
+        ".sql",
+        ".vue",
+        ".svelte",
+    }
+)
+_DOC_EXTS = frozenset({".md", ".rst", ".adoc", ".txt"})
+_CONFIG_EXTS = frozenset({".toml", ".yaml", ".yml", ".ini", ".cfg", ".conf"})
+_TEST_SEGMENTS = frozenset({"test", "tests", "spec", "specs", "__tests__"})
+_EXAMPLE_SEGMENTS = frozenset(
+    {"example", "examples", "sample", "samples", "demo", "demos"}
+)
+_DOC_SEGMENTS = frozenset({"doc", "docs", "documentation"})
+_CONFIG_SEGMENTS = frozenset({"config", "configs", "configuration", ".github"})
+_SOURCE_ROOTS = frozenset(
+    {
+        "src",
+        "lib",
+        "app",
+        "pkg",
+        "internal",
+        "cmd",
+        "core",
+        "packages",
+        "source",
+    }
+)
+_GENERATED_SEGMENTS = frozenset(
+    {
+        "generated",
+        "gen",
+        "dist",
+        "build",
+        "vendor",
+        "node_modules",
+        ".next",
+        "target",
+        "__pycache__",
+    }
+)
+_COVERAGE = ("core", "docs", "examples", "tests", "config")
+
+
+class IndexExpansionApprovalRequired(RuntimeError):
+    """Full indexing would pass the approved time budget. T8 interrupts on this code."""
+
+    def __init__(self) -> None:
+        self.code = "INDEX_EXPANSION_APPROVAL_REQUIRED"
+        super().__init__(self.code)
+
+
+def select_index_content(
+    digest: RepoDigest,
+    goal: str,
+    max_chunks: int,
+    policy: str,
+    *,
+    approved_seconds: float | None = None,
+    seconds_per_chunk: float | None = None,
+    elapsed_seconds: float = 0.0,
+) -> IndexSelection:
+    """Choose index paths. ``selected`` and ``deferred`` partition ``digest.content``."""
+    content = dict(digest.content)
+    if policy == "full":
+        return _full_selection(content, requires_full=False)
+    if policy != "tiered" or not _budget_is_int(max_chunks):
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+    if not _goal_recognized(goal) or not _layout_recognized(content):
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+    if _source_root_without_representative(content) or _suppressed_source_only(content):
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+
+    copies = _duplicate_copies(content)
+    selected = _mandatory_paths(content, goal)
+    _add_coverage(content, copies, selected)
+    _add_source_representatives(content, copies, selected)
+    used = _chunk_sum(content, selected)
+    if used > max_chunks:
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+    _fill_remaining(content, goal, copies, selected, max_chunks - used)
+    return _selection(content, copies, selected, requires_full=False)
+
+
+def summarize_selection(digest: RepoDigest, selection: IndexSelection) -> dict[str, object]:
+    """Category counts and deferral reasons. Does not choose a different set."""
+    selected_counts: dict[str, int] = {}
+    for path in selection.selected_paths:
+        label = _summary_label(path, digest.content.get(path, ""))
+        selected_counts[label] = selected_counts.get(label, 0) + 1
+    deferred_counts: dict[str, int] = {}
+    for reason in selection.reasons.values():
+        deferred_counts[reason] = deferred_counts.get(reason, 0) + 1
+    return {
+        "selected_files": len(selection.selected_paths),
+        "deferred_files": len(selection.deferred_paths),
+        "estimated_chunks": selection.estimated_chunks,
+        "selected_chars": sum(
+            len(digest.content.get(path, "")) for path in selection.selected_paths
+        ),
+        "requires_full": selection.requires_full,
+        "selected_by_category": selected_counts,
+        "deferred_by_reason": deferred_counts,
+    }
+
+
+def _budget_is_int(max_chunks: object) -> bool:
+    return type(max_chunks) is int and max_chunks >= 1
+
+
+def _full_selection(content: dict[str, str], *, requires_full: bool) -> IndexSelection:
+    paths = tuple(sorted(content))
+    return IndexSelection(
+        paths,
+        (),
+        {},
+        _chunk_sum(content, paths),
+        requires_full,
+    )
+
+
+def _expand(
+    content: dict[str, str],
+    approved_seconds: float | None,
+    seconds_per_chunk: float | None,
+    elapsed_seconds: float,
+) -> IndexSelection:
+    estimated = _chunk_sum(content, content)
+    if approved_seconds is not None:
+        if seconds_per_chunk is None:
+            raise IndexExpansionApprovalRequired()
+        remaining = float(approved_seconds) - float(elapsed_seconds)
+        if estimated * float(seconds_per_chunk) > remaining:
+            raise IndexExpansionApprovalRequired()
+    return _full_selection(content, requires_full=True)
+
+
+def _selection(
+    content: dict[str, str],
+    copies: set[str],
+    selected: set[str],
+    *,
+    requires_full: bool,
+) -> IndexSelection:
+    selected_paths = tuple(sorted(selected))
+    deferred_paths = tuple(sorted(set(content) - selected))
+    reasons = {
+        path: _defer_reason(path, content[path], copies) for path in deferred_paths
+    }
+    return IndexSelection(
+        selected_paths,
+        deferred_paths,
+        reasons,
+        _chunk_sum(content, selected_paths),
+        requires_full,
+    )
+
+
+def _chunk_sum(content: dict[str, str], paths) -> int:
+    return sum(len(chunk_text(content[path])) for path in paths)
+
+
+def _normal(path: str) -> str:
+    return path.replace("\\", "/")
+
+
+def _parts(path: str) -> list[str]:
+    return [part for part in _normal(path).split("/") if part]
+
+
+def _base(path: str) -> str:
+    parts = _parts(path)
+    return parts[-1] if parts else ""
+
+
+def _top(path: str) -> str:
+    parts = _parts(path)
+    return parts[0] if len(parts) > 1 else ""
+
+
+def _ext(path: str) -> str:
+    base = _base(path).lower()
+    if "." not in base:
+        return ""
+    return "." + base.rsplit(".", 1)[1]
+
+
+def _is_readme(path: str) -> bool:
+    return _README.fullmatch(_base(path)) is not None
+
+
+def _is_license(path: str) -> bool:
+    return _LICENSE.fullmatch(_base(path)) is not None
+
+
+def _is_dependency(path: str) -> bool:
+    base = _base(path).lower()
+    if base in _DEPENDENCY_BASENAMES:
+        return True
+    if base.startswith("requirements") and base.endswith(".txt"):
+        return True
+    if base == "dockerfile" or base.startswith("dockerfile."):
+        return True
+    if base.startswith("docker-compose.") and base.endswith((".yml", ".yaml")):
+        return True
+    return False
+
+
+def _is_entrypoint(path: str) -> bool:
+    normal = _normal(path).lower()
+    base = normal.rsplit("/", 1)[-1]
+    if base == "__init__.py" and "test" not in normal:
+        return True
+    if "/" not in normal and base in _ROOT_ENTRIES:
+        return True
+    return any(normal.endswith(suffix) for suffix in _NESTED_ENTRY_SUFFIXES)
+
+
+def _is_generated(path: str) -> bool:
+    parts = [part.lower() for part in _parts(path)]
+    if any(part in _GENERATED_SEGMENTS for part in parts):
+        return True
+    base = parts[-1] if parts else ""
+    return base.startswith("generated") or ".generated." in base
+
+
+def _is_minified(path: str, text: str) -> bool:
+    lower = _normal(path).lower()
+    if lower.endswith((".min.js", ".min.css", ".min.mjs")):
+        return True
+    if len(text) < 2000 or text.count("\n") > 2:
+        return False
+    longest = max((len(line) for line in text.splitlines()), default=0)
+    return longest >= 2000
+
+
+def _has_source_ext(path: str) -> bool:
+    return _ext(path) in _SOURCE_EXTS
+
+
+def _duplicate_copies(content: dict[str, str]) -> set[str]:
+    groups: dict[str, list[str]] = {}
+    for path, text in content.items():
+        if not text:
+            continue
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        groups.setdefault(digest, []).append(path)
+    copies: set[str] = set()
+    for paths in groups.values():
+        if len(paths) < 2:
+            continue
+        copies.update(sorted(paths)[1:])
+    return copies
+
+
+def _goal_recognized(goal: str) -> bool:
+    return bool(goal) and _GOAL_LETTER.search(goal) is not None
+
+
+def _goal_tokens(goal: str) -> tuple[str, ...]:
+    found: list[str] = []
+    for match in _GOAL_TOKEN.finditer(goal or ""):
+        text = match.group(0)
+        found.append(text.lower())
+        if len(text) >= 5 and all("\u4e00" <= char <= "\u9fff" for char in text):
+            found.extend(text[index : index + 2] for index in range(len(text) - 1))
+    return tuple(dict.fromkeys(found))
+
+
+def _goal_names(goal: str, path: str) -> bool:
+    if not goal or not path:
+        return False
+    normal = _normal(path)
+    goal_norm = goal.replace("\\", "/")
+    if normal in goal_norm:
+        return True
+    base = normal.rsplit("/", 1)[-1]
+    if "." in base and re.search(
+        rf"(?<![A-Za-z0-9_./-]){re.escape(base)}(?![A-Za-z0-9_./-])",
+        goal_norm,
+    ):
+        return True
+    for segment in normal.split("/")[:-1]:
+        if segment and re.search(
+            rf"(?<![A-Za-z0-9_.-]){re.escape(segment)}/(?![A-Za-z0-9_.-])",
+            goal_norm,
+        ):
+            return True
+    return False
+
+
+def _structural_category(path: str) -> str | None:
+    parts = [part.lower() for part in _parts(path)]
+    segments = set(parts[:-1])
+    base = parts[-1] if parts else ""
+    if (
+        segments & _TEST_SEGMENTS
+        or base.startswith("test_")
+        or base.endswith(("_test.py", "_test.go", ".test.js", ".test.ts", ".spec.js", ".spec.ts"))
+    ):
+        return "tests"
+    if segments & _EXAMPLE_SEGMENTS:
+        return "examples"
+    ext = _ext(path)
+    if segments & _DOC_SEGMENTS or ext in _DOC_EXTS:
+        return "docs"
+    if (
+        segments & _CONFIG_SEGMENTS
+        or ext in _CONFIG_EXTS
+        or (ext == ".json" and ("config" in base or "settings" in base))
+    ):
+        return "config"
+    if ext in _SOURCE_EXTS:
+        return "core"
+    return None
+
+
+def _coverage_category(path: str, text: str) -> str | None:
+    if (
+        _is_readme(path)
+        or _is_license(path)
+        or _is_dependency(path)
+        or _is_entrypoint(path)
+        or _is_generated(path)
+        or _is_minified(path, text)
+    ):
+        return None
+    return _structural_category(path)
+
+
+def _summary_label(path: str, text: str) -> str:
+    if _is_readme(path):
+        return "readme"
+    if _is_license(path):
+        return "license"
+    if _is_dependency(path):
+        return "dependency"
+    if _is_entrypoint(path):
+        return "entrypoint"
+    return _coverage_category(path, text) or "other"
+
+
+def _layout_recognized(content: dict[str, str]) -> bool:
+    for path, text in content.items():
+        if (
+            _is_readme(path)
+            or _is_license(path)
+            or _is_dependency(path)
+            or _is_entrypoint(path)
+        ):
+            return True
+        if _coverage_category(path, text):
+            return True
+    return False
+
+
+def _source_root_without_representative(content: dict[str, str]) -> bool:
+    grouped: dict[str, list[str]] = {}
+    for path in content:
+        top = _top(path)
+        if top:
+            grouped.setdefault(top.lower(), []).append(path)
+    for top, paths in grouped.items():
+        if any(_usable_source(path, content[path]) for path in paths):
+            continue
+        if top in _SOURCE_ROOTS and paths:
+            return True
+    return False
+
+
+def _usable_source(path: str, text: str) -> bool:
+    return (
+        _has_source_ext(path)
+        and not _is_generated(path)
+        and not _is_minified(path, text)
+    )
+
+
+def _suppressed_source_only(content: dict[str, str]) -> bool:
+    """Source files exist, but every one is generated or minified."""
+    saw_source = False
+    for path, text in content.items():
+        if not _has_source_ext(path):
+            continue
+        saw_source = True
+        if _usable_source(path, text):
+            return False
+    return saw_source
+
+
+def _mandatory_paths(content: dict[str, str], goal: str) -> set[str]:
+    chosen: set[str] = set()
+    for path in content:
+        if (
+            _is_readme(path)
+            or _is_license(path)
+            or _is_dependency(path)
+            or _is_entrypoint(path)
+            or _goal_names(goal, path)
+        ):
+            chosen.add(path)
+    return chosen
+
+
+def _rank(path: str, text: str, copies: set[str]) -> tuple:
+    penalty = 1 if path in copies or _is_generated(path) or _is_minified(path, text) else 0
+    return (penalty, _normal(path).count("/"), path)
+
+
+def _add_coverage(content: dict[str, str], copies: set[str], selected: set[str]) -> None:
+    for category in _COVERAGE:
+        if any(_coverage_category(path, content[path]) == category for path in selected):
+            continue
+        candidates = [
+            path
+            for path in content
+            if _coverage_category(path, content[path]) == category
+        ]
+        if not candidates:
+            continue
+        selected.add(min(candidates, key=lambda path: _rank(path, content[path], copies)))
+
+
+def _add_source_representatives(
+    content: dict[str, str],
+    copies: set[str],
+    selected: set[str],
+) -> None:
+    grouped: dict[str, list[str]] = {}
+    for path, text in content.items():
+        top = _top(path)
+        if top and _usable_source(path, text):
+            grouped.setdefault(top, []).append(path)
+    for paths in grouped.values():
+        if any(path in selected for path in paths):
+            continue
+        selected.add(min(paths, key=lambda path: _rank(path, content[path], copies)))
+
+
+def _goal_hits(tokens: tuple[str, ...], path: str, text: str) -> int:
+    if not tokens:
+        return 0
+    hay_path = path.lower()
+    hay_text = text[:1500].lower()
+    hits = 0
+    for token in tokens:
+        if token in hay_path:
+            hits += 1
+        if token in hay_text:
+            hits += 1
+    return hits
+
+
+def _defer_reason(path: str, text: str, copies: set[str]) -> str:
+    if path in copies:
+        return "duplicate_text"
+    if _is_minified(path, text):
+        return "minified_deprioritized"
+    if _is_generated(path):
+        return "generated_deprioritized"
+    return "over_budget"
+
+
+def _fill_remaining(
+    content: dict[str, str],
+    goal: str,
+    copies: set[str],
+    selected: set[str],
+    remaining: int,
+) -> None:
+    covered = {_top(path) for path in selected if _top(path)}
+    tokens = _goal_tokens(goal)
+
+    def sort_key(path: str) -> tuple:
+        text = content[path]
+        top = _top(path)
+        uncovered = 0 if top and top not in covered else 1
+        penalty = 1 if path in copies or _is_generated(path) or _is_minified(path, text) else 0
+        return (penalty, -_goal_hits(tokens, path, text), uncovered, path)
+
+    for path in sorted((path for path in content if path not in selected), key=sort_key):
+        need = len(chunk_text(content[path]))
+        if need > remaining:
+            continue
+        selected.add(path)
+        remaining -= need

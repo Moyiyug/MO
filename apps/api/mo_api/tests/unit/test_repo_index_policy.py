@@ -1,0 +1,424 @@
+"""T5 tiered index policy and full-material fallback (F-004/F-005/F-020).
+
+Gold paths in the fixture manifest are hand labels. They are not copied
+from ``select_index_content`` output.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from mo_api.models.repo import RepoDigest
+from mo_api.tests.helpers.repo_ingest import load_manifest
+
+_REQUIRED_CASES = {
+    "entrypoint_install",
+    "same_name_readmes",
+    "no_readme",
+    "multilang",
+    "deep_source_and_rare",
+    "goal_names_paths",
+    "directory_goal",
+    "repeated_minified",
+    "suppressed_only_source",
+    "no_representative",
+    "mandatory_over_budget",
+    "unrecognized_goal",
+    "unrecognized_layout",
+    "goal_word_rank",
+    "directory_coverage",
+    "explicit_full",
+    "soft_budgets",
+}
+
+
+def _cases() -> list[dict]:
+    cases = load_manifest()["index_policy_cases"]
+    if not isinstance(cases, list):
+        raise AssertionError("index_policy_cases must be a list")
+    return cases
+
+
+def _case(case_id: str) -> dict:
+    for case in _cases():
+        if case["id"] == case_id:
+            return case
+    raise AssertionError(f"missing index policy case {case_id}")
+
+
+def _text_with_chunks(count: int) -> str:
+    if count < 1:
+        raise ValueError("chunk count must be positive")
+    length = 1500 + (count - 1) * 1300
+    unit = b"a" * 39 + b"\n"
+    raw = unit * ((length // len(unit)) + 1)
+    return raw[:length].decode("ascii")
+
+
+def _digest_from_case(case: dict) -> RepoDigest:
+    shared: dict[str, str] = {}
+    for group in case.get("shared_text") or []:
+        for path in group:
+            shared[path] = "shared-value\n"
+    chunk_specs = case.get("chunks") or {}
+    content: dict[str, str] = {}
+    for path in case["paths"]:
+        if path in chunk_specs:
+            content[path] = _text_with_chunks(int(chunk_specs[path]))
+        elif path in shared:
+            content[path] = shared[path]
+        else:
+            content[path] = f"file {path}\n"
+    filler = case.get("filler")
+    if filler:
+        directory = filler["directory"]
+        prefix = filler.get("prefix", "f_")
+        ext = filler["ext"]
+        for index in range(int(filler["count"])):
+            path = f"{directory}/{prefix}{index:04d}{ext}"
+            content[path] = f"filler {index} {path}\n"
+    return RepoDigest(
+        summary=case["id"],
+        tree="\n".join(sorted(content)),
+        content=content,
+        source_uri=f"synthetic://index-policy/{case['id']}",
+    )
+
+
+def _select(digest: RepoDigest, case: dict, expectation: dict):
+    from mo_api.services.repo_index_policy import select_index_content
+
+    budget = expectation.get("budget") or {}
+    return select_index_content(
+        digest,
+        case["goal"],
+        expectation["max_chunks"],
+        expectation.get("policy", case.get("policy", "tiered")),
+        approved_seconds=budget.get("approved_seconds"),
+        seconds_per_chunk=budget.get("seconds_per_chunk"),
+        elapsed_seconds=budget.get("elapsed_seconds", 0.0),
+    )
+
+
+def _assert_partition(selection, digest: RepoDigest) -> None:
+    selected = set(selection.selected_paths)
+    deferred = set(selection.deferred_paths)
+    assert not selected & deferred
+    assert selected | deferred == set(digest.content)
+    assert list(selection.selected_paths) == sorted(selection.selected_paths)
+    assert list(selection.deferred_paths) == sorted(selection.deferred_paths)
+    assert set(selection.reasons) == deferred
+    from mo_api.storage.repo_chunking import chunk_text
+
+    expected = sum(len(chunk_text(digest.content[path])) for path in selection.selected_paths)
+    assert selection.estimated_chunks == expected
+
+
+@pytest.fixture
+def repo_digest() -> RepoDigest:
+    return _digest_from_case(_case("entrypoint_install"))
+
+
+@pytest.fixture
+def ingest_harness(engine, tmp_path):
+    from mo_api.tests.helpers.repo_ingest import ingest_harness as build_harness
+
+    return build_harness(engine, tmp_path)
+
+
+def test_manifest_gold_covers_phenomena_and_verbatim_paths() -> None:
+    cases = {case["id"]: case for case in _cases()}
+    assert _REQUIRED_CASES <= set(cases)
+    entry = cases["entrypoint_install"]
+    assert {"README.md", "LICENSE", "pyproject.toml", "src/main.py"} <= set(entry["paths"])
+    for case in cases.values():
+        paths = set(case["paths"])
+        for missing in case.get("absent") or []:
+            assert missing not in paths
+        for query in case.get("queries") or []:
+            assert query["lang"] in {"zh", "en"}
+            assert query["must_have"]
+            for path in query["must_have"]:
+                assert path in paths or path in set(case.get("must_select") or [])
+        for expectation in case.get("expectations") or []:
+            for path in expectation.get("selected") or []:
+                assert path in paths
+            for path in (expectation.get("deferred_reasons") or {}):
+                assert path in paths
+
+
+def test_fixture_chunk_expansion_matches_chunker() -> None:
+    from mo_api.storage.repo_chunking import chunk_text
+
+    assert len(chunk_text(_text_with_chunks(1))) == 1
+    assert len(chunk_text(_text_with_chunks(8))) == 8
+    assert len(chunk_text(_text_with_chunks(40))) == 40
+
+
+def test_policy_keeps_mandatory_files_and_accounts_for_rest(repo_digest):
+    from mo_api.services.repo_index_policy import select_index_content
+    s = select_index_content(repo_digest, "检查入口与安装方式", 5000, "tiered")
+    selected, deferred = set(s.selected_paths), set(s.deferred_paths)
+    assert {"README.md", "LICENSE", "pyproject.toml", "src/main.py"} <= selected
+    assert not selected & deferred
+    assert selected | deferred == set(repo_digest.content)
+    assert all(p in s.reasons for p in deferred)
+
+
+@pytest.mark.parametrize("case_id", [case["id"] for case in _cases()])
+def test_hand_labeled_case(case_id: str) -> None:
+    case = _case(case_id)
+    digest = _digest_from_case(case)
+    from mo_api.services.repo_index_policy import (
+        IndexExpansionApprovalRequired,
+        summarize_selection,
+    )
+
+    if not case.get("expectations"):
+        assert case.get("must_select")
+        return
+    for expectation in case["expectations"]:
+        if expectation.get("raises"):
+            with pytest.raises(IndexExpansionApprovalRequired) as caught:
+                _select(digest, case, expectation)
+            assert caught.value.code == expectation["raises"]
+            assert str(caught.value) == expectation["raises"]
+            continue
+        selection = _select(digest, case, expectation)
+        _assert_partition(selection, digest)
+        assert selection.requires_full is expectation["requires_full"]
+        if expectation.get("selected_is_all"):
+            assert set(selection.selected_paths) == set(digest.content)
+            assert selection.deferred_paths == ()
+            assert selection.reasons == {}
+        if "selected" in expectation:
+            assert set(selection.selected_paths) == set(expectation["selected"])
+        if "deferred_reasons" in expectation:
+            assert selection.reasons == expectation["deferred_reasons"]
+        for query in case.get("queries") or []:
+            for path in query["must_have"]:
+                assert path in selection.selected_paths
+    summary_gold = case.get("summary")
+    if summary_gold:
+        selection = _select(digest, case, case["expectations"][0])
+        summary = summarize_selection(digest, selection)
+        assert summary["selected_by_category"] == summary_gold["selected_by_category"]
+        assert summary["deferred_by_reason"] == summary_gold["deferred_by_reason"]
+        assert summary["estimated_chunks"] == selection.estimated_chunks
+        assert summary["requires_full"] is selection.requires_full
+
+
+def test_soft_budgets_2000_5000_and_full() -> None:
+    from mo_api.services.repo_index_policy import select_index_content
+
+    case = _case("soft_budgets")
+    digest = _digest_from_case(case)
+    must = set(case["must_select"])
+    assert len(digest.content) == len(case["paths"]) + int(case["filler"]["count"])
+    tiered_2000 = select_index_content(digest, case["goal"], 2000, "tiered")
+    tiered_5000 = select_index_content(digest, case["goal"], 5000, "tiered")
+    full = select_index_content(digest, case["goal"], 2000, "full")
+    for selection in (tiered_2000, tiered_5000, full):
+        _assert_partition(selection, digest)
+        assert must <= set(selection.selected_paths)
+        assert selection.requires_full is False
+    assert len(tiered_2000.selected_paths) == 2000
+    assert tiered_2000.estimated_chunks == 2000
+    assert set(tiered_2000.reasons.values()) == {"over_budget"}
+    assert set(tiered_2000.selected_paths) < set(tiered_5000.selected_paths)
+    assert set(tiered_5000.selected_paths) == set(digest.content)
+    assert tiered_5000.deferred_paths == ()
+    assert set(full.selected_paths) == set(digest.content)
+    assert full.deferred_paths == ()
+    assert full.reasons == {}
+    for query in case["queries"]:
+        for path in query["must_have"]:
+            assert path in tiered_2000.selected_paths
+
+
+def test_unknown_policy_and_missing_rate_do_not_drop_files() -> None:
+    from mo_api.services.repo_index_policy import (
+        IndexExpansionApprovalRequired,
+        select_index_content,
+    )
+
+    layout = _digest_from_case(_case("no_readme"))
+    unknown = select_index_content(layout, "检查入口与安装方式", 1, "partial")
+    _assert_partition(unknown, layout)
+    assert unknown.requires_full is True
+    assert set(unknown.selected_paths) == set(layout.content)
+
+    blocked = _digest_from_case(_case("no_representative"))
+    with pytest.raises(IndexExpansionApprovalRequired) as caught:
+        select_index_content(
+            blocked,
+            "检查入口与安装方式",
+            5000,
+            "tiered",
+            approved_seconds=100,
+        )
+    assert caught.value.code == "INDEX_EXPANSION_APPROVAL_REQUIRED"
+
+
+def test_exact_time_bound_allows_full_fallback() -> None:
+    from mo_api.services.repo_index_policy import select_index_content
+
+    case = _case("mandatory_over_budget")
+    digest = _digest_from_case(case)
+    selection = select_index_content(
+        digest,
+        case["goal"],
+        3,
+        "tiered",
+        approved_seconds=10,
+        seconds_per_chunk=1,
+        elapsed_seconds=0,
+    )
+    assert selection.requires_full is True
+    assert set(selection.selected_paths) == set(digest.content)
+    assert "README.md" in selection.selected_paths
+
+
+def test_selector_does_not_mutate_digest_or_import_io(repo_digest) -> None:
+    from mo_api.services import repo_index_policy as policy
+
+    source = Path(policy.__file__).read_text(encoding="utf-8")
+    for banned in ("httpx", "sqlite3", "chromadb", "get_settings", "socket"):
+        assert banned not in source
+    before = dict(repo_digest.content)
+    policy.select_index_content(repo_digest, "检查入口与安装方式", 11, "tiered")
+    assert repo_digest.content == before
+
+
+def test_settings_defaults_and_rejects_bad_index_policy(monkeypatch) -> None:
+    from pydantic import ValidationError
+
+    from mo_api.config import Settings
+
+    monkeypatch.delenv("REPO_INDEX_POLICY", raising=False)
+    monkeypatch.delenv("REPO_INDEX_MAX_CHUNKS_PER_REPO", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.repo_index_policy == "full"
+    assert settings.repo_index_max_chunks_per_repo == 5000
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, repo_index_policy="remote")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, repo_index_max_chunks_per_repo=0)
+    allowed = Settings(
+        _env_file=None,
+        repo_index_policy="tiered",
+        repo_index_max_chunks_per_repo=2000,
+    )
+    assert allowed.repo_index_policy == "tiered"
+    assert allowed.repo_index_max_chunks_per_repo == 2000
+
+
+def test_env_example_documents_full_default_and_tiered_experiment() -> None:
+    root = Path(__file__).resolve().parents[5]
+    text = (root / ".env.example").read_text(encoding="utf-8")
+    assert "REPO_INDEX_POLICY=full" in text
+    assert "REPO_INDEX_MAX_CHUNKS_PER_REPO=5000" in text
+    assert "tiered" in text
+    assert "REPO_INGEST_MAX_INFLIGHT" not in text
+
+
+def test_policy_version_is_part_of_config_hash(engine) -> None:
+    from mo_api.services.repo_index_policy import INDEX_POLICY_VERSION
+    from mo_api.services.repo_ingest_service import default_input_config
+    from mo_api.storage.repo_ingest_repository import (
+        RepoIngestConflict,
+        RepoIngestRepository,
+    )
+
+    repo = RepoIngestRepository(engine)
+    base = default_input_config()
+    assert base["policy"] == "full"
+    assert base["policy_version"] == INDEX_POLICY_VERSION
+    assert base["max_chunks"] == 5000
+    repo.get_or_create("t-policy", 1, "https://github.com/o/r", base)
+    changed = dict(base)
+    changed["policy_version"] = "index-policy-v0"
+    with pytest.raises(RepoIngestConflict) as version_changed:
+        repo.get_or_create("t-policy", 1, "https://github.com/o/r", changed)
+    assert version_changed.value.code == "INGEST_CONFIG_CHANGED"
+    tiered = dict(base)
+    tiered["policy"] = "tiered"
+    with pytest.raises(RepoIngestConflict) as policy_changed:
+        repo.get_or_create("t-policy", 1, "https://github.com/o/r", tiered)
+    assert policy_changed.value.code == "INGEST_CONFIG_CHANGED"
+
+
+def test_service_tiered_index_keeps_full_digest_for_the_card() -> None:
+    from mo_api.agents.repo_card import prepare_repo_card
+    from mo_api.services.repo_index_policy import INDEX_POLICY_VERSION
+    from mo_api.services.repo_ingest_service import RepoIngestService
+
+    case = _case("same_name_readmes")
+    digest = _digest_from_case(case)
+    original = dict(digest.content)
+    service = RepoIngestService(
+        None,
+        gateway=None,
+        vector_store=None,
+        owner_id="owner-policy",
+        task_id="policy-task",
+        plan_version=1,
+        source_uri=digest.source_uri,
+        digest=digest,
+        candidate=None,
+        config={"policy": "tiered", "max_chunks": 11, "policy_version": "ignore-me"},
+        goal=case["goal"],
+    )
+    assert service.config["policy"] == "tiered"
+    assert service.config["max_chunks"] == 11
+    assert service.config["policy_version"] == INDEX_POLICY_VERSION
+    selection = service.select_index()
+    indexed = service.content_to_index(selection)
+    assert set(indexed) == set(selection.selected_paths)
+    assert "data/sample.json" in service.digest.content
+    assert "data/sample.json" not in indexed
+    assert "docs/README.md" in indexed
+    assert service.digest.content == original
+    draft = prepare_repo_card(service.task_id, service.digest)
+    assert "LICENSE" in {item.locator for item in draft.candidate_evidence}
+    assert "pyproject.toml" in {item.locator for item in draft.candidate_evidence}
+
+
+@pytest.mark.asyncio
+async def test_card_prepare_receives_every_digest_path(ingest_harness, monkeypatch) -> None:
+    import mo_api.services.repo_ingest_service as service_module
+    from mo_api.agents.repo_card import prepare_repo_card
+    from mo_api.services.repo_index_policy import INDEX_POLICY_VERSION
+
+    seen: dict[str, object] = {}
+    real = prepare_repo_card
+
+    def spy(task_id, digest):
+        seen["paths"] = set(digest.content)
+        return real(task_id, digest)
+
+    monkeypatch.setattr(service_module, "prepare_repo_card", spy)
+    harness = ingest_harness
+    await harness.run_until("before_request")
+    assert seen["paths"] == set(harness.digest.content)
+    record = harness.current_record()
+    assert record.input_config["policy"] == "full"
+    assert record.input_config["policy_version"] == INDEX_POLICY_VERSION
+    assert record.input_config["max_chunks"] == 5000
+    assert harness.service.index_selection is not None
+    assert harness.service.index_selection.requires_full is False
+    assert set(harness.service.index_selection.selected_paths) == set(harness.digest.content)
+    assert harness.gateway.call_count == 0
+
+
+def test_manifest_json_is_hand_written_not_a_selector_dump() -> None:
+    path = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "repo_ingest" / "manifest.json"
+    )
+    raw = path.read_text(encoding="utf-8")
+    parsed = json.loads(raw)
+    assert "select_index_content" not in raw
+    assert parsed["index_policy_cases"][0]["id"] == "entrypoint_install"

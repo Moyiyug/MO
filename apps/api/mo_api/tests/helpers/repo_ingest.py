@@ -536,7 +536,8 @@ class IngestHarness:
         from sqlmodel import Session
 
         from mo_api.models.repo_ingest import RepoIdentity
-        from mo_api.services.repo_ingest_service import DEFAULT_INPUT_CONFIG
+        from mo_api.config import get_settings
+        from mo_api.services.repo_ingest_service import default_input_config
         from mo_api.storage.repo_chunking import iter_chunks
         from mo_api.storage.repo_ingest_repository import RepoIngestRepository
         from mo_api.storage.repositories import ExecutionLeaseRepository
@@ -564,7 +565,7 @@ class IngestHarness:
             self.task_id,
             self.plan_version,
             self.digest.source_uri,
-            dict(DEFAULT_INPUT_CONFIG),
+            default_input_config(get_settings()),
         )
         self.record_id = record.id
         digest_hash = hashlib.sha256(self.digest.summary.encode("utf-8")).hexdigest()

@@ -34,15 +34,20 @@ from ..agents.repo_card import (
     validate_card_output,
 )
 from ..models.repo import RepoCard, RepoDigest
-from ..models.repo_ingest import RepoIngestNeedsReview, RepoIngestRecord
+from ..models.repo_ingest import IndexSelection, RepoIngestNeedsReview, RepoIngestRecord
 from ..storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
+from .repo_index_policy import INDEX_POLICY_VERSION, select_index_content
 from ..storage.repositories import ExecutionLeaseRepository
 from ..storage.tables import RepoCardTable
 from ..storage.vector_store import CandidateIndex, RepoVectorError
 
 logger = logging.getLogger("mo_api.repo_ingest")
 
-DEFAULT_INPUT_CONFIG: dict[str, object] = {"policy": "full"}
+DEFAULT_INPUT_CONFIG: dict[str, object] = {
+    "policy": "full",
+    "policy_version": INDEX_POLICY_VERSION,
+    "max_chunks": 5000,
+}
 _SAFE_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _HEX_64 = re.compile(r"^[0-9a-fA-F]{64}$")
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -65,6 +70,39 @@ class _CardIdentity:
     recipe_id: str
     profile_id: str
     prompt_version: str
+
+
+def default_input_config(settings: object | None = None) -> dict[str, object]:
+    """Code default is full. Settings may select tiered explicitly."""
+    resolved = dict(DEFAULT_INPUT_CONFIG)
+    if settings is None:
+        return resolved
+    candidate = getattr(settings, "repo_index_policy", resolved["policy"])
+    if candidate in {"full", "tiered"}:
+        resolved["policy"] = candidate
+    chunks = getattr(settings, "repo_index_max_chunks_per_repo", resolved["max_chunks"])
+    if type(chunks) is int and chunks >= 1:
+        resolved["max_chunks"] = chunks
+    resolved["policy_version"] = INDEX_POLICY_VERSION
+    return resolved
+
+
+def _resolve_input_config(config: dict | None) -> dict[str, object]:
+    if config is None:
+        from ..config import get_settings
+
+        return default_input_config(get_settings())
+    resolved = dict(config)
+    defaults = default_input_config()
+    resolved.setdefault("policy", defaults["policy"])
+    resolved.setdefault("max_chunks", defaults["max_chunks"])
+    resolved["policy_version"] = INDEX_POLICY_VERSION
+    if resolved.get("policy") not in {"full", "tiered"}:
+        resolved["policy"] = "full"
+    max_chunks = resolved.get("max_chunks")
+    if type(max_chunks) is not int or max_chunks < 1:
+        resolved["max_chunks"] = defaults["max_chunks"]
+    return resolved
 
 
 def _safe_token(value: object) -> str:
@@ -102,6 +140,7 @@ class RepoIngestService:
         digest: RepoDigest,
         candidate: CandidateIndex,
         config: dict | None = None,
+        goal: str = "",
         prompt_version: str | None = None,
         failpoint: str | None = None,
         clock: _Clock | None = None,
@@ -117,7 +156,9 @@ class RepoIngestService:
         self.source_uri = source_uri
         self.digest = digest
         self.candidate = candidate
-        self.config = dict(DEFAULT_INPUT_CONFIG if config is None else config)
+        self.goal = goal
+        self.config = _resolve_input_config(config)
+        self.index_selection: IndexSelection | None = None
         self.prompt_version = prompt_version or CARD_PROMPT_VERSION
         self.failpoint = failpoint
         self.clock = clock
@@ -132,6 +173,29 @@ class RepoIngestService:
             return await self._run_serial_card()
         except _CardBoundary:
             return None
+
+    def select_index(self, goal: str | None = None, **kwargs) -> IndexSelection:
+        """Index view only. The stored digest and the card still see every path."""
+        chosen = self.goal if goal is None else goal
+        selection = select_index_content(
+            self.digest,
+            chosen,
+            int(self.config["max_chunks"]),
+            str(self.config["policy"]),
+            **kwargs,
+        )
+        self.index_selection = selection
+        return selection
+
+    def content_to_index(self, selection: IndexSelection | None = None) -> dict[str, str]:
+        chosen = self.index_selection if selection is None else selection
+        if chosen is None:
+            raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+        return {
+            path: self.digest.content[path]
+            for path in chosen.selected_paths
+            if path in self.digest.content
+        }
 
     def approve_card_retry(self) -> RepoIngestRecord:
         """Allow one new card attempt. Does not call the model."""
@@ -190,6 +254,12 @@ class RepoIngestService:
             self.config,
         )
         record = self._reload(record.id)
+        self.index_selection = select_index_content(
+            self.digest,
+            self.goal,
+            int(self.config["max_chunks"]),
+            str(self.config["policy"]),
+        )
         draft = prepare_repo_card(self.task_id, self.digest)
         if self._already_published(record, identity):
             return self._load_card(record.card_id)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -64,6 +65,10 @@ class Settings(BaseSettings):
         ".git,.env,node_modules,venv,__pycache__,*.pyc,*.bin,*.png,*.jpg"
     )
     repo_ingest_include_patterns: str = ""
+    # 索引策略。默认 full；tiered 只作为显式试验，不截断必需材料。
+    repo_index_policy: Literal["full", "tiered"] = "full"
+    # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
+    repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
 
     # 模型 profile 表路径（M5 ModelGateway 使用，此处仅声明）
     model_profiles_path: str = "./apps/api/model_profiles.json"
