@@ -204,17 +204,18 @@ class ResearchReportOrchestrationService:
             return snapshot
         except Exception as exc:
             self.session.rollback()
-            # Once the artifact phase is durable, the stage repository owns
-            # narrative ambiguity and allows deterministic resume. Before that
-            # boundary, preserve the previous conservative operation guard.
-            if not reusable_artifacts():
-                try:
-                    operation_repo.mark_needs_review(
-                        key,
-                        error_summary=f"{type(exc).__name__}: {exc}",
-                        completed_at=datetime.now(timezone.utc),
-                    )
-                    self.session.commit()
-                except Exception:
-                    self.session.rollback()
+            # 一次生成尝试在异常路径上必须留下终态：写入完成时间与脱敏摘要，
+            # 否则读侧只能一直报告 "running"（问题 2a）。
+            # 只回答"这批产物还能不能被下次复用"的 reusable_artifacts() 不能替
+            # 这次尝试回答"是否已结束"；续跑能力由产物指纹与 stage 记录表达，
+            # 与 operation 是否开放无关（同一 key 的重跑仍由 stage 层拦截）。
+            try:
+                operation_repo.mark_needs_review(
+                    key,
+                    error_summary=f"{type(exc).__name__}: {exc}",
+                    completed_at=datetime.now(timezone.utc),
+                )
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
             raise

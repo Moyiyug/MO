@@ -41,6 +41,8 @@ vi.mock('@xyflow/react', () => ({
   Controls: () => null,
   useNodesState: (initial: unknown[]) => [initial, vi.fn(), vi.fn()],
   useEdgesState: (initial: unknown[]) => [initial, vi.fn(), vi.fn()],
+  useNodesInitialized: () => true,
+  useReactFlow: () => ({ fitView }),
 }))
 
 const task: TaskResponse = {
@@ -108,6 +110,7 @@ const waitingEvent: NodeEvent = {
 
 let eventHandler: ((event: NodeEvent) => void) | undefined
 const approve = vi.fn()
+const fitView = vi.fn()
 
 function wrapper(queryClient: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -138,6 +141,7 @@ describe('WorkflowView', () => {
   beforeEach(() => {
     eventHandler = undefined
     approve.mockReset()
+    fitView.mockReset()
     approve.mockResolvedValue({ task_id: task.task_id, step_id: 'repo_ingest', status: 'approved' })
     useWorkflowStore.getState().reset(task.task_id)
     vi.mocked(usePlan).mockReturnValue({
@@ -253,5 +257,60 @@ describe('WorkflowView', () => {
     )
     expect(screen.getByText('已完成 2 / 8 个章节')).toBeInTheDocument()
     expect(screen.getByText(/可以安全离开此页面/)).toBeInTheDocument()
+  })
+
+  it('hides the live progress card and stops timing once generation is not running', () => {
+    vi.mocked(useReportProgress).mockReturnValue({
+      data: {
+        task_id: task.task_id,
+        status: 'needs_review',
+        phase: 'outline',
+        phase_label: '规划教学型大纲',
+        message: '报告生成已暂停，需要检查当前阶段后再继续。',
+        progress_percent: 8,
+        phase_index: 2,
+        phase_count: 8,
+        phase_completed_items: null,
+        phase_total_items: null,
+        current_section_key: null,
+        current_section_label: null,
+        started_at: '2026-08-10T11:40:00Z',
+        updated_at: '2026-08-10T11:59:00Z',
+        observed_at: '2026-08-10T12:00:00Z',
+        elapsed_seconds: 1140,
+        stage_elapsed_seconds: 0,
+        estimated_remaining_seconds_low: null,
+        estimated_remaining_seconds_high: null,
+        wait_state: 'needs_review',
+        can_leave_page: false,
+      },
+      dataUpdatedAt: Date.parse('2026-08-10T12:00:00Z'),
+      isError: false,
+      isLoading: false,
+    } as never)
+
+    renderView()
+
+    expect(
+      screen.queryByRole('progressbar', { name: '最终报告生成进度' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/已用时/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('报告生成已暂停，需要检查当前阶段后再继续。'),
+    ).toBeInTheDocument()
+  })
+
+  it('refits the workflow canvas once after the nodes are measured', async () => {
+    renderView()
+
+    await waitFor(() => expect(fitView).toHaveBeenCalledWith({ padding: 0.24 }))
+    expect(fitView).toHaveBeenCalledTimes(1)
+
+    act(() => eventHandler?.({ ...waitingEvent, status: 'running' }))
+
+    await waitFor(() =>
+      expect(useWorkflowStore.getState().nodeStatuses.repo_ingest).toBe('running'),
+    )
+    expect(fitView).toHaveBeenCalledTimes(1)
   })
 })

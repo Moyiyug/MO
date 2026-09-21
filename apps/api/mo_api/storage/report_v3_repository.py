@@ -314,7 +314,15 @@ class ResearchGenerationOperationRepository:
         result_snapshot_id: str, completed_at: datetime,
     ) -> ResearchGenerationOperation:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
-        if row is None or row.status != GenerationOperationStatus.RUNNING.value:
+        if row is None:
+            raise GenerationOperationAmbiguous(operation_key)
+        # 失败路径会先把同一次尝试记为 needs_review（含完成时间），若之后复用
+        # 已提交产物重跑并成功，这里必须允许把它提升为 completed；否则合法的
+        # 续跑会在收尾时报"结果不明确"。
+        if row.status not in {
+            GenerationOperationStatus.RUNNING.value,
+            GenerationOperationStatus.NEEDS_REVIEW.value,
+        }:
             raise GenerationOperationAmbiguous(operation_key)
         row.status = GenerationOperationStatus.COMPLETED.value
         row.result_artifact_ids = list(result_artifact_ids)

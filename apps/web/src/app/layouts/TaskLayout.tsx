@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Outlet, useParams } from 'react-router-dom'
+import { Outlet, useLocation, useParams } from 'react-router-dom'
 
 import { useTask } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
@@ -36,6 +36,7 @@ function getDefaultAvailability(task: TaskResponse): TaskStageAvailability {
 
 export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
   const { taskId } = useParams<{ taskId: string }>()
+  const { pathname } = useLocation()
   const taskQuery = useTask(taskId)
   const task = taskQuery.data
 
@@ -76,6 +77,7 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
               stages={getTaskStageState(
                 task,
                 availability ?? getDefaultAvailability(task),
+                pathname,
               )}
             />
             <section className="mo-task-surface min-w-0" aria-label="任务工作区">

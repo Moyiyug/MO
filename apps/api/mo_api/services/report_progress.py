@@ -8,11 +8,22 @@ from datetime import datetime, timezone
 from sqlmodel import Session, select
 
 from ..models.report_generation_stage import ReportGenerationStageStatus
+from ..models.enums import TaskStatus
 from ..models.report_progress import ReportGenerationProgress
 from ..models.research_generation import GenerationOperationStatus
 from ..models.report_v3 import CANONICAL_SECTION_KEYS
+from ..storage.repositories import TaskRepository
 from ..storage.report_v3_repository import ReportGenerationStageRepository
 from ..storage.tables import ResearchGenerationOperationTable
+
+
+# 这些状态下任务已不可能仍在生成报告；此时仍未收尾的 operation 视为已终止。
+_TERMINAL_TASK_STATUSES = {
+    TaskStatus.FAILED,
+    TaskStatus.REPORT_DRAFT,
+    TaskStatus.REVIEW_REQUIRED,
+    TaskStatus.DONE,
+}
 
 
 _SECTION_LABELS = {
@@ -111,6 +122,10 @@ class ReportProgressService:
             .order_by(ResearchGenerationOperationTable.started_at.desc())
         ).first()
 
+    def _task_status(self, task_id: str) -> TaskStatus | None:
+        task = TaskRepository(self.session).get(task_id)
+        return task.status if task is not None else None
+
     def get(self, task_id: str) -> ReportGenerationProgress:
         now = _as_utc(self._now())
         operation = self._latest_operation(task_id)
@@ -129,18 +144,28 @@ class ReportProgressService:
             )
 
         started_at = _as_utc(operation.started_at)
-        operation_end = (
-            _as_utc(operation.completed_at)
-            if operation.completed_at is not None
-            else now
+        stages = ReportGenerationStageRepository(
+            self.session
+        ).list_for_operation(operation.operation_key)
+        latest = stages[-1] if stages else None
+        # 任务已进入终态时，未收尾的 operation 不可能仍在运行（问题 2a 的历史
+        # 遗留记录）。此时用阶段记录的最后更新时间作为计时终点，避免界面无限计时。
+        abandoned = (
+            operation.completed_at is None
+            and self._task_status(task_id) in _TERMINAL_TASK_STATUSES
         )
+        if operation.completed_at is not None:
+            operation_end = _as_utc(operation.completed_at)
+        elif abandoned:
+            operation_end = _as_utc(
+                latest.updated_at if latest is not None else operation.started_at
+            )
+        else:
+            operation_end = now
         elapsed_seconds = max(
             0,
             int((operation_end - started_at).total_seconds()),
         )
-        stages = ReportGenerationStageRepository(
-            self.session
-        ).list_for_operation(operation.operation_key)
 
         if operation.status == GenerationOperationStatus.COMPLETED.value:
             return ReportGenerationProgress(
@@ -159,7 +184,6 @@ class ReportProgressService:
                 can_leave_page=False,
             )
 
-        latest = stages[-1] if stages else None
         stage_needs_review = latest is not None and latest.status in {
             ReportGenerationStageStatus.FAILED,
             ReportGenerationStageStatus.NEEDS_REVIEW,
@@ -167,7 +191,7 @@ class ReportProgressService:
         operation_needs_review = (
             operation.status == GenerationOperationStatus.NEEDS_REVIEW.value
         )
-        needs_review = stage_needs_review or operation_needs_review
+        needs_review = stage_needs_review or operation_needs_review or abandoned
 
         phase = (
             _STAGE_PHASE.get(latest.stage_name, "artifact_preparation")

@@ -101,6 +101,24 @@ function renderTaskLayoutWithDefaultAvailability() {
   render(<RouterProvider router={router} />)
 }
 
+function renderTaskLayoutAt(path: string) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/tasks/:taskId',
+        element: <TaskLayout />,
+        children: [
+          { path: 'plan', element: <p>Plan route content</p> },
+          { path: 'workflow', element: <p>Workflow route content</p> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  )
+
+  render(<RouterProvider router={router} />)
+}
+
 describe('TaskLayout', () => {
   beforeEach(() => {
     vi.mocked(useTask).mockReset()
@@ -170,9 +188,40 @@ describe('TaskLayout', () => {
     )
     expect(taskLayout).not.toHaveClass('h-full', 'overflow-hidden')
 
-    expect(TaskLayoutSource).not.toMatch(
-      /\buseLocation\b|\bpathname\b|\.includes\(/,
-    )
+    // 阶段栏高亮跟随当前 URL（问题 1 的裁决）；但路由字符串必须仍来自 routePaths，
+    // 不允许在布局里手写 '/tasks/' 前缀另造一套路径。
+    expect(TaskLayoutSource).toMatch(/\buseLocation\b/)
+    expect(TaskLayoutSource).not.toMatch(/['"`]\/tasks\//)
+  })
+
+  it('highlights the visited section while the task stage keeps its own progress', () => {
+    vi.mocked(useTask).mockReturnValue({
+      data: { ...TASK, status: 'FAILED' },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: vi.fn(),
+    } as never)
+
+    renderTaskLayoutAt('/tasks/task%2F1/plan')
+
+    expect(screen.getByText('Plan route content')).toBeInTheDocument()
+
+    const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
+    // 用户正在看的「计划」被高亮，但进度标签仍是"已完成"（任务进度未被改写）。
+    expect(
+      within(stageRail).getByRole('link', { name: '计划，已完成' }),
+    ).toHaveAttribute('aria-current', 'step')
+    expect(
+      within(stageRail).getByRole('link', { name: '计划，已完成' }),
+    ).toHaveAttribute('data-stage-progress', 'completed')
+    // 任务的当前阶段仍是「工作流」，只是不再是导航高亮位。
+    expect(
+      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+    ).not.toHaveAttribute('aria-current')
+    expect(
+      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+    ).toHaveAttribute('data-stage-progress', 'current')
   })
 
   it.each([

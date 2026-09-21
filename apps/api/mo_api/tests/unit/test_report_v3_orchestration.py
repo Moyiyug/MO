@@ -280,14 +280,30 @@ async def test_narrative_restart_reuses_committed_artifacts(engine):
             builder_registry=registry,
             reader_pipeline_factory=factory,
         )
+        operation_key = service.operation_key(
+            "t1", ReportContextService(session).build("t1")
+        )
         with pytest.raises(RuntimeError, match="narrative interrupted"):
             await service.generate_for_workflow("t1")
         assert set(ResearchArtifactRepository(session).list_latest_set("t1")) == set(
             ArtifactType
         )
+        # 产物可复用也必须给这次尝试写下终态（问题 2a）：否则读侧只能报 running。
+        failed_operation = ResearchGenerationOperationRepository(session).get(
+            operation_key
+        )
+        assert failed_operation.status is GenerationOperationStatus.NEEDS_REVIEW
+        assert failed_operation.completed_at is not None
         snapshot = await service.generate_for_workflow("t1")
     assert snapshot.id
     assert registry.calls == 1
+    with Session(engine) as session:
+        # 复用已提交产物续跑成功后，同一次尝试必须能被提升为 completed。
+        resumed_operation = ResearchGenerationOperationRepository(session).get(
+            operation_key
+        )
+        assert resumed_operation.status is GenerationOperationStatus.COMPLETED
+        assert resumed_operation.result_snapshot_id is not None
     with Session(engine) as session:
         assert {
             kind: len(
@@ -321,8 +337,11 @@ async def test_unavailable_reader_pipeline_fails_closed_without_completing_opera
             ).generate_for_workflow("t1")
         assert ReportSnapshotRepository(session).get_latest("t1") is None
         operation = ResearchGenerationOperationRepository(session).get(key)
-    assert operation.status is GenerationOperationStatus.RUNNING
+    # 失败即收尾：状态不是 completed（未假装成功），但必须留下终态与结束时间，
+    # 使读侧不再报告 "running"（问题 2a）。
+    assert operation.status is GenerationOperationStatus.NEEDS_REVIEW
     assert operation.result_snapshot_id is None
+    assert operation.completed_at is not None
 
 
 @pytest.mark.asyncio

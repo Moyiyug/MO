@@ -5,7 +5,9 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
+  useNodesInitialized,
   useNodesState,
+  useReactFlow,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { Link } from 'react-router-dom'
@@ -60,6 +62,9 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   } = useWorkflowStore()
   const plan = planQuery.data
   const task = taskQuery.data
+  const { fitView } = useReactFlow()
+  const nodesInitialized = useNodesInitialized({ includeHiddenNodes: true })
+  const autoFittedNodeCount = useRef<number | null>(null)
 
   useEffect(() => reset(taskId), [reset, taskId])
 
@@ -74,6 +79,16 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
     setNodes(graph.nodes)
     setEdges(graph.edges)
   }, [graph, setEdges, setNodes])
+
+  useEffect(() => {
+    // fitView 只在挂载时生效一次；plan 异步到达后节点被整体替换，视口不会再适配，
+    // 画布可能停在容器中心之外而看起来是空的（问题 2b）。等节点测量完成后再适配
+    // 一次，且每个节点数量只自动适配一次，避免覆盖用户的手动缩放与拖拽。
+    if (!nodesInitialized || graph.nodes.length === 0) return
+    if (autoFittedNodeCount.current === graph.nodes.length) return
+    autoFittedNodeCount.current = graph.nodes.length
+    void fitView({ padding: 0.24 })
+  }, [fitView, graph.nodes.length, nodesInitialized])
 
   const shouldSubscribe = Boolean(task && SUBSCRIBED_STATUSES.has(task.status))
   useEffect(() => {
@@ -172,8 +187,10 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   const reportReady =
     task?.status === 'REPORT_DRAFT' || task?.status === 'REVIEW_REQUIRED' || task?.status === 'DONE'
   const reportProgress = reportProgressQuery.data
-  const showReportProgress =
-    reportProgress?.status === 'running' || reportProgress?.status === 'needs_review'
+  // 只有真正在生成时才显示进度卡；已暂停/失败的结果改为提示条，避免失败后
+  // 界面继续出现进度条与"已用时"（问题 2a）。
+  const showReportProgress = reportProgress?.status === 'running'
+  const showReportPaused = reportProgress?.status === 'needs_review'
   const reportWriterRunning = nodeStatuses.report_writer === 'running'
 
   return (
@@ -209,6 +226,14 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
                 progress={reportProgress}
               />
             </div>
+          )}
+          {showReportPaused && reportProgress && (
+            <p
+              role="status"
+              className="mt-5 border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            >
+              {reportProgress.message}
+            </p>
           )}
           {reportWriterRunning && reportProgressQuery.isError && (
             <p className="mt-5 border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">

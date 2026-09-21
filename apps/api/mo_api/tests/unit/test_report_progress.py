@@ -4,10 +4,12 @@ from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session
 
+from mo_api.models.enums import TaskStatus
 from mo_api.services.report_progress import ReportProgressService
 from mo_api.storage.tables import (
     ReportGenerationStageTable,
     ResearchGenerationOperationTable,
+    TaskTable,
 )
 
 
@@ -139,3 +141,41 @@ def test_no_operation_returns_truthful_not_started_state(engine) -> None:
     assert progress.progress_percent == 0
     assert progress.wait_state == "idle"
     assert progress.can_leave_page is False
+
+
+def test_terminal_task_stops_timing_for_unclosed_operation(engine) -> None:
+    """任务已进入终态时，未收尾的 operation 不能再报告 running（问题 2a）。"""
+
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id="task-1",
+                goal="Choose a reproducible method",
+                repo_urls=["repo:a"],
+                paper_urls=[],
+                output_language="en",
+                template="method_selection",
+                permissions={"allow_repo_clone": True},
+                status=TaskStatus.FAILED.value,
+                created_at=NOW - timedelta(minutes=25),
+            )
+        )
+        session.add(_operation())
+        session.add(
+            _stage(
+                "conclusion",
+                status="needs_review",
+                created_at=NOW - timedelta(minutes=19),
+            )
+        )
+        session.commit()
+
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.status == "needs_review"
+    assert progress.wait_state == "needs_review"
+    assert progress.can_leave_page is False
+    assert progress.estimated_remaining_seconds_low is None
+    assert progress.estimated_remaining_seconds_high is None
+    # 计时终点取阶段记录的最后更新时间，而不是 now，因此不再随时间增长。
+    assert progress.elapsed_seconds == 60

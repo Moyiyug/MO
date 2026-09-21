@@ -69,6 +69,7 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
               <span
                 ref={stage.active ? captureActiveStage : undefined}
                 aria-disabled="true"
+                aria-current={stage.active ? 'step' : undefined}
                 aria-label={`${stage.label}，${progressLabel[stage.progress]}`}
                 data-stage-progress={stage.progress}
                 className={cn(

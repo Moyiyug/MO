@@ -151,4 +151,45 @@ describe('getTaskStageState', () => {
       active: true,
     })
   })
+
+  it('highlights the visited section instead of the canonical stage', () => {
+    const stages = getTaskStageState(
+      task('FAILED'),
+      AVAILABLE,
+      '/tasks/task%2F1/plan',
+    )
+
+    expect(stages.filter(({ active }) => active).map(({ id }) => id)).toEqual([
+      'plan',
+    ])
+    expect(stages.find(({ id }) => id === 'plan')).toMatchObject({
+      active: true,
+      progress: 'completed',
+      available: true,
+    })
+    expect(stages.find(({ id }) => id === 'workflow')).toMatchObject({
+      active: false,
+      progress: 'current',
+    })
+  })
+
+  it('highlights the parent stage for nested report routes', () => {
+    const stages = getTaskStageState(
+      task('REPORT_DRAFT'),
+      AVAILABLE,
+      '/tasks/task%2F1/report/conclusion',
+    )
+
+    expect(stages.filter(({ active }) => active).map(({ id }) => id)).toEqual([
+      'report',
+    ])
+  })
+
+  it('falls back to the canonical stage when no pathname is provided', () => {
+    const stages = getTaskStageState(task('FAILED'), AVAILABLE)
+
+    expect(stages.filter(({ active }) => active).map(({ id }) => id)).toEqual([
+      'workflow',
+    ])
+  })
 })
