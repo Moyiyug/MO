@@ -335,11 +335,11 @@ def test_policy_keeps_mandatory_files_and_accounts_for_rest(repo_digest):
 
 **接口：** `TaskVectorStore.query_repo(source_uri, text, n=5)`只查询该repo已发布collection。v2 `code_understanding` 每repo使用独立来源上下文，返回的code_insights带对应repo_url；旧task读取结果不改历史证据。
 
-- [ ] 先写两仓有同名module却不同execution_path的fixture。断言提示词含本仓source_uri/locator，模型只收到该仓snippets，生成insight归本仓；禁止再把一份全局结论复制给所有仓。
-- [ ] 每仓检索top-5，从中选最多2段构造带source_uri的分仓候选包，维持全task一次模型调用，不增加已批准模型次数。所有仓prompt总字符预算6000，包含goal/JSON指令/URL/locator的开销；计算剩余字符后按仓轮转分配，每仓每段最多800字符。无法容纳某仓最小材料时显式记录缺口，不能将其伪装成已分析；gold检索评估仍用未裁剪top-10以区分检索与prompt覆盖。
-- [ ] 初期首选单次调用的最终契约：`{"repositories":[{"repo_url":"...","core_modules":["..."],"execution_path":"..."}]}`；每repo独立校验，漏项保持pending/缺口，不能将其它repo结果挪用。记录prompt版本；保持recipe ID和调用预算，不修改角色槽。
-- [ ] 比较B1与tiered时，两者均使用相同新来源契约，以免把归因修复混入selection效果。旧单对象schema只为legacy路径保留；v2非法返回不得用正则捞出全局模块再贴给首仓。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_code_understanding_sources.py apps/api/mo_api/tests/unit/test_execute_graph.py -q -m "not live_model" -p no:cacheprovider`；offline计数fake证明没有增加v2的code.understanding调用数。
+- [x] 先写两仓有同名module却不同execution_path的fixture。断言提示词含本仓source_uri/locator，模型只收到该仓snippets，生成insight归本仓；禁止再把一份全局结论复制给所有仓。
+- [x] 每仓检索top-5，从中选最多2段构造带source_uri的分仓候选包，维持全task一次模型调用，不增加已批准模型次数。所有仓prompt总字符预算6000，包含goal/JSON指令/URL/locator的开销；计算剩余字符后按仓轮转分配，每仓每段最多800字符。无法容纳某仓最小材料时显式记录缺口，不能将其伪装成已分析；gold检索评估仍用未裁剪top-10以区分检索与prompt覆盖。
+- [x] 初期首选单次调用的最终契约：`{"repositories":[{"repo_url":"...","core_modules":["..."],"execution_path":"..."}]}`；每repo独立校验，漏项保持pending/缺口，不能将其它repo结果挪用。记录prompt版本；保持recipe ID和调用预算，不修改角色槽。
+- [x] 比较B1与tiered时，两者均使用相同新来源契约，以免把归因修复混入selection效果。旧单对象schema只为legacy路径保留；v2非法返回不得用正则捞出全局模块再贴给首仓。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_code_understanding_sources.py apps/api/mo_api/tests/unit/test_execute_graph.py -q -m "not live_model" -p no:cacheprovider`；offline计数fake证明没有增加v2的code.understanding调用数。
 
 **出口：** 检索与prompt来源可追溯，分层质量评估具有可信基础。本task不扩展到报告重写。
 
