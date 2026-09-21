@@ -193,7 +193,7 @@ CHROMA_INDEX_DIR/{task_id}/
 
 **接口：** `measure_stage(stage, clock=time.perf_counter) -> context manager`返回elapsed；`safe_progress(repo_position, repo_count, stage, processed, total) -> str`只生成白名单文案。benchmark CLI在§5定义。
 
-- [ ] 用fake clock先验证计时；异常退出仍记录failed阶段，不能把wall clock调时影响elapsed。
+- [x] 用fake clock先验证计时；异常退出仍记录failed阶段，不能把wall clock调时影响elapsed。
 
 ```python
 def test_measure_stage_uses_monotonic_elapsed():
@@ -204,11 +204,11 @@ def test_measure_stage_uses_monotonic_elapsed():
     assert result.elapsed_ms == 125.0
 ```
 
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_metrics.py -q -p no:cacheprovider`。首次因模块/行为未实现失败；实现后该文件退出0。
-- [ ] 节点记录ingest总段、add_chunks总段、card总段；向量store记录split、collection.add总段。B0保持行为不变，不能在此阶段把add总段误标为纯embedding。后续T3增加纯embedding/write细分。
-- [ ] benchmark从合成manifest生成同seed的dict，记录原材料hash、chunks/字符分布和阶段耗时；禁止默认读`.env`启用外网。提供`--strict-offline`，缺本地模型缓存明确退出，绝不自动下载。
-- [ ] conftest新增只针对repo/vector相关普通测试的确定性fake embedding fixture：真实Chroma临时存储+固定维度向量；专用本地性能CLI显式使用真实本地ONNX。不要用标记live_model的方式放开网络来跑本地embedding。
-- [ ] 建立B0：合成小/中/大输入，LLM、clone使用确定性fake，真实本地向量计算与写入分开记录。历史任务只有旧Chroma残存片段，不可把它重建为声称完整的原始repo digest。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_metrics.py -q -p no:cacheprovider`。首次因模块/行为未实现失败；实现后该文件退出0。
+- [x] 节点记录ingest总段、add_chunks总段、card总段；向量store记录split、collection.add总段。B0保持行为不变，不能在此阶段把add总段误标为纯embedding。后续T3增加纯embedding/write细分。
+- [x] benchmark从合成manifest生成同seed的dict，记录原材料hash、chunks/字符分布和阶段耗时；禁止默认读`.env`启用外网。提供`--strict-offline`，缺本地模型缓存明确退出，绝不自动下载。
+- [x] conftest新增只针对repo/vector相关普通测试的确定性fake embedding fixture：真实Chroma临时存储+固定维度向量；专用本地性能CLI显式使用真实本地ONNX。不要用标记live_model的方式放开网络来跑本地embedding。
+- [x] 建立B0：合成小/中/大输入，LLM、clone使用确定性fake，真实本地向量计算与写入分开记录。历史任务只有旧Chroma残存片段，不可把它重建为声称完整的原始repo digest。
 
 **完成证据：** 基准manifest hash、5次原值/median、依赖版本、机器条件、cold/warm定义；只提交合成fixture和基准工具，测量原始JSON保留在忽略目录。
 
