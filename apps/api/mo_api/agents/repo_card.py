@@ -1,11 +1,18 @@
-"""从 RepoDigest 构建 RepoCard（PRD F-004）。"""
+"""从 RepoDigest 构建 RepoCard（PRD F-004）。
+
+``prepare_repo_card`` is pure. ``infer_repo_card`` only calls ``repo.card_infer``.
+A paid failure is not turned into pending labels unless ``static_fallback`` is set.
+``build_repo_card`` keeps the old signature and the old lenient fallback.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 import uuid
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -15,7 +22,15 @@ from ..adapters.model_gateway.gateway import ModelGateway
 from ..models.enums import ClaimLabel, EvidenceStrength, SourceType
 from ..models.evidence import EvidenceItem
 from ..models.repo import RepoCard, RepoDigest
+from ..models.repo_ingest import canonical_source_uri
 from ..services.evidence_service import EvidenceService
+
+CARD_RECIPE_ID = "repo.card_infer"
+CARD_PROMPT_VERSION = "repo.card_infer.v1"
+_PROMPT_PREFIX = (
+    "Analyze this repository digest and respond with JSON only:\n"
+    '{"project_type": "...", "entrypoints": ["..."], "risks": ["..."]}\n\n'
+)
 
 _EXT_LANG: dict[str, str] = {
     ".py": "Python",
@@ -31,6 +46,37 @@ _EXT_LANG: dict[str, str] = {
     ".rb": "Ruby",
     ".php": "PHP",
 }
+
+
+class CardOutputInvalid(ValueError):
+    """Structured ``repo.card_infer`` output failed deterministic validation."""
+
+    def __init__(self) -> None:
+        super().__init__("CARD_OUTPUT_INVALID")
+
+
+@dataclass(frozen=True)
+class RepoCardDraft:
+    """Deterministic card fields plus unpersisted evidence and optional model output.
+
+    Evidence ids and timestamps are not semantic. Compare locators and labels.
+    """
+
+    task_id: str
+    repo_url: str
+    repo_name: str
+    summary: str
+    primary_language: str | None
+    project_type: str | None
+    dependencies: tuple[str, ...]
+    entrypoints: tuple[str, ...]
+    test_commands: tuple[str, ...]
+    docs_paths: tuple[str, ...]
+    license: str | None
+    risks: tuple[str, ...]
+    field_labels: dict[str, str]
+    candidate_evidence: tuple[EvidenceItem, ...]
+    card_output: dict | None = None
 
 
 def _repo_name(repo_url: str) -> str:
@@ -267,17 +313,107 @@ def _infer_entrypoints(content: dict[str, str]) -> list[str]:
     return sorted(dict.fromkeys(candidates))[:10]
 
 
-async def build_repo_card(
-    task_id: str,
+def _finalize_inference(
     digest: RepoDigest,
-    gateway: ModelGateway,
-    evidence_service: EvidenceService,
-) -> RepoCard:
-    """构建 RepoCard：确定性字段 + LLM 推断字段。"""
-    content = digest.content
-    evidence_ids: list[str] = []
-    field_labels: dict[str, str] = {}
+    field_labels: dict[str, str],
+    project_type: str | None,
+    entrypoints: list[str],
+    risks: list[str],
+    *,
+    model_failed: bool,
+) -> tuple[str | None, list[str], list[str], dict[str, str]]:
+    if model_failed:
+        field_labels["project_type"] = ClaimLabel.PENDING.value
+        field_labels["entrypoints"] = ClaimLabel.PENDING.value
+        field_labels["risks"] = ClaimLabel.PENDING.value
+    else:
+        field_labels["project_type"] = ClaimLabel.INFERENCE.value
+        field_labels["entrypoints"] = ClaimLabel.INFERENCE.value
+        field_labels["risks"] = ClaimLabel.INFERENCE.value
+    normalized = _normalize_project_type(project_type, digest)
+    if normalized != project_type:
+        project_type = normalized
+        if project_type:
+            field_labels["project_type"] = ClaimLabel.INFERENCE.value
+    if not entrypoints:
+        entrypoints = _infer_entrypoints(digest.content)
+        if entrypoints:
+            field_labels["entrypoints"] = ClaimLabel.INFERENCE.value
+    return project_type, entrypoints[:20], risks[:20], field_labels
 
+
+def card_prompt(digest: RepoDigest) -> str:
+    return (
+        f"{_PROMPT_PREFIX}"
+        f"Summary:\n{digest.summary[:4000]}\n\nTree:\n{digest.tree[:4000]}"
+    )
+
+
+def card_input_hash(
+    digest: RepoDigest,
+    *,
+    recipe_id: str,
+    profile_id: str,
+    prompt_version: str,
+) -> str:
+    """Hash of digest plus recipe, profile, and prompt. A version change misses."""
+    files = [
+        f"{path}:{hashlib.sha256(body.encode('utf-8')).hexdigest()}"
+        for path, body in sorted(digest.content.items())
+    ]
+    payload = {
+        "content_sha256": hashlib.sha256("\n".join(files).encode("utf-8")).hexdigest(),
+        "profile_id": profile_id,
+        "prompt_sha256": hashlib.sha256(_PROMPT_PREFIX.encode("utf-8")).hexdigest(),
+        "prompt_version": prompt_version,
+        "recipe_id": recipe_id,
+        "source_uri": canonical_source_uri(digest.source_uri),
+        "summary_sha256": hashlib.sha256(digest.summary.encode("utf-8")).hexdigest(),
+        "tree_sha256": hashlib.sha256(digest.tree.encode("utf-8")).hexdigest(),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _string_list(value: object) -> list[str] | None:
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        return None
+    return list(value)
+
+
+def validate_card_output(data: object) -> dict:
+    """Accept only the recipe object. Partial regex recovery is not valid here."""
+    if not isinstance(data, dict):
+        raise CardOutputInvalid()
+    project_type = data.get("project_type")
+    entrypoints = _string_list(data.get("entrypoints"))
+    risks = _string_list(data.get("risks"))
+    if not isinstance(project_type, str) or entrypoints is None or risks is None:
+        raise CardOutputInvalid()
+    return {
+        "project_type": project_type,
+        "entrypoints": entrypoints,
+        "risks": risks,
+    }
+
+
+def parse_card_output_text(raw: str) -> dict:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise CardOutputInvalid() from None
+    return validate_card_output(data)
+
+
+def prepare_repo_card(task_id: str, digest: RepoDigest) -> RepoCardDraft:
+    """Collect deterministic fields and candidate evidence. No DB and no model."""
+    content = digest.content
+    evidence: list[EvidenceItem] = []
+    field_labels: dict[str, str] = {}
     dependencies: list[str] = []
     license_value: str | None = None
     docs_paths = _detect_docs_paths(content)
@@ -286,7 +422,7 @@ async def build_repo_card(
     license_path, license_text = _find_content(content, "LICENSE", "LICENSE.md", "LICENSE.txt")
     if license_text:
         license_value = license_text.splitlines()[0][:200]
-        eid = evidence_service.add(
+        evidence.append(
             _make_evidence(
                 task_id=task_id,
                 source_uri=digest.source_uri,
@@ -294,14 +430,13 @@ async def build_repo_card(
                 summary=f"License header: {license_value}",
             )
         )
-        evidence_ids.append(eid)
         field_labels["license"] = ClaimLabel.FACT.value
 
     req_path, req_text = _find_content(content, "requirements.txt")
     if req_text:
         deps = _parse_requirements(req_text)
         dependencies.extend(deps)
-        eid = evidence_service.add(
+        evidence.append(
             _make_evidence(
                 task_id=task_id,
                 source_uri=digest.source_uri,
@@ -309,14 +444,13 @@ async def build_repo_card(
                 summary=f"requirements.txt: {len(deps)} dependencies",
             )
         )
-        evidence_ids.append(eid)
         field_labels["dependencies"] = ClaimLabel.FACT.value
 
     py_path, py_text = _find_content(content, "pyproject.toml")
     if py_text:
         deps = _parse_pyproject(py_text)
         dependencies.extend(deps)
-        eid = evidence_service.add(
+        evidence.append(
             _make_evidence(
                 task_id=task_id,
                 source_uri=digest.source_uri,
@@ -324,7 +458,6 @@ async def build_repo_card(
                 summary=f"pyproject.toml: {len(deps)} dependencies",
             )
         )
-        evidence_ids.append(eid)
         if "dependencies" not in field_labels:
             field_labels["dependencies"] = ClaimLabel.FACT.value
 
@@ -332,7 +465,7 @@ async def build_repo_card(
     if pkg_text:
         deps = _parse_package_json(pkg_text)
         dependencies.extend(deps)
-        eid = evidence_service.add(
+        evidence.append(
             _make_evidence(
                 task_id=task_id,
                 source_uri=digest.source_uri,
@@ -340,14 +473,13 @@ async def build_repo_card(
                 summary=f"package.json: {len(deps)} dependencies",
             )
         )
-        evidence_ids.append(eid)
         if "dependencies" not in field_labels:
             field_labels["dependencies"] = ClaimLabel.FACT.value
 
     if docs_paths:
         field_labels["docs_paths"] = ClaimLabel.FACT.value
         for dp in docs_paths[:10]:
-            eid = evidence_service.add(
+            evidence.append(
                 _make_evidence(
                     task_id=task_id,
                     source_uri=digest.source_uri,
@@ -355,11 +487,10 @@ async def build_repo_card(
                     summary=f"Documentation path: {dp}",
                 )
             )
-            evidence_ids.append(eid)
     if test_paths:
         field_labels["test_commands"] = ClaimLabel.FACT.value
         for tp in test_paths[:10]:
-            eid = evidence_service.add(
+            evidence.append(
                 _make_evidence(
                     task_id=task_id,
                     source_uri=digest.source_uri,
@@ -367,13 +498,13 @@ async def build_repo_card(
                     summary=f"Test path: {tp}",
                 )
             )
-            evidence_ids.append(eid)
 
     primary_language = _primary_language(content)
     if primary_language:
-        language_label = _primary_language_label(content, primary_language)
-        field_labels["primary_language"] = language_label.value
-        eid = evidence_service.add(
+        field_labels["primary_language"] = _primary_language_label(
+            content, primary_language
+        ).value
+        evidence.append(
             _make_evidence(
                 task_id=task_id,
                 source_uri=digest.source_uri,
@@ -381,59 +512,176 @@ async def build_repo_card(
                 summary=f"Primary language: {primary_language}",
             )
         )
-        evidence_ids.append(eid)
 
-    project_type: str | None = None
-    entrypoints: list[str] = []
-    risks: list[str] = []
-
-    prompt = (
-        "Analyze this repository digest and respond with JSON only:\n"
-        '{"project_type": "...", "entrypoints": ["..."], "risks": ["..."]}\n\n'
-        f"Summary:\n{digest.summary[:4000]}\n\nTree:\n{digest.tree[:4000]}"
-    )
-    try:
-        raw = await gateway.complete_recipe(
-            "repo.card_infer",
-            [{"role": "user", "content": prompt}],
-        )
-        parsed = _parse_jsonish(raw)
-        project_type = parsed.get("project_type")
-        entrypoints = list(parsed.get("entrypoints") or [])
-        risks = list(parsed.get("risks") or [])
-        field_labels["project_type"] = ClaimLabel.INFERENCE.value
-        field_labels["entrypoints"] = ClaimLabel.INFERENCE.value
-        field_labels["risks"] = ClaimLabel.INFERENCE.value
-    except Exception as exc:
-        logger.warning("LLM inference failed for repo_card: %s", exc)
-        field_labels["project_type"] = ClaimLabel.PENDING.value
-        field_labels["entrypoints"] = ClaimLabel.PENDING.value
-        field_labels["risks"] = ClaimLabel.PENDING.value
-
-    normalized_project_type = _normalize_project_type(project_type, digest)
-    if normalized_project_type != project_type:
-        project_type = normalized_project_type
-        if project_type:
-            field_labels["project_type"] = ClaimLabel.INFERENCE.value
-    if not entrypoints:
-        entrypoints = _infer_entrypoints(content)
-        if entrypoints:
-            field_labels["entrypoints"] = ClaimLabel.INFERENCE.value
-
-    return RepoCard(
-        id=uuid.uuid4().hex,
+    return RepoCardDraft(
         task_id=task_id,
         repo_url=digest.source_uri,
         repo_name=_repo_name(digest.source_uri),
         summary=digest.summary[:4000],
         primary_language=primary_language,
-        project_type=project_type,
-        dependencies=sorted(set(dependencies))[:100],
-        entrypoints=entrypoints[:20],
-        test_commands=_derive_test_commands(content, test_paths),
-        docs_paths=docs_paths,
+        project_type=None,
+        dependencies=tuple(sorted(set(dependencies))[:100]),
+        entrypoints=(),
+        test_commands=tuple(_derive_test_commands(content, test_paths)),
+        docs_paths=tuple(docs_paths),
         license=license_value,
-        risks=risks[:20],
+        risks=(),
+        field_labels=field_labels,
+        candidate_evidence=tuple(evidence),
+        card_output=None,
+    )
+
+
+def apply_model_output(
+    draft: RepoCardDraft,
+    digest: RepoDigest,
+    output: dict,
+) -> RepoCardDraft:
+    validated = validate_card_output(output)
+    project_type, entrypoints, risks, labels = _finalize_inference(
+        digest,
+        dict(draft.field_labels),
+        validated["project_type"],
+        list(validated["entrypoints"]),
+        list(validated["risks"]),
+        model_failed=False,
+    )
+    return replace(
+        draft,
+        project_type=project_type,
+        entrypoints=tuple(entrypoints),
+        risks=tuple(risks),
+        field_labels=labels,
+        card_output=validated,
+    )
+
+
+def apply_static_pending(draft: RepoCardDraft, digest: RepoDigest) -> RepoCardDraft:
+    """Pending labels for an explicit static choice. Does not call a model."""
+    project_type, entrypoints, risks, labels = _finalize_inference(
+        digest,
+        dict(draft.field_labels),
+        None,
+        [],
+        [],
+        model_failed=True,
+    )
+    return replace(
+        draft,
+        project_type=project_type,
+        entrypoints=tuple(entrypoints),
+        risks=tuple(risks),
+        field_labels=labels,
+        card_output={
+            "entrypoints": list(entrypoints),
+            "project_type": project_type,
+            "risks": list(risks),
+            "static_fallback": True,
+        },
+    )
+
+
+def apply_stored_card_output(
+    draft: RepoCardDraft,
+    digest: RepoDigest,
+    output: dict,
+) -> RepoCardDraft:
+    if output.get("static_fallback") is True:
+        return apply_static_pending(draft, digest)
+    return apply_model_output(draft, digest, output)
+
+
+async def infer_repo_card(
+    draft: RepoCardDraft,
+    digest: RepoDigest,
+    gateway: ModelGateway,
+    *,
+    static_fallback: bool = False,
+) -> RepoCardDraft:
+    """Call ``repo.card_infer`` once, or apply the explicit static pending result."""
+    if static_fallback:
+        return apply_static_pending(draft, digest)
+    raw = await gateway.complete_recipe(
+        CARD_RECIPE_ID,
+        [{"role": "user", "content": card_prompt(digest)}],
+    )
+    if not isinstance(raw, str):
+        raise CardOutputInvalid()
+    return apply_model_output(draft, digest, parse_card_output_text(raw))
+
+
+def draft_to_card(
+    draft: RepoCardDraft,
+    *,
+    card_id: str,
+    evidence_ids: list[str],
+) -> RepoCard:
+    return RepoCard(
+        id=card_id,
+        task_id=draft.task_id,
+        repo_url=draft.repo_url,
+        repo_name=draft.repo_name,
+        summary=draft.summary,
+        primary_language=draft.primary_language,
+        project_type=draft.project_type,
+        dependencies=list(draft.dependencies),
+        entrypoints=list(draft.entrypoints),
+        test_commands=list(draft.test_commands),
+        docs_paths=list(draft.docs_paths),
+        license=draft.license,
+        risks=list(draft.risks),
+        evidence_ids=list(evidence_ids),
+        field_labels=dict(draft.field_labels),
+    )
+
+
+async def build_repo_card(
+    task_id: str,
+    digest: RepoDigest,
+    gateway: ModelGateway,
+    evidence_service: EvidenceService,
+) -> RepoCard:
+    """兼容入口：确定性字段走 prepare，失败仍按旧规则标 pending。"""
+    draft = prepare_repo_card(task_id, digest)
+    evidence_ids = [evidence_service.add(item) for item in draft.candidate_evidence]
+    project_type: str | None = None
+    entrypoints: list[str] = []
+    risks: list[str] = []
+    try:
+        raw = await gateway.complete_recipe(
+            CARD_RECIPE_ID,
+            [{"role": "user", "content": card_prompt(digest)}],
+        )
+        parsed = _parse_jsonish(raw)
+        project_type = parsed.get("project_type")
+        entrypoints = list(parsed.get("entrypoints") or [])
+        risks = list(parsed.get("risks") or [])
+        model_failed = False
+    except Exception as exc:
+        logger.warning("LLM inference failed for repo_card: %s", exc)
+        model_failed = True
+    project_type, entrypoints, risks, field_labels = _finalize_inference(
+        digest,
+        dict(draft.field_labels),
+        project_type,
+        entrypoints,
+        risks,
+        model_failed=model_failed,
+    )
+    return RepoCard(
+        id=uuid.uuid4().hex,
+        task_id=task_id,
+        repo_url=digest.source_uri,
+        repo_name=draft.repo_name,
+        summary=draft.summary,
+        primary_language=draft.primary_language,
+        project_type=project_type,
+        dependencies=list(draft.dependencies),
+        entrypoints=entrypoints,
+        test_commands=list(draft.test_commands),
+        docs_paths=list(draft.docs_paths),
+        license=draft.license,
+        risks=risks,
         evidence_ids=evidence_ids,
         field_labels=field_labels,
     )

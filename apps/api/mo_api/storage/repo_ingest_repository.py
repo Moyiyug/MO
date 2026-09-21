@@ -22,8 +22,11 @@ from typing import TypeVar, get_args
 
 from sqlalchemy import and_, exists, func, or_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, select
 
+from ..models.evidence import EvidenceItem
+from ..models.repo import RepoCard
 from ..models.repo_ingest import (
     RepoIngestRecord,
     StageName,
@@ -32,9 +35,12 @@ from ..models.repo_ingest import (
 )
 from .repo_ingest_tables import RepoIngestRecordTable
 from .repo_snapshot_store import RepoSnapshotError, RepoSnapshotStore
-from .tables import ExecutionLeaseTable, TaskTable
+from .tables import EvidenceTable, ExecutionLeaseTable, RepoCardTable, TaskTable
 
 _CAS_MERGE_LIMIT = 8
+_STAGE_ANNOTATION_KEYS = frozenset(
+    {"recipe_id", "profile_id", "prompt_version", "request_dispatched"}
+)
 
 T = TypeVar("T")
 
@@ -57,6 +63,10 @@ class RepoIngestConflict(RuntimeError):
     def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
+
+
+class _RevisionMoved(Exception):
+    """Another writer won the revision. Retry this stage's fields only."""
 
 
 def _utc_now() -> datetime:
@@ -116,6 +126,43 @@ def _stage_name(stage: str) -> StageName:
     if stage not in _STAGE_NAMES:
         raise RepoIngestConflict("INGEST_STAGE_UNKNOWN")
     return stage  # type: ignore[return-value]
+
+
+def _stage_annotations(annotations: Mapping[str, str] | None) -> dict[str, str]:
+    if not annotations:
+        return {}
+    extra: dict[str, str] = {}
+    for key, value in annotations.items():
+        if key not in _STAGE_ANNOTATION_KEYS:
+            raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+        extra[key] = _safe_text(value)
+    return extra
+
+
+def _card_from_row(row: RepoCardTable) -> RepoCard:
+    data = dict(row.card_data or {})
+    data.setdefault("id", row.id)
+    data.setdefault("task_id", row.task_id)
+    data.setdefault("repo_url", row.repo_url)
+    return RepoCard.model_validate(data)
+
+
+def _find_evidence(
+    session: Session,
+    task_id: str,
+    source_uri: str,
+    locator: str | None,
+) -> EvidenceTable | None:
+    query = (
+        select(EvidenceTable)
+        .where(EvidenceTable.task_id == task_id)
+        .where(EvidenceTable.source_uri == source_uri)
+    )
+    if locator is None:
+        query = query.where(EvidenceTable.locator.is_(None))
+    else:
+        query = query.where(EvidenceTable.locator == locator)
+    return session.exec(query).first()
 
 
 def _to_record(row: RepoIngestRecordTable) -> RepoIngestRecord:
@@ -189,16 +236,24 @@ class RepoIngestRepository:
         attempt_id: str,
         input_hash: str,
         *,
+        annotations: Mapping[str, str] | None = None,
         session: Session | None = None,
     ) -> RepoIngestRecord:
         stage_name = _stage_name(stage)
         safe_input = _safe_text(input_hash)
         safe_attempt = _safe_text(attempt_id)
         safe_owner = _safe_text(owner_id)
+        extra = _stage_annotations(annotations)
         return self._run(
             session,
             lambda db: self._claim_stage(
-                db, record_id, stage_name, safe_owner, safe_attempt, safe_input
+                db,
+                record_id,
+                stage_name,
+                safe_owner,
+                safe_attempt,
+                safe_input,
+                extra,
             ),
         )
 
@@ -267,6 +322,167 @@ class RepoIngestRepository:
                 column_values={"safe_error_code": safe_code},
             ),
         )
+
+    def record_card_dispatch(
+        self,
+        record_id: str,
+        owner_id: str,
+        attempt_id: str,
+        *,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        """Mark the card request as sent. The model call comes after this commit."""
+        now_text = _as_utc(self._now()).isoformat()
+        return self._run(
+            session,
+            lambda db: self._write_stage(
+                db,
+                record_id=record_id,
+                stage="card",
+                owner_id=_safe_text(owner_id),
+                attempt_id=_safe_text(attempt_id),
+                expected_revision=None,
+                attempt_must_match=True,
+                stage_fields={
+                    "request_dispatched": "1",
+                    "updated_at": now_text,
+                },
+                column_values={},
+            ),
+        )
+
+    def mark_stage_failed(
+        self,
+        record_id: str,
+        stage: str,
+        owner_id: str,
+        attempt_id: str,
+        safe_code: str,
+        *,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        if not isinstance(safe_code, str) or _SAFE_CODE.fullmatch(safe_code) is None:
+            raise RepoIngestConflict("INGEST_UNSAFE_ERROR")
+        stage_name = _stage_name(stage)
+        now_text = _as_utc(self._now()).isoformat()
+        return self._run(
+            session,
+            lambda db: self._write_stage(
+                db,
+                record_id=record_id,
+                stage=stage_name,
+                owner_id=_safe_text(owner_id),
+                attempt_id=_safe_text(attempt_id),
+                expected_revision=None,
+                attempt_must_match=True,
+                stage_fields={
+                    "status": "failed",
+                    "attempt": _safe_text(attempt_id),
+                    "updated_at": now_text,
+                },
+                column_values={"safe_error_code": safe_code},
+            ),
+        )
+
+    def approve_stage_review(
+        self,
+        record_id: str,
+        stage: str,
+        owner_id: str,
+        attempt_id: str,
+        *,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        """Clear needs_review so a later claim may call the model. Does not call it."""
+        stage_name = _stage_name(stage)
+        safe_owner = _safe_text(owner_id)
+        safe_attempt = _safe_text(attempt_id)
+        now_text = _as_utc(self._now()).isoformat()
+
+        def _approve(db: Session) -> RepoIngestRecord:
+            row = db.get(RepoIngestRecordTable, record_id)
+            if row is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            stages = row.stages
+            if isinstance(stages, str):
+                stages = json.loads(stages)
+            if not isinstance(stages, dict):
+                stages = {}
+            current = stages.get(stage_name) or {}
+            if current.get("status") != "needs_review" or row.attempt_id != safe_attempt:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            return self._write_stage(
+                db,
+                record_id=record_id,
+                stage=stage_name,
+                owner_id=safe_owner,
+                attempt_id=safe_attempt,
+                expected_revision=None,
+                attempt_must_match=True,
+                stage_fields={
+                    "status": "pending",
+                    "request_dispatched": "0",
+                    "attempt": None,
+                    "updated_at": now_text,
+                },
+                column_values={"attempt_id": None, "safe_error_code": None},
+            )
+
+        return self._run(session, _approve)
+
+    def publish_card(
+        self,
+        record_id: str,
+        owner_id: str,
+        *,
+        card: RepoCard,
+        evidence: list[EvidenceItem],
+        published_collection: str,
+        embedding_fingerprint: str,
+        candidate_collection: str,
+        publish_output_hash: str,
+        card_input_hash: str,
+        before_commit: Callable[[Session], None] | None = None,
+    ) -> RepoCard:
+        """Insert evidence and the card, then set card_id and published_collection.
+
+        One transaction. A revision miss rolls it back and retries only these
+        fields. ``before_commit`` runs after the writes and before commit.
+        """
+        safe_owner = _safe_text(owner_id)
+        collection = _safe_text(published_collection)
+        fingerprint = _safe_text(embedding_fingerprint)
+        candidate_name = _safe_text(candidate_collection)
+        output_hash = _safe_text(publish_output_hash)
+        input_hash = _safe_text(card_input_hash)
+        card_id = _safe_text(card.id)
+        for _ in range(_CAS_MERGE_LIMIT):
+            with Session(self.engine) as session:
+                self._prepare(session)
+                try:
+                    saved, created = self._publish_once(
+                        session,
+                        record_id=record_id,
+                        owner_id=safe_owner,
+                        card=card.model_copy(update={"id": card_id}),
+                        evidence=evidence,
+                        published_collection=collection,
+                        embedding_fingerprint=fingerprint,
+                        candidate_collection=candidate_name,
+                        publish_output_hash=output_hash,
+                        card_input_hash=input_hash,
+                    )
+                except _RevisionMoved:
+                    continue
+                try:
+                    if created and before_commit is not None:
+                        before_commit(session)
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                    raise
+                return saved
+        raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
 
     def list_by_task(
         self, task_id: str, *, session: Session | None = None
@@ -363,8 +579,17 @@ class RepoIngestRepository:
         owner_id: str,
         attempt_id: str,
         input_hash: str,
+        annotations: Mapping[str, str] | None = None,
     ) -> RepoIngestRecord:
         now_text = _as_utc(self._now()).isoformat()
+        stage_fields: dict[str, object] = {
+            "status": "running",
+            "input_hash": input_hash,
+            "attempt": attempt_id,
+            "started_at": now_text,
+            "updated_at": now_text,
+        }
+        stage_fields.update(annotations or {})
         return self._write_stage(
             session,
             record_id=record_id,
@@ -373,15 +598,138 @@ class RepoIngestRepository:
             attempt_id=attempt_id,
             expected_revision=None,
             attempt_must_match=False,
-            stage_fields={
-                "status": "running",
-                "input_hash": input_hash,
-                "attempt": attempt_id,
-                "started_at": now_text,
-                "updated_at": now_text,
-            },
+            stage_fields=stage_fields,
             column_values={"owner_id": owner_id, "attempt_id": attempt_id},
         )
+
+    def _publish_once(
+        self,
+        session: Session,
+        *,
+        record_id: str,
+        owner_id: str,
+        card: RepoCard,
+        evidence: list[EvidenceItem],
+        published_collection: str,
+        embedding_fingerprint: str,
+        candidate_collection: str,
+        publish_output_hash: str,
+        card_input_hash: str,
+    ) -> tuple[RepoCard, bool]:
+        row = session.get(RepoIngestRecordTable, record_id)
+        if row is None:
+            raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+        stages = row.stages
+        if isinstance(stages, str):
+            stages = json.loads(stages)
+        publish_stage = (stages or {}).get("publish") or {}
+        if (
+            row.card_id
+            and row.published_collection
+            and publish_stage.get("input_hash") == card_input_hash
+        ):
+            existing = session.get(RepoCardTable, row.card_id)
+            if existing is None:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            return _card_from_row(existing), False
+        if not isinstance(row.attempt_id, str) or not row.attempt_id:
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        attempt_id = _safe_text(row.attempt_id)
+        saved = self._bind_evidence_and_card(session, card, evidence)
+        expected = row.revision_counter
+        now = _as_utc(self._now())
+        now_text = now.isoformat()
+        pairs: list[object] = [
+            "$.card.status",
+            "completed",
+            "$.card.updated_at",
+            now_text,
+            "$.publish.status",
+            "completed",
+            "$.publish.output_hash",
+            publish_output_hash,
+            "$.publish.attempt",
+            attempt_id,
+            "$.publish.completed_at",
+            now_text,
+            "$.publish.updated_at",
+            now_text,
+            "$.publish.input_hash",
+            card_input_hash,
+        ]
+        statement = (
+            update(RepoIngestRecordTable)
+            .where(RepoIngestRecordTable.id == record_id)
+            .where(RepoIngestRecordTable.revision_counter == expected)
+            .where(RepoIngestRecordTable.attempt_id == attempt_id)
+            .where(self._lease_matches(owner_id, now))
+            .values(
+                revision_counter=RepoIngestRecordTable.revision_counter + 1,
+                updated_at=now,
+                card_id=saved.id,
+                published_collection=published_collection,
+                candidate_collection=candidate_collection,
+                embedding_fingerprint=embedding_fingerprint,
+                stages=func.json_set(RepoIngestRecordTable.stages, *pairs),
+            )
+        )
+        result = session.exec(statement)
+        if result.rowcount == 1:
+            session.flush()
+            return saved, True
+        session.rollback()
+        session.expire_all()
+        fresh = session.get(RepoIngestRecordTable, record_id)
+        if fresh is None or fresh.revision_counter == expected:
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        raise _RevisionMoved()
+
+    def _bind_evidence_and_card(
+        self,
+        session: Session,
+        card: RepoCard,
+        evidence: list[EvidenceItem],
+    ) -> RepoCard:
+        evidence_ids: list[str] = []
+        for item in evidence:
+            found = _find_evidence(session, item.task_id, item.source_uri, item.locator)
+            if found is None:
+                data = item.model_dump(mode="json")
+                used = list(data.get("used_by") or [])
+                if card.id not in used:
+                    used.append(card.id)
+                data["used_by"] = used
+                data["id"] = item.id
+                session.add(
+                    EvidenceTable(
+                        id=item.id,
+                        task_id=item.task_id,
+                        source_uri=item.source_uri,
+                        locator=item.locator,
+                        evidence_data=data,
+                    )
+                )
+                evidence_ids.append(item.id)
+                continue
+            data = dict(found.evidence_data or {})
+            used = list(data.get("used_by") or [])
+            if card.id not in used:
+                used.append(card.id)
+            data["used_by"] = used
+            found.evidence_data = data
+            flag_modified(found, "evidence_data")
+            session.add(found)
+            evidence_ids.append(found.id)
+        saved = card.model_copy(update={"evidence_ids": evidence_ids})
+        session.add(
+            RepoCardTable(
+                id=saved.id,
+                task_id=saved.task_id,
+                repo_url=saved.repo_url,
+                card_data=saved.model_dump(mode="json"),
+            )
+        )
+        return saved
 
     def _write_stage(
         self,

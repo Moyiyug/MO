@@ -352,3 +352,239 @@ def generate_synthetic_digest(
         chunk_count=actual_chunks,
         kind_counts=kind_counts,
     )
+
+
+class _Clock:
+    def __init__(self) -> None:
+        from datetime import datetime, timezone
+
+        self.value = datetime(2026, 9, 22, tzinfo=timezone.utc)
+
+    def now(self):
+        return self.value
+
+    def advance(self, *, seconds: int) -> None:
+        from datetime import timedelta
+
+        self.value += timedelta(seconds=seconds)
+
+
+class _CountingGateway:
+    def __init__(self) -> None:
+        self.call_count = 0
+        self.profile_id = "fake-fast"
+        self.result = (
+            '{"project_type":"library","entrypoints":["main.py"],"risks":["low coverage"]}'
+        )
+        self.error: Exception | None = None
+        self.on_call = None
+        self.recipe_ids: list[str] = []
+
+    def profile_id_for_role(self, _role: object) -> str:
+        return self.profile_id
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.call_count += 1
+        self.recipe_ids.append(recipe_id)
+        if self.on_call is not None:
+            self.on_call()
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def _harness_digest():
+    from mo_api.models.repo import RepoDigest
+
+    content = {
+        "README.md": "# Fixture\nInstall from the manifests.\n",
+        "LICENSE": "MIT License\nCopyright (c) 2026\n",
+        "requirements.txt": "requests>=2.0\nflask==3.0\n",
+        "src/main.py": "def main():\n    return 1\n",
+        "pyproject.toml": (
+            "[project]\n"
+            'name = "fixture"\n'
+            'version = "0.0.1"\n'
+            "dependencies = [\"numpy>=1.0\", \"pandas\"]\n"
+        ),
+        "package.json": (
+            '{"name":"fixture","scripts":{"test":"pytest"},'
+            '"dependencies":{"left-pad":"1.0.0"}}\n'
+        ),
+        "docs/index.md": "# Docs\n",
+        "tests/test_main.py": "def test_main():\n    assert True\n",
+    }
+    return RepoDigest(
+        summary="Synthetic card fixture",
+        tree="\n".join(sorted(content)),
+        content=content,
+        source_uri="https://github.com/o/r",
+    )
+
+
+class IngestHarness:
+    """Wraps RepoIngestService. Failpoints stop at persistence boundaries only."""
+
+    def __init__(self, engine, work_dir: Path) -> None:
+        self.engine = engine
+        self.work_dir = Path(work_dir)
+        self.clock = _Clock()
+        self.ttl = 120
+        self.owner_id = "owner-card"
+        self.task_id = "card-task"
+        self.plan_version = 1
+        from mo_api.agents.repo_card import CARD_PROMPT_VERSION
+
+        self.gateway = _CountingGateway()
+        self.digest = _harness_digest()
+        self.prompt_version = CARD_PROMPT_VERSION
+        self.static_fallback = False
+        self.failpoint: str | None = None
+        self.service = None
+        self.repo = None
+        self.store = None
+        self.candidate = None
+        self.record_id: str | None = None
+
+    async def run_until(self, failpoint: str) -> None:
+        from mo_api.models.repo_ingest import RepoIngestNeedsReview
+
+        await self._ensure_ready()
+        self.failpoint = failpoint
+        self.service = self._service(failpoint)
+        try:
+            await self.service.run_serial_card()
+        except RepoIngestNeedsReview:
+            return
+
+    async def restart_and_resume(self) -> None:
+        await self._ensure_ready()
+        self.failpoint = None
+        self.service = self._service(None)
+        await self.service.run_serial_card()
+
+    def card_count(self) -> int:
+        from sqlmodel import Session, select
+
+        from mo_api.storage.tables import RepoCardTable
+
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(RepoCardTable).where(RepoCardTable.task_id == self.task_id)
+            ).all()
+        return len(rows)
+
+    def published_repo_count(self) -> int:
+        records = self._records()
+        return sum(
+            1 for row in records if row.published_collection and row.card_id
+        )
+
+    def evidence_count(self) -> int:
+        from sqlmodel import Session, select
+
+        from mo_api.storage.tables import EvidenceTable
+
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(EvidenceTable).where(EvidenceTable.task_id == self.task_id)
+            ).all()
+        return len(rows)
+
+    def current_record(self):
+        rows = self._records()
+        if len(rows) != 1:
+            raise AssertionError(f"expected one ingest record, found {len(rows)}")
+        return rows[0]
+
+    def approve_card_retry(self) -> None:
+        if self.service is None:
+            self.service = self._service(None)
+        self.service.approve_card_retry()
+
+    def _records(self):
+        if self.repo is None:
+            raise AssertionError("ingest harness is not ready")
+        return self.repo.list_by_task(self.task_id)
+
+    def _service(self, failpoint: str | None):
+        from mo_api.agents.repo_card import CARD_PROMPT_VERSION
+        from mo_api.services.repo_ingest_service import RepoIngestService
+
+        return RepoIngestService(
+            self.engine,
+            gateway=self.gateway,
+            vector_store=self.store,
+            owner_id=self.owner_id,
+            task_id=self.task_id,
+            plan_version=self.plan_version,
+            source_uri=self.digest.source_uri,
+            digest=self.digest,
+            candidate=self.candidate,
+            prompt_version=self.prompt_version or CARD_PROMPT_VERSION,
+            failpoint=failpoint,
+            clock=self.clock,
+            static_fallback=self.static_fallback,
+            ttl_seconds=self.ttl,
+        )
+
+    async def _ensure_ready(self) -> None:
+        if self.candidate is not None:
+            return
+        import hashlib
+
+        from sqlmodel import Session
+
+        from mo_api.models.repo_ingest import RepoIdentity
+        from mo_api.services.repo_ingest_service import DEFAULT_INPUT_CONFIG
+        from mo_api.storage.repo_chunking import iter_chunks
+        from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+        from mo_api.storage.repositories import ExecutionLeaseRepository
+        from mo_api.storage.tables import TaskTable
+        from mo_api.storage.vector_store import TaskVectorStore
+
+        with Session(self.engine) as session:
+            session.add(
+                TaskTable(
+                    id=self.task_id,
+                    goal="card ingest",
+                    repo_urls=[self.digest.source_uri],
+                    paper_urls=[],
+                    output_language="zh",
+                    permissions={},
+                    status="EXECUTING",
+                )
+            )
+            session.commit()
+            ExecutionLeaseRepository(session, now=self.clock.now).acquire(
+                self.task_id, self.owner_id, ttl_seconds=self.ttl
+            )
+        self.repo = RepoIngestRepository(self.engine, now=self.clock.now)
+        record = self.repo.get_or_create(
+            self.task_id,
+            self.plan_version,
+            self.digest.source_uri,
+            dict(DEFAULT_INPUT_CONFIG),
+        )
+        self.record_id = record.id
+        digest_hash = hashlib.sha256(self.digest.summary.encode("utf-8")).hexdigest()
+        identity = RepoIdentity(
+            self.task_id,
+            self.plan_version,
+            self.digest.source_uri,
+            digest_hash,
+            None,
+        )
+        chunks = list(iter_chunks(identity, self.digest.content))
+        self.store = TaskVectorStore(
+            self.task_id,
+            persist_dir=str(self.work_dir / "chroma"),
+            plan_version=self.plan_version,
+        )
+        self.candidate = await self.store.build_candidate(
+            record.id, identity, chunks, "cardbuild"
+        )
+
+
+def ingest_harness(engine, work_dir: Path) -> IngestHarness:
+    return IngestHarness(engine, work_dir)
