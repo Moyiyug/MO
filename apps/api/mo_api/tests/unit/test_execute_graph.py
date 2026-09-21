@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -18,6 +20,24 @@ from mo_api.services.execution_service import ExecutionService
 from mo_api.storage.repositories import EventRepository, TaskRepository
 from mo_api.storage.tables import TaskTable
 from mo_api.workflows.execute_graph import build_execute_graph
+
+
+def _code_understanding_payload(content: str) -> str:
+    if '"repositories"' in content and "\n## repo " in content:
+        urls = re.findall(r"(?m)^## repo (\S+)\s*$", content)
+        return json.dumps(
+            {
+                "repositories": [
+                    {
+                        "repo_url": url,
+                        "core_modules": ["main.py"],
+                        "execution_path": "main -> run",
+                    }
+                    for url in urls
+                ]
+            }
+        )
+    return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
 
 
 class _FakeProfile:
@@ -48,6 +68,8 @@ def mock_repo_ingest(monkeypatch):
 def mock_gateway(monkeypatch):
     async def fake_complete(self, profile, messages, **kwargs):
         content = messages[0]["content"]
+        if '"repositories"' in content and "\n## repo " in content:
+            return _code_understanding_payload(content)
         if "core_modules" in content:
             return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
         if "Score repo on dimension" in content:
@@ -60,7 +82,8 @@ def mock_gateway(monkeypatch):
 
     async def fake_complete_recipe(self, recipe_id, messages, **kwargs):
         if recipe_id == "code.understanding":
-            return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
+            content = messages[0]["content"] if messages else ""
+            return _code_understanding_payload(content)
         if recipe_id == "comparison.score_dimension":
             return '{"score": 0.75, "rationale": "demo comparison score"}'
         if recipe_id == "paper.classify_material":
@@ -239,8 +262,9 @@ async def test_graph_direct_invoke(
 
         async def complete(self, profile, messages, **kwargs):
             recipe_id = self.recipe_ids[-1] if self.recipe_ids else None
+            content = messages[0]["content"]
             if recipe_id == "code.understanding":
-                return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
+                return _code_understanding_payload(content)
             if recipe_id == "comparison.score_dimension":
                 return '{"score": 0.75, "rationale": "demo"}'
             if recipe_id == "paper.classify_material":
@@ -249,7 +273,8 @@ async def test_graph_direct_invoke(
                 return '{"score": 0.7, "reason": "demo", "missing_info": []}'
             if recipe_id == "repo.card_infer":
                 return '{"project_type":"library","entrypoints":["main.py"],"risks":[]}'
-            content = messages[0]["content"]
+            if '"repositories"' in content and "\n## repo " in content:
+                return _code_understanding_payload(content)
             if "core_modules" in content:
                 return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
             if "Score repo on dimension" in content:

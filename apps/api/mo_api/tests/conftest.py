@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 
 import pytest
@@ -19,6 +21,25 @@ from mo_api.storage import tables as _tables  # noqa: F401  确保表注册
 from mo_api.storage.db import get_session
 from mo_api.workflows.graph import build_plan_graph
 from mo_api.workflows.execute_graph import build_execute_graph, reset_execute_graph_cache, set_execute_graph
+
+
+def _code_understanding_payload(content: str) -> str:
+    """Legacy object schema, or one repositories array when the prompt is v2."""
+    if '"repositories"' in content and "\n## repo " in content:
+        urls = re.findall(r"(?m)^## repo (\S+)\s*$", content)
+        return json.dumps(
+            {
+                "repositories": [
+                    {
+                        "repo_url": url,
+                        "core_modules": ["main.py"],
+                        "execution_path": "main -> run",
+                    }
+                    for url in urls
+                ]
+            }
+        )
+    return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
 
 
 @pytest.fixture
@@ -161,6 +182,8 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
 
         async def complete(self, profile, messages, **kwargs):
             content = messages[0]["content"]
+            if '"repositories"' in content and "\n## repo " in content:
+                return _code_understanding_payload(content)
             if "core_modules" in content:
                 return '{"core_modules":["main.py"], "execution_path":"main -> run"}'
             if "MO 报告章节编辑器" in content:

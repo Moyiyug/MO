@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-
-logger = logging.getLogger("mo_api.code_understanding")
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlmodel import Session
@@ -23,15 +22,32 @@ from ...models.enums import (
     SourceType,
 )
 from ...models.evidence import EvidenceItem
+from ...models.repo_ingest import RepoHit, canonical_source_uri
 from ...services.report_seed_service import ReportSeedService
 from ...storage import db
-from ..execute_context import get_context, maybe_skip_node, publish_node_event
+from ...storage.repo_ingest_repository import RepoIngestRepository
+from ...storage.vector_store import RepoVectorError
+from ..execute_context import ExecuteContext, get_context, maybe_skip_node, publish_node_event
 from ..state import MOState
 
+logger = logging.getLogger("mo_api.code_understanding")
+
 NODE_ID = "code_understanding"
+PROMPT_VERSION = "code.understanding.sources.v2"
+PROMPT_CHAR_BUDGET = 6000
+MAX_SNIPPETS_PER_REPO = 2
+MAX_SNIPPET_CHARS = 800
+GAP_LOCATOR = "code:understanding_gap"
+_V2_INSTRUCTIONS = (
+    "prompt_version: code.understanding.sources.v2\n"
+    "Respond with JSON only. One object per repo section. "
+    "Do not copy modules or execution paths across repositories.\n"
+    '{"repositories":[{"repo_url":"...","core_modules":["..."],"execution_path":"..."}]}\n'
+)
 
 
 def _parse_insights(raw: str) -> dict:
+    """Legacy object schema only. v2 must not call this."""
     text = raw.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
@@ -48,23 +64,258 @@ def _parse_insights(raw: str) -> dict:
     }
 
 
-async def code_understanding(state: MOState) -> MOState:
-    task_id = state.get("task_id", "")
-    goal = state.get("goal", "")
-    ctx = get_context(task_id)
+def _as_plan_version(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
-    if await maybe_skip_node(state, NODE_ID, ctx):
-        return {}
 
-    await publish_node_event(
-        ctx,
-        NODE_ID,
-        NodeStatus.RUNNING,
-        input_summary="分析代码结构与执行路径",
-        logs=["code understanding started"],
+def _published_urls(task_id: str, plan_version: int | None) -> tuple[int | None, list[str]]:
+    """Published collections for one plan version. Never mixes versions."""
+    records = RepoIngestRepository(db.get_engine()).list_by_task(task_id)
+    published = [
+        row
+        for row in records
+        if isinstance(row.published_collection, str) and row.published_collection.strip()
+    ]
+    if plan_version is not None:
+        urls = [
+            row.canonical_source_uri
+            for row in published
+            if row.plan_version == plan_version
+        ]
+        return plan_version, urls
+    if not published:
+        return None, []
+    # Factory often omits plan_version. Pin the latest published version only.
+    version = max(row.plan_version for row in published)
+    urls = [
+        row.canonical_source_uri
+        for row in published
+        if row.plan_version == version
+    ]
+    return version, urls
+
+
+def _fit_header(goal: str, budget: int) -> str:
+    base = f"{_V2_INSTRUCTIONS}Goal: "
+    full = f"{base}{goal}\n"
+    if len(full) <= budget:
+        return full
+    room = budget - len(base) - 1
+    if room < 0:
+        return full[:budget]
+    return f"{base}{goal[:room]}\n"
+
+
+def _render_section(url: str, hits: list[RepoHit], lengths: list[int]) -> str:
+    body = f"## repo {url}\n"
+    for hit, length in zip(hits, lengths, strict=True):
+        if length <= 0:
+            continue
+        body += f"- locator: {hit.locator}\n{hit.document[:length]}\n"
+    return body
+
+
+def _second_snippet_cost(hit: RepoHit) -> int:
+    """Locator line, one document character, and the trailing newline."""
+    return len(f"- locator: {hit.locator}\n") + 2
+
+
+def _usable_hits(hits: list[RepoHit]) -> list[RepoHit]:
+    usable = [hit for hit in hits if isinstance(hit.document, str) and hit.document]
+    return usable[:MAX_SNIPPETS_PER_REPO]
+
+
+@dataclass
+class _PromptRepo:
+    url: str
+    hits: list[RepoHit]
+    lengths: list[int]
+
+
+def _grow_repo(item: _PromptRepo, extra: int) -> int:
+    """Give this repo one more snippet character, or open its second snippet."""
+    for index, hit in enumerate(item.hits):
+        if item.lengths[index] <= 0:
+            continue
+        cap = min(MAX_SNIPPET_CHARS, len(hit.document))
+        if item.lengths[index] < cap:
+            item.lengths[index] += 1
+            return 1
+        next_index = index + 1
+        if next_index >= len(item.hits) or item.lengths[next_index] > 0:
+            continue
+        opening = _second_snippet_cost(item.hits[next_index])
+        if opening > extra:
+            return 0
+        item.lengths[next_index] = 1
+        return opening
+    return 0
+
+
+def build_v2_prompt(
+    goal: str, packets: list[tuple[str, list[RepoHit]]]
+) -> tuple[str, list[str], list[tuple[str, str]]]:
+    """One prompt. One-snippet minima first; leftover characters rotate.
+
+    A second snippet is opened only after the first snippet is full and the
+    locator line still fits. That keeps a later repo from being dropped so an
+    earlier repo can reserve two snippets.
+    """
+    budget = PROMPT_CHAR_BUDGET
+    header = _fit_header(goal, budget)
+    gaps: list[tuple[str, str]] = []
+    prepared: list[tuple[str, list[RepoHit]]] = []
+    for url, hits in packets:
+        usable = _usable_hits(hits)
+        if not usable:
+            gaps.append((url, "no_hits"))
+            continue
+        prepared.append((url, usable))
+
+    included: list[_PromptRepo] = []
+    used = len(header)
+    for url, usable in prepared:
+        lengths = [1] + [0] * (len(usable) - 1)
+        rendered = _render_section(url, usable, lengths)
+        if used + len(rendered) > budget:
+            gaps.append((url, "prompt_budget"))
+            continue
+        included.append(_PromptRepo(url, usable, lengths))
+        used += len(rendered)
+
+    extra = budget - used
+    while extra > 0:
+        progressed = False
+        for item in included:
+            if extra <= 0:
+                break
+            spent = _grow_repo(item, extra)
+            if spent:
+                extra -= spent
+                progressed = True
+        if not progressed:
+            break
+
+    parts = [header]
+    included_urls = [item.url for item in included]
+    for item in included:
+        parts.append(_render_section(item.url, item.hits, item.lengths))
+    return "".join(parts), included_urls, gaps
+
+
+def _filter_hits(url: str, raw: list) -> list[RepoHit]:
+    try:
+        canonical = canonical_source_uri(url)
+    except ValueError:
+        return []
+    kept: list[RepoHit] = []
+    for hit in raw:
+        source = getattr(hit, "source_uri", None)
+        document = getattr(hit, "document", None)
+        if not isinstance(source, str) or not isinstance(document, str) or not document:
+            continue
+        try:
+            if canonical_source_uri(source) != canonical:
+                continue
+        except ValueError:
+            continue
+        if isinstance(hit, RepoHit):
+            kept.append(hit)
+            continue
+        locator = getattr(hit, "locator", "")
+        distance = getattr(hit, "distance", 0.0)
+        try:
+            distance_f = float(distance)
+        except (TypeError, ValueError):
+            distance_f = 0.0
+        kept.append(
+            RepoHit(
+                document=document,
+                locator=str(locator or ""),
+                source_uri=canonical,
+                distance=distance_f,
+            )
+        )
+    return kept
+
+
+def _strip_fence(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _parse_v2_repositories(raw: str) -> list | None:
+    """None means the v2 payload is illegal. Do not regex-salvage modules."""
+    try:
+        data = json.loads(_strip_fence(raw))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    repositories = data.get("repositories")
+    if not isinstance(repositories, list):
+        return None
+    return repositories
+
+
+def _canonical_repo(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return canonical_source_uri(value)
+    except ValueError:
+        return None
+
+
+def _modules(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    modules: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            return None
+        modules.append(item.strip())
+    return modules[:10]
+
+
+def _execution_path(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip()
+
+
+def _new_evidence(
+    *,
+    task_id: str,
+    source_uri: str,
+    locator: str,
+    quote: str,
+    strength: EvidenceStrength,
+) -> EvidenceItem:
+    return EvidenceItem(
+        id=uuid.uuid4().hex,
+        task_id=task_id,
+        source_type=SourceType.MODEL_INFERENCE,
+        source_uri=source_uri,
+        locator=locator,
+        quote_or_summary=quote[:2000],
+        strength=strength,
+        created_at=datetime.now(timezone.utc),
     )
 
-    vector_store = ctx.vector_store_factory(task_id)
+
+async def _legacy_code_understanding(
+    state: MOState,
+    ctx: ExecuteContext,
+    vector_store,
+    task_id: str,
+    goal: str,
+) -> dict:
     hits = await vector_store.query(goal or "main entrypoint", n=5)
     context_snippets = "\n\n".join(
         f"[{h['locator']}]\n{h['document'][:800]}" for h in hits
@@ -96,7 +347,6 @@ async def code_understanding(state: MOState) -> MOState:
     code_insights = list(state.get("code_insights") or [])
     evidence_ids: list[str] = []
 
-    # 使用已摄取仓库列表（由 repo_ingest 节点填充）作为归因依据
     ingested = (
         state.get("ingested_repos")
         or state.get("repo_urls")
@@ -113,15 +363,12 @@ async def code_understanding(state: MOState) -> MOState:
         )
 
     for module in modules[:10]:
-        item = EvidenceItem(
-            id=uuid.uuid4().hex,
+        item = _new_evidence(
             task_id=task_id,
-            source_type=SourceType.MODEL_INFERENCE,
             source_uri=primary_repo,
             locator=f"{CODE_INSIGHT_LOCATOR_CORE_MODULE_PREFIX}{module}",
-            quote_or_summary=f"{CODE_INSIGHT_PREFIX_CORE_MODULE} {module}",
+            quote=f"{CODE_INSIGHT_PREFIX_CORE_MODULE} {module}",
             strength=EvidenceStrength.MEDIUM,
-            created_at=datetime.now(timezone.utc),
         )
         eid = ctx.evidence_service.add(item)
         evidence_ids.append(eid)
@@ -135,15 +382,12 @@ async def code_understanding(state: MOState) -> MOState:
             }
         )
 
-    path_item = EvidenceItem(
-        id=uuid.uuid4().hex,
+    path_item = _new_evidence(
         task_id=task_id,
-        source_type=SourceType.MODEL_INFERENCE,
         source_uri=primary_repo,
         locator=CODE_INSIGHT_LOCATOR_EXECUTION_PATH,
-        quote_or_summary=str(execution_path)[:2000],
+        quote=str(execution_path),
         strength=EvidenceStrength.MEDIUM,
-        created_at=datetime.now(timezone.utc),
     )
     path_eid = ctx.evidence_service.add(path_item)
     evidence_ids.append(path_eid)
@@ -157,20 +401,16 @@ async def code_understanding(state: MOState) -> MOState:
         }
     )
 
-    # 为每个已摄取仓库生成汇总 evidence
     for repo_url in ingested:
-        summary_item = EvidenceItem(
-            id=uuid.uuid4().hex,
+        summary_item = _new_evidence(
             task_id=task_id,
-            source_type=SourceType.MODEL_INFERENCE,
             source_uri=repo_url,
             locator=CODE_INSIGHT_LOCATOR_REPO_SUMMARY,
-            quote_or_summary=(
+            quote=(
                 f"Code understanding for {repo_url}: "
                 f"{len(modules)} core modules, execution path: {execution_path}"
-            )[:2000],
+            ),
             strength=EvidenceStrength.MEDIUM,
-            created_at=datetime.now(timezone.utc),
         )
         seid = ctx.evidence_service.add(summary_item)
         evidence_ids.append(seid)
@@ -183,12 +423,29 @@ async def code_understanding(state: MOState) -> MOState:
             }
         )
 
-    # 从 DB 重建 evidence_items（避免 state 累积重复）
     evidence_items = [
         item.model_dump(mode="json")
         for item in ctx.evidence_service.list_by_task(task_id)
     ]
+    _write_legacy_seed(
+        task_id,
+        modules,
+        execution_path,
+        code_insights,
+        primary_repo,
+        evidence_ids,
+    )
+    return {"code_insights": code_insights, "evidence_items": evidence_items}
 
+
+def _write_legacy_seed(
+    task_id: str,
+    modules: list,
+    execution_path: object,
+    code_insights: list[dict],
+    primary_repo: str,
+    evidence_ids: list[str],
+) -> None:
     try:
         narrative_lines = ["代码结构分析识别了以下核心模块和执行路径："]
         if modules:
@@ -213,7 +470,253 @@ async def code_understanding(state: MOState) -> MOState:
     except Exception as exc:
         logger.warning("technical_route seed write failed: %s", exc)
 
-    return {
-        "code_insights": code_insights,
-        "evidence_items": evidence_items,
-    }
+
+def _attribute_v2(
+    raw: str, included: list[str]
+) -> tuple[list[tuple[str, list[str], str]], list[tuple[str, str]]]:
+    parsed = _parse_v2_repositories(raw)
+    if parsed is None:
+        return [], [(url, "invalid_response") for url in included]
+    allowed = set(included)
+    first: dict[str, dict] = {}
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        url = _canonical_repo(item.get("repo_url"))
+        if url is None or url not in allowed or url in first:
+            continue
+        first[url] = item
+    analyzed: list[tuple[str, list[str], str]] = []
+    gaps: list[tuple[str, str]] = []
+    for url in included:
+        item = first.get(url)
+        if item is None:
+            gaps.append((url, "missing_model_repo"))
+            continue
+        modules = _modules(item.get("core_modules"))
+        path = _execution_path(item.get("execution_path"))
+        if modules is None or path is None:
+            gaps.append((url, "invalid_repo"))
+            continue
+        analyzed.append((url, modules, path))
+    return analyzed, gaps
+
+
+async def _v2_code_understanding(
+    state: MOState,
+    ctx: ExecuteContext,
+    vector_store,
+    task_id: str,
+    goal: str,
+    urls: list[str],
+) -> dict:
+    text = goal or "main entrypoint"
+    packets: list[tuple[str, list[RepoHit]]] = []
+    gaps: list[tuple[str, str]] = []
+    for url in urls:
+        try:
+            raw_hits = await vector_store.query_repo(url, text, n=5)
+        except RepoVectorError:
+            gaps.append((url, "index_unavailable"))
+            continue
+        packets.append((url, _filter_hits(url, list(raw_hits or []))))
+
+    prompt, included, fit_gaps = build_v2_prompt(goal, packets)
+    gaps.extend(fit_gaps)
+    raw = await ctx.model_gateway.complete_recipe(
+        "code.understanding",
+        [{"role": "user", "content": prompt}],
+    )
+    analyzed, response_gaps = _attribute_v2(raw, included)
+    gaps.extend(response_gaps)
+    analyzed_by_url = {url: (modules, path) for url, modules, path in analyzed}
+    gap_by_url = {url: reason for url, reason in gaps}
+
+    code_insights = list(state.get("code_insights") or [])
+    evidence_ids: list[str] = []
+    for url in urls:
+        found = analyzed_by_url.get(url)
+        if found is None:
+            reason = gap_by_url.get(url, "missing_model_repo")
+            item = _new_evidence(
+                task_id=task_id,
+                source_uri=url,
+                locator=GAP_LOCATOR,
+                quote=f"pending {reason} {PROMPT_VERSION}",
+                strength=EvidenceStrength.MISSING,
+            )
+            eid = ctx.evidence_service.add(item)
+            evidence_ids.append(eid)
+            code_insights.append(
+                {
+                    "type": "gap",
+                    "repo_url": url,
+                    "reason": reason,
+                    "evidence_id": eid,
+                    "label": ClaimLabel.PENDING.value,
+                    "prompt_version": PROMPT_VERSION,
+                }
+            )
+            continue
+        modules, path = found
+        for module in modules:
+            item = _new_evidence(
+                task_id=task_id,
+                source_uri=url,
+                locator=f"{CODE_INSIGHT_LOCATOR_CORE_MODULE_PREFIX}{module}",
+                quote=f"{CODE_INSIGHT_PREFIX_CORE_MODULE} {module}",
+                strength=EvidenceStrength.MEDIUM,
+            )
+            eid = ctx.evidence_service.add(item)
+            evidence_ids.append(eid)
+            code_insights.append(
+                {
+                    "type": "core_module",
+                    "module": module,
+                    "evidence_id": eid,
+                    "label": ClaimLabel.INFERENCE.value,
+                    "repo_url": url,
+                    "prompt_version": PROMPT_VERSION,
+                }
+            )
+        path_item = _new_evidence(
+            task_id=task_id,
+            source_uri=url,
+            locator=CODE_INSIGHT_LOCATOR_EXECUTION_PATH,
+            quote=path,
+            strength=EvidenceStrength.MEDIUM,
+        )
+        path_eid = ctx.evidence_service.add(path_item)
+        evidence_ids.append(path_eid)
+        code_insights.append(
+            {
+                "type": "execution_path",
+                "path": path,
+                "evidence_id": path_eid,
+                "label": ClaimLabel.INFERENCE.value,
+                "repo_url": url,
+                "prompt_version": PROMPT_VERSION,
+            }
+        )
+        summary = _new_evidence(
+            task_id=task_id,
+            source_uri=url,
+            locator=CODE_INSIGHT_LOCATOR_REPO_SUMMARY,
+            quote=(
+                f"Code understanding for {url}: "
+                f"{len(modules)} core modules, execution path: {path}"
+            ),
+            strength=EvidenceStrength.MEDIUM,
+        )
+        summary_eid = ctx.evidence_service.add(summary)
+        evidence_ids.append(summary_eid)
+        code_insights.append(
+            {
+                "type": "repo_summary",
+                "repo_url": url,
+                "evidence_id": summary_eid,
+                "label": ClaimLabel.INFERENCE.value,
+                "prompt_version": PROMPT_VERSION,
+            }
+        )
+
+    if gaps:
+        await publish_node_event(
+            ctx,
+            NODE_ID,
+            NodeStatus.RUNNING,
+            logs=[f"code understanding gap: {url} {reason}" for url, reason in gaps],
+        )
+
+    evidence_items = [
+        item.model_dump(mode="json")
+        for item in ctx.evidence_service.list_by_task(task_id)
+    ]
+    _write_v2_seed(task_id, urls, analyzed_by_url, gap_by_url, code_insights, evidence_ids)
+    return {"code_insights": code_insights, "evidence_items": evidence_items}
+
+
+def _write_v2_seed(
+    task_id: str,
+    urls: list[str],
+    analyzed_by_url: dict[str, tuple[list[str], str]],
+    gap_by_url: dict[str, str],
+    code_insights: list[dict],
+    evidence_ids: list[str],
+) -> None:
+    repositories: list[dict] = []
+    narrative = ["代码结构按仓库归因："]
+    warnings: list[str] = []
+    for url in urls:
+        found = analyzed_by_url.get(url)
+        if found is None:
+            reason = gap_by_url.get(url, "missing_model_repo")
+            repositories.append(
+                {
+                    "repo_url": url,
+                    "status": "gap",
+                    "reason": reason,
+                    "core_modules": [],
+                    "execution_path": "",
+                }
+            )
+            narrative.append(f"{url}：未分析（{reason}）")
+            warnings.append(f"{url} {reason}")
+            continue
+        modules, path = found
+        repositories.append(
+            {
+                "repo_url": url,
+                "status": "analyzed",
+                "reason": "",
+                "core_modules": list(modules),
+                "execution_path": path,
+            }
+        )
+        shown = ", ".join(modules) if modules else "（无）"
+        narrative.append(f"{url}：核心模块 {shown}；执行路径：{path}")
+    try:
+        with Session(db.get_engine()) as session:
+            ReportSeedService(session).upsert_seed(
+                task_id=task_id,
+                section_key="technical_route",
+                node=NODE_ID,
+                narrative_seed="\n".join(narrative),
+                structured_data={
+                    "prompt_version": PROMPT_VERSION,
+                    "repositories": repositories,
+                    "code_insights": code_insights,
+                },
+                evidence_ids=evidence_ids,
+                warnings=warnings,
+            )
+    except Exception as exc:
+        logger.warning("technical_route seed write failed: %s", exc)
+
+
+async def code_understanding(state: MOState) -> dict:
+    task_id = state.get("task_id", "")
+    goal = state.get("goal", "")
+    ctx = get_context(task_id)
+
+    if await maybe_skip_node(state, NODE_ID, ctx):
+        return {}
+
+    await publish_node_event(
+        ctx,
+        NODE_ID,
+        NodeStatus.RUNNING,
+        input_summary="分析代码结构与执行路径",
+        logs=["code understanding started"],
+    )
+
+    vector_store = ctx.vector_store_factory(task_id)
+    pinned = _as_plan_version(getattr(vector_store, "plan_version", None))
+    version, urls = _published_urls(task_id, pinned)
+    if not urls:
+        return await _legacy_code_understanding(state, ctx, vector_store, task_id, goal)
+    if pinned is None and version is not None:
+        vector_store.plan_version = version
+    return await _v2_code_understanding(
+        state, ctx, vector_store, task_id, goal, urls
+    )
