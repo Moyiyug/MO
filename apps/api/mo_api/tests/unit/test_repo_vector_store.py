@@ -104,6 +104,54 @@ def test_chunk_locator_does_not_create_directories() -> None:
     assert not marker_file.exists()
 
 
+def _commit_published(engine, store: TaskVectorStore, source_uri: str, candidate: CandidateIndex) -> None:
+    """Set published_collection through RepoIngestRepository.complete_stage."""
+    from sqlmodel import Session
+
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+    from mo_api.storage.repositories import ExecutionLeaseRepository
+    from mo_api.storage.tables import TaskTable
+
+    version = store.plan_version
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise AssertionError("store plan_version is required")
+    task_id = store.task_id
+    owner = "owner-t3"
+    with Session(engine) as session:
+        if session.get(TaskTable, task_id) is None:
+            session.add(
+                TaskTable(
+                    id=task_id,
+                    goal="t3 publish",
+                    repo_urls=[source_uri],
+                    paper_urls=[],
+                    output_language="zh",
+                    permissions={},
+                    status="EXECUTING",
+                )
+            )
+            session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, owner, ttl_seconds=120)
+    repo = RepoIngestRepository(engine)
+    record = repo.get_or_create(task_id, version, source_uri, {"policy": "full"})
+    claimed = repo.claim_stage(record.id, "publish", owner, "publish", "candidate")
+    done = repo.complete_stage(
+        record.id,
+        "publish",
+        owner,
+        "publish",
+        claimed.revision_counter,
+        {
+            "output_hash": candidate.chunk_manifest_hash,
+            "published_collection": candidate.collection_name,
+            "embedding_fingerprint": candidate.fingerprint,
+        },
+    )
+    assert done.published_collection == candidate.collection_name
+    assert done.plan_version == version
+    assert done.embedding_fingerprint == candidate.fingerprint
+
+
 def _assert_safe(exc: BaseException, code: str, tmp_path: Path) -> None:
     assert getattr(exc, "code", None) == code
     assert str(exc) == code
@@ -126,10 +174,14 @@ def _readme_pair() -> tuple[RepoIdentity, RepoIdentity, list, list]:
 
 
 @pytest.mark.asyncio
-async def test_two_repos_same_readme_stay_distinct(tmp_path: Path) -> None:
+async def test_two_repos_same_readme_stay_distinct(tmp_path: Path, engine) -> None:
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
     left, right, left_chunks, right_chunks = _readme_pair()
     assert left_chunks[0].id != right_chunks[0].id
-    store = TaskVectorStore("task-repos", persist_dir=str(tmp_path / "chroma"))
+    store = TaskVectorStore(
+        "task-repos", persist_dir=str(tmp_path / "chroma"), plan_version=1
+    )
     clear_recorded_metrics()
     first = await store.build_candidate(
         "rec-a", left, iter(left_chunks), "../attempt-a"
@@ -167,10 +219,21 @@ async def test_two_repos_same_readme_stay_distinct(tmp_path: Path) -> None:
     assert not Path("attempt-a").exists()
     assert not (tmp_path / "attempt-a").exists()
 
-    await store.note_published(left.source_uri, first)
-    await store.note_published(right.source_uri, second)
-    assert published.is_file()
-    assert str(tmp_path) not in published.read_text(encoding="utf-8")
+    _commit_published(engine, store, left.source_uri, first)
+    _commit_published(engine, store, right.source_uri, second)
+    assert not published.exists()
+    rows = {
+        row.canonical_source_uri: row.published_collection
+        for row in RepoIngestRepository(engine).list_by_task(store.task_id)
+    }
+    assert rows["https://github.com/o/a"] == first.collection_name
+    assert rows["https://github.com/o/b"] == second.collection_name
+    other_plan = TaskVectorStore(
+        store.task_id, persist_dir=str(tmp_path / "chroma"), plan_version=2
+    )
+    with pytest.raises(RepoVectorError) as wrong_plan:
+        await other_plan.query_repo(left.source_uri, "same", 1)
+    _assert_safe(wrong_plan.value, "REPO_INDEX_NOT_PUBLISHED", tmp_path)
     hits_left = await store.query_repo("https://github.com/o/a.git", "same", 3)
     hits_right = await store.query_repo(right.source_uri, "same", 3)
     assert [hit.document for hit in hits_left] == ["same"]
@@ -181,6 +244,13 @@ async def test_two_repos_same_readme_stay_distinct(tmp_path: Path) -> None:
     assert hits_right[0].locator == "README.md"
     assert isinstance(hits_left[0].distance, float)
     assert hits_left[0].source_uri != hits_right[0].source_uri
+    assert left_chunks[0].id != right_chunks[0].id
+    with pytest.raises(RepoVectorError) as blocked:
+        await other_plan.build_candidate("rec-a", left, iter(left_chunks), "../attempt-a")
+    _assert_safe(blocked.value, "CANDIDATE_ALREADY_PUBLISHED", tmp_path)
+    again = await store.query_repo(left.source_uri, "same", 1)
+    assert again[0].document == "same"
+    assert again[0].source_uri == "https://github.com/o/a"
 
 
 @pytest.mark.asyncio
@@ -308,11 +378,13 @@ class _FlippedFake(DeterministicFakeEmbeddingFunction):
 
 
 @pytest.mark.asyncio
-async def test_fingerprint_change_recomputes_and_new_collection(tmp_path: Path) -> None:
+async def test_fingerprint_change_recomputes_and_new_collection(tmp_path: Path, engine) -> None:
     identity, chunks = _many_chunks(1)
-    store = TaskVectorStore("task-fp", persist_dir=str(tmp_path / "chroma"))
+    store = TaskVectorStore(
+        "task-fp", persist_dir=str(tmp_path / "chroma"), plan_version=1
+    )
     first = await store.build_candidate("rec", identity, iter(chunks), "attempt-1")
-    await store.note_published(identity.source_uri, first)
+    _commit_published(engine, store, identity.source_uri, first)
     store._embedding_function = _FlippedFake()
     with pytest.raises(RepoVectorError) as mismatch:
         await store.query_repo(identity.source_uri, "body-0-unique", 1)
@@ -324,7 +396,7 @@ async def test_fingerprint_change_recomputes_and_new_collection(tmp_path: Path) 
     assert store.embedding_stats.hit == 0
     assert store.embedding_stats.computed == 1
     assert store.embedding_stats.stored == 1
-    await store.note_published(identity.source_uri, second)
+    _commit_published(engine, store, identity.source_uri, second)
     hits = await store.query_repo(identity.source_uri, chunks[0].document, 1)
     assert hits[0].document == chunks[0].document
     assert hits[0].source_uri == identity.source_uri
@@ -355,8 +427,10 @@ async def test_legacy_only_query_repo_does_not_read_old_collection(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_legacy_and_candidate_coexist(tmp_path: Path) -> None:
-    store = TaskVectorStore("task-both", persist_dir=str(tmp_path / "chroma"))
+async def test_legacy_and_candidate_coexist(tmp_path: Path, engine) -> None:
+    store = TaskVectorStore(
+        "task-both", persist_dir=str(tmp_path / "chroma"), plan_version=1
+    )
     await store.add_chunks(
         {"README.md": "LEGACY_MARKER"},
         source_uri="https://github.com/o/both",
@@ -366,7 +440,7 @@ async def test_legacy_and_candidate_coexist(tmp_path: Path) -> None:
     )
     chunks = list(iter_chunks(identity, {"README.md": "V2_MARKER"}))
     candidate = await store.build_candidate("rec", identity, iter(chunks), "attempt-v2")
-    await store.note_published(identity.source_uri, candidate)
+    _commit_published(engine, store, identity.source_uri, candidate)
     legacy_hits = await store.query("LEGACY_MARKER", n=5)
     legacy_docs = {hit["document"] for hit in legacy_hits}
     assert "LEGACY_MARKER" in legacy_docs
@@ -380,7 +454,7 @@ async def test_legacy_and_candidate_coexist(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_query_repo_does_not_write_or_download(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     downloads: list[str] = []
 
@@ -403,7 +477,9 @@ async def test_query_repo_does_not_write_or_download(
         _boom,
         raising=False,
     )
-    store = TaskVectorStore("task-read", persist_dir=str(tmp_path / "chroma"))
+    store = TaskVectorStore(
+        "task-read", persist_dir=str(tmp_path / "chroma"), plan_version=1
+    )
     with pytest.raises(RepoVectorError) as missing:
         await store.query_repo("https://github.com/o/a", "same", 1)
     _assert_safe(missing.value, "REPO_INDEX_NOT_PUBLISHED", tmp_path)
@@ -412,9 +488,12 @@ async def test_query_repo_does_not_write_or_download(
     identity = RepoIdentity("task-read", 1, "https://github.com/o/a", "digest-a", None)
     chunks = list(iter_chunks(identity, {"README.md": "same"}))
     candidate = await store.build_candidate("rec", identity, iter(chunks), "attempt-r")
-    await store.note_published(identity.source_uri, candidate)
+    _commit_published(engine, store, identity.source_uri, candidate)
     published = Path(store.legacy_persist_dir) / "repo_ingest" / "published.json"
-    published_bytes = published.read_bytes()
+    assert not published.exists()
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    before_name = RepoIngestRepository(engine).list_by_task(store.task_id)[0].published_collection
     cache_path = Path(store.legacy_persist_dir) / "repo_ingest" / "embedding_cache.sqlite3"
     import sqlite3
 
@@ -450,7 +529,9 @@ async def test_query_repo_does_not_write_or_download(
     assert creates["n"] == 0
     assert adds["n"] == 0
     assert downloads == []
-    assert published.read_bytes() == published_bytes
+    assert not published.exists()
+    after_name = RepoIngestRepository(engine).list_by_task(store.task_id)[0].published_collection
+    assert after_name == before_name == candidate.collection_name
     with sqlite3.connect(cache_path) as conn:
         after_rows = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
     assert after_rows == before_rows

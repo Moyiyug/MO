@@ -393,6 +393,8 @@ def fake_repo_vector_embedding(request, monkeypatch):
         task_id,
         persist_dir=None,
         embedding_function=None,
+        *,
+        plan_version=None,
         _original=original_init,
         _fake=fake,
     ):
@@ -401,6 +403,7 @@ def fake_repo_vector_embedding(request, monkeypatch):
             task_id,
             persist_dir=persist_dir,
             embedding_function=embedding_function or _fake,
+            plan_version=plan_version,
         )
 
     monkeypatch.setattr(TaskVectorStore, "__init__", _init)

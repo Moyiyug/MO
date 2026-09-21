@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import threading
-import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -192,8 +191,11 @@ class TaskVectorStore:
         task_id: str,
         persist_dir: str | None = None,
         embedding_function: Any | None = None,
+        *,
+        plan_version: int | None = None,
     ) -> None:
         self.task_id = task_id
+        self.plan_version = plan_version
         if persist_dir:
             base = persist_dir
         else:
@@ -206,7 +208,6 @@ class TaskVectorStore:
         self._v2_client: Any = None
         self._local_embedder: LocalRepoEmbedder | None = None
         self._embedding_cache: RepoEmbeddingCache | None = None
-        self._publish_lock = threading.Lock()
         self.embedding_stats = EmbeddingCacheStats()
 
     @property
@@ -217,11 +218,60 @@ class TaskVectorStore:
     def v2_persist_dir(self) -> str:
         return os.path.join(self._persist_dir, "repo_ingest", "chroma")
 
-    def _published_path(self) -> Path:
-        return Path(self._persist_dir) / "repo_ingest" / "published.json"
-
     def _cache_path(self) -> Path:
         return Path(self._persist_dir) / "repo_ingest" / "embedding_cache.sqlite3"
+
+    def _active_plan_version(self) -> int | None:
+        version = self.plan_version
+        if isinstance(version, bool) or not isinstance(version, int):
+            return None
+        return version
+
+    def _published_for_source(self, canonical: str) -> tuple[str, str | None] | None:
+        """Collection name and embedding fingerprint for this plan version only."""
+        version = self._active_plan_version()
+        if version is None:
+            return None
+        from sqlmodel import Session, select
+
+        from .db import get_engine
+        from .repo_ingest_tables import RepoIngestRecordTable
+
+        with Session(get_engine()) as session:
+            row = session.exec(
+                select(RepoIngestRecordTable)
+                .where(RepoIngestRecordTable.task_id == self.task_id)
+                .where(RepoIngestRecordTable.plan_version == version)
+                .where(RepoIngestRecordTable.canonical_source_uri == canonical)
+            ).first()
+            if row is None:
+                return None
+            name = row.published_collection
+            if not isinstance(name, str) or not name:
+                return None
+            fingerprint = row.embedding_fingerprint
+            if fingerprint is not None and not isinstance(fingerprint, str):
+                fingerprint = None
+            return name, fingerprint
+
+    def _collection_is_committed(self, name: str) -> bool:
+        """True when any plan version of this task has published this collection.
+
+        Query does not fall back across versions. Delete must not remove a
+        collection a committed row still names.
+        """
+        from sqlmodel import Session, select
+
+        from .db import get_engine
+        from .repo_ingest_tables import RepoIngestRecordTable
+
+        with Session(get_engine()) as session:
+            found = session.exec(
+                select(RepoIngestRecordTable.id)
+                .where(RepoIngestRecordTable.task_id == self.task_id)
+                .where(RepoIngestRecordTable.published_collection == name)
+            ).first()
+        return found is not None
 
     def _rights_ok(self) -> bool:
         check = getattr(self, "execution_check", None)
@@ -268,55 +318,9 @@ class TaskVectorStore:
         self._v2_client = chromadb.PersistentClient(path=path)
         return self._v2_client
 
-    def _load_published(self) -> dict[str, dict[str, Any]]:
-        path = self._published_path()
-        if not path.is_file():
-            return {}
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED") from None
-        sources = payload.get("by_source") if isinstance(payload, dict) else None
-        if not isinstance(sources, dict):
-            raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED") from None
-        return sources
-
-    def _write_published(self, sources: dict[str, dict[str, Any]]) -> None:
-        path = self._published_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        raw = json.dumps(
-            {"by_source": sources, "version": 1},
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with temporary.open("wb") as handle:
-                handle.write(raw)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-        except OSError:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise RepoVectorError("CANDIDATE_PUBLISH_FAILED") from None
-
-    def _collection_is_published(self, name: str) -> bool:
-        try:
-            sources = self._load_published()
-        except RepoVectorError:
-            return False
-        return any(
-            isinstance(item, dict) and item.get("collection_name") == name
-            for item in sources.values()
-        )
-
     def _delete_collection(self, name: str) -> None:
         client = self._v2_client
-        if client is None or self._collection_is_published(name):
+        if client is None or self._collection_is_committed(name):
             return
         try:
             client.delete_collection(name)
@@ -357,7 +361,7 @@ class TaskVectorStore:
 
     def _reset_candidate(self, client: Any, name: str, metadata: dict[str, str]) -> Any:
         if name in self._collection_names(client):
-            if self._collection_is_published(name):
+            if self._collection_is_committed(name):
                 raise RepoVectorError("CANDIDATE_ALREADY_PUBLISHED")
             client.delete_collection(name)
         return client.create_collection(
@@ -430,7 +434,7 @@ class TaskVectorStore:
         fingerprint = str(embedder.fingerprint)
         canonical = canonical_source_uri(identity.source_uri)
         name = self._candidate_name(record_id, identity, canonical, attempt_id, fingerprint)
-        if self._collection_is_published(name):
+        if self._collection_is_committed(name):
             raise RepoVectorError("CANDIDATE_ALREADY_PUBLISHED")
         created = False
         try:
@@ -560,47 +564,14 @@ class TaskVectorStore:
             self._build_candidate, record_id, identity, chunks, attempt_id
         )
 
-    def _note_published(self, source_uri: str, candidate: CandidateIndex) -> None:
-        canonical = canonical_source_uri(source_uri)
-        with self._publish_lock:
-            client = self._v2_client_open(create=False)
-            try:
-                collection = client.get_collection(
-                    candidate.collection_name, embedding_function=None
-                )
-            except RepoVectorError:
-                raise
-            except Exception:
-                raise RepoVectorError("CANDIDATE_VERIFY_FAILED") from None
-            if int(collection.count()) != candidate.actual_count:
-                raise RepoVectorError("CANDIDATE_VERIFY_FAILED")
-            if candidate.actual_count != candidate.expected_count:
-                raise RepoVectorError("CANDIDATE_VERIFY_FAILED")
-            sources = self._load_published()
-            sources[canonical] = {
-                "actual_count": candidate.actual_count,
-                "chunk_manifest_hash": candidate.chunk_manifest_hash,
-                "collection_name": candidate.collection_name,
-                "expected_count": candidate.expected_count,
-                "fingerprint": candidate.fingerprint,
-            }
-            self._write_published(sources)
-
-    async def note_published(self, source_uri: str, candidate: CandidateIndex) -> None:
-        await asyncio.to_thread(self._note_published, source_uri, candidate)
-
     def _query_repo(self, source_uri: str, text: str, n: int) -> list[RepoHit]:
         canonical = canonical_source_uri(source_uri)
-        sources = self._load_published()
-        pointer = sources.get(canonical)
-        if not isinstance(pointer, dict):
+        published = self._published_for_source(canonical)
+        if published is None:
             raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED")
-        name = pointer.get("collection_name")
-        stored_fingerprint = pointer.get("fingerprint")
-        if not isinstance(name, str) or not isinstance(stored_fingerprint, str):
-            raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED")
+        name, stored_fingerprint = published
         embedder = self._embedder()
-        if embedder.fingerprint != stored_fingerprint:
+        if stored_fingerprint and embedder.fingerprint != stored_fingerprint:
             raise RepoVectorError("EMBEDDING_FINGERPRINT_MISMATCH")
         client = self._v2_client_open(create=False)
         try:
