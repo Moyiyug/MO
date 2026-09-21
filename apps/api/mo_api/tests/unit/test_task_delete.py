@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from sqlmodel import Session, select
 
 from mo_api.models.task import TaskCreateRequest
-from mo_api.services.task_service import TaskService
+from mo_api.services.task_service import TaskDeleteConflictError, TaskService
+from mo_api.storage.repo_ingest_tables import RepoIngestRecordTable
 from mo_api.storage.tables import (
     ComparisonTable,
     EvidenceTable,
@@ -165,6 +167,14 @@ def test_delete_task_removes_associated_storage(
             )
         )
         session.commit()
+        from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+        RepoIngestRepository(engine).get_or_create(
+            task.task_id,
+            1,
+            "https://github.com/owner/repo-a",
+            {"policy": "full"},
+        )
 
         service.delete_task(task.task_id)
 
@@ -183,6 +193,7 @@ def test_delete_task_removes_associated_storage(
             ReportFeedbackTable,
             ResearchGenerationOperationTable,
             ReportGenerationStageTable,
+            RepoIngestRecordTable,
         ):
             assert _count_by_task(session, table_type, task.task_id) == 0
 
@@ -220,3 +231,79 @@ def test_delete_all_deletable_tasks_skips_executing(
         assert session.get(TaskTable, second.task_id) is not None
 
     assert cleanup_calls == [first.task_id]
+
+
+def test_delete_task_removes_task_dir_ingest_snapshots(
+    engine, valid_task_payload, tmp_path, monkeypatch
+) -> None:
+    from mo_api.config import get_settings
+    from mo_api.services.task_service import cleanup_deleted_task_runtime
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    settings = get_settings().model_copy(
+        update={
+            "chroma_index_dir": str(tmp_path / "chroma"),
+            "paper_index_dir": str(tmp_path / "paper"),
+            "sandbox_workdir_base": str(tmp_path / "sandbox"),
+            "checkpoint_db_path": str(tmp_path / "checkpoints.db"),
+            "execute_checkpoint_db_path": str(tmp_path / "execute_checkpoints.db"),
+        }
+    )
+    monkeypatch.setattr("mo_api.services.task_service.get_settings", lambda: settings)
+
+    with Session(engine) as session:
+        service = TaskService(session)
+        task = service.create_task(TaskCreateRequest.model_validate(valid_task_payload))
+        task_id = task.task_id
+        RepoIngestRepository(engine).get_or_create(
+            task_id, 1, "https://github.com/owner/repo-a", {"policy": "full"}
+        )
+        snap_dir = tmp_path / "chroma" / task_id / "repo_ingest" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        (snap_dir / ("ab" * 32 + ".json.gz")).write_bytes(b"snapshot")
+        other_dir = tmp_path / "chroma" / "other-task" / "repo_ingest" / "snapshots"
+        other_dir.mkdir(parents=True)
+        kept = other_dir / ("cd" * 32 + ".json.gz")
+        kept.write_bytes(b"keep")
+
+        service.delete_task(task_id)
+
+        assert session.get(TaskTable, task_id) is None
+        assert _count_by_task(session, RepoIngestRecordTable, task_id) == 0
+
+    assert not (tmp_path / "chroma" / task_id).exists()
+    assert kept.is_file()
+    cleanup_deleted_task_runtime("other-task", [], settings)
+    assert not other_dir.exists()
+
+
+async def test_delete_executing_task_still_returns_409(
+    client, engine, valid_task_payload, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "mo_api.services.task_service.cleanup_deleted_task_runtime",
+        lambda task_id, plan_thread_ids: None,
+    )
+    created = (await client.post("/api/tasks", json=valid_task_payload)).json()
+    task_id = created["task_id"]
+    with Session(engine) as session:
+        row = session.get(TaskTable, task_id)
+        assert row is not None
+        row.status = "EXECUTING"
+        session.add(row)
+        session.commit()
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    RepoIngestRepository(engine).get_or_create(
+        task_id, 1, "https://github.com/owner/repo-a", {"policy": "full"}
+    )
+
+    response = await client.delete(f"/api/tasks/{task_id}")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "cannot delete executing task"
+    with Session(engine) as session:
+        assert session.get(TaskTable, task_id) is not None
+        assert _count_by_task(session, RepoIngestRecordTable, task_id) == 1
+        with pytest.raises(TaskDeleteConflictError, match="cannot delete executing task"):
+            TaskService(session).delete_task(task_id)

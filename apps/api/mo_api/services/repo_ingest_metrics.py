@@ -8,19 +8,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 
-STAGE_NAMES = frozenset(
-    {
-        "ingest",
-        "snapshot",
-        "select",
-        "split",
-        "embed",
-        "index",
-        "card",
-        "publish",
-    }
-)
+from ..models.repo_ingest import StageName
+
+STAGE_NAMES = frozenset(get_args(StageName))
 
 EMBEDDING_MODEL_CACHE_MISSING = "EMBEDDING_MODEL_CACHE_MISSING"
 OUTPUT_PATH_ESCAPES_ROOT = "OUTPUT_PATH_ESCAPES_ROOT"

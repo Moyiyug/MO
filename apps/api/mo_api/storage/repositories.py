@@ -35,6 +35,7 @@ from ..models.report_operation import (
 from ..models.report_seed import ReportSectionSeed
 from ..models.repo import RepoCard
 from ..models.task import TaskPermissions, TaskResponse
+from .repo_ingest_tables import RepoIngestRecordTable
 from .tables import (
     ComparisonTable,
     EvidenceTable,
@@ -196,6 +197,7 @@ class TaskRepository:
             ComparisonTable,
             ReproducibilityTable,
             RepoCardTable,
+            RepoIngestRecordTable,
             EvidenceTable,
             PlanTable,
         )

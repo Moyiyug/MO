@@ -18,6 +18,7 @@ from ..config import get_settings
 # 确保表模型在 create_all 之前被导入注册
 from . import tables as _tables  # noqa: F401
 from . import agent_tables as _agent_tables  # noqa: F401
+from . import repo_ingest_tables as _repo_ingest_tables  # noqa: F401
 
 
 def _ensure_sqlite_dir(database_url: str) -> None:
