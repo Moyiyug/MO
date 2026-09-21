@@ -277,11 +277,11 @@ def test_chunk_identity_includes_repo():
 
 **接口：** 新增`prepare_repo_card(task_id, digest) -> RepoCardDraft`（纯函数，包含候选EvidenceItem和现有确定性字段）；`infer_repo_card(draft, digest, gateway) -> RepoCardDraft`（仅已有recipe调用）；`commit_repo_result(record_id, draft, candidate, owner_id) -> RepoCard`（短事务）。原`build_repo_card`作为兼容wrapper保留旧调用签名，但新pipeline不共享EvidenceService Session。
 
-- [ ] 用覆盖LICENSE、requirements、pyproject、package.json、docs/tests的fixture验证prepare不写DB、不调用模型，字段/labels与当前实现一致。UUID或时间不同不算语义差异；已有fact/inference/pending规则不得变弱。
-- [ ] 把现函数中的证据写入改为先收集候选证据；提交时按现有`task_id/source_uri/locator`去重并映射真实evidence IDs。创建卡片、绑定证据、record.card_id与published_collection在**同一事务**中完成；失败全回滚。
-- [ ] card阶段先持久化`running + input_hash + recipe/profile/prompt版本`再发请求；返回的有效结构化结果先存card_output，再提交卡片。已完成且输入一致时复用；prompt/profile变化不复用。
-- [ ] 模型请求超时/传输失败等无法确认结果的路径进入needs_review；确定性JSON校验失败也保留安全失败码，审批后才新attempt。不因为现builder原先吞异常就自动重调付费调用；保留“不足标pending”的结果仅在明确选择静态降级时产生。
-- [ ] 最少验证三故障窗口：请求前崩溃无调用、请求后输出未落库→needs_review、输出已落库卡片未提交→复用输出；fake gateway计数分别0、1、1，不能第三种变2。
+- [x] 用覆盖LICENSE、requirements、pyproject、package.json、docs/tests的fixture验证prepare不写DB、不调用模型，字段/labels与当前实现一致。UUID或时间不同不算语义差异；已有fact/inference/pending规则不得变弱。
+- [x] 把现函数中的证据写入改为先收集候选证据；提交时按现有`task_id/source_uri/locator`去重并映射真实evidence IDs。创建卡片、绑定证据、record.card_id与published_collection在**同一事务**中完成；失败全回滚。
+- [x] card阶段先持久化`running + input_hash + recipe/profile/prompt版本`再发请求；返回的有效结构化结果先存card_output，再提交卡片。已完成且输入一致时复用；prompt/profile变化不复用。
+- [x] 模型请求超时/传输失败等无法确认结果的路径进入needs_review；确定性JSON校验失败也保留安全失败码，审批后才新attempt。不因为现builder原先吞异常就自动重调付费调用；保留“不足标pending”的结果仅在明确选择静态降级时产生。
+- [x] 最少验证三故障窗口：请求前崩溃无调用、请求后输出未落库→needs_review、输出已落库卡片未提交→复用输出；fake gateway计数分别0、1、1，不能第三种变2。
 
 ```python
 @pytest.mark.asyncio
@@ -297,8 +297,8 @@ async def test_resume_reuses_completed_card_output(ingest_harness):
     assert h.published_repo_count() == 1
 ```
 
-- [ ] helper接口固定为`run_until(failpoint)`、`restart_and_resume()`、`card_count()`、`published_repo_count()`、`gateway.call_count`，只封装生产服务，禁止在helper中重新实现恢复算法。继续参数化failed/owner_lost/damaged_candidate。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_card_builder.py apps/api/mo_api/tests/unit/test_repo_ingest_service.py -q -m "not live_model" -p no:cacheprovider`。
+- [x] helper接口固定为`run_until(failpoint)`、`restart_and_resume()`、`card_count()`、`published_repo_count()`、`gateway.call_count`，只封装生产服务，禁止在helper中重新实现恢复算法。继续参数化failed/owner_lost/damaged_candidate。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_card_builder.py apps/api/mo_api/tests/unit/test_repo_ingest_service.py -q -m "not live_model" -p no:cacheprovider`。
 
 **出口：** 完整串行v2实现形成B1；行为变更“模糊付费结果需审批”要写入Backend，不能隐藏为纯性能重构。
 
