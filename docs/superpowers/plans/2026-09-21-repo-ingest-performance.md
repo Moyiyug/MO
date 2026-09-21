@@ -308,10 +308,10 @@ async def test_resume_reuses_completed_card_output(ingest_harness):
 
 **接口：** `select_index_content(digest, goal, max_chunks, policy) -> IndexSelection`。纯函数、不访问网络/模型/DB；策略版本进入config_hash。
 
-- [ ] 从真实现象构造合成多仓：同名README、巨大生成JSON、深层源码、罕见扩展、无README、多语言项目、任务点名tests/data/config。gold标签在选择算法前写入manifest，禁止用算法自己的输出充当gold。
-- [ ] 选择规则：第一层保留所有README/许可/依赖清单、确定性识别入口、goal明确点名的路径；第二层为core/docs/examples/tests/config按类别和目录均匀覆盖；第三层其余文件按goal词命中、目录覆盖与稳定路径顺序填预算。识别不了goal/项目布局，或必需层已超预算时`requires_full=True`，不裁掉必需层。
-- [ ] 在第二层每个存在的类别至少保留一个文件，各顶层源码目录至少保留一个代表；没有可判别的代表时回退完整。generated/minified/重复文本仅降低优先级，不全局禁止；goal点名时提升到必需层。
-- [ ] 每个被延后的路径给固定reason code；原digest和RepoCard确定性分析继续使用全部content。selected/deferred两集合互斥且并集等于所有文件路径。
+- [x] 从真实现象构造合成多仓：同名README、巨大生成JSON、深层源码、罕见扩展、无README、多语言项目、任务点名tests/data/config。gold标签在选择算法前写入manifest，禁止用算法自己的输出充当gold。
+- [x] 选择规则：第一层保留所有README/许可/依赖清单、确定性识别入口、goal明确点名的路径；第二层为core/docs/examples/tests/config按类别和目录均匀覆盖；第三层其余文件按goal词命中、目录覆盖与稳定路径顺序填预算。识别不了goal/项目布局，或必需层已超预算时`requires_full=True`，不裁掉必需层。
+- [x] 在第二层每个存在的类别至少保留一个文件，各顶层源码目录至少保留一个代表；没有可判别的代表时回退完整。generated/minified/重复文本仅降低优先级，不全局禁止；goal点名时提升到必需层。
+- [x] 每个被延后的路径给固定reason code；原digest和RepoCard确定性分析继续使用全部content。selected/deferred两集合互斥且并集等于所有文件路径。
 
 ```python
 def test_policy_keeps_mandatory_files_and_accounts_for_rest(repo_digest):
@@ -324,8 +324,8 @@ def test_policy_keeps_mandatory_files_and_accounts_for_rest(repo_digest):
     assert all(p in s.reasons for p in deferred)
 ```
 
-- [ ] per-repo软预算比较2000/5000/full；规则不满足覆盖时回退full，但先核算剩余task预算。超过已批准时间范围抛`INDEX_EXPANSION_APPROVAL_REQUIRED`，进入T8中断路径。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_index_policy.py apps/api/mo_api/tests/unit/test_repo_ingest_service.py -q -m "not live_model" -p no:cacheprovider`。先保持max_inflight=1，对B1只改变selection一个变量。
+- [x] per-repo软预算比较2000/5000/full；规则不满足覆盖时回退full，但先核算剩余task预算。超过已批准时间范围抛`INDEX_EXPANSION_APPROVAL_REQUIRED`，进入T8中断路径。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_index_policy.py apps/api/mo_api/tests/unit/test_repo_ingest_service.py -q -m "not live_model" -p no:cacheprovider`。先保持max_inflight=1，对B1只改变selection一个变量。
 
 **出口：** 质量门禁通过前tiered只为显式试验配置；记录每类材料数量/块数/估计token与遗漏说明，不只展示“减少了多少块”。
 
