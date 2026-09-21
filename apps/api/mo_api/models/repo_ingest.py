@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict
 
@@ -20,6 +20,11 @@ IndexPolicy = Literal["full", "tiered"]
 
 _COMMIT_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _TREE_BRANCH = re.compile(r"/tree/([^/]+)$")
+_CREDENTIAL_QUERY_KEY = re.compile(
+    r"(token|secret|password|passwd|credential|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|^key$|^auth$|^code$|^sig$|^signature$)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -105,19 +110,47 @@ class RepoIngestRecord(BaseModel):
     updated_at: datetime
 
 
-def canonical_source_uri(source_uri: str) -> str:
-    """Stable identity key: lowercase host, strip one trailing slash run, keep path case.
+def _reject_credential_query(query: str) -> None:
+    if not query:
+        return
+    for key, _value in parse_qsl(query, keep_blank_values=True):
+        if _CREDENTIAL_QUERY_KEY.search(key):
+            raise ValueError("credential query is not allowed")
 
-    A ``/tree/<branch>`` suffix stays in the path. It is not a commit revision.
-    Userinfo is dropped so credentials cannot become part of the key.
+
+def _strip_git_alias(path: str) -> str:
+    """Drop a trailing ``.git`` segment, including ``.git`` immediately before ``/tree/``."""
+    lower = path.lower()
+    marker = ".git/tree/"
+    search_from = 0
+    while True:
+        index = lower.find(marker, search_from)
+        if index == -1:
+            break
+        path = path[:index] + path[index + 4 :]
+        lower = path.lower()
+        search_from = index
+    if lower.endswith(".git"):
+        path = path[:-4]
+    return path
+
+
+def canonical_source_uri(source_uri: str) -> str:
+    """Stable GitHub identity: lowercase host, keep path case, one key per repo spelling.
+
+    Strips a trailing slash, a trailing ``.git`` (and ``.git`` before ``/tree/``),
+    the query, and the fragment. ``/tree/<branch>`` stays in the path and is not
+    a commit. Userinfo is dropped. A credential-bearing query is rejected and
+    must not be stored.
     """
     if not isinstance(source_uri, str) or not source_uri.strip():
         raise ValueError("source_uri is required")
     raw = source_uri.strip()
     parts = urlsplit(raw)
+    _reject_credential_query(parts.query)
     host = (parts.hostname or "").lower()
     if not parts.scheme or not host:
-        return raw.rstrip("/")
+        return _strip_git_alias(raw.rstrip("/"))
     scheme = parts.scheme.lower()
     port = parts.port
     netloc = host
@@ -125,7 +158,8 @@ def canonical_source_uri(source_uri: str) -> str:
         (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
     ):
         netloc = f"{host}:{port}"
-    return urlunsplit((scheme, netloc, parts.path.rstrip("/"), parts.query, ""))
+    path = _strip_git_alias(parts.path.rstrip("/"))
+    return urlunsplit((scheme, netloc, path, "", ""))
 
 
 def resolve_revision(source_uri: str, declared: str | None) -> str | None:

@@ -72,6 +72,24 @@ class RepoSnapshotStore:
         except (UnicodeError, json.JSONDecodeError, ValidationError):
             raise RepoSnapshotError("SNAPSHOT_INVALID") from None
 
+    def verify_content_hash(self, task_id: str, snapshot_ref: str) -> None:
+        """Re-read the gzip and require sha256(decompress(bytes)) == ref.
+
+        Publication must call this before marking the snapshot stage completed.
+        The error code is ``SNAPSHOT_INVALID`` and does not include a path.
+        """
+        path = self._snapshot_path(task_id, snapshot_ref)
+        try:
+            if not path.is_file():
+                raise RepoSnapshotError("SNAPSHOT_INVALID")
+            payload = gzip.decompress(path.read_bytes())
+        except RepoSnapshotError:
+            raise
+        except Exception:
+            raise RepoSnapshotError("SNAPSHOT_INVALID") from None
+        if hashlib.sha256(payload).hexdigest() != snapshot_ref:
+            raise RepoSnapshotError("SNAPSHOT_INVALID")
+
     def _snapshot_path(self, task_id: str, snapshot_ref: str) -> Path:
         if _TASK_ID.fullmatch(task_id) is None or _REF.fullmatch(snapshot_ref) is None:
             raise RepoSnapshotError("SNAPSHOT_INVALID")

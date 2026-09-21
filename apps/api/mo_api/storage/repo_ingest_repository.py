@@ -1,9 +1,12 @@
 """Short-transaction ingest manifest repository (F-004/F-009/R-004).
 
-Stage writes are one UPDATE. The statement itself requires task EXECUTING,
-the current lease owner, a still-future expiry, the record attempt, and a
-compare-and-swap on ``revision_counter``. Callers either let the method open
-that transaction or pass the session that must commit it.
+Each stage attempt is one UPDATE. The statement requires task EXECUTING, the
+current lease owner, a still-future expiry, the record attempt, and
+compare-and-swap on ``revision_counter``. A pure revision miss ends that
+SQLite snapshot and reapplies only this stage's ``json_set``. Snapshot
+completion re-reads the gzip and checks its content hash before the UPDATE.
+Callers either let the method open the transaction or pass the session that
+must commit it.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import re
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TypeVar, get_args
 
 from sqlalchemy import and_, exists, func, or_, update
@@ -27,7 +31,10 @@ from ..models.repo_ingest import (
     resolve_revision,
 )
 from .repo_ingest_tables import RepoIngestRecordTable
+from .repo_snapshot_store import RepoSnapshotError, RepoSnapshotStore
 from .tables import ExecutionLeaseTable, TaskTable
+
+_CAS_MERGE_LIMIT = 8
 
 T = TypeVar("T")
 
@@ -150,9 +157,11 @@ class RepoIngestRepository:
         engine,
         *,
         now: Callable[[], datetime] | None = None,
+        snapshot_base: str | Path | None = None,
     ) -> None:
         self.engine = engine
         self._now = now or _utc_now
+        self.snapshot_base = None if snapshot_base is None else Path(snapshot_base)
 
     def get_or_create(
         self,
@@ -387,12 +396,8 @@ class RepoIngestRepository:
         stage_fields: dict[str, object],
         column_values: dict[str, object],
     ) -> RepoIngestRecord:
-        if expected_revision is None:
-            current = session.get(RepoIngestRecordTable, record_id)
-            if current is None:
-                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
-            expected_revision = current.revision_counter
-        now = _as_utc(self._now())
+        if stage_fields.get("status") == "completed" and stage == "snapshot":
+            self._require_snapshot_file(session, record_id, column_values)
         pairs: list[object] = []
         for key, value in stage_fields.items():
             pairs.append(f"$.{stage}.{key}")
@@ -410,27 +415,58 @@ class RepoIngestRepository:
                     RepoIngestRecordTable.owner_id != owner_id,
                 ),
             )
-        statement = (
-            update(RepoIngestRecordTable)
-            .where(RepoIngestRecordTable.id == record_id)
-            .where(RepoIngestRecordTable.revision_counter == expected_revision)
-            .where(attempt_clause)
-            .where(self._lease_matches(owner_id, now))
-            .values(
-                revision_counter=RepoIngestRecordTable.revision_counter + 1,
-                updated_at=now,
-                stages=func.json_set(RepoIngestRecordTable.stages, *pairs),
-                **column_values,
+        expected = expected_revision
+        for _ in range(_CAS_MERGE_LIMIT):
+            if expected is None:
+                current = session.get(RepoIngestRecordTable, record_id)
+                if current is None:
+                    raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+                expected = current.revision_counter
+            now = _as_utc(self._now())
+            statement = (
+                update(RepoIngestRecordTable)
+                .where(RepoIngestRecordTable.id == record_id)
+                .where(RepoIngestRecordTable.revision_counter == expected)
+                .where(attempt_clause)
+                .where(self._lease_matches(owner_id, now))
+                .values(
+                    revision_counter=RepoIngestRecordTable.revision_counter + 1,
+                    updated_at=now,
+                    stages=func.json_set(RepoIngestRecordTable.stages, *pairs),
+                    **column_values,
+                )
             )
-        )
-        result = session.exec(statement)
-        if result.rowcount != 1:
-            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
-        session.expire_all()
+            result = session.exec(statement)
+            if result.rowcount == 1:
+                session.expire_all()
+                row = session.get(RepoIngestRecordTable, record_id)
+                if row is None:
+                    raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+                return _to_record(row)
+            # End this snapshot so the next read can see the winning commit.
+            # A pure revision miss reapplies only this stage's json_set.
+            # Lease, attempt, or EXECUTING failure leaves the row unchanged.
+            session.rollback()
+            session.expire_all()
+            row = session.get(RepoIngestRecordTable, record_id)
+            if row is None or row.revision_counter == expected:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            expected = row.revision_counter
+        raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+
+    def _require_snapshot_file(
+        self,
+        session: Session,
+        record_id: str,
+        column_values: dict[str, object],
+    ) -> None:
+        ref = column_values.get("snapshot_ref")
+        if not isinstance(ref, str) or self.snapshot_base is None:
+            raise RepoSnapshotError("SNAPSHOT_INVALID")
         row = session.get(RepoIngestRecordTable, record_id)
         if row is None:
             raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
-        return _to_record(row)
+        RepoSnapshotStore(self.snapshot_base).verify_content_hash(row.task_id, ref)
 
     def _lease_matches(self, owner_id: str, now: datetime):
         return exists(

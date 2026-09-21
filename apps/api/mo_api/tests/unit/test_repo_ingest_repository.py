@@ -12,6 +12,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel
 
+from mo_api.models.repo import RepoDigest
 from mo_api.models.repo_ingest import (
     RepoIdentity,
     RepoIngestNeedsReview,
@@ -26,6 +27,7 @@ from mo_api.storage.repo_ingest_repository import (
     RepoIngestRepository,
 )
 from mo_api.storage.repo_ingest_tables import RepoIngestRecordTable
+from mo_api.storage.repo_snapshot_store import RepoSnapshotError, RepoSnapshotStore
 from mo_api.storage.repositories import ExecutionLeaseRepository, TaskRepository
 from mo_api.storage.tables import TaskTable
 
@@ -64,8 +66,16 @@ def _lease(engine, task_id: str, owner_id: str, clock: MutableClock, ttl: int = 
         )
 
 
-def _repo(engine, clock: MutableClock | None = None) -> RepoIngestRepository:
-    return RepoIngestRepository(engine, now=None if clock is None else clock.now)
+def _repo(
+    engine,
+    clock: MutableClock | None = None,
+    snapshot_base=None,
+) -> RepoIngestRepository:
+    return RepoIngestRepository(
+        engine,
+        now=None if clock is None else clock.now,
+        snapshot_base=snapshot_base,
+    )
 
 
 def test_frozen_contracts_reject_branch_as_revision() -> None:
@@ -87,6 +97,19 @@ def test_frozen_contracts_reject_branch_as_revision() -> None:
     assert canonical_source_uri("https://github.com/Owner/Repo") == (
         "https://github.com/Owner/Repo"
     )
+    assert canonical_source_uri("https://github.com/o/r.git") == "https://github.com/o/r"
+    assert canonical_source_uri("https://github.com/o/R.git/") == "https://github.com/o/R"
+    assert canonical_source_uri("https://github.com/o/r.git/tree/Main") == (
+        "https://github.com/o/r/tree/Main"
+    )
+    assert canonical_source_uri("https://github.com/o/r?tab=readme") == (
+        "https://github.com/o/r"
+    )
+    assert canonical_source_uri("https://github.com/o/r.git?tab=readme") == (
+        "https://github.com/o/r"
+    )
+    with pytest.raises(ValueError, match="credential query"):
+        canonical_source_uri("https://github.com/o/r?token=ghp_supersecret")
     tree = "https://github.com/o/r/tree/main"
     assert resolve_revision(tree, None) is None
     assert resolve_revision(tree, "main") is None
@@ -161,13 +184,64 @@ def test_get_or_create_fixes_config_and_separates_source_uris(engine) -> None:
     assert same_bytes_a.id != same_bytes_b.id
     assert same_bytes_a.config_hash == same_bytes_b.config_hash
 
+    alias = repo.get_or_create(
+        "task-a", 1, "https://github.com/o/alias", {"policy": "full"}
+    )
+    alias_git = repo.get_or_create(
+        "task-a", 1, "https://github.com/o/alias.git", {"policy": "full"}
+    )
+    alias_query = repo.get_or_create(
+        "task-a", 1, "https://github.com/o/alias?tab=readme", {"policy": "full"}
+    )
+    assert alias.id == alias_git.id == alias_query.id
+    assert alias.canonical_source_uri == "https://github.com/o/alias"
+    with pytest.raises(RepoIngestConflict) as alias_changed:
+        repo.get_or_create(
+            "task-a",
+            1,
+            "https://github.com/o/alias.git?tab=readme",
+            {"policy": "tiered"},
+        )
+    assert alias_changed.value.code == "INGEST_CONFIG_CHANGED"
+    tree_alias = repo.get_or_create(
+        "task-a",
+        1,
+        "https://github.com/o/alias.git/tree/Main",
+        {"policy": "full"},
+    )
+    assert tree_alias.id != alias.id
+    assert tree_alias.canonical_source_uri == "https://github.com/o/alias/tree/Main"
+    before_secret = {row.id for row in repo.list_by_task("task-a")}
+    with pytest.raises(RepoIngestConflict) as credential:
+        repo.get_or_create(
+            "task-a",
+            1,
+            "https://github.com/o/alias?token=ghp_supersecret",
+            {"policy": "full"},
+        )
+    assert credential.value.code == "INGEST_SOURCE_INVALID"
+    assert credential.value.__cause__ is None
+    assert "ghp_supersecret" not in str(credential.value)
+    assert {row.id for row in repo.list_by_task("task-a")} == before_secret
+    assert all(
+        "ghp_supersecret" not in row.source_uri
+        and "token=" not in row.canonical_source_uri
+        for row in repo.list_by_task("task-a")
+    )
+
     replanned = repo.get_or_create(
         "task-a", 2, "https://github.com/Owner/Repo", {"policy": "tiered"}
     )
     assert replanned.id != first.id
     listed = repo.list_by_task("task-a")
     assert {row.id for row in listed} == {
-        first.id, branched.id, same_bytes_a.id, same_bytes_b.id, replanned.id,
+        first.id,
+        branched.id,
+        same_bytes_a.id,
+        same_bytes_b.id,
+        alias.id,
+        tree_alias.id,
+        replanned.id,
     }
     assert repo.list_by_task("missing") == []
 
@@ -276,7 +350,7 @@ def test_expired_lease_stops_previous_owner_from_committing(engine) -> None:
     with pytest.raises(RepoIngestConflict) as blocked:
         repo.complete_stage(
             record.id,
-            "snapshot",
+            "embed",
             "owner-a",
             "attempt-a",
             claimed.revision_counter,
@@ -299,7 +373,7 @@ def test_expired_lease_stops_previous_owner_from_committing(engine) -> None:
     with pytest.raises(RepoIngestConflict):
         repo.complete_stage(
             record.id,
-            "snapshot",
+            "embed",
             "owner-a",
             "attempt-a",
             claimed.revision_counter,
@@ -312,11 +386,20 @@ def test_expired_lease_stops_previous_owner_from_committing(engine) -> None:
     assert current.revision_counter == taken.revision_counter
 
 
-def test_stage_update_sql_fences_lease_attempt_and_revision(engine) -> None:
+def test_stage_update_sql_fences_lease_attempt_and_revision(engine, tmp_path) -> None:
     clock = MutableClock(datetime(2026, 9, 21, tzinfo=timezone.utc))
     _task(engine, "task-sql")
     _lease(engine, "task-sql", "owner-a", clock)
-    repo = _repo(engine, clock)
+    ref = RepoSnapshotStore(tmp_path).save(
+        "task-sql",
+        RepoDigest(
+            summary="s",
+            tree="README.md",
+            content={"README.md": "说明"},
+            source_uri="https://github.com/o/r",
+        ),
+    )
+    repo = _repo(engine, clock, snapshot_base=tmp_path)
     record = repo.get_or_create(
         "task-sql", 1, "https://github.com/o/r", {"policy": "full"}
     )
@@ -339,8 +422,8 @@ def test_stage_update_sql_fences_lease_attempt_and_revision(engine) -> None:
             claimed.revision_counter,
             {
                 "output_hash": "out-hash",
-                "snapshot_ref": "snap-hash",
-                "digest_hash": "digest-hash",
+                "snapshot_ref": ref,
+                "digest_hash": ref,
                 "api_key": "sk-secret",
                 "traceback": "Traceback secret",
             },
@@ -363,8 +446,8 @@ def test_stage_update_sql_fences_lease_attempt_and_revision(engine) -> None:
     assert done.stages["snapshot"]["status"] == "completed"
     assert done.stages["snapshot"]["output_hash"] == "out-hash"
     assert done.stages["snapshot"]["input_hash"] == "input-hash"
-    assert done.snapshot_ref == "snap-hash"
-    assert done.digest_hash == "digest-hash"
+    assert done.snapshot_ref == ref
+    assert done.digest_hash == ref
     assert done.revision_counter == claimed.revision_counter + 1
     blob = str(done.model_dump())
     assert "sk-secret" not in blob
@@ -458,3 +541,133 @@ def test_delete_bundle_removes_ingest_records(engine, valid_task_payload) -> Non
         threads = TaskRepository(session).delete_bundle(task_id)
         assert threads is not None
         assert session.get(RepoIngestRecordTable, created.id) is None
+
+
+def test_contended_stage_completions_merge_without_recompute(engine) -> None:
+    clock = MutableClock(datetime(2026, 9, 21, tzinfo=timezone.utc))
+    _task(engine, "task-merge")
+    _lease(engine, "task-merge", "owner-a", clock)
+    repo = _repo(engine, clock)
+    record = repo.get_or_create(
+        "task-merge", 1, "https://github.com/o/r", {"policy": "full"}
+    )
+    repo.claim_stage(record.id, "card", "owner-a", "attempt-a", "card-in")
+    claimed = repo.claim_stage(
+        record.id, "index", "owner-a", "attempt-a", "index-in"
+    )
+    barrier = Barrier(2)
+    calls = {"card": 0, "index": 0}
+
+    def finish(item: tuple[str, str]) -> str:
+        stage, output_hash = item
+        barrier.wait()
+        calls[stage] += 1
+        repo.complete_stage(
+            record.id,
+            stage,
+            "owner-a",
+            "attempt-a",
+            claimed.revision_counter,
+            {"output_hash": output_hash},
+        )
+        return output_hash
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(finish, [("card", "card-out"), ("index", "index-out")]))
+
+    assert sorted(results) == ["card-out", "index-out"]
+    assert calls == {"card": 1, "index": 1}
+    fresh = repo.list_by_task("task-merge")[0]
+    assert fresh.stages["card"]["status"] == "completed"
+    assert fresh.stages["index"]["status"] == "completed"
+    assert fresh.stages["card"]["output_hash"] == "card-out"
+    assert fresh.stages["index"]["output_hash"] == "index-out"
+    assert fresh.stages["embed"]["status"] == "pending"
+    assert fresh.stages["snapshot"]["status"] == "pending"
+    assert fresh.revision_counter == claimed.revision_counter + 2
+
+
+def test_bad_or_missing_snapshot_gzip_does_not_complete(engine, tmp_path) -> None:
+    clock = MutableClock(datetime(2026, 9, 21, tzinfo=timezone.utc))
+    _task(engine, "task-snap")
+    _lease(engine, "task-snap", "owner-a", clock)
+    repo = _repo(engine, clock, snapshot_base=tmp_path)
+    record = repo.get_or_create(
+        "task-snap", 1, "https://github.com/o/r", {"policy": "full"}
+    )
+    claimed = repo.claim_stage(
+        record.id, "snapshot", "owner-a", "attempt-a", "input-hash"
+    )
+    missing_ref = "ab" * 32
+
+    def _complete(ref: str) -> None:
+        repo.complete_stage(
+            record.id,
+            "snapshot",
+            "owner-a",
+            "attempt-a",
+            claimed.revision_counter,
+            {"output_hash": "out-hash", "snapshot_ref": ref, "digest_hash": ref},
+        )
+
+    with pytest.raises(RepoSnapshotError) as missing:
+        _complete(missing_ref)
+    assert missing.value.code == "SNAPSHOT_INVALID"
+    assert missing.value.__cause__ is None
+    assert str(tmp_path) not in str(missing.value)
+    assert "/" not in str(missing.value) and "\\" not in str(missing.value)
+
+    bad_ref = "cd" * 32
+    bad_path = (
+        tmp_path / "task-snap" / "repo_ingest" / "snapshots" / f"{bad_ref}.json.gz"
+    )
+    bad_path.parent.mkdir(parents=True)
+    bad_path.write_bytes(b"not-a-gzip")
+    with pytest.raises(RepoSnapshotError) as corrupt:
+        _complete(bad_ref)
+    assert corrupt.value.code == "SNAPSHOT_INVALID"
+    assert str(tmp_path) not in str(corrupt.value)
+
+    stalled = repo.list_by_task("task-snap")[0]
+    assert stalled.revision_counter == claimed.revision_counter
+    assert stalled.stages["snapshot"]["status"] == "running"
+    assert stalled.stages["snapshot"]["output_hash"] is None
+    assert stalled.snapshot_ref is None
+
+    good_ref = RepoSnapshotStore(tmp_path).save(
+        "task-snap",
+        RepoDigest(
+            summary="s",
+            tree="README.md",
+            content={"README.md": "ok"},
+            source_uri="https://github.com/o/r",
+        ),
+    )
+    published = repo.complete_stage(
+        record.id,
+        "snapshot",
+        "owner-a",
+        "attempt-a",
+        claimed.revision_counter,
+        {
+            "output_hash": "out-hash",
+            "snapshot_ref": good_ref,
+            "digest_hash": good_ref,
+        },
+    )
+    assert published.stages["snapshot"]["status"] == "completed"
+    assert published.snapshot_ref == good_ref
+    assert published.revision_counter == claimed.revision_counter + 1
+
+    card = repo.claim_stage(record.id, "card", "owner-a", "attempt-a", "card-in")
+    done = repo.complete_stage(
+        record.id,
+        "card",
+        "owner-a",
+        "attempt-a",
+        card.revision_counter,
+        {"output_hash": "card-out"},
+    )
+    assert done.stages["card"]["status"] == "completed"
+    assert done.stages["snapshot"]["status"] == "completed"
+    assert done.revision_counter == card.revision_counter + 1
