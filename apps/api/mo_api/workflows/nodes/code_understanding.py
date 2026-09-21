@@ -70,8 +70,15 @@ def _as_plan_version(value: object) -> int | None:
     return value
 
 
-def _published_urls(task_id: str, plan_version: int | None) -> tuple[int | None, list[str]]:
-    """Published collections for one plan version. Never mixes versions."""
+def _published_urls(
+    task_id: str, plan_version: int | None
+) -> tuple[int | None, list[str], bool]:
+    """Return ``(version, urls, ambiguous)``.
+
+    A caller pin reads only that version. With no pin, a single published
+    version is that version. Two published versions are ambiguous: do not
+    pick one and do not fall back to another.
+    """
     records = RepoIngestRepository(db.get_engine()).list_by_task(task_id)
     published = [
         row
@@ -84,17 +91,27 @@ def _published_urls(task_id: str, plan_version: int | None) -> tuple[int | None,
             for row in published
             if row.plan_version == plan_version
         ]
-        return plan_version, urls
+        return plan_version, urls, False
     if not published:
-        return None, []
-    # Factory often omits plan_version. Pin the latest published version only.
-    version = max(row.plan_version for row in published)
-    urls = [
-        row.canonical_source_uri
-        for row in published
-        if row.plan_version == version
-    ]
-    return version, urls
+        return None, [], False
+    versions = {row.plan_version for row in published}
+    if len(versions) == 1:
+        version = next(iter(versions))
+        urls = [
+            row.canonical_source_uri
+            for row in published
+            if row.plan_version == version
+        ]
+        return version, urls, False
+    urls: list[str] = []
+    seen: set[str] = set()
+    for row in published:
+        url = row.canonical_source_uri
+        if url in seen:
+            continue
+        seen.add(url)
+        urls.append(url)
+    return None, urls, True
 
 
 def _fit_header(goal: str, budget: int) -> str:
@@ -509,17 +526,23 @@ async def _v2_code_understanding(
     task_id: str,
     goal: str,
     urls: list[str],
+    *,
+    blocked_reason: str | None = None,
 ) -> dict:
     text = goal or "main entrypoint"
     packets: list[tuple[str, list[RepoHit]]] = []
     gaps: list[tuple[str, str]] = []
-    for url in urls:
-        try:
-            raw_hits = await vector_store.query_repo(url, text, n=5)
-        except RepoVectorError:
-            gaps.append((url, "index_unavailable"))
-            continue
-        packets.append((url, _filter_hits(url, list(raw_hits or []))))
+    if blocked_reason is not None:
+        # No collection is this execution's. Do not query either version.
+        gaps = [(url, blocked_reason) for url in urls]
+    else:
+        for url in urls:
+            try:
+                raw_hits = await vector_store.query_repo(url, text, n=5)
+            except RepoVectorError:
+                gaps.append((url, "index_unavailable"))
+                continue
+            packets.append((url, _filter_hits(url, list(raw_hits or []))))
 
     prompt, included, fit_gaps = build_v2_prompt(goal, packets)
     gaps.extend(fit_gaps)
@@ -712,7 +735,17 @@ async def code_understanding(state: MOState) -> dict:
 
     vector_store = ctx.vector_store_factory(task_id)
     pinned = _as_plan_version(getattr(vector_store, "plan_version", None))
-    version, urls = _published_urls(task_id, pinned)
+    version, urls, ambiguous = _published_urls(task_id, pinned)
+    if ambiguous:
+        return await _v2_code_understanding(
+            state,
+            ctx,
+            vector_store,
+            task_id,
+            goal,
+            urls,
+            blocked_reason="ambiguous_plan_version",
+        )
     if not urls:
         return await _legacy_code_understanding(state, ctx, vector_store, task_id, goal)
     if pinned is None and version is not None:

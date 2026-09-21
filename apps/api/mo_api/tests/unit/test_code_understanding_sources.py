@@ -633,18 +633,24 @@ async def test_prompt_cuts_two_snippets_while_top10_stays_untrimmed(engine) -> N
 
 @pytest.mark.asyncio
 async def test_plan_version_is_taken_from_published_records(engine) -> None:
-    task_id = "t6-latest-plan"
+    """Two published versions and no pin are a pending gap, not a newest-version read."""
+    task_id = "t6-ambiguous-plan"
     _publish(engine, task_id, 1, REPO_A, published=True)
     _publish(engine, task_id, 1, REPO_B, published=True)
     _publish(engine, task_id, 2, REPO_C, published=True)
     store = _Store()
-    store.hits[REPO_C] = [_hit(REPO_C, "src/main.py", "cee body")]
+    store.hits[REPO_A] = [_hit(REPO_A, "src/main.py", "OLDER_A_BODY")]
+    store.hits[REPO_B] = [_hit(REPO_B, "src/main.py", "OLDER_B_BODY")]
+    store.hits[REPO_C] = [_hit(REPO_C, "src/main.py", "NEWER_C_BODY")]
     gateway = _Gateway(
-        lambda prompt: _v2_payload(
-            [(url, ["src/c.py"], "path-c") for url in _urls_in_prompt(prompt)]
+        lambda _prompt: _v2_payload(
+            [
+                (REPO_C, ["src/newer.py"], "path-newer"),
+                (REPO_A, ["src/older.py"], "path-older"),
+            ]
         )
     )
-    result, _seeds = await _run(
+    result, seeds = await _run(
         engine,
         store,
         gateway,
@@ -653,14 +659,29 @@ async def test_plan_version_is_taken_from_published_records(engine) -> None:
         task_id=task_id,
     )
     prompt = _assert_one_understanding_call(gateway)
-    assert list(_sections(prompt)) == [REPO_C]
-    repo_calls = [call for call in store.calls if call[0] == "query_repo"]
-    assert [call[1] for call in repo_calls] == [REPO_C]
-    assert repo_calls[0][4] == 2
-    assert store.plan_version == 2
-    assert {row["repo_url"] for row in _insights(result, "core_module")} == {REPO_C}
-    assert REPO_A not in json.dumps(result["code_insights"])
-    assert REPO_B not in json.dumps(result["code_insights"])
+    assert "## repo " not in prompt
+    assert "OLDER_A_BODY" not in prompt
+    assert "OLDER_B_BODY" not in prompt
+    assert "NEWER_C_BODY" not in prompt
+    assert store.calls == []
+    assert store.plan_version is None
+    gaps = _insights(result, "gap")
+    assert [row["repo_url"] for row in gaps] == [REPO_A, REPO_B, REPO_C]
+    assert {row["reason"] for row in gaps} == {"ambiguous_plan_version"}
+    assert {row["label"] for row in gaps} == {"pending"}
+    assert _insights(result, "core_module") == []
+    assert _insights(result, "execution_path") == []
+    assert _insights(result, "repo_summary") == []
+    blob = json.dumps(result["code_insights"])
+    assert "src/newer.py" not in blob
+    assert "src/older.py" not in blob
+    assert "path-newer" not in blob
+    assert "path-older" not in blob
+    by_url = {row["repo_url"]: row for row in seeds[0].structured_data["repositories"]}
+    assert list(by_url) == [REPO_A, REPO_B, REPO_C]
+    assert {row["status"] for row in by_url.values()} == {"gap"}
+    assert {row["reason"] for row in by_url.values()} == {"ambiguous_plan_version"}
+    assert all(row["core_modules"] == [] and row["execution_path"] == "" for row in by_url.values())
 
 
 @pytest.mark.asyncio
