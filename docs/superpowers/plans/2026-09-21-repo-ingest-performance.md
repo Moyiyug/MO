@@ -246,7 +246,7 @@ def test_snapshot_roundtrip_preserves_all_material(tmp_path):
 
 **接口：** `iter_chunks(identity: RepoIdentity, content: dict[str,str]) -> Iterator[RepoChunk]`；`LocalRepoEmbedder.fingerprint`、`embed_documents(texts) -> list[list[float]]`、`embed_query(text) -> list[float]`；TaskVectorStore新增`build_candidate(record_id, identity, chunks, attempt_id) -> CandidateIndex`、`query_repo(source_uri, text, n) -> list[RepoHit]`。`CandidateIndex`含collection_name、fingerprint、expected_count、actual_count、chunk_manifest_hash；其发布仍由repository负责。
 
-- [ ] 先写跨仓同名文件ID与幂等测试：
+- [x] 先写跨仓同名文件ID与幂等测试：
 
 ```python
 def test_chunk_identity_includes_repo():
@@ -260,14 +260,14 @@ def test_chunk_identity_includes_repo():
     assert ca == list(iter_chunks(a, {"README.md": "same"}))
 ```
 
-- [ ] 实现稳定JSON/hash，路径作为locator保存而不用于创建本地目录；固定字符chunker-v1=1500/200，先不改token策略。流式产生batch，避免全库ids/documents/metadatas三份大列表驻留。
-- [ ] LocalRepoEmbedder显式打开已有ONNX缓存，缺失时抛`EMBEDDING_MODEL_CACHE_MISSING`，由节点审批路径处理；不能调用默认自动下载。保持权重/tokenizer/归一化/384维与当前实现一致；FP32、NaN/Inf、返回条数和维度逐批验证。
-- [ ] 每批先查task本地内容向量缓存，只计算miss；缓存hit仍生成对应来源的chunk记录。输出`requested/hit/computed/stored`四个计数，不能把requested当作成功写入。
-- [ ] `RepoEmbeddingCache.get_many(keys)`返回已核验的key→vector，`put_many(entries)`以唯一key短事务插入；按§3.3编码FP32并验证BLOB长度、dimension、hash。计算线程只返回向量，cache写入由仍有执行权的协调者负责；损坏记录忽略并记录safe warning，重新计算前仍检查预算。
-- [ ] Chroma写入显式同时传documents与embeddings；query传query_embeddings；禁止发生隐式第二次embedding。批大小使用`min(5000, client.get_max_batch_size())`并通过库契约测试核对当前版本支持；读取阶段不得create新collection。
-- [ ] 每repo/attempt独立candidate；全部batch完成后核对精确ID集合、元数据hash和count，再交给manifest发布。部分batch失败时无published指针；重启可读取缓存重建新candidate，不重算已有向量。
-- [ ] 真实临时Chroma+fake embedding验证两仓README::0都能查到各自来源；模拟第三批失败、重复resume、模型fingerprint变化、legacy-only读取、新旧并存。查询必须不写库/不下载。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_vector_store.py apps/api/mo_api/tests/unit/test_local_repo_embedding.py apps/api/mo_api/tests/unit/test_evidence_store.py -q -m "not live_model" -p no:cacheprovider`；重跑T1阶段基准以得到纯E和纯W耗时。
+- [x] 实现稳定JSON/hash，路径作为locator保存而不用于创建本地目录；固定字符chunker-v1=1500/200，先不改token策略。流式产生batch，避免全库ids/documents/metadatas三份大列表驻留。
+- [x] LocalRepoEmbedder显式打开已有ONNX缓存，缺失时抛`EMBEDDING_MODEL_CACHE_MISSING`，由节点审批路径处理；不能调用默认自动下载。保持权重/tokenizer/归一化/384维与当前实现一致；FP32、NaN/Inf、返回条数和维度逐批验证。
+- [x] 每批先查task本地内容向量缓存，只计算miss；缓存hit仍生成对应来源的chunk记录。输出`requested/hit/computed/stored`四个计数，不能把requested当作成功写入。
+- [x] `RepoEmbeddingCache.get_many(keys)`返回已核验的key→vector，`put_many(entries)`以唯一key短事务插入；按§3.3编码FP32并验证BLOB长度、dimension、hash。计算线程只返回向量，cache写入由仍有执行权的协调者负责；损坏记录忽略并记录safe warning，重新计算前仍检查预算。
+- [x] Chroma写入显式同时传documents与embeddings；query传query_embeddings；禁止发生隐式第二次embedding。批大小使用`min(5000, client.get_max_batch_size())`并通过库契约测试核对当前版本支持；读取阶段不得create新collection。
+- [x] 每repo/attempt独立candidate；全部batch完成后核对精确ID集合、元数据hash和count，再交给manifest发布。部分batch失败时无published指针；重启可读取缓存重建新candidate，不重算已有向量。
+- [x] 真实临时Chroma+fake embedding验证两仓README::0都能查到各自来源；模拟第三批失败、重复resume、模型fingerprint变化、legacy-only读取、新旧并存。查询必须不写库/不下载。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_vector_store.py apps/api/mo_api/tests/unit/test_local_repo_embedding.py apps/api/mo_api/tests/unit/test_evidence_store.py -q -m "not live_model" -p no:cacheprovider`；重跑T1阶段基准以得到纯E和纯W耗时。
 
 **出口：** 比B0保存更多缺失分块是正确性修复，不当成性能回归缺陷；B1完整材料/ID清单冻结。
 
