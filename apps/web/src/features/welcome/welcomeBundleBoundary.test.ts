@@ -32,6 +32,7 @@ describe('Welcome bundle boundary', () => {
       /from\s+['"](?:three|@react-three\/(?:fiber|drei))['"]/,
     )
     expect(source).not.toMatch(/<Canvas\b/)
+    expect(source).not.toMatch(/\brequestAnimationFrame\s*\(/)
     expect(source).not.toMatch(/welcome\/scene|WelcomeScene/)
   })
 

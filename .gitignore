@@ -54,11 +54,8 @@ docs/**/*.jpeg
 # 本地工具与临时产物
 .playwright-mcp/
 .vite/
-.tmp/
-.tmp-m15-merge/
 output/
 
 # 本地素材与散落截图
 images/
-m16-d-image2-prompts/
 m16-c-atlas-*.png

@@ -1,0 +1,738 @@
+[
+  {
+    "id": "rag_template",
+    "goal": "RAG 架构调研：对比 LangChain、LlamaIndex、Haystack 的工程成熟度、RAG 管道设计与静态可复现性",
+    "template": "rag_framework_comparison",
+    "ok": true,
+    "elapsed_ms": 37437,
+    "note": null,
+    "count": 8,
+    "candidates": [
+      {
+        "repo": "langchain-ai/langchain",
+        "stars": 95000,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": true,
+        "score": 0.98,
+        "reason": "内置 RAG 架构调研候选：LLM/RAG 应用编排生态代表。",
+        "desc": "LLM application framework with chains, tools, agents, and retrieval integrations."
+      },
+      {
+        "repo": "run-llama/llama_index",
+        "stars": 38000,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": true,
+        "score": 0.96,
+        "reason": "内置 RAG 架构调研候选：面向 RAG 数据索引与检索链路。",
+        "desc": "Data framework focused on indexing, retrieval, and RAG application pipelines."
+      },
+      {
+        "repo": "deepset-ai/haystack",
+        "stars": 17000,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": true,
+        "score": 0.94,
+        "reason": "内置 RAG 架构调研候选：搜索/检索管道与生产 RAG 场景代表。",
+        "desc": "Framework for production search, retrieval, and LLM pipelines."
+      },
+      {
+        "repo": "infiniflow/ragflow",
+        "stars": 90981,
+        "language": "Go",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.7,
+        "reason": "RAGFlow is a RAG engine relevant as a comparative reference for RAG pipeline design, though not one of the three primary",
+        "desc": "RAGFlow is a leading open-source Retrieval-Augmented Generation (RAG) engine that fuses cutting-edge"
+      },
+      {
+        "repo": "langgenius/dify",
+        "stars": 156414,
+        "language": "TypeScript",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.6,
+        "reason": "Dify is a RAG/agent workflow platform relevant as a comparative reference for RAG pipeline engineering maturity.",
+        "desc": "Build Agentic workflows, RAG pipelines, with rich AI model and tool support on one collaborative wor"
+      },
+      {
+        "repo": "neuml/txtai",
+        "stars": 12964,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.6,
+        "reason": "txtai is an AI framework with semantic search and LLM orchestration, relevant as a comparative RAG pipeline reference.",
+        "desc": "💡 All-in-one AI framework for semantic search, LLM orchestration and language model workflows"
+      },
+      {
+        "repo": "pinecone-io/canopy",
+        "stars": 1032,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.5,
+        "reason": "Canopy is a RAG framework and context engine, relevant as a secondary comparison point for RAG pipeline design.",
+        "desc": "Retrieval Augmented Generation (RAG) framework and context engine powered by Pinecone"
+      },
+      {
+        "repo": "weaviate/Verba",
+        "stars": 7706,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.4,
+        "reason": "Verba is a RAG chatbot implementation, marginally relevant as an example RAG pipeline but not a core framework for the c",
+        "desc": "Retrieval Augmented Generation (RAG) chatbot powered by Weaviate"
+      }
+    ]
+  },
+  {
+    "id": "rag_generic",
+    "goal": "调研主流 RAG 框架在私有知识库场景中的选型建议",
+    "template": null,
+    "ok": true,
+    "elapsed_ms": 28653,
+    "note": null,
+    "count": 6,
+    "candidates": [
+      {
+        "repo": "langchain-ai/langchain",
+        "stars": 95000,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": true,
+        "score": 0.98,
+        "reason": "内置 RAG 架构调研候选：LLM/RAG 应用编排生态代表。",
+        "desc": "LLM application framework with chains, tools, agents, and retrieval integrations."
+      },
+      {
+        "repo": "run-llama/llama_index",
+        "stars": 38000,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": true,
+        "score": 0.96,
+        "reason": "内置 RAG 架构调研候选：面向 RAG 数据索引与检索链路。",
+        "desc": "Data framework focused on indexing, retrieval, and RAG application pipelines."
+      },
+      {
+        "repo": "deepset-ai/haystack",
+        "stars": 17000,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": true,
+        "score": 0.94,
+        "reason": "内置 RAG 架构调研候选：搜索/检索管道与生产 RAG 场景代表。",
+        "desc": "Framework for production search, retrieval, and LLM pipelines."
+      },
+      {
+        "repo": "infiniflow/ragflow",
+        "stars": 90981,
+        "language": "Go",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "RAGFlow is a dedicated open-source RAG engine, highly relevant to RAG framework selection for private knowledge bases.",
+        "desc": "RAGFlow is a leading open-source Retrieval-Augmented Generation (RAG) engine that fuses cutting-edge"
+      },
+      {
+        "repo": "zylon-ai/private-gpt",
+        "stars": 57521,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "PrivateGPT is a private/local RAG application stack, directly relevant to private knowledge base RAG scenarios.",
+        "desc": "Complete API layer for private AI applications on local models: RAG, skills, tools, MCP, text-to-sql"
+      },
+      {
+        "repo": "weaviate/Verba",
+        "stars": 7706,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Verba is a RAG chatbot implementation powered by Weaviate, relevant as a RAG application example.",
+        "desc": "Retrieval Augmented Generation (RAG) chatbot powered by Weaviate"
+      }
+    ]
+  },
+  {
+    "id": "cv_detection",
+    "goal": "了解机器学习图像识别领域的前沿开源算法和框架如何实现",
+    "template": null,
+    "ok": true,
+    "elapsed_ms": 38039,
+    "note": "已过滤 1 个非工程仓",
+    "count": 15,
+    "candidates": [
+      {
+        "repo": "ultralytics/ultralytics",
+        "stars": 61775,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.95,
+        "reason": "Ultralytics YOLO provides state-of-the-art object detection, segmentation, and classification models.",
+        "desc": "Ultralytics YOLO27, YOLO26, YOLO11, YOLOv8 — object detection, instance segmentation, semantic segme"
+      },
+      {
+        "repo": "ultralytics/yolov5",
+        "stars": 58047,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "YOLOv5 is a popular real-time object detection framework, directly relevant to image recognition.",
+        "desc": "Ultralytics YOLOv5 in PyTorch for object detection, instance segmentation, classification, training,"
+      },
+      {
+        "repo": "huggingface/pytorch-image-models",
+        "stars": 37159,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.95,
+        "reason": "PyTorch Image Models offers a large collection of image encoders and training scripts, highly relevant.",
+        "desc": "The largest collection of PyTorch image encoders / backbones. Including train, eval, inference, expo"
+      },
+      {
+        "repo": "facebookresearch/detectron2",
+        "stars": 34713,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "Detectron2 is a leading platform for object detection and segmentation, directly relevant to image recognition.",
+        "desc": "Detectron2 is a platform for object detection, segmentation and other visual recognition tasks."
+      },
+      {
+        "repo": "open-mmlab/mmdetection",
+        "stars": 32939,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "MMDetection is a comprehensive object detection toolbox and benchmark, highly relevant to image recognition.",
+        "desc": "OpenMMLab Detection Toolbox and Benchmark"
+      },
+      {
+        "repo": "tensorflow/tensorflow",
+        "stars": 200179,
+        "language": "C++",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "TensorFlow is a major open-source ML framework supporting image recognition algorithms and models.",
+        "desc": "An Open Source Machine Learning Framework for Everyone"
+      },
+      {
+        "repo": "pytorch/pytorch",
+        "stars": 103098,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "PyTorch is a core deep learning framework widely used for image recognition research and implementation.",
+        "desc": "Tensors and Dynamic neural networks in Python with strong GPU acceleration"
+      },
+      {
+        "repo": "opencv/opencv",
+        "stars": 90890,
+        "language": "C++",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "OpenCV is a foundational computer vision library used in image recognition implementations.",
+        "desc": "Open Source Computer Vision Library"
+      },
+      {
+        "repo": "WZMIAOMIAO/deep-learning-for-image-processing",
+        "stars": 26391,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Deep learning for image processing includes classification and object detection implementations.",
+        "desc": "deep learning for image processing including classification and object-detection etc."
+      },
+      {
+        "repo": "matterport/Mask_RCNN",
+        "stars": 25574,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Mask R-CNN implementation for object detection and segmentation, directly relevant.",
+        "desc": "Mask R-CNN for object detection and instance segmentation on Keras and TensorFlow"
+      },
+      {
+        "repo": "lucidrains/vit-pytorch",
+        "stars": 25511,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "ViT-PyTorch implements Vision Transformer, a key SOTA vision classification algorithm.",
+        "desc": "Implementation of Vision Transformer, a simple way to achieve SOTA in vision classification with onl"
+      },
+      {
+        "repo": "microsoft/Swin-Transformer",
+        "stars": 16080,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Official Swin Transformer implementation, a state-of-the-art vision recognition model.",
+        "desc": "This is an official implementation for \"Swin Transformer: Hierarchical Vision Transformer using Shif"
+      },
+      {
+        "repo": "huggingface/transformers",
+        "stars": 166325,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Transformers library includes state-of-the-art vision models and is relevant to image recognition.",
+        "desc": "🤗 Transformers: the model-definition framework for state-of-the-art machine learning models in text,"
+      },
+      {
+        "repo": "jacobgil/pytorch-grad-cam",
+        "stars": 12978,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Grad-CAM provides explainability for computer vision models, relevant to understanding image recognition.",
+        "desc": "Advanced AI Explainability for computer vision.  Support for CNNs, Vision Transformers, Classificati"
+      },
+      {
+        "repo": "Fafa-DL/Awesome-Backbones",
+        "stars": 1953,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Awesome-Backbones integrates image classification models and backbone learning tools.",
+        "desc": "Integrate deep learning models for image classification | Backbone learning/comparison/magic modific"
+      }
+    ]
+  },
+  {
+    "id": "chat_agent",
+    "goal": "调研聊天智能体相关框架",
+    "template": null,
+    "ok": true,
+    "elapsed_ms": 42290,
+    "note": "已过滤 1 个非工程仓",
+    "count": 15,
+    "candidates": [
+      {
+        "repo": "RasaHQ/rasa",
+        "stars": 21326,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "Open source ML framework for automating text/voice conversations with NLU and dialogue management, directly relevant to ",
+        "desc": "💬   Open source machine learning framework to automate text- and voice-based conversations: NLU, dia"
+      },
+      {
+        "repo": "botpress/botpress",
+        "stars": 14920,
+        "language": "TypeScript",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "Open-source hub to build and deploy GPT/LLM agents, directly relevant to chatbot agent frameworks.",
+        "desc": "The open-source hub to build & deploy GPT/LLM Agents ⚡️"
+      },
+      {
+        "repo": "langchain-ai/langchain",
+        "stars": 146653,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Agent engineering platform widely used for building LLM-based conversational agents.",
+        "desc": "The agent engineering platform."
+      },
+      {
+        "repo": "microsoft/autogen",
+        "stars": 61058,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Programming framework for agentic AI, relevant to building chat agents.",
+        "desc": "A programming framework for agentic AI"
+      },
+      {
+        "repo": "AstrBotDevs/AstrBot",
+        "stars": 40694,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "AI Agent assistant and development framework integrating IM platforms and LLMs, relevant to chat agents.",
+        "desc": "AI Agent Assistant & development framework that integrates lots of IM platforms, LLMs, plugins and A"
+      },
+      {
+        "repo": "TEN-framework/ten-framework",
+        "stars": 11137,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Open-source framework for conversational voice AI agents, directly relevant.",
+        "desc": "Open-source framework for conversational voice AI agents"
+      },
+      {
+        "repo": "microsoft/botframework-sdk",
+        "stars": 7809,
+        "language": "JavaScript",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Bot Framework SDK for building conversation applications, a core chatbot development framework.",
+        "desc": "Bot Framework provides the most comprehensive experience for building conversation applications."
+      },
+      {
+        "repo": "deeppavlov/DeepPavlov",
+        "stars": 6992,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "Open source library for deep learning end-to-end dialog systems and chatbots.",
+        "desc": "An open source library for deep learning end-to-end dialog systems and chatbots."
+      },
+      {
+        "repo": "deepset-ai/haystack",
+        "stars": 26551,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "AI orchestration framework for building LLM applications and agent workflows, relevant to chat agents.",
+        "desc": "Open-source AI orchestration framework for building context-engineered, production-ready LLM applica"
+      },
+      {
+        "repo": "gunthercox/ChatterBot",
+        "stars": 14513,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Machine learning conversational dialog engine for creating chatbots.",
+        "desc": "ChatterBot is a machine learning, conversational dialog engine for creating chat bots"
+      },
+      {
+        "repo": "cheshire-cat-ai/core",
+        "stars": 3087,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "AI agent microservice framework, relevant to building chat agents.",
+        "desc": "AI agent microservice"
+      },
+      {
+        "repo": "hexabot-ai/Hexabot",
+        "stars": 1228,
+        "language": "TypeScript",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "AI workflow automation platform combining agents and conversational channels, relevant to chat agents.",
+        "desc": "Hexabot v3 is an AI workflow automation platform, combining workflows, actions, agents, and conversa"
+      },
+      {
+        "repo": "agents-flex/agents-flex",
+        "stars": 1064,
+        "language": "Java",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Lightweight Java AI agent development framework, relevant to chat agent frameworks.",
+        "desc": "Agents-flex is A lightweight Java AI agent development framework (positioned as a counterpart to Spr"
+      },
+      {
+        "repo": "just-ai/jaicf-kotlin",
+        "stars": 248,
+        "language": "Kotlin",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Kotlin framework for conversational voice assistants and chatbot development.",
+        "desc": "Kotlin framework for conversational voice assistants and chatbots development"
+      },
+      {
+        "repo": "codefuse-ai/codefuse-chatbot",
+        "stars": 1292,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.8,
+        "reason": "Intelligent assistant powered by a Multi-Agent Framework, relevant to chat agent frameworks.",
+        "desc": "An intelligent assistant serving the entire software development lifecycle, powered by a Multi-Agent"
+      }
+    ]
+  },
+  {
+    "id": "named_yolo",
+    "goal": "评估 ultralytics/ultralytics 在目标检测中的工程成熟度，并找出同类开源实现",
+    "template": null,
+    "ok": true,
+    "elapsed_ms": 45586,
+    "note": null,
+    "count": 15,
+    "candidates": [
+      {
+        "repo": "ultralytics/ultralytics",
+        "stars": 61775,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 1.0,
+        "reason": "This is the target repository ultralytics/ultralytics itself, the subject of the engineering maturity assessment.",
+        "desc": "Ultralytics YOLO27, YOLO26, YOLO11, YOLOv8 — object detection, instance segmentation, semantic segme"
+      },
+      {
+        "repo": "ultralytics/yolov5",
+        "stars": 58047,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.98,
+        "reason": "Ultralytics YOLOv5 is a direct sibling project to ultralytics/ultralytics and a key comparable object detection implemen",
+        "desc": "Ultralytics YOLOv5 in PyTorch for object detection, instance segmentation, classification, training,"
+      },
+      {
+        "repo": "facebookresearch/detectron2",
+        "stars": 34713,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "Detectron2 is a widely used object detection and segmentation platform, directly relevant as a comparable open-source im",
+        "desc": "Detectron2 is a platform for object detection, segmentation and other visual recognition tasks."
+      },
+      {
+        "repo": "open-mmlab/mmdetection",
+        "stars": 32939,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "MMDetection is a major open-source object detection toolbox and benchmark, highly relevant for comparison.",
+        "desc": "OpenMMLab Detection Toolbox and Benchmark"
+      },
+      {
+        "repo": "PaddlePaddle/PaddleDetection",
+        "stars": 14421,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.95,
+        "reason": "PaddleDetection is a comprehensive object detection toolkit, directly relevant for comparison.",
+        "desc": "Object Detection toolkit based on PaddlePaddle. It supports object detection, instance segmentation,"
+      },
+      {
+        "repo": "WongKinYiu/yolov7",
+        "stars": 14150,
+        "language": "Jupyter Notebook",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "YOLOv7 is a real-time object detector implementation, directly relevant as a comparable open-source project.",
+        "desc": "Implementation of paper - YOLOv7: Trainable bag-of-freebies sets new state-of-the-art for real-time "
+      },
+      {
+        "repo": "THU-MIG/yolov10",
+        "stars": 11334,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.95,
+        "reason": "YOLOv10 is a real-time end-to-end object detection implementation, directly comparable.",
+        "desc": "YOLOv10: Real-Time End-to-End Object Detection [NeurIPS 2024]"
+      },
+      {
+        "repo": "Megvii-BaseDetection/YOLOX",
+        "stars": 10626,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "YOLOX is a high-performance anchor-free YOLO object detection framework, directly comparable.",
+        "desc": "YOLOX is a high-performance anchor-free YOLO, exceeding yolov3~v5 with MegEngine, ONNX, TensorRT, nc"
+      },
+      {
+        "repo": "ultralytics/yolov3",
+        "stars": 10609,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.95,
+        "reason": "Ultralytics YOLOv3 is another Ultralytics object detection implementation, directly relevant.",
+        "desc": "PyTorch implementation of YOLOv3, YOLOv3-SPP, and YOLOv3-tiny for real-time object detection with tr"
+      },
+      {
+        "repo": "WongKinYiu/yolov9",
+        "stars": 9560,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.95,
+        "reason": "YOLOv9 is a real-time object detection implementation, directly comparable.",
+        "desc": "Implementation of paper - YOLOv9: Learning What You Want to Learn Using Programmable Gradient Inform"
+      },
+      {
+        "repo": "meituan/YOLOv6",
+        "stars": 5894,
+        "language": "Jupyter Notebook",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.95,
+        "reason": "YOLOv6 is an industrial single-stage object detection framework, directly comparable.",
+        "desc": "YOLOv6: a single-stage object detection framework dedicated to industrial applications."
+      },
+      {
+        "repo": "facebookresearch/detr",
+        "stars": 15351,
+        "language": "Python",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.9,
+        "reason": "DETR is an influential transformer-based object detection implementation, relevant as a comparable approach.",
+        "desc": "End-to-End Object Detection with Transformers"
+      },
+      {
+        "repo": "roboflow/rf-detr",
+        "stars": 9528,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.9,
+        "reason": "RF-DETR is a real-time object detection and segmentation model, relevant as a comparable implementation.",
+        "desc": "RF-DETR is a real-time object detection and segmentation model architecture developed by Roboflow, S"
+      },
+      {
+        "repo": "eriklindernoren/PyTorch-YOLOv3",
+        "stars": 7438,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "Minimal PyTorch YOLOv3 implementation, relevant as a lightweight comparable object detection project.",
+        "desc": "Minimal PyTorch implementation of YOLOv3"
+      },
+      {
+        "repo": "tusen-ai/simpledet",
+        "stars": 3085,
+        "language": "Python",
+        "discovered_by": "github_search",
+        "selected": false,
+        "score": 0.85,
+        "reason": "SimpleDet is a framework for object detection and instance recognition, relevant as a comparable implementation.",
+        "desc": "A Simple and Versatile Framework for Object Detection and Instance Recognition"
+      }
+    ]
+  },
+  {
+    "id": "rust_async",
+    "goal": "对比 Rust 异步运行时 Tokio 与 async-std 的设计与生态成熟度",
+    "template": null,
+    "ok": true,
+    "elapsed_ms": 29206,
+    "note": null,
+    "count": 8,
+    "candidates": [
+      {
+        "repo": "tokio-rs/tokio",
+        "stars": 33176,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 1.0,
+        "reason": "Tokio is the primary Rust async runtime, directly relevant to comparing Tokio and async-std.",
+        "desc": "A runtime for writing reliable asynchronous applications with Rust. Provides I/O, networking, schedu"
+      },
+      {
+        "repo": "async-rs/async-std",
+        "stars": 4063,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 1.0,
+        "reason": "async-std is the other runtime in the comparison, directly on-topic.",
+        "desc": "Async version of the Rust standard library"
+      },
+      {
+        "repo": "smol-rs/smol",
+        "stars": 5068,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.6,
+        "reason": "smol is another Rust async runtime, useful as ecosystem context for runtime comparison.",
+        "desc": "A small and fast async runtime for Rust"
+      },
+      {
+        "repo": "tokio-rs/mio",
+        "stars": 7098,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.5,
+        "reason": "mio is Tokio's I/O event notification foundation, relevant to Tokio's design.",
+        "desc": "Metal I/O library for Rust."
+      },
+      {
+        "repo": "rust-lang/futures-rs",
+        "stars": 5925,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.5,
+        "reason": "futures-rs provides core async abstractions used by both Tokio and async-std, relevant ecosystem context.",
+        "desc": "Zero-cost asynchronous programming in Rust"
+      },
+      {
+        "repo": "DataDog/glommio",
+        "stars": 3657,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.5,
+        "reason": "glommio is another Rust async runtime, useful as ecosystem comparison context.",
+        "desc": "Glommio is a thread-per-core crate that makes writing highly parallel asynchronous applications in a"
+      },
+      {
+        "repo": "smol-rs/polling",
+        "stars": 765,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.4,
+        "reason": "polling is a low-level I/O polling library used in async runtimes, relevant design context.",
+        "desc": "Portable interface to epoll, kqueue, event ports, and wepoll"
+      },
+      {
+        "repo": "smol-rs/async-executor",
+        "stars": 459,
+        "language": "Rust",
+        "discovered_by": "model_recall",
+        "selected": false,
+        "score": 0.4,
+        "reason": "async-executor is a component of the smol ecosystem, marginally relevant to runtime design comparison.",
+        "desc": "Async executor"
+      }
+    ]
+  }
+]

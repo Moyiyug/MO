@@ -69,8 +69,8 @@ test('workflow graph respects backend skipped step status', async () => {
   assert.equal(graph.nodes[0].data.displayStatus, 'skipped')
 })
 
-test('report paths use canonical builders and sanitized Report V3 surfaces', async () => {
-  const { legacyRoutePaths, routePaths } = await jiti.import('../src/app/routePaths.ts')
+test('report views do not use pathname page-mode', async () => {
+  const { legacyRoutePaths } = await jiti.import('../src/app/routePaths.ts')
   const overviewSource = await readFile(
     new URL('../src/features/report/ReportOverviewView.tsx', import.meta.url),
     'utf8',
@@ -80,13 +80,7 @@ test('report paths use canonical builders and sanitized Report V3 surfaces', asy
     'utf8',
   )
 
-  assert.equal(
-    routePaths.tasks.reportSection('task-1', 'decision_path'),
-    '/tasks/task-1/report/decision_path',
-  )
   assert.equal(legacyRoutePaths.reportFull, 'report/full')
-  assert.match(overviewSource, /SafeMarkdown/)
-  assert.match(sectionSource, /SafeMarkdown/)
   assert.doesNotMatch(`${overviewSource}\n${sectionSource}`, /getReportViewMode|pathname\.includes/)
 })
 

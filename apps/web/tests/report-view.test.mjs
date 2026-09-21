@@ -30,25 +30,6 @@ test('report types keep explicit section metadata contract', async () => {
   assert.match(reportTypes, /polish_status/)
 })
 
-test('Report V3 views render sanitized versioned snapshots and evidence', async () => {
-  const overview = await readFile(
-    new URL('../src/features/report/ReportOverviewView.tsx', import.meta.url),
-    'utf8',
-  )
-  const section = await readFile(
-    new URL('../src/features/report/ReportSectionReviewView.tsx', import.meta.url),
-    'utf8',
-  )
-
-  assert.match(overview, /useReportVersion/)
-  assert.match(overview, /useReportQuality/)
-  assert.match(overview, /SafeMarkdown/)
-  assert.match(section, /SafeMarkdown/)
-  assert.match(section, /ClaimLabel/)
-  assert.match(section, /evidencePath/)
-  assert.match(section, /SectionRegenerateDialog/)
-})
-
 test('router has no pathname-driven report view mode', async () => {
   const router = await readFile(
     new URL('../src/app/router.tsx', import.meta.url),

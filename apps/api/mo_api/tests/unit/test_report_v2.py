@@ -9,8 +9,16 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlmodel import Session
 
-from mo_api.models.enums import ClaimLabel, EvidenceStrength, SourceType, TaskStatus
+from mo_api.models.enums import (
+    ClaimLabel,
+    EvidenceStrength,
+    OutputLanguage,
+    SourceType,
+    TaskStatus,
+)
 from mo_api.models.evidence import EvidenceItem
+from mo_api.models.plan import Plan
+from mo_api.models.repo import RepoCard
 from mo_api.models.report import (
     REPORT_SECTION_KEYS,
     EvidenceAppendixGroup,
@@ -19,8 +27,9 @@ from mo_api.models.report import (
     Report,
     ReportSection,
 )
+from mo_api.models.task import TaskPermissions, TaskResponse
+from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_service import ReportService
-from mo_api.storage.repositories import TaskRepository
 from mo_api.storage.tables import TaskTable
 
 
@@ -37,6 +46,21 @@ def _seed_task(session: Session, task_id: str) -> None:
     )
     session.add(row)
     session.commit()
+
+
+def _make_task(task_id: str = "t-report") -> TaskResponse:
+    now = datetime.now(timezone.utc)
+    return TaskResponse(
+        task_id=task_id,
+        goal="测试目标",
+        status=TaskStatus.REPORT_DRAFT,
+        repo_urls=["https://github.com/owner/repo-a"],
+        paper_urls=[],
+        output_language=OutputLanguage.ZH,
+        permissions=TaskPermissions(),
+        created_at=now,
+        updated_at=now,
+    )
 
 
 def _valid_v2_gateway() -> MagicMock:
@@ -194,24 +218,47 @@ async def test_generate_v2_has_all_13_sections(engine) -> None:
 
 # -- Evidence appendix --
 
-@pytest.mark.asyncio
-async def test_evidence_appendix_groups_by_source_type(engine) -> None:
-    """evidence_references 章节按 source_type 分组。"""
-    task_id = uuid.uuid4().hex
-    with Session(engine) as session:
-        _seed_task(session, task_id)
+def test_evidence_appendix_groups_by_source_type() -> None:
+    """组装层按 source_type 输出分组标题，并保留两类证据 id。"""
+    now = datetime.now(timezone.utc)
+    items = [
+        EvidenceItem(
+            id="e-repo",
+            task_id="t-report",
+            source_type=SourceType.REPO_FILE,
+            source_uri="https://github.com/owner/repo-a",
+            locator="README.md",
+            quote_or_summary="仓库提供安装说明",
+            strength=EvidenceStrength.STRONG,
+            created_at=now,
+        ),
+        EvidenceItem(
+            id="e-paper",
+            task_id="t-report",
+            source_type=SourceType.PAPER,
+            source_uri="https://arxiv.org/abs/0000.00000",
+            quote_or_summary="论文描述评测协议",
+            strength=EvidenceStrength.MEDIUM,
+            created_at=now,
+        ),
+    ]
+    section, warnings = ReportService(MagicMock())._section_evidence_references(
+        task=_make_task(),
+        plan=None,
+        events=[],
+        repo_cards=[],
+        evidence_items=items,
+    )
 
-    fake_gateway = _valid_v2_gateway()
-
-    with Session(engine) as session:
-        service = ReportService(session, gateway=fake_gateway)
-        report = await service.generate_async(task_id)
-
-    appendix = next(s for s in report.sections if s.key == "evidence_references")
-    # Phase 3: 章节 markdown 经润色后可能不含原始 evidence id；
-    # 但 claim 和 evidence_ids 仍保留在 metadata
-    assert appendix.is_pending is True or len(appendix.claims) > 0
-    assert appendix.evidence_ids is not None
+    assert warnings == []
+    assert "### 仓库文件证据" in section.markdown
+    assert "### 论文 / 文档" in section.markdown
+    assert "e-repo" in section.evidence_ids
+    assert "e-paper" in section.evidence_ids
+    assert {claim.evidence_ids[0] for claim in section.claims if claim.evidence_ids} >= {
+        "e-repo",
+        "e-paper",
+    }
 
 
 # -- Recommendation always requires_user_review --
@@ -242,7 +289,7 @@ async def test_recommendation_claims_require_user_review(engine) -> None:
 
 @pytest.mark.asyncio
 async def test_no_repro_success_without_run_log(engine) -> None:
-    """无 run_log 时报告不声称复现成功。"""
+    """无 run_log 时整份报告不得声称复现成功。"""
     task_id = uuid.uuid4().hex
     with Session(engine) as session:
         _seed_task(session, task_id)
@@ -252,33 +299,88 @@ async def test_no_repro_success_without_run_log(engine) -> None:
     with Session(engine) as session:
         service = ReportService(session, gateway=fake_gateway)
         report = await service.generate_async(task_id)
+        context = ReportContextService(session).build(task_id)
 
+    assert all(item.source_type is not SourceType.RUN_LOG for item in context.evidence_items)
     forbidden = ["复现成功", "已复现", "smoke test passed", "运行通过"]
-    repro_section = next((s for s in report.sections if s.key == "reproducibility"), None)
-    if repro_section and not repro_section.is_pending:
-        # 集成测试环境中可能产生 run_log，跳过弱断言
-        pass
-    else:
-        # 无 repro data 时不应有复现成功声明
-        for word in forbidden:
-            assert word not in report.markdown, f"Should not contain '{word}' without run_log"
+    repro_section = next(s for s in report.sections if s.key == "reproducibility")
+    for word in forbidden:
+        assert word not in report.markdown, f"Should not contain '{word}' without run_log"
+        assert word not in repro_section.markdown, f"reproducibility should not contain '{word}'"
+
+
+@pytest.mark.asyncio
+async def test_execution_summary_strips_repro_success_without_run_log() -> None:
+    """执行摘要在无 run_log 时替换模型输出中的复现成功措辞。"""
+    gateway = MagicMock()
+    gateway.complete_recipe = AsyncMock(
+        return_value="仓库已实际运行并复现成功，实测通过。"
+    )
+    section, _ = await ReportService(MagicMock(), gateway=gateway)._section_execution_summary(
+        task=_make_task(),
+        events=[],
+        evidence_items=[],
+    )
+    assert "未记录 run_log" in section.markdown
+    assert "仓库已实际运行并复现成功" not in section.markdown
+    assert "实测通过" not in section.markdown
+    assert "已实际运行" not in section.markdown
+    assert "完成静态复现性评估" in section.markdown
+    for line in section.markdown.splitlines():
+        if "复现成功" in line:
+            assert "不代表" in line
 
 
 # -- Risks grouped --
 
-@pytest.mark.asyncio
-async def test_risks_section_has_grouped_content(engine) -> None:
-    """风险章节应按影响分组。"""
-    task_id = uuid.uuid4().hex
-    with Session(engine) as session:
-        _seed_task(session, task_id)
+def test_risks_section_has_grouped_content() -> None:
+    """风险章节按影响写入分组标题，而不是只检查章节存在。"""
+    now = datetime.now(timezone.utc)
+    plan = Plan(
+        id="plan-t-report",
+        task_id="t-report",
+        task_summary="已确认研究目标",
+        unknowns=["未确认是否有 GPU"],
+    )
+    cards = [
+        RepoCard(
+            id="card-1",
+            task_id="t-report",
+            repo_url="https://github.com/owner/repo-a",
+            repo_name="repo-a",
+            summary="候选仓库",
+            risks=["依赖过旧", "license 不兼容", "评估分数波动"],
+        )
+    ]
+    evidence = [
+        EvidenceItem(
+            id="e-weak",
+            task_id="t-report",
+            source_type=SourceType.REPO_FILE,
+            source_uri="https://github.com/owner/repo-a",
+            quote_or_summary="缺少测试文档",
+            strength=EvidenceStrength.WEAK,
+            created_at=now,
+        )
+    ]
+    section, warnings = ReportService(MagicMock())._section_risks(
+        task=_make_task(),
+        plan=plan,
+        events=[],
+        repo_cards=cards,
+        evidence_items=evidence,
+    )
 
-    fake_gateway = _valid_v2_gateway()
-
-    with Session(engine) as session:
-        service = ReportService(session, gateway=fake_gateway)
-        report = await service.generate_async(task_id)
-
-    risk_section = next(s for s in report.sections if s.key == "risks")
-    # v2 risks: either pending (no data) or has grouped sections
-    assert risk_section is not None
+    for heading in (
+        "### 阻塞型风险",
+        "### 结果可信度风险",
+        "### 工程集成风险",
+        "### 维护/依赖风险",
+        "### 证据不足风险",
+    ):
+        assert heading in section.markdown
+    assert "未确认是否有 GPU" in section.markdown
+    assert "license 不兼容" in section.markdown
+    assert "依赖过旧" in section.markdown
+    assert any("未知待澄清" in warning for warning in warnings)
+    assert any("弱/缺失证据" in warning for warning in warnings)

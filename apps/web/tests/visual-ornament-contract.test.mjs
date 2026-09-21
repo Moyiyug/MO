@@ -84,11 +84,6 @@ describe('OrnamentLayer accessibility and layering', () => {
     // SVGs should not use id="..." which can conflict when multiple instances render
     assert.doesNotMatch(src, /\sid="[^"]+"/)
   })
-
-  it('uses pointer-events-none via mo-ornament-layer CSS', () => {
-    const css = readSource('index.css')
-    assert.match(css, /\.mo-ornament-layer\s*\{[^}]*pointer-events:\s*none/)
-  })
 })
 
 describe('CSS contract', () => {
@@ -171,7 +166,7 @@ describe('StatusGuide ornament integration', () => {
     assert.match(src, /ornament\?:\s*OrnamentVariant\s*\|\s*false/)
   })
 
-  it('supports ornamentLabel prop that defaults to false', () => {
+  it('declares optional ornamentLabel prop', () => {
     const src = readSource('components', 'common', 'StatusGuide.tsx')
     assert.match(src, /ornamentLabel\?:\s*string\s*\|\s*false/)
   })
@@ -198,7 +193,7 @@ describe('BlueprintPanel ornament fixes', () => {
     assert.match(src, /mo-ornament-content/)
   })
 
-  it('has decorativeLabel prop (default true)', () => {
+  it('declares optional decorativeLabel prop', () => {
     const src = readSource('components', 'common', 'visual', 'BlueprintPanel.tsx')
     assert.match(src, /decorativeLabel\?:\s*boolean/)
   })

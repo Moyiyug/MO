@@ -1,8 +1,8 @@
-# MO 后端规范与实现参考 v0.3
+# MO 后端规范与实现参考 v0.4
 
 > 本文件描述当前后端实现形态与后续改动规范。它必须与 `MO_PRD.md`、`MO_Tech.md` 保持一致；改后端前必须先读这三份文档。
 
-文中标为“当前”的内容描述已落地基线；M13 durable workflow、M14 ResearchArtifact/Report V3 与 M15 Agent runtime 已完成。M16-A 路由基础与 M16-B Agent workspace 已完成，M16-C Research Task workspace 与 M16-D 最终统一仍是后续目标；禁止把整个 M16 提前描述为已完成。
+2026-09-21 按代码核对：M13 durable workflow、M14 ResearchArtifact/Report V3、M15 Agent runtime 与 M16-A/B/C/D 均已有实现；读者报告及最近 Discovery/ModelGateway 改造也已存在。历史测试数仅对应当时版本，当前回归与测试整理见 `MO_Backend_Testing.md`。完整真实模型链路仍需独立验收。
 
 ## 0. Context Check
 
@@ -28,16 +28,16 @@ I will not bypass PlanMode or approval gates.
 
 | 层 | 当前实现 |
 |---|---|
-| Web API | FastAPI 0.136.x |
+| Web API | FastAPI（requirements 未锁小版本） |
 | Schema | Pydantic 2.x, SQLModel |
-| Workflow | LangGraph 1.2.x + SQLite checkpointer |
+| Workflow | LangGraph + SQLite checkpointer（requirements 未锁小版本） |
 | Storage | SQLite 主库 + Chroma task 级索引 |
 | Events | `sse-starlette` SSE |
 | Model | `ModelGateway` + env 角色槽 + `recipes.py` + `apps/api/model_profiles.json` |
 | Upstream | gitingest, paper-qa, gpt-researcher, sandbox adapter |
 | Runtime | `runtime/mo.db`, checkpoints, `runtime/indexes`, `runtime/repos` |
 
-后端从仓库根目录 `.env` 读取配置，`config.py` 会把 `./runtime/...` 等相对路径解析为仓库根路径。
+`main.py` 启动时加载根 `.env`，已设置的进程变量优先；`get_settings()` 将 `./` 开头的路径和 `sqlite:///./` 解析到仓库根。直接实例化 Settings 的 `env_file` 相对 CWD，脚本应从根运行或显式注入。各路径独立，改 `RUNTIME_DIR` 不会连带修改 DB/checkpoint/index。配置缓存需重启进程生效。
 
 ## 2. 代码边界
 
@@ -51,7 +51,7 @@ apps/api/mo_api/
   storage/                # SQLite repository、SQLModel table、Chroma store
   workflows/              # LangGraph plan/execute 图与节点
   adapters/               # 上游和外部能力适配层
-  agents/                 # LLM 辅助构建逻辑
+  agents/                 # 独立 Agent runtime、skill catalog、typed tool registry
   tests/                  # unit / integration
 ```
 
@@ -72,8 +72,10 @@ apps/api/mo_api/
 - 模型：`MODEL_PROFILES_PATH`, `MODEL_ROLE_THINKING`, `MODEL_ROLE_FAST`, `MODEL_ROLE_VISION`, `MODEL_ROLE_EMBEDDING`, `MODEL_CALL_TIMEOUT_SECONDS`, `MODEL_CALL_MAX_RETRIES`
 - RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`（含 `REPO_DISCOVERY_MIN_STARS`，自动发现硬门槛，用户 seed URL 豁免）
 - RepoIngest：`REPO_INGEST_MAX_BYTES`, `REPO_INGEST_EXCLUDE_PATTERNS`, `REPO_INGEST_INCLUDE_PATTERNS`
-- 权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`
+- 历史预留权限字段：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`（当前无业务消费者；创建任务使用 `TaskPermissions` / 请求 payload，前端另有 `DEFAULT_PERMISSIONS`）
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
+
+配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 尚未被 adapter 消费，上游可读取 `RETRIEVER`。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
 
 模型调用边界（F-012）：
 
@@ -96,6 +98,8 @@ apps/api/mo_api/
 |---|---|---|
 | POST | `/tasks` | 创建任务，返回 `task_id + PLANNING` |
 | GET | `/tasks` | 历史任务列表 |
+| GET | `/tasks/page` | 分页任务列表，返回 items/total/limit/offset |
+| DELETE | `/tasks` | 批量删除允许删除的任务，返回 deleted/skipped task IDs |
 | GET | `/tasks/{task_id}` | 任务详情 |
 | POST | `/tasks/{task_id}/rerun` | 克隆输入为新任务 |
 | DELETE | `/tasks/{task_id}` | 删除历史任务及 task 级本地存储；`EXECUTING` 返回 409 |
@@ -117,6 +121,7 @@ apps/api/mo_api/
 | GET | `/tasks/{task_id}/report` | 获取缓存报告，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/versions` | ReportSnapshot 版本摘要，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/versions/{version}` | 指定 ReportSnapshot，GET 无副作用 |
+| GET | `/tasks/{task_id}/report/versions/{version}/evidence-index` | 指定快照精确证据索引，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/quality` | 最新持久化质量评估，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/progress` | 从 durable operation/stage 只读投影报告进度、耗时与动态估时区间；不得触发生成或重试 |
 | GET | `/tasks/{task_id}/artifacts` | 六类 artifact 索引；包含最新/可用版本、provenance、evidence coverage、blocker count 和当前 snapshot 引用，GET 无副作用 |
@@ -184,13 +189,17 @@ M16 前端展示契约补充（2026-07-14）：会话列表已经由 `GET /conve
 - `report_feedback`
 - `research_generation_operations`
 
-P2 目标新增表（迁移前缀/命名可在实现计划中细化）：
+当前 durable control 与 Agent 表（已实现，见 `storage/tables.py`、`agent_tables.py`）：
 
 - `conversations`
 - `conversation_messages`
+- `conversation_events`
+- `agent_turns`
 - `agent_tool_calls`
 - `agent_approvals`
-- `execution_leases` / `pending_interrupts`（或等价 durable control records）
+- `execution_leases` / `pending_interrupts`
+- `report_generation_operations` / `report_generation_stages`
+- `report_section_seeds`（旧报告兼容）
 
 运行时存储：
 
@@ -323,7 +332,7 @@ ReportV3CompatibilityMapper
 - artifact/section regeneration 先保存 feedback 和 idempotency operation，只新增目标 artifact 版本；根问题、scope 或 source 变化返回 `FULL_REGENERATION_REQUIRED`。全量 regenerate 才追加六类 artifact。
 - confirm 会按指定 snapshot 重载其精确 artifact 引用并重新运行 deterministic gate，blocked snapshot 保持不可确认。
 - generation error summary 在持久化前脱敏并限制为 1000 字符，避免错误处理本身破坏 `needs_review` durable 状态。
-- M16 才实现 ResearchArtifactsPage、版本/质量/定向再生成 UI；M14 未修改前端路由或创建第二套前端状态。
+- M16 已接入 ResearchArtifacts、版本/质量/定向再生成 UI；继续复用既有 API，不创建第二套前端状态。
 
 ### 6.4 读者报告工作流与精确证据索引
 
@@ -331,7 +340,7 @@ ReportV3CompatibilityMapper
 - 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。
 - durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。跨来源 factual 句按同一 typed location 的 evidence group 逐子句核验；有界修复只合并服务器授权的句子坐标，最终 grounding 只重审变更章节并复用未变章节的精确判断。
 - 五条读者报告配方为 `report.outline`、`report.section`、`report.grounding`、`report.pedagogy`、`report.editor`。业务只报配方 ID；角色槽决定实际 profile id（provenance 仍记 profile id，不记角色名）。长配方 timeout 120s、`max_tokens` 16k～32k。
-- `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含有界重试），默认 `2`。短调用超时仍用 `MODEL_CALL_TIMEOUT_SECONDS`（默认 30s）；长配方自带 120s。
+- `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`（1–8）；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含第一次），默认 `3`（1–3）。短调用超时仍用 `MODEL_CALL_TIMEOUT_SECONDS`（默认 30s）；长配方自带 120s。
 - `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index` 只读取指定 snapshot 的精确 artifact/evidence 引用，返回稳定读者编号、来源摘要、claim/section、`support | contradiction | gap` 关系和后续版本提示。它和指定版本 report GET 都不得创建 artifact、snapshot、quality evaluation、operation、feedback 或修改 task。
 - reader validation/quality gate 的稳定关键 code 包括 `RESEARCH_OBJECT_MISMATCH`、`NARRATIVE_SECTION_MISSING`、`NARRATIVE_CLAIM_ANCHOR_INVALID`、`NUMERIC_SOURCE_CONTEXT_MISSING`、`STATIC_EVIDENCE_PRESENTED_AS_RUNTIME`、`PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED`、`CONCLUSION_STATUS_MISMATCH`、`INTERNAL_ID_LEAKED`、`REPORT_LANGUAGE_MISMATCH`、`GROUNDING_CRITICAL_UNRESOLVED`、`NARRATIVE_GENERATION_INCOMPLETE`、`EDITOR_UNAPPROVED_CLAIM`；教学复审另使用 `CORE_TERM_UNEXPLAINED`、`MECHANISM_EXPLANATION_SHALLOW`、`REPEATED_BOILERPLATE` 等非阻塞 code。
 - `MO_RUN_LIVE_MODEL_TESTS=1` 仅在用户批准后启用有界真实模型验收。默认回归、夹具评估和离线复审不联网、不扣费；离线复审与真实调用互补，不能把 mock/fixture 通过描述成真实模型通过。
@@ -346,12 +355,15 @@ ReportV3CompatibilityMapper
 - 用户 seed URL 豁免星级门槛与结构过滤；keep/drop 不得删除 seed / RAG 内置三件套 URL。
 - 结构 API 失败保留该仓；Brief JSON 失败回退为 goal 截断当查询；重排非法 JSON 或 `keep=true` 全 1.0 回退 stars 且不删除。
 - `GITHUB_TOKEN` 可选，必须脱敏。
+- `REPO_DISCOVERY_ENABLED=false` 只关闭外部自动发现；当前 RAG 主题仍会合并内置候选，其 stars 为静态样例值，不是实时 API 证据。显式种子并不关闭补漏搜索，任务 `allow_web_search` 不控制此 PlanMode 分支。
+- `max_candidates` 会保留所有 selected/user_seed 项，可超过上限；最终任务选择仍限制为 1–5。内置 RAG 候选的业务特例不能推广为通用检索事实。
 - 失败应降级为候选为空/提示，不硬中断 PlanMode。候选仍须 PlanMode 用户勾选后才克隆（R-001 / F-015）。
 
 ### RepoIngest
 
 - `GitingestAdapter` 返回 `RepoDigest(summary, tree, content, source_uri)`。
 - 必须支持 exclude/include pattern、体积上限、token 脱敏。
+- `REPO_INGEST_MAX_BYTES` 控制 digest 内容字节，不是 Git clone 总下载量的硬限制；失败可能降级为轻量内容，报告应保留证据不足的边界。
 - Windows 下临时设置 `GIT_SSL_BACKEND=openssl`、`GIT_LFS_SKIP_SMUDGE=1` 后必须恢复环境。
 - 未确认字段在 RepoCard/报告中标 `inference` 或 `pending`。
 
@@ -370,6 +382,7 @@ ReportV3CompatibilityMapper
 - 每条 paper/web context 转为 `EvidenceItem`，保留 source/locator。
 - `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用；`FAST_LLM` 来自 FAST 角色，`SMART_LLM` / `STRATEGIC_LLM` 来自 THINKING 角色。
 - 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。
+- 仓库 `TaskVectorStore` 当前使用 Chroma 默认 embedding；`MODEL_ROLE_EMBEDDING` 只接入 PaperQA 的 DashScope 模型解析。后续统一向量化时需处理既有索引维度，不能仅切 profile 后复用旧索引。
 
 ### Sandbox
 

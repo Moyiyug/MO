@@ -1,5 +1,20 @@
 # MO 开发计划 v0.2 - Cursor/Codex 开发上下文版
 
+## 当前维护入口（2026-09-21）
+
+M0–M16 均已有代码基线，M12 遗留路由/页面工作已并入 M16 完成。近期 DiscoveryBrief/结构过滤/keep-drop 与角色槽/recipe 网关已落地。下文里程碑和阶段性“待完成”、测试数、分支/文档跟踪说明均保留为**当时记录**；不得按旧检查点重新实现已存在模块。
+
+本轮完成部署与配置注释、AGENTS/context 对齐，并按测试审计落地弱断言修正与同层重复整合；没有修改业务代码或配置默认值。2026-09-21 离线验证：后端 `1232 passed, 3 deselected`，前端 contract `55 passed`、Vitest `73 files / 474 passed`，lint/build 退出 0；未执行 live lane。详细范围见 [测试审计](../maintenance/2026-09-21-test-suite-audit.md) §8。
+
+后续小切片（建议顺序，尚未实施，不视为额外授权）：
+
+1. 决定 `DEFAULT_ALLOW_*`、`WEB_SEARCH_RETRIEVER` 等未接线配置的保留/接线方案，同步 API/前端默认值和测试，不能只改注释宣称生效。
+2. 继续处理大仓库摄取深度与体积、RAG 内置静态候选边界、Chroma/PaperQA embedding 分离；沿用 [网关/发现核查](../MO_环境配置与网关核查.md) 的问题编号核对，不重复改造角色槽。
+3. 固定 Python 依赖与可复现部署；单独处理仍被跟踪的 runtime 产物，不混入功能切片。
+4. 经明确授权后做真实 Agent/报告/全链黄金任务验收；代码、离线 fixture、单次 probe 均不能代替完整 live 结论。如要缩短测试耗时，另开 `--durations` 性能审计。
+
+当前实现导航以 `MO_Tech.md`、`MO_Backend.md`、`MO_Frontend.md` 为准。新的功能/架构切片仍须计划与契约边界；文档维护不改变 R-001～R-004。
+
 > 本文件是 MO 项目的**详细开发计划**，是 `MO_PRD.md`、`MO_Tech.md`、`MO_Backend.md`、`MO_Frontend.md` 的执行编排文档。
 > 计划中的每个里程碑/任务都映射到 PRD 的需求 ID（F-xxx / P-xxx / R-xxx），并标注验收标准。
 > 本文件遵守产品铁律：先计划后执行、不确定就提问、无证据不下结论、高风险动作必须审批、模型配置不硬编码。
@@ -31,13 +46,13 @@
 | M9 | 论文/网络调研 | paper-qa / gpt-researcher adapter | F-006, F-007 | ✅ |
 | M10 | 项目历史 + Demo + 可选沙箱 | 历史记录 + DemoMode + smoke test | F-013, F-014, R-004 | ✅ |
 | M11 | RepoDiscovery 仓库自动发现 | 研究目标驱动的热门仓库发现 + 候选确认 | F-001, F-015, R-001/R-002 | ✅ |
-| M12 | 前端体验基线 | 信息层级、术语降噪、状态引导和公共组件（进行中，后续并入 M16） | P-001~P-009, F-009~F-013 | 🚧 |
+| M12 | 前端体验基线 | 信息层级、术语降噪、状态引导和公共组件（遗留已并入 M16） | P-001~P-009, F-009~F-013 | ✅ 并入 M16 |
 | M13 | 架构与持久化加固 | durable execution/approval、replan 对齐、真实 report node、需求 ID 清理 | F-003, F-010, F-019, R-001~R-004 | ✅ |
 | M14 | 科研产物与报告 V3 | ResearchArtifacts、artifact-first 报告、质量门禁、版本化定向再生成 | F-018~F-020, P-007, P-011 | ✅ |
 | M15 | Agent 对话与 skill/tool runtime | 持久会话、SSE、skills、typed tools、审批审计、任务对接 | F-016~F-017, P-010 | ✅ |
 | M16 | 前端与路由全量重构 | 双工作台、对象路由、三层 layout、feature 拆分、旧路由迁移 | P-001~P-011, F-016~F-020 | ✅ M16-A/B/C/D |
 
-## 2. 里程碑详细计划
+## 2. 历史里程碑详细计划与验收记录
 
 ### M0 环境与脚手架 ✅
 
@@ -569,7 +584,7 @@ M1-M12 ──> M13 ──> M14 ──> M15 ──> M16
 
 一个 feature/PR 完成当且仅当：映射到 PRD ID、不绕过 PlanMode、存证据、保留标签、不硬编码模型、校验 URL/命令边界、有类型化请求/响应、≥1 测试或 fixture、无 run log 不声称复现成功、需审批时不静默继续。
 
-## 7. 当前下一步（建议从此开始）
+## 7. M16 完成时的下一步建议（历史，当前见文首）
 
 1. 基线已跑通：M1-M11 均有当前实现，后续改动应优先小步复查，不大范围重写后端。
 2. M13 durable execution/replan/report node 与需求 ID 对齐已经完成；后续能力复用该控制面，不另建旁路状态机。

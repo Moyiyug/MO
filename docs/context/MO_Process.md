@@ -5,7 +5,18 @@
 
 ---
 
-## 当前快照（2026-07-10）
+## 当前快照（2026-09-21）
+
+- M13 durable execution/approval/replan、M14 artifacts/Report V3、M15 Agent runtime、M16-A/B/C/D 双工作台和 Welcome 均已有代码。读者报告、进度与版本证据导航也已落地。
+- 最近维护：DiscoveryBrief/模型召回/GitHub 解析/结构过滤/keep-drop；模型调用改为 recipe → role → profile，四个 env 角色槽是绑定入口。
+- 本轮更新 README、两份 env 示例注释、AGENTS、文档索引与 context，补部署边界和未接线配置说明；没有改变配置默认值。
+- 同日按测试审计落地：修正 Plan/风险/证据附录/无 run_log 弱断言，删除 10 个同层重复用例，合并有限 §5 扫描；生产代码未改。对照见 [测试审计](../maintenance/2026-09-21-test-suite-audit.md) §8。
+- 落地后离线后端：`1232 passed, 3 deselected`（702.04 秒）；前端 contract `55 passed`、Vitest `73 files / 474 passed`，lint/build 退出 0。构建有插件耗时提示，不是功能错误。
+- 未安装依赖、未启用 live lane、未验证当前供应商额度/凭据，未把测试通过解释为发布验收。后续工作见 DevPlan 文首。
+
+以下日志按当时状态保留，旧“待实现”、旧路由和测试数不得作为当前入口。
+
+## 历史快照（2026-07-10）
 
 | 里程碑 | 状态 | 关键 PRD ID |
 |--------|------|-------------|
@@ -328,7 +339,7 @@ apps/web/src/
 
 ---
 
-## 刻意未实现（按 DevPlan 排期）
+## 历史未实现范围（当时排期，当前见文首）
 
 | 能力 | 归属里程碑 | 说明 |
 |------|------------|------|

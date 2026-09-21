@@ -371,7 +371,7 @@ def test_evaluate_quality_notes_weak_evidence() -> None:
     assert any("2 条" in lim for lim in quality.limitations)
 
 
-def test_evaluate_quality_without_paperqa_adds_limitation() -> None:
+def test_evaluate_quality_empty_context_adds_core_limitations() -> None:
     task_id = uuid.uuid4().hex
     context = _make_report_context(task_id)
     digest = build_evidence_digest(context.evidence_items)
@@ -381,29 +381,7 @@ def test_evaluate_quality_without_paperqa_adds_limitation() -> None:
     quality = service.evaluate_quality(context, evidence_digest=digest)
 
     assert any("PaperQA" in lim for lim in quality.limitations)
-
-
-def test_evaluate_quality_without_web_report_adds_limitation() -> None:
-    task_id = uuid.uuid4().hex
-    context = _make_report_context(task_id)
-    digest = build_evidence_digest(context.evidence_items)
-
-    gateway = _make_fake_gateway()
-    service = ResearchSynthesisService(gateway)
-    quality = service.evaluate_quality(context, evidence_digest=digest)
-
     assert any("联网调研" in lim for lim in quality.limitations)
-
-
-def test_evaluate_quality_without_run_log_adds_limitation() -> None:
-    task_id = uuid.uuid4().hex
-    context = _make_report_context(task_id)
-    digest = build_evidence_digest(context.evidence_items)
-
-    gateway = _make_fake_gateway()
-    service = ResearchSynthesisService(gateway)
-    quality = service.evaluate_quality(context, evidence_digest=digest)
-
     assert any("run_log" in lim for lim in quality.limitations)
 
 

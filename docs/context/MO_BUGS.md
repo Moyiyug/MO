@@ -3,6 +3,18 @@
 > 来源：Cursor 调试会话 `ad3abb`（2026-06-11）。  
 > 状态标记：`已修` = 代码已落地，待 UI/集成复测；`待办` = 未修或需验证；`运维` = 非代码缺陷。
 
+## 2026-09-21 当前核对入口
+
+下面旧会话日志保留历史身份；当前模块状态以 Tech/DevPlan 为准。近期发现/网关问题编号继续见 [环境配置与网关核查](../MO_环境配置与网关核查.md)，当时的密钥/额度状态本轮未复测。
+
+| 编号 | 状态 | 当前证据 | 后续方向 |
+|---|---|---|---|
+| CFG-001 | 待定方案 | `config.py` 的 `DEFAULT_ALLOW_*`、`WEB_SEARCH_RETRIEVER` 无生产读取；任务默认来自 TaskPermissions/前端常量 | 决定接线或去除字段；本轮先校正说明 |
+| CFG-002 | 实现边界 | `main.py`/`repo_discovery.py` 只局部处理 DemoMode；TaskVectorStore 未使用 embedding 角色槽 | 不宣称全局离线/统一向量化；后续独立切片 |
+| DOC-001 | 本轮已校正 | AGENTS/Tech/Process 的 M14–M16 状态、README 旧路由绑定和 env 说明已对齐代码 | 持续按日期保存当前验证，历史计划标清范围 |
+| TEST-001 | 本轮已落地 | §3 10 个重复用例已删、§4 弱断言已修，对照见 [测试审计](../maintenance/2026-09-21-test-suite-audit.md) §8 | 未抽跨文件 factory；耗时需另开性能审计 |
+| OPS-001 | 待维护 | Python 依赖多数未锁版本；`git ls-files runtime` 仍列出历史运行时文件 | 可复现部署与 Git 清理分别处理，不回滚用户改动 |
+
 ---
 
 ## 待执行清单（优先）

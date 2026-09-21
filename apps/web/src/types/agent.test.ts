@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
   APPROVAL_DECISIONS,
@@ -265,31 +265,29 @@ describe('M15 Agent contract mirrors', () => {
     })
   })
 
-  it('accepts fixtures matching every public M15 Agent schema', () => {
-    expect({
-      conversation,
-      message,
-      turn,
-      toolCall,
-      approval,
-      event,
-      toolResult,
-      conversationPage,
-      messagePage,
-      eventPage,
-      createRequest,
-      createRequestWithDefaultTitle,
-      messageRequest,
-      approvalRequest,
-      messageAccepted,
-      approvalResponse,
-      conversationListQuery,
-      conversationListQueryWithDefaults,
-      messageListQuery,
-      messageListQueryWithDefaults,
-      conversationEventQuery,
-      conversationEventQueryWithDefaults,
-    }).toBeDefined()
+  it('keeps compile-time fixtures for public M15 Agent schemas', () => {
+    expectTypeOf(conversation).toMatchTypeOf<Conversation>()
+    expectTypeOf(message).toMatchTypeOf<ConversationMessage>()
+    expectTypeOf(turn).toMatchTypeOf<AgentTurn>()
+    expectTypeOf(toolCall).toMatchTypeOf<AgentToolCall>()
+    expectTypeOf(approval).toMatchTypeOf<AgentApproval>()
+    expectTypeOf(event).toMatchTypeOf<ConversationEvent>()
+    expectTypeOf(toolResult).toMatchTypeOf<AgentToolResult<Record<string, unknown>>>()
+    expectTypeOf(conversationPage).toMatchTypeOf<ConversationPage>()
+    expectTypeOf(messagePage).toMatchTypeOf<MessagePage>()
+    expectTypeOf(eventPage).toMatchTypeOf<ConversationEventPage>()
+    expectTypeOf(createRequest).toMatchTypeOf<ConversationCreateRequest>()
+    expectTypeOf(createRequestWithDefaultTitle).toMatchTypeOf<ConversationCreateRequest>()
+    expectTypeOf(messageRequest).toMatchTypeOf<MessageCreateRequest>()
+    expectTypeOf(approvalRequest).toMatchTypeOf<ApprovalDecisionRequest>()
+    expectTypeOf(messageAccepted).toMatchTypeOf<MessageAcceptedResponse>()
+    expectTypeOf(approvalResponse).toMatchTypeOf<ApprovalDecisionResponse>()
+    expectTypeOf(conversationListQuery).toMatchTypeOf<ConversationListQuery>()
+    expectTypeOf(conversationListQueryWithDefaults).toMatchTypeOf<ConversationListQuery>()
+    expectTypeOf(messageListQuery).toMatchTypeOf<MessageListQuery>()
+    expectTypeOf(messageListQueryWithDefaults).toMatchTypeOf<MessageListQuery>()
+    expectTypeOf(conversationEventQuery).toMatchTypeOf<ConversationEventQuery>()
+    expectTypeOf(conversationEventQueryWithDefaults).toMatchTypeOf<ConversationEventQuery>()
   })
 
   it('keeps required and nullable message and mutation boundaries', () => {
@@ -301,6 +299,7 @@ describe('M15 Agent contract mirrors', () => {
       idempotency_key: null,
       input_fingerprint: null,
     } satisfies ConversationMessage
+    expectTypeOf(nullableMessage.turn_id).toMatchTypeOf<string | null>()
 
     // @ts-expect-error ConversationMessage response fields are required.
     const incompleteMessage: ConversationMessage = {}
@@ -313,9 +312,8 @@ describe('M15 Agent contract mirrors', () => {
       decision: 'approve',
     }
 
-    expect(nullableMessage.turn_id).toBeNull()
-    expect(incompleteMessage).toEqual({})
-    expect(messageWithoutIdempotencyKey.content).toBeDefined()
-    expect(approvalWithoutIdempotencyKey.decision).toBe('approve')
+    expectTypeOf(incompleteMessage).toMatchTypeOf<ConversationMessage>()
+    expectTypeOf(messageWithoutIdempotencyKey).toMatchTypeOf<MessageCreateRequest>()
+    expectTypeOf(approvalWithoutIdempotencyKey).toMatchTypeOf<ApprovalDecisionRequest>()
   })
 })

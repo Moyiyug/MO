@@ -16,8 +16,10 @@ from mo_api.models.enums import (
     TaskStatus,
 )
 from mo_api.models.evidence import EvidenceItem
+from mo_api.models.plan import Plan
 from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.report_context import ReportContext, ReportContextService
+from mo_api.storage.repositories import PlanRepository
 from mo_api.storage.tables import TaskTable
 
 
@@ -58,8 +60,8 @@ def test_report_context_missing_task(engine) -> None:
             service.build("nonexistent-id")
 
 
-def test_report_context_includes_plan_when_present(engine) -> None:
-    """当 plan 存在时 context 应包含 plan。"""
+def test_report_context_omits_plan_when_absent(engine) -> None:
+    """未写入 Plan 时 context.plan 为 None，其它聚合列表仍可用。"""
     task_id = uuid.uuid4().hex
     with Session(engine) as session:
         _seed_task(session, task_id)
@@ -68,8 +70,37 @@ def test_report_context_includes_plan_when_present(engine) -> None:
         service = ReportContextService(session)
         ctx = service.build(task_id)
 
-    # 无 plan 时应为 None
     assert ctx.plan is None
+    assert ctx.plan_version is None
+    assert ctx.plan_approved is False
     assert isinstance(ctx.evidence_items, list)
     assert isinstance(ctx.repo_cards, list)
     assert isinstance(ctx.events, list)
+
+
+def test_report_context_includes_plan_when_present(engine) -> None:
+    """写入 Plan 后 context 应带回 plan、版本和批准标记。"""
+    task_id = uuid.uuid4().hex
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        PlanRepository(session).create(
+            plan=Plan(
+                id=f"plan-{task_id}",
+                task_id=task_id,
+                task_summary="已确认研究目标",
+                unknowns=["未确认 GPU"],
+            ),
+            version=2,
+            thread_id=f"{task_id}:v2",
+            approved=True,
+        )
+
+    with Session(engine) as session:
+        service = ReportContextService(session)
+        ctx = service.build(task_id)
+
+    assert ctx.plan is not None
+    assert ctx.plan.task_summary == "已确认研究目标"
+    assert ctx.plan.unknowns == ["未确认 GPU"]
+    assert ctx.plan_version == 2
+    assert ctx.plan_approved is True

@@ -177,16 +177,6 @@ def test_recipe_catalog_values(
     assert recipe.tool_calling is tool_calling
 
 
-def test_discovery_brief_shape() -> None:
-    recipe = get_recipe("discovery.brief")
-    assert recipe.role == ModelRole.FAST
-    assert recipe.thinking == ThinkingLevel.OFF
-    assert recipe.json_mode is True
-    assert recipe.max_tokens == 2048
-    assert recipe.timeout_seconds is None
-    assert recipe.tool_calling is False
-
-
 def test_unknown_recipe_raises() -> None:
     with pytest.raises(ModelConfigError, match="unknown model recipe: does.not.exist"):
         get_recipe("does.not.exist")
@@ -241,32 +231,6 @@ async def test_complete_recipe_unknown_fast_role_does_not_fallback(
 async def test_unknown_recipe_via_complete_recipe(gateway: ModelGateway) -> None:
     with pytest.raises(ModelConfigError, match="unknown model recipe"):
         await gateway.complete_recipe("not.a.recipe", _BRIEF_MESSAGES)
-
-
-def test_select_need_json_uses_fast(gateway: ModelGateway) -> None:
-    assert gateway.select(need_json=True).id == "deepseek-flash"
-
-
-def test_select_empty_uses_fast(gateway: ModelGateway) -> None:
-    assert gateway.select().id == "deepseek-flash"
-
-
-def test_select_need_reasoning_returns_flash_when_thinking_slot_is_flash(
-    profiles_file: Path,
-) -> None:
-    store = ProfileStore(
-        load_profiles(profiles_file),
-        roles={
-            "thinking": "deepseek-flash",
-            "fast": "deepseek-flash",
-            "vision": "kimi-vision",
-            "embedding": "deepseek-flash",
-        },
-    )
-    gateway = ModelGateway(store)
-    profile = gateway.select(need_reasoning=True)
-    assert profile.id == "deepseek-flash"
-    assert profile.capabilities.reasoning is False
 
 
 @pytest.mark.asyncio

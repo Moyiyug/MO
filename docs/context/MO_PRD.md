@@ -2,6 +2,8 @@
 
 > 本文件是 MO 项目的完整产品 PRD 上下文。PlanMode 是核心模块之一，但本文件不是 PlanMode 专项文档。开发智能体必须按本文件校验完整产品功能。
 
+> 2026-09-21 校准：本文定义产品要求；实现与验收状态分别见 `MO_Tech.md`、`MO_DevPlan.md` 和测试/运维记录。M13–M16 已有实现，不再视为“尚未实现”。历史 API draft/伪代码不替代当前 Pydantic schema；本轮不新增功能范围或放宽 R-001～R-004。
+
 ## 0. 产品身份
 
 - 产品名: MO
@@ -108,7 +110,7 @@ interface RepoCandidate {
   relevance_score: number; // 0-1
   relevance_reason: string;
   selected: boolean;
-  discovered_by: "github_search" | "user_seed";
+  discovered_by: "github_search" | "user_seed" | "model_recall";
 }
 ```
 
@@ -116,6 +118,8 @@ interface RepoCandidate {
 - 候选清单 MUST 在 PlanReview 由用户确认（勾选 1-5 个）后写回 `task.repo_urls`，再进入克隆/调研（R-001/R-002）。
 - 外部调用失败 MUST 降级（不让 PlanMode 因发现失败而硬中断）；token 仅从 env 读取，不硬编码；日志脱敏。
 - 克隆仍受 `allow_repo_clone` 审批门控（R-004 不变）。
+
+当前实现细化：点名提取、`DiscoveryBrief` 召回与最多 3 条补漏查询，经 GitHub 解析、去镜像、结构过滤和 keep/drop 重排后合并种子；模型召回必须先经 GitHub 验真。自动星数默认 200，显式种子豁免。当前 RAG 内置候选属实现特例，不代表实时搜索数据；适用范围与降级见 `MO_Backend.md`。
 
 Acceptance:
 
@@ -448,11 +452,7 @@ interface ModelCapability {
 }
 ```
 
-Routing recommendation:
-
-- planning / reasoning / report: DeepSeek V4 reasoning-capable model
-- low-cost summarize/classify: DeepSeek V4 flash/low-cost model
-- image/chart/PDF screenshot/video understanding: Kimi K2.6 vision-capable model
+当前路由契约：业务传 recipe ID，配方指定 thinking/fast/vision/embedding 角色，角色通过 `.env` 的 `MODEL_ROLE_*` 绑定 profile ID，供应商名片在 `model_profiles.json`。JSON 历史 `default_routes` 不控制绑定；生产不得恢复 capability 优先队列选模。具体供应商和默认名片是部署配置，不作为产品硬编码要求。
 
 Acceptance:
 
@@ -488,9 +488,9 @@ Acceptance:
 
 - Demo can run without depending on all upstream services being live.
 
-## 2.1 P2 新增功能（批准设计，尚未实现）
+## 2.1 P2 功能契约（M13–M16 已有实现）
 
-本节定义 M13-M16 的目标契约。除非 `MO_DevPlan.md` 标记完成，否则以下能力不得被描述为当前已实现。
+本节定义 M13–M16 的产品契约。代码基线已交付，后续增强及真实模型验收分别记录，不能把离线测试通过等同于对外发布通过。
 
 ### F-016 AgentConversation 独立 Agent 对话
 
@@ -775,6 +775,8 @@ idle|failed -> archived
 ```
 
 ## 5. API Contract Draft
+
+以下为产品接口草案，不保证每个草案路径均已实现（例如独立 `/nodes` 查询）。当前可调用路由以 `MO_Backend.md` 和 `routers/` 为准，不能凭本列表生成不存在的前端请求。
 
 Backend SHOULD expose:
 

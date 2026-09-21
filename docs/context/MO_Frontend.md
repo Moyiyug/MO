@@ -2,6 +2,8 @@
 
 > 本文是 M16 前端实现的当前上下文。它与 `MO_PRD.md`、`MO_Tech.md`、`MO_Backend.md` 和 `MO_DevPlan.md` 共同约束实现。
 
+> 2026-09-21 核对：M16-A/B/C/D 已有代码；下文带日期的测试数、包体积、截图及阶段范围是历史证据，不是当前验收。当前安装/构建见根 README，测试审计见 `../maintenance/2026-09-21-test-suite-audit.md`。
+
 ## 0. 不可违反
 
 - 后端任务、会话、审批、证据、产物版本与报告状态是唯一真相源。
@@ -20,6 +22,8 @@
 - Tailwind CSS v4 + Radix/shadcn-style primitives
 - `@xyflow/react` 用于固定研究 workflow
 - `react-markdown` + `remark-gfm` + `rehype-sanitize`
+
+配置：`apps/web/.env` 的 `VITE_API_BASE_URL` 为浏览器可访问的 API origin，不带 `/api` 或尾斜杠；现 Vite config 没有 API proxy，生产构建后改环境文件不会更新浏览器包。`api/client.ts` REST 超时默认 10 秒，SSE 独立处理。任务初始权限来自 `types` 中的 `DEFAULT_PERMISSIONS`，并未从后端 `DEFAULT_ALLOW_*` 环境变量读取。
 
 Canonical routes:
 
@@ -171,7 +175,7 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 - canonical Agent/Task/Settings work surfaces 已 route-split；production main chunk 为 462.13 kB，原 500 kB warning 已消除。legacy task pages、pathname report components 与 orphan `AppLayout` 已删除；旧书签只保留显式 redirect。
 - 验证：Node contract 62/62、Vitest 343/343，合计 405/405；独立 TypeScript build、ESLint、Vite production build 均通过。默认后端全量回归为 541 passed、3 skipped。
 - Playwright 离线 Demo QA 覆盖 Task list、Plan、Workflow、六类 Artifacts、Evidence deep-link/reload、Comparison、Report/section regeneration dialog、Settings、back/forward 与 legacy redirects；1440×900、390×844 和 reduced-motion 均无 body overflow，console/page/network error 为 0，reduced-motion 下无长动画运行。
-- 范围边界：M16-D `/welcome` WebGL/Canvas、语义/static fallback 与最终跨路由 motion/responsive/accessibility harmonization 仍未完成，不因 M16-C 关闭而提前标记。
+- 当时范围边界：M16-C 验收不包含 M16-D；M16-D 后续完成记录见 §11。
 
 ## 11. M16-D 已交付 Welcome 与最终统一（2026-07-15）
 

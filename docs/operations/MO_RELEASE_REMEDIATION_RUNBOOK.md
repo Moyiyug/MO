@@ -17,6 +17,8 @@
 
 ## 3. 发布分支与版本记录
 
+以下分支名称描述 2026-09 的历史集成；新部署使用实际选定并验证的 commit，不假设当前分支或工作区与旧候选相同。2026-09-21 文档维护仅完成离线回归和配置校准，不构成新的发布签字。
+
 - 发布基线：`codex/reader-ready-report`。
 - Agent 稳定性补丁来源：`codex/m16-frontend-rebuild` 的受控提交。
 - 集成分支：`codex/release-remediation`。
@@ -47,8 +49,10 @@ git diff --check
 只检查配置是否存在和能力是否匹配，不打印密钥值：
 
 - 根目录 `.env` 存在；新增变量已同步到 `.env.example`。
-- `apps/api/model_profiles.json` 至少存在一个支持 `reasoning=true`、`json_mode=true` 的可用 profile。
+- `MODEL_ROLE_THINKING` / `MODEL_ROLE_FAST` 指向存在的 profile，所需密钥非空；默认二者可共用 Flash。名片、配方所需 JSON/tool 能力与供应商兼容性分别核对，不用旧 `reasoning=true` 搜索替代角色绑定。
 - `apps/web/.env` 中的 `VITE_API_BASE_URL` 指向当前 API。
+- 生产 role 绑定来自 env，不是 JSON `default_routes`；`has_api_key` 只是非空检查，真实 ping 另需授权。
+- CORS 使用明确前端 origin，并置空开发 regex；前端 API origin 不带 `/api`/尾斜杠，构建后修改需重新 build。当前无内置认证/多租户，外部访问控制由受控部署入口提供。
 - 数据库、checkpoint、索引和仓库目录位于 `runtime/`。
 - live 测试开关默认均为 `0` 或未设置。
 
@@ -71,10 +75,10 @@ SQLite 数据库仍有 `-wal` 或 `-shm` 文件时，不得只复制主 `.db` �
 $env:MO_RUN_AGENT_LIVE_MODEL_TESTS='0'
 $env:MO_RUN_LIVE_MODEL_TESTS='0'
 $env:MO_RUN_LIVE_TASK_FLOW_TESTS='0'
-apps\api\.venv\Scripts\python.exe -m pytest -q -ra -p no:cacheprovider
+apps\api\.venv\Scripts\python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
 ```
 
-通过条件：退出码为 0；只有显式 live-model 用例允许 skip；不得出现未处理后台任务异常。
+通过条件：退出码为 0，live-model 用例由 marker 明确排除（deselected）；其他 skip 必须解释；不得出现未处理后台任务异常。
 
 ### 5.2 前端
 
@@ -142,7 +146,7 @@ npm.cmd run build
 
 **判断条件**：Adapter 或 Service 设置具体模型名、provider base URL 或 key。
 
-**处置**：从 ModelGateway 选择具备所需 capability 的 profile，并在 provenance 中只保存 profile ID。删除临时环境覆盖并增加禁止硬编码的单元测试。
+**处置**：业务通过 recipe ID 调 ModelGateway；上游 adapter 从角色槽解析 profile，并在 provenance 中只保存 profile ID。不要恢复 capability 优先队列；供应商字段只在 gateway/vendor 层翻译。上游库所需临时 env 覆盖必须由角色生成并恢复，不可写死模型或 key。
 
 ## 8. 真实模型验收
 

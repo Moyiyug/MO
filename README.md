@@ -1,203 +1,178 @@
-# MO - 科研仓库调研与方案辅助智能体
+# MO — 科研调研与 Agent 工作台
 
-MO 是一个本地优先的科研仓库调研工作台。用户创建调研任务后，系统先进入 **PlanMode** 生成结构化计划；用户批准后进入 **ExecuteMode**，执行仓库摄取、代码理解、论文/资料补充、复现评估、多仓库对比，最后生成带证据链的 Markdown 报告。
+MO 是本地优先的科研调研工具，提供两个入口：
 
-当前状态：M0–M16 与 Reader-Ready 报告流水线已合入 `master`，本地发布门禁（后端 1083 passed、
-前端契约 62 + 单元 472 passed）全绿。代码集成已具备发布条件；对外邀请发布仍需先完成真实模型
-黄金任务验收、生产数据备份与部署环境预检，详见 [发布修复与运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)。
+- **研究任务**：研究目标 → 仓库候选 → 计划审阅/批准 → 受控执行 → 证据、研究产物、版本化报告 → 人工确认/导出。
+- **Agent 对话**：持久会话、技能选择、类型化工具、审批卡片和任务链接，复用研究任务的服务与状态机。
 
-## 功能概览
+截至 2026-09-21，代码包含 M0–M16 基线、读者报告流水线，以及最近的仓库发现和模型网关改造。代码存在、离线测试通过与真实外部服务验收是不同状态；历史通过数不代表当前版本。现有发布记录仍要求真实模型黄金任务、数据备份和部署预检，见[运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)。
 
-- 任务创建：研究目标、0-5 个 GitHub 仓库、论文/资料 URL、权限开关。
-- RepoDiscovery：未提供仓库时，可在 PlanMode 自动发现候选 GitHub 仓库。
-- PlanMode：计划、风险、澄清问题、候选仓库确认、步骤开关与 rubric 权重。
-- ExecuteMode：LangGraph 节点执行，SSE 推送工作流事件，`waiting_user` 节点等待审批。
-- Evidence/Report：证据链、claim 标签、报告生成/重新生成/确认/导出。
-- History/Demo：任务列表页（`/tasks`）支持打开、重开与删除；`/history` 仅为兼容旧书签的重定向。
-  离线 demo 目前只有后端 `POST /api/demo/seed`（或启动时设置 `DEMO_MODE=true` 自动写入），前端尚无入口。
-- Optional Sandbox：默认关闭；启用后仍需任务权限与节点审批。
-- Agent 工作台后端（M15）：持久会话、SSE 续传、5 个 versioned skills、18 个 typed
-  tools、审批恢复和 Task bridge；所有模型调用继续统一走 ModelGateway。
+## 1. 环境与首次安装
 
-## 技术栈
-
-| 层 | 技术 |
+| 组件 | 项目使用方式 |
 |---|---|
-| 后端 | Python 3.13, FastAPI, Pydantic, SQLModel, LangGraph |
-| 存储 | SQLite, LangGraph SQLite checkpoint, Chroma |
-| 模型 | 自研 ModelGateway + LiteLLM 兼容模型配置 |
-| 前端 | React 19, Vite 8, TypeScript, TanStack Query, Zustand |
-| 展示 | Tailwind CSS v4, Radix/shadcn-style components, React Flow, Markdown/Mermaid |
+| Python | 推荐 3.13，独立虚拟环境 `apps/api/.venv` |
+| Node.js / npm | 推荐 Node 24.x / npm 11.x；锁文件中的 Vite 8 要求 Node `^20.19.0 或 >=22.12.0`，不支持 Node 18 |
+| Git | 仓库摄取和执行前检查需要可执行的 Git |
+| 数据 | 本地 SQLite、LangGraph checkpoint、Chroma / PaperQA 索引 |
 
-## 快速开始
+以下 PowerShell 命令从**你的仓库根目录**执行。已有 `.env` 不要覆盖；升级时对照示例补充配置。
 
-### 1. 环境要求
+```powershell
+python --version
+node --version
+git --version
+Copy-Item .env.example .env
+Copy-Item apps/web/.env.example apps/web/.env
 
-| 组件 | 推荐 |
+python -m venv apps/api/.venv
+apps/api/.venv/Scripts/python.exe -m pip install -r requirements.txt
+Set-Location apps/web
+npm ci
+Set-Location ../..
+```
+
+Linux/macOS 对应使用 `python3 -m venv apps/api/.venv`、`apps/api/.venv/bin/python` 和 `cp`。这些命令会安装依赖；本文档列出部署步骤，不代表项目运行时可以静默安装依赖。
+
+根 `requirements.txt` 转引 `apps/api/requirements.txt`，后者目前包含测试及 paper-qa/gpt-researcher 依赖，并非最小生产依赖集；多数 Python 依赖未锁版本，不能承诺全新环境完全复现历史环境。前端提交了 `package-lock.json`，协作安装使用 `npm ci`。`external/` 是可选参考源码，不需要克隆上游仓库才能启动 MO。
+
+## 2. 配置：先区分启动、演示与真实调研
+
+后端入口 `mo_api.main` 加载根 `.env`，进程环境变量优先；前端由 Vite 读取 `apps/web/.env`。后端配置有进程缓存，修改后重启 API；前端变量在启动/构建时注入，修改后重启开发服务或重新构建。
+
+| 场景 | 配置与限制 |
 |---|---|
-| Python | 3.13 |
-| Node.js | 24.x（18+ 通常也可） |
-| npm | 11.x（9+ 通常也可） |
-| Git | 用于仓库摄取与执行前检查 |
+| 启动 API / 查看界面和历史 | 可先不填模型密钥；`/health` 成功仅说明 API 存活 |
+| 查看离线样例 | 设置 `DEMO_MODE=true` 后启动，打开 `/tasks`；或显式调用 `POST /api/demo/seed`。样例使用确定性兼容叙事，不代表真实报告质量 |
+| 真实 Agent / 仓库调研 | 默认 thinking/fast 槽均使用 DeepSeek profile，需填 `DEEPSEEK_API_KEY`；仓库读取需要 Git 和网络。GitHub token 可选 |
+| 论文 / 网络补充 | 按所用能力配置 Qwen embedding、检索供应商及任务权限；上游库有自己的网络调用 |
+| 视觉 / 沙箱 | 视觉 profile 的配置不等于每条产品链路已支持视觉输入；沙箱默认关闭，启用后仍受任务权限、白名单及审批约束 |
 
-### 2. 配置环境变量
+`DEMO_MODE` 仅负责启动 seed 和仓库发现的 fixture 分支，**不是全局禁联网开关**；新建 Agent 对话或执行新任务仍可能调用真实服务。
 
-```powershell
-cd D:\MyProject\MO
-copy .env.example .env
-copy apps\web\.env.example apps\web\.env
+### 模型网关
+
+```text
+业务调用 recipe ID
+  → recipes.py（角色、思考档、输出上限、超时）
+  → .env 的 MODEL_ROLE_*（profile ID）
+  → model_profiles.json（供应商名片）
+  → vendor.py / LiteLLM
 ```
 
-后端读取仓库根目录 `.env`；前端读取 `apps/web/.env`。
+| 角色变量 | 示例默认 profile ID | 主要用途 |
+|---|---|---|
+| `MODEL_ROLE_THINKING` | `deepseek-flash` | 深度 Agent turn、研究综合、报告编辑 |
+| `MODEL_ROLE_FAST` | `deepseek-flash` | 仓库发现、分类、普通 Agent turn、报告大纲/章节/复审 |
+| `MODEL_ROLE_VISION` | `kimi-vision` | 视觉能力槽 |
+| `MODEL_ROLE_EMBEDDING` | `qwen-embedding-vision-flash` | PaperQA 的 DashScope embedding |
 
-最小可启动配置：
+值是 profile ID，**不是供应商模型名称**。例如切换 thinking 槽为已有 Pro 名片，只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。新增供应商时先在 `apps/api/model_profiles.json` 定义名片，再绑定角色；key 与地址从名片的 `api_key_env` / `base_url_env` 指定的环境变量读取。
 
-```env
-DEEPSEEK_API_KEY=
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-```
+JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角色槽派生。业务调用 `complete_recipe()` / `complete_recipe_with_tools()`，不要恢复 capability 优先队列选模。PaperQA/gpt-researcher 自行发送请求，但模型配置仍从角色槽解析。仓库 Chroma 存储目前使用其默认 embedding，不能认为 `MODEL_ROLE_EMBEDDING` 已统一控制所有向量化。
 
-常用可选配置：
+`GET /api/models/capabilities` 是只读配置检查，`has_api_key=true` 仅说明非空，不证明密钥有效。`POST /api/models/test` 会真实调用模型，可能计费；默认使用 fast 槽，也可指定 profile。
 
-| 变量 | 用途 |
-|---|---|
-| `KIMI_API_KEY` / `KIMI_BASE_URL` | vision/video 能力 |
-| `QWEN_API_KEY` / `QWEN_BASE_URL` | DashScope embedding |
-| `GITHUB_TOKEN` | GitHub Search 提额、私有仓库授权 |
-| `REPO_DISCOVERY_MIN_STARS` | 自动发现候选的最低 star 数，默认 `200`；用户手动填写的仓库 URL 不受此限制 |
-| `TAVILY_API_KEY` | gpt-researcher 联网检索 |
-| `DEMO_MODE=true` | 后端启动时自动写入离线 demo |
-| `SANDBOX_ENABLED=true` | 允许沙箱模块工作，仍需任务权限与审批 |
-| `MO_RUN_AGENT_LIVE_MODEL_TESTS=1` | 显式启用有界 Agent 真实模型测试（默认关闭） |
-| `MO_RUN_LIVE_MODEL_TESTS=1` | 经审批后显式启用读者报告真实模型验收（默认关闭；离线复审不需要） |
-| `MO_RUN_LIVE_TASK_FLOW_TESTS=1` | 经审批后显式启用 MO 原生任务创建、GitHub 调研到中文报告的产品级真实全链验收（默认关闭；RAG 仅作稳定验收样例） |
-| `REPORT_NARRATIVE_CONCURRENCY` | 读者报告章节叙事的最大并发数，默认 `3` |
-| `REPORT_OUTLINE_MAX_ATTEMPTS` | 大纲候选的最大尝试次数（含有界重试），默认 `2` |
-| `VITE_API_BASE_URL` | 前端请求的后端地址，默认 `http://localhost:8000` |
+### 仓库发现
 
-完整说明见 [`.env.example`](.env.example)。
+当前流程是点名提取 → `DiscoveryBrief`（意图、模型召回、最多 3 条补漏查询）→ GitHub 解析/搜索 → 去镜像与结构过滤 → keep/drop 重排 → 用户确认候选。只读取元数据，批准后的 ExecuteMode 才进入摄取。
 
-### 3. 安装依赖
+- `REPO_DISCOVERY_MIN_STARS=200` 限制自动搜索/召回，设 `0` 关闭星数过滤；显式 `repo_urls` 种子豁免。
+- `REPO_DISCOVERY_MAX_CANDIDATES=15` 是候选展示上限，受保护的选中/种子项可超出；任务最终选择仍为 1–5 个。
+- `REPO_DISCOVERY_ENABLED=false` 关闭自动外部发现；当前 RAG 主题仍可能返回内置候选，其 stars 为静态样例值，不是实时数据。
+- 提供种子并不自动关闭补充搜索。`allow_web_search` 控制执行中的网络资料研究，不控制 PlanMode 的 GitHub 发现。
+- `GITHUB_TOKEN` 主要用于访问额度；填写 token 不等于获得私有仓库授权。失效 token 可能使公开查询也失败。
 
-```powershell
-# 后端
-python -m venv apps\api\.venv
-apps\api\.venv\Scripts\activate
-pip install -r requirements.txt
+### 其他配置要点
 
-# 前端
-cd apps\web
-npm install
-cd ..\..
-```
+完整逐项解释见[后端示例](.env.example)与[前端示例](apps/web/.env.example)。特别注意：
 
-### 4. 启动服务
+- `VITE_API_BASE_URL` 是**浏览器可访问的 API origin，不带 `/api`、不带尾斜杠**；例如 `http://localhost:8000`。不要填服务器内部地址或密钥。
+- `API_BASE_URL` 不控制 Uvicorn 监听地址，也不配置前端。监听由启动参数决定。
+- `REPORT_NARRATIVE_CONCURRENCY` 默认 3（1–8）；`REPORT_OUTLINE_MAX_ATTEMPTS` 默认 3（1–3）。全局短调用超时 30 秒，长配方通常独立设置 120 秒。
+- `DEFAULT_ALLOW_*` 当前只有 Settings 声明，未接入任务创建默认值；实际使用请求中的 `permissions`、后端 `TaskPermissions` 和前端 `DEFAULT_PERMISSIONS`。
+- `WEB_SEARCH_RETRIEVER` 当前未被 adapter 消费；上游直接读取的 `RETRIEVER` 与 `TAVILY_API_KEY` 按需配置。
+- 改 `RUNTIME_DIR` 不会自动重定位数据库、checkpoint 和索引；隔离环境须一起修改各个路径。`./` 路径由 `get_settings()` 相对仓库根解析。
 
-后端（仓库根目录）：
+## 3. 启动与首次使用
+
+终端 A（仓库根目录）：
 
 ```powershell
-cd D:\MyProject\MO
-apps\api\.venv\Scripts\activate
-uvicorn mo_api.main:app --reload --port 8000 --app-dir apps/api
+apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --reload --host 127.0.0.1 --port 8000 --app-dir apps/api
 ```
 
-前端：
+终端 B：
 
 ```powershell
-cd D:\MyProject\MO\apps\web
+Set-Location apps/web
 npm run dev
 ```
 
-访问：
+访问[前端](http://localhost:5173)、[健康检查](http://localhost:8000/health)、[API 文档](http://localhost:8000/docs)。Vite 端口被占用时会顺延，以终端输出为准。
 
-- 前端：http://localhost:5173
-- 后端健康检查：http://localhost:8000/health
-- 后端 API 文档：http://localhost:8000/docs
+`/` 打开 Agent；固定任务从 `/tasks/new` 开始，创建后审阅计划、确认候选和澄清项。**批准计划后还需显式开始执行**。遇到 `waiting_user` 按页面提示审批，执行后进入 artifacts/evidence/comparison/report。旧 `/history` 重定向到 `/tasks`。
 
-## 使用流程
+六类 `ResearchArtifact` 与 `ReportSnapshot` 是领域真相源，Markdown 是安全渲染/导出视图。定向再生成新增版本并保留反馈；历史报告通过 `?version=N` 读取，其证据页通过 `?reportVersion=N` 读取精确版本索引。非 pending 关键 claim 必须有证据，静态分析不等于复现成功。
 
-```text
-创建任务 -> 审阅计划 -> 选择候选仓库 -> 批准计划 -> 执行工作流 -> 查看对比/报告 -> 任务列表管理
-```
+## 4. 部署到受控服务器
 
-- `/`：重定向到 `/agent/new`（Agent 对话工作台）。
-- `/tasks`：任务列表，支持打开、重开与删除。
-- `/tasks/new`：创建任务；仓库 URL 可留空以触发 RepoDiscovery。
-- `/tasks/{task_id}/plan`：审阅计划、回答澄清、确认候选仓库、批准计划。
-- `/tasks/{task_id}/workflow`：开始执行并查看节点状态；审批暂停点在这里处理。
-- `/tasks/{task_id}/comparison`：查看多仓库对比与权重。
-- `/tasks/{task_id}/report`：生成/查看/确认/导出报告。
-- `/tasks/{task_id}/report?version={version}`：阅读指定版本的学习型文章；旧 schema 1.0 快照继续以兼容视图读取。
-- `/tasks/{task_id}/evidence?reportVersion={version}&section={section}`：从文章进入该版本的证据索引。历史模式只读取精确快照，不混用最新证据。
-- `/history`：仅为兼容旧书签的重定向，指向 `/tasks`。
+当前没有内置登录、多租户隔离或一键容器部署配置，适用范围是本地或受控单用户环境。团队协作开发建议各用独立 `.env`、数据库与 runtime；不要把裸 API 当作公共多人服务。
 
-### 读者报告与证据
+1. 安装依赖并配置服务器 `.env`，固定代码版本；启动前备份已有 SQLite、checkpoint 与索引。
+2. 设置 `CORS_ALLOW_ORIGINS` 为实际前端 origin（逗号分隔），将 `CORS_ALLOW_ORIGIN_REGEX=` 置空。`APP_ENV=prod` 本身不会收紧 CORS 或启用认证。
+3. 将前端 `VITE_API_BASE_URL` 配成用户浏览器能访问的 API origin，运行 `npm run build`，由 Web 服务器托管 `apps/web/dist`。对象路由需要 SPA fallback 到 `index.html`；`vite preview` 仅用于本地预览。
+4. 用进程管理器从仓库根运行 API，去掉 `--reload`；初始使用单 worker。反向代理到 API 时保留 `/api/...` 路径，为 SSE 关闭缓冲并配置足够的读取超时；API 与前端使用匹配的 HTTPS 方案。
+5. 外部访问控制由部署入口提供。验证 health、配置只读接口、对象路由刷新、SSE 和离线样例；真实仓库/模型验收另行授权并记录预算。
 
-六类版本化 `ResearchArtifact` 是报告的领域真相源；读者文章、Markdown 和旧版报告仅是单向投影，不得把编辑后的正文回写成科研事实。生成流程依次完成研究包、读者大纲、章节证据包、章节叙事、事实落地复审、教学复审、编辑定稿、确定性门禁和版本化持久化。已完成的付费阶段按输入指纹持久化，进程重启或定向再生成时复用，不重复扣费。
-
-五条逻辑模型路由是 `report_outline`、`report_section`、`report_grounding`、`report_pedagogy`、`report_editor`；它们只在 `model_profiles.json` 映射到配置 profile，业务代码不声明供应商、模型名、地址或密钥。默认测试和夹具复审完全离线；真实模型验收是经审批后的显式 opt-in 补充，两者不能互相替代。
-
-指定版本证据索引接口为 `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index`。它与指定版本报告 GET 都严格零写入，只解析该快照引用的 artifact/evidence，返回稳定的读者编号、来源摘要、support/contradiction/gap 关系和后续版本提示。正文不显示原始 evidence UUID；需要细节时再进入证据页。
-
-## 配置原则
-
-- `.env` 和 `apps/web/.env` 不入库；示例值只放 `.env.example`。
-- 模型名称、base URL、API key 变量名由 `apps/api/model_profiles.json` 管理；业务代码不得硬编码。
-- 付费 API、联网调研、仓库克隆、沙箱命令等高风险动作必须经过权限开关和工作流审批。
-- `runtime/` 存放 SQLite、checkpoint、Chroma 索引、沙箱目录等运行时产物，不提交。
-
-## 常用命令
+示例 API 进程（供反向代理访问）：
 
 ```powershell
-# 后端测试
-apps\api\.venv\Scripts\python.exe -m pytest -q
+apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --host 127.0.0.1 --port 8000 --workers 1 --app-dir apps/api
+```
 
-# 经明确审批后运行最多 2 次合成 Agent/DeepSeek 应用级 tool-calling 测试
-$env:MO_RUN_AGENT_LIVE_MODEL_TESTS='1'
-apps\api\.venv\Scripts\python.exe -m pytest apps/api/mo_api/tests/integration/test_agent_live_model.py -m live_model -q
+升级/回滚须使代码、主库、Plan/Execute checkpoint 与索引保持配套。SQLite 仍有 WAL/SHM 时不要只复制 `.db`；按[运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)停止写入后备份完整文件组。不要假设存在通用数据库迁移框架。
 
-# 前端检查/构建
-cd apps\web
+## 5. 开发与验证
+
+后端离线回归（仓库根）：
+
+```powershell
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+```
+
+前端（`apps/web`）：
+
+```powershell
+npm run test:contracts
+npm run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism
+npm run lint
 npm run build
 ```
 
-## 项目结构
+`npm test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。不要用旧测试总数代替本次运行结果。
+
+协作前读 [AGENTS.md](AGENTS.md) 和 [docs 索引](docs/README.md)。改配置同步示例与上下文，改 API 同步前端 types/调用；小切片提交，不删除他人的改动。测试冗余的具体候选见[2026-09-21 审计](docs/maintenance/2026-09-21-test-suite-audit.md)，本轮未删除测试。
+
+## 6. 目录与文档
 
 ```text
-MO/
-├── apps/api/          # FastAPI 后端与 mo_api 包
-├── apps/web/          # React/Vite 前端
-├── docs/context/      # PRD、技术、前后端与测试上下文
-├── docs/operations/   # 发布与运维手册
-├── docs/superpowers/  # 里程碑设计与逐文件实施计划
-├── external/          # 上游参考仓库（可选，不入库）
-├── runtime/           # 运行时数据（不入库）
-├── .env.example       # 后端环境变量模板
-├── requirements.txt   # 后端依赖入口
-└── AGENTS.md          # Codex/Cursor 开发智能体约定
+apps/api/mo_api/   FastAPI、领域模型、服务、存储、LangGraph、adapter、Agent、测试
+apps/web/src/     app 路由/layout、features、typed API、UI stores、组件与测试
+docs/context/     产品约束与当前协作上下文
+docs/operations/  发布、备份、恢复与验收
+docs/maintenance/ 有日期的代码/测试审计
+docs/superpowers/ 历史设计与实施计划
+external/         可选上游参考源码
+runtime/          本地业务库、checkpoint、索引、报告与仓库
 ```
 
-## 文档索引
+运行时数据不应入库，但历史上仍有少量 `runtime/` 文件被 Git 跟踪；`.gitignore` 不会自动取消跟踪。协作提交检查 `git status`，清理由单独维护切片处理。
 
-| 文档 | 说明 |
+| 入口 | 用途 |
 |---|---|
-| [docs/context/MO_PRD.md](docs/context/MO_PRD.md) | 产品需求与铁律 |
-| [docs/context/MO_Tech.md](docs/context/MO_Tech.md) | 技术栈与架构边界 |
-| [docs/context/MO_Backend.md](docs/context/MO_Backend.md) | 后端规范、API、存储、上游集成 |
-| [docs/context/MO_Frontend.md](docs/context/MO_Frontend.md) | 前端架构、展示规范、重构约束 |
-| [docs/context/MO_Backend_Testing.md](docs/context/MO_Backend_Testing.md) | 后端测试规范 |
-| [docs/context/MO_DevPlan.md](docs/context/MO_DevPlan.md) | 里程碑开发计划与完成证据 |
-| [docs/context/MO_BUGS.md](docs/context/MO_BUGS.md) | 已知问题与修复记录 |
-| [docs/context/MO_Process.md](docs/context/MO_Process.md) | 开发流程约定 |
-| [docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md) | 发布预检、冒烟、故障处置、回滚与签字 |
-| [docs/MO_操作指南.md](docs/MO_操作指南.md) | 本地启动与操作指南 |
-| [AGENTS.md](AGENTS.md) | 智能体/贡献者开发约定 |
-
-> 说明：`docs/` 下的 Markdown 均已入库；体积较大的二进制验收件（`.pdf` / `.docx` / 素材图片）
-> 按 `.gitignore` 保留在本地，需要时另行提供。
-
-## 安全提醒
-
-- 不提交 `.env`、API key、token、绝对路径、堆栈和运行日志。
-- 没有证据的结论必须保留 `pending` 或 `inference` 标签。
-- 无 run log 不声称复现成功。
+| [操作指南](docs/MO_操作指南.md) | 首次体验、任务与报告操作、排障 |
+| [技术上下文](docs/context/MO_Tech.md) | 代码导航、配置边界、当前限制 |
+| [开发计划](docs/context/MO_DevPlan.md) | 当前待办与历史里程碑 |
+| [网关/发现核查](docs/MO_环境配置与网关核查.md) | 最近改造的问题编号与历史证据；非当前供应商可用性承诺 |
+| [全部文档](docs/README.md) | 当前规范与历史资料的阅读优先级 |

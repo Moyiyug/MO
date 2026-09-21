@@ -25,11 +25,6 @@ test('ornamentTypes includes OrnamentMotion type', () => {
 
 // ─── Visual barrel exports ───────────────────────────────────────────
 
-test('visual/index.ts exports OrnamentLayer', () => {
-  const text = read('src/components/common/visual/index.ts')
-  assert.match(text, /OrnamentLayer/)
-})
-
 test('visual/index.ts exports PageOrnamentFrame', () => {
   const text = read('src/components/common/visual/index.ts')
   assert.match(text, /PageOrnamentFrame/)
@@ -41,17 +36,6 @@ test('visual/index.ts exports WaitingGuide', () => {
 })
 
 // ─── CSS contract ────────────────────────────────────────────────────
-
-test('index.css contains ornament layer contract', () => {
-  const css = read('src/index.css')
-  assert.match(css, /\.mo-ornament-layer/)
-  assert.match(css, /\.mo-ornament-content/)
-})
-
-test('index.css contains prefers-reduced-motion', () => {
-  const css = read('src/index.css')
-  assert.match(css, /prefers-reduced-motion/)
-})
 
 test('index.css contains ornament motion keyframes', () => {
   const css = read('src/index.css')
@@ -66,19 +50,6 @@ test('index.css contains page ornament frame classes', () => {
   assert.match(css, /\.mo-page-ornament-frame/)
   assert.match(css, /\.mo-page-ornament-bg/)
   assert.match(css, /\.mo-page-ornament-content/)
-})
-
-// ─── Accessibility contract ──────────────────────────────────────────
-
-test('OrnamentLayer.tsx contains aria-hidden', () => {
-  const text = read('src/components/common/visual/OrnamentLayer.tsx')
-  assert.match(text, /aria-hidden="true"/)
-})
-
-test('OrnamentLayer.tsx contains pointer-events protection', () => {
-  const text = read('src/components/common/visual/OrnamentLayer.tsx')
-  // The mo-ornament-layer CSS class provides pointer-events: none
-  assert.match(text, /mo-ornament-layer/)
 })
 
 // ─── PageOrnamentFrame contract ──────────────────────────────────────

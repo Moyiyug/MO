@@ -24,20 +24,6 @@ function sourceFor(suffix: string) {
 }
 
 describe('M16 motion architecture', () => {
-  it('keeps Three, Canvas, and persistent animation frames out of workbenches', () => {
-    const source = Object.entries(moduleSources)
-      .filter(([path]) => path.includes('/features/'))
-      .filter(([path]) => !/\.(test|spec)\./.test(path))
-      .map(([path, contents]) => `// ${path}\n${contents}`)
-      .join('\n')
-
-    expect(source).not.toMatch(
-      /from\s+['"](?:three|@react-three\/(?:fiber|drei))['"]/,
-    )
-    expect(source).not.toMatch(/<Canvas\b/)
-    expect(source).not.toMatch(/\brequestAnimationFrame\s*\(/)
-  })
-
   it('preserves the lightweight Agent entry field without a second backdrop', () => {
     const source = sourceFor('/features/agent/AgentNewView.tsx')
 
