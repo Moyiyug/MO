@@ -218,7 +218,7 @@ def test_measure_stage_uses_monotonic_elapsed():
 
 **接口：** `RepoSnapshotStore(base_dir).save(task_id, digest) -> snapshot_ref`、`.load(task_id, snapshot_ref) -> RepoDigest`；ref为内容hash。repository提供`get_or_create(task_id, plan_version, source_uri, config)`、`claim_stage(record_id, stage, owner_id, attempt_id, input_hash)`、`complete_stage(record_id, stage, owner_id, attempt_id, expected_revision, output)`、`mark_needs_review(record_id, stage, owner_id, attempt_id, safe_code)`、`list_by_task(task_id)`。每个写方法自己创建短事务或接受明确同一事务，不共享长Session。
 
-- [ ] 先写快照往返、篡改检测、路径越界测试，使用现有RepoDigest类型：
+- [x] 先写快照往返、篡改检测、路径越界测试，使用现有RepoDigest类型：
 
 ```python
 def test_snapshot_roundtrip_preserves_all_material(tmp_path):
@@ -232,11 +232,11 @@ def test_snapshot_roundtrip_preserves_all_material(tmp_path):
     assert store.load("task-a", ref).model_dump() == digest.model_dump()
 ```
 
-- [ ] 参数化篡改gzip、hash不匹配、`../`task/ref、snapshot临时文件、磁盘写失败；分别返回`SNAPSHOT_INVALID`或`SNAPSHOT_WRITE_FAILED`，公开文案不带路径。
-- [ ] 落地§3类型、table注册和唯一约束；新增表通过现有create_all创建，不重建业务旧表。将新table加入TaskRepository.delete_bundle；task目录下快照随已有受控删除一起清理，EXECUTING删除依然409。
-- [ ] repository用两独立Session验证claim只有一个赢家；假时间让owner A lease过期并由B取得，A complete不能提交；检查SQL更新同时包含owner/expiry/revision条件。
-- [ ] 输入配置固定；相同任务/计划/repo不同配置不能覆盖原record，返回`INGEST_CONFIG_CHANGED`等待replan；相同内容不同repo的来源分别保存。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_repository.py apps/api/mo_api/tests/unit/test_repo_snapshot_store.py apps/api/mo_api/tests/unit/test_task_delete.py -q -m "not live_model" -p no:cacheprovider`，确认通过后检查现有表/数据未改变。
+- [x] 参数化篡改gzip、hash不匹配、`../`task/ref、snapshot临时文件、磁盘写失败；分别返回`SNAPSHOT_INVALID`或`SNAPSHOT_WRITE_FAILED`，公开文案不带路径。
+- [x] 落地§3类型、table注册和唯一约束；新增表通过现有create_all创建，不重建业务旧表。将新table加入TaskRepository.delete_bundle；task目录下快照随已有受控删除一起清理，EXECUTING删除依然409。
+- [x] repository用两独立Session验证claim只有一个赢家；假时间让owner A lease过期并由B取得，A complete不能提交；检查SQL更新同时包含owner/expiry/revision条件。
+- [x] 输入配置固定；相同任务/计划/repo不同配置不能覆盖原record，返回`INGEST_CONFIG_CHANGED`等待replan；相同内容不同repo的来源分别保存。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_repository.py apps/api/mo_api/tests/unit/test_repo_snapshot_store.py apps/api/mo_api/tests/unit/test_task_delete.py -q -m "not live_model" -p no:cacheprovider`，确认通过后检查现有表/数据未改变。
 
 **出口：** 无内容删除；损坏缓存不复用；新表和已有任务删除语义一起通过。
 
