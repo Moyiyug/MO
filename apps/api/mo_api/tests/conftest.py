@@ -357,6 +357,56 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
     yield
 
 
+_REPO_VECTOR_TEST_MODULES = frozenset(
+    {
+        "test_evidence_store",
+        "test_repo_ingest_metrics",
+        "test_repo_vector_store",
+    }
+)
+
+
+def _is_repo_vector_ordinary_test(module_name: str) -> bool:
+    short = module_name.rsplit(".", 1)[-1]
+    if short in _REPO_VECTOR_TEST_MODULES:
+        return True
+    return short.startswith("test_repo_ingest")
+
+
+@pytest.fixture(autouse=True)
+def fake_repo_vector_embedding(request, monkeypatch):
+    """Ordinary repo/vector tests use real temp Chroma + deterministic 384-d vectors."""
+    module = request.node.module.__name__
+    live_model = request.node.get_closest_marker("live_model") is not None
+    if live_model or not _is_repo_vector_ordinary_test(module):
+        yield
+        return
+
+    from mo_api.storage.vector_store import TaskVectorStore
+    from mo_api.tests.helpers.repo_ingest import DeterministicFakeEmbeddingFunction
+
+    fake = DeterministicFakeEmbeddingFunction()
+    original_init = TaskVectorStore.__init__
+
+    def _init(
+        self,
+        task_id,
+        persist_dir=None,
+        embedding_function=None,
+        _original=original_init,
+        _fake=fake,
+    ):
+        _original(
+            self,
+            task_id,
+            persist_dir=persist_dir,
+            embedding_function=embedding_function or _fake,
+        )
+
+    monkeypatch.setattr(TaskVectorStore, "__init__", _init)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def patch_get_engine(engine, monkeypatch):
     from mo_api.services.conversation_service import reset_conversation_service_cache

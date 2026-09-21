@@ -7,6 +7,7 @@ import os
 from typing import Any
 
 from ..config import get_settings
+from ..services.repo_ingest_metrics import measure_stage
 
 _CHUNK_SIZE = 1500
 _OVERLAP = 200
@@ -33,12 +34,20 @@ def _chunk_text(
 class TaskVectorStore:
     """每个 task 一个 Chroma collection。"""
 
-    def __init__(self, task_id: str, persist_dir: str | None = None) -> None:
+    def __init__(
+        self,
+        task_id: str,
+        persist_dir: str | None = None,
+        embedding_function: Any | None = None,
+    ) -> None:
         self.task_id = task_id
-        settings = get_settings()
-        base = persist_dir or settings.chroma_index_dir
+        if persist_dir:
+            base = persist_dir
+        else:
+            base = get_settings().chroma_index_dir
         self._persist_dir = os.path.join(base, task_id)
         self._collection_name = f"mo_task_{task_id}"
+        self._embedding_function = embedding_function
         self._client: Any = None
         self._collection: Any = None
 
@@ -49,10 +58,13 @@ class TaskVectorStore:
         import chromadb
 
         self._client = chromadb.PersistentClient(path=self._persist_dir)
-        self._collection = self._client.get_or_create_collection(
-            name=self._collection_name,
-            metadata={"task_id": self.task_id},
-        )
+        kwargs: dict[str, Any] = {
+            "name": self._collection_name,
+            "metadata": {"task_id": self.task_id},
+        }
+        if self._embedding_function is not None:
+            kwargs["embedding_function"] = self._embedding_function
+        self._collection = self._client.get_or_create_collection(**kwargs)
         return self._collection
 
     async def add_chunks(
@@ -66,23 +78,25 @@ class TaskVectorStore:
             documents: list[str] = []
             metadatas: list[dict[str, str]] = []
             count = 0
-            for path, file_content in content.items():
-                chunks = _chunk_text(file_content)
-                for idx, chunk in enumerate(chunks):
-                    chunk_id = f"{path}::{idx}"
-                    ids.append(chunk_id)
-                    documents.append(chunk)
-                    metadatas.append({"locator": path, "source_uri": source_uri})
-                    count += 1
+            with measure_stage("split"):
+                for path, file_content in content.items():
+                    chunks = _chunk_text(file_content)
+                    for idx, chunk in enumerate(chunks):
+                        chunk_id = f"{path}::{idx}"
+                        ids.append(chunk_id)
+                        documents.append(chunk)
+                        metadatas.append({"locator": path, "source_uri": source_uri})
+                        count += 1
             if ids:
                 # ChromaDB Rust 后端单批上限 5461；大仓库分批写入
                 _BATCH = 5000
-                for start in range(0, len(ids), _BATCH):
-                    collection.add(
-                        ids=ids[start:start + _BATCH],
-                        documents=documents[start:start + _BATCH],
-                        metadatas=metadatas[start:start + _BATCH],
-                    )
+                with measure_stage("index"):
+                    for start in range(0, len(ids), _BATCH):
+                        collection.add(
+                            ids=ids[start:start + _BATCH],
+                            documents=documents[start:start + _BATCH],
+                            metadatas=metadatas[start:start + _BATCH],
+                        )
             return count
 
         return await asyncio.to_thread(_add)

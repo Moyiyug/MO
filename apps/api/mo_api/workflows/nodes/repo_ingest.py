@@ -14,6 +14,7 @@ from ...models.enums import NodeStatus
 from sqlmodel import Session
 
 from ...services.report_seed_service import ReportSeedService
+from ...services.repo_ingest_metrics import measure_stage, safe_progress
 from ...storage import db
 from ...storage.repositories import RepoCardRepository
 from ..execute_context import get_context, maybe_skip_node, publish_node_event
@@ -64,8 +65,10 @@ async def repo_ingest(state: MOState) -> MOState:
     errors = list(state.get("errors") or [])
     all_evidence_ids: list[str] = []
     vector_store = ctx.vector_store_factory(task_id)
+    repo_urls = list(state.get("repo_urls") or [])
+    repo_count = len(repo_urls)
 
-    for repo_url in state.get("repo_urls") or []:
+    for repo_position, repo_url in enumerate(repo_urls, start=1):
         if repo_url in ingested_repos:
             continue
 
@@ -75,14 +78,36 @@ async def repo_ingest(state: MOState) -> MOState:
                 continue
 
         try:
-            digest = await ctx.repo_adapter.ingest(repo_url)
-            await vector_store.add_chunks(digest.content, source_uri=digest.source_uri)
+            with measure_stage("ingest"):
+                digest = await ctx.repo_adapter.ingest(repo_url)
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.RUNNING,
+                logs=[safe_progress(repo_position, repo_count, "ingest", 1, 1)],
+            )
+            n_chunks = await vector_store.add_chunks(
+                digest.content, source_uri=digest.source_uri
+            )
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.RUNNING,
+                logs=[safe_progress(repo_position, repo_count, "index", n_chunks, n_chunks)],
+            )
 
-            card = await build_repo_card(
-                task_id,
-                digest,
-                ctx.model_gateway,
-                ctx.evidence_service,
+            with measure_stage("card"):
+                card = await build_repo_card(
+                    task_id,
+                    digest,
+                    ctx.model_gateway,
+                    ctx.evidence_service,
+                )
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.RUNNING,
+                logs=[safe_progress(repo_position, repo_count, "card", 1, 1)],
             )
 
             with Session(db.get_engine()) as session:
@@ -115,7 +140,6 @@ async def repo_ingest(state: MOState) -> MOState:
         for item in ctx.evidence_service.list_by_task(task_id)
     ]
 
-    repo_urls = list(state.get("repo_urls") or [])
     if repo_urls and not repo_cards:
         summary = (
             errors[-1].get("msg", "all repositories failed to ingest")

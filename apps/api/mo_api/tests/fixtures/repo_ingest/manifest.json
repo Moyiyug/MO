@@ -1,0 +1,120 @@
+{
+  "seed": 20260921,
+  "chunk_size": 1500,
+  "chunk_overlap": 200,
+  "scenarios": {
+    "small": {
+      "approx_files": 80,
+      "approx_chunks": 300,
+      "description": "worker fixed cost and small-repo fallback"
+    },
+    "medium": {
+      "approx_files": 900,
+      "approx_chunks": 4000,
+      "description": "typical mixed-language throughput"
+    },
+    "large": {
+      "approx_files": 5000,
+      "approx_chunks": 28000,
+      "description": "RAGFlow-scale mixed natural language, source, and JSON"
+    },
+    "mixed-5": {
+      "declared": true,
+      "implemented": false,
+      "composition": ["large", "about_10000", "medium", "small", "controlled_failure"],
+      "description": "scheduling, failure stats, and backpressure (later tasks)"
+    },
+    "recovery": {
+      "declared": true,
+      "implemented": false,
+      "description": "mid-run fail/cancel, one file change, identical rerun (later tasks)"
+    }
+  },
+  "must_have_paths": [
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+    "requirements.txt",
+    "package.json",
+    "src/main.py",
+    "src/app.py",
+    "examples/quickstart.py",
+    "tests/test_main.py"
+  ],
+  "gold_queries": {
+    "small": [
+      {
+        "id": "install_en",
+        "query": "How is this project installed and what are the Python dependencies?",
+        "lang": "en",
+        "must_have": ["README.md", "pyproject.toml", "requirements.txt"]
+      },
+      {
+        "id": "install_zh",
+        "query": "这个项目如何安装？依赖写在哪里？",
+        "lang": "zh",
+        "must_have": ["README.md", "pyproject.toml"]
+      },
+      {
+        "id": "entry_en",
+        "query": "What is the application entrypoint?",
+        "lang": "en",
+        "must_have": ["src/main.py", "src/app.py"]
+      },
+      {
+        "id": "entry_zh",
+        "query": "仓库的程序入口在哪个文件？",
+        "lang": "zh",
+        "must_have": ["src/main.py"]
+      },
+      {
+        "id": "core_en",
+        "query": "Where is the core request handling mechanism implemented?",
+        "lang": "en",
+        "must_have": ["src/app.py"]
+      },
+      {
+        "id": "tests_en",
+        "query": "How are unit tests invoked?",
+        "lang": "en",
+        "must_have": ["tests/test_main.py", "pyproject.toml"]
+      },
+      {
+        "id": "examples_en",
+        "query": "Is there a quickstart example?",
+        "lang": "en",
+        "must_have": ["examples/quickstart.py", "README.md"]
+      },
+      {
+        "id": "config_en",
+        "query": "Where is package metadata and npm configuration declared?",
+        "lang": "en",
+        "must_have": ["pyproject.toml", "package.json"]
+      },
+      {
+        "id": "license_en",
+        "query": "What license applies to this repository?",
+        "lang": "en",
+        "must_have": ["LICENSE"]
+      },
+      {
+        "id": "limits_zh",
+        "query": "文档有没有写当前实现的限制和已知边界？",
+        "lang": "zh",
+        "must_have": ["README.md"]
+      },
+      {
+        "id": "tests_zh",
+        "query": "测试文件覆盖了哪些入口行为？",
+        "lang": "zh",
+        "must_have": ["tests/test_main.py"]
+      },
+      {
+        "id": "example_zh",
+        "query": "快速开始示例做了什么？",
+        "lang": "zh",
+        "must_have": ["examples/quickstart.py"]
+      }
+    ]
+  }
+}
