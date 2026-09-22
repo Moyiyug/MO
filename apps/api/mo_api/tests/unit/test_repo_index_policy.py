@@ -323,7 +323,7 @@ def test_env_example_documents_full_default_and_tiered_experiment() -> None:
     assert "REPO_INDEX_POLICY=full" in text
     assert "REPO_INDEX_MAX_CHUNKS_PER_REPO=5000" in text
     assert "tiered" in text
-    assert "REPO_INGEST_MAX_INFLIGHT" not in text
+    assert "REPO_INGEST_MAX_INFLIGHT=1" in text
 
 
 def test_policy_version_is_part_of_config_hash(engine) -> None:

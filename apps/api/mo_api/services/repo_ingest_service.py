@@ -379,10 +379,14 @@ class RepoIngestService:
         if callable(resolver):
             profile_id = resolver(recipe.role)
         else:
-            store = getattr(self.gateway, "store", None)
-            if store is None:
-                raise ModelConfigError("model profile is not configured")
-            profile_id = store.profile_for_role(recipe.role).id
+            resolved = getattr(self.gateway, "resolve_role", None)
+            profile = resolved(recipe.role) if callable(resolved) else None
+            profile_id = getattr(profile, "id", None)
+            if not profile_id:
+                store = getattr(self.gateway, "store", None)
+                if store is None:
+                    raise ModelConfigError("model profile is not configured")
+                profile_id = store.profile_for_role(recipe.role).id
         return _CardIdentity(
             recipe_id=_safe_token(CARD_RECIPE_ID),
             profile_id=_safe_token(profile_id),

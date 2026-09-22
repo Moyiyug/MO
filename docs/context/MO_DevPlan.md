@@ -9,7 +9,7 @@ M0–M16 均已有代码基线，M12 遗留路由/页面工作已并入 M16 完�
 后续小切片（建议顺序，尚未实施，不视为额外授权）：
 
 1. 决定 `DEFAULT_ALLOW_*`、`WEB_SEARCH_RETRIEVER` 等未接线配置的保留/接线方案，同步 API/前端默认值和测试，不能只改注释宣称生效。
-2. 继续处理大仓库摄取深度与体积、RAG 内置静态候选边界、Chroma/PaperQA embedding 分离；沿用 [网关/发现核查](../MO_环境配置与网关核查.md) 的问题编号核对，不重复改造角色槽。
+2. 大仓库摄取的离线正确性已在 `feat/repo-ingest-performance` 开工（身份、快照、分层、来源、有界调度）。性能目标未测完，不能当成加速已验收。GPU / 远端 embedding 仍不在本切片。Chroma 与 PaperQA embedding 仍然分开。
 3. 固定 Python 依赖与可复现部署；单独处理仍被跟踪的 runtime 产物，不混入功能切片。
 4. 经明确授权后做真实 Agent/报告/全链黄金任务验收；代码、离线 fixture、单次 probe 均不能代替完整 live 结论。如要缩短测试耗时，另开 `--durations` 性能审计。
 

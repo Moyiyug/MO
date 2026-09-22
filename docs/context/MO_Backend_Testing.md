@@ -32,6 +32,7 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 - `live_model` 标记会解除部分模型 fake；项目全链 lane 还会解除 production adapter fake。所以默认命令显式排除 marker，不能只依赖 env 恰好未设置。
 - `test_paperqa_real.py` 是已安装真实库的导入/API 契约测试，不发送真实 LLM 请求；不能因名称带 real 就当成需删除的 live 套件。
 - 独立 fixture 不可连接正式 SQLite/checkpoint/index，不以真实 GitHub/付费模型验证普通回归。
+- 仓库/向量普通测试使用真实临时 Chroma 和确定性 fake embedding，不标 `live_model`。`--strict-offline` 基准才走本地 ONNX，缺缓存必须非零退出且不下载。fake 速度不是性能结果。
 
 ## 3. 领域覆盖与保留边界
 

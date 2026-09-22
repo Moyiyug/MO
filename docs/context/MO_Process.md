@@ -24,6 +24,12 @@
 - 用户确认“保留摄取材料、分层向量索引、有界流水线并发和可恢复缓存”方向后，完成[十任务开发计划](../superpowers/plans/2026-09-21-repo-ingest-performance.md)，明确阶段/文件/接口、正确完整基线、质量/性能指标、审批/恢复、配置与回退。映射F-003/F-004/F-005/F-009/F-010/F-012/F-020及R-001～R-004。
 - 本轮验证为只读代码/SQLite/安装依赖检查、官方资料核对、短小离线计算与文档检查；没有修改产品代码、真实配置或执行任务，没有安装依赖/启用live lane/运行全量回归，没有提交或回滚用户已有runtime改动。开发计划中的新增模块、CLI和验收步骤尚未实施。
 
+### 2026-09-21 仓库摄取离线实现（性能目标未宣布）
+
+- 在 `feat/repo-ingest-performance` 落地阶段计时、快照与 lease、带仓库身份的分块、本地缓存检查、建卡 prepare/infer/commit、分层选择、按仓来源的 code understanding、隔离 worker（默认关闭）和有界调度。映射 F-004/F-005/F-009/F-010/F-012/F-020、R-001～R-004。
+- 付费建卡在结果未落库时进入 `needs_review`，不自动重试。发布标记是 `published_collection` 加 `card_id`。`MODEL_ROLE_EMBEDDING` 仍不驱动仓库 Chroma。没有 GPU、远端 embedding 或新的 REST。
+- 合成 small 的 `--strict-offline` 跑了两次，缓存已存在，没有下载。large 五次重复没有完成 JSON。不把这次改动说成相对 B1 的加速。记录见 [验证](../maintenance/2026-09-21-repo-ingest-performance-validation.md)。
+
 ## 历史快照（2026-07-10）
 
 | 里程碑 | 状态 | 关键 PRD ID |
