@@ -38,7 +38,9 @@
 
 `apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider`
 
-2026-09-22，窗口改动之后：退出码 0，`1403 passed, 3 deselected`，863.33 秒。比窗口改动前多出的 6 项是五个重启窗口和活 lease。日志在任务 scratch `offline-pytest.log`，不入库。
+2026-09-22，窗口改动之后：退出码 0，`1403 passed, 3 deselected`，863.33 秒。比窗口改动前多出的 6 项是五个重启窗口和活 lease。
+
+同一命令在分层索引、建卡审批重试和 worker 参数改动之后再跑一次：退出码 0，`1408 passed, 3 deselected`，1403.86 秒。多出的 5 项是这三处的回归测试。当前日志是这次运行，写在任务 scratch `offline-pytest.log`，不入库。
 
 窗口改动前同命令的结果是 `1397 passed, 3 deselected`，961.08 秒。那份日志已被这次运行替换。
 
