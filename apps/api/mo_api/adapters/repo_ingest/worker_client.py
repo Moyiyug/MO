@@ -36,6 +36,8 @@ from .gitingest_adapter import RepoIngestWorkerError
 ISOLATED_WORKER_ENABLED = False
 MAX_INFLIGHT = 1
 WORKER_MODULE = "mo_api.adapters.repo_ingest.worker"
+_WORKER_FLAG_ENV = "MO_REPO_INGEST_ISOLATED_WORKER"
+_DIAGNOSTICS_NAME = "diagnostics.log"
 _CREATE_NO_WINDOW = 0x08000000
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
@@ -103,6 +105,12 @@ if _KERNEL32 is not None:
 
 
 def isolated_worker_enabled() -> bool:
+    """Constant stays false. A child copy may carry the gate without writing the parent."""
+    raw = os.environ.get(_WORKER_FLAG_ENV, "").strip()
+    if raw == "1":
+        return True
+    if raw == "0":
+        return False
     return ISOLATED_WORKER_ENABLED
 
 
@@ -181,6 +189,28 @@ def _close_job(job) -> None:
     _KERNEL32.CloseHandle(job)
 
 
+def _redact_text(text: str, token: str | None) -> str:
+    if token:
+        text = text.replace(token, "[REDACTED]")
+    text = re.sub(r"ghp_[A-Za-z0-9]+", "[REDACTED]", text)
+    text = re.sub(r"github_pat_[A-Za-z0-9_]+", "[REDACTED]", text)
+    return text
+
+
+def _redact_file(path: Path, token: str | None) -> None:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    cleaned = _redact_text(text, token)
+    if cleaned == text:
+        return
+    try:
+        path.write_text(cleaned, encoding="utf-8")
+    except OSError:
+        return
+
+
 class RepoIngestWorkerClient:
     """One public-repo ingest. The parent env is not written."""
 
@@ -238,6 +268,7 @@ class RepoIngestWorkerClient:
         env = self._child_env(token)
         proc = None
         job = None
+        scrub_tree = True
         try:
             proc, job = self._spawn(env)
             try:
@@ -246,10 +277,17 @@ class RepoIngestWorkerClient:
                 self._reap(proc, job)
                 raise
             self._reap(proc, job)
-            return self._publish(stdout, proc, attempt, settings["max_bytes"], repo_url)
+            try:
+                return self._publish(stdout, proc, attempt, settings["max_bytes"], repo_url)
+            finally:
+                # Success keeps non-log attempt files. Cancel and timeout scrub the tree.
+                scrub_tree = False
+                self._scrub_attempt(attempt, token, tree=False)
         finally:
             if proc is not None and proc.poll() is None:
                 self._reap(proc, job)
+            if scrub_tree:
+                self._scrub_attempt(attempt, token, tree=True)
             _close_job(job)
 
     def _attempt_dir(self, attempt_dir) -> Path:
@@ -273,6 +311,8 @@ class RepoIngestWorkerClient:
         previous = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = root if not previous else os.pathsep.join((root, previous))
         env.update(_GIT_OVERRIDES)
+        if isolated_worker_enabled():
+            env[_WORKER_FLAG_ENV] = "1"
         if token:
             env["GITHUB_TOKEN"] = token
         elif env.get("GITHUB_TOKEN", "").strip():
@@ -348,6 +388,15 @@ class RepoIngestWorkerClient:
             proc.wait(timeout=5)
         except (subprocess.TimeoutExpired, OSError):
             pass
+
+    def _scrub_attempt(self, attempt: Path, token: str | None, *, tree: bool) -> None:
+        """Drop tokens left in diagnostics after a normal exit, timeout, or cancel."""
+        paths = [attempt / _DIAGNOSTICS_NAME]
+        if tree and attempt.is_dir():
+            paths = [path for path in attempt.rglob("*") if path.is_file()]
+        for path in paths:
+            if path.is_file():
+                _redact_file(path, token)
 
     def _publish(
         self,

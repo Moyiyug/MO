@@ -46,6 +46,16 @@ def _synthetic_main() -> None:
         _wait_grandchild_pid(attempt)
         time.sleep(180)
         return
+    if mode == "hang-secret":
+        secret = os.environ.get("GITHUB_TOKEN", "")
+        (attempt / "diagnostics.log").write_text(
+            f"upstream {secret}\n", encoding="utf-8"
+        )
+        (attempt / "notes.txt").write_text(secret, encoding="utf-8")
+        _spawn_grandchild(attempt)
+        _wait_grandchild_pid(attempt)
+        time.sleep(180)
+        return
     if mode == "leftover":
         _spawn_grandchild(attempt)
         _wait_grandchild_pid(attempt)
@@ -539,6 +549,117 @@ async def test_cancel_kills_synthetic_grandchild(tmp_path: Path) -> None:
         await asyncio.sleep(0.05)
     assert not _alive(worker_pid)
     assert not _alive(grandchild)
+
+
+@pytest.mark.asyncio
+async def test_cancel_removes_token_from_attempt_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    token = "ghp_CancelMustNotLeaveThis0123456789"
+    attempt = _attempt(tmp_path, "hang-secret")
+    _mode(attempt, "hang-secret")
+    client = _client(tmp_path, worker_argv=_SYNTHETIC_ARGV)
+    task = asyncio.create_task(
+        client.ingest(_REPO, attempt, _settings(), _deadline(30), token=token)
+    )
+    for _ in range(200):
+        diag = attempt / "diagnostics.log"
+        if diag.is_file() and token in diag.read_text(encoding="utf-8", errors="replace"):
+            break
+        await asyncio.sleep(0.05)
+    else:
+        raise AssertionError("diagnostics never received the token")
+    grandchild = await _wait_pid(attempt / "grandchild.pid")
+    assert _alive(grandchild)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    for _ in range(40):
+        if not _alive(grandchild):
+            break
+        await asyncio.sleep(0.05)
+    assert not _alive(grandchild)
+    for path in attempt.rglob("*"):
+        if not path.is_file():
+            continue
+        blob = path.read_bytes()
+        assert token.encode("utf-8") not in blob
+        assert b"ghp_" not in blob
+
+
+@pytest.mark.asyncio
+async def test_flag_on_uses_real_client_without_reentry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Flag true must not make the child call ingest() and raise WORKER_BAD_REQUEST."""
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.worker_client.ISOLATED_WORKER_ENABLED",
+        True,
+    )
+    monkeypatch.setenv("MO_REPO_INGEST_FAKE_UPSTREAM", "1")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GIT_SSL_BACKEND", "schannel")
+    before = dict(os.environ)
+    assert os.environ.get("MO_REPO_INGEST_ISOLATED_WORKER") in {None, ""}
+    attempt = _attempt(tmp_path, "flag-on")
+    client = _client(tmp_path)
+    ref = await client.ingest(
+        _REPO, attempt, _settings(), _deadline(), token=_TOKEN
+    )
+    loaded = RepoSnapshotStore(tmp_path).load("task-a", ref)
+    assert loaded.content["README.md"] == "fake-ingest"
+    assert loaded.source_uri == _REPO
+    assert dict(os.environ) == before
+    assert os.environ["GIT_SSL_BACKEND"] == "schannel"
+    assert "GITHUB_TOKEN" not in os.environ
+    diag = attempt / "diagnostics.log"
+    if diag.is_file():
+        text = diag.read_text(encoding="utf-8", errors="replace")
+        assert "WORKER_BAD_REQUEST" not in text
+        assert _TOKEN not in text
+
+
+def test_diagnostics_flush_before_token_scrub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "ghp_FlushThisToken0123456789"
+    monkeypatch.setenv("GITHUB_TOKEN", token)
+    attempt = _attempt(tmp_path, "flush")
+    request = {
+        "v": 1,
+        "repo_url": _REPO,
+        "attempt_dir": str(attempt),
+        "max_bytes": 50_000_000,
+        "include_patterns": ["*.md"],
+        "exclude_patterns": [".git"],
+    }
+    proto_r, proto_w = os.pipe()
+    saved_out = os.dup(1)
+    saved_err = os.dup(2)
+    saved_stdout = sys.stdout
+    saved_stderr = sys.stderr
+
+    def ingest_fn(_request: dict) -> RepoDigest:
+        sys.stdout.write(token)
+        sys.stderr.write(token)
+        return _sample_digest()
+
+    try:
+        code = execute_payload(request, ingest_fn, proto_w)
+    finally:
+        os.dup2(saved_out, 1)
+        os.dup2(saved_err, 2)
+        os.close(saved_out)
+        os.close(saved_err)
+        sys.stdout = saved_stdout
+        sys.stderr = saved_stderr
+    os.close(proto_w)
+    os.close(proto_r)
+    assert code == 0
+    text = (attempt / "diagnostics.log").read_text(encoding="utf-8")
+    assert token not in text
+    assert "[REDACTED]" in text
 
 
 @pytest.mark.asyncio

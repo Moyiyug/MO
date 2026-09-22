@@ -38,8 +38,10 @@ REQUEST_KEYS = frozenset(
 )
 CANDIDATE_NAME = "candidate.json"
 _DIAGNOSTICS = "diagnostics.log"
+_FAKE_UPSTREAM_ENV = "MO_REPO_INGEST_FAKE_UPSTREAM"
 _SAFE_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _MAX_REQUEST = 65_536
+_DIAG_STREAMS: list[object] = []
 
 
 def _safe_code(code: str) -> str:
@@ -98,16 +100,28 @@ def parse_request(payload: dict) -> dict:
 
 
 def perform_ingest(request: dict) -> RepoDigest:
-    """In-process ingest inside this child. The parent env is a different process."""
+    """In-process ingest inside this child. Never calls ``ingest``.
+
+    ``ingest`` spawns a worker when the isolated flag is on. Calling it here
+    would raise ``WORKER_BAD_REQUEST`` and never read the repo.
+    """
+    if os.environ.get(_FAKE_UPSTREAM_ENV) == "1":
+        return RepoDigest(
+            summary="fake",
+            tree="README.md",
+            content={"README.md": "fake-ingest"},
+            source_uri=request["repo_url"],
+        )
     adapter = GitingestAdapter(
         max_bytes=request["max_bytes"],
         include_patterns=",".join(request["include_patterns"]),
         exclude_patterns=",".join(request["exclude_patterns"]),
     )
-    return asyncio.run(adapter.ingest(request["repo_url"]))
+    return asyncio.run(adapter._ingest_in_process(request["repo_url"]))
 
 
 def _redirect_stdio(attempt: Path) -> None:
+    global _DIAG_STREAMS
     diagnostics = attempt / _DIAGNOSTICS
     descriptor = os.open(
         os.fspath(diagnostics),
@@ -119,11 +133,36 @@ def _redirect_stdio(attempt: Path) -> None:
         os.dup2(descriptor, 2)
     finally:
         os.close(descriptor)
-    sys.stdout = open(1, "w", encoding="utf-8", errors="replace", closefd=False)
-    sys.stderr = open(2, "w", encoding="utf-8", errors="replace", closefd=False)
+    stdout = open(1, "w", encoding="utf-8", errors="replace", closefd=False)
+    stderr = open(2, "w", encoding="utf-8", errors="replace", closefd=False)
+    sys.stdout = stdout
+    sys.stderr = stderr
+    _DIAG_STREAMS = [stdout, stderr]
+
+
+def _flush_and_close_diagnostics() -> None:
+    """Push block-buffered text into the diagnostics file before redaction."""
+    global _DIAG_STREAMS
+    for stream in list(_DIAG_STREAMS):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    for fd in (1, 2):
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+    for stream in list(_DIAG_STREAMS):
+        try:
+            stream.close()
+        except Exception:
+            pass
+    _DIAG_STREAMS = []
 
 
 def _scrub_diagnostics(attempt: Path) -> None:
+    _flush_and_close_diagnostics()
     path = attempt / _DIAGNOSTICS
     if not path.is_file():
         return
