@@ -29,6 +29,7 @@
 - 在 `feat/repo-ingest-performance` 落地阶段计时、快照与 lease、带仓库身份的分块、本地缓存检查、建卡 prepare/infer/commit、分层选择、按仓来源的 code understanding、隔离 worker（默认关闭）和有界调度。映射 F-004/F-005/F-009/F-010/F-012/F-020、R-001～R-004。
 - 付费建卡在结果未落库时进入 `needs_review`，不自动重试。发布标记是 `published_collection` 加 `card_id`。`MODEL_ROLE_EMBEDDING` 仍不驱动仓库 Chroma。没有 GPU、远端 embedding 或新的 REST。
 - 合成 small 的 `--strict-offline` 跑了两次，缓存已存在，没有下载。large 五次重复没有完成 JSON。不把这次改动说成相对 B1 的加速。记录见 [验证](../maintenance/2026-09-21-repo-ingest-performance-validation.md)。
+- 本次离线后端：`1397 passed, 3 deselected`，961.08 秒，命令 `pytest -q -ra -m "not live_model" -p no:cacheprovider`。没有跑 live lane，也没有跑前端构建（NodeEvent/API schema 未改）。
 
 ## 历史快照（2026-07-10）
 

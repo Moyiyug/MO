@@ -18,6 +18,12 @@
 
 `repo_ingest_acceptance` 拒绝：缺 must-have、少报一个仓库、错误 `source_uri`、把失败算进 cache hit。阶段墙钟不由并发阶段耗时相加得到。
 
+## 离线回归
+
+`apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider`
+
+结果：1397 passed，3 deselected，961.08 秒。日志在本次任务的 scratch `offline-pytest.log`，不入库。
+
 ## 未运行
 
 GPU、远端 embedding、真实 Git 克隆、付费模型 A/B、完整大仓 20 次任务。报告链问题四没有因为摄取改动而验收。
