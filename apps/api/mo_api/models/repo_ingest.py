@@ -75,6 +75,7 @@ class StageMetric:
 class RepoIngestNeedsReview(RuntimeError):
     def __init__(self, code: str, repo_url: str) -> None:
         self.code, self.repo_url = code, repo_url
+        self.needs_review = True
         super().__init__(code)
 
 

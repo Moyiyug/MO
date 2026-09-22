@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import traceback as _tb
 
+from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 
 logger = logging.getLogger("mo_api.repo_ingest")
@@ -12,6 +13,7 @@ logger = logging.getLogger("mo_api.repo_ingest")
 from ...agents.repo_card import build_repo_card
 from ...config import get_settings
 from ...models.enums import NodeStatus
+from ...models.repo_ingest import RepoIngestNeedsReview
 from sqlmodel import Session
 
 from ...services.repo_ingest_metrics import onnx_minilm_cache_present
@@ -24,6 +26,112 @@ from ..execute_context import get_context, maybe_skip_node, publish_node_event
 from ..state import MOState
 
 NODE_ID = "repo_ingest"
+
+
+def _published_urls(task_id: str, plan_version: int) -> set[str]:
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+
+    urls: set[str] = set()
+    for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
+        if (
+            record.plan_version == plan_version
+            and record.published_collection
+            and record.card_id
+        ):
+            urls.add(record.source_uri)
+    return urls
+
+
+def _select_for_repo(digest, goal: str):
+    from ...services.repo_index_policy import select_index_content
+    from ...services.repo_ingest_service import default_input_config
+
+    config = default_input_config(get_settings())
+    return select_index_content(
+        digest,
+        goal or "",
+        int(config["max_chunks"]),
+        str(config["policy"]),
+    )
+
+
+async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_store, ctx):
+    import hashlib
+    import json
+
+    from ...models.repo_ingest import RepoIdentity
+    from ...storage.repo_chunking import iter_chunks
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+    from ...storage.repo_snapshot_store import RepoSnapshotStore
+    from ...services.repo_ingest_service import default_input_config
+
+    base = get_settings().chroma_index_dir
+    repo = RepoIngestRepository(db.get_engine(), snapshot_base=base)
+    record = repo.get_or_create(
+        task_id,
+        plan_version,
+        repo_url,
+        default_input_config(get_settings()),
+    )
+    owner = ctx.owner_id or "owner"
+    attempt = record.attempt_id or owner
+    digest_hash = hashlib.sha256(
+        json.dumps(digest.content, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    snapshot = RepoSnapshotStore(base)
+    ref = snapshot.save(task_id, digest)
+    if record.stages.get("snapshot", {}).get("status") != "completed":
+        claimed = repo.claim_stage(record.id, "snapshot", owner, attempt, ref)
+        repo.complete_stage(
+            record.id,
+            "snapshot",
+            owner,
+            attempt,
+            claimed.revision_counter,
+            {"snapshot_ref": ref, "output_hash": ref},
+        )
+    identity = RepoIdentity(task_id, plan_version, repo_url, digest_hash, None)
+    chunks = iter_chunks(identity, digest.content)
+    return await vector_store.build_candidate(record.id, identity, chunks, attempt)
+
+
+async def _publish_v2_card(task_id, plan_version, repo_url, digest, candidate, ctx):
+    from ...services.repo_ingest_service import RepoIngestService, default_input_config
+
+    service = RepoIngestService(
+        db.get_engine(),
+        gateway=ctx.model_gateway,
+        vector_store=ctx.vector_store_factory(task_id),
+        owner_id=ctx.owner_id or "owner",
+        task_id=task_id,
+        plan_version=plan_version,
+        source_uri=repo_url,
+        digest=digest,
+        candidate=candidate,
+        config=default_input_config(get_settings()),
+        goal="",
+    )
+    card = await service.run_serial_card()
+    if card is None:
+        raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
+    return card
+
+
+def _load_published_card(task_id: str, plan_version: int, repo_url: str) -> dict | None:
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+
+    for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
+        if (
+            record.plan_version == plan_version
+            and record.source_uri == repo_url
+            and record.card_id
+        ):
+            with Session(db.get_engine()) as session:
+                row = RepoCardRepository(session).get(record.card_id)
+            if row is None:
+                return None
+            return row.model_dump(mode="json")
+    return None
 
 
 async def repo_ingest(state: MOState) -> MOState:
@@ -83,7 +191,7 @@ async def repo_ingest(state: MOState) -> MOState:
                 "impact": "缺少本地向量模型缓存时不能摄取仓库",
             }
         )
-        if not decision.get("approved"):
+        if not decision.get("approved") or not onnx_minilm_cache_present():
             errors.append({"node": NODE_ID, "msg": "embedding cache missing"})
             await publish_node_event(
                 ctx,
@@ -94,20 +202,34 @@ async def repo_ingest(state: MOState) -> MOState:
             )
             return {"errors": errors}
 
-    pending = [url for url in repo_urls if url not in ingested_repos]
+    published_urls = _published_urls(task_id, plan_version) if plan_version is not None else set()
+    pending = [url for url in repo_urls if url not in ingested_repos and url not in published_urls]
     skipped: list[str] = []
-    for repo_url in list(pending):
-        with Session(db.get_engine()) as session:
-            if RepoCardRepository(session).exists_for_repo(task_id, repo_url):
+    if plan_version is None:
+        for repo_url in list(pending):
+            with Session(db.get_engine()) as session:
+                if RepoCardRepository(session).exists_for_repo(task_id, repo_url):
+                    ingested_repos.append(repo_url)
+                    skipped.append(repo_url)
+        pending = [url for url in pending if url not in skipped]
+    else:
+        for repo_url in published_urls:
+            if repo_url not in ingested_repos:
                 ingested_repos.append(repo_url)
-                skipped.append(repo_url)
-    pending = [url for url in pending if url not in skipped]
+                card = _load_published_card(task_id, plan_version, repo_url)
+                if card is not None:
+                    repo_cards.append(card)
 
     async def _clone(_position: int, repo_url: str):
         with measure_stage("ingest"):
             return await ctx.repo_adapter.ingest(repo_url)
 
+    held: dict[str, object] = {}
+
     async def _embed(position: int, repo_url: str, digest):
+        held[repo_url] = digest
+        if plan_version is not None:
+            _select_for_repo(digest, state.get("goal", ""))
         await publish_node_event(
             ctx,
             NODE_ID,
@@ -117,6 +239,17 @@ async def repo_ingest(state: MOState) -> MOState:
         return digest
 
     async def _write(position: int, repo_url: str, digest):
+        if plan_version is not None:
+            candidate = await _build_v2_candidate(
+                task_id, plan_version, repo_url, digest, vector_store, ctx
+            )
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.RUNNING,
+                logs=[safe_progress(position + 1, repo_count, "index", candidate.actual_count, candidate.expected_count)],
+            )
+            return candidate
         n_chunks = await vector_store.add_chunks(
             digest.content, source_uri=digest.source_uri
         )
@@ -128,29 +261,41 @@ async def repo_ingest(state: MOState) -> MOState:
         )
         return digest
 
-    async def _card(position: int, repo_url: str, digest) -> RepoOutcome:
+    async def _card(position: int, repo_url: str, prepared) -> RepoOutcome:
         try:
-            with measure_stage("card"):
-                card = await build_repo_card(
+            if plan_version is not None:
+                card = await _publish_v2_card(
                     task_id,
-                    digest,
-                    ctx.model_gateway,
-                    ctx.evidence_service,
+                    plan_version,
+                    repo_url,
+                    held[repo_url],
+                    prepared,
+                    ctx,
                 )
+            else:
+                with measure_stage("card"):
+                    card = await build_repo_card(
+                        task_id,
+                        prepared,
+                        ctx.model_gateway,
+                        ctx.evidence_service,
+                    )
+                with Session(db.get_engine()) as session:
+                    RepoCardRepository(session).create(card)
             await publish_node_event(
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
                 logs=[safe_progress(position + 1, repo_count, "card", 1, 1)],
             )
-            with Session(db.get_engine()) as session:
-                RepoCardRepository(session).create(card)
             return RepoOutcome(
                 position,
                 repo_url,
                 card=card.model_dump(mode="json"),
                 evidence_ids=list(card.evidence_ids),
             )
+        except (RepoIngestNeedsReview, GraphInterrupt):
+            raise
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}".strip()
             if not detail or detail == f"{type(exc).__name__}:":
@@ -188,6 +333,7 @@ async def repo_ingest(state: MOState) -> MOState:
         )
         if not decision.get("approved"):
             errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
+            return {"errors": errors, "ingested_repos": ingested_repos}
     for item in outcomes:
         if item.card:
             ingested_repos.append(item.repo_url)

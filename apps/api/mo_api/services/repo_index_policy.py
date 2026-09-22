@@ -164,6 +164,7 @@ class IndexExpansionApprovalRequired(RuntimeError):
 
     def __init__(self) -> None:
         self.code = "INDEX_EXPANSION_APPROVAL_REQUIRED"
+        self.needs_review = True
         super().__init__(self.code)
 
 

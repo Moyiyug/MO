@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from langgraph.errors import GraphInterrupt
+
 CLONE_WORKERS = 1
 EMBED_WORKERS = 1
 INDEX_WRITERS = 1
@@ -30,6 +32,7 @@ class PipelineHooks:
     write: Callable[[int, str, Any], Awaitable[Any]]
     card: Callable[[int, str, Any], Awaitable[RepoOutcome]]
     byte_size: Callable[[Any], int] = lambda _payload: 1
+    estimate: Callable[[str], int] = lambda _url: 1
 
 
 class RepoIngestPipeline:
@@ -54,6 +57,7 @@ class RepoIngestPipeline:
         self.max_buffer_bytes = max_buffer_bytes
         self.card_concurrency = card_concurrency
         self.active = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
+        self.waiting = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
         self.max_seen = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
         self._reserved = 0
         self.max_reserved = 0
@@ -80,11 +84,15 @@ class RepoIngestPipeline:
                 await self._enter("inflight")
                 reserved = 0
                 try:
+                    estimate = max(1, int(self.hooks.estimate(repo_url)))
+                    await self._reserve(estimate)
+                    reserved = estimate
                     async with self._hold(clone, "clone"):
                         cloned = await self.hooks.clone(position, repo_url)
-                    size = max(0, int(self.hooks.byte_size(cloned)))
-                    await self._reserve(size)
-                    reserved = size
+                    actual = max(1, int(self.hooks.byte_size(cloned)))
+                    if actual > reserved:
+                        await self._reserve(actual - reserved)
+                        reserved = actual
                     async with self._hold(embed, "embed"):
                         embedded = await self.hooks.embed(position, repo_url, cloned)
                     async with self._hold(write, "write"):
@@ -96,6 +104,8 @@ class RepoIngestPipeline:
                     outcome.safe_error_code = produced.safe_error_code
                     outcome.needs_review = produced.needs_review
                     outcome.payload = produced.payload
+                except GraphInterrupt:
+                    raise
                 except Exception as exc:
                     code = getattr(exc, "code", None)
                     outcome.safe_error_code = code if isinstance(code, str) else "REPO_STAGE_FAILED"
@@ -132,7 +142,9 @@ class RepoIngestPipeline:
 
         class _Hold:
             async def __aenter__(self):
+                pipeline.waiting[name] += 1
                 await sem.acquire()
+                pipeline.waiting[name] -= 1
                 await pipeline._enter(name)
                 return self
 

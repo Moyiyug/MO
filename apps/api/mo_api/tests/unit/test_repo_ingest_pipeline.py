@@ -37,12 +37,18 @@ async def test_channels_overlap_without_breaking_single_lanes():
         if url.endswith("/b"):
             await a_embedding.wait()
             saw_clone_during_embed["ok"] = True
-            release_embed.set()
         return url
 
     async def embed(_position: int, url: str, payload):
         if url.endswith("/a"):
             a_embedding.set()
+            for _ in range(40):
+                if pipeline.waiting["embed"] >= 1:
+                    break
+                await asyncio.sleep(0)
+            assert pipeline.waiting["embed"] >= 1
+            release_embed.set()
+        else:
             await release_embed.wait()
         return payload
 
@@ -73,7 +79,8 @@ async def test_channels_overlap_without_breaking_single_lanes():
 async def test_oversized_digest_holds_the_buffer_alone():
     pipeline = RepoIngestPipeline(
         _hooks(
-            byte_size=lambda payload: 2_000_000 if str(payload).endswith("/big") else 100
+            estimate=lambda url: 2_000_000 if url.endswith("/big") else 100,
+            byte_size=lambda payload: 2_000_000 if str(payload).endswith("/big") else 100,
         ),
         max_inflight=2,
         max_buffer_bytes=1_048_576,
@@ -81,6 +88,81 @@ async def test_oversized_digest_holds_the_buffer_alone():
     await pipeline.run(["https://github.com/o/big", "https://github.com/o/small"])
     assert pipeline.max_reserved <= 2_000_000
     assert pipeline.max_seen["inflight"] <= 2
+
+
+@pytest.mark.asyncio
+async def test_v2_publish_sets_collection_and_card_together(engine, tmp_path, monkeypatch):
+    from sqlmodel import Session
+
+    from mo_api.models.repo import RepoDigest
+    from mo_api.storage.repositories import ExecutionLeaseRepository
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+    from mo_api.storage.tables import TaskTable
+    from mo_api.storage.vector_store import TaskVectorStore
+    from mo_api.workflows.nodes.repo_ingest import _build_v2_candidate, _publish_v2_card
+
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.get_settings",
+        lambda: type(
+            "S",
+            (),
+            {
+                "chroma_index_dir": str(tmp_path),
+                "repo_index_policy": "full",
+                "repo_index_max_chunks_per_repo": 5000,
+            },
+        )(),
+    )
+    task_id = "v2-publish"
+    owner = "owner-v2"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="publish",
+                repo_urls=["https://github.com/o/r"],
+                paper_urls=[],
+                output_language="zh",
+                permissions={},
+                status="EXECUTING",
+            )
+        )
+        session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, owner, ttl_seconds=120)
+
+    class _Gateway:
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def resolve_role(self, role):
+            return type("P", (), {"id": "fake-profile"})()
+
+        def profile_id_for_role(self, role):
+            return "fake-profile"
+
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            assert kwargs.get("retry_ambiguous") is False
+            self.call_count += 1
+            return '{"project_type":"library","entrypoints":["main.py"],"risks":[]}'
+
+    digest = RepoDigest(
+        summary="s",
+        tree="README.md",
+        content={"README.md": "hello", "src/main.py": "print(1)\n"},
+        source_uri="https://github.com/o/r",
+    )
+    store = TaskVectorStore(task_id, persist_dir=str(tmp_path), plan_version=1)
+    ctx = type("C", (), {"owner_id": owner, "model_gateway": _Gateway()})()
+    ctx.vector_store_factory = lambda _tid: store
+    candidate = await _build_v2_candidate(task_id, 1, digest.source_uri, digest, store, ctx)
+    card = await _publish_v2_card(task_id, 1, digest.source_uri, digest, candidate, ctx)
+    record = RepoIngestRepository(engine).list_by_task(task_id)[0]
+    assert record.published_collection == candidate.collection_name
+    assert record.card_id == card.id
+    assert ctx.model_gateway.call_count == 1
+    again = await _publish_v2_card(task_id, 1, digest.source_uri, digest, candidate, ctx)
+    assert again.id == card.id
+    assert ctx.model_gateway.call_count == 1
 
 
 def test_defaults_reject_inflight_above_three():
