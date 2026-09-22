@@ -28,6 +28,88 @@ from ..state import MOState
 NODE_ID = "repo_ingest"
 
 
+def _pause_for_window(ctx: object, window: str) -> None:
+    """Stop after a durable stage. Resume continues this same call."""
+    if getattr(ctx, "ingest_fail_window", None) != window:
+        return
+    interrupt(
+        {
+            "action": "repo_ingest_window",
+            "requires_approval": True,
+            "node": NODE_ID,
+            "reason": window,
+            "required_action": "继续已持久化的摄取阶段",
+            "impact": "已完成阶段不会重做",
+        }
+    )
+
+
+def _record_for(task_id: str, plan_version: int, repo_url: str):
+    from ...models.repo_ingest import canonical_source_uri
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+
+    wanted = canonical_source_uri(repo_url)
+    for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
+        if record.plan_version == plan_version and record.source_uri == wanted:
+            return record
+    return None
+
+
+def _stage_status(record: object, stage: str) -> str:
+    stages = getattr(record, "stages", None) or {}
+    raw = stages.get(stage) if isinstance(stages, dict) else None
+    if isinstance(raw, dict):
+        return str(raw.get("status") or "")
+    return ""
+
+
+def _load_completed_snapshot(task_id: str, plan_version: int, repo_url: str):
+    from ...storage.repo_snapshot_store import RepoSnapshotStore
+
+    record = _record_for(task_id, plan_version, repo_url)
+    if record is None or _stage_status(record, "snapshot") != "completed":
+        return None
+    if not record.snapshot_ref:
+        return None
+    return RepoSnapshotStore(get_settings().chroma_index_dir).load(
+        task_id, record.snapshot_ref
+    )
+
+
+def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ctx) -> None:
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+    from ...storage.repo_snapshot_store import RepoSnapshotStore
+    from ...services.repo_ingest_service import default_input_config
+
+    base = get_settings().chroma_index_dir
+    repo = RepoIngestRepository(db.get_engine(), snapshot_base=base)
+    record = repo.get_or_create(
+        task_id,
+        plan_version,
+        repo_url,
+        default_input_config(get_settings()),
+    )
+    if _stage_status(record, "snapshot") == "completed":
+        return
+    owner = ctx.owner_id or "owner"
+    attempt = record.attempt_id or owner
+    ref = RepoSnapshotStore(base).save(task_id, digest)
+    claimed = repo.claim_stage(record.id, "snapshot", owner, attempt, ref)
+    repo.complete_stage(
+        record.id,
+        "snapshot",
+        owner,
+        attempt,
+        claimed.revision_counter,
+        {"snapshot_ref": ref, "output_hash": ref},
+    )
+
+
+def _card_output_saved(task_id: str, plan_version: int, repo_url: str) -> bool:
+    record = _record_for(task_id, plan_version, repo_url)
+    return bool(record and record.card_output and not record.card_id)
+
+
 def _published_urls(task_id: str, plan_version: int) -> set[str]:
     from ...storage.repo_ingest_repository import RepoIngestRepository
 
@@ -95,7 +177,9 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
     return await vector_store.build_candidate(record.id, identity, chunks, attempt)
 
 
-async def _publish_v2_card(task_id, plan_version, repo_url, digest, candidate, ctx):
+async def _publish_v2_card(
+    task_id, plan_version, repo_url, digest, candidate, ctx, failpoint: str | None = None
+):
     from ...services.repo_ingest_service import RepoIngestService, default_input_config
 
     service = RepoIngestService(
@@ -110,8 +194,11 @@ async def _publish_v2_card(task_id, plan_version, repo_url, digest, candidate, c
         candidate=candidate,
         config=default_input_config(get_settings()),
         goal="",
+        failpoint=failpoint,
     )
     card = await service.run_serial_card()
+    if card is None and failpoint == "card_output_saved":
+        return None
     if card is None:
         raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
     return card
@@ -220,9 +307,29 @@ async def repo_ingest(state: MOState) -> MOState:
                 if card is not None:
                     repo_cards.append(card)
 
+    # Resume skips the pipeline once the repo is published, so this call is the
+    # first interrupt of that execution and consumes the saved resume value.
+    consumed_publish_pause = False
+    if (
+        plan_version is not None
+        and published_urls
+        and getattr(ctx, "ingest_fail_window", None) == "after_publish"
+    ):
+        _pause_for_window(ctx, "after_publish")
+        consumed_publish_pause = True
+
     async def _clone(_position: int, repo_url: str):
+        if plan_version is not None:
+            loaded = _load_completed_snapshot(task_id, plan_version, repo_url)
+            if loaded is not None:
+                _pause_for_window(ctx, "after_snapshot")
+                return loaded
         with measure_stage("ingest"):
-            return await ctx.repo_adapter.ingest(repo_url)
+            digest = await ctx.repo_adapter.ingest(repo_url)
+        if plan_version is not None:
+            _persist_snapshot(task_id, plan_version, repo_url, digest, ctx)
+            _pause_for_window(ctx, "after_snapshot")
+        return digest
 
     held: dict[str, object] = {}
 
@@ -243,6 +350,7 @@ async def repo_ingest(state: MOState) -> MOState:
             candidate = await _build_v2_candidate(
                 task_id, plan_version, repo_url, digest, vector_store, ctx
             )
+            _pause_for_window(ctx, "during_index")
             await publish_node_event(
                 ctx,
                 NODE_ID,
@@ -264,6 +372,12 @@ async def repo_ingest(state: MOState) -> MOState:
     async def _card(position: int, repo_url: str, prepared) -> RepoOutcome:
         try:
             if plan_version is not None:
+                window = getattr(ctx, "ingest_fail_window", None)
+                failpoint = None
+                if window == "after_card_output" and not _card_output_saved(
+                    task_id, plan_version, repo_url
+                ):
+                    failpoint = "card_output_saved"
                 card = await _publish_v2_card(
                     task_id,
                     plan_version,
@@ -271,7 +385,21 @@ async def repo_ingest(state: MOState) -> MOState:
                     held[repo_url],
                     prepared,
                     ctx,
+                    failpoint=failpoint,
                 )
+                if window == "after_card_output":
+                    _pause_for_window(ctx, "after_card_output")
+                    if card is None:
+                        card = await _publish_v2_card(
+                            task_id,
+                            plan_version,
+                            repo_url,
+                            held[repo_url],
+                            prepared,
+                            ctx,
+                        )
+                if window == "after_publish" and not consumed_publish_pause:
+                    _pause_for_window(ctx, "after_publish")
             else:
                 with measure_stage("card"):
                     card = await build_repo_card(
@@ -411,4 +539,5 @@ async def repo_ingest(state: MOState) -> MOState:
                 )
     except Exception as exc:
         logger.warning("repo_overview seed write failed: %s", exc)
+    _pause_for_window(ctx, "before_checkpoint")
     return result
