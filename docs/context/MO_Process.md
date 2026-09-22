@@ -36,6 +36,7 @@
 - 五个窗口 `after_snapshot`、`during_index`、`after_card_output`、`after_publish`、`before_checkpoint` 写入 SQLite checkpointer 后关闭连接，再由新的 `ExecutionService` 批准 `repo_ingest`。已完成快照不会再次 ingest。未过期 lease 不会被第二个 runner 抢走。映射 F-004/F-010、R-001～R-004。
 - 同日离线后端：`1403 passed, 3 deselected`，863.33 秒，退出码 0。命令 `pytest -q -ra -m "not live_model" -p no:cacheprovider`。没有宣布相对 B1 的加速，没有跑 live lane，也没有跑前端构建。记录见 [验证](../maintenance/2026-09-21-repo-ingest-performance-validation.md)。
 - 分层索引、建卡审批重试和 worker 参数落地后，同一离线命令再跑为 `1408 passed, 3 deselected`，1403.86 秒，退出码 0。合成 small 四个变体的中位数约 6.3–6.5 秒，不构成相对 B1 的加速。
+- 审批拒绝仍保留已发布卡片、第二次建卡失败会再次等待审批。该修复后的离线命令为 `1410 passed, 3 deselected`，1252.18 秒，退出码 0。性能目标仍未宣布达成。
 
 ## 历史快照（2026-07-10）
 
