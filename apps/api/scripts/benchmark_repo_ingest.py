@@ -24,6 +24,7 @@ _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 if str(_API_ROOT) not in sys.path:
     sys.path.insert(0, str(_API_ROOT))
 
+from mo_api.services.repo_index_policy import select_index_content  # noqa: E402
 from mo_api.services.repo_ingest_metrics import (  # noqa: E402
     EMBEDDING_MODEL_CACHE_MISSING,
     NETWORK_ATTEMPT,
@@ -33,8 +34,16 @@ from mo_api.services.repo_ingest_metrics import (  # noqa: E402
     onnx_minilm_cache_present,
     recorded_metrics,
 )
+from mo_api.services.repo_ingest_pipeline import (  # noqa: E402
+    PipelineHooks,
+    RepoIngestPipeline,
+    RepoOutcome,
+)
 from mo_api.storage.vector_store import TaskVectorStore  # noqa: E402
 from mo_api.tests.helpers.repo_ingest import generate_synthetic_digest  # noqa: E402
+
+_VARIANTS = ("full-serial", "tiered-serial", "full-pipeline", "tiered-pipeline")
+_GOAL = "检查入口与安装方式"
 
 _DEFAULT_OUTPUT_ROOT = _WORKSPACE_ROOT / "output" / "benchmarks" / "repo-ingest"
 _EXIT_CACHE_MISSING = 2
@@ -106,13 +115,66 @@ def _dependency_versions() -> dict[str, str]:
     return versions
 
 
-async def _run_serial_once(digest, persist_dir: Path) -> None:
+def _selection(digest, variant: str):
+    policy = "tiered" if variant.startswith("tiered") else "full"
+    selection = select_index_content(
+        digest,
+        _GOAL,
+        5000,
+        policy,
+        approved_seconds=180,
+        seconds_per_chunk=0.05,
+    )
+    content = {
+        path: digest.content[path]
+        for path in selection.selected_paths
+        if path in digest.content
+    }
+    return content, selection
+
+
+async def _index_content(store: TaskVectorStore, digest, content: dict[str, str]) -> None:
+    await store.add_chunks(content, source_uri=digest.source_uri)
+
+
+async def _run_serial_once(digest, persist_dir: Path, variant: str):
+    content, selection = _selection(digest, variant)
     store = TaskVectorStore(persist_dir.name, persist_dir=str(persist_dir))
     with measure_stage("ingest"):
-        content = dict(digest.content)
-    await store.add_chunks(content, source_uri=digest.source_uri)
+        indexed = dict(content)
+    await _index_content(store, digest, indexed)
     with measure_stage("card"):
-        _ = len(content)
+        _ = len(digest.content)
+    return selection
+
+
+async def _run_pipeline_once(digest, persist_dir: Path, variant: str):
+    content, selection = _selection(digest, variant)
+    store = TaskVectorStore(persist_dir.name, persist_dir=str(persist_dir))
+
+    async def clone(_position: int, _url: str):
+        with measure_stage("ingest"):
+            return dict(content)
+
+    async def embed(_position: int, _url: str, payload):
+        return payload
+
+    async def write(_position: int, _url: str, payload):
+        await _index_content(store, digest, payload)
+        return payload
+
+    async def card(_position: int, url: str, _payload):
+        with measure_stage("card"):
+            return RepoOutcome(_position, url, card={"repo_url": url})
+
+    pipeline = RepoIngestPipeline(
+        PipelineHooks(clone=clone, embed=embed, write=write, card=card),
+        max_inflight=1,
+        max_buffer_bytes=67_108_864,
+        card_concurrency=1,
+    )
+    await pipeline.run([digest.source_uri])
+    return selection
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -142,23 +204,31 @@ def main(argv: list[str] | None = None) -> int:
             return _EXIT_CACHE_MISSING
         install_network_guard()
 
-    if args.variant != "full-serial":
-        _emit("VARIANT_NOT_SUPPORTED_IN_T1")
+    if args.variant not in _VARIANTS:
+        _emit("VARIANT_NOT_SUPPORTED")
         return _EXIT_USAGE
 
     try:
         digest = generate_synthetic_digest(scenario=args.scenario, seed=args.seed)
         raw_seconds: list[float] = []
         stage_repeats: list[list[dict[str, Any]]] = []
+        selection_summary: dict[str, Any] | None = None
         output_path.parent.mkdir(parents=True, exist_ok=True)
         started = datetime.now(timezone.utc).isoformat()
+        runner = _run_pipeline_once if args.variant.endswith("pipeline") else _run_serial_once
         for index in range(max(1, args.repeats)):
-            persist_dir = output_path.parent / "_work" / f"repeat-{index}"
+            persist_dir = output_path.parent / "_work" / f"{args.variant}-repeat-{index}"
             persist_dir.mkdir(parents=True, exist_ok=True)
             clear_recorded_metrics()
             t0 = time.perf_counter()
-            asyncio.run(_run_serial_once(digest, persist_dir))
+            selection = asyncio.run(runner(digest, persist_dir, args.variant))
             raw_seconds.append(time.perf_counter() - t0)
+            selection_summary = {
+                "selected_files": len(selection.selected_paths),
+                "deferred_files": len(selection.deferred_paths),
+                "estimated_chunks": selection.estimated_chunks,
+                "requires_full": selection.requires_full,
+            }
             stage_repeats.append(
                 [
                     {
@@ -179,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
             "content_hash": digest.content_hash,
             "file_count": digest.file_count,
             "chunk_count": digest.chunk_count,
+            "selection": selection_summary,
+            "performance_claim": (
+                "Local ONNX timing for this scenario only. "
+                "Not a large or mixed-5 C-vs-B1 result."
+            ),
             "kind_counts": digest.kind_counts,
             "file_hashes_sample": dict(list(digest.file_hashes.items())[:12]),
             "raw_seconds": raw_seconds,

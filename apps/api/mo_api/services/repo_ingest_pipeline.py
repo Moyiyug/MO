@@ -9,6 +9,8 @@ from typing import Any
 
 from langgraph.errors import GraphInterrupt
 
+from .repo_index_policy import IndexExpansionApprovalRequired
+
 CLONE_WORKERS = 1
 EMBED_WORKERS = 1
 INDEX_WRITERS = 1
@@ -74,14 +76,18 @@ class RepoIngestPipeline:
         write = asyncio.Semaphore(INDEX_WRITERS)
         card = asyncio.Semaphore(self.card_concurrency)
 
+        async def _stopped_outcome(position: int, repo_url: str) -> RepoOutcome:
+            return RepoOutcome(
+                position, repo_url, safe_error_code="PIPELINE_STOPPED", needs_review=False
+            )
+
         async def _one(position: int, repo_url: str) -> RepoOutcome:
-            if self._stopped:
-                return RepoOutcome(
-                    position, repo_url, safe_error_code="PIPELINE_STOPPED", needs_review=True
-                )
             outcome = RepoOutcome(position, repo_url)
             async with inflight:
                 await self._enter("inflight")
+                if self._stopped:
+                    await self._leave("inflight")
+                    return await _stopped_outcome(position, repo_url)
                 reserved = 0
                 try:
                     estimate = max(1, int(self.hooks.estimate(repo_url)))
@@ -106,10 +112,15 @@ class RepoIngestPipeline:
                     outcome.payload = produced.payload
                 except GraphInterrupt:
                     raise
+                except IndexExpansionApprovalRequired:
+                    self._stopped = True
+                    raise
                 except Exception as exc:
                     code = getattr(exc, "code", None)
                     outcome.safe_error_code = code if isinstance(code, str) else "REPO_STAGE_FAILED"
                     outcome.needs_review = bool(getattr(exc, "needs_review", False))
+                    if outcome.needs_review:
+                        self._stopped = True
                 finally:
                     if reserved:
                         await self._release(reserved)
@@ -120,7 +131,14 @@ class RepoIngestPipeline:
             asyncio.create_task(_one(index, url))
             for index, url in enumerate(repo_urls)
         ]
-        done = await asyncio.gather(*tasks)
+        try:
+            done = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         return sorted(done, key=lambda item: item.input_position)
 
     async def _reserve(self, size: int) -> None:

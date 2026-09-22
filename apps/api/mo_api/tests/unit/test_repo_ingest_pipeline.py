@@ -76,6 +76,36 @@ async def test_channels_overlap_without_breaking_single_lanes():
 
 
 @pytest.mark.asyncio
+async def test_needs_review_does_not_start_the_next_repo():
+    from mo_api.models.repo_ingest import RepoIngestNeedsReview
+
+    cloned: list[str] = []
+
+    async def clone(_position: int, url: str):
+        cloned.append(url)
+        return url
+
+    async def card(position: int, url: str, payload):
+        if url.endswith("/a"):
+            raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", url)
+        return RepoOutcome(position, url, card={"repo_url": url})
+
+    pipeline = RepoIngestPipeline(
+        _hooks(clone=clone, card=card),
+        max_inflight=1,
+        max_buffer_bytes=1_048_576,
+    )
+    outcomes = await pipeline.run(
+        ["https://github.com/o/a", "https://github.com/o/b"]
+    )
+    assert cloned == ["https://github.com/o/a"]
+    assert outcomes[0].needs_review is True
+    assert outcomes[0].safe_error_code == "CARD_RESULT_UNKNOWN"
+    assert outcomes[1].safe_error_code == "PIPELINE_STOPPED"
+    assert outcomes[1].needs_review is False
+
+
+@pytest.mark.asyncio
 async def test_oversized_digest_holds_the_buffer_alone():
     pipeline = RepoIngestPipeline(
         _hooks(
@@ -154,7 +184,9 @@ async def test_v2_publish_sets_collection_and_card_together(engine, tmp_path, mo
     store = TaskVectorStore(task_id, persist_dir=str(tmp_path), plan_version=1)
     ctx = type("C", (), {"owner_id": owner, "model_gateway": _Gateway()})()
     ctx.vector_store_factory = lambda _tid: store
-    candidate = await _build_v2_candidate(task_id, 1, digest.source_uri, digest, store, ctx)
+    candidate = await _build_v2_candidate(
+        task_id, 1, digest.source_uri, digest, store, ctx, digest.content
+    )
     card = await _publish_v2_card(task_id, 1, digest.source_uri, digest, candidate, ctx)
     record = RepoIngestRepository(engine).list_by_task(task_id)[0]
     assert record.published_collection == candidate.collection_name

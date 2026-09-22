@@ -301,9 +301,13 @@ def test_settings_defaults_and_rejects_bad_index_policy(monkeypatch) -> None:
 
     monkeypatch.delenv("REPO_INDEX_POLICY", raising=False)
     monkeypatch.delenv("REPO_INDEX_MAX_CHUNKS_PER_REPO", raising=False)
+    monkeypatch.delenv("REPO_INDEX_APPROVED_SECONDS", raising=False)
+    monkeypatch.delenv("REPO_INDEX_SECONDS_PER_CHUNK", raising=False)
     settings = Settings(_env_file=None)
     assert settings.repo_index_policy == "full"
     assert settings.repo_index_max_chunks_per_repo == 5000
+    assert settings.repo_index_approved_seconds == 180
+    assert settings.repo_index_seconds_per_chunk == 0.05
     with pytest.raises(ValidationError):
         Settings(_env_file=None, repo_index_policy="remote")
     with pytest.raises(ValidationError):
@@ -322,6 +326,8 @@ def test_env_example_documents_full_default_and_tiered_experiment() -> None:
     text = (root / ".env.example").read_text(encoding="utf-8")
     assert "REPO_INDEX_POLICY=full" in text
     assert "REPO_INDEX_MAX_CHUNKS_PER_REPO=5000" in text
+    assert "REPO_INDEX_APPROVED_SECONDS=180" in text
+    assert "REPO_INDEX_SECONDS_PER_CHUNK=0.05" in text
     assert "tiered" in text
     assert "REPO_INGEST_MAX_INFLIGHT=1" in text
 

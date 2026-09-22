@@ -124,20 +124,84 @@ def _published_urls(task_id: str, plan_version: int) -> set[str]:
     return urls
 
 
-def _select_for_repo(digest, goal: str):
+def _pattern_list(raw: object) -> list[str]:
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def build_worker_ingest_kwargs(task_id: str) -> dict[str, object]:
+    """Arguments that keep Git env changes inside the ingest child."""
+    import time
+    import uuid
+    from pathlib import Path
+
+    from ...adapters.repo_ingest.worker_client import RepoIngestWorkerClient
+
+    settings = get_settings()
+    base = str(settings.chroma_index_dir)
+    attempt = Path(base) / task_id / "repo_ingest" / "attempts" / uuid.uuid4().hex
+    attempt.mkdir(parents=True, exist_ok=True)
+    return {
+        "attempt_dir": str(attempt),
+        "settings_snapshot": {
+            "max_bytes": int(settings.repo_ingest_max_bytes),
+            "include_patterns": _pattern_list(
+                getattr(settings, "repo_ingest_include_patterns", "")
+            ),
+            "exclude_patterns": _pattern_list(
+                getattr(settings, "repo_ingest_exclude_patterns", "")
+            ),
+        },
+        "deadline": time.monotonic() + float(settings.repo_ingest_worker_timeout_seconds),
+        "task_id": task_id,
+        "snapshot_base": base,
+        "worker_client": RepoIngestWorkerClient(task_id=task_id, snapshot_base=base),
+    }
+
+
+async def _ingest_repo(ctx, task_id: str, repo_url: str):
+    import inspect
+
+    method = ctx.repo_adapter.ingest
+    params = inspect.signature(method).parameters
+    accepts_worker = "attempt_dir" in params or any(
+        item.kind is inspect.Parameter.VAR_KEYWORD for item in params.values()
+    )
+    if accepts_worker:
+        return await method(repo_url, **build_worker_ingest_kwargs(task_id))
+    return await method(repo_url)
+
+
+def _content_for_index(digest, goal: str, *, expansion_approved: bool) -> dict[str, str]:
     from ...services.repo_index_policy import select_index_content
     from ...services.repo_ingest_service import default_input_config
 
-    config = default_input_config(get_settings())
-    return select_index_content(
+    settings = get_settings()
+    config = default_input_config(settings)
+    kwargs: dict[str, float] = {}
+    if not expansion_approved:
+        seconds = getattr(settings, "repo_index_approved_seconds", None)
+        rate = getattr(settings, "repo_index_seconds_per_chunk", None)
+        if seconds is not None:
+            kwargs["approved_seconds"] = float(seconds)
+            if rate is not None:
+                kwargs["seconds_per_chunk"] = float(rate)
+    selection = select_index_content(
         digest,
         goal or "",
         int(config["max_chunks"]),
         str(config["policy"]),
+        **kwargs,
     )
+    return {
+        path: digest.content[path]
+        for path in selection.selected_paths
+        if path in digest.content
+    }
 
 
-async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_store, ctx):
+async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_store, ctx, index_content):
     import hashlib
     import json
 
@@ -173,7 +237,7 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
             {"snapshot_ref": ref, "output_hash": ref},
         )
     identity = RepoIdentity(task_id, plan_version, repo_url, digest_hash, None)
-    chunks = iter_chunks(identity, digest.content)
+    chunks = iter_chunks(identity, index_content)
     return await vector_store.build_candidate(record.id, identity, chunks, attempt)
 
 
@@ -318,6 +382,9 @@ async def repo_ingest(state: MOState) -> MOState:
         _pause_for_window(ctx, "after_publish")
         consumed_publish_pause = True
 
+    expansion_state = {"approved": False}
+    prepared_for: dict[str, tuple] = {}
+
     async def _clone(_position: int, repo_url: str):
         if plan_version is not None:
             loaded = _load_completed_snapshot(task_id, plan_version, repo_url)
@@ -325,7 +392,7 @@ async def repo_ingest(state: MOState) -> MOState:
                 _pause_for_window(ctx, "after_snapshot")
                 return loaded
         with measure_stage("ingest"):
-            digest = await ctx.repo_adapter.ingest(repo_url)
+            digest = await _ingest_repo(ctx, task_id, repo_url)
         if plan_version is not None:
             _persist_snapshot(task_id, plan_version, repo_url, digest, ctx)
             _pause_for_window(ctx, "after_snapshot")
@@ -335,8 +402,6 @@ async def repo_ingest(state: MOState) -> MOState:
 
     async def _embed(position: int, repo_url: str, digest):
         held[repo_url] = digest
-        if plan_version is not None:
-            _select_for_repo(digest, state.get("goal", ""))
         await publish_node_event(
             ctx,
             NODE_ID,
@@ -347,8 +412,13 @@ async def repo_ingest(state: MOState) -> MOState:
 
     async def _write(position: int, repo_url: str, digest):
         if plan_version is not None:
+            index_content = _content_for_index(
+                digest,
+                state.get("goal", ""),
+                expansion_approved=expansion_state["approved"],
+            )
             candidate = await _build_v2_candidate(
-                task_id, plan_version, repo_url, digest, vector_store, ctx
+                task_id, plan_version, repo_url, digest, vector_store, ctx, index_content
             )
             _pause_for_window(ctx, "during_index")
             await publish_node_event(
@@ -370,6 +440,7 @@ async def repo_ingest(state: MOState) -> MOState:
         return digest
 
     async def _card(position: int, repo_url: str, prepared) -> RepoOutcome:
+        prepared_for[repo_url] = (held.get(repo_url), prepared)
         try:
             if plan_version is not None:
                 window = getattr(ctx, "ingest_fail_window", None)
@@ -440,37 +511,100 @@ async def repo_ingest(state: MOState) -> MOState:
             )
             return RepoOutcome(position, repo_url, safe_error_code=detail[:200])
 
-    pipeline = RepoIngestPipeline(
-        PipelineHooks(clone=_clone, embed=_embed, write=_write, card=_card),
-        max_inflight=settings.repo_ingest_max_inflight,
-        max_buffer_bytes=settings.repo_ingest_max_buffer_bytes,
-        card_concurrency=settings.repo_card_concurrency,
-    )
-    outcomes = await pipeline.run(pending)
-    reviews = [item for item in outcomes if item.needs_review]
-    if reviews:
-        decision = interrupt(
-            {
-                "action": "repo_ingest_review",
-                "requires_approval": True,
-                "node": NODE_ID,
-                "reason": reviews[0].safe_error_code or "needs_review",
-                "required_action": "批准后才继续该仓库的未完成阶段",
-                "impact": "未批准不会自动重试可能已经产生费用的模型请求",
-            }
+    async def _retry_approved_card(repo_url: str):
+        from ...services.repo_ingest_service import RepoIngestService, default_input_config
+
+        digest, candidate = prepared_for[repo_url]
+        service = RepoIngestService(
+            db.get_engine(),
+            gateway=ctx.model_gateway,
+            vector_store=ctx.vector_store_factory(task_id),
+            owner_id=ctx.owner_id or "owner",
+            task_id=task_id,
+            plan_version=plan_version,
+            source_uri=repo_url,
+            digest=digest,
+            candidate=candidate,
+            config=default_input_config(get_settings()),
+            goal="",
         )
-        if not decision.get("approved"):
-            errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
-            return {"errors": errors, "ingested_repos": ingested_repos}
-    for item in outcomes:
-        if item.card:
-            ingested_repos.append(item.repo_url)
-            repo_cards.append(item.card)
-            all_evidence_ids.extend(item.evidence_ids)
-        elif item.safe_error_code and not item.needs_review:
-            errors.append(
-                {"node": NODE_ID, "repo": item.repo_url, "msg": item.safe_error_code}
+        service.approve_card_retry()
+        card = await service.run_serial_card()
+        if card is None:
+            raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
+        return card
+
+    from ...services.repo_index_policy import IndexExpansionApprovalRequired
+
+    remaining = list(pending)
+    while remaining:
+        pipeline = RepoIngestPipeline(
+            PipelineHooks(clone=_clone, embed=_embed, write=_write, card=_card),
+            max_inflight=settings.repo_ingest_max_inflight,
+            max_buffer_bytes=settings.repo_ingest_max_buffer_bytes,
+            card_concurrency=settings.repo_card_concurrency,
+        )
+        try:
+            batch = await pipeline.run(remaining)
+        except IndexExpansionApprovalRequired:
+            decision = interrupt(
+                {
+                    "action": "repo_ingest_review",
+                    "requires_approval": True,
+                    "node": NODE_ID,
+                    "reason": "INDEX_EXPANSION_APPROVAL_REQUIRED",
+                    "required_action": "批准后才扩大该仓库的索引范围",
+                    "impact": "未批准不会把未授权的完整索引写入向量库",
+                }
             )
+            if not decision.get("approved"):
+                errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
+                return {"errors": errors, "ingested_repos": ingested_repos}
+            expansion_state["approved"] = True
+            continue
+        reviews = [
+            item
+            for item in batch
+            if item.needs_review and item.safe_error_code != "PIPELINE_STOPPED"
+        ]
+        if reviews:
+            decision = interrupt(
+                {
+                    "action": "repo_ingest_review",
+                    "requires_approval": True,
+                    "node": NODE_ID,
+                    "reason": reviews[0].safe_error_code or "needs_review",
+                    "required_action": "批准后才继续该仓库的未完成阶段",
+                    "impact": "未批准不会自动重试可能已经产生费用的模型请求",
+                }
+            )
+            if not decision.get("approved"):
+                errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
+                return {"errors": errors, "ingested_repos": ingested_repos}
+            for item in reviews:
+                card = await _retry_approved_card(item.repo_url)
+                item.card = card.model_dump(mode="json")
+                item.evidence_ids = list(card.evidence_ids)
+                item.needs_review = False
+                item.safe_error_code = None
+        for item in batch:
+            if item.card:
+                ingested_repos.append(item.repo_url)
+                repo_cards.append(item.card)
+                all_evidence_ids.extend(item.evidence_ids)
+            elif (
+                item.safe_error_code
+                and item.safe_error_code != "PIPELINE_STOPPED"
+                and not item.needs_review
+            ):
+                errors.append(
+                    {"node": NODE_ID, "repo": item.repo_url, "msg": item.safe_error_code}
+                )
+        remaining = [
+            item.repo_url for item in batch if item.safe_error_code == "PIPELINE_STOPPED"
+        ]
+        if not reviews:
+            break
 
     # 从 DB 重建 evidence_items（避免 state 累积重复）
     evidence_items = [
