@@ -32,6 +32,8 @@ class ExecuteContext:
     vector_store_factory: Callable[[str], TaskVectorStore]
     sandbox_runner: SandboxRunner
     allow_legacy_reader_fallback: bool = False
+    owner_id: str | None = None
+    plan_version: int | None = None
 
 
 def register_context(task_id: str, ctx: ExecuteContext) -> None:

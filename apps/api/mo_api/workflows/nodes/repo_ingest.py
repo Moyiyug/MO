@@ -10,9 +10,12 @@ from langgraph.types import interrupt
 logger = logging.getLogger("mo_api.repo_ingest")
 
 from ...agents.repo_card import build_repo_card
+from ...config import get_settings
 from ...models.enums import NodeStatus
 from sqlmodel import Session
 
+from ...services.repo_ingest_metrics import onnx_minilm_cache_present
+from ...services.repo_ingest_pipeline import PipelineHooks, RepoIngestPipeline, RepoOutcome
 from ...services.report_seed_service import ReportSeedService
 from ...services.repo_ingest_metrics import measure_stage, safe_progress
 from ...storage import db
@@ -67,35 +70,66 @@ async def repo_ingest(state: MOState) -> MOState:
     vector_store = ctx.vector_store_factory(task_id)
     repo_urls = list(state.get("repo_urls") or [])
     repo_count = len(repo_urls)
+    settings = get_settings()
+    plan_version = getattr(ctx, "plan_version", None)
+    if plan_version is not None and not onnx_minilm_cache_present():
+        decision = interrupt(
+            {
+                "action": "embedding_cache",
+                "requires_approval": True,
+                "node": NODE_ID,
+                "reason": "EMBEDDING_MODEL_CACHE_MISSING",
+                "required_action": "停止并由部署者预置本地模型缓存",
+                "impact": "缺少本地向量模型缓存时不能摄取仓库",
+            }
+        )
+        if not decision.get("approved"):
+            errors.append({"node": NODE_ID, "msg": "embedding cache missing"})
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.FAILED,
+                error_message="缺少本地模型缓存",
+                logs=["embedding cache missing"],
+            )
+            return {"errors": errors}
 
-    for repo_position, repo_url in enumerate(repo_urls, start=1):
-        if repo_url in ingested_repos:
-            continue
-
+    pending = [url for url in repo_urls if url not in ingested_repos]
+    skipped: list[str] = []
+    for repo_url in list(pending):
         with Session(db.get_engine()) as session:
             if RepoCardRepository(session).exists_for_repo(task_id, repo_url):
                 ingested_repos.append(repo_url)
-                continue
+                skipped.append(repo_url)
+    pending = [url for url in pending if url not in skipped]
 
+    async def _clone(_position: int, repo_url: str):
+        with measure_stage("ingest"):
+            return await ctx.repo_adapter.ingest(repo_url)
+
+    async def _embed(position: int, repo_url: str, digest):
+        await publish_node_event(
+            ctx,
+            NODE_ID,
+            NodeStatus.RUNNING,
+            logs=[safe_progress(position + 1, repo_count, "ingest", 1, 1)],
+        )
+        return digest
+
+    async def _write(position: int, repo_url: str, digest):
+        n_chunks = await vector_store.add_chunks(
+            digest.content, source_uri=digest.source_uri
+        )
+        await publish_node_event(
+            ctx,
+            NODE_ID,
+            NodeStatus.RUNNING,
+            logs=[safe_progress(position + 1, repo_count, "index", n_chunks, n_chunks)],
+        )
+        return digest
+
+    async def _card(position: int, repo_url: str, digest) -> RepoOutcome:
         try:
-            with measure_stage("ingest"):
-                digest = await ctx.repo_adapter.ingest(repo_url)
-            await publish_node_event(
-                ctx,
-                NODE_ID,
-                NodeStatus.RUNNING,
-                logs=[safe_progress(repo_position, repo_count, "ingest", 1, 1)],
-            )
-            n_chunks = await vector_store.add_chunks(
-                digest.content, source_uri=digest.source_uri
-            )
-            await publish_node_event(
-                ctx,
-                NODE_ID,
-                NodeStatus.RUNNING,
-                logs=[safe_progress(repo_position, repo_count, "index", n_chunks, n_chunks)],
-            )
-
             with measure_stage("card"):
                 card = await build_repo_card(
                     task_id,
@@ -107,22 +141,20 @@ async def repo_ingest(state: MOState) -> MOState:
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
-                logs=[safe_progress(repo_position, repo_count, "card", 1, 1)],
+                logs=[safe_progress(position + 1, repo_count, "card", 1, 1)],
             )
-
             with Session(db.get_engine()) as session:
                 RepoCardRepository(session).create(card)
-
-            ingested_repos.append(repo_url)
-            repo_cards.append(card.model_dump(mode="json"))
-            all_evidence_ids.extend(card.evidence_ids)
+            return RepoOutcome(
+                position,
+                repo_url,
+                card=card.model_dump(mode="json"),
+                evidence_ids=list(card.evidence_ids),
+            )
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}".strip()
             if not detail or detail == f"{type(exc).__name__}:":
                 detail = f"{type(exc).__name__}（无详细消息）"
-            errors.append(
-                {"node": NODE_ID, "repo": repo_url, "msg": detail[:200]}
-            )
             logger.warning(
                 "repo ingest failed for %s: %s\n%s",
                 repo_url, detail, _tb.format_exc(),
@@ -132,6 +164,38 @@ async def repo_ingest(state: MOState) -> MOState:
                 NODE_ID,
                 NodeStatus.RUNNING,
                 logs=[f"repo ingest failed for {repo_url}: {detail}"],
+            )
+            return RepoOutcome(position, repo_url, safe_error_code=detail[:200])
+
+    pipeline = RepoIngestPipeline(
+        PipelineHooks(clone=_clone, embed=_embed, write=_write, card=_card),
+        max_inflight=settings.repo_ingest_max_inflight,
+        max_buffer_bytes=settings.repo_ingest_max_buffer_bytes,
+        card_concurrency=settings.repo_card_concurrency,
+    )
+    outcomes = await pipeline.run(pending)
+    reviews = [item for item in outcomes if item.needs_review]
+    if reviews:
+        decision = interrupt(
+            {
+                "action": "repo_ingest_review",
+                "requires_approval": True,
+                "node": NODE_ID,
+                "reason": reviews[0].safe_error_code or "needs_review",
+                "required_action": "批准后才继续该仓库的未完成阶段",
+                "impact": "未批准不会自动重试可能已经产生费用的模型请求",
+            }
+        )
+        if not decision.get("approved"):
+            errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
+    for item in outcomes:
+        if item.card:
+            ingested_repos.append(item.repo_url)
+            repo_cards.append(item.card)
+            all_evidence_ids.extend(item.evidence_ids)
+        elif item.safe_error_code and not item.needs_review:
+            errors.append(
+                {"node": NODE_ID, "repo": item.repo_url, "msg": item.safe_error_code}
             )
 
     # 从 DB 重建 evidence_items（避免 state 累积重复）

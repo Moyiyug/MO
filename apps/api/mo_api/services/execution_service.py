@@ -50,6 +50,28 @@ from ..workflows.state import MOState
 from .event_bus import EventBus, get_event_bus
 
 
+def _whitelist_interrupt(snapshot: Any, node: str) -> dict[str, str]:
+    """Copy only safe interrupt fields. Never persist paths, secrets, or stacks."""
+    payload: dict[str, Any] = {}
+    for task in getattr(snapshot, "tasks", None) or ():
+        for item in getattr(task, "interrupts", None) or ():
+            value = getattr(item, "value", None)
+            if isinstance(value, dict):
+                payload = value
+                break
+    code = payload.get("reason") if isinstance(payload.get("reason"), str) else ""
+    action = payload.get("required_action") if isinstance(payload.get("required_action"), str) else ""
+    if code == "EMBEDDING_MODEL_CACHE_MISSING":
+        action = action or "停止并由部署者预置本地模型缓存"
+    elif "费用" in code or code == "CARD_RESULT_UNKNOWN":
+        action = action or "明确批准后才允许新的一次调用"
+    if not code:
+        code = f"workflow node {node} requires user approval"
+    if not action:
+        action = "approve or reject the workflow step"
+    return {"reason": code[:200], "required_action": action[:200], "risk": "medium"}
+
+
 class ExecutionConflictError(Exception):
     """执行状态冲突（如无等待审批的节点）。"""
 
@@ -567,8 +589,15 @@ class ExecutionService:
         chroma_base = settings.chroma_index_dir
         model_gateway = get_model_gateway()
 
+        from ..storage.repositories import PlanRepository
+
+        plan_row = PlanRepository(session).get_latest_row(task_id)
+        plan_version = None if plan_row is None else int(plan_row.version)
+
         def _vector_factory(tid: str) -> TaskVectorStore:
-            return TaskVectorStore(tid, persist_dir=chroma_base)
+            return TaskVectorStore(
+                tid, persist_dir=chroma_base, plan_version=plan_version
+            )
 
         return ExecuteContext(
             task_id=task_id,
@@ -583,6 +612,8 @@ class ExecutionService:
             allow_legacy_reader_fallback=bool(
                 getattr(model_gateway, "allow_legacy_reader_fallback", False)
             ),
+            owner_id=self._owner_id,
+            plan_version=plan_version,
         )
 
     @staticmethod
@@ -673,6 +704,7 @@ class ExecutionService:
         idempotency_key = (
             f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:step-approval"
         )
+        fields = _whitelist_interrupt(snapshot, node)
         with Session(get_engine()) as session:
             repo = PendingInterruptRepository(session)
             active = repo.get_active(task_id)
@@ -681,9 +713,9 @@ class ExecutionService:
                     task_id=task_id,
                     node=node,
                     kind=InterruptKind.STEP_APPROVAL,
-                    reason=f"workflow node {node} requires user approval",
-                    required_action="approve or reject the workflow step",
-                    risk="medium",
+                    reason=fields["reason"],
+                    required_action=fields["required_action"],
+                    risk=fields["risk"],
                     idempotency_key=idempotency_key,
                 )
             elif (

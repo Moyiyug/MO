@@ -69,6 +69,14 @@ class Settings(BaseSettings):
     repo_index_policy: Literal["full", "tiered"] = "full"
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
+    # 同时在途的仓库数。代码默认 1。clone / embedding / index 写仍各为单通道。
+    repo_ingest_max_inflight: int = Field(default=1, ge=1, le=3)
+    # 在途 digest 的 UTF-8 字节预算。单个超预算 digest 独占通道。
+    repo_ingest_max_buffer_bytes: int = Field(default=67_108_864, ge=1_048_576)
+    # 建卡模型请求并发。不随仓库在途数自动升高，也不增加付费重试。
+    repo_card_concurrency: int = Field(default=1, ge=1, le=3)
+    # 隔离 worker 的总预算秒数，还受任务剩余时间限制。
+    repo_ingest_worker_timeout_seconds: int = Field(default=180, ge=30, le=600)
 
     # 模型 profile 表路径（M5 ModelGateway 使用，此处仅声明）
     model_profiles_path: str = "./apps/api/model_profiles.json"

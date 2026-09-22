@@ -41,6 +41,14 @@ class PreflightService:
                 )
         return errors
 
+    def check_local_repo_embedding_cache(self) -> str | None:
+        """Return a safe code when the local ONNX cache is absent. Never downloads."""
+        from .repo_ingest_metrics import onnx_minilm_cache_present
+
+        if onnx_minilm_cache_present():
+            return None
+        return "EMBEDDING_MODEL_CACHE_MISSING"
+
     async def check_git_available(self) -> str | None:
         """检查 git 是否可用。返回错误信息或 None。
 
