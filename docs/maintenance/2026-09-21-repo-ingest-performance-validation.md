@@ -14,6 +14,8 @@
 
 指定的 large 五次重复在会话中断时没有写出 JSON。不能用那次未完成运行做 C 对 B1。
 
+2026-09-22 用同一条 `--strict-offline` 命令，对合成 small 各重复 2 次，四个变体都退出 0。本地 ONNX 缓存已存在，没有下载。中位数：`full-serial` 6.55 秒，`tiered-serial` 6.52 秒，`full-pipeline` 6.33 秒，`tiered-pipeline` 6.36 秒。这次 small 的 tiered 选择了全部 80 个文件、延后 0 个，因为软预算 5000 块装得下。这不是 large 或 mixed-5 的 C 对 B1，下降远不到 30%，性能目标仍然不算达成。JSON 在任务 scratch 的 `benchmarks/`，不入库。
+
 ## 质量负例
 
 `repo_ingest_acceptance` 拒绝：缺 must-have、少报一个仓库、错误 `source_uri`、把失败算进 cache hit。阶段墙钟不由并发阶段耗时相加得到。
