@@ -349,14 +349,14 @@ def test_policy_keeps_mandatory_files_and_accounts_for_rest(repo_digest):
 
 **接口：** `RepoIngestWorkerClient.ingest(repo_url, attempt_dir, settings_snapshot, deadline) -> snapshot_ref`；仅接受服务校验后的公开repo URL、固定schema和服务生成的attempt目录，不能接受命令/任意模块/任意写路径。
 
-- [ ] 先mock进程工厂验证调用固定`sys.executable -m mo_api.adapters.repo_ingest.worker`、`shell=False`、Windows无窗口；token只经子进程env，不能进argv/日志。env复制后在child覆盖Git变量，父进程值执行前后完全一致。
-- [ ] worker只做ingest和写内容快照，不创建Chroma/DB、不调用LLM、不执行仓库脚本。通过stdin传有限JSON请求，stdout返回小型JSON结果/ref/count/hash；上游stdout重定向到安全诊断通道，主协议不能夹带日志。
-- [ ] 同步文件遍历在child完成，父事件循环只等待进程/协议；子进程产出先写服务生成的候选文件，父校验schema、hash、体积、路径后由T2发布快照。
-- [ ] parent实现deadline、取消、terminate→短宽限→kill→wait回收；Windows需覆盖终止进程树，避免留下git子进程。进程树回收方案通过已有Windows平台能力验证，不安装系统级工具；只终止本次创建且持有身份的worker树。
-- [ ] clone默认仍1；parent可与上一仓embedding重叠。不得仅把当前`ingest`丢进线程池后仍在共享os.environ上改值。
-- [ ] 重试分类保守：网络/clone timeout仍走受控失败/现有有界重试，不直接降级README-only；成功clone后因MO体积超限不自动再次完整clone，返回安全状态并利用已取得快照/明确重规划。具体拆clone/read接口若超出上游公共API能力，本期保留现有次数并记录，不修改site-packages；不得承诺这项一定省60秒。
-- [ ] 测试正常结果、坏JSON、无输出、stderr含伪secret、超时、取消、父事件循环心跳、worker退出但git残留模拟；进程实际integration只运行自有合成worker，不clone公网。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_worker.py apps/api/mo_api/tests/unit/test_repo_ingest_adapter.py -q -m "not live_model" -p no:cacheprovider`。
+- [x] 先mock进程工厂验证调用固定`sys.executable -m mo_api.adapters.repo_ingest.worker`、`shell=False`、Windows无窗口；token只经子进程env，不能进argv/日志。env复制后在child覆盖Git变量，父进程值执行前后完全一致。
+- [x] worker只做ingest和写内容快照，不创建Chroma/DB、不调用LLM、不执行仓库脚本。通过stdin传有限JSON请求，stdout返回小型JSON结果/ref/count/hash；上游stdout重定向到安全诊断通道，主协议不能夹带日志。
+- [x] 同步文件遍历在child完成，父事件循环只等待进程/协议；子进程产出先写服务生成的候选文件，父校验schema、hash、体积、路径后由T2发布快照。
+- [x] parent实现deadline、取消、terminate→短宽限→kill→wait回收；Windows需覆盖终止进程树，避免留下git子进程。进程树回收方案通过已有Windows平台能力验证，不安装系统级工具；只终止本次创建且持有身份的worker树。
+- [x] clone默认仍1；parent可与上一仓embedding重叠。不得仅把当前`ingest`丢进线程池后仍在共享os.environ上改值。
+- [x] 重试分类保守：网络/clone timeout仍走受控失败/现有有界重试，不直接降级README-only；成功clone后因MO体积超限不自动再次完整clone，返回安全状态并利用已取得快照/明确重规划。具体拆clone/read接口若超出上游公共API能力，本期保留现有次数并记录，不修改site-packages；不得承诺这项一定省60秒。
+- [x] 测试正常结果、坏JSON、无输出、stderr含伪secret、超时、取消、父事件循环心跳、worker退出但git残留模拟；进程实际integration只运行自有合成worker，不clone公网。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_worker.py apps/api/mo_api/tests/unit/test_repo_ingest_adapter.py -q -m "not live_model" -p no:cacheprovider`。
 
 **出口：** 环境变量无竞争、上游解析不阻塞父循环；若Windows进程树回收未验证，不启用该worker默认路径或max_inflight>1。
 
