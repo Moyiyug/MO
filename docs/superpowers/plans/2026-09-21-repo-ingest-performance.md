@@ -375,8 +375,8 @@ def test_policy_keeps_mandatory_files_and_accounts_for_rest(repo_digest):
 - [ ] 对缺本地模型的默认路径，提供“停止并由部署者预置缓存”的下一步；本期不实现自动下载器，不能把普通clone授权误当模型下载授权。
 - [ ] lease丢失：立刻停止新副作用/派发，取消worker，所有DB发布fenced；未结束的本地线程仅能写私有attempt，不能删除其正在写的目录。新owner不会复用未校验结果。
 - [ ] 部分仓失败仍按现有研究边界记录safe errors和缺口；因审批阻塞不能转成“单仓失败后继续”。完整失败raise；成功结果完整重建repo_cards/evidence/ingested_repos，不允许“DB已有卡片而state为空”误判全失败。
-- [ ] 重启测试使用SQLite持久checkpointer和新ExecutionService实例，不能用现有MemorySaver冒充进程重启证明；覆盖snapshot后/index中/card输出后/publish后/checkpoint前五个窗口，以及活lease不抢占。
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_pipeline.py apps/api/mo_api/tests/unit/test_execution_service.py apps/api/mo_api/tests/unit/test_execution_control_repository.py apps/api/mo_api/tests/integration/test_repo_ingest_resume.py apps/api/mo_api/tests/integration/test_interrupt_resume.py -q -m "not live_model" -p no:cacheprovider`。
+- [x] 重启测试使用SQLite持久checkpointer和新ExecutionService实例，不能用现有MemorySaver冒充进程重启证明；覆盖snapshot后/index中/card输出后/publish后/checkpoint前五个窗口，以及活lease不抢占。2026-09-22：`AsyncSqliteSaver` 关闭后重开，新 `ExecutionService` 批准 `repo_ingest`。五个窗口与活 lease 测试通过。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_pipeline.py apps/api/mo_api/tests/unit/test_execution_service.py apps/api/mo_api/tests/unit/test_execution_control_repository.py apps/api/mo_api/tests/integration/test_repo_ingest_resume.py apps/api/mo_api/tests/integration/test_interrupt_resume.py -q -m "not live_model" -p no:cacheprovider`。2026-09-22 退出码 0（42 项，含上述窗口）。日志 `t8-windows-pytest.log` 在任务 scratch，不入库。
 
 **出口：** 先以full+inflight1通过，再full+2，最后tiered+2；任一失败回退上一档，不一次开启所有优化。
 
@@ -465,7 +465,7 @@ apps/api/.venv/Scripts/python.exe apps/api/scripts/benchmark_repo_ingest.py --da
 - [x] 第一阶段完成代码、数据、已安装依赖与官方资料调研。
 - [x] 用户确认推荐主线，仅授权编写详细计划。
 - [x] 已明确阶段/文件/接口/依赖、测试与基准、风险/回退。
-- [x] T1～T7 与 T8 的调度/发布路径已有离线实现；T8 的五个 ExecutionService 重启窗口没有逐个跑完。
+- [x] T1～T7 与 T8 的调度/发布路径已有离线实现。2026-09-22 已用 SQLite checkpointer 和新 ExecutionService 跑完 snapshot 后、index 中、card 输出后、publish 后、checkpoint 前五个窗口，以及活 lease 不抢占。
 - [x] 全量性能A/B、GPU、外部embedding、真实报告链验收均未运行。性能目标未宣布达成。
 
 映射需求：F-003/F-004/F-005/F-009/F-010/F-012/F-020、R-001～R-004；不新增无出处的PRD编号。后续执行前以届时工作区状态复核本计划，尤其用户已有修改、依赖版本与真实输入授权范围。

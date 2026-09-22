@@ -31,6 +31,11 @@
 - 合成 small 的 `--strict-offline` 跑了两次，缓存已存在，没有下载。large 五次重复没有完成 JSON。不把这次改动说成相对 B1 的加速。记录见 [验证](../maintenance/2026-09-21-repo-ingest-performance-validation.md)。
 - 本次离线后端：`1397 passed, 3 deselected`，961.08 秒，命令 `pytest -q -ra -m "not live_model" -p no:cacheprovider`。没有跑 live lane，也没有跑前端构建（NodeEvent/API schema 未改）。
 
+### 2026-09-22 摄取重启窗口
+
+- 五个窗口 `after_snapshot`、`during_index`、`after_card_output`、`after_publish`、`before_checkpoint` 写入 SQLite checkpointer 后关闭连接，再由新的 `ExecutionService` 批准 `repo_ingest`。已完成快照不会再次 ingest。未过期 lease 不会被第二个 runner 抢走。映射 F-004/F-010、R-001～R-004。
+- 同日离线后端：`1403 passed, 3 deselected`，863.33 秒，退出码 0。命令 `pytest -q -ra -m "not live_model" -p no:cacheprovider`。没有宣布相对 B1 的加速，没有跑 live lane，也没有跑前端构建。记录见 [验证](../maintenance/2026-09-21-repo-ingest-performance-validation.md)。
+
 ## 历史快照（2026-07-10）
 
 | 里程碑 | 状态 | 关键 PRD ID |

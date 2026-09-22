@@ -18,11 +18,27 @@
 
 `repo_ingest_acceptance` 拒绝：缺 must-have、少报一个仓库、错误 `source_uri`、把失败算进 cache hit。阶段墙钟不由并发阶段耗时相加得到。
 
+## 重启窗口
+
+2026-09-22。五个持久窗口和活 lease 用生产 `AsyncSqliteSaver` 跑过，不是 MemorySaver。
+
+命令：
+
+`apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo_ingest_pipeline.py apps/api/mo_api/tests/unit/test_execution_service.py apps/api/mo_api/tests/unit/test_execution_control_repository.py apps/api/mo_api/tests/integration/test_repo_ingest_resume.py apps/api/mo_api/tests/integration/test_interrupt_resume.py -q -m "not live_model" -p no:cacheprovider`
+
+退出码 0。`--collect-only` 为 42 项，同一次 `-q` 运行打出 42 个通过点。`apps/api/pytest.ini` 里的 `-q` 和命令里的 `-q` 叠在一起后，pytest 不再打印 “N passed” 那一行。日志在任务 scratch `t8-windows-pytest.log`，不入库。
+
+`test_restart_window_resumes_on_a_new_execution_service` 覆盖 `after_snapshot`、`during_index`、`after_card_output`、`after_publish`、`before_checkpoint`。检查点写入 SQLite 后关闭连接，另一个 `ExecutionService`（不同 owner）对 `repo_ingest` 调用 `approve_step`。五个窗口的摄取次数都是 1。`after_card_output` 暂停时记录里已有 `card_output`、没有 `card_id`；恢复后发布，`repo.card_infer` 仍是 1 次。`during_index` 恢复后，确定性假 embedding 的调用次数不增加。`test_live_execution_lease_is_not_stolen` 在第一次 `ingest` 还没返回时启动第二个服务，lease owner 不变。
+
+这组结果只说明恢复没有重做已完成阶段，也没有抢走活 lease。它不是 C 对 B1 的速度结论。
+
 ## 离线回归
 
 `apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider`
 
-结果：1397 passed，3 deselected，961.08 秒。日志在本次任务的 scratch `offline-pytest.log`，不入库。
+2026-09-22，窗口改动之后：退出码 0，`1403 passed, 3 deselected`，863.33 秒。比窗口改动前多出的 6 项是五个重启窗口和活 lease。日志在任务 scratch `offline-pytest.log`，不入库。
+
+窗口改动前同命令的结果是 `1397 passed, 3 deselected`，961.08 秒。那份日志已被这次运行替换。
 
 ## 未运行
 
