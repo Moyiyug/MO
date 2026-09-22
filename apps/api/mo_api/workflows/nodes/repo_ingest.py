@@ -6,7 +6,7 @@ import logging
 import traceback as _tb
 
 from langgraph.errors import GraphInterrupt
-from langgraph.types import interrupt
+from langgraph.types import Command, interrupt
 
 logger = logging.getLogger("mo_api.repo_ingest")
 
@@ -534,6 +534,63 @@ async def repo_ingest(state: MOState) -> MOState:
             raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
         return card
 
+    def _stored_evidence() -> list[dict]:
+        return [
+            item.model_dump(mode="json")
+            for item in ctx.evidence_service.list_by_task(task_id)
+        ]
+
+    def _state_so_far() -> MOState:
+        result: MOState = {
+            "repo_cards": repo_cards,
+            "evidence_items": _stored_evidence(),
+            "ingested_repos": ingested_repos,
+        }
+        if errors:
+            result["errors"] = errors
+        return result
+
+    def _absorb(batch: list[RepoOutcome]) -> None:
+        seen = set(ingested_repos)
+        recorded = {
+            (item.get("repo"), item.get("msg"))
+            for item in errors
+            if isinstance(item, dict)
+        }
+        for item in batch:
+            if item.card and item.repo_url not in seen:
+                ingested_repos.append(item.repo_url)
+                repo_cards.append(item.card)
+                all_evidence_ids.extend(item.evidence_ids)
+                seen.add(item.repo_url)
+            elif (
+                item.safe_error_code
+                and item.safe_error_code != "PIPELINE_STOPPED"
+                and not item.needs_review
+            ):
+                key = (item.repo_url, item.safe_error_code)
+                if key not in recorded:
+                    errors.append(
+                        {
+                            "node": NODE_ID,
+                            "repo": item.repo_url,
+                            "msg": item.safe_error_code,
+                        }
+                    )
+                    recorded.add(key)
+
+    def _ask_review(reason: str):
+        return interrupt(
+            {
+                "action": "repo_ingest_review",
+                "requires_approval": True,
+                "node": NODE_ID,
+                "reason": reason,
+                "required_action": "批准后才继续该仓库的未完成阶段",
+                "impact": "未批准不会自动重试可能已经产生费用的模型请求",
+            }
+        )
+
     from ...services.repo_index_policy import IndexExpansionApprovalRequired
 
     remaining = list(pending)
@@ -547,19 +604,10 @@ async def repo_ingest(state: MOState) -> MOState:
         try:
             batch = await pipeline.run(remaining)
         except IndexExpansionApprovalRequired:
-            decision = interrupt(
-                {
-                    "action": "repo_ingest_review",
-                    "requires_approval": True,
-                    "node": NODE_ID,
-                    "reason": "INDEX_EXPANSION_APPROVAL_REQUIRED",
-                    "required_action": "批准后才扩大该仓库的索引范围",
-                    "impact": "未批准不会把未授权的完整索引写入向量库",
-                }
-            )
+            decision = _ask_review("INDEX_EXPANSION_APPROVAL_REQUIRED")
             if not decision.get("approved"):
                 errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
-                return {"errors": errors, "ingested_repos": ingested_repos}
+                return _state_so_far()
             expansion_state["approved"] = True
             continue
         reviews = [
@@ -568,42 +616,26 @@ async def repo_ingest(state: MOState) -> MOState:
             if item.needs_review and item.safe_error_code != "PIPELINE_STOPPED"
         ]
         if reviews:
-            decision = interrupt(
-                {
-                    "action": "repo_ingest_review",
-                    "requires_approval": True,
-                    "node": NODE_ID,
-                    "reason": reviews[0].safe_error_code or "needs_review",
-                    "required_action": "批准后才继续该仓库的未完成阶段",
-                    "impact": "未批准不会自动重试可能已经产生费用的模型请求",
-                }
-            )
+            decision = _ask_review(reviews[0].safe_error_code or "needs_review")
             if not decision.get("approved"):
+                _absorb(batch)
                 errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
-                return {"errors": errors, "ingested_repos": ingested_repos}
+                return _state_so_far()
             for item in reviews:
-                card = await _retry_approved_card(item.repo_url)
+                try:
+                    card = await _retry_approved_card(item.repo_url)
+                except RepoIngestNeedsReview:
+                    _absorb(batch)
+                    return Command(update=_state_so_far(), goto=NODE_ID)
                 item.card = card.model_dump(mode="json")
                 item.evidence_ids = list(card.evidence_ids)
                 item.needs_review = False
                 item.safe_error_code = None
-        for item in batch:
-            if item.card:
-                ingested_repos.append(item.repo_url)
-                repo_cards.append(item.card)
-                all_evidence_ids.extend(item.evidence_ids)
-            elif (
-                item.safe_error_code
-                and item.safe_error_code != "PIPELINE_STOPPED"
-                and not item.needs_review
-            ):
-                errors.append(
-                    {"node": NODE_ID, "repo": item.repo_url, "msg": item.safe_error_code}
-                )
+        _absorb(batch)
         remaining = [
             item.repo_url for item in batch if item.safe_error_code == "PIPELINE_STOPPED"
         ]
-        if not reviews:
+        if not remaining:
             break
 
     # 从 DB 重建 evidence_items（避免 state 累积重复）

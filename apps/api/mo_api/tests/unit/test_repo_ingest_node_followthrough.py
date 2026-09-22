@@ -103,11 +103,12 @@ def _context(engine, task_id: str, adapter, gateway, tmp_path, plan_version: int
     )
 
 
-def _state(task_id: str, url: str) -> MOState:
+def _state(task_id: str, url: str | list[str]) -> MOState:
+    urls = [url] if isinstance(url, str) else list(url)
     return {
         "task_id": task_id,
         "goal": "检查入口与安装方式",
-        "repo_urls": [url],
+        "repo_urls": urls,
         "permissions": {"allow_repo_clone": True},
         "repo_cards": [],
         "evidence_items": [],
@@ -125,10 +126,14 @@ def _graph():
 
 
 async def _until_interrupt(graph, state, config):
-    async for chunk in graph.astream(state, config, stream_mode="updates"):
-        if "__interrupt__" in chunk:
-            return
-    raise AssertionError("repo_ingest returned without an interrupt")
+    async for _chunk in graph.astream(state, config, stream_mode="updates"):
+        pass
+    snapshot = await graph.aget_state(config)
+    if snapshot.next != ("repo_ingest",):
+        raise AssertionError(
+            f"repo_ingest did not stay interrupted, next={snapshot.next!r}"
+        )
+    return snapshot
 
 
 def _interrupt_reason(snapshot) -> str:
@@ -332,3 +337,103 @@ async def test_node_passes_worker_arguments_without_touching_parent_env(
     }
     assert result["repo_cards"]
     assert os.environ == before
+
+
+class _SelectiveGateway(_Gateway):
+    def __init__(self, fail_urls: set[str]) -> None:
+        super().__init__()
+        self.fail_urls = fail_urls
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.calls += 1
+        blob = messages[0]["content"] if messages else ""
+        if any(url in blob for url in self.fail_urls):
+            from mo_api.adapters.model_gateway.gateway import ModelCallError
+
+            raise ModelCallError("failed")
+        return '{"project_type":"library","entrypoints":["src/main.py"],"risks":[]}'
+
+
+def _pair_adapter(good: str, bad: str):
+    content = {"README.md": "# demo\n", "src/main.py": "def main():\n    return 1\n"}
+
+    class Adapter:
+        async def ingest(self, repo_url: str, *, token: str | None = None):
+            return _digest(repo_url, content).model_copy(update={"summary": repo_url})
+
+    return Adapter()
+
+
+@pytest.mark.asyncio
+async def test_rejected_review_keeps_the_published_sibling(
+    engine, tmp_path, monkeypatch
+):
+    good = "https://github.com/example/good"
+    bad = "https://github.com/example/bad"
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.get_settings",
+        lambda: _settings(tmp_path),
+    )
+    task_id = "review-reject"
+    _seed(engine, task_id, good, "owner-1")
+    register_context(
+        task_id,
+        _context(
+            engine,
+            task_id,
+            _pair_adapter(good, bad),
+            _SelectiveGateway({bad}),
+            tmp_path,
+            1,
+        ),
+    )
+    graph = _graph()
+    config = {"configurable": {"thread_id": f"exec:{task_id}"}}
+    try:
+        await _until_interrupt(graph, _state(task_id, [good, bad]), config)
+        await graph.ainvoke(Command(resume={"approved": False}), config)
+        snapshot = await graph.aget_state(config)
+        cards = snapshot.values.get("repo_cards") or []
+        evidence = snapshot.values.get("evidence_items") or []
+        assert any(card.get("repo_url") == good for card in cards)
+        assert any(item.get("source_uri") == good for item in evidence)
+        assert snapshot.next == ()
+    finally:
+        clear_context(task_id)
+
+
+@pytest.mark.asyncio
+async def test_second_card_failure_interrupts_again_and_keeps_sibling(
+    engine, tmp_path, monkeypatch
+):
+    good = "https://github.com/example/good"
+    bad = "https://github.com/example/bad"
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.get_settings",
+        lambda: _settings(tmp_path),
+    )
+    task_id = "review-again"
+    gateway = _SelectiveGateway({bad})
+    _seed(engine, task_id, good, "owner-1")
+    register_context(
+        task_id,
+        _context(engine, task_id, _pair_adapter(good, bad), gateway, tmp_path, 1),
+    )
+    graph = _graph()
+    config = {"configurable": {"thread_id": f"exec:{task_id}"}}
+    try:
+        await _until_interrupt(graph, _state(task_id, [good, bad]), config)
+        calls_at_first_pause = gateway.calls
+        await _until_interrupt(graph, Command(resume={"approved": True}), config)
+        snapshot = await graph.aget_state(config)
+        assert snapshot.next == ("repo_ingest",)
+        assert _interrupt_reason(snapshot) == "MODEL_CALL_FAILED"
+        assert gateway.calls == calls_at_first_pause + 1
+        await graph.ainvoke(Command(resume={"approved": False}), config)
+        snapshot = await graph.aget_state(config)
+        cards = snapshot.values.get("repo_cards") or []
+        evidence = snapshot.values.get("evidence_items") or []
+        assert any(card.get("repo_url") == good for card in cards)
+        assert any(item.get("source_uri") == good for item in evidence)
+    finally:
+        clear_context(task_id)
