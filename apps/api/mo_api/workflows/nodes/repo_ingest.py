@@ -62,7 +62,8 @@ def _stage_status(record: object, stage: str) -> str:
     return ""
 
 
-def _load_completed_snapshot(task_id: str, plan_version: int, repo_url: str):
+def _completed_handle(task_id: str, plan_version: int, repo_url: str):
+    from ...services.repo_ingest_control import RepoSnapshotHandle, snapshot_utf8_bytes
     from ...storage.repo_snapshot_store import RepoSnapshotStore
 
     record = _record_for(task_id, plan_version, repo_url)
@@ -70,12 +71,20 @@ def _load_completed_snapshot(task_id: str, plan_version: int, repo_url: str):
         return None
     if not record.snapshot_ref:
         return None
-    return RepoSnapshotStore(get_settings().chroma_index_dir).load(
+    digest = RepoSnapshotStore(get_settings().chroma_index_dir).load(
         task_id, record.snapshot_ref
     )
+    try:
+        return RepoSnapshotHandle(
+            snapshot_ref=record.snapshot_ref,
+            utf8_bytes=snapshot_utf8_bytes(digest),
+            file_count=len(digest.content),
+        )
+    finally:
+        del digest
 
 
-def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ctx) -> None:
+def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ctx) -> str:
     from ...storage.repo_ingest_repository import RepoIngestRepository
     from ...storage.repo_snapshot_store import RepoSnapshotStore
     from ...services.repo_ingest_service import default_input_config
@@ -88,8 +97,8 @@ def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ct
         repo_url,
         default_input_config(get_settings()),
     )
-    if _stage_status(record, "snapshot") == "completed":
-        return
+    if _stage_status(record, "snapshot") == "completed" and record.snapshot_ref:
+        return record.snapshot_ref
     owner = ctx.owner_id or "owner"
     attempt = record.attempt_id or owner
     ref = RepoSnapshotStore(base).save(task_id, digest)
@@ -102,6 +111,7 @@ def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ct
         claimed.revision_counter,
         {"snapshot_ref": ref, "output_hash": ref},
     )
+    return ref
 
 
 def _card_output_saved(task_id: str, plan_version: int, repo_url: str) -> bool:
@@ -230,10 +240,12 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
     import json
 
     from ...models.repo_ingest import RepoIdentity
+    from ...services.repo_ingest_control import ExecutionGuard
+    from ...services.repo_ingest_service import default_input_config
     from ...storage.repo_chunking import iter_chunks
     from ...storage.repo_ingest_repository import RepoIngestRepository
     from ...storage.repo_snapshot_store import RepoSnapshotStore
-    from ...services.repo_ingest_service import default_input_config
+    from ...storage.vector_store import RepoVectorError
 
     base = get_settings().chroma_index_dir
     repo = RepoIngestRepository(db.get_engine(), snapshot_base=base)
@@ -243,7 +255,9 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
         repo_url,
         default_input_config(get_settings()),
     )
-    owner = ctx.owner_id or "owner"
+    owner = getattr(ctx, "owner_id", None)
+    if not isinstance(owner, str) or not owner:
+        raise RepoVectorError("INGEST_EXECUTION_LOST")
     attempt = record.attempt_id or owner
     digest_hash = hashlib.sha256(
         json.dumps(digest.content, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -262,7 +276,10 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
         )
     identity = RepoIdentity(task_id, plan_version, repo_url, digest_hash, None)
     chunks = iter_chunks(identity, index_content)
-    return await vector_store.build_candidate(record.id, identity, chunks, attempt)
+    guard = ExecutionGuard(task_id, plan_version, owner, attempt)
+    return await vector_store.build_candidate(
+        record.id, identity, chunks, attempt, guard=guard
+    )
 
 
 async def _publish_v2_card(
@@ -410,64 +427,125 @@ async def repo_ingest(state: MOState) -> MOState:
 
     expansion_state = {"approved": False}
     prepared_for: dict[str, tuple] = {}
+    open_digest: dict[str, object] = {}
+
+    def _load_digest(repo_url: str, handle: object):
+        from ...services.repo_ingest_control import RepoSnapshotHandle
+        from ...storage.repo_snapshot_store import RepoSnapshotStore
+
+        if plan_version is not None:
+            if not isinstance(handle, RepoSnapshotHandle):
+                raise RuntimeError("REPO_STAGE_FAILED")
+            return RepoSnapshotStore(get_settings().chroma_index_dir).load(
+                task_id, handle.snapshot_ref
+            )
+        cached = open_digest.get(repo_url)
+        if cached is None:
+            raise RuntimeError("REPO_STAGE_FAILED")
+        return cached
 
     async def _clone(_position: int, repo_url: str):
+        from ...services.repo_ingest_control import RepoSnapshotHandle, snapshot_utf8_bytes
+
         if plan_version is not None:
-            loaded = _load_completed_snapshot(task_id, plan_version, repo_url)
-            if loaded is not None:
+            existing = _completed_handle(task_id, plan_version, repo_url)
+            if existing is not None:
                 _pause_for_window(ctx, "after_snapshot")
-                return loaded
+                return existing
         with measure_stage("ingest"):
             digest = await _ingest_repo(ctx, task_id, repo_url)
         if plan_version is not None:
-            _persist_snapshot(task_id, plan_version, repo_url, digest, ctx)
+            ref = _persist_snapshot(task_id, plan_version, repo_url, digest, ctx)
+            handle = RepoSnapshotHandle(
+                snapshot_ref=ref,
+                utf8_bytes=snapshot_utf8_bytes(digest),
+                file_count=len(digest.content),
+            )
+            del digest
             _pause_for_window(ctx, "after_snapshot")
-        return digest
+            return handle
+        import hashlib
+
+        from ...storage.repo_snapshot_store import _canonical_bytes
+
+        raw = _canonical_bytes(digest)
+        handle = RepoSnapshotHandle(
+            snapshot_ref=hashlib.sha256(raw).hexdigest(),
+            utf8_bytes=len(raw),
+            file_count=len(digest.content),
+        )
+        open_digest[repo_url] = digest
+        return handle
 
     held: dict[str, object] = {}
 
-    async def _embed(position: int, repo_url: str, digest):
-        held[repo_url] = digest
+    async def _embed(position: int, repo_url: str, handle):
+        held[repo_url] = handle
         await publish_node_event(
             ctx,
             NODE_ID,
             NodeStatus.RUNNING,
             logs=[safe_progress(position + 1, repo_count, "ingest", 1, 1)],
         )
-        return digest
+        return handle
 
-    async def _write(position: int, repo_url: str, digest):
-        if plan_version is not None:
-            index_content = _content_for_index(
-                digest,
-                state.get("goal", ""),
-                expansion_approved=expansion_state["approved"],
+    async def _write(position: int, repo_url: str, handle):
+        digest = _load_digest(repo_url, handle)
+        try:
+            if plan_version is not None:
+                index_content = _content_for_index(
+                    digest,
+                    state.get("goal", ""),
+                    expansion_approved=expansion_state["approved"],
+                )
+                candidate = await _build_v2_candidate(
+                    task_id,
+                    plan_version,
+                    repo_url,
+                    digest,
+                    vector_store,
+                    ctx,
+                    index_content,
+                )
+                _pause_for_window(ctx, "during_index")
+                await publish_node_event(
+                    ctx,
+                    NODE_ID,
+                    NodeStatus.RUNNING,
+                    logs=[
+                        safe_progress(
+                            position + 1,
+                            repo_count,
+                            "index",
+                            candidate.actual_count,
+                            candidate.expected_count,
+                        )
+                    ],
+                )
+                return candidate
+            n_chunks = await vector_store.add_chunks(
+                digest.content, source_uri=digest.source_uri
             )
-            candidate = await _build_v2_candidate(
-                task_id, plan_version, repo_url, digest, vector_store, ctx, index_content
-            )
-            _pause_for_window(ctx, "during_index")
             await publish_node_event(
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
-                logs=[safe_progress(position + 1, repo_count, "index", candidate.actual_count, candidate.expected_count)],
+                logs=[safe_progress(position + 1, repo_count, "index", n_chunks, n_chunks)],
             )
-            return candidate
-        n_chunks = await vector_store.add_chunks(
-            digest.content, source_uri=digest.source_uri
-        )
-        await publish_node_event(
-            ctx,
-            NODE_ID,
-            NodeStatus.RUNNING,
-            logs=[safe_progress(position + 1, repo_count, "index", n_chunks, n_chunks)],
-        )
-        return digest
+            return handle
+        finally:
+            if plan_version is not None:
+                digest = None
 
     async def _card(position: int, repo_url: str, prepared) -> RepoOutcome:
-        prepared_for[repo_url] = (held.get(repo_url), prepared)
+        from ...services.repo_ingest_control import RepoSnapshotHandle
+
+        handle = held.get(repo_url)
+        if plan_version is not None and isinstance(handle, RepoSnapshotHandle):
+            prepared_for[repo_url] = (handle, prepared)
+        digest = None
         try:
+            digest = _load_digest(repo_url, handle)
             if plan_version is not None:
                 window = getattr(ctx, "ingest_fail_window", None)
                 failpoint = None
@@ -479,7 +557,7 @@ async def repo_ingest(state: MOState) -> MOState:
                     task_id,
                     plan_version,
                     repo_url,
-                    held[repo_url],
+                    digest,
                     prepared,
                     ctx,
                     failpoint=failpoint,
@@ -491,7 +569,7 @@ async def repo_ingest(state: MOState) -> MOState:
                             task_id,
                             plan_version,
                             repo_url,
-                            held[repo_url],
+                            digest,
                             prepared,
                             ctx,
                         )
@@ -501,7 +579,7 @@ async def repo_ingest(state: MOState) -> MOState:
                 with measure_stage("card"):
                     card = await build_repo_card(
                         task_id,
-                        prepared,
+                        digest,
                         ctx.model_gateway,
                         ctx.evidence_service,
                     )
@@ -530,29 +608,42 @@ async def repo_ingest(state: MOState) -> MOState:
                 logs=["repo ingest failed"],
             )
             return RepoOutcome(position, repo_url, safe_error_code="REPO_STAGE_FAILED")
+        finally:
+            open_digest.pop(repo_url, None)
+            digest = None
 
     async def _retry_approved_card(repo_url: str):
+        from ...services.repo_ingest_control import RepoSnapshotHandle
         from ...services.repo_ingest_service import RepoIngestService, default_input_config
+        from ...storage.repo_snapshot_store import RepoSnapshotStore
 
-        digest, candidate = prepared_for[repo_url]
-        service = RepoIngestService(
-            db.get_engine(),
-            gateway=ctx.model_gateway,
-            vector_store=ctx.vector_store_factory(task_id),
-            owner_id=ctx.owner_id or "owner",
-            task_id=task_id,
-            plan_version=plan_version,
-            source_uri=repo_url,
-            digest=digest,
-            candidate=candidate,
-            config=default_input_config(get_settings()),
-            goal="",
+        handle, candidate = prepared_for[repo_url]
+        if not isinstance(handle, RepoSnapshotHandle):
+            raise RepoIngestNeedsReview("SNAPSHOT_INVALID", repo_url)
+        digest = RepoSnapshotStore(get_settings().chroma_index_dir).load(
+            task_id, handle.snapshot_ref
         )
-        service.approve_card_retry()
-        card = await service.run_serial_card()
-        if card is None:
-            raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
-        return card
+        try:
+            service = RepoIngestService(
+                db.get_engine(),
+                gateway=ctx.model_gateway,
+                vector_store=ctx.vector_store_factory(task_id),
+                owner_id=ctx.owner_id or "owner",
+                task_id=task_id,
+                plan_version=plan_version,
+                source_uri=repo_url,
+                digest=digest,
+                candidate=candidate,
+                config=default_input_config(get_settings()),
+                goal="",
+            )
+            service.approve_card_retry()
+            card = await service.run_serial_card()
+            if card is None:
+                raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
+            return card
+        finally:
+            digest = None
 
     def _stored_evidence() -> list[dict]:
         return [
@@ -623,7 +714,9 @@ async def repo_ingest(state: MOState) -> MOState:
         )
         try:
             batch = await pipeline.run(remaining)
+            open_digest.clear()
         except IndexExpansionApprovalRequired:
+            open_digest.clear()
             decision = _ask_review("INDEX_EXPANSION_APPROVAL_REQUIRED")
             if not decision.get("approved"):
                 errors.append({"node": NODE_ID, "msg": "index expansion rejected"})

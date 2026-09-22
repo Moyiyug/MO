@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 
 import pytest
 
+from mo_api.services.repo_ingest_control import RepoSnapshotHandle
 from mo_api.services.repo_ingest_pipeline import PipelineHooks, RepoIngestPipeline, RepoOutcome
+
+
+def _handle_for(url: str, size: int = 1) -> RepoSnapshotHandle:
+    return RepoSnapshotHandle(
+        snapshot_ref=hashlib.sha256(url.encode("utf-8")).hexdigest(),
+        utf8_bytes=size,
+        file_count=1,
+    )
 
 
 def _hooks(**overrides):
     async def clone(_position: int, url: str):
-        return url
+        return _handle_for(url)
 
     async def embed(_position: int, url: str, payload):
         return payload
@@ -22,7 +32,7 @@ def _hooks(**overrides):
     async def card(_position: int, url: str, payload):
         return RepoOutcome(0, url, card={"repo_url": url})
 
-    base = dict(clone=clone, embed=embed, write=write, card=card, byte_size=lambda _payload: 1)
+    base = dict(clone=clone, embed=embed, write=write, card=card)
     base.update(overrides)
     return PipelineHooks(**base)
 
@@ -37,7 +47,7 @@ async def test_channels_overlap_without_breaking_single_lanes():
         if url.endswith("/b"):
             await a_embedding.wait()
             saw_clone_during_embed["ok"] = True
-        return url
+        return _handle_for(url)
 
     async def embed(_position: int, url: str, payload):
         if url.endswith("/a"):
@@ -83,7 +93,7 @@ async def test_needs_review_does_not_start_the_next_repo():
 
     async def clone(_position: int, url: str):
         cloned.append(url)
-        return url
+        return _handle_for(url)
 
     async def card(position: int, url: str, payload):
         if url.endswith("/a"):
@@ -107,11 +117,12 @@ async def test_needs_review_does_not_start_the_next_repo():
 
 @pytest.mark.asyncio
 async def test_oversized_digest_holds_the_buffer_alone():
+    async def clone(_position: int, url: str):
+        size = 2_000_000 if url.endswith("/big") else 100
+        return _handle_for(url, size)
+
     pipeline = RepoIngestPipeline(
-        _hooks(
-            estimate=lambda url: 2_000_000 if url.endswith("/big") else 100,
-            byte_size=lambda payload: 2_000_000 if str(payload).endswith("/big") else 100,
-        ),
+        _hooks(clone=clone),
         max_inflight=2,
         max_buffer_bytes=1_048_576,
     )

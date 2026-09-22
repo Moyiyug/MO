@@ -37,7 +37,8 @@ from .repo_embedding_cache import (
 
 logger = logging.getLogger(__name__)
 
-_WRITE_BATCH_CAP = 5000
+_WRITE_BATCH_CAP = 512
+COMPUTE_BATCH = 32
 
 
 def _chunk_text(
@@ -63,9 +64,18 @@ class CandidateIndex:
 
 def chroma_write_batch_size(client: Any) -> int:
     limit = int(client.get_max_batch_size())
-    if limit <= 0:
+    if limit < 1:
         raise RepoVectorError("CHROMA_BATCH_SIZE_UNSUPPORTED")
     return min(_WRITE_BATCH_CAP, limit)
+
+
+def _checkpoint_guard(guard: Any) -> None:
+    if guard is None:
+        raise RepoVectorError("INGEST_EXECUTION_LOST")
+    checkpoint = getattr(guard, "checkpoint", None)
+    if not callable(checkpoint):
+        raise RepoVectorError("INGEST_EXECUTION_LOST")
+    checkpoint()
 
 
 def _manifest_piece(
@@ -273,12 +283,6 @@ class TaskVectorStore:
             ).first()
         return found is not None
 
-    def _rights_ok(self) -> bool:
-        check = getattr(self, "execution_check", None)
-        if check is None:
-            return True
-        return bool(check())
-
     def _reserve_compute(self, count: int) -> None:
         if count <= 0:
             return
@@ -419,16 +423,70 @@ class TaskVectorStore:
             raise RepoVectorError("CANDIDATE_VERIFY_FAILED")
         return actual
 
+    def _embed_compute_group(
+        self,
+        group: list[RepoChunk],
+        *,
+        embedder: Any,
+        parts: EmbeddingIdentity,
+        canonical: str,
+        seen: set[str],
+        cache: RepoEmbeddingCache,
+    ) -> list[list[float]]:
+        for chunk in group:
+            if chunk.source_uri != canonical:
+                raise RepoVectorError("CANDIDATE_SOURCE_MISMATCH")
+            if chunk.id in seen:
+                raise RepoVectorError("CANDIDATE_DUPLICATE_ID")
+        self.embedding_stats.requested += len(group)
+        keys = [
+            make_cache_key(
+                content_hash=chunk.content_hash,
+                model_weights_hash=parts.model_weights_hash,
+                tokenizer_hash=parts.tokenizer_hash,
+                preprocess_version=parts.preprocess_version,
+                dimension=parts.dimension,
+                normalization=parts.normalization,
+            )
+            for chunk in group
+        ]
+        found = cache.get_many(keys)
+        self.embedding_stats.hit += sum(1 for key in keys if key in found)
+        vectors: list[list[float] | None] = [found.get(key) for key in keys]
+        missing = [index for index, key in enumerate(keys) if key not in found]
+        if missing:
+            self._reserve_compute(len(missing))
+            with measure_stage("embed"):
+                computed = _compute_in_thread(
+                    embedder, [group[index].document for index in missing]
+                )
+            if len(computed) != len(missing):
+                raise EmbeddingVectorInvalid()
+            self.embedding_stats.computed += len(missing)
+            entries: list[tuple[str, list[float]]] = []
+            for index, vector in zip(missing, computed, strict=True):
+                vectors[index] = vector
+                entries.append((keys[index], vector))
+            self.embedding_stats.stored += cache.put_many(entries)
+        if any(vector is None for vector in vectors):
+            raise EmbeddingVectorInvalid()
+        ready: list[list[float]] = []
+        for vector in vectors:
+            if vector is None:
+                raise EmbeddingVectorInvalid()
+            ready.append(vector)
+        return ready
+
     def _build_candidate(
         self,
         record_id: str,
         identity: RepoIdentity,
         chunks: Iterable[RepoChunk],
         attempt_id: str,
+        guard: Any = None,
     ) -> CandidateIndex:
         self.embedding_stats = EmbeddingCacheStats()
-        if not self._rights_ok():
-            raise RepoVectorError("INGEST_EXECUTION_LOST")
+        _checkpoint_guard(guard)
         embedder = self._embedder()
         parts: EmbeddingIdentity = embedder.fingerprint_parts
         fingerprint = str(embedder.fingerprint)
@@ -454,78 +512,47 @@ class TaskVectorStore:
             manifest = bytes(32)
             expected = 0
             cache = self._cache_for(parts.dimension)
-            for batch in _batches(chunks, batch_size):
-                for chunk in batch:
-                    if chunk.source_uri != canonical:
-                        raise RepoVectorError("CANDIDATE_SOURCE_MISMATCH")
-                    if chunk.id in seen:
-                        raise RepoVectorError("CANDIDATE_DUPLICATE_ID")
-                self.embedding_stats.requested += len(batch)
-                keys = [
-                    make_cache_key(
-                        content_hash=chunk.content_hash,
-                        model_weights_hash=parts.model_weights_hash,
-                        tokenizer_hash=parts.tokenizer_hash,
-                        preprocess_version=parts.preprocess_version,
-                        dimension=parts.dimension,
-                        normalization=parts.normalization,
-                    )
-                    for chunk in batch
-                ]
-                found = cache.get_many(keys)
-                self.embedding_stats.hit += sum(1 for key in keys if key in found)
-                vectors: list[list[float] | None] = [found.get(key) for key in keys]
-                missing = [index for index, key in enumerate(keys) if key not in found]
-                if missing:
-                    self._reserve_compute(len(missing))
-                    if not self._rights_ok():
-                        raise RepoVectorError("INGEST_EXECUTION_LOST")
-                    with measure_stage("embed"):
-                        computed = _compute_in_thread(
-                            embedder, [batch[index].document for index in missing]
-                        )
-                    if len(computed) != len(missing):
-                        raise EmbeddingVectorInvalid()
-                    self.embedding_stats.computed += len(missing)
-                    entries: list[tuple[str, list[float]]] = []
-                    for index, vector in zip(missing, computed, strict=True):
-                        vectors[index] = vector
-                        entries.append((keys[index], vector))
-                    if not self._rights_ok():
-                        raise RepoVectorError("INGEST_EXECUTION_LOST")
-                    self.embedding_stats.stored += cache.put_many(entries)
-                if any(vector is None for vector in vectors):
-                    raise EmbeddingVectorInvalid()
-                if not self._rights_ok():
-                    raise RepoVectorError("INGEST_EXECUTION_LOST")
+            for write_batch in _batches(chunks, batch_size):
                 ids: list[str] = []
                 documents: list[str] = []
                 metadatas: list[dict[str, Any]] = []
                 embeddings: list[list[float]] = []
-                for chunk, vector in zip(batch, vectors, strict=True):
-                    ids.append(chunk.id)
-                    documents.append(chunk.document)
-                    embeddings.append(vector)  # type: ignore[arg-type]
-                    metadatas.append(
-                        {
-                            "locator": chunk.locator,
-                            "source_uri": chunk.source_uri,
-                            "ordinal": int(chunk.ordinal),
-                            "content_hash": chunk.content_hash,
-                        }
+                for group in _batches(write_batch, COMPUTE_BATCH):
+                    _checkpoint_guard(guard)
+                    vectors = self._embed_compute_group(
+                        group,
+                        embedder=embedder,
+                        parts=parts,
+                        canonical=canonical,
+                        seen=seen,
+                        cache=cache,
                     )
-                    seen.add(chunk.id)
-                    expected += 1
-                    manifest = _xor(
-                        manifest,
-                        _manifest_piece(
-                            chunk_id=chunk.id,
-                            source_uri=chunk.source_uri,
-                            locator=chunk.locator,
-                            ordinal=chunk.ordinal,
-                            content_hash=chunk.content_hash,
-                        ),
-                    )
+                    _checkpoint_guard(guard)
+                    for chunk, vector in zip(group, vectors, strict=True):
+                        ids.append(chunk.id)
+                        documents.append(chunk.document)
+                        embeddings.append(vector)
+                        metadatas.append(
+                            {
+                                "locator": chunk.locator,
+                                "source_uri": chunk.source_uri,
+                                "ordinal": int(chunk.ordinal),
+                                "content_hash": chunk.content_hash,
+                            }
+                        )
+                        seen.add(chunk.id)
+                        expected += 1
+                        manifest = _xor(
+                            manifest,
+                            _manifest_piece(
+                                chunk_id=chunk.id,
+                                source_uri=chunk.source_uri,
+                                locator=chunk.locator,
+                                ordinal=chunk.ordinal,
+                                content_hash=chunk.content_hash,
+                            ),
+                        )
+                _checkpoint_guard(guard)
                 with measure_stage("index"):
                     collection.add(
                         ids=ids,
@@ -559,9 +586,15 @@ class TaskVectorStore:
         identity: RepoIdentity,
         chunks: Iterable[RepoChunk],
         attempt_id: str,
+        guard: Any = None,
     ) -> CandidateIndex:
         return await asyncio.to_thread(
-            self._build_candidate, record_id, identity, chunks, attempt_id
+            self._build_candidate,
+            record_id,
+            identity,
+            chunks,
+            attempt_id,
+            guard,
         )
 
     def _query_repo(self, source_uri: str, text: str, n: int) -> list[RepoHit]:
@@ -645,14 +678,13 @@ class TaskVectorStore:
                         metadatas.append({"locator": path, "source_uri": source_uri})
                         count += 1
             if ids:
-                # ChromaDB Rust 后端单批上限 5461；大仓库分批写入
-                _BATCH = 5000
+                batch_size = chroma_write_batch_size(self._client)
                 with measure_stage("index"):
-                    for start in range(0, len(ids), _BATCH):
+                    for start in range(0, len(ids), batch_size):
                         collection.add(
-                            ids=ids[start : start + _BATCH],
-                            documents=documents[start : start + _BATCH],
-                            metadatas=metadatas[start : start + _BATCH],
+                            ids=ids[start : start + batch_size],
+                            documents=documents[start : start + batch_size],
+                            metadatas=metadatas[start : start + batch_size],
                         )
             return count
 

@@ -10,6 +10,7 @@ from typing import Any
 from langgraph.errors import GraphInterrupt
 
 from .repo_index_policy import IndexExpansionApprovalRequired
+from .repo_ingest_control import RepoSnapshotHandle, ResidentBudget
 
 CLONE_WORKERS = 1
 EMBED_WORKERS = 1
@@ -33,8 +34,16 @@ class PipelineHooks:
     embed: Callable[[int, str, Any], Awaitable[Any]]
     write: Callable[[int, str, Any], Awaitable[Any]]
     card: Callable[[int, str, Any], Awaitable[RepoOutcome]]
-    byte_size: Callable[[Any], int] = lambda _payload: 1
-    estimate: Callable[[str], int] = lambda _url: 1
+
+
+class _StageSkipped(Exception):
+    """The stage semaphore was acquired after the pipeline had stopped."""
+
+
+def _admission_stop(exc: BaseException) -> bool:
+    if isinstance(exc, IndexExpansionApprovalRequired):
+        return True
+    return bool(getattr(exc, "needs_review", False))
 
 
 class RepoIngestPipeline:
@@ -61,10 +70,12 @@ class RepoIngestPipeline:
         self.active = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
         self.waiting = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
         self.max_seen = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
-        self._reserved = 0
-        self.max_reserved = 0
-        self._budget = asyncio.Condition()
+        self.budget = ResidentBudget(max_buffer_bytes)
         self._stopped = False
+
+    @property
+    def max_reserved(self) -> int:
+        return self.budget.max_reserved
 
     def stop(self) -> None:
         self._stopped = True
@@ -76,40 +87,51 @@ class RepoIngestPipeline:
         write = asyncio.Semaphore(INDEX_WRITERS)
         card = asyncio.Semaphore(self.card_concurrency)
 
-        async def _stopped_outcome(position: int, repo_url: str) -> RepoOutcome:
+        def _stopped_outcome(position: int, repo_url: str) -> RepoOutcome:
             return RepoOutcome(
                 position, repo_url, safe_error_code="PIPELINE_STOPPED", needs_review=False
             )
 
         async def _one(position: int, repo_url: str) -> RepoOutcome:
             outcome = RepoOutcome(position, repo_url)
+            owner = f"{position}:{repo_url}"
+            held_ticket = False
             async with inflight:
                 await self._enter("inflight")
-                if self._stopped:
-                    await self._leave("inflight")
-                    return await _stopped_outcome(position, repo_url)
-                reserved = 0
                 try:
-                    estimate = max(1, int(self.hooks.estimate(repo_url)))
-                    await self._reserve(estimate)
-                    reserved = estimate
+                    if self._stopped:
+                        return _stopped_outcome(position, repo_url)
                     async with self._hold(clone, "clone"):
+                        if self._stopped:
+                            raise _StageSkipped()
                         cloned = await self.hooks.clone(position, repo_url)
-                    actual = max(1, int(self.hooks.byte_size(cloned)))
-                    if actual > reserved:
-                        await self._reserve(actual - reserved)
-                        reserved = actual
+                    if self._stopped:
+                        raise _StageSkipped()
+                    if not isinstance(cloned, RepoSnapshotHandle):
+                        raise TypeError("clone hook must return RepoSnapshotHandle")
+                    await self.budget.reserve(owner, cloned.utf8_bytes)
+                    held_ticket = True
                     async with self._hold(embed, "embed"):
+                        if self._stopped:
+                            raise _StageSkipped()
                         embedded = await self.hooks.embed(position, repo_url, cloned)
                     async with self._hold(write, "write"):
+                        if self._stopped:
+                            raise _StageSkipped()
                         written = await self.hooks.write(position, repo_url, embedded)
                     async with self._hold(card, "card"):
+                        if self._stopped:
+                            raise _StageSkipped()
                         produced = await self.hooks.card(position, repo_url, written)
+                        if produced.needs_review:
+                            self._stopped = True
                     outcome.card = produced.card
                     outcome.evidence_ids = list(produced.evidence_ids)
                     outcome.safe_error_code = produced.safe_error_code
                     outcome.needs_review = produced.needs_review
                     outcome.payload = produced.payload
+                except _StageSkipped:
+                    return _stopped_outcome(position, repo_url)
                 except GraphInterrupt:
                     raise
                 except IndexExpansionApprovalRequired:
@@ -123,8 +145,9 @@ class RepoIngestPipeline:
                     if outcome.needs_review:
                         self._stopped = True
                 finally:
-                    if reserved:
-                        await self._release(reserved)
+                    if held_ticket:
+                        await self.budget.release(owner)
+                        held_ticket = False
                     await self._leave("inflight")
             return outcome
 
@@ -142,33 +165,36 @@ class RepoIngestPipeline:
             raise
         return sorted(done, key=lambda item: item.input_position)
 
-    async def _reserve(self, size: int) -> None:
-        async with self._budget:
-            while self._reserved and (
-                size > self.max_buffer_bytes or self._reserved + size > self.max_buffer_bytes
-            ):
-                await self._budget.wait()
-            self._reserved += size
-            self.max_reserved = max(self.max_reserved, self._reserved)
-
-    async def _release(self, size: int) -> None:
-        async with self._budget:
-            self._reserved = max(0, self._reserved - size)
-            self._budget.notify_all()
-
     def _hold(self, sem: asyncio.Semaphore, name: str):
         pipeline = self
 
         class _Hold:
-            async def __aenter__(self):
-                pipeline.waiting[name] += 1
-                await sem.acquire()
-                pipeline.waiting[name] -= 1
-                await pipeline._enter(name)
-                return self
+            def __init__(self) -> None:
+                self.entered = False
 
-            async def __aexit__(self, exc_type, exc, tb):
-                await pipeline._leave(name)
+            async def __aenter__(self) -> _Hold:
+                pipeline.waiting[name] += 1
+                try:
+                    await sem.acquire()
+                finally:
+                    pipeline.waiting[name] -= 1
+                try:
+                    pipeline.active[name] += 1
+                    pipeline.max_seen[name] = max(
+                        pipeline.max_seen[name], pipeline.active[name]
+                    )
+                    self.entered = True
+                    return self
+                except BaseException:
+                    sem.release()
+                    raise
+
+            async def __aexit__(self, exc_type, exc, tb) -> bool:
+                if exc is not None and _admission_stop(exc):
+                    pipeline._stopped = True
+                if self.entered:
+                    pipeline.active[name] -= 1
+                    self.entered = False
                 sem.release()
                 return False
 

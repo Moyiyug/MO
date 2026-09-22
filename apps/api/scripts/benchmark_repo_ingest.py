@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import platform
@@ -25,6 +26,7 @@ if str(_API_ROOT) not in sys.path:
     sys.path.insert(0, str(_API_ROOT))
 
 from mo_api.services.repo_index_policy import select_index_content  # noqa: E402
+from mo_api.services.repo_ingest_control import RepoSnapshotHandle  # noqa: E402
 from mo_api.services.repo_ingest_metrics import (  # noqa: E402
     EMBEDDING_MODEL_CACHE_MISSING,
     NETWORK_ATTEMPT,
@@ -154,14 +156,23 @@ async def _run_pipeline_once(digest, persist_dir: Path, variant: str):
 
     async def clone(_position: int, _url: str):
         with measure_stage("ingest"):
-            return dict(content)
+            raw = json.dumps(
+                sorted(content),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            return RepoSnapshotHandle(
+                snapshot_ref=hashlib.sha256(raw).hexdigest(),
+                utf8_bytes=max(1, len(raw)),
+                file_count=len(content),
+            )
 
     async def embed(_position: int, _url: str, payload):
         return payload
 
-    async def write(_position: int, _url: str, payload):
-        await _index_content(store, digest, payload)
-        return payload
+    async def write(_position: int, _url: str, _payload):
+        await _index_content(store, digest, content)
+        return content
 
     async def card(_position: int, url: str, _payload):
         with measure_stage("card"):

@@ -48,6 +48,13 @@ class SyntheticDigest:
     kind_counts: dict[str, int]
 
 
+class AllowExecutionGuard:
+    """Test double whose checkpoint always succeeds."""
+
+    def checkpoint(self) -> None:
+        return None
+
+
 class DeterministicFakeEmbeddingFunction(EmbeddingFunction[Documents]):
     """Fixed 384-d hash embedding for ordinary repo/vector tests. No ONNX."""
 
@@ -583,7 +590,7 @@ class IngestHarness:
             plan_version=self.plan_version,
         )
         self.candidate = await self.store.build_candidate(
-            record.id, identity, chunks, "cardbuild"
+            record.id, identity, chunks, "cardbuild", guard=AllowExecutionGuard()
         )
 
 

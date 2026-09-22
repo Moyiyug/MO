@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -23,7 +24,12 @@ from mo_api.storage.vector_store import (
     _chunk_text,
     chroma_write_batch_size,
 )
-from mo_api.tests.helpers.repo_ingest import DeterministicFakeEmbeddingFunction
+from mo_api.tests.helpers.repo_ingest import (
+    AllowExecutionGuard,
+    DeterministicFakeEmbeddingFunction,
+)
+
+_ALLOW = AllowExecutionGuard()
 
 
 def test_chunk_identity_includes_repo():
@@ -184,7 +190,7 @@ async def test_two_repos_same_readme_stay_distinct(tmp_path: Path, engine) -> No
     )
     clear_recorded_metrics()
     first = await store.build_candidate(
-        "rec-a", left, iter(left_chunks), "../attempt-a"
+        "rec-a", left, iter(left_chunks), "../attempt-a", guard=_ALLOW
     )
     assert isinstance(first, CandidateIndex)
     assert first.expected_count == 1
@@ -206,7 +212,7 @@ async def test_two_repos_same_readme_stay_distinct(tmp_path: Path, engine) -> No
     _assert_safe(pending.value, "REPO_INDEX_NOT_PUBLISHED", tmp_path)
 
     second = await store.build_candidate(
-        "rec-b", right, iter(right_chunks), "attempt-b"
+        "rec-b", right, iter(right_chunks), "attempt-b", guard=_ALLOW
     )
     assert second.collection_name != first.collection_name
     assert second.chunk_manifest_hash != first.chunk_manifest_hash
@@ -246,7 +252,9 @@ async def test_two_repos_same_readme_stay_distinct(tmp_path: Path, engine) -> No
     assert hits_left[0].source_uri != hits_right[0].source_uri
     assert left_chunks[0].id != right_chunks[0].id
     with pytest.raises(RepoVectorError) as blocked:
-        await other_plan.build_candidate("rec-a", left, iter(left_chunks), "../attempt-a")
+        await other_plan.build_candidate(
+            "rec-a", left, iter(left_chunks), "../attempt-a", guard=_ALLOW
+        )
     _assert_safe(blocked.value, "CANDIDATE_ALREADY_PUBLISHED", tmp_path)
     again = await store.query_repo(left.source_uri, "same", 1)
     assert again[0].document == "same"
@@ -258,7 +266,9 @@ async def test_source_mismatch_is_not_indexed(tmp_path: Path) -> None:
     left, _right, _left_chunks, right_chunks = _readme_pair()
     store = TaskVectorStore("task-repos", persist_dir=str(tmp_path / "chroma"))
     with pytest.raises(RepoVectorError) as exc:
-        await store.build_candidate("rec-a", left, iter(right_chunks), "attempt")
+        await store.build_candidate(
+            "rec-a", left, iter(right_chunks), "attempt", guard=_ALLOW
+        )
     _assert_safe(exc.value, "CANDIDATE_SOURCE_MISMATCH", tmp_path)
     published = Path(store.legacy_persist_dir) / "repo_ingest" / "published.json"
     assert not published.exists()
@@ -304,7 +314,7 @@ async def test_build_streams_batches(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(collection_mod.Collection, "add", _add)
     store = TaskVectorStore("task-batch", persist_dir=str(tmp_path / "chroma"))
-    candidate = await store.build_candidate("rec", identity, _gen(), "attempt-s")
+    candidate = await store.build_candidate("rec", identity, _gen(), "attempt-s", guard=_ALLOW)
     assert seen[0] <= 2
     assert seen == [2, 4, 5]
     assert candidate.actual_count == 5
@@ -335,7 +345,7 @@ async def test_third_batch_failure_then_resume_from_cache(
     monkeypatch.setattr(collection_mod.Collection, "add", _flaky)
     store = TaskVectorStore("task-batch", persist_dir=str(tmp_path / "chroma"))
     with pytest.raises(RepoVectorError) as exc:
-        await store.build_candidate("rec", identity, iter(chunks), "attempt-1")
+        await store.build_candidate("rec", identity, iter(chunks), "attempt-1", guard=_ALLOW)
     _assert_safe(exc.value, "CANDIDATE_BATCH_FAILED", tmp_path)
     assert "injected" not in str(exc.value)
     published = Path(store.legacy_persist_dir) / "repo_ingest" / "published.json"
@@ -346,7 +356,7 @@ async def test_third_batch_failure_then_resume_from_cache(
 
     monkeypatch.setattr(collection_mod.Collection, "add", original)
     clear_recorded_metrics()
-    resumed = await store.build_candidate("rec", identity, iter(chunks), "attempt-1")
+    resumed = await store.build_candidate("rec", identity, iter(chunks), "attempt-1", guard=_ALLOW)
     assert resumed.actual_count == 5
     assert resumed.expected_count == 5
     assert store.embedding_stats.requested == 5
@@ -356,7 +366,7 @@ async def test_third_batch_failure_then_resume_from_cache(
     assert "embed" not in [item.stage for item in recorded_metrics()]
     assert "index" in [item.stage for item in recorded_metrics()]
 
-    repeated = await store.build_candidate("rec", identity, iter(chunks), "attempt-2")
+    repeated = await store.build_candidate("rec", identity, iter(chunks), "attempt-2", guard=_ALLOW)
     assert repeated.actual_count == 5
     assert repeated.collection_name != resumed.collection_name
     assert repeated.chunk_manifest_hash == resumed.chunk_manifest_hash
@@ -383,13 +393,13 @@ async def test_fingerprint_change_recomputes_and_new_collection(tmp_path: Path, 
     store = TaskVectorStore(
         "task-fp", persist_dir=str(tmp_path / "chroma"), plan_version=1
     )
-    first = await store.build_candidate("rec", identity, iter(chunks), "attempt-1")
+    first = await store.build_candidate("rec", identity, iter(chunks), "attempt-1", guard=_ALLOW)
     _commit_published(engine, store, identity.source_uri, first)
     store._embedding_function = _FlippedFake()
     with pytest.raises(RepoVectorError) as mismatch:
         await store.query_repo(identity.source_uri, "body-0-unique", 1)
     _assert_safe(mismatch.value, "EMBEDDING_FINGERPRINT_MISMATCH", tmp_path)
-    second = await store.build_candidate("rec", identity, iter(chunks), "attempt-2")
+    second = await store.build_candidate("rec", identity, iter(chunks), "attempt-2", guard=_ALLOW)
     assert second.fingerprint != first.fingerprint
     assert second.collection_name != first.collection_name
     assert store.embedding_stats.requested == 1
@@ -401,7 +411,7 @@ async def test_fingerprint_change_recomputes_and_new_collection(tmp_path: Path, 
     assert hits[0].document == chunks[0].document
     assert hits[0].source_uri == identity.source_uri
     with pytest.raises(RepoVectorError) as republish:
-        await store.build_candidate("rec", identity, iter(chunks), "attempt-2")
+        await store.build_candidate("rec", identity, iter(chunks), "attempt-2", guard=_ALLOW)
     _assert_safe(republish.value, "CANDIDATE_ALREADY_PUBLISHED", tmp_path)
     hits_again = await store.query_repo(identity.source_uri, chunks[0].document, 1)
     assert hits_again[0].document == chunks[0].document
@@ -439,7 +449,7 @@ async def test_legacy_and_candidate_coexist(tmp_path: Path, engine) -> None:
         "task-both", 1, "https://github.com/o/both", "digest-both", None
     )
     chunks = list(iter_chunks(identity, {"README.md": "V2_MARKER"}))
-    candidate = await store.build_candidate("rec", identity, iter(chunks), "attempt-v2")
+    candidate = await store.build_candidate("rec", identity, iter(chunks), "attempt-v2", guard=_ALLOW)
     _commit_published(engine, store, identity.source_uri, candidate)
     legacy_hits = await store.query("LEGACY_MARKER", n=5)
     legacy_docs = {hit["document"] for hit in legacy_hits}
@@ -487,7 +497,7 @@ async def test_query_repo_does_not_write_or_download(
 
     identity = RepoIdentity("task-read", 1, "https://github.com/o/a", "digest-a", None)
     chunks = list(iter_chunks(identity, {"README.md": "same"}))
-    candidate = await store.build_candidate("rec", identity, iter(chunks), "attempt-r")
+    candidate = await store.build_candidate("rec", identity, iter(chunks), "attempt-r", guard=_ALLOW)
     _commit_published(engine, store, identity.source_uri, candidate)
     published = Path(store.legacy_persist_dir) / "repo_ingest" / "published.json"
     assert not published.exists()
@@ -544,8 +554,9 @@ def test_chroma_write_batch_size_contract(tmp_path: Path) -> None:
     limit = client.get_max_batch_size()
     assert isinstance(limit, int)
     assert limit >= 5000
-    assert chroma_write_batch_size(client) == min(5000, limit)
-    assert chroma_write_batch_size(client) <= 5000
+    assert chroma_write_batch_size(client) == min(512, limit)
+    assert chroma_write_batch_size(client) <= 512
+    assert chroma_write_batch_size(client) <= limit
     assert hasattr(client, "get_max_batch_size")
 
 
@@ -555,7 +566,7 @@ async def test_compute_budget_blocks_recompute(tmp_path: Path) -> None:
     store = TaskVectorStore("task-budget", persist_dir=str(tmp_path / "chroma"))
     store.compute_budget = 0
     with pytest.raises(RepoVectorError) as exc:
-        await store.build_candidate("rec", identity, iter(chunks), "attempt-b")
+        await store.build_candidate("rec", identity, iter(chunks), "attempt-b", guard=_ALLOW)
     _assert_safe(exc.value, "EMBEDDING_COMPUTE_BUDGET_EXCEEDED", tmp_path)
     assert store.embedding_stats.requested == 1
     assert store.embedding_stats.hit == 0
@@ -571,7 +582,7 @@ async def test_corrupt_cache_row_recomputed_when_budget_allows(
 ) -> None:
     identity, chunks = _many_chunks(1)
     store = TaskVectorStore("task-corrupt", persist_dir=str(tmp_path / "chroma"))
-    await store.build_candidate("rec", identity, iter(chunks), "attempt-1")
+    await store.build_candidate("rec", identity, iter(chunks), "attempt-1", guard=_ALLOW)
     cache_path = Path(store.legacy_persist_dir) / "repo_ingest" / "embedding_cache.sqlite3"
     import sqlite3
 
@@ -580,7 +591,7 @@ async def test_corrupt_cache_row_recomputed_when_budget_allows(
     store.compute_budget = 0
     caplog.set_level("WARNING")
     with pytest.raises(RepoVectorError) as blocked:
-        await store.build_candidate("rec", identity, iter(chunks), "attempt-2")
+        await store.build_candidate("rec", identity, iter(chunks), "attempt-2", guard=_ALLOW)
     _assert_safe(blocked.value, "EMBEDDING_COMPUTE_BUDGET_EXCEEDED", tmp_path)
     assert "EMBEDDING_CACHE_CORRUPT" in caplog.text
     assert str(tmp_path) not in caplog.text
@@ -588,24 +599,139 @@ async def test_corrupt_cache_row_recomputed_when_budget_allows(
     assert store.embedding_stats.stored == 0
 
     store.compute_budget = None
-    repaired = await store.build_candidate("rec", identity, iter(chunks), "attempt-3")
+    repaired = await store.build_candidate("rec", identity, iter(chunks), "attempt-3", guard=_ALLOW)
     assert repaired.actual_count == 1
     assert store.embedding_stats.hit == 0
     assert store.embedding_stats.computed == 1
     assert store.embedding_stats.stored == 1
-    await store.build_candidate("rec", identity, iter(chunks), "attempt-4")
+    await store.build_candidate("rec", identity, iter(chunks), "attempt-4", guard=_ALLOW)
     assert store.embedding_stats.hit == 1
     assert store.embedding_stats.computed == 0
     assert store.embedding_stats.stored == 0
 
 
 @pytest.mark.asyncio
+async def test_lost_lease_stops_after_the_current_compute_batch(
+    tmp_path: Path, engine
+) -> None:
+    """First real embed_documents may finish; the next compute batch must not start."""
+    import threading
+
+    from sqlmodel import Session
+
+    from mo_api.services.repo_ingest_control import ExecutionGuard
+    from mo_api.storage.repositories import ExecutionLeaseRepository
+    from mo_api.storage.tables import ExecutionLeaseTable, TaskTable
+    from mo_api.tests.helpers.repo_ingest import DeterministicFakeEmbeddingFunction
+
+    identity, chunks = _many_chunks(40)
+    assert len(chunks) > 32
+    task_id = "task-guard-batch"
+    owner = "owner-guard"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="guard batch",
+                repo_urls=[identity.source_uri],
+                paper_urls=[],
+                output_language="zh",
+                permissions={},
+                status="EXECUTING",
+            )
+        )
+        session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, owner, ttl_seconds=120)
+
+    class _BarrierEmbedder:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.lengths: list[int] = []
+            self.started = threading.Event()
+            self.release = threading.Event()
+            self._fake = DeterministicFakeEmbeddingFunction()
+
+        def name(self) -> str:
+            return "mo_barrier_embedder"
+
+        def get_config(self) -> dict[str, int]:
+            return {"dim": 384}
+
+        def __call__(self, texts: list[str]) -> list:
+            self.calls += 1
+            self.lengths.append(len(texts))
+            vectors = self._fake(texts)
+            if self.calls == 1:
+                self.started.set()
+                assert self.release.wait(15)
+            return vectors
+
+    embedder = _BarrierEmbedder()
+    store = TaskVectorStore(
+        task_id,
+        persist_dir=str(tmp_path / "chroma"),
+        embedding_function=embedder,
+        plan_version=1,
+    )
+    guard = ExecutionGuard(task_id, 1, owner, "attempt-g")
+
+    async def _build() -> None:
+        await store.build_candidate(
+            "rec", identity, iter(chunks), "attempt-g", guard=guard
+        )
+
+    build_task = asyncio.create_task(_build())
+    started = await asyncio.to_thread(embedder.started.wait, 15)
+    assert started is True
+    with Session(engine) as session:
+        row = session.get(ExecutionLeaseTable, task_id)
+        assert row is not None
+        row.owner_id = "other-owner"
+        session.add(row)
+        session.commit()
+    embedder.release.set()
+    with pytest.raises(RepoVectorError) as exc:
+        await build_task
+    _assert_safe(exc.value, "INGEST_EXECUTION_LOST", tmp_path)
+    assert embedder.calls == 1
+    assert embedder.lengths == [32]
+    with pytest.raises(RepoVectorError) as pending:
+        await store.query_repo(identity.source_uri, chunks[0].document, 1)
+    _assert_safe(pending.value, "REPO_INDEX_NOT_PUBLISHED", tmp_path)
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    assert RepoIngestRepository(engine).list_by_task(task_id) == []
+
+    with Session(engine) as session:
+        row = session.get(ExecutionLeaseTable, task_id)
+        assert row is not None
+        row.owner_id = owner
+        session.add(row)
+        session.commit()
+    resumed = await store.build_candidate(
+        "rec", identity, iter(chunks), "attempt-g2", guard=guard
+    )
+    assert resumed.actual_count == len(chunks)
+    assert embedder.calls == 2
+    assert embedder.lengths == [32, len(chunks) - 32]
+    assert store.embedding_stats.requested == len(chunks)
+    assert store.embedding_stats.hit == 32
+    assert store.embedding_stats.computed == len(chunks) - 32
+    assert store.embedding_stats.stored == len(chunks) - 32
+
+
+@pytest.mark.asyncio
 async def test_execution_lost_does_not_write(tmp_path: Path) -> None:
     identity, chunks = _many_chunks(1)
+    class _DenyGuard:
+        def checkpoint(self) -> None:
+            raise RepoVectorError("INGEST_EXECUTION_LOST")
+
     store = TaskVectorStore("task-rights", persist_dir=str(tmp_path / "chroma"))
-    store.execution_check = lambda: False
     with pytest.raises(RepoVectorError) as exc:
-        await store.build_candidate("rec", identity, iter(chunks), "attempt-x")
+        await store.build_candidate(
+            "rec", identity, iter(chunks), "attempt-x", guard=_DenyGuard()
+        )
     _assert_safe(exc.value, "INGEST_EXECUTION_LOST", tmp_path)
     assert store.embedding_stats.computed == 0
     assert store.embedding_stats.stored == 0
