@@ -71,6 +71,15 @@ def _parse_score(raw: str) -> tuple[float, str]:
     return max(0.0, min(1.0, score)), rationale
 
 
+def _same_repo(left: object, right: object) -> bool:
+    from ...models.repo_ingest import canonical_source_uri
+
+    try:
+        return canonical_source_uri(str(left)) == canonical_source_uri(str(right))
+    except ValueError:
+        return str(left) == str(right)
+
+
 def _card_context(card: RepoCard, code_insights: list[dict]) -> str:
     lines = [
         f"repo: {card.repo_url}",
@@ -85,7 +94,7 @@ def _card_context(card: RepoCard, code_insights: list[dict]) -> str:
         f"summary: {card.summary[:400]}",
     ]
     for ins in code_insights:
-        if ins.get("repo_url") == card.repo_url:
+        if _same_repo(ins.get("repo_url"), card.repo_url):
             lines.append(f"insight: {ins}")
     return "\n".join(lines)
 

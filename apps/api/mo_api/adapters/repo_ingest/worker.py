@@ -69,8 +69,12 @@ def parse_request(payload: dict) -> dict:
     if candidate.parent != resolved or not candidate.is_relative_to(resolved):
         raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
     max_bytes = payload.get("max_bytes")
-    if type(max_bytes) is not int or max_bytes < 1 or max_bytes > 100_000_000:
-        raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
+    from .worker_contract import IngestLimitError, validate_max_content_bytes
+
+    try:
+        max_bytes = validate_max_content_bytes(max_bytes)
+    except IngestLimitError:
+        raise RepoIngestWorkerError("WORKER_BAD_REQUEST") from None
     patterns: dict[str, list[str]] = {}
     for key in ("include_patterns", "exclude_patterns"):
         values = payload.get(key)

@@ -41,6 +41,20 @@ class PreflightService:
                 )
         return errors
 
+    def check_ingest_content_limit(self) -> str | None:
+        """Safe code when the content-byte limit is outside the shared contract."""
+        from ..adapters.repo_ingest.worker_contract import (
+            IngestLimitError,
+            validate_max_content_bytes,
+        )
+        from ..config import get_settings
+
+        try:
+            validate_max_content_bytes(get_settings().repo_ingest_max_bytes)
+        except IngestLimitError:
+            return "INGEST_LIMIT_INVALID"
+        return None
+
     def check_local_repo_embedding_cache(self) -> str | None:
         """Return a safe code when the local ONNX cache is absent. Never downloads."""
         from .repo_ingest_metrics import onnx_minilm_cache_present

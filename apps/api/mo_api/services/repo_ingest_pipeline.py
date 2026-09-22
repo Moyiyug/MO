@@ -116,8 +116,9 @@ class RepoIngestPipeline:
                     self._stopped = True
                     raise
                 except Exception as exc:
-                    code = getattr(exc, "code", None)
-                    outcome.safe_error_code = code if isinstance(code, str) else "REPO_STAGE_FAILED"
+                    from ..adapters.repo_ingest.worker_contract import public_error_code
+
+                    outcome.safe_error_code = public_error_code(exc)
                     outcome.needs_review = bool(getattr(exc, "needs_review", False))
                     if outcome.needs_review:
                         self._stopped = True

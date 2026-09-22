@@ -146,8 +146,12 @@ def _validate_settings(settings: object) -> dict:
     if not isinstance(settings, dict) or set(settings) != _SNAPSHOT_KEYS:
         raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
     max_bytes = settings["max_bytes"]
-    if type(max_bytes) is not int or max_bytes < 1 or max_bytes > 100_000_000:
-        raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
+    from .worker_contract import IngestLimitError, validate_max_content_bytes
+
+    try:
+        max_bytes = validate_max_content_bytes(max_bytes)
+    except IngestLimitError:
+        raise RepoIngestWorkerError("WORKER_BAD_REQUEST") from None
     return {
         "max_bytes": max_bytes,
         "include_patterns": _pattern_list(settings["include_patterns"]),
@@ -433,7 +437,9 @@ class RepoIngestWorkerClient:
             raw = candidate.read_bytes()
         except OSError:
             raise RepoIngestWorkerError("WORKER_RESULT_INVALID") from None
-        if len(raw) > max_bytes + 2_097_152 or len(raw) > 100_000_000:
+        from .worker_contract import MAX_CONTENT_BYTES
+
+        if len(raw) > max_bytes + 2_097_152 or len(raw) > MAX_CONTENT_BYTES + 2_097_152:
             raise RepoIngestWorkerError("WORKER_RESULT_INVALID")
         if hashlib.sha256(raw).hexdigest() != content_hash:
             raise RepoIngestWorkerError("WORKER_RESULT_INVALID")

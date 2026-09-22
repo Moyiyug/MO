@@ -60,7 +60,9 @@ class Settings(BaseSettings):
     repo_discovery_min_stars: int = Field(default=200, ge=0)
 
     # RepoIngest（gitingest）
-    repo_ingest_max_bytes: int = 50_000_000
+    repo_ingest_max_bytes: int = Field(
+        default=50_000_000, ge=1, le=200_000_000
+    )
     repo_ingest_exclude_patterns: str = (
         ".git,.env,node_modules,venv,__pycache__,*.pyc,*.bin,*.png,*.jpg"
     )

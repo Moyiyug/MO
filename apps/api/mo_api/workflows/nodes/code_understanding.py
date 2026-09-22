@@ -544,14 +544,17 @@ async def _v2_code_understanding(
                 continue
             packets.append((url, _filter_hits(url, list(raw_hits or []))))
 
-    prompt, included, fit_gaps = build_v2_prompt(goal, packets)
-    gaps.extend(fit_gaps)
-    raw = await ctx.model_gateway.complete_recipe(
-        "code.understanding",
-        [{"role": "user", "content": prompt}],
-    )
-    analyzed, response_gaps = _attribute_v2(raw, included)
-    gaps.extend(response_gaps)
+    if packets:
+        prompt, included, fit_gaps = build_v2_prompt(goal, packets)
+        gaps.extend(fit_gaps)
+        raw = await ctx.model_gateway.complete_recipe(
+            "code.understanding",
+            [{"role": "user", "content": prompt}],
+        )
+        analyzed, response_gaps = _attribute_v2(raw, included)
+        gaps.extend(response_gaps)
+    else:
+        analyzed = []
     analyzed_by_url = {url: (modules, path) for url, modules, path in analyzed}
     gap_by_url = {url: reason for url, reason in gaps}
 
@@ -747,6 +750,22 @@ async def code_understanding(state: MOState) -> dict:
             blocked_reason="ambiguous_plan_version",
         )
     if not urls:
+        if pinned is not None:
+            requested: list[str] = []
+            for raw in state.get("repo_urls") or []:
+                try:
+                    requested.append(canonical_source_uri(str(raw)))
+                except ValueError:
+                    continue
+            return await _v2_code_understanding(
+                state,
+                ctx,
+                vector_store,
+                task_id,
+                goal,
+                requested,
+                blocked_reason="index_not_published",
+            )
         return await _legacy_code_understanding(state, ctx, vector_store, task_id, goal)
     if pinned is None and version is not None:
         vector_store.plan_version = version

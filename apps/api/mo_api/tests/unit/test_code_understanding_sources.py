@@ -658,11 +658,11 @@ async def test_plan_version_is_taken_from_published_records(engine) -> None:
         ingested=[REPO_A, REPO_B, REPO_C],
         task_id=task_id,
     )
-    prompt = _assert_one_understanding_call(gateway)
-    assert "## repo " not in prompt
-    assert "OLDER_A_BODY" not in prompt
-    assert "OLDER_B_BODY" not in prompt
-    assert "NEWER_C_BODY" not in prompt
+    assert gateway.calls == []
+    blob_early = json.dumps(result)
+    assert "OLDER_A_BODY" not in blob_early
+    assert "OLDER_B_BODY" not in blob_early
+    assert "NEWER_C_BODY" not in blob_early
     assert store.calls == []
     assert store.plan_version is None
     gaps = _insights(result, "gap")
@@ -714,7 +714,7 @@ async def test_explicit_plan_version_does_not_read_another_version(engine) -> No
 
 
 @pytest.mark.asyncio
-async def test_missing_pinned_version_keeps_legacy_query(engine) -> None:
+async def test_pinned_version_without_publish_does_not_use_legacy(engine) -> None:
     task_id = "t6-no-fallback"
     _publish(engine, task_id, 1, REPO_A, published=True)
     store = _Store(plan_version=9)
@@ -731,17 +731,15 @@ async def test_missing_pinned_version_keeps_legacy_query(engine) -> None:
         ingested=[REPO_A, REPO_B],
         task_id=task_id,
     )
-    prompt = _assert_one_understanding_call(gateway)
-    assert "## repo " not in prompt
-    assert "SHOULD_NOT_ENTER_LEGACY" not in prompt
-    assert "LEGACY_HIT" in prompt
-    assert [call[0] for call in store.calls] == ["query"]
-    assert store.calls[0][2] == 5
-    assert store.plan_version == 9
-    assert {row["repo_url"] for row in _insights(result, "core_module")} == {REPO_A}
-    assert seeds[0].structured_data["primary_repo"] == REPO_A
-    summaries = _insights(result, "repo_summary")
-    assert {row["repo_url"] for row in summaries} == {REPO_A, REPO_B}
+    assert gateway.calls == []
+    assert store.calls == []
+    assert "LEGACY_HIT" not in json.dumps(result)
+    assert "SHOULD_NOT_ENTER_LEGACY" not in json.dumps(result)
+    gaps = _insights(result, "gap")
+    assert {row["repo_url"] for row in gaps} == {REPO_A, REPO_B}
+    assert {row["reason"] for row in gaps} == {"index_not_published"}
+    assert seeds[0].structured_data["repositories"]
+    assert {row["status"] for row in seeds[0].structured_data["repositories"]} == {"gap"}
 
 
 @pytest.mark.asyncio

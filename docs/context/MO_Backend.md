@@ -366,7 +366,7 @@ ReportV3CompatibilityMapper
 - `REPO_INGEST_MAX_BYTES` 控制 digest 内容字节，不是 Git clone 总下载量的硬限制；失败可能降级为轻量内容，报告应保留证据不足的边界。
 - Windows 下临时设置 `GIT_SSL_BACKEND=openssl`、`GIT_LFS_SKIP_SMUDGE=1` 后必须恢复环境。
 - 未确认字段在 RepoCard/报告中标 `inference` 或 `pending`。
-- v2 记录在 `repo_ingest_records`。完成标记是同一事务里的 `published_collection` 和 `card_id`，不是“有一行 RepoCard”。快照在任务 Chroma 目录的 `repo_ingest/snapshots/`。同一 task 和 plan version 上已完成的快照会直接装载，不再次 ingest。`tiered` 只把 `select_index_content` 选中的路径写入索引；完整回退超出 `REPO_INDEX_APPROVED_SECONDS` 时先 interrupt。建卡 `needs_review` 在批准后调用 `approve_card_retry` 再请求一次，未批准不会自动重试。节点把 Git 摄取交给隔离 worker，不在父进程改 Git 环境；`ISOLATED_WORKER_ENABLED` 默认仍是关闭。执行中断后由新的 ExecutionService 从 SQLite checkpointer 继续；未过期的 lease 不会被另一个 runner 抢走。缺本地 ONNX 缓存时报 `EMBEDDING_MODEL_CACHE_MISSING`，不下载。模型请求已发出但输出未落库时为 `needs_review`，批准前不自动再扣费。`build_repo_card` 仍是旧调用的兼容包装；新路径是 `prepare_repo_card` / `infer_repo_card` / `commit_repo_result`。隔离 worker 默认关闭。
+- v2 记录在 `repo_ingest_records`。完成标记是同一事务里的 `published_collection` 和 `card_id`，不是“有一行 RepoCard”。快照在任务 Chroma 目录的 `repo_ingest/snapshots/`。同一 task 和 plan version 上已完成的快照会直接装载，不再次 ingest。`tiered` 只把 `select_index_content` 选中的路径写入索引；完整回退超出 `REPO_INDEX_APPROVED_SECONDS` 时先 interrupt。建卡 `needs_review` 在批准后调用 `approve_card_retry` 再请求一次，未批准不会自动重试。生产节点始终把 Git 摄取交给 worker 客户端，不在父进程改 Git 环境。`ISOLATED_WORKER_ENABLED` 仍是 false，只表示没有额外的环境开关；它不表示生产走进程内摄取。执行中断后由新的 ExecutionService 从 SQLite checkpointer 继续；未过期的 lease 不会被另一个 runner 抢走。缺本地 ONNX 缓存时报 `EMBEDDING_MODEL_CACHE_MISSING`，不下载。模型请求已发出但输出未落库时为 `needs_review`，批准前不自动再扣费。`build_repo_card` 仍是旧调用的兼容包装；新路径是 `prepare_repo_card` / `infer_repo_card` / `commit_repo_result`。隔离 worker 默认关闭。
 
 ### ModelGateway
 

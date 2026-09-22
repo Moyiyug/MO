@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import traceback as _tb
 
 from langgraph.errors import GraphInterrupt
 from langgraph.types import Command, interrupt
@@ -108,6 +107,31 @@ def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ct
 def _card_output_saved(task_id: str, plan_version: int, repo_url: str) -> bool:
     record = _record_for(task_id, plan_version, repo_url)
     return bool(record and record.card_output and not record.card_id)
+
+
+def _pending_repo_urls(
+    repo_urls: list[str],
+    published_canonical: set[str],
+    ingested: set[str],
+    plan_version: int | None,
+) -> list[str]:
+    """Skip a published canonical repo. A new plan does not trust raw ingested aliases."""
+    from ...models.repo_ingest import canonical_source_uri
+
+    pending: list[str] = []
+    seen: set[str] = set()
+    for raw in repo_urls:
+        try:
+            canonical = canonical_source_uri(raw)
+        except ValueError:
+            continue
+        if canonical in seen or canonical in published_canonical:
+            continue
+        seen.add(canonical)
+        if plan_version is None and (raw in ingested or canonical in ingested):
+            continue
+        pending.append(raw)
+    return pending
 
 
 def _published_urls(task_id: str, plan_version: int) -> set[str]:
@@ -354,7 +378,9 @@ async def repo_ingest(state: MOState) -> MOState:
             return {"errors": errors}
 
     published_urls = _published_urls(task_id, plan_version) if plan_version is not None else set()
-    pending = [url for url in repo_urls if url not in ingested_repos and url not in published_urls]
+    pending = _pending_repo_urls(
+        repo_urls, published_urls, set(ingested_repos), plan_version
+    )
     skipped: list[str] = []
     if plan_version is None:
         for repo_url in list(pending):
@@ -495,21 +521,15 @@ async def repo_ingest(state: MOState) -> MOState:
             )
         except (RepoIngestNeedsReview, GraphInterrupt):
             raise
-        except Exception as exc:
-            detail = f"{type(exc).__name__}: {exc}".strip()
-            if not detail or detail == f"{type(exc).__name__}:":
-                detail = f"{type(exc).__name__}（无详细消息）"
-            logger.warning(
-                "repo ingest failed for %s: %s\n%s",
-                repo_url, detail, _tb.format_exc(),
-            )
+        except Exception:
+            logger.warning("repo ingest failed code=REPO_STAGE_FAILED")
             await publish_node_event(
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
-                logs=[f"repo ingest failed for {repo_url}: {detail}"],
+                logs=["repo ingest failed"],
             )
-            return RepoOutcome(position, repo_url, safe_error_code=detail[:200])
+            return RepoOutcome(position, repo_url, safe_error_code="REPO_STAGE_FAILED")
 
     async def _retry_approved_card(repo_url: str):
         from ...services.repo_ingest_service import RepoIngestService, default_input_config
