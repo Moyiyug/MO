@@ -570,6 +570,155 @@ async def test_metric_event_line_omits_path_body_and_exception(engine, tmp_path,
         assert "elapsed_ms=" in line
 
 
+def _summary_for(engine, task_id: str) -> dict:
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    rows = RepoIngestRepository(engine).list_by_task(task_id)
+    assert len(rows) == 1
+    assert isinstance(rows[0].metric_summary, dict)
+    return rows[0].metric_summary
+
+
+@pytest.mark.asyncio
+async def test_wall_clock_persists_when_the_node_exits_before_card(
+    engine, tmp_path, monkeypatch
+):
+    from mo_api.workflows.nodes import repo_ingest as node_mod
+    from mo_api.tests.unit.test_repo_ingest_node_followthrough import (
+        _context,
+        _digest,
+        _graph,
+        _seed,
+        _settings,
+        _state,
+        _until_interrupt,
+    )
+    from langgraph.types import Command
+
+    url = "https://github.com/example/wall-pause"
+    content = {"README.md": "hello\n", "src/main.py": "print(1)\n"}
+    clock = {"t": 0.0}
+
+    def _now() -> float:
+        return clock["t"]
+
+    pauses = {"n": 0}
+    real_pause = node_mod._pause_for_window
+
+    def _pause(ctx, window: str) -> None:
+        if window == "after_snapshot":
+            pauses["n"] += 1
+            clock["t"] = 3.0 if pauses["n"] == 1 else 8.0
+        return real_pause(ctx, window)
+
+    monkeypatch.setattr(
+        "mo_api.services.repo_ingest_metrics.time.perf_counter", _now
+    )
+    monkeypatch.setattr(node_mod, "_pause_for_window", _pause)
+    monkeypatch.setattr(node_mod, "onnx_minilm_cache_present", lambda: True)
+    monkeypatch.setattr(node_mod, "get_settings", lambda: _settings(tmp_path))
+
+    class Adapter:
+        async def ingest(self, repo_url: str, *, token: str | None = None):
+            return _digest(repo_url, content)
+
+    task_id = "wall-before-card"
+    _seed(engine, task_id, url, "owner-1")
+    ctx = _context(engine, task_id, Adapter(), _Gateway(), tmp_path, 1)
+    ctx.ingest_fail_window = "after_snapshot"
+    from mo_api.workflows.execute_context import clear_context, register_context
+
+    register_context(task_id, ctx)
+    graph = _graph()
+    config = {"configurable": {"thread_id": f"exec:{task_id}"}}
+    try:
+        await _until_interrupt(graph, _state(task_id, url), config)
+        paused = _summary_for(engine, task_id)
+        assert paused["wall_clock_ms"] == 3000
+        ingest_ms = paused["stages"]["ingest"]["elapsed_ms"]
+        snapshot_ms = paused["stages"]["snapshot"]["elapsed_ms"]
+        await graph.ainvoke(Command(resume={"approved": True}), config)
+        resumed = _summary_for(engine, task_id)
+        assert resumed["wall_clock_ms"] == 8000
+        assert resumed["stages"]["ingest"]["elapsed_ms"] == ingest_ms
+        assert resumed["stages"]["snapshot"]["elapsed_ms"] == snapshot_ms
+        stage_sum = sum(
+            float(item["elapsed_ms"]) for item in resumed["stages"].values()
+        )
+        assert resumed["wall_clock_ms"] != stage_sum
+    finally:
+        clear_context(task_id)
+
+
+class _Gateway:
+    def __init__(self, fail_first: bool = False) -> None:
+        self.calls = 0
+        self.fail_first = fail_first
+
+    def resolve_role(self, role):
+        return type("Profile", (), {"id": "fake"})()
+
+    def profile_id_for_role(self, role):
+        return "fake"
+
+    async def complete_recipe(self, recipe_id, messages, **kwargs):
+        self.calls += 1
+        if self.fail_first and self.calls == 1:
+            from mo_api.adapters.model_gateway.gateway import ModelCallError
+
+            raise ModelCallError("failed")
+        return '{"project_type":"library","entrypoints":["src/main.py"],"risks":[]}'
+
+
+@pytest.mark.asyncio
+async def test_approved_card_retry_persists_finished_card_timing(
+    engine, tmp_path, monkeypatch
+):
+    from langgraph.types import Command
+
+    from mo_api.workflows.execute_context import clear_context, register_context
+    from mo_api.workflows.nodes import repo_ingest as node_mod
+    from mo_api.tests.unit.test_repo_ingest_node_followthrough import (
+        _context,
+        _digest,
+        _graph,
+        _seed,
+        _settings,
+        _state,
+        _until_interrupt,
+    )
+
+    url = "https://github.com/example/card-retry-metrics"
+    content = {"README.md": "hello\n", "src/main.py": "print(1)\n"}
+    monkeypatch.setattr(node_mod, "onnx_minilm_cache_present", lambda: True)
+    monkeypatch.setattr(node_mod, "get_settings", lambda: _settings(tmp_path))
+    gateway = _Gateway(fail_first=True)
+
+    class Adapter:
+        async def ingest(self, repo_url: str, *, token: str | None = None):
+            return _digest(repo_url, content)
+
+    task_id = "card-retry-metrics"
+    _seed(engine, task_id, url, "owner-1")
+    register_context(
+        task_id, _context(engine, task_id, Adapter(), gateway, tmp_path, 1)
+    )
+    graph = _graph()
+    config = {"configurable": {"thread_id": f"exec:{task_id}"}}
+    try:
+        await _until_interrupt(graph, _state(task_id, url), config)
+        paused = _summary_for(engine, task_id)["stages"]["card"]
+        assert paused["cancelled"] is True
+        assert paused["finished"] is False
+        paused_ms = paused["elapsed_ms"]
+        await graph.ainvoke(Command(resume={"approved": True}), config)
+        stored = _summary_for(engine, task_id)["stages"]["card"]
+        assert stored["finished"] is True
+        assert stored["elapsed_ms"] > paused_ms
+    finally:
+        clear_context(task_id)
+
+
 def test_strict_offline_missing_onnx_cache_does_not_download(monkeypatch, tmp_path, capsys):
     from mo_api.config import Settings
 

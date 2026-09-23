@@ -1128,6 +1128,10 @@ async def repo_ingest(state: MOState) -> MOState:
             card = await service.run_serial_card()
             if card is None:
                 raise RepoIngestNeedsReview("CARD_RESULT_UNKNOWN", repo_url)
+            sink = _lookup_sink(ctx, repo_url)
+            if sink is not None:
+                _refresh_sink(sink, task_id, plan_version, repo_url, ctx)
+                sink.persist()
             return card
         finally:
             digest = None
@@ -1278,137 +1282,150 @@ async def repo_ingest(state: MOState) -> MOState:
             }
         )
 
+    def _close_open_walls() -> None:
+        sinks = getattr(ctx, "ingest_metric_sinks", None)
+        if not isinstance(sinks, dict):
+            return
+        for repo_url, sink in list(sinks.items()):
+            if sink is None:
+                continue
+            _refresh_sink(sink, task_id, plan_version, repo_url, ctx)
+            sink.close_wall()
+
     consumed_expansion = False
     remaining = list(pending)
-    while remaining:
-        pipeline = RepoIngestPipeline(
-            PipelineHooks(clone=_clone, embed=_embed, write=_write, card=_card),
-            max_inflight=settings.repo_ingest_max_inflight,
-            max_buffer_bytes=settings.repo_ingest_max_buffer_bytes,
-            card_concurrency=settings.repo_card_concurrency,
-        )
-        try:
-            batch = await pipeline.run(remaining)
-            open_digest.clear()
-        except IndexExpansionApprovalRequired as exc:
-            open_digest.clear()
-            if consumed_expansion:
-                return Command(update=_state_so_far(), goto=NODE_ID)
-            if _resume_owned_by_other(task_id, plan_version, exc.repo):
+    try:
+        while remaining:
+            pipeline = RepoIngestPipeline(
+                PipelineHooks(clone=_clone, embed=_embed, write=_write, card=_card),
+                max_inflight=settings.repo_ingest_max_inflight,
+                max_buffer_bytes=settings.repo_ingest_max_buffer_bytes,
+                card_concurrency=settings.repo_card_concurrency,
+            )
+            try:
+                batch = await pipeline.run(remaining)
+                open_digest.clear()
+            except IndexExpansionApprovalRequired as exc:
+                open_digest.clear()
+                if consumed_expansion:
+                    return Command(update=_state_so_far(), goto=NODE_ID)
+                if _resume_owned_by_other(task_id, plan_version, exc.repo):
+                    decision = _ask_expansion(exc)
+                    consumed_expansion = True
+                    approved = isinstance(decision, dict) and bool(decision.get("approved"))
+                    if not approved:
+                        errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
+                        return _state_so_far()
+                    _resolve_stale_expansion_resume(task_id)
+                    return Command(update=_state_so_far(), goto=NODE_ID)
                 decision = _ask_expansion(exc)
                 consumed_expansion = True
                 approved = isinstance(decision, dict) and bool(decision.get("approved"))
                 if not approved:
                     errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
                     return _state_so_far()
-                _resolve_stale_expansion_resume(task_id)
-                return Command(update=_state_so_far(), goto=NODE_ID)
-            decision = _ask_expansion(exc)
-            consumed_expansion = True
-            approved = isinstance(decision, dict) and bool(decision.get("approved"))
-            if not approved:
-                errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
-                return _state_so_far()
-            _ensure_resume_target(exc)
-            _apply_expansion(exc)
-            continue
-        reviews = [
-            item
-            for item in batch
-            if item.needs_review and item.safe_error_code != "PIPELINE_STOPPED"
-        ]
-        if reviews:
-            if consumed_expansion:
-                _absorb(batch)
-                return Command(update=_state_so_far(), goto=NODE_ID)
-            decision = _ask_review(reviews[0].safe_error_code or "needs_review")
-            if not decision.get("approved"):
-                _absorb(batch)
-                errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
-                return _state_so_far()
-            for item in reviews:
-                try:
-                    card = await _retry_approved_card(item.repo_url)
-                except RepoIngestNeedsReview:
+                _ensure_resume_target(exc)
+                _apply_expansion(exc)
+                continue
+            reviews = [
+                item
+                for item in batch
+                if item.needs_review and item.safe_error_code != "PIPELINE_STOPPED"
+            ]
+            if reviews:
+                if consumed_expansion:
                     _absorb(batch)
                     return Command(update=_state_so_far(), goto=NODE_ID)
-                item.card = card.model_dump(mode="json")
-                item.evidence_ids = list(card.evidence_ids)
-                item.needs_review = False
-                item.safe_error_code = None
-        _absorb(batch)
-        remaining = [
-            item.repo_url for item in batch if item.safe_error_code == "PIPELINE_STOPPED"
+                decision = _ask_review(reviews[0].safe_error_code or "needs_review")
+                if not decision.get("approved"):
+                    _absorb(batch)
+                    errors.append({"node": NODE_ID, "msg": "ingest review rejected"})
+                    return _state_so_far()
+                for item in reviews:
+                    try:
+                        card = await _retry_approved_card(item.repo_url)
+                    except RepoIngestNeedsReview:
+                        _absorb(batch)
+                        return Command(update=_state_so_far(), goto=NODE_ID)
+                    item.card = card.model_dump(mode="json")
+                    item.evidence_ids = list(card.evidence_ids)
+                    item.needs_review = False
+                    item.safe_error_code = None
+            _absorb(batch)
+            remaining = [
+                item.repo_url for item in batch if item.safe_error_code == "PIPELINE_STOPPED"
+            ]
+            if not remaining:
+                break
+
+        # 从 DB 重建 evidence_items（避免 state 累积重复）
+        evidence_items = [
+            item.model_dump(mode="json")
+            for item in ctx.evidence_service.list_by_task(task_id)
         ]
-        if not remaining:
-            break
 
-    # 从 DB 重建 evidence_items（避免 state 累积重复）
-    evidence_items = [
-        item.model_dump(mode="json")
-        for item in ctx.evidence_service.list_by_task(task_id)
-    ]
+        if repo_urls and not repo_cards:
+            summary = (
+                errors[-1].get("msg", "all repositories failed to ingest")
+                if errors
+                else "no repository content ingested"
+            )
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.FAILED,
+                error_message=summary[:200],
+                logs=[f"repo ingest failed: {summary}"],
+            )
+            raise RuntimeError(summary)
 
-    if repo_urls and not repo_cards:
-        summary = (
-            errors[-1].get("msg", "all repositories failed to ingest")
-            if errors
-            else "no repository content ingested"
-        )
-        await publish_node_event(
-            ctx,
-            NODE_ID,
-            NodeStatus.FAILED,
-            error_message=summary[:200],
-            logs=[f"repo ingest failed: {summary}"],
-        )
-        raise RuntimeError(summary)
+        result: MOState = {
+            "repo_cards": repo_cards,
+            "evidence_items": evidence_items,
+            "ingested_repos": ingested_repos,
+        }
+        if errors:
+            result["errors"] = errors
 
-    result: MOState = {
-        "repo_cards": repo_cards,
-        "evidence_items": evidence_items,
-        "ingested_repos": ingested_repos,
-    }
-    if errors:
-        result["errors"] = errors
-
-    try:
-        with Session(db.get_engine()) as session:
-            cards_for_seed = RepoCardRepository(session).list_by_task(task_id)
-            if cards_for_seed:
-                narrative_lines = [f"本次共摄取 {len(cards_for_seed)} 个仓库。"]
-                for card in cards_for_seed:
-                    narrative_lines.append(
-                        f"- {card.repo_name}: "
-                        f"{card.summary[:180] if card.summary else '暂无摘要'}；"
-                        f"主要语言 {card.primary_language or '未知'}；"
-                        f"入口 {', '.join(card.entrypoints[:3]) or '未识别'}。"
+        try:
+            with Session(db.get_engine()) as session:
+                cards_for_seed = RepoCardRepository(session).list_by_task(task_id)
+                if cards_for_seed:
+                    narrative_lines = [f"本次共摄取 {len(cards_for_seed)} 个仓库。"]
+                    for card in cards_for_seed:
+                        narrative_lines.append(
+                            f"- {card.repo_name}: "
+                            f"{card.summary[:180] if card.summary else '暂无摘要'}；"
+                            f"主要语言 {card.primary_language or '未知'}；"
+                            f"入口 {', '.join(card.entrypoints[:3]) or '未识别'}。"
+                        )
+                    seed_evidence_ids = list(
+                        dict.fromkeys(
+                            eid for card in cards_for_seed for eid in card.evidence_ids
+                        )
                     )
-                seed_evidence_ids = list(
-                    dict.fromkeys(
-                        eid for card in cards_for_seed for eid in card.evidence_ids
-                    )
-                )
-                ReportSeedService(session).upsert_seed(
-                    task_id=task_id,
-                    section_key="repo_overview",
-                    node=NODE_ID,
-                    narrative_seed="\n".join(narrative_lines),
-                    structured_data={
-                        "repo_cards": [
-                            card.model_dump(mode="json") for card in cards_for_seed
+                    ReportSeedService(session).upsert_seed(
+                        task_id=task_id,
+                        section_key="repo_overview",
+                        node=NODE_ID,
+                        narrative_seed="\n".join(narrative_lines),
+                        structured_data={
+                            "repo_cards": [
+                                card.model_dump(mode="json") for card in cards_for_seed
+                            ],
+                            "ingested_repos": list(ingested_repos),
+                            "errors": list(errors),
+                        },
+                        evidence_ids=seed_evidence_ids or all_evidence_ids,
+                        warnings=[
+                            str(error.get("msg", ""))
+                            for error in errors
+                            if isinstance(error, dict) and error.get("msg")
                         ],
-                        "ingested_repos": list(ingested_repos),
-                        "errors": list(errors),
-                    },
-                    evidence_ids=seed_evidence_ids or all_evidence_ids,
-                    warnings=[
-                        str(error.get("msg", ""))
-                        for error in errors
-                        if isinstance(error, dict) and error.get("msg")
-                    ],
-                )
-    except Exception as exc:
-        logger.warning("repo_overview seed write failed: %s", exc)
-    _pause_for_window(ctx, "before_checkpoint")
+                    )
+        except Exception as exc:
+            logger.warning("repo_overview seed write failed: %s", exc)
+        _pause_for_window(ctx, "before_checkpoint")
+    finally:
+        _close_open_walls()
     return result
