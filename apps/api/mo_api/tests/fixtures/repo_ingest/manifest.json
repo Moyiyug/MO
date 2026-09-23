@@ -907,7 +907,12 @@
           "max_chunks": 1,
           "policy": "full",
           "requires_full": false,
-          "selected_is_all": true,
+          "selected_is_all": true
+        },
+        {
+          "max_chunks": 1,
+          "policy": "full",
+          "raises": "INDEX_EXPANSION_APPROVAL_REQUIRED",
           "budget": {
             "approved_seconds": 0,
             "seconds_per_chunk": 1,

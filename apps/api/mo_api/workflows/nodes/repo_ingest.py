@@ -207,26 +207,51 @@ async def _ingest_repo(ctx, task_id: str, repo_url: str):
     return await method(repo_url)
 
 
-def _content_for_index(digest, goal: str, *, expansion_approved: bool) -> dict[str, str]:
+def _load_grant(record, settings):
+    from ...models.repo_ingest import BudgetGrant
+
+    raw = getattr(record, "budget", None)
+    if isinstance(raw, dict) and raw.get("schema_version") == 1:
+        return BudgetGrant.model_validate(raw)
+    config = record.input_config if isinstance(record.input_config, dict) else {}
+    max_chunks = config.get("max_chunks")
+    if type(max_chunks) is not int or max_chunks < 1:
+        max_chunks = int(settings.repo_index_max_chunks_per_repo)
+    attempt = record.attempt_id if isinstance(record.attempt_id, str) else ""
+    return BudgetGrant(
+        schema_version=1,
+        task_id=record.task_id,
+        plan_version=record.plan_version,
+        canonical_source_uri=record.canonical_source_uri,
+        attempt_id=attempt,
+        approved_seconds=float(settings.repo_index_approved_seconds),
+        seconds_per_chunk=float(settings.repo_index_seconds_per_chunk),
+        max_chunks=max_chunks,
+    )
+
+
+def _stamp_expansion(exc, record, grant) -> None:
+    chunks, seconds = grant.cover_shortfall(int(getattr(exc, "estimated_chunks", 0) or 0))
+    exc.shortfall_chunks = chunks
+    exc.shortfall_seconds = float(seconds)
+    exc.repo = record.canonical_source_uri
+    exc.attempt_id = record.attempt_id or grant.attempt_id or ""
+
+
+def _content_for_index(digest, goal: str, grant) -> dict[str, str]:
     from ...services.repo_index_policy import select_index_content
     from ...services.repo_ingest_service import default_input_config
 
     settings = get_settings()
     config = default_input_config(settings)
-    kwargs: dict[str, float] = {}
-    if not expansion_approved:
-        seconds = getattr(settings, "repo_index_approved_seconds", None)
-        rate = getattr(settings, "repo_index_seconds_per_chunk", None)
-        if seconds is not None:
-            kwargs["approved_seconds"] = float(seconds)
-            if rate is not None:
-                kwargs["seconds_per_chunk"] = float(rate)
     selection = select_index_content(
         digest,
         goal or "",
         int(config["max_chunks"]),
         str(config["policy"]),
-        **kwargs,
+        approved_seconds=grant.second_limit(),
+        seconds_per_chunk=float(grant.seconds_per_chunk),
+        elapsed_seconds=float(grant.elapsed_seconds),
     )
     return {
         path: digest.content[path]
@@ -235,7 +260,9 @@ def _content_for_index(digest, goal: str, *, expansion_approved: bool) -> dict[s
     }
 
 
-async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_store, ctx, index_content):
+async def _build_v2_candidate(
+    task_id, plan_version, repo_url, digest, vector_store, ctx, index_content, ledger=None
+):
     import hashlib
     import json
 
@@ -266,7 +293,7 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
     ref = snapshot.save(task_id, digest)
     if record.stages.get("snapshot", {}).get("status") != "completed":
         claimed = repo.claim_stage(record.id, "snapshot", owner, attempt, ref)
-        repo.complete_stage(
+        record = repo.complete_stage(
             record.id,
             "snapshot",
             owner,
@@ -274,11 +301,18 @@ async def _build_v2_candidate(task_id, plan_version, repo_url, digest, vector_st
             claimed.revision_counter,
             {"snapshot_ref": ref, "output_hash": ref},
         )
+    if ledger is not None:
+        ledger.record = record
     identity = RepoIdentity(task_id, plan_version, repo_url, digest_hash, None)
     chunks = iter_chunks(identity, index_content)
     guard = ExecutionGuard(task_id, plan_version, owner, attempt)
     return await vector_store.build_candidate(
-        record.id, identity, chunks, attempt, guard=guard
+        record.id,
+        identity,
+        chunks,
+        attempt,
+        guard=guard,
+        compute_grant=ledger,
     )
 
 
@@ -425,7 +459,6 @@ async def repo_ingest(state: MOState) -> MOState:
         _pause_for_window(ctx, "after_publish")
         consumed_publish_pause = True
 
-    expansion_state = {"approved": False}
     prepared_for: dict[str, tuple] = {}
     open_digest: dict[str, object] = {}
 
@@ -490,23 +523,51 @@ async def repo_ingest(state: MOState) -> MOState:
         return handle
 
     async def _write(position: int, repo_url: str, handle):
+        from ...services.repo_index_policy import IndexExpansionApprovalRequired
+        from ...storage.repo_ingest_repository import BudgetLedger, RepoIngestRepository
+        from ...storage.vector_store import RepoVectorError
+
         digest = _load_digest(repo_url, handle)
         try:
             if plan_version is not None:
-                index_content = _content_for_index(
-                    digest,
-                    state.get("goal", ""),
-                    expansion_approved=expansion_state["approved"],
+                record = _record_for(task_id, plan_version, repo_url)
+                if record is None:
+                    raise RuntimeError("REPO_STAGE_FAILED")
+                grant = _load_grant(record, settings)
+                ledger = BudgetLedger(
+                    RepoIngestRepository(
+                        db.get_engine(),
+                        snapshot_base=get_settings().chroma_index_dir,
+                    ),
+                    record,
+                    grant,
+                    ctx.owner_id or "owner",
                 )
-                candidate = await _build_v2_candidate(
-                    task_id,
-                    plan_version,
-                    repo_url,
-                    digest,
-                    vector_store,
-                    ctx,
-                    index_content,
-                )
+                try:
+                    index_content = _content_for_index(
+                        digest, state.get("goal", ""), grant
+                    )
+                except IndexExpansionApprovalRequired as exc:
+                    _stamp_expansion(exc, record, grant)
+                    raise
+                try:
+                    candidate = await _build_v2_candidate(
+                        task_id,
+                        plan_version,
+                        repo_url,
+                        digest,
+                        vector_store,
+                        ctx,
+                        index_content,
+                        ledger,
+                    )
+                except RepoVectorError as exc:
+                    if exc.code != "EMBEDDING_COMPUTE_BUDGET_EXCEEDED":
+                        raise
+                    needed = int(getattr(exc, "needed_chunks", 0) or 0)
+                    wrapped = IndexExpansionApprovalRequired(estimated_chunks=needed)
+                    _stamp_expansion(wrapped, ledger.record, ledger.grant)
+                    raise wrapped from None
                 _pause_for_window(ctx, "during_index")
                 await publish_node_event(
                     ctx,
@@ -702,8 +763,63 @@ async def repo_ingest(state: MOState) -> MOState:
             }
         )
 
+    from ...models.repo_ingest import BudgetApproval
     from ...services.repo_index_policy import IndexExpansionApprovalRequired
+    from ...storage.repo_ingest_repository import BudgetLedger, RepoIngestRepository
 
+    def _apply_expansion(exc) -> None:
+        record = _record_for(task_id, plan_version, exc.repo)
+        if record is None:
+            return
+        grant = _load_grant(record, settings)
+        if not grant.attempt_id and isinstance(record.attempt_id, str):
+            grant.attempt_id = record.attempt_id
+        chunks, seconds = grant.cover_shortfall(
+            int(getattr(exc, "estimated_chunks", 0) or 0)
+        )
+        if chunks <= 0 and seconds <= 0:
+            return
+        attempt = grant.attempt_id or record.attempt_id or ""
+        added = grant.apply_approval(
+            BudgetApproval(
+                approval_id=f"{record.revision_counter}:INDEX_EXPANSION_APPROVAL_REQUIRED",
+                chunks_added=chunks,
+                seconds_added=seconds,
+                task_id=grant.task_id,
+                plan_version=grant.plan_version,
+                canonical_source_uri=grant.canonical_source_uri,
+                attempt_id=attempt,
+            )
+        )
+        if not added:
+            return
+        grant.attempt_id = attempt
+        BudgetLedger(
+            RepoIngestRepository(
+                db.get_engine(), snapshot_base=get_settings().chroma_index_dir
+            ),
+            record,
+            grant,
+            ctx.owner_id or "owner",
+        ).commit()
+
+    def _ask_expansion(exc):
+        return interrupt(
+            {
+                "action": "repo_ingest_review",
+                "requires_approval": True,
+                "node": NODE_ID,
+                "reason": "INDEX_EXPANSION_APPROVAL_REQUIRED",
+                "required_action": "批准后才继续该仓库的未完成阶段",
+                "impact": "未批准不会自动重试可能已经产生费用的模型请求",
+                "repo": exc.repo,
+                "attempt_id": exc.attempt_id,
+                "shortfall_chunks": exc.shortfall_chunks,
+                "shortfall_seconds": exc.shortfall_seconds,
+            }
+        )
+
+    consumed_expansion = False
     remaining = list(pending)
     while remaining:
         pipeline = RepoIngestPipeline(
@@ -715,13 +831,17 @@ async def repo_ingest(state: MOState) -> MOState:
         try:
             batch = await pipeline.run(remaining)
             open_digest.clear()
-        except IndexExpansionApprovalRequired:
+        except IndexExpansionApprovalRequired as exc:
             open_digest.clear()
-            decision = _ask_review("INDEX_EXPANSION_APPROVAL_REQUIRED")
-            if not decision.get("approved"):
+            if consumed_expansion:
+                return Command(update=_state_so_far(), goto=NODE_ID)
+            decision = _ask_expansion(exc)
+            consumed_expansion = True
+            approved = isinstance(decision, dict) and bool(decision.get("approved"))
+            if not approved:
                 errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
                 return _state_so_far()
-            expansion_state["approved"] = True
+            _apply_expansion(exc)
             continue
         reviews = [
             item
@@ -729,6 +849,9 @@ async def repo_ingest(state: MOState) -> MOState:
             if item.needs_review and item.safe_error_code != "PIPELINE_STOPPED"
         ]
         if reviews:
+            if consumed_expansion:
+                _absorb(batch)
+                return Command(update=_state_so_far(), goto=NODE_ID)
             decision = _ask_review(reviews[0].safe_error_code or "needs_review")
             if not decision.get("approved"):
                 _absorb(batch)

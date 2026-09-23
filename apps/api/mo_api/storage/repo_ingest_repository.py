@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar, get_args
 
+from pydantic import ValidationError
 from sqlalchemy import and_, exists, func, or_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm.attributes import flag_modified
@@ -28,6 +29,7 @@ from sqlmodel import Session, select
 from ..models.evidence import EvidenceItem
 from ..models.repo import RepoCard
 from ..models.repo_ingest import (
+    BudgetGrant,
     RepoIngestRecord,
     StageName,
     canonical_source_uri,
@@ -199,9 +201,65 @@ def _to_record(row: RepoIngestRecordTable) -> RepoIngestRecord:
         revision_counter=row.revision_counter,
         revision=row.revision,
         safe_error_code=row.safe_error_code,
+        budget=_budget_from_row(row.budget),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+def _budget_from_row(value: object) -> dict | None:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if isinstance(value, dict):
+        return value
+    return None
+
+
+def _budget_payload(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    try:
+        grant = BudgetGrant.model_validate(value)
+    except ValidationError:
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID") from None
+    if grant.schema_version != 1:
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    return json.loads(json.dumps(grant.model_dump(mode="json"), ensure_ascii=False))
+
+
+class BudgetLedger:
+    """Grant mutations the vector store commits with the record's revision."""
+
+    def __init__(self, repository, record, grant: BudgetGrant, owner_id: str) -> None:
+        self.repository = repository
+        self.record = record
+        self.grant = grant
+        self.owner_id = owner_id
+
+    def covers(self, count: int) -> bool:
+        return self.grant.covers(count)
+
+    def reserve(self, count: int) -> None:
+        self.grant.reserve_chunks(count)
+
+    def add_elapsed(self, seconds: float) -> None:
+        self.grant.add_elapsed(seconds)
+
+    def commit(self) -> None:
+        attempt = self.record.attempt_id
+        if not isinstance(attempt, str) or not attempt:
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        saved = self.repository.save_budget(
+            self.record.id,
+            self.owner_id,
+            attempt,
+            self.record.revision_counter,
+            self.grant.model_dump(mode="json"),
+        )
+        self.record = saved
 
 
 class RepoIngestRepository:
@@ -492,6 +550,48 @@ class RepoIngestRepository:
                     raise
                 return saved
         raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+
+    def save_budget(
+        self,
+        record_id: str,
+        owner_id: str,
+        attempt_id: str,
+        expected_revision: int,
+        budget: dict,
+        *,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        """Persist one grant. A stale revision raises; it is not merged."""
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        payload = _budget_payload(budget)
+        safe_owner = _safe_text(owner_id)
+        safe_attempt = _safe_text(attempt_id)
+
+        def _write(db: Session) -> RepoIngestRecord:
+            now = _as_utc(self._now())
+            statement = (
+                update(RepoIngestRecordTable)
+                .where(RepoIngestRecordTable.id == record_id)
+                .where(RepoIngestRecordTable.revision_counter == expected_revision)
+                .where(RepoIngestRecordTable.attempt_id == safe_attempt)
+                .where(self._lease_matches(safe_owner, now))
+                .values(
+                    revision_counter=RepoIngestRecordTable.revision_counter + 1,
+                    updated_at=now,
+                    budget=payload,
+                )
+            )
+            result = db.exec(statement)
+            if result.rowcount != 1:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            db.expire_all()
+            row = db.get(RepoIngestRecordTable, record_id)
+            if row is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            return _to_record(row)
+
+        return self._run(session, _write)
 
     def list_by_task(
         self, task_id: str, *, session: Session | None = None

@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 StageName = Literal["ingest", "snapshot", "select", "split", "embed", "index", "card", "publish"]
 StageStatus = Literal["pending", "running", "completed", "failed", "needs_review"]
@@ -107,8 +107,93 @@ class RepoIngestRecord(BaseModel):
     revision_counter: int = 0
     revision: str | None = None
     safe_error_code: str | None = None
+    budget: dict | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class BudgetApproval(BaseModel):
+    """One bounded top-up. The same approval_id must not add quota twice."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    approval_id: str
+    chunks_added: int = 0
+    seconds_added: float = 0.0
+    task_id: str
+    plan_version: int
+    canonical_source_uri: str
+    attempt_id: str
+
+
+class BudgetGrant(BaseModel):
+    """Per-repo compute grant. Base limits plus approvals for this attempt only."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: int = 1
+    task_id: str
+    plan_version: int
+    canonical_source_uri: str
+    attempt_id: str
+    approved_seconds: float
+    seconds_per_chunk: float
+    max_chunks: int
+    elapsed_seconds: float = 0.0
+    reserved_chunks: int = 0
+    approvals: list[BudgetApproval] = Field(default_factory=list)
+
+    def extra_seconds(self) -> float:
+        return float(sum(item.seconds_added for item in self.approvals))
+
+    def extra_chunks(self) -> int:
+        return int(sum(item.chunks_added for item in self.approvals))
+
+    def second_limit(self) -> float:
+        return float(self.approved_seconds) + self.extra_seconds()
+
+    def chunk_limit(self) -> int:
+        return int(self.max_chunks) + self.extra_chunks()
+
+    def covers(self, count: int) -> bool:
+        if count <= 0:
+            return True
+        if self.reserved_chunks + count > self.chunk_limit():
+            return False
+        remaining = self.second_limit() - float(self.elapsed_seconds)
+        return count * float(self.seconds_per_chunk) <= remaining
+
+    def cover_shortfall(self, needed_chunks: int) -> tuple[int, float]:
+        needed = int(needed_chunks) if needed_chunks > 0 else 0
+        chunk_short = needed - (self.chunk_limit() - int(self.reserved_chunks))
+        if chunk_short < 0:
+            chunk_short = 0
+        remaining = self.second_limit() - float(self.elapsed_seconds)
+        second_short = needed * float(self.seconds_per_chunk) - remaining
+        if second_short < 0:
+            second_short = 0.0
+        return chunk_short, float(second_short)
+
+    def apply_approval(self, approval: BudgetApproval) -> bool:
+        if any(item.approval_id == approval.approval_id for item in self.approvals):
+            return False
+        if (
+            approval.task_id != self.task_id
+            or approval.plan_version != self.plan_version
+            or approval.canonical_source_uri != self.canonical_source_uri
+            or approval.attempt_id != self.attempt_id
+        ):
+            return False
+        self.approvals.append(approval)
+        return True
+
+    def reserve_chunks(self, count: int) -> None:
+        if count > 0:
+            self.reserved_chunks += int(count)
+
+    def add_elapsed(self, seconds: float) -> None:
+        if seconds > 0:
+            self.elapsed_seconds += float(seconds)
 
 
 def _reject_credential_query(query: str) -> None:

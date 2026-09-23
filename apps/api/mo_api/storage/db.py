@@ -239,12 +239,34 @@ def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
         normalize_legacy_paid_rows()
 
 
+def upgrade_sqlite_repo_ingest_budget_column(engine: Engine) -> None:
+    """Add the nullable per-repo budget grant column."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as connection:
+        table_exists = connection.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'repo_ingest_records'"
+        ).first()
+        if table_exists is None:
+            return
+        existing_columns = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info(repo_ingest_records)")
+        }
+        if "budget" not in existing_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE repo_ingest_records ADD COLUMN budget JSON"
+            )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
     engine = get_engine()
     SQLModel.metadata.create_all(engine)
     upgrade_sqlite_report_snapshot_columns(engine)
     upgrade_sqlite_report_generation_stage_route(engine)
+    upgrade_sqlite_repo_ingest_budget_column(engine)
 
 
 def get_session() -> Iterator[Session]:

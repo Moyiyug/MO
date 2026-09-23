@@ -71,9 +71,9 @@ class Settings(BaseSettings):
     repo_index_policy: Literal["full", "tiered"] = "full"
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
-    # tiered 回退完整索引时的已批准秒数。full 不读取这项。
+    # 每仓 BudgetGrant 的基础批准秒数。full、tiered 和完整回退都读本仓额度。
     repo_index_approved_seconds: float = Field(default=180, ge=1)
-    # 完整回退的估算速率。估算超过已批准秒数时先 interrupt。
+    # 估算速率。估算超过该仓剩余批准秒数时先 interrupt。
     repo_index_seconds_per_chunk: float = Field(default=0.05, gt=0)
     # 同时在途的仓库数。代码默认 1。clone / embedding / index 写仍各为单通道。
     repo_ingest_max_inflight: int = Field(default=1, ge=1, le=3)

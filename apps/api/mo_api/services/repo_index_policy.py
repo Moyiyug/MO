@@ -160,12 +160,43 @@ _COVERAGE = ("core", "docs", "examples", "tests", "config")
 
 
 class IndexExpansionApprovalRequired(RuntimeError):
-    """Full indexing would pass the approved time budget. T8 interrupts on this code."""
+    """Indexing would pass the approved time budget. The node interrupts on this code."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        estimated_chunks: int = 0,
+        shortfall_chunks: int = 0,
+        shortfall_seconds: float = 0.0,
+    ) -> None:
         self.code = "INDEX_EXPANSION_APPROVAL_REQUIRED"
         self.needs_review = True
+        self.estimated_chunks = int(estimated_chunks)
+        self.shortfall_chunks = int(shortfall_chunks)
+        self.shortfall_seconds = float(shortfall_seconds)
+        self.repo = ""
+        self.attempt_id = ""
         super().__init__(self.code)
+
+
+def _require_time(
+    estimated: int,
+    approved_seconds: float | None,
+    seconds_per_chunk: float | None,
+    elapsed_seconds: float,
+) -> None:
+    """Time gate for full, tiered, and fallback. Exact fit is allowed."""
+    if approved_seconds is None:
+        return
+    if seconds_per_chunk is None:
+        raise IndexExpansionApprovalRequired(estimated_chunks=estimated)
+    remaining = float(approved_seconds) - float(elapsed_seconds)
+    needed = estimated * float(seconds_per_chunk)
+    if needed > remaining:
+        raise IndexExpansionApprovalRequired(
+            estimated_chunks=estimated,
+            shortfall_seconds=needed - remaining,
+        )
 
 
 def select_index_content(
@@ -181,7 +212,14 @@ def select_index_content(
     """Choose index paths. ``selected`` and ``deferred`` partition ``digest.content``."""
     content = dict(digest.content)
     if policy == "full":
-        return _full_selection(content, requires_full=False)
+        selection = _full_selection(content, requires_full=False)
+        _require_time(
+            selection.estimated_chunks,
+            approved_seconds,
+            seconds_per_chunk,
+            elapsed_seconds,
+        )
+        return selection
     if policy != "tiered" or not _budget_is_int(max_chunks):
         return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
     if not _goal_recognized(goal) or not _layout_recognized(content):
@@ -197,7 +235,14 @@ def select_index_content(
     if used > max_chunks:
         return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
     _fill_remaining(content, goal, copies, selected, max_chunks - used)
-    return _selection(content, copies, selected, requires_full=False)
+    selection = _selection(content, copies, selected, requires_full=False)
+    _require_time(
+        selection.estimated_chunks,
+        approved_seconds,
+        seconds_per_chunk,
+        elapsed_seconds,
+    )
+    return selection
 
 
 def summarize_selection(digest: RepoDigest, selection: IndexSelection) -> dict[str, object]:
@@ -244,12 +289,7 @@ def _expand(
     elapsed_seconds: float,
 ) -> IndexSelection:
     estimated = _chunk_sum(content, content)
-    if approved_seconds is not None:
-        if seconds_per_chunk is None:
-            raise IndexExpansionApprovalRequired()
-        remaining = float(approved_seconds) - float(elapsed_seconds)
-        if estimated * float(seconds_per_chunk) > remaining:
-            raise IndexExpansionApprovalRequired()
+    _require_time(estimated, approved_seconds, seconds_per_chunk, elapsed_seconds)
     return _full_selection(content, requires_full=True)
 
 

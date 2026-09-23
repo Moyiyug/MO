@@ -50,5 +50,6 @@ class RepoIngestRecordTable(SQLModel, table=True):
     revision_counter: int = 0
     revision: str | None = None
     safe_error_code: str | None = None
+    budget: dict | None = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)

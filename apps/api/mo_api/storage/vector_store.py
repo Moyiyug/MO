@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -219,6 +220,8 @@ class TaskVectorStore:
         self._local_embedder: LocalRepoEmbedder | None = None
         self._embedding_cache: RepoEmbeddingCache | None = None
         self.embedding_stats = EmbeddingCacheStats()
+        self._compute_grant = None
+        self._clock = time.monotonic
 
     @property
     def legacy_persist_dir(self) -> str:
@@ -285,6 +288,14 @@ class TaskVectorStore:
 
     def _reserve_compute(self, count: int) -> None:
         if count <= 0:
+            return
+        grant = self._compute_grant
+        if grant is not None:
+            if not grant.covers(count):
+                error = RepoVectorError("EMBEDDING_COMPUTE_BUDGET_EXCEEDED")
+                error.needed_chunks = count
+                raise error
+            grant.reserve(count)
             return
         budget = getattr(self, "compute_budget", None)
         if budget is None:
@@ -456,6 +467,7 @@ class TaskVectorStore:
         missing = [index for index, key in enumerate(keys) if key not in found]
         if missing:
             self._reserve_compute(len(missing))
+            started = self._clock() if self._compute_grant is not None else None
             with measure_stage("embed"):
                 computed = _compute_in_thread(
                     embedder, [group[index].document for index in missing]
@@ -468,6 +480,10 @@ class TaskVectorStore:
                 vectors[index] = vector
                 entries.append((keys[index], vector))
             self.embedding_stats.stored += cache.put_many(entries)
+            grant = self._compute_grant
+            if grant is not None and started is not None:
+                grant.add_elapsed(self._clock() - started)
+                grant.commit()
         if any(vector is None for vector in vectors):
             raise EmbeddingVectorInvalid()
         ready: list[list[float]] = []
@@ -478,6 +494,29 @@ class TaskVectorStore:
         return ready
 
     def _build_candidate(
+        self,
+        record_id: str,
+        identity: RepoIdentity,
+        chunks: Iterable[RepoChunk],
+        attempt_id: str,
+        guard: Any = None,
+        compute_grant: Any = None,
+        clock: Any = None,
+    ) -> CandidateIndex:
+        previous_grant = self._compute_grant
+        previous_clock = self._clock
+        self._compute_grant = compute_grant
+        if clock is not None:
+            self._clock = clock
+        try:
+            return self._build_candidate_body(
+                record_id, identity, chunks, attempt_id, guard
+            )
+        finally:
+            self._compute_grant = previous_grant
+            self._clock = previous_clock
+
+    def _build_candidate_body(
         self,
         record_id: str,
         identity: RepoIdentity,
@@ -587,6 +626,9 @@ class TaskVectorStore:
         chunks: Iterable[RepoChunk],
         attempt_id: str,
         guard: Any = None,
+        *,
+        compute_grant: Any = None,
+        clock: Any = None,
     ) -> CandidateIndex:
         return await asyncio.to_thread(
             self._build_candidate,
@@ -595,6 +637,8 @@ class TaskVectorStore:
             chunks,
             attempt_id,
             guard,
+            compute_grant,
+            clock,
         )
 
     def _query_repo(self, source_uri: str, text: str, n: int) -> list[RepoHit]:
