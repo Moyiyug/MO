@@ -155,6 +155,20 @@ def _completed_handle(task_id: str, plan_version: int, repo_url: str):
         del digest
 
 
+def _verified_snapshot_ref(store, task_id: str, digest) -> str | None:
+    """Return the digest hash when that gzip is already stored. Does not save."""
+    import hashlib
+
+    from ...storage.repo_snapshot_store import RepoSnapshotError, _canonical_bytes
+
+    ref = hashlib.sha256(_canonical_bytes(digest)).hexdigest()
+    try:
+        store.verify_content_hash(task_id, ref)
+    except RepoSnapshotError:
+        return None
+    return ref
+
+
 def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ctx) -> str:
     from ...storage.repo_ingest_repository import RepoIngestRepository
     from ...storage.repo_snapshot_store import RepoSnapshotStore
@@ -172,7 +186,10 @@ def _persist_snapshot(task_id: str, plan_version: int, repo_url: str, digest, ct
         return record.snapshot_ref
     owner = ctx.owner_id or "owner"
     attempt = record.attempt_id or owner
-    ref = RepoSnapshotStore(base).save(task_id, digest)
+    store = RepoSnapshotStore(base)
+    ref = _verified_snapshot_ref(store, task_id, digest)
+    if ref is None:
+        ref = store.save(task_id, digest)
     claimed = repo.claim_stage(record.id, "snapshot", owner, attempt, ref)
     repo.complete_stage(
         record.id,
@@ -522,6 +539,7 @@ async def build_v2_candidate(
     snapshot_base=None,
     engine=None,
     input_config=None,
+    snapshot_handle=None,
 ):
     """Call ``_build_v2_candidate`` with this guard and metric sink."""
     from ...services.repo_ingest_control import ExecutionGuard
@@ -546,6 +564,7 @@ async def build_v2_candidate(
             snapshot_base=snapshot_base,
             engine=engine,
             input_config=input_config,
+            snapshot_handle=snapshot_handle,
         )
 
     if engine is None:
@@ -573,13 +592,14 @@ async def _build_v2_candidate(
     snapshot_base=None,
     engine=None,
     input_config=None,
+    snapshot_handle=None,
 ):
     from ...models.repo_ingest import RepoIdentity, goal_hash, selection_manifest_hash
-    from ...services.repo_ingest_control import ExecutionGuard
+    from ...services.repo_ingest_control import ExecutionGuard, RepoSnapshotHandle
     from ...services.repo_ingest_service import default_input_config
     from ...storage.repo_chunking import content_digest_hash, iter_chunks
     from ...storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
-    from ...storage.repo_snapshot_store import RepoSnapshotStore
+    from ...storage.repo_snapshot_store import RepoSnapshotError, RepoSnapshotStore
     from ...storage.vector_store import RepoVectorError
 
     if snapshot_base is None or input_config is None:
@@ -616,7 +636,16 @@ async def _build_v2_candidate(
         guard = ExecutionGuard(task_id, plan_version, owner, attempt)
     digest_hash = content_digest_hash(digest.content)
     snapshot = RepoSnapshotStore(base)
-    ref = snapshot.save(task_id, digest)
+    ref = None
+    if isinstance(snapshot_handle, RepoSnapshotHandle):
+        try:
+            snapshot.verify_content_hash(task_id, snapshot_handle.snapshot_ref)
+        except RepoSnapshotError:
+            ref = None
+        else:
+            ref = snapshot_handle.snapshot_ref
+    if ref is None:
+        ref = snapshot.save(task_id, digest)
     if record.stages.get("snapshot", {}).get("status") != "completed":
         claimed = repo.claim_stage(record.id, "snapshot", owner, attempt, ref)
         record = repo.complete_stage(
@@ -1039,6 +1068,7 @@ async def repo_ingest(state: MOState) -> MOState:
                         selection,
                         ledger,
                         sink,
+                        snapshot_handle=handle,
                     )
                 except RepoVectorError as exc:
                     if exc.code != "EMBEDDING_COMPUTE_BUDGET_EXCEEDED":

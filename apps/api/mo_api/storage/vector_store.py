@@ -534,29 +534,40 @@ class TaskVectorStore:
                 if key in found:
                     self._append_cache_event(key, "hit", cache_read_ok=True)
                     terminal.add(key)
-            if missing:
-                self._reserve_compute(len(missing))
+            unique_missing: list[int] = []
+            seen_missing: set[str] = set()
+            for index in missing:
+                key = keys[index]
+                if key in seen_missing:
+                    continue
+                seen_missing.add(key)
+                unique_missing.append(index)
+            if unique_missing:
+                self._reserve_compute(len(unique_missing))
                 compute_started = self._clock() if self._compute_grant is not None else None
-                texts = [group[index].document for index in missing]
+                texts = [group[index].document for index in unique_missing]
                 if metric_sink is None:
                     with measure_stage("embed"):
                         computed = _compute_in_thread(embedder, texts)
                 else:
                     computed = _compute_in_thread(embedder, texts)
-                if len(computed) != len(missing):
+                if len(computed) != len(unique_missing):
                     raise EmbeddingVectorInvalid()
-                computed_n = len(missing)
+                computed_n = len(unique_missing)
                 self.embedding_stats.computed += computed_n
+                by_key: dict[str, list[float]] = {}
                 entries: list[tuple[str, list[float]]] = []
-                for index, vector in zip(missing, computed, strict=True):
-                    vectors[index] = vector
+                for index, vector in zip(unique_missing, computed, strict=True):
+                    by_key[keys[index]] = vector
                     entries.append((keys[index], vector))
+                for index in missing:
+                    vectors[index] = by_key[keys[index]]
                 self.embedding_stats.stored += cache.put_many(entries)
                 grant = self._compute_grant
                 if grant is not None and compute_started is not None:
                     grant.add_elapsed(self._clock() - compute_started)
                     grant.commit()
-                for index in missing:
+                for index in unique_missing:
                     self._append_cache_event(keys[index], "computed")
                     terminal.add(keys[index])
             if any(vector is None for vector in vectors):
