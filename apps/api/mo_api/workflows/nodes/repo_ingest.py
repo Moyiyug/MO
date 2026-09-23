@@ -505,6 +505,58 @@ def _reusable_candidate(record, store, expected_ids: set[str]):
     )
 
 
+async def build_v2_candidate(
+    task_id,
+    plan_version,
+    repo_url,
+    digest,
+    vector_store,
+    ctx,
+    goal,
+    selection,
+    guard,
+    metric_sink,
+    ledger=None,
+    *,
+    snapshot_base=None,
+    engine=None,
+    input_config=None,
+):
+    """Call ``_build_v2_candidate`` with this guard and metric sink."""
+    from ...services.repo_ingest_control import ExecutionGuard
+    from ...storage.vector_store import RepoVectorError
+
+    if not isinstance(guard, ExecutionGuard) or metric_sink is None:
+        raise RepoVectorError("INGEST_EXECUTION_LOST")
+
+    async def _call():
+        return await _build_v2_candidate(
+            task_id,
+            plan_version,
+            repo_url,
+            digest,
+            vector_store,
+            ctx,
+            goal,
+            selection,
+            ledger=ledger,
+            metric_sink=metric_sink,
+            guard=guard,
+            snapshot_base=snapshot_base,
+            engine=engine,
+            input_config=input_config,
+        )
+
+    if engine is None:
+        return await _call()
+    previous = db.get_engine
+    db.get_engine = lambda: engine
+    try:
+        return await _call()
+    finally:
+        db.get_engine = previous
+
+
 async def _build_v2_candidate(
     task_id,
     plan_version,
@@ -516,6 +568,10 @@ async def _build_v2_candidate(
     selection,
     ledger=None,
     metric_sink=None,
+    guard=None,
+    snapshot_base=None,
+    engine=None,
+    input_config=None,
 ):
     from ...models.repo_ingest import RepoIdentity, goal_hash, selection_manifest_hash
     from ...services.repo_ingest_control import ExecutionGuard
@@ -525,18 +581,38 @@ async def _build_v2_candidate(
     from ...storage.repo_snapshot_store import RepoSnapshotStore
     from ...storage.vector_store import RepoVectorError
 
-    base = get_settings().chroma_index_dir
-    repo = RepoIngestRepository(db.get_engine(), snapshot_base=base)
+    if snapshot_base is None or input_config is None:
+        settings = get_settings()
+    else:
+        settings = None
+    base = snapshot_base if snapshot_base is not None else settings.chroma_index_dir
+    eng = engine if engine is not None else db.get_engine()
+    config = input_config if input_config is not None else default_input_config(settings)
+    repo = RepoIngestRepository(eng, snapshot_base=base)
     record = repo.get_or_create(
         task_id,
         plan_version,
         repo_url,
-        default_input_config(get_settings()),
+        config,
     )
-    owner = getattr(ctx, "owner_id", None)
-    if not isinstance(owner, str) or not owner:
-        raise RepoVectorError("INGEST_EXECUTION_LOST")
-    attempt = record.attempt_id or owner
+    ctx_owner = getattr(ctx, "owner_id", None)
+    if guard is not None:
+        if (
+            not isinstance(guard, ExecutionGuard)
+            or guard.task_id != task_id
+            or guard.plan_version != plan_version
+            or not isinstance(ctx_owner, str)
+            or ctx_owner != guard.owner_id
+        ):
+            raise RepoVectorError("INGEST_EXECUTION_LOST")
+        owner = guard.owner_id
+        attempt = guard.attempt_id
+    else:
+        owner = ctx_owner
+        if not isinstance(owner, str) or not owner:
+            raise RepoVectorError("INGEST_EXECUTION_LOST")
+        attempt = record.attempt_id or owner
+        guard = ExecutionGuard(task_id, plan_version, owner, attempt)
     digest_hash = content_digest_hash(digest.content)
     snapshot = RepoSnapshotStore(base)
     ref = snapshot.save(task_id, digest)
@@ -601,7 +677,6 @@ async def _build_v2_candidate(
         return reusable
     if not isinstance(attempt, str) or not attempt:
         raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
-    guard = ExecutionGuard(task_id, plan_version, owner, attempt)
     candidate = await vector_store.build_candidate(
         record.id,
         identity,
