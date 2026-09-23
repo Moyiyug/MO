@@ -142,6 +142,7 @@ async def test_v2_publish_sets_collection_and_card_together(engine, tmp_path, mo
     from mo_api.storage.repositories import ExecutionLeaseRepository
     from mo_api.storage.repo_ingest_repository import RepoIngestRepository
     from mo_api.storage.tables import TaskTable
+    from mo_api.services.repo_index_policy import select_index_content
     from mo_api.storage.vector_store import TaskVectorStore
     from mo_api.workflows.nodes.repo_ingest import _build_v2_candidate, _publish_v2_card
 
@@ -198,8 +199,17 @@ async def test_v2_publish_sets_collection_and_card_together(engine, tmp_path, mo
     store = TaskVectorStore(task_id, persist_dir=str(tmp_path), plan_version=1)
     ctx = type("C", (), {"owner_id": owner, "model_gateway": _Gateway()})()
     ctx.vector_store_factory = lambda _tid: store
+    goal = "publish"
+    selection = select_index_content(digest, goal, 5000, "full")
     candidate = await _build_v2_candidate(
-        task_id, 1, digest.source_uri, digest, store, ctx, digest.content
+        task_id,
+        1,
+        digest.source_uri,
+        digest,
+        store,
+        ctx,
+        goal,
+        selection,
     )
     card = await _publish_v2_card(task_id, 1, digest.source_uri, digest, candidate, ctx)
     record = RepoIngestRepository(engine).list_by_task(task_id)[0]
