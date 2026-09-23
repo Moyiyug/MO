@@ -397,6 +397,89 @@ def test_preview_reaps_only_unreferenced_old_leftovers(engine, tmp_path: Path) -
     assert (chroma / "chroma.sqlite3").is_file()
 
 
+def _collection_row(chroma_dir: Path, name: str) -> bool:
+    connection = sqlite3.connect(chroma_dir / "chroma.sqlite3")
+    try:
+        row = connection.execute(
+            "SELECT id FROM collections WHERE name = ?",
+            (name,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return row is not None
+
+
+def _segment_storage_rows(chroma_dir: Path, segment_id: str) -> int:
+    connection = sqlite3.connect(chroma_dir / "chroma.sqlite3")
+    try:
+        segments = connection.execute(
+            "SELECT COUNT(*) FROM segments WHERE id = ?",
+            (segment_id,),
+        ).fetchone()
+        embeddings = connection.execute(
+            "SELECT COUNT(*) FROM embeddings WHERE segment_id = ?",
+            (segment_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return int(segments[0]) + int(embeddings[0])
+
+
+def _client_collection_names(chroma_dir: Path) -> set[str]:
+    import chromadb
+
+    client = chromadb.PersistentClient(path=str(chroma_dir))
+    try:
+        return {
+            item.name
+            for item in client.list_collections()
+            if isinstance(getattr(item, "name", None), str)
+        }
+    finally:
+        client.close()
+
+
+def test_reap_removes_unreferenced_chroma_collection_rows(engine, tmp_path: Path) -> None:
+    _, preview_unreferenced, reap_preview = _gc()
+    root = tmp_path / "root"
+    chroma = root / "task-cand" / "repo_ingest" / "chroma"
+    unnamed = _make_collection(chroma, _UNNAMED)
+    named = _make_collection(chroma, _NAMED)
+    _add_record(engine, task_id="task-cand", plan_version=1)
+    _add_record(
+        engine,
+        task_id="task-cand",
+        plan_version=2,
+        published_collection=_NAMED,
+    )
+    live_chroma = root / "task-live" / "repo_ingest" / "chroma"
+    live_segment = _make_collection(live_chroma, _LIVE_COLLECTION)
+    _add_lease(engine, "task-live", _NOW + timedelta(days=1))
+
+    listed = preview_unreferenced(root, _NOW)
+    assert unnamed.resolve() in {path.resolve() for path in listed}
+    assert named.resolve() not in {path.resolve() for path in listed}
+    assert live_segment.resolve() not in {path.resolve() for path in listed}
+    for item in unnamed.rglob("*"):
+        if item.is_file():
+            os.utime(item, (_NOW.timestamp(), _NOW.timestamp()))
+    assert reap_preview(root, listed, _NOW) == []
+    assert _collection_row(chroma, _UNNAMED)
+    assert unnamed.is_dir()
+
+    _age(unnamed, _NOW)
+    reap_preview(root, [unnamed], _NOW)
+    assert not _collection_row(chroma, _UNNAMED)
+    assert _segment_storage_rows(chroma, unnamed.name) == 0
+    assert _UNNAMED not in _client_collection_names(chroma)
+    assert _collection_row(chroma, _NAMED)
+    assert _NAMED in _client_collection_names(chroma)
+    assert named.is_dir()
+    assert _collection_row(live_chroma, _LIVE_COLLECTION)
+    assert _LIVE_COLLECTION in _client_collection_names(live_chroma)
+    assert live_segment.is_dir()
+
+
 def test_preview_does_not_delete(tmp_path: Path) -> None:
     _, preview_unreferenced, reap_preview = _gc()
     root = tmp_path / "root"

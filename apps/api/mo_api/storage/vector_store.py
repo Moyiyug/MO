@@ -543,7 +543,8 @@ class TaskVectorStore:
                 seen_missing.add(key)
                 unique_missing.append(index)
             if unique_missing:
-                self._reserve_compute(len(unique_missing))
+                # One embed per key, but the grant counts every source chunk.
+                self._reserve_compute(len(missing))
                 compute_started = self._clock() if self._compute_grant is not None else None
                 texts = [group[index].document for index in unique_missing]
                 if metric_sink is None:

@@ -3,6 +3,7 @@
 Not registered at startup. A caller must invoke these functions.
 Published snapshot refs, named candidate or published collections, and a
 task with a live execution lease are kept. Snapshot files are not leftovers.
+An unreferenced Chroma collection is removed with the client's delete_collection.
 """
 
 from __future__ import annotations
@@ -282,14 +283,72 @@ def _require_under_root(root: Path, raw: object) -> Path:
 
 def _delete_under(root: Path, path: Path) -> None:
     resolved = _require_under_root(root, path)
-    try:
-        if resolved.is_symlink():
-            resolved.unlink()
-            return
-        if resolved.is_dir():
-            shutil.rmtree(resolved)
-            return
+    chroma = _segment_collection(resolved)
+    if chroma is not None:
+        chroma_dir, name = chroma
+        _delete_chroma_collection(chroma_dir, name)
         if resolved.exists():
-            resolved.unlink()
+            _remove_tree(_require_under_root(root, resolved))
+        return
+    _remove_tree(resolved)
+
+
+def _segment_collection(path: Path) -> tuple[Path, str] | None:
+    """Map a Chroma VECTOR segment directory to its collection name."""
+    if path.parent.name != "chroma" or _SEGMENT_ID.fullmatch(path.name) is None:
+        return None
+    sqlite_path = path.parent / "chroma.sqlite3"
+    if not sqlite_path.is_file() or sqlite_path.is_symlink():
+        return None
+    try:
+        connection = sqlite3.connect(str(sqlite_path))
+        try:
+            connection.execute("PRAGMA query_only=ON")
+            row = connection.execute(
+                """
+                SELECT collections.name
+                FROM collections
+                JOIN segments ON segments.collection = collections.id
+                WHERE segments.id = ? AND segments.scope = 'VECTOR'
+                """,
+                (path.name,),
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return None
+    if row is None or not isinstance(row[0], str) or not row[0]:
+        return None
+    return path.parent, row[0]
+
+
+def _delete_chroma_collection(chroma_dir: Path, name: str) -> None:
+    """Remove the collection row and its segments. Does not report a path."""
+    import chromadb
+
+    client = chromadb.PersistentClient(path=str(chroma_dir))
+    try:
+        client.delete_collection(name)
+    except Exception:
+        raise RepoIngestGcError("GC_DELETE_FAILED") from None
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
+
+def _remove_tree(path: Path) -> None:
+    try:
+        if path.is_symlink():
+            path.unlink()
+            return
+        if path.is_dir():
+            shutil.rmtree(path)
+            return
+        if path.exists():
+            path.unlink()
     except OSError:
         raise RepoIngestGcError("GC_DELETE_FAILED") from None

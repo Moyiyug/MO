@@ -373,6 +373,49 @@ async def test_compute_budget_stops_after_first_miss_batch(engine, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_identical_batch_reserves_every_source_chunk(engine, tmp_path):
+    from mo_api.models.repo_ingest import RepoIdentity
+    from mo_api.storage.repo_chunking import iter_chunks
+    from mo_api.storage.vector_store import TaskVectorStore
+
+    url = "https://github.com/example/dup-budget"
+    task_id = "budget-dup"
+    repo, record = _lease_record(engine, task_id, url, max_chunks=32)
+    identity = RepoIdentity(task_id, 1, url, "digest-dup", None)
+    text = "same-text\n"
+    content = {f"f{index}.txt": text for index in range(32)}
+    chunks = list(iter_chunks(identity, content))
+    assert len(chunks) == 32
+    assert len({chunk.id for chunk in chunks}) == 32
+    assert len({chunk.content_hash for chunk in chunks}) == 1
+    embedder = _CountingEmbedder()
+    store = TaskVectorStore(
+        task_id,
+        persist_dir=str(tmp_path / "chroma"),
+        embedding_function=embedder,
+        plan_version=1,
+    )
+    grant = _grant_for(record, approved_seconds=180, seconds_per_chunk=0.05, max_chunks=32)
+    ledger = _ledger(repo, record, grant)
+    candidate = await store.build_candidate(
+        record.id,
+        identity,
+        iter(chunks),
+        record.attempt_id,
+        guard=_ALLOW,
+        compute_grant=ledger,
+    )
+    assert embedder.calls == 1
+    assert embedder.sizes == [1]
+    fresh = repo.list_by_task(task_id)[0]
+    assert fresh.budget["reserved_chunks"] == 32
+    view = store.read_candidate(candidate.collection_name)
+    assert view is not None
+    assert set(view.ids) == {chunk.id for chunk in chunks}
+    assert len(view.ids) == 32
+
+
+@pytest.mark.asyncio
 async def test_reloaded_grant_keeps_elapsed_and_reserved(engine, tmp_path):
     from mo_api.models.repo_ingest import BudgetGrant, RepoIdentity
     from mo_api.storage.repo_chunking import iter_chunks
