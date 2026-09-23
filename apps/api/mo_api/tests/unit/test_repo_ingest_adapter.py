@@ -65,17 +65,15 @@ async def test_ingest_parses_string_content_blob(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_timeout_retries_lightweight_not_raw_readme(monkeypatch) -> None:
-    """Network/clone timeout keeps the bounded lightweight retry, not README-only."""
+async def test_timeout_does_not_retry_or_use_raw_readme(monkeypatch) -> None:
+    """A timeout is one fetch. It does not switch includes or read raw README."""
     calls: list[dict] = []
     raw_calls = {"count": 0}
 
     async def fake_ingest_async(repo_url: str, **kwargs):
         del repo_url
         calls.append(kwargs)
-        if len(calls) == 1:
-            raise TimeoutError("Operation timed out after 60 seconds")
-        return ("summary text", "tree text", {"README.md": "hello", "src/app.py": "x"})
+        raise TimeoutError("Operation timed out after 60 seconds")
 
     def fake_urlopen(request, timeout: int = 20):
         del request, timeout
@@ -105,13 +103,14 @@ async def test_timeout_retries_lightweight_not_raw_readme(monkeypatch) -> None:
     )
 
     adapter = GitingestAdapter()
-    digest = await adapter.ingest("https://github.com/o/r")
+    with pytest.raises(RepoIngestError) as caught:
+        await adapter.ingest("https://github.com/o/r")
 
-    assert digest.content["src/app.py"] == "x"
-    assert len(calls) == 2
+    assert caught.value.code == "INGEST_TIMEOUT"
+    assert str(caught.value) == "INGEST_TIMEOUT"
+    assert caught.value.attempts == 1
+    assert len(calls) == 1
     assert "include_patterns" not in calls[0]
-    assert "pyproject.toml" in calls[1]["include_patterns"]
-    assert "*.md" in calls[1]["include_patterns"]
     assert raw_calls["count"] == 0
 
 
@@ -152,13 +151,14 @@ async def test_oversize_after_success_does_not_full_clone_again(monkeypatch) -> 
     )
 
     adapter = GitingestAdapter()
-    with pytest.raises(RepoIngestError, match="max size"):
+    with pytest.raises(RepoIngestError) as caught:
         await adapter.ingest("https://github.com/o/r")
 
-    assert len(calls) == 2
+    assert caught.value.code == "INGEST_CONTENT_LIMIT"
+    assert str(caught.value) == "INGEST_CONTENT_LIMIT"
+    assert caught.value.attempts == 1
+    assert len(calls) == 1
     assert "include_patterns" not in calls[0]
-    assert "pyproject.toml" in calls[1]["include_patterns"]
-    assert calls[1]["include_patterns"] != calls[0].get("include_patterns")
 
 
 @pytest.mark.asyncio
@@ -184,19 +184,22 @@ async def test_ingest_rejects_oversized_content(monkeypatch) -> None:
     )
 
     adapter = GitingestAdapter()
-    with pytest.raises(RepoIngestError, match="max size"):
+    with pytest.raises(RepoIngestError) as caught:
         await adapter.ingest("https://github.com/o/r")
+
+    assert caught.value.code == "INGEST_CONTENT_LIMIT"
+    assert str(caught.value) == "INGEST_CONTENT_LIMIT"
 
 
 @pytest.mark.asyncio
-async def test_ingest_retries_lightweight_on_timeout(monkeypatch) -> None:
+async def test_timeout_with_include_patterns_does_not_start_a_second_ingest(
+    monkeypatch,
+) -> None:
     calls: list[dict] = []
 
     async def fake_ingest_async(repo_url: str, **kwargs):
         calls.append(kwargs)
-        if len(calls) == 1:
-            raise TimeoutError("Operation timed out after 60 seconds")
-        return ("summary text", "tree text", {"README.md": "hello"})
+        raise TimeoutError("Operation timed out after 60 seconds")
 
     monkeypatch.setitem(
         __import__("sys").modules,
@@ -217,13 +220,13 @@ async def test_ingest_retries_lightweight_on_timeout(monkeypatch) -> None:
     )
 
     adapter = GitingestAdapter()
-    digest = await adapter.ingest("https://github.com/o/r")
+    with pytest.raises(RepoIngestError) as caught:
+        await adapter.ingest("https://github.com/o/r")
 
-    assert digest.content["README.md"] == "hello"
-    assert len(calls) == 2
-    assert "include_patterns" in calls[1]
-    assert "*.md" in calls[1]["include_patterns"]
-    assert "pyproject.toml" in calls[1]["include_patterns"]
+    assert caught.value.code == "INGEST_TIMEOUT"
+    assert str(caught.value) == "INGEST_TIMEOUT"
+    assert len(calls) == 1
+    assert calls[0]["include_patterns"] == {"*.md", "*.py", "*.json"}
 
 
 def test_include_patterns_normalize_dot_extensions(monkeypatch) -> None:

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
+import time
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -12,28 +14,87 @@ from ...config import get_settings
 from ...models.repo import RepoDigest
 from .base import RepoIngestAdapter
 
+logger = logging.getLogger(__name__)
+
 
 class RepoIngestError(Exception):
-    """仓库摄取失败（脱敏消息）。"""
+    """仓库摄取失败。分类失败的公开文本只有安全代码。"""
 
     code = "INGEST_FAILED"
+    attempts = 1
 
-    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        code: str | None = None,
+        attempts: int | None = None,
+    ) -> None:
         if code is not None:
             self.code = code
+        if attempts is not None:
+            self.attempts = attempts
         super().__init__(message or self.code)
 
 
-class RepoIngestTimeout(RepoIngestError):
-    """网络或 clone 超时。受控失败，不降级为 raw README。"""
+class _CodedIngestError(RepoIngestError):
+    def __init__(self, *, attempts: int = 1) -> None:
+        super().__init__(self.code, attempts=attempts)
+
+
+class RepoIngestTimeout(_CodedIngestError):
+    """网络或 clone 超时。不再发起第二次拉取。"""
 
     code = "INGEST_TIMEOUT"
 
 
-class RepoIngestSizeLimit(RepoIngestError):
-    """成功取回内容后超过 MO 体积上限。不再发起一次完整 clone。"""
+class RepoIngestSizeLimit(_CodedIngestError):
+    """内容超过体积上限。不再发起第二次拉取。"""
 
-    code = "INGEST_SIZE_LIMIT"
+    code = "INGEST_CONTENT_LIMIT"
+
+
+class RepoIngestNotFound(_CodedIngestError):
+    code = "INGEST_NOT_FOUND"
+
+
+class RepoIngestForbidden(_CodedIngestError):
+    code = "INGEST_FORBIDDEN"
+
+
+class RepoIngestInvalid(_CodedIngestError):
+    code = "INGEST_INVALID"
+
+
+class RepoIngestTransient(_CodedIngestError):
+    code = "INGEST_TRANSIENT"
+
+
+class RepoIngestCheckoutIncompatible(_CodedIngestError):
+    code = "INGEST_CHECKOUT_INCOMPATIBLE"
+
+
+class RepoIngestResultUnknown(_CodedIngestError):
+    code = "INGEST_RESULT_UNKNOWN"
+
+
+_FAILURE_TYPES: dict[str, type[_CodedIngestError]] = {
+    "INGEST_TIMEOUT": RepoIngestTimeout,
+    "INGEST_CONTENT_LIMIT": RepoIngestSizeLimit,
+    "INGEST_NOT_FOUND": RepoIngestNotFound,
+    "INGEST_FORBIDDEN": RepoIngestForbidden,
+    "INGEST_INVALID": RepoIngestInvalid,
+    "INGEST_TRANSIENT": RepoIngestTransient,
+    "INGEST_CHECKOUT_INCOMPATIBLE": RepoIngestCheckoutIncompatible,
+    "INGEST_RESULT_UNKNOWN": RepoIngestResultUnknown,
+}
+_STATUS_CODE = re.compile(r"\b(401|403|404|502|503|504)\b")
+
+
+def _raise_coded(code: str, attempts: int) -> None:
+    logger.warning("repo ingest failed code=%s", code)
+    failure = _FAILURE_TYPES.get(code, RepoIngestResultUnknown)
+    raise failure(attempts=attempts) from None
 
 
 class RepoIngestWorkerError(RepoIngestError):
@@ -56,27 +117,6 @@ def _normalize_glob_pattern(pattern: str) -> str:
 _FILE_BLOCK_RE = re.compile(
     r"={40,}\s*\nFILE:\s*(.+?)\s*\n={40,}\s*\n",
     re.MULTILINE,
-)
-
-_LIGHTWEIGHT_INCLUDE_PATTERNS: tuple[str, ...] = (
-    "*.md",
-    "*.rst",
-    "README",
-    "README.*",
-    "LICENSE",
-    "LICENSE.*",
-    "pyproject.toml",
-    "setup.py",
-    "setup.cfg",
-    "requirements*.txt",
-    "package.json",
-    "Dockerfile",
-    "Makefile",
-    "*.yaml",
-    "*.yml",
-    "docs/**/*.md",
-    "examples/**/*.py",
-    "tests/**/*.py",
 )
 
 _RAW_FALLBACK_FILES: tuple[str, ...] = (
@@ -147,29 +187,16 @@ def _sanitize_error(message: str, token: str | None = None) -> str:
     return text[:500]
 
 
-def _is_timeout_message(message: str) -> bool:
+def _deadline_open(deadline: float | None) -> bool:
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
+        return False
+    return time.monotonic() < float(deadline)
+
+
+def _classify_ingest_failure(message: str) -> str:
+    """Map an upstream sentence to one safe code. The sentence is not returned."""
     lower = (message or "").lower()
-    return any(marker in lower for marker in ("timed out", "timeout"))
-
-
-def _should_retry_lightweight(message: str) -> bool:
-    # gitingest 公共 API 只有 ingest / ingest_async，不能拆开 clone 与读文件。
-    # 超时保留这一次 lightweight 重试，不改走 raw README；不承诺因此省下 60 秒。
-    lower = (message or "").lower()
-    return any(
-        marker in lower
-        for marker in (
-            "timed out",
-            "timeout",
-            "operation timed out",
-            "exceeds max size",
-        )
-    )
-
-
-def _is_checkout_path_error(message: str) -> bool:
-    lower = (message or "").lower()
-    return any(
+    if any(
         marker in lower
         for marker in (
             "cannot create directory",
@@ -177,7 +204,45 @@ def _is_checkout_path_error(message: str) -> bool:
             "path too long",
             "long path",
         )
-    )
+    ):
+        return "INGEST_CHECKOUT_INCOMPATIBLE"
+    if "exceeds max size" in lower:
+        return "INGEST_CONTENT_LIMIT"
+    if any(
+        marker in lower
+        for marker in (
+            "empty url",
+            "invalid repository",
+            "invalid repo",
+            "invalid input",
+        )
+    ):
+        return "INGEST_INVALID"
+    statuses = set(_STATUS_CODE.findall(lower))
+    if (
+        "401" in statuses
+        or "403" in statuses
+        or "access denied" in lower
+        or "forbidden" in lower
+    ):
+        return "INGEST_FORBIDDEN"
+    if (
+        "404" in statuses
+        or "not found" in lower
+        or "repository does not exist" in lower
+    ):
+        return "INGEST_NOT_FOUND"
+    if statuses & {"502", "503", "504"}:
+        return "INGEST_TRANSIENT"
+    if "timed out" in lower or "timeout" in lower:
+        return "INGEST_TIMEOUT"
+    if (
+        "connection reset" in lower
+        or "temporary dns" in lower
+        or "temporary failure in name resolution" in lower
+    ):
+        return "INGEST_TRANSIENT"
+    return "INGEST_RESULT_UNKNOWN"
 
 
 def _owner_repo(repo_url: str) -> tuple[str, str] | None:
@@ -292,9 +357,6 @@ class GitingestAdapter(RepoIngestAdapter):
             if include_raw
             else []
         )
-        self._lightweight_include_patterns = [
-            _normalize_glob_pattern(p) for p in _LIGHTWEIGHT_INCLUDE_PATTERNS
-        ]
 
     async def ingest(
         self,
@@ -321,7 +383,9 @@ class GitingestAdapter(RepoIngestAdapter):
                 snapshot_base=snapshot_base,
                 worker_client=worker_client,
             )
-        return await self._ingest_in_process(repo_url, token=token)
+        return await self._ingest_in_process(
+            repo_url, token=token, deadline=deadline
+        )
 
     async def _ingest_via_worker(
         self,
@@ -360,8 +424,96 @@ class GitingestAdapter(RepoIngestAdapter):
         )
         return RepoSnapshotStore(snapshot_base).load(task_id, ref)
 
+    async def _run_ingest(
+        self,
+        repo_url: str,
+        include_patterns: list[str],
+        token: str | None = None,
+    ) -> tuple[str, str, str | dict[str, str]]:
+        try:
+            from gitingest import ingest_async
+        except ImportError as exc:
+            raise RepoIngestError(
+                "gitingest is not installed; add gitingest to requirements"
+            ) from exc
+
+        kwargs: dict = {"exclude_patterns": set(self._exclude_patterns)}
+        if include_patterns:
+            kwargs["include_patterns"] = set(include_patterns)
+        if token:
+            kwargs["token"] = token
+        prev_ssl = os.environ.get("GIT_SSL_BACKEND")
+        prev_lfs = os.environ.get("GIT_LFS_SKIP_SMUDGE")
+        prev_cfg_count = os.environ.get("GIT_CONFIG_COUNT")
+        prev_cfg_key_0 = os.environ.get("GIT_CONFIG_KEY_0")
+        prev_cfg_value_0 = os.environ.get("GIT_CONFIG_VALUE_0")
+        os.environ["GIT_SSL_BACKEND"] = "openssl"
+        os.environ["GIT_LFS_SKIP_SMUDGE"] = "1"
+        os.environ["GIT_CONFIG_COUNT"] = "1"
+        os.environ["GIT_CONFIG_KEY_0"] = "core.longpaths"
+        os.environ["GIT_CONFIG_VALUE_0"] = "true"
+        try:
+            return await ingest_async(repo_url, **kwargs)
+        finally:
+            if prev_ssl is None:
+                os.environ.pop("GIT_SSL_BACKEND", None)
+            else:
+                os.environ["GIT_SSL_BACKEND"] = prev_ssl
+            if prev_lfs is None:
+                os.environ.pop("GIT_LFS_SKIP_SMUDGE", None)
+            else:
+                os.environ["GIT_LFS_SKIP_SMUDGE"] = prev_lfs
+            if prev_cfg_count is None:
+                os.environ.pop("GIT_CONFIG_COUNT", None)
+            else:
+                os.environ["GIT_CONFIG_COUNT"] = prev_cfg_count
+            if prev_cfg_key_0 is None:
+                os.environ.pop("GIT_CONFIG_KEY_0", None)
+            else:
+                os.environ["GIT_CONFIG_KEY_0"] = prev_cfg_key_0
+            if prev_cfg_value_0 is None:
+                os.environ.pop("GIT_CONFIG_VALUE_0", None)
+            else:
+                os.environ["GIT_CONFIG_VALUE_0"] = prev_cfg_value_0
+
+    async def _after_failure(
+        self,
+        repo_url: str,
+        token: str | None,
+        deadline: float | None,
+        exc: BaseException,
+        attempts: int,
+    ) -> tuple[str, str, str | dict[str, str]] | RepoDigest:
+        # 分类只用上游句子。公开异常和日志只有安全代码。
+        code = _classify_ingest_failure(_format_ingest_error(exc, token))
+        if code == "INGEST_CHECKOUT_INCOMPATIBLE":
+            fallback = await _raw_github_fallback_digest(
+                repo_url,
+                token=token,
+                max_bytes=self._max_bytes,
+            )
+            if fallback is not None:
+                return fallback
+            _raise_coded(code, attempts)
+        if code == "INGEST_TRANSIENT" and attempts == 1 and _deadline_open(deadline):
+            try:
+                return await self._run_ingest(
+                    repo_url, list(self._include_patterns), token
+                )
+            except RepoIngestError:
+                raise
+            except Exception as retry_exc:
+                return await self._after_failure(
+                    repo_url, token, deadline, retry_exc, 2
+                )
+        _raise_coded(code, attempts)
+        raise AssertionError(code)
+
     async def _ingest_in_process(
-        self, repo_url: str, token: str | None = None
+        self,
+        repo_url: str,
+        token: str | None = None,
+        deadline: float | None = None,
     ) -> RepoDigest:
         # 读取 GITHUB_TOKEN（参数优先，其次 env）
         effective_token = token
@@ -382,93 +534,19 @@ class GitingestAdapter(RepoIngestAdapter):
         os.environ["GIT_CONFIG_VALUE_0"] = "true"
 
         try:
-            from gitingest import ingest_async
-        except ImportError as exc:
-            raise RepoIngestError(
-                "gitingest is not installed; add gitingest to requirements"
-            ) from exc
-
-        def _build_kwargs(include_patterns: list[str]) -> dict:
-            kwargs: dict = {
-                "exclude_patterns": set(self._exclude_patterns),
-            }
-            if include_patterns:
-                kwargs["include_patterns"] = set(include_patterns)
-            if effective_token:
-                kwargs["token"] = effective_token
-            return kwargs
-
-        async def _run_ingest(
-            include_patterns: list[str],
-        ) -> tuple[str, str, str | dict[str, str]]:
-            prev_ssl = os.environ.get("GIT_SSL_BACKEND")
-            prev_lfs = os.environ.get("GIT_LFS_SKIP_SMUDGE")
-            prev_cfg_count = os.environ.get("GIT_CONFIG_COUNT")
-            prev_cfg_key_0 = os.environ.get("GIT_CONFIG_KEY_0")
-            prev_cfg_value_0 = os.environ.get("GIT_CONFIG_VALUE_0")
-            os.environ["GIT_SSL_BACKEND"] = "openssl"
-            os.environ["GIT_LFS_SKIP_SMUDGE"] = "1"
-            os.environ["GIT_CONFIG_COUNT"] = "1"
-            os.environ["GIT_CONFIG_KEY_0"] = "core.longpaths"
-            os.environ["GIT_CONFIG_VALUE_0"] = "true"
             try:
-                return await ingest_async(repo_url, **_build_kwargs(include_patterns))
-            finally:
-                if prev_ssl is None:
-                    os.environ.pop("GIT_SSL_BACKEND", None)
-                else:
-                    os.environ["GIT_SSL_BACKEND"] = prev_ssl
-                if prev_lfs is None:
-                    os.environ.pop("GIT_LFS_SKIP_SMUDGE", None)
-                else:
-                    os.environ["GIT_LFS_SKIP_SMUDGE"] = prev_lfs
-                if prev_cfg_count is None:
-                    os.environ.pop("GIT_CONFIG_COUNT", None)
-                else:
-                    os.environ["GIT_CONFIG_COUNT"] = prev_cfg_count
-                if prev_cfg_key_0 is None:
-                    os.environ.pop("GIT_CONFIG_KEY_0", None)
-                else:
-                    os.environ["GIT_CONFIG_KEY_0"] = prev_cfg_key_0
-                if prev_cfg_value_0 is None:
-                    os.environ.pop("GIT_CONFIG_VALUE_0", None)
-                else:
-                    os.environ["GIT_CONFIG_VALUE_0"] = prev_cfg_value_0
-
-        try:
-            summary, tree, raw_content = await _run_ingest(self._include_patterns)
-        except Exception as exc:
-            message = _format_ingest_error(exc, effective_token)
-            if _is_checkout_path_error(message):
-                fallback = await _raw_github_fallback_digest(
-                    repo_url,
-                    token=effective_token,
-                    max_bytes=self._max_bytes,
+                summary, tree, raw_content = await self._run_ingest(
+                    repo_url, list(self._include_patterns), effective_token
                 )
-                if fallback is not None:
-                    return fallback
-            if _should_retry_lightweight(message):
-                try:
-                    summary, tree, raw_content = await _run_ingest(
-                        self._lightweight_include_patterns
-                    )
-                except Exception as retry_exc:
-                    retry_message = _format_ingest_error(retry_exc, effective_token)
-                    if _is_checkout_path_error(retry_message):
-                        fallback = await _raw_github_fallback_digest(
-                            repo_url,
-                            token=effective_token,
-                            max_bytes=self._max_bytes,
-                        )
-                        if fallback is not None:
-                            return fallback
-                    if _is_timeout_message(retry_message):
-                        raise RepoIngestTimeout(retry_message) from retry_exc
-                    raise RepoIngestError(retry_message) from retry_exc
-            else:
-                if _is_timeout_message(message):
-                    raise RepoIngestTimeout(message) from exc
-                raise RepoIngestError(message) from exc
+            except RepoIngestError:
+                raise
+            except Exception as exc:
+                recovered = await self._after_failure(
+                    repo_url, effective_token, deadline, exc, 1
+                )
+                if isinstance(recovered, RepoDigest):
+                    return recovered
+                summary, tree, raw_content = recovered
         finally:
             # 恢复环境变量
             if _prev_ssl is None:
@@ -494,37 +572,13 @@ class GitingestAdapter(RepoIngestAdapter):
 
         content = _parse_gitingest_content(raw_content)
         if not content:
-            raise RepoIngestError(
-                "repository ingest returned no file content (check include/exclude patterns)"
-            )
+            _raise_coded("INGEST_RESULT_UNKNOWN", 1)
 
         total_size = sum(
             len(v.encode("utf-8", errors="ignore")) for v in content.values()
         )
         if total_size > self._max_bytes:
-            # 内容已经取回。只再跑一次更窄的 lightweight，不再完整 clone。
-            if set(self._include_patterns) != set(self._lightweight_include_patterns):
-                try:
-                    summary, tree, raw_content = await _run_ingest(
-                        self._lightweight_include_patterns
-                    )
-                    content = _parse_gitingest_content(raw_content)
-                    if not content:
-                        raise RepoIngestError(
-                            "repository ingest returned no file content (lightweight retry)"
-                        )
-                    total_size = sum(
-                        len(v.encode("utf-8", errors="ignore"))
-                        for v in content.values()
-                    )
-                except Exception as exc:
-                    raise RepoIngestError(
-                        _format_ingest_error(exc, effective_token)
-                    ) from exc
-            if total_size > self._max_bytes:
-                raise RepoIngestSizeLimit(
-                    f"repository content exceeds max size ({self._max_bytes} bytes)"
-                )
+            _raise_coded("INGEST_CONTENT_LIMIT", 1)
 
         return RepoDigest(
             summary=summary or "",

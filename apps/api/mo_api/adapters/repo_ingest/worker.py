@@ -21,8 +21,6 @@ from ...storage.repo_snapshot_store import _canonical_bytes
 from .gitingest_adapter import (
     GitingestAdapter,
     RepoIngestError,
-    RepoIngestSizeLimit,
-    RepoIngestTimeout,
     RepoIngestWorkerError,
 )
 
@@ -52,7 +50,12 @@ def _safe_code(code: str) -> str:
 
 def parse_request(payload: dict) -> dict:
     """Reject commands, modules, and any write path other than the attempt dir."""
-    if not isinstance(payload, dict) or set(payload) != REQUEST_KEYS or payload.get("v") != 1:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("v") != 1
+        or not REQUEST_KEYS <= set(payload)
+        or not set(payload) <= REQUEST_KEYS | {"deadline"}
+    ):
         raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
     repo_url = payload.get("repo_url")
     if not isinstance(repo_url, str) or not is_valid_github_repo_url(repo_url):
@@ -93,6 +96,12 @@ def parse_request(payload: dict) -> dict:
                 raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
             cleaned.append(item)
         patterns[key] = cleaned
+    deadline = None
+    if "deadline" in payload:
+        raw_deadline = payload.get("deadline")
+        if isinstance(raw_deadline, bool) or type(raw_deadline) not in (int, float):
+            raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
+        deadline = float(raw_deadline)
     return {
         "v": 1,
         "repo_url": repo_url,
@@ -100,6 +109,7 @@ def parse_request(payload: dict) -> dict:
         "max_bytes": max_bytes,
         "include_patterns": patterns["include_patterns"],
         "exclude_patterns": patterns["exclude_patterns"],
+        "deadline": deadline,
     }
 
 
@@ -121,7 +131,12 @@ def perform_ingest(request: dict) -> RepoDigest:
         include_patterns=",".join(request["include_patterns"]),
         exclude_patterns=",".join(request["exclude_patterns"]),
     )
-    return asyncio.run(adapter._ingest_in_process(request["repo_url"]))
+    return asyncio.run(
+        adapter._ingest_in_process(
+            request["repo_url"],
+            deadline=request.get("deadline"),
+        )
+    )
 
 
 def _redirect_stdio(attempt: Path) -> None:
@@ -197,12 +212,8 @@ def _write_candidate(attempt: Path, raw: bytes) -> None:
 
 
 def _error_code(exc: BaseException) -> str:
-    if isinstance(exc, RepoIngestTimeout):
-        return "INGEST_TIMEOUT"
-    if isinstance(exc, RepoIngestSizeLimit):
-        return "INGEST_SIZE_LIMIT"
-    if isinstance(exc, RepoIngestWorkerError):
-        return _safe_code(exc.code)
+    if isinstance(exc, RepoIngestError):
+        return _safe_code(str(getattr(exc, "code", "")))
     return "INGEST_FAILED"
 
 

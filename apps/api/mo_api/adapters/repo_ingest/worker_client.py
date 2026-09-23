@@ -263,6 +263,7 @@ class RepoIngestWorkerClient:
             "max_bytes": settings["max_bytes"],
             "include_patterns": settings["include_patterns"],
             "exclude_patterns": settings["exclude_patterns"],
+            "deadline": float(deadline),
         }
         payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode(
             "utf-8"

@@ -151,8 +151,10 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
         yield
         return
     if module.endswith("test_repo_ingest_adapter") or module.endswith(
-        "test_model_gateway"
-    ) or module.endswith("test_paperqa_adapter") or module.endswith(
+        "test_repo_ingest_failure"
+    ) or module.endswith("test_model_gateway") or module.endswith(
+        "test_paperqa_adapter"
+    ) or module.endswith(
         "test_paperqa_real"
     ) or module.endswith("test_gpt_researcher_adapter"):
         yield
