@@ -695,17 +695,52 @@ async def test_startup_recovery_does_not_apply_repo_a_approval_to_repo_b(
     except Exception:
         pass
 
+    def _assert_b_untouched(records: dict) -> None:
+        assert _extra_seconds(records[url_a]) == before
+        repo_b = records.get(url_b)
+        assert repo_b is None or _extra_seconds(repo_b) == 0
+        assert repo_b is None or repo_b.card_id is None
+        assert repo_b is None or repo_b.published_collection is None
+        budget = getattr(repo_b, "budget", None) if repo_b is not None else None
+        assert not (isinstance(budget, dict) and budget.get("resume_target"))
+
     records = _record_map(engine, task_id)
-    assert _extra_seconds(records[url_a]) == before
-    assert url_b not in records or _extra_seconds(records[url_b]) == 0
-    repo_b = records.get(url_b)
-    assert repo_b is None or repo_b.card_id is None
-    assert repo_b is None or repo_b.published_collection is None
-    recovered = await execute_graph.aget_state(config)
-    assert recovered.next == ("repo_ingest",)
-    payload = _interrupt_value(recovered)
+    _assert_b_untouched(records)
+
+    with Session(engine) as session:
+        still_pending = PendingInterruptRepository(session).get_active(task_id)
+        if still_pending is not None:
+            lease = session.get(ExecutionLeaseTable, task_id)
+            if lease is not None:
+                lease.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+                session.add(lease)
+                session.commit()
+    again = ExecutionService(EventBus())
+    if still_pending is not None and still_pending.status is InterruptStatus.RESUME_PENDING:
+        assert await again._recover_approved_step(task_id) is True
+        follow = again._background_tasks[task_id]
+        try:
+            await asyncio.wait_for(follow, timeout=60)
+        except Exception:
+            pass
+    else:
+        assert await again._recover_approved_step(task_id) is False
+
+    records = _record_map(engine, task_id)
+    _assert_b_untouched(records)
+
+    continued = ExecutionService(EventBus())
+    assert continued._schedule_run(task_id, resume=False) is True
+    try:
+        await asyncio.wait_for(continued._background_tasks[task_id], timeout=60)
+    except Exception:
+        pass
+    resumed = await execute_graph.aget_state(config)
+    assert resumed.next == ("repo_ingest",)
+    payload = _interrupt_value(resumed)
     assert payload["reason"] == "INDEX_EXPANSION_APPROVAL_REQUIRED"
     assert payload["repo"] == url_b
     assert payload["requires_approval"] is True
+    _assert_b_untouched(_record_map(engine, task_id))
 
 

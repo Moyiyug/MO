@@ -257,15 +257,11 @@ def _resume_owned_by_other(task_id: str, plan_version: int, raising_uri: str) ->
         or pending.kind is not InterruptKind.STEP_APPROVAL
         or pending.status is not InterruptStatus.RESUME_PENDING
         or pending.node != NODE_ID
+        or pending.reason != "INDEX_EXPANSION_APPROVAL_REQUIRED"
     ):
         return False
-    for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
-        if record.plan_version != plan_version:
-            continue
-        raw = record.budget if isinstance(record.budget, dict) else {}
-        target = raw.get("resume_target") if isinstance(raw, dict) else None
-        if isinstance(target, dict) and target.get("canonical_source_uri") == raising_uri:
-            return False
+    if raising_uri and raising_uri in (pending.idempotency_key or ""):
+        return False
     for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
         if record.plan_version != plan_version or record.canonical_source_uri == raising_uri:
             continue
@@ -274,6 +270,27 @@ def _resume_owned_by_other(task_id: str, plan_version: int, raising_uri: str) ->
         if isinstance(approvals, list) and approvals:
             return True
     return False
+
+
+def _resolve_stale_expansion_resume(task_id: str) -> None:
+    """Drop a RESUME_PENDING expansion step once its target grant is already saved."""
+    from sqlmodel import Session
+
+    from ...models.execution_control import InterruptKind, InterruptStatus
+    from ...storage.repositories import PendingInterruptRepository
+
+    with Session(db.get_engine()) as session:
+        repo = PendingInterruptRepository(session)
+        pending = repo.get_active(task_id)
+        if (
+            pending is None
+            or pending.kind is not InterruptKind.STEP_APPROVAL
+            or pending.status is not InterruptStatus.RESUME_PENDING
+            or pending.node != NODE_ID
+            or pending.reason != "INDEX_EXPANSION_APPROVAL_REQUIRED"
+        ):
+            return
+        repo.resolve(task_id, pending.idempotency_key)
 
 
 def _content_for_index(digest, goal: str, grant) -> dict[str, str]:
@@ -913,15 +930,15 @@ async def repo_ingest(state: MOState) -> MOState:
                 if not approved:
                     errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
                     return _state_so_far()
-                _ensure_resume_target(exc)
+                _resolve_stale_expansion_resume(task_id)
                 return Command(update=_state_so_far(), goto=NODE_ID)
-            _ensure_resume_target(exc)
             decision = _ask_expansion(exc)
             consumed_expansion = True
             approved = isinstance(decision, dict) and bool(decision.get("approved"))
             if not approved:
                 errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
                 return _state_so_far()
+            _ensure_resume_target(exc)
             _apply_expansion(exc)
             continue
         reviews = [

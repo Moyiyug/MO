@@ -704,6 +704,17 @@ class ExecutionService:
         idempotency_key = (
             f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:step-approval"
         )
+        named_repo = ""
+        for paused in getattr(snapshot, "tasks", None) or ():
+            for item in getattr(paused, "interrupts", None) or ():
+                value = getattr(item, "value", None)
+                if isinstance(value, dict) and isinstance(value.get("repo"), str):
+                    named_repo = value["repo"]
+                    break
+            if named_repo:
+                break
+        if named_repo:
+            idempotency_key = f"{idempotency_key}:{named_repo}"
         fields = _whitelist_interrupt(snapshot, node)
         with Session(get_engine()) as session:
             repo = PendingInterruptRepository(session)
