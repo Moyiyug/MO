@@ -238,6 +238,44 @@ def _stamp_expansion(exc, record, grant) -> None:
     exc.attempt_id = record.attempt_id or grant.attempt_id or ""
 
 
+def _resume_owned_by_other(task_id: str, plan_version: int, raising_uri: str) -> bool:
+    """True when a RESUME_PENDING expansion approval was already saved for another repo.
+
+    Startup recovery resends that bare ``{"approved": true}``. It must not stick
+    to whichever repo raises next.
+    """
+    from sqlmodel import Session
+
+    from ...models.execution_control import InterruptKind, InterruptStatus
+    from ...storage.repositories import PendingInterruptRepository
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+
+    with Session(db.get_engine()) as session:
+        pending = PendingInterruptRepository(session).get_active(task_id)
+    if (
+        pending is None
+        or pending.kind is not InterruptKind.STEP_APPROVAL
+        or pending.status is not InterruptStatus.RESUME_PENDING
+        or pending.node != NODE_ID
+    ):
+        return False
+    for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
+        if record.plan_version != plan_version:
+            continue
+        raw = record.budget if isinstance(record.budget, dict) else {}
+        target = raw.get("resume_target") if isinstance(raw, dict) else None
+        if isinstance(target, dict) and target.get("canonical_source_uri") == raising_uri:
+            return False
+    for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
+        if record.plan_version != plan_version or record.canonical_source_uri == raising_uri:
+            continue
+        raw = record.budget if isinstance(record.budget, dict) else {}
+        approvals = raw.get("approvals") if isinstance(raw, dict) else None
+        if isinstance(approvals, list) and approvals:
+            return True
+    return False
+
+
 def _content_for_index(digest, goal: str, grant) -> dict[str, str]:
     from ...services.repo_index_policy import select_index_content
     from ...services.repo_ingest_service import default_input_config
@@ -767,24 +805,65 @@ async def repo_ingest(state: MOState) -> MOState:
     from ...services.repo_index_policy import IndexExpansionApprovalRequired
     from ...storage.repo_ingest_repository import BudgetLedger, RepoIngestRepository
 
+    def _budget_ledger(record, grant):
+        return BudgetLedger(
+            RepoIngestRepository(
+                db.get_engine(), snapshot_base=get_settings().chroma_index_dir
+            ),
+            record,
+            grant,
+            ctx.owner_id or "owner",
+        )
+
+    def _ensure_resume_target(exc):
+        from ...models.repo_ingest import BudgetResumeTarget
+
+        record = _record_for(task_id, plan_version, exc.repo)
+        if record is None:
+            return None
+        grant = _load_grant(record, settings)
+        if not grant.attempt_id and isinstance(record.attempt_id, str):
+            grant.attempt_id = record.attempt_id
+        applied = {item.approval_id for item in grant.approvals}
+        current = grant.resume_target
+        if (
+            current is not None
+            and current.canonical_source_uri == exc.repo
+            and current.approval_id not in applied
+        ):
+            return grant
+        chunks, seconds = grant.cover_shortfall(
+            int(getattr(exc, "estimated_chunks", 0) or 0)
+        )
+        attempt = grant.attempt_id or record.attempt_id or ""
+        grant.attempt_id = attempt
+        grant.resume_target = BudgetResumeTarget(
+            approval_id=f"{record.revision_counter}:INDEX_EXPANSION_APPROVAL_REQUIRED",
+            canonical_source_uri=record.canonical_source_uri,
+            attempt_id=attempt,
+            shortfall_chunks=chunks,
+            shortfall_seconds=float(seconds),
+        )
+        _budget_ledger(record, grant).commit()
+        return grant
+
     def _apply_expansion(exc) -> None:
         record = _record_for(task_id, plan_version, exc.repo)
         if record is None:
             return
         grant = _load_grant(record, settings)
+        target = grant.resume_target
+        if target is None or target.canonical_source_uri != exc.repo:
+            return
         if not grant.attempt_id and isinstance(record.attempt_id, str):
             grant.attempt_id = record.attempt_id
-        chunks, seconds = grant.cover_shortfall(
-            int(getattr(exc, "estimated_chunks", 0) or 0)
-        )
-        if chunks <= 0 and seconds <= 0:
-            return
-        attempt = grant.attempt_id or record.attempt_id or ""
+        attempt = grant.attempt_id or target.attempt_id
+        grant.attempt_id = attempt
         added = grant.apply_approval(
             BudgetApproval(
-                approval_id=f"{record.revision_counter}:INDEX_EXPANSION_APPROVAL_REQUIRED",
-                chunks_added=chunks,
-                seconds_added=seconds,
+                approval_id=target.approval_id,
+                chunks_added=target.shortfall_chunks,
+                seconds_added=target.shortfall_seconds,
                 task_id=grant.task_id,
                 plan_version=grant.plan_version,
                 canonical_source_uri=grant.canonical_source_uri,
@@ -793,15 +872,7 @@ async def repo_ingest(state: MOState) -> MOState:
         )
         if not added:
             return
-        grant.attempt_id = attempt
-        BudgetLedger(
-            RepoIngestRepository(
-                db.get_engine(), snapshot_base=get_settings().chroma_index_dir
-            ),
-            record,
-            grant,
-            ctx.owner_id or "owner",
-        ).commit()
+        _budget_ledger(record, grant).commit()
 
     def _ask_expansion(exc):
         return interrupt(
@@ -835,6 +906,16 @@ async def repo_ingest(state: MOState) -> MOState:
             open_digest.clear()
             if consumed_expansion:
                 return Command(update=_state_so_far(), goto=NODE_ID)
+            if _resume_owned_by_other(task_id, plan_version, exc.repo):
+                decision = _ask_expansion(exc)
+                consumed_expansion = True
+                approved = isinstance(decision, dict) and bool(decision.get("approved"))
+                if not approved:
+                    errors.append({"node": NODE_ID, "msg": "index expansion rejected"})
+                    return _state_so_far()
+                _ensure_resume_target(exc)
+                return Command(update=_state_so_far(), goto=NODE_ID)
+            _ensure_resume_target(exc)
             decision = _ask_expansion(exc)
             consumed_expansion = True
             approved = isinstance(decision, dict) and bool(decision.get("approved"))

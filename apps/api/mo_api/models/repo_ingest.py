@@ -126,6 +126,18 @@ class BudgetApproval(BaseModel):
     attempt_id: str
 
 
+class BudgetResumeTarget(BaseModel):
+    """The repo named by one expansion interrupt, saved before that resume is consumed."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    approval_id: str
+    canonical_source_uri: str
+    attempt_id: str
+    shortfall_chunks: int = 0
+    shortfall_seconds: float = 0.0
+
+
 class BudgetGrant(BaseModel):
     """Per-repo compute grant. Base limits plus approvals for this attempt only."""
 
@@ -142,6 +154,7 @@ class BudgetGrant(BaseModel):
     elapsed_seconds: float = 0.0
     reserved_chunks: int = 0
     approvals: list[BudgetApproval] = Field(default_factory=list)
+    resume_target: BudgetResumeTarget | None = None
 
     def extra_seconds(self) -> float:
         return float(sum(item.seconds_added for item in self.approvals))
