@@ -269,9 +269,17 @@ async def test_worker_path_does_not_mutate_parent_env(
 
     class _Client:
         async def ingest(
-            self, repo_url, attempt_dir, settings_snapshot, deadline, token=None
+            self,
+            repo_url,
+            attempt_dir,
+            settings_snapshot,
+            deadline,
+            token=None,
+            extra_env=None,
         ):
             del attempt_dir, settings_snapshot, deadline, token
+            if extra_env is not None:
+                raise AssertionError("production ingest passes extra_env=None")
             seen.append(repo_url)
             assert dict(os.environ) == before
             return ref

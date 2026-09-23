@@ -330,24 +330,32 @@ class GitingestAdapter(RepoIngestAdapter):
         exclude_patterns: str | None = None,
         include_patterns: str | None = None,
     ) -> None:
-        settings = get_settings()
-        self._max_bytes = (
-            settings.repo_ingest_max_bytes if max_bytes is None else max_bytes
-        )
-        patterns = (
-            settings.repo_ingest_exclude_patterns
-            if exclude_patterns is None
-            else exclude_patterns
-        )
+        # A complete request already carries the limits. Do not reload .env.
+        resolved_max = max_bytes
+        resolved_exclude = exclude_patterns
+        resolved_include = include_patterns
+        if (
+            resolved_max is None
+            or resolved_exclude is None
+            or resolved_include is None
+        ):
+            settings = get_settings()
+            if resolved_max is None:
+                resolved_max = settings.repo_ingest_max_bytes
+            if resolved_exclude is None:
+                resolved_exclude = settings.repo_ingest_exclude_patterns
+            if resolved_include is None:
+                resolved_include = getattr(
+                    settings, "repo_ingest_include_patterns", ""
+                )
+        self._max_bytes = resolved_max
+        patterns = resolved_exclude or ""
         self._exclude_patterns = [
             _normalize_glob_pattern(p)
             for p in patterns.split(",")
             if p.strip()
         ]
-        if include_patterns is None:
-            include_raw = getattr(settings, "repo_ingest_include_patterns", "")
-        else:
-            include_raw = include_patterns
+        include_raw = resolved_include or ""
         self._include_patterns = (
             [
                 _normalize_glob_pattern(p)
@@ -421,6 +429,7 @@ class GitingestAdapter(RepoIngestAdapter):
             settings_snapshot,
             deadline,
             token=token,
+            extra_env=None,
         )
         return RepoSnapshotStore(snapshot_base).load(task_id, ref)
 

@@ -218,6 +218,7 @@ class RepoIngestService:
             attempt_dir,
             settings_snapshot,
             deadline,
+            extra_env=None,
         )
 
     def select_index(self, goal: str | None = None, **kwargs) -> IndexSelection:

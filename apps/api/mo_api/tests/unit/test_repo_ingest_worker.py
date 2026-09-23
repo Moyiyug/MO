@@ -163,12 +163,16 @@ from ctypes import wintypes
 
 import pytest
 
-from mo_api.adapters.repo_ingest.gitingest_adapter import RepoIngestWorkerError
+from mo_api.adapters.repo_ingest.gitingest_adapter import (
+    GitingestAdapter,
+    RepoIngestWorkerError,
+)
 from mo_api.adapters.repo_ingest.worker import execute_payload
 from mo_api.adapters.repo_ingest.worker_client import (
     ISOLATED_WORKER_ENABLED,
     MAX_INFLIGHT,
     RepoIngestWorkerClient,
+    _api_root,
     isolated_worker_enabled,
 )
 from mo_api.models.repo import RepoDigest
@@ -185,6 +189,40 @@ _SYNTHETIC_ARGV = [
     "mo_api.tests.unit.test_repo_ingest_worker",
 ]
 _STILL_ACTIVE = 259
+_CHILD_ENV_ALLOWED = frozenset(
+    {
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "SYSTEMDRIVE",
+        "TEMP",
+        "TMP",
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "GIT_SSL_CAINFO",
+        "PYTHONPATH",
+        "GITHUB_TOKEN",
+        "GIT_SSL_BACKEND",
+        "GIT_LFS_SKIP_SMUDGE",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+    }
+)
 _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _KERNEL32.OpenProcess.restype = wintypes.HANDLE
@@ -597,15 +635,20 @@ async def test_flag_on_uses_real_client_without_reentry(
         "mo_api.adapters.repo_ingest.worker_client.ISOLATED_WORKER_ENABLED",
         True,
     )
-    monkeypatch.setenv("MO_REPO_INGEST_FAKE_UPSTREAM", "1")
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("MO_REPO_INGEST_FAKE_UPSTREAM", raising=False)
     monkeypatch.setenv("GIT_SSL_BACKEND", "schannel")
     before = dict(os.environ)
     assert os.environ.get("MO_REPO_INGEST_ISOLATED_WORKER") in {None, ""}
     attempt = _attempt(tmp_path, "flag-on")
     client = _client(tmp_path)
     ref = await client.ingest(
-        _REPO, attempt, _settings(), _deadline(), token=_TOKEN
+        _REPO,
+        attempt,
+        _settings(),
+        _deadline(),
+        token=_TOKEN,
+        extra_env={"MO_REPO_INGEST_FAKE_UPSTREAM": "1"},
     )
     loaded = RepoSnapshotStore(tmp_path).load("task-a", ref)
     assert loaded.content["README.md"] == "fake-ingest"
@@ -699,6 +742,126 @@ async def test_parent_event_loop_heartbeat_while_child_runs(tmp_path: Path) -> N
         with pytest.raises(asyncio.CancelledError):
             await beater
     assert ticks >= 3
+
+
+def _assert_absent(env: dict[str, str], *names: str) -> None:
+    present = [name for name in names if name in env]
+    if present:
+        raise AssertionError("unexpected names: " + ",".join(present))
+
+
+def _assert_value(env: dict[str, str], name: str, expected: str) -> None:
+    if env.get(name) != expected:
+        raise AssertionError(name + " did not match the expected whitelist value")
+
+
+def _assert_whitelist(env: dict[str, str]) -> None:
+    extra = sorted(set(env) - _CHILD_ENV_ALLOWED)
+    if extra:
+        raise AssertionError(f"unexpected child env name count: {len(extra)}")
+
+
+def test_child_env_drops_model_keys_and_keeps_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("MO_MODEL_KEY", "secret")
+    monkeypatch.setenv("PYTEST_FAKE_UPSTREAM", "1")
+    monkeypatch.setenv("PATH", r"C:\Windows\System32")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    env = _client(tmp_path)._child_env(None)
+    _assert_absent(env, "OPENAI_API_KEY", "MO_MODEL_KEY", "PYTEST_FAKE_UPSTREAM")
+    _assert_value(env, "PATH", r"C:\Windows\System32")
+    if env is os.environ:
+        raise AssertionError("child env must be a new dict")
+    _assert_whitelist(env)
+    _assert_value(env, "GIT_SSL_BACKEND", "openssl")
+    _assert_value(env, "GIT_LFS_SKIP_SMUDGE", "1")
+    _assert_value(env, "GIT_CONFIG_COUNT", "1")
+    _assert_value(env, "GIT_CONFIG_KEY_0", "core.longpaths")
+    _assert_value(env, "GIT_CONFIG_VALUE_0", "true")
+
+
+def test_child_env_strips_github_token_and_drops_other_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "  ghp_example  ")
+    monkeypatch.setenv("OTHER_TOKEN", "other-token")
+    env = _client(tmp_path)._child_env(None)
+    _assert_value(env, "GITHUB_TOKEN", "ghp_example")
+    _assert_absent(env, "OTHER_TOKEN")
+    _assert_whitelist(env)
+
+
+def test_child_env_keeps_https_proxy_and_ssl_cert_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("SSL_CERT_FILE", r"C:\certs\test.pem")
+    env = _client(tmp_path)._child_env(None)
+    _assert_value(env, "HTTPS_PROXY", "http://127.0.0.1:9")
+    _assert_value(env, "SSL_CERT_FILE", r"C:\certs\test.pem")
+    _assert_whitelist(env)
+
+
+def test_child_env_pythonpath_is_api_root_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", r"C:\not-api")
+    env = _client(tmp_path)._child_env(None)
+    _assert_value(env, "PYTHONPATH", _api_root())
+    if r"C:\not-api" in env.get("PYTHONPATH", ""):
+        raise AssertionError("PYTHONPATH appended the parent value")
+    _assert_whitelist(env)
+
+
+def test_child_env_fake_switch_requires_extra_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_FAKE_UPSTREAM", "1")
+    blocked = _client(tmp_path)._child_env(None)
+    _assert_absent(blocked, "PYTEST_FAKE_UPSTREAM")
+    allowed = _client(tmp_path)._child_env(
+        None, extra_env={"PYTEST_FAKE_UPSTREAM": "1"}
+    )
+    _assert_value(allowed, "PYTEST_FAKE_UPSTREAM", "1")
+    _assert_whitelist(blocked)
+
+
+def test_explicit_ingest_limits_do_not_build_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = {"n": 0}
+
+    def _settings() -> object:
+        calls["n"] += 1
+        return type(
+            "S",
+            (),
+            {
+                "repo_ingest_max_bytes": 123,
+                "repo_ingest_exclude_patterns": ".git",
+                "repo_ingest_include_patterns": "*.md",
+            },
+        )()
+
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.gitingest_adapter.get_settings",
+        _settings,
+    )
+    explicit = GitingestAdapter(
+        max_bytes=50_000_000,
+        include_patterns="*.py",
+        exclude_patterns="node_modules",
+    )
+    assert calls["n"] == 0
+    assert explicit._max_bytes == 50_000_000
+    assert explicit._include_patterns == ["*.py"]
+    assert explicit._exclude_patterns == ["node_modules"]
+    defaulted = GitingestAdapter()
+    assert calls["n"] >= 1
+    assert defaulted._max_bytes == 123
+    assert defaulted._include_patterns == ["*.md"]
 
 
 @pytest.mark.asyncio
@@ -812,7 +975,17 @@ async def test_service_ingest_boundary_calls_worker_without_card_window(
             return "unused"
 
     class _Client:
-        async def ingest(self, repo_url, attempt_dir, settings_snapshot, deadline, token=None):
+        async def ingest(
+            self,
+            repo_url,
+            attempt_dir,
+            settings_snapshot,
+            deadline,
+            token=None,
+            extra_env=None,
+        ):
+            if extra_env is not None:
+                raise AssertionError("production ingest passes extra_env=None")
             calls.append((repo_url, attempt_dir, settings_snapshot, deadline, token))
             assert dict(os.environ) == before
             return "ab" * 32

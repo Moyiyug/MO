@@ -1,7 +1,8 @@
 """Parent side of the isolated ingest worker (F-004/R-004).
 
 Spawns ``sys.executable -m mo_api.adapters.repo_ingest.worker`` with
-``shell=False``. The token is copied into the child environment only.
+``shell=False``. The child environment is a whitelist, not a copy of
+the parent.
 On Windows the child is placed in a job so terminate/kill covers that
 process tree and no other job. ``ISOLATED_WORKER_ENABLED`` stays off:
 the legacy in-process adapter remains the default until a caller opts in.
@@ -53,6 +54,32 @@ _GIT_OVERRIDES = {
     "GIT_CONFIG_KEY_0": "core.longpaths",
     "GIT_CONFIG_VALUE_0": "true",
 }
+# Parent names the child may see. Anything else stays in the parent.
+_CHILD_ENV_KEYS = (
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "SYSTEMDRIVE",
+    "TEMP",
+    "TMP",
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+)
 
 _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True) if sys.platform == "win32" else None
 
@@ -243,6 +270,7 @@ class RepoIngestWorkerClient:
         deadline: float,
         *,
         token: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> str:
         """Return the published snapshot ref. Does not touch ``os.environ``."""
         if not isinstance(repo_url, str) or not is_valid_github_repo_url(repo_url):
@@ -270,7 +298,7 @@ class RepoIngestWorkerClient:
         )
         if token and token.encode("utf-8") in payload:
             raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
-        env = self._child_env(token)
+        env = self._child_env(token, extra_env=extra_env)
         proc = None
         job = None
         scrub_tree = True
@@ -310,20 +338,28 @@ class RepoIngestWorkerClient:
             raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
         return resolved
 
-    def _child_env(self, token: str | None) -> dict[str, str]:
-        env = {key: value for key, value in os.environ.items()}
-        root = _api_root()
-        previous = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = root if not previous else os.pathsep.join((root, previous))
+    def _child_env(
+        self,
+        token: str | None,
+        extra_env: dict[str, str] | None = None,
+    ) -> dict[str, str]:
+        """New whitelist dict. Does not start from a copy of the parent."""
+        env: dict[str, str] = {}
+        for name in _CHILD_ENV_KEYS:
+            if name in os.environ:
+                env[name] = os.environ[name]
+        env["PYTHONPATH"] = _api_root()
         env.update(_GIT_OVERRIDES)
         if isolated_worker_enabled():
             env[_WORKER_FLAG_ENV] = "1"
-        if token:
-            env["GITHUB_TOKEN"] = token
-        elif env.get("GITHUB_TOKEN", "").strip():
-            env["GITHUB_TOKEN"] = env["GITHUB_TOKEN"].strip()
+        if token is not None:
+            cleaned = token.strip()
         else:
-            env.pop("GITHUB_TOKEN", None)
+            cleaned = os.environ.get("GITHUB_TOKEN", "").strip()
+        if cleaned:
+            env["GITHUB_TOKEN"] = cleaned
+        if extra_env:
+            env.update(extra_env)
         return env
 
     def _spawn(self, env: dict[str, str]):
