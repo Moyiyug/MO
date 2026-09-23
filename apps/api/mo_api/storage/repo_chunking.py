@@ -39,6 +39,12 @@ def content_hash(document: str) -> str:
     return hashlib.sha256(document.encode("utf-8")).hexdigest()
 
 
+def content_digest_hash(content: Mapping[str, str]) -> str:
+    """sha256 of the sorted content JSON. Chunk ids use this digest, not the snapshot ref."""
+    raw = json.dumps(content, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def chunk_id(
     canonical: str,
     digest_hash: str,

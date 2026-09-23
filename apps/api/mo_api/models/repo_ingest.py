@@ -6,13 +6,15 @@ persistence boundary. Types here do not advance task state.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 StageName = Literal["ingest", "snapshot", "select", "split", "embed", "index", "card", "publish"]
 StageStatus = Literal["pending", "running", "completed", "failed", "needs_review"]
@@ -53,6 +55,88 @@ class IndexSelection:
     reasons: dict[str, str]
     estimated_chunks: int
     requires_full: bool
+
+
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _require_hex64(value: object) -> str:
+    if not isinstance(value, str) or _HEX64.fullmatch(value) is None:
+        raise ValueError("hash")
+    return value
+
+
+def goal_hash(goal: str) -> str:
+    """sha256 of the goal string. An empty goal is a real hash, not a missing value."""
+    text = goal if isinstance(goal, str) else ""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def selection_manifest_hash(payload: dict) -> str:
+    """sha256 of the canonical SelectionManifest JSON."""
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class SelectionStats(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    selected_files: int
+    deferred_files: int
+    estimated_chunks: int
+
+
+class SelectionManifest(BaseModel):
+    """One stored index decision for a task, plan, and canonical repo."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: int = 1
+    snapshot_ref: str
+    canonical_source_uri: str
+    plan_version: int
+    goal_hash: str
+    config_hash: str
+    policy_version: str
+    chunker_version: str
+    embedding_fingerprint: str | None = None
+    selected_paths: list[str]
+    deferred_paths: list[str]
+    reasons: dict[str, str]
+    stats: SelectionStats
+
+    @field_validator("schema_version")
+    @classmethod
+    def _schema_version(cls, value: int) -> int:
+        if value != 1:
+            raise ValueError("schema_version")
+        return value
+
+    @field_validator("plan_version")
+    @classmethod
+    def _plan_version(cls, value: int) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("plan_version")
+        return value
+
+    @field_validator("snapshot_ref", "goal_hash", "config_hash")
+    @classmethod
+    def _hex_fields(cls, value: str) -> str:
+        return _require_hex64(value)
+
+    @field_validator("embedding_fingerprint")
+    @classmethod
+    def _fingerprint(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _require_hex64(value)
+
+    @field_validator("policy_version", "chunker_version", "canonical_source_uri")
+    @classmethod
+    def _required_text(cls, value: str) -> str:
+        if not isinstance(value, str) or not value:
+            raise ValueError("text")
+        return value
 
 
 @dataclass(frozen=True)

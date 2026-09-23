@@ -31,6 +31,7 @@ from ..models.repo import RepoCard
 from ..models.repo_ingest import (
     BudgetGrant,
     RepoIngestRecord,
+    SelectionManifest,
     StageName,
     canonical_source_uri,
     resolve_revision,
@@ -187,7 +188,7 @@ def _to_record(row: RepoIngestRecordTable) -> RepoIngestRecord:
         config_hash=row.config_hash,
         digest_hash=row.digest_hash,
         snapshot_ref=row.snapshot_ref,
-        selection=row.selection,
+        selection=_json_object(row.selection),
         embedding_fingerprint=row.embedding_fingerprint,
         stages=stages or {},
         metric_summary=row.metric_summary,
@@ -207,7 +208,7 @@ def _to_record(row: RepoIngestRecordTable) -> RepoIngestRecord:
     )
 
 
-def _budget_from_row(value: object) -> dict | None:
+def _json_object(value: object) -> dict | None:
     if isinstance(value, str):
         try:
             value = json.loads(value)
@@ -216,6 +217,24 @@ def _budget_from_row(value: object) -> dict | None:
     if isinstance(value, dict):
         return value
     return None
+
+
+def _budget_from_row(value: object) -> dict | None:
+    return _json_object(value)
+
+
+def _selection_payload(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    try:
+        manifest = SelectionManifest.model_validate(value)
+    except ValidationError:
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID") from None
+    if manifest.schema_version != 1:
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    return json.loads(
+        json.dumps(manifest.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+    )
 
 
 def _budget_payload(value: object) -> dict:
@@ -590,6 +609,130 @@ class RepoIngestRepository:
             if row is None:
                 raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
             return _to_record(row)
+
+        return self._run(session, _write)
+
+    def save_selection(
+        self,
+        record_id: str,
+        owner_id: str,
+        attempt_id: str,
+        expected_revision: int,
+        selection: dict,
+        *,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        """Persist one manifest. A stale revision raises; it is not merged."""
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        payload = _selection_payload(selection)
+        safe_owner = _safe_text(owner_id)
+        safe_attempt = _safe_text(attempt_id)
+
+        def _write(db: Session) -> RepoIngestRecord:
+            now = _as_utc(self._now())
+            statement = (
+                update(RepoIngestRecordTable)
+                .where(RepoIngestRecordTable.id == record_id)
+                .where(RepoIngestRecordTable.revision_counter == expected_revision)
+                .where(RepoIngestRecordTable.attempt_id == safe_attempt)
+                .where(self._lease_matches(safe_owner, now))
+                .values(
+                    revision_counter=RepoIngestRecordTable.revision_counter + 1,
+                    updated_at=now,
+                    selection=payload,
+                )
+            )
+            result = db.exec(statement)
+            if result.rowcount != 1:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            db.expire_all()
+            row = db.get(RepoIngestRecordTable, record_id)
+            if row is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            return _to_record(row)
+
+        return self._run(session, _write)
+
+    def mark_index_verified(
+        self,
+        record_id: str,
+        owner_id: str,
+        attempt_id: str,
+        expected_revision: int,
+        *,
+        collection_name: str,
+        manifest_hash: str,
+        embedding_fingerprint: str,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        """Record a candidate that already passed the id and count check."""
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        if (
+            not isinstance(manifest_hash, str)
+            or len(manifest_hash) != 64
+            or any(ch not in "0123456789abcdef" for ch in manifest_hash)
+        ):
+            raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+        safe_owner = _safe_text(owner_id)
+        safe_attempt = _safe_text(attempt_id)
+        safe_collection = _safe_text(collection_name)
+        safe_fingerprint = _safe_text(embedding_fingerprint)
+
+        def _write(db: Session) -> RepoIngestRecord:
+            now = _as_utc(self._now())
+            row = db.get(RepoIngestRecordTable, record_id)
+            if row is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            stages = row.stages
+            if isinstance(stages, str):
+                try:
+                    stages = json.loads(stages)
+                except ValueError:
+                    stages = None
+            if not isinstance(stages, dict):
+                stages = _empty_stages()
+            stages = json.loads(json.dumps(stages))
+            index = stages.get("index")
+            if not isinstance(index, dict):
+                index = {}
+            now_text = now.isoformat()
+            index.update(
+                {
+                    "status": "completed",
+                    "output_hash": manifest_hash,
+                    "manifest_hash": manifest_hash,
+                    "candidate_collection": safe_collection,
+                    "verified": True,
+                    "attempt": safe_attempt,
+                    "completed_at": now_text,
+                    "updated_at": now_text,
+                }
+            )
+            stages["index"] = index
+            statement = (
+                update(RepoIngestRecordTable)
+                .where(RepoIngestRecordTable.id == record_id)
+                .where(RepoIngestRecordTable.revision_counter == expected_revision)
+                .where(RepoIngestRecordTable.attempt_id == safe_attempt)
+                .where(self._lease_matches(safe_owner, now))
+                .values(
+                    revision_counter=RepoIngestRecordTable.revision_counter + 1,
+                    updated_at=now,
+                    stages=stages,
+                    candidate_collection=safe_collection,
+                    embedding_fingerprint=safe_fingerprint,
+                )
+            )
+            result = db.exec(statement)
+            if result.rowcount != 1:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            db.expire_all()
+            saved = db.get(RepoIngestRecordTable, record_id)
+            if saved is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            return _to_record(saved)
 
         return self._run(session, _write)
 

@@ -63,6 +63,15 @@ class CandidateIndex:
     chunk_manifest_hash: str
 
 
+@dataclass(frozen=True)
+class CandidateView:
+    """Ids already stored in a candidate collection. This is not a cache lookup."""
+
+    ids: tuple[str, ...]
+    count: int
+    chunk_manifest_hash: str
+
+
 def chroma_write_batch_size(client: Any) -> int:
     limit = int(client.get_max_batch_size())
     if limit < 1:
@@ -311,6 +320,54 @@ class TaskVectorStore:
                 self._local_embedder = LocalRepoEmbedder()
             return self._local_embedder
         return _CallableEmbedder(function)
+
+    def embedding_fingerprint(self) -> str | None:
+        value = getattr(self._embedder(), "fingerprint", None)
+        if isinstance(value, str) and len(value) == 64:
+            return value
+        return None
+
+    def read_candidate(self, name: str) -> CandidateView | None:
+        """Return stored chunk ids, or None when the collection is missing.
+
+        A warm embedding cache is not consulted and is not a reason to skip this.
+        """
+        if not isinstance(name, str) or not name:
+            return None
+        try:
+            client = self._v2_client_open(create=False)
+        except RepoVectorError:
+            return None
+        if name not in self._collection_names(client):
+            return None
+        try:
+            collection = client.get_collection(name, embedding_function=None)
+            count = int(collection.count())
+            ids, metas = self._read_records(collection)
+        except RepoVectorError:
+            return None
+        except Exception:
+            return None
+        if count != len(ids) or len(metas) != len(ids):
+            return CandidateView(ids=tuple(ids), count=count, chunk_manifest_hash="")
+        manifest = bytes(32)
+        try:
+            for chunk_id, meta in zip(ids, metas, strict=True):
+                if not isinstance(meta, dict):
+                    return CandidateView(ids=tuple(ids), count=count, chunk_manifest_hash="")
+                piece = _manifest_piece(
+                    chunk_id=chunk_id,
+                    source_uri=str(meta["source_uri"]),
+                    locator=str(meta["locator"]),
+                    ordinal=int(meta["ordinal"]),
+                    content_hash=str(meta["content_hash"]),
+                )
+                manifest = _xor(manifest, piece)
+        except (KeyError, TypeError, ValueError):
+            return CandidateView(ids=tuple(ids), count=count, chunk_manifest_hash="")
+        return CandidateView(
+            ids=tuple(ids), count=count, chunk_manifest_hash=manifest.hex()
+        )
 
     def _cache_for(self, dimension: int) -> RepoEmbeddingCache:
         if self._embedding_cache is None:

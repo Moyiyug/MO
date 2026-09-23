@@ -300,13 +300,18 @@ def _resolve_stale_expansion_resume(task_id: str) -> None:
         repo.resolve(task_id, pending.idempotency_key)
 
 
-def _content_for_index(digest, goal: str, grant) -> dict[str, str]:
+def _goal_text(state) -> str:
+    raw = state.get("goal") if hasattr(state, "get") else ""
+    return raw if isinstance(raw, str) else ""
+
+
+def _select_index(digest, goal: str, grant):
     from ...services.repo_index_policy import select_index_content
     from ...services.repo_ingest_service import default_input_config
 
     settings = get_settings()
     config = default_input_config(settings)
-    selection = select_index_content(
+    return select_index_content(
         digest,
         goal or "",
         int(config["max_chunks"]),
@@ -315,24 +320,126 @@ def _content_for_index(digest, goal: str, grant) -> dict[str, str]:
         seconds_per_chunk=float(grant.seconds_per_chunk),
         elapsed_seconds=float(grant.elapsed_seconds),
     )
+
+
+def _guard_recorded_identity(task_id, plan_version, repo_url, goal: str, settings) -> None:
+    """Reject a stored goal or config change before any new collection is written."""
+    from ...models.repo_ingest import goal_hash
+    from ...services.repo_ingest_service import default_input_config
+    from ...storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
+
+    try:
+        record = _record_for(task_id, plan_version, repo_url)
+    except ValueError:
+        return
+    if record is None:
+        return
+    RepoIngestRepository(db.get_engine()).get_or_create(
+        task_id,
+        plan_version,
+        repo_url,
+        default_input_config(settings),
+    )
+    raw = record.selection
+    if not isinstance(raw, dict) or raw.get("schema_version") != 1:
+        return
+    if raw.get("goal_hash") != goal_hash(goal):
+        raise RepoIngestConflict("INGEST_GOAL_CHANGED")
+
+
+def _manifest_payload(record, selection, goal: str, fingerprint: str | None) -> dict:
+    from ...models.repo_ingest import SelectionManifest, SelectionStats, goal_hash
+    from ...services.repo_index_policy import INDEX_POLICY_VERSION
+    from ...storage.repo_chunking import CHUNKER_VERSION
+
+    policy_version = INDEX_POLICY_VERSION
+    if isinstance(record.input_config, dict):
+        stored = record.input_config.get("policy_version")
+        if isinstance(stored, str) and stored:
+            policy_version = stored
+    manifest = SelectionManifest(
+        schema_version=1,
+        snapshot_ref=str(record.snapshot_ref or ""),
+        canonical_source_uri=record.canonical_source_uri,
+        plan_version=record.plan_version,
+        goal_hash=goal_hash(goal),
+        config_hash=record.config_hash,
+        policy_version=policy_version,
+        chunker_version=CHUNKER_VERSION,
+        embedding_fingerprint=fingerprint,
+        selected_paths=list(selection.selected_paths),
+        deferred_paths=list(selection.deferred_paths),
+        reasons={str(key): str(value) for key, value in selection.reasons.items()},
+        stats=SelectionStats(
+            selected_files=len(selection.selected_paths),
+            deferred_files=len(selection.deferred_paths),
+            estimated_chunks=int(selection.estimated_chunks),
+        ),
+    )
+    return manifest.model_dump(mode="json")
+
+
+def _indexed_content(digest, manifest: dict) -> dict[str, str]:
+    from ...storage.repo_ingest_repository import RepoIngestConflict
+
+    paths = manifest.get("selected_paths")
+    if not isinstance(paths, list):
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
     return {
         path: digest.content[path]
-        for path in selection.selected_paths
-        if path in digest.content
+        for path in paths
+        if isinstance(path, str) and path in digest.content
     }
 
 
-async def _build_v2_candidate(
-    task_id, plan_version, repo_url, digest, vector_store, ctx, index_content, ledger=None
-):
-    import hashlib
-    import json
+def _reusable_candidate(record, store, expected_ids: set[str]):
+    from ...models.repo_ingest import selection_manifest_hash
+    from ...storage.vector_store import CandidateIndex
 
-    from ...models.repo_ingest import RepoIdentity
+    stage = record.stages.get("index") if isinstance(record.stages, dict) else None
+    if not isinstance(stage, dict):
+        return None
+    if stage.get("status") != "completed" or stage.get("verified") is not True:
+        return None
+    if not isinstance(record.selection, dict):
+        return None
+    if stage.get("manifest_hash") != selection_manifest_hash(record.selection):
+        return None
+    name = stage.get("candidate_collection")
+    if not isinstance(name, str) or not name:
+        return None
+    # Cache hits do not skip this read. A missing or different id set rebuilds.
+    view = store.read_candidate(name)
+    if (
+        view is None
+        or len(view.chunk_manifest_hash) != 64
+        or view.count != len(expected_ids)
+        or len(view.ids) != view.count
+        or set(view.ids) != expected_ids
+    ):
+        return None
+    fingerprint = record.selection.get("embedding_fingerprint")
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+        fingerprint = store.embedding_fingerprint()
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+        return None
+    return CandidateIndex(
+        collection_name=name,
+        fingerprint=fingerprint,
+        expected_count=len(expected_ids),
+        actual_count=view.count,
+        chunk_manifest_hash=view.chunk_manifest_hash,
+    )
+
+
+async def _build_v2_candidate(
+    task_id, plan_version, repo_url, digest, vector_store, ctx, goal, selection, ledger=None
+):
+    from ...models.repo_ingest import RepoIdentity, goal_hash, selection_manifest_hash
     from ...services.repo_ingest_control import ExecutionGuard
     from ...services.repo_ingest_service import default_input_config
-    from ...storage.repo_chunking import iter_chunks
-    from ...storage.repo_ingest_repository import RepoIngestRepository
+    from ...storage.repo_chunking import content_digest_hash, iter_chunks
+    from ...storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
     from ...storage.repo_snapshot_store import RepoSnapshotStore
     from ...storage.vector_store import RepoVectorError
 
@@ -348,9 +455,7 @@ async def _build_v2_candidate(
     if not isinstance(owner, str) or not owner:
         raise RepoVectorError("INGEST_EXECUTION_LOST")
     attempt = record.attempt_id or owner
-    digest_hash = hashlib.sha256(
-        json.dumps(digest.content, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
+    digest_hash = content_digest_hash(digest.content)
     snapshot = RepoSnapshotStore(base)
     ref = snapshot.save(task_id, digest)
     if record.stages.get("snapshot", {}).get("status") != "completed":
@@ -363,12 +468,42 @@ async def _build_v2_candidate(
             claimed.revision_counter,
             {"snapshot_ref": ref, "output_hash": ref},
         )
+    goal_text = goal if isinstance(goal, str) else ""
+    stored = record.selection if isinstance(record.selection, dict) else None
+    if stored is not None and stored.get("schema_version") == 1:
+        if stored.get("goal_hash") != goal_hash(goal_text):
+            raise RepoIngestConflict("INGEST_GOAL_CHANGED")
+    else:
+        if selection is None:
+            raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+        if not isinstance(attempt, str) or not attempt:
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        record = repo.save_selection(
+            record.id,
+            owner,
+            attempt,
+            record.revision_counter,
+            _manifest_payload(
+                record,
+                selection,
+                goal_text,
+                vector_store.embedding_fingerprint(),
+            ),
+        )
     if ledger is not None:
         ledger.record = record
+    if not isinstance(record.selection, dict):
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
     identity = RepoIdentity(task_id, plan_version, repo_url, digest_hash, None)
-    chunks = iter_chunks(identity, index_content)
+    chunks = list(iter_chunks(identity, _indexed_content(digest, record.selection)))
+    expected_ids = {chunk.id for chunk in chunks}
+    reusable = _reusable_candidate(record, vector_store, expected_ids)
+    if reusable is not None:
+        return reusable
+    if not isinstance(attempt, str) or not attempt:
+        raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
     guard = ExecutionGuard(task_id, plan_version, owner, attempt)
-    return await vector_store.build_candidate(
+    candidate = await vector_store.build_candidate(
         record.id,
         identity,
         chunks,
@@ -376,6 +511,22 @@ async def _build_v2_candidate(
         guard=guard,
         compute_grant=ledger,
     )
+    current = ledger.record if ledger is not None else record
+    stored_selection = (
+        current.selection if isinstance(current.selection, dict) else record.selection
+    )
+    saved = repo.mark_index_verified(
+        current.id,
+        owner,
+        attempt,
+        current.revision_counter,
+        collection_name=candidate.collection_name,
+        manifest_hash=selection_manifest_hash(stored_selection),
+        embedding_fingerprint=candidate.fingerprint,
+    )
+    if ledger is not None:
+        ledger.record = saved
+    return candidate
 
 
 async def _publish_v2_card(
@@ -489,6 +640,13 @@ async def repo_ingest(state: MOState) -> MOState:
                 logs=["embedding cache missing"],
             )
             return {"errors": errors}
+
+    goal_text = _goal_text(state)
+    if plan_version is not None:
+        for repo_url in repo_urls:
+            _guard_recorded_identity(
+                task_id, plan_version, repo_url, goal_text, settings
+            )
 
     published_urls = _published_urls(task_id, plan_version) if plan_version is not None else set()
     pending = _pending_repo_urls(
@@ -605,13 +763,14 @@ async def repo_ingest(state: MOState) -> MOState:
                     grant,
                     ctx.owner_id or "owner",
                 )
-                try:
-                    index_content = _content_for_index(
-                        digest, state.get("goal", ""), grant
-                    )
-                except IndexExpansionApprovalRequired as exc:
-                    _stamp_expansion(exc, record, grant)
-                    raise
+                stored = record.selection if isinstance(record.selection, dict) else None
+                selection = None
+                if stored is None or stored.get("schema_version") != 1:
+                    try:
+                        selection = _select_index(digest, goal_text, grant)
+                    except IndexExpansionApprovalRequired as exc:
+                        _stamp_expansion(exc, record, grant)
+                        raise
                 try:
                     candidate = await _build_v2_candidate(
                         task_id,
@@ -620,7 +779,8 @@ async def repo_ingest(state: MOState) -> MOState:
                         digest,
                         vector_store,
                         ctx,
-                        index_content,
+                        goal_text,
+                        selection,
                         ledger,
                     )
                 except RepoVectorError as exc:

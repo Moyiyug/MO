@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Protocol
 
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from ..adapters.model_gateway.gateway import ModelCallError
@@ -34,7 +35,12 @@ from ..agents.repo_card import (
     validate_card_output,
 )
 from ..models.repo import RepoCard, RepoDigest
-from ..models.repo_ingest import IndexSelection, RepoIngestNeedsReview, RepoIngestRecord
+from ..models.repo_ingest import (
+    IndexSelection,
+    RepoIngestNeedsReview,
+    RepoIngestRecord,
+    SelectionManifest,
+)
 from ..storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
 from .repo_index_policy import INDEX_POLICY_VERSION, select_index_content
 from ..storage.repositories import ExecutionLeaseRepository
@@ -283,12 +289,7 @@ class RepoIngestService:
             self.config,
         )
         record = self._reload(record.id)
-        self.index_selection = select_index_content(
-            self.digest,
-            self.goal,
-            int(self.config["max_chunks"]),
-            str(self.config["policy"]),
-        )
+        self.index_selection = self._selection_for_card(record)
         draft = prepare_repo_card(self.task_id, self.digest)
         if self._already_published(record, identity):
             return self._load_card(record.card_id)
@@ -581,6 +582,28 @@ class RepoIngestService:
     def _halt(self, name: str) -> None:
         if self.failpoint == name:
             raise _CardBoundary(name)
+
+    def _selection_for_card(self, record: RepoIngestRecord) -> IndexSelection:
+        """Use the stored manifest. Do not reselect, and do not replace it."""
+        raw = record.selection
+        if isinstance(raw, dict) and raw.get("schema_version") == 1:
+            try:
+                manifest = SelectionManifest.model_validate(raw)
+            except ValidationError:
+                raise RepoIngestConflict("INGEST_OUTPUT_INVALID") from None
+            return IndexSelection(
+                selected_paths=tuple(manifest.selected_paths),
+                deferred_paths=tuple(manifest.deferred_paths),
+                reasons=dict(manifest.reasons),
+                estimated_chunks=int(manifest.stats.estimated_chunks),
+                requires_full=False,
+            )
+        return select_index_content(
+            self.digest,
+            self.goal,
+            int(self.config["max_chunks"]),
+            str(self.config["policy"]),
+        )
 
     def _record(self) -> RepoIngestRecord:
         from ..models.repo_ingest import canonical_source_uri
