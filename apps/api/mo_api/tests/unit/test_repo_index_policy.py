@@ -97,7 +97,7 @@ def _select(digest: RepoDigest, case: dict, expectation: dict):
         digest,
         case["goal"],
         expectation["max_chunks"],
-        expectation.get("policy", case.get("policy", "tiered")),
+        expectation.get("policy", case.get("policy", "tiered-v1")),
         approved_seconds=budget.get("approved_seconds"),
         seconds_per_chunk=budget.get("seconds_per_chunk"),
         elapsed_seconds=budget.get("elapsed_seconds", 0.0),
@@ -219,8 +219,8 @@ def test_soft_budgets_2000_5000_and_full() -> None:
     digest = _digest_from_case(case)
     must = set(case["must_select"])
     assert len(digest.content) == len(case["paths"]) + int(case["filler"]["count"])
-    tiered_2000 = select_index_content(digest, case["goal"], 2000, "tiered")
-    tiered_5000 = select_index_content(digest, case["goal"], 5000, "tiered")
+    tiered_2000 = select_index_content(digest, case["goal"], 2000, "tiered-v1")
+    tiered_5000 = select_index_content(digest, case["goal"], 5000, "tiered-v1")
     full = select_index_content(digest, case["goal"], 2000, "full")
     for selection in (tiered_2000, tiered_5000, full):
         _assert_partition(selection, digest)
@@ -385,8 +385,8 @@ def test_service_tiered_index_keeps_full_digest_for_the_card() -> None:
     selection = service.select_index()
     indexed = service.content_to_index(selection)
     assert set(indexed) == set(selection.selected_paths)
+    assert set(indexed) < set(service.digest.content)
     assert "data/sample.json" in service.digest.content
-    assert "data/sample.json" not in indexed
     assert "docs/README.md" in indexed
     assert service.digest.content == original
     draft = prepare_repo_card(service.task_id, service.digest)
@@ -429,3 +429,142 @@ def test_manifest_json_is_hand_written_not_a_selector_dump() -> None:
     parsed = json.loads(raw)
     assert "select_index_content" not in raw
     assert parsed["index_policy_cases"][0]["id"] == "entrypoint_install"
+
+
+_LARGE_GOAL = "检查入口与安装方式"
+_GOLDEN_EXAMPLE = "examples/quickstart.py"
+_GOLDEN_TEST = "tests/test_main.py"
+
+
+@pytest.fixture(scope="module")
+def large_synthetic():
+    from mo_api.tests.helpers.repo_ingest import generate_synthetic_digest
+
+    return generate_synthetic_digest(scenario="large")
+
+
+def _digest_from_synthetic(synthetic, content: dict[str, str] | None = None) -> RepoDigest:
+    body = synthetic.content if content is None else content
+    return RepoDigest(
+        summary=synthetic.summary,
+        tree="\n".join(sorted(body)),
+        content=body,
+        source_uri=synthetic.source_uri,
+    )
+
+
+def _mandatory_shape(base: str) -> bool:
+    if base.startswith(("readme", "license", "licence")):
+        return True
+    if base in {"pyproject.toml", "package.json", "go.mod", "cargo.toml", "dockerfile"}:
+        return True
+    if base.startswith("requirements") and base.endswith(".txt"):
+        return True
+    if base.startswith("dockerfile"):
+        return True
+    return False
+
+
+def _doc_file(path: str) -> bool:
+    parts = [part.lower() for part in path.replace("\\", "/").split("/") if part]
+    if set(parts[:-1]) & {"doc", "docs", "documentation"}:
+        return True
+    base = parts[-1] if parts else ""
+    return base.endswith((".md", ".rst", ".adoc", ".txt"))
+
+
+def test_tiered_large_fixture_keeps_examples_tests_and_caps_docs(large_synthetic) -> None:
+    from mo_api.services.repo_index_policy import select_index_content, summarize_selection
+    from mo_api.storage.repo_chunking import chunk_text
+
+    digest = _digest_from_synthetic(large_synthetic)
+    selection = select_index_content(digest, _LARGE_GOAL, 5000, "tiered")
+    _assert_partition(selection, digest)
+    selected = set(selection.selected_paths)
+    assert _GOLDEN_EXAMPLE in selected
+    assert _GOLDEN_TEST in selected
+    summary = summarize_selection(digest, selection)
+    docs = int(summary["selected_by_category"].get("docs", 0))
+    assert not (docs == 857 and summary["selected_files"] == 866)
+    doc_chunks = 0
+    for path in selection.selected_paths:
+        base = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if not _doc_file(path) or _mandatory_shape(base):
+            continue
+        doc_chunks += len(chunk_text(digest.content[path]))
+    assert doc_chunks <= 0.4 * 5000
+    assert selection.requires_full is False
+
+
+def test_tiered_hidden_names_follow_readme_and_source_omits_goldens(large_synthetic) -> None:
+    from mo_api.services import repo_index_policy as policy
+
+    renamed = dict(large_synthetic.content)
+    renamed["samples/start_here.py"] = renamed.pop(_GOLDEN_EXAMPLE)
+    renamed["check/test_flow.py"] = renamed.pop(_GOLDEN_TEST)
+    # Earlier path-ranked files, so a selector that ignores the README keeps these instead.
+    renamed["samples/a_first.py"] = "def first():\n    return 1\n"
+    renamed["check/test_a.py"] = "def test_a():\n    return 1\n"
+    readme = renamed["README.md"].replace(_GOLDEN_EXAMPLE, "samples/start_here.py")
+    if "samples/start_here.py" not in readme:
+        readme += "\nSee samples/start_here.py.\n"
+    if "check/test_flow.py" not in readme:
+        readme += "\nSee check/test_flow.py.\n"
+    renamed["README.md"] = readme
+    digest = _digest_from_synthetic(large_synthetic, renamed)
+    selection = policy.select_index_content(digest, _LARGE_GOAL, 5000, "tiered")
+    selected = set(selection.selected_paths)
+    assert "samples/start_here.py" in selected
+    assert "check/test_flow.py" in selected
+    source = Path(policy.__file__).read_text(encoding="utf-8")
+    assert _GOLDEN_EXAMPLE not in source
+    assert _GOLDEN_TEST not in source
+
+
+def test_tiered_v1_large_fixture_still_omits_a_golden_path(large_synthetic) -> None:
+    from mo_api.services.repo_index_policy import select_index_content
+
+    digest = _digest_from_synthetic(large_synthetic)
+    selection = select_index_content(digest, _LARGE_GOAL, 5000, "tiered-v1")
+    selected = set(selection.selected_paths)
+    omitted = [path for path in (_GOLDEN_EXAMPLE, _GOLDEN_TEST) if path not in selected]
+    assert omitted
+
+
+def test_generated_only_tree_keeps_one_or_records_generated_only() -> None:
+    from mo_api.services.repo_index_policy import select_index_content
+
+    content = {
+        "generated/widget.min.js": "function x(){return 1}\n",
+        "dist/generated_app.js": "function y(){return 2}\n",
+    }
+    digest = RepoDigest(
+        summary="generated-only",
+        tree="\n".join(sorted(content)),
+        content=content,
+        source_uri="synthetic://generated-only",
+    )
+    selection = select_index_content(digest, _LARGE_GOAL, 1, "tiered")
+    _assert_partition(selection, digest)
+    reasons = set(selection.reasons.values())
+    assert len(selection.selected_paths) >= 1 or "generated_only" in reasons
+    assert len(selection.selected_paths) < len(content) or "generated_only" in reasons
+
+
+def test_full_without_approved_seconds_returns_every_path() -> None:
+    from mo_api.services.repo_index_policy import select_index_content
+
+    content = {
+        "README.md": "hello\n",
+        "src/main.py": "def main():\n    return 1\n",
+    }
+    digest = RepoDigest(
+        summary="full-open",
+        tree="README.md\nsrc/main.py",
+        content=content,
+        source_uri="synthetic://full-open",
+    )
+    selection = select_index_content(digest, _LARGE_GOAL, 1, "full")
+    assert set(selection.selected_paths) == set(content)
+    assert selection.deferred_paths == ()
+    assert selection.reasons == {}

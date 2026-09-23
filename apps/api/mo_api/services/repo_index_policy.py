@@ -1,8 +1,9 @@
-"""Deterministic tiered index selection (F-004/F-005/F-020).
+"""Deterministic index selection (F-004/F-005/F-020).
 
-Pure: no network, model, or database. A file is kept whole or deferred.
-Generated, minified, and repeated text only sort later. Goal-named paths
-and the mandatory layer are not dropped to fit the soft chunk budget.
+``tiered`` is the quota selector. ``tiered-v1`` keeps the previous selector.
+``full`` is still the default. Pure: no network, model, or database. A file
+is kept whole or deferred. Generated and minified text stays in the material
+and sorts last.
 """
 
 from __future__ import annotations
@@ -157,6 +158,18 @@ _GENERATED_SEGMENTS = frozenset(
     }
 )
 _COVERAGE = ("core", "docs", "examples", "tests", "config")
+_MIN_CATEGORIES = ("core", "examples", "tests", "config", "data", "other")
+_DOCS_BUDGET_NUMERATOR = 2
+_DOCS_BUDGET_DENOMINATOR = 5
+_PATH_TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./\\-]{0,240}")
+_PATH_EDGE = re.compile(r"[A-Za-z0-9_/\\-]")
+_PY_IMPORT = re.compile(
+    r"(?m)^\s*(?:from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import|import\s+([A-Za-z_][A-Za-z0-9_.]*))"
+)
+_RUN_COMMAND = re.compile(
+    r"(?<![A-Za-z0-9_])(?:pytest|python|npm|go[ \t]+test|cargo[ \t]+test)(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
 
 
 class IndexExpansionApprovalRequired(RuntimeError):
@@ -220,7 +233,37 @@ def select_index_content(
             elapsed_seconds,
         )
         return selection
+    if policy == "tiered-v1":
+        return _select_tiered_v1(
+            content,
+            goal,
+            max_chunks,
+            approved_seconds,
+            seconds_per_chunk,
+            elapsed_seconds,
+        )
     if policy != "tiered" or not _budget_is_int(max_chunks):
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+    return _select_tiered(
+        content,
+        goal,
+        max_chunks,
+        approved_seconds,
+        seconds_per_chunk,
+        elapsed_seconds,
+    )
+
+
+def _select_tiered_v1(
+    content: dict[str, str],
+    goal: str,
+    max_chunks: int,
+    approved_seconds: float | None,
+    seconds_per_chunk: float | None,
+    elapsed_seconds: float,
+) -> IndexSelection:
+    """Previous path-ranked selector. Kept so older results stay reproducible."""
+    if not _budget_is_int(max_chunks):
         return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
     if not _goal_recognized(goal) or not _layout_recognized(content):
         return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
@@ -236,6 +279,98 @@ def select_index_content(
         return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
     _fill_remaining(content, goal, copies, selected, max_chunks - used)
     selection = _selection(content, copies, selected, requires_full=False)
+    _require_time(
+        selection.estimated_chunks,
+        approved_seconds,
+        seconds_per_chunk,
+        elapsed_seconds,
+    )
+    return selection
+
+
+def _select_tiered(
+    content: dict[str, str],
+    goal: str,
+    max_chunks: int,
+    approved_seconds: float | None,
+    seconds_per_chunk: float | None,
+    elapsed_seconds: float,
+) -> IndexSelection:
+    """Quota selector: category seats, a docs cap, then score. Path breaks ties."""
+    if not _goal_recognized(goal) or not _layout_recognized(content):
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+    if _source_root_without_representative(content):
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+
+    lengths = {path: len(chunk_text(text)) for path, text in content.items()}
+    refs = _path_refs(content)
+    selected = _quota_mandatory(content, goal)
+    used = sum(lengths[path] for path in selected)
+    if used > max_chunks:
+        return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
+
+    copies = _duplicate_copies(content)
+    linked = _entry_linked(content, refs)
+    inbound = _inbound(refs)
+    categories = {path: _quota_category(path) for path in content}
+    tokens = _goal_tokens(goal)
+    scores = {
+        path: _quota_score(path, content[path], tokens, linked) for path in content
+    }
+    penalties = {
+        path: (
+            1
+            if path in copies or _is_generated(path) or _is_minified(path, content[path])
+            else 0
+        )
+        for path in content
+    }
+    remaining = max_chunks - used
+    docs_limit = max_chunks * _DOCS_BUDGET_NUMERATOR // _DOCS_BUDGET_DENOMINATOR
+    docs_used = 0
+
+    def ordered(paths: list[str]) -> list[str]:
+        def sort_key(path: str) -> tuple:
+            sources = inbound.get(path)
+            bonus = 4 if sources and any(source in selected for source in sources) else 0
+            return (penalties[path], -(scores[path] + bonus), path)
+
+        return sorted(paths, key=sort_key)
+
+    for category in _MIN_CATEGORIES:
+        if any(categories[path] == category for path in selected):
+            continue
+        candidates = [
+            path
+            for path in content
+            if path not in selected and categories[path] == category
+        ]
+        if not candidates:
+            continue
+        for path in ordered(candidates):
+            need = lengths[path]
+            if need > remaining or not _docs_fit(
+                categories[path], need, docs_used, docs_limit
+            ):
+                continue
+            selected.add(path)
+            remaining -= need
+            if categories[path] == "docs":
+                docs_used += need
+            break
+
+    for path in ordered([path for path in content if path not in selected]):
+        need = lengths[path]
+        if need > remaining or not _docs_fit(categories[path], need, docs_used, docs_limit):
+            continue
+        selected.add(path)
+        remaining -= need
+        if categories[path] == "docs":
+            docs_used += need
+        if remaining <= 0:
+            break
+
+    selection = _quota_selection(content, copies, selected, categories, lengths)
     _require_time(
         selection.estimated_chunks,
         approved_seconds,
@@ -495,6 +630,8 @@ def _summary_label(path: str, text: str) -> str:
         return "dependency"
     if _is_entrypoint(path):
         return "entrypoint"
+    if _ext(path) == ".json" and not _is_dependency(path):
+        return "data"
     return _coverage_category(path, text) or "other"
 
 
@@ -558,6 +695,190 @@ def _mandatory_paths(content: dict[str, str], goal: str) -> set[str]:
         ):
             chosen.add(path)
     return chosen
+
+
+def _docs_fit(category: str, need: int, docs_used: int, docs_limit: int) -> bool:
+    if category != "docs":
+        return True
+    return docs_used + need <= docs_limit
+
+
+def _quota_category(path: str) -> str:
+    """JSON that is not a dependency manifest is data. Everything else stays structural."""
+    if _is_dependency(path):
+        return "config"
+    structural = _structural_category(path)
+    if structural is not None:
+        return structural
+    if _ext(path) == ".json":
+        return "data"
+    return "other"
+
+
+def _basename_named_by_goal(goal: str, path: str) -> bool:
+    base = _base(path).lower()
+    if not base:
+        return False
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    tokens = set(_goal_tokens(goal))
+    return base in tokens or stem in tokens
+
+
+def _contains_path(blob: str, path: str) -> bool:
+    if not path:
+        return False
+    start = 0
+    while True:
+        index = blob.find(path, start)
+        if index < 0:
+            return False
+        before_ok = index == 0 or _PATH_EDGE.match(blob[index - 1]) is None
+        after_index = index + len(path)
+        after_ok = after_index >= len(blob) or _PATH_EDGE.match(blob[after_index]) is None
+        if before_ok and after_ok:
+            return True
+        start = index + 1
+
+
+def _quota_mandatory(content: dict[str, str], goal: str) -> set[str]:
+    anchors = [
+        text
+        for path, text in content.items()
+        if text and (_is_readme(path) or _is_dependency(path))
+    ]
+    blob = "\n".join(anchors)
+    referenced = {
+        path for path in content if blob and _contains_path(blob, _normal(path))
+    }
+    chosen: set[str] = set()
+    for path in content:
+        if (
+            _is_readme(path)
+            or _is_license(path)
+            or _is_dependency(path)
+            or _is_entrypoint(path)
+            or path in referenced
+            or _basename_named_by_goal(goal, path)
+        ):
+            chosen.add(path)
+    return chosen
+
+
+def _mentioned_paths(text: str, paths: set[str]) -> set[str]:
+    found: set[str] = set()
+    if not text:
+        return found
+    for match in _PATH_TOKEN.finditer(text):
+        token = match.group(0).replace("\\", "/").rstrip(".")
+        if token in paths:
+            found.add(token)
+    for match in _PY_IMPORT.finditer(text):
+        dotted = match.group(1) or match.group(2) or ""
+        relative = dotted.replace(".", "/")
+        module = relative + ".py"
+        package = relative + "/__init__.py"
+        if module in paths:
+            found.add(module)
+        elif package in paths:
+            found.add(package)
+    return found
+
+
+def _path_refs(content: dict[str, str]) -> dict[str, set[str]]:
+    """Path strings and Python imports. Self-mentions are not references."""
+    known = set(content)
+    refs: dict[str, set[str]] = {}
+    for path, text in content.items():
+        found = _mentioned_paths(text, known)
+        found.discard(path)
+        if found:
+            refs[path] = found
+    return refs
+
+
+def _inbound(refs: dict[str, set[str]]) -> dict[str, set[str]]:
+    incoming: dict[str, set[str]] = {}
+    for source, dests in refs.items():
+        for dest in dests:
+            incoming.setdefault(dest, set()).add(source)
+    return incoming
+
+
+def _walk(starts: set[str], edges: dict[str, set[str]]) -> set[str]:
+    seen = set(starts)
+    stack = list(starts)
+    while stack:
+        current = stack.pop()
+        for nxt in edges.get(current, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return seen
+
+
+def _entry_linked(content: dict[str, str], refs: dict[str, set[str]]) -> set[str]:
+    # Edges run both ways from entry points, so a test that names an entry is linked.
+    entries = {path for path in content if _is_entrypoint(path)}
+    if not entries:
+        return set()
+    return _walk(entries, refs) | _walk(entries, _inbound(refs))
+
+
+def _quota_score(
+    path: str,
+    text: str,
+    tokens: tuple[str, ...],
+    linked: set[str],
+) -> int:
+    score = 0
+    if path in linked:
+        score += 4
+    if _RUN_COMMAND.search(text):
+        score += 2
+    if _structural_category(path) == "tests":
+        score += 2
+    hits = _goal_hits(tokens, path, text)
+    if hits:
+        score += 2 + min(hits - 1, 2)
+    return score
+
+
+def _quota_selection(
+    content: dict[str, str],
+    copies: set[str],
+    selected: set[str],
+    categories: dict[str, str],
+    lengths: dict[str, int],
+) -> IndexSelection:
+    selected_paths = tuple(sorted(selected))
+    deferred_paths = tuple(sorted(set(content) - selected))
+    members: dict[str, list[str]] = {}
+    for path, category in categories.items():
+        members.setdefault(category, []).append(path)
+    generated_only = {
+        category
+        for category, paths in members.items()
+        if paths
+        and not any(path in selected for path in paths)
+        and all(
+            _is_generated(path) or _is_minified(path, content[path]) for path in paths
+        )
+    }
+    reasons = {}
+    for path in deferred_paths:
+        if path in copies:
+            reasons[path] = "duplicate_text"
+        elif categories[path] in generated_only:
+            reasons[path] = "generated_only"
+        else:
+            reasons[path] = "over_budget"
+    return IndexSelection(
+        selected_paths,
+        deferred_paths,
+        reasons,
+        sum(lengths[path] for path in selected_paths),
+        False,
+    )
 
 
 def _rank(path: str, text: str, copies: set[str]) -> tuple:
