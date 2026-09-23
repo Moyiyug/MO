@@ -218,14 +218,16 @@ def _load_grant(record, settings):
     if type(max_chunks) is not int or max_chunks < 1:
         max_chunks = int(settings.repo_index_max_chunks_per_repo)
     attempt = record.attempt_id if isinstance(record.attempt_id, str) else ""
+    approved = getattr(settings, "repo_index_approved_seconds", 180)
+    rate = getattr(settings, "repo_index_seconds_per_chunk", 0.05)
     return BudgetGrant(
         schema_version=1,
         task_id=record.task_id,
         plan_version=record.plan_version,
         canonical_source_uri=record.canonical_source_uri,
         attempt_id=attempt,
-        approved_seconds=float(settings.repo_index_approved_seconds),
-        seconds_per_chunk=float(settings.repo_index_seconds_per_chunk),
+        approved_seconds=float(approved),
+        seconds_per_chunk=float(rate),
         max_chunks=max_chunks,
     )
 
