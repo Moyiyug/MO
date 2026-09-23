@@ -237,6 +237,64 @@ def _selection_payload(value: object) -> dict:
     )
 
 
+def _metric_number(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    return float(value)
+
+
+def _metric_count(value: object) -> int:
+    if isinstance(value, bool) or type(value) is not int or value < 0:
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    return value
+
+
+def _metric_payload(value: object) -> dict:
+    if not isinstance(value, dict) or value.get("schema_version") != 1:
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    task_id = value.get("task_id")
+    canonical = value.get("canonical_source_uri")
+    attempt = value.get("attempt_id")
+    plan_version = value.get("plan_version")
+    stages_in = value.get("stages")
+    if (
+        not isinstance(task_id, str)
+        or not task_id
+        or not isinstance(canonical, str)
+        or not canonical
+        or not isinstance(attempt, str)
+        or not attempt
+        or isinstance(plan_version, bool)
+        or not isinstance(plan_version, int)
+        or not isinstance(stages_in, dict)
+    ):
+        raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+    stages: dict[str, dict[str, object]] = {}
+    for name, raw in stages_in.items():
+        if name not in _STAGE_NAMES or not isinstance(raw, dict):
+            raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+        stages[name] = {
+            "elapsed_ms": _metric_number(raw.get("elapsed_ms")),
+            "failed": bool(raw.get("failed")),
+            "cancelled": bool(raw.get("cancelled")),
+            "hit": _metric_count(raw.get("hit")),
+            "computed": _metric_count(raw.get("computed")),
+            "requested": _metric_count(raw.get("requested")),
+            "finished": bool(raw.get("finished")),
+        }
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "plan_version": plan_version,
+        "canonical_source_uri": canonical,
+        "attempt_id": attempt,
+        "stages": stages,
+    }
+    if "wall_clock_ms" in value and value.get("wall_clock_ms") is not None:
+        payload["wall_clock_ms"] = _metric_number(value.get("wall_clock_ms"))
+    return payload
+
+
 def _budget_payload(value: object) -> dict:
     if not isinstance(value, dict):
         raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
@@ -609,6 +667,57 @@ class RepoIngestRepository:
             if row is None:
                 raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
             return _to_record(row)
+
+        return self._run(session, _write)
+
+    def save_metric_summary(
+        self,
+        record_id: str,
+        owner_id: str,
+        attempt_id: str,
+        expected_revision: int,
+        metric_summary: dict,
+        *,
+        session: Session | None = None,
+    ) -> RepoIngestRecord:
+        """Persist one run summary. A stale revision raises; it is not merged."""
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
+            raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+        payload = _metric_payload(metric_summary)
+        safe_owner = _safe_text(owner_id)
+        safe_attempt = _safe_text(attempt_id)
+
+        def _write(db: Session) -> RepoIngestRecord:
+            now = _as_utc(self._now())
+            row = db.get(RepoIngestRecordTable, record_id)
+            if row is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            if (
+                row.task_id != payload["task_id"]
+                or row.canonical_source_uri != payload["canonical_source_uri"]
+                or row.plan_version != payload["plan_version"]
+            ):
+                raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
+            statement = (
+                update(RepoIngestRecordTable)
+                .where(RepoIngestRecordTable.id == record_id)
+                .where(RepoIngestRecordTable.revision_counter == expected_revision)
+                .where(RepoIngestRecordTable.attempt_id == safe_attempt)
+                .where(self._lease_matches(safe_owner, now))
+                .values(
+                    revision_counter=RepoIngestRecordTable.revision_counter + 1,
+                    updated_at=now,
+                    metric_summary=payload,
+                )
+            )
+            result = db.exec(statement)
+            if result.rowcount != 1:
+                raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
+            db.expire_all()
+            saved = db.get(RepoIngestRecordTable, record_id)
+            if saved is None:
+                raise RepoIngestConflict("INGEST_RECORD_NOT_FOUND")
+            return _to_record(saved)
 
         return self._run(session, _write)
 

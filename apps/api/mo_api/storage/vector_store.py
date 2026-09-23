@@ -500,6 +500,7 @@ class TaskVectorStore:
         canonical: str,
         seen: set[str],
         cache: RepoEmbeddingCache,
+        metric_sink: Any = None,
     ) -> list[list[float]]:
         for chunk in group:
             if chunk.source_uri != canonical:
@@ -518,36 +519,60 @@ class TaskVectorStore:
             )
             for chunk in group
         ]
-        found = cache.get_many(keys)
-        self.embedding_stats.hit += sum(1 for key in keys if key in found)
-        vectors: list[list[float] | None] = [found.get(key) for key in keys]
-        missing = [index for index, key in enumerate(keys) if key not in found]
-        if missing:
-            self._reserve_compute(len(missing))
-            started = self._clock() if self._compute_grant is not None else None
-            with measure_stage("embed"):
-                computed = _compute_in_thread(
-                    embedder, [group[index].document for index in missing]
-                )
-            if len(computed) != len(missing):
+        started = self._clock()
+        hit_n = 0
+        computed_n = 0
+        try:
+            found = cache.get_many(keys)
+            hit_n = sum(1 for key in keys if key in found)
+            self.embedding_stats.hit += hit_n
+            vectors: list[list[float] | None] = [found.get(key) for key in keys]
+            missing = [index for index, key in enumerate(keys) if key not in found]
+            if missing:
+                self._reserve_compute(len(missing))
+                compute_started = self._clock() if self._compute_grant is not None else None
+                texts = [group[index].document for index in missing]
+                if metric_sink is None:
+                    with measure_stage("embed"):
+                        computed = _compute_in_thread(embedder, texts)
+                else:
+                    computed = _compute_in_thread(embedder, texts)
+                if len(computed) != len(missing):
+                    raise EmbeddingVectorInvalid()
+                computed_n = len(missing)
+                self.embedding_stats.computed += computed_n
+                entries: list[tuple[str, list[float]]] = []
+                for index, vector in zip(missing, computed, strict=True):
+                    vectors[index] = vector
+                    entries.append((keys[index], vector))
+                self.embedding_stats.stored += cache.put_many(entries)
+                grant = self._compute_grant
+                if grant is not None and compute_started is not None:
+                    grant.add_elapsed(self._clock() - compute_started)
+                    grant.commit()
+            if any(vector is None for vector in vectors):
                 raise EmbeddingVectorInvalid()
-            self.embedding_stats.computed += len(missing)
-            entries: list[tuple[str, list[float]]] = []
-            for index, vector in zip(missing, computed, strict=True):
-                vectors[index] = vector
-                entries.append((keys[index], vector))
-            self.embedding_stats.stored += cache.put_many(entries)
-            grant = self._compute_grant
-            if grant is not None and started is not None:
-                grant.add_elapsed(self._clock() - started)
-                grant.commit()
-        if any(vector is None for vector in vectors):
-            raise EmbeddingVectorInvalid()
-        ready: list[list[float]] = []
-        for vector in vectors:
-            if vector is None:
-                raise EmbeddingVectorInvalid()
-            ready.append(vector)
+            ready: list[list[float]] = []
+            for vector in vectors:
+                if vector is None:
+                    raise EmbeddingVectorInvalid()
+                ready.append(vector)
+        except BaseException as exc:
+            # Approval interrupts are not a failed embed. Counts already stored stay.
+            if (
+                metric_sink is not None
+                and getattr(exc, "code", None) != "EMBEDDING_COMPUTE_BUDGET_EXCEEDED"
+            ):
+                metric_sink.mark_failed("embed")
+            raise
+        if metric_sink is not None:
+            metric_sink.record_batch(
+                "embed",
+                elapsed_ms=(self._clock() - started) * 1000.0,
+                hit=hit_n,
+                computed=computed_n,
+                requested=len(group),
+            )
         return ready
 
     def _build_candidate(
@@ -559,6 +584,7 @@ class TaskVectorStore:
         guard: Any = None,
         compute_grant: Any = None,
         clock: Any = None,
+        metric_sink: Any = None,
     ) -> CandidateIndex:
         previous_grant = self._compute_grant
         previous_clock = self._clock
@@ -567,7 +593,7 @@ class TaskVectorStore:
             self._clock = clock
         try:
             return self._build_candidate_body(
-                record_id, identity, chunks, attempt_id, guard
+                record_id, identity, chunks, attempt_id, guard, metric_sink
             )
         finally:
             self._compute_grant = previous_grant
@@ -580,6 +606,7 @@ class TaskVectorStore:
         chunks: Iterable[RepoChunk],
         attempt_id: str,
         guard: Any = None,
+        metric_sink: Any = None,
     ) -> CandidateIndex:
         self.embedding_stats = EmbeddingCacheStats()
         _checkpoint_guard(guard)
@@ -622,6 +649,7 @@ class TaskVectorStore:
                         canonical=canonical,
                         seen=seen,
                         cache=cache,
+                        metric_sink=metric_sink,
                     )
                     _checkpoint_guard(guard)
                     for chunk, vector in zip(group, vectors, strict=True):
@@ -649,16 +677,33 @@ class TaskVectorStore:
                             ),
                         )
                 _checkpoint_guard(guard)
-                with measure_stage("index"):
-                    collection.add(
-                        ids=ids,
-                        documents=documents,
-                        embeddings=embeddings,
-                        metadatas=metadatas,
+                if metric_sink is None:
+                    with measure_stage("index"):
+                        collection.add(
+                            ids=ids,
+                            documents=documents,
+                            embeddings=embeddings,
+                            metadatas=metadatas,
+                        )
+                else:
+                    with metric_sink.measure("index", persist=True):
+                        collection.add(
+                            ids=ids,
+                            documents=documents,
+                            embeddings=embeddings,
+                            metadatas=metadatas,
+                        )
+            if metric_sink is None:
+                actual = self._verify(
+                    collection, seen=seen, expected=expected, manifest=manifest
+                )
+            else:
+                with metric_sink.measure("index", persist=True):
+                    actual = self._verify(
+                        collection, seen=seen, expected=expected, manifest=manifest
                     )
-            actual = self._verify(
-                collection, seen=seen, expected=expected, manifest=manifest
-            )
+                metric_sink.finish_stage("embed")
+                metric_sink.finish_stage("index")
             return CandidateIndex(
                 collection_name=name,
                 fingerprint=fingerprint,
@@ -686,6 +731,7 @@ class TaskVectorStore:
         *,
         compute_grant: Any = None,
         clock: Any = None,
+        metric_sink: Any = None,
     ) -> CandidateIndex:
         return await asyncio.to_thread(
             self._build_candidate,
@@ -696,6 +742,7 @@ class TaskVectorStore:
             guard,
             compute_grant,
             clock,
+            metric_sink,
         )
 
     def _query_repo(self, source_uri: str, text: str, n: int) -> list[RepoHit]:

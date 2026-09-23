@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -191,11 +192,382 @@ async def test_repo_ingest_node_records_ingest_index_and_card(engine, tmp_path) 
     assert skip_url in result["ingested_repos"]
     assert new_url in result["ingested_repos"]
     assert adapter.calls == [new_url]
-    stages = [item.stage for item in recorded_metrics()]
+    from mo_api.models.repo_ingest import canonical_source_uri
+
+    sink = ctx.ingest_metric_sinks[new_url]
+    summary = sink.summary()
+    stages = list(summary["stages"])
+    assert summary["schema_version"] == 1
+    assert summary["task_id"] == task_id
+    assert summary["canonical_source_uri"] == canonical_source_uri(new_url)
     assert "ingest" in stages
     assert "card" in stages
     assert "split" in stages or "index" in stages
     assert "embed" not in stages
+    assert summary != recorded_metrics()
+
+
+def _lease_ingest_record(engine, task_id: str, url: str, *, owner: str = "owner-1", attempt: str = "attempt-m"):
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+    from mo_api.storage.repositories import ExecutionLeaseRepository
+    from mo_api.storage.tables import TaskTable
+
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="metrics",
+                repo_urls=[url],
+                paper_urls=[],
+                output_language="zh",
+                permissions={"allow_repo_clone": True},
+                status="EXECUTING",
+            )
+        )
+        session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, owner, ttl_seconds=120)
+    repo = RepoIngestRepository(engine)
+    record = repo.get_or_create(
+        task_id,
+        1,
+        url,
+        {"policy": "full", "max_chunks": 5000, "policy_version": "index-policy-v1"},
+    )
+    claimed = repo.claim_stage(record.id, "snapshot", owner, attempt, "metrics-hash")
+    return repo, claimed
+
+
+def _stored_summary(engine, task_id: str, url: str) -> dict:
+    from mo_api.models.repo_ingest import canonical_source_uri
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    wanted = canonical_source_uri(url)
+    for record in RepoIngestRepository(engine).list_by_task(task_id):
+        if record.canonical_source_uri == wanted:
+            assert isinstance(record.metric_summary, dict)
+            return record.metric_summary
+    raise AssertionError("metric summary was not stored")
+
+
+def test_two_sinks_do_not_mix_task_summaries(engine) -> None:
+    from mo_api.services.repo_ingest_metrics import (
+        MetricSink,
+        clear_recorded_metrics,
+        measure_stage,
+        recorded_metrics,
+    )
+
+    clear_recorded_metrics()
+    left_url = "https://github.com/o/metrics-a"
+    right_url = "https://github.com/o/metrics-b"
+    left_repo, left_record = _lease_ingest_record(engine, "task-metrics-a", left_url, attempt="attempt-a")
+    right_repo, right_record = _lease_ingest_record(
+        engine, "task-metrics-b", right_url, attempt="attempt-b"
+    )
+    left = MetricSink(
+        left_record.task_id,
+        left_record.plan_version,
+        left_record.canonical_source_uri,
+        left_record.attempt_id or "attempt-a",
+    )
+    right = MetricSink(
+        right_record.task_id,
+        right_record.plan_version,
+        right_record.canonical_source_uri,
+        right_record.attempt_id or "attempt-b",
+    )
+    left.bind(left_repo, left_record, "owner-1")
+    right.bind(right_repo, right_record, "owner-1")
+    barrier = threading.Barrier(2)
+
+    def _work(sink: MetricSink, elapsed: float, hit: int) -> None:
+        barrier.wait(timeout=5)
+        sink.record_batch(
+            "embed",
+            elapsed_ms=elapsed,
+            hit=hit,
+            computed=1,
+            requested=hit + 1,
+            finished=True,
+        )
+        sink.record_batch("index", elapsed_ms=elapsed + 5, hit=0, computed=0, requested=hit)
+
+    threads = [
+        threading.Thread(target=_work, args=(left, 10.0, 3)),
+        threading.Thread(target=_work, args=(right, 70.0, 8)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    with measure_stage("publish", clock=lambda: next(iter((1.0, 1.25)))):
+        pass
+    recorded = recorded_metrics()
+    del left, right
+    clear_recorded_metrics()
+    # The stored rows must still be readable after the sinks and the global list are gone.
+    fresh_recorded = recorded_metrics()
+    left_summary = _stored_summary(engine, "task-metrics-a", left_url)
+    right_summary = _stored_summary(engine, "task-metrics-b", right_url)
+    assert left_summary["schema_version"] == 1
+    assert right_summary["schema_version"] == 1
+    assert left_summary["task_id"] == "task-metrics-a"
+    assert right_summary["task_id"] == "task-metrics-b"
+    assert left_summary["canonical_source_uri"] == left_record.canonical_source_uri
+    assert right_summary["canonical_source_uri"] == right_record.canonical_source_uri
+    assert right_record.canonical_source_uri not in str(left_summary)
+    assert left_record.task_id not in str(right_summary)
+    assert left_summary["stages"]["embed"]["elapsed_ms"] == 10.0
+    assert right_summary["stages"]["embed"]["elapsed_ms"] == 70.0
+    assert left_summary["stages"]["embed"]["hit"] == 3
+    assert right_summary["stages"]["embed"]["hit"] == 8
+    assert "publish" not in left_summary["stages"]
+    assert "publish" not in right_summary["stages"]
+    assert left_summary != recorded
+    assert right_summary != recorded
+    assert left_summary != fresh_recorded
+    assert right_summary != fresh_recorded
+
+
+def test_resume_without_new_embed_does_not_double(engine) -> None:
+    from mo_api.services.repo_ingest_metrics import MetricSink
+    from mo_api.storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
+
+    url = "https://github.com/o/metrics-resume"
+    repo, claimed = _lease_ingest_record(engine, "task-metrics-resume", url, attempt="attempt-r")
+    sink = MetricSink(
+        claimed.task_id,
+        claimed.plan_version,
+        claimed.canonical_source_uri,
+        claimed.attempt_id or "attempt-r",
+    )
+    sink.bind(repo, claimed, "owner-1")
+    sink.record_batch(
+        "embed",
+        elapsed_ms=80,
+        hit=1,
+        computed=4,
+        requested=5,
+        finished=True,
+    )
+    stale_revision = claimed.revision_counter
+    stored = _stored_summary(engine, "task-metrics-resume", url)
+    assert stored["stages"]["embed"]["elapsed_ms"] == 80
+    assert stored["stages"]["embed"]["computed"] == 4
+    ticks = {"n": 0.0}
+
+    def _clock() -> float:
+        ticks["n"] += 40.0
+        return ticks["n"]
+
+    resumed_row = RepoIngestRepository(engine).list_by_task("task-metrics-resume")[0]
+    resumed = MetricSink(
+        resumed_row.task_id,
+        resumed_row.plan_version,
+        resumed_row.canonical_source_uri,
+        resumed_row.attempt_id or "attempt-r",
+        clock=_clock,
+        prior=resumed_row.metric_summary,
+    )
+    resumed.bind(repo, resumed_row, "owner-1")
+    with resumed.measure("embed", new_work=False):
+        pass
+    resumed.replay("embed")
+    resumed.persist()
+    again = _stored_summary(engine, "task-metrics-resume", url)
+    assert again["stages"]["embed"]["elapsed_ms"] == 80
+    assert again["stages"]["embed"]["computed"] == 4
+    assert again["stages"]["embed"]["hit"] == 1
+    with pytest.raises(RepoIngestConflict) as caught:
+        repo.save_metric_summary(
+            claimed.id,
+            "owner-1",
+            claimed.attempt_id or "attempt-r",
+            stale_revision,
+            resumed.summary(),
+        )
+    assert caught.value.code == "INGEST_STAGE_CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_all_cache_hits_record_embed_stage_with_zero_computed(engine, tmp_path) -> None:
+    from mo_api.models.repo_ingest import RepoIdentity
+    from mo_api.services.repo_ingest_metrics import (
+        MetricSink,
+        clear_recorded_metrics,
+        recorded_metrics,
+    )
+    from mo_api.storage.repo_chunking import iter_chunks
+    from mo_api.storage.vector_store import TaskVectorStore
+    from mo_api.tests.helpers.repo_ingest import AllowExecutionGuard
+
+    url = "https://github.com/o/metrics-hits"
+    repo, claimed = _lease_ingest_record(engine, "task-metrics-hits", url, attempt="attempt-h")
+    identity = RepoIdentity("task-metrics-hits", 1, url, "digest-hits", None)
+    chunks = list(iter_chunks(identity, {"README.md": "cache hit body " * 30}))
+    assert chunks
+    store = TaskVectorStore(
+        "task-metrics-hits", persist_dir=str(tmp_path / "chroma"), plan_version=1
+    )
+    await store.build_candidate(
+        claimed.id, identity, iter(chunks), "attempt-warm", guard=AllowExecutionGuard()
+    )
+    clear_recorded_metrics()
+    sink = MetricSink(
+        claimed.task_id,
+        claimed.plan_version,
+        claimed.canonical_source_uri,
+        claimed.attempt_id or "attempt-h",
+    )
+    sink.bind(repo, claimed, "owner-1")
+    await store.build_candidate(
+        claimed.id,
+        identity,
+        iter(chunks),
+        "attempt-hits",
+        guard=AllowExecutionGuard(),
+        metric_sink=sink,
+    )
+    assert recorded_metrics() == []
+    del sink
+    clear_recorded_metrics()
+    summary = _stored_summary(engine, "task-metrics-hits", url)
+    embed = summary["stages"]["embed"]
+    assert embed["computed"] == 0
+    assert embed["hit"] == len(chunks)
+    assert "elapsed_ms" in embed
+
+
+def test_failed_stage_keeps_finished_batch_counts() -> None:
+    from mo_api.services.repo_ingest_metrics import MetricSink
+
+    sink = MetricSink("task-fail", 1, "https://github.com/o/metrics-fail", "attempt-f")
+    sink.record_batch("embed", elapsed_ms=30, hit=4, computed=2, requested=6)
+    with pytest.raises(RuntimeError, match="EXPLODED"):
+        with sink.measure("embed") as observation:
+            observation.hit = 99
+            observation.computed = 99
+            observation.requested = 99
+            raise RuntimeError(r"EXPLODED C:\Users\Admin\AppData\Local\Temp\secret UNIQUE_BODY")
+    stage = sink.summary()["stages"]["embed"]
+    assert stage["failed"] is True
+    assert stage["hit"] == 4
+    assert stage["computed"] == 2
+    assert stage["requested"] == 6
+    assert "UNIQUE_BODY" not in str(sink.summary())
+    assert "Temp" not in str(sink.summary())
+
+
+def test_overlapping_index_and_card_use_outer_wall_clock() -> None:
+    from mo_api.services.repo_ingest_metrics import MetricSink
+
+    clock = {"t": 0.0}
+    sink = MetricSink(
+        "task-wall",
+        1,
+        "https://github.com/o/metrics-wall",
+        "attempt-w",
+        clock=lambda: clock["t"],
+    )
+    sink.open_wall()
+    clock["t"] = 1.0
+    sink.begin_stage("index")
+    clock["t"] = 2.0
+    sink.begin_stage("card")
+    clock["t"] = 3.0
+    sink.end_stage("index")
+    clock["t"] = 3.5
+    sink.end_stage("card")
+    clock["t"] = 4.0
+    sink.close_wall()
+    summary = sink.summary()
+    index_ms = summary["stages"]["index"]["elapsed_ms"]
+    card_ms = summary["stages"]["card"]["elapsed_ms"]
+    assert index_ms == 2000
+    assert card_ms == 1500
+    assert summary["wall_clock_ms"] == 4000
+    assert summary["wall_clock_ms"] != index_ms + card_ms
+
+
+@pytest.mark.asyncio
+async def test_metric_event_line_omits_path_body_and_exception(engine, tmp_path, monkeypatch) -> None:
+    from mo_api.models.repo import RepoDigest
+    from mo_api.services.evidence_service import EvidenceService
+    from mo_api.services.event_bus import EventBus
+    from mo_api.storage.repositories import EventRepository
+    from mo_api.storage.vector_store import TaskVectorStore
+    from mo_api.workflows.execute_context import (
+        ExecuteContext,
+        clear_context,
+        register_context,
+    )
+    from mo_api.workflows.nodes.repo_ingest import repo_ingest
+
+    task_id = "t1-metric-event"
+    repo_url = "https://github.com/o/metric-event"
+    chunk_body = "UNIQUE_CHUNK_BODY_9f3a"
+    exploded = f"EXPLODED_TOKEN {tmp_path} {chunk_body}"
+
+    class FakeAdapter:
+        async def ingest(self, repo_url: str, *, token: str | None = None):
+            return RepoDigest(
+                summary="summary",
+                tree="README.md",
+                content={"README.md": chunk_body},
+                source_uri=repo_url,
+            )
+
+    class FakeGateway:
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            return '{"project_type":"library","entrypoints":["README.md"],"risks":[]}'
+
+    async def _explode(*_args, **_kwargs):
+        raise RuntimeError(exploded)
+
+    monkeypatch.setattr("mo_api.workflows.nodes.repo_ingest.build_repo_card", _explode)
+    ctx = ExecuteContext(
+        task_id=task_id,
+        event_bus=EventBus(),
+        evidence_service=EvidenceService(Session(engine)),
+        repo_adapter=FakeAdapter(),
+        paper_adapter=MagicMock(),
+        web_adapter=MagicMock(),
+        model_gateway=FakeGateway(),
+        vector_store_factory=lambda tid: TaskVectorStore(
+            tid, persist_dir=str(tmp_path / "chroma")
+        ),
+        sandbox_runner=MagicMock(),
+    )
+    register_context(task_id, ctx)
+    try:
+        with pytest.raises(RuntimeError):
+            await repo_ingest(
+                {
+                    "task_id": task_id,
+                    "repo_urls": [repo_url],
+                    "permissions": {"allow_repo_clone": True},
+                    "repo_cards": [],
+                    "evidence_items": [],
+                    "ingested_repos": [],
+                    "errors": [],
+                }
+            )
+    finally:
+        clear_context(task_id)
+
+    with Session(engine) as session:
+        events = EventRepository(session).list_since(task_id, 0)
+    lines = [line for event in events for line in event.logs]
+    summary_lines = [line for line in lines if "elapsed_ms=" in line and "stage=" in line]
+    assert summary_lines
+    blob = "\n".join(lines)
+    assert str(tmp_path) not in blob
+    assert chunk_body not in blob
+    assert "EXPLODED_TOKEN" not in blob
+    assert "\\" not in blob
+    for line in summary_lines:
+        assert line.count("stage=") == 1
+        assert "elapsed_ms=" in line
 
 
 def test_strict_offline_missing_onnx_cache_does_not_download(monkeypatch, tmp_path, capsys):

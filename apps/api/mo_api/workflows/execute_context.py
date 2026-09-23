@@ -36,6 +36,7 @@ class ExecuteContext:
     plan_version: int | None = None
     # Test seam for the five durable restart windows. Production leaves this unset.
     ingest_fail_window: str | None = None
+    ingest_metric_sinks: dict | None = None
 
 
 def register_context(task_id: str, ctx: ExecuteContext) -> None:

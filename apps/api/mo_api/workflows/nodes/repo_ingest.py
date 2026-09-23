@@ -18,13 +18,84 @@ from sqlmodel import Session
 from ...services.repo_ingest_metrics import onnx_minilm_cache_present
 from ...services.repo_ingest_pipeline import PipelineHooks, RepoIngestPipeline, RepoOutcome
 from ...services.report_seed_service import ReportSeedService
-from ...services.repo_ingest_metrics import measure_stage, safe_progress
+from ...services.repo_ingest_metrics import safe_metric_line, safe_progress
 from ...storage import db
 from ...storage.repositories import RepoCardRepository
 from ..execute_context import get_context, maybe_skip_node, publish_node_event
 from ..state import MOState
 
 NODE_ID = "repo_ingest"
+
+
+def _remember_sink(ctx, repo_url: str, sink) -> None:
+    sinks = getattr(ctx, "ingest_metric_sinks", None)
+    if not isinstance(sinks, dict):
+        sinks = {}
+        ctx.ingest_metric_sinks = sinks
+    sinks[repo_url] = sink
+
+
+def _lookup_sink(ctx, repo_url: str):
+    sinks = getattr(ctx, "ingest_metric_sinks", None)
+    if isinstance(sinks, dict):
+        return sinks.get(repo_url)
+    return None
+
+
+def _metric_log(sink, stage: str) -> str:
+    if sink is None:
+        return safe_metric_line(stage, 0, 0, 0, 0)
+    item = (sink.summary().get("stages") or {}).get(stage) or {}
+    return safe_metric_line(
+        stage,
+        item.get("elapsed_ms", 0),
+        item.get("hit", 0),
+        item.get("computed", 0),
+        item.get("requested", 0),
+    )
+
+
+def _open_metric_sink(task_id: str, plan_version: int, repo_url: str, ctx, ledger=None):
+    from ...services.repo_ingest_metrics import MetricSink
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+
+    record = _record_for(task_id, plan_version, repo_url)
+    if record is None:
+        return None
+    attempt = record.attempt_id if isinstance(record.attempt_id, str) and record.attempt_id else ""
+    if not attempt:
+        attempt = ctx.owner_id or "owner"
+    prior = record.metric_summary if isinstance(record.metric_summary, dict) else None
+    sink = MetricSink(
+        record.task_id,
+        record.plan_version,
+        record.canonical_source_uri,
+        attempt,
+        prior=prior,
+    )
+    if isinstance(record.attempt_id, str) and record.attempt_id:
+        sink.bind(
+            RepoIngestRepository(db.get_engine()),
+            record,
+            ctx.owner_id or "owner",
+            ledger,
+        )
+    return sink
+
+
+def _refresh_sink(sink, task_id: str, plan_version: int, repo_url: str, ctx) -> None:
+    if sink is None or plan_version is None:
+        return
+    record = _record_for(task_id, plan_version, repo_url)
+    if record is None or not isinstance(record.attempt_id, str) or not record.attempt_id:
+        return
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+
+    sink.bind(
+        RepoIngestRepository(db.get_engine()),
+        record,
+        ctx.owner_id or "owner",
+    )
 
 
 def _pause_for_window(ctx: object, window: str) -> None:
@@ -435,7 +506,16 @@ def _reusable_candidate(record, store, expected_ids: set[str]):
 
 
 async def _build_v2_candidate(
-    task_id, plan_version, repo_url, digest, vector_store, ctx, goal, selection, ledger=None
+    task_id,
+    plan_version,
+    repo_url,
+    digest,
+    vector_store,
+    ctx,
+    goal,
+    selection,
+    ledger=None,
+    metric_sink=None,
 ):
     from ...models.repo_ingest import RepoIdentity, goal_hash, selection_manifest_hash
     from ...services.repo_ingest_control import ExecutionGuard
@@ -494,13 +574,30 @@ async def _build_v2_candidate(
         )
     if ledger is not None:
         ledger.record = record
+    if metric_sink is not None and ledger is not None:
+        metric_sink.bind(repo, ledger.record, owner, ledger)
     if not isinstance(record.selection, dict):
         raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
     identity = RepoIdentity(task_id, plan_version, repo_url, digest_hash, None)
+    import time
+
+    split_started = time.perf_counter()
     chunks = list(iter_chunks(identity, _indexed_content(digest, record.selection)))
+    if metric_sink is not None:
+        metric_sink.add_elapsed(
+            "split",
+            (time.perf_counter() - split_started) * 1000.0,
+            finished=True,
+            new_work=not metric_sink.stage_finished("split"),
+            persist=ledger is not None,
+        )
     expected_ids = {chunk.id for chunk in chunks}
     reusable = _reusable_candidate(record, vector_store, expected_ids)
     if reusable is not None:
+        if metric_sink is not None:
+            metric_sink.replay("embed")
+            metric_sink.replay("index")
+            metric_sink.replay("split")
         return reusable
     if not isinstance(attempt, str) or not attempt:
         raise RepoIngestConflict("INGEST_STAGE_CONFLICT")
@@ -512,6 +609,7 @@ async def _build_v2_candidate(
         attempt,
         guard=guard,
         compute_grant=ledger,
+        metric_sink=metric_sink,
     )
     current = ledger.record if ledger is not None else record
     stored_selection = (
@@ -532,7 +630,14 @@ async def _build_v2_candidate(
 
 
 async def _publish_v2_card(
-    task_id, plan_version, repo_url, digest, candidate, ctx, failpoint: str | None = None
+    task_id,
+    plan_version,
+    repo_url,
+    digest,
+    candidate,
+    ctx,
+    failpoint: str | None = None,
+    metric_sink=None,
 ):
     from ...services.repo_ingest_service import RepoIngestService, default_input_config
 
@@ -549,6 +654,7 @@ async def _publish_v2_card(
         config=default_input_config(get_settings()),
         goal="",
         failpoint=failpoint,
+        metric_sink=metric_sink,
     )
     card = await service.run_serial_card()
     if card is None and failpoint == "card_output_saved":
@@ -700,17 +806,39 @@ async def repo_ingest(state: MOState) -> MOState:
         return cached
 
     async def _clone(_position: int, repo_url: str):
+        import time
+
+        from ...models.repo_ingest import canonical_source_uri
         from ...services.repo_ingest_control import RepoSnapshotHandle, snapshot_utf8_bytes
+        from ...services.repo_ingest_metrics import MetricSink
 
         if plan_version is not None:
             existing = _completed_handle(task_id, plan_version, repo_url)
             if existing is not None:
+                sink = _open_metric_sink(task_id, plan_version, repo_url, ctx)
+                if sink is not None:
+                    sink.replay("ingest")
+                    sink.replay("snapshot")
+                    sink.open_wall()
+                    _remember_sink(ctx, repo_url, sink)
                 _pause_for_window(ctx, "after_snapshot")
                 return existing
-        with measure_stage("ingest"):
-            digest = await _ingest_repo(ctx, task_id, repo_url)
+        started = time.perf_counter()
+        digest = await _ingest_repo(ctx, task_id, repo_url)
+        ingest_ms = (time.perf_counter() - started) * 1000.0
         if plan_version is not None:
+            snap_started = time.perf_counter()
             ref = _persist_snapshot(task_id, plan_version, repo_url, digest, ctx)
+            sink = _open_metric_sink(task_id, plan_version, repo_url, ctx)
+            if sink is not None:
+                sink.open_wall()
+                sink.add_elapsed("ingest", ingest_ms, finished=True)
+                sink.add_elapsed(
+                    "snapshot",
+                    (time.perf_counter() - snap_started) * 1000.0,
+                    finished=True,
+                )
+                _remember_sink(ctx, repo_url, sink)
             handle = RepoSnapshotHandle(
                 snapshot_ref=ref,
                 utf8_bytes=snapshot_utf8_bytes(digest),
@@ -723,6 +851,14 @@ async def repo_ingest(state: MOState) -> MOState:
 
         from ...storage.repo_snapshot_store import _canonical_bytes
 
+        try:
+            canonical = canonical_source_uri(repo_url)
+        except ValueError:
+            canonical = repo_url
+        sink = MetricSink(task_id, 0, canonical, "legacy")
+        sink.open_wall()
+        sink.add_elapsed("ingest", ingest_ms, finished=True, persist=False)
+        _remember_sink(ctx, repo_url, sink)
         raw = _canonical_bytes(digest)
         handle = RepoSnapshotHandle(
             snapshot_ref=hashlib.sha256(raw).hexdigest(),
@@ -736,11 +872,15 @@ async def repo_ingest(state: MOState) -> MOState:
 
     async def _embed(position: int, repo_url: str, handle):
         held[repo_url] = handle
+        sink = _lookup_sink(ctx, repo_url)
+        logs = [safe_progress(position + 1, repo_count, "ingest", 1, 1)]
+        if sink is not None:
+            logs.append(_metric_log(sink, "ingest"))
         await publish_node_event(
             ctx,
             NODE_ID,
             NodeStatus.RUNNING,
-            logs=[safe_progress(position + 1, repo_count, "ingest", 1, 1)],
+            logs=logs,
         )
         return handle
 
@@ -765,14 +905,35 @@ async def repo_ingest(state: MOState) -> MOState:
                     grant,
                     ctx.owner_id or "owner",
                 )
+                sink = _lookup_sink(ctx, repo_url)
+                if sink is not None:
+                    sink.bind(
+                        RepoIngestRepository(
+                            db.get_engine(),
+                            snapshot_base=get_settings().chroma_index_dir,
+                        ),
+                        record,
+                        ctx.owner_id or "owner",
+                        ledger,
+                    )
                 stored = record.selection if isinstance(record.selection, dict) else None
                 selection = None
                 if stored is None or stored.get("schema_version") != 1:
+                    import time
+
+                    select_started = time.perf_counter()
                     try:
                         selection = _select_index(digest, goal_text, grant)
                     except IndexExpansionApprovalRequired as exc:
                         _stamp_expansion(exc, record, grant)
                         raise
+                    if sink is not None:
+                        sink.add_elapsed(
+                            "select",
+                            (time.perf_counter() - select_started) * 1000.0,
+                            finished=True,
+                            persist=False,
+                        )
                 try:
                     candidate = await _build_v2_candidate(
                         task_id,
@@ -784,6 +945,7 @@ async def repo_ingest(state: MOState) -> MOState:
                         goal_text,
                         selection,
                         ledger,
+                        sink,
                     )
                 except RepoVectorError as exc:
                     if exc.code != "EMBEDDING_COMPUTE_BUDGET_EXCEEDED":
@@ -793,29 +955,42 @@ async def repo_ingest(state: MOState) -> MOState:
                     _stamp_expansion(wrapped, ledger.record, ledger.grant)
                     raise wrapped from None
                 _pause_for_window(ctx, "during_index")
+                logs = [
+                    safe_progress(
+                        position + 1,
+                        repo_count,
+                        "index",
+                        candidate.actual_count,
+                        candidate.expected_count,
+                    )
+                ]
+                if sink is not None:
+                    logs.append(_metric_log(sink, "index"))
                 await publish_node_event(
                     ctx,
                     NODE_ID,
                     NodeStatus.RUNNING,
-                    logs=[
-                        safe_progress(
-                            position + 1,
-                            repo_count,
-                            "index",
-                            candidate.actual_count,
-                            candidate.expected_count,
-                        )
-                    ],
+                    logs=logs,
                 )
                 return candidate
-            n_chunks = await vector_store.add_chunks(
-                digest.content, source_uri=digest.source_uri
-            )
+            sink = _lookup_sink(ctx, repo_url)
+            if sink is None:
+                n_chunks = await vector_store.add_chunks(
+                    digest.content, source_uri=digest.source_uri
+                )
+            else:
+                with sink.measure("index", finished=True, persist=False):
+                    n_chunks = await vector_store.add_chunks(
+                        digest.content, source_uri=digest.source_uri
+                    )
+            logs = [safe_progress(position + 1, repo_count, "index", n_chunks, n_chunks)]
+            if sink is not None:
+                logs.append(_metric_log(sink, "index"))
             await publish_node_event(
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
-                logs=[safe_progress(position + 1, repo_count, "index", n_chunks, n_chunks)],
+                logs=logs,
             )
             return handle
         finally:
@@ -846,6 +1021,7 @@ async def repo_ingest(state: MOState) -> MOState:
                     prepared,
                     ctx,
                     failpoint=failpoint,
+                    metric_sink=_lookup_sink(ctx, repo_url),
                 )
                 if window == "after_card_output":
                     _pause_for_window(ctx, "after_card_output")
@@ -857,24 +1033,38 @@ async def repo_ingest(state: MOState) -> MOState:
                             digest,
                             prepared,
                             ctx,
+                            metric_sink=_lookup_sink(ctx, repo_url),
                         )
                 if window == "after_publish" and not consumed_publish_pause:
                     _pause_for_window(ctx, "after_publish")
             else:
-                with measure_stage("card"):
+                sink = _lookup_sink(ctx, repo_url)
+                if sink is None:
                     card = await build_repo_card(
                         task_id,
                         digest,
                         ctx.model_gateway,
                         ctx.evidence_service,
                     )
+                else:
+                    with sink.measure("card", finished=True, persist=False):
+                        card = await build_repo_card(
+                            task_id,
+                            digest,
+                            ctx.model_gateway,
+                            ctx.evidence_service,
+                        )
                 with Session(db.get_engine()) as session:
                     RepoCardRepository(session).create(card)
+            sink = _lookup_sink(ctx, repo_url)
+            logs = [safe_progress(position + 1, repo_count, "card", 1, 1)]
+            if sink is not None:
+                logs.append(_metric_log(sink, "card"))
             await publish_node_event(
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
-                logs=[safe_progress(position + 1, repo_count, "card", 1, 1)],
+                logs=logs,
             )
             return RepoOutcome(
                 position,
@@ -886,14 +1076,25 @@ async def repo_ingest(state: MOState) -> MOState:
             raise
         except Exception:
             logger.warning("repo ingest failed code=REPO_STAGE_FAILED")
+            sink = _lookup_sink(ctx, repo_url)
+            if sink is not None:
+                _refresh_sink(sink, task_id, plan_version, repo_url, ctx)
+                sink.mark_failed("card")
+            logs = ["repo ingest failed"]
+            if sink is not None:
+                logs.append(_metric_log(sink, "card"))
             await publish_node_event(
                 ctx,
                 NODE_ID,
                 NodeStatus.RUNNING,
-                logs=["repo ingest failed"],
+                logs=logs,
             )
             return RepoOutcome(position, repo_url, safe_error_code="REPO_STAGE_FAILED")
         finally:
+            sink = _lookup_sink(ctx, repo_url)
+            if sink is not None:
+                _refresh_sink(sink, task_id, plan_version, repo_url, ctx)
+                sink.close_wall()
             open_digest.pop(repo_url, None)
             digest = None
 
@@ -921,6 +1122,7 @@ async def repo_ingest(state: MOState) -> MOState:
                 candidate=candidate,
                 config=default_input_config(get_settings()),
                 goal="",
+                metric_sink=_lookup_sink(ctx, repo_url),
             )
             service.approve_card_retry()
             card = await service.run_serial_card()

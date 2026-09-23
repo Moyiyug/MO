@@ -39,31 +39,31 @@ def _hooks(**overrides):
 
 @pytest.mark.asyncio
 async def test_channels_overlap_without_breaking_single_lanes():
-    a_embedding = asyncio.Event()
-    release_embed = asyncio.Event()
-    saw_clone_during_embed = {"ok": False}
+    a_indexing = asyncio.Event()
+    release_index = asyncio.Event()
+    saw_acquire_during_index = {"ok": False}
 
     async def clone(_position: int, url: str):
         if url.endswith("/b"):
-            await a_embedding.wait()
-            saw_clone_during_embed["ok"] = True
+            await a_indexing.wait()
+            saw_acquire_during_index["ok"] = pipeline.active["index"] == 1
         return _handle_for(url)
 
-    async def embed(_position: int, url: str, payload):
+    async def write(_position: int, url: str, payload):
         if url.endswith("/a"):
-            a_embedding.set()
+            a_indexing.set()
             for _ in range(40):
-                if pipeline.waiting["embed"] >= 1:
+                if pipeline.waiting["index"] >= 1:
                     break
                 await asyncio.sleep(0)
-            assert pipeline.waiting["embed"] >= 1
-            release_embed.set()
+            assert pipeline.waiting["index"] >= 1
+            release_index.set()
         else:
-            await release_embed.wait()
+            await release_index.wait()
         return payload
 
     pipeline = RepoIngestPipeline(
-        _hooks(clone=clone, embed=embed),
+        _hooks(clone=clone, write=write),
         max_inflight=2,
         max_buffer_bytes=1_048_576,
     )
@@ -74,15 +74,18 @@ async def test_channels_overlap_without_breaking_single_lanes():
         )
 
     outcomes = await asyncio.wait_for(_run(), timeout=2)
-    assert saw_clone_during_embed["ok"]
+    assert saw_acquire_during_index["ok"]
     assert [item.repo_url for item in outcomes] == [
         "https://github.com/o/a",
         "https://github.com/o/b",
     ]
-    assert pipeline.max_seen["embed"] == 1
-    assert pipeline.max_seen["clone"] == 1
-    assert pipeline.max_seen["write"] == 1
+    assert pipeline.max_seen["index"] == 1
+    assert pipeline.max_seen["acquire"] == 1
+    assert pipeline.max_seen["card"] == 1
     assert pipeline.max_seen["inflight"] <= 2
+    assert "embed" not in pipeline.max_seen
+    assert "write" not in pipeline.max_seen
+    assert "clone" not in pipeline.max_seen
 
 
 @pytest.mark.asyncio

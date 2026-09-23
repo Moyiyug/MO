@@ -152,6 +152,7 @@ class RepoIngestService:
         clock: _Clock | None = None,
         static_fallback: bool = False,
         ttl_seconds: int = 120,
+        metric_sink: object | None = None,
     ) -> None:
         self.engine = engine
         self.gateway = gateway
@@ -170,13 +171,23 @@ class RepoIngestService:
         self.clock = clock
         self.static_fallback = static_fallback
         self.ttl_seconds = ttl_seconds
+        self.metric_sink = metric_sink
         self._input_hash = ""
         now = None if clock is None else clock.now
         self.repo = RepoIngestRepository(engine, now=now)
 
     async def run_serial_card(self) -> RepoCard | None:
         try:
-            return await self._run_serial_card()
+            sink = self.metric_sink
+            if sink is None:
+                return await self._run_serial_card()
+            with sink.measure(
+                "card",
+                new_work=not sink.stage_finished("card"),
+                finished=True,
+                persist=False,
+            ):
+                return await self._run_serial_card()
         except _CardBoundary:
             return None
 

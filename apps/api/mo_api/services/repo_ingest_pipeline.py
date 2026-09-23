@@ -13,7 +13,6 @@ from .repo_index_policy import IndexExpansionApprovalRequired
 from .repo_ingest_control import RepoSnapshotHandle, ResidentBudget
 
 CLONE_WORKERS = 1
-EMBED_WORKERS = 1
 INDEX_WRITERS = 1
 
 
@@ -47,7 +46,7 @@ def _admission_stop(exc: BaseException) -> bool:
 
 
 class RepoIngestPipeline:
-    """Overlap clone with a previous embed. Never run two embeds, writes, or clones."""
+    """Overlap acquire with a previous index write. One acquire, one index, one card lane."""
 
     def __init__(
         self,
@@ -67,9 +66,10 @@ class RepoIngestPipeline:
         self.max_inflight = max_inflight
         self.max_buffer_bytes = max_buffer_bytes
         self.card_concurrency = card_concurrency
-        self.active = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
-        self.waiting = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
-        self.max_seen = {"clone": 0, "embed": 0, "write": 0, "card": 0, "inflight": 0}
+        # acquire/index/card are the real work. The digest hook is not an embed lane.
+        self.active = {"acquire": 0, "index": 0, "card": 0, "inflight": 0}
+        self.waiting = {"acquire": 0, "index": 0, "card": 0, "inflight": 0}
+        self.max_seen = {"acquire": 0, "index": 0, "card": 0, "inflight": 0}
         self.budget = ResidentBudget(max_buffer_bytes)
         self._stopped = False
 
@@ -83,7 +83,6 @@ class RepoIngestPipeline:
     async def run(self, repo_urls: list[str]) -> list[RepoOutcome]:
         inflight = asyncio.Semaphore(self.max_inflight)
         clone = asyncio.Semaphore(CLONE_WORKERS)
-        embed = asyncio.Semaphore(EMBED_WORKERS)
         write = asyncio.Semaphore(INDEX_WRITERS)
         card = asyncio.Semaphore(self.card_concurrency)
 
@@ -101,7 +100,7 @@ class RepoIngestPipeline:
                 try:
                     if self._stopped:
                         return _stopped_outcome(position, repo_url)
-                    async with self._hold(clone, "clone"):
+                    async with self._hold(clone, "acquire"):
                         if self._stopped:
                             raise _StageSkipped()
                         cloned = await self.hooks.clone(position, repo_url)
@@ -111,11 +110,10 @@ class RepoIngestPipeline:
                         raise TypeError("clone hook must return RepoSnapshotHandle")
                     await self.budget.reserve(owner, cloned.utf8_bytes)
                     held_ticket = True
-                    async with self._hold(embed, "embed"):
-                        if self._stopped:
-                            raise _StageSkipped()
-                        embedded = await self.hooks.embed(position, repo_url, cloned)
-                    async with self._hold(write, "write"):
+                    if self._stopped:
+                        raise _StageSkipped()
+                    embedded = await self.hooks.embed(position, repo_url, cloned)
+                    async with self._hold(write, "index"):
                         if self._stopped:
                             raise _StageSkipped()
                         written = await self.hooks.write(position, repo_url, embedded)
