@@ -416,5 +416,10 @@ async def test_import_error_raises_repo_ingest_error(monkeypatch) -> None:
     monkeypatch.setattr(builtins, "__import__", fake_import)
 
     adapter = GitingestAdapter()
-    with pytest.raises(RepoIngestError, match="not installed"):
+    with pytest.raises(RepoIngestError) as caught:
         await adapter.ingest("https://github.com/o/r")
+
+    assert caught.value.code == "INGEST_RESULT_UNKNOWN"
+    assert str(caught.value) == "INGEST_RESULT_UNKNOWN"
+    assert "not installed" not in str(caught.value).lower()
+    assert "gitingest" not in str(caught.value).lower()

@@ -432,10 +432,8 @@ class GitingestAdapter(RepoIngestAdapter):
     ) -> tuple[str, str, str | dict[str, str]]:
         try:
             from gitingest import ingest_async
-        except ImportError as exc:
-            raise RepoIngestError(
-                "gitingest is not installed; add gitingest to requirements"
-            ) from exc
+        except ImportError:
+            _raise_coded("INGEST_RESULT_UNKNOWN", 1)
 
         kwargs: dict = {"exclude_patterns": set(self._exclude_patterns)}
         if include_patterns:
