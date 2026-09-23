@@ -340,29 +340,16 @@ async def _card(position: int, url: str, payload, clock: BenchClock):
     return await _invoke(card_hook, position, url, payload, clock)
 
 
-def _events_for(
-    url: str,
-    *,
-    hit: int,
-    reused_in_batch: int,
-    computed: int,
-    failed: int,
-    not_scheduled: int,
-) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-
-    def _add(status: str, count: int, **extra: Any) -> None:
-        for index in range(count):
-            item: dict[str, Any] = {"key": f"{url}:{status}:{index}", "status": status}
-            item.update(extra)
-            events.append(item)
-
-    _add("hit", hit, cache_read_ok=True)
-    _add("reused_in_batch", reused_in_batch)
-    _add("computed", computed)
-    _add("failed", failed)
-    _add("not_scheduled", not_scheduled)
-    return events
+def _copy_embedding_events(store: TaskVectorStore) -> list[dict[str, Any]] | None:
+    """Real embed-path events. None means the v2 path did not record them."""
+    raw = getattr(store, "embedding_events", None)
+    if not isinstance(raw, list):
+        return None
+    copied: list[dict[str, Any]] = []
+    for item in raw:
+        if isinstance(item, dict) and isinstance(item.get("key"), str):
+            copied.append(dict(item))
+    return copied
 
 
 def _store(task_id: str, persist_dir: Path, *, plan_version: int | None = None) -> TaskVectorStore:
@@ -431,7 +418,6 @@ def _add_cache(cache: dict[str, int], **parts: int) -> None:
 async def _legacy_repo(position: int, digest, variant: str, run_dir: Path, clock: BenchClock):
     url = str(digest.source_uri)
     indexed: set[str] = set()
-    events: list[dict[str, Any]] = []
     cache = _empty_cache()
     code = None
     try:
@@ -441,15 +427,8 @@ async def _legacy_repo(position: int, digest, variant: str, run_dir: Path, clock
         count = await store.add_chunks(content, source_uri=url)
         indexed = set(content)
         computed = int(count)
+        # Legacy add_chunks has no cache read. Do not call those rows hits.
         _add_cache(cache, requested=computed, computed=computed)
-        events = _events_for(
-            url,
-            hit=0,
-            reused_in_batch=0,
-            computed=computed,
-            failed=0,
-            not_scheduled=0,
-        )
         await _card(position, url, content, clock)
         status = "ok"
     except Exception as exc:
@@ -460,7 +439,7 @@ async def _legacy_repo(position: int, digest, variant: str, run_dir: Path, clock
     row = {"source_uri": url, "status": status}
     if code:
         row["code"] = code
-    return row, indexed, events, cache
+    return row, indexed, cache
 
 
 async def _v2_repeat(digests, variant: str, run_dir: Path, clock: BenchClock, run_id: str):
@@ -485,13 +464,14 @@ async def _v2_repeat(digests, variant: str, run_dir: Path, clock: BenchClock, ru
         config["policy"] = _policy_for(variant)
         by_url = {str(digest.source_uri): digest for digest in digests}
         indexed_by_uri: dict[str, set[str]] = {}
-        events: list[dict[str, Any]] = []
+        events: list[dict[str, Any]] | None = []
         cache = _empty_cache()
 
         async def clone(position: int, url: str):
             return await _clone(position, url, by_url[url], clock)
 
         async def embed(position: int, url: str, _payload):
+            nonlocal events
             del position
             repo_digest, content, selection = _select_content(by_url[url], variant)
             sink = MetricSink(
@@ -516,33 +496,12 @@ async def _v2_repeat(digests, variant: str, run_dir: Path, clock: BenchClock, ru
                 engine=engine,
                 input_config=config,
             )
-            stats = store.embedding_stats
-            hit = int(stats.hit)
-            computed = int(stats.computed)
-            failed = int(getattr(stats, "failed", 0))
-            reused = int(getattr(stats, "reused_in_batch", 0))
-            skipped = int(getattr(stats, "not_scheduled", 0))
-            requested = int(stats.requested)
             indexed_by_uri[url] = set(content)
-            _add_cache(
-                cache,
-                requested=requested,
-                hit=hit,
-                reused_in_batch=reused,
-                computed=computed,
-                failed=failed,
-                not_scheduled=skipped,
-            )
-            events.extend(
-                _events_for(
-                    url,
-                    hit=hit,
-                    reused_in_batch=reused,
-                    computed=computed,
-                    failed=failed,
-                    not_scheduled=skipped,
-                )
-            )
+            recorded = _copy_embedding_events(store)
+            if recorded is None:
+                events = None
+            elif events is not None:
+                events.extend(recorded)
             return content
 
         async def write(_position: int, _url: str, payload):
@@ -578,22 +537,20 @@ async def _index_repeat(scenario: str, seed: int, variant: str, run_dir: Path, c
     expected = {str(digest.source_uri) for digest in digests}
     if _path_kind(variant) == "legacy":
         rows = []
-        events: list[dict[str, Any]] = []
         indexed_by_uri: dict[str, set[str]] = {}
         cache = _empty_cache()
         for position, digest in enumerate(digests):
-            row, indexed, repo_events, repo_cache = await _legacy_repo(
+            row, indexed, repo_cache = await _legacy_repo(
                 position, digest, variant, run_dir, clock
             )
             rows.append(row)
             indexed_by_uri[row["source_uri"]] = indexed
-            events.extend(repo_events)
             _add_cache(cache, **repo_cache)
-        return rows, events, indexed_by_uri, expected, cache
+        return rows, None, indexed_by_uri, expected, cache, False
     rows, events, indexed_by_uri, cache = await _v2_repeat(
         digests, variant, run_dir, clock, run_id
     )
-    return rows, events, indexed_by_uri, expected, cache
+    return rows, events, indexed_by_uri, expected, cache, True
 
 
 def _check_repeat(
@@ -605,20 +562,23 @@ def _check_repeat(
     samples,
     expected: set[str],
     cache: dict[str, int],
+    use_events: bool,
 ) -> None:
     reported = {row["source_uri"] for row in rows}
     check_repo_results(expected, reported)
-    check_cache_accounting(
-        requested=cache["requested"],
-        hit=cache["hit"],
-        reused_in_batch=cache["reused_in_batch"],
-        computed=cache["computed"],
-        failed=cache["failed"],
-        not_scheduled=cache["not_scheduled"],
-    )
-    if len(events) != cache["requested"]:
-        raise AcceptanceError("CACHE_ACCOUNTING")
-    check_cache_events(events)
+    if use_events:
+        if not isinstance(events, list):
+            raise AcceptanceError("CACHE_EVENTS_MISSING")
+        check_cache_events(events)
+    else:
+        check_cache_accounting(
+            requested=cache["requested"],
+            hit=cache["hit"],
+            reused_in_batch=cache["reused_in_batch"],
+            computed=cache["computed"],
+            failed=cache["failed"],
+            not_scheduled=cache["not_scheduled"],
+        )
     for row in rows:
         if row["status"] != "ok":
             continue
@@ -679,10 +639,12 @@ def _execute(args: argparse.Namespace, work: Path) -> int:
         started = datetime.now(timezone.utc).isoformat()
         start_ms = clock.now_ms()
         rows: list[dict] = []
-        events: list[dict[str, Any]] = []
+        events: list[dict[str, Any]] | None = None
         indexed_by_uri: dict[str, set[str]] = {}
         indexed = False
         cancelled = False
+        use_events = False
+        cache = _empty_cache()
         baseline = _baseline(work, scenario) if scenario == "recovery" else None
         if scenario == "recovery" and baseline is None:
             _load_digests(scenario, seed)
@@ -694,7 +656,7 @@ def _execute(args: argparse.Namespace, work: Path) -> int:
             quality = "BENCHMARK_FINGERPRINT"
         else:
             try:
-                rows, events, indexed_by_uri, expected, cache = asyncio.run(
+                rows, events, indexed_by_uri, expected, cache, use_events = asyncio.run(
                     _index_repeat(scenario, seed, variant, run_dir, clock, run_id)
                 )
                 indexed = True
@@ -716,6 +678,7 @@ def _execute(args: argparse.Namespace, work: Path) -> int:
                     [(start_ms, end_ms)],
                     expected,
                     cache,
+                    use_events,
                 )
             except AcceptanceError as exc:
                 quality = exc.code
@@ -733,6 +696,7 @@ def _execute(args: argparse.Namespace, work: Path) -> int:
             "cancelled": cancelled,
             "quality": quality,
             "speed": speed,
+            "cache_events": events if use_events else None,
             "repos": _public_rows(rows),
             "strict_offline": bool(args.strict_offline),
             "started_at": started,

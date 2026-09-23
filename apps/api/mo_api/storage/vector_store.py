@@ -229,6 +229,7 @@ class TaskVectorStore:
         self._local_embedder: LocalRepoEmbedder | None = None
         self._embedding_cache: RepoEmbeddingCache | None = None
         self.embedding_stats = EmbeddingCacheStats()
+        self.embedding_events: list[dict[str, object]] | None = []
         self._compute_grant = None
         self._clock = time.monotonic
 
@@ -522,12 +523,17 @@ class TaskVectorStore:
         started = self._clock()
         hit_n = 0
         computed_n = 0
+        terminal: set[str] = set()
         try:
             found = cache.get_many(keys)
             hit_n = sum(1 for key in keys if key in found)
             self.embedding_stats.hit += hit_n
             vectors: list[list[float] | None] = [found.get(key) for key in keys]
             missing = [index for index, key in enumerate(keys) if key not in found]
+            for key in keys:
+                if key in found:
+                    self._append_cache_event(key, "hit", cache_read_ok=True)
+                    terminal.add(key)
             if missing:
                 self._reserve_compute(len(missing))
                 compute_started = self._clock() if self._compute_grant is not None else None
@@ -550,6 +556,9 @@ class TaskVectorStore:
                 if grant is not None and compute_started is not None:
                     grant.add_elapsed(self._clock() - compute_started)
                     grant.commit()
+                for index in missing:
+                    self._append_cache_event(keys[index], "computed")
+                    terminal.add(keys[index])
             if any(vector is None for vector in vectors):
                 raise EmbeddingVectorInvalid()
             ready: list[list[float]] = []
@@ -558,6 +567,9 @@ class TaskVectorStore:
                     raise EmbeddingVectorInvalid()
                 ready.append(vector)
         except BaseException as exc:
+            for key in keys:
+                if key not in terminal:
+                    self._append_cache_event(key, "failed")
             # Approval interrupts are not a failed embed. Counts already stored stay.
             if (
                 metric_sink is not None
@@ -574,6 +586,21 @@ class TaskVectorStore:
                 requested=len(group),
             )
         return ready
+
+    def _append_cache_event(
+        self, key: str, status: str, *, cache_read_ok: bool = False
+    ) -> None:
+        """One terminal status for a real cache key. A hit is verified only after a read."""
+        events = self.embedding_events
+        if not isinstance(events, list):
+            return
+        for event in events:
+            if event.get("key") == key:
+                return
+        recorded: dict[str, object] = {"key": key, "status": status}
+        if status == "hit":
+            recorded["cache_read_ok"] = cache_read_ok is True
+        events.append(recorded)
 
     def _build_candidate(
         self,
@@ -609,6 +636,7 @@ class TaskVectorStore:
         metric_sink: Any = None,
     ) -> CandidateIndex:
         self.embedding_stats = EmbeddingCacheStats()
+        self.embedding_events = []
         _checkpoint_guard(guard)
         embedder = self._embedder()
         parts: EmbeddingIdentity = embedder.fingerprint_parts

@@ -340,3 +340,43 @@ def test_mixed_five_keeps_four_successes_and_does_not_clone(monkeypatch, tmp_pat
     assert sum(item["status"] == "failed" for item in repos) == 1
     assert network == []
     assert payload["speed"] >= 50
+
+
+def test_v2_repeat_records_store_cache_keys(monkeypatch, tmp_path, capsys):
+    module = _load_benchmark_module()
+    _patch_tiny(monkeypatch, module)
+    rc = module.main(
+        _argv(tmp_path, scenario="small", variant="full-pipeline", name="keys.json")
+    )
+    payload = _read_results(tmp_path)[0][1]
+    events = payload["cache_events"]
+    assert rc == 0
+    assert payload["quality"] == "pass"
+    assert events
+    assert all(isinstance(item["key"], str) and len(item["key"]) == 64 for item in events)
+    assert all(":hit:" not in item["key"] and not item["key"].endswith(":hit:0") for item in events)
+
+
+def test_v2_unverified_hit_fails_quality(monkeypatch, tmp_path, capsys):
+    from mo_api.storage.vector_store import TaskVectorStore
+
+    module = _load_benchmark_module()
+    _patch_tiny(monkeypatch, module)
+    original = TaskVectorStore._embed_compute_group
+
+    def _flip_one_hit(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        for event in self.embedding_events:
+            if event["status"] == "computed":
+                event["status"] = "hit"
+                event["cache_read_ok"] = False
+                break
+        return result
+
+    monkeypatch.setattr(TaskVectorStore, "_embed_compute_group", _flip_one_hit)
+    rc = module.main(
+        _argv(tmp_path, scenario="small", variant="full-pipeline", name="unverified.json")
+    )
+    payload = _read_results(tmp_path)[0][1]
+    assert rc == 1
+    assert payload["quality"] == "CACHE_HIT_UNVERIFIED"
