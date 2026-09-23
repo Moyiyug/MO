@@ -744,3 +744,166 @@ async def test_startup_recovery_does_not_apply_repo_a_approval_to_repo_b(
     _assert_b_untouched(_record_map(engine, task_id))
 
 
+@pytest.mark.asyncio
+async def test_recovery_does_not_give_prefix_repo_the_longer_uri_approval(
+    engine, tmp_path, monkeypatch, execute_graph
+):
+    """`demo` must not match a pending key that ends with `demo-extra`."""
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy.orm.attributes import flag_modified
+    from sqlmodel import Session, select
+
+    from mo_api.models.execution_control import InterruptKind, InterruptStatus
+    from mo_api.services.event_bus import EventBus
+    from mo_api.services.execution_service import ExecutionService
+    from mo_api.storage.repo_ingest_tables import RepoIngestRecordTable
+    from mo_api.storage.repositories import ExecutionLeaseRepository, PendingInterruptRepository
+    from mo_api.storage.tables import ExecutionLeaseTable, PlanTable, TaskTable
+    from mo_api.workflows.execute_context import clear_context, register_context
+
+    url_long = "https://github.com/acme/demo-extra"
+    url_short = "https://github.com/acme/demo"
+    content = _content("README.md", "LICENSE", "src/main.py")
+    settings = _settings(
+        tmp_path,
+        repo_index_policy="tiered",
+        repo_index_max_chunks_per_repo=1,
+        repo_index_approved_seconds=1,
+        repo_index_seconds_per_chunk=100,
+    )
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.get_settings", lambda: settings
+    )
+
+    class Adapter:
+        async def ingest(self, repo_url: str, **kwargs):
+            return _digest(repo_url, content)
+
+    task_id = "budget-recovery-prefix"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="检查入口与安装方式",
+                repo_urls=[url_long, url_short],
+                paper_urls=[],
+                output_language="zh",
+                permissions={"allow_repo_clone": True},
+                status="EXECUTING",
+            )
+        )
+        session.add(
+            PlanTable(
+                id=f"{task_id}-plan",
+                task_id=task_id,
+                version=1,
+                thread_id=f"exec:{task_id}",
+                plan_data={"version": 1, "proposed_steps": []},
+                approved=True,
+            )
+        )
+        session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, "owner-1", ttl_seconds=120)
+
+    register_context(
+        task_id, _context(engine, task_id, Adapter(), _Gateway(), tmp_path, 1)
+    )
+    config = {"configurable": {"thread_id": f"exec:{task_id}"}}
+    try:
+        async for _chunk in execute_graph.astream(
+            _state(task_id, [url_long, url_short]), config, stream_mode="updates"
+        ):
+            pass
+        paused = await execute_graph.aget_state(config)
+        assert paused.next == ("repo_ingest",)
+        assert _interrupt_value(paused)["repo"] == url_long
+    finally:
+        clear_context(task_id)
+
+    with Session(engine) as session:
+        row = session.exec(
+            select(RepoIngestRecordTable).where(
+                RepoIngestRecordTable.canonical_source_uri == url_long
+            )
+        ).first()
+        assert row is not None
+        attempt = row.attempt_id or "owner-1"
+        row.card_id = "card-long"
+        row.published_collection = "published-long"
+        row.budget = {
+            "schema_version": 1,
+            "task_id": task_id,
+            "plan_version": 1,
+            "canonical_source_uri": url_long,
+            "attempt_id": attempt,
+            "approved_seconds": 1.0,
+            "seconds_per_chunk": 100.0,
+            "max_chunks": 1,
+            "elapsed_seconds": 0.0,
+            "reserved_chunks": 0,
+            "approvals": [
+                {
+                    "approval_id": "2:INDEX_EXPANSION_APPROVAL_REQUIRED",
+                    "chunks_added": 2,
+                    "seconds_added": 299.0,
+                    "task_id": task_id,
+                    "plan_version": 1,
+                    "canonical_source_uri": url_long,
+                    "attempt_id": attempt,
+                }
+            ],
+        }
+        flag_modified(row, "budget")
+        session.add(row)
+        lease = session.get(ExecutionLeaseTable, task_id)
+        assert lease is not None
+        lease.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+        session.add(lease)
+        session.commit()
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
+            required_action="批准后才继续该仓库的未完成阶段",
+            risk="medium",
+            idempotency_key=(
+                f"{task_id}:repo_ingest:ckpt:step-approval:{url_long}"
+            ),
+            status=InterruptStatus.WAITING_USER,
+        )
+        PendingInterruptRepository(session).mark_resume_pending(pending.id)
+
+    from mo_api.workflows.nodes.repo_ingest import _pending_key_names_repo
+
+    long_key = f"{task_id}:repo_ingest:ckpt:step-approval:{url_long}"
+    short_key = f"{task_id}:repo_ingest:ckpt:step-approval:{url_short}"
+    assert _pending_key_names_repo(long_key, url_short) is False
+    assert _pending_key_names_repo(long_key, url_long) is True
+    assert _pending_key_names_repo(short_key, url_short) is True
+
+    long_extra = _extra_seconds(_record_map(engine, task_id)[url_long])
+    assert long_extra == 299.0
+    executor = ExecutionService(EventBus())
+    assert await executor._recover_approved_step(task_id) is True
+    try:
+        await asyncio.wait_for(executor._background_tasks[task_id], timeout=60)
+    except Exception:
+        pass
+
+    records = _record_map(engine, task_id)
+    assert _extra_seconds(records[url_long]) == long_extra
+    short = records.get(url_short)
+    assert short is None or _extra_seconds(short) == 0
+    assert short is None or short.card_id is None
+    assert short is None or short.published_collection is None
+    paused = await execute_graph.aget_state(config)
+    assert paused.next == ("repo_ingest",)
+    payload = _interrupt_value(paused)
+    assert payload["reason"] == "INDEX_EXPANSION_APPROVAL_REQUIRED"
+    assert payload["repo"] == url_short
+    assert payload["requires_approval"] is True
+
+

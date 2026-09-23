@@ -238,6 +238,13 @@ def _stamp_expansion(exc, record, grant) -> None:
     exc.attempt_id = record.attempt_id or grant.attempt_id or ""
 
 
+def _pending_key_names_repo(idempotency_key: str, raising_uri: str) -> bool:
+    """True only when the key ends with the same ``:`` suffix persist uses."""
+    if not raising_uri:
+        return False
+    return (idempotency_key or "").endswith(":" + raising_uri)
+
+
 def _resume_owned_by_other(task_id: str, plan_version: int, raising_uri: str) -> bool:
     """True when a RESUME_PENDING expansion approval was already saved for another repo.
 
@@ -260,7 +267,7 @@ def _resume_owned_by_other(task_id: str, plan_version: int, raising_uri: str) ->
         or pending.reason != "INDEX_EXPANSION_APPROVAL_REQUIRED"
     ):
         return False
-    if raising_uri and raising_uri in (pending.idempotency_key or ""):
+    if _pending_key_names_repo(pending.idempotency_key or "", raising_uri):
         return False
     for record in RepoIngestRepository(db.get_engine()).list_by_task(task_id):
         if record.plan_version != plan_version or record.canonical_source_uri == raising_uri:
