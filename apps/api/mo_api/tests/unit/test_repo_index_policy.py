@@ -360,7 +360,7 @@ def test_policy_version_is_part_of_config_hash(engine) -> None:
 
 def test_service_tiered_index_keeps_full_digest_for_the_card() -> None:
     from mo_api.agents.repo_card import prepare_repo_card
-    from mo_api.services.repo_index_policy import INDEX_POLICY_VERSION
+    from mo_api.services.repo_index_policy import index_policy_version
     from mo_api.services.repo_ingest_service import RepoIngestService
 
     case = _case("same_name_readmes")
@@ -381,7 +381,8 @@ def test_service_tiered_index_keeps_full_digest_for_the_card() -> None:
     )
     assert service.config["policy"] == "tiered"
     assert service.config["max_chunks"] == 11
-    assert service.config["policy_version"] == INDEX_POLICY_VERSION
+    assert service.config["policy_version"] == index_policy_version("tiered")
+    assert service.config["policy_version"] == "index-policy-v2"
     selection = service.select_index()
     indexed = service.content_to_index(selection)
     assert set(indexed) == set(selection.selected_paths)
@@ -500,11 +501,13 @@ def test_tiered_hidden_names_follow_readme_and_source_omits_goldens(large_synthe
     from mo_api.services import repo_index_policy as policy
 
     renamed = dict(large_synthetic.content)
-    renamed["samples/start_here.py"] = renamed.pop(_GOLDEN_EXAMPLE)
-    renamed["check/test_flow.py"] = renamed.pop(_GOLDEN_TEST)
-    # Earlier path-ranked files, so a selector that ignores the README keeps these instead.
-    renamed["samples/a_first.py"] = "def first():\n    return 1\n"
-    renamed["check/test_a.py"] = "def test_a():\n    return 1\n"
+    renamed.pop(_GOLDEN_EXAMPLE)
+    renamed.pop(_GOLDEN_TEST)
+    # Minified bodies have no entry import, so score and path cannot keep them.
+    renamed["samples/start_here.py"] = "x" * 2000
+    renamed["check/test_flow.py"] = "y" * 2000
+    renamed["samples/a_first.py"] = "from src.main import main\ndef first():\n    return 1\n"
+    renamed["check/test_a.py"] = "from src.main import main\ndef test_a():\n    return 1\n"
     readme = renamed["README.md"].replace(_GOLDEN_EXAMPLE, "samples/start_here.py")
     if "samples/start_here.py" not in readme:
         readme += "\nSee samples/start_here.py.\n"
@@ -516,6 +519,24 @@ def test_tiered_hidden_names_follow_readme_and_source_omits_goldens(large_synthe
     selected = set(selection.selected_paths)
     assert "samples/start_here.py" in selected
     assert "check/test_flow.py" in selected
+    blind = dict(renamed)
+    blind["README.md"] = (
+        blind["README.md"]
+        .replace("samples/start_here.py", "omitted-sample")
+        .replace("check/test_flow.py", "omitted-check")
+    )
+    assert "samples/start_here.py" not in blind["README.md"]
+    assert "check/test_flow.py" not in blind["README.md"]
+    blind_selected = set(
+        policy.select_index_content(
+            _digest_from_synthetic(large_synthetic, blind),
+            _LARGE_GOAL,
+            5000,
+            "tiered",
+        ).selected_paths
+    )
+    assert "samples/start_here.py" not in blind_selected
+    assert "check/test_flow.py" not in blind_selected
     source = Path(policy.__file__).read_text(encoding="utf-8")
     assert _GOLDEN_EXAMPLE not in source
     assert _GOLDEN_TEST not in source
@@ -549,6 +570,68 @@ def test_generated_only_tree_keeps_one_or_records_generated_only() -> None:
     reasons = set(selection.reasons.values())
     assert len(selection.selected_paths) >= 1 or "generated_only" in reasons
     assert len(selection.selected_paths) < len(content) or "generated_only" in reasons
+
+
+def test_docs_json_is_data_and_does_not_use_the_docs_cap() -> None:
+    from mo_api.services.repo_index_policy import select_index_content, summarize_selection
+
+    content = {
+        "README.md": "readme\n",
+        "LICENSE": "mit\n",
+        "pyproject.toml": "[project]\nname='x'\n",
+        "src/main.py": "def main():\n    return 0\n",
+        "docs/guide.md": "guide\n",
+        "docs/sample.json": _text_with_chunks(6),
+    }
+    digest = RepoDigest(
+        summary="docs-json",
+        tree="\n".join(sorted(content)),
+        content=content,
+        source_uri="synthetic://docs-json",
+    )
+    selection = select_index_content(digest, _LARGE_GOAL, 10, "tiered")
+    assert "docs/sample.json" in selection.selected_paths
+    summary = summarize_selection(digest, selection)
+    assert summary["selected_by_category"].get("data") == 1
+    assert summary["selected_by_category"].get("docs", 0) == (
+        1 if "docs/guide.md" in selection.selected_paths else 0
+    )
+
+
+def test_entry_bonus_does_not_walk_importers_transitively() -> None:
+    from mo_api.services.repo_index_policy import select_index_content
+
+    content = {
+        "README.md": "readme\n",
+        "src/main.py": "def main():\n    return 1\n",
+        "src/a_hop.py": "from src.z_direct import value\n",
+        "src/z_direct.py": "from src.main import main\n",
+    }
+    digest = RepoDigest(
+        summary="entry-walk",
+        tree="\n".join(sorted(content)),
+        content=content,
+        source_uri="synthetic://entry-walk",
+    )
+    selection = select_index_content(digest, _LARGE_GOAL, 3, "tiered")
+    selected = set(selection.selected_paths)
+    assert "src/z_direct.py" in selected
+    assert "src/a_hop.py" not in selected
+
+
+def test_tiered_config_records_policy_v2_and_full_stays_v1() -> None:
+    from types import SimpleNamespace
+
+    from mo_api.services.repo_index_policy import index_policy_version
+    from mo_api.services.repo_ingest_service import default_input_config
+
+    assert index_policy_version("full") == "index-policy-v1"
+    assert index_policy_version("tiered-v1") == "index-policy-v1"
+    assert index_policy_version("tiered") == "index-policy-v2"
+    assert default_input_config()["policy_version"] == "index-policy-v1"
+    tiered = default_input_config(SimpleNamespace(repo_index_policy="tiered"))
+    assert tiered["policy"] == "tiered"
+    assert tiered["policy_version"] == "index-policy-v2"
 
 
 def test_full_without_approved_seconds_returns_every_path() -> None:

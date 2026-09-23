@@ -42,7 +42,7 @@ from ..models.repo_ingest import (
     SelectionManifest,
 )
 from ..storage.repo_ingest_repository import RepoIngestConflict, RepoIngestRepository
-from .repo_index_policy import INDEX_POLICY_VERSION, select_index_content
+from .repo_index_policy import INDEX_POLICY_VERSION, index_policy_version, select_index_content
 from ..storage.repositories import ExecutionLeaseRepository
 from ..storage.tables import RepoCardTable
 from ..storage.vector_store import CandidateIndex, RepoVectorError
@@ -89,7 +89,7 @@ def default_input_config(settings: object | None = None) -> dict[str, object]:
     chunks = getattr(settings, "repo_index_max_chunks_per_repo", resolved["max_chunks"])
     if type(chunks) is int and chunks >= 1:
         resolved["max_chunks"] = chunks
-    resolved["policy_version"] = INDEX_POLICY_VERSION
+    resolved["policy_version"] = index_policy_version(str(resolved["policy"]))
     return resolved
 
 
@@ -102,12 +102,12 @@ def _resolve_input_config(config: dict | None) -> dict[str, object]:
     defaults = default_input_config()
     resolved.setdefault("policy", defaults["policy"])
     resolved.setdefault("max_chunks", defaults["max_chunks"])
-    resolved["policy_version"] = INDEX_POLICY_VERSION
     if resolved.get("policy") not in {"full", "tiered"}:
         resolved["policy"] = "full"
     max_chunks = resolved.get("max_chunks")
     if type(max_chunks) is not int or max_chunks < 1:
         resolved["max_chunks"] = defaults["max_chunks"]
+    resolved["policy_version"] = index_policy_version(str(resolved["policy"]))
     return resolved
 
 
@@ -595,9 +595,15 @@ class RepoIngestService:
             raise _CardBoundary(name)
 
     def _selection_for_card(self, record: RepoIngestRecord) -> IndexSelection:
-        """Use the stored manifest. Do not reselect, and do not replace it."""
+        """Use a stored manifest only when its policy version matches."""
         raw = record.selection
-        if isinstance(raw, dict) and raw.get("schema_version") == 1:
+        policy_name = str(self.config.get("policy") or "full")
+        version_ok = (
+            isinstance(raw, dict)
+            and raw.get("schema_version") == 1
+            and raw.get("policy_version") == index_policy_version(policy_name)
+        )
+        if version_ok:
             try:
                 manifest = SelectionManifest.model_validate(raw)
             except ValidationError:

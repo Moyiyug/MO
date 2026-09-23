@@ -382,6 +382,56 @@ async def test_goal_or_config_change_does_not_publish_a_new_collection(
 
 
 @pytest.mark.asyncio
+async def test_tiered_does_not_reuse_v1_manifest(engine, tmp_path, monkeypatch):
+    from mo_api.models.repo_ingest import canonical_source_uri
+    from mo_api.services.repo_ingest_service import default_input_config
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+
+    content = {
+        "README.md": "See examples/quickstart.py\n",
+        "examples/quickstart.py": "print('go')\n",
+        "docs/guide.md": "guide\n",
+    }
+    settings = _bind(monkeypatch, tmp_path, repo_index_policy="tiered")
+    task_id = "selection-v1-manifest"
+    _seed(engine, task_id, _URL, "owner-1")
+    repo = RepoIngestRepository(engine)
+    record = repo.get_or_create(task_id, 1, _URL, default_input_config(settings))
+    claimed = repo.claim_stage(record.id, "snapshot", "owner-1", "attempt-v1", "snap")
+    planted = {
+        "schema_version": 1,
+        "snapshot_ref": "a" * 64,
+        "canonical_source_uri": canonical_source_uri(_URL),
+        "plan_version": 1,
+        "goal_hash": hashlib.sha256(_GOAL.encode("utf-8")).hexdigest(),
+        "config_hash": claimed.config_hash,
+        "policy_version": "index-policy-v1",
+        "chunker_version": "chunker-v1",
+        "selected_paths": ["README.md"],
+        "deferred_paths": ["docs/guide.md", "examples/quickstart.py"],
+        "reasons": {
+            "docs/guide.md": "over_budget",
+            "examples/quickstart.py": "over_budget",
+        },
+        "stats": {"selected_files": 1, "deferred_files": 2, "estimated_chunks": 1},
+    }
+    repo.save_selection(claimed.id, "owner-1", "attempt-v1", claimed.revision_counter, planted)
+    register_context(
+        task_id,
+        _context(engine, task_id, _adapter(content), _Gateway(), tmp_path, []),
+    )
+    try:
+        await repo_ingest(_state(task_id, _URL))
+        saved = _record(engine, task_id)
+        manifest = saved.selection
+        assert isinstance(manifest, dict)
+        assert manifest.get("policy_version") == "index-policy-v2"
+        assert "examples/quickstart.py" in manifest["selected_paths"]
+    finally:
+        clear_context(task_id)
+
+
+@pytest.mark.asyncio
 async def test_missing_collection_rebuilds_cached_vectors_for_manifest_ids(
     engine, tmp_path, monkeypatch
 ):

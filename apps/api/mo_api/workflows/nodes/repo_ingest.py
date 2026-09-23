@@ -422,14 +422,15 @@ def _guard_recorded_identity(task_id, plan_version, repo_url, goal: str, setting
 
 def _manifest_payload(record, selection, goal: str, fingerprint: str | None) -> dict:
     from ...models.repo_ingest import SelectionManifest, SelectionStats, goal_hash
-    from ...services.repo_index_policy import INDEX_POLICY_VERSION
+    from ...services.repo_index_policy import index_policy_version
     from ...storage.repo_chunking import CHUNKER_VERSION
 
-    policy_version = INDEX_POLICY_VERSION
+    policy_name = "full"
     if isinstance(record.input_config, dict):
-        stored = record.input_config.get("policy_version")
-        if isinstance(stored, str) and stored:
-            policy_version = stored
+        raw_policy = record.input_config.get("policy")
+        if isinstance(raw_policy, str) and raw_policy:
+            policy_name = raw_policy
+    policy_version = index_policy_version(policy_name)
     manifest = SelectionManifest(
         schema_version=1,
         snapshot_ref=str(record.snapshot_ref or ""),
@@ -631,7 +632,15 @@ async def _build_v2_candidate(
     if stored is not None and stored.get("schema_version") == 1:
         if stored.get("goal_hash") != goal_hash(goal_text):
             raise RepoIngestConflict("INGEST_GOAL_CHANGED")
-    else:
+    from ...services.repo_index_policy import index_policy_version
+
+    policy_name = str(config.get("policy") or "full")
+    keep_stored = (
+        isinstance(stored, dict)
+        and stored.get("schema_version") == 1
+        and stored.get("policy_version") == index_policy_version(policy_name)
+    )
+    if not keep_stored:
         if selection is None:
             raise RepoIngestConflict("INGEST_OUTPUT_INVALID")
         if not isinstance(attempt, str) or not attempt:
@@ -991,9 +1000,18 @@ async def repo_ingest(state: MOState) -> MOState:
                         ctx.owner_id or "owner",
                         ledger,
                     )
+                from ...services.repo_index_policy import index_policy_version
+                from ...services.repo_ingest_service import default_input_config
+
                 stored = record.selection if isinstance(record.selection, dict) else None
+                policy_name = str(default_input_config(settings).get("policy") or "full")
+                version_ok = (
+                    isinstance(stored, dict)
+                    and stored.get("schema_version") == 1
+                    and stored.get("policy_version") == index_policy_version(policy_name)
+                )
                 selection = None
-                if stored is None or stored.get("schema_version") != 1:
+                if not version_ok:
                     import time
 
                     select_started = time.perf_counter()

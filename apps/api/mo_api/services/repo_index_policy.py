@@ -16,6 +16,14 @@ from ..models.repo_ingest import IndexSelection
 from ..storage.repo_chunking import chunk_text
 
 INDEX_POLICY_VERSION = "index-policy-v1"
+INDEX_POLICY_VERSION_TIERED = "index-policy-v2"
+
+
+def index_policy_version(policy: str) -> str:
+    """``tiered`` is v2. ``full`` and ``tiered-v1`` stay on v1."""
+    if policy == "tiered":
+        return INDEX_POLICY_VERSION_TIERED
+    return INDEX_POLICY_VERSION
 
 _README = re.compile(r"^readme(\.[^.]+)?$", re.IGNORECASE)
 _LICENSE = re.compile(
@@ -704,14 +712,14 @@ def _docs_fit(category: str, need: int, docs_used: int, docs_limit: int) -> bool
 
 
 def _quota_category(path: str) -> str:
-    """JSON that is not a dependency manifest is data. Everything else stays structural."""
+    """Non-manifest JSON is data before folder or basename rules."""
+    if _ext(path) == ".json" and not _is_dependency(path):
+        return "data"
     if _is_dependency(path):
         return "config"
     structural = _structural_category(path)
     if structural is not None:
         return structural
-    if _ext(path) == ".json":
-        return "data"
     return "other"
 
 
@@ -817,11 +825,12 @@ def _walk(starts: set[str], edges: dict[str, set[str]]) -> set[str]:
 
 
 def _entry_linked(content: dict[str, str], refs: dict[str, set[str]]) -> set[str]:
-    # Edges run both ways from entry points, so a test that names an entry is linked.
+    """Forward closure from entry points, plus files that reference an entry directly."""
     entries = {path for path in content if _is_entrypoint(path)}
     if not entries:
         return set()
-    return _walk(entries, refs) | _walk(entries, _inbound(refs))
+    direct = {path for path, dests in refs.items() if dests & entries}
+    return _walk(entries, refs) | direct
 
 
 def _quota_score(
