@@ -1,8 +1,8 @@
 # 问题四：报告失败根因复核与结构优化设计
 
-> 日期：2026-09-23。状态：调研与设计完成，**方案尚未实施、未获真实模型验收**。
+> 日期：2026-09-23；一致性复核更新：2026-09-24。状态：调研与设计完成，**方案尚未实施、未获真实模型验收**。
 > 基线：`b4f4897e20dee7f94154aac3b29a197079cbf106`；同时核对当前工作区源码。
-> 入口：[原始调查](2026-09-21-runtime-defect-investigation.md) §3 问题四；配套：[分步骤开发设计](../superpowers/plans/2026-09-23-report-support-contract.md)。原始调查保留历史身份。
+> 入口：[原始调查](2026-09-21-runtime-defect-investigation.md) §3 问题四；配套：[分步骤开发设计](../superpowers/plans/2026-09-23-report-support-contract-v2.md)。原始调查保留历史身份。
 
 ## 1. 结论与范围
 
@@ -163,6 +163,20 @@ MO 的选型/领域调研以用户问题为中心，仓库是样本与证据源�
 
 改进：保留原安全负例，增加生产 builder → 支持目录 → 各章节支持计划 → packet → validator 的组合契约测试，并在真实模型 lane 中单独统计语义质量。
 
+### 4.11 外部一致性意见的代码复核
+
+用户提供外部审阅后，本轮核验了三处真实接线差异：
+
+1. `report_evidence_index.py:get`（62–91）固定了 artifact 版本，但仍从当前 EvidenceRepository 读取摘录。精确历史 artifact 不等于精确历史 evidence；旧数据缺少可核验冻结材料时必须显示缺失，不能用当前内容充当历史，旧正文和标签也不重新解释。
+2. `report_v3_regeneration.py` 的 FULL_REGENERATION_REQUIRED 当前 next_action 是全量重生成报告。新设计对目标/范围变化使用独立 RESEARCH_REPLAN_REQUIRED，并阻断所有报告直接重生成入口；旧码只代表已批准范围内的完整报告重建。
+3. `plan_service.py:approve`（292–308）会在执行中 Replan 批准后进入 EXECUTING，`routers/plans.py`（100–101）立即调 resume_after_replan；`execution_service.py:reconcile_startup`（315 起）也会把 RESUME_PENDING＋PLAN_APPROVED 推进到执行，resume_after_replan 在运行前 resolve interrupt。`services/state_machine.py` 当前没有 EXECUTING→WAITING_USER_APPROVAL 直接边。
+
+因此计划必须修改批准 service/router、显式 execute、启动对账与 resolve 时机，不能只增加 recovery POST。采用现有 EXECUTING→REPLANNING→WAITING_USER_APPROVAL→PLAN_APPROVED 路径；批准只表示可执行，持久化的显式启动请求才授权调度。缺启动请求的重启只能恢复等待状态。这是报告恢复必要的控制面修正。
+
+另有两个接线要求：当前通用图中断出口 `_persist_step_interrupt` 会落为 STEP_APPROVAL，新恢复必须按受信任的 kind 分派并传递持久决定，不能复用普通步骤的 bool resume。当前 resume_after_replan 只更新 disabled_node_ids；范围改变后需要把新计划的节点输入和失效集合接入图恢复。同范围报告重试可复用上游，新范围则只复用输入未变的节点，不能无条件承诺“不重跑上游”。
+
+定向再生成固定一个主 owner，结论章沿用 DecisionMemo，ResearchBrief 只是支持依赖。反馈类别不能直接代表影响大小：structure 必须重检大纲；depth/examples/repetition 也先检查断言与引用是否变化。计算出闭包不等于获得执行授权，任何超出已批准章节/费用范围的变化均先重新批准、再执行。
+
 ## 5. 方案比较与选择
 
 | 方案 | 收益 | 风险/代价 | 决策 |
@@ -230,6 +244,7 @@ flowchart TD
 
 - 保留六类 artifacts 及四种 claim label，旧 artifact 可进入只读兼容解析；只有足够精确的关系才能升级为断言支持。
 - 新 reader schema 使用独立版本；旧快照继续由旧读取器解释，新生成不可复用旧协议的“已通过”结论。
+- 旧快照缺少可验证的历史证据内容时，证据索引增量返回 unresolved_references，不回填当前摘录；原 items.excerpt 仍为字符串，旧客户端安全缺项。保留历史正文、标签和已确认状态；新确认缺关键证据则阻断。旧产物的 V2 支持目录适配只服务显式新生成，历史 GET 不经过该转换。
 - snapshot 固定 artifact、evidence 及支持 manifest；旧报告不混入最新证据。旧数据缺精确材料时显示缺失，不静默补最新。
 - 旧顶层 `claims` 保留；不为满足门禁把全量 evidence 复制到每个 artifact。需要补 claim 时追加新 artifact 版本并重新审批相关决策。
 - 新 API 字段向后兼容；新增恢复入口与旧 generate/regenerate 分工清楚；旧客户端不能误批准新类型恢复。
@@ -261,3 +276,7 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_arti
 结果：64 个用例执行到 100%，退出码 0。首次未指定 basetemp 的运行因默认临时目录 `pytest-of-Admin` 权限失败，64 个 setup error，并非业务断言失败；换用新的隔离目录后通过。没有跑全量回归、前端构建或 live lane，因为本轮没有产品代码修改。上述通过验证当前行为，**不代表拟议方案已实现或问题四已修复**。
 
 开发顺序、文件清单、DTO、恢复状态、依赖闭包、迁移回退和可检验标准见[配套开发设计](../superpowers/plans/2026-09-23-report-support-contract-v2.md)。PRD 映射：R-001～R-004；F-003/F-009/F-010/F-011/F-012/F-018/F-019/F-020；P-003/P-007/P-011。没有修改 PRD 或降低现有 critical evidence gate。
+
+2026-09-24 对用户提供的外部一致性意见逐项核对源码后，修正配套链接、单一 owner、反馈分类、范围变化专用出口、再生成三步授权、旧证据读取和批准/启动/重启边界。采用现有合法状态路径，不新增 EXECUTING→WAITING_USER_APPROVAL 直接边；未将外部意见直接当作运行事实。
+
+文档检查：两份文件的本地 Markdown 链接、代码围栏、Python/JSON 示例语法检查通过；15 个拟议 DTO（含公共基类）的 Pydantic schema 可生成；开发步骤为 10 项、验收编号为 24 项。此检查只证明文档示例可解析与引用一致，不等于新方案功能测试通过。

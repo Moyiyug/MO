@@ -19,6 +19,8 @@
 ### 2026-09-23 问题四报告失败深化调查与开发设计（仅文档，未实现）
 
 - 完成[根因与架构调研](../maintenance/2026-09-23-report-failure-architecture-research.md)：只读复核指定失败任务六类产物、两次大纲门禁、第三次未知异常与零快照；原问题 2a 写侧收尾修复已存在，历史残留 operation 不代表当前修复失效。
+- 2026-09-24 根据外部一致性意见重新核对源码并修订两份文档：区分 Replan 与同范围全量再生成，锁定单一 owner 和再生成预览/批准/执行边界；补齐旧证据缺失兼容、typed interrupt 分派、批准与启动分离、重启对账和范围变化后的节点失效恢复。仍只交付设计，未实施控制面改动。
+- 修订后检查本地链接、围栏、Python/JSON 示例及 15 个 DTO schema，均通过；10 个开发步骤和 24 项验收编号完整。schema 检查不代表新方案实现通过测试。
 - 离线纯函数探针确认 claims 类型门禁的非单调行为、章节 owner 与支持来源耦合、主题选中 evidence 但未形成 claim support；进一步梳理逐句锚点、研究问题绑定、重试/错误分类、缓存与定向再生成的风险。没有将第三次异常猜定为 JSON/schema 失败。
 - 完成[分步骤开发设计](../superpowers/plans/2026-09-23-report-support-contract-v2.md)：冻结研究契约、统一支持目录、章节支持计划、分类恢复；10 个实施任务、24 项验收标准、typed 数据/API、审批/预算/幂等、旧版本兼容与回退。映射 F-003/F-009/F-010/F-011/F-012/F-018～F-020、P-003/P-007/P-011 及 R-001～R-004。
 - 本次聚焦 `test_artifact_builders.py`、`test_reader_report_outline.py`、`test_reader_report_evidence.py`，共 64 个用例、退出码 0；使用已有 venv、`-m "not live_model" -p no:cacheprovider` 与新建隔离 `--basetemp`。首次默认临时目录权限失败为 64 个 setup error，更换隔离目录后通过；详细命令见调研文档 §8。
