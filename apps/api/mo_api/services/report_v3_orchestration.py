@@ -183,6 +183,7 @@ class ResearchReportOrchestrationService:
                         context=context,
                         artifacts=artifacts,
                         operation_key=key,
+                        owns_final_commit=False,
                     )
                 except ReaderReportPipelineUnavailable:
                     if not self.allow_legacy_reader_fallback:

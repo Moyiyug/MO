@@ -116,14 +116,14 @@ def test_service_excludes_cross_task_evidence_and_fails_closed_on_wrong_artifact
 
         result = ReportEvidenceIndexService(session).get(task_id, 1)
         repeated = ReportEvidenceIndexService(session).get(task_id, 1)
-        assert [item.evidence_id for item in result.items] == [local.id]
-        assert [item.reader_ref for item in repeated.items] == [
-            item.reader_ref for item in result.items
+        assert result.items == []
+        assert [item.evidence_id for item in result.unresolved_references] == [local.id]
+        assert [item.reader_ref for item in repeated.unresolved_references] == [
+            item.reader_ref for item in result.unresolved_references
         ]
-        item = result.items[0]
+        item = result.unresolved_references[0]
         assert item.reader_ref == "E01"
-        assert item.source_title == "openai/mo"
-        assert item.affected_claim_ids == ["claim-1"]
+        assert item.availability == "historical_unverifiable"
         assert item.artifact_references == snapshot.artifact_references
 
         broken = snapshot.model_copy(update={
@@ -178,7 +178,14 @@ def test_service_uses_exact_evidence_map_relationships_for_each_snapshot(engine)
             claims=[], evidence_ids=[evidence.id], provenance=_provenance(), created_at=NOW,
         ))
         snapshots = ReportSnapshotRepository(session)
+        frozen = {
+            "evidence": [{
+                "id": evidence.id,
+                "quote_or_summary": evidence.quote_or_summary,
+            }]
+        }
         v1 = snapshots.create_next(_snapshot(task_id, brief.id).model_copy(update={
+            "support_manifest": frozen,
             "artifact_references": [
                 ArtifactReference(
                     artifact_type=ArtifactType.RESEARCH_BRIEF,
@@ -207,6 +214,7 @@ def test_service_uses_exact_evidence_map_relationships_for_each_snapshot(engine)
         ), expected_base_version=1)
         snapshots.create_next(v1.model_copy(update={
             "id": "relationship-snapshot-v2",
+            "support_manifest": frozen,
             "artifact_references": [
                 ArtifactReference(
                     artifact_type=ArtifactType.RESEARCH_BRIEF,

@@ -38,7 +38,8 @@ NOW = datetime.now(timezone.utc)
 
 
 class _PersistingPipeline:
-    def __init__(self, session, *, context, artifacts, operation_key, calls=None):
+    def __init__(self, session, *, context, artifacts, operation_key, calls=None, **kwargs):
+        del kwargs
         self.session = session
         self.context = context
         self.artifacts = artifacts

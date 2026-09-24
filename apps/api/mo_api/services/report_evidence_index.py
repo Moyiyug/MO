@@ -12,6 +12,7 @@ from ..models.evidence import EvidenceItem
 from ..models.report_evidence_index import (
     ReportEvidenceIndexItem,
     ReportEvidenceIndexResponse,
+    UnresolvedEvidenceReference,
 )
 from ..models.report_v3 import ArtifactReference, ReportSnapshot
 from ..models.research_artifact import EvidenceMapPayload, ResearchArtifact
@@ -19,6 +20,47 @@ from ..storage.report_v3_repository import ReportSnapshotRepository
 from ..storage.research_artifact_repository import ResearchArtifactRepository
 from ..storage.repositories import EvidenceRepository
 from .artifact_validation import collect_artifact_evidence_ids
+
+
+def _split_historical_evidence(
+    snapshot,
+    built_items: list[ReportEvidenceIndexItem],
+) -> tuple[list[ReportEvidenceIndexItem], list[UnresolvedEvidenceReference]]:
+    """Only excerpts frozen on the snapshot may appear as historical items."""
+    manifest = snapshot.support_manifest or {}
+    frozen_rows = manifest.get("evidence") if isinstance(manifest, dict) else None
+    frozen: dict[str, str] = {}
+    if isinstance(frozen_rows, list):
+        for row in frozen_rows:
+            if isinstance(row, dict) and isinstance(row.get("id"), str):
+                quote = row.get("quote_or_summary")
+                if isinstance(quote, str):
+                    frozen[row["id"]] = quote
+    if not frozen:
+        return [], [
+            UnresolvedEvidenceReference(
+                evidence_id=item.evidence_id,
+                reader_ref=item.reader_ref,
+                affected_section_keys=list(item.affected_section_keys),
+                artifact_references=list(item.artifact_references),
+            )
+            for item in built_items
+        ]
+    items: list[ReportEvidenceIndexItem] = []
+    unresolved: list[UnresolvedEvidenceReference] = []
+    for item in built_items:
+        if item.evidence_id in frozen:
+            items.append(item.model_copy(update={"excerpt": frozen[item.evidence_id]}))
+        else:
+            unresolved.append(
+                UnresolvedEvidenceReference(
+                    evidence_id=item.evidence_id,
+                    reader_ref=item.reader_ref,
+                    affected_section_keys=list(item.affected_section_keys),
+                    artifact_references=list(item.artifact_references),
+                )
+            )
+    return items, unresolved
 
 
 class ReportEvidenceIndexNotFound(RuntimeError):
@@ -72,7 +114,7 @@ class ReportEvidenceIndexService:
         }
         also_used = self._also_used_versions(task_id, all_snapshots)
 
-        items = [
+        built_items = [
             ReportEvidenceIndexItem(
                 reader_ref=f"E{index:02d}",
                 evidence_id=evidence.id,
@@ -122,11 +164,13 @@ class ReportEvidenceIndexService:
             )
         ]
         versions = sorted(item.version for item in all_snapshots)
+        items, unresolved = _split_historical_evidence(snapshot, built_items)
         return ReportEvidenceIndexResponse(
             task_id=task_id,
             report_version=version,
             snapshot_id=snapshot.id,
             items=items,
+            unresolved_references=unresolved,
             prior_versions=[item for item in versions if item < version],
             later_versions=[item for item in versions if item > version],
         )

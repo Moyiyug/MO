@@ -110,6 +110,8 @@ class ReportSnapshot(BaseModel):
     narrative_workflow_version: str | None = None
     reader_ready: bool = False
     output_language: OutputLanguage | None = None
+    support_manifest: dict | None = None
+    reader_contract_version: str | None = None
 
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":
@@ -298,6 +300,8 @@ class RegenerateArtifactRequest(BaseModel):
     feedback: str = Field(min_length=1, max_length=4000)
     feedback_category: FeedbackCategory | None = None
     idempotency_key: str = Field(min_length=8, max_length=200)
+    approved_regeneration_plan_id: str | None = None
+    expected_plan_fingerprint: str | None = None
 
 
 class RegenerateSectionRequest(RegenerateArtifactRequest):

@@ -424,6 +424,22 @@ class ReportService:
             raise ReportV3Error(
                 "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
             )
+        from .report_support_policy import SupportUseError, confirm_v2_support
+
+        try:
+            confirm_v2_support(snapshot)
+        except SupportUseError as exc:
+            raise ReportV3Error(
+                exc.code,
+                str(exc),
+                issue_codes=[exc.code],
+            ) from exc
+        if snapshot.reader_contract_version not in {None, "", "reader-support-v1", "reader-support-v2"}:
+            raise ReportV3Error(
+                "UNKNOWN_READER_CONTRACT",
+                "unknown reader contract cannot be confirmed",
+                issue_codes=["UNKNOWN_READER_CONTRACT"],
+            )
         persisted_evaluation = ReportQualityEvaluationRepository(
             self.session
         ).get_for_snapshot(snapshot.id)

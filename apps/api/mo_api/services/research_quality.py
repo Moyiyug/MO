@@ -11,6 +11,7 @@ from ..models.report_v3 import (
     QualityDimension,
     QualityDimensionResult,
     QualityIssue,
+    ReportConclusionStatus,
     ReportQualityEvaluation,
     ReportSnapshot,
 )
@@ -110,6 +111,21 @@ class ReportQualityGate:
             for issue in validation_issues
             if not issue.blocking
         ]
+        if (
+            snapshot is not None
+            and snapshot.conclusion_status is ReportConclusionStatus.INSUFFICIENT
+        ):
+            non_blocking.append(
+                QualityIssue(
+                    code="READING_LENGTH_HINT",
+                    message=(
+                        "字数只作为阅读时间提示，不阻断证据不足的诚实结论"
+                        if language == "zh"
+                        else "Word count is a reading hint and does not block an honest insufficient conclusion"
+                    ),
+                    blocking=False,
+                )
+            )
         non_blocking.extend(
             QualityIssue(
                 code="MODEL_ENHANCEMENT_FAILED",

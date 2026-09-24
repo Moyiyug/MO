@@ -270,27 +270,24 @@ async def test_evidence_index_uses_the_snapshot_exact_artifacts_and_is_read_only
     historical_body = historical.json()
     current_body = current.json()
     assert historical_body["snapshot_id"] == snapshot_v1.id
-    assert {item["evidence_id"] for item in historical_body["items"]} == {
-        f"{seeded_v3_task}-e1", f"{seeded_v3_task}-run",
+    assert historical_body["items"] == []
+    assert current_body["items"] == []
+    historical_ids = {
+        item["evidence_id"] for item in historical_body["unresolved_references"]
     }
-    assert newer_evidence.id not in {
-        item["evidence_id"] for item in historical_body["items"]
+    current_ids = {
+        item["evidence_id"] for item in current_body["unresolved_references"]
     }
-    assert newer_evidence.id in {
-        item["evidence_id"] for item in current_body["items"]
-    }
+    assert historical_ids == {f"{seeded_v3_task}-e1", f"{seeded_v3_task}-run"}
+    assert newer_evidence.id not in historical_ids
+    assert newer_evidence.id in current_ids
     historical_repo_item = next(
-        item for item in historical_body["items"]
+        item for item in historical_body["unresolved_references"]
         if item["evidence_id"] == f"{seeded_v3_task}-e1"
     )
     assert historical_repo_item["reader_ref"] == "E01"
-    assert historical_repo_item["source_title"] == "a"
-    assert historical_repo_item["also_used_in_report_versions"] == [2]
-    current_repo_item = next(
-        item for item in current_body["items"]
-        if item["evidence_id"] == f"{seeded_v3_task}-e1"
-    )
-    assert current_repo_item["also_used_in_report_versions"] == [1]
+    assert historical_repo_item["availability"] == "historical_unverifiable"
+    assert "excerpt" not in historical_repo_item
     assert {
         "artifact_type": "research_brief",
         "artifact_id": first_brief.id,

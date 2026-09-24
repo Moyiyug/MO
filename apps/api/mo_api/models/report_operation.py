@@ -23,3 +23,4 @@ class ReportGenerationOperation(BaseModel):
     completed_at: datetime | None = None
     report_id: str | None = None
     error_summary: str | None = None
+    reader_contract_version: str | None = None
