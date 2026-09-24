@@ -75,6 +75,10 @@ from .research_quality import ReportQualityGate
 class ReaderReportPipelineError(RuntimeError):
     """A safe orchestration failure that requires an explicit recovery action."""
 
+    def __init__(self, message: str = "", *args, failure_code: str | None = None) -> None:
+        super().__init__(message, *args)
+        self.failure_code = failure_code
+
 
 class ReaderReportPipelineUnavailable(ReaderReportPipelineError):
     """The injected gateway cannot resolve reader-report routes safely."""
@@ -111,6 +115,16 @@ _SUPPORTED_OUTLINE_REPAIR_CODES = {
     "CHAPTER_REQUIRED_CLAIM_MISSING",
     "LEARNING_OBJECTIVE_UNCOVERED",
 }
+
+
+def reader_snapshot_identity(mode: str) -> dict[str, str]:
+    """V2 workflow identity is independent of schema_version."""
+    if mode != "v2":
+        return {}
+    return {
+        "narrative_workflow_version": "reader-support-v2",
+        "reader_contract_version": "reader-support-v2",
+    }
 
 
 def _fingerprint(value: object) -> str:
@@ -486,9 +500,11 @@ class ReaderReadyReportPipeline:
         feedback: str | None = None,
         reusable_artifacts: Mapping[ArtifactType, ResearchArtifact] | None = None,
         expected_snapshot_base_version: int | None = None,
+        owns_final_commit: bool = True,
         **kwargs,
     ) -> None:
         del kwargs
+        self.owns_final_commit = owns_final_commit
         self.session = session
         self.context: ReportContext = context
         self.artifacts: Mapping[ArtifactType, ResearchArtifact] = artifacts
@@ -522,6 +538,15 @@ class ReaderReadyReportPipeline:
             tuple[str, CanonicalSectionKey | None], str
         ] = {}
         self._draft_dependencies: dict[CanonicalSectionKey, str] = {}
+        self.call_budget = 128
+        self.reader_mode = "legacy"
+        self.support_contract = None
+        self.support_catalog = None
+        self.support_preflight = None
+        self.support_outline_issues: tuple[str, ...] = ()
+        self.support_binding_issues: list = []
+        self.v2_packets: dict[str, object] = {}
+        self.support_diff_count = 0
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
@@ -657,6 +682,35 @@ class ReaderReadyReportPipeline:
             updated_at=now,
         )
 
+    def _stage_input_fingerprint(self, *, stage_name: str, section_key, inputs, identity) -> str:
+        from .report_generation_failure import stage_cache_key
+
+        contract_fingerprint = (
+            None if self.support_contract is None else self.support_contract.fingerprint
+        )
+        support_ids: tuple[str, ...] = ()
+        packet = self.v2_packets.get(section_key) if section_key is not None else None
+        if packet is not None:
+            support_ids = tuple(
+                entry.support_id for entry in packet.selected_support_entries
+            )
+        directive = None
+        if isinstance(inputs, dict):
+            directive = inputs.get("generation_directive")
+        return stage_cache_key(
+            task_id=self.context.task.task_id,
+            plan_version=self._plan_version,
+            stage_name=stage_name,
+            section_key=section_key,
+            inputs=inputs,
+            logical_route=identity.logical_route,
+            prompt_version=identity.prompt_version,
+            profile_id=identity.model_profile_id,
+            contract_fingerprint=contract_fingerprint,
+            support_ids=support_ids,
+            directive=directive,
+        )
+
     async def _stage(
         self,
         *,
@@ -671,8 +725,11 @@ class ReaderReadyReportPipeline:
         artifact_source_fingerprint = self._stage_artifact_fingerprint(
             stage_name, section_key
         )
-        input_fingerprint = _fingerprint(
-            {"logical_route": identity.logical_route, "inputs": inputs}
+        input_fingerprint = self._stage_input_fingerprint(
+            stage_name=stage_name,
+            section_key=section_key,
+            inputs=inputs,
+            identity=identity,
         )
         lookup = {
             "task_id": self.context.task.task_id,
@@ -716,6 +773,12 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(
                 "Reader-ready narrative stage requires review before retry"
             )
+        self._drop_unsent_stage(
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=input_fingerprint,
+            identity=identity,
+        )
         stage = self._new_stage(
             stage_name=stage_name,
             section_key=section_key,
@@ -742,7 +805,14 @@ class ReaderReadyReportPipeline:
                 "Reader-ready narrative stage requires review before retry"
             ) from exc
 
+        reservation_key: str | None = None
         try:
+            reservation_key = self._gate_paid_attempt(
+                stage_name=stage_name,
+                section_key=section_key,
+                input_fingerprint=input_fingerprint,
+                identity=identity,
+            )
             value = call()
             if inspect.isawaitable(value):
                 value = await value
@@ -771,11 +841,18 @@ class ReaderReadyReportPipeline:
                 self._stage_output_fingerprints[
                     (stage_name, section_key)
                 ] = completed.output_fingerprint
+            if reservation_key is not None:
+                self._record_paid_outcome(reservation_key, "response_recorded")
             return loaded
         except BaseException as exc:
             self.session.rollback()
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
+            transport_code = self._classify_paid_failure(
+                stage_name=stage_name,
+                reservation_key=reservation_key,
+                exc=exc,
+            )
             try:
                 self.stage_repo.mark_needs_review(
                     stage.id,
@@ -785,12 +862,15 @@ class ReaderReadyReportPipeline:
                 self.session.commit()
             except Exception:
                 self.session.rollback()
-            message = (
-                "Reader-ready required section requires review"
-                if isinstance(exc, ReaderReportPipelineError)
-                and "required section output is missing" in str(exc)
-                else "Reader-ready narrative stage requires review"
-            )
+            if transport_code is not None:
+                message = transport_code
+            else:
+                message = (
+                    "Reader-ready required section requires review"
+                    if isinstance(exc, ReaderReportPipelineError)
+                    and "required section output is missing" in str(exc)
+                    else "Reader-ready narrative stage requires review"
+                )
             raise ReaderReportPipelineError(message) from exc
 
     async def _outline(self) -> ReaderReportOutline:
@@ -1073,6 +1153,7 @@ class ReaderReadyReportPipeline:
         only: Sequence[CanonicalSectionKey] | None = None,
         previous_review: GroundingReview | None = None,
     ) -> GroundingReview:
+        self._recheck_resolved_support()
         review_keys = list(only or CANONICAL_SECTION_KEYS)
         draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
@@ -1205,8 +1286,11 @@ class ReaderReadyReportPipeline:
                 self.expected_snapshot_base_version
             ),
         }
-        input_fingerprint = _fingerprint(
-            {"logical_route": identity.logical_route, "inputs": inputs}
+        input_fingerprint = self._stage_input_fingerprint(
+            stage_name="append_snapshot",
+            section_key=None,
+            inputs=inputs,
+            identity=identity,
         )
         lookup = {
             "task_id": task_id,
@@ -1297,6 +1381,7 @@ class ReaderReadyReportPipeline:
                 output_language=self.context.task.output_language.value,
                 reader_validation_issues=list(validation_issues),
             )
+            manifest = self._frozen_support_manifest()
             snapshot = snapshot.model_copy(
                 update={
                     "status": (
@@ -1305,6 +1390,12 @@ class ReaderReadyReportPipeline:
                         else ReportSnapshotStatus.DRAFT
                     ),
                     "quality_evaluation_id": evaluation.id,
+                    **reader_snapshot_identity(self.reader_mode),
+                    **(
+                        {"support_manifest": manifest}
+                        if manifest is not None
+                        else {}
+                    ),
                 }
             )
             snapshot = ReportSnapshotRepository(self.session).create_next(
@@ -1318,7 +1409,9 @@ class ReaderReadyReportPipeline:
                 output_fingerprint=_fingerprint({"snapshot_id": snapshot.id}),
                 completed_at=datetime.now(timezone.utc),
             )
-            self.session.commit()
+            self.session.flush()
+            if self.owns_final_commit:
+                self.session.commit()
             return snapshot
         except BaseException as exc:
             self.session.rollback()
@@ -1364,24 +1457,380 @@ class ReaderReadyReportPipeline:
             return None
         return snapshot
 
+    def _bound_reader_mode(self) -> str:
+        from ..storage.repositories import ReportGenerationOperationRepository
+        from .report_reader_mode import reader_contract_mode
+
+        current = reader_contract_mode()
+        stored = ReportGenerationOperationRepository(
+            self.session
+        ).bind_reader_contract_mode(
+            task_id=self.context.task.task_id,
+            operation_key=self.operation_key,
+            owner_id="reader-pipeline",
+            mode=current,
+        )
+        if stored in {"legacy", "shadow", "v2"}:
+            mode = stored
+        elif stored == "reader-support-v2":
+            mode = "v2"
+        else:
+            mode = "legacy"
+        self.reader_mode = mode
+        return mode
+
+    def _compile_support_preflight(self):
+        from ..models.report_support import ReportPreflightResult
+        from .report_chapter_support import compile_chapter_support
+        from .report_research_contract import ResearchContractError, freeze_research_contract
+        from .report_support_catalog import SupportCatalogError
+        from .report_support_compatibility import project_v1_catalog
+
+        try:
+            contract = freeze_research_contract(self.context)
+            catalog = project_v1_catalog(
+                contract,
+                self.artifacts,
+                list(self.context.evidence_items),
+            )
+        except (ResearchContractError, SupportCatalogError) as exc:
+            self.support_contract = None
+            self.support_catalog = None
+            result = ReportPreflightResult(
+                disposition="invalid",
+                issue_codes=tuple(exc.issue_codes),
+                chapters=(),
+                fingerprint="invalid",
+            )
+            self.support_preflight = result
+            return result
+        self.support_contract = contract
+        self.support_catalog = catalog
+        result = compile_chapter_support(contract, catalog)
+        self.support_preflight = result
+        return result
+
+    def _apply_v2_support_gate(self, outline) -> None:
+        """Outline, packets, and later reviews share resolve_support."""
+        if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
+            return
+        from .report_chapter_support import build_section_packet, finalize_support_outline
+        from .report_support_policy import SupportUseError, resolve_support
+
+        self.support_outline_issues = finalize_support_outline(
+            outline,
+            self.support_contract,
+            self.support_preflight,
+        )
+        blocking_outline = [
+            code
+            for code in self.support_outline_issues
+            if code != "REQUIREMENT_COVERAGE_GAP"
+        ]
+        if self.reader_mode == "v2" and blocking_outline:
+            raise ReaderReportPipelineError(
+                blocking_outline[0],
+                failure_code=blocking_outline[0],
+            )
+        packets: dict[str, object] = {}
+        for chapter in self.support_preflight.chapters:
+            try:
+                packet = build_section_packet(
+                    self.support_contract,
+                    self.support_catalog,
+                    chapter,
+                    list(self.context.evidence_items),
+                )
+                for entry in packet.selected_support_entries:
+                    use = entry.allowed_uses[0] if entry.allowed_uses else "gap_notice"
+                    resolve_support(self.support_catalog, entry.support_id, use)
+            except SupportUseError as exc:
+                if self.reader_mode == "v2":
+                    raise ReaderReportPipelineError(exc.code) from exc
+                continue
+            packets[chapter.section_key] = packet
+        self.v2_packets = packets
+
+    def _recheck_resolved_support(self) -> None:
+        if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
+            return
+        from .report_support_policy import SupportUseError, resolve_support
+
+        for packet in self.v2_packets.values():
+            for entry in packet.selected_support_entries:  # type: ignore[attr-defined]
+                use = entry.allowed_uses[0] if entry.allowed_uses else "gap_notice"
+                try:
+                    resolve_support(self.support_catalog, entry.support_id, use)
+                except SupportUseError as exc:
+                    if self.reader_mode == "v2":
+                        raise ReaderReportPipelineError(exc.code) from exc
+
+    def _packets_for_writing(self, packets):
+        """V2 section writes use the shared packet, not the owner-type filter."""
+        if self.reader_mode != "v2" or not self.v2_packets:
+            return packets
+        return {key: self.v2_packets.get(key, packets[key]) for key in packets}
+
+    def _reject_model_sentences(self, drafts, packets=None) -> None:
+        if self.reader_mode != "v2" or self.support_catalog is None:
+            return
+        packet_map = self.v2_packets if packets is None else packets
+        if not packet_map:
+            return
+        from .report_support_policy import review_model_sentences
+
+        issues = review_model_sentences(self.support_catalog, packet_map, drafts)
+        self.support_binding_issues = issues
+        if issues:
+            raise ReaderReportPipelineError(issues[0].code, failure_code=issues[0].code)
+
+    def _drop_unsent_stage(self, *, stage_name, section_key, input_fingerprint, identity) -> None:
+        """A proven unsent attempt can be called again. An unknown outcome stays blocked."""
+        if identity.model_profile_id == "deterministic":
+            return
+        from sqlmodel import select
+
+        from ..storage.tables import ReportGenerationStageTable
+        from .report_budget import lookup_reservation_state
+        from .report_generation_failure import (
+            classify_transport_failure,
+            should_automatically_resend,
+        )
+
+        stage_key = self._reservation_stage_key(stage_name, section_key, input_fingerprint)
+        state = lookup_reservation_state(
+            self.session.get_bind(),
+            operation_key=self.operation_key,
+            stage_key=stage_key,
+            attempt=1,
+        )
+        if state != "not_sent":
+            return
+        failure = classify_transport_failure(
+            stage_name=stage_name, request_state="not_sent", attempt=1
+        )
+        if not should_automatically_resend(failure):
+            return
+        rows = self.session.exec(
+            select(ReportGenerationStageTable)
+            .where(ReportGenerationStageTable.operation_key == self.operation_key)
+            .where(ReportGenerationStageTable.stage_name == stage_name)
+            .where(ReportGenerationStageTable.input_fingerprint == input_fingerprint)
+        ).all()
+        released = False
+        for row in rows:
+            if row.status != "completed":
+                self.session.delete(row)
+                released = True
+        if released:
+            self.session.commit()
+
+    def _frozen_support_manifest(self) -> dict[str, object] | None:
+        if self.reader_mode == "shadow":
+            return {"support_diff_count": int(self.support_diff_count)}
+        catalog = self.support_catalog
+        preflight = self.support_preflight
+        if self.reader_mode != "v2" or catalog is None or preflight is None:
+            return None
+        return {
+            "catalog": catalog.model_dump(mode="json"),
+            "preflight": preflight.model_dump(mode="json"),
+            "outline_issues": list(self.support_outline_issues),
+            "binding_issues": [issue.code for issue in self.support_binding_issues],
+            "packets": [
+                packet.model_dump(mode="json")  # type: ignore[attr-defined]
+                for packet in self.v2_packets.values()
+            ],
+            "resolved_packets": [
+                {
+                    "section_key": packet.section_key,  # type: ignore[attr-defined]
+                    "fingerprint": packet.fingerprint,  # type: ignore[attr-defined]
+                    "support_ids": [
+                        entry.support_id
+                        for entry in packet.selected_support_entries  # type: ignore[attr-defined]
+                    ],
+                }
+                for packet in self.v2_packets.values()
+            ],
+        }
+
+    def _support_diff_count(self, v1_packets) -> int:
+        """Sanitized id difference. The count does not include evidence text."""
+
+        def ids(packet) -> set[str]:
+            found: set[str] = set()
+            for item in getattr(packet, "evidence", ()) or ():
+                evidence_id = getattr(item, "evidence_id", None) or getattr(item, "id", None)
+                if evidence_id:
+                    found.add(str(evidence_id))
+            return found
+
+        v1_ids: set[str] = set()
+        v2_ids: set[str] = set()
+        for packet in v1_packets.values():
+            v1_ids.update(ids(packet))
+        for packet in self.v2_packets.values():
+            v2_ids.update(ids(packet))
+        return len(v1_ids.symmetric_difference(v2_ids))
+
+    def _reservation_stage_key(
+        self,
+        stage_name: str,
+        section_key: CanonicalSectionKey | None,
+        input_fingerprint: str,
+    ) -> str:
+        return f"{stage_name}:{section_key or ''}:{input_fingerprint}"
+
+    def _gate_paid_attempt(
+        self,
+        *,
+        stage_name: str,
+        section_key: CanonicalSectionKey | None,
+        input_fingerprint: str,
+        identity,
+    ) -> str | None:
+        """Reserve a paid attempt and refuse an unknown resend before transport."""
+        if identity.model_profile_id == "deterministic":
+            return None
+        import sqlite3
+
+        from sqlalchemy.exc import IntegrityError
+
+        from .report_budget import lookup_reservation_state, try_reserve
+        from .report_generation_failure import (
+            classify_transport_failure,
+            should_automatically_resend,
+        )
+
+        stage_key = self._reservation_stage_key(
+            stage_name, section_key, input_fingerprint
+        )
+        attempt = 1
+        engine = self.session.get_bind()
+        existing = lookup_reservation_state(
+            engine,
+            operation_key=self.operation_key,
+            stage_key=stage_key,
+            attempt=attempt,
+        )
+        if existing in {"unknown", "reserved"}:
+            failure = classify_transport_failure(
+                stage_name=stage_name, request_state="unknown", attempt=attempt
+            )
+            if not should_automatically_resend(failure):
+                raise ReaderReportPipelineError(failure.code)
+        if existing == "not_sent":
+            failure = classify_transport_failure(
+                stage_name=stage_name, request_state="not_sent", attempt=attempt
+            )
+            if not should_automatically_resend(failure):
+                raise ReaderReportPipelineError(failure.code)
+        if existing is None:
+            preview = classify_transport_failure(
+                stage_name=stage_name, request_state="not_sent", attempt=attempt
+            )
+            unknown = classify_transport_failure(
+                stage_name=stage_name, request_state="unknown", attempt=attempt
+            )
+            if (
+                preview.code == "MODEL_OUTCOME_UNKNOWN"
+                or preview.request_state != "not_sent"
+                or should_automatically_resend(unknown)
+            ):
+                raise ReaderReportPipelineError("MODEL_OUTCOME_UNKNOWN")
+            try:
+                reserved = try_reserve(
+                    engine,
+                    operation_key=self.operation_key,
+                    stage_key=stage_key,
+                    attempt=attempt,
+                    maximum=self.call_budget,
+                )
+            except (IntegrityError, sqlite3.IntegrityError):
+                reserved = False
+            if not reserved:
+                blocked = classify_transport_failure(
+                    stage_name=stage_name, request_state="unknown", attempt=attempt
+                )
+                raise ReaderReportPipelineError(blocked.code)
+        return stage_key
+
+    def _record_paid_outcome(self, stage_key: str, state: str) -> None:
+        from .report_budget import record_reservation_state
+
+        record_reservation_state(
+            self.session.get_bind(),
+            operation_key=self.operation_key,
+            stage_key=stage_key,
+            attempt=1,
+            state=state,
+        )
+
+    def _classify_paid_failure(
+        self,
+        *,
+        stage_name: str,
+        reservation_key: str | None,
+        exc: BaseException,
+    ) -> str | None:
+        from .report_generation_failure import classify_transport_failure
+
+        known = {
+            "MODEL_OUTCOME_UNKNOWN",
+            "MODEL_RETRYABLE_FAILURE",
+            "MODEL_OUTPUT_CONTRACT_INVALID",
+        }
+        if isinstance(exc, ReaderReportPipelineError) and str(exc) in known:
+            return str(exc)
+        if getattr(exc, "code", None) in {"timeout", "MODEL_TIMEOUT"}:
+            if reservation_key is not None:
+                self._record_paid_outcome(reservation_key, "unknown")
+            return "MODEL_OUTCOME_UNKNOWN"
+        state = getattr(exc, "request_state", None)
+        if state not in {"not_sent", "response_recorded", "unknown"}:
+            if reservation_key is not None:
+                self._record_paid_outcome(reservation_key, "unknown")
+            return None
+        failure = classify_transport_failure(
+            stage_name=stage_name, request_state=state, attempt=1
+        )
+        if reservation_key is not None:
+            self._record_paid_outcome(reservation_key, failure.request_state)
+        return failure.code
+
     async def generate(self, task_id: str) -> ReportSnapshot:
         self._preconditions(task_id)
+        mode = self._bound_reader_mode()
+        if mode in {"shadow", "v2"}:
+            preflight = self._compile_support_preflight()
+            if mode == "v2" and preflight.disposition in {"invalid", "waiting_user"}:
+                raise ReaderReportPipelineError(
+                    f"reader support preflight {preflight.disposition}",
+                    failure_code="SUPPORT_PLAN_INVALID",
+                )
+        if self.reader_mode == "v2":
+            self.outline_finalizer.allow_multi_object = True
         outline = await self._outline()
+        self._apply_v2_support_gate(outline)
         packets = await self._packets(outline)
+        if self.reader_mode == "shadow":
+            self.support_diff_count = self._support_diff_count(packets)
+        writing_packets = self._packets_for_writing(packets)
         drafts = await self._write_sections(
             outline=outline,
-            packets=packets,
+            packets=writing_packets,
             revisions=(
                 {self.target_section: self._generation_directive}
                 if self.target_section is not None
                 else None
             ),
         )
+        self._reject_model_sentences(drafts, writing_packets)
 
         pre_grounding_draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
         )
-        grounding = await self._review_grounding(drafts, packets)
+        grounding = await self._review_grounding(drafts, writing_packets)
         semantic_location_validator = getattr(
             self.validator,
             "semantic_revision_locations",
@@ -1418,7 +1867,7 @@ class ReaderReadyReportPipeline:
                 grounding_location_keys.setdefault(key, set()).update(locations)
             drafts = await self._write_sections(
                 outline=outline,
-                packets=packets,
+                packets=writing_packets,
                 stage_name="section_grounding_regeneration",
                 revisions=_grounding_revision_directives(
                     grounding,
@@ -1431,6 +1880,7 @@ class ReaderReadyReportPipeline:
                     grounding_location_keys
                 ),
             )
+            self._reject_model_sentences(drafts, writing_packets)
 
         pedagogy = await self._review_pedagogy(drafts)
         pedagogy_issues = self.validator.validate_pedagogy(
@@ -1446,7 +1896,7 @@ class ReaderReadyReportPipeline:
         if pedagogy_targets:
             drafts = await self._write_sections(
                 outline=outline,
-                packets=packets,
+                packets=writing_packets,
                 stage_name="section_pedagogy_regeneration",
                 revisions=_pedagogy_revision_directives(
                     pedagogy,
@@ -1455,7 +1905,9 @@ class ReaderReadyReportPipeline:
                 only=pedagogy_targets,
                 existing=drafts,
             )
+            self._reject_model_sentences(drafts, writing_packets)
 
+        self._recheck_resolved_support()
         edit_result = await self._stage(
             stage_name="constrained_editor",
             section_key=None,
@@ -1488,10 +1940,11 @@ class ReaderReadyReportPipeline:
             key: edited[key].model_copy(deep=True)
             for key in CANONICAL_SECTION_KEYS
         }
+        self._reject_model_sentences(edited, writing_packets)
 
         post_grounding = await self._review_grounding(
             edited,
-            packets,
+            writing_packets,
             review_stage="post_edit",
             allowed_resolution_fingerprints=[
                 canonical_grounding_issue_fingerprint(
@@ -1523,7 +1976,7 @@ class ReaderReadyReportPipeline:
         ):
             edited = await self._write_sections(
                 outline=outline,
-                packets=packets,
+                packets=writing_packets,
                 stage_name="section_post_edit_grounding_regeneration",
                 revisions=_grounding_revision_directives(
                     post_grounding,
@@ -1539,9 +1992,10 @@ class ReaderReadyReportPipeline:
                     )
                 ),
             )
+            self._reject_model_sentences(edited, writing_packets)
             final_grounding = await self._review_grounding(
                 edited,
-                packets,
+                writing_packets,
                 review_stage="post_edit",
                 allowed_resolution_fingerprints=[
                     canonical_grounding_issue_fingerprint(

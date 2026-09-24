@@ -276,7 +276,7 @@ class ReaderReportOutlineFinalizer:
                 iter(sorted(qualified_identifiers or fallback_identifiers)),
                 None,
             )
-            if approved_identifier:
+            if approved_identifier and not getattr(self, "allow_multi_object", False):
                 retry_feedback.append(
                     "Keep central_question bound to the current research object by "
                     "including this exact approved identifier: "

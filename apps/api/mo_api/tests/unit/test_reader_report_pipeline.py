@@ -84,7 +84,9 @@ def _seed_approved_context(
     task_id: str = "t1",
     language: OutputLanguage = OutputLanguage.EN,
     repo_url: str = "https://github.com/owner/method-a",
+    template: str = "method_selection",
 ) -> None:
+    suffix = "" if task_id == "t1" else f"-{task_id}"
     session.add(
         TaskTable(
             id=task_id,
@@ -92,14 +94,14 @@ def _seed_approved_context(
             repo_urls=[repo_url],
             paper_urls=[],
             output_language=language.value,
-            template="method_selection",
+            template=template,
             permissions={"allow_repo_clone": True},
             status=TaskStatus.EXECUTING.value,
             created_at=NOW,
         )
     )
     plan = Plan(
-        id="plan-1",
+        id=f"plan-1{suffix}",
         task_id=task_id,
         task_summary="Compare the approved research object",
         confirmed_context=[repo_url],
@@ -116,13 +118,13 @@ def _seed_approved_context(
         )
     )
     card = RepoCard(
-        id="r1",
+        id=f"r1{suffix}",
         task_id=task_id,
         repo_url=repo_url,
         repo_name="method-a",
         summary="A documented research implementation",
         project_type="library",
-        evidence_ids=["e1"],
+        evidence_ids=[f"e1{suffix}"],
     )
     session.add(
         RepoCardTable(
@@ -133,7 +135,7 @@ def _seed_approved_context(
         )
     )
     evidence = EvidenceItem(
-        id="e1",
+        id=f"e1{suffix}",
         task_id=task_id,
         source_type=SourceType.REPO_FILE,
         source_uri=repo_url,
@@ -335,8 +337,9 @@ def _pipeline(
     target_section: str | None = None,
     feedback_category: str | None = None,
     feedback: str | None = None,
+    task_id: str = "t1",
 ):
-    context, artifacts = _build_artifacts(session)
+    context, artifacts = _build_artifacts(session, task_id)
     return ReaderReadyReportPipeline(
         session,
         context=context,

@@ -144,6 +144,11 @@ def build_outline_repair_messages(
 
 
 def _allowed_anchor_catalog(packet: Any) -> list[dict[str, object]]:
+    from ..models.report_support import SectionEvidencePacketV2
+    from .report_support_policy import project_anchor_catalog
+
+    if isinstance(packet, SectionEvidencePacketV2):
+        return project_anchor_catalog(packet)
     if hasattr(packet, "model_dump"):
         raw_packet = packet.model_dump(mode="json")
     elif isinstance(packet, dict):
