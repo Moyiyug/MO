@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import logging
 
+from langgraph.types import interrupt
 from sqlmodel import Session
 
-from ...models.enums import NodeStatus
+from ...models.enums import NodeStatus, TaskStatus
+from ...services.reader_report_pipeline import ReaderReportPipelineError
+from ...services.report_context import source_fingerprint
+from ...services.report_recovery_service import (
+    ReportRecoveryError,
+    ReportRecoveryService,
+    report_recovery_interrupt_payload,
+)
 from ...services.report_v3_orchestration import ResearchReportOrchestrationService
 from ...services.report_seed_service import ReportSeedService
 from ...storage import db
-from ...storage.repositories import EventRepository
+from ...storage.repositories import EventRepository, PlanRepository, TaskRepository
 from ..execute_context import get_context, maybe_skip_node, publish_node_event
 from ..node_contract import WorkflowNode
 from ..state import MOState
@@ -64,13 +72,70 @@ async def report_writer(state: MOState) -> MOState:
 
     # 报告生成是本节点的真实职责。异常必须向上传播，使执行任务失败，
     # 不能在没有报告产物时提前进入 REPORT_DRAFT。
-    with Session(db.get_engine()) as session:
-        snapshot = await ResearchReportOrchestrationService(
-            session,
-            allow_legacy_reader_fallback=getattr(
-                ctx,
-                "allow_legacy_reader_fallback",
-                False,
-            ),
-        ).generate_for_workflow(task_id)
+    opened = None
+    try:
+        with Session(db.get_engine()) as session:
+            snapshot = await ResearchReportOrchestrationService(
+                session,
+                allow_legacy_reader_fallback=getattr(
+                    ctx,
+                    "allow_legacy_reader_fallback",
+                    False,
+                ),
+            ).generate_for_workflow(task_id)
+    except ReaderReportPipelineError as exc:
+        opened = _open_report_recovery(task_id, exc)
+        if opened is None:
+            raise
+    if opened is not None:
+        interrupt_id, plan_version, manifest_fingerprint = opened
+        interrupt(
+            report_recovery_interrupt_payload(
+                interrupt_id=interrupt_id,
+                plan_version=plan_version,
+                manifest_fingerprint=manifest_fingerprint,
+            )
+        )
+        return {}
     return {"report_id": snapshot.id, "report_snapshot_id": snapshot.id}
+
+
+def _open_report_recovery(
+    task_id: str,
+    exc: ReaderReportPipelineError,
+) -> tuple[str, int, str] | None:
+    """Open the approval boundary for a recoverable report failure."""
+    try:
+        with Session(db.get_engine()) as session:
+            task = TaskRepository(session).get(task_id)
+            if task is None or task.status is not TaskStatus.EXECUTING:
+                return None
+            plan_row = PlanRepository(session).get_latest_row(task_id)
+            plan_version = int(plan_row.version) if plan_row is not None else 1
+            manifest_fingerprint = source_fingerprint(
+                {"failure": type(exc).__name__, "task_id": task_id}
+            )
+            interrupt_id = ReportRecoveryService(session).open_wait(
+                task_id,
+                plan_version=plan_version,
+                manifest_fingerprint=manifest_fingerprint,
+                failure_code=_recovery_failure_code(exc),
+            )
+            return interrupt_id, plan_version, manifest_fingerprint
+    except ReportRecoveryError:
+        return None
+
+
+def _recovery_failure_code(exc: ReaderReportPipelineError) -> str:
+    """A preflight or contract failure is not an unknown paid charge."""
+    explicit = getattr(exc, "failure_code", None)
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    text = str(exc)
+    if text in {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"}:
+        return "MODEL_OUTCOME_UNKNOWN"
+    if text in {"MODEL_RETRYABLE_FAILURE", "MODEL_OUTPUT_CONTRACT_INVALID"}:
+        return text
+    if "preflight" in text:
+        return "SUPPORT_PLAN_INVALID"
+    return "GENERATION_INTERNAL_ERROR"

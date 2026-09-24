@@ -93,12 +93,9 @@ async def approve_plan(
     task_id: str,
     payload: ApprovePlanRequest,
     service: PlanService = Depends(get_plan_service),
-    executor: ExecutionService = Depends(get_execution_service),
 ) -> ApprovePlanResponse:
     try:
         plan, task_status = service.approve(task_id, payload)
-        if task_status is TaskStatus.EXECUTING:
-            await executor.resume_after_replan(task_id)
         return ApprovePlanResponse(plan=plan, status=task_status.value)
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail="task not found") from exc
@@ -107,8 +104,6 @@ async def approve_plan(
     except PlanConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except InvalidTransitionError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

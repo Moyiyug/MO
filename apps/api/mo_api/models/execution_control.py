@@ -11,6 +11,7 @@ from pydantic import BaseModel
 class InterruptKind(str, Enum):
     STEP_APPROVAL = "step_approval"
     REPLAN = "replan"
+    REPORT_RECOVERY = "report_recovery"
 
 
 class InterruptStatus(str, Enum):

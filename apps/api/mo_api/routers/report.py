@@ -25,6 +25,14 @@ from ..services.report_evidence_index import (
     ReportEvidenceIndexNotFound,
     ReportEvidenceIndexService,
 )
+from ..models.report_recovery import ReportRecoveryDecision, ReportRecoveryRequest
+from ..models.report_regeneration import (
+    RegenerationPlan,
+    RegenerationPlanApprove,
+    RegenerationPlanCreate,
+)
+from ..services.report_recovery_service import ReportRecoveryError, ReportRecoveryService
+from ..services.report_regeneration_plan import ReportRegenerationPlanService
 from ..services.report_v3_regeneration import (
     ReportV3Error,
     ResearchReportRegenerationService,
@@ -214,6 +222,49 @@ async def regenerate_report(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
+
+
+@router.post(
+    "/{task_id}/report/recovery",
+    response_model=ReportRecoveryDecision,
+)
+def decide_report_recovery(
+    task_id: str,
+    payload: ReportRecoveryRequest,
+    session: Session = Depends(get_session),
+) -> ReportRecoveryDecision:
+    _get_task_or_404(session, task_id)
+    try:
+        return ReportRecoveryService(session).decide(task_id, payload)
+    except ReportRecoveryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post(
+    "/{task_id}/report/regeneration-plans",
+    response_model=RegenerationPlan,
+)
+def create_regeneration_plan(
+    task_id: str,
+    payload: RegenerationPlanCreate,
+    session: Session = Depends(get_session),
+) -> RegenerationPlan:
+    _get_task_or_404(session, task_id)
+    return ReportRegenerationPlanService(session).create(task_id, payload)
+
+
+@router.post(
+    "/{task_id}/report/regeneration-plans/{plan_id}/approve",
+    response_model=RegenerationPlan,
+)
+def approve_regeneration_plan(
+    task_id: str,
+    plan_id: str,
+    payload: RegenerationPlanApprove,
+    session: Session = Depends(get_session),
+) -> RegenerationPlan:
+    _get_task_or_404(session, task_id)
+    return ReportRegenerationPlanService(session).approve(task_id, plan_id, payload)
 
 
 @router.post(

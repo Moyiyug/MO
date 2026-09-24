@@ -156,6 +156,7 @@ class ReportGenerationOperationTable(SQLModel, table=True):
     completed_at: datetime | None = None
     report_id: str | None = Field(default=None, index=True)
     error_summary: str | None = None
+    reader_contract_version: str | None = None
 
 
 class ResearchArtifactTable(SQLModel, table=True):
@@ -207,6 +208,90 @@ class ReportSnapshotTable(SQLModel, table=True):
     narrative_workflow_version: str | None = Field(default=None)
     reader_ready: bool = Field(default=False)
     output_language: str | None = Field(default=None)
+    support_manifest: dict | None = Field(default=None, sa_column=Column(JSON))
+    reader_contract_version: str | None = Field(default=None)
+
+
+class ReportCallReservationTable(SQLModel, table=True):
+    __tablename__ = "report_call_reservations"
+    __table_args__ = (
+        UniqueConstraint(
+            "operation_key",
+            "stage_key",
+            "attempt",
+            name="uq_report_call_reservation",
+        ),
+    )
+
+    reservation_id: str = Field(primary_key=True)
+    operation_key: str = Field(index=True)
+    stage_key: str
+    attempt: int
+    state: str
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class ReportRecoveryRequestTable(SQLModel, table=True):
+    __tablename__ = "report_recovery_requests"
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    interrupt_id: str = Field(index=True)
+    idempotency_key: str = Field(index=True)
+    payload_hash: str
+    decision: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class ExecutionBoundaryTable(SQLModel, table=True):
+    __tablename__ = "execution_boundaries"
+
+    interrupt_id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    plan_version: int
+    input_fingerprint: str
+    failure_code: str | None = None
+
+
+class ExecutionStartIntentTable(SQLModel, table=True):
+    __tablename__ = "execution_start_intents"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_id",
+            "idempotency_key",
+            name="uq_execution_start_intent",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    plan_version: int | None = None
+    interrupt_id: str | None = Field(default=None, index=True)
+    input_fingerprint: str
+    approved_budget_id: str | None = None
+    idempotency_key: str
+    payload_hash: str
+    status: str = Field(index=True)
+    requested_at: datetime = Field(default_factory=_utcnow)
+
+
+class ReportRegenerationPlanTable(SQLModel, table=True):
+    __tablename__ = "report_regeneration_plans"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_id",
+            "idempotency_key",
+            name="uq_report_regeneration_plan_idempotency",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    idempotency_key: str
+    payload_hash: str
+    plan: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    status: str = Field(index=True)
+    created_at: datetime = Field(default_factory=_utcnow)
 
 
 class ReportGenerationStageTable(SQLModel, table=True):

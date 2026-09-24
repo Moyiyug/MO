@@ -495,6 +495,17 @@ async def test_reconcile_resumes_approved_replan_interrupt(
 
     monkeypatch.setattr(executor, "resume_after_replan", record_resume)
 
+    from mo_api.services.execution_start_intent import record_start_intent
+
+    with Session(engine) as session:
+        record_start_intent(
+            session,
+            task_id=task_id,
+            plan_version=1,
+            interrupt_id=pending.id,
+            input_fingerprint="sha256:replan",
+            idempotency_key=f"{task_id}:start",
+        )
     assert await executor.reconcile_startup() == [task_id]
     assert resumed == [task_id]
 
@@ -530,12 +541,12 @@ async def test_reconcile_repairs_replan_approval_saga_before_resume(
 
     monkeypatch.setattr(executor, "resume_after_replan", record_resume)
 
-    assert await executor.reconcile_startup() == [task_id]
-    assert resumed == [task_id]
+    assert await executor.reconcile_startup() == []
+    assert resumed == []
     with Session(engine) as session:
         repaired = TaskRepository(session).get(task_id)
     assert repaired is not None
-    assert repaired.status is TaskStatus.EXECUTING
+    assert repaired.status is TaskStatus.PLAN_APPROVED
 
 
 @pytest.mark.asyncio

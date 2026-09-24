@@ -25,7 +25,7 @@ from ..storage.research_artifact_repository import ResearchArtifactRepository
 from .execution_service import ExecutionService
 from .plan_service import PlanService
 from .report_service import ReportService
-from .report_v3_regeneration import ResearchReportRegenerationService
+from .report_v3_regeneration import ReportV3Error, ResearchReportRegenerationService
 from .task_service import TaskService
 
 
@@ -365,6 +365,8 @@ class AgentDomainServiceFacade:
                 "TOOL_NOT_FOUND", "Domain action is not registered",
                 "Select a registered domain action", task_id=task_id,
             )
+        except ReportV3Error as exc:
+            return _failure(exc.code, exc.message, exc.next_action, task_id=task_id)
         except Exception as exc:
             message = str(exc).lower()
             code = "TASK_STATE_CONFLICT" if "cannot" in message or "status" in message else "DOMAIN_ACTION_FAILED"

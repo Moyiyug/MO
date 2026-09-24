@@ -54,6 +54,8 @@ def upgrade_sqlite_report_snapshot_columns(engine: Engine) -> None:
         "narrative_workflow_version": "TEXT",
         "reader_ready": "BOOLEAN",
         "output_language": "TEXT",
+        "support_manifest": "JSON",
+        "reader_contract_version": "TEXT",
     }
     with engine.begin() as connection:
         existing_columns = {
@@ -260,6 +262,30 @@ def upgrade_sqlite_repo_ingest_budget_column(engine: Engine) -> None:
             )
 
 
+def upgrade_sqlite_report_operation_contract(engine: Engine) -> None:
+    """Remember the reader-contract mode on an in-flight generation operation."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as connection:
+        table_exists = connection.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'report_generation_operations'"
+        ).first()
+        if table_exists is None:
+            return
+        existing_columns = {
+            row[1]
+            for row in connection.exec_driver_sql(
+                "PRAGMA table_info(report_generation_operations)"
+            )
+        }
+        if "reader_contract_version" not in existing_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE report_generation_operations "
+                "ADD COLUMN reader_contract_version TEXT"
+            )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
     engine = get_engine()
@@ -267,6 +293,7 @@ def init_db() -> None:
     upgrade_sqlite_report_snapshot_columns(engine)
     upgrade_sqlite_report_generation_stage_route(engine)
     upgrade_sqlite_repo_ingest_budget_column(engine)
+    upgrade_sqlite_report_operation_contract(engine)
 
 
 def get_session() -> Iterator[Session]:

@@ -23,6 +23,9 @@ from ..adapters.sandbox import SandboxRunner
 from ..config import get_settings
 from ..models.enums import NodeStatus, TaskStatus
 from ..models.execution_control import InterruptKind, InterruptStatus
+from ..models.report_recovery import ExecuteStartRequest
+from ..storage.tables import ExecutionBoundaryTable
+from .execution_start_intent import StartIntentConflict, claimed_start_intent, record_start_intent
 from ..models.events import NodeEvent
 from ..models.task import TaskPermissions
 from ..services.evidence_service import EvidenceService
@@ -48,6 +51,29 @@ from ..workflows.execute_context import (
 from ..workflows.execute_graph import ensure_execute_graph
 from ..workflows.state import MOState
 from .event_bus import EventBus, get_event_bus
+
+
+def _interrupt_payload(snapshot: Any) -> dict[str, Any]:
+    for paused in getattr(snapshot, "tasks", None) or ():
+        for item in getattr(paused, "interrupts", None) or ():
+            value = getattr(item, "value", None)
+            if isinstance(value, dict):
+                return value
+    return {}
+
+
+def interrupt_kind_from_payload(payload: dict[str, Any]) -> InterruptKind:
+    raw = payload.get("kind")
+    if raw is None:
+        return InterruptKind.STEP_APPROVAL
+    kinds = {
+        "step_approval": InterruptKind.STEP_APPROVAL,
+        "replan": InterruptKind.REPLAN,
+        "report_recovery": InterruptKind.REPORT_RECOVERY,
+    }
+    if raw not in kinds:
+        raise ExecutionConflictError("unknown interrupt kind")
+    return kinds[raw]
 
 
 def _whitelist_interrupt(snapshot: Any, node: str) -> dict[str, str]:
@@ -91,15 +117,22 @@ class ExecutionService:
         self._running: set[str] = set()
         self._pending_interrupt: dict[str, str] = {}
         self._start_lock = asyncio.Lock()
+        self._resumed_report_boundaries: list[str] = []
+        self._last_report_resume: dict[str, object] | None = None
 
-    async def start(self, task_id: str) -> TaskStatus:
+    async def start(
+        self,
+        task_id: str,
+        start_request: ExecuteStartRequest | None = None,
+    ) -> TaskStatus:
         async with self._start_lock:
             with Session(get_engine()) as session:
                 task_repo = TaskRepository(session)
                 task = task_repo.get(task_id)
                 if task is None:
                     raise TaskNotFoundError(task_id)
-
+                pending = PendingInterruptRepository(session).get_active(task_id)
+                self._require_start_intent(session, task_id, pending, start_request)
                 if task.status is TaskStatus.EXECUTING:
                     status = task.status
                 else:
@@ -111,12 +144,109 @@ class ExecutionService:
                     updated = task_repo.update_status(task_id, TaskStatus.EXECUTING)
                     assert updated is not None
                     status = updated.status
-
-            with Session(get_engine()) as session:
-                pending = PendingInterruptRepository(session).get_active(task_id)
             if pending is None:
                 self._schedule_run(task_id)
+            elif (
+                pending.kind is InterruptKind.REPORT_RECOVERY
+                and pending.status is InterruptStatus.RESUME_PENDING
+            ):
+                self._schedule_report_recovery(task_id, start_request)
+            elif (
+                pending.kind is InterruptKind.REPLAN
+                and pending.status is InterruptStatus.RESUME_PENDING
+            ):
+                await self.resume_after_replan(task_id)
             return status
+
+    def _require_start_intent(self, session, task_id: str, pending, start_request) -> None:
+        from ..services.report_context import source_fingerprint
+        from ..storage.repositories import PlanRepository
+
+        if pending is not None and pending.kind in {
+            InterruptKind.REPLAN,
+            InterruptKind.REPORT_RECOVERY,
+        }:
+            if pending.status is not InterruptStatus.RESUME_PENDING:
+                raise ExecutionConflictError("approved recovery is required before execute")
+            if (
+                start_request is None
+                or not start_request.idempotency_key
+                or start_request.interrupt_id != pending.id
+                or start_request.expected_plan_version is None
+                or not start_request.expected_input_fingerprint
+            ):
+                raise ExecutionConflictError("explicit execute fields are required")
+            boundary = session.get(ExecutionBoundaryTable, pending.id)
+            if (
+                boundary is None
+                or boundary.plan_version != start_request.expected_plan_version
+                or boundary.input_fingerprint != start_request.expected_input_fingerprint
+            ):
+                raise ExecutionConflictError("execute fingerprint does not match the approval")
+            try:
+                record_start_intent(
+                    session,
+                    task_id=task_id,
+                    plan_version=boundary.plan_version,
+                    interrupt_id=pending.id,
+                    input_fingerprint=boundary.input_fingerprint,
+                    idempotency_key=start_request.idempotency_key,
+                )
+            except StartIntentConflict as exc:
+                raise ExecutionConflictError(str(exc)) from exc
+            return
+        if pending is not None:
+            return
+        plan_row = PlanRepository(session).get_latest_row(task_id)
+        version = int(plan_row.version) if plan_row is not None else 1
+        fingerprint = source_fingerprint({"task_id": task_id, "plan_version": version})
+        key = (
+            start_request.idempotency_key
+            if start_request is not None and start_request.idempotency_key
+            else f"{task_id}:initial:{version}"
+        )
+        try:
+            record_start_intent(
+                session,
+                task_id=task_id,
+                plan_version=version,
+                interrupt_id=None,
+                input_fingerprint=fingerprint,
+                idempotency_key=key,
+            )
+        except StartIntentConflict as exc:
+            raise ExecutionConflictError(str(exc)) from exc
+
+    def _schedule_report_recovery(self, task_id: str, start_request) -> None:
+        resume_value = {
+            "kind": "report_recovery",
+            "recovery_request_id": None if start_request is None else start_request.idempotency_key,
+            "start_intent_id": None if start_request is None else start_request.idempotency_key,
+        }
+        self._last_report_resume = resume_value
+        self._resumed_report_boundaries.append(task_id)
+
+        async def _run() -> None:
+            graph = await ensure_execute_graph()
+            snapshot = await graph.aget_state(self._graph_config(task_id))
+            if not getattr(snapshot, "values", None):
+                raise ExecutionConflictError(
+                    f"task {task_id} has no durable execution checkpoint"
+                )
+            nxt = tuple(getattr(snapshot, "next", ()) or ())
+            if nxt and "report_writer" not in nxt:
+                raise ExecutionConflictError(
+                    f"task {task_id} report recovery is not at the report boundary"
+                )
+            await self._stream_graph(
+                task_id,
+                graph,
+                Command(resume=resume_value),
+                self._graph_config(task_id),
+            )
+
+        scheduled_run = asyncio.create_task(_run())
+        self._background_tasks[task_id] = scheduled_run
 
     async def approve_step(
         self, task_id: str, step_id: str, approved: bool
@@ -305,6 +435,7 @@ class ExecutionService:
             recoverable: list[str] = []
             resume_replans: list[str] = []
             resume_steps: list[str] = []
+            resume_recoveries: list[tuple[str, ExecuteStartRequest]] = []
             waiting_interrupts: list[str] = []
             for task in tasks:
                 pending = pending_repo.get_active(task.task_id)
@@ -314,26 +445,29 @@ class ExecutionService:
                 current_status = task.status
                 if (
                     pending is not None
-                    and pending.kind is InterruptKind.REPLAN
+                    and pending.kind in {InterruptKind.REPLAN, InterruptKind.REPORT_RECOVERY}
                     and pending.status is InterruptStatus.RESUME_PENDING
                 ):
                     if current_status is TaskStatus.WAITING_USER_APPROVAL:
-                        ensure_transition(
-                            current_status,
-                            TaskStatus.PLAN_APPROVED,
-                        )
-                        task_repo.update_status(
-                            task.task_id,
-                            TaskStatus.PLAN_APPROVED,
-                        )
+                        ensure_transition(current_status, TaskStatus.PLAN_APPROVED)
+                        task_repo.update_status(task.task_id, TaskStatus.PLAN_APPROVED)
                         current_status = TaskStatus.PLAN_APPROVED
-                    if current_status is TaskStatus.PLAN_APPROVED:
-                        ensure_transition(current_status, TaskStatus.EXECUTING)
-                        task_repo.update_status(
-                            task.task_id,
-                            TaskStatus.EXECUTING,
+                    intent = claimed_start_intent(session, task.task_id, pending.id)
+                    if current_status is not TaskStatus.EXECUTING or intent is None:
+                        continue
+                    if pending.kind is InterruptKind.REPORT_RECOVERY:
+                        resume_recoveries.append(
+                            (
+                                task.task_id,
+                                ExecuteStartRequest(
+                                    idempotency_key=intent.idempotency_key,
+                                    expected_plan_version=intent.plan_version,
+                                    interrupt_id=intent.interrupt_id,
+                                    expected_input_fingerprint=intent.input_fingerprint,
+                                ),
+                            )
                         )
-                        current_status = TaskStatus.EXECUTING
+                        continue
 
                 if current_status is not TaskStatus.EXECUTING:
                     continue
@@ -357,7 +491,12 @@ class ExecutionService:
                     continue
                 recoverable.append(task.task_id)
 
-            runnable = set(recoverable + resume_replans + resume_steps)
+            runnable = set(
+                recoverable
+                + resume_replans
+                + resume_steps
+                + [task_id for task_id, _request in resume_recoveries]
+            )
             blocked: set[str] = set()
             now = datetime.now(timezone.utc)
             for task_id in runnable:
@@ -377,6 +516,11 @@ class ExecutionService:
             if task_id in blocked:
                 continue
             await self.resume_after_replan(task_id)
+            scheduled.append(task_id)
+        for task_id, start_request in resume_recoveries:
+            if task_id in blocked:
+                continue
+            self._schedule_report_recovery(task_id, start_request)
             scheduled.append(task_id)
         for task_id in resume_steps:
             if task_id in blocked:
@@ -555,6 +699,14 @@ class ExecutionService:
                 raise ExecutionConflictError(
                     f"task {task_id} has no approved replan awaiting resume"
                 )
+            if claimed_start_intent(session, task_id, pending.id) is None:
+                raise ExecutionConflictError(
+                    f"task {task_id} has no explicit execute intent"
+                )
+            from ..storage.repositories import PlanRepository
+
+            if PlanRepository(session).get_latest_by_task(task_id) is None:
+                return
             state = self._build_initial_state(session, task_id)
 
         graph = await ensure_execute_graph()
@@ -564,10 +716,36 @@ class ExecutionService:
             raise ExecutionConflictError(
                 f"task {task_id} has no durable execution checkpoint"
             )
-        await graph.aupdate_state(
-            config,
-            {"disabled_node_ids": state.get("disabled_node_ids", [])},
+        refreshed = {
+            "goal": state.get("goal"),
+            "repo_urls": list(state.get("repo_urls") or []),
+            "paper_urls": list(state.get("paper_urls") or []),
+            "output_language": state.get("output_language"),
+            "template": state.get("template"),
+            "permissions": state.get("permissions") or {},
+            "disabled_node_ids": state.get("disabled_node_ids", []),
+        }
+        previous_scope = (
+            snapshot.values.get("goal"),
+            list(snapshot.values.get("repo_urls") or []),
+            list(snapshot.values.get("paper_urls") or []),
+            snapshot.values.get("template"),
         )
+        next_scope = (
+            refreshed["goal"],
+            refreshed["repo_urls"],
+            refreshed["paper_urls"],
+            refreshed["template"],
+        )
+        if previous_scope != next_scope:
+            from langgraph.graph import START
+
+            await graph.aupdate_state(config, refreshed, as_node=START)
+        else:
+            await graph.aupdate_state(
+                config,
+                {"disabled_node_ids": state.get("disabled_node_ids", [])},
+            )
 
         self._pause_events.pop(task_id, None)
         current_run = self._background_tasks.get(task_id)
@@ -577,10 +755,6 @@ class ExecutionService:
         if not self._acquire_run_lease(task_id):
             raise ExecutionConflictError(
                 f"task {task_id} is already being resumed by another runner"
-            )
-        with Session(get_engine()) as session:
-            PendingInterruptRepository(session).resolve(
-                task_id, pending.idempotency_key
             )
         self._launch_owned_run(task_id)
 
@@ -716,6 +890,8 @@ class ExecutionService:
         if named_repo:
             idempotency_key = f"{idempotency_key}:{named_repo}"
         fields = _whitelist_interrupt(snapshot, node)
+        kind = interrupt_kind_from_payload(_interrupt_payload(snapshot))
+        idempotency_key = idempotency_key.replace("step-approval", kind.value)
         with Session(get_engine()) as session:
             repo = PendingInterruptRepository(session)
             active = repo.get_active(task_id)
@@ -723,16 +899,13 @@ class ExecutionService:
                 pending = repo.request(
                     task_id=task_id,
                     node=node,
-                    kind=InterruptKind.STEP_APPROVAL,
+                    kind=kind,
                     reason=fields["reason"],
                     required_action=fields["required_action"],
                     risk=fields["risk"],
                     idempotency_key=idempotency_key,
                 )
-            elif (
-                active.kind is InterruptKind.STEP_APPROVAL
-                and active.node == node
-            ):
+            elif active.kind is kind and active.node == node:
                 pending = active
             else:
                 raise PendingInterruptConflict(
@@ -807,7 +980,19 @@ class ExecutionService:
             if task and task.status is not TaskStatus.FAILED:
                 task_repo.update_status(task_id, TaskStatus.FAILED)
 
+    def _resolve_finished_control_interrupt(self, task_id: str) -> None:
+        with Session(get_engine()) as session:
+            repository = PendingInterruptRepository(session)
+            pending = repository.get_active(task_id)
+            if (
+                pending is not None
+                and pending.kind in {InterruptKind.REPLAN, InterruptKind.REPORT_RECOVERY}
+                and pending.status is InterruptStatus.RESUME_PENDING
+            ):
+                repository.resolve(task_id, pending.idempotency_key)
+
     async def _complete_task(self, task_id: str) -> None:
+        self._resolve_finished_control_interrupt(task_id)
         with Session(get_engine()) as session:
             task_repo = TaskRepository(session)
             task = task_repo.get(task_id)

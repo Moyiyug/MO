@@ -813,6 +813,7 @@ def _row_to_report_generation_operation(
         completed_at=_as_utc(row.completed_at) if row.completed_at else None,
         report_id=row.report_id,
         error_summary=row.error_summary,
+        reader_contract_version=row.reader_contract_version,
     )
 
 
@@ -829,6 +830,36 @@ class ReportGenerationOperationRepository:
     def get(self, operation_key: str) -> ReportGenerationOperation | None:
         row = self.session.get(ReportGenerationOperationTable, operation_key)
         return _row_to_report_generation_operation(row) if row else None
+
+    def bind_reader_contract_mode(
+        self,
+        *,
+        task_id: str,
+        operation_key: str,
+        owner_id: str,
+        mode: str,
+    ) -> str:
+        """Keep the mode written on the first attempt. Resume must not reread settings."""
+        row = self.session.get(ReportGenerationOperationTable, operation_key)
+        if row is None:
+            self.session.add(
+                ReportGenerationOperationTable(
+                    operation_key=operation_key,
+                    task_id=task_id,
+                    owner_id=owner_id,
+                    status=ReportGenerationStatus.RUNNING.value,
+                    started_at=_as_utc(self._now()),
+                    reader_contract_version=mode,
+                )
+            )
+            self.session.commit()
+            return mode
+        if row.reader_contract_version:
+            return row.reader_contract_version
+        row.reader_contract_version = mode
+        self.session.add(row)
+        self.session.commit()
+        return mode
 
     def claim(
         self,

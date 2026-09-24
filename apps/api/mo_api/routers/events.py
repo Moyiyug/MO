@@ -14,6 +14,7 @@ from ..models.events import (
     StepApproveRequest,
     StepApproveResponse,
 )
+from ..models.report_recovery import ExecuteStartRequest
 from ..services.event_bus import EventBus, get_event_bus
 from ..services.execution_service import (
     ExecutionConflictError,
@@ -86,6 +87,7 @@ async def stream_events(
 @router.post("/{task_id}/execute", response_model=ExecuteResponse)
 async def execute_task(
     task_id: str,
+    payload: ExecuteStartRequest | None = None,
     session: Session = Depends(get_session),
     executor: ExecutionService = Depends(get_executor),
 ) -> ExecuteResponse:
@@ -112,8 +114,10 @@ async def execute_task(
         )
 
     try:
-        task_status = await executor.start(task_id)
+        task_status = await executor.start(task_id, payload)
     except InvalidTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ExecuteResponse(task_id=task_id, status=task_status.value)
 

@@ -224,7 +224,20 @@ async def test_executing_replan_pauses_and_resumes_from_checkpoint(
 
     reapproved = await client.post(f"/api/tasks/{task_id}/approve-plan", json={})
     assert reapproved.status_code == 200, reapproved.text
-    assert reapproved.json()["status"] == TaskStatus.EXECUTING.value
+    assert reapproved.json()["status"] == TaskStatus.PLAN_APPROVED.value
+    approved_task = (await client.get(f"/api/tasks/{task_id}")).json()
+    context = approved_task["execution_context"]
+    started = await client.post(
+        f"/api/tasks/{task_id}/execute",
+        json={
+            "idempotency_key": "replan-execute-0001",
+            "expected_plan_version": context["expected_plan_version"],
+            "interrupt_id": context["interrupt_id"],
+            "expected_input_fingerprint": context["expected_input_fingerprint"],
+        },
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["status"] == TaskStatus.EXECUTING.value
 
     for _ in range(80):
         await asyncio.sleep(0.1)

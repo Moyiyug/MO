@@ -293,18 +293,31 @@ class PlanService:
             PendingInterruptRepository(self.session).mark_resume_pending(
                 pending.id
             )
+            from ..services.report_context import source_fingerprint
+            from ..storage.tables import ExecutionBoundaryTable
+
+            fingerprint = source_fingerprint(
+                {
+                    "plan_id": plan.id,
+                    "plan_version": latest_row.version,
+                    "goal": task.goal,
+                }
+            )
+            self.session.add(
+                ExecutionBoundaryTable(
+                    interrupt_id=pending.id,
+                    task_id=task_id,
+                    plan_version=latest_row.version,
+                    input_fingerprint=fingerprint,
+                )
+            )
+            self.session.commit()
 
         updated_task = self._transition_task(
             task_id,
             TaskStatus.WAITING_USER_APPROVAL,
             TaskStatus.PLAN_APPROVED,
         )
-        if is_execution_replan:
-            updated_task = self._transition_task(
-                task_id,
-                TaskStatus.PLAN_APPROVED,
-                TaskStatus.EXECUTING,
-            )
         return plan, updated_task.status
 
     def replan(

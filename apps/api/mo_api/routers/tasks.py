@@ -71,14 +71,21 @@ def delete_all_tasks(
 def get_task(
     task_id: str,
     service: TaskService = Depends(get_task_service),
+    session: Session = Depends(get_session),
 ) -> TaskResponse:
     try:
-        return service.get_task(task_id)
+        task = service.get_task(task_id)
     except TaskNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="task not found",
         ) from exc
+    from ..services.execution_start_intent import public_execution_context
+
+    context = public_execution_context(session, task_id)
+    if context is None:
+        return task
+    return task.model_copy(update={"execution_context": context})
 
 
 @router.post(

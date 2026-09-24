@@ -61,6 +61,7 @@ class TaskResponse(BaseModel):
     permissions: TaskPermissions
     created_at: datetime
     updated_at: datetime
+    execution_context: dict | None = None
 
 
 class TaskCreateResponse(BaseModel):
