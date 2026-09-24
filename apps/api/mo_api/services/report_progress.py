@@ -126,11 +126,64 @@ class ReportProgressService:
         task = TaskRepository(self.session).get(task_id)
         return task.status if task is not None else None
 
+    def _recovery_boundary(self, task_id: str):
+        from ..models.execution_control import InterruptKind, InterruptStatus
+        from ..storage.repositories import PendingInterruptRepository
+        from ..storage.tables import ExecutionBoundaryTable
+
+        pending = PendingInterruptRepository(self.session).get_active(task_id)
+        if (
+            pending is None
+            or pending.kind is not InterruptKind.REPORT_RECOVERY
+            or pending.status not in {
+                InterruptStatus.WAITING_USER,
+                InterruptStatus.RESUME_PENDING,
+            }
+        ):
+            return None
+        boundary = self.session.get(ExecutionBoundaryTable, pending.id)
+        if boundary is None:
+            return None
+        return pending, boundary
+
+    def _with_recovery(self, progress: ReportGenerationProgress) -> ReportGenerationProgress:
+        from ..models.report_progress import ReportRecoverySummary
+
+        found = self._recovery_boundary(progress.task_id)
+        if found is None:
+            return progress
+        pending, boundary = found
+        started = progress.started_at
+        frozen_end = progress.updated_at or started
+        elapsed = progress.elapsed_seconds
+        if started is not None and frozen_end is not None:
+            elapsed = max(
+                0,
+                int((_as_utc(frozen_end) - _as_utc(started)).total_seconds()),
+            )
+        return progress.model_copy(
+            update={
+                "recovery": ReportRecoverySummary(
+                    interrupt_id=pending.id,
+                    expected_plan_version=boundary.plan_version,
+                    expected_manifest_fingerprint=boundary.input_fingerprint,
+                    failure_code=boundary.failure_code,
+                ),
+                "elapsed_seconds": elapsed,
+                "stage_elapsed_seconds": 0,
+                "can_leave_page": False,
+                "wait_state": "needs_review",
+                "estimated_remaining_seconds_low": None,
+                "estimated_remaining_seconds_high": None,
+                "message": "报告生成已暂停，需要批准后才能继续。",
+            }
+        )
+
     def get(self, task_id: str) -> ReportGenerationProgress:
         now = _as_utc(self._now())
         operation = self._latest_operation(task_id)
         if operation is None:
-            return ReportGenerationProgress(
+            return self._with_recovery(ReportGenerationProgress(
                 task_id=task_id,
                 status="not_started",
                 phase="not_started",
@@ -141,7 +194,7 @@ class ReportProgressService:
                 observed_at=now,
                 wait_state="idle",
                 can_leave_page=False,
-            )
+            ))
 
         started_at = _as_utc(operation.started_at)
         stages = ReportGenerationStageRepository(
@@ -154,9 +207,10 @@ class ReportProgressService:
             operation.completed_at is None
             and self._task_status(task_id) in _TERMINAL_TASK_STATUSES
         )
+        recovery_waiting = self._recovery_boundary(task_id) is not None
         if operation.completed_at is not None:
             operation_end = _as_utc(operation.completed_at)
-        elif abandoned:
+        elif abandoned or recovery_waiting:
             operation_end = _as_utc(
                 latest.updated_at if latest is not None else operation.started_at
             )
@@ -168,7 +222,7 @@ class ReportProgressService:
         )
 
         if operation.status == GenerationOperationStatus.COMPLETED.value:
-            return ReportGenerationProgress(
+            return self._with_recovery(ReportGenerationProgress(
                 task_id=task_id,
                 status="completed",
                 phase="completed",
@@ -182,7 +236,7 @@ class ReportProgressService:
                 elapsed_seconds=elapsed_seconds,
                 wait_state="complete",
                 can_leave_page=False,
-            )
+            ))
 
         stage_needs_review = latest is not None and latest.status in {
             ReportGenerationStageStatus.FAILED,
@@ -279,7 +333,7 @@ class ReportProgressService:
                 estimate_low = None
                 estimate_high = None
 
-        return ReportGenerationProgress(
+        return self._with_recovery(ReportGenerationProgress(
             task_id=task_id,
             status=status,
             phase=phase,
@@ -300,4 +354,4 @@ class ReportProgressService:
             estimated_remaining_seconds_high=estimate_high,
             wait_state=wait_state,
             can_leave_page=status == "running",
-        )
+        ))

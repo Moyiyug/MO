@@ -26,6 +26,13 @@ ReportProgressWaitState = Literal[
 ]
 
 
+class ReportRecoverySummary(BaseModel):
+    interrupt_id: str
+    expected_plan_version: int
+    expected_manifest_fingerprint: str
+    failure_code: str | None = None
+
+
 class ReportGenerationProgress(BaseModel):
     task_id: str
     status: ReportProgressStatus
@@ -48,3 +55,4 @@ class ReportGenerationProgress(BaseModel):
     estimated_remaining_seconds_high: int | None = Field(default=None, ge=0)
     wait_state: ReportProgressWaitState
     can_leave_page: bool
+    recovery: ReportRecoverySummary | None = None

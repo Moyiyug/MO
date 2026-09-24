@@ -216,7 +216,7 @@ async def test_stale_base_and_root_scope_feedback_return_stable_errors(client, s
         json={"base_version": 1, "feedback": "Change the research question and scope", "idempotency_key": "brief-regen-0001"},
     )
     assert full_required.status_code == 409
-    assert full_required.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert full_required.json()["error"] == "RESEARCH_REPLAN_REQUIRED"
 
 
 @pytest.mark.asyncio
@@ -309,7 +309,7 @@ async def test_scope_changing_section_feedback_requires_full_regeneration(
     )
 
     assert response.status_code == 409
-    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert response.json()["error"] == "RESEARCH_REPLAN_REQUIRED"
     assert await _artifact_versions(client, seeded_v3_task) == before
 
 
@@ -329,7 +329,7 @@ async def test_scope_change_precedes_artifact_category_rejection(
     )
 
     assert response.status_code == 409
-    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert response.json()["error"] == "RESEARCH_REPLAN_REQUIRED"
     assert await _artifact_versions(client, seeded_v3_task) == before
 
 
@@ -347,7 +347,7 @@ async def test_chinese_root_change_intent_requires_full_regeneration(
     )
 
     assert response.status_code == 409
-    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert response.json()["error"] == "RESEARCH_REPLAN_REQUIRED"
 
 
 @pytest.mark.asyncio
@@ -381,7 +381,7 @@ async def test_clause_local_root_mutations_require_full_regeneration(
     )
 
     assert response.status_code == 409
-    assert response.json()["error"] == "FULL_REGENERATION_REQUIRED"
+    assert response.json()["error"] == "RESEARCH_REPLAN_REQUIRED"
 
 
 @pytest.mark.asyncio

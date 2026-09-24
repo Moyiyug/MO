@@ -67,6 +67,8 @@ def _snapshot_to_row(snapshot: ReportSnapshot) -> ReportSnapshotTable:
         narrative_workflow_version=snapshot.narrative_workflow_version,
         reader_ready=snapshot.reader_ready,
         output_language=data["output_language"],
+        support_manifest=snapshot.support_manifest,
+        reader_contract_version=snapshot.reader_contract_version,
     )
 
 
@@ -86,6 +88,8 @@ def _row_to_snapshot(row: ReportSnapshotTable) -> ReportSnapshot:
             "narrative_workflow_version": row.narrative_workflow_version,
             "reader_ready": bool(row.reader_ready),
             "output_language": row.output_language,
+            "support_manifest": row.support_manifest,
+            "reader_contract_version": row.reader_contract_version,
         }
     )
 

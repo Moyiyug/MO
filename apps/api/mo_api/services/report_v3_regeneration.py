@@ -77,7 +77,9 @@ _ERROR_NEXT_ACTIONS = {
     "ARTIFACT_VALIDATION_FAILED": "Correct the candidate data before retrying.",
     "VERSION_CONFLICT": "Reload the latest version and resubmit feedback against it.",
     "IDEMPOTENCY_CONFLICT": "Reuse the original request or submit a new idempotency key.",
-    "FULL_REGENERATION_REQUIRED": "Use the explicit full report regeneration action.",
+    "FULL_REGENERATION_REQUIRED": "review_full_report_regeneration",
+    "RESEARCH_REPLAN_REQUIRED": "review_research_plan",
+    "REGENERATION_APPROVAL_REQUIRED": "approve_regeneration_plan",
     "QUALITY_GATE_BLOCKED": "Resolve the listed blocking issues before confirmation.",
     "REPORT_NOT_READY": "Complete the required workflow or review transition first.",
     "GENERATION_NEEDS_REVIEW": "Inspect the prior generation before starting another paid attempt.",
@@ -106,6 +108,28 @@ _LOCAL_CHINESE_NEGATION_RE = re.compile(
 _NARRATIVE_ONLY_FEEDBACK_CATEGORIES: frozenset[FeedbackCategory] = frozenset(
     {"depth", "structure", "examples", "repetition"}
 )
+
+
+_FULL_REPORT_REBUILD_RE = re.compile(
+    r"entire report|full report|all canonical sections|整份报告|全部章节|全量重建报告",
+    re.IGNORECASE,
+)
+
+
+def _requires_explicit_full_rebuild(feedback: str) -> bool:
+    return _FULL_REPORT_REBUILD_RE.search(feedback) is not None
+
+
+def _return_scope_to_plan_mode(session, task_id: str) -> None:
+    """Scope changes return to PlanMode and do not start report rewriting."""
+    from ..models.enums import TaskStatus
+    from ..storage.repositories import TaskRepository
+    from .state_machine import can_transition
+
+    repository = TaskRepository(session)
+    task = repository.get(task_id)
+    if task is not None and can_transition(task.status, TaskStatus.REPLANNING):
+        repository.update_status(task_id, TaskStatus.REPLANNING)
 
 
 def _changes_root_research_input(feedback: str) -> bool:
@@ -161,11 +185,12 @@ class ResearchReportRegenerationService:
         target_key: str | None = None,
     ) -> RegenerationResult:
         target_key = target_key or artifact_type.value
-        if _changes_root_research_input(request.feedback):
-            raise ReportV3Error(
-                "FULL_REGENERATION_REQUIRED",
-                "feedback changes a root research input",
-            )
+        self._guard_regeneration_entry(
+            task_id, request.feedback, target_kind="artifact"
+        )
+        self._reject_if_closure_exceeds_approval(
+            task_id, request, target_section=None
+        )
         if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
             raise ReportV3Error(
                 "INVALID_FEEDBACK_CATEGORY",
@@ -187,6 +212,9 @@ class ResearchReportRegenerationService:
             )
         if latest.version != request.base_version:
             raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale")
+        latest_snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if latest_snapshot is not None:
+            self._claim_approved_plan(task_id, latest_snapshot, request)
         snapshot = await self._regenerate(
             task_id=task_id,
             target_types=(artifact_type,),
@@ -210,11 +238,12 @@ class ResearchReportRegenerationService:
             raise ReportV3Error(
                 "ARTIFACT_NOT_FOUND", "section owner not found", status_code=404
             )
-        if _changes_root_research_input(request.feedback):
-            raise ReportV3Error(
-                "FULL_REGENERATION_REQUIRED",
-                "feedback changes a root research input",
-            )
+        self._guard_regeneration_entry(
+            task_id, request.feedback, target_kind="section"
+        )
+        self._reject_if_closure_exceeds_approval(
+            task_id, request, target_section=section_key
+        )
         reused = self._reuse_feedback(task_id, "section", section_key, request)
         if reused is not None:
             return self._result_for_feedback(
@@ -266,7 +295,31 @@ class ResearchReportRegenerationService:
                 "VERSION_CONFLICT",
                 "section owner artifact no longer matches the base report",
             )
-        if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
+        self._claim_approved_plan(task_id, base_snapshot, request)
+        from .report_support_dependencies import (
+            CLOSURE_CATEGORIES,
+            assemble_regenerated_sections,
+            plan_targeted_regeneration,
+        )
+
+        closure = plan_targeted_regeneration(
+            target_section=section_key,
+            feedback_category=request.feedback_category,
+            changed_support_ids=self._approved_changed_supports(task_id, request),
+            comparison_support_ids=self._approved_changed_supports(task_id, request),
+        )
+        comparison_closure = (
+            request.feedback_category in CLOSURE_CATEGORIES
+            and (
+                section_key == "method_comparison"
+                or set(closure["rewrite_sections"])
+                >= {"method_comparison", "conclusion", "decision_path"}
+            )
+        )
+        if (
+            request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES
+            and not comparison_closure
+        ):
             snapshot = await self._regenerate(
                 task_id=task_id,
                 target_types=(),
@@ -276,19 +329,187 @@ class ResearchReportRegenerationService:
                 expected_versions={},
                 result_artifact_type=artifact_type,
             )
-            return self._result_for_feedback(
-                task_id, artifact_type, snapshot, request.idempotency_key
+        else:
+            snapshot = await self._regenerate(
+                task_id=task_id,
+                target_types=(artifact_type,),
+                request=request,
+                target_kind="section",
+                target_key=section_key,
+                expected_versions={artifact_type: owner_reference.version},
             )
-        snapshot = await self._regenerate(
-            task_id=task_id,
-            target_types=(artifact_type,),
-            request=request,
-            target_kind="section",
-            target_key=section_key,
-            expected_versions={artifact_type: owner_reference.version},
+        snapshot = self._apply_reuse_bytes(
+            base_snapshot,
+            snapshot,
+            tuple(closure["reuse_sections"]),
+            assemble_regenerated_sections,
         )
         return self._result_for_feedback(
             task_id, artifact_type, snapshot, request.idempotency_key
+        )
+
+    def _approved_changed_supports(
+        self,
+        task_id: str,
+        request: RegenerateArtifactRequest,
+    ) -> tuple[str, ...]:
+        plan_id = request.approved_regeneration_plan_id
+        if not plan_id:
+            return ()
+        from ..models.report_regeneration import RegenerationPlan
+        from ..storage.tables import ReportRegenerationPlanTable
+
+        row = self.session.get(ReportRegenerationPlanTable, plan_id)
+        if row is None or row.task_id != task_id:
+            return ()
+        approved = RegenerationPlan.model_validate(row.plan)
+        return tuple(approved.changed_support_ids)
+
+    def _apply_reuse_bytes(
+        self,
+        base_snapshot: ReportSnapshot,
+        snapshot: ReportSnapshot,
+        reuse_sections: tuple[str, ...],
+        assemble,
+    ) -> ReportSnapshot:
+        """Unchanged chapters keep the base snapshot's exact section bytes."""
+        if not reuse_sections:
+            return snapshot
+        previous = {section.key: section.markdown for section in base_snapshot.sections}
+        rewritten = {section.key: section.markdown for section in snapshot.sections}
+        assembled = assemble(previous, rewritten, reuse_sections)
+        updated = [
+            section.model_copy(
+                update={"markdown": assembled.get(section.key, section.markdown)}
+            )
+            for section in snapshot.sections
+        ]
+        if [section.markdown for section in updated] == [
+            section.markdown for section in snapshot.sections
+        ]:
+            return snapshot
+        from ..storage.tables import ReportSnapshotTable
+
+        row = self.session.get(ReportSnapshotTable, snapshot.id)
+        if row is None:
+            return snapshot.model_copy(update={"sections": updated})
+        row.sections = [section.model_dump(mode="json") for section in updated]
+        self.session.add(row)
+        self.session.commit()
+        restored = ReportSnapshotRepository(self.session).get_by_id(snapshot.id)
+        return restored or snapshot.model_copy(update={"sections": updated})
+
+    def _guard_regeneration_entry(
+        self,
+        task_id: str,
+        feedback: str | None,
+        *,
+        target_kind: str,
+    ) -> None:
+        """Scope changes and same-contract full rebuilds stop before paid work."""
+        from ..models.enums import TaskStatus
+        from ..storage.repositories import TaskRepository
+
+        task = TaskRepository(self.session).get(task_id)
+        if task is not None and task.status is TaskStatus.REPLANNING:
+            raise ReportV3Error(
+                "RESEARCH_REPLAN_REQUIRED",
+                "research scope change is waiting for a new plan",
+            )
+        if feedback and _changes_root_research_input(feedback):
+            _return_scope_to_plan_mode(self.session, task_id)
+            raise ReportV3Error(
+                "RESEARCH_REPLAN_REQUIRED",
+                "feedback changes the approved research scope",
+            )
+        if (
+            target_kind != "report"
+            and feedback
+            and _requires_explicit_full_rebuild(feedback)
+        ):
+            raise ReportV3Error(
+                "FULL_REGENERATION_REQUIRED",
+                "same-contract rebuild must use the explicit full report action",
+            )
+
+    def _reject_if_closure_exceeds_approval(
+        self,
+        task_id: str,
+        request: RegenerateArtifactRequest,
+        *,
+        target_section: str | None,
+    ) -> None:
+        """An approved chapter set cannot grow during execution."""
+        plan_id = request.approved_regeneration_plan_id
+        if not plan_id:
+            return
+        from ..models.report_recovery import ApprovedBudget
+        from ..models.report_regeneration import RegenerationPlan
+        from ..services.report_context import source_fingerprint
+        from ..services.report_support_dependencies import plan_targeted_regeneration
+        from ..storage.tables import ReportRegenerationPlanTable
+
+        row = self.session.get(ReportRegenerationPlanTable, plan_id)
+        if row is None or row.task_id != task_id or row.status != "approved":
+            raise ReportV3Error(
+                "REGENERATION_APPROVAL_REQUIRED",
+                "regeneration execution requires an approved plan",
+            )
+        approved = RegenerationPlan.model_validate(row.plan)
+        if (
+            request.expected_plan_fingerprint
+            and approved.fingerprint != request.expected_plan_fingerprint
+        ):
+            raise ReportV3Error(
+                "VERSION_CONFLICT",
+                "approved regeneration plan fingerprint is stale",
+            )
+        discovered = plan_targeted_regeneration(
+            target_section=target_section,
+            feedback_category=request.feedback_category,
+            changed_support_ids=approved.changed_support_ids,
+            comparison_support_ids=approved.changed_support_ids,
+        )
+        approved_sections = set(approved.rewrite_sections)
+        discovered_sections = set(discovered["rewrite_sections"])
+        if discovered_sections <= approved_sections:
+            return
+        candidate = approved.model_copy(
+            update={
+                "id": uuid.uuid4().hex,
+                "status": "proposed",
+                "rewrite_sections": tuple(discovered["rewrite_sections"]),
+                "revalidate_sections": tuple(discovered["revalidate_sections"]),
+                "reuse_sections": tuple(discovered["reuse_sections"]),
+                "proposed_budget": ApprovedBudget(
+                    max_logical_calls=len(discovered["rewrite_sections"]) or 1,
+                    max_transport_attempts=len(discovered["rewrite_sections"]) or 1,
+                    max_wall_seconds=240,
+                ),
+                "fingerprint": "",
+            }
+        )
+        candidate = candidate.model_copy(
+            update={
+                "fingerprint": source_fingerprint(
+                    candidate.model_dump(mode="json", exclude={"fingerprint"})
+                )
+            }
+        )
+        self.session.add(
+            ReportRegenerationPlanTable(
+                id=candidate.id,
+                task_id=task_id,
+                idempotency_key=f"expand-{plan_id}-{candidate.id}",
+                payload_hash=candidate.fingerprint,
+                plan=candidate.model_dump(mode="json"),
+                status="proposed",
+            )
+        )
+        self.session.commit()
+        raise ReportV3Error(
+            "REGENERATION_APPROVAL_REQUIRED",
+            "dependency closure expanded; approve the saved candidate before another call",
         )
 
     def _result_for_feedback(
@@ -335,7 +556,16 @@ class ResearchReportRegenerationService:
             feedback_id=feedback.id,
         )
 
-    async def regenerate_full(self, task_id: str) -> ReportSnapshot:
+    async def regenerate_full(
+        self,
+        task_id: str,
+        request: RegenerateArtifactRequest | None = None,
+    ) -> ReportSnapshot:
+        self._guard_regeneration_entry(
+            task_id,
+            None if request is None else request.feedback,
+            target_kind="report",
+        )
         artifacts = ResearchArtifactRepository(self.session).list_latest_set(task_id)
         if set(artifacts) != set(ArtifactType):
             raise ReportV3Error("ARTIFACT_NOT_FOUND", "complete artifact set not found", status_code=404)
@@ -344,11 +574,21 @@ class ResearchReportRegenerationService:
             raise ReportV3Error(
                 "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
             )
-        request = RegenerateArtifactRequest(
-            base_version=latest_snapshot.version,
-            feedback="Regenerate the full report from the current research context.",
-            idempotency_key=f"full-{uuid.uuid4().hex}",
-        )
+        if request is None:
+            if latest_snapshot.reader_contract_version == "reader-support-v2":
+                raise ReportV3Error(
+                    "REGENERATION_APPROVAL_REQUIRED",
+                    "v2 regeneration requires an approved plan",
+                )
+            request = RegenerateArtifactRequest(
+                base_version=latest_snapshot.version,
+                feedback="Regenerate the full report from the current research context.",
+                idempotency_key=f"full-{uuid.uuid4().hex}",
+            )
+        else:
+            if request.base_version != latest_snapshot.version:
+                raise ReportV3Error("VERSION_CONFLICT", "report snapshot base version is stale")
+            self._claim_approved_plan(task_id, latest_snapshot, request)
         return await self._regenerate(
             task_id=task_id,
             target_types=tuple(ArtifactType),
@@ -356,6 +596,28 @@ class ResearchReportRegenerationService:
             target_kind="report",
             target_key="full",
             expected_versions={kind: artifact.version for kind, artifact in artifacts.items()},
+        )
+
+    def _claim_approved_plan(self, task_id: str, snapshot: ReportSnapshot, request: RegenerateArtifactRequest) -> None:
+        """V2 execution claims the approved plan. Legacy requests stay on the old protocol."""
+        if snapshot.reader_contract_version == "reader-support-v2" and (
+            not request.approved_regeneration_plan_id
+            or not request.expected_plan_fingerprint
+        ):
+            raise ReportV3Error(
+                "REGENERATION_APPROVAL_REQUIRED",
+                "v2 regeneration requires an approved plan",
+            )
+        if not request.approved_regeneration_plan_id or not request.expected_plan_fingerprint:
+            return
+        from .report_regeneration_plan import ReportRegenerationPlanService
+
+        ReportRegenerationPlanService(self.session).claim_for_execution(
+            task_id,
+            request.approved_regeneration_plan_id,
+            fingerprint=request.expected_plan_fingerprint,
+            idempotency_key=request.idempotency_key,
+            base_version=request.base_version,
         )
 
     def _reuse_feedback(

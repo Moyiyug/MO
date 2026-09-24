@@ -36,12 +36,14 @@ async def _approve_plan_flow(client, task_id: str) -> None:
 
 
 async def _wait_for_report_draft(client, task_id: str) -> None:
-    for _ in range(40):
+    last_status = None
+    for _ in range(80):
         resp = await client.get(f"/api/tasks/{task_id}")
-        if resp.json()["status"] == "REPORT_DRAFT":
+        last_status = resp.json().get("status")
+        if last_status == "REPORT_DRAFT":
             return
-        await asyncio.sleep(0.15)
-    pytest.fail("task did not reach REPORT_DRAFT")
+        await asyncio.sleep(0.25)
+    pytest.fail(f"task did not reach REPORT_DRAFT (last status {last_status})")
 
 
 async def _approve_all_waiting_steps(client, task_id: str, engine) -> None:

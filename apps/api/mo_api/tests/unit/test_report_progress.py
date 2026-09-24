@@ -179,3 +179,51 @@ def test_terminal_task_stops_timing_for_unclosed_operation(engine) -> None:
     assert progress.estimated_remaining_seconds_high is None
     # 计时终点取阶段记录的最后更新时间，而不是 now，因此不再随时间增长。
     assert progress.elapsed_seconds == 60
+
+
+def test_recovery_wait_freezes_elapsed_and_does_not_say_work_continues(engine) -> None:
+    from mo_api.storage.tables import ExecutionBoundaryTable, PendingInterruptTable
+
+    with Session(engine) as session:
+        session.add(_operation())
+        session.add(
+            _stage(
+                "research_landscape",
+                status="running",
+                created_at=NOW - timedelta(minutes=6),
+            )
+        )
+        session.add(
+            PendingInterruptTable(
+                id="int-progress",
+                task_id="task-1",
+                node="report_writer",
+                kind="report_recovery",
+                status="waiting_user",
+                reason="report generation needs an approved retry",
+                required_action="approve a bounded retry",
+                risk="medium",
+                idempotency_key="progress-recovery-0001",
+                created_at=NOW - timedelta(minutes=6),
+            )
+        )
+        session.add(
+            ExecutionBoundaryTable(
+                interrupt_id="int-progress",
+                task_id="task-1",
+                plan_version=1,
+                input_fingerprint="sha256:" + "a" * 64,
+                failure_code="MODEL_OUTCOME_UNKNOWN",
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.recovery is not None
+    assert progress.elapsed_seconds == 14 * 60
+    assert progress.elapsed_seconds != 20 * 60
+    assert progress.can_leave_page is False
+    assert progress.wait_state == "needs_review"
+    assert progress.estimated_remaining_seconds_low is None
+    assert "后台继续" not in progress.message
+    assert "已暂停" in progress.message

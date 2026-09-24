@@ -157,7 +157,7 @@ def _provider_failure(
     if "ratelimit" in name:
         return ModelCallFailureKind.RATE_LIMIT, "MODEL_UPSTREAM_UNAVAILABLE", True
     if "timeout" in name:
-        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", True
+        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", False
     if "connection" in name:
         return ModelCallFailureKind.CONNECTION, "MODEL_UPSTREAM_UNAVAILABLE", True
     if any(marker in name for marker in ("authentication", "permission")):
@@ -330,6 +330,9 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
+            guard = getattr(self, "before_transport", None)
+            if guard is not None:
+                guard(attempt + 1)
             try:
                 return await self._complete_provider_call(
                     litellm, kwargs, call_timeout
@@ -395,6 +398,9 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
+            guard = getattr(self, "before_transport", None)
+            if guard is not None:
+                guard(attempt + 1)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
@@ -606,6 +612,9 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
+            guard = getattr(self, "before_transport", None)
+            if guard is not None:
+                guard(attempt + 1)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
