@@ -1174,6 +1174,82 @@ async def test_generate_blocks_completed_proposal_joined_from_claim_anchor(engin
 
 
 @pytest.mark.asyncio
+async def test_generate_accepts_teaching_heading_without_claim_anchor(engine, monkeypatch):
+    from mo_api.models.reader_report import (
+        NarrativeSentence,
+        NarrativeSentenceField,
+        NarrativeSentenceKind,
+        NarrativeSentenceLocation,
+    )
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.tests.unit.test_reader_report_pipeline import _draft
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "v2",
+    )
+
+    class _HeadingStages(FakeStages):
+        async def write_section(self, outline, packet, *, revision=None):
+            self._called(f"section:{packet.section_key}")
+            draft = _draft(packet.section_key)
+            if packet.section_key == "experiment_plan":
+                draft.title = "实验计划"
+                draft.teaching_examples = ["用一个对照说明取舍"]
+                draft.sentence_annotations = [
+                    NarrativeSentence(
+                        location=NarrativeSentenceLocation(field=NarrativeSentenceField.TITLE),
+                        text="实验计划",
+                        kind=NarrativeSentenceKind.TEACHING,
+                    ),
+                    NarrativeSentence(
+                        location=NarrativeSentenceLocation(
+                            field=NarrativeSentenceField.TEACHING_EXAMPLE,
+                            item_index=0,
+                        ),
+                        text="用一个对照说明取舍",
+                        kind=NarrativeSentenceKind.TEACHING,
+                    ),
+                ]
+            return draft
+
+    stages = _HeadingStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.id
+    assert stages.call_counts["section:experiment_plan"] == 1
+    assert stages.call_counts["grounding"] >= 1
+
+    class _NumericHeadingStages(FakeStages):
+        async def write_section(self, outline, packet, *, revision=None):
+            self._called(f"section:{packet.section_key}")
+            draft = _draft(packet.section_key)
+            if packet.section_key == "experiment_plan":
+                draft.title = "准确率提升 12%"
+                draft.sentence_annotations = [
+                    NarrativeSentence(
+                        location=NarrativeSentenceLocation(field=NarrativeSentenceField.TITLE),
+                        text="准确率提升 12%",
+                        kind=NarrativeSentenceKind.TEACHING,
+                    )
+                ]
+            return draft
+
+    numeric = _NumericHeadingStages()
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id="t-heading")
+        with pytest.raises(ReaderReportPipelineError, match="ASSERTION_KIND_MISMATCH"):
+            await _pipeline(
+                session,
+                numeric,
+                task_id="t-heading",
+                operation_key="t-heading:reader-ready:test",
+            ).generate("t-heading")
+    assert numeric.call_counts["grounding"] == 0
+
+
+@pytest.mark.asyncio
 async def test_generate_raises_outline_issues_before_section_writes(engine, monkeypatch):
     from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
     from mo_api.tests.unit.test_reader_report_pipeline import _outline

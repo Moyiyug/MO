@@ -81,7 +81,7 @@ def project_anchor_catalog(packet) -> list[dict[str, object]]:
 
 def bindings_from_production_draft(draft, packet):
     """Join a shipped NarrativeSectionDraft to the packet's support ids."""
-    from ..models.reader_report import NarrativeSentenceKind
+    from ..models.reader_report import NarrativeSentenceField, NarrativeSentenceKind
     from ..models.report_support import NarrativeSectionDraftV2, SentenceBindingV2
 
     kind_map = {
@@ -94,12 +94,22 @@ def bindings_from_production_draft(draft, packet):
         NarrativeSentenceKind.TEACHING: ("assertion", None),
         NarrativeSentenceKind.LIMITATION: ("gap", None),
     }
+    heading_fields = {
+        NarrativeSentenceField.TITLE,
+        NarrativeSentenceField.TEACHING_EXAMPLE,
+    }
     bindings = []
     for annotation in getattr(draft, "sentence_annotations", ()) or ():
-        mapped = kind_map.get(annotation.kind)
-        if mapped is None:
-            continue
-        kind, reason = mapped
+        if (
+            annotation.kind is NarrativeSentenceKind.TEACHING
+            and annotation.location.field in heading_fields
+        ):
+            kind, reason = "structural", "heading"
+        else:
+            mapped = kind_map.get(annotation.kind)
+            if mapped is None:
+                continue
+            kind, reason = mapped
         support_ids: tuple[str, ...] = ()
         if kind != "structural":
             anchor = _anchor_for_annotation(draft, annotation)
