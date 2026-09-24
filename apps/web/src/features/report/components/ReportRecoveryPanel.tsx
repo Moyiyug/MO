@@ -1,0 +1,60 @@
+export type RecoveryAction = 'approve_retry' | 'choose_bounded_report' | 'request_replan' | 'reject'
+
+interface ReportRecoveryPanelProps {
+  onApprove: (idempotencyKey: string) => void | Promise<void>
+  onDecide?: (action: RecoveryAction, idempotencyKey: string) => void | Promise<void>
+  savedPhase?: string
+  gapSummary?: string
+  unknownCharge?: boolean
+  affectedSections?: string[]
+  idempotencyKey?: string
+}
+
+const ACTIONS: Array<{ action: RecoveryAction; label: string }> = [
+  { action: 'approve_retry', label: '批准本次重试' },
+  { action: 'choose_bounded_report', label: '改为有限报告' },
+  { action: 'request_replan', label: '回到研究计划' },
+  { action: 'reject', label: '拒绝本次生成' },
+]
+
+export function ReportRecoveryPanel({
+  onApprove,
+  onDecide,
+  savedPhase = '报告生成',
+  gapSummary = '需要查看已保存的阶段后再继续。',
+  unknownCharge = false,
+  affectedSections = [],
+  idempotencyKey = 'recovery-once',
+}: ReportRecoveryPanelProps) {
+  const decide = (action: RecoveryAction) => {
+    if (action === 'approve_retry') void onApprove(idempotencyKey)
+    void onDecide?.(action, idempotencyKey)
+  }
+  return (
+    <section aria-label="报告恢复" className="mt-4 border border-amber-300 bg-amber-50 p-4">
+      <h2 className="text-base font-semibold text-amber-950">报告生成已暂停，需要批准后才能继续</h2>
+      <p className="mt-1 text-sm text-amber-900">已保存阶段：{savedPhase}</p>
+      <p className="mt-1 text-sm text-amber-900">{gapSummary}</p>
+      {unknownCharge && (
+        <p className="mt-2 text-sm text-amber-950">
+          上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。
+        </p>
+      )}
+      {affectedSections.length > 0 && (
+        <p className="mt-2 text-sm text-amber-900">影响章节：{affectedSections.join('、')}</p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {ACTIONS.map((item) => (
+          <button
+            key={item.action}
+            type="button"
+            className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
+            onClick={() => decide(item.action)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}

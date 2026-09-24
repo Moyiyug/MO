@@ -1,3 +1,6 @@
+import { approveReportRecovery } from '@/api/reportV3'
+import { ReportRecoveryPanel } from '@/features/report/components/ReportRecoveryPanel'
+import { recoveryContextFromProgress } from '@/features/report/readerContract'
 import type { ReportGenerationProgress } from '@/types'
 
 
@@ -23,9 +26,12 @@ function remainingCopy(progress: ReportGenerationProgress): string | null {
 export function ReportGenerationProgressCard({
   progress,
 }: ReportGenerationProgressCardProps) {
+  const recovery = recoveryContextFromProgress(progress)
   const remaining = remainingCopy(progress)
+  const awaitingApproval = recovery != null
   const isSlow =
-    progress.wait_state === 'waiting_model' || progress.wait_state === 'long_running'
+    !awaitingApproval &&
+    (progress.wait_state === 'waiting_model' || progress.wait_state === 'long_running')
 
   return (
     <section
@@ -38,7 +44,7 @@ export function ReportGenerationProgressCard({
             REPORT / LIVE PROGRESS
           </p>
           <h2 className="mt-1 text-lg font-semibold text-[var(--mo-ink)]">
-            正在生成最终科研报告
+            {awaitingApproval ? '报告生成已暂停' : '正在生成最终科研报告'}
           </h2>
           <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{progress.message}</p>
         </div>
@@ -72,6 +78,19 @@ export function ReportGenerationProgressCard({
         </p>
       </div>
 
+      {recovery ? (
+        <ReportRecoveryPanel
+          savedPhase={progress.phase_label}
+          gapSummary={progress.message}
+          unknownCharge={recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' || recovery.failure_code === 'UNKNOWN_LEGACY'}
+          affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
+          idempotencyKey={`recovery-${recovery.interrupt_id}`}
+          onApprove={() => {
+            void approveReportRecovery(progress.task_id, recovery)
+          }}
+        />
+      ) : null}
+
       {progress.phase_completed_items != null && progress.phase_total_items != null && (
         <p className="mt-3 text-sm font-medium text-[var(--mo-ink)]">
           已完成 {progress.phase_completed_items} / {progress.phase_total_items} 个章节
@@ -83,7 +102,7 @@ export function ReportGenerationProgressCard({
           本阶段响应较慢，但任务仍在运行；系统可能正在等待模型响应或执行受控重试。
         </p>
       )}
-      {progress.can_leave_page && (
+      {progress.can_leave_page && !awaitingApproval && (
         <p className="mt-3 text-sm text-[var(--mo-ink-muted)]">
           可以安全离开此页面，任务会在后台继续；返回后将按服务端记录恢复进度。
         </p>

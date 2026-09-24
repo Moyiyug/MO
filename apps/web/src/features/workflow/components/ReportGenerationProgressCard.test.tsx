@@ -69,4 +69,29 @@ describe('ReportGenerationProgressCard', () => {
     expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
     expect(screen.queryByText(/预计剩余/)).not.toBeInTheDocument()
   })
+
+  it('does not say execution continues while recovery approval is required', () => {
+    render(
+      <ReportGenerationProgressCard
+        progress={{
+          ...runningProgress,
+          recovery: {
+            interrupt_id: 'interrupt-1',
+            expected_plan_version: 1,
+            expected_manifest_fingerprint: 'sha256:frozen',
+          },
+          can_leave_page: true,
+          elapsed_seconds: 720,
+          wait_state: 'long_running',
+        }}
+      />,
+    )
+
+    expect(screen.queryByRole('heading', { name: '正在生成最终科研报告' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '报告生成已暂停' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeInTheDocument()
+    expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/任务会在后台继续/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/任务仍在运行/)).not.toBeInTheDocument()
+  })
 })

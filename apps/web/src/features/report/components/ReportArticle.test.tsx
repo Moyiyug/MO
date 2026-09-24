@@ -23,6 +23,17 @@ function report(status: ReportConclusionStatus): ReportSnapshot {
 }
 
 describe('ReportArticle', () => {
+  it('hides support tokens on a v2 snapshot and keeps claim labels', () => {
+    const snapshot = report('conditional')
+    snapshot.reader_contract_version = 'reader-support-v2'
+    snapshot.sections[1].markdown = '正文使用 support-secret-token。'
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    expect(screen.queryByText(/support-secret-token/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('来源、计划与缺口').length).toBeGreaterThan(0)
+    expect(screen.getByText('推断')).toBeInTheDocument()
+  })
+
   it('renders canonical narrative safely and uses reader-friendly exact evidence links', () => {
     const snapshot = report('insufficient')
     const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{

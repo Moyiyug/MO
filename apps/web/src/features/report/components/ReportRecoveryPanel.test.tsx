@@ -1,0 +1,51 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import { ReportRecoveryPanel } from './ReportRecoveryPanel'
+
+describe('ReportRecoveryPanel', () => {
+  it('批准本次重试 calls recovery once and zero execute calls', async () => {
+    const user = userEvent.setup()
+    const recoveryApi = vi.fn()
+    const executeApi = vi.fn()
+    render(<ReportRecoveryPanel onApprove={recoveryApi} />)
+
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '批准本次重试' }))
+
+    expect(recoveryApi).toHaveBeenCalledTimes(1)
+    expect(executeApi).not.toHaveBeenCalled()
+  })
+
+  it('reuses one idempotency key and does not execute on a double click', async () => {
+    const user = userEvent.setup()
+    const recoveryApi = vi.fn()
+    const executeApi = vi.fn()
+    render(
+      <ReportRecoveryPanel
+        onApprove={recoveryApi}
+        savedPhase="章节草稿"
+        gapSummary="实验章缺少可引用的证据。"
+        unknownCharge
+        affectedSections={['实验计划']}
+        idempotencyKey="recovery-same"
+      />,
+    )
+
+    const approve = screen.getByRole('button', { name: '批准本次重试' })
+    await user.click(approve)
+    await user.click(approve)
+
+    expect(recoveryApi).toHaveBeenCalledTimes(2)
+    expect(recoveryApi).toHaveBeenNthCalledWith(1, 'recovery-same')
+    expect(recoveryApi).toHaveBeenNthCalledWith(2, 'recovery-same')
+    expect(executeApi).not.toHaveBeenCalled()
+    expect(screen.getByText('已保存阶段：章节草稿')).toBeInTheDocument()
+    expect(screen.getByText('实验章缺少可引用的证据。')).toBeInTheDocument()
+    expect(screen.getByText(/可能的重复费用/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '改为有限报告' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
+  })
+})

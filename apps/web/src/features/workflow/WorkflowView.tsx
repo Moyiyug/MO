@@ -189,8 +189,10 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   const reportProgress = reportProgressQuery.data
   // 只有真正在生成时才显示进度卡；已暂停/失败的结果改为提示条，避免失败后
   // 界面继续出现进度条与"已用时"（问题 2a）。
-  const showReportProgress = reportProgress?.status === 'running'
-  const showReportPaused = reportProgress?.status === 'needs_review'
+  const showReportProgress =
+    reportProgress?.status === 'running' || Boolean(reportProgress?.recovery)
+  const showReportPaused =
+    reportProgress?.status === 'needs_review' && !reportProgress?.recovery
   const reportWriterRunning = nodeStatuses.report_writer === 'running'
 
   return (
@@ -244,7 +246,9 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
           <div className="mt-6 flex flex-wrap gap-2 border-y border-[var(--mo-line)] py-3">
             <MetricChip label="总节点" value={plan.proposed_steps.length} tone="slate" />
             <MetricChip label="已完成" value={counts.completed} tone="green" />
-            <MetricChip label="执行中" value={counts.running} tone="blue" />
+            {reportProgress?.recovery ? null : (
+              <MetricChip label="执行中" value={counts.running} tone="blue" />
+            )}
             <MetricChip label="等待确认" value={counts.waiting_user} tone="amber" />
             <MetricChip label="失败" value={counts.failed} tone="red" />
           </div>

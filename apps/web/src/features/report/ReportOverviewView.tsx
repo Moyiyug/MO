@@ -6,6 +6,7 @@ import { QueryState } from '@/components/common/QueryState'
 import { CANONICAL_REPORT_SECTION_KEYS } from '@/types'
 
 import { QualityGatePanel } from './components/QualityGatePanel'
+import { readerContractSupported } from './readerContract'
 import { ReportArticle } from './components/ReportArticle'
 import { ReportArticleHeader } from './components/ReportArticleHeader'
 import { ReportConfirmBar } from './components/ReportConfirmBar'
@@ -36,9 +37,10 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   const qualityMatches = Boolean(snapshot && evaluation?.snapshot_id === snapshot.id)
   const narrativeComplete = Boolean(snapshot && hasCanonicalNarrative(snapshot))
   const deterministicGatePassed = evaluation?.deterministic_gate_passed === true
+  const contractKnown = readerContractSupported(snapshot?.reader_contract_version)
 
   const confirmSnapshot = async () => {
-    if (!snapshot || !evaluation || !narrativeComplete || !qualityMatches || !deterministicGatePassed || evaluation.blocking_issues.length > 0) return
+    if (!snapshot || !contractKnown || !evaluation || !narrativeComplete || !qualityMatches || !deterministicGatePassed || evaluation.blocking_issues.length > 0) return
     try {
       await confirm.mutateAsync({ taskId, snapshotVersion: snapshot.version })
       toast.success(`已确认报告版本 ${snapshot.version}`)
@@ -64,10 +66,11 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
           <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} />
           {evidenceIndexQuery.isLoading && <p className="mt-4 text-sm text-[var(--mo-ink-muted)]">正在加载本版证据索引。</p>}
           {evidenceIndexQuery.isError && <section className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><p className="text-sm text-amber-950">本版证据索引暂不可用；证据关系尚未标示。</p><button type="button" className="mt-2 text-sm text-blue-800 hover:underline" onClick={() => void evidenceIndexQuery.refetch()}>重试证据索引</button></section>}
+          {!contractKnown && <p role="status">版本暂不支持</p>}
           <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} />
           <section className="mo-report-reader-controls">
             {qualityMatches && evaluation ? <QualityGatePanel taskId={taskId} reportVersion={snapshot.version} evaluation={evaluation} evidenceIndex={evidenceIndexQuery.data?.items} /> : <section className="border-l-2 border-red-500 bg-red-50/60 p-4"><h2 className="font-semibold text-red-950">所选版本没有匹配的质量评估</h2><p className="mt-2 text-sm text-red-900">当前版本不能使用其他快照的质量评估进行确认。</p></section>}
-            <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} />
+            <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} />
           </section>
         </div>
       </div>

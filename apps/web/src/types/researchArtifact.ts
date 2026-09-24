@@ -291,4 +291,6 @@ export interface RegenerateArtifactRequest {
   feedback: string
   feedback_category?: 'depth' | 'accuracy' | 'structure' | 'examples' | 'repetition' | 'evidence_boundary'
   idempotency_key: string
+  approved_regeneration_plan_id?: string | null
+  expected_plan_fingerprint?: string | null
 }

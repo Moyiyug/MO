@@ -161,10 +161,15 @@ export function EvidenceView({ taskId }: { taskId: string }) {
         if (routeState.reportVersion) void reportEvidenceQuery.refetch()
         else void evidenceQuery.refetch()
       }}
-      isEmpty={evidenceItems.length === 0}
+      isEmpty={evidenceItems.length === 0 && (reportEvidenceQuery.data?.unresolved_references?.length ?? 0) === 0}
       emptyTitle="尚无证据"
       emptyDescription="工作流产生的仓库、论文、Web、运行日志与用户确认证据会在此统一索引。"
     >
+      {(reportEvidenceQuery.data?.unresolved_references?.length ?? 0) > 0 && routeState.reportVersion && (
+        <p className="mo-page-shell py-4 text-sm text-amber-900" role="status">
+          该版本的证据内容无法核实
+        </p>
+      )}
       {evidenceItems.length > 0 && (
         <div className="mo-page-shell min-w-0 py-6">
           <header className="border-t-2 border-blue-700 pt-5">

@@ -75,6 +75,28 @@ export function regenerateReportSection(
   )
 }
 
+export function approveReportRecovery(
+  taskId: string,
+  recovery: NonNullable<ReportGenerationProgress['recovery']>,
+): Promise<{ task_status: string; requires_explicit_execute: boolean }> {
+  return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recovery`, {
+    method: 'POST',
+    body: JSON.stringify({
+      interrupt_id: recovery.interrupt_id,
+      idempotency_key: `recovery-${recovery.interrupt_id}`,
+      expected_plan_version: recovery.expected_plan_version,
+      expected_manifest_fingerprint: recovery.expected_manifest_fingerprint,
+      action: 'approve_retry',
+      approved_budget: {
+        max_logical_calls: 2,
+        max_transport_attempts: 2,
+        max_wall_seconds: 240,
+      },
+      acknowledge_possible_duplicate_charge: true,
+    }),
+  })
+}
+
 export function confirmReportSnapshot(
   taskId: string,
   snapshotVersion: number,

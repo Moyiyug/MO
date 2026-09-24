@@ -56,6 +56,12 @@ export interface ReportGenerationProgress {
   estimated_remaining_seconds_high: number | null
   wait_state: ReportProgressWaitState
   can_leave_page: boolean
+  recovery?: {
+    interrupt_id: string
+    expected_plan_version: number
+    expected_manifest_fingerprint: string
+    failure_code?: string | null
+  } | null
 }
 
 export interface ReportSectionV3 {
@@ -97,6 +103,7 @@ export interface ReportSnapshot {
   conclusion_status?: ReportConclusionStatus | null
   reading_time_minutes?: number | null
   narrative_workflow_version?: string | null
+  reader_contract_version?: string | null
   reader_ready?: boolean
   output_language?: 'zh' | 'en' | null
 }

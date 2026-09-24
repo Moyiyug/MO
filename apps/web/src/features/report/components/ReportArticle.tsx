@@ -7,6 +7,18 @@ function canonicalSections(sections: ReportSectionV3[]) {
   return [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
 }
 
+const CLAIM_LABELS: Record<string, string> = {
+  fact: '事实',
+  inference: '推断',
+  recommendation: '建议',
+  pending: '待确认',
+}
+
+function visibleMarkdown(snapshot: ReportSnapshot, markdown: string): string {
+  if (snapshot.reader_contract_version !== 'reader-support-v2') return markdown
+  return markdown.replace(/\bsupport-[A-Za-z0-9_-]+\b/g, '')
+}
+
 export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId: string; snapshot: ReportSnapshot; evidenceIndex?: ReportEvidenceIndexItem[] }) {
   const sections = canonicalSections(snapshot.sections)
   const reasons = [...snapshot.pending_warnings, ...snapshot.dependency_warnings]
@@ -31,7 +43,13 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
       return <section key={section.key} id={`report-section-${section.key}`} className="mo-report-article-section">
         <p className="mo-report-chapter-number">第 {String(index + 1).padStart(2, '0')} 章</p>
         <h2>{section.title}</h2>
-        <SafeMarkdown markdown={section.markdown} className="mo-report-article-markdown" />
+        {snapshot.reader_contract_version === 'reader-support-v2' && section.claims.length === 0 && (
+          <p>来源、计划与缺口</p>
+        )}
+        {snapshot.reader_contract_version === 'reader-support-v2' && section.claims.length > 0 && (
+          <p>{section.claims.map((claim) => CLAIM_LABELS[claim.label] ?? claim.label).join('、')}</p>
+        )}
+        <SafeMarkdown markdown={visibleMarkdown(snapshot, section.markdown)} className="mo-report-article-markdown" />
         {section.warnings.length > 0 && <aside className="mo-report-section-warning"><strong>阅读提示</strong><ul>{section.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></aside>}
         {section.evidence_ids.length > 0 && <div className="mo-report-evidence-list" aria-label={`${section.title}的章节证据`}>
           {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={evidenceId} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
