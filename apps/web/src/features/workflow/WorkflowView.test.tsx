@@ -313,4 +313,87 @@ describe('WorkflowView', () => {
     )
     expect(fitView).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps one event subscription when the task query object changes', async () => {
+    const refetch = vi.fn()
+    let subscriptions = 0
+    vi.mocked(useTask).mockImplementation(
+      () =>
+        ({
+          data: task,
+          isLoading: false,
+          isError: false,
+          error: null,
+          refetch,
+        }) as never,
+    )
+    vi.mocked(subscribeEvents).mockImplementation((_taskId, onEvent) => {
+      subscriptions += 1
+      eventHandler = onEvent
+      return vi.fn()
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const view = render(
+      <MemoryRouter>
+        <WorkflowView taskId={task.task_id} />
+      </MemoryRouter>,
+      { wrapper: wrapper(queryClient) },
+    )
+    await waitFor(() => expect(subscriptions).toBe(1))
+
+    view.rerender(
+      <MemoryRouter>
+        <WorkflowView taskId={task.task_id} />
+      </MemoryRouter>,
+    )
+    act(() => eventHandler?.(waitingEvent))
+    act(() => eventHandler?.({ ...waitingEvent, seq: 4, status: 'running' }))
+    act(() => eventHandler?.({ ...waitingEvent, seq: 4, status: 'failed' }))
+    expect(useWorkflowStore.getState().nodeStatuses.repo_ingest).toBe('running')
+    expect(subscriptions).toBe(1)
+  })
+
+  it('backs off failed event streams and does not reconnect after unmount', async () => {
+    vi.useFakeTimers()
+    const closes: Array<ReturnType<typeof vi.fn>> = []
+    let failStream: (() => void) | undefined
+    vi.mocked(subscribeEvents).mockImplementation((_taskId, _onEvent, options) => {
+      failStream = options?.onError
+      const close = vi.fn()
+      closes.push(close)
+      return close
+    })
+    const view = renderView()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(closes).toHaveLength(1)
+
+    act(() => failStream?.())
+    expect(vi.getTimerCount()).toBe(1)
+    await act(async () => {
+      vi.advanceTimersByTime(1999)
+    })
+    expect(closes).toHaveLength(1)
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(closes).toHaveLength(2)
+
+    act(() => failStream?.())
+    await act(async () => {
+      vi.advanceTimersByTime(4000)
+    })
+    expect(closes).toHaveLength(3)
+
+    view.unmount()
+    const stopped = closes.length
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(closes).toHaveLength(stopped)
+    vi.useRealTimers()
+  })
 })
