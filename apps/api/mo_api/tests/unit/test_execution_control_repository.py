@@ -139,6 +139,52 @@ def test_pending_interrupt_request_and_resolve_are_idempotent(engine) -> None:
         assert repo.get_active("task-1") is None
 
 
+def test_handoff_replaces_resume_pending_without_two_active_rows(engine) -> None:
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        old = repo.request(
+            task_id="task-handoff",
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="MODEL_RESPONSE_INVALID",
+            required_action="明确批准后才允许新的一次调用",
+            risk="medium",
+            idempotency_key="task-handoff:repo_ingest:ckpt-a:step_approval:https://github.com/ultralytics/ultralytics",
+            status=InterruptStatus.RESUME_PENDING,
+        )
+        created = repo.handoff_resumed(
+            old_id=old.id,
+            task_id="task-handoff",
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
+            required_action="批准后才继续该仓库的未完成阶段",
+            risk="medium",
+            idempotency_key="task-handoff:repo_ingest:ckpt-b:step_approval:https://github.com/huggingface/pytorch-image-models",
+        )
+        again = repo.handoff_resumed(
+            old_id=old.id,
+            task_id="task-handoff",
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
+            required_action="批准后才继续该仓库的未完成阶段",
+            risk="medium",
+            idempotency_key="task-handoff:repo_ingest:ckpt-b:step_approval:https://github.com/huggingface/pytorch-image-models",
+        )
+    assert created.id == again.id
+    assert created.status is InterruptStatus.WAITING_USER
+    assert created.reason == "INDEX_EXPANSION_APPROVAL_REQUIRED"
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        active = repo.get_active("task-handoff")
+        assert active is not None
+        assert active.id == created.id
+        previous = repo.get_by_id(old.id)
+        assert previous is not None
+        assert previous.status is InterruptStatus.RESOLVED
+
+
 def test_step_approval_decision_has_single_winner(engine) -> None:
     with Session(engine) as session:
         session.add(

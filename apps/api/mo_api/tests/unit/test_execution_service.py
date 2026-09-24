@@ -671,6 +671,100 @@ async def test_reconcile_continues_normally_when_approved_step_already_advanced(
         assert PendingInterruptRepository(session).get_active(task_id) is None
 
 
+def _paused_snapshot(task_id: str, repo_url: str, reason: str, checkpoint_id: str):
+    class _Item:
+        value = {
+            "kind": "step_approval",
+            "reason": reason,
+            "repo": repo_url,
+            "required_action": "批准后才继续该仓库的未完成阶段",
+        }
+
+    class _Paused:
+        interrupts = (_Item(),)
+
+    return type(
+        "Snapshot",
+        (),
+        {
+            "values": {"task_id": task_id},
+            "next": ("repo_ingest",),
+            "tasks": (_Paused(),),
+            "config": {"configurable": {"checkpoint_id": checkpoint_id}},
+        },
+    )()
+
+
+@pytest.mark.asyncio
+async def test_startup_hands_off_a_new_checkpoint_interrupt_without_resuming(
+    engine, event_bus, monkeypatch
+) -> None:
+    task_id = "exec-step-handoff"
+    repo_a = "https://github.com/ultralytics/ultralytics"
+    repo_b = "https://github.com/huggingface/pytorch-image-models"
+    _seed_task(engine, task_id, status=TaskStatus.EXECUTING)
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).request(
+            task_id=task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="MODEL_RESPONSE_INVALID",
+            required_action="明确批准后才允许新的一次调用",
+            risk="medium",
+            idempotency_key=f"{task_id}:repo_ingest:ckpt-a:step_approval:{repo_a}",
+            status=InterruptStatus.RESUME_PENDING,
+        )
+        old_id = pending.id
+
+    class _FakeGraph:
+        async def aget_state(self, config):
+            return _paused_snapshot(
+                task_id,
+                repo_b,
+                "INDEX_EXPANSION_APPROVAL_REQUIRED",
+                "ckpt-b",
+            )
+
+    async def fake_graph():
+        return _FakeGraph()
+
+    model_calls = {"count": 0}
+
+    async def fail_if_called(self, *args, **kwargs):
+        model_calls["count"] += 1
+        raise AssertionError("model call")
+
+    scheduled: list[tuple[str, bool]] = []
+    executor = ExecutionService(event_bus)
+    monkeypatch.setattr("mo_api.services.execution_service.ensure_execute_graph", fake_graph)
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.ModelGateway.complete",
+        fail_if_called,
+    )
+    monkeypatch.setattr(
+        executor,
+        "_schedule_run",
+        lambda recovered_task_id, *, resume=False: scheduled.append(
+            (recovered_task_id, resume)
+        )
+        or True,
+    )
+
+    assert await executor.reconcile_startup() == []
+    assert scheduled == []
+    assert model_calls["count"] == 0
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        previous = repo.get_by_id(old_id)
+        active = repo.get_active(task_id)
+    assert previous is not None and previous.status is InterruptStatus.RESOLVED
+    assert active is not None
+    assert active.status is InterruptStatus.WAITING_USER
+    assert active.reason == "INDEX_EXPANSION_APPROVAL_REQUIRED"
+    assert repo_b in active.idempotency_key
+    assert active.id != old_id
+
+
 @pytest.mark.asyncio
 async def test_step_approval_survives_execution_service_recreation(
     engine, event_bus, mock_repo_ingest, mock_gateway

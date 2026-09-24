@@ -631,6 +631,85 @@ class PendingInterruptRepository:
         assert decided is not None
         return _row_to_pending_interrupt(decided)
 
+    def handoff_resumed(
+        self,
+        *,
+        old_id: str,
+        task_id: str,
+        node: str,
+        kind: InterruptKind,
+        reason: str,
+        required_action: str,
+        risk: str,
+        idempotency_key: str,
+    ) -> PendingInterrupt:
+        """Replace a resumed approval with a different checkpoint interrupt."""
+        old = self.session.get(PendingInterruptTable, old_id)
+        if old is None or old.task_id != task_id:
+            raise PendingInterruptConflict(
+                f"task {task_id} has no matching approval to hand off"
+            )
+        if old.idempotency_key == idempotency_key:
+            return _row_to_pending_interrupt(old)
+        existing = self.session.exec(
+            select(PendingInterruptTable).where(
+                PendingInterruptTable.idempotency_key == idempotency_key
+            )
+        ).first()
+        if existing is not None:
+            return _row_to_pending_interrupt(existing)
+        if old.status != InterruptStatus.RESUME_PENDING.value:
+            raise PendingInterruptConflict(
+                f"interrupt {old_id} is not a resumed approval"
+            )
+        try:
+            result = self.session.exec(
+                update(PendingInterruptTable)
+                .where(PendingInterruptTable.id == old_id)
+                .where(PendingInterruptTable.task_id == task_id)
+                .where(
+                    PendingInterruptTable.status
+                    == InterruptStatus.RESUME_PENDING.value
+                )
+                .values(
+                    status=InterruptStatus.RESOLVED.value,
+                    resolved_at=_as_utc(self._now()),
+                )
+            )
+            if result.rowcount != 1:
+                self.session.rollback()
+                raced = self.session.exec(
+                    select(PendingInterruptTable).where(
+                        PendingInterruptTable.idempotency_key == idempotency_key
+                    )
+                ).first()
+                if raced is not None:
+                    return _row_to_pending_interrupt(raced)
+                raise PendingInterruptConflict(
+                    f"interrupt {old_id} changed before handoff"
+                )
+            row = PendingInterruptTable(
+                id=uuid.uuid4().hex,
+                task_id=task_id,
+                node=node,
+                kind=kind.value,
+                status=InterruptStatus.WAITING_USER.value,
+                reason=reason,
+                required_action=required_action,
+                risk=risk,
+                idempotency_key=idempotency_key,
+                created_at=_as_utc(self._now()),
+            )
+            self.session.add(row)
+            self.session.commit()
+            self.session.refresh(row)
+            return _row_to_pending_interrupt(row)
+        except PendingInterruptConflict:
+            raise
+        except Exception:
+            self.session.rollback()
+            raise
+
     def resolve(self, task_id: str, idempotency_key: str) -> PendingInterrupt:
         row = self.session.exec(
             select(PendingInterruptTable)

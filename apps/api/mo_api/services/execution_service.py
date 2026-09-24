@@ -613,8 +613,39 @@ class ExecutionService:
         ):
             return False
 
-        graph = await ensure_execute_graph()
-        snapshot = await graph.aget_state(self._graph_config(task_id))
+        try:
+            graph = await ensure_execute_graph()
+            snapshot = await graph.aget_state(self._graph_config(task_id))
+        except Exception:
+            await self._publish_manual_interrupt_review(task_id, pending.node)
+            return False
+        identity = self._step_interrupt_identity(task_id, pending.node, snapshot)
+        if identity is not None and identity != pending.idempotency_key:
+            fields = _whitelist_interrupt(snapshot, pending.node)
+            kind = interrupt_kind_from_payload(_interrupt_payload(snapshot))
+            with Session(get_engine()) as session:
+                PendingInterruptRepository(session).handoff_resumed(
+                    old_id=pending.id,
+                    task_id=task_id,
+                    node=pending.node,
+                    kind=kind,
+                    reason=fields["reason"],
+                    required_action=fields["required_action"],
+                    risk=fields["risk"],
+                    idempotency_key=identity,
+                )
+            await self._publish_node(
+                task_id,
+                pending.node,
+                NodeStatus.WAITING_USER,
+                input_summary=fields["reason"],
+                next_action=fields["required_action"],
+                logs=["checkpoint interrupt replaced the previous approval"],
+            )
+            return False
+        if identity is None and _interrupt_payload(snapshot):
+            await self._publish_manual_interrupt_review(task_id, pending.node)
+            return False
         needs_resume_command = pending.node in tuple(snapshot.next or ())
         if not needs_resume_command:
             with Session(get_engine()) as session:
@@ -623,6 +654,16 @@ class ExecutionService:
                     pending.idempotency_key,
                 )
         return self._schedule_run(task_id, resume=needs_resume_command)
+
+    async def _publish_manual_interrupt_review(self, task_id: str, node: str) -> None:
+        await self._publish_node(
+            task_id,
+            node,
+            NodeStatus.WAITING_USER,
+            input_summary="审批身份无法确认",
+            next_action="请人工核对此任务的审批后再继续",
+            logs=["automatic resume stopped because the interrupt identity is unknown"],
+        )
 
     async def pause_for_replan(
         self,
@@ -869,29 +910,41 @@ class ExecutionService:
         configurable = config.get("configurable") or {}
         return str(configurable.get("checkpoint_id") or "current")
 
+    def _step_interrupt_identity(
+        self,
+        task_id: str,
+        node: str,
+        snapshot: Any,
+    ) -> str | None:
+        payload = _interrupt_payload(snapshot)
+        has_interrupt = any(
+            getattr(paused, "interrupts", None)
+            for paused in getattr(snapshot, "tasks", None) or ()
+        )
+        if not payload and not has_interrupt:
+            return None
+        kind = interrupt_kind_from_payload(payload)
+        identity = (
+            f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:{kind.value}"
+        )
+        repo_url = payload.get("repo")
+        if isinstance(repo_url, str) and repo_url:
+            identity = f"{identity}:{repo_url}"
+        return identity
+
     def _persist_step_interrupt(
         self,
         task_id: str,
         node: str,
         snapshot: Any,
     ) -> None:
-        idempotency_key = (
-            f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:step-approval"
-        )
-        named_repo = ""
-        for paused in getattr(snapshot, "tasks", None) or ():
-            for item in getattr(paused, "interrupts", None) or ():
-                value = getattr(item, "value", None)
-                if isinstance(value, dict) and isinstance(value.get("repo"), str):
-                    named_repo = value["repo"]
-                    break
-            if named_repo:
-                break
-        if named_repo:
-            idempotency_key = f"{idempotency_key}:{named_repo}"
+        identity = self._step_interrupt_identity(task_id, node, snapshot)
+        if identity is None:
+            raise ExecutionConflictError(
+                f"task {task_id} checkpoint has no interrupt identity"
+            )
         fields = _whitelist_interrupt(snapshot, node)
         kind = interrupt_kind_from_payload(_interrupt_payload(snapshot))
-        idempotency_key = idempotency_key.replace("step-approval", kind.value)
         with Session(get_engine()) as session:
             repo = PendingInterruptRepository(session)
             active = repo.get_active(task_id)
@@ -903,10 +956,22 @@ class ExecutionService:
                     reason=fields["reason"],
                     required_action=fields["required_action"],
                     risk=fields["risk"],
-                    idempotency_key=idempotency_key,
+                    idempotency_key=identity,
+                    status=InterruptStatus.WAITING_USER,
                 )
-            elif active.kind is kind and active.node == node:
+            elif active.idempotency_key == identity:
                 pending = active
+            elif active.status is InterruptStatus.RESUME_PENDING:
+                pending = repo.handoff_resumed(
+                    old_id=active.id,
+                    task_id=task_id,
+                    node=node,
+                    kind=kind,
+                    reason=fields["reason"],
+                    required_action=fields["required_action"],
+                    risk=fields["risk"],
+                    idempotency_key=identity,
+                )
             else:
                 raise PendingInterruptConflict(
                     f"task {task_id} already has a different active interrupt"
