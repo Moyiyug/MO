@@ -442,6 +442,27 @@ def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
     return candidate
 
 
+def _derive_evidence_map(
+    candidate: ArtifactCandidate,
+    owners: dict[ArtifactType, ArtifactCandidate],
+) -> ArtifactCandidate:
+    """Link owner claims after they exist. Do not copy those claims onto the map."""
+    links = list(candidate.payload.claim_evidence_links)
+    seen = {link.claim_id for link in links}
+    for owner in owners.values():
+        for claim in owner.claims:
+            if claim.id in seen or not claim.evidence_ids:
+                continue
+            links.append(
+                ClaimEvidenceLink(claim_id=claim.id, evidence_ids=list(claim.evidence_ids))
+            )
+            seen.add(claim.id)
+    candidate.payload = candidate.payload.model_copy(
+        update={"claim_evidence_links": links}
+    )
+    return candidate
+
+
 def _comparison_evidence(context: ReportContext, repo_url: str, fallback: list[str]) -> list[ComparisonEvidence]:
     if context.comparison is None:
         return []
@@ -600,7 +621,16 @@ class ArtifactBuilderRegistry:
         )
 
     def build_all(self, request: ArtifactBuildRequest) -> dict[ArtifactType, ArtifactCandidate]:
-        return {artifact_type: self.builders[artifact_type](request) for artifact_type in BUILD_ORDER}
+        built: dict[ArtifactType, ArtifactCandidate] = {}
+        for artifact_type in BUILD_ORDER:
+            if artifact_type is ArtifactType.EVIDENCE_MAP:
+                continue
+            built[artifact_type] = self.builders[artifact_type](request)
+        built[ArtifactType.EVIDENCE_MAP] = _derive_evidence_map(
+            self.builders[ArtifactType.EVIDENCE_MAP](request),
+            built,
+        )
+        return {artifact_type: built[artifact_type] for artifact_type in BUILD_ORDER}
 
     def build_one(
         self, artifact_type: ArtifactType, request: ArtifactBuildRequest,
@@ -651,6 +681,8 @@ class ArtifactBuilderRegistry:
             validated = ArtifactCandidate.model_validate(enhanced.model_dump(mode="python"))
             if validated.task_id != candidate.task_id or validated.artifact_type is not artifact_type:
                 raise ValueError("enhancer changed artifact identity")
+            if [item.id for item in validated.claims] != [item.id for item in candidate.claims]:
+                raise ValueError("enhancer changed claim IDs")
             validated.provenance = validated.provenance.model_copy(
                 update={"authoring_source": AuthoringSource.MODEL_ENHANCED}
             )

@@ -63,9 +63,23 @@ class ReportContext(BaseModel):
             "plan_version": self.plan_version,
             "plan_approved": self.plan_approved,
             "evidence": evidence,
-            "repo_card_ids": sorted(card.id for card in self.repo_cards),
-            "comparison_id": self.comparison.id if self.comparison else None,
-            "reproducibility_id": self.reproducibility.id if self.reproducibility else None,
+            "repo_cards": [
+                {
+                    "id": card.id,
+                    "content_hash": source_fingerprint(card.model_dump(mode="json")),
+                }
+                for card in sorted(self.repo_cards, key=lambda card: card.id)
+            ],
+            "comparison": (
+                source_fingerprint(self.comparison.model_dump(mode="json"))
+                if self.comparison
+                else None
+            ),
+            "reproducibility": (
+                source_fingerprint(self.reproducibility.model_dump(mode="json"))
+                if self.reproducibility
+                else None
+            ),
             "report_seed_timestamps": [
                 {
                     "id": seed.id,

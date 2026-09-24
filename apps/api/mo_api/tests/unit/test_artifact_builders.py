@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
-from mo_api.models.evidence import EvidenceItem
+from mo_api.models.enums import ClaimLabel, EvidenceStrength, OutputLanguage, SourceType, TaskStatus
+from mo_api.models.evidence import EvidenceItem, ReportClaim
 from mo_api.models.model import ModelCapability, ModelProfile, ModelRole
 from mo_api.models.plan import Plan
 from mo_api.models.repo import RepoCard
@@ -167,6 +167,48 @@ def test_deterministic_builder_emits_typed_gap_and_decision_relationships(
     assert all(gap.controls_decision is not None for gap in gaps)
 
 
+def test_evidence_map_links_follow_completed_owner_claims(report_context):
+    calls: list[ArtifactType] = []
+    registry = ArtifactBuilderRegistry.deterministic()
+    original = dict(registry.builders)
+
+    def wrap(kind):
+        builder = original[kind]
+
+        def wrapped(request):
+            calls.append(kind)
+            return builder(request)
+
+        return wrapped
+
+    registry.builders = {kind: wrap(kind) for kind in original}
+
+    def method_with_claim(request):
+        calls.append(ArtifactType.METHOD_ASSESSMENT)
+        candidate = original[ArtifactType.METHOD_ASSESSMENT](request)
+        candidate.claims = [
+            ReportClaim(
+                id="method-fact",
+                claim="the local method records one documented workflow",
+                label=ClaimLabel.FACT,
+                evidence_ids=["e1"],
+            )
+        ]
+        return candidate
+
+    registry.builders[ArtifactType.METHOD_ASSESSMENT] = method_with_claim
+    built = registry.build_all(
+        ArtifactBuildRequest(context=report_context, generation_reason="workflow")
+    )
+    assert calls[-1] is ArtifactType.EVIDENCE_MAP
+    evidence_map = built[ArtifactType.EVIDENCE_MAP]
+    claim_ids = {claim.id for candidate in built.values() for claim in candidate.claims}
+    link_ids = {link.claim_id for link in evidence_map.payload.claim_evidence_links}
+    assert link_ids == claim_ids
+    assert "method-fact" in link_ids
+    assert "method-fact" not in {claim.id for claim in evidence_map.claims}
+
+
 def test_candidates_record_generation_time_not_task_creation_time(report_context):
     started_at = datetime.now(timezone.utc)
     built = ArtifactBuilderRegistry.deterministic().build_all(
@@ -210,6 +252,21 @@ async def test_enhancer_failure_preserves_deterministic_candidate_and_sanitizes_
         assert "top-secret" not in warning
         assert "users\\admin" not in warning
         assert "enhancement failed" in warning
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_enhancer_cannot_change_claim_ids(report_context):
+    class Enhancer:
+        async def enhance(self, candidate, *, output_language):
+            return candidate.model_copy(update={"claims": []})
+
+    built = await ArtifactBuilderRegistry.deterministic(enhancer=Enhancer()).build_all_enhanced(
+        ArtifactBuildRequest(context=report_context, generation_reason="workflow")
+    )
+    evidence_map = built[ArtifactType.EVIDENCE_MAP]
+    assert [claim.id for claim in evidence_map.claims] == ["source-e1"]
+    assert evidence_map.provenance.warnings
 
 
 @pytest.mark.asyncio

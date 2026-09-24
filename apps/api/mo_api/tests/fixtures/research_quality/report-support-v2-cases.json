@@ -1,0 +1,130 @@
+{
+  "incident_shape": {
+    "codes": ["CHAPTER_CLAIM_SOURCE_MISSING", "LEARNING_OBJECTIVE_UNCOVERED"],
+    "claim_counts": [0, 0, 1, 0, 0, 0],
+    "chapters_missing_source": ["problem_framing", "experiment_plan", "decision_path"]
+  },
+  "templates": [
+    "research_landscape",
+    "reproduction_review",
+    "method_selection",
+    "experiment_planning"
+  ],
+  "shapes": [
+    {
+      "name": "evidence-map-only",
+      "language": "en",
+      "goal": "Describe the approved local method",
+      "evidence": [
+        {
+          "id": "ev-local-1",
+          "task_scope": "same",
+          "quote": "The local repository contains a documented workflow."
+        }
+      ],
+      "expected_disposition": "bounded"
+    },
+    {
+      "name": "no-evidence",
+      "language": "en",
+      "goal": "Describe the approved local method",
+      "evidence": [],
+      "expected_disposition": "bounded"
+    },
+    {
+      "name": "proposal-only",
+      "language": "en",
+      "goal": "Plan a check for the approved local method",
+      "evidence": [],
+      "expected_disposition": "bounded"
+    },
+    {
+      "name": "same-id-different-content",
+      "language": "en",
+      "goal": "Describe the approved local method",
+      "evidence": [
+        {
+          "id": "ev-shared",
+          "task_scope": "same",
+          "quote": "The local note states version one."
+        }
+      ],
+      "alternate_evidence": [
+        {
+          "id": "ev-shared",
+          "task_scope": "same",
+          "quote": "The local note states version two."
+        }
+      ],
+      "duplicate_body_error": "EVIDENCE_REFERENCE_INVALID",
+      "expected_disposition": "bounded"
+    },
+    {
+      "name": "cross-task",
+      "language": "en",
+      "goal": "Describe the approved local method",
+      "evidence": [
+        {
+          "id": "ev-foreign",
+          "task_scope": "other",
+          "quote": "A note recorded under another task."
+        }
+      ],
+      "catalog_error": "EVIDENCE_REFERENCE_INVALID"
+    },
+    {
+      "name": "chinese-synonym",
+      "language": "zh",
+      "goal": "比较已批准的本地方法",
+      "evidence": [
+        {
+          "id": "ev-zh-1",
+          "task_scope": "same",
+          "quote": "该方法在分类任务上的覆盖有限"
+        },
+        {
+          "id": "ev-zh-2",
+          "task_scope": "same",
+          "quote": "该方案对分类场景的覆盖仍然有限"
+        }
+      ],
+      "expected_disposition": "bounded"
+    },
+    {
+      "name": "contradiction-both-sides",
+      "language": "en",
+      "goal": "Compare the approved local method",
+      "evidence": [
+        {
+          "id": "ev-left",
+          "task_scope": "same",
+          "quote": "The shared metric is higher for the local method."
+        },
+        {
+          "id": "ev-right",
+          "task_scope": "same",
+          "quote": "The shared metric is lower for the local method."
+        }
+      ],
+      "contradiction": {
+        "topic": "shared-metric-direction",
+        "left": "higher on the shared metric",
+        "right": "lower on the shared metric"
+      },
+      "expected_disposition": "bounded"
+    },
+    {
+      "name": "legacy-source-claim",
+      "language": "en",
+      "goal": "Describe the approved local method",
+      "evidence": [
+        {
+          "id": "ev-source",
+          "task_scope": "same",
+          "quote": "The local source records a documented entry point."
+        }
+      ],
+      "expected_disposition": "bounded"
+    }
+  ]
+}

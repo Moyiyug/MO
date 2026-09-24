@@ -1,0 +1,330 @@
+"""Single support-use resolver shared by outline, packets, sentences, and confirm."""
+
+from __future__ import annotations
+
+import re
+
+from ..models.report_support import (
+    NarrativeSectionDraftV2,
+    SectionEvidencePacketV2,
+    SupportCatalog,
+    SupportEntry,
+)
+from ..services.artifact_validation import ValidationIssue
+
+_COMPLETED = re.compile(
+    r"已经验证|已验证|优于基线|已完成实验|has been verified|outperformed the baseline",
+    re.IGNORECASE,
+)
+_REPRODUCED = re.compile(r"已复现|复现成功|reproduced successfully|reproduction succeeded", re.IGNORECASE)
+_NUMERIC = re.compile(r"\d+(?:\.\d+)?\s*(?:%|倍|ms|秒|s)(?!\w)", re.IGNORECASE)
+_COMPARISON = re.compile(r"优于|better than|outperform", re.IGNORECASE)
+
+
+class SupportUseError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def resolve_support(catalog: SupportCatalog, support_id: str, use: str) -> SupportEntry:
+    entry = next((item for item in catalog.entries if item.support_id == support_id), None)
+    if entry is None:
+        raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "support id is unknown")
+    if use not in entry.allowed_uses:
+        raise SupportUseError(
+            "ASSERTION_KIND_MISMATCH",
+            "support is not authorized for this use",
+        )
+    if use == "assertion" and entry.kind == "source_observation":
+        raise SupportUseError(
+            "ASSERTION_KIND_MISMATCH",
+            "source attribution cannot authorize a run conclusion",
+        )
+    if (
+        use == "assertion"
+        and entry.label is not None
+        and entry.label.value != "pending"
+        and not entry.evidence_refs
+    ):
+        raise SupportUseError(
+            "EVIDENCE_REFERENCE_INVALID",
+            "non-pending assertion has no evidence",
+        )
+    return entry
+
+
+def project_anchor_catalog(packet) -> list[dict[str, object]]:
+    """One prompt row per selected support. The cited id is the support id."""
+    rows: list[dict[str, object]] = []
+    seen: set[tuple[object, ...]] = set()
+    for entry in getattr(packet, "selected_support_entries", ()) or ():
+        evidence_ids = [ref.evidence_id for ref in entry.evidence_refs]
+        label = entry.label.value if getattr(entry, "label", None) is not None else "pending"
+        relationship = "gap" if entry.kind == "gap" else "support"
+        identity = (entry.support_id, tuple(evidence_ids), label, relationship)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        rows.append(
+            {
+                "claim_id": entry.support_id,
+                "evidence_ids": evidence_ids,
+                "label": label,
+                "relationship": relationship,
+                "requires_user_review": bool(entry.requires_user_review),
+                "topic": entry.text,
+            }
+        )
+    return rows
+
+
+def bindings_from_production_draft(draft, packet):
+    """Join a shipped NarrativeSectionDraft to the packet's support ids."""
+    from ..models.reader_report import NarrativeSentenceKind
+    from ..models.report_support import NarrativeSectionDraftV2, SentenceBindingV2
+
+    kind_map = {
+        NarrativeSentenceKind.TRANSITION: ("structural", "transition"),
+        NarrativeSentenceKind.QUESTION: ("structural", "question"),
+        NarrativeSentenceKind.PROPOSAL: ("proposal", None),
+        NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM: ("source_attribution", None),
+        NarrativeSentenceKind.CLAIM: ("assertion", None),
+        NarrativeSentenceKind.RUNTIME_CLAIM: ("assertion", None),
+        NarrativeSentenceKind.TEACHING: ("assertion", None),
+        NarrativeSentenceKind.LIMITATION: ("gap", None),
+    }
+    bindings = []
+    for annotation in getattr(draft, "sentence_annotations", ()) or ():
+        mapped = kind_map.get(annotation.kind)
+        if mapped is None:
+            continue
+        kind, reason = mapped
+        support_ids: tuple[str, ...] = ()
+        if kind != "structural":
+            anchor = _anchor_for_annotation(draft, annotation)
+            if anchor is not None:
+                resolved = _support_id_for_claim(packet, anchor.claim_id)
+                if resolved:
+                    support_ids = (resolved,)
+        bindings.append(
+            SentenceBindingV2(
+                location=annotation.location,
+                sentence_hash="sha256:" + "0" * 64,
+                kind=kind,  # type: ignore[arg-type]
+                support_ids=support_ids,
+                structural_reason=reason,  # type: ignore[arg-type]
+            )
+        )
+    if not bindings:
+        return None
+    return NarrativeSectionDraftV2(
+        section_key=draft.section_key,
+        title=draft.title,
+        lead=draft.lead,
+        paragraphs=tuple(draft.paragraphs),
+        teaching_examples=tuple(getattr(draft, "teaching_examples", ()) or ()),
+        misconception_corrections=tuple(getattr(draft, "misconception_corrections", ()) or ()),
+        project_implications=tuple(getattr(draft, "project_implications", ()) or ()),
+        limitations=tuple(getattr(draft, "limitations", ()) or ()),
+        follow_up_questions=tuple(getattr(draft, "follow_up_questions", ()) or ()),
+        bindings=tuple(bindings),
+    )
+
+
+def _anchor_for_annotation(draft, annotation):
+    location = annotation.location
+    location_key = location.model_dump(mode="json")
+    for anchor in getattr(draft, "claim_anchors", ()) or ():
+        anchor_location = getattr(anchor, "location", None)
+        if anchor_location is not None and anchor_location.model_dump(mode="json") == location_key:
+            return anchor
+    for anchor in getattr(draft, "claim_anchors", ()) or ():
+        if getattr(anchor, "location", None) is not None:
+            continue
+        if (
+            getattr(location, "paragraph_anchor", None)
+            and getattr(anchor, "paragraph_anchor", None) == location.paragraph_anchor
+            and getattr(anchor, "sentence_index", None) == location.sentence_index
+        ):
+            return anchor
+    return None
+
+
+def _support_id_for_claim(packet, claim_id: str) -> str | None:
+    for entry in getattr(packet, "selected_support_entries", ()) or ():
+        if entry.claim_id == claim_id or entry.support_id == claim_id:
+            return entry.support_id
+    return None
+
+
+def review_model_sentences(catalog: SupportCatalog, packets, drafts) -> list[ValidationIssue]:
+    """Check the model's own sentences against the v2 packet, not the support text."""
+    issues: list[ValidationIssue] = []
+    for key, draft in drafts.items():
+        packet = packets.get(key) if isinstance(packets, dict) else None
+        if packet is None or not getattr(draft, "sentence_annotations", ()):
+            continue
+        projected = bindings_from_production_draft(draft, packet)
+        if projected is None:
+            continue
+        issues.extend(validate_bindings(projected, packet, catalog))
+    return issues
+
+
+def confirm_v2_support(snapshot) -> None:
+    """Confirm uses the same resolver as packets and sentence checks."""
+    manifest = getattr(snapshot, "support_manifest", None) or {}
+    raw = manifest.get("catalog") if isinstance(manifest, dict) else None
+    if not isinstance(raw, dict):
+        return
+    from ..models.report_support import SupportCatalog
+
+    catalog = SupportCatalog.model_validate(raw)
+    for entry in catalog.entries:
+        if "assertion" in entry.allowed_uses:
+            resolve_support(catalog, entry.support_id, "assertion")
+
+
+def materialize_v2_bindings(draft, catalog, aliases: dict[str, str]):
+    """Replace model hashes and aliases. Unknown aliases stay unresolved."""
+    from .reader_report_validation import narrative_sentence_hash
+
+    known = {entry.support_id for entry in catalog.entries}
+    field_order = {
+        "title": 0,
+        "lead": 1,
+        "paragraph": 2,
+        "teaching_example": 3,
+        "misconception_correction": 4,
+        "project_implication": 5,
+        "limitation": 6,
+        "follow_up_question": 7,
+    }
+    texts = {"title": draft.title, "lead": draft.lead}
+    issues: list[str] = []
+    bindings = []
+    for binding in draft.bindings:
+        mapped: list[str] = []
+        for token in binding.support_ids:
+            if token in aliases:
+                mapped.append(aliases[token])
+            elif token in known:
+                mapped.append(token)
+            else:
+                issues.append("SEMANTIC_ALIAS_UNRESOLVED")
+        field = binding.location.field.value
+        text = texts.get(field) or draft.lead
+        bindings.append(
+            binding.model_copy(
+                update={
+                    "support_ids": tuple(mapped),
+                    "sentence_hash": narrative_sentence_hash(text),
+                }
+            )
+        )
+    bindings.sort(
+        key=lambda item: (
+            field_order.get(item.location.field.value, 99),
+            item.location.sentence_index,
+            item.location.item_index or 0,
+        )
+    )
+    return draft.model_copy(update={"bindings": tuple(bindings)}), tuple(dict.fromkeys(issues))
+
+
+def validate_bindings(
+    draft: NarrativeSectionDraftV2,
+    packet: SectionEvidencePacketV2,
+    catalog: SupportCatalog,
+) -> list[ValidationIssue]:
+    """Grounding, editing, and confirmation all call this function."""
+    allowed = {item.support_id for item in packet.selected_support_entries}
+    issues: list[ValidationIssue] = []
+    for binding in draft.bindings:
+        sentence = _located_text(draft, binding.location)
+        if binding.kind == "structural":
+            if binding.support_ids or binding.structural_reason is None:
+                issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
+            if _NUMERIC.search(sentence) or _COMPARISON.search(sentence):
+                issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
+            continue
+        if binding.structural_reason is not None or not binding.support_ids:
+            issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
+            continue
+        if binding.kind == "proposal" and _COMPLETED.search(sentence):
+            issues.append(_issue("PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED", draft.section_key))
+        if binding.kind == "source_attribution" and _REPRODUCED.search(sentence):
+            issues.append(_issue("STATIC_EVIDENCE_PRESENTED_AS_RUNTIME", draft.section_key))
+        if binding.kind == "proposal" and (
+            _NUMERIC.search(sentence) or _COMPARISON.search(sentence)
+        ):
+            issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
+        packet_evidence = {item.id for item in packet.evidence}
+        cited_evidence: set[str] = set()
+        for support_id in binding.support_ids:
+            if support_id not in allowed:
+                code = (
+                    "EDITOR_UNAPPROVED_CLAIM"
+                    if any(item.support_id == support_id for item in catalog.entries)
+                    else "EVIDENCE_REFERENCE_INVALID"
+                )
+                issues.append(_issue(code, draft.section_key))
+                continue
+            try:
+                entry = resolve_support(catalog, support_id, _use_for_kind(binding.kind))
+            except SupportUseError as exc:
+                issues.append(_issue(exc.code, draft.section_key))
+                continue
+            cited_evidence.update(ref.evidence_id for ref in entry.evidence_refs)
+        if binding.kind == "assertion" and (
+            not cited_evidence or not cited_evidence <= packet_evidence
+        ):
+            issues.append(_issue("EVIDENCE_REFERENCE_INVALID", draft.section_key))
+    return issues
+
+
+def _located_text(draft: NarrativeSectionDraftV2, location) -> str:
+    """Check the sentence at the binding, not the rest of the chapter."""
+    field = location.field.value if hasattr(location.field, "value") else str(location.field)
+    if field == "title":
+        return draft.title
+    if field == "lead":
+        return draft.lead
+    if field == "paragraph":
+        anchor = getattr(location, "paragraph_anchor", None)
+        for paragraph in draft.paragraphs:
+            if paragraph.anchor == anchor:
+                return paragraph.text
+        return ""
+    collections = {
+        "teaching_example": draft.teaching_examples,
+        "misconception_correction": draft.misconception_corrections,
+        "project_implication": draft.project_implications,
+        "limitation": draft.limitations,
+        "follow_up_question": draft.follow_up_questions,
+    }
+    items = collections.get(field, ())
+    index = location.item_index if location.item_index is not None else 0
+    if 0 <= index < len(items):
+        return items[index]
+    return ""
+
+
+def _use_for_kind(kind: str) -> str:
+    return {
+        "assertion": "assertion",
+        "source_attribution": "source_attribution",
+        "scope": "scope",
+        "proposal": "planned_action",
+        "gap": "gap_notice",
+    }.get(kind, "assertion")
+
+
+def _issue(code: str, section_key: str) -> ValidationIssue:
+    return ValidationIssue(
+        code=code,
+        message="sentence support does not match the frozen catalog",
+        blocking=True,
+        section_key=section_key,  # type: ignore[arg-type]
+    )

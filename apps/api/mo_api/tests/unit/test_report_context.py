@@ -21,6 +21,7 @@ from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.report_context import ReportContext, ReportContextService
 from mo_api.storage.repositories import PlanRepository
 from mo_api.storage.tables import TaskTable
+from mo_api.tests.helpers.report_support_cases import make_support_case
 
 
 def _seed_task(session: Session, task_id: str) -> None:
@@ -104,3 +105,17 @@ def test_report_context_includes_plan_when_present(engine) -> None:
     assert ctx.plan.unknowns == ["未确认 GPU"]
     assert ctx.plan_version == 2
     assert ctx.plan_approved is True
+
+
+def test_repo_card_content_changes_the_fingerprint_and_status_does_not():
+    case = make_support_case("evidence-map-only")
+    original = case.context.source_fingerprint()
+    status_only = case.context.model_copy(deep=True)
+    status_only.task.status = TaskStatus.DONE
+    assert status_only.source_fingerprint() == original
+    changed_card = case.context.model_copy(deep=True)
+    changed_card.repo_cards[0].summary = "A different local summary"
+    assert changed_card.source_fingerprint() != original
+    reordered = case.context.model_copy(deep=True)
+    reordered.repo_cards = list(reversed(reordered.repo_cards))
+    assert reordered.source_fingerprint() == original
