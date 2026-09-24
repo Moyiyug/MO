@@ -8,7 +8,7 @@
 ## 当前快照（2026-09-24）
 
 - 报告支持契约 V2 在分支 `feat/report-support-contract-v2`。新 operation 默认 `legacy`，恢复沿用 operation 上已写入的模式。`generate` 与确认共用支持解析器，v2 快照保存 `support_manifest`。范围变化返回 `RESEARCH_REPLAN_REQUIRED`。`report_writer` 打开 `REPORT_RECOVERY`，启动对账只在有 start intent 时续跑。风格再生成保持未改章节原文；比较主张重查方法比较、结论和决策路径。未知付费结果不自动重发。恢复等待冻结用时，界面不显示后台继续。生产句子按 `claim_anchors` 连到 packet 的 `support_id`；V2 锚点目录来自 `selected_support_entries`，grounding 使用同一写作包。
-- 2026-09-24 从仓库根目录跑完整离线套件两次，各 `1602 passed, 3 deselected`、退出码 0（`-m "not live_model"`，各自新的 `--basetemp`）。该数字早于“已完成提案句按 claim anchor 连接 support id”这次修正。修正后的聚焦测试 13 passed，退出码 0：`test_generate_blocks_completed_proposal_joined_from_claim_anchor`、结构数字句、以及 v1 锚点目录回归。V2 大纲的 `TEACHING_SYNONYM` 在 `generate()` 写出章节之前抛出。日志含这些观察：结构性非法时 outline 调用为 0；研究范围变化返回 `RESEARCH_REPLAN_REQUIRED` 并回到 PlanMode；旧版回退确认被拒绝；同一证据 ID 的新正文不会当作冻结历史正文；批准后停在 `PLAN_APPROVED`，显式执行前模型调用为 0。前端 contracts `55` fail `0`，Vitest `75` files / `486` passed，lint 与 build 退出码 0，同样早于这次句子连接修正。未跑 live lane，默认仍是 `legacy`，不能当作发布验收。调查笔记保持历史身份。
+- 2026-09-24 句子连接修正提交后，从仓库根目录再跑完整离线套件两次，各 `1603 passed, 3 deselected`、退出码 0（`-m "not live_model"`，各自新的 `--basetemp`，HEAD `232b308`）。其中 `test_generate_blocks_completed_proposal_joined_from_claim_anchor` 通过。V2 大纲的 `TEACHING_SYNONYM` 在 `generate()` 写出章节之前抛出。日志含这些观察：结构性非法时 outline 调用为 0；研究范围变化返回 `RESEARCH_REPLAN_REQUIRED` 并回到 PlanMode；旧版回退确认被拒绝；同一证据 ID 的新正文不会当作冻结历史正文；批准后停在 `PLAN_APPROVED`，显式执行前模型调用为 0。同一棵树上前端 contracts `55` fail `0`，Vitest `75` files / `486` passed，lint 与 build 退出码 0。未跑 live lane，默认仍是 `legacy`，不能当作发布验收。调查笔记保持历史身份。
 
 ## 当前快照（2026-09-21）
 
