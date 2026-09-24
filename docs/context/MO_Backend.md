@@ -110,7 +110,7 @@ apps/api/mo_api/
 | POST | `/tasks/{task_id}/replan` | 触发 ReplanMode |
 | GET | `/tasks/{task_id}/repo-candidates` | 查看候选仓库 |
 | POST | `/tasks/{task_id}/repo-candidates` | 选择候选并写回 `task.repo_urls` |
-| GET | `/tasks/{task_id}/events?since=N` | SSE 节点事件 |
+| GET | `/tasks/{task_id}/events?since=N` | SSE 节点事件。任务存在性检查使用 function scope，开流前释放数据库连接；连接池耗尽时返回 503 `event_service_busy`，不把内部超时原文返回给浏览器 |
 | POST | `/tasks/{task_id}/execute` | 执行前置检查并启动 ExecuteMode |
 | POST | `/tasks/{task_id}/steps/{step_id}/approve` | 审批执行中断点 |
 | GET | `/tasks/{task_id}/repos` | RepoCard 列表 |

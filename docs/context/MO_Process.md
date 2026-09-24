@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-09-24 任务事件流连接占用与审批交接修复
+
+- 任务 SSE 的存在性检查改为 function scope，开流前释放 Session。连接池耗尽时返回 503 `event_service_busy`，公开响应不包含连接池原文。事件历史先订阅再读取，持久化写入放到线程里，保持先落库再通知。
+- 工作流订阅不再依赖整个 TanStack Query 对象。错误重试为 2、4、8、16、30 秒，卸载后不再重连。
+- 检查点里的新步骤中断如果和活动的 `resume_pending` 不是同一次审批，会在一个事务里关闭旧记录并插入新的 `waiting_user`，不自动带着旧批准继续。同一身份仍按原恢复路径处理。
+- 验证：`test_sse_connection_lifecycle.py` 通过，其中健康检查在 30 秒后台等待期间采样 8 次，p95 小于 500 毫秒、最大值小于 2 秒。`test_sse_events.py`、`test_execution_service.py`、`test_execution_control_repository.py`、`test_event_repository.py` 一起退出码 0。前端 `WorkflowView.test.tsx` 7 项通过，contracts 55 项通过，lint 与 build 退出码 0。没有跑 live lane，没有重跑真实仓库任务。
+- 历史判断「async 函数里的同步 SQLite 影响可忽略」不适用于长连接占住连接池的情况。这次故障是 QueuePool 5 + 10、30 秒超时，不是仓库 embedding 把 API 算死。
+
+## 2026-09-24 真实任务页面失联根因复核（仅调查与计划）
+
+- 根据新增 ASGI 栈和当前代码，确认任务 SSE 前置查询发生 QueuePool 5 + 10、30 秒取连接超时；默认 request scope 的 Session 随长流存活，异步路由同步取连接放大为 API 失联。另确认 WorkflowView effect 依赖整个不稳定查询对象，增加重订阅；不再将本次故障直接归因于第二仓库持续 embedding。
+- 只读检查点确认第二仓库已发出扩容 interrupt，而业务审批仍为第一仓库的 `MODEL_RESPONSE_INVALID/resume_pending`。交付[根因与快速修复计划](../superpowers/plans/2026-09-24-task-sse-pool-recovery.md)，覆盖短 Session、稳定订阅、审批对账及长连接验收，映射 F-010、R-001～R-004。
+- 临时 SQLite/ASGI 探针复现当前 2 条空闲 SSE 占用 2 个连接；最小修复原型 20 条空闲 SSE 占用 0 个连接。人为耗尽时 20 ms 定时探针为 158.4 ms / 28.4 ms。原型仅在诊断脚本中，不是生产修复或性能验收。现有 SSE 集成测试本轮 6 个通过、退出码 0；测试主要走总线，未覆盖 HTTP 长连接持有会话。
+- 没有修改产品代码、真实配置、业务数据或用户原故障报告，没有重启服务或重跑真实任务，没有安装依赖/调用模型。保留用户已有 docs/README.md 与 runtime 改动；本次仅新增计划并追加本记录。
+
 ## 当前快照（2026-09-24）
 
 - 报告支持契约 V2 在分支 `feat/report-support-contract-v2`。新 operation 默认 `legacy`，恢复沿用 operation 上已写入的模式。标题和教学示例上的 `TEACHING` 句按结构标题处理，不要求证据锚点。`generate` 与确认共用支持解析器，v2 快照保存 `support_manifest`。范围变化返回 `RESEARCH_REPLAN_REQUIRED`。`report_writer` 打开 `REPORT_RECOVERY`，启动对账只在有 start intent 时续跑。风格再生成保持未改章节原文；比较主张重查方法比较、结论和决策路径。未知付费结果不自动重发。恢复等待冻结用时，界面不显示后台继续。生产句子按 `claim_anchors` 连到 packet 的 `support_id`；V2 锚点目录来自 `selected_support_entries`，grounding 使用同一写作包。
@@ -402,7 +417,7 @@ apps/web/src/
 | React Flow 包名 | 已处理 | 使用 `@xyflow/react`（非旧 `reactflow`） |
 | 前端 bundle > 500 kB | pending | build 有 chunk size 警告，M4 后可考虑 code-split |
 | `MO_DevPlan.md` 里程碑表状态 | 已处理 | M13 状态与本文件已同步；后续里程碑完成时继续同时更新 |
-| async 函数内同步 SQLModel Session | known | 20+ 处同步 DB 调用在 async 上下文中执行，SQLite 下影响可忽略；切换到 PostgreSQL 前需统一 `asyncio.to_thread` 包装 |
+| async 函数内同步 SQLModel Session | known | 短查询在 SQLite 上通常很快。任务 SSE 若把 Session 留到长连接结束，会耗尽默认 QueuePool（5 + 10，等待 30 秒）并堵住事件循环；该路径已改为开流前释放连接。其余同步调用仍应在改 PostgreSQL 前复核 |
 
 ---
 

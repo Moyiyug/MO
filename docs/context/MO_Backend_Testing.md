@@ -21,6 +21,8 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 
 当前静态盘点为 90 个 `test_*.py`；参数化会使实际用例数大于函数数。前端有 5 个 Node contract 文件、73 个 Vitest 文件，分别由 `test:contracts` / `test:unit` 收集；Vitest 配置在 `apps/web/vite.config.ts`。前端完整命令见 README，build 已含 `tsc -b`。
 
+任务事件流的长连接占用用 `integration/test_sse_connection_lifecycle.py` 覆盖：空闲 SSE 不保留连接、404、连接池耗尽时的 503，以及断连后订阅归零。审批交接用执行服务和 `PendingInterruptRepository.handoff_resumed` 的单元测试覆盖。这些测试不下载仓库、不调用真实模型。
+
 ## 2. 离线隔离与 fixture
 
 `apps/api/mo_api/tests/conftest.py` 提供临时 SQLite engine、Plan SQLite saver、Execute MemorySaver、API client，并替换模型、RepoDiscovery、摄取、PaperQA/Web Research、向量化等依赖。API 测试通过 ASGITransport 访问实际 routes/services，外围模型/网络使用 fake。

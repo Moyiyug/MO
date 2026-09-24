@@ -11,7 +11,7 @@
 - `fact | inference | recommendation | pending`、weak/missing evidence 与 evidence 关系不得隐藏。
 - Markdown 必须 sanitize；不得渲染不可信 raw HTML、raw tool arguments/result、stack、secret 或绝对路径。
 - API 地址只来自 `VITE_API_BASE_URL`；UI 不显示其实际值。
-- TanStack Query 保存服务端资源；Zustand 只保存草稿、选择、drawer 与 UI/motion preferences。
+- TanStack Query 保存服务端资源；Zustand 只保存草稿、选择、drawer 与 UI/motion preferences。工作流事件订阅依赖稳定的 `refetch`，不把整个查询对象放进 effect；连接错误按 2、4、8、16、30 秒退避，成功事件后回到 2 秒。
 - Agent 与 Task 使用独立 layout、事件控制器与状态边界，只共享 primitives、typed paths 和 typed API。
 
 ## 1. 技术与路由基线
