@@ -464,10 +464,10 @@ Agent facade 复用同一个 ReportRecoveryService；没有服务器合法 inter
 
 **Interfaces**：helper `make_support_case(name)` 返回合成 ReportContext、生产 builder 输出、章节需求和 expected disposition；禁止依赖真实 runtime。使用 production builder，不直接为所有 artifact 填 claims。
 
-- [ ] 建立 8 类夹具：仅 EvidenceMap 有 claim；无任何证据；proposal-only；同 ID 异内容；跨 task；中文同义主题；矛盾双方；旧 source claim。再按四模板参数化。
-- [ ] 加入当前行为特征测试，证明门禁/packet 现状；另写 V2 期望测试，必须因缺失新解析器失败，不把旧 bug 标记为永远正确。
-- [ ] 在 fixture 中保留真实事故的数据**形状**和 code，删除真实 task/evidence ID 与来源正文。
-- [ ] 用下面断言定义关键性质；新增 unrelated evidence 不改变原有 chapter disposition，新增有关反证可以改变。
+- [x] 建立 8 类夹具：仅 EvidenceMap 有 claim；无任何证据；proposal-only；同 ID 异内容；跨 task；中文同义主题；矛盾双方；旧 source claim。再按四模板参数化。
+- [x] 加入当前行为特征测试，证明门禁/packet 现状；另写 V2 期望测试，必须因缺失新解析器失败，不把旧 bug 标记为永远正确。
+- [x] 在 fixture 中保留真实事故的数据**形状**和 code，删除真实 task/evidence ID 与来源正文。
+- [x] 用下面断言定义关键性质；新增 unrelated evidence 不改变原有 chapter disposition，新增有关反证可以改变。
 
 ```python
 def test_unrelated_claim_does_not_invalidate_proposal_chapter():
@@ -477,7 +477,7 @@ def test_unrelated_claim_does_not_invalidate_proposal_chapter():
     assert case.chapter(before, "experiment_plan") == case.chapter(after, "experiment_plan")
 ```
 
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_report_support_contract.py -q -m "not live_model" -p no:cacheprovider`；T1 阶段 V2 测试应红，标明具体缺失，不提交假绿。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_report_support_contract.py -q -m "not live_model" -p no:cacheprovider`；T1 阶段 V2 测试应红，标明具体缺失，不提交假绿。
 
 **阶段目标/依赖**：无前置；给 T2–T6 提供输入与行为标准。集成前不能独立启用 V2 路由。
 
@@ -487,11 +487,11 @@ def test_unrelated_claim_does_not_invalidate_proposal_chapter():
 
 **Consumes**：T1 fixture、现有 ReportContext/Artifacts/Evidence。**Produces**：§4.1 的两个 builder 签名、目录精确查找和稳定哈希。
 
-- [ ] 写失败测试：批准计划缺失阻断；多仓库目标不要求具体 repo 名；同 ID 内容变更改变 fingerprint；乱序输入不改变 fingerprint。
-- [ ] 实现字段白名单提取，不遍历任意字符串猜 claim；支持 origin pointer、exact version、task 和 evidence hash。
-- [ ] v1 顶层 claims 直接引用；旧 source claim 限为来源归因；嵌套 hypothesis 投影 proposal；无真实 claim 的 recommendation 只能成为待验证计划/缺口，明确提示该条未可用于肯定推荐。
-- [ ] 实现重复 claim、未知 schema、越界 pointer、cross-task、缺引用的类型化失败；不默默保留最后一个字典值。
-- [ ] 将 ReportContext 中仅 ID 的相关输入指纹升级为内容哈希；忽略 task.status 等非输入变化。
+- [x] 写失败测试：批准计划缺失阻断；多仓库目标不要求具体 repo 名；同 ID 内容变更改变 fingerprint；乱序输入不改变 fingerprint。
+- [x] 实现字段白名单提取，不遍历任意字符串猜 claim；支持 origin pointer、exact version、task 和 evidence hash。
+- [x] v1 顶层 claims 直接引用；旧 source claim 限为来源归因；嵌套 hypothesis 投影 proposal；无真实 claim 的 recommendation 只能成为待验证计划/缺口，明确提示该条未可用于肯定推荐。
+- [x] 实现重复 claim、未知 schema、越界 pointer、cross-task、缺引用的类型化失败；不默默保留最后一个字典值。
+- [x] 将 ReportContext 中仅 ID 的相关输入指纹升级为内容哈希；忽略 task.status 等非输入变化。
 
 ```python
 def test_same_id_changed_evidence_is_not_reused(case):
@@ -501,7 +501,7 @@ def test_same_id_changed_evidence_is_not_reused(case):
     assert original.fingerprint != updated.fingerprint
 ```
 
-- [ ] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_report_support_catalog.py apps/api/mo_api/tests/unit/test_report_context.py -q -m "not live_model" -p no:cacheprovider`，追加 §9 的新隔离 basetemp。
+- [x] 运行 `apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_report_support_catalog.py apps/api/mo_api/tests/unit/test_report_context.py -q -m "not live_model" -p no:cacheprovider`，追加 §9 的新隔离 basetemp。
 
 **阶段目标/依赖**：依赖 T1；纯函数调用数=0，目录不是可写的新领域事实。
 
@@ -511,11 +511,11 @@ def test_same_id_changed_evidence_is_not_reused(case):
 
 **Consumes**：T2 目录。**Produces**：`resolve_support`、`compile_chapter_support`、四种 disposition。
 
-- [ ] 按 §4.2 表建立八章 requirement policy，四模板明确差异；不要硬编码每章最少一个 non-pending claim。
-- [ ] 把用途校验集中到 resolve_support，跨阶段都调用它；保留数值、run_log、模型推断标签约束。
-- [ ] 对已有 payload 的肯定研究结论，仅在有字段级支持时由 owner builder 生成真实 ReportClaim；缺支持就显式 gap。同步 enhancer 契约和版本，旧 enhancer 不能删除/伪造 IDs。EvidenceMap 链接在所有 owner claims 完成后派生，避免 builder 顺序循环。
-- [ ] 验证冲突映射与 gap 不依赖 `allowed_artifact_types`；无关项不进入章依赖。
-- [ ] 在 orchestration 接线前，用 fake gateway 断言 invalid/needs-user 不会触发 outline 或 section。
+- [x] 按 §4.2 表建立八章 requirement policy，四模板明确差异；不要硬编码每章最少一个 non-pending claim。
+- [x] 把用途校验集中到 resolve_support，跨阶段都调用它；保留数值、run_log、模型推断标签约束。
+- [x] 对已有 payload 的肯定研究结论，仅在有字段级支持时由 owner builder 生成真实 ReportClaim；缺支持就显式 gap。同步 enhancer 契约和版本，旧 enhancer 不能删除/伪造 IDs。EvidenceMap 链接在所有 owner claims 完成后派生，避免 builder 顺序循环。
+- [x] 验证冲突映射与 gap 不依赖 `allowed_artifact_types`；无关项不进入章依赖。
+- [x] 在 orchestration 接线前，用 fake gateway 断言 invalid/needs-user 不会触发 outline 或 section。
 
 ```python
 async def test_structural_failure_stops_before_paid_narrative(case, spy_gateway):
@@ -524,7 +524,7 @@ async def test_structural_failure_stops_before_paid_narrative(case, spy_gateway)
     assert spy_gateway.calls == []
 ```
 
-- [ ] 运行 `test_report_support_preflight.py`、`test_artifact_builders.py`、`test_artifact_validation.py`，检查现有无 run_log 和跨 task 负例仍红绿有效。
+- [x] 运行 `test_report_support_preflight.py`、`test_artifact_builders.py`、`test_artifact_validation.py`，检查现有无 run_log 和跨 task 负例仍红绿有效。
 
 **阶段目标/依赖**：T2；在生产形状下实验计划有 proposal 支持，决策不足有 gap，不能靠全类型 claims 填充过关。
 
@@ -534,11 +534,11 @@ async def test_structural_failure_stops_before_paid_narrative(case, spy_gateway)
 
 **Consumes**：ResearchContract＋ReportPreflightResult。**Produces**：V2 outline（server-owned scope/IDs）和 SectionEvidencePacketV2。
 
-- [ ] 测试自然 owner 不含 EvidenceMap 的实验章仍可引用合法跨产物支持；未知 support token 拒绝。
-- [ ] 模型只生成教学内容并选支持别名；冻结字段由服务器物化。删除 V2 任意错误强制排序首仓名称的行为，V1 历史读取不重写。
-- [ ] finalizer 检查 requirement 覆盖、重复章节、语言与引用；教学同义词检查作反馈，不能证明 evidence 支持。
-- [ ] packet 从 chapter plan 的支持集派生；需要矛盾关系时两个来源共同装入，缺一方给显式 gap，不能保留单边证明。
-- [ ] 确定性可修复的重排/别名物化由服务器完成；语义不清不静默修正。模型局部修复仅限允许的章目的/覆盖选择，不得改 catalog。
+- [x] 测试自然 owner 不含 EvidenceMap 的实验章仍可引用合法跨产物支持；未知 support token 拒绝。
+- [x] 模型只生成教学内容并选支持别名；冻结字段由服务器物化。删除 V2 任意错误强制排序首仓名称的行为，V1 历史读取不重写。
+- [x] finalizer 检查 requirement 覆盖、重复章节、语言与引用；教学同义词检查作反馈，不能证明 evidence 支持。
+- [x] packet 从 chapter plan 的支持集派生；需要矛盾关系时两个来源共同装入，缺一方给显式 gap，不能保留单边证明。
+- [x] 确定性可修复的重排/别名物化由服务器完成；语义不清不静默修正。模型局部修复仅限允许的章目的/覆盖选择，不得改 catalog。
 
 ```python
 def test_outline_does_not_force_one_repository(case):
@@ -547,7 +547,7 @@ def test_outline_does_not_force_one_repository(case):
     assert result.contract_fingerprint == case.contract.fingerprint
 ```
 
-- [ ] 运行 outline/evidence/prompts/LLM 四组单测和 T1–T3 测试；保留 required ID、task 归属、数值上下文负例。
+- [x] 运行 outline/evidence/prompts/LLM 四组单测和 T1–T3 测试；保留 required ID、task 归属、数值上下文负例。
 
 **阶段目标/依赖**：T3；大纲可满足性与 packet 同源；同一个无法解析的支持项不能前一层通过后一层才发现。
 
@@ -557,11 +557,11 @@ def test_outline_does_not_force_one_repository(case):
 
 **Consumes**：T4 packet、T2 catalog。**Produces**：完整 V2 draft、统一 ValidationIssue；仍输出 legacy claim view。
 
-- [ ] 写四组失败测试：结构句无 claim 可通过；性能断言标成 structural 仍失败；proposal 不得写成 completed；source attribution 不得写成已复现。
-- [ ] 物化 typed location 与哈希；服务端合并别名到真实 refs，模型不能生成哈希/版本。
-- [ ] 所有断言类位置必须有合法 claim/evidence，保留同句多来源及逐子句核验；无关证据不能充数。
-- [ ] 编辑器只改服务器授权位置；新增事实或引用越界 `EDITOR_UNAPPROVED_CLAIM`；更改的句子和受影响结论重新验证，未改内容可复用精确判断。
-- [ ] 有限证据下仍能完整表达 honest insufficient；不为八句/固定长度凑无意义引用。已有 canonical section 数不变，字数只作质量提示。
+- [x] 写四组失败测试：结构句无 claim 可通过；性能断言标成 structural 仍失败；proposal 不得写成 completed；source attribution 不得写成已复现。
+- [x] 物化 typed location 与哈希；服务端合并别名到真实 refs，模型不能生成哈希/版本。
+- [x] 所有断言类位置必须有合法 claim/evidence，保留同句多来源及逐子句核验；无关证据不能充数。
+- [x] 编辑器只改服务器授权位置；新增事实或引用越界 `EDITOR_UNAPPROVED_CLAIM`；更改的句子和受影响结论重新验证，未改内容可复用精确判断。
+- [x] 有限证据下仍能完整表达 honest insufficient；不为八句/固定长度凑无意义引用。已有 canonical section 数不变，字数只作质量提示。
 
 ```python
 def test_proposed_experiment_cannot_be_reported_as_completed(case):
@@ -570,7 +570,7 @@ def test_proposed_experiment_cannot_be_reported_as_completed(case):
     assert "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED" in {x.code for x in issues}
 ```
 
-- [ ] 运行 V2 sentence tests、现有 `test_reader_report_validation.py`、`test_reader_report_llm.py`、`test_reader_report_pipeline.py` 和 reader-ready regression fixtures。
+- [x] 运行 V2 sentence tests、现有 `test_reader_report_validation.py`、`test_reader_report_llm.py`、`test_reader_report_pipeline.py` 和 reader-ready regression fixtures。
 
 **阶段目标/依赖**：T4；没有结构性句子误绑；无法确定的事实仍阻断，不能只靠模型自报类型降低 R-003。
 
@@ -580,11 +580,11 @@ def test_proposed_experiment_cannot_be_reported_as_completed(case):
 
 **Consumes**：T2–T5 的冻结输入与 draft。**Produces**：§5.2 manifest、V2 snapshot 读取与确认。
 
-- [ ] 先做 nullable 字段升级和可重入 migration；旧 v1 文件夹具从升级前 SQLite 复制到临时库测试，不拿正式 DB 做回归。
-- [ ] 实现 artifacts 阶段提交、manifest 持久化、最终 snapshot/evaluation/operation 同事务；中间失败无部分可确认快照。
-- [ ] 将 renderer workflow version 设置为 `reader-support-v2`；独立 reader_contract_version。不要仅凭已有 `schema_version="1.0"` 区分 reader-ready，因为当前读者快照也可能沿用该默认值。
-- [ ] V2 GET 读取 frozen support manifest；claim links 映射 exact artifact/version。旧 snapshot 正文/标签按 V1 读取，但证据索引停止直接使用当前摘录：仅存在可证明属于该报告版本的持久 packet/冻结摘录及完整哈希链时返回历史内容；否则按 §5.2 放入 unresolved_references，availability=`historical_unverifiable`。保持原 item.excerpt 字符串契约；不能拿同 ID 或创建时间证明内容未变，不能在 GET 补存 manifest。
-- [ ] confirm 按版本加载全部 refs、检查当前发布有效性和 critical issues；blocked 不能用高总分放行；旧 fallback 仍不可确认。
+- [x] 先做 nullable 字段升级和可重入 migration；旧 v1 文件夹具从升级前 SQLite 复制到临时库测试，不拿正式 DB 做回归。
+- [x] 实现 artifacts 阶段提交、manifest 持久化、最终 snapshot/evaluation/operation 同事务；中间失败无部分可确认快照。
+- [x] 将 renderer workflow version 设置为 `reader-support-v2`；独立 reader_contract_version。不要仅凭已有 `schema_version="1.0"` 区分 reader-ready，因为当前读者快照也可能沿用该默认值。
+- [x] V2 GET 读取 frozen support manifest；claim links 映射 exact artifact/version。旧 snapshot 正文/标签按 V1 读取，但证据索引停止直接使用当前摘录：仅存在可证明属于该报告版本的持久 packet/冻结摘录及完整哈希链时返回历史内容；否则按 §5.2 放入 unresolved_references，availability=`historical_unverifiable`。保持原 item.excerpt 字符串契约；不能拿同 ID 或创建时间证明内容未变，不能在 GET 补存 manifest。
+- [x] confirm 按版本加载全部 refs、检查当前发布有效性和 critical issues；blocked 不能用高总分放行；旧 fallback 仍不可确认。
 
 ```python
 def test_history_uses_frozen_evidence_content(case):
@@ -595,7 +595,7 @@ def test_history_uses_frozen_evidence_content(case):
     assert case.write_count_during_get == 0
 ```
 
-- [ ] 运行 manifest、report_v3_repository、report_evidence_index、report_v3_renderer、report_service，以及 API GET 只读测试。
+- [x] 运行 manifest、report_v3_repository、report_evidence_index、report_v3_renderer、report_service，以及 API GET 只读测试。
 
 **阶段目标/依赖**：T5；旧读者报告、legacy fallback 和 V2 三类可识别；没有历史真相漂移。
 
@@ -605,13 +605,13 @@ def test_history_uses_frozen_evidence_content(case):
 
 **Consumes**：T6 manifest 和 stage persistence。**Produces**：§6 Failure DTO、预算预留、精确缓存键、影响闭包。
 
-- [ ] 为 schema/error code/request_state 映射写矩阵测试；不把 timeout 自动当可免费重发。
-- [ ] 在每次逻辑调用和 transport attempt 前申请 reservation；预算不足不发送；并发事务不能超额；未知结果不退回预留。
-- [ ] 实现 §5.4 RegenerationPlan 的 DTO、预览服务与持久表，明确 rewrite/revalidate/reuse 集合和单一 owner；纯文风、structure、depth/examples、新反证分别测闭包。预览/批准模型调用均为 0，无法确定影响则先请求有界诊断授权。
-- [ ] section/artifact/full-report 三个入口统一识别 RESEARCH_REPLAN_REQUIRED 与 FULL_REGENERATION_REQUIRED；研究范围变化在调用前阻断，不能全量重写报告绕过新计划。生成中发现依赖扩大时保存候选、停止额外调用，重新预览/批准/执行。
-- [ ] 区分纯确定性阶段完成、模型响应落库、模糊发送；每次 attempt 保留审计，不把老 needs_review 清成 running 冒充原尝试未失败。
-- [ ] 哈希加入 contract/policy/validator/prompt/recipe/profile 安全摘要；old outcome unknown 即使版本变化也需审批。
-- [ ] 实现字段→支持→章节→综合结论闭包；不再只以 target section 标记复用。
+- [x] 为 schema/error code/request_state 映射写矩阵测试；不把 timeout 自动当可免费重发。
+- [x] 在每次逻辑调用和 transport attempt 前申请 reservation；预算不足不发送；并发事务不能超额；未知结果不退回预留。
+- [x] 实现 §5.4 RegenerationPlan 的 DTO、预览服务与持久表，明确 rewrite/revalidate/reuse 集合和单一 owner；纯文风、structure、depth/examples、新反证分别测闭包。预览/批准模型调用均为 0，无法确定影响则先请求有界诊断授权。
+- [x] section/artifact/full-report 三个入口统一识别 RESEARCH_REPLAN_REQUIRED 与 FULL_REGENERATION_REQUIRED；研究范围变化在调用前阻断，不能全量重写报告绕过新计划。生成中发现依赖扩大时保存候选、停止额外调用，重新预览/批准/执行。
+- [x] 区分纯确定性阶段完成、模型响应落库、模糊发送；每次 attempt 保留审计，不把老 needs_review 清成 running 冒充原尝试未失败。
+- [x] 哈希加入 contract/policy/validator/prompt/recipe/profile 安全摘要；old outcome unknown 即使版本变化也需审批。
+- [x] 实现字段→支持→章节→综合结论闭包；不再只以 target section 标记复用。
 
 ```python
 async def test_parallel_reservations_never_exceed_budget(case):
@@ -620,7 +620,7 @@ async def test_parallel_reservations_never_exceed_budget(case):
     assert case.transport_calls <= 3
 ```
 
-- [ ] 运行 failure/budget/dependency、stage_repository、report_v3_regeneration、model_gateway/recipes/vendor_request 聚焦测试；assert 总调用与实际 transport 次数，不只检查最终 snapshot。
+- [x] 运行 failure/budget/dependency、stage_repository、report_v3_regeneration、model_gateway/recipes/vendor_request 聚焦测试；assert 总调用与实际 transport 次数，不只检查最终 snapshot。
 
 **阶段目标/依赖**：T6；相同输入复用、变化输入不误复用，结构失败和模糊调用无静默新费用。
 
@@ -630,14 +630,14 @@ async def test_parallel_reservations_never_exceed_budget(case):
 
 **Consumes**：T7 failure/预算/manifest。**Produces**：§6.3 状态路径和 recovery REST。
 
-- [ ] 写 real SQLite 两会话 CAS 测试：同决定幂等、异决定 409、无批准不调用、旧 plan/manifest 不得恢复。
-- [ ] 实现 REPORT_RECOVERY 合法等待路径、批准 intent 与显式 start intent；同步 PlanService.approve、approve_plan router、execute_task、resume_after_replan 和 startup。覆盖报告恢复以及范围改变触发的普通 REPLAN，防止普通 step approve 路由消费该 interrupt。
-- [ ] 实现按 interrupt.kind 分派的持久化与 typed Command 恢复；从决定记录加载预算/动作。测试通用图中断出口不会把 REPORT_RECOVERY 改成 STEP_APPROVAL，旧 bool resume 不能消费新类别。
-- [ ] 新计划更新节点输入和失效闭包，图从最早受影响节点恢复；新增对象确实进入采集和分析。范围未变的报告恢复不重跑上游，范围变化只复用未变输入的阶段，二者分别验收。
-- [ ] 接入再生成计划 preview/approve REST 与三个现有 regenerate 执行入口的 CAS；批准不建立 operation、不调度。测试双击、过期 base、不同反馈和执行中扩大面；现有 Agent 调用复用同一服务。
-- [ ] 把 `interrupt()` 放在错误包裹之外；未知异常仍 _fail_task，已分类可恢复等待不落 FAILED。
-- [ ] 用 durable SqliteSaver 而非仅 MemorySaver，分别注入 intent/checkpoint/approval/start intent/append snapshot 的崩溃窗口并重启；验证相同输入的旧付费阶段复用、范围不变时上游节点不重跑。
-- [ ] 将 startup reconciliation 扩展到新类别；owner lease 过期才接管。分别测试“批准未启动→重启仍不调用”和“显式启动已落库→重启可续跑”，不得复用旧自动启动断言。测试等待两步迁移中间态可对账，直接 EXECUTING→WAITING_USER_APPROVAL 仍非法。
+- [x] 写 real SQLite 两会话 CAS 测试：同决定幂等、异决定 409、无批准不调用、旧 plan/manifest 不得恢复。
+- [x] 实现 REPORT_RECOVERY 合法等待路径、批准 intent 与显式 start intent；同步 PlanService.approve、approve_plan router、execute_task、resume_after_replan 和 startup。覆盖报告恢复以及范围改变触发的普通 REPLAN，防止普通 step approve 路由消费该 interrupt。
+- [x] 实现按 interrupt.kind 分派的持久化与 typed Command 恢复；从决定记录加载预算/动作。测试通用图中断出口不会把 REPORT_RECOVERY 改成 STEP_APPROVAL，旧 bool resume 不能消费新类别。
+- [x] 新计划更新节点输入和失效闭包，图从最早受影响节点恢复；新增对象确实进入采集和分析。范围未变的报告恢复不重跑上游，范围变化只复用未变输入的阶段，二者分别验收。
+- [x] 接入再生成计划 preview/approve REST 与三个现有 regenerate 执行入口的 CAS；批准不建立 operation、不调度。测试双击、过期 base、不同反馈和执行中扩大面；现有 Agent 调用复用同一服务。
+- [x] 把 `interrupt()` 放在错误包裹之外；未知异常仍 _fail_task，已分类可恢复等待不落 FAILED。
+- [x] 用 durable SqliteSaver 而非仅 MemorySaver，分别注入 intent/checkpoint/approval/start intent/append snapshot 的崩溃窗口并重启；验证相同输入的旧付费阶段复用、范围不变时上游节点不重跑。
+- [x] 将 startup reconciliation 扩展到新类别；owner lease 过期才接管。分别测试“批准未启动→重启仍不调用”和“显式启动已落库→重启可续跑”，不得复用旧自动启动断言。测试等待两步迁移中间态可对账，直接 EXECUTING→WAITING_USER_APPROVAL 仍非法。
 
 ```python
 async def test_approval_does_not_start_report_automatically(case):
@@ -648,7 +648,7 @@ async def test_approval_does_not_start_report_automatically(case):
     assert case.resumed_from_report_boundary
 ```
 
-- [ ] 运行 recovery/restart、`test_interrupt_resume.py`、`test_execution_service.py`、`test_report_v3_workflow.py`、Agent tool boundary tests。
+- [x] 运行 recovery/restart、`test_interrupt_resume.py`、`test_execution_service.py`、`test_report_v3_workflow.py`、Agent tool boundary tests。
 
 **阶段目标/依赖**：T7；等待、拒绝、Replan、恢复真实可达，不能只在前端展示卡片。
 
@@ -660,13 +660,13 @@ async def test_approval_does_not_start_report_automatically(case):
 
 **Consumes**：T6/T8 API。**Produces**：新旧版本读者视图与服务端驱动的恢复交互。
 
-- [ ] 先写组件/API 测试：needs_review 停止计时；显示保存的阶段和缺口；批准按钮不自动调用 execute；double click 复用幂等键。
-- [ ] 绑定四种恢复动作、费用未知说明和影响章节预览；使用明确用户动作，不用动画/本地计时推进状态。
-- [ ] 再生成预览列出重写、仅重检和复用章节；批准按钮只批准，显式执行按钮携带服务器计划 ID/指纹。映射两个不同范围错误的下一步，所有入口都不能把 Replan 误跳转成全量报告重写。
-- [ ] 兼容 unresolved_references 的缺省空数组，历史无法核实提示与来源跳转一致；既不填当前摘录，也不修改历史正文/标签/确认状态。
-- [ ] 新快照非 claim 内容显示来源/计划/缺口，断言保留四标签与证据跳转；隐藏内部支持 token 和技术字段。
-- [ ] 无 V2 字段时走现有 V1；未知 reader contract 显示“版本暂不支持”且禁确认，不尝试按新结构猜解。
-- [ ] 检查刷新、后退、SSE 断开/恢复、多页面并发决定；失败后再开页面通过只读 API 恢复上下文。
+- [x] 先写组件/API 测试：needs_review 停止计时；显示保存的阶段和缺口；批准按钮不自动调用 execute；double click 复用幂等键。
+- [x] 绑定四种恢复动作、费用未知说明和影响章节预览；使用明确用户动作，不用动画/本地计时推进状态。
+- [x] 再生成预览列出重写、仅重检和复用章节；批准按钮只批准，显式执行按钮携带服务器计划 ID/指纹。映射两个不同范围错误的下一步，所有入口都不能把 Replan 误跳转成全量报告重写。
+- [x] 兼容 unresolved_references 的缺省空数组，历史无法核实提示与来源跳转一致；既不填当前摘录，也不修改历史正文/标签/确认状态。
+- [x] 新快照非 claim 内容显示来源/计划/缺口，断言保留四标签与证据跳转；隐藏内部支持 token 和技术字段。
+- [x] 无 V2 字段时走现有 V1；未知 reader contract 显示“版本暂不支持”且禁确认，不尝试按新结构猜解。
+- [x] 检查刷新、后退、SSE 断开/恢复、多页面并发决定；失败后再开页面通过只读 API 恢复上下文。
 
 ```typescript
 expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
@@ -675,7 +675,7 @@ expect(recoveryApi).toHaveBeenCalledTimes(1)
 expect(executeApi).not.toHaveBeenCalled()
 ```
 
-- [ ] 在 `apps/web` 运行 `npm run test:contracts`、`npm run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism`、`npm run lint`、`npm run build`；隔离数据浏览器验收桌面/移动端等待和恢复。
+- [x] 在 `apps/web` 运行 `npm run test:contracts`、`npm run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism`、`npm run lint`、`npm run build`；隔离数据浏览器验收桌面/移动端等待和恢复。
 
 **阶段目标/依赖**：T8；前端不造 Task 状态、不重试未知费用；旧版本阅读/导出不退化。
 
@@ -685,13 +685,13 @@ expect(executeApi).not.toHaveBeenCalled()
 
 **Consumes**：T1–T9。**Produces**：带新鲜命令/结果的发布记录、兼容矩阵、可回退版本。
 
-- [ ] 影子模式只编译 V2 contract/catalog/preflight，与 v1 输入对照，不产生额外模型调用或快照；输出脱敏差异计数。
-- [ ] 新增 `REPORT_READER_CONTRACT_MODE=legacy|shadow|v2`，初始默认 legacy；只影响**新 operation**，resume 始终按持久 manifest 版本；非法值启动报错。同步 Settings、配置示例和 README，不能建一个未接线开关。
-- [ ] 运行 §8 全部验收矩阵；用真实生产 builders＋fake transport 跑四模板，从 report_writer 到 snapshot、confirm、历史 evidence-index。
-- [ ] 离线通过后，用户另行批准才运行 live：采用代表性中文多仓、证据不足、定向再生成三类，计划/预算明示；若需要额外场景，不自动扩张调用预算。
+- [x] 影子模式只编译 V2 contract/catalog/preflight，与 v1 输入对照，不产生额外模型调用或快照；输出脱敏差异计数。
+- [x] 新增 `REPORT_READER_CONTRACT_MODE=legacy|shadow|v2`，初始默认 legacy；只影响**新 operation**，resume 始终按持久 manifest 版本；非法值启动报错。同步 Settings、配置示例和 README，不能建一个未接线开关。
+- [x] 运行 §8 全部验收矩阵；用真实生产 builders＋fake transport 跑四模板，从 report_writer 到 snapshot、confirm、历史 evidence-index。
+- [x] 离线通过后，用户另行批准才运行 live：采用代表性中文多仓、证据不足、定向再生成三类，计划/预算明示；若需要额外场景，不自动扩张调用预算。
 - [ ] 先让 V2-capable 版本同时读 v1/v2，再开少量新任务 V2；已有 v1/unknown 操作不可自动重试；观察错误码/成本/质量达到验收后改默认。
-- [ ] 文档写入实际行为和测试日期，原调查保留历史身份；移除 v1 写路径必须单独切片，保留历史读路径。
-- [ ] 检查每次提交只包含本任务文件，不带真实 env、业务 DB/索引/运行日志，不触碰用户已有暂存文档。
+- [x] 文档写入实际行为和测试日期，原调查保留历史身份；移除 v1 写路径必须单独切片，保留历史读路径。
+- [x] 检查每次提交只包含本任务文件，不带真实 env、业务 DB/索引/运行日志，不触碰用户已有暂存文档。
 
 **阶段目标/依赖**：所有前置；离线完成与 live 发布分别签收。不能因 V2 不通过悄悄 fallback 到放宽门禁的 v1 强行出报告。
 

@@ -95,6 +95,8 @@ class Settings(BaseSettings):
     model_call_max_retries: int = 2
     report_narrative_concurrency: int = Field(default=3, ge=1, le=8)
     report_outline_max_attempts: int = Field(default=3, ge=1, le=3)
+    # New report operations only. Resume keeps the persisted manifest version.
+    report_reader_contract_mode: Literal["legacy", "shadow", "v2"] = "legacy"
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )

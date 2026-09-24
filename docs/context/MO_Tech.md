@@ -30,7 +30,7 @@ Python requirements 多数未锁版本，历史 FastAPI/LangGraph 小版本不�
 | Execute | `services/execution_service.py`、`workflows/execute_graph.py` | lease、interrupt、checkpoint、replan、幂等 |
 | 仓库摄取 v2 | `services/repo_ingest_service.py`、`storage/repo_ingest_repository.py`、`workflows/nodes/repo_ingest.py` | 快照、分块身份、发布列、分层选择；默认仍是 full 且 inflight 1 |
 | Agent | `services/conversation_service.py`、`agents/`、`services/agent_research_facade.py` | 持久会话/turn/tools/approvals/events；工具只调 service facade |
-| 研究产物/报告 | `services/artifact_*`、`report_v3_*`、`reader_report_*`、`report_generation_*` | typed artifact、验证、质量、版本、付费阶段复用、进度投影 |
+| 研究产物/报告 | `services/artifact_*`、`report_v3_*`、`reader_report_*`、`report_*support*`、`report_recovery_service.py` | typed artifact、支持目录/预检、质量、版本、恢复批准与显式 execute |
 | 前端路由 | `app/router.tsx`、`routePaths.ts`、`layouts/`、`routes/` | 集中路径、薄路由、独立 Agent/Task 边界 |
 | 前端业务 | `features/{agent,tasks,plan,workflow,research-artifacts,evidence,comparison,report,settings,welcome}` | API 真相，不以动画/本地状态推进审批 |
 

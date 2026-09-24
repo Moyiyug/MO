@@ -6,6 +6,8 @@ M0–M16 均已有代码基线，M12 遗留路由/页面工作已并入 M16 完�
 
 本轮完成部署与配置注释、AGENTS/context 对齐，并按测试审计落地弱断言修正与同层重复整合；没有修改业务代码或配置默认值。2026-09-21 离线验证：后端 `1232 passed, 3 deselected`，前端 contract `55 passed`、Vitest `73 files / 474 passed`，lint/build 退出 0；未执行 live lane。详细范围见 [测试审计](../maintenance/2026-09-21-test-suite-audit.md) §8。
 
+2026-09-24 已落地报告支持契约 V2 的默认 `legacy` 切片：预检、冻结证据读取、范围变化回 PlanMode，以及批准与 `/execute` 分离。未跑 live lane。细节见 `MO_Process.md` 同日条目和 `MO_Backend.md` §6.3。
+
 后续小切片（建议顺序，尚未实施，不视为额外授权）：
 
 1. 决定 `DEFAULT_ALLOW_*`、`WEB_SEARCH_RETRIEVER` 等未接线配置的保留/接线方案，同步 API/前端默认值和测试，不能只改注释宣称生效。

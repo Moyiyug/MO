@@ -90,6 +90,7 @@ JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角
 - `VITE_API_BASE_URL` 是**浏览器可访问的 API origin，不带 `/api`、不带尾斜杠**；例如 `http://localhost:8000`。不要填服务器内部地址或密钥。
 - `API_BASE_URL` 不控制 Uvicorn 监听地址，也不配置前端。监听由启动参数决定。
 - `REPORT_NARRATIVE_CONCURRENCY` 默认 3（1–8）；`REPORT_OUTLINE_MAX_ATTEMPTS` 默认 3（1–3）。全局短调用超时 30 秒，长配方通常独立设置 120 秒。
+- `REPORT_READER_CONTRACT_MODE` 默认 `legacy`，只影响新的报告 operation。`shadow` 编译 V2 预检且不额外调用模型；`v2` 才按新的支持契约生成。进行中的 operation 仍按已保存的 manifest 恢复。
 - `DEFAULT_ALLOW_*` 当前只有 Settings 声明，未接入任务创建默认值；实际使用请求中的 `permissions`、后端 `TaskPermissions` 和前端 `DEFAULT_PERMISSIONS`。
 - `WEB_SEARCH_RETRIEVER` 当前未被 adapter 消费；上游直接读取的 `RETRIEVER` 与 `TAVILY_API_KEY` 按需配置。
 - 改 `RUNTIME_DIR` 不会自动重定位数据库、checkpoint 和索引；隔离环境须一起修改各个路径。`./` 路径由 `get_settings()` 相对仓库根解析。
