@@ -1099,6 +1099,18 @@ def narrative_report_fingerprint(
     return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
 
 
+def is_structural_heading(annotation) -> bool:
+    """Title and teaching-example headings do not need an evidence anchor."""
+    return (
+        annotation.kind is NarrativeSentenceKind.TEACHING
+        and annotation.location.field
+        in {
+            NarrativeSentenceField.TITLE,
+            NarrativeSentenceField.TEACHING_EXAMPLE,
+        }
+    )
+
+
 def bind_narrative_draft_fingerprints(
     draft: NarrativeSectionDraft,
 ) -> NarrativeSectionDraft:
@@ -1115,12 +1127,20 @@ def bind_narrative_draft_fingerprints(
     if actual != expected:
         raise ValueError("narrative sentence annotations do not match draft prose")
     sentence_by_location = dict(actual)
+    heading_locations = {
+        annotation.location.model_dump_json()
+        for annotation in draft.sentence_annotations
+        if is_structural_heading(annotation)
+    }
     anchored_locations = {
         anchor.location.model_dump_json()
         for anchor in draft.claim_anchors
         if anchor.location is not None
     }
-    if any(location not in anchored_locations for location, _ in expected):
+    if any(
+        location not in anchored_locations and location not in heading_locations
+        for location, _ in expected
+    ):
         raise ValueError("every narrative sentence requires an evidence anchor")
     bound = draft.model_copy(deep=True)
     for anchor in bound.claim_anchors:
@@ -1644,6 +1664,8 @@ class ReaderReportValidator:
             )
             for annotation in draft.sentence_annotations:
                 location = annotation.location.model_dump_json()
+                if is_structural_heading(annotation):
+                    continue
                 if anchors_by_location[location] == 0:
                     issues.append(
                         _issue(

@@ -1248,6 +1248,110 @@ async def test_generate_accepts_teaching_heading_without_claim_anchor(engine, mo
             ).generate("t-heading")
     assert numeric.call_counts["grounding"] == 0
 
+    class _RunSuccessHeadingStages(FakeStages):
+        async def write_section(self, outline, packet, *, revision=None):
+            self._called(f"section:{packet.section_key}")
+            draft = _draft(packet.section_key)
+            if packet.section_key == "experiment_plan":
+                draft.title = "已经验证成功"
+                draft.teaching_examples = ["已复现成功。"]
+                draft.sentence_annotations = [
+                    NarrativeSentence(
+                        location=NarrativeSentenceLocation(field=NarrativeSentenceField.TITLE),
+                        text="已经验证成功",
+                        kind=NarrativeSentenceKind.TEACHING,
+                    ),
+                    NarrativeSentence(
+                        location=NarrativeSentenceLocation(
+                            field=NarrativeSentenceField.TEACHING_EXAMPLE,
+                            item_index=0,
+                        ),
+                        text="已复现成功。",
+                        kind=NarrativeSentenceKind.TEACHING,
+                    ),
+                ]
+            return draft
+
+    run_success = _RunSuccessHeadingStages()
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id="t-run-success")
+        with pytest.raises(ReaderReportPipelineError, match="ASSERTION_KIND_MISMATCH"):
+            await _pipeline(
+                session,
+                run_success,
+                task_id="t-run-success",
+                operation_key="t-run-success:reader-ready:test",
+            ).generate("t-run-success")
+    assert run_success.call_counts["grounding"] == 0
+
+
+def test_teaching_heading_passes_production_anchor_gates():
+    from mo_api.models.enums import ClaimLabel
+    from mo_api.models.reader_report import (
+        NarrativeClaimAnchor,
+        NarrativeSentence,
+        NarrativeSentenceField,
+        NarrativeSentenceKind,
+        NarrativeSupportRelationship,
+    )
+    from mo_api.services.reader_report_validation import (
+        ReaderReportValidator,
+        bind_narrative_draft_fingerprints,
+        iter_narrative_sentences,
+    )
+    from mo_api.tests.unit.test_reader_report_pipeline import _draft
+
+    draft = _draft("experiment_plan")
+    draft.title = "实验计划"
+    draft.teaching_examples = ["用一个对照说明取舍"]
+    heading_fields = {
+        NarrativeSentenceField.TITLE,
+        NarrativeSentenceField.TEACHING_EXAMPLE,
+    }
+    annotations = []
+    anchors = []
+    for location, text in iter_narrative_sentences(draft):
+        kind = (
+            NarrativeSentenceKind.TEACHING
+            if location.field in heading_fields
+            else NarrativeSentenceKind.CLAIM
+        )
+        annotations.append(NarrativeSentence(location=location, text=text, kind=kind))
+        if location.field not in heading_fields:
+            anchors.append(
+                NarrativeClaimAnchor(
+                    location=location,
+                    claim_id="source-e1",
+                    evidence_ids=["e1"],
+                    label=ClaimLabel.FACT,
+                    relationship=NarrativeSupportRelationship.SUPPORT,
+                )
+            )
+    draft.sentence_annotations = annotations
+    draft.claim_anchors = anchors
+
+    bound = bind_narrative_draft_fingerprints(draft)
+    issues = ReaderReportValidator._validate_sentence_contract(
+        stage_name="drafts",
+        drafts=[bound],
+    )
+    assert issues == []
+    assert not any(anchor.location.field in heading_fields for anchor in bound.claim_anchors)
+
+    factual = bound.model_copy(deep=True)
+    factual.claim_anchors = [
+        anchor
+        for anchor in factual.claim_anchors
+        if anchor.location is None or anchor.location.field is not NarrativeSentenceField.LEAD
+    ]
+    with pytest.raises(ValueError, match="every narrative sentence requires an evidence anchor"):
+        bind_narrative_draft_fingerprints(factual)
+
+    for text in ("已经验证成功。", "已复现成功。"):
+        checked, packet, catalog = _binding_case(text, "structural")
+        codes = {item.code for item in validate_bindings(checked, packet, catalog)}
+        assert "ASSERTION_KIND_MISMATCH" in codes
+
 
 @pytest.mark.asyncio
 async def test_generate_raises_outline_issues_before_section_writes(engine, monkeypatch):

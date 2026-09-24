@@ -256,7 +256,12 @@ def validate_bindings(
         if binding.kind == "structural":
             if binding.support_ids or binding.structural_reason is None:
                 issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
-            if _NUMERIC.search(sentence) or _COMPARISON.search(sentence):
+            if (
+                _NUMERIC.search(sentence)
+                or _COMPARISON.search(sentence)
+                or _COMPLETED.search(sentence)
+                or _REPRODUCED.search(sentence)
+            ):
                 issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
             continue
         if binding.structural_reason is not None or not binding.support_ids:
