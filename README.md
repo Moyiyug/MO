@@ -34,7 +34,7 @@ Set-Location ../..
 
 Linux/macOS 对应使用 `python3 -m venv apps/api/.venv`、`apps/api/.venv/bin/python` 和 `cp`。这些命令会安装依赖；本文档列出部署步骤，不代表项目运行时可以静默安装依赖。
 
-根 `requirements.txt` 转引 `apps/api/requirements.txt`，后者目前包含测试及 paper-qa/gpt-researcher 依赖，并非最小生产依赖集；多数 Python 依赖未锁版本，不能承诺全新环境完全复现历史环境。前端提交了 `package-lock.json`，协作安装使用 `npm ci`。`external/` 是可选参考源码，不需要克隆上游仓库才能启动 MO。
+根 `requirements.txt` 转引 `apps/api/requirements.txt`，后者目前包含测试及 paper-qa/gpt-researcher 依赖，并非最小生产依赖集；多数 Python 依赖未锁版本，不能承诺全新环境完全复现历史环境。任务事件流使用 FastAPI 依赖的 `scope="function"`，因此 FastAPI 需要 `>=0.121.0`；当前环境已满足，不必为这项修复升级。前端提交了 `package-lock.json`，协作安装使用 `npm ci`。`external/` 是可选参考源码，不需要克隆上游仓库才能启动 MO。
 
 ## 2. 配置：先区分启动、演示与真实调研
 

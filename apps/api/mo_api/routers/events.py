@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlmodel import Session
 from sse_starlette.sse import EventSourceResponse
 
@@ -42,14 +43,14 @@ async def _event_stream(
     since: int,
     bus: EventBus,
 ) -> AsyncIterator[dict[str, str]]:
-    history = bus.list_since(task_id, since)
-    last_seq = since
-    for event in history:
-        last_seq = event.seq
-        yield {"event": "node", "data": event.model_dump_json()}
-
     queue = bus.subscribe(task_id)
+    last_seq = since
     try:
+        history = await asyncio.to_thread(bus.list_since, task_id, since)
+        for event in history:
+            if event.seq > last_seq:
+                last_seq = event.seq
+                yield {"event": "node", "data": event.model_dump_json()}
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=30.0)
@@ -63,18 +64,34 @@ async def _event_stream(
         bus.unsubscribe(task_id, queue)
 
 
+def require_stream_task(
+    task_id: str,
+    session: Session = Depends(get_session, scope="function"),
+) -> None:
+    """Check the task before the stream starts, then release the session."""
+    try:
+        task = TaskRepository(session).get(task_id)
+    except PoolTimeout as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "event_service_busy",
+                "message": "任务事件服务暂时繁忙，请稍后重试",
+            },
+            headers={"Retry-After": "2"},
+        ) from exc
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+
+
 @router.get("/{task_id}/events")
 async def stream_events(
     task_id: str,
     request: Request,
     since: int = Query(0, ge=0),
-    session: Session = Depends(get_session),
+    _task_checked: None = Depends(require_stream_task),
     bus: EventBus = Depends(get_bus),
 ) -> EventSourceResponse:
-    task = TaskRepository(session).get(task_id)
-    if task is None:
-        raise HTTPException(status_code=404, detail="task not found")
-
     async def generator() -> AsyncIterator[dict[str, str]]:
         async for item in _event_stream(task_id, since, bus):
             if await request.is_disconnected():
