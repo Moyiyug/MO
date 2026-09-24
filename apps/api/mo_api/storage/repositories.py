@@ -656,9 +656,12 @@ class PendingInterruptRepository:
                 PendingInterruptTable.idempotency_key == idempotency_key
             )
         ).first()
-        if existing is not None:
-            return _row_to_pending_interrupt(existing)
         if old.status != InterruptStatus.RESUME_PENDING.value:
+            if (
+                existing is not None
+                and old.status == InterruptStatus.RESOLVED.value
+            ):
+                return _row_to_pending_interrupt(existing)
             raise PendingInterruptConflict(
                 f"interrupt {old_id} is not a resumed approval"
             )
@@ -688,6 +691,10 @@ class PendingInterruptRepository:
                 raise PendingInterruptConflict(
                     f"interrupt {old_id} changed before handoff"
                 )
+            if existing is not None:
+                self.session.commit()
+                self.session.refresh(existing)
+                return _row_to_pending_interrupt(existing)
             row = PendingInterruptTable(
                 id=uuid.uuid4().hex,
                 task_id=task_id,

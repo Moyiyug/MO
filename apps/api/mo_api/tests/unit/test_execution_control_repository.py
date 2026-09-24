@@ -185,6 +185,73 @@ def test_handoff_replaces_resume_pending_without_two_active_rows(engine) -> None
         assert previous.status is InterruptStatus.RESOLVED
 
 
+def test_handoff_rejects_a_resolved_row_without_creating_another(engine) -> None:
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        old = repo.request(
+            task_id="task-closed",
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="MODEL_RESPONSE_INVALID",
+            required_action="wait",
+            risk="medium",
+            idempotency_key="task-closed:old",
+            status=InterruptStatus.RESUME_PENDING,
+        )
+        repo.resolve("task-closed", old.idempotency_key)
+        with pytest.raises(PendingInterruptConflict):
+            repo.handoff_resumed(
+                old_id=old.id,
+                task_id="task-closed",
+                node="repo_ingest",
+                kind=InterruptKind.STEP_APPROVAL,
+                reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
+                required_action="wait",
+                risk="medium",
+                idempotency_key="task-closed:new",
+            )
+    with Session(engine) as session:
+        assert PendingInterruptRepository(session).get_active("task-closed") is None
+
+
+def test_handoff_commit_failure_keeps_the_old_approval(engine) -> None:
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        old = repo.request(
+            task_id="task-rollback",
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="MODEL_RESPONSE_INVALID",
+            required_action="wait",
+            risk="medium",
+            idempotency_key="task-rollback:old",
+            status=InterruptStatus.RESUME_PENDING,
+        )
+
+        def fail_commit() -> None:
+            raise RuntimeError("commit failed")
+
+        session.commit = fail_commit  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="commit failed"):
+            repo.handoff_resumed(
+                old_id=old.id,
+                task_id="task-rollback",
+                node="repo_ingest",
+                kind=InterruptKind.STEP_APPROVAL,
+                reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
+                required_action="wait",
+                risk="medium",
+                idempotency_key="task-rollback:new",
+            )
+        session.rollback()
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        active = repo.get_active("task-rollback")
+        assert active is not None
+        assert active.idempotency_key == "task-rollback:old"
+        assert active.status is InterruptStatus.RESUME_PENDING
+
+
 def test_step_approval_decision_has_single_winner(engine) -> None:
     with Session(engine) as session:
         session.add(

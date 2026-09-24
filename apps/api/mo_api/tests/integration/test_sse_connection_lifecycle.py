@@ -17,7 +17,7 @@ from mo_api.models.events import NodeEvent
 from mo_api.routers import events
 from mo_api.services.event_bus import EventBus
 from mo_api.storage.db import get_session
-from mo_api.storage.repositories import TaskRepository
+from mo_api.storage.repositories import PendingInterruptRepository, TaskRepository
 from mo_api.storage.tables import TaskTable
 
 
@@ -98,6 +98,11 @@ def _app(tmp_path: Path, bus: EventBus):
     def read_task(task_id: str, session: Session = Depends(get_session)):
         task = TaskRepository(session).get(task_id)
         return {"id": None if task is None else task.task_id}
+
+    @app.get("/api/tasks/{task_id}/approval")
+    def read_approval(task_id: str, session: Session = Depends(get_session)):
+        pending = PendingInterruptRepository(session).get_active(task_id)
+        return {"status": None if pending is None else pending.status.value}
 
     app.include_router(events.router)
     app.dependency_overrides[get_session] = sessions
@@ -197,20 +202,21 @@ async def test_real_bus_keeps_health_responsive_while_streams_stay_open(tmp_path
     bus = EventBus()
     app, engine = _app(tmp_path, bus)
     monkeypatch.setattr("mo_api.services.event_bus.get_engine", lambda: engine)
-    streams = [await _open(app) for _ in range(5)]
+    streams = [await _open(app) for _ in range(20)]
 
     async def slow_work() -> None:
         await asyncio.to_thread(time.sleep, 30)
 
     worker = asyncio.create_task(slow_work())
     samples: list[float] = []
-    for _ in range(8):
-        started = time.perf_counter()
-        health = await _open(app, "/health")
-        samples.append((time.perf_counter() - started) * 1000)
-        assert health.status == 200
-        await health.close()
-        await asyncio.sleep(3)
+    for path in ("/health", "/api/tasks/probe", "/api/tasks/probe/approval"):
+        for _ in range(8):
+            started = time.perf_counter()
+            response = await _open(app, path)
+            samples.append((time.perf_counter() - started) * 1000)
+            assert response.status == 200
+            await asyncio.wait_for(response.task, 1)
+    assert len(samples) == 24
     await worker
     ordered = sorted(samples)
     p95 = ordered[max(int(len(ordered) * 0.95) - 1, 0)]
@@ -234,4 +240,68 @@ async def test_real_bus_keeps_health_responsive_while_streams_stay_open(tmp_path
     for item in streams:
         await item.close()
     assert engine.pool.checkedout() == 0
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_stream_releases_its_subscription(tmp_path):
+    bus = EventBus()
+    app, engine = _app(tmp_path, bus)
+    stream = await _open(app)
+    stream.task.cancel()
+    await asyncio.gather(stream.task, return_exceptions=True)
+    assert sum(len(queues) for queues in bus._subscribers.values()) == 0
+    assert engine.pool.checkedout() == 0
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_history_failure_unsubscribes(monkeypatch, tmp_path):
+    bus = EventBus()
+    _app(tmp_path, bus)
+
+    def fail_history(task_id: str, since_seq: int) -> list[NodeEvent]:
+        raise RuntimeError("history failed")
+
+    monkeypatch.setattr(bus, "list_since", fail_history)
+    with pytest.raises(RuntimeError, match="history failed"):
+        async for _item in events._event_stream("probe", 0, bus):
+            pass
+    assert sum(len(queues) for queues in bus._subscribers.values()) == 0
+
+
+@pytest.mark.asyncio
+async def test_replay_and_live_events_stay_monotonic(monkeypatch, tmp_path):
+    bus = EventBus()
+    _app_unused, engine = _app(tmp_path, bus)
+    del _app_unused
+    monkeypatch.setattr("mo_api.services.event_bus.get_engine", lambda: engine)
+    first = NodeEvent(
+        task_id="probe",
+        seq=0,
+        node="repo_ingest",
+        status=NodeStatus.COMPLETED,
+        evidence_ids=[],
+        logs=["first repository published"],
+        created_at=datetime(2026, 9, 24, tzinfo=timezone.utc),
+    )
+    await bus.publish(first)
+
+    stream = events._event_stream("probe", 0, bus)
+    seqs: list[int] = []
+    try:
+        while len(seqs) < 1:
+            item = await anext(stream)
+            if item["event"] == "node":
+                seqs.append(int(item["data"].split('"seq":')[1].split(",")[0]))
+        second = first.model_copy(update={"logs": ["second repository waiting"]})
+        await bus.publish(second)
+        while len(seqs) < 2:
+            item = await anext(stream)
+            if item["event"] == "node":
+                seqs.append(int(item["data"].split('"seq":')[1].split(",")[0]))
+    finally:
+        await stream.aclose()
+    assert seqs == [1, 2]
+    assert sum(len(queues) for queues in bus._subscribers.values()) == 0
     engine.dispose()

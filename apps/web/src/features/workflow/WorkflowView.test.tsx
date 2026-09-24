@@ -343,11 +343,13 @@ describe('WorkflowView', () => {
     )
     await waitFor(() => expect(subscriptions).toBe(1))
 
-    view.rerender(
-      <MemoryRouter>
-        <WorkflowView taskId={task.task_id} />
-      </MemoryRouter>,
-    )
+    for (let renderCount = 0; renderCount < 100; renderCount += 1) {
+      view.rerender(
+        <MemoryRouter>
+          <WorkflowView taskId={task.task_id} />
+        </MemoryRouter>,
+      )
+    }
     act(() => eventHandler?.(waitingEvent))
     act(() => eventHandler?.({ ...waitingEvent, seq: 4, status: 'running' }))
     act(() => eventHandler?.({ ...waitingEvent, seq: 4, status: 'failed' }))
@@ -371,22 +373,21 @@ describe('WorkflowView', () => {
     })
     expect(closes).toHaveLength(1)
 
-    act(() => failStream?.())
-    expect(vi.getTimerCount()).toBe(1)
-    await act(async () => {
-      vi.advanceTimersByTime(1999)
-    })
-    expect(closes).toHaveLength(1)
-    await act(async () => {
-      vi.advanceTimersByTime(1)
-    })
-    expect(closes).toHaveLength(2)
-
-    act(() => failStream?.())
-    await act(async () => {
-      vi.advanceTimersByTime(4000)
-    })
-    expect(closes).toHaveLength(3)
+    const delays = [2000, 4000, 8000, 16000, 30000, 30000]
+    let openStreams = 1
+    for (const delay of delays) {
+      act(() => failStream?.())
+      expect(vi.getTimerCount()).toBe(1)
+      await act(async () => {
+        vi.advanceTimersByTime(delay - 1)
+      })
+      expect(closes).toHaveLength(openStreams)
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+      })
+      openStreams += 1
+      expect(closes).toHaveLength(openStreams)
+    }
 
     view.unmount()
     const stopped = closes.length
@@ -395,5 +396,31 @@ describe('WorkflowView', () => {
     })
     expect(closes).toHaveLength(stopped)
     vi.useRealTimers()
+  })
+
+  it('closes the previous event stream when the task changes', async () => {
+    const closes: Array<ReturnType<typeof vi.fn>> = []
+    vi.mocked(subscribeEvents).mockImplementation(() => {
+      const close = vi.fn()
+      closes.push(close)
+      return close
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const view = render(
+      <MemoryRouter>
+        <WorkflowView taskId="task-1" />
+      </MemoryRouter>,
+      { wrapper: wrapper(queryClient) },
+    )
+    await waitFor(() => expect(closes).toHaveLength(1))
+    view.rerender(
+      <MemoryRouter>
+        <WorkflowView taskId="task-2" />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(closes).toHaveLength(2))
+    expect(closes[0]).toHaveBeenCalled()
   })
 })

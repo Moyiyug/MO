@@ -219,7 +219,7 @@ _task_checked: None = Depends(require_stream_task)
 - [x] 启动恢复和显式恢复在发送 `Command(resume={"approved": True})` 前共用身份校验。检查点存在不同的新 interrupt 时交接并等待，不自动 resume；旧批准仍对应同一 interrupt 时沿用原恢复行为。无新 interrupt 的已推进/已完成路径保持原有处理，不把所有恢复都改成重新审批。
 - [x] 历史身份无法判定时停止自动执行并给出安全的人工恢复提示；不猜测授权。读取检查点的 await 不放在持有查询连接的 Session 内；先读 DTO 关闭 Session，再读检查点，再以短事务更新。
 - [x] 验证故障窗口：新 interrupt 已进 checkpoint、业务更新尚未开始；旧/新审批事务中断；事务提交后 WAITING_USER 事件未发。重启后均得到同一个待批准的新审批，且不会重做第一仓库的 clone/index/card/publish。
-- [x] 通过上述测试后，才在受控恢复演练中使用本次形状的数据库副本。真实任务启动前备份业务库、checkpoint 及必要索引；SQLite 使用一致性备份方式，不能只复制活跃 `.db` 而忽略 WAL。真实恢复是否触发后续联网/模型调用仍遵循原审批。
+- [x] 通过上述测试后，才在受控恢复演练中使用本次形状的数据库副本。真实任务启动前备份业务库、checkpoint 及必要索引；SQLite 使用一致性备份方式，不能只复制活跃 `.db` 而忽略 WAL。真实恢复是否触发后续联网/模型调用仍遵循原审批。2026-09-24 已用 SQLite backup 把 `runtime/mo.db` 和 `runtime/mo_execute_checkpoints.db` 复制到 `output/recovery-backup-20260924/`。没有在副本或正式库上启动恢复，因此没有触发联网或模型调用。
 
 **本次预期恢复终点：**第二仓库显示 `INDEX_EXPANSION_APPROVAL_REQUIRED` 并等待用户批准；第一仓库成品保留。此状态就是正确恢复，不要求为了验证修复而立即完成全部五个真实仓库。
 

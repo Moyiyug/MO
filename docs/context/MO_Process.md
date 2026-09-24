@@ -10,7 +10,7 @@
 - 任务 SSE 的存在性检查改为 function scope，开流前释放 Session。连接池耗尽时返回 503 `event_service_busy`，公开响应不包含连接池原文。事件历史先订阅再读取，持久化写入放到线程里，保持先落库再通知。
 - 工作流订阅不再依赖整个 TanStack Query 对象。错误重试为 2、4、8、16、30 秒，卸载后不再重连。
 - 检查点里的新步骤中断如果和活动的 `resume_pending` 不是同一次审批，会在一个事务里关闭旧记录并插入新的 `waiting_user`，不自动带着旧批准继续。同一身份仍按原恢复路径处理。
-- 验证：`test_sse_connection_lifecycle.py` 通过，其中健康检查在 30 秒后台等待期间采样 8 次，p95 小于 500 毫秒、最大值小于 2 秒。`test_sse_events.py`、`test_execution_service.py`、`test_execution_control_repository.py`、`test_event_repository.py` 一起退出码 0。前端 `WorkflowView.test.tsx` 7 项通过，contracts 55 项通过，lint 与 build 退出码 0。没有跑 live lane，没有重跑真实仓库任务。
+- 验证：`test_sse_connection_lifecycle.py` 覆盖 20 条空闲流、100 次开关、503、异常断开、历史失败取消订阅，以及 20 条流开启时对健康检查、任务详情、审批状态各采样 8 次（共 24 次，30 秒假延迟期间 p95 小于 500 毫秒、最大值小于 2 秒）。执行服务与 SSE 集成测试退出码 0。前端 `WorkflowView.test.tsx` 8 项通过，含 100 次重渲染、2/4/8/16/30 秒退避和切换任务。没有跑 live lane，没有在正式库上恢复真实任务。一致备份在 `output/recovery-backup-20260924/`。
 - 历史判断「async 函数里的同步 SQLite 影响可忽略」不适用于长连接占住连接池的情况。这次故障是 QueuePool 5 + 10、30 秒超时，不是仓库 embedding 把 API 算死。
 
 ## 2026-09-24 真实任务页面失联根因复核（仅调查与计划）

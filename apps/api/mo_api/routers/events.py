@@ -93,10 +93,14 @@ async def stream_events(
     bus: EventBus = Depends(get_bus),
 ) -> EventSourceResponse:
     async def generator() -> AsyncIterator[dict[str, str]]:
-        async for item in _event_stream(task_id, since, bus):
-            if await request.is_disconnected():
-                break
-            yield item
+        stream = _event_stream(task_id, since, bus)
+        try:
+            async for item in stream:
+                if await request.is_disconnected():
+                    break
+                yield item
+        finally:
+            await stream.aclose()
 
     return EventSourceResponse(generator())
 
