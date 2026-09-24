@@ -8,7 +8,7 @@
 ## 当前快照（2026-09-24）
 
 - 报告支持契约 V2 在分支 `feat/report-support-contract-v2`。新 operation 默认 `legacy`，恢复沿用 operation 上已写入的模式。标题和教学示例上的 `TEACHING` 句按结构标题处理，不要求证据锚点。`generate` 与确认共用支持解析器，v2 快照保存 `support_manifest`。范围变化返回 `RESEARCH_REPLAN_REQUIRED`。`report_writer` 打开 `REPORT_RECOVERY`，启动对账只在有 start intent 时续跑。风格再生成保持未改章节原文；比较主张重查方法比较、结论和决策路径。未知付费结果不自动重发。恢复等待冻结用时，界面不显示后台继续。生产句子按 `claim_anchors` 连到 packet 的 `support_id`；V2 锚点目录来自 `selected_support_entries`，grounding 使用同一写作包。
-- 2026-09-24 句子连接修正提交后，从仓库根目录再跑完整离线套件两次，各 `1603 passed, 3 deselected`、退出码 0（`-m "not live_model"`，各自新的 `--basetemp`，HEAD `232b308`）。其中 `test_generate_blocks_completed_proposal_joined_from_claim_anchor` 通过。V2 大纲的 `TEACHING_SYNONYM` 在 `generate()` 写出章节之前抛出。日志含这些观察：结构性非法时 outline 调用为 0；研究范围变化返回 `RESEARCH_REPLAN_REQUIRED` 并回到 PlanMode；旧版回退确认被拒绝；同一证据 ID 的新正文不会当作冻结历史正文；批准后停在 `PLAN_APPROVED`，显式执行前模型调用为 0。同一棵树上前端 contracts `55` fail `0`，Vitest `75` files / `486` passed，lint 与 build 退出码 0。这轮 `1603` 早于标题结构句修正；修正后的 `test_generate_accepts_teaching_heading_without_claim_anchor` 通过。随后按批准只打了 1 次 `ops.ping`（`deepseek-flash`，32 token，成功，约 7.4 秒），没有改默认，也没有跑整篇读者报告。调查笔记保持历史身份。
+- 2026-09-24 标题结构句修正提交 `95d85f1` 之后，从仓库根目录再跑完整离线套件两次，各 `1604 passed, 3 deselected`、退出码 0（`-m "not live_model"`，各自新的 `--basetemp`）。其中 `test_generate_accepts_teaching_heading_without_claim_anchor` 通过。V2 大纲的 `TEACHING_SYNONYM` 在 `generate()` 写出章节之前抛出。日志含这些观察：结构性非法时 outline 调用为 0；研究范围变化返回 `RESEARCH_REPLAN_REQUIRED` 并回到 PlanMode；旧版回退确认被拒绝；同一证据 ID 的新正文不会当作冻结历史正文；批准后停在 `PLAN_APPROVED`，显式执行前模型调用为 0。同一阶段前端 contracts `55` fail `0`，Vitest `75` files / `486` passed，lint 与 build 退出码 0。按批准只打了 1 次 `ops.ping`（`deepseek-flash`，32 token，成功），没有改默认，也没有跑整篇读者报告。调查笔记保持历史身份。
 
 ## 当前快照（2026-09-21）
 
