@@ -632,10 +632,6 @@ def test_research_question_remains_distinct_from_execution_limit() -> None:
     assert "RESEARCH_SCOPE_UNRESOLVED" not in preflight.issue_codes
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-RESEARCH-REQUIREMENT: a 120-minute limit still satisfies problem framing",
-)
 def test_execution_limit_does_not_satisfy_problem_framing() -> None:
     spec = _load("chapter_coverage.json")
     text = spec["execution_limit_only"]
@@ -666,10 +662,6 @@ def test_execution_limit_does_not_satisfy_problem_framing() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-PARTIAL-REPO-SET: one-repo support still satisfies method comparison",
-)
 def test_partial_repo_set_does_not_satisfy_method_comparison() -> None:
     spec = _load("chapter_coverage.json")
     contract = _contract(

@@ -228,6 +228,66 @@ def test_same_claim_id_different_content_is_rejected(engine):
     assert caught.value.code == "CLAIM_ID_COLLISION"
 
 
+def test_unique_alias_resolves_and_ambiguous_alias_is_rejected():
+    from mo_api.services.report_support_policy import SupportUseError, canonical_support_id
+
+    draft, packet, catalog = _binding_case("下一步实验设计。", "proposal")
+    entry = catalog.entries[0].model_copy(update={"claim_id": "alias-unique"})
+    catalog = catalog.model_copy(update={"entries": (entry,)})
+    assert canonical_support_id(catalog, "alias-unique") == entry.support_id
+    twin = entry.model_copy(update={"support_id": "support-2"})
+    collided = catalog.model_copy(update={"entries": (entry, twin)})
+    with pytest.raises(SupportUseError) as caught:
+        canonical_support_id(collided, "alias-unique")
+    assert caught.value.code == "CLAIM_ID_COLLISION"
+    changed = packet.model_copy(
+        update={
+            "selected_support_entries": (
+                entry.model_copy(
+                    update={
+                        "origin": entry.origin.model_copy(
+                            update={"value_hash": "sha256:" + "9" * 64}
+                        )
+                    }
+                ),
+            )
+        }
+    )
+    from mo_api.services.report_support_policy import resolve_packet_support
+
+    with pytest.raises(SupportUseError) as hashed:
+        resolve_packet_support(catalog, changed, entry.support_id, "planned_action")
+    assert hashed.value.code == "EVIDENCE_REFERENCE_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_missing_v2_packet_blocks_before_outline(engine, monkeypatch):
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.services.report_support_policy import SupportUseError
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "v2",
+    )
+
+    def _missing_packet(*_args, **_kwargs):
+        raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "packet missing")
+
+    monkeypatch.setattr(
+        "mo_api.services.report_chapter_support.build_section_packet",
+        _missing_packet,
+    )
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError) as caught:
+            await pipeline.generate("t1")
+    assert caught.value.failure_code == "V2_PACKET_MISSING"
+    assert stages.call_counts["outline"] == 0
+    assert all(not key.startswith("section:") or value == 0 for key, value in stages.call_counts.items())
+
+
 @pytest.mark.asyncio
 async def test_zero_outline_calls_on_structural_invalidity(engine, monkeypatch):
     monkeypatch.setattr(

@@ -1514,8 +1514,7 @@ class ReaderReadyReportPipeline:
         """Outline, packets, and later reviews share resolve_support."""
         if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
             return
-        from .report_chapter_support import build_section_packet, finalize_support_outline
-        from .report_support_policy import SupportUseError, resolve_support
+        from .report_chapter_support import finalize_support_outline
 
         self.support_outline_issues = finalize_support_outline(
             outline,
@@ -1532,24 +1531,7 @@ class ReaderReadyReportPipeline:
                 blocking_outline[0],
                 failure_code=blocking_outline[0],
             )
-        packets: dict[str, object] = {}
-        for chapter in self.support_preflight.chapters:
-            try:
-                packet = build_section_packet(
-                    self.support_contract,
-                    self.support_catalog,
-                    chapter,
-                    list(self.context.evidence_items),
-                )
-                for entry in packet.selected_support_entries:
-                    use = entry.allowed_uses[0] if entry.allowed_uses else "gap_notice"
-                    resolve_support(self.support_catalog, entry.support_id, use)
-            except SupportUseError as exc:
-                if self.reader_mode == "v2":
-                    raise ReaderReportPipelineError(exc.code) from exc
-                continue
-            packets[chapter.section_key] = packet
-        self.v2_packets = packets
+        self._ensure_v2_packets()
 
     def _recheck_resolved_support(self) -> None:
         if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
@@ -1565,11 +1547,53 @@ class ReaderReadyReportPipeline:
                     if self.reader_mode == "v2":
                         raise ReaderReportPipelineError(exc.code) from exc
 
+    def _ensure_v2_packets(self) -> None:
+        """Build V2 packets before any outline or section model call."""
+        if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
+            return
+        if self.support_preflight is None or self.v2_packets:
+            return
+        from .report_chapter_support import build_section_packet
+        from .report_support_policy import SupportUseError, resolve_support
+
+        packets: dict[str, object] = {}
+        for chapter in self.support_preflight.chapters:
+            try:
+                packet = build_section_packet(
+                    self.support_contract,
+                    self.support_catalog,
+                    chapter,
+                    list(self.context.evidence_items),
+                )
+                for entry in packet.selected_support_entries:
+                    use = entry.allowed_uses[0] if entry.allowed_uses else "gap_notice"
+                    resolve_support(self.support_catalog, entry.support_id, use)
+            except SupportUseError as exc:
+                if self.reader_mode == "v2":
+                    raise ReaderReportPipelineError(
+                        "V2 packet is missing",
+                        failure_code="V2_PACKET_MISSING",
+                    ) from exc
+                continue
+            packets[chapter.section_key] = packet
+        self.v2_packets = packets
+        if self.reader_mode == "v2" and set(self.v2_packets) != set(CANONICAL_SECTION_KEYS):
+            raise ReaderReportPipelineError(
+                "V2 packet is missing",
+                failure_code="V2_PACKET_MISSING",
+            )
+
     def _packets_for_writing(self, packets):
         """V2 section writes use the shared packet, not the owner-type filter."""
-        if self.reader_mode != "v2" or not self.v2_packets:
+        if self.reader_mode != "v2":
             return packets
-        return {key: self.v2_packets.get(key, packets[key]) for key in packets}
+        missing = [key for key in packets if key not in self.v2_packets]
+        if missing or not self.v2_packets:
+            raise ReaderReportPipelineError(
+                "V2 packet is missing",
+                failure_code="V2_PACKET_MISSING",
+            )
+        return {key: self.v2_packets[key] for key in packets}
 
     def _reject_model_sentences(self, drafts, packets=None) -> None:
         if self.reader_mode != "v2" or self.support_catalog is None:
@@ -1808,6 +1832,7 @@ class ReaderReadyReportPipeline:
                     f"reader support preflight {preflight.disposition}",
                     failure_code="SUPPORT_PLAN_INVALID",
                 )
+            self._ensure_v2_packets()
         if self.reader_mode == "v2":
             self.outline_finalizer.allow_multi_object = True
         outline = await self._outline()

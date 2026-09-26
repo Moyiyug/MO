@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ..models.evidence import EvidenceItem
 from ..models.report_support import (
     ChapterRequirement,
@@ -60,6 +62,34 @@ _TEMPLATE_EMPHASIS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+_EXECUTION_LIMIT_RE = re.compile(
+    r"\b\d+\s*(?:minutes?|hours?|分钟|小时)\b|needs approval|需审批",
+    re.IGNORECASE,
+)
+
+
+def _execution_limit_cannot_frame(contract: ResearchContract, catalog: SupportCatalog) -> bool:
+    """A time limit is scope, not a research question."""
+    if not catalog.entries:
+        return False
+    goal = contract.goal.casefold().strip()
+    if any(goal and goal in entry.text.casefold() for entry in catalog.entries):
+        return False
+    return all(_EXECUTION_LIMIT_RE.search(entry.text) for entry in catalog.entries)
+
+
+def _method_axis_incomplete(contract: ResearchContract, catalog: SupportCatalog) -> bool:
+    names = []
+    for item in contract.approved_objects:
+        name = item.rstrip("/").rsplit("/", 1)[-1].casefold()
+        if name:
+            names.append(name)
+    if len(names) < 2:
+        return False
+    compared = " ".join(entry.text.casefold() for entry in catalog.entries)
+    return any(name not in compared for name in names)
+
+
 _CEILING_RANK = {
     ReportConclusionStatus.SUPPORTED: 2,
     ReportConclusionStatus.CONDITIONAL: 1,
@@ -110,6 +140,10 @@ def compile_chapter_support(
             and not entry.evidence_refs
         ):
             issue_codes.append("EVIDENCE_REFERENCE_INVALID")
+    if _execution_limit_cannot_frame(contract, catalog):
+        issue_codes.append("RESEARCH_QUESTION_UNSATISFIED")
+    if _method_axis_incomplete(contract, catalog):
+        issue_codes.append("APPROVED_OBJECT_COVERAGE_GAP")
     chapters = tuple(
         _chapter(contract, catalog, section_key) for section_key in CANONICAL_SECTION_KEYS
     )

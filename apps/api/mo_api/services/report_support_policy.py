@@ -27,10 +27,52 @@ class SupportUseError(Exception):
         self.code = code
 
 
+def canonical_support_id(catalog: SupportCatalog, token: str) -> str:
+    """Map a support id or a unique claim alias to one catalog id."""
+    return _unique_support_id(catalog.entries, token)
+
+
+def resolve_packet_support(
+    catalog: SupportCatalog,
+    packet: SectionEvidencePacketV2,
+    support_id: str,
+    use: str,
+) -> SupportEntry:
+    """Resolve one support inside this task, packet, and content hash."""
+    if packet.task_id != catalog.task_id:
+        raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "support is outside this task")
+    entry = resolve_support(catalog, support_id, use)
+    selected = next(
+        (item for item in packet.selected_support_entries if item.support_id == entry.support_id),
+        None,
+    )
+    if selected is None:
+        raise SupportUseError("EDITOR_UNAPPROVED_CLAIM", "support is outside this chapter packet")
+    if (
+        selected.origin.value_hash != entry.origin.value_hash
+        or selected.text != entry.text
+    ):
+        raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "support content hash changed")
+    return entry
+
+
+def _unique_support_id(entries, token: str) -> str:
+    exact = [item.support_id for item in entries if item.support_id == token]
+    if len(exact) > 1:
+        raise SupportUseError("CLAIM_ID_COLLISION", "support id is ambiguous")
+    if len(exact) == 1:
+        return exact[0]
+    aliased = [item.support_id for item in entries if item.claim_id == token]
+    if len(aliased) > 1:
+        raise SupportUseError("CLAIM_ID_COLLISION", "support alias is ambiguous")
+    if len(aliased) == 1:
+        return aliased[0]
+    raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "support id is unknown")
+
+
 def resolve_support(catalog: SupportCatalog, support_id: str, use: str) -> SupportEntry:
-    entry = next((item for item in catalog.entries if item.support_id == support_id), None)
-    if entry is None:
-        raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "support id is unknown")
+    canonical = canonical_support_id(catalog, support_id)
+    entry = next(item for item in catalog.entries if item.support_id == canonical)
     if use not in entry.allowed_uses:
         raise SupportUseError(
             "ASSERTION_KIND_MISMATCH",
@@ -162,10 +204,13 @@ def _anchor_for_annotation(draft, annotation):
 
 
 def _support_id_for_claim(packet, claim_id: str) -> str | None:
-    for entry in getattr(packet, "selected_support_entries", ()) or ():
-        if entry.claim_id == claim_id or entry.support_id == claim_id:
-            return entry.support_id
-    return None
+    try:
+        return _unique_support_id(
+            tuple(getattr(packet, "selected_support_entries", ()) or ()),
+            claim_id,
+        )
+    except SupportUseError:
+        return None
 
 
 def review_model_sentences(catalog: SupportCatalog, packets, drafts) -> list[ValidationIssue]:
@@ -278,16 +323,23 @@ def validate_bindings(
         packet_evidence = {item.id for item in packet.evidence}
         cited_evidence: set[str] = set()
         for support_id in binding.support_ids:
-            if support_id not in allowed:
+            try:
+                canonical = canonical_support_id(catalog, support_id)
+            except SupportUseError as exc:
+                issues.append(_issue(exc.code, draft.section_key))
+                continue
+            if canonical not in allowed:
                 code = (
                     "EDITOR_UNAPPROVED_CLAIM"
-                    if any(item.support_id == support_id for item in catalog.entries)
+                    if any(item.support_id == canonical for item in catalog.entries)
                     else "EVIDENCE_REFERENCE_INVALID"
                 )
                 issues.append(_issue(code, draft.section_key))
                 continue
             try:
-                entry = resolve_support(catalog, support_id, _use_for_kind(binding.kind))
+                entry = resolve_packet_support(
+                    catalog, packet, canonical, _use_for_kind(binding.kind)
+                )
             except SupportUseError as exc:
                 issues.append(_issue(exc.code, draft.section_key))
                 continue

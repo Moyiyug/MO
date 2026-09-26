@@ -137,7 +137,7 @@
       "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
       "module": "report-chapter-support",
       "confidence": "high",
-      "status": "open",
+      "status": "verified",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-5.2"],
       "fixture_case_ids": ["research-question-present", "execution-limit-only"],
@@ -181,13 +181,15 @@
       "issue_id": "SMOKE-V2-PACKET-FALLBACK",
       "module": "reader-report-pipeline",
       "confidence": "high",
-      "status": "open",
+      "status": "verified",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-1"],
       "fixture_case_ids": [],
-      "test_node_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_support_v2.py::test_missing_v2_packet_blocks_before_outline"
+      ],
       "owner_task": "T1",
-      "last_verification_ref": "code inspection 07b8542 _packets_for_writing"
+      "last_verification_ref": "T1 focused pytest and three-mode gate"
     }
   ]
 }

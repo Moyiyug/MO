@@ -141,9 +141,9 @@
       "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
       "fixture": "chapter_coverage.json",
       "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
-      "expected": "fail",
+      "expected": "pass",
       "reader_modes": ["v2"],
-      "status": "active_failure",
+      "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_execution_limit_does_not_satisfy_problem_framing"
     },
     {
@@ -151,9 +151,9 @@
       "issue_id": "SMOKE-PARTIAL-REPO-SET",
       "fixture": "chapter_coverage.json",
       "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
-      "expected": "fail",
+      "expected": "pass",
       "reader_modes": ["v2"],
-      "status": "active_failure",
+      "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_set_does_not_satisfy_method_comparison"
     },
     {

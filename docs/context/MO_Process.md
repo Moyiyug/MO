@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-09-26 T1 支持身份与可写性预检
+
+- `canonical_support_id` 接受规范 id 和唯一 claim 别名，重复别名返回 `CLAIM_ID_COLLISION`。packet 解析同时核对任务和内容哈希。`v2` 在调用大纲前建包，缺包时 `failure_code=V2_PACKET_MISSING`，outline 与 section 调用为 0，不回落 V1 packet。执行时限单独出现时记 `RESEARCH_QUESTION_UNSATISFIED`；批准对象没有全部进入比较支持时记 `APPROVED_OBJECT_COVERAGE_GAP`。默认仍是 legacy，shadow 保留。
+- 聚焦：回放、`test_report_support_contract.py`、`test_report_support_preflight.py`、`test_report_support_v2.py`、`test_reader_report_validation.py`、`test_report_sentence_bindings_v2.py` 退出码 0。原先两条预检 xfail 已通过。数值、中文改写、旧稿阻断和三仓跳过比较仍是 strict xfail。
+- 三态全量：legacy 与 shadow 退出码 0，1643 条，非跳过 1638，跳过 5。v2 第一次全量有 1 条 `test_comparison_builder_via_execute` 失败（任务 FAILED），单独重跑和随后整套重跑都是退出码 0，同样 1638 passed / 5 xfailed / 3 deselected，1158.34 秒。跳过的 5 条是仍未修的 strict xfail。
+- 映射 F-009/F-018/F-019，R-002/R-003。没有改默认值，没有 push。
+
 ## 2026-09-26 T0 烟测失败回放基线
 
 - 工作树 `D:\MyProject\MO-worktrees\smoke-framework-remediation`，分支 `feat/smoke-framework-remediation`，起点 `07b8542`。主检出未改。映射 F-009/F-019/F-020、R-003。

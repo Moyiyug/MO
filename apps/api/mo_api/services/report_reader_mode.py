@@ -1,4 +1,4 @@
-"""Reader-contract switch. New operations default to legacy."""
+"""Reader-contract switch. A new operation stores the effective setting; resume keeps that binding."""
 
 from __future__ import annotations
 
