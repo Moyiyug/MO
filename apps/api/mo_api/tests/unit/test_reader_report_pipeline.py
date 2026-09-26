@@ -75,6 +75,17 @@ from mo_api.storage.tables import (
 )
 
 
+@pytest.fixture(autouse=True)
+def legacy_orchestration_reader_mode(monkeypatch):
+    """FakeStages counts in this module are the legacy orchestration path."""
+    from mo_api.config import get_settings
+
+    monkeypatch.setenv("REPORT_READER_CONTRACT_MODE", "legacy")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 NOW = datetime.now(timezone.utc)
 
 

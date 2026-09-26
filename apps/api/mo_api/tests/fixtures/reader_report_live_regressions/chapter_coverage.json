@@ -1,0 +1,28 @@
+{
+  "source": "The training route uses sequential layers on the public sample.",
+  "supported_paraphrase": "训练路线在公开样本上使用顺序层。",
+  "exaggerated_claim": "该方法已经验证优于基线并复现成功。",
+  "reader_mode": {
+    "code_default": "legacy",
+    "env_override": "shadow",
+    "bound_operation": "legacy",
+    "later_environment": "v2"
+  },
+  "execution_limit_only": "Execution budget is 120 minutes and needs approval.",
+  "research_question": "Which public training library fits one shared accuracy axis?",
+  "approved_repos": [
+    "https://github.com/keras-team/keras",
+    "https://github.com/facebookresearch/detectron2",
+    "https://github.com/facebookresearch/CVNets"
+  ],
+  "chapters": [
+    {"section_key": "conclusion", "positive_case_id": "stale-corrected", "negative_case_id": "stale-still-wrong"},
+    {"section_key": "problem_framing", "positive_case_id": "research-question-present", "negative_case_id": "execution-limit-only"},
+    {"section_key": "research_landscape", "positive_case_id": "supported-paraphrase", "negative_case_id": "exaggerated-claim"},
+    {"section_key": "method_comparison", "positive_case_id": "same-number-different-metrics", "negative_case_id": "partial-repo-coverage"},
+    {"section_key": "gaps_and_contradictions", "positive_case_id": "missing-run-log-gap", "negative_case_id": "exaggerated-claim"},
+    {"section_key": "experiment_plan", "positive_case_id": "proposal-not-a-win", "negative_case_id": "missing-binding"},
+    {"section_key": "decision_path", "positive_case_id": "stale-corrected", "negative_case_id": "stale-still-wrong"},
+    {"section_key": "limitations_and_references", "positive_case_id": "legal-support-id", "negative_case_id": "duplicate-json-keys"}
+  ]
+}

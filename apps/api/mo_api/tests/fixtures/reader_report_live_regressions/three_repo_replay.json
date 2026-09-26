@@ -1,0 +1,13 @@
+{
+  "task_id": "replay-three-repo",
+  "goal": "Compare three public training libraries on one shared axis.",
+  "approved_repo_urls": [
+    "https://github.com/keras-team/keras",
+    "https://github.com/facebookresearch/detectron2",
+    "https://github.com/facebookresearch/CVNets"
+  ],
+  "succeeded_repo_urls": [
+    "https://github.com/keras-team/keras"
+  ],
+  "desensitization": "Public repository URLs only. No task database row, token, or local checkout path."
+}

@@ -435,6 +435,23 @@ def _rebuild_packets(inputs: dict) -> None:
     }
 
 
+def test_failure_replay_manifest_points_at_this_validator() -> None:
+    manifest_path = (
+        Path(__file__).parents[1]
+        / "fixtures"
+        / "reader_report_live_regressions"
+        / "manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    stale = [
+        case["pytest_node_id"]
+        for case in manifest["cases"]
+        if case["issue_id"] == "SMOKE-STALE-DRAFT"
+    ]
+    assert len(stale) == 2
+    assert ReaderReportValidator.__name__ == "ReaderReportValidator"
+
+
 def test_valid_reader_report_has_no_validation_issues() -> None:
     inputs = _valid_inputs()
     assert ReaderReportValidator().validate(

@@ -1,0 +1,10 @@
+{
+  "task_id": "replay-numeric-context",
+  "accuracy_text": "Keras route accuracy was 85% on dataset alpha.",
+  "documentation_text": "Detectron2 documentation score was 85% on dataset beta.",
+  "accuracy_sentence": "Keras route accuracy was 85% on dataset alpha.",
+  "documentation_sentence": "Detectron2 documentation score was 85% on dataset beta.",
+  "planned_sentence": "The plan targets 85% accuracy on dataset alpha.",
+  "percent_sentence": "Keras route accuracy was 0.85 on dataset alpha.",
+  "desensitization": "Synthetic metric sentences. Repository names are public project labels only."
+}

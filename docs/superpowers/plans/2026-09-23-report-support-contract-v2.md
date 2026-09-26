@@ -1,5 +1,7 @@
 # 问题四：报告支持契约 V2 分步骤开发设计
 
+> 2026-09-26 起，本计划 T1–T10 的执行归属见 [smoke remediation ownership](../../maintenance/smoke-remediation/plan-ownership.md)。本文保留原设计与勾选历史，不再作为并行实施清单。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. 本文件交付设计，不代表已授权实施、付费验证或数据迁移；不要因阅读本计划自动启动开发或子 Agent。
 
 **Goal:** 在保留 MO 现有产品与审批边界的前提下，消除报告章节与产物 claims 分布的结构冲突，让证据不足可解释、模型失败可定位、已完成工作可安全复用。

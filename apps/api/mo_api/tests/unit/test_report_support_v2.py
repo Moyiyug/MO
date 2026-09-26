@@ -77,8 +77,28 @@ def _artifacts(session: Session, task_id: str = "t1"):
     return context, artifacts
 
 
-def test_reader_contract_mode_defaults_to_legacy():
-    assert reader_contract_mode() == "legacy"
+def test_reader_contract_mode_defaults_to_legacy(monkeypatch):
+    from mo_api.config import get_settings
+
+    monkeypatch.delenv("REPORT_READER_CONTRACT_MODE", raising=False)
+    get_settings.cache_clear()
+    try:
+        assert reader_contract_mode() == "legacy"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_reader_contract_mode_env_override_does_not_change_code_default(monkeypatch):
+    from mo_api.config import Settings, get_settings
+
+    assert Settings.model_fields["report_reader_contract_mode"].default == "legacy"
+    monkeypatch.delenv("REPORT_READER_CONTRACT_MODE", raising=False)
+    monkeypatch.setenv("REPORT_READER_CONTRACT_MODE", "v2")
+    get_settings.cache_clear()
+    try:
+        assert reader_contract_mode() == "v2"
+    finally:
+        get_settings.cache_clear()
 
 
 def test_invalid_reader_contract_mode_fails_at_startup(monkeypatch):

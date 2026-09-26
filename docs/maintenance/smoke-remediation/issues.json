@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "updated": "2026-09-26",
+  "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation.",
+  "issues": [
+    {
+      "issue_id": "SMOKE-IDENTITY-ALIAS",
+      "module": "report-support",
+      "confidence": "high",
+      "status": "verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-E4", "investigation-2026-09-26-E5"],
+      "fixture_case_ids": ["legal-support-id", "identity-old-parse"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_legal_support_id_and_unique_alias_resolve",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_fixed_identity_regression_fails_when_old_parse_is_forced"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-NUMERIC-METRIC",
+      "module": "reader-report-validation",
+      "confidence": "high",
+      "status": "open",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["same-number-different-metrics"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_same_number_on_different_metrics_are_not_interchangeable"
+      ],
+      "owner_task": "T2",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-V2-NUMERIC-EMPTY",
+      "module": "report-chapter-support",
+      "confidence": "high",
+      "status": "open",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-1"],
+      "fixture_case_ids": ["v2-shared-numerics"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_v2_packet_keeps_shared_numeric_observations"
+      ],
+      "owner_task": "T2",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-CROSS-LANG",
+      "module": "reader-report-validation",
+      "confidence": "medium",
+      "status": "open",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3.1"],
+      "fixture_case_ids": ["supported-paraphrase", "exaggerated-claim"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_supported_chinese_paraphrase_passes_real_validator",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_exaggerated_chinese_claim_is_rejected"
+      ],
+      "owner_task": "T4",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-STALE-DRAFT",
+      "module": "reader-report-validation",
+      "confidence": "high",
+      "status": "open",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3.1"],
+      "fixture_case_ids": ["stale-corrected", "stale-still-wrong"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_corrected_candidate_is_not_blocked_by_obsolete_draft",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_still_wrong_revision_is_rejected_by_real_validator"
+      ],
+      "owner_task": "T4",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-MISSING-BINDING",
+      "module": "report-support-policy",
+      "confidence": "high",
+      "status": "verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["missing-binding"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_binding_is_rejected"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-PROPOSAL-AS-RESULT",
+      "module": "report-support-policy",
+      "confidence": "medium",
+      "status": "fixed_unverified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["proposal-not-a-win"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_proposal_text_is_not_a_finished_win"
+      ],
+      "owner_task": "T2",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-DUPLICATE-JSON",
+      "module": "reader-report-llm",
+      "confidence": "high",
+      "status": "verified",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-E6"],
+      "fixture_case_ids": ["duplicate-json-keys"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_duplicate_json_keys_are_a_hard_format_error"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-PARTIAL-REPO-SET",
+      "module": "comparison-builder",
+      "confidence": "high",
+      "status": "open",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-E3"],
+      "fixture_case_ids": ["three-repo-one-success", "partial-repo-coverage"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_approved_three_repo_target_with_one_success_does_not_skip",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_set_does_not_satisfy_method_comparison"
+      ],
+      "owner_task": "T7B",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
+      "module": "report-chapter-support",
+      "confidence": "high",
+      "status": "open",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-5.2"],
+      "fixture_case_ids": ["research-question-present", "execution-limit-only"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_research_question_remains_distinct_from_execution_limit",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_execution_limit_does_not_satisfy_problem_framing"
+      ],
+      "owner_task": "T1",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-RUN-LOG-GAP",
+      "module": "report-chapter-support",
+      "confidence": "medium",
+      "status": "open",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["missing-run-log-gap"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_run_log_is_an_explicit_preflight_gap"
+      ],
+      "owner_task": "T1",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-READER-MODE",
+      "module": "report-reader-mode",
+      "confidence": "high",
+      "status": "verified",
+      "first_seen": "2026-09-24",
+      "evidence_refs": ["plan-2026-09-26-section-1.2"],
+      "fixture_case_ids": ["mode-code-default-env", "mode-bound-operation"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_reader_mode_code_default_and_env_override",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-V2-PACKET-FALLBACK",
+      "module": "reader-report-pipeline",
+      "confidence": "high",
+      "status": "open",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-1"],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "T1",
+      "last_verification_ref": "code inspection 07b8542 _packets_for_writing"
+    }
+  ]
+}

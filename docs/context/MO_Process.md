@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-09-26 T0 烟测失败回放基线
+
+- 工作树 `D:\MyProject\MO-worktrees\smoke-framework-remediation`，分支 `feat/smoke-framework-remediation`，起点 `07b8542`。主检出未改。映射 F-009/F-019/F-020、R-003。
+- 脱敏夹具和 `test_reader_report_failure_replay.py` 调用现有 `ReaderReportValidator`、`resolve_support`、`bindings_from_production_draft`、`validate_bindings`、`compile_chapter_support`、`build_section_packet`、`SectionEvidencePacketBuilder._numeric_observations` 和 `comparison_builder`。问题账本在 `docs/maintenance/smoke-remediation/issues.json`。身份回归在强制旧的 support_id 精确匹配时失败。
+- 聚焦回放：退出码 0，收集 21，通过 14，失败 0，xfail 7。7 个 strict xfail 复现了跨指标 85%、V2 空数值、中文改写被拦、旧稿阻断、三仓只成功一仓仍跳过比较、执行时限满足问题章、单仓支持满足方法比较。
+- 三态全量离线后端（`pytest -q -ra -m "not live_model" -p no:cacheprovider`，各自新 basetemp，工作树 `output/verification-t0-*`）：legacy、shadow、v2 都是退出码 0，1641 条，非跳过 1634，跳过 7。这 7 条就是上面的 xfail，不是空跑。`scripts/test_smoke_live_image_framework.py` 不在 `07b8542`，本切片没有收集它，也不把它算作通过。
+- 基线上有两条摄取恢复测试的批准键和检查点身份不一致，恢复直接返回 false。测试改为保存检查点身份。`test_reader_report_pipeline.py` 的 FakeStages 编排固定 legacy，避免 v2 预检在断言前拒绝；这不证明 v2 正文质量。
+- 没有安装依赖，没有跑 live lane，没有 push。
+
+---
+
 ## 2026-09-24 任务事件流连接占用与审批交接修复
 
 - 任务 SSE 的存在性检查改为 function scope，开流前释放 Session。连接池耗尽时返回 503 `event_service_busy`，公开响应不包含连接池原文。事件历史先订阅再读取，持久化写入放到线程里，保持先落库再通知。
