@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-09-26 T3 正文与绑定原子修订
+
+- 新增 `apply_section_revision`。它核对基稿指纹和 unit id，正文与支持一起改；过期指纹、未授权单元，以及把提案写成“已达到 90%”都会拒绝，原草稿不变。改一段时其他段保持原文。
+- `test_report_sentence_revision.py` 3 项通过。三态全量退出码 0：1647 条，非跳过 1644，跳过 3（中文改写、旧稿阻断、三仓跳过比较）。
+- 映射 F-011/F-019，R-003。定向再生成入口还没有接到这个函数。没有 push。
+
 ## 2026-09-26 T2 共用数值观察
 
 - `extract_numeric_observations` 是 V1 builder 和 V2 packet 的同一提取函数。V2 包写入 `allowed_numeric_observations`，并用 `NumericSupportBinding` 只保存 observation fingerprint、support id 和 quantity_kind，不另存一份数值。校验要求指标词全部出现，85% 的 accuracy 不能批准 documentation score，计划句里的 85% 也不能当实测。
