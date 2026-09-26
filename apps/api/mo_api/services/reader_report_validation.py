@@ -1430,7 +1430,7 @@ class ReaderReportValidator:
                         field="conclusion_status",
                     )
                 )
-        return self._deduplicate(issues)
+        return self._deduplicate(self._demote_historical_drafts(issues))
 
     def validate_pedagogy(
         self,
@@ -2432,7 +2432,21 @@ class ReaderReportValidator:
         return ReportConclusionStatus.INSUFFICIENT
 
     @staticmethod
+    def _demote_historical_drafts(
+        issues: Sequence[ValidationIssue],
+    ) -> list[ValidationIssue]:
+        """Obsolete draft findings remain visible and do not block the candidate."""
+        demoted: list[ValidationIssue] = []
+        for issue in issues:
+            field = issue.field or ""
+            if field == "drafts" or field.startswith("drafts."):
+                demoted.append(issue.model_copy(update={"blocking": False}))
+            else:
+                demoted.append(issue)
+        return demoted
+
     def _deduplicate(
+        self,
         issues: Sequence[ValidationIssue],
     ) -> list[ValidationIssue]:
         result: list[ValidationIssue] = []

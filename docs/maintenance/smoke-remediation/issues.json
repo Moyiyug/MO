@@ -65,7 +65,7 @@
       "issue_id": "SMOKE-STALE-DRAFT",
       "module": "reader-report-validation",
       "confidence": "high",
-      "status": "open",
+      "status": "verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-section-3.1"],
       "fixture_case_ids": ["stale-corrected", "stale-still-wrong"],

@@ -450,30 +450,22 @@ def test_exaggerated_chinese_claim_is_rejected() -> None:
     assert _semantic_conclusion_block(issues)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-STALE-DRAFT: obsolete draft blockers still block the corrected candidate",
-)
 def test_corrected_candidate_is_not_blocked_by_obsolete_draft() -> None:
+    from mo_api.services.report_final_gate import (
+        current_publish_blockers,
+        historical_audit_issues,
+    )
+
     spec = _load("stale_draft.json")
     inputs = _valid_inputs()
     obsolete = next(item for item in inputs["drafts"] if item.section_key == "conclusion")
     obsolete.paragraphs[0].text = spec["obsolete_wording"]
     _sync_section_sentences(obsolete)
     issues = ReaderReportValidator().validate(**inputs)
-    historical = [
-        issue
-        for issue in issues
-        if issue.blocking and str(issue.field or "").startswith("drafts.")
-    ]
-    current = [
-        issue
-        for issue in issues
-        if issue.blocking and not str(issue.field or "").startswith("drafts.")
-    ]
+    historical = historical_audit_issues(issues)
     assert historical
-    assert current == []
     assert not any(issue.blocking for issue in historical)
+    assert current_publish_blockers(issues) == []
 
 
 def test_still_wrong_revision_is_rejected_by_real_validator() -> None:

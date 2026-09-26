@@ -2102,7 +2102,9 @@ class ReaderReadyReportPipeline:
         validation_issues = [
             ValidationIssue.model_validate(issue) for issue in issues
         ]
-        if any(issue.blocking for issue in validation_issues):
+        from .report_final_gate import current_publish_blockers
+
+        if current_publish_blockers(validation_issues):
             raise ReaderReportPipelineError(
                 "Reader-ready deterministic validation is blocked"
             )
