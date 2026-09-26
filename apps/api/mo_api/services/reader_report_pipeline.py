@@ -813,9 +813,15 @@ class ReaderReadyReportPipeline:
                 input_fingerprint=input_fingerprint,
                 identity=identity,
             )
-            value = call()
-            if inspect.isawaitable(value):
-                value = await value
+            from .report_budget import logical_call
+
+            logical_id = self._reservation_stage_key(
+                stage_name, section_key, input_fingerprint
+            )
+            with logical_call(logical_id):
+                value = call()
+                if inspect.isawaitable(value):
+                    value = await value
             if value is None:
                 raise ReaderReportPipelineError(
                     "Reader-ready required section output is missing"
@@ -922,27 +928,55 @@ class ReaderReadyReportPipeline:
             )
             try:
                 if use_targeted_repair:
-                    repair_candidate = candidate_to_repair
-                    candidate = await self._stage(
-                        stage_name="outline_repair",
-                        section_key=None,
-                        inputs={
-                            "outline": repair_candidate.model_dump(mode="json"),
-                            "context": self.context.model_dump(mode="json"),
-                            "artifact_summaries": artifact_summaries,
-                            "attempt": attempt,
-                            "blocking_issue_codes": repair_issue_codes,
-                            "retry_feedback": feedback,
-                        },
-                        call=lambda: repair_method(
-                            repair_candidate,
-                            self.context,
-                            artifact_summaries,
-                            blocking_issue_codes=list(repair_issue_codes),
-                            retry_feedback=list(feedback),
-                        ),
-                        load=ReaderReportOutline.model_validate,
+                    from .report_budget import (
+                        RepeatedIssueBlocked,
+                        assert_issue_repair_allowed,
+                        repair_mark,
                     )
+                    from .report_stage_identity import issue_set_fingerprint
+
+                    repair_candidate = candidate_to_repair
+                    repair_fingerprint = issue_set_fingerprint(
+                        research_fingerprint=self._artifact_fingerprint,
+                        draft_fingerprint=_fingerprint(
+                            repair_candidate.model_dump(mode="json")
+                        ),
+                        strategy="outline-local-repair",
+                        issue_codes=tuple(repair_issue_codes),
+                    )
+                    try:
+                        assert_issue_repair_allowed(
+                            self.session.get_bind(),
+                            operation_key=self.operation_key,
+                            issue_fingerprint=repair_fingerprint,
+                            repair_strategy="outline-local-repair",
+                        )
+                    except RepeatedIssueBlocked as exc:
+                        raise ReaderReportPipelineError(
+                            "same issue set requires operator review",
+                            failure_code="OPERATOR_REVIEW",
+                        ) from exc
+                    with repair_mark(repair_fingerprint, "outline-local-repair"):
+                        candidate = await self._stage(
+                            stage_name="outline_repair",
+                            section_key=None,
+                            inputs={
+                                "outline": repair_candidate.model_dump(mode="json"),
+                                "context": self.context.model_dump(mode="json"),
+                                "artifact_summaries": artifact_summaries,
+                                "attempt": attempt,
+                                "blocking_issue_codes": repair_issue_codes,
+                                "retry_feedback": feedback,
+                            },
+                            call=lambda: repair_method(
+                                repair_candidate,
+                                self.context,
+                                artifact_summaries,
+                                blocking_issue_codes=list(repair_issue_codes),
+                                retry_feedback=list(feedback),
+                            ),
+                            load=ReaderReportOutline.model_validate,
+                        )
                 else:
                     candidate = await self._stage(
                         stage_name="outline_candidate",
@@ -1823,6 +1857,12 @@ class ReaderReadyReportPipeline:
         return failure.code
 
     async def generate(self, task_id: str) -> ReportSnapshot:
+        from .report_budget import operation_transport_scope
+
+        with operation_transport_scope(self.session.get_bind(), self.operation_key):
+            return await self._generate_for_operation(task_id)
+
+    async def _generate_for_operation(self, task_id: str) -> ReportSnapshot:
         self._preconditions(task_id)
         mode = self._bound_reader_mode()
         if mode in {"shadow", "v2"}:

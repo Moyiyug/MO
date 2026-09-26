@@ -331,8 +331,32 @@ class ReportGenerationStageTable(SQLModel, table=True):
     structured_output: dict[str, object] | None = Field(default=None, sa_column=Column(JSON))
     output_fingerprint: str | None = None
     error_summary: str | None = None
+    output_validation_status: str | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=_utcnow, index=True)
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class ReportTransportLedgerTable(SQLModel, table=True):
+    """One row per transport attempt. The count survives a new connection."""
+
+    __tablename__ = "report_transport_ledger"
+    __table_args__ = (
+        UniqueConstraint(
+            "operation_key",
+            "transport_attempt_id",
+            name="uq_report_transport_attempt",
+        ),
+    )
+
+    ledger_id: str = Field(primary_key=True)
+    operation_key: str = Field(index=True)
+    logical_call_id: str = Field(index=True)
+    transport_attempt_id: str
+    parent_call_id: str | None = None
+    request_state: str
+    issue_fingerprint: str | None = Field(default=None, index=True)
+    repair_strategy: str | None = None
+    created_at: datetime = Field(default_factory=_utcnow)
 
 
 class ReportQualityEvaluationTable(SQLModel, table=True):

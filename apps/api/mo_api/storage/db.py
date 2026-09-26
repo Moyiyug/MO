@@ -133,8 +133,13 @@ def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
 
         if "logical_route" in existing_columns:
             normalize_legacy_paid_rows()
-            return
-        # SQLite cannot drop the old anonymous unique auto-index. Rebuild the
+        else:
+            _rebuild_stage_route_table(connection, normalize_legacy_paid_rows)
+    upgrade_sqlite_stage_validation_status(engine)
+
+
+def _rebuild_stage_route_table(connection, normalize_legacy_paid_rows) -> None:
+    # SQLite cannot drop the old anonymous unique auto-index. Rebuild the
         # table so route changes create a distinct durable ownership boundary.
         connection.exec_driver_sql(
             """
@@ -286,6 +291,26 @@ def upgrade_sqlite_report_operation_contract(engine: Engine) -> None:
             )
 
 
+def upgrade_sqlite_stage_validation_status(engine: Engine) -> None:
+    """Add the acceptance column without marking old rows accepted."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as connection:
+        exists = connection.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'report_generation_stages'"
+        ).first()
+        if exists is None:
+            return
+        columns = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info(report_generation_stages)")
+        }
+        if "output_validation_status" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE report_generation_stages ADD COLUMN output_validation_status TEXT"
+            )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
     engine = get_engine()
@@ -294,6 +319,7 @@ def init_db() -> None:
     upgrade_sqlite_report_generation_stage_route(engine)
     upgrade_sqlite_repo_ingest_budget_column(engine)
     upgrade_sqlite_report_operation_contract(engine)
+    upgrade_sqlite_stage_validation_status(engine)
 
 
 def get_session() -> Iterator[Session]:

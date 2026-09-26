@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
+from contextvars import ContextVar
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any
@@ -24,6 +26,20 @@ from .recipes import CallRecipe, get_recipe
 from .vendor import build_completion_kwargs
 
 logger = logging.getLogger("mo_api.model_gateway")
+
+TransportObserver = Callable[[str, int], None]
+_transport_observer: ContextVar[TransportObserver | None] = ContextVar(
+    "mo_transport_observer", default=None
+)
+
+
+def push_transport_observer(observer: TransportObserver) -> object:
+    """Record each provider attempt for the current task. The token resets the scope."""
+    return _transport_observer.set(observer)
+
+
+def reset_transport_observer(token: object) -> None:
+    _transport_observer.reset(token)  # type: ignore[arg-type]
 
 
 class ModelCallFailureKind(StrEnum):
@@ -71,7 +87,7 @@ def _provider_failure(
 ) -> tuple[ModelCallFailureKind, str, bool]:
     """Return a safe kind, public code, and retry decision from exception type."""
     if isinstance(exc, TimeoutError):
-        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", True
+        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", False
 
     try:
         from litellm import exceptions as litellm_exc
@@ -122,7 +138,7 @@ def _provider_failure(
             exception_types("Timeout"),
             ModelCallFailureKind.TIMEOUT,
             "MODEL_TIMEOUT",
-            True,
+            False,
         ),
         (
             exception_types("RateLimitError"),
@@ -189,6 +205,32 @@ class ModelGateway:
         settings = get_settings()
         self.timeout_seconds = settings.model_call_timeout_seconds
         self.max_retries = settings.model_call_max_retries
+
+    def _note_transport(self, phase: str, attempt: int) -> None:
+        """Tell the active operation ledger about one provider attempt."""
+        observer = _transport_observer.get()
+        if observer is not None:
+            observer(phase, attempt)
+            return
+        if phase != "start":
+            return
+        guard = getattr(self, "before_transport", None)
+        if guard is not None:
+            guard(attempt)
+
+    @staticmethod
+    def _transport_state_for_model_error(exc: ModelCallError) -> str:
+        if exc.kind is ModelCallFailureKind.TIMEOUT:
+            return "unknown"
+        return "response_recorded"
+
+    @staticmethod
+    def _transport_state_for_kind(kind: ModelCallFailureKind, retryable: bool) -> str:
+        if kind is ModelCallFailureKind.TIMEOUT:
+            return "unknown"
+        if retryable:
+            return "not_sent"
+        return "unknown"
 
     def select(
         self,
@@ -330,19 +372,25 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
-            guard = getattr(self, "before_transport", None)
-            if guard is not None:
-                guard(attempt + 1)
+            self._note_transport("start", attempt + 1)
             try:
-                return await self._complete_provider_call(
+                response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
             except asyncio.CancelledError:
+                self._note_transport("unknown", attempt + 1)
                 raise
-            except ModelCallError:
+            except ModelCallError as exc:
+                self._note_transport(
+                    self._transport_state_for_model_error(exc), attempt + 1
+                )
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                self._note_transport(
+                    self._transport_state_for_kind(last_failure_kind, retryable),
+                    attempt + 1,
+                )
                 logger.warning(
                     "model call failed code=%s attempt=%s profile_id=%s",
                     last_code,
@@ -355,6 +403,9 @@ class ModelGateway:
                         code=last_code,
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
+                continue
+            self._note_transport("response_recorded", attempt + 1)
+            return response
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
@@ -398,9 +449,7 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
-            guard = getattr(self, "before_transport", None)
-            if guard is not None:
-                guard(attempt + 1)
+            self._note_transport("start", attempt + 1)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
@@ -429,13 +478,21 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
-                return self._normalize_text_response(response, json_mode=json_mode)
+                text = self._normalize_text_response(response, json_mode=json_mode)
             except asyncio.CancelledError:
+                self._note_transport("unknown", attempt + 1)
                 raise
-            except ModelCallError:
+            except ModelCallError as exc:
+                self._note_transport(
+                    self._transport_state_for_model_error(exc), attempt + 1
+                )
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                self._note_transport(
+                    self._transport_state_for_kind(last_failure_kind, retryable),
+                    attempt + 1,
+                )
                 logger.warning(
                     "model call failed code=%s attempt=%s profile_id=%s",
                     last_code,
@@ -448,6 +505,9 @@ class ModelGateway:
                         code=last_code,
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
+                continue
+            self._note_transport("response_recorded", attempt + 1)
+            return text
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
@@ -612,9 +672,7 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
-            guard = getattr(self, "before_transport", None)
-            if guard is not None:
-                guard(attempt + 1)
+            self._note_transport("start", attempt + 1)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
@@ -635,13 +693,21 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
-                return self._normalize_tool_response(response)
+                turn = self._normalize_tool_response(response)
             except asyncio.CancelledError:
+                self._note_transport("unknown", attempt + 1)
                 raise
-            except ModelCallError:
+            except ModelCallError as exc:
+                self._note_transport(
+                    self._transport_state_for_model_error(exc), attempt + 1
+                )
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                self._note_transport(
+                    self._transport_state_for_kind(last_failure_kind, retryable),
+                    attempt + 1,
+                )
                 logger.warning(
                     "tool model call failed code=%s attempt=%s profile_id=%s",
                     last_code,
@@ -654,6 +720,9 @@ class ModelGateway:
                         code=last_code,
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
+                continue
+            self._note_transport("response_recorded", attempt + 1)
+            return turn
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",

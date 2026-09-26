@@ -136,6 +136,53 @@ def _stable_hash(value: object) -> str:
     return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
+def classify_model_exchange(
+    *,
+    stage_name: str,
+    sent: bool,
+    body_received: bool,
+    contract_valid: bool,
+    configuration_error: bool,
+    attempt: int = 1,
+) -> GenerationFailure:
+    """Classify from send and body facts. Wording and elapsed time are not inputs."""
+    if configuration_error and not sent:
+        return GenerationFailure(
+            code="MODEL_CONFIG_INVALID",
+            category="configuration",
+            stage_name=stage_name,
+            attempt=attempt,
+            request_state="not_sent",
+            retry_action="operator_review",
+        )
+    if sent and not body_received:
+        return GenerationFailure(
+            code="MODEL_OUTCOME_UNKNOWN",
+            category="ambiguous",
+            stage_name=stage_name,
+            attempt=attempt,
+            request_state="unknown",
+            retry_action="approved_retry",
+        )
+    if body_received and not contract_valid:
+        return GenerationFailure(
+            code="MODEL_OUTPUT_CONTRACT_INVALID",
+            category="format",
+            stage_name=stage_name,
+            attempt=attempt,
+            request_state="response_recorded",
+            retry_action="local_repair",
+        )
+    return GenerationFailure(
+        code="MODEL_OUTPUT_CONTRACT_INVALID",
+        category="format",
+        stage_name=stage_name,
+        attempt=attempt,
+        request_state="response_recorded",
+        retry_action="none",
+    )
+
+
 def classify_transport_failure(*, stage_name: str, request_state: str, attempt: int = 1) -> GenerationFailure:
     if request_state == "unknown":
         return GenerationFailure(

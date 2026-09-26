@@ -1,0 +1,449 @@
+"""Stage identity, body classification, and the transport ledger."""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import create_engine
+
+from mo_api.services.report_budget import (
+    RepeatedIssueBlocked,
+    assert_issue_repair_allowed,
+    count_transports,
+    issue_already_repaired,
+    operation_transport_scope,
+    record_transport_attempt,
+    repair_mark,
+)
+from mo_api.services.report_generation_failure import (
+    classify_model_exchange,
+    should_automatically_resend,
+    version_bump_authorizes_paid_call,
+)
+from mo_api.services.report_stage_identity import (
+    issue_set_fingerprint,
+    repeated_issue_action,
+    stage_identity,
+)
+from mo_api.storage.db import upgrade_sqlite_stage_validation_status
+
+
+def test_illegal_body_is_recorded_contract_failure_not_a_timeout_guess() -> None:
+    failure = classify_model_exchange(
+        stage_name="section_draft",
+        sent=True,
+        body_received=True,
+        contract_valid=False,
+        configuration_error=False,
+    )
+    assert failure.code == "MODEL_OUTPUT_CONTRACT_INVALID"
+    assert failure.request_state == "response_recorded"
+    assert failure.category == "format"
+    assert should_automatically_resend(failure) is False
+
+
+def test_unknown_send_is_not_resent_after_a_version_change() -> None:
+    failure = classify_model_exchange(
+        stage_name="section_draft",
+        sent=True,
+        body_received=False,
+        contract_valid=False,
+        configuration_error=False,
+    )
+    assert failure.request_state == "unknown"
+    assert should_automatically_resend(failure) is False
+    assert version_bump_authorizes_paid_call(
+        previous_request_state=failure.request_state,
+        version_changed=True,
+    ) is False
+
+
+def test_configuration_error_before_send_is_not_a_recorded_body() -> None:
+    failure = classify_model_exchange(
+        stage_name="section_draft",
+        sent=False,
+        body_received=False,
+        contract_valid=False,
+        configuration_error=True,
+    )
+    assert failure.code == "MODEL_CONFIG_INVALID"
+    assert failure.request_state == "not_sent"
+    assert failure.category == "configuration"
+
+
+def test_stage_identity_ignores_retry_time_and_secrets() -> None:
+    secret = "sk-live-secret-value"
+    base = {
+        "plan_fingerprint": "plan-1",
+        "support_fingerprint": "support-1",
+        "candidate_fingerprint": "draft-1",
+        "instruction": "revise the experiment plan",
+        "prompt_version": "section.v1",
+        "schema_version": "section-draft-v2",
+        "policy_version": "support-policy-v2",
+        "validator_version": "support-validator-v2",
+        "recipe_digest": "recipe-a",
+        "profile_digest": "profile-a",
+        "event_time": "2026-09-26T00:00:00Z",
+        "retry_count": 1,
+        "api_key": secret,
+    }
+    first = stage_identity(base)
+    second = stage_identity({**base, "event_time": "2026-09-26T03:00:00Z", "retry_count": 4})
+    assert first == second
+    assert secret not in first
+    assert first != stage_identity({**base, "support_fingerprint": "support-2"})
+
+
+def test_same_issue_set_does_not_pay_for_another_repair() -> None:
+    fingerprint = issue_set_fingerprint(
+        research_fingerprint="research-1",
+        draft_fingerprint="draft-1",
+        strategy="local-binding-repair",
+        issue_codes=("ASSERTION_KIND_MISMATCH",),
+    )
+    assert repeated_issue_action(already_seen=False) == "local_repair"
+    assert repeated_issue_action(already_seen=True) == "operator_review"
+    assert fingerprint == issue_set_fingerprint(
+        research_fingerprint="research-1",
+        draft_fingerprint="draft-1",
+        strategy="local-binding-repair",
+        issue_codes=("ASSERTION_KIND_MISMATCH",),
+    )
+
+
+def test_transport_ledger_matches_attempts_and_survives_reconnect(tmp_path) -> None:
+    path = tmp_path / "budget.sqlite"
+    url = f"sqlite:///{path}"
+    engine = create_engine(url)
+    operation = "op-1"
+    fingerprint = issue_set_fingerprint(
+        research_fingerprint="research-1",
+        draft_fingerprint="draft-1",
+        strategy="local-binding-repair",
+        issue_codes=("duplicate_json_keys",),
+    )
+    attempts = (
+        ("call-1", "transport-1", None, "response_recorded"),
+        ("call-1", "transport-2", "transport-1", "response_recorded"),
+        ("call-1", "transport-3", "transport-2", "response_recorded"),
+    )
+    for logical, transport, parent, state in attempts:
+        assert record_transport_attempt(
+            engine,
+            operation_key=operation,
+            logical_call_id=logical,
+            transport_attempt_id=transport,
+            parent_call_id=parent,
+            request_state=state,
+            issue_fingerprint=fingerprint,
+            repair_strategy="local-binding-repair",
+        )
+    assert record_transport_attempt(
+        engine,
+        operation_key=operation,
+        logical_call_id="call-1",
+        transport_attempt_id="transport-3",
+        parent_call_id="transport-2",
+        request_state="response_recorded",
+    ) is False
+    assert count_transports(engine, operation) == len(attempts)
+    assert issue_already_repaired(
+        engine,
+        operation_key=operation,
+        issue_fingerprint=fingerprint,
+        repair_strategy="local-binding-repair",
+    )
+    reopened = create_engine(url)
+    assert count_transports(reopened, operation) == len(attempts)
+    seen = issue_already_repaired(
+        reopened,
+        operation_key=operation,
+        issue_fingerprint=fingerprint,
+        repair_strategy="local-binding-repair",
+    )
+    assert repeated_issue_action(already_seen=seen) == "operator_review"
+
+
+def test_old_stage_rows_are_not_marked_accepted(tmp_path) -> None:
+    path = tmp_path / "legacy-stages.sqlite"
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE report_generation_stages (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO report_generation_stages (id, status) VALUES ('old-1', 'completed')"
+        )
+    upgrade_sqlite_stage_validation_status(engine)
+    upgrade_sqlite_stage_validation_status(engine)
+    with engine.connect() as connection:
+        status = connection.exec_driver_sql(
+            "SELECT output_validation_status FROM report_generation_stages WHERE id = 'old-1'"
+        ).scalar_one()
+    assert status is None
+
+
+def _states(engine, operation_key: str) -> list[str]:
+    with engine.connect() as connection:
+        rows = connection.exec_driver_sql(
+            """
+            SELECT request_state FROM report_transport_ledger
+            WHERE operation_key = ?
+            ORDER BY rowid
+            """,
+            (operation_key,),
+        ).all()
+    return [str(row[0]) for row in rows]
+
+
+def _offline_profile():
+    from mo_api.models.model import ModelCapability, ModelProfile
+
+    return ModelProfile(
+        id="fast-profile",
+        provider="fake",
+        model_name="offline",
+        api_key_env="IGNORED_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=True),
+    )
+
+
+class _Store:
+    def __init__(self, profile) -> None:
+        self._profile = profile
+
+    def resolve_api_key(self, profile) -> str:
+        return "test-key"
+
+    def resolve_base_url(self, profile):
+        return None
+
+    def profile_for_role(self, role):
+        return self._profile
+
+    def by_id(self, profile_id: str):
+        return self._profile
+
+
+def _response(content: str):
+    message = type("M", (), {"content": content})()
+    choice = type("C", (), {"message": message, "finish_reason": "stop"})()
+    return type("R", (), {"choices": [choice]})()
+
+
+def _gateway(monkeypatch, responder):
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        lambda self: type("L", (), {"acompletion": staticmethod(responder)})(),
+    )
+    gateway = ModelGateway(_Store(_offline_profile()))
+    gateway.max_retries = 2
+    return gateway
+
+
+def _outline():
+    from mo_api.models.reader_report import ReaderReportChapterPlan, ReaderReportOutline
+    from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+
+    return ReaderReportOutline(
+        title="Reader-ready report",
+        audience_level="undergraduate_and_graduate",
+        learning_objectives=["Understand the bounded conclusion."],
+        prerequisite_concepts=[],
+        core_terms=["evidence"],
+        central_question="What does the evidence support?",
+        argument_thesis="The evidence supports a bounded conclusion.",
+        chapter_plans=[
+            ReaderReportChapterPlan(
+                section_key=key,
+                purpose=f"Explain {key}.",
+                questions=[f"What is {key}?"],
+                concepts=["evidence"],
+                allowed_artifact_types=[],
+                required_claim_ids=[],
+                required_evidence_topics=[],
+                planned_examples=[],
+                forbidden_overclaims=[],
+                required_ideas=["bounded conclusion"],
+            )
+            for key in CANONICAL_SECTION_KEYS
+        ],
+        common_misconceptions=[],
+        expected_conclusion_status="conditional",
+        evidence_gap_summary=[],
+        language="en",
+    )
+
+
+@pytest.mark.asyncio
+async def test_gateway_retries_match_the_ledger_and_timeout_is_not_resent(
+    tmp_path, monkeypatch
+) -> None:
+    from mo_api.adapters.model_gateway.gateway import ModelCallError
+
+    path = tmp_path / "retries.sqlite"
+    engine = create_engine(f"sqlite:///{path}")
+    calls = {"n": 0}
+
+    async def fail_then_ok(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("provider connection dropped before acceptance")
+        return _response("ok")
+
+    gateway = _gateway(monkeypatch, fail_then_ok)
+    with operation_transport_scope(engine, "op-retry"):
+        text = await gateway.complete(
+            gateway.store.by_id("fast-profile"),
+            [{"role": "user", "content": "hi"}],
+        )
+    assert text == "ok"
+    assert calls["n"] == 2
+    assert count_transports(engine, "op-retry") == calls["n"]
+    assert _states(engine, "op-retry") == ["not_sent", "response_recorded"]
+
+    timed = {"n": 0}
+
+    async def time_out(**kwargs):
+        timed["n"] += 1
+        raise TimeoutError("response never arrived")
+
+    gateway = _gateway(monkeypatch, time_out)
+    with operation_transport_scope(engine, "op-unknown"):
+        with pytest.raises(ModelCallError) as caught:
+            await gateway.complete(
+                gateway.store.by_id("fast-profile"),
+                [{"role": "user", "content": "hi"}],
+            )
+    assert caught.value.code == "MODEL_TIMEOUT"
+    assert timed["n"] == 1
+    assert count_transports(engine, "op-unknown") == 1
+    assert _states(engine, "op-unknown") == ["unknown"]
+    failure = classify_model_exchange(
+        stage_name="section_draft",
+        sent=True,
+        body_received=False,
+        contract_valid=False,
+        configuration_error=False,
+    )
+    assert should_automatically_resend(failure) is False
+    assert version_bump_authorizes_paid_call(
+        previous_request_state="unknown",
+        version_changed=True,
+    ) is False
+
+
+@pytest.mark.asyncio
+async def test_configuration_error_does_not_open_a_transport(tmp_path) -> None:
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.adapters.model_gateway.profiles import ModelConfigError
+
+    class _MissingKey(_Store):
+        def resolve_api_key(self, profile) -> str:
+            raise ModelConfigError("missing key")
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'config.sqlite'}")
+    gateway = ModelGateway(_MissingKey(_offline_profile()))
+    with operation_transport_scope(engine, "op-config"):
+        with pytest.raises(ModelConfigError):
+            await gateway.complete(
+                gateway.store.by_id("fast-profile"),
+                [{"role": "user", "content": "hi"}],
+            )
+    assert count_transports(engine, "op-config") == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_retry_and_illegal_body_match_the_ledger(tmp_path, monkeypatch) -> None:
+    from mo_api.services.reader_report_llm import (
+        ReaderReportOutlinePlanner,
+        ReaderReportStageError,
+    )
+
+    outline = _outline()
+    calls = {"n": 0}
+    bodies = ["", outline.model_dump_json()]
+
+    async def empty_then_outline(**kwargs):
+        calls["n"] += 1
+        return _response(bodies[calls["n"] - 1])
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'empty.sqlite'}")
+    gateway = _gateway(monkeypatch, empty_then_outline)
+    with operation_transport_scope(engine, "op-empty"):
+        drafted = await ReaderReportOutlinePlanner(gateway=gateway).plan({}, [])
+    assert drafted == outline
+    assert calls["n"] == 2
+    assert count_transports(engine, "op-empty") == 2
+    assert _states(engine, "op-empty") == ["response_recorded", "response_recorded"]
+
+    schema_calls = {"n": 0}
+
+    async def duplicate_keys(**kwargs):
+        schema_calls["n"] += 1
+        return _response('{"title": "a", "title": "b"}')
+
+    schema_engine = create_engine(f"sqlite:///{tmp_path / 'schema.sqlite'}")
+    schema_gateway = _gateway(monkeypatch, duplicate_keys)
+    with operation_transport_scope(schema_engine, "op-schema"):
+        with pytest.raises(ReaderReportStageError):
+            await ReaderReportOutlinePlanner(gateway=schema_gateway).plan({}, [])
+    assert schema_calls["n"] == 1
+    assert count_transports(schema_engine, "op-schema") == 1
+    assert _states(schema_engine, "op-schema") == ["response_recorded"]
+    recorded = classify_model_exchange(
+        stage_name="outline_candidate",
+        sent=True,
+        body_received=True,
+        contract_valid=False,
+        configuration_error=False,
+    )
+    assert recorded.request_state == "response_recorded"
+    assert should_automatically_resend(recorded) is False
+
+
+@pytest.mark.asyncio
+async def test_same_issue_fingerprint_does_not_call_the_model_again(
+    tmp_path, monkeypatch
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'repair.sqlite'}")
+    calls = {"n": 0}
+
+    async def ok(**kwargs):
+        calls["n"] += 1
+        return _response("ok")
+
+    gateway = _gateway(monkeypatch, ok)
+    fingerprint = issue_set_fingerprint(
+        research_fingerprint="research-1",
+        draft_fingerprint="draft-1",
+        strategy="local-binding-repair",
+        issue_codes=("duplicate_json_keys",),
+    )
+    profile = gateway.store.by_id("fast-profile")
+
+    async def invoke() -> str:
+        assert_issue_repair_allowed(
+            engine,
+            operation_key="op-repair",
+            issue_fingerprint=fingerprint,
+            repair_strategy="local-binding-repair",
+        )
+        with repair_mark(fingerprint, "local-binding-repair"):
+            return await gateway.complete(profile, [{"role": "user", "content": "fix"}])
+
+    with operation_transport_scope(engine, "op-repair"):
+        assert await invoke() == "ok"
+        with pytest.raises(RepeatedIssueBlocked):
+            await invoke()
+    assert calls["n"] == 1
+    assert count_transports(engine, "op-repair") == 1
+    assert repeated_issue_action(already_seen=True) == "operator_review"

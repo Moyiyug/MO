@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-09-27 T5 阶段身份、失败分类与调用预算
+
+- `stage_identity` 只哈希研究输入。事件时间、重试次数和密钥不进入摘要。`classify_model_exchange` 只看请求有没有发出、正文有没有回来：非法正文是 `response_recorded`，发出后没有正文是 `unknown`，发出前的配置错误是 `not_sent` / `MODEL_CONFIG_INVALID`。超时不再自动重发。版本变化不授权新的付费调用。
+- `report_transport_ledger` 记下网关重试、空输出重试和已经收到的非法正文。同一个问题指纹和修复策略只付一次局部修复，第二次停在 operator review。旧阶段行升级后 `output_validation_status` 仍是 NULL。
+- 计划列出的聚焦测试退出码 0：124 条，非跳过 124，跳过 0。三态全量里 legacy 与 shadow 退出码 0，1661 条，非跳过 1659，跳过 2。v2 前两次各有 1 条比较测试在代码理解阶段失败，错误是 chroma hnsw “Nothing found on disk”，当时传输账本是 0 行；这条单独重跑通过。第三次 v2 全量退出码 0，同样 1661 / 1659 / 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 映射 F-012/F-019，R-001/R-004。默认仍是 legacy。没有 push。
+
 ## 2026-09-26 T4 当前候选与历史审计
 
 - 旧稿阶段的问题仍留在校验结果里，但 `blocking` 为 false。`current_publish_blockers` 只看当前候选。修好的结论不再被旧稿里的错误措辞挡住；当前稿仍然错误时继续拒绝。未授权修改和过期评审字段仍会阻断发布。
