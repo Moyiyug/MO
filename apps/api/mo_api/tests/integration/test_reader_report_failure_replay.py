@@ -375,10 +375,6 @@ def test_fixed_identity_regression_fails_when_old_parse_is_forced(monkeypatch) -
         _assert_unique_alias_resolves()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-NUMERIC-METRIC: 85% accuracy approves a documentation-score sentence",
-)
 def test_same_number_on_different_metrics_are_not_interchangeable() -> None:
     spec, evidence, observations = _numeric_views()
     by_evidence = {item.evidence_ids[0]: item for item in observations}
@@ -392,10 +388,6 @@ def test_same_number_on_different_metrics_are_not_interchangeable() -> None:
     assert _unapproved(spec["percent_sentence"], evidence[0], accuracy)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-V2-NUMERIC-EMPTY: V2 packet drops shared numeric observations",
-)
 def test_v2_packet_keeps_shared_numeric_observations() -> None:
     spec, evidence, observations = _numeric_views()
     entries = (

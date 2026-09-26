@@ -31,9 +31,9 @@
       "issue_id": "SMOKE-NUMERIC-METRIC",
       "fixture": "numeric_context.json",
       "fixture_sha256": "sha256:8af5634f9550394aa5469f1cd001d01ae377449f4ff4adac123929b65599fad9",
-      "expected": "fail",
+      "expected": "pass",
       "reader_modes": ["legacy", "shadow", "v2"],
-      "status": "active_failure",
+      "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_same_number_on_different_metrics_are_not_interchangeable"
     },
     {
@@ -41,9 +41,9 @@
       "issue_id": "SMOKE-V2-NUMERIC-EMPTY",
       "fixture": "numeric_context.json",
       "fixture_sha256": "sha256:8af5634f9550394aa5469f1cd001d01ae377449f4ff4adac123929b65599fad9",
-      "expected": "fail",
+      "expected": "pass",
       "reader_modes": ["v2"],
-      "status": "active_failure",
+      "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_v2_packet_keeps_shared_numeric_observations"
     },
     {

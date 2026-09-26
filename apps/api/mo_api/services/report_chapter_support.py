@@ -8,6 +8,7 @@ from ..models.evidence import EvidenceItem
 from ..models.report_support import (
     ChapterRequirement,
     ChapterSupportPlan,
+    NumericSupportBinding,
     ReportPreflightResult,
     ResearchContract,
     SectionEvidencePacketV2,
@@ -187,6 +188,39 @@ def build_section_packet(
     chosen_evidence = tuple(
         item for item in evidence if item.id in evidence_ids and item.task_id == contract.task_id
     )
+    from .reader_report_evidence import extract_numeric_observations
+
+    observations, _forbidden = extract_numeric_observations(list(chosen_evidence))
+    bindings = []
+    for observation in observations:
+        context = observation.context
+        fingerprint = source_fingerprint(
+            {
+                "value": observation.value,
+                "unit": observation.unit,
+                "context": (
+                    context.model_dump(mode="json")
+                    if hasattr(context, "model_dump")
+                    else context
+                ),
+                "evidence_ids": list(observation.evidence_ids),
+            }
+        )
+        for entry in selected:
+            if not any(ref.evidence_id in observation.evidence_ids for ref in entry.evidence_refs):
+                continue
+            kind = {
+                "proposal": "planned",
+                "constraint": "constraint",
+                "source_observation": "evaluated",
+            }.get(entry.kind, "observed")
+            bindings.append(
+                {
+                    "observation_fingerprint": fingerprint,
+                    "support_id": entry.support_id,
+                    "quantity_kind": kind,
+                }
+            )
     packet = {
         "task_id": contract.task_id,
         "section_key": chapter.section_key,
@@ -202,7 +236,10 @@ def build_section_packet(
         selected_support_entries=tuple(selected),
         evidence=chosen_evidence,
         relations=relations,
-        allowed_numeric_observations=(),
+        allowed_numeric_observations=tuple(observations),
+        numeric_support_bindings=tuple(
+            NumericSupportBinding.model_validate(item) for item in bindings
+        ),
         fingerprint=source_fingerprint(packet),
     )
 

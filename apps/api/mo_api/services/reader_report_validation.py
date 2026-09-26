@@ -2120,14 +2120,17 @@ class ReaderReportValidator:
                         len(context_terms & text_tokens)
                         >= required_overlap
                     )
-                    metric_terms = (
-                        _tokens(observation.context.metric)
-                        if observation.context.metric
-                        else set()
-                    )
+                    metric_terms = {
+                        token
+                        for token in (
+                            _tokens(observation.context.metric)
+                            if observation.context.metric
+                            else set()
+                        )
+                        if token not in _STOP_TOKENS
+                    }
                     metric_present = (
-                        not metric_terms
-                        or bool(metric_terms & text_tokens)
+                        not metric_terms or metric_terms <= text_tokens
                     )
                     sample_terms = (
                         _tokens(observation.context.sample)

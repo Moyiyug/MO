@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-09-26 T2 共用数值观察
+
+- `extract_numeric_observations` 是 V1 builder 和 V2 packet 的同一提取函数。V2 包写入 `allowed_numeric_observations`，并用 `NumericSupportBinding` 只保存 observation fingerprint、support id 和 quantity_kind，不另存一份数值。校验要求指标词全部出现，85% 的 accuracy 不能批准 documentation score，计划句里的 85% 也不能当实测。
+- 聚焦 `test_report_numeric_support.py`、`test_reader_report_validation.py`、`test_artifact_builders.py`、`test_report_support_catalog.py` 和两条回放退出码 0。
+- 三态全量：legacy 退出码 0，1644 条，非跳过 1641，跳过 3。v2 同样退出码 0。shadow 第一次有 1 条 `test_recompute_without_comparison_returns_404` 失败，单独重跑通过，整套重跑 1641 passed / 3 xfailed / 3 deselected，1128.03 秒，退出码 0。剩下的 xfail 是中文改写、旧稿阻断和三仓跳过比较。
+- 映射 F-006/F-008/F-018/F-020，R-003。没有改默认值，没有 push。
+
 ## 2026-09-26 T1 支持身份与可写性预检
 
 - `canonical_support_id` 接受规范 id 和唯一 claim 别名，重复别名返回 `CLAIM_ID_COLLISION`。packet 解析同时核对任务和内容哈希。`v2` 在调用大纲前建包，缺包时 `failure_code=V2_PACKET_MISSING`，outline 与 section 调用为 0，不回落 V1 packet。执行时限单独出现时记 `RESEARCH_QUESTION_UNSATISFIED`；批准对象没有全部进入比较支持时记 `APPROVED_OBJECT_COVERAGE_GAP`。默认仍是 legacy，shadow 保留。

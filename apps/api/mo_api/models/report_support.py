@@ -138,6 +138,14 @@ class SentenceBindingV2(FrozenDTO):
     structural_reason: Literal["heading", "transition", "question"] | None = None
 
 
+class NumericSupportBinding(FrozenDTO):
+    """Points at one AllowedNumericObservation. It does not copy the number."""
+
+    observation_fingerprint: str
+    support_id: str
+    quantity_kind: Literal["observed", "evaluated", "planned", "constraint"]
+
+
 class SectionEvidencePacketV2(FrozenDTO):
     schema_version: Literal["section-packet-v2"] = "section-packet-v2"
     task_id: str
@@ -148,6 +156,7 @@ class SectionEvidencePacketV2(FrozenDTO):
     evidence: tuple[EvidenceItem, ...]
     relations: tuple[SupportRelation, ...]
     allowed_numeric_observations: tuple[AllowedNumericObservation, ...]
+    numeric_support_bindings: tuple[NumericSupportBinding, ...] = ()
     fingerprint: str
 
 
