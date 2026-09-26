@@ -24,6 +24,14 @@ from ..storage.tables import (
 )
 
 
+class RecoveryWindowHalt(Exception):
+    """Stop one recovery step. The task status stays where the last commit left it."""
+
+    def __init__(self, window: str) -> None:
+        super().__init__(window)
+        self.window = window
+
+
 class ReportRecoveryError(Exception):
     def __init__(self, code: str, message: str, *, status_code: int = 409) -> None:
         super().__init__(message)
@@ -51,6 +59,7 @@ def report_recovery_interrupt_payload(
 class ReportRecoveryService:
     def __init__(self, session: Session) -> None:
         self.session = session
+        self.fail_window: str | None = None
 
     def open_wait(
         self,
@@ -100,6 +109,75 @@ class ReportRecoveryService:
         )
         self.session.commit()
         return interrupt.id
+
+    def open_or_replace_wait(
+        self,
+        task_id: str,
+        *,
+        plan_version: int,
+        manifest_fingerprint: str,
+        failure_code: str = "MODEL_OUTCOME_UNKNOWN",
+    ) -> str:
+        """Open a wait, or replace the approval that this resumed attempt just used."""
+        active = PendingInterruptRepository(self.session).get_active(task_id)
+        if (
+            active is not None
+            and active.kind is InterruptKind.REPORT_RECOVERY
+            and active.status is InterruptStatus.RESUME_PENDING
+        ):
+            return self._replace_consumed_retry(
+                task_id,
+                active.id,
+                plan_version=plan_version,
+                manifest_fingerprint=manifest_fingerprint,
+                failure_code=failure_code,
+            )
+        return self.open_wait(
+            task_id,
+            plan_version=plan_version,
+            manifest_fingerprint=manifest_fingerprint,
+            failure_code=failure_code,
+        )
+
+    def _replace_consumed_retry(
+        self,
+        task_id: str,
+        old_id: str,
+        *,
+        plan_version: int,
+        manifest_fingerprint: str,
+        failure_code: str,
+    ) -> str:
+        new = PendingInterruptRepository(self.session).handoff_resumed(
+            old_id=old_id,
+            task_id=task_id,
+            node="report_writer",
+            kind=InterruptKind.REPORT_RECOVERY,
+            reason="report generation needs an approved retry",
+            required_action="approve a bounded retry or return to the plan",
+            risk="medium",
+            idempotency_key=f"{task_id}:report-recovery:{uuid4().hex}",
+        )
+        task_repo = TaskRepository(self.session)
+        task = task_repo.get(task_id)
+        if task is not None and task.status is TaskStatus.EXECUTING:
+            ensure_transition(TaskStatus.EXECUTING, TaskStatus.REPLANNING)
+            task_repo.update_status(task_id, TaskStatus.REPLANNING)
+            task = task_repo.get(task_id)
+        if task is not None and task.status is TaskStatus.REPLANNING:
+            ensure_transition(TaskStatus.REPLANNING, TaskStatus.WAITING_USER_APPROVAL)
+            task_repo.update_status(task_id, TaskStatus.WAITING_USER_APPROVAL)
+        self.session.add(
+            ExecutionBoundaryTable(
+                interrupt_id=new.id,
+                task_id=task_id,
+                plan_version=plan_version,
+                input_fingerprint=manifest_fingerprint,
+                failure_code=failure_code,
+            )
+        )
+        self.session.commit()
+        return new.id
 
     def decide(self, task_id: str, request: ReportRecoveryRequest) -> ReportRecoveryDecision:
         payload_hash = _payload_hash(request)
@@ -206,6 +284,8 @@ class ReportRecoveryService:
             )
         )
         self.session.commit()
+        if self.fail_window == "after_approval_commit":
+            raise RecoveryWindowHalt("after_approval_commit")
         return decision
 
 

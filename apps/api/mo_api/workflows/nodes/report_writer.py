@@ -11,6 +11,7 @@ from ...models.enums import NodeStatus, TaskStatus
 from ...services.reader_report_pipeline import ReaderReportPipelineError
 from ...services.report_context import source_fingerprint
 from ...services.report_recovery_service import (
+    RecoveryWindowHalt,
     ReportRecoveryError,
     ReportRecoveryService,
     report_recovery_interrupt_payload,
@@ -72,6 +73,7 @@ async def report_writer(state: MOState) -> MOState:
 
     # 报告生成是本节点的真实职责。异常必须向上传播，使执行任务失败，
     # 不能在没有报告产物时提前进入 REPORT_DRAFT。
+    _halt_for_window(ctx, "before_model_call")
     opened = None
     try:
         with Session(db.get_engine()) as session:
@@ -84,18 +86,25 @@ async def report_writer(state: MOState) -> MOState:
                 ),
             ).generate_for_workflow(task_id)
     except ReaderReportPipelineError as exc:
+        _halt_for_window(ctx, "before_interrupt_create")
         opened = _open_report_recovery(task_id, exc)
         if opened is None:
             raise
+        _halt_for_window(ctx, "after_interrupt_create")
+    else:
+        _halt_for_window(ctx, "after_model_return")
     if opened is not None:
         interrupt_id, plan_version, manifest_fingerprint = opened
-        interrupt(
-            report_recovery_interrupt_payload(
-                interrupt_id=interrupt_id,
-                plan_version=plan_version,
-                manifest_fingerprint=manifest_fingerprint,
-            )
+        details = report_recovery_interrupt_payload(
+            interrupt_id=interrupt_id,
+            plan_version=plan_version,
+            manifest_fingerprint=manifest_fingerprint,
         )
+        # The first call pauses a new failure. On resume it returns the approval,
+        # and the failed attempt must pause again instead of finishing the node.
+        resumed = interrupt(details)
+        if isinstance(resumed, dict):
+            interrupt(details)
         return {}
     return {"report_id": snapshot.id, "report_snapshot_id": snapshot.id}
 
@@ -115,7 +124,7 @@ def _open_report_recovery(
             manifest_fingerprint = source_fingerprint(
                 {"failure": type(exc).__name__, "task_id": task_id}
             )
-            interrupt_id = ReportRecoveryService(session).open_wait(
+            interrupt_id = ReportRecoveryService(session).open_or_replace_wait(
                 task_id,
                 plan_version=plan_version,
                 manifest_fingerprint=manifest_fingerprint,
@@ -124,6 +133,11 @@ def _open_report_recovery(
             return interrupt_id, plan_version, manifest_fingerprint
     except ReportRecoveryError:
         return None
+
+
+def _halt_for_window(ctx: object, window: str) -> None:
+    if getattr(ctx, "report_fail_window", None) == window:
+        raise RecoveryWindowHalt(window)
 
 
 def _recovery_failure_code(exc: ReaderReportPipelineError) -> str:

@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-27 T6 执行恢复统一
+
+- 普通执行、批准后的报告恢复和启动对账共用 `_registered_context`。上下文在跑的时候登记，结束就清掉。进程内 registry 不是唯一真相。
+- 报告失败停在 `WAITING_USER_APPROVAL`。批准之后是 `PLAN_APPROVED`，这时不再调用模型。显式 execute 才恢复报告阶段，同一次批准只消费一次。再次失败会打开新的等待，任务仍是 `WAITING_USER_APPROVAL`。
+- 已经完成的同一次 generation operation 再次进入 `generate_for_workflow` 时返回同一份快照，不追加第二份。损坏的检查点副本记为 unrecoverable，不改原文件，也不改原任务状态。别的 owner 持有 lease 时，启动对账不调用模型。
+- 计划列出的聚焦测试退出码 0：45 条，非跳过 45，跳过 0。三态全量退出码 0：1668 条，非跳过 1666，跳过 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 映射 F-003/F-010/F-019，R-001/R-004。默认仍是 legacy。没有 push。
+
 ## 2026-09-27 T5 阶段身份、失败分类与调用预算
 
 - `stage_identity` 只哈希研究输入。事件时间、重试次数和密钥不进入摘要。`classify_model_exchange` 只看请求有没有发出、正文有没有回来：非法正文是 `response_recorded`，发出后没有正文是 `unknown`，发出前的配置错误是 `not_sent` / `MODEL_CONFIG_INVALID`。超时不再自动重发。版本变化不授权新的付费调用。
