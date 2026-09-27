@@ -67,6 +67,12 @@ export function recoveryOffersRetry(failureCode: string | null | undefined): boo
   return failureCode == null || !RECOVERY_RETRY_HIDDEN_CODES.has(failureCode)
 }
 
+export function sourceStatusLines(progress: ReportGenerationProgress): string[] {
+  return [progress.ingest_note, progress.literature_note, progress.comparison_note].filter(
+    (line): line is string => Boolean(line),
+  )
+}
+
 export function fetchReportEvidenceIndex(
   taskId: string,
   version: number,

@@ -59,3 +59,6 @@ class ReportGenerationProgress(BaseModel):
     blocker_reason: str | None = None
     next_action: str | None = None
     required_input: str | None = None
+    ingest_note: str | None = None
+    literature_note: str | None = None
+    comparison_note: str | None = None

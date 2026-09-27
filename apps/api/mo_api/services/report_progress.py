@@ -12,16 +12,20 @@ from ..models.enums import TaskStatus
 from ..models.report_progress import ReportGenerationProgress
 from ..models.research_generation import GenerationOperationStatus
 from ..models.report_v3 import CANONICAL_SECTION_KEYS
-from ..storage.repositories import TaskRepository
+from ..storage.repositories import RepoCardRepository, TaskRepository
 from ..storage.report_v3_repository import (
     ReportGenerationStageRepository,
     ReportQualityEvaluationRepository,
 )
+from ..models.repo_ingest import visible_ingest_stages
+from ..storage.repo_ingest_tables import RepoIngestRecordTable
 from ..storage.tables import (
+    EvidenceTable,
     PendingInterruptTable,
     ReportSnapshotTable,
     ResearchGenerationOperationTable,
 )
+from ..workflows.nodes.comparison_builder import comparison_coverage
 
 
 # 这些状态下任务已不可能仍在生成报告；此时仍未收尾的 operation 视为已终止。
@@ -185,7 +189,7 @@ class ReportProgressService:
 
         found = self._recovery_boundary(progress.task_id)
         if found is None:
-            return self._apply_candidate_blocker(progress)
+            return self._apply_source_status(self._apply_candidate_blocker(progress))
         pending, boundary = found
         started = progress.started_at
         frozen_end = progress.updated_at or started
@@ -217,7 +221,7 @@ class ReportProgressService:
                 ),
             }
         )
-        return self._apply_candidate_blocker(updated)
+        return self._apply_source_status(self._apply_candidate_blocker(updated))
 
     def _repeated_recovery(self, task_id: str) -> bool:
         rows = self.session.exec(
@@ -270,6 +274,48 @@ class ReportProgressService:
                 "message": message,
             }
         )
+
+    def _apply_source_status(
+        self, progress: ReportGenerationProgress
+    ) -> ReportGenerationProgress:
+        return progress.model_copy(update=self._source_notes(progress.task_id))
+
+    def _source_notes(self, task_id: str) -> dict[str, str | None]:
+        return {
+            "ingest_note": self._ingest_note(task_id),
+            "literature_note": self._literature_note(task_id),
+            "comparison_note": self._comparison_note(task_id),
+        }
+
+    def _ingest_note(self, task_id: str) -> str | None:
+        rows = self.session.exec(
+            select(RepoIngestRecordTable).where(RepoIngestRecordTable.task_id == task_id)
+        ).all()
+        for row in rows:
+            view = visible_ingest_stages(row.stages or {})
+            if any(item.get("status") == "folded" for item in view.values()):
+                return "早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。"
+        return None
+
+    def _literature_note(self, task_id: str) -> str | None:
+        rows = self.session.exec(
+            select(EvidenceTable).where(EvidenceTable.task_id == task_id)
+        ).all()
+        for row in rows:
+            data = row.evidence_data if isinstance(row.evidence_data, dict) else {}
+            source = row.source_uri or data.get("source_uri")
+            if source == "web_research_gap" or data.get("locator") == "fetched_pages":
+                return "调研调用已完成，但没有抓到可引用页面。"
+        return None
+
+    def _comparison_note(self, task_id: str) -> str | None:
+        task = TaskRepository(self.session).get(task_id)
+        if task is None:
+            return None
+        cards = RepoCardRepository(self.session).list_by_task(task_id)
+        if comparison_coverage(list(task.repo_urls), [card.repo_url for card in cards]) != "replan":
+            return None
+        return "批准的仓库还没有全部摄取完成，比较先停下来。"
 
     def get(self, task_id: str) -> ReportGenerationProgress:
         now = _as_utc(self._now())

@@ -59,6 +59,9 @@ export interface ReportGenerationProgress {
   blocker_reason?: string | null
   next_action?: string | null
   required_input?: string | null
+  ingest_note?: string | null
+  literature_note?: string | null
+  comparison_note?: string | null
   recovery?: {
     interrupt_id: string
     expected_plan_version: number

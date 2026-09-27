@@ -1,4 +1,4 @@
-import { approveReportRecovery } from '@/api/reportV3'
+import { approveReportRecovery, sourceStatusLines } from '@/api/reportV3'
 import { ReportRecoveryPanel } from '@/features/report/components/ReportRecoveryPanel'
 import { recoveryContextFromProgress } from '@/features/report/readerContract'
 import type { ReportGenerationProgress } from '@/types'
@@ -31,6 +31,7 @@ export function ReportGenerationProgressCard({
     ? Math.min(99, progress.progress_percent)
     : progress.progress_percent
   const remaining = remainingCopy(progress)
+  const sourceLines = sourceStatusLines(progress)
   const awaitingApproval = recovery != null
   const isSlow =
     !awaitingApproval &&
@@ -96,6 +97,14 @@ export function ReportGenerationProgressCard({
           }}
         />
       ) : null}
+
+      {sourceLines.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm text-amber-950" aria-label="摄取与资料状态">
+          {sourceLines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
 
       {progress.phase_completed_items != null && progress.phase_total_items != null && (
         <p className="mt-3 text-sm font-medium text-[var(--mo-ink)]">

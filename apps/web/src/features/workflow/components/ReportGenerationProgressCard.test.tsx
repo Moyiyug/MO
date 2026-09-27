@@ -141,4 +141,22 @@ describe('ReportGenerationProgressCard', () => {
     expect(screen.getByText('需要新的研究输入或修复策略，不能只重试同一问题。')).toBeInTheDocument()
     expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
   })
+
+  it('shows ingest, literature, and comparison status from the progress payload', () => {
+    render(
+      <ReportGenerationProgressCard
+        progress={{
+          ...runningProgress,
+          ingest_note: '早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。',
+          literature_note: '调研调用已完成，但没有抓到可引用页面。',
+          comparison_note: '批准的仓库还没有全部摄取完成，比较先停下来。',
+        }}
+      />,
+    )
+
+    expect(screen.getByRole('list', { name: '摄取与资料状态' })).toBeInTheDocument()
+    expect(screen.getByText('早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。')).toBeInTheDocument()
+    expect(screen.getByText('调研调用已完成，但没有抓到可引用页面。')).toBeInTheDocument()
+    expect(screen.getByText('批准的仓库还没有全部摄取完成，比较先停下来。')).toBeInTheDocument()
+  })
 })

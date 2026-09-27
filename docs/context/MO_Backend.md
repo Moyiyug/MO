@@ -354,7 +354,7 @@ ReportV3CompatibilityMapper
 
 ### RepoDiscovery
 
-- 联网调研的控制台输出走适配器里的编码隔离。日志写失败会留下脱敏诊断，不会把已经返回的研究再调用一次。抓到 0 个可引用页面时，证据是缺口，结论上限是证据不足，不把摘要写成充分文献。有来源的页面仍按原来的可引用证据保存。
+- 联网调研的控制台输出走适配器里的编码隔离。日志写失败会留下脱敏诊断，不会把已经返回的研究再调用一次。抓到 0 个可引用页面时，证据是缺口，结论上限是证据不足，不把摘要写成充分文献。有来源的页面仍按原来的可引用证据保存。报告进度 GET 只读这些状态：早期摄取子阶段被后续索引覆盖、没有可引用页面、批准仓库还没到齐。它不改摄取记录、证据或比较。
 - 批准了两个及以上仓库时，比较只在这些仓库都有卡片后继续。少一仓时节点停在等待，返回 `needs_replan`，不把比较标成跳过。只批准一个仓库时仍跳过比较。
 - 克隆截止时间是 worker 超时和可选 `REPO_INGEST_APPROVED_CLONE_SECONDS` 里更小的一个。不设置后者时只用 worker 超时。索引批准秒数单独计算，不缩短克隆额度。已完成的 index/card/publish 不会把没有完成记录的 ingest/select/split/embed 改成 completed；读取时把它们显示为被后续输出覆盖。坏索引查询返回 `REPO_INDEX_DAMAGED`，旧发布指针保留。
 - `GitHubSearchAdapter` 只读 GitHub 公开元数据（Search / repos / contents / languages），不克隆、不 gitingest。

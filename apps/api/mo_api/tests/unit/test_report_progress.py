@@ -388,3 +388,131 @@ def test_repeated_evidence_failure_asks_for_new_input(engine) -> None:
     assert progress.required_input == "需要新的研究输入或修复策略，不能只重试同一问题。"
     assert "已暂停" in progress.message
     assert "等待决定" in progress.message
+
+
+def _folded_stages() -> dict:
+    stages = {
+        name: {"status": "pending", "output_hash": None, "completed_at": None}
+        for name in (
+            "ingest",
+            "snapshot",
+            "select",
+            "split",
+            "embed",
+            "index",
+            "card",
+            "publish",
+        )
+    }
+    for name in ("index", "card", "publish"):
+        stages[name] = {
+            "status": "completed",
+            "output_hash": "abc",
+            "completed_at": "2026-09-27T00:00:00Z",
+        }
+    return stages
+
+
+def test_progress_shows_folded_ingest_and_does_not_rewrite_it(engine) -> None:
+    from mo_api.storage.repo_ingest_tables import RepoIngestRecordTable
+
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id="task-1",
+                goal="show ingest",
+                repo_urls=["https://github.com/keras-team/keras"],
+                paper_urls=[],
+                output_language="zh",
+                template="method_selection",
+                permissions={},
+                status=TaskStatus.EXECUTING.value,
+                created_at=NOW,
+            )
+        )
+        session.add(
+            RepoIngestRecordTable(
+                id="ing-1",
+                task_id="task-1",
+                plan_version=1,
+                source_uri="https://github.com/keras-team/keras",
+                canonical_source_uri="https://github.com/keras-team/keras",
+                input_config={},
+                config_hash="abc",
+                stages=_folded_stages(),
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+        session.commit()
+        stored = session.get(RepoIngestRecordTable, "ing-1")
+
+    assert progress.ingest_note == "早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。"
+    assert stored is not None
+    assert stored.stages["ingest"]["status"] == "pending"
+
+
+def test_progress_shows_a_zero_page_literature_gap(engine) -> None:
+    from mo_api.storage.tables import EvidenceTable
+
+    with Session(engine) as session:
+        session.add(
+            EvidenceTable(
+                id="ev-gap",
+                task_id="task-1",
+                source_uri="web_research_gap",
+                locator="fetched_pages",
+                evidence_data={
+                    "source_uri": "web_research_gap",
+                    "quote_or_summary": "调研调用已完成，但没有抓到可引用页面。",
+                    "strength": "missing",
+                },
+                created_at=NOW,
+            )
+        )
+        session.commit()
+        before = session.get(EvidenceTable, "ev-gap").evidence_data
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+        after = session.get(EvidenceTable, "ev-gap").evidence_data
+
+    assert progress.literature_note == "调研调用已完成，但没有抓到可引用页面。"
+    assert after == before
+
+
+def test_progress_shows_an_incomplete_approved_repo_set(engine) -> None:
+    from mo_api.models.repo import RepoCard
+    from mo_api.storage.repositories import RepoCardRepository
+
+    urls = [
+        "https://github.com/keras-team/keras",
+        "https://github.com/facebookresearch/detectron2",
+        "https://github.com/apple-aiml-research/ml-cvnets",
+    ]
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id="task-1",
+                goal="three repos",
+                repo_urls=urls,
+                paper_urls=[],
+                output_language="zh",
+                template="method_selection",
+                permissions={},
+                status=TaskStatus.EXECUTING.value,
+                created_at=NOW,
+            )
+        )
+        session.commit()
+        RepoCardRepository(session).create(
+            RepoCard(
+                id="card-keras",
+                task_id="task-1",
+                repo_url=urls[0],
+                repo_name="keras",
+                summary="one card",
+                primary_language="Python",
+            )
+        )
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.comparison_note == "批准的仓库还没有全部摄取完成，比较先停下来。"
