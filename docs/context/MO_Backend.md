@@ -123,7 +123,7 @@ apps/api/mo_api/
 | GET | `/tasks/{task_id}/report/versions/{version}` | 指定 ReportSnapshot，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/versions/{version}/evidence-index` | 指定快照精确证据索引，GET 无副作用 |
 | GET | `/tasks/{task_id}/report/quality` | 最新持久化质量评估，GET 无副作用 |
-| GET | `/tasks/{task_id}/report/progress` | 从 durable operation/stage 只读投影报告进度、耗时与动态估时区间；不得触发生成或重试 |
+| GET | `/tasks/{task_id}/report/progress` | 从 durable operation/stage 只读投影报告进度、耗时与动态估时区间；当前候选有阻断或快照未 reader_ready 时完成态不超过 99，并返回 blocker_reason / next_action；不得触发生成或重试 |
 | GET | `/tasks/{task_id}/artifacts` | 六类 artifact 索引；包含最新/可用版本、provenance、evidence coverage、blocker count 和当前 snapshot 引用，GET 无副作用 |
 | GET | `/tasks/{task_id}/artifacts/{artifact_type}` | 最新或 `?version=N` 的 typed artifact，GET 无副作用 |
 | GET | `/tasks/{task_id}/artifacts/{artifact_type}/versions` | artifact 版本历史，GET 无副作用 |
@@ -342,7 +342,7 @@ ReportV3CompatibilityMapper
 ### 6.4 读者报告工作流与精确证据索引
 
 - `ResearchArtifact`/`ReportSnapshot` 仍是唯一持久化真相源；读者文章、Markdown 与 schema 1.0 兼容报告是单向投影。渲染或编辑不得反向改写 artifact、claim、evidence 或任务状态。
-- 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。
+- 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。最新质量评估仍有阻断问题，或最新快照 `reader_ready` 为假时，完成态百分比最高为 99，并写入 `blocker_reason`。实验计划的再生成阶段显示“正在修复实验计划”。恢复等待返回 `next_action`：证据类失败是补研究或有限报告，`OPERATOR_REVIEW` 要求新输入，未知费用要求确认后批准，且批准本身不开始执行。重复的证据或人工复核问题带上 `required_input`。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。GET 不写快照、评估或任务状态。烟测会话不是任务真相：`SmokeSession` 把事件追加到调用方指定的 `output/smoke-remediation/<smoke_session_id>/events.jsonl`，再原子替换 `session.json`；中部损坏、任务不一致或未知付费结果停止自动续记，不把恢复额度清零。脚本 `scripts/smoke_live_image_framework.py` 在没有已有授权时拒绝真实运行。
 - durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。跨来源 factual 句按同一 typed location 的 evidence group 逐子句核验；有界修复只合并服务器授权的句子坐标，最终 grounding 只重审变更章节并复用未变章节的精确判断。
 - 五条读者报告配方为 `report.outline`、`report.section`、`report.grounding`、`report.pedagogy`、`report.editor`。业务只报配方 ID；角色槽决定实际 profile id（provenance 仍记 profile id，不记角色名）。长配方 timeout 120s、`max_tokens` 16k～32k。
 - `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`（1–8）；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含第一次），默认 `3`（1–3）。短调用超时仍用 `MODEL_CALL_TIMEOUT_SECONDS`（默认 30s）；长配方自带 120s。

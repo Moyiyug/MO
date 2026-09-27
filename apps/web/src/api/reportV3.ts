@@ -55,6 +55,18 @@ export function fetchReportProgress(taskId: string): Promise<ReportGenerationPro
   return api<ReportGenerationProgress>(`${taskReportPath(taskId)}/progress`)
 }
 
+const RECOVERY_RETRY_HIDDEN_CODES = new Set([
+  'EVIDENCE_INSUFFICIENT',
+  'RESEARCH_QUESTION_UNSATISFIED',
+  'APPROVED_OBJECT_COVERAGE_GAP',
+  'OPERATOR_REVIEW',
+])
+
+/** Evidence gaps and operator review need a new input. Approval is not execute. */
+export function recoveryOffersRetry(failureCode: string | null | undefined): boolean {
+  return failureCode == null || !RECOVERY_RETRY_HIDDEN_CODES.has(failureCode)
+}
+
 export function fetchReportEvidenceIndex(
   taskId: string,
   version: number,

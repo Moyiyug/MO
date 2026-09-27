@@ -94,4 +94,51 @@ describe('ReportGenerationProgressCard', () => {
     expect(screen.queryByText(/任务会在后台继续/)).not.toBeInTheDocument()
     expect(screen.queryByText(/任务仍在运行/)).not.toBeInTheDocument()
   })
+
+  it('does not show 100 percent while the candidate has a blocker', () => {
+    render(
+      <ReportGenerationProgressCard
+        progress={{
+          ...runningProgress,
+          status: 'completed',
+          wait_state: 'complete',
+          progress_percent: 100,
+          blocker_reason: 'missing_sources',
+          message: '当前候选缺少来源，不能标成完成。',
+          can_leave_page: false,
+          estimated_remaining_seconds_low: null,
+          estimated_remaining_seconds_high: null,
+        }}
+      />,
+    )
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '99')
+    expect(screen.getByText('99%')).toBeInTheDocument()
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
+    expect(screen.getByText('当前候选缺少来源，不能标成完成。')).toBeInTheDocument()
+  })
+
+  it('shows the typed next action and hides retry for an evidence failure', () => {
+    render(
+      <ReportGenerationProgressCard
+        progress={{
+          ...runningProgress,
+          recovery: {
+            interrupt_id: 'interrupt-1',
+            expected_plan_version: 1,
+            expected_manifest_fingerprint: 'sha256:frozen',
+            failure_code: 'EVIDENCE_INSUFFICIENT',
+          },
+          next_action: '补研究或批准有限报告',
+          required_input: '需要新的研究输入或修复策略，不能只重试同一问题。',
+          can_leave_page: false,
+        }}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
+    expect(screen.getByText('补研究或批准有限报告')).toBeInTheDocument()
+    expect(screen.getByText('需要新的研究输入或修复策略，不能只重试同一问题。')).toBeInTheDocument()
+    expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
+  })
 })

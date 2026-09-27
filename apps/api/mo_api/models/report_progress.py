@@ -56,3 +56,6 @@ class ReportGenerationProgress(BaseModel):
     wait_state: ReportProgressWaitState
     can_leave_page: bool
     recovery: ReportRecoverySummary | None = None
+    blocker_reason: str | None = None
+    next_action: str | None = None
+    required_input: str | None = None

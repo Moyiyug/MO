@@ -1,3 +1,5 @@
+import { recoveryOffersRetry } from '@/api/reportV3'
+
 export type RecoveryAction = 'approve_retry' | 'choose_bounded_report' | 'request_replan' | 'reject'
 
 interface ReportRecoveryPanelProps {
@@ -8,6 +10,9 @@ interface ReportRecoveryPanelProps {
   unknownCharge?: boolean
   affectedSections?: string[]
   idempotencyKey?: string
+  failureCode?: string | null
+  nextAction?: string | null
+  requiredInput?: string | null
 }
 
 const ACTIONS: Array<{ action: RecoveryAction; label: string }> = [
@@ -25,7 +30,13 @@ export function ReportRecoveryPanel({
   unknownCharge = false,
   affectedSections = [],
   idempotencyKey = 'recovery-once',
+  failureCode = null,
+  nextAction = null,
+  requiredInput = null,
 }: ReportRecoveryPanelProps) {
+  const actions = ACTIONS.filter(
+    (item) => item.action !== 'approve_retry' || recoveryOffersRetry(failureCode),
+  )
   const decide = (action: RecoveryAction) => {
     if (action === 'approve_retry') void onApprove(idempotencyKey)
     void onDecide?.(action, idempotencyKey)
@@ -35,6 +46,8 @@ export function ReportRecoveryPanel({
       <h2 className="text-base font-semibold text-amber-950">报告生成已暂停，需要批准后才能继续</h2>
       <p className="mt-1 text-sm text-amber-900">已保存阶段：{savedPhase}</p>
       <p className="mt-1 text-sm text-amber-900">{gapSummary}</p>
+      {nextAction && <p className="mt-2 text-sm text-amber-950">{nextAction}</p>}
+      {requiredInput && <p className="mt-2 text-sm text-amber-950">{requiredInput}</p>}
       {unknownCharge && (
         <p className="mt-2 text-sm text-amber-950">
           上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。
@@ -44,7 +57,7 @@ export function ReportRecoveryPanel({
         <p className="mt-2 text-sm text-amber-900">影响章节：{affectedSections.join('、')}</p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        {ACTIONS.map((item) => (
+        {actions.map((item) => (
           <button
             key={item.action}
             type="button"

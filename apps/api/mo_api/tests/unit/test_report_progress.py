@@ -2,12 +2,22 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from mo_api.models.enums import TaskStatus
+from mo_api.models.report_v3 import (
+    QualityDimension,
+    QualityDimensionResult,
+    QualityIssue,
+    ReportQualityEvaluation,
+)
 from mo_api.services.report_progress import ReportProgressService
 from mo_api.storage.tables import (
+    ExecutionBoundaryTable,
+    PendingInterruptTable,
     ReportGenerationStageTable,
+    ReportQualityEvaluationTable,
+    ReportSnapshotTable,
     ResearchGenerationOperationTable,
     TaskTable,
 )
@@ -39,14 +49,16 @@ def _stage(
     *,
     status: str,
     created_at: datetime,
+    stage_name: str = "section_write",
+    stage_id: str | None = None,
 ) -> ReportGenerationStageTable:
     return ReportGenerationStageTable(
-        id=f"stage-{section_key}",
+        id=stage_id or f"stage-{section_key}",
         operation_key="task-1:workflow:v3:plan:1:progress-fixture",
         task_id="task-1",
         plan_version=1,
         artifact_source_fingerprint="sha256:artifacts",
-        stage_name="section_write",
+        stage_name=stage_name,
         section_key=section_key,
         input_fingerprint=f"sha256:{section_key}",
         prompt_version="section-v1",
@@ -227,3 +239,152 @@ def test_recovery_wait_freezes_elapsed_and_does_not_say_work_continues(engine) -
     assert progress.estimated_remaining_seconds_low is None
     assert "后台继续" not in progress.message
     assert "已暂停" in progress.message
+    assert "等待决定" in progress.message
+    assert progress.next_action == "确认费用后批准；批准不会开始执行"
+    assert progress.required_input is None
+    assert progress.progress_percent < 100
+
+
+def _blocking_evaluation(code: str) -> ReportQualityEvaluation:
+    return ReportQualityEvaluation(
+        id="eval-1",
+        snapshot_id="snap-missing",
+        task_id="task-1",
+        evaluator_version="reader-v1",
+        deterministic_gate_passed=False,
+        dimensions=[
+            QualityDimensionResult(dimension=item, score=0)
+            for item in QualityDimension
+        ],
+        aggregate_score=0,
+        blocking_issues=[
+            QualityIssue(code=code, message="blocked", blocking=True),
+        ],
+        created_at=NOW,
+    )
+
+
+def test_completed_candidate_with_a_source_gap_is_not_one_hundred(engine) -> None:
+    evaluation = _blocking_evaluation("EVIDENCE_INSUFFICIENT")
+    with Session(engine) as session:
+        session.add(_operation(status="completed", completed_at=NOW))
+        session.add(
+            ReportQualityEvaluationTable(
+                id=evaluation.id,
+                snapshot_id=evaluation.snapshot_id,
+                task_id=evaluation.task_id,
+                evaluator_version=evaluation.evaluator_version,
+                evaluation_data=evaluation.model_dump(mode="json"),
+                created_at=NOW,
+            )
+        )
+        session.commit()
+        before_snapshots = len(list(session.exec(select(ReportSnapshotTable))))
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+        assert list(session.new) == []
+        assert len(list(session.exec(select(ReportSnapshotTable)))) == before_snapshots
+
+    assert progress.status == "completed"
+    assert progress.progress_percent == 99
+    assert progress.blocker_reason == "missing_sources"
+    assert "缺少来源" in progress.message
+
+
+def test_unready_snapshot_does_not_report_complete(engine) -> None:
+    with Session(engine) as session:
+        session.add(_operation(status="completed", completed_at=NOW))
+        session.add(
+            ReportSnapshotTable(
+                id="snap-1",
+                task_id="task-1",
+                version=1,
+                schema_version="reader-report-v3",
+                report_template="method_selection",
+                markdown="# draft",
+                status="draft",
+                reader_ready=False,
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.progress_percent == 99
+    assert progress.blocker_reason == "reader_not_ready"
+    assert "不能阅读" in progress.message
+
+
+def test_experiment_plan_regeneration_names_the_repair(engine) -> None:
+    with Session(engine) as session:
+        session.add(_operation())
+        session.add(
+            _stage(
+                "experiment_plan",
+                status="running",
+                created_at=NOW - timedelta(minutes=2),
+                stage_name="section_grounding_regeneration",
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.status == "running"
+    assert progress.current_section_key == "experiment_plan"
+    assert progress.message == "正在修复实验计划"
+    assert progress.progress_percent < 100
+
+
+def test_repeated_evidence_failure_asks_for_new_input(engine) -> None:
+    with Session(engine) as session:
+        session.add(_operation())
+        session.add(
+            _stage(
+                "research_landscape",
+                status="running",
+                created_at=NOW - timedelta(minutes=6),
+            )
+        )
+        session.add(
+            PendingInterruptTable(
+                id="int-old",
+                task_id="task-1",
+                node="report_writer",
+                kind="report_recovery",
+                status="resolved",
+                reason="earlier evidence gap",
+                required_action="supply sources",
+                risk="medium",
+                idempotency_key="progress-recovery-old",
+                created_at=NOW - timedelta(minutes=30),
+                resolved_at=NOW - timedelta(minutes=20),
+            )
+        )
+        session.add(
+            PendingInterruptTable(
+                id="int-evidence",
+                task_id="task-1",
+                node="report_writer",
+                kind="report_recovery",
+                status="waiting_user",
+                reason="evidence is still missing",
+                required_action="supply sources",
+                risk="medium",
+                idempotency_key="progress-recovery-evidence",
+                created_at=NOW - timedelta(minutes=6),
+            )
+        )
+        session.add(
+            ExecutionBoundaryTable(
+                interrupt_id="int-evidence",
+                task_id="task-1",
+                plan_version=1,
+                input_fingerprint="sha256:" + "b" * 64,
+                failure_code="EVIDENCE_INSUFFICIENT",
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.next_action == "补研究或批准有限报告"
+    assert progress.required_input == "需要新的研究输入或修复策略，不能只重试同一问题。"
+    assert "已暂停" in progress.message
+    assert "等待决定" in progress.message

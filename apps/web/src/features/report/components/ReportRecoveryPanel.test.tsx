@@ -48,4 +48,34 @@ describe('ReportRecoveryPanel', () => {
     expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
   })
+
+  it('hides retry when evidence is insufficient and shows the next action', () => {
+    render(
+      <ReportRecoveryPanel
+        onApprove={vi.fn()}
+        failureCode="EVIDENCE_INSUFFICIENT"
+        nextAction="补研究或批准有限报告"
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
+    expect(screen.getByText('补研究或批准有限报告')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '改为有限报告' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
+  })
+
+  it('explains the new input when the same issue repeats', () => {
+    render(
+      <ReportRecoveryPanel
+        onApprove={vi.fn()}
+        failureCode="OPERATOR_REVIEW"
+        nextAction="需要新的输入或修复策略"
+        requiredInput="需要新的研究输入或修复策略，不能只重试同一问题。"
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
+    expect(screen.getByText('需要新的输入或修复策略')).toBeInTheDocument()
+    expect(screen.getByText('需要新的研究输入或修复策略，不能只重试同一问题。')).toBeInTheDocument()
+  })
 })

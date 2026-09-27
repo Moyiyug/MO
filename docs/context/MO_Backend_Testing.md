@@ -75,6 +75,8 @@ Remove-Item Env:MO_RUN_AGENT_LIVE_MODEL_TESTS
 
 报告两个 lane 同样选择精确文件及对应开关；不要一次打开三个开关跑全部测试。离线通过、单次 selection probe 和完整 live chain 必须分开记账；本轮文档维护未运行任何 live lane。
 
+烟测入口 `scripts/smoke_live_image_framework.py` 在没有已有授权时拒绝真实运行，也不发出模型请求。离线判定和会话续记由 `scripts/test_smoke_live_image_framework.py` 覆盖。会话文件只写在调用方给出的目录，默认是 `output/smoke-remediation/<smoke_session_id>/`。根 pytest 的 `testpaths` 不收集 `scripts/`，三态门禁需要单独跑这个文件。`--task-id` 只在已有授权下表示准备恢复哪一个任务；授权检查通过也不会在本入口自动调用模型。
+
 ## 5. 测试冗余与新增原则
 
 具体到文件、测试名、行号、保留方及落地对照见 [2026-09-21 测试审计](../maintenance/2026-09-21-test-suite-audit.md) §8。

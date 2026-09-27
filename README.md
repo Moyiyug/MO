@@ -151,7 +151,7 @@ npm run lint
 npm run build
 ```
 
-`npm test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。不要用旧测试总数代替本次运行结果。
+`npm test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`；没有已有授权时它拒绝真实运行。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。不要用旧测试总数代替本次运行结果。
 
 协作前读 [AGENTS.md](AGENTS.md) 和 [docs 索引](docs/README.md)。改配置同步示例与上下文，改 API 同步前端 types/调用；小切片提交，不删除他人的改动。测试冗余的具体候选见[2026-09-21 审计](docs/maintenance/2026-09-21-test-suite-audit.md)，本轮未删除测试。
 

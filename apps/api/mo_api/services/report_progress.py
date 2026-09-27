@@ -13,8 +13,15 @@ from ..models.report_progress import ReportGenerationProgress
 from ..models.research_generation import GenerationOperationStatus
 from ..models.report_v3 import CANONICAL_SECTION_KEYS
 from ..storage.repositories import TaskRepository
-from ..storage.report_v3_repository import ReportGenerationStageRepository
-from ..storage.tables import ResearchGenerationOperationTable
+from ..storage.report_v3_repository import (
+    ReportGenerationStageRepository,
+    ReportQualityEvaluationRepository,
+)
+from ..storage.tables import (
+    PendingInterruptTable,
+    ReportSnapshotTable,
+    ResearchGenerationOperationTable,
+)
 
 
 # 这些状态下任务已不可能仍在生成报告；此时仍未收尾的 operation 视为已终止。
@@ -74,6 +81,33 @@ _SECTION_STAGE_RANGES = {
     "section_pedagogy_regeneration": (70, 78),
     "section_post_edit_grounding_regeneration": (84, 93),
 }
+
+_SOURCE_GAP_CODES = {
+    "EVIDENCE_INSUFFICIENT",
+    "RESEARCH_QUESTION_UNSATISFIED",
+    "APPROVED_OBJECT_COVERAGE_GAP",
+}
+
+_UNKNOWN_CHARGE_CODES = {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"}
+
+
+def next_action_for_failure(code: str | None) -> str | None:
+    if code in _SOURCE_GAP_CODES:
+        return "补研究或批准有限报告"
+    if code == "OPERATOR_REVIEW":
+        return "需要新的输入或修复策略"
+    if code in _UNKNOWN_CHARGE_CODES:
+        return "确认费用后批准；批准不会开始执行"
+    return None
+
+
+def required_input_for_failure(code: str | None, *, repeated: bool) -> str | None:
+    if not repeated:
+        return None
+    if code in _SOURCE_GAP_CODES or code == "OPERATOR_REVIEW":
+        return "需要新的研究输入或修复策略，不能只重试同一问题。"
+    return None
+
 
 _FIXED_STAGE_PROGRESS = {
     "outline_candidate": 8,
@@ -151,7 +185,7 @@ class ReportProgressService:
 
         found = self._recovery_boundary(progress.task_id)
         if found is None:
-            return progress
+            return self._apply_candidate_blocker(progress)
         pending, boundary = found
         started = progress.started_at
         frozen_end = progress.updated_at or started
@@ -161,7 +195,7 @@ class ReportProgressService:
                 0,
                 int((_as_utc(frozen_end) - _as_utc(started)).total_seconds()),
             )
-        return progress.model_copy(
+        updated = progress.model_copy(
             update={
                 "recovery": ReportRecoverySummary(
                     interrupt_id=pending.id,
@@ -175,7 +209,65 @@ class ReportProgressService:
                 "wait_state": "needs_review",
                 "estimated_remaining_seconds_low": None,
                 "estimated_remaining_seconds_high": None,
-                "message": "报告生成已暂停，需要批准后才能继续。",
+                "message": "报告生成已暂停，等待决定后才能继续。",
+                "next_action": next_action_for_failure(boundary.failure_code),
+                "required_input": required_input_for_failure(
+                    boundary.failure_code,
+                    repeated=self._repeated_recovery(progress.task_id),
+                ),
+            }
+        )
+        return self._apply_candidate_blocker(updated)
+
+    def _repeated_recovery(self, task_id: str) -> bool:
+        rows = self.session.exec(
+            select(PendingInterruptTable)
+            .where(PendingInterruptTable.task_id == task_id)
+            .where(PendingInterruptTable.kind == "report_recovery")
+        ).all()
+        return len(rows) >= 2
+
+    def _blocker_reason(self, task_id: str) -> str | None:
+        evaluation = ReportQualityEvaluationRepository(self.session).get_latest_for_task(task_id)
+        if evaluation is not None and evaluation.blocking_issues:
+            codes = [issue.code for issue in evaluation.blocking_issues]
+            if any(
+                code in _SOURCE_GAP_CODES or "EVIDENCE" in code or "SOURCE" in code
+                for code in codes
+            ):
+                return "missing_sources"
+            return "blocking_issue"
+        snapshot = self.session.exec(
+            select(ReportSnapshotTable)
+            .where(ReportSnapshotTable.task_id == task_id)
+            .order_by(ReportSnapshotTable.version.desc())
+        ).first()
+        if snapshot is not None and not bool(snapshot.reader_ready):
+            return "reader_not_ready"
+        return None
+
+    def _apply_candidate_blocker(
+        self,
+        progress: ReportGenerationProgress,
+    ) -> ReportGenerationProgress:
+        if progress.status != "completed" and progress.progress_percent < 100:
+            return progress
+        reason = self._blocker_reason(progress.task_id)
+        if reason is None:
+            return progress
+        message = progress.message
+        if progress.recovery is None:
+            if reason == "missing_sources":
+                message = "当前候选缺少来源，不能标成完成。"
+            elif reason == "reader_not_ready":
+                message = "当前候选还不能阅读，不能标成完成。"
+            else:
+                message = "当前候选仍有阻断项，不能标成完成。"
+        return progress.model_copy(
+            update={
+                "blocker_reason": reason,
+                "progress_percent": min(progress.progress_percent, 99),
+                "message": message,
             }
         )
 
@@ -312,7 +404,13 @@ class ReportProgressService:
                     wait_state = "active"
             else:
                 wait_state = "active"
-            if current_section_label:
+            if (
+                latest is not None
+                and "regeneration" in latest.stage_name
+                and current_section_key == "experiment_plan"
+            ):
+                message = "正在修复实验计划"
+            elif current_section_label:
                 message = f"正在处理“{current_section_label}”章节。"
             elif wait_state == "long_running":
                 message = "本阶段响应时间较长，系统仍在等待模型或执行受控重试。"
