@@ -28,6 +28,13 @@ class WebSource(BaseModel):
 class WebResearchResult(BaseModel):
     report: str = ""
     sources: list[WebSource] = Field(default_factory=list)
+    fetched_pages: int | None = None
+
+    @property
+    def citable_page_count(self) -> int:
+        if self.fetched_pages is not None:
+            return self.fetched_pages
+        return len(self.sources)
 
 
 class PaperResearchError(Exception):

@@ -300,6 +300,40 @@ async def paper_research(state: MOState) -> MOState:
     if allow_web and goal:
         try:
             web_result = await ctx.web_adapter.research(goal)
+            fetched_pages = web_result.citable_page_count
+            if fetched_pages <= 0:
+                item = EvidenceItem(
+                    id=uuid.uuid4().hex,
+                    task_id=task_id,
+                    source_type=SourceType.WEB,
+                    source_uri="web_research_gap",
+                    locator="fetched_pages",
+                    quote_or_summary=(
+                        "调研调用已完成，但没有抓到可引用页面。"
+                        "结论上限是证据不足。"
+                    ),
+                    strength=EvidenceStrength.MISSING,
+                    material_type=MaterialType.UNVERIFIED_REFERENCE,
+                    created_at=datetime.now(timezone.utc),
+                )
+                eid = ctx.evidence_service.add(item)
+                evidence_ids.append(eid)
+                materials.append(
+                    PaperMaterial(
+                        source_uri="web_research_gap",
+                        material_type=MaterialType.UNVERIFIED_REFERENCE,
+                        evidence_id=eid,
+                        relationship_clear=False,
+                        summary="没有可引用页面",
+                    )
+                )
+                web_sources.append(
+                    {
+                        "url": "web_research_gap",
+                        "summary": "fetched_pages=0",
+                        "conclusion_ceiling": "insufficient",
+                    }
+                )
             for src in web_result.sources:
                 item = EvidenceItem(
                     id=uuid.uuid4().hex,
@@ -324,7 +358,7 @@ async def paper_research(state: MOState) -> MOState:
                     )
                 )
                 web_sources.append({"url": src.url, "summary": src.summary})
-            if web_result.report:
+            if web_result.report and fetched_pages > 0:
                 web_report = web_result.report[:6000]
                 item = EvidenceItem(
                     id=uuid.uuid4().hex,
