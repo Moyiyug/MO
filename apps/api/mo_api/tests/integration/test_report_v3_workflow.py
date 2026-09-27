@@ -155,3 +155,90 @@ def test_old_snapshot_read_does_not_rewrite_the_contract_or_clear_review(engine)
     assert stage is not None
     assert stage.status is ReportGenerationStageStatus.NEEDS_REVIEW
 
+
+def test_framework_progress_reads_three_gaps_and_does_not_rewrite_them(engine) -> None:
+    from mo_api.models.repo import RepoCard
+    from mo_api.services.report_progress import ReportProgressService
+    from mo_api.storage.repo_ingest_tables import RepoIngestRecordTable
+    from mo_api.storage.repositories import RepoCardRepository
+    from mo_api.storage.tables import EvidenceTable
+
+    now = datetime(2026, 9, 27, tzinfo=timezone.utc)
+    urls = [
+        "https://github.com/keras-team/keras",
+        "https://github.com/facebookresearch/detectron2",
+        "https://github.com/apple-aiml-research/ml-cvnets",
+    ]
+    stages = {
+        name: {"status": "pending"}
+        for name in ("ingest", "snapshot", "select", "split", "embed", "index", "card", "publish")
+    }
+    for name in ("index", "card", "publish"):
+        stages[name] = {
+            "status": "completed",
+            "output_hash": "abc",
+            "completed_at": "2026-09-27T00:00:00Z",
+        }
+    evidence = {
+        "source_uri": "web_research_gap",
+        "locator": "fetched_pages",
+        "quote_or_summary": "调研调用已完成，但没有抓到可引用页面。",
+        "strength": "missing",
+    }
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id="framework-gaps",
+                goal="three public training libraries",
+                repo_urls=urls,
+                paper_urls=[],
+                output_language="zh",
+                template="method_selection",
+                permissions={},
+                status=TaskStatus.EXECUTING.value,
+                created_at=now,
+            )
+        )
+        session.add(
+            RepoIngestRecordTable(
+                id="ing-framework",
+                task_id="framework-gaps",
+                plan_version=1,
+                source_uri=urls[0],
+                canonical_source_uri=urls[0],
+                input_config={},
+                config_hash="abc",
+                stages=stages,
+            )
+        )
+        session.add(
+            EvidenceTable(
+                id="ev-framework-gap",
+                task_id="framework-gaps",
+                source_uri="web_research_gap",
+                locator="fetched_pages",
+                evidence_data=evidence,
+                created_at=now,
+            )
+        )
+        session.commit()
+        RepoCardRepository(session).create(
+            RepoCard(
+                id="card-framework",
+                task_id="framework-gaps",
+                repo_url=urls[0],
+                repo_name="keras",
+                summary="one card of three",
+                primary_language="Python",
+            )
+        )
+        progress = ReportProgressService(session, now=lambda: now).get("framework-gaps")
+        stored_stages = session.get(RepoIngestRecordTable, "ing-framework").stages
+        stored_evidence = session.get(EvidenceTable, "ev-framework-gap").evidence_data
+
+    assert progress.ingest_note == "早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。"
+    assert progress.literature_note == "调研调用已完成，但没有抓到可引用页面。"
+    assert progress.comparison_note == "批准的仓库还没有全部摄取完成，比较先停下来。"
+    assert stored_stages["ingest"]["status"] == "pending"
+    assert stored_evidence == evidence
+

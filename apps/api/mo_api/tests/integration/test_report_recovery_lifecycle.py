@@ -556,3 +556,65 @@ def test_prompt_change_recomputes_only_that_stage_and_does_not_authorize_payment
     ) is False
     assert review is not None and review.status == "needs_review"
     assert conclusion is not None and conclusion.status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_zero_page_research_stays_a_gap_on_the_progress_read(engine) -> None:
+    from sqlmodel import Session
+
+    from mo_api.adapters.paper_research.base import WebResearchResult
+    from mo_api.models.enums import EvidenceStrength
+    from mo_api.services.evidence_service import EvidenceService
+    from mo_api.services.report_progress import ReportProgressService
+    from mo_api.workflows.execute_context import ExecuteContext, clear_context, register_context
+    from mo_api.workflows.nodes.paper_research import paper_research
+
+    class _Bus:
+        async def publish(self, event):
+            return event
+
+    class _Web:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def research(self, query: str, report_type: str = "research_report"):
+            self.calls += 1
+            return WebResearchResult(report="一段没有来源的摘要", sources=[])
+
+    web = _Web()
+    now = datetime(2026, 9, 27, tzinfo=timezone.utc)
+    with Session(engine) as session:
+        ctx = ExecuteContext(
+            task_id="paper-gap",
+            event_bus=_Bus(),
+            evidence_service=EvidenceService(session),
+            repo_adapter=object(),  # type: ignore[arg-type]
+            paper_adapter=object(),  # type: ignore[arg-type]
+            web_adapter=web,  # type: ignore[arg-type]
+            model_gateway=object(),  # type: ignore[arg-type]
+            vector_store_factory=lambda _task: object(),  # type: ignore[arg-type]
+            sandbox_runner=object(),  # type: ignore[arg-type]
+        )
+        register_context("paper-gap", ctx)
+        try:
+            await paper_research(
+                {
+                    "task_id": "paper-gap",
+                    "goal": "比较三个图像仓库",
+                    "permissions": {"allow_web_search": True},
+                    "paper_urls": [],
+                    "repo_urls": [],
+                }
+            )
+            items = ctx.evidence_service.list_by_task("paper-gap")
+            progress = ReportProgressService(session, now=lambda: now).get("paper-gap")
+        finally:
+            clear_context("paper-gap")
+
+    assert web.calls == 1
+    assert items
+    assert all(item.strength is EvidenceStrength.MISSING for item in items)
+    text = " ".join(item.quote_or_summary for item in items)
+    assert "可引用" in text
+    assert "充分" not in text
+    assert progress.literature_note == "调研调用已完成，但没有抓到可引用页面。"

@@ -44,6 +44,12 @@ D5/D7/D8/D9（tiered/hybrid/FTS、渐进索引、并发调优）继续由 2026-0
 - 查询坏索引返回 `REPO_INDEX_DAMAGED`，不把异常当成修复，也不删除集合。
 - 执行图仍是摄取结束后才进入一次代码理解。大仓容量没有重跑。
 
+## T10B 2026-09-27
+
+- 离线验收覆盖缺仓不跳过比较、零来源文献缺口，以及进度对这三项的只读展示。
+- 真实 Keras/Detectron2/CVNets、批准后的恢复，以及大仓容量都没有跑。
+- `SMOKE-CROSS-LANG` 仍是活动缺陷。`SMOKE-RUN-LOG-GAP` 仍只是缺口章里的 gap 假设。任务 b56 只读，没有正式恢复。
+
 ## 未接线实验
 
 `section_sentence_repair.v1.md` 不在 `07b8542`。本轮不把工作区里未跟踪的实验提示词带进来。T3 若需要局部修订，只接 `apply_section_revision` 一条路径。

@@ -526,8 +526,7 @@ async def test_duplicate_json_keys_are_a_hard_format_error() -> None:
     assert len(gateway.calls) == 1
 
 
-@pytest.mark.asyncio
-async def test_approved_three_repo_target_with_one_success_does_not_skip(engine) -> None:
+async def _one_of_three_comparison(engine) -> tuple[dict, list[object]]:
     spec = _load("three_repo_replay.json")
     task_id = spec["task_id"]
     bus_events: list[object] = []
@@ -580,6 +579,10 @@ async def test_approved_three_repo_target_with_one_success_does_not_skip(engine)
             result = await comparison_builder({"task_id": task_id})
         finally:
             clear_context(task_id)
+    return result, bus_events
+
+
+def _assert_partial_set_does_not_skip(result: dict, bus_events: list[object]) -> None:
     skipped = [
         event
         for event in bus_events
@@ -591,6 +594,25 @@ async def test_approved_three_repo_target_with_one_success_does_not_skip(engine)
     ]
     assert skipped == []
     assert result.get("comparison") is not None or result.get("needs_replan") is True
+
+
+@pytest.mark.asyncio
+async def test_approved_three_repo_target_with_one_success_does_not_skip(engine) -> None:
+    result, bus_events = await _one_of_three_comparison(engine)
+    _assert_partial_set_does_not_skip(result, bus_events)
+
+
+@pytest.mark.asyncio
+async def test_partial_repo_guard_fails_when_coverage_is_forced_to_skip(
+    monkeypatch, engine
+) -> None:
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.comparison_builder.comparison_coverage",
+        lambda *_args, **_kwargs: "skip",
+    )
+    result, bus_events = await _one_of_three_comparison(engine)
+    with pytest.raises(AssertionError):
+        _assert_partial_set_does_not_skip(result, bus_events)
 
 
 def test_research_question_remains_distinct_from_execution_limit() -> None:

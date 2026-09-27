@@ -79,6 +79,8 @@ Remove-Item Env:MO_RUN_AGENT_LIVE_MODEL_TESTS
 
 T10A 的离线验收使用 `test_reader_report_failure_replay.py`、`test_report_recovery_lifecycle.py` 和 `test_report_v3_workflow.py`，再加三态全量。它不代替 live lane。没有 `MO_RUN_LIVE_MODEL_TESTS` 时不能把离线通过写成真实三仓报告已验收。
 
+T10B 使用同一组三个文件验收 T7B/T8B/T9B：缺仓不跳过比较、零来源仍是缺口、进度只读这三项。中文改写仍是 strict xfail，不能算通过。三态全量和烟测脚本要单独记数。离线结果不能写成 Keras/Detectron2/CVNets 的 live 通过，也不能代替大仓容量。
+
 ## 5. 测试冗余与新增原则
 
 具体到文件、测试名、行号、保留方及落地对照见 [2026-09-21 测试审计](../maintenance/2026-09-21-test-suite-audit.md) §8。
