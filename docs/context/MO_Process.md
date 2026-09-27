@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-09-27 T10A 报告主链离线验收
+
+- 没有绑定的历史 operation 按 legacy 读取。环境是 v2 时，恢复不会把 v2 写进该行，也不会改掉原来的 `needs_review` 和错误摘要。旧快照按原版本读取；确认失败不追加快照，也不改契约。提示词版本只让对应阶段失去复用，未改版本的章节仍复用。版本变化不授权新的付费调用。默认仍是 legacy。
+- 聚焦 `test_reader_report_failure_replay.py`、`test_report_recovery_lifecycle.py`、`test_report_v3_workflow.py` 退出码 0：31 条，非跳过 29，跳过 2。新增三条通过。跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 三态全量：legacy 与 v2 第一次退出码 0，1675 条，非跳过 1673，跳过 2。shadow 第一次退出码 1，失败的是 `test_comparison_builder_via_execute`。任务在代码理解阶段失败，错误是 chroma hnsw “Nothing found on disk”，报告 operation 还没有生成。shadow 整套重跑退出码 0，同样 1675 / 1673 / 2。烟测脚本 21 条，非跳过 21，跳过 0。
+- 只读备份了主目录 `runtime/mo.db` 和执行检查点后再看任务 `b56d6c99ad3c4c8b98158758901df50c`。检查前后活库和检查点大小、修改时间没有变化。任务仍是 `WAITING_USER_APPROVAL`，批准计划是版本 2，快照 0 份，阶段 completed 73、needs_review 25。一条报告恢复还在等待。检查点副本可以打开。这次没有走正式恢复，也没有改库。旧错误没有标成 resolved。
+- 没有 `MO_RUN_LIVE_*` 授权，所以没有跑 Keras/Detectron2/CVNets。大仓容量没有测。`SMOKE-CROSS-LANG`、`SMOKE-PARTIAL-REPO-SET`、`SMOKE-RUN-LOG-GAP` 仍未关闭。T7B、T8B、T9B 没有完成。记录在 `docs/maintenance/2026-09-27-three-repo-remediation-acceptance.md`。
+- 映射 F-001–F-012/F-015/F-018–F-020，P-003/P-007，R-001–R-004。没有 push。
+
 ## 2026-09-27 T9A 报告成功判据、会话续记与进度
 
 - 烟测会话写在调用方指定的 `output/smoke-remediation/<smoke_session_id>/`。事件先追加到 `events.jsonl`，再原子替换 `session.json`。状态来回跳和同一条错误不算实质进展。启动检查和后续跟随共用 60 分钟 API 故障窗口。90 分钟没有新的验收输出会停，任务资源默认 120 分钟，用尽后必须批准才能续期。重启保留恢复次数、已处理中断和传输计数。日志中部损坏、任务不一致或未知付费结果会停住，不把额度清零。

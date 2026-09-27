@@ -185,6 +185,16 @@
       "reader_modes": ["legacy", "shadow", "v2"],
       "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change"
+    },
+    {
+      "case_id": "mode-historical-unbound",
+      "issue_id": "SMOKE-READER-MODE",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_unbound_historical_operation_is_not_upgraded_to_the_current_mode"
     }
   ]
 }

@@ -30,7 +30,14 @@ from mo_api.services.execution_service import (
     inspect_checkpoint_copy,
 )
 from mo_api.services.execution_start_intent import record_start_intent
+from mo_api.models.report_generation_stage import (
+    ReportGenerationStageResult,
+    ReportGenerationStageStatus,
+)
 from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+from mo_api.services.report_generation_failure import version_bump_authorizes_paid_call
+from mo_api.storage.report_v3_repository import ReportGenerationStageRepository
+from mo_api.storage.tables import ReportGenerationStageTable
 from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_recovery_service import (
     RecoveryWindowHalt,
@@ -474,3 +481,78 @@ async def test_unreadable_checkpoint_does_not_change_task_status(
         await job
     assert _status(engine, task_id) is TaskStatus.EXECUTING
     assert task_id in service._unrecoverable_checkpoints
+
+
+def test_prompt_change_recomputes_only_that_stage_and_does_not_authorize_payment(engine) -> None:
+    now = datetime(2026, 9, 27, tzinfo=timezone.utc)
+    boundary = {
+        "task_id": "report-stages",
+        "plan_version": 2,
+        "artifact_source_fingerprint": "sha256:artifacts",
+        "stage_name": "section_write",
+        "input_fingerprint": "sha256:same-input",
+        "logical_route": "report_section",
+        "model_profile_id": "research-writer",
+    }
+    with Session(engine) as session:
+        repo = ReportGenerationStageRepository(session)
+
+        def _open(stage_id: str, section_key: str, prompt_version: str) -> None:
+            repo.claim(
+                ReportGenerationStageResult(
+                    id=stage_id,
+                    operation_key="report-stages:reader",
+                    task_id="report-stages",
+                    plan_version=2,
+                    artifact_source_fingerprint="sha256:artifacts",
+                    stage_name="section_write",
+                    section_key=section_key,
+                    input_fingerprint="sha256:same-input",
+                    prompt_version=prompt_version,
+                    logical_route="report_section",
+                    model_profile_id="research-writer",
+                    status=ReportGenerationStageStatus.RUNNING,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+        _open("stage-plan", "experiment_plan", "section.v1")
+        repo.mark_needs_review(
+            "stage-plan",
+            error_summary="duplicate json key",
+            updated_at=now,
+        )
+        _open("stage-conclusion", "conclusion", "section.v1")
+        repo.complete(
+            "stage-conclusion",
+            structured_output={"markdown": "kept"},
+            output_fingerprint="sha256:conclusion",
+            completed_at=now,
+        )
+        session.commit()
+
+        kept = repo.find_reusable(**boundary, section_key="conclusion", prompt_version="section.v1")
+        changed = repo.find_reusable(
+            **boundary, section_key="experiment_plan", prompt_version="section.v2"
+        )
+        still_kept = repo.find_reusable(
+            **boundary, section_key="conclusion", prompt_version="section.v1"
+        )
+        session.commit()
+        review = session.get(ReportGenerationStageTable, "stage-plan")
+        conclusion = session.get(ReportGenerationStageTable, "stage-conclusion")
+
+    assert kept is not None
+    assert kept.status is ReportGenerationStageStatus.COMPLETED
+    assert changed is None
+    assert still_kept is not None
+    assert still_kept.output_fingerprint == "sha256:conclusion"
+    assert version_bump_authorizes_paid_call(
+        previous_request_state="unknown", version_changed=True
+    ) is False
+    assert version_bump_authorizes_paid_call(
+        previous_request_state="response_recorded", version_changed=True
+    ) is False
+    assert review is not None and review.status == "needs_review"
+    assert conclusion is not None and conclusion.status == "completed"

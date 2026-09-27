@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-09-26",
+  "updated": "2026-09-27",
   "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation.",
   "issues": [
     {
@@ -172,10 +172,11 @@
       "fixture_case_ids": ["mode-code-default-env", "mode-bound-operation"],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_reader_mode_code_default_and_env_override",
-        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change"
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_unbound_historical_operation_is_not_upgraded_to_the_current_mode"
       ],
       "owner_task": "T0",
-      "last_verification_ref": "T0 replay"
+      "last_verification_ref": "T10A focused pytest 2026-09-27"
     },
     {
       "issue_id": "SMOKE-V2-PACKET-FALLBACK",

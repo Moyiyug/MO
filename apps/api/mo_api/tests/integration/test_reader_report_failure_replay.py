@@ -733,6 +733,47 @@ def test_bound_operation_mode_survives_environment_change(engine, monkeypatch) -
         get_settings.cache_clear()
 
 
+def test_unbound_historical_operation_is_not_upgraded_to_the_current_mode(
+    engine, monkeypatch
+) -> None:
+    """An old row with no stored mode stays on the legacy compatibility read."""
+    from mo_api.config import get_settings
+
+    monkeypatch.setenv("REPORT_READER_CONTRACT_MODE", "v2")
+    get_settings.cache_clear()
+    try:
+        with Session(engine) as session:
+            session.add(
+                ReportGenerationOperationTable(
+                    operation_key="replay:historical",
+                    task_id="replay-historical",
+                    owner_id="reader-pipeline",
+                    status="needs_review",
+                    started_at=datetime.now(timezone.utc),
+                    error_summary="duplicate json key",
+                    reader_contract_version=None,
+                )
+            )
+            session.commit()
+            stored = ReportGenerationOperationRepository(session).bind_reader_contract_mode(
+                task_id="replay-historical",
+                operation_key="replay:historical",
+                owner_id="reader-pipeline",
+                mode=reader_contract_mode(),
+            )
+            session.expire_all()
+            row = session.get(ReportGenerationOperationTable, "replay:historical")
+        assert reader_contract_mode() == "v2"
+        assert stored == "legacy"
+        assert row is not None
+        assert row.reader_contract_version in {None, "legacy"}
+        assert row.reader_contract_version != "v2"
+        assert row.status == "needs_review"
+        assert row.error_summary == "duplicate json key"
+    finally:
+        get_settings.cache_clear()
+
+
 def test_manifest_binds_cases_to_issue_hash_and_node() -> None:
     manifest = _manifest()
     assert manifest["schema_version"] == 1

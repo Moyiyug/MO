@@ -942,10 +942,9 @@ class ReportGenerationOperationRepository:
             return mode
         if row.reader_contract_version:
             return row.reader_contract_version
-        row.reader_contract_version = mode
-        self.session.add(row)
-        self.session.commit()
-        return mode
+        # Rows created before the binding column stay on the legacy read.
+        # Resume must not copy the current environment onto them.
+        return "legacy"
 
     def claim(
         self,
