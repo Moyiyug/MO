@@ -26,6 +26,7 @@ from mo_api.services.comparison_service import (
 from mo_api.workflows.nodes.comparison_builder import (
     _fallback_dimension_score,
     _needs_score_fallback,
+    comparison_coverage,
 )
 from mo_api.storage.repositories import ComparisonRepository, PlanRepository
 from mo_api.storage.tables import TaskTable
@@ -259,6 +260,18 @@ async def test_recompute_endpoint(client, engine) -> None:
     after = resp.json()
     assert after["weights"] == new_weights
     assert len(after["scores"]) == len(before["scores"])
+
+
+def test_partial_approved_set_waits_and_a_single_repo_still_skips() -> None:
+    approved = [
+        "https://github.com/keras-team/keras",
+        "https://github.com/facebookresearch/detectron2",
+        "https://github.com/apple-aiml-research/ml-cvnets",
+    ]
+    assert comparison_coverage(approved, [approved[0]]) == "replan"
+    assert comparison_coverage(approved, approved[:2]) == "replan"
+    assert comparison_coverage(approved, approved) == "compare"
+    assert comparison_coverage([approved[0]], [approved[0]]) == "skip"
 
 
 @pytest.mark.asyncio

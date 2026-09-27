@@ -36,6 +36,14 @@
 
 D5/D7/D8/D9（tiered/hybrid/FTS、渐进索引、并发调优）继续由 2026-09-22 计划维护。
 
+## T7B 2026-09-27
+
+- 批准集合缺仓时比较返回 `needs_replan`，不再用“仓库不足 2 个”跳过。只批准一个仓库时仍跳过。
+- 克隆截止时间取 worker 超时和可选批准秒数里更小的一个。索引批准秒数不占用克隆额度。
+- 已发布的 index/card/publish 不会把仍是 pending 的早期子阶段改写成 completed。可见投影把它们标成 folded。
+- 查询坏索引返回 `REPO_INDEX_DAMAGED`，不把异常当成修复，也不删除集合。
+- 执行图仍是摄取结束后才进入一次代码理解。大仓容量没有重跑。
+
 ## 未接线实验
 
 `section_sentence_repair.v1.md` 不在 `07b8542`。本轮不把工作区里未跟踪的实验提示词带进来。T3 若需要局部修订，只接 `apply_section_revision` 一条路径。

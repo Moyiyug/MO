@@ -527,10 +527,6 @@ async def test_duplicate_json_keys_are_a_hard_format_error() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-PARTIAL-REPO-SET: one of three approved repos still skips comparison",
-)
 async def test_approved_three_repo_target_with_one_success_does_not_skip(engine) -> None:
     spec = _load("three_repo_replay.json")
     task_id = spec["task_id"]

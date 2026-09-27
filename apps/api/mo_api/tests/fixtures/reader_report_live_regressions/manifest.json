@@ -121,9 +121,9 @@
       "issue_id": "SMOKE-PARTIAL-REPO-SET",
       "fixture": "three_repo_replay.json",
       "fixture_sha256": "sha256:9d49beabc1ff67620d76f1bb432d18f3035020167cf4ddddcd117f263e7294fd",
-      "expected": "fail",
+      "expected": "pass",
       "reader_modes": ["legacy", "shadow", "v2"],
-      "status": "active_failure",
+      "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_approved_three_repo_target_with_one_success_does_not_skip"
     },
     {

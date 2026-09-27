@@ -23,6 +23,7 @@ from mo_api.storage.vector_store import (
     TaskVectorStore,
     _chunk_text,
     chroma_write_batch_size,
+    read_published_hits,
 )
 from mo_api.tests.helpers.repo_ingest import (
     AllowExecutionGuard,
@@ -718,6 +719,40 @@ async def test_lost_lease_stops_after_the_current_compute_batch(
     assert store.embedding_stats.hit == 32
     assert store.embedding_stats.computed == len(chunks) - 32
     assert store.embedding_stats.stored == len(chunks) - 32
+
+
+def test_damaged_index_is_a_gap_and_does_not_clear_the_collection() -> None:
+    class _Embedder:
+        fingerprint = "embed"
+
+        def embed_query(self, text: str) -> list[float]:
+            return [1.0]
+
+    class _Collection:
+        def __init__(self) -> None:
+            self.deleted = False
+
+        def count(self) -> int:
+            return 3
+
+        def query(self, **_kwargs):
+            raise RuntimeError("Nothing found on disk")
+
+        def delete(self, **_kwargs) -> None:
+            self.deleted = True
+
+    collection = _Collection()
+    with pytest.raises(RepoVectorError) as caught:
+        read_published_hits(
+            collection,
+            _Embedder(),
+            text="query",
+            n=2,
+            canonical="https://github.com/tensorflow/tensorflow",
+        )
+    assert caught.value.code == "REPO_INDEX_DAMAGED"
+    assert "Nothing found" not in str(caught.value)
+    assert collection.deleted is False
 
 
 @pytest.mark.asyncio

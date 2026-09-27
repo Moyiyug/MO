@@ -17,6 +17,45 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 StageName = Literal["ingest", "snapshot", "select", "split", "embed", "index", "card", "publish"]
+
+_STAGE_SEQUENCE = (
+    "ingest",
+    "snapshot",
+    "select",
+    "split",
+    "embed",
+    "index",
+    "card",
+    "publish",
+)
+
+
+def visible_ingest_stages(stages: dict) -> dict[str, dict[str, str]]:
+    """Explain pending rows that a later recorded output already covers.
+
+    The stored stage dict is not rewritten. A pending row is not marked completed.
+    """
+    stored = stages or {}
+
+    def _done(name: str) -> bool:
+        row = stored.get(name) or {}
+        return row.get("status") == "completed" and bool(
+            row.get("output_hash") or row.get("completed_at")
+        )
+
+    later = next((name for name in reversed(_STAGE_SEQUENCE) if _done(name)), None)
+    view: dict[str, dict[str, str]] = {}
+    later_index = _STAGE_SEQUENCE.index(later) if later is not None else -1
+    for index, name in enumerate(_STAGE_SEQUENCE):
+        row = stored.get(name) or {}
+        status = str(row.get("status") or "pending")
+        if status == "completed":
+            view[name] = {"status": "completed", "record": "own"}
+        elif status == "pending" and index < later_index:
+            view[name] = {"status": "folded", "record": "absent", "covered_by": later or ""}
+        else:
+            view[name] = {"status": status, "record": "stored"}
+    return view
 StageStatus = Literal["pending", "running", "completed", "failed", "needs_review"]
 IndexPolicy = Literal["full", "tiered"]
 

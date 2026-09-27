@@ -144,6 +144,28 @@ async def test_size_limit_message_calls_run_ingest_once(monkeypatch) -> None:
     assert "max size" not in str(caught.value).lower()
 
 
+async def test_git_failure_and_incomplete_result_drop_the_token(monkeypatch) -> None:
+    token = "ghp_thisisnotarealtoken"
+
+    async def handler(repo_url, patterns):
+        del repo_url, patterns
+        raise RuntimeError(
+            f"git exit status 128 for https://{token}@github.com/tensorflow/tensorflow"
+            " result file is incomplete"
+        )
+
+    calls = _install_fake_run_ingest(monkeypatch, handler)
+    adapter = GitingestAdapter()
+    with pytest.raises(RepoIngestError) as caught:
+        await adapter.ingest(_URL, token=token, deadline=time.monotonic() + 30)
+
+    assert len(calls) == 1
+    _assert_failure(caught.value, "INGEST_RESULT_UNKNOWN", 1)
+    assert token not in str(caught.value)
+    assert "tensorflow" not in str(caught.value)
+    assert "incomplete" not in str(caught.value)
+
+
 async def test_not_found_calls_run_ingest_once(monkeypatch) -> None:
     async def handler(repo_url, patterns):
         del repo_url, patterns

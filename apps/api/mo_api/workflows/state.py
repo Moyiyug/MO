@@ -25,6 +25,7 @@ class MOState(TypedDict, total=False):
     ingested_repos: list[str]
     code_insights: list[dict[str, Any]]
     comparison: dict[str, Any] | None
+    needs_replan: bool
     paper_materials: list[dict[str, Any]]
     reproducibility: dict[str, Any] | None
     sandbox_completed: bool

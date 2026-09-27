@@ -354,6 +354,8 @@ ReportV3CompatibilityMapper
 
 ### RepoDiscovery
 
+- 批准了两个及以上仓库时，比较只在这些仓库都有卡片后继续。少一仓时节点停在等待，返回 `needs_replan`，不把比较标成跳过。只批准一个仓库时仍跳过比较。
+- 克隆截止时间是 worker 超时和可选 `REPO_INGEST_APPROVED_CLONE_SECONDS` 里更小的一个。不设置后者时只用 worker 超时。索引批准秒数单独计算，不缩短克隆额度。已完成的 index/card/publish 不会把没有完成记录的 ingest/select/split/embed 改成 completed；读取时把它们显示为被后续输出覆盖。坏索引查询返回 `REPO_INDEX_DAMAGED`，旧发布指针保留。
 - `GitHubSearchAdapter` 只读 GitHub 公开元数据（Search / repos / contents / languages），不克隆、不 gitingest。
 - 发现编排为六拍：抽取用户点名 → 一次 LLM 产出 `DiscoveryBrief`（意图/召回/最多 3 条补漏查询）→ `resolve_repo` / `search_by_name` 落实召回 → 关键词补漏搜索（`stars:>=REPO_DISCOVERY_MIN_STARS`，默认 200）→ 同名去镜像与根目录结构过滤 → LLM keep/drop 重排。
 - `DiscoveredBy`：`github_search` | `user_seed` | `model_recall`。模型不得编造 `owner/repo`；GitHub 解析失败的召回项丢弃。

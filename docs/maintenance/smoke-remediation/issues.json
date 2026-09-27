@@ -122,7 +122,7 @@
       "issue_id": "SMOKE-PARTIAL-REPO-SET",
       "module": "comparison-builder",
       "confidence": "high",
-      "status": "open",
+      "status": "verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-E3"],
       "fixture_case_ids": ["three-repo-one-success", "partial-repo-coverage"],
@@ -131,7 +131,7 @@
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_set_does_not_satisfy_method_comparison"
       ],
       "owner_task": "T7B",
-      "last_verification_ref": "T0 replay"
+      "last_verification_ref": "T7B focused pytest 2026-09-27"
     },
     {
       "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
