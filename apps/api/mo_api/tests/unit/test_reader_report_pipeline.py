@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlmodel import SQLModel, Session, create_engine, select
 
+from mo_api.models.comparison import ComparisonMatrix, DimensionScore
 from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
@@ -66,6 +67,7 @@ from mo_api.storage.research_artifact_repository import (
     ResearchArtifactRepository,
 )
 from mo_api.storage.db import upgrade_sqlite_report_generation_stage_route
+from mo_api.storage.repositories import ComparisonRepository
 from mo_api.storage.tables import (
     EvidenceTable,
     PlanTable,
@@ -164,31 +166,33 @@ def _seed_approved_context(
         )
     )
     session.commit()
+    ComparisonRepository(session).upsert_by_task(
+        ComparisonMatrix(
+            id=f"comparison-{task_id}",
+            task_id=task_id,
+            repo_urls=[repo_url],
+            scores=[
+                DimensionScore(
+                    dimension="technical_route",
+                    repo_url=repo_url,
+                    score=0.5,
+                    rationale="Static layout only.",
+                    evidence_ids=[evidence.id],
+                )
+            ],
+            generated_at=NOW,
+        )
+    )
 
 
 def _anchor_fixture_chapters(candidates, evidence_id: str):
-    """Give the shared orchestration fixture anchors on chapters the builder leaves empty.
+    """Pad the gap chapter the builder still leaves empty.
 
-    Production cases do not use this helper. S1 still blocks those empty packets.
+    Method-comparison claims come from the builder. This helper must not add
+    a second method claim.
     """
-    from mo_api.models.enums import ClaimLabel
-    from mo_api.models.evidence import ReportClaim
     from mo_api.models.research_artifact import CoverageGap
 
-    method = candidates[ArtifactType.METHOD_ASSESSMENT]
-    candidates[ArtifactType.METHOD_ASSESSMENT] = method.model_copy(
-        update={
-            "claims": [
-                *method.claims,
-                ReportClaim(
-                    id="method-anchor",
-                    claim="method-a documents one comparable workflow",
-                    label=ClaimLabel.FACT,
-                    evidence_ids=[evidence_id],
-                ),
-            ]
-        }
-    )
     evidence_map = candidates[ArtifactType.EVIDENCE_MAP]
     payload = evidence_map.payload.model_copy(
         update={

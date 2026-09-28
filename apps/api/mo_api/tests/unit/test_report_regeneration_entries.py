@@ -482,7 +482,7 @@ async def test_three_entries_do_not_send_an_empty_production_packet(engine, monk
     from mo_api.services.report_v3_renderer import SECTION_ARTIFACT_OWNER
     from mo_api.storage.report_v3_repository import ReportSnapshotRepository
     from mo_api.tests.helpers.report_production_case import (
-        build_production_case,
+        build_unsupported_production_case,
         persist_production_context,
     )
     from mo_api.tests.integration.test_report_packet_production_chain import _CountingStages
@@ -492,7 +492,7 @@ async def test_three_entries_do_not_send_an_empty_production_packet(engine, monk
         "mo_api.services.report_reader_mode.reader_contract_mode",
         lambda: "v2",
     )
-    case = build_production_case(engine)
+    case = build_unsupported_production_case(engine)
     with Session(engine) as session:
         persist_production_context(session, case)
         rebuilt = ReportContextService(session).build(case.task_id)

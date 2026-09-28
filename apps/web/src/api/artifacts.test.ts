@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { MethodAssessment } from '../types/researchArtifact'
 import {
   artifactKeys,
   compareArtifactVersions,
@@ -33,11 +34,43 @@ function makeWrapper(queryClient: QueryClient) {
   }
 }
 
+const legacyMethod: MethodAssessment = {
+  method_id: 'method-1',
+  name: 'Method one',
+  conceptual_contribution: 'Contribution',
+  empirical_support: 'Limited',
+  implementation_maturity: 'Prototype',
+  reproducibility: 'Static assessment',
+  transferability: 'Unknown',
+  limitations: ['Small benchmark'],
+  comparison_evidence: [{ criterion: 'Quality', assessment: 'Promising', evidence_ids: ['ev-1'] }],
+}
+
+const currentMethod: MethodAssessment = {
+  ...legacyMethod,
+  repo_url: 'https://github.com/example/method-one',
+  comparison_evidence: [
+    {
+      criterion: 'Quality',
+      assessment: 'Promising',
+      evidence_ids: ['ev-1'],
+      claim_id: 'comparison-method-one',
+    },
+  ],
+}
+
 describe('ResearchArtifact HTTP API', () => {
   beforeEach(() => vi.stubGlobal('fetch', vi.fn()))
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('accepts legacy and current method-assessment payloads', () => {
+    expect(legacyMethod.repo_url).toBeUndefined()
+    expect(legacyMethod.comparison_evidence[0].claim_id).toBeUndefined()
+    expect(currentMethod.repo_url).toBe('https://github.com/example/method-one')
+    expect(currentMethod.comparison_evidence[0].claim_id).toBe('comparison-method-one')
   })
 
   it('reads the artifact index with an encoded task ID', async () => {

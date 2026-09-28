@@ -20,6 +20,7 @@ from ..models.research_artifact import (
     DecisionMemoPayload,
     EvidenceMapPayload,
     ExperimentPlanPayload,
+    MethodAssessmentPayload,
     ResearchArtifact,
     ResearchBriefPayload,
 )
@@ -148,6 +149,14 @@ def build_support_catalog(
                 "EVIDENCE_REFERENCE_INVALID",
                 "artifact does not belong to this task",
             )
+        comparison_meta: dict[str, tuple[str, str]] = {}
+        if isinstance(artifact.payload, MethodAssessmentPayload):
+            for method in artifact.payload.methods:
+                if not method.repo_url:
+                    continue
+                for item in method.comparison_evidence:
+                    if item.claim_id:
+                        comparison_meta[item.claim_id] = (method.repo_url, item.criterion)
         for index, claim in enumerate(artifact.claims):
             signature = _claim_signature(claim)
             if claim.id in seen_claims:
@@ -164,6 +173,7 @@ def build_support_catalog(
             source = claim.id.startswith("source-")
             origin = _origin(artifact, f"/claims/{index}", claim.claim, len(artifact.claims))
             kind = "source_observation" if source else "claim"
+            repo_url, criterion = comparison_meta.get(claim.id, ("", ""))
             add_entry(
                 SupportEntry(
                     support_id=_support_id(contract.task_id, origin, kind),
@@ -177,6 +187,8 @@ def build_support_catalog(
                     allowed_uses=_uses_for_claim(claim, source=source),  # type: ignore[arg-type]
                     affected_requirement_ids=_claim_requirements(artifact_type, source),
                     requires_user_review=claim.requires_user_review or source,
+                    object_refs=(repo_url,) if repo_url else (),
+                    criterion_id=criterion or None,
                 )
             )
         payload = artifact.payload
@@ -202,28 +214,92 @@ def build_support_catalog(
                     )
                 )
         if isinstance(payload, DecisionMemoPayload):
+            comparison_support_ids = tuple(
+                entry.support_id
+                for entry in entries
+                if entry.kind == "claim"
+                and entry.label is ClaimLabel.INFERENCE
+                and entry.criterion_id
+            )
+            trigger_by_id = {
+                item.id: item for item in payload.decision_triggers if item.id
+            }
             for index, recommendation in enumerate(payload.recommendations):
+                conditions = [
+                    trigger_by_id[trigger_id].condition.strip()
+                    for trigger_id in recommendation.condition_trigger_ids
+                    if trigger_id in trigger_by_id
+                    and trigger_by_id[trigger_id].condition.strip()
+                ]
+                condition_text = "; ".join(conditions)
+                selection = bool(
+                    comparison_support_ids
+                    and recommendation.evidence_ids
+                    and condition_text
+                )
                 origin = _origin(
                     artifact,
                     f"/payload/recommendations/{index}",
                     recommendation.recommendation,
                     len(payload.recommendations),
                 )
-                text = (
-                    f"{recommendation.recommendation} "
-                    "该条未可用于肯定推荐。"
-                )
+                if selection:
+                    text = (
+                        f"{recommendation.recommendation} "
+                        f"条件：{condition_text} "
+                        "该条未可用于肯定推荐。"
+                    )
+                    requirements = (
+                        "decision_path.proposal",
+                        "conclusion.answer",
+                        "method_comparison.selection",
+                    )
+                    depends_on = comparison_support_ids
+                else:
+                    text = (
+                        f"{recommendation.recommendation} "
+                        "该条未可用于肯定推荐。"
+                    )
+                    requirements = ("decision_path.proposal", "conclusion.answer")
+                    depends_on = ()
+                proposal_id = _support_id(contract.task_id, origin, "proposal")
                 add_entry(
                     SupportEntry(
-                        support_id=_support_id(contract.task_id, origin, "proposal"),
+                        support_id=proposal_id,
                         kind="proposal",
                         origin=origin,
                         text=text,
                         evidence_refs=require_evidence(recommendation.evidence_ids),
-                        depends_on=(),
+                        depends_on=depends_on,
                         allowed_uses=("planned_action",),
-                        affected_requirement_ids=("decision_path.proposal", "conclusion.answer"),
+                        affected_requirement_ids=requirements,
                         requires_user_review=True,
+                    )
+                )
+                if not selection:
+                    continue
+                trigger_index = next(
+                    position
+                    for position, item in enumerate(payload.decision_triggers)
+                    if item.id in recommendation.condition_trigger_ids
+                )
+                relation_origin = _origin(
+                    artifact,
+                    f"/payload/decision_triggers/{trigger_index}",
+                    condition_text,
+                    len(payload.decision_triggers),
+                )
+                relations.append(
+                    SupportRelation(
+                        relation_id=_support_id(
+                            contract.task_id, relation_origin, "condition_for"
+                        ),
+                        kind="condition_for",
+                        origin=relation_origin,
+                        subject_support_ids=(proposal_id, *comparison_support_ids),
+                        evidence_refs=require_evidence(recommendation.evidence_ids),
+                        affected_requirement_ids=("method_comparison.selection",),
+                        description=condition_text,
                     )
                 )
         if isinstance(payload, EvidenceMapPayload):

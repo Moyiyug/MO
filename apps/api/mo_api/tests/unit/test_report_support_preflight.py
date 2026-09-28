@@ -184,10 +184,10 @@ async def test_section_writer_does_not_send_an_empty_production_packet(engine):
     from mo_api.services.report_chapter_support import build_section_packet, compile_chapter_support
     from mo_api.services.report_research_contract import freeze_research_contract
     from mo_api.services.report_support_catalog import build_support_catalog
-    from mo_api.tests.helpers.report_production_case import build_production_case
+    from mo_api.tests.helpers.report_production_case import build_unsupported_production_case
     from mo_api.tests.unit.test_reader_report_pipeline import _outline
 
-    case = build_production_case(engine)
+    case = build_unsupported_production_case(engine)
     contract = freeze_research_contract(case.context)
     catalog = build_support_catalog(contract, case.artifacts, case.context.evidence_items)
     chapter = next(

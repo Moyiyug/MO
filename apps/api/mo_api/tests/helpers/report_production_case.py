@@ -139,10 +139,18 @@ def load_fixture(name: str) -> dict:
     return json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
 
 
-def build_production_case(engine: object) -> ProductionCase:
+def build_production_case(engine: object, *, score_evidence: bool = True) -> ProductionCase:
     _refuse_runtime_database(engine)
     spec = load_fixture(PACKET_FIXTURE)
     context = _context_from_spec(spec)
+    if not score_evidence:
+        if context.comparison is None:
+            raise ValueError("unsupported case starts from the comparison fixture")
+        context = context.model_copy(deep=True)
+        context.comparison.scores = [
+            score.model_copy(update={"evidence_ids": []})
+            for score in context.comparison.scores
+        ]
     built = ArtifactBuilderRegistry.deterministic().build_all(
         ArtifactBuildRequest(context=context, generation_reason="workflow")
     )
@@ -159,6 +167,11 @@ def build_production_case(engine: object) -> ProductionCase:
         task_id=context.task.task_id,
         gateway=RecordingGateway(),
     )
+
+
+def build_unsupported_production_case(engine: object) -> ProductionCase:
+    """Same approved repos, but scores have no evidence the builder can validate."""
+    return build_production_case(engine, score_evidence=False)
 
 
 def _refuse_runtime_database(engine: object) -> None:

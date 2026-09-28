@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-09-28 S2 比较 owner claims 与条件选型
+
+- 确定性方法评估现在为每个已校验的比较单元生成 owner claim。claim id 来自 task、已批准规范仓库 URL 和 criterion，不随评估文本变化。文本只复述该单元的静态 assessment，标签是 inference，置信度 0.5，并要求用户复核。EvidenceMap 只链接这些 claim，不复制同 ID claim。模型增强不能改 claim id 或证据来源。
+- 没有可证实的分数证据时不再回退到整张 RepoCard evidence。同名不同 URL 保持两条 claim。重复维度、错仓证据、把静态分数写成准确率或胜者、以及 run_log，都变成显式 pending，不生成肯定比较结论。
+- 条件选型来自已有 DecisionMemo proposal，用途是 planned_action，depends_on 比较支持并写上决策条件。比较 claim 本身不加 method_comparison.selection。没有证据支持的推荐不会被新造出来。
+- 三仓生产夹具在有逐仓分数证据时，方法比较章有 support。没有已校验分数证据的另一路输入仍是空包，outline 和 section 发送数是 0。缺口章的八章规则仍留给 S3。RPT-002 和 RPT-003 仍是 open。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。
+- 三态离线门禁各是退出码 0：收集 1722，通过 1721，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。S0 的方法比较 strict xfail 已去掉，没有变成 xpass。frontend contracts 55 通过，unit 75 个文件 496 通过，lint 和 build 退出码 0。
+
 ## 2026-09-28 S1 空章节不再付费发送
 
 - v2 在八章真实 packet 生成之后、每次大纲或章节发送之前调用同一个 `assert_section_writable`。空的方法比较和缺口 packet 不会发出 outline 或 section 调用。恢复再次进入生成，以及 section、artifact、full 再生成，都走这条发送路径，发送数仍是 0。

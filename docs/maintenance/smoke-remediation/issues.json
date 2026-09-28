@@ -244,7 +244,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
       ],
       "owner_task": "S2、S3",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S2 gives comparison claims and a selection producer; status stays open until S3 finishes the eight-chapter rules"
     },
     {
       "issue_id": "RPT-003",
@@ -265,7 +265,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
       ],
       "owner_task": "S2、S3",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S2 gives comparison claims and a selection producer; status stays open until S3 finishes the eight-chapter rules"
     },
     {
       "issue_id": "RPT-004",

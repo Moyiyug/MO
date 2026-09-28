@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from datetime import datetime
 from enum import Enum
 from typing import Literal, TypeAlias
@@ -9,6 +12,7 @@ from typing import Literal, TypeAlias
 from pydantic import BaseModel, Field, model_validator
 
 from .evidence import ReportClaim
+from .repo_ingest import canonical_source_uri
 
 
 class ArtifactType(str, Enum):
@@ -103,14 +107,66 @@ class SourceStrengthSummary(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+_OVERCLAIM_RE = re.compile(
+    r"accuracy|accurate|准确率|准确度|\bwinner\b|\bwins\b|outperform|superior|"
+    r"最佳|胜出|优于|best overall|best method",
+    re.IGNORECASE,
+)
+
+
+def comparison_claim_id(task_id: str, canonical_repo_url: str, criterion_id: str) -> str:
+    """Stable identity for one approved repository on one comparison axis."""
+    raw = json.dumps(
+        [task_id, canonical_repo_url, criterion_id],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    return f"comparison-{digest}"
+
+
+def static_assessment_overclaim(text: str) -> bool:
+    assessment = text.split(": ", 1)[1] if ": " in text else text
+    return bool(_OVERCLAIM_RE.search(assessment))
+
+
+def _safe_repo_url(url: str) -> str:
+    if not isinstance(url, str) or not url.strip():
+        return ""
+    try:
+        return canonical_source_uri(url)
+    except ValueError:
+        return url.strip().rstrip("/")
+
+
+def evidence_belongs_to_repo(source_uri: str, repo_url: str) -> bool:
+    source = _safe_repo_url(source_uri)
+    repo = _safe_repo_url(repo_url)
+    if not source or not repo:
+        return False
+    return source == repo or source.startswith(repo + "/")
+
+
 class ComparisonEvidence(BaseModel):
     criterion: str
     assessment: str
-    evidence_ids: list[str] = Field(min_length=1)
+    evidence_ids: list[str] = Field(default_factory=list)
+    claim_id: str | None = None
+
+    @model_validator(mode="after")
+    def _evidence_or_explicit_gap(self) -> "ComparisonEvidence":
+        # Old rows carry evidence and may omit claim_id. A new gap names its
+        # pending claim instead of inventing an evidence id.
+        if not self.evidence_ids and not self.claim_id:
+            raise ValueError(
+                "comparison evidence requires evidence_ids or an explicit gap claim_id"
+            )
+        return self
 
 
 class MethodAssessment(BaseModel):
     method_id: str
+    repo_url: str | None = None
     name: str
     conceptual_contribution: str
     empirical_support: str

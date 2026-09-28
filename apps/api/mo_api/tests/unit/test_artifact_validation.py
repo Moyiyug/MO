@@ -6,7 +6,13 @@ from mo_api.models.enums import ClaimLabel, EvidenceStrength, OutputLanguage, So
 from mo_api.models.evidence import EvidenceItem, ReportClaim
 from mo_api.models.repo import RepoCard
 from mo_api.models.report_v3 import ArtifactReference, ReportSnapshot, ReportSnapshotProvenance, ReportSnapshotStatus
-from mo_api.models.research_artifact import ArtifactType, CoverageGap
+from mo_api.models.research_artifact import (
+    ArtifactType,
+    ComparisonEvidence,
+    CoverageGap,
+    MethodAssessment,
+    MethodAssessmentPayload,
+)
 from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.artifact_builders import ArtifactBuildRequest, ArtifactBuilderRegistry
 from mo_api.services.artifact_validation import ClaimEvidenceValidator
@@ -45,6 +51,217 @@ def _codes(artifacts, evidence=None, snapshot=None):
         snapshot=snapshot,
     )
     return {issue.code for issue in issues if issue.blocking}
+
+
+def _method(repo_url: str, method_id: str, rows: list[ComparisonEvidence]) -> MethodAssessment:
+    return MethodAssessment(
+        method_id=method_id,
+        repo_url=repo_url,
+        name=method_id,
+        conceptual_contribution="idea",
+        empirical_support="notes",
+        implementation_maturity="library",
+        reproducibility="static",
+        transferability="unknown",
+        comparison_evidence=rows,
+    )
+
+
+def _comparison_claim(claim_id: str, text: str, evidence_ids: list[str]) -> ReportClaim:
+    return ReportClaim(
+        id=claim_id,
+        claim=text,
+        label=ClaimLabel.INFERENCE,
+        confidence=0.5,
+        evidence_ids=evidence_ids,
+        requires_user_review=True,
+    )
+
+
+def test_new_comparison_rows_reject_duplicate_wrong_repo_and_overclaim():
+    url_a = "https://github.com/owner/repo-a"
+    url_b = "https://github.com/owner/repo-b"
+    evidence = [
+        EvidenceItem(
+            id="ea",
+            task_id="t1",
+            source_type=SourceType.REPO_FILE,
+            source_uri=url_a,
+            quote_or_summary="a",
+            created_at=NOW,
+        ),
+        EvidenceItem(
+            id="eb",
+            task_id="t1",
+            source_type=SourceType.REPO_FILE,
+            source_uri=url_b,
+            quote_or_summary="b",
+            created_at=NOW,
+        ),
+    ]
+    artifacts = _artifacts()
+    duplicated = _comparison_claim(
+        "c-dup", "repo-a / documentation: Static layout only.", ["ea"]
+    )
+    overclaim = _comparison_claim(
+        "c-over",
+        "repo-a / quality: reported accuracy makes this the winner",
+        ["eb"],
+    )
+    artifacts[ArtifactType.METHOD_ASSESSMENT].payload = MethodAssessmentPayload(
+        methods=[
+            _method(
+                url_a,
+                "m-a",
+                [
+                    ComparisonEvidence(
+                        criterion="documentation",
+                        assessment="Static layout only.",
+                        evidence_ids=["ea"],
+                        claim_id="c-dup",
+                    ),
+                    ComparisonEvidence(
+                        criterion="documentation",
+                        assessment="Static layout only.",
+                        evidence_ids=["ea"],
+                        claim_id="c-dup",
+                    ),
+                    ComparisonEvidence(
+                        criterion="quality",
+                        assessment="reported accuracy makes this the winner",
+                        evidence_ids=["eb"],
+                        claim_id="c-over",
+                    ),
+                ],
+            )
+        ]
+    )
+    artifacts[ArtifactType.METHOD_ASSESSMENT].claims = [duplicated, overclaim]
+    codes = _codes(artifacts, evidence)
+    assert "COMPARISON_AXIS_DUPLICATE" in codes
+    assert "COMPARISON_CLAIM_UNRESOLVED" in codes
+    assert "COMPARISON_EVIDENCE_REPO_MISMATCH" in codes
+    assert "STATIC_ASSESSMENT_OVERCLAIM" in codes
+
+
+def test_shared_axis_missing_from_one_method_is_blocking():
+    url_a = "https://github.com/owner/repo-a"
+    url_b = "https://github.com/owner/repo-b"
+    url_c = "https://github.com/owner/repo-c"
+    evidence = [
+        EvidenceItem(
+            id="ea",
+            task_id="t1",
+            source_type=SourceType.REPO_FILE,
+            source_uri=url_a,
+            quote_or_summary="a",
+            created_at=NOW,
+        ),
+        EvidenceItem(
+            id="eb",
+            task_id="t1",
+            source_type=SourceType.REPO_FILE,
+            source_uri=url_b,
+            quote_or_summary="b",
+            created_at=NOW,
+        ),
+    ]
+    artifacts = _artifacts()
+    claim_a = _comparison_claim("c-a", "repo-a / documentation: Static layout only.", ["ea"])
+    claim_b = _comparison_claim("c-b", "repo-b / documentation: Static layout only.", ["eb"])
+    artifacts[ArtifactType.METHOD_ASSESSMENT].payload = MethodAssessmentPayload(
+        methods=[
+            _method(
+                url_a,
+                "m-a",
+                [
+                    ComparisonEvidence(
+                        criterion="documentation",
+                        assessment="Static layout only.",
+                        evidence_ids=["ea"],
+                        claim_id="c-a",
+                    )
+                ],
+            ),
+            _method(
+                url_b,
+                "m-b",
+                [
+                    ComparisonEvidence(
+                        criterion="documentation",
+                        assessment="Static layout only.",
+                        evidence_ids=["eb"],
+                        claim_id="c-b",
+                    )
+                ],
+            ),
+            _method(url_c, "m-c", []),
+        ]
+    )
+    artifacts[ArtifactType.METHOD_ASSESSMENT].claims = [claim_a, claim_b]
+    assert "COMPARISON_COVERAGE_MISSING" in _codes(artifacts, evidence)
+
+
+def test_old_method_assessment_without_repo_url_skips_new_comparison_rules():
+    artifacts = _artifacts()
+    artifacts[ArtifactType.METHOD_ASSESSMENT].payload = MethodAssessmentPayload(
+        methods=[
+            MethodAssessment(
+                method_id="m1",
+                name="Method A",
+                conceptual_contribution="idea",
+                empirical_support="notes",
+                implementation_maturity="library",
+                reproducibility="static",
+                transferability="unknown",
+                comparison_evidence=[
+                    ComparisonEvidence(
+                        criterion="quality",
+                        assessment="noted",
+                        evidence_ids=["e1"],
+                    )
+                ],
+            )
+        ]
+    )
+    artifacts[ArtifactType.METHOD_ASSESSMENT].claims = []
+    codes = _codes(artifacts)
+    assert "COMPARISON_CLAIM_UNRESOLVED" not in codes
+    assert "COMPARISON_COVERAGE_MISSING" not in codes
+
+
+def test_run_log_inference_does_not_reuse_the_static_comparison_rule():
+    url = "https://github.com/owner/repo-a"
+    evidence = [
+        EvidenceItem(
+            id="run-a",
+            task_id="t1",
+            source_type=SourceType.RUN_LOG,
+            source_uri=url,
+            quote_or_summary="measured",
+            created_at=NOW,
+        )
+    ]
+    artifacts = _artifacts()
+    claim = _comparison_claim("c-run", "repo-a / documentation: Static layout only.", ["run-a"])
+    artifacts[ArtifactType.METHOD_ASSESSMENT].payload = MethodAssessmentPayload(
+        methods=[
+            _method(
+                url,
+                "m-a",
+                [
+                    ComparisonEvidence(
+                        criterion="documentation",
+                        assessment="Static layout only.",
+                        evidence_ids=["run-a"],
+                        claim_id="c-run",
+                    )
+                ],
+            )
+        ]
+    )
+    artifacts[ArtifactType.METHOD_ASSESSMENT].claims = [claim]
+    assert "STATIC_COMPARISON_RUN_LOG" in _codes(artifacts, evidence)
 
 
 def test_missing_required_artifact_is_blocking():

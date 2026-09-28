@@ -85,10 +85,12 @@ export interface ComparisonEvidence {
   criterion: string
   assessment: string
   evidence_ids: string[]
+  claim_id?: string | null
 }
 
 export interface MethodAssessment {
   method_id: string
+  repo_url?: string | null
   name: string
   conceptual_contribution: string
   empirical_support: string

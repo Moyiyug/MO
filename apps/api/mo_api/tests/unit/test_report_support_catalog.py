@@ -112,6 +112,81 @@ def test_catalog_pointers_stay_inside_generated_collections():
             assert int(pointer.split("/")[2]) < len(artifact.claims)
 
 
+def test_old_method_assessment_snapshot_projects_without_rewrite():
+    from mo_api.models.research_artifact import (
+        ComparisonEvidence,
+        MethodAssessment,
+        MethodAssessmentPayload,
+    )
+
+    case = make_support_case("evidence-map-only")
+    method = case.artifacts[ArtifactType.METHOD_ASSESSMENT]
+    old_method = MethodAssessment(
+        method_id="m-old",
+        name="local-method",
+        conceptual_contribution="idea",
+        empirical_support="notes",
+        implementation_maturity="library",
+        reproducibility="static",
+        transferability="unknown",
+        comparison_evidence=[
+            ComparisonEvidence(
+                criterion="quality",
+                assessment="noted",
+                evidence_ids=["ev-local-1"],
+            )
+        ],
+    )
+    updated = dict(case.artifacts)
+    updated[ArtifactType.METHOD_ASSESSMENT] = method.model_copy(
+        update={
+            "payload": MethodAssessmentPayload(methods=[old_method]),
+            "claims": [],
+        }
+    )
+    before = {
+        kind: artifact.model_dump(mode="json") for kind, artifact in updated.items()
+    }
+    catalog = project_v1_catalog(case.contract, updated, case.context.evidence_items)
+    assert {
+        kind: artifact.model_dump(mode="json") for kind, artifact in updated.items()
+    } == before
+    assert catalog.entries
+    assert not any(
+        entry.criterion_id == "quality" and entry.label is not None and entry.label.value == "inference"
+        for entry in catalog.entries
+    )
+
+
+def test_criterion_change_rewrites_comparison_consumers_only():
+    from types import SimpleNamespace
+
+    from mo_api.services.report_support_dependencies import plan_targeted_regeneration
+
+    entries = (
+        SimpleNamespace(support_id="cmp", criterion_id="documentation"),
+        SimpleNamespace(support_id="other", criterion_id=None),
+    )
+    unrelated = plan_targeted_regeneration(
+        target_section="conclusion",
+        feedback_category="accuracy",
+        changed_support_ids=("other",),
+        support_entries=entries,
+    )
+    assert "method_comparison" not in unrelated["rewrite_sections"]
+    compared = plan_targeted_regeneration(
+        target_section="conclusion",
+        feedback_category="accuracy",
+        changed_support_ids=("cmp",),
+        support_entries=entries,
+    )
+    assert set(compared["rewrite_sections"]) >= {
+        "method_comparison",
+        "conclusion",
+        "decision_path",
+    }
+
+
 def test_one_sided_contradiction_records_a_gap():
     case = make_support_case("contradiction-both-sides")
     evidence_map = case.artifacts[ArtifactType.EVIDENCE_MAP]

@@ -80,6 +80,8 @@ class SupportEntry(FrozenDTO):
     ]
     affected_requirement_ids: tuple[str, ...] = ()
     requires_user_review: bool = True
+    object_refs: tuple[str, ...] = ()
+    criterion_id: str | None = None
 
 
 class SupportRelation(FrozenDTO):

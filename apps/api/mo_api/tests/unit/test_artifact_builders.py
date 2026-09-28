@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from mo_api.models.comparison import ComparisonMatrix, DimensionScore
 from mo_api.models.enums import ClaimLabel, EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem, ReportClaim
 from mo_api.models.model import ModelCapability, ModelProfile, ModelRole
@@ -360,3 +361,575 @@ async def test_default_regeneration_service_uses_gateway_enhancer_with_revision_
     assert "thinking" not in call["kwargs"]
     assert "json_mode" not in call["kwargs"]
     assert candidate.provenance.model_profile_id == "artifact-enhancer-profile"
+
+
+def _method_case(repos: list[dict], scores: list[dict]) -> tuple[ReportContext, dict]:
+    evidence: list[EvidenceItem] = []
+    seen: set[str] = set()
+    for repo in repos:
+        for evidence_id, source_uri, source_type in repo["evidence"]:
+            if evidence_id in seen:
+                continue
+            seen.add(evidence_id)
+            evidence.append(
+                EvidenceItem(
+                    id=evidence_id,
+                    task_id="t-compare",
+                    source_type=source_type,
+                    source_uri=source_uri,
+                    quote_or_summary=f"evidence {evidence_id}",
+                    strength=EvidenceStrength.MEDIUM,
+                    created_at=NOW,
+                )
+            )
+    cards = [
+        RepoCard(
+            id=f"card-{index}",
+            task_id="t-compare",
+            repo_url=repo["url"],
+            repo_name=repo["name"],
+            summary=repo["name"],
+            project_type="library",
+            evidence_ids=[item[0] for item in repo["evidence"]],
+        )
+        for index, repo in enumerate(repos, start=1)
+    ]
+    context = ReportContext(
+        task=TaskResponse(
+            task_id="t-compare",
+            goal="Compare the approved repositories",
+            status=TaskStatus.REPORT_DRAFT,
+            repo_urls=[repo["url"] for repo in repos],
+            paper_urls=[],
+            output_language=OutputLanguage.EN,
+            template="method_selection",
+            permissions=TaskPermissions(),
+            created_at=NOW,
+            updated_at=NOW,
+        ),
+        plan=Plan(
+            id="plan-compare",
+            task_id="t-compare",
+            task_summary="Compare the approved repositories",
+            confirmed_context=[repo["url"] for repo in repos],
+            created_at=NOW,
+        ),
+        plan_version=1,
+        plan_approved=True,
+        repo_cards=cards,
+        evidence_items=evidence,
+        comparison=ComparisonMatrix(
+            id="comparison-t-compare",
+            task_id="t-compare",
+            repo_urls=[repo["url"] for repo in repos],
+            scores=[
+                DimensionScore(
+                    dimension=score["dimension"],
+                    repo_url=score["url"],
+                    score=0.5,
+                    rationale=score["rationale"],
+                    evidence_ids=list(score["evidence_ids"]),
+                )
+                for score in scores
+            ],
+            generated_at=NOW,
+        ),
+    )
+    built = ArtifactBuilderRegistry.deterministic().build_all(
+        ArtifactBuildRequest(context=context, generation_reason="workflow")
+    )
+    return context, built
+
+
+def test_production_builder_three_repo_comparison_claims_are_owner_inferences():
+    from mo_api.tests.helpers.report_production_case import (
+        PACKET_FIXTURE,
+        _context_from_spec,
+        load_fixture,
+    )
+
+    context = _context_from_spec(load_fixture(PACKET_FIXTURE))
+    built = ArtifactBuilderRegistry.deterministic().build_all(
+        ArtifactBuildRequest(context=context, generation_reason="workflow")
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.payload.methods) == 3
+    assert len(method.claims) == 3
+    claims_by_id = {claim.id: claim for claim in method.claims}
+    expected = {
+        "https://github.com/keras-team/keras": ("keras", ["ev-repo-file"]),
+        "https://github.com/facebookresearch/detectron2": (
+            "detectron2",
+            ["ev-model-inference"],
+        ),
+        "https://github.com/apple-aiml-research/ml-cvnets": (
+            "ml-cvnets",
+            ["ev-web"],
+        ),
+    }
+    for url, (name, evidence_ids) in expected.items():
+        row = next(item for item in method.payload.methods if item.repo_url == url)
+        assert row.name == name
+        assert len(row.comparison_evidence) == 1
+        unit = row.comparison_evidence[0]
+        claim = claims_by_id[unit.claim_id]
+        assert claim.label is ClaimLabel.INFERENCE
+        assert claim.confidence == 0.5
+        assert claim.requires_user_review is True
+        assert claim.evidence_ids == evidence_ids
+        assert unit.evidence_ids == evidence_ids
+        assert claim.claim == f"{name} / technical_route: Static layout only."
+    evidence_map = built[ArtifactType.EVIDENCE_MAP]
+    owner_ids = {claim.id for claim in method.claims}
+    assert owner_ids.isdisjoint({claim.id for claim in evidence_map.claims})
+    assert owner_ids <= {
+        link.claim_id for link in evidence_map.payload.claim_evidence_links
+    }
+
+
+def test_same_display_name_on_two_urls_keeps_distinct_comparison_claims():
+    apple = "https://github.com/apple-aiml-research/ml-cvnets"
+    facebook = "https://github.com/facebookresearch/CVNets"
+    _, built = _method_case(
+        [
+            {
+                "name": "CVNets",
+                "url": apple,
+                "evidence": [("ev-apple", apple, SourceType.REPO_FILE)],
+            },
+            {
+                "name": "CVNets",
+                "url": facebook,
+                "evidence": [("ev-facebook", facebook, SourceType.WEB)],
+            },
+        ],
+        [
+            {
+                "url": apple,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-apple"],
+            },
+            {
+                "url": facebook,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-facebook"],
+            },
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.claims) == 2
+    assert len({claim.id for claim in method.claims}) == 2
+    assert {item.repo_url for item in method.payload.methods} == {apple, facebook}
+    assert {claim.evidence_ids[0] for claim in method.claims} == {"ev-apple", "ev-facebook"}
+    assert all(claim.label is ClaimLabel.INFERENCE for claim in method.claims)
+    assert all(claim.claim == "CVNets / documentation: Static layout only." for claim in method.claims)
+
+
+def test_duplicate_dimension_is_a_pending_gap_not_two_inferences():
+    url = "https://github.com/owner/repo-a"
+    _, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [("ev-a", url, SourceType.REPO_FILE)],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-a"],
+            },
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Another static note.",
+                "evidence_ids": ["ev-a"],
+            },
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.claims) == 1
+    claim = method.claims[0]
+    assert claim.label is ClaimLabel.PENDING
+    assert claim.evidence_ids == []
+    assert len(method.payload.methods[0].comparison_evidence) == 1
+    assert method.payload.methods[0].comparison_evidence[0].evidence_ids == []
+    assert method.payload.methods[0].comparison_evidence[0].claim_id == claim.id
+
+
+def test_missing_score_evidence_is_a_gap_and_does_not_use_card_evidence():
+    url = "https://github.com/owner/repo-a"
+    _, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [("ev-card", url, SourceType.REPO_FILE)],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": [],
+            }
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.claims) == 1
+    claim = method.claims[0]
+    unit = method.payload.methods[0].comparison_evidence[0]
+    assert claim.label is ClaimLabel.PENDING
+    assert claim.evidence_ids == []
+    assert unit.evidence_ids == []
+    assert "ev-card" not in unit.evidence_ids
+    assert "ev-card" not in claim.evidence_ids
+
+
+def test_wrong_repo_evidence_does_not_become_an_inference_claim():
+    owned = "https://github.com/owner/repo-a"
+    other = "https://github.com/owner/repo-b"
+    _, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": owned,
+                "evidence": [("ev-owned", owned, SourceType.REPO_FILE)],
+            },
+            {
+                "name": "repo-b",
+                "url": other,
+                "evidence": [("ev-other", other, SourceType.REPO_FILE)],
+            },
+        ],
+        [
+            {
+                "url": owned,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-other"],
+            }
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    owned_row = next(item for item in method.payload.methods if item.repo_url == owned)
+    assert len(owned_row.comparison_evidence) == 1
+    claim = next(item for item in method.claims if item.id == owned_row.comparison_evidence[0].claim_id)
+    assert claim.label is ClaimLabel.PENDING
+    assert claim.evidence_ids == []
+    assert "ev-other" not in owned_row.comparison_evidence[0].evidence_ids
+    assert "ev-owned" not in claim.evidence_ids
+
+
+def test_static_score_worded_as_accuracy_or_winner_is_not_an_inference():
+    url = "https://github.com/owner/repo-a"
+    _, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [("ev-a", url, SourceType.REPO_FILE)],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "reported accuracy makes this the winner",
+                "evidence_ids": ["ev-a"],
+            }
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.claims) == 1
+    claim = method.claims[0]
+    assert claim.label is ClaimLabel.PENDING
+    assert "accuracy" not in claim.claim.lower()
+    assert "winner" not in claim.claim.lower()
+    assert claim.evidence_ids == []
+
+
+def test_run_log_evidence_does_not_reuse_the_static_comparison_claim():
+    url = "https://github.com/owner/repo-a"
+    _, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [("ev-run", url, SourceType.RUN_LOG)],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-run"],
+            }
+        ],
+    )
+    claim = built[ArtifactType.METHOD_ASSESSMENT].claims[0]
+    assert claim.label is ClaimLabel.PENDING
+    assert claim.evidence_ids == []
+    assert "Static layout only." not in claim.claim
+
+
+def test_comparison_claim_id_stays_stable_when_assessment_text_changes():
+    import hashlib
+    import json
+
+    url = "https://github.com/owner/repo-a"
+    repos = [
+        {
+            "name": "repo-a",
+            "url": url,
+            "evidence": [("ev-a", url, SourceType.REPO_FILE)],
+        }
+    ]
+
+    def one(rationale: str):
+        _, built = _method_case(
+            repos,
+            [
+                {
+                    "url": url,
+                    "dimension": "documentation",
+                    "rationale": rationale,
+                    "evidence_ids": ["ev-a"],
+                }
+            ],
+        )
+        return built[ArtifactType.METHOD_ASSESSMENT].claims[0]
+
+    first = one("Static layout only.")
+    second = one("Static notes only.")
+    raw = json.dumps(
+        ["t-compare", url, "documentation"],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    expected = "comparison-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    assert first.id == second.id == expected
+    assert first.claim != second.claim
+    assert first.label is ClaimLabel.INFERENCE
+    assert second.label is ClaimLabel.INFERENCE
+
+
+def test_common_axis_missing_on_one_approved_repo_is_an_explicit_gap():
+    urls = [
+        "https://github.com/owner/repo-a",
+        "https://github.com/owner/repo-b",
+        "https://github.com/owner/repo-c",
+    ]
+    _, built = _method_case(
+        [
+            {
+                "name": name,
+                "url": url,
+                "evidence": [(f"ev-{name}", url, SourceType.REPO_FILE)],
+            }
+            for name, url in zip(("repo-a", "repo-b", "repo-c"), urls, strict=True)
+        ],
+        [
+            {
+                "url": urls[0],
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-repo-a"],
+            },
+            {
+                "url": urls[1],
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-repo-b"],
+            },
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    by_url = {item.repo_url: item for item in method.payload.methods}
+    assert all(len(item.comparison_evidence) == 1 for item in by_url.values())
+    claims = {item.repo_url: next(claim for claim in method.claims if claim.id == item.comparison_evidence[0].claim_id) for item in method.payload.methods}
+    assert claims[urls[0]].label is ClaimLabel.INFERENCE
+    assert claims[urls[0]].evidence_ids == ["ev-repo-a"]
+    assert claims[urls[1]].label is ClaimLabel.INFERENCE
+    assert claims[urls[2]].label is ClaimLabel.PENDING
+    assert claims[urls[2]].evidence_ids == []
+
+
+def test_comparison_claim_evidence_and_selection_projection():
+    from mo_api.services.artifact_validation import ClaimEvidenceValidator
+    from mo_api.services.report_research_contract import freeze_research_contract
+    from mo_api.services.report_support_catalog import build_support_catalog
+
+    url = "https://github.com/owner/repo-a"
+    context, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [
+                    ("ev-score", url, SourceType.REPO_FILE),
+                    ("ev-extra", url, SourceType.WEB),
+                ],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-score"],
+            }
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.claims) == 1
+    claim = method.claims[0]
+    assert claim.label is ClaimLabel.INFERENCE
+    assert claim.evidence_ids == ["ev-score"]
+    assert method.payload.methods[0].comparison_evidence[0].evidence_ids == ["ev-score"]
+    artifacts = {
+        kind: item.to_artifact(version=1, supersedes_id=None) for kind, item in built.items()
+    }
+    issues = ClaimEvidenceValidator().validate(
+        task_id=context.task.task_id,
+        artifacts=artifacts,
+        evidence_items=context.evidence_items,
+    )
+    assert not any(issue.code.startswith(("COMPARISON_", "STATIC_")) for issue in issues)
+    contract = freeze_research_contract(context)
+    catalog = build_support_catalog(contract, artifacts, context.evidence_items)
+    owner = next(entry for entry in catalog.entries if entry.claim_id == claim.id)
+    assert owner.object_refs == (url,)
+    assert owner.criterion_id == "documentation"
+    assert "method_comparison.selection" not in owner.affected_requirement_ids
+    selection = [
+        entry
+        for entry in catalog.entries
+        if "method_comparison.selection" in entry.affected_requirement_ids
+    ]
+    assert len(selection) == 1
+    assert selection[0].kind == "proposal"
+    assert selection[0].allowed_uses == ("planned_action",)
+    assert "assertion" not in selection[0].allowed_uses
+    assert owner.support_id in selection[0].depends_on
+    condition = built[ArtifactType.DECISION_MEMO].payload.decision_triggers[0].condition
+    assert condition in selection[0].text
+    assert any(
+        relation.kind == "condition_for" and condition == relation.description
+        for relation in catalog.relations
+    )
+    changed = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [
+                    ("ev-score", url, SourceType.REPO_FILE),
+                    ("ev-extra", url, SourceType.WEB),
+                ],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Static notes only.",
+                "evidence_ids": ["ev-score"],
+            }
+        ],
+    )[1]
+    assert changed[ArtifactType.METHOD_ASSESSMENT].claims[0].id == claim.id
+    changed_artifacts = {
+        kind: item.to_artifact(version=1, supersedes_id=None)
+        for kind, item in changed.items()
+    }
+    changed_catalog = build_support_catalog(
+        contract, changed_artifacts, context.evidence_items
+    )
+    changed_owner = next(
+        entry for entry in changed_catalog.entries if entry.claim_id == claim.id
+    )
+    assert changed_owner.origin.value_hash != owner.origin.value_hash
+
+
+@pytest.mark.asyncio
+async def test_enhancer_cannot_change_comparison_claim_id_or_evidence_origin():
+    url = "https://github.com/owner/repo-a"
+    context, _built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [("ev-score", url, SourceType.REPO_FILE)],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": "Static layout only.",
+                "evidence_ids": ["ev-score"],
+            }
+        ],
+    )
+
+    class Gateway:
+        def __init__(self):
+            self.profile = ModelProfile(
+                id="artifact-enhancer-profile",
+                provider="fake",
+                model_name="offline",
+                api_key_env="IGNORED_TEST_KEY",
+                capabilities=ModelCapability(text=True, json_mode=True),
+            )
+
+        def resolve_role(self, role):
+            return self.profile
+
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            user_payload = json.loads(
+                messages[1]["content"].split("<untrusted_source_data>\n", 1)[1].split(
+                    "\n</untrusted_source_data>", 1
+                )[0]
+            )
+            payload = user_payload["current_payload"]
+            if user_payload["artifact_type"] == "method_assessment":
+                payload["methods"][0]["comparison_evidence"][0]["claim_id"] = "rewritten-claim"
+            return json.dumps({"payload": payload})
+
+    enhanced = await ArtifactBuilderRegistry.deterministic(
+        enhancer=ModelGatewayArtifactEnhancer(Gateway())
+    ).build_all_enhanced(
+        ArtifactBuildRequest(context=context, generation_reason="workflow")
+    )
+    method = enhanced[ArtifactType.METHOD_ASSESSMENT]
+    assert method.provenance.authoring_source is AuthoringSource.DETERMINISTIC_BUILDER
+    assert method.provenance.warnings
+    assert method.claims[0].id != "rewritten-claim"
+    assert method.payload.methods[0].comparison_evidence[0].claim_id == method.claims[0].id
+    assert "rewritten-claim" not in {claim.id for claim in enhanced[ArtifactType.EVIDENCE_MAP].claims}
+
+    class OriginEnhancer:
+        async def enhance(self, candidate, *, output_language, revision_request=None):
+            if candidate.artifact_type is not ArtifactType.METHOD_ASSESSMENT:
+                return candidate
+            claims = [
+                claim.model_copy(update={"evidence_ids": ["ev-other"]})
+                for claim in candidate.claims
+            ]
+            return candidate.model_copy(update={"claims": claims})
+
+    preserved = await ArtifactBuilderRegistry.deterministic(
+        enhancer=OriginEnhancer()
+    ).build_all_enhanced(
+        ArtifactBuildRequest(context=context, generation_reason="workflow")
+    )
+    assert preserved[ArtifactType.METHOD_ASSESSMENT].claims[0].evidence_ids == ["ev-score"]
+    assert preserved[ArtifactType.METHOD_ASSESSMENT].provenance.warnings

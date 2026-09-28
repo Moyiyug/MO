@@ -1,7 +1,8 @@
-"""Production-builder baseline for the empty method-comparison packet.
+"""Production-builder chain for method comparison.
 
-The as-observed case must stay empty. The support assertion is the future
-contract and stays a strict xfail until S2 removes the mark.
+The fixture still records the historical empty observation. The live builder
+now supplies owner claims for validated scores. A separate input with no
+validated score evidence stays empty and is not sent.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from mo_api.tests.helpers.report_production_case import (
     PACKET_FIXTURE,
     RETRY_FIXTURE,
     build_production_case,
+    build_unsupported_production_case,
     input_digest,
     load_fixture,
 )
@@ -122,22 +124,44 @@ def test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs(
     assert all(item.version == 1 for item in stored.values())
     method = stored[ArtifactType.METHOD_ASSESSMENT]
     assert len(method.payload.methods) == 3
-    assert method.claims == []
+    assert len(method.claims) == 3
+    assert all(item.repo_url for item in method.payload.methods)
     assert all(item.comparison_evidence for item in method.payload.methods)
+    assert all(item.comparison_evidence[0].claim_id for item in method.payload.methods)
     evidence_map = stored[ArtifactType.EVIDENCE_MAP]
     assert evidence_map.payload.coverage_gaps == []
     assert evidence_map.payload.unresolved_questions
+    owner_ids = {claim.id for claim in method.claims}
+    assert owner_ids.isdisjoint({claim.id for claim in evidence_map.claims})
 
     contract = freeze_research_contract(case.context)
     catalog = build_support_catalog(contract, stored, case.context.evidence_items)
     preflight = compile_chapter_support(contract, catalog)
     assert preflight.disposition == "bounded"
     assert preflight.issue_codes == ()
-    assert not any(
-        "method_comparison.compare" in entry.affected_requirement_ids
-        or "method_comparison.selection" in entry.affected_requirement_ids
+    comparison_entries = [
+        entry
         for entry in catalog.entries
+        if entry.criterion_id == "technical_route" and entry.label is not None
+        and entry.label.value == "inference"
+    ]
+    assert len(comparison_entries) == 3
+    assert {entry.object_refs for entry in comparison_entries} == {
+        (url,) for url in case.context.task.repo_urls
+    }
+    assert all(
+        "method_comparison.selection" not in entry.affected_requirement_ids
+        for entry in comparison_entries
     )
+    selection = [
+        entry
+        for entry in catalog.entries
+        if "method_comparison.selection" in entry.affected_requirement_ids
+    ]
+    assert len(selection) == 1
+    assert selection[0].kind == "proposal"
+    assert selection[0].allowed_uses == ("planned_action",)
+    assert set(selection[0].depends_on) == {entry.support_id for entry in comparison_entries}
     comparison = next(
         chapter for chapter in preflight.chapters if chapter.section_key == "method_comparison"
     )
@@ -146,14 +170,15 @@ def test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs(
         for chapter in preflight.chapters
         if chapter.section_key == "gaps_and_contradictions"
     )
-    assert comparison.support_ids == ()
-    assert comparison.write_disposition == "block"
-    assert comparison.blocking_codes == ("EMPTY_SUPPORT_PACKET",)
+    assert comparison.support_ids
+    assert comparison.write_disposition == "write"
+    assert comparison.blocking_codes == ()
     assert [item.requirement_id for item in comparison.requirements] == [
         "method_comparison.compare",
         "method_comparison.selection",
     ]
-    assert all(item.status == "bounded" for item in comparison.requirements)
+    assert spec["scenarios"]["as_observed"]["method_claim_count"] == 0
+    assert spec["scenarios"]["as_observed"]["method_comparison_support_count"] == 0
     assert gaps.support_ids == ()
     assert gaps.write_disposition == "block"
     assert gaps.blocking_codes == ("EMPTY_SUPPORT_PACKET",)
@@ -168,7 +193,6 @@ def test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs(
     assert spec["scenarios"]["expected_fix"]["marker_only"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="S2 must remove this xfail")
 def test_production_builder_supplies_method_comparison(production_case):
     from mo_api.services.report_research_contract import freeze_research_contract
     from mo_api.services.report_support_catalog import build_support_catalog
@@ -347,7 +371,7 @@ def _pipeline(session, case, stages):
 
 @pytest.mark.asyncio
 async def test_empty_production_packet_blocks_generation_before_any_send(
-    production_case, monkeypatch
+    engine, monkeypatch
 ) -> None:
     from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
     from mo_api.services.report_chapter_support import UNWRITABLE_PUBLIC_MESSAGE
@@ -356,7 +380,7 @@ async def test_empty_production_packet_blocks_generation_before_any_send(
         "mo_api.services.report_reader_mode.reader_contract_mode",
         lambda: "v2",
     )
-    case = production_case
+    case = build_unsupported_production_case(engine)
     stages = _CountingStages(case.gateway)
     with Session(case.engine) as session:
         with pytest.raises(ReaderReportPipelineError) as caught:
@@ -371,7 +395,7 @@ async def test_empty_production_packet_blocks_generation_before_any_send(
 
 @pytest.mark.asyncio
 async def test_empty_production_packet_blocks_recovery_reentry_before_any_send(
-    production_case, monkeypatch
+    engine, monkeypatch
 ) -> None:
     from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
     from mo_api.workflows.nodes.report_writer import _recovery_failure_code
@@ -380,7 +404,7 @@ async def test_empty_production_packet_blocks_recovery_reentry_before_any_send(
         "mo_api.services.report_reader_mode.reader_contract_mode",
         lambda: "v2",
     )
-    case = production_case
+    case = build_unsupported_production_case(engine)
     stages = _CountingStages(case.gateway)
     with Session(case.engine) as session:
         with pytest.raises(ReaderReportPipelineError) as first:
