@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "desensitization": "Counts and states only. No response body, prompt, fingerprint, interrupt id, profile secret, or local path.",
+  "source_ref": {
+    "task_id": "5b82785d9da24ee98a3b4ca4176ec6c9",
+    "commit": "e432b6d46f916458b640beec980574ca21c0ebc0",
+    "read_mode": "sqlite uri mode=ro; PRAGMA query_only=ON",
+    "reader_contract_version": "v2",
+    "section_key": "method_comparison",
+    "recipe_id": "report.section"
+  },
+  "scenarios": {
+    "as_observed": {
+      "scenario": "as_observed",
+      "attempts": 3,
+      "section_status": "needs_review",
+      "reservation_state": "unknown",
+      "reservation_count_for_section": 3,
+      "transport_request_state": "response_recorded",
+      "transport_count_for_section": 6,
+      "repair_strategy_count": 0,
+      "recovery_code": "GENERATION_INTERNAL_ERROR",
+      "recovery_boundary_count": 3,
+      "report_operation_status": "running",
+      "report_operation_count": 3,
+      "research_operation_status": "needs_review",
+      "research_operation_count": 3,
+      "report_snapshot_count": 0
+    },
+    "expected_fix": {
+      "scenario": "expected_fix",
+      "marker_only": true,
+      "owner_tasks": ["S4", "S5", "S6", "S7"],
+      "note": "Not a fabricated failure object. Later slices must read the production reservation, transport ledger, and recovery boundary."
+    }
+  }
+}

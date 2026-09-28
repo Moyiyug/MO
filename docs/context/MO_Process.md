@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-09-28 S0 报告生成失败样本
+
+- 用生产 `ArtifactBuilderRegistry.deterministic().build_all` 和临时库的 `create_next` 冻结了脱敏最小输入。方法比较和缺口章的支持数仍是 0，方法评估仍是 3 条 methods、0 条 claims，三种来源都在，没有 run_log。这是当前缺陷的记录，不是修复。
+- `test_production_builder_supplies_method_comparison` 保持 strict xfail，留给 S2 去掉。没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。
+- RPT-001–017 写入问题账本，状态仍是 open。历史 verified 行的 status 和 last_verification_ref 没有改。
+- 新集成文件退出码 0：6 条，通过 5，失败 0，跳过 0，xfail 1，xpass 0。既有 manifest 读取 2 条通过。
+
 ## 2026-09-27 T10B 框架治理离线验收
 
 - 三仓只成功一仓时比较仍停在等待，不写成仓库不足后跳过。把覆盖判断强行改成 skip 后，同一断言失败。0 个可引用页面仍是证据缺口，进度能读到这条说明，调研只调用一次。同一任务上的摄取覆盖、零来源和未到齐仓库可以一次读出，存储的 pending 和证据正文不改。

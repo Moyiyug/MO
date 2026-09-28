@@ -2,7 +2,7 @@
 
 日期：2026-09-26。基线提交 `07b8542`。本文件只记录本轮整改与两份历史计划的归属，不改写那些计划的设计和勾选历史。
 
-执行入口是 [2026-09-26 smoke framework remediation](../../superpowers/plans/2026-09-26-smoke-framework-remediation.md)。问题状态在 [issues.json](issues.json)。调查原文保持调查身份。
+执行入口是 [2026-09-26 smoke framework remediation](../../superpowers/plans/2026-09-26-smoke-framework-remediation.md)。问题状态在 [issues.json](issues.json)。调查原文保持调查身份。下一片是 [2026-09-28 报告生成闭环修复](../../superpowers/plans/2026-09-28-report-generation-closure-repair.md)。
 
 ## 报告支持 V2 计划（2026-09-23）
 
@@ -57,3 +57,7 @@ D5/D7/D8/D9（tiered/hybrid/FTS、渐进索引、并发调优）继续由 2026-0
 ## 工期核销
 
 T0 复用了已有校验器、支持解析、严格 JSON 解析、operation 模式绑定和缺失绑定拒绝。新增的是脱敏回放，不是另一套产品门禁。仍开放的项留在 issues.json，由 T1–T7B 实现。不把历史“72 条身份问题”当成当前待修数量。
+
+## 2026-09-28 下一片
+
+上面的 2026-09-26 链接指向本工作树的 `docs/superpowers/plans/2026-09-26-smoke-framework-remediation.md`。下一片执行入口是 [2026-09-28 报告生成闭环修复](../../superpowers/plans/2026-09-28-report-generation-closure-repair.md)。S0 只冻结失败样本和生产 builder 测试基座，不表示 RPT-001–017 已修复。

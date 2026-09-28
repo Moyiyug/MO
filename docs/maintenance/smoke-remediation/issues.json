@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
-  "updated": "2026-09-27",
-  "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation.",
+  "updated": "2026-09-28",
+  "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation. verification_level splits an older function-test verified status: unit_verified keeps that evidence, and integration_pending means the row only has a unit or helper test, or the production chain is still open. status and last_verification_ref are unchanged for historical rows.",
   "issues": [
     {
       "issue_id": "SMOKE-IDENTITY-ALIAS",
       "module": "report-support",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-E4", "investigation-2026-09-26-E5"],
       "fixture_case_ids": ["legal-support-id", "identity-old-parse"],
@@ -23,6 +24,7 @@
       "module": "reader-report-validation",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-section-3"],
       "fixture_case_ids": ["same-number-different-metrics"],
@@ -37,6 +39,7 @@
       "module": "report-chapter-support",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-1"],
       "fixture_case_ids": ["v2-shared-numerics"],
@@ -51,6 +54,7 @@
       "module": "reader-report-validation",
       "confidence": "medium",
       "status": "open",
+      "verification_level": "integration_pending",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-section-3.1"],
       "fixture_case_ids": ["supported-paraphrase", "exaggerated-claim"],
@@ -66,6 +70,7 @@
       "module": "reader-report-validation",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-section-3.1"],
       "fixture_case_ids": ["stale-corrected", "stale-still-wrong"],
@@ -81,6 +86,7 @@
       "module": "report-support-policy",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-section-3"],
       "fixture_case_ids": ["missing-binding"],
@@ -95,6 +101,7 @@
       "module": "report-support-policy",
       "confidence": "medium",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-section-3"],
       "fixture_case_ids": ["proposal-not-a-win"],
@@ -109,6 +116,7 @@
       "module": "reader-report-llm",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-E6"],
       "fixture_case_ids": ["duplicate-json-keys"],
@@ -123,6 +131,7 @@
       "module": "comparison-builder",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
       "evidence_refs": ["investigation-2026-09-26-E3"],
       "fixture_case_ids": ["three-repo-one-success", "partial-repo-coverage"],
@@ -139,6 +148,7 @@
       "module": "report-chapter-support",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-5.2"],
       "fixture_case_ids": ["research-question-present", "execution-limit-only"],
@@ -154,6 +164,7 @@
       "module": "report-chapter-support",
       "confidence": "medium",
       "status": "open",
+      "verification_level": "integration_pending",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-3"],
       "fixture_case_ids": ["missing-run-log-gap"],
@@ -168,6 +179,7 @@
       "module": "report-reader-mode",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-24",
       "evidence_refs": ["plan-2026-09-26-section-1.2"],
       "fixture_case_ids": ["mode-code-default-env", "mode-bound-operation"],
@@ -184,6 +196,7 @@
       "module": "reader-report-pipeline",
       "confidence": "high",
       "status": "verified",
+      "verification_level": "integration_pending",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-1"],
       "fixture_case_ids": [],
@@ -192,6 +205,303 @@
       ],
       "owner_task": "T1",
       "last_verification_ref": "T1 focused pytest and three-mode gate"
+    },
+    {
+      "issue_id": "RPT-001",
+      "module": "report-chapter-support",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      ],
+      "owner_task": "S1、S3",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-002",
+      "module": "artifact-builders",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed",
+        "method-comparison-support-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      ],
+      "owner_task": "S2、S3",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-003",
+      "module": "report-support-catalog",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed",
+        "method-comparison-support-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      ],
+      "owner_task": "S2、S3",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-004",
+      "module": "reader-report-pipeline",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      ],
+      "owner_task": "S1、S3",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-005",
+      "module": "reader-report-pipeline",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "mixed-retry-as-observed",
+        "mixed-retry-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      ],
+      "owner_task": "S4、S5",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-006",
+      "module": "report-context",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S6",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-007",
+      "module": "report-recovery",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "mixed-retry-as-observed",
+        "mixed-retry-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      ],
+      "owner_task": "S4、S5",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-008",
+      "module": "execution-service",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S7",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-009",
+      "module": "report-generation-operations",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S7",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-010",
+      "module": "evidence-map",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4",
+        "investigation-2026-09-28-section-4.1"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      ],
+      "owner_task": "S3",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-011",
+      "module": "paper-research",
+      "confidence": "medium",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S9",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-012",
+      "module": "report-generation-failure",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S4–S6",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-013",
+      "module": "report-budget",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S5",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-014",
+      "module": "model-gateway",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S5",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-015",
+      "module": "report-sentence-revision",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4",
+        "investigation-2026-09-28-section-4.1"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S8",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-016",
+      "module": "smoke-driver",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S10",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-017",
+      "module": "report-production-chain",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed",
+        "method-comparison-support-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      ],
+      "owner_task": "S0、S11",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
     }
   ]
 }

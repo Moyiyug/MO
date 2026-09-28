@@ -196,5 +196,51 @@
       "status": "fixed_regression",
       "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_unbound_historical_operation_is_not_upgraded_to_the_current_mode"
     }
-  ]
+  ],
+  "production_chain": {
+    "source_task_id": "5b82785d9da24ee98a3b4ca4176ec6c9",
+    "code_version": "e432b6d46f916458b640beec980574ca21c0ebc0",
+    "reader_contract_version": "v2",
+    "faithful_cvnets_url": "https://github.com/apple-aiml-research/ml-cvnets",
+    "fictional_cvnets_url": "https://github.com/facebookresearch/CVNets",
+    "fictional_fixtures_not_replay": ["three_repo_replay.json", "chapter_coverage.json"],
+    "cases": [
+      {
+        "case_id": "method-comparison-empty-as-observed",
+        "scenario": "as_observed",
+        "issue_ids": ["RPT-001", "RPT-002", "RPT-003", "RPT-004", "RPT-010", "RPT-017"],
+        "fixture": "method_comparison_empty_packet.json",
+        "fixture_sha256": "sha256:44920402ad4ff36a173ec758ecdda2678b0da403be3440db49dbf81bf976f3c4",
+        "source_ref": "task 5b82785d9da24ee98a3b4ca4176ec6c9 read-only counts at e432b6d46f916458b640beec980574ca21c0ebc0; desensitized minimal input",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      },
+      {
+        "case_id": "method-comparison-support-expected",
+        "scenario": "expected_fix",
+        "issue_ids": ["RPT-002", "RPT-003", "RPT-017"],
+        "fixture": "method_comparison_empty_packet.json",
+        "fixture_sha256": "sha256:44920402ad4ff36a173ec758ecdda2678b0da403be3440db49dbf81bf976f3c4",
+        "source_ref": "same desensitized input; expected method-comparison support is not built into the fixture",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      },
+      {
+        "case_id": "mixed-retry-as-observed",
+        "scenario": "as_observed",
+        "issue_ids": ["RPT-005", "RPT-007"],
+        "fixture": "mixed_retry_sequence.json",
+        "fixture_sha256": "sha256:ee375bb5a27523a67c276ffa0dde8bd8cf31f7eb49510a8cc8ec569dba83729d",
+        "source_ref": "task 5b82785d9da24ee98a3b4ca4176ec6c9 method_comparison reservation, transport, and boundary counts; no response body",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      },
+      {
+        "case_id": "mixed-retry-expected",
+        "scenario": "expected_fix",
+        "issue_ids": ["RPT-005", "RPT-007"],
+        "fixture": "mixed_retry_sequence.json",
+        "fixture_sha256": "sha256:ee375bb5a27523a67c276ffa0dde8bd8cf31f7eb49510a8cc8ec569dba83729d",
+        "source_ref": "marker only; S4-S7 must observe the production failure object",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      }
+    ]
+  }
 }
