@@ -915,6 +915,8 @@ class ReaderReadyReportPipeline:
                 failure_data_payload,
             )
 
+            if reservation_key is None and identity.model_profile_id != "deterministic":
+                reservation_key = logical_id
             failure = self._classify_paid_failure(
                 stage_name=stage_name,
                 section_key=section_key,
@@ -966,6 +968,8 @@ class ReaderReadyReportPipeline:
             error.stage_id = stage.id
             error.stage_input_fingerprint = input_fingerprint
             error.provider_meta = provider_meta
+            error.operation_key = self.operation_key
+            error.logical_call_id = logical_id
             raise error from exc
 
     async def _outline(self) -> ReaderReportOutline:
@@ -1893,7 +1897,11 @@ class ReaderReadyReportPipeline:
                 stage_name=stage_name, request_state="unknown", attempt=attempt
             )
             if not should_automatically_resend(failure):
-                raise ReaderReportPipelineError(failure.code)
+                raise ReaderReportPipelineError(
+                    failure.code,
+                    failure=failure,
+                    failure_code=failure.code,
+                )
         if existing == "not_sent":
             failure = classify_transport_failure(
                 stage_name=stage_name, request_state="not_sent", attempt=attempt

@@ -160,9 +160,31 @@ def _halt_for_window(ctx: object, window: str) -> None:
         raise RecoveryWindowHalt(window)
 
 
+def _ledger_for_exception(exc: ReaderReportPipelineError):
+    """Read only this logical call. Another call's rows do not decide it."""
+    logical_call_id = getattr(exc, "logical_call_id", None)
+    operation_key = getattr(exc, "operation_key", None)
+    attached = getattr(exc, "failure", None)
+    if logical_call_id is None and attached is not None:
+        logical_call_id = getattr(attached, "logical_call_id", None)
+    if not isinstance(logical_call_id, str) or not isinstance(operation_key, str):
+        return ()
+    from ...services.report_budget import list_transport_attempts
+
+    return list_transport_attempts(
+        db.get_engine(),
+        operation_key=operation_key,
+        logical_call_id=logical_call_id,
+    )
+
+
 def _recovery_failure(exc: ReaderReportPipelineError) -> GenerationFailure:
-    """Project the stored object. The exception text is not a classifier."""
-    return ensure_failure(exc, stage_name="report_writer")
+    """Project the stored object or rebuild it from this call's ledger."""
+    return ensure_failure(
+        exc,
+        stage_name="report_writer",
+        ledger=_ledger_for_exception(exc),
+    )
 
 
 def _recovery_failure_code(exc: ReaderReportPipelineError) -> str:

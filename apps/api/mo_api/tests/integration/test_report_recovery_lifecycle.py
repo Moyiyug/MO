@@ -867,6 +867,83 @@ async def test_section_failure_survives_to_the_recovery_boundary(
         assert progress.next_action != "确认费用后批准；批准不会开始执行"
 
 
+def test_pre_send_boundary_does_not_ask_for_an_unknown_charge(engine, monkeypatch) -> None:
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.services.report_generation_failure import unknown_charge_pending
+    from mo_api.workflows.nodes import report_writer as report_writer_module
+
+    monkeypatch.setattr(report_writer_module.db, "get_engine", lambda: engine)
+    task_id = "pre-send-boundary"
+    _seed(engine, task_id)
+    with Session(engine) as session:
+        TaskRepository(session).update_status(task_id, TaskStatus.EXECUTING)
+    opened = report_writer_module._open_report_recovery(
+        task_id,
+        ReaderReportPipelineError(
+            "V2 packet is missing",
+            failure_code="V2_PACKET_MISSING",
+        ),
+    )
+    assert opened is not None
+    with Session(engine) as session:
+        boundary = session.get(ExecutionBoundaryTable, opened[0])
+    assert boundary is not None
+    assert boundary.failure_code == "V2_PACKET_MISSING"
+    assert boundary.failure_code != "UNKNOWN_LEGACY"
+    assert boundary.failure_data["request_state"] == "not_sent"
+    assert boundary.failure_data["retry_action"] != "approved_retry"
+    assert unknown_charge_pending(
+        failure_code=boundary.failure_code,
+        failure_data=boundary.failure_data,
+    ) is False
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_reservation_matches_the_recorded_response(engine, monkeypatch) -> None:
+    from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelCallFailureKind
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.storage.tables import ReportCallReservationTable
+    from mo_api.tests.unit.test_reader_report_pipeline import FakeStages, _pipeline, _seed_approved_context
+
+    class _RateLimitStages(FakeStages):
+        async def plan_outline(self, context, artifact_summaries, **kwargs):
+            self._called("outline")
+            raise ModelCallError(
+                kind=ModelCallFailureKind.RATE_LIMIT,
+                code="MODEL_UPSTREAM_UNAVAILABLE",
+            )
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "legacy",
+    )
+    stages = _RateLimitStages()
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id="rate-limit-task")
+        pipeline = _pipeline(session, stages, task_id="rate-limit-task", operation_key="rate-limit-task:reader")
+        with pytest.raises(ReaderReportPipelineError) as caught:
+            await pipeline.generate("rate-limit-task")
+        failure = caught.value.failure
+        assert failure is not None
+        assert failure.request_state == "response_recorded"
+        assert failure.code != "MODEL_OUTCOME_UNKNOWN"
+        rows = session.exec(select(ReportCallReservationTable)).all()
+    assert rows
+    assert {row.state for row in rows} == {"response_recorded"}
+    with Session(engine) as session:
+        again = _pipeline(
+            session,
+            _RateLimitStages(),
+            task_id="rate-limit-task",
+            operation_key="rate-limit-task:reader",
+        )
+        with pytest.raises(ReaderReportPipelineError) as second:
+            await again.generate("rate-limit-task")
+        assert second.value.failure_code != "MODEL_OUTPUT_CONTRACT_INVALID"
+        rows = session.exec(select(ReportCallReservationTable)).all()
+    assert {row.state for row in rows} == {"response_recorded"}
+
+
 def test_paid_recovery_actions_require_an_unknown_charge_ack(engine) -> None:
     _seed(engine, "ack-boundary")
     _seed(engine, "ack-recorded")

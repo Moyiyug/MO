@@ -11,7 +11,8 @@
 - 收到响应后的重复 JSON 键、schema 或空正文保持 `response_recorded`，不再收成 `GENERATION_INTERNAL_ERROR` 或 `unknown`。超时保持 `unknown`，不能记成 `not_sent`。`retryable=True` 本身不是未发送。同一逻辑调用里后一次 `unknown` 不会被更早的 `response_recorded` 盖住。账本无法判断的旧异常是 `UNKNOWN_LEGACY`。
 - 恢复按 `request_state` 和 `retry_action` 决定。`approve_retry` 与 `choose_bounded_report` 在未知费用时都要求确认，不依赖前端按钮。清单指纹包含阶段、章节、输入、问题指纹和策略；新失败替换中断后，旧批准不能复用。
 - 空包仍是发送前 `not_sent`。`EMPTY_SUPPORT_PACKET` 在边界上仍是 `EVIDENCE_INSUFFICIENT`。没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。RPT-005 和 RPT-007 仍是 open，要等 S5 接上持久 grant。
-- 三态离线门禁各是退出码 0：收集 1781，通过 1780，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。JUnit 的 skipped=1 是这条 xfail。
+- 三态离线门禁各是退出码 0：收集 1785，通过 1784，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。JUnit 的 skipped=1 是这条 xfail。
+- 复查修复：显式的发送前失败码（如 `V2_PACKET_MISSING`、`OPERATOR_REVIEW`）保持 `not_sent`，不变成 `UNKNOWN_LEGACY`，也不要求确认重复扣费。大纲后的复查码（如 `TEACHING_SYNONYM`）保留原码。收到的 HTTP 错误在传输行、预约、`failure_data` 和恢复边界上都是 `response_recorded`；结果无法确定的发送才是 `unknown`。
 
 ## 2026-09-28 S3 八章可写性与真实缺口
 

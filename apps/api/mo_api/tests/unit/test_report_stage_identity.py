@@ -514,6 +514,90 @@ def test_recorded_ledger_is_not_rewritten_as_unknown_or_not_sent() -> None:
     assert timed.request_state != "not_sent"
 
 
+def test_explicit_pre_send_codes_are_not_unknown_charges() -> None:
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.services.report_generation_failure import (
+        boundary_failure_code,
+        ensure_failure,
+        unknown_charge_pending,
+    )
+
+    cases = (
+        "V2_PACKET_MISSING",
+        "OPERATOR_REVIEW",
+        "OUTLINE_LANGUAGE_MISMATCH",
+        "TEACHING_SYNONYM",
+    )
+    for code in cases:
+        failure = ensure_failure(
+            ReaderReportPipelineError("blocked before another send", failure_code=code)
+        )
+        assert boundary_failure_code(failure) == code
+        assert failure.code != "UNKNOWN_LEGACY"
+        assert failure.retry_action != "approved_retry"
+        assert unknown_charge_pending(
+            failure_code=boundary_failure_code(failure),
+            failure_data={"request_state": failure.request_state, "code": failure.code},
+        ) is False
+        if code in {"V2_PACKET_MISSING", "OPERATOR_REVIEW"}:
+            assert failure.request_state == "not_sent"
+        else:
+            assert failure.request_state == "response_recorded"
+
+
+def test_received_http_error_has_one_request_state() -> None:
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.services.report_generation_failure import (
+        failure_for_model_kind,
+        resolve_paid_failure,
+    )
+
+    ledger = ({"transport_attempt_id": "transport-1", "request_state": "response_recorded"},)
+    rated = failure_for_model_kind(
+        kind="rate_limit",
+        code="MODEL_UPSTREAM_UNAVAILABLE",
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert rated.request_state == "response_recorded"
+    resolved = resolve_paid_failure(
+        ReaderReportPipelineError(rated.code, failure=rated, failure_code=rated.code),
+        ledger,
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert resolved.request_state == "response_recorded"
+    assert resolved.code != "MODEL_OUTCOME_UNKNOWN"
+    later = resolve_paid_failure(
+        ReaderReportPipelineError(
+            "MODEL_OUTCOME_UNKNOWN",
+            failure_code="MODEL_OUTCOME_UNKNOWN",
+        ),
+        ledger,
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert later.request_state == "response_recorded"
+    assert later.code != "MODEL_OUTPUT_CONTRACT_INVALID"
+    unknown_ledger = ({"transport_attempt_id": "transport-1", "request_state": "unknown"},)
+    undetermined = resolve_paid_failure(
+        ReaderReportPipelineError(
+            rated.code,
+            failure=failure_for_model_kind(
+                kind="connection",
+                code="MODEL_UPSTREAM_UNAVAILABLE",
+                stage_name="section_write",
+                section_key="method_comparison",
+            ),
+        ),
+        unknown_ledger,
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert undetermined.request_state == "unknown"
+    assert undetermined.request_state != "not_sent"
+
+
 def test_storage_failure_after_a_recorded_response_stays_invariant() -> None:
     from sqlalchemy.exc import IntegrityError
 

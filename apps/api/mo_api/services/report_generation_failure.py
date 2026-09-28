@@ -303,6 +303,8 @@ def should_automatically_resend(failure: GenerationFailure) -> bool:
         return False
     if failure.code in {"UNKNOWN_LEGACY", "MODEL_OUTCOME_UNKNOWN"}:
         return False
+    if failure.retry_action in {"none", "operator_review", "replan"}:
+        return False
     if "BUDGET_EXHAUSTED" in failure.issue_codes:
         return False
     if any(
@@ -433,7 +435,8 @@ def failure_for_model_kind(
             issue_codes=("SCHEMA_INVALID",),
             local_repair_used=local_repair_used,
         )
-    if kind == "request":
+    if kind in {"request", "rate_limit", "provider"}:
+        # An HTTP error response arrived. retryable does not make that not_sent or unknown.
         return GenerationFailure(
             code="MODEL_RETRYABLE_FAILURE",
             category="transient",
@@ -473,6 +476,9 @@ def exception_failure_code(failure: GenerationFailure) -> str:
     for issue in failure.issue_codes:
         if issue in UNWRITABLE_RECOVERY_CODES:
             return issue
+    preserved = _preserved_issue(failure)
+    if preserved is not None:
+        return preserved
     return failure.code
 
 
@@ -483,6 +489,9 @@ def boundary_failure_code(failure: GenerationFailure) -> str:
     for issue in failure.issue_codes:
         if issue in UNWRITABLE_RECOVERY_CODES:
             return UNWRITABLE_RECOVERY_CODES[issue]
+    preserved = _preserved_issue(failure)
+    if preserved is not None:
+        return preserved
     return failure.code
 
 
@@ -538,6 +547,145 @@ def _locations_from_diagnostics(items: object) -> tuple[tuple[str | int, ...], .
     return tuple(locations)
 
 
+# Codes that are diagnostics inside a public failure, not the boundary code themselves.
+_DIAGNOSTIC_ISSUE_CODES = frozenset({
+    "DUPLICATE_JSON_KEY",
+    "SCHEMA_INVALID",
+    "BINDING_INVALID",
+    "BUDGET_EXHAUSTED",
+    "EMPTY_SUPPORT_PACKET",
+    "REQUIREMENT_UNSATISFIED",
+})
+# Raised before a provider call. They are not an unknown charge.
+_NO_SEND_CODES = frozenset({
+    "V2_PACKET_MISSING",
+    "OPERATOR_REVIEW",
+    "SUPPORT_PLAN_INVALID",
+    "MODEL_CONFIG_INVALID",
+    "EMPTY_SUPPORT_PACKET",
+    "REQUIREMENT_UNSATISFIED",
+    "RESEARCH_QUESTION_UNSATISFIED",
+    "APPROVED_OBJECT_COVERAGE_GAP",
+    "RESEARCH_SCOPE_UNRESOLVED",
+    "EVIDENCE_INSUFFICIENT",
+})
+_TRANSPORT_CODES = frozenset({
+    "MODEL_RETRYABLE_FAILURE",
+    "MODEL_OUTCOME_UNKNOWN",
+    "UNKNOWN_LEGACY",
+})
+
+
+def _preserved_issue(failure: GenerationFailure) -> str | None:
+    for issue in failure.issue_codes:
+        if issue in _DIAGNOSTIC_ISSUE_CODES or issue == failure.code:
+            continue
+        if _SAFE_ISSUE_CODE.fullmatch(issue):
+            return issue
+    return None
+
+
+def _is_pre_send_failure(failure: GenerationFailure) -> bool:
+    if any(code in _NO_SEND_CODES for code in failure.issue_codes):
+        return True
+    return (
+        failure.request_state == "not_sent"
+        and failure.retry_action in {"none", "operator_review", "replan"}
+        and failure.code in _NO_SEND_CODES
+    )
+
+
+def failure_for_named_code(
+    code: str,
+    *,
+    stage_name: str,
+    section_key: CanonicalSectionKey | None = None,
+    attempt: int = 1,
+    ledger_state: str | None = None,
+) -> GenerationFailure | None:
+    """Keep an explicit failure code. A pre-send code is not an unknown charge."""
+    if not isinstance(code, str) or _SAFE_ISSUE_CODE.fullmatch(code) is None:
+        return None
+    if code in {"EMPTY_SUPPORT_PACKET", "REQUIREMENT_UNSATISFIED"}:
+        return failure_for_unwritable(
+            code, stage_name=stage_name, section_key=section_key, attempt=attempt
+        )
+    if code in _TRANSPORT_CODES:
+        if ledger_state == "response_recorded":
+            return GenerationFailure(
+                code="MODEL_RETRYABLE_FAILURE",
+                category="transient",
+                stage_name=stage_name,
+                section_key=section_key,
+                attempt=attempt,
+                request_state="response_recorded",
+                retry_action="approved_retry",
+            )
+        if ledger_state == "not_sent" and code == "MODEL_RETRYABLE_FAILURE":
+            return classify_transport_failure(
+                stage_name=stage_name, request_state="not_sent", attempt=attempt
+            ).model_copy(update={"section_key": section_key})
+        failure = classify_transport_failure(
+            stage_name=stage_name, request_state="unknown", attempt=attempt
+        )
+        if section_key is not None:
+            failure = failure.model_copy(update={"section_key": section_key})
+        return failure
+    if code in _SCHEMA_CODES and code not in _NO_SEND_CODES:
+        state = ledger_state if ledger_state in {"not_sent", "response_recorded", "unknown"} else None
+        if state is None:
+            state = _SCHEMA_CODES[code][1]
+        failure = classify_generation_failure(
+            stage_name=stage_name,
+            error_code=code,
+            request_state=str(state),
+            attempt=attempt,
+        )
+        if section_key is not None and failure.section_key is None:
+            failure = failure.model_copy(update={"section_key": section_key})
+        return failure
+    pre_send = code in _NO_SEND_CODES
+    if pre_send:
+        state = "not_sent"
+        action = "operator_review" if code in {"OPERATOR_REVIEW", "MODEL_CONFIG_INVALID"} else "none"
+        if code in _SCHEMA_CODES:
+            category, _mapped_state, _mapped_action = _SCHEMA_CODES[code]
+            public = code
+        elif code == "OPERATOR_REVIEW":
+            category = "invariant"
+            public = "GENERATION_INTERNAL_ERROR"
+        else:
+            category = "contract"
+            public = "SUPPORT_PLAN_INVALID"
+    elif ledger_state == "unknown":
+        state = "unknown"
+        action = "approved_retry"
+        category = "ambiguous"
+        public = "MODEL_OUTCOME_UNKNOWN"
+    elif ledger_state == "not_sent":
+        state = "not_sent"
+        action = "none"
+        category = "contract"
+        public = "SUPPORT_PLAN_INVALID"
+    else:
+        # A review of work already returned, or no ledger yet. Not an unknown send.
+        state = "response_recorded"
+        action = "operator_review"
+        category = "invariant"
+        public = "GENERATION_INTERNAL_ERROR"
+    failure = GenerationFailure(
+        code=public,  # type: ignore[arg-type]
+        category=category,  # type: ignore[arg-type]
+        stage_name=stage_name,
+        section_key=section_key,
+        attempt=attempt,
+        request_state=state,  # type: ignore[arg-type]
+        retry_action=action,  # type: ignore[arg-type]
+        issue_codes=() if code == public else (code,),
+    )
+    return failure
+
+
 def _unwritable_subcode(exc: BaseException) -> str | None:
     from .report_chapter_support import UNWRITABLE_RECOVERY_CODES
 
@@ -549,43 +697,59 @@ def _unwritable_subcode(exc: BaseException) -> str | None:
     return None
 
 
-def _explicit_failure(exc: BaseException, *, stage_name: str, section_key, attempt: int) -> GenerationFailure | None:
+def _explicit_failure(
+    exc: BaseException,
+    *,
+    stage_name: str,
+    section_key,
+    attempt: int,
+    ledger_state: str | None = None,
+) -> GenerationFailure | None:
     for current in _walk_causes(exc):
         code = getattr(current, "failure_code", None)
         if not isinstance(code, str) or not code:
             continue
-        if code in {"EMPTY_SUPPORT_PACKET", "REQUIREMENT_UNSATISFIED"}:
-            return failure_for_unwritable(
-                code, stage_name=stage_name, section_key=section_key, attempt=attempt
-            )
-        if code not in _SCHEMA_CODES and code not in {
-            "MODEL_RETRYABLE_FAILURE",
-            "MODEL_OUTCOME_UNKNOWN",
-            "UNKNOWN_LEGACY",
-        }:
-            continue
         state = getattr(current, "request_state", None)
-        if state not in {"not_sent", "response_recorded", "unknown"}:
-            mapped = _SCHEMA_CODES.get(code)
-            state = mapped[1] if mapped is not None else "unknown"
-        failure = classify_generation_failure(
+        if (
+            code in _SCHEMA_CODES
+            and state in {"not_sent", "response_recorded", "unknown"}
+            and code not in _NO_SEND_CODES
+        ):
+            failure = classify_generation_failure(
+                stage_name=stage_name,
+                error_code=code,
+                request_state=str(state),
+                attempt=attempt,
+            )
+            if section_key is not None and failure.section_key is None:
+                failure = failure.model_copy(update={"section_key": section_key})
+            return failure
+        named = failure_for_named_code(
+            code,
             stage_name=stage_name,
-            error_code=code,
-            request_state=str(state),
+            section_key=section_key,
             attempt=attempt,
+            ledger_state=ledger_state,
         )
-        if section_key is not None and failure.section_key is None:
-            failure = failure.model_copy(update={"section_key": section_key})
-        return failure
+        if named is not None:
+            return named
     return None
 
 
 def _signal_failure(exc: BaseException, *, stage_name: str, section_key, attempt: int) -> GenerationFailure | None:
     for current in _walk_causes(exc):
-        kind = getattr(current, "model_failure_kind", None)
+        kind = getattr(current, "kind", None) or getattr(current, "model_failure_kind", None)
         kind_value = getattr(kind, "value", None)
         code = getattr(current, "code", None)
-        if kind_value == "timeout" or code in {"timeout", "MODEL_TIMEOUT"}:
+        if isinstance(kind_value, str):
+            return failure_for_model_kind(
+                kind=kind_value,
+                code=code if isinstance(code, str) else "",
+                stage_name=stage_name,
+                section_key=section_key,
+                attempt=attempt,
+            )
+        if code in {"timeout", "MODEL_TIMEOUT"}:
             failure = classify_transport_failure(
                 stage_name=stage_name, request_state="unknown", attempt=attempt
             )
@@ -628,8 +792,12 @@ def _storage_failure(exc: BaseException) -> bool:
 
 
 def _guard_ledger(failure: GenerationFailure, ledger_state: str | None) -> GenerationFailure:
-    """A later unknown wins. A known response is not rewritten as unknown or not_sent."""
-    if ledger_state == "unknown" and failure.request_state != "unknown":
+    """One logical call has one request state. A pre-send refusal stays not_sent."""
+    if _is_pre_send_failure(failure):
+        return failure
+    if ledger_state is None or ledger_state == failure.request_state:
+        return failure
+    if ledger_state == "unknown":
         return retarget_failure(
             failure,
             code="MODEL_OUTCOME_UNKNOWN",
@@ -637,6 +805,21 @@ def _guard_ledger(failure: GenerationFailure, ledger_state: str | None) -> Gener
             request_state="unknown",
             retry_action="approved_retry",
         )
+    if ledger_state == "response_recorded":
+        # A received HTTP error is response_recorded, not an unknown charge and not a schema failure.
+        if failure.code in {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"} and not any(
+            code in {"DUPLICATE_JSON_KEY", "SCHEMA_INVALID", "BINDING_INVALID"}
+            for code in failure.issue_codes
+        ):
+            return retarget_failure(
+                failure,
+                code="MODEL_RETRYABLE_FAILURE",
+                category="transient",
+                request_state="response_recorded",
+                retry_action="approved_retry",
+            )
+        if failure.request_state != "response_recorded":
+            return retarget_failure(failure, request_state="response_recorded")
     return failure
 
 
@@ -709,7 +892,11 @@ def resolve_paid_failure(
         )
     if found is None:
         found = _explicit_failure(
-            exc, stage_name=stage_name, section_key=section_key, attempt=attempt
+            exc,
+            stage_name=stage_name,
+            section_key=section_key,
+            attempt=attempt,
+            ledger_state=ledger_state,
         )
     if found is None:
         state = _request_state_attribute(exc)
@@ -732,7 +919,8 @@ def resolve_paid_failure(
             section_key=section_key if section_key is not None else found.section_key,
             attempt=attempt,
         )
-        found = _guard_ledger(found, ledger_state)
+        if not _is_pre_send_failure(found):
+            found = _guard_ledger(found, ledger_state)
         return _with_call(
             found, logical_call_id=logical_call_id, transport_attempt_ids=transport_ids
         )
@@ -767,19 +955,19 @@ def resolve_paid_failure(
     )
 
 
-def ensure_failure(exc: BaseException, *, stage_name: str = "report_writer") -> GenerationFailure:
-    """Rebuild a missing object from its explicit code, else UNKNOWN_LEGACY."""
-    for current in _walk_causes(exc):
-        candidate = getattr(current, "failure", None)
-        if isinstance(candidate, GenerationFailure):
-            return candidate
-    explicit = _explicit_failure(exc, stage_name=stage_name, section_key=None, attempt=1)
-    if explicit is not None:
-        return explicit
-    signal = _signal_failure(exc, stage_name=stage_name, section_key=None, attempt=1)
-    if signal is not None:
-        return signal
-    return legacy_unknown_failure(stage_name=stage_name)
+def ensure_failure(
+    exc: BaseException,
+    *,
+    stage_name: str = "report_writer",
+    ledger: Sequence[Mapping[str, object]] = (),
+) -> GenerationFailure:
+    """Use the failure object, an explicit code, or this call's ledger. Do not invent an unknown charge."""
+    return resolve_paid_failure(
+        exc,
+        ledger,
+        stage_name=stage_name,
+        section_key=None,
+    )
 
 
 def _allowed_text(value: str) -> bool:
