@@ -2186,6 +2186,13 @@ class ReaderReadyReportPipeline:
                 pre_grounding_draft_fingerprint=(
                     pre_grounding_draft_fingerprint
                 ),
+                support_entries=tuple(
+                    entry
+                    for packet in self.v2_packets.values()
+                    for entry in packet.selected_support_entries  # type: ignore[attr-defined]
+                )
+                if self.reader_mode == "v2"
+                else (),
             ),
             load=lambda value: list(value.get("issues", [])),
             dump=lambda value: {

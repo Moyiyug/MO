@@ -2381,4 +2381,138 @@ def test_proposal_gap_and_scope_anchors_fit_generation_and_the_final_gate():
         }
     )
     assert validate_bindings(bare, packet, catalog)
+
+    from mo_api.models.enums import ClaimLabel
+    from mo_api.models.reader_report import (
+        NarrativeClaimAnchor,
+        NarrativeSectionDraft,
+        NarrativeSentence,
+        NarrativeSentenceKind,
+        SectionEvidencePacket,
+    )
+    from mo_api.services.reader_report_validation import (
+        ReaderReportValidator,
+        bind_narrative_draft_fingerprints,
+    )
+    from mo_api.services.report_final_gate import current_publish_blockers
+
+    conclusion = case.chapter(preflight, "conclusion")
+    cited = build_section_packet(
+        case.contract, case.catalog, conclusion, case.context.evidence_items
+    )
+    by_kind = {}
+    for entry in cited.selected_support_entries:
+        by_kind.setdefault(entry.kind, entry)
+    assert {"proposal", "gap", "constraint"} <= set(by_kind)
+    rows = {row["claim_id"]: row for row in project_anchor_catalog(cited)}
+    proposal = by_kind["proposal"]
+    gap_support = by_kind["gap"]
+    scope_entry = by_kind["constraint"]
+    lead = "Evaluate the candidate only under the stated condition"
+    paragraph = "The approved scope stays the frozen boundary"
+    limitation = "No run log was recorded so measured performance stays unsettled"
+    bare = NarrativeSectionDraft(
+        section_key="conclusion",
+        title="Bounded section",
+        lead=lead,
+        paragraphs=[NarrativeParagraph(anchor="p1", text=paragraph)],
+        limitations=[limitation],
+    )
+    from mo_api.services.reader_report_validation import iter_narrative_sentences
+
+    kind_by_field = {
+        NarrativeSentenceField.TITLE: NarrativeSentenceKind.TEACHING,
+        NarrativeSentenceField.LEAD: NarrativeSentenceKind.PROPOSAL,
+        NarrativeSentenceField.PARAGRAPH: NarrativeSentenceKind.TEACHING,
+        NarrativeSentenceField.LIMITATION: NarrativeSentenceKind.LIMITATION,
+    }
+    sentences = iter_narrative_sentences(bare)
+    row_by_field = {
+        NarrativeSentenceField.LEAD: rows[proposal.support_id],
+        NarrativeSentenceField.PARAGRAPH: rows[scope_entry.support_id],
+        NarrativeSentenceField.LIMITATION: rows[gap_support.support_id],
+    }
+
+    def _cite(row, location):
+        return NarrativeClaimAnchor(
+            location=location,
+            paragraph_anchor=location.paragraph_anchor,
+            sentence_index=location.sentence_index,
+            claim_id=str(row["claim_id"]),
+            evidence_ids=list(row["evidence_ids"]),
+            label=row["label"],
+            relationship=row["relationship"],
+            requires_user_review=bool(row["requires_user_review"]),
+        )
+
+    draft = bind_narrative_draft_fingerprints(
+        bare.model_copy(
+            update={
+                "sentence_annotations": [
+                    NarrativeSentence(
+                        location=location,
+                        text=text,
+                        kind=kind_by_field[location.field],
+                    )
+                    for location, text in sentences
+                ],
+                "claim_anchors": [
+                    _cite(row_by_field[location.field], location)
+                    for location, _text in sentences
+                    if location.field in row_by_field
+                ],
+            }
+        )
+    )
+    v1_packet = SectionEvidencePacket(
+        task_id=case.contract.task_id,
+        section_key="conclusion",
+        research_question=case.contract.goal,
+        scope=list(case.contract.approved_objects),
+        fingerprint="sha256:" + "a" * 64,
+    )
+    validator = ReaderReportValidator()
+    issues, _invalid = validator._validate_claim_anchors(
+        stage_name="edited_drafts",
+        drafts=[draft],
+        packets={"conclusion": v1_packet},
+        claims={},
+        evidence_by_id={item.id: item for item in case.context.evidence_items},
+        task_id=case.contract.task_id,
+        artifact_task_ids={case.contract.task_id},
+        support_entries=cited.selected_support_entries,
+    )
+    assert current_publish_blockers(issues) == []
+    measured = draft.model_copy(deep=True)
+    measured.limitations = ["The method has been verified."]
+    measured.sentence_annotations[3].text = "The method has been verified."
+    measured = bind_narrative_draft_fingerprints(measured)
+    measured_issues, _invalid = validator._validate_claim_anchors(
+        stage_name="edited_drafts",
+        drafts=[measured],
+        packets={"conclusion": v1_packet},
+        claims={},
+        evidence_by_id={item.id: item for item in case.context.evidence_items},
+        task_id=case.contract.task_id,
+        artifact_task_ids={case.contract.task_id},
+        support_entries=cited.selected_support_entries,
+    )
+    assert current_publish_blockers(measured_issues)
+    assert any(item.code == "NARRATIVE_CLAIM_ANCHOR_INVALID" for item in measured_issues)
+    fake_fact = draft.model_copy(deep=True)
+    fake_fact.claim_anchors[0].claim_id = "missing-claim"
+    fake_fact.claim_anchors[0].label = ClaimLabel.FACT
+    fake_fact = bind_narrative_draft_fingerprints(fake_fact)
+    fact_issues, _invalid = validator._validate_claim_anchors(
+        stage_name="edited_drafts",
+        drafts=[fake_fact],
+        packets={"conclusion": v1_packet},
+        claims={},
+        evidence_by_id={item.id: item for item in case.context.evidence_items},
+        task_id=case.contract.task_id,
+        artifact_task_ids={case.contract.task_id},
+        support_entries=cited.selected_support_entries,
+    )
+    assert any(item.code == "NARRATIVE_CLAIM_ANCHOR_INVALID" for item in fact_issues)
+    assert current_publish_blockers(fact_issues)
     del NarrativeParagraph

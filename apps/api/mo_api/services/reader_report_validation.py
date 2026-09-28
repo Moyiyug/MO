@@ -18,12 +18,14 @@ from ..models.reader_report import (
     NarrativeSentenceKind,
     NarrativeSentenceLocation,
     NarrativeSectionDraft,
+    NarrativeSupportRelationship,
     NumericObservationContext,
     PedagogyReview,
     ReaderReportOutline,
     ReviewSeverity,
     SectionEvidencePacket,
 )
+from ..models.report_support import SupportEntry
 from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
     CanonicalSectionKey,
@@ -1264,6 +1266,46 @@ def _anchor_signature(section_key: str, anchor) -> tuple:
     )
 
 
+_SUPPORT_MEASURED_RE = re.compile(
+    r"已经验证|已验证|优于基线|已完成实验|has been verified|outperformed the baseline|"
+    r"已复现|复现成功|reproduced successfully|reproduction succeeded",
+    re.IGNORECASE,
+)
+
+
+def _pending_support_anchor_ok(anchor, annotation, support_by_id: Mapping[str, SupportEntry]) -> bool:
+    """Proposal, gap, and scope rows are not ReportClaims and are not measured facts."""
+    if annotation is None or anchor.label is not ClaimLabel.PENDING:
+        return False
+    if _SUPPORT_MEASURED_RE.search(annotation.text):
+        return False
+    entry = support_by_id.get(anchor.claim_id)
+    if entry is None:
+        return False
+    evidence_ids = [ref.evidence_id for ref in entry.evidence_refs]
+    if set(anchor.evidence_ids) != set(evidence_ids):
+        return False
+    if anchor.requires_user_review is not bool(entry.requires_user_review):
+        return False
+    pending_gap = entry.kind == "gap" or (
+        entry.kind == "claim"
+        and (entry.label is None or entry.label.value == "pending")
+        and "gap_notice" in entry.allowed_uses
+        and "assertion" not in entry.allowed_uses
+    )
+    if pending_gap:
+        return anchor.relationship is NarrativeSupportRelationship.GAP
+    if (
+        entry.kind == "proposal"
+        and "planned_action" in entry.allowed_uses
+        and "assertion" not in entry.allowed_uses
+    ):
+        return anchor.relationship is NarrativeSupportRelationship.SUPPORT
+    if entry.kind == "constraint" and tuple(entry.allowed_uses) == ("scope",):
+        return anchor.relationship is NarrativeSupportRelationship.SUPPORT
+    return False
+
+
 class ReaderReportValidator:
     def semantic_revision_locations(
         self,
@@ -1304,6 +1346,7 @@ class ReaderReportValidator:
         editor_drafts: Sequence[NarrativeSectionDraft] | None = None,
         snapshot: ReportSnapshot | None = None,
         pre_grounding_draft_fingerprint: str | None = None,
+        support_entries: Sequence[SupportEntry] | None = None,
     ) -> list[ValidationIssue]:
         language = OutputLanguage(output_language)
         packet_by_section = _packet_map(packets)
@@ -1347,6 +1390,7 @@ class ReaderReportValidator:
                 evidence_by_id=evidence_by_id,
                 task_id=task_id,
                 artifact_task_ids=task_ids,
+                support_entries=support_entries or (),
             )
             issues.extend(stage_issues)
             invalid_anchor_signatures.update(stage_invalid)
@@ -1691,9 +1735,11 @@ class ReaderReportValidator:
         evidence_by_id: Mapping[str, EvidenceItem],
         task_id: str | None,
         artifact_task_ids: set[str],
+        support_entries: Sequence[SupportEntry] = (),
     ) -> tuple[list[ValidationIssue], set[tuple]]:
         issues: list[ValidationIssue] = []
         invalid_signatures: set[tuple] = set()
+        support_by_id = {entry.support_id: entry for entry in support_entries}
         task_context_valid = (
             task_id is not None
             and len(artifact_task_ids) == 1
@@ -1795,11 +1841,15 @@ class ReaderReportValidator:
                         )
                     )
                 )
-                valid = (
-                    task_context_valid
-                    and packet is not None
-                    and packet.task_id == task_id
-                    and claim is not None
+                support_ok = _pending_support_anchor_ok(
+                    anchor, annotation, support_by_id
+                )
+                support_evidence_ok = all(
+                    item is not None and item.task_id == task_id
+                    for item in linked_items
+                )
+                claim_ok = (
+                    claim is not None
                     and anchor.label is claim.label
                     and anchor.requires_user_review is claim.requires_user_review
                     and set(anchor.evidence_ids) == set(claim.evidence_ids)
@@ -1807,12 +1857,6 @@ class ReaderReportValidator:
                     and all(item.task_id == task_id for item in linked_items if item)
                     and set(anchor.evidence_ids) <= packet_evidence_ids
                     and packet_projection_matches
-                    and annotation is not None
-                    and legacy_location_matches
-                    and anchor.sentence_content_hash
-                    == narrative_sentence_hash(annotation.text)
-                    and anchor.section_draft_fingerprint
-                    == expected_section_fingerprint
                     and (
                         (
                             anchor.label is ClaimLabel.PENDING
@@ -1822,6 +1866,21 @@ class ReaderReportValidator:
                             anchor.label is not ClaimLabel.PENDING
                             and relationship_matches
                         )
+                    )
+                )
+                valid = (
+                    task_context_valid
+                    and packet is not None
+                    and packet.task_id == task_id
+                    and annotation is not None
+                    and legacy_location_matches
+                    and anchor.sentence_content_hash
+                    == narrative_sentence_hash(annotation.text)
+                    and anchor.section_draft_fingerprint
+                    == expected_section_fingerprint
+                    and (
+                        (support_ok and support_evidence_ok)
+                        or claim_ok
                     )
                 )
                 if valid:

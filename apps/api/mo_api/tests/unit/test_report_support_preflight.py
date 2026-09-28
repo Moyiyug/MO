@@ -577,6 +577,140 @@ def test_missing_one_approved_repo_is_not_sufficient():
     assert comparison.write_disposition != "write"
 
 
+def test_private_axis_does_not_mark_other_repos_uncovered():
+    from mo_api.models.report_support import SupportCatalog
+    from mo_api.services.report_chapter_support import REQUIREMENT_COMPARE
+    from mo_api.services.report_context import source_fingerprint
+
+    repos = (
+        "https://github.com/keras-team/keras",
+        "https://github.com/facebookresearch/detectron2",
+        "https://github.com/apple-aiml-research/ml-cvnets",
+    )
+    contract = _matrix_contract(
+        "method_selection", goal="Compare the three libraries.", approved=repos
+    )
+    entries = (
+        _matrix_entry(
+            support_id="private-axis",
+            kind="claim",
+            use="assertion",
+            text="keras / documentation: static layout only.",
+            requirements=(REQUIREMENT_COMPARE,),
+            label="inference",
+            object_refs=(repos[0],),
+            criterion_id="documentation",
+        ),
+    )
+    catalog = SupportCatalog(
+        task_id=contract.task_id,
+        contract_fingerprint=contract.fingerprint,
+        entries=entries,
+        relations=(),
+        fingerprint=source_fingerprint({"case": "private-axis"}),
+    )
+    result = compile_chapter_support(contract, catalog)
+    assert "APPROVED_OBJECT_COVERAGE_GAP" not in result.issue_codes
+
+
+def test_run_log_gap_does_not_cover_method_axes():
+    from mo_api.models.report_support import SupportCatalog
+    from mo_api.models.research_artifact import coverage_gap_reason
+    from mo_api.services.report_chapter_support import REQUIREMENT_GAPS
+    from mo_api.services.report_context import source_fingerprint
+
+    repos = (
+        "https://github.com/keras-team/keras",
+        "https://github.com/facebookresearch/detectron2",
+        "https://github.com/apple-aiml-research/ml-cvnets",
+    )
+    contract = _matrix_contract(
+        "method_selection", goal="Compare the three libraries.", approved=repos
+    )
+    gap = _matrix_entry(
+        support_id="run-log-gap",
+        kind="gap",
+        use="gap_notice",
+        text=coverage_gap_reason(
+            missing="no run log was recorded",
+            affects="measured performance stays unsettled",
+            next_step="collect a run log before stating a measured result",
+        ),
+        requirements=(REQUIREMENT_GAPS,),
+        evidence_id=None,
+        object_refs=repos,
+    )
+    catalog = SupportCatalog(
+        task_id=contract.task_id,
+        contract_fingerprint=contract.fingerprint,
+        entries=(gap,),
+        relations=(),
+        fingerprint=source_fingerprint({"case": "run-log-refs"}),
+    )
+    result = compile_chapter_support(contract, catalog)
+    assert "APPROVED_OBJECT_COVERAGE_GAP" in result.issue_codes
+
+
+def test_recorded_contradiction_makes_the_gaps_chapter_writable():
+    from mo_api.models.report_support import SupportCatalog, SupportRelation
+    from mo_api.models.report_v3 import ArtifactReference
+    from mo_api.models.research_artifact import ArtifactType
+    from mo_api.services.report_chapter_support import assert_section_writable, build_section_packet
+    from mo_api.services.report_context import source_fingerprint
+
+    goal = "Which reading of the metric is supported?"
+    contract = _matrix_contract(
+        "method_selection",
+        goal=goal,
+        approved=("https://github.com/keras-team/keras",),
+    )
+    left = _matrix_entry(
+        support_id="side-left",
+        kind="claim",
+        use="assertion",
+        text="The shared metric is higher.",
+        requirements=(),
+        label="fact",
+        evidence_id="ev-left",
+    )
+    right = _matrix_entry(
+        support_id="side-right",
+        kind="claim",
+        use="assertion",
+        text="The shared metric is lower.",
+        requirements=(),
+        label="fact",
+        evidence_id="ev-right",
+    )
+    relation = SupportRelation(
+        relation_id="rel-conflict",
+        kind="contradiction",
+        origin=left.origin,
+        subject_support_ids=("side-left", "side-right"),
+        evidence_refs=left.evidence_refs + right.evidence_refs,
+        affected_requirement_ids=("gaps_and_contradictions.coverage",),
+        description="shared-metric-direction",
+    )
+    catalog = SupportCatalog(
+        task_id=contract.task_id,
+        contract_fingerprint=contract.fingerprint,
+        entries=(left, right),
+        relations=(relation,),
+        fingerprint=source_fingerprint({"case": "contradiction"}),
+    )
+    result = compile_chapter_support(contract, catalog)
+    chapter = next(
+        item for item in result.chapters if item.section_key == "gaps_and_contradictions"
+    )
+    assert chapter.support_ids
+    assert set(chapter.support_ids) >= {"side-left", "side-right"}
+    assert chapter.write_disposition in {"write", "bounded_gap"}
+    packet = build_section_packet(contract, catalog, chapter, [])
+    assert_section_writable(packet)
+    assert not any("no conflict" in entry.text.casefold() for entry in catalog.entries)
+    del ArtifactReference, ArtifactType
+
+
 def test_empty_method_comparison_chapter_is_blocked():
     case = make_support_case("evidence-map-only")
     chapter = case.chapter(case.preflight(), "method_comparison")

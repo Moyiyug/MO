@@ -205,30 +205,62 @@ def _execution_limit_cannot_frame(contract: ResearchContract, catalog: SupportCa
     return not _explicit_question(contract, catalog)
 
 
+def _comparison_axis_entries(catalog: SupportCatalog) -> list[SupportEntry]:
+    """Comparison rows only. A run-log gap's repo list is not an axis."""
+    return [
+        entry
+        for entry in catalog.entries
+        if entry.criterion_id
+        and entry.criterion_id not in EXPERIMENT_PLAN_SLOTS
+        and entry.object_refs
+        and (_is_comparison_assertion(entry) or _is_explicit_gap(entry))
+    ]
+
+
+def _shared_criteria(catalog: SupportCatalog, repos: list[str]) -> set[str]:
+    """A shared criterion is one the comparison actually places on two repos."""
+    covered: dict[str, set[str]] = {}
+    for entry in _comparison_axis_entries(catalog):
+        holders = covered.setdefault(entry.criterion_id or "", set())
+        holders.update(repo for repo in repos if _ref_matches(entry, repo))
+    return {criterion for criterion, holders in covered.items() if len(holders) >= 2}
+
+
+def _recorded_contradiction_entries(catalog: SupportCatalog) -> list[SupportEntry]:
+    """Both sides of a recorded conflict. Absence of a row is not a side."""
+    by_id = {entry.support_id: entry for entry in catalog.entries}
+    chosen: list[SupportEntry] = []
+    for relation in catalog.relations:
+        if relation.kind != "contradiction":
+            continue
+        sides = [
+            by_id[support_id]
+            for support_id in relation.subject_support_ids
+            if support_id in by_id
+        ]
+        if len(sides) < 2:
+            continue
+        chosen.extend(sides)
+    return chosen
+
+
 def _method_axis_incomplete(contract: ResearchContract, catalog: SupportCatalog) -> bool:
-    """Repo-name text does not cover an approved repository."""
+    """Repo-name text and a run-log gap do not cover a shared comparison axis."""
     repos = _github_repos(contract)
     if len(repos) < 2:
         return False
-    criteria = {
-        entry.criterion_id
-        for entry in catalog.entries
-        if entry.criterion_id and entry.object_refs
-    }
-    if not criteria and not any(entry.object_refs for entry in catalog.entries):
+    if not _comparison_axis_entries(catalog):
         return True
-    if not criteria:
-        return any(
-            not any(_ref_matches(entry, repo) for entry in catalog.entries)
-            for repo in repos
-        )
+    shared = _shared_criteria(catalog, repos)
+    if not shared:
+        return False
     for repo in repos:
-        for criterion in criteria:
+        for criterion in shared:
             covered = any(
                 _ref_matches(entry, repo)
                 and entry.criterion_id == criterion
                 and (_is_comparison_assertion(entry) or _is_explicit_gap(entry))
-                for entry in catalog.entries
+                for entry in _comparison_axis_entries(catalog)
             )
             if not covered:
                 return True
@@ -495,12 +527,8 @@ def _use_satisfied(
                 and (entry.label is None or entry.label.value != "pending")
                 for entry in matched
             )
-        criteria = {
-            entry.criterion_id
-            for entry in catalog.entries
-            if entry.criterion_id and entry.object_refs
-        }
-        if not criteria:
+        shared = _shared_criteria(catalog, repos)
+        if not shared:
             return False
         return all(
             any(
@@ -510,7 +538,7 @@ def _use_satisfied(
                 for entry in matched
             )
             for repo in repos
-            for criterion in criteria
+            for criterion in shared
         )
     if requirement_id == REQUIREMENT_SELECTION:
         return any(
@@ -522,7 +550,18 @@ def _use_satisfied(
     if requirement_id == REQUIREMENT_GAPS:
         if any(_is_citable_gap(entry) for entry in matched):
             return True
-        return any(relation.kind == "contradiction" for relation in catalog.relations)
+        selected = {entry.support_id for entry in matched}
+        for relation in catalog.relations:
+            if relation.kind != "contradiction":
+                continue
+            sides = [
+                support_id
+                for support_id in relation.subject_support_ids
+                if any(entry.support_id == support_id for entry in catalog.entries)
+            ]
+            if len(sides) >= 2 and set(sides) <= selected:
+                return True
+        return False
     if requirement_id == REQUIREMENT_EXPERIMENT_PROPOSAL:
         slots = {
             entry.criterion_id
@@ -606,8 +645,17 @@ def _chapter(
                 if _is_conditional_proposal(entry)
                 and REQUIREMENT_CONCLUSION_ANSWER in entry.affected_requirement_ids
             ]
-        chosen_entries = _unique_entries([*matched_entries, *gap_entries, *conditional])
+        contradiction_entries = (
+            _recorded_contradiction_entries(catalog)
+            if requirement_id == REQUIREMENT_GAPS
+            else []
+        )
+        chosen_entries = _unique_entries(
+            [*matched_entries, *gap_entries, *conditional, *contradiction_entries]
+        )
         matched_entries = _unique_entries([*matched_entries, *conditional])
+        if requirement_id == REQUIREMENT_GAPS:
+            matched_entries = chosen_entries
         chosen = tuple(entry.support_id for entry in chosen_entries)
         gap_ids = tuple(
             entry.support_id for entry in chosen_entries if _is_explicit_gap(entry)
