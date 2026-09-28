@@ -655,6 +655,56 @@ def test_static_score_worded_as_accuracy_or_winner_is_not_an_inference():
     assert claim.evidence_ids == []
 
 
+def test_overclaim_before_an_internal_colon_is_not_a_comparison_inference():
+    from mo_api.services.report_research_contract import freeze_research_contract
+    from mo_api.services.report_support_catalog import build_support_catalog
+
+    url = "https://github.com/owner/repo-a"
+    rationale = "accuracy: the docs list the modules"
+    context, built = _method_case(
+        [
+            {
+                "name": "repo-a",
+                "url": url,
+                "evidence": [("ev-a", url, SourceType.REPO_FILE)],
+            }
+        ],
+        [
+            {
+                "url": url,
+                "dimension": "documentation",
+                "rationale": rationale,
+                "evidence_ids": ["ev-a"],
+            }
+        ],
+    )
+    method = built[ArtifactType.METHOD_ASSESSMENT]
+    assert len(method.claims) == 1
+    claim = method.claims[0]
+    assert claim.label is ClaimLabel.PENDING
+    assert claim.label is not ClaimLabel.INFERENCE
+    assert claim.evidence_ids == []
+    assert "accuracy" not in claim.claim.lower()
+    assert rationale not in claim.claim
+    artifacts = {
+        kind: item.to_artifact(version=1, supersedes_id=None) for kind, item in built.items()
+    }
+    catalog = build_support_catalog(
+        freeze_research_contract(context),
+        artifacts,
+        context.evidence_items,
+    )
+    projected = [entry for entry in catalog.entries if entry.claim_id == claim.id]
+    assert len(projected) == 1
+    assert projected[0].label is ClaimLabel.PENDING
+    assert "assertion" not in projected[0].allowed_uses
+    assert not any(
+        entry.label is ClaimLabel.INFERENCE
+        and "method_comparison.compare" in entry.affected_requirement_ids
+        for entry in catalog.entries
+    )
+
+
 def test_run_log_evidence_does_not_reuse_the_static_comparison_claim():
     url = "https://github.com/owner/repo-a"
     _, built = _method_case(

@@ -126,8 +126,15 @@ def comparison_claim_id(task_id: str, canonical_repo_url: str, criterion_id: str
 
 
 def static_assessment_overclaim(text: str) -> bool:
-    assessment = text.split(": ", 1)[1] if ": " in text else text
-    return bool(_OVERCLAIM_RE.search(assessment))
+    """Scan a whole static rationale for accuracy or winner wording.
+
+    A formatted claim ``{repo} / {criterion}: {rationale}`` loses that prefix
+    once. Text before an internal colon in the rationale still counts.
+    """
+    head, sep, tail = text.partition(": ")
+    if sep and " / " in head:
+        text = tail
+    return bool(_OVERCLAIM_RE.search(text))
 
 
 def _safe_repo_url(url: str) -> str:
