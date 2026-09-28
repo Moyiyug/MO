@@ -223,7 +223,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
       ],
       "owner_task": "S1、S3",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S1 blocks the empty send; status stays open until S3 finishes the writability rules"
     },
     {
       "issue_id": "RPT-002",
@@ -284,7 +284,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
       ],
       "owner_task": "S1、S3",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S1 blocks the empty send; status stays open until S3 finishes the writability rules"
     },
     {
       "issue_id": "RPT-005",

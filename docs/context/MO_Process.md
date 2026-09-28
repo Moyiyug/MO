@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-28 S1 空章节不再付费发送
+
+- v2 在八章真实 packet 生成之后、每次大纲或章节发送之前调用同一个 `assert_section_writable`。空的方法比较和缺口 packet 不会发出 outline 或 section 调用。恢复再次进入生成，以及 section、artifact、full 再生成，都走这条发送路径，发送数仍是 0。
+- 已有锚点的章节在本切片仍是 `write`，包括要求仍是 bounded 的结论、问题界定和研究脉络。比较 claim 仍然没有。`test_production_builder_supplies_method_comparison` 保持 strict xfail。链路没有完成。
+- 失败记为 not_sent。`EMPTY_SUPPORT_PACKET` 在恢复边界上映射为 `EVIDENCE_INSUFFICIENT`，`REQUIREMENT_UNSATISFIED` 映射为 `SUPPORT_PLAN_INVALID`，不再落成 `GENERATION_INTERNAL_ERROR`，也不要求确认重复扣费。公开文案是补资料或 replan。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。RPT-001 和 RPT-004 仍是 open，要等 S3 写完可写性规则。
+- 三态离线门禁各是 1708 条收集、1703 通过、0 失败、0 跳过、2 xfailed、0 xpassed，另有 3 条 live_model 未选。两条 xfail 是中文改写和 S0 的方法比较 strict xfail，后者没有变成 xpass。
+
 ## 2026-09-28 S0 报告生成失败样本
 
 - 用生产 `ArtifactBuilderRegistry.deterministic().build_all` 和临时库的 `create_next` 冻结了脱敏最小输入。方法比较和缺口章的支持数仍是 0，方法评估仍是 3 条 methods、0 条 claims，三种来源都在，没有 run_log。这是当前缺陷的记录，不是修复。

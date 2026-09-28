@@ -166,11 +166,55 @@ def _seed_approved_context(
     session.commit()
 
 
+def _anchor_fixture_chapters(candidates, evidence_id: str):
+    """Give the shared orchestration fixture anchors on chapters the builder leaves empty.
+
+    Production cases do not use this helper. S1 still blocks those empty packets.
+    """
+    from mo_api.models.enums import ClaimLabel
+    from mo_api.models.evidence import ReportClaim
+    from mo_api.models.research_artifact import CoverageGap
+
+    method = candidates[ArtifactType.METHOD_ASSESSMENT]
+    candidates[ArtifactType.METHOD_ASSESSMENT] = method.model_copy(
+        update={
+            "claims": [
+                *method.claims,
+                ReportClaim(
+                    id="method-anchor",
+                    claim="method-a documents one comparable workflow",
+                    label=ClaimLabel.FACT,
+                    evidence_ids=[evidence_id],
+                ),
+            ]
+        }
+    )
+    evidence_map = candidates[ArtifactType.EVIDENCE_MAP]
+    payload = evidence_map.payload.model_copy(
+        update={
+            "coverage_gaps": [
+                *evidence_map.payload.coverage_gaps,
+                CoverageGap(
+                    topic="comparison-gap",
+                    reason="A documented gap remains in the approved scope.",
+                    required_evidence=[evidence_id],
+                ),
+            ]
+        }
+    )
+    candidates[ArtifactType.EVIDENCE_MAP] = evidence_map.model_copy(
+        update={"payload": payload}
+    )
+    return candidates
+
+
 def _build_artifacts(session: Session, task_id: str = "t1"):
     context = ReportContextService(session).build(task_id)
     candidates = ArtifactBuilderRegistry.deterministic().build_all(
         ArtifactBuildRequest(context=context, generation_reason="workflow")
     )
+    evidence_id = context.evidence_items[0].id
+    candidates = _anchor_fixture_chapters(candidates, evidence_id)
     repo = ResearchArtifactRepository(session)
     artifacts = {
         kind: repo.create_next(candidates[kind])

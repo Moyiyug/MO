@@ -98,6 +98,25 @@ _CEILING_RANK = {
 }
 
 
+UNWRITABLE_PUBLIC_MESSAGE = "Add source material or replan. The section was not sent."
+UNWRITABLE_RECOVERY_CODES = {
+    "EMPTY_SUPPORT_PACKET": "EVIDENCE_INSUFFICIENT",
+    "REQUIREMENT_UNSATISFIED": "SUPPORT_PLAN_INVALID",
+}
+
+
+def assert_section_writable(packet: SectionEvidencePacketV2) -> None:
+    """Refuse a paid outline or section call when this chapter cannot be written."""
+    from .report_support_policy import SupportUseError, project_anchor_catalog
+
+    if not packet.selected_support_entries or not project_anchor_catalog(packet):
+        raise SupportUseError("EMPTY_SUPPORT_PACKET", "section support is empty")
+    if packet.chapter_plan.write_disposition == "block":
+        raise SupportUseError("REQUIREMENT_UNSATISFIED", "required coverage is missing")
+    if packet.chapter_plan.blocking_codes:
+        raise SupportUseError("REQUIREMENT_UNSATISFIED", "required coverage is missing")
+
+
 def finalize_support_outline(outline, contract, preflight) -> tuple[str, ...]:
     """V2 outline check. Teaching overlap is feedback and does not add evidence."""
     from ..models.report_v3 import CANONICAL_SECTION_KEYS
@@ -295,12 +314,20 @@ def _chapter(
         support_ids.extend(chosen)
     support_ids = list(dict.fromkeys(support_ids))
     ceiling = _ceiling(section_key, catalog, requirements)
+    if support_ids:
+        write_disposition = "write"
+        blocking_codes: tuple[str, ...] = ()
+    else:
+        write_disposition = "block"
+        blocking_codes = ("EMPTY_SUPPORT_PACKET",)
     fingerprint = source_fingerprint(
         {
             "section_key": section_key,
             "support_ids": support_ids,
             "statuses": [item.status for item in requirements],
             "ceiling": ceiling.value,
+            "write_disposition": write_disposition,
+            "blocking_codes": list(blocking_codes),
         }
     )
     return ChapterSupportPlan(
@@ -310,6 +337,8 @@ def _chapter(
         support_ids=tuple(support_ids),
         conclusion_ceiling=ceiling,
         dependency_fingerprint=fingerprint,
+        write_disposition=write_disposition,  # type: ignore[arg-type]
+        blocking_codes=blocking_codes,
     )
 
 

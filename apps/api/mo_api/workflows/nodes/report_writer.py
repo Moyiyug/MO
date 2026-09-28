@@ -142,10 +142,16 @@ def _halt_for_window(ctx: object, window: str) -> None:
 
 def _recovery_failure_code(exc: ReaderReportPipelineError) -> str:
     """A preflight or contract failure is not an unknown paid charge."""
+    from ...services.report_chapter_support import UNWRITABLE_RECOVERY_CODES
+
     explicit = getattr(exc, "failure_code", None)
+    if explicit in UNWRITABLE_RECOVERY_CODES:
+        return UNWRITABLE_RECOVERY_CODES[explicit]
     if isinstance(explicit, str) and explicit:
         return explicit
     text = str(exc)
+    if text in UNWRITABLE_RECOVERY_CODES:
+        return UNWRITABLE_RECOVERY_CODES[text]
     if text in {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"}:
         return "MODEL_OUTCOME_UNKNOWN"
     if text in {"MODEL_RETRYABLE_FAILURE", "MODEL_OUTPUT_CONTRACT_INVALID"}:

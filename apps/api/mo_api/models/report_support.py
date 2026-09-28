@@ -119,6 +119,9 @@ class ChapterSupportPlan(FrozenDTO):
     support_ids: tuple[str, ...]
     conclusion_ceiling: ReportConclusionStatus
     dependency_fingerprint: str
+    # Stored default stays blocked. compile_chapter_support sets the real value.
+    write_disposition: Literal["write", "bounded_gap", "block"] = "block"
+    blocking_codes: tuple[str, ...] = ()
 
 
 class ReportPreflightResult(FrozenDTO):

@@ -338,6 +338,29 @@ def _pedagogy_revision_directives(
     return directives
 
 
+def _unwritable_support_code(exc: BaseException) -> str | None:
+    from .report_chapter_support import UNWRITABLE_RECOVERY_CODES
+
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for name in ("code", "failure_code"):
+            code = getattr(current, name, None)
+            if code in UNWRITABLE_RECOVERY_CODES:
+                return str(code)
+        current = current.__cause__
+    return None
+
+
+def _unwritable_pipeline_error(code: str) -> ReaderReportPipelineError:
+    from .report_chapter_support import UNWRITABLE_PUBLIC_MESSAGE
+
+    error = ReaderReportPipelineError(UNWRITABLE_PUBLIC_MESSAGE, failure_code=code)
+    error.request_state = "not_sent"
+    return error
+
+
 def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     current: BaseException | None = exc
     seen: set[int] = set()
@@ -868,6 +891,8 @@ class ReaderReadyReportPipeline:
                 self.session.commit()
             except Exception:
                 self.session.rollback()
+            if transport_code in {"EMPTY_SUPPORT_PACKET", "REQUIREMENT_UNSATISFIED"}:
+                raise _unwritable_pipeline_error(transport_code) from exc
             if transport_code is not None:
                 message = transport_code
             else:
@@ -898,6 +923,8 @@ class ReaderReadyReportPipeline:
         repair_issue_codes: list[str] = []
         max_attempts = get_settings().report_outline_max_attempts
         for attempt in range(1, max_attempts + 1):
+            self._assert_v2_packets_writable()
+
             def call_outline(
                 *,
                 attempt: int = attempt,
@@ -1109,6 +1136,7 @@ class ReaderReadyReportPipeline:
         drafts = dict(existing or {})
         keys = list(only or CANONICAL_SECTION_KEYS)
         for key in keys:
+            self._assert_v2_packets_writable({key: packets[key]})
             section_revision = (
                 revisions.get(key, revision) if revisions is not None else revision
             )
@@ -1581,6 +1609,31 @@ class ReaderReadyReportPipeline:
                     if self.reader_mode == "v2":
                         raise ReaderReportPipelineError(exc.code) from exc
 
+    def _assert_v2_packets_writable(self, packets=None) -> None:
+        """Same writability predicate immediately before a v2 paid call."""
+        if self.reader_mode != "v2":
+            return
+        from ..models.report_support import SectionEvidencePacketV2
+        from .report_chapter_support import assert_section_writable
+        from .report_support_policy import SupportUseError
+
+        chosen = self.v2_packets if packets is None else packets
+        if not chosen:
+            raise ReaderReportPipelineError(
+                "V2 packet is missing",
+                failure_code="V2_PACKET_MISSING",
+            )
+        for packet in chosen.values():
+            if not isinstance(packet, SectionEvidencePacketV2):
+                raise ReaderReportPipelineError(
+                    "V2 packet is missing",
+                    failure_code="V2_PACKET_MISSING",
+                )
+            try:
+                assert_section_writable(packet)
+            except SupportUseError as exc:
+                raise _unwritable_pipeline_error(exc.code) from exc
+
     def _ensure_v2_packets(self) -> None:
         """Build V2 packets before any outline or section model call."""
         if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
@@ -1840,6 +1893,11 @@ class ReaderReadyReportPipeline:
         }
         if isinstance(exc, ReaderReportPipelineError) and str(exc) in known:
             return str(exc)
+        unwritable = _unwritable_support_code(exc)
+        if unwritable is not None:
+            if reservation_key is not None:
+                self._record_paid_outcome(reservation_key, "not_sent")
+            return unwritable
         if getattr(exc, "code", None) in {"timeout", "MODEL_TIMEOUT"}:
             if reservation_key is not None:
                 self._record_paid_outcome(reservation_key, "unknown")

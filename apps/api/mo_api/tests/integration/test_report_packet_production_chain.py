@@ -147,13 +147,23 @@ def test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs(
         if chapter.section_key == "gaps_and_contradictions"
     )
     assert comparison.support_ids == ()
+    assert comparison.write_disposition == "block"
+    assert comparison.blocking_codes == ("EMPTY_SUPPORT_PACKET",)
     assert [item.requirement_id for item in comparison.requirements] == [
         "method_comparison.compare",
         "method_comparison.selection",
     ]
     assert all(item.status == "bounded" for item in comparison.requirements)
     assert gaps.support_ids == ()
+    assert gaps.write_disposition == "block"
+    assert gaps.blocking_codes == ("EMPTY_SUPPORT_PACKET",)
     assert any(item.status == "gap" for item in gaps.requirements)
+    conclusion = next(
+        chapter for chapter in preflight.chapters if chapter.section_key == "conclusion"
+    )
+    assert conclusion.support_ids
+    assert conclusion.write_disposition == "write"
+    assert conclusion.blocking_codes == ()
     assert spec["scenarios"]["as_observed"]["scenario"] == "as_observed"
     assert spec["scenarios"]["expected_fix"]["marker_only"] is True
 
@@ -272,6 +282,116 @@ def test_rpt_ledger_splits_verification_without_rewriting_history() -> None:
         assert row["owner_task"] == owner
         assert row["last_verification_ref"]
     assert set(_RPT_OWNERS) <= set(rows)
+
+
+class _CountingStages:
+    """Production-entry stand-in. Counts outline and section sends on the gateway."""
+
+    def __init__(self, gateway) -> None:
+        from mo_api.tests.unit.test_reader_report_pipeline import FakeStages
+
+        self._stages = FakeStages()
+        self.gateway = gateway
+
+    def identity(self, stage_name: str):
+        return self._stages.identity(stage_name)
+
+    async def plan_outline(self, context, artifact_summaries, **kwargs):
+        await self.gateway.complete_recipe(
+            "report.outline",
+            [{"role": "user", "content": "outline"}],
+        )
+        return await self._stages.plan_outline(context, artifact_summaries)
+
+    async def repair_outline(self, outline, context, artifact_summaries, **kwargs):
+        await self.gateway.complete_recipe(
+            "report.outline",
+            [{"role": "user", "content": "outline-repair"}],
+        )
+        return outline
+
+    async def write_section(self, outline, packet, **kwargs):
+        await self.gateway.complete_recipe(
+            "report.section",
+            [{"role": "user", "content": packet.section_key}],
+        )
+        return await self._stages.write_section(outline, packet, **kwargs)
+
+    async def review_grounding(self, payload):
+        return await self._stages.review_grounding(payload)
+
+    async def review_pedagogy(self, payload):
+        return await self._stages.review_pedagogy(payload)
+
+    async def edit(self, outline, drafts):
+        return await self._stages.edit(outline, drafts)
+
+
+def _recipe_sends(gateway, recipe_id: str) -> int:
+    return sum(1 for send in gateway.sends if send.recipe_id == recipe_id)
+
+
+def _pipeline(session, case, stages):
+    from mo_api.services.reader_report_pipeline import ReaderReadyReportPipeline
+    from mo_api.tests.unit.test_reader_report_pipeline import _PassValidator
+
+    return ReaderReadyReportPipeline(
+        session,
+        context=case.context,
+        artifacts=case.artifacts,
+        operation_key=f"{case.task_id}:reader-ready:s1",
+        stages=stages,
+        validator=_PassValidator(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_empty_production_packet_blocks_generation_before_any_send(
+    production_case, monkeypatch
+) -> None:
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.services.report_chapter_support import UNWRITABLE_PUBLIC_MESSAGE
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "v2",
+    )
+    case = production_case
+    stages = _CountingStages(case.gateway)
+    with Session(case.engine) as session:
+        with pytest.raises(ReaderReportPipelineError) as caught:
+            await _pipeline(session, case, stages).generate(case.task_id)
+    assert caught.value.failure_code == "EMPTY_SUPPORT_PACKET"
+    assert caught.value.request_state == "not_sent"
+    assert str(caught.value) == UNWRITABLE_PUBLIC_MESSAGE
+    assert _recipe_sends(case.gateway, "report.outline") == 0
+    assert _recipe_sends(case.gateway, "report.section") == 0
+    assert case.gateway.send_count == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_production_packet_blocks_recovery_reentry_before_any_send(
+    production_case, monkeypatch
+) -> None:
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.workflows.nodes.report_writer import _recovery_failure_code
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "v2",
+    )
+    case = production_case
+    stages = _CountingStages(case.gateway)
+    with Session(case.engine) as session:
+        with pytest.raises(ReaderReportPipelineError) as first:
+            await _pipeline(session, case, stages).generate(case.task_id)
+        with pytest.raises(ReaderReportPipelineError) as second:
+            await _pipeline(session, case, stages).generate(case.task_id)
+    assert first.value.failure_code == "EMPTY_SUPPORT_PACKET"
+    assert second.value.failure_code == "EMPTY_SUPPORT_PACKET"
+    assert _recovery_failure_code(second.value) == "EVIDENCE_INSUFFICIENT"
+    assert _recovery_failure_code(second.value) != "GENERATION_INTERNAL_ERROR"
+    assert case.gateway.send_count == 0
 
 
 def _sha256(name: str) -> str:

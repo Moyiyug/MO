@@ -107,6 +107,15 @@ _NARRATIVE_BINDING_FAILURE_CODES = {
 }
 
 
+def _reject_unwritable_v2_packet(packet: object) -> None:
+    """Block a paid section send. Legacy packets are not SectionEvidencePacketV2."""
+    from ..models.report_support import SectionEvidencePacketV2
+    from .report_chapter_support import assert_section_writable
+
+    if isinstance(packet, SectionEvidencePacketV2):
+        assert_section_writable(packet)
+
+
 def _binding_retry_feedback(
     draft: NarrativeSectionDraft,
     *,
@@ -986,6 +995,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             Mapping[CanonicalSectionKey, NarrativeSectionDraft] | None
         ) = None,
     ) -> SectionWriteBatchResult:
+        from .report_support_policy import SupportUseError
+
         revision = (
             RevisionDirective.model_validate(revision_request)
             if revision_request is not None
@@ -1003,6 +1014,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             ModelCallFailureKind | None,
             list[dict[str, object]],
         ]:
+            _reject_unwritable_v2_packet(packet)
             try:
                 profile = self._resolve_profile("report.section")
                 section_revision = (
@@ -1025,6 +1037,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     empty_response_retry_used = False
                     effective_contract_feedback = contract_retry_feedback
                     while True:
+                        _reject_unwritable_v2_packet(packet)
                         request = self._build_request(
                             lambda: build_section_messages(
                                 outline,
@@ -1117,6 +1130,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             code=failure_code,
                         )
                         if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
+                            _reject_unwritable_v2_packet(packet)
                             repair_request = self._build_request(
                                 lambda: build_section_anchor_repair_messages(
                                     outline,
@@ -1166,6 +1180,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     )
                 return key, draft, None, None, []
             except asyncio.CancelledError:
+                raise
+            except SupportUseError:
                 raise
             except (ModelConfigError, ReaderReportStageError) as exc:
                 return (

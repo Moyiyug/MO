@@ -95,6 +95,46 @@ class ProductionCase:
         self.gateway = gateway
 
 
+def persist_production_context(session, case: ProductionCase) -> None:
+    """Store the in-memory case so ReportContextService rebuilds the same fingerprint."""
+    from mo_api.storage.repositories import (
+        ComparisonRepository,
+        EvidenceRepository,
+        PlanRepository,
+        RepoCardRepository,
+    )
+    from mo_api.storage.tables import TaskTable
+
+    context = case.context
+    task = context.task
+    session.add(
+        TaskTable(
+            id=task.task_id,
+            goal=task.goal,
+            repo_urls=list(task.repo_urls),
+            paper_urls=list(task.paper_urls),
+            output_language=task.output_language.value,
+            template=task.template,
+            permissions=task.permissions.model_dump(mode="json"),
+            status=task.status.value,
+            created_at=task.created_at,
+        )
+    )
+    session.commit()
+    PlanRepository(session).create(
+        plan=context.plan,
+        version=int(context.plan_version or 1),
+        thread_id=f"{task.task_id}:v1",
+        approved=True,
+    )
+    for card in context.repo_cards:
+        RepoCardRepository(session).create(card)
+    for item in context.evidence_items:
+        EvidenceRepository(session).create(item)
+    if context.comparison is not None:
+        ComparisonRepository(session).upsert_by_task(context.comparison)
+
+
 def load_fixture(name: str) -> dict:
     return json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
 
