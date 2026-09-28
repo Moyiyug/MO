@@ -143,6 +143,21 @@ def build_outline_repair_messages(
     )
 
 
+def generation_anchor_from_row(row: dict[str, object]):
+    """A catalog row the production section schema can copy."""
+    from ..models.reader_report import NarrativeAnchorBinding
+
+    return NarrativeAnchorBinding.model_validate(
+        {
+            "claim_id": row["claim_id"],
+            "evidence_ids": list(row.get("evidence_ids") or []),
+            "label": row["label"],
+            "relationship": row["relationship"],
+            "requires_user_review": bool(row.get("requires_user_review", False)),
+        }
+    )
+
+
 def _allowed_anchor_catalog(packet: Any) -> list[dict[str, object]]:
     from ..models.report_support import SectionEvidencePacketV2
     from .report_support_policy import project_anchor_catalog

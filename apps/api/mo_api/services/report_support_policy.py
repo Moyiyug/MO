@@ -102,8 +102,17 @@ def project_anchor_catalog(packet) -> list[dict[str, object]]:
     seen: set[tuple[object, ...]] = set()
     for entry in getattr(packet, "selected_support_entries", ()) or ():
         evidence_ids = [ref.evidence_id for ref in entry.evidence_refs]
-        label = entry.label.value if getattr(entry, "label", None) is not None else "pending"
-        relationship = "gap" if entry.kind == "gap" else "support"
+        label_value = entry.label.value if getattr(entry, "label", None) is not None else ""
+        if entry.kind == "gap" or label_value == "pending":
+            label = "pending"
+            relationship = "gap"
+        elif entry.kind in {"proposal", "constraint"}:
+            # Scope and planned actions stay pending support rows, not completed facts.
+            label = "pending"
+            relationship = "support"
+        else:
+            label = label_value or "pending"
+            relationship = "support"
         identity = (entry.support_id, tuple(evidence_ids), label, relationship)
         if identity in seen:
             continue
@@ -159,6 +168,7 @@ def bindings_from_production_draft(draft, packet):
                 resolved = _support_id_for_claim(packet, anchor.claim_id)
                 if resolved:
                     support_ids = (resolved,)
+                    kind = _kind_for_support(packet, resolved, kind)
         bindings.append(
             SentenceBindingV2(
                 location=annotation.location,
@@ -312,7 +322,9 @@ def validate_bindings(
         if binding.structural_reason is not None or not binding.support_ids:
             issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
             continue
-        if binding.kind == "proposal" and _COMPLETED.search(sentence):
+        if binding.kind in {"proposal", "gap", "scope"} and (
+            _COMPLETED.search(sentence) or _REPRODUCED.search(sentence)
+        ):
             issues.append(_issue("PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED", draft.section_key))
         if binding.kind == "source_attribution" and _REPRODUCED.search(sentence):
             issues.append(_issue("STATIC_EVIDENCE_PRESENTED_AS_RUNTIME", draft.section_key))
@@ -376,6 +388,24 @@ def _located_text(draft: NarrativeSectionDraftV2, location) -> str:
     if 0 <= index < len(items):
         return items[index]
     return ""
+
+
+def _kind_for_support(packet, support_id: str, kind: str) -> str:
+    """Keep proposal, gap, and scope rows on the use the entry actually allows."""
+    entry = next(
+        (item for item in packet.selected_support_entries if item.support_id == support_id),
+        None,
+    )
+    if entry is None:
+        return kind
+    uses = set(entry.allowed_uses)
+    if uses == {"scope"}:
+        return "scope"
+    if uses == {"planned_action"} and kind == "assertion":
+        return "proposal"
+    if uses == {"gap_notice"} and kind == "assertion":
+        return "gap"
+    return kind
 
 
 def _use_for_kind(kind: str) -> str:

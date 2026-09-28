@@ -72,6 +72,11 @@ export interface CoverageGap {
   topic: string
   reason: string
   required_evidence: string[]
+  controls_decision?: boolean | null
+  affected_claim_ids?: string[]
+  code?: string | null
+  object_refs?: string[]
+  criterion_id?: string | null
 }
 
 export interface SourceStrengthSummary {

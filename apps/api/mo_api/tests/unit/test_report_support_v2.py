@@ -2227,3 +2227,158 @@ async def test_four_templates_reach_snapshot_confirm_or_history(engine, monkeypa
                 assert latest is not None
                 assert latest.version == before
         assert stages.call_counts["outline"] >= 1
+
+
+def test_old_coverage_gap_rows_still_load():
+    from mo_api.models.research_artifact import CoverageGap
+
+    gap = CoverageGap.model_validate({"topic": "cost", "reason": "not reported"})
+    assert gap.code is None
+    assert gap.object_refs == []
+    assert gap.criterion_id is None
+
+
+def test_run_log_clears_the_specific_gap_code():
+    from mo_api.models.enums import SourceType
+    from mo_api.models.research_artifact import ArtifactType
+    from mo_api.tests.unit.test_artifact_builders import _method_case
+
+    url = "https://github.com/owner/repo-a"
+    _, missing = _method_case(
+        [{"name": "repo-a", "url": url, "evidence": [("ev-doc", url, SourceType.REPO_FILE)]}],
+        [],
+    )
+    assert any(
+        gap.code == "RUN_LOG_MISSING"
+        for gap in missing[ArtifactType.EVIDENCE_MAP].payload.coverage_gaps
+    )
+    assert missing[ArtifactType.EVIDENCE_MAP].claims
+    _, present = _method_case(
+        [{"name": "repo-a", "url": url, "evidence": [("ev-run", url, SourceType.RUN_LOG)]}],
+        [],
+    )
+    assert present[ArtifactType.EVIDENCE_MAP].claims
+    assert not any(
+        gap.code == "RUN_LOG_MISSING"
+        for gap in present[ArtifactType.EVIDENCE_MAP].payload.coverage_gaps
+    )
+
+
+def test_no_recorded_conflict_is_not_a_proved_absence():
+    from mo_api.models.research_artifact import ArtifactType
+    from mo_api.tests.helpers.report_support_cases import make_support_case
+
+    case = make_support_case("evidence-map-only")
+    assert case.artifacts[ArtifactType.EVIDENCE_MAP].payload.contradictions == []
+    banned = ("no conflict", "proved no conflict", "无冲突", "已证明没有冲突")
+    for entry in case.catalog.entries:
+        if entry.kind == "gap" or (entry.label is not None and entry.label.value == "pending"):
+            continue
+        lowered = entry.text.casefold()
+        assert not any(phrase in lowered or phrase in entry.text for phrase in banned)
+
+
+def test_proposal_is_not_a_completed_result():
+    draft, packet, catalog = _binding_case("实验已经验证方案优于基线。", "proposal")
+    issues = validate_bindings(draft, packet, catalog)
+    assert "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED" in {item.code for item in issues}
+
+
+def test_proposal_gap_and_scope_anchors_fit_generation_and_the_final_gate():
+    from mo_api.models.reader_report import (
+        NarrativeParagraph,
+        NarrativeSectionGeneration,
+        NarrativeSentenceField,
+        NarrativeSentenceLocation,
+    )
+    from mo_api.models.report_support import SentenceBindingV2
+    from mo_api.models.research_artifact import coverage_gap_reason
+    from mo_api.services.reader_report_prompts import generation_anchor_from_row
+    from mo_api.services.report_chapter_support import build_section_packet
+    from mo_api.services.report_support_policy import project_anchor_catalog
+    from mo_api.tests.helpers.report_support_cases import make_support_case
+
+    case = make_support_case("evidence-map-only")
+    preflight = case.preflight()
+    kinds = set()
+    for section_key in (
+        "conclusion",
+        "problem_framing",
+        "gaps_and_contradictions",
+        "experiment_plan",
+    ):
+        chapter = case.chapter(preflight, section_key)
+        packet = build_section_packet(
+            case.contract, case.catalog, chapter, case.context.evidence_items
+        )
+        for row in project_anchor_catalog(packet):
+            anchor = generation_anchor_from_row(row)
+            kinds.add((row["relationship"], anchor.label.value))
+            NarrativeSectionGeneration(
+                section_key=section_key,
+                title="Bounded section",
+                lead=(str(row["topic"])[:120] or "Bounded section lead."),
+                paragraphs=[
+                    NarrativeParagraph(anchor="p1", text="The section stays inside the anchor.")
+                ],
+                sentence_bindings=[
+                    {
+                        "location": {
+                            "field": "lead",
+                            "paragraph_anchor": None,
+                            "item_index": None,
+                            "sentence_index": 0,
+                        },
+                        "kind": "limitation" if anchor.relationship.value == "gap" else "proposal",
+                        "anchors": [anchor.model_dump(mode="json")],
+                    }
+                ],
+            )
+    assert ("gap", "pending") in kinds
+    assert ("support", "pending") in kinds
+    gap_text = coverage_gap_reason(
+        missing="no run log was recorded",
+        affects="measured performance stays unsettled",
+        next_step="collect a run log before stating a measured result",
+    )
+    honest, packet, catalog = _binding_case(gap_text, "structural")
+    gap_entry = packet.selected_support_entries[0].model_copy(
+        update={
+            "kind": "gap",
+            "allowed_uses": ("gap_notice",),
+            "text": gap_text,
+            "label": None,
+            "evidence_refs": (),
+        }
+    )
+    packet = packet.model_copy(update={"selected_support_entries": (gap_entry,)})
+    catalog = catalog.model_copy(update={"entries": (gap_entry,)})
+    honest = honest.model_copy(
+        update={
+            "lead": gap_text,
+            "bindings": (
+                SentenceBindingV2(
+                    location=NarrativeSentenceLocation(field=NarrativeSentenceField.LEAD),
+                    sentence_hash="sha256:" + "f" * 64,
+                    kind="gap",
+                    support_ids=(gap_entry.support_id,),
+                ),
+            ),
+        }
+    )
+    assert validate_bindings(honest, packet, catalog) == []
+    bare = honest.model_copy(
+        update={
+            "lead": "The template sentence is a fact.",
+            "bindings": (
+                SentenceBindingV2(
+                    location=NarrativeSentenceLocation(field=NarrativeSentenceField.LEAD),
+                    sentence_hash="sha256:" + "f" * 64,
+                    kind="assertion",
+                    support_ids=(),
+                ),
+            ),
+        }
+    )
+    assert validate_bindings(bare, packet, catalog)
+    del NarrativeParagraph

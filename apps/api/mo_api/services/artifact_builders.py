@@ -42,6 +42,7 @@ from ..models.research_artifact import (
     SourceCoverage,
     SourceStrengthSummary,
     comparison_claim_id,
+    coverage_gap_reason,
     evidence_belongs_to_repo,
     static_assessment_overclaim,
 )
@@ -444,16 +445,7 @@ def _build_evidence_map(request: ArtifactBuildRequest) -> ArtifactCandidate:
             for claim in claims
         ],
         contradictions=[],
-        coverage_gaps=(
-            [] if context.evidence_items else [
-                CoverageGap(
-                    topic=copy["gap_topic"],
-                    reason=copy["gap_reason"],
-                    required_evidence=[copy["primary_source"]],
-                    controls_decision=False,
-                )
-            ]
-        ),
+        coverage_gaps=_coverage_gaps(context, copy),
         source_strength_summary=SourceStrengthSummary(
             strong=strength_counts[EvidenceStrength.STRONG],
             medium=strength_counts[EvidenceStrength.MEDIUM],
@@ -506,6 +498,92 @@ def _approved_canonical(context: ReportContext, repo_url: str) -> str | None:
     return None
 
 
+def _coverage_gaps(context: ReportContext, copy: dict[str, str]) -> list[CoverageGap]:
+    """Scoped gaps. No run log is not the same thing as no source material."""
+    language = context.task.output_language.value
+    gaps: list[CoverageGap] = []
+    has_run_log = any(item.source_type is SourceType.RUN_LOG for item in context.evidence_items)
+    if context.evidence_items and not has_run_log:
+        gaps.append(
+            CoverageGap(
+                topic=copy["gap_topic"],
+                reason=coverage_gap_reason(
+                    missing=(
+                        "这次运行没有运行日志"
+                        if language == "zh"
+                        else "no run log was recorded for this run"
+                    ),
+                    affects=(
+                        "实测表现不能下结论；这不等于资料全部缺失"
+                        if language == "zh"
+                        else "measured performance stays unsettled and this is not missing source material"
+                    ),
+                    next_step=(
+                        "先收集运行日志，再陈述实测结果"
+                        if language == "zh"
+                        else "collect a run log before stating a measured result"
+                    ),
+                    language=language,
+                ),
+                required_evidence=[copy["run_log"]],
+                controls_decision=False,
+                code="RUN_LOG_MISSING",
+                object_refs=list(context.task.repo_urls),
+            )
+        )
+    elif not context.evidence_items:
+        gaps.append(
+            CoverageGap(
+                topic=copy["gap_topic"],
+                reason=copy["gap_reason"],
+                required_evidence=[copy["primary_source"]],
+                controls_decision=False,
+            )
+        )
+    if context.plan is not None:
+        for question in context.plan.unknowns:
+            text = question.strip()
+            if not text:
+                continue
+            gaps.append(
+                CoverageGap(
+                    topic=text,
+                    reason=coverage_gap_reason(
+                        missing=text,
+                        affects=(
+                            "这个问题未解决，决策仍受它限制"
+                            if language == "zh"
+                            else "the decision stays conditional on this unresolved question"
+                        ),
+                        next_step=(
+                            "用证据回答该问题后再把它当成已决"
+                            if language == "zh"
+                            else "answer the question with evidence before treating it as settled"
+                        ),
+                        language=language,
+                    ),
+                    controls_decision=False,
+                    code="UNRESOLVED_QUESTION",
+                )
+            )
+    for canonical, rows in _comparison_units(context).items():
+        for comparison, claim in rows:
+            if claim.label is not ClaimLabel.PENDING:
+                continue
+            gaps.append(
+                CoverageGap(
+                    topic=comparison.criterion,
+                    reason=claim.claim,
+                    required_evidence=[],
+                    controls_decision=False,
+                    code="COMPARISON_AXIS_MISSING",
+                    object_refs=[canonical],
+                    criterion_id=comparison.criterion,
+                )
+            )
+    return gaps
+
+
 def _gap_comparison_unit(
     context: ReportContext,
     *,
@@ -515,7 +593,13 @@ def _gap_comparison_unit(
     reason: str,
 ) -> tuple[ComparisonEvidence, ReportClaim]:
     claim_id = comparison_claim_id(context.task.task_id, canonical_url, criterion)
-    gap_text = _GAP_REASONS[reason]
+    language = context.task.output_language.value
+    gap_text = coverage_gap_reason(
+        missing=_GAP_REASONS[reason],
+        affects=f"{repo_name} / {criterion} is not covered by a validated comparison",
+        next_step="collect criterion evidence for this repository before a full comparison",
+        language=language if language == "zh" else "en",
+    )
     claim = ReportClaim(
         id=claim_id,
         claim=f"{repo_name} / {criterion}: {gap_text}",

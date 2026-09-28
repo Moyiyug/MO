@@ -52,7 +52,7 @@ _HISTORICAL_STATUS = {
     "SMOKE-DUPLICATE-JSON": "verified",
     "SMOKE-PARTIAL-REPO-SET": "verified",
     "SMOKE-RESEARCH-REQUIREMENT": "verified",
-    "SMOKE-RUN-LOG-GAP": "open",
+    "SMOKE-RUN-LOG-GAP": "verified",
     "SMOKE-READER-MODE": "verified",
     "SMOKE-V2-PACKET-FALLBACK": "verified",
 }
@@ -67,7 +67,7 @@ _HISTORICAL_VERIFICATION = {
     "SMOKE-DUPLICATE-JSON": "T0 replay",
     "SMOKE-PARTIAL-REPO-SET": "T10B focused pytest 2026-09-27",
     "SMOKE-RESEARCH-REQUIREMENT": "T0 replay",
-    "SMOKE-RUN-LOG-GAP": "T10B focused pytest 2026-09-27; assertion still only sees a chapter gap",
+    "SMOKE-RUN-LOG-GAP": "S3 2026-09-28; RUN_LOG_MISSING when evidence has no run log, and a real run log clears that code",
     "SMOKE-READER-MODE": "T10A focused pytest 2026-09-27",
     "SMOKE-V2-PACKET-FALLBACK": "T1 focused pytest and three-mode gate",
 }
@@ -129,8 +129,10 @@ def test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs(
     assert all(item.comparison_evidence for item in method.payload.methods)
     assert all(item.comparison_evidence[0].claim_id for item in method.payload.methods)
     evidence_map = stored[ArtifactType.EVIDENCE_MAP]
-    assert evidence_map.payload.coverage_gaps == []
+    assert any(gap.code == "RUN_LOG_MISSING" for gap in evidence_map.payload.coverage_gaps)
     assert evidence_map.payload.unresolved_questions
+    assert case.context.repo_cards
+    assert case.context.evidence_items
     owner_ids = {claim.id for claim in method.claims}
     assert owner_ids.isdisjoint({claim.id for claim in evidence_map.claims})
 
@@ -177,11 +179,16 @@ def test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs(
         "method_comparison.compare",
         "method_comparison.selection",
     ]
+    selection_requirement = next(
+        item for item in comparison.requirements if item.requirement_id == "method_comparison.selection"
+    )
+    assert selection_requirement.required_use == "planned_action"
+    assert selection_requirement.support_ids
     assert spec["scenarios"]["as_observed"]["method_claim_count"] == 0
     assert spec["scenarios"]["as_observed"]["method_comparison_support_count"] == 0
-    assert gaps.support_ids == ()
-    assert gaps.write_disposition == "block"
-    assert gaps.blocking_codes == ("EMPTY_SUPPORT_PACKET",)
+    assert gaps.support_ids
+    assert gaps.write_disposition == "write"
+    assert gaps.blocking_codes == ()
     assert any(item.status == "gap" for item in gaps.requirements)
     conclusion = next(
         chapter for chapter in preflight.chapters if chapter.section_key == "conclusion"
@@ -203,6 +210,45 @@ def test_production_builder_supplies_method_comparison(production_case):
     preflight = compile_chapter_support(contract, catalog)
     chapter = next(ch for ch in preflight.chapters if ch.section_key == 'method_comparison')
     assert chapter.support_ids
+
+
+def test_run_log_gap_is_specific(production_case):
+    from mo_api.models.research_artifact import ArtifactType
+    gaps = production_case.artifacts[ArtifactType.EVIDENCE_MAP].payload.coverage_gaps
+    assert any(gap.code == 'RUN_LOG_MISSING' for gap in gaps)
+    assert production_case.context.repo_cards
+    assert production_case.context.evidence_items
+
+
+def test_method_selection_emphasis_uses_the_planned_action_proposal(production_case):
+    from mo_api.services.report_chapter_support import compile_chapter_support
+    from mo_api.services.report_research_contract import freeze_research_contract
+    from mo_api.services.report_support_catalog import build_support_catalog
+
+    contract = freeze_research_contract(production_case.context)
+    catalog = build_support_catalog(
+        contract, production_case.artifacts, production_case.context.evidence_items
+    )
+    preflight = compile_chapter_support(contract, catalog)
+    chapter = next(item for item in preflight.chapters if item.section_key == "method_comparison")
+    selection = next(
+        item for item in chapter.requirements if item.requirement_id == "method_comparison.selection"
+    )
+    assert selection.required_use == "planned_action"
+    assert selection.support_ids
+    produced = next(
+        entry
+        for entry in catalog.entries
+        if "method_comparison.selection" in entry.affected_requirement_ids
+    )
+    assert produced.kind == "proposal"
+    assert produced.allowed_uses == ("planned_action",)
+    assert produced.support_id in chapter.support_ids
+    assert not any(
+        "method_comparison.selection" in entry.affected_requirement_ids
+        for entry in catalog.entries
+        if entry.kind == "claim"
+    )
 
 
 async def test_recording_gateway_counts_recipe_digest_and_sends(production_case) -> None:

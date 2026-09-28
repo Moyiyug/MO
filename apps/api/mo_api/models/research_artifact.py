@@ -90,6 +90,10 @@ class CoverageGap(BaseModel):
     required_evidence: list[str] = Field(default_factory=list)
     controls_decision: bool | None = None
     affected_claim_ids: list[str] = Field(default_factory=list)
+    # Old rows omit these. None/empty means the gap was not scoped.
+    code: str | None = None
+    object_refs: list[str] = Field(default_factory=list)
+    criterion_id: str | None = None
 
     @model_validator(mode="after")
     def _decision_control_has_claims(self) -> "CoverageGap":
@@ -98,6 +102,27 @@ class CoverageGap(BaseModel):
                 "controls_decision requires affected_claim_ids"
             )
         return self
+
+
+def coverage_gap_reason(
+    *,
+    missing: str,
+    affects: str,
+    next_step: str,
+    language: str = "en",
+) -> str:
+    """A citable gap states what is missing, what it affects, and the next step."""
+    if language == "zh":
+        return f"缺失：{missing}。影响：{affects}。下一步：{next_step}。"
+    return f"Missing: {missing}. Affects: {affects}. Next step: {next_step}."
+
+
+def coverage_gap_is_citable(text: str) -> bool:
+    """True only when the frozen text carries all three gap parts."""
+    if "缺失：" in text and "影响：" in text and "下一步：" in text:
+        return True
+    lowered = text.casefold()
+    return "missing:" in lowered and "affects:" in lowered and "next step:" in lowered
 
 
 class SourceStrengthSummary(BaseModel):

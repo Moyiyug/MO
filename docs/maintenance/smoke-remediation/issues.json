@@ -163,16 +163,18 @@
       "issue_id": "SMOKE-RUN-LOG-GAP",
       "module": "report-chapter-support",
       "confidence": "medium",
-      "status": "open",
-      "verification_level": "integration_pending",
+      "status": "verified",
+      "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
       "evidence_refs": ["investigation-2026-09-26-section-3"],
       "fixture_case_ids": ["missing-run-log-gap"],
       "test_node_ids": [
-        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_run_log_is_an_explicit_preflight_gap"
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_run_log_is_an_explicit_preflight_gap",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_run_log_gap_is_specific",
+        "apps/api/mo_api/tests/unit/test_report_support_v2.py::test_run_log_clears_the_specific_gap_code"
       ],
       "owner_task": "T1",
-      "last_verification_ref": "T10B focused pytest 2026-09-27; assertion still only sees a chapter gap"
+      "last_verification_ref": "S3 2026-09-28; RUN_LOG_MISSING when evidence has no run log, and a real run log clears that code"
     },
     {
       "issue_id": "SMOKE-READER-MODE",
@@ -389,7 +391,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
       ],
       "owner_task": "S3",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S3 2026-09-28 records RUN_LOG_MISSING; RPT-010 stays open"
     },
     {
       "issue_id": "RPT-011",

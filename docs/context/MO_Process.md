@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-28 S3 八章可写性与真实缺口
+
+- 有证据但没有 run log 时，EvidenceMap 增加 `code=RUN_LOG_MISSING` 的覆盖缺口，并保留原来的来源。这个 code 不等于资料全部缺失。证据里有一条真实 run log 时不再写这个 code。`SMOKE-RUN-LOG-GAP` 因此改为 verified。`RPT-010` 仍是 open。
+- 八章规则在同一个 requirement registry。方法选择模板的 `method_comparison.selection` 用途改为 `planned_action`，只引用已有条件选型 proposal，不给比较 claim 加 selection。空的方法比较 packet 仍是 `block` / `EMPTY_SUPPORT_PACKET`，发送数仍是 0。
+- `write` 只在该章必要用途被实际满足时给出。`bounded_gap` 必须有可引用的冻结缺口，写明缺失、影响和下一步，并且锚点目录非空；否则继续 `block`。`compile_chapter_support` 和 `assert_section_writable` 使用这个结果。时间预算只算 scope。无关来源里的仓库名不能通过对象覆盖。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。默认仍是 legacy。shadow 没有新增付费写作。
+- 三态离线门禁各是退出码 0：收集 1766，通过 1765，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。
+
 ## 2026-09-28 S2 比较 owner claims 与条件选型
 
 - 确定性方法评估现在为每个已校验的比较单元生成 owner claim。claim id 来自 task、已批准规范仓库 URL 和 criterion，不随评估文本变化。文本只复述该单元的静态 assessment，标签是 inference，置信度 0.5，并要求用户复核。EvidenceMap 只链接这些 claim，不复制同 ID claim。模型增强不能改 claim id 或证据来源。
