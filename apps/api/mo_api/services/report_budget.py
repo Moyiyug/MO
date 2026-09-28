@@ -147,6 +147,35 @@ def record_transport_attempt(
     return True
 
 
+def list_transport_attempts(
+    engine: Engine,
+    *,
+    operation_key: str,
+    logical_call_id: str,
+) -> list[dict[str, object]]:
+    """Return one logical call's ledger in write order. Missing table is an empty ledger."""
+    try:
+        with engine.connect() as connection:
+            rows = connection.exec_driver_sql(
+                """
+                SELECT transport_attempt_id, request_state
+                FROM report_transport_ledger
+                WHERE operation_key = ? AND logical_call_id = ?
+                ORDER BY rowid
+                """,
+                (operation_key, logical_call_id),
+            ).all()
+    except (OperationalError, sqlite3.OperationalError):
+        return []
+    return [
+        {
+            "transport_attempt_id": str(row[0]),
+            "request_state": str(row[1]),
+        }
+        for row in rows
+    ]
+
+
 def count_transports(engine: Engine, operation_key: str) -> int:
     try:
         with engine.connect() as connection:

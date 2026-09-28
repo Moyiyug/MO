@@ -618,3 +618,394 @@ async def test_zero_page_research_stays_a_gap_on_the_progress_read(engine) -> No
     assert "可引用" in text
     assert "充分" not in text
     assert progress.literature_note == "调研调用已完成，但没有抓到可引用页面。"
+
+
+_SECRET = "sk-live-secret-value"
+_PROVIDER_TEXT = "provider said the hidden body"
+_SECRET_PATH = "C:\\Users\\Admin\\secret.py"
+
+
+class _EventBus:
+    def __init__(self) -> None:
+        self.events: list[object] = []
+
+    async def publish(self, event):
+        self.events.append(event)
+        return event
+
+
+def _section_key_from_messages(messages: list[dict]) -> str:
+    from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+
+    user_content = messages[-1]["content"]
+    try:
+        payload_text = user_content.split("<untrusted_source_data>\n", 1)[1].split(
+            "\n</untrusted_source_data>", 1
+        )[0]
+        payload = __import__("json").loads(payload_text)
+        return str(payload["section_evidence_packet"]["section_key"])
+    except (IndexError, KeyError, TypeError, ValueError):
+        blob = user_content
+        for key in CANONICAL_SECTION_KEYS:
+            if f'"{key}"' in blob:
+                return key
+        return ""
+
+
+def _scripted_gateway(monkeypatch, mode: str):
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.models.model import ModelCapability, ModelProfile
+    from mo_api.tests.unit.test_reader_report_llm import _draft
+
+    profile = ModelProfile(
+        id="fast-profile",
+        provider="fake",
+        model_name="offline",
+        api_key_env="IGNORED_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=True),
+    )
+
+    class _Store:
+        def resolve_api_key(self, profile) -> str:
+            return "test-key"
+
+        def resolve_base_url(self, profile):
+            return None
+
+        def profile_for_role(self, role):
+            return profile
+
+        def by_id(self, profile_id: str):
+            return profile
+
+    drafts = {
+        key: _draft(key).model_dump_json()
+        for key in (
+            "conclusion",
+            "problem_framing",
+            "research_landscape",
+        )
+    }
+    leak = f"{_SECRET} {_PROVIDER_TEXT} {_SECRET_PATH}"
+
+    async def respond(**kwargs):
+        messages = kwargs["messages"]
+        section_key = _section_key_from_messages(messages)
+        if section_key == "method_comparison" and mode == "timeout":
+            raise TimeoutError(leak)
+        if section_key == "method_comparison":
+            if mode == "empty":
+                content = ""
+            elif mode == "schema":
+                content = "{}"
+            else:
+                content = '{"title":"a","title":' + __import__("json").dumps(leak) + "}"
+        else:
+            content = drafts.get(section_key) or drafts["conclusion"]
+        message = type("M", (), {"content": content})()
+        choice = type("C", (), {"message": message, "finish_reason": "stop"})()
+        usage = type(
+            "U",
+            (),
+            {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+        )()
+        return type("R", (), {"choices": [choice], "usage": usage})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        lambda self: type("L", (), {"acompletion": staticmethod(respond)})(),
+    )
+    gateway = ModelGateway(_Store())
+    gateway.max_retries = 0
+    return gateway
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["duplicate", "schema", "empty", "timeout"])
+async def test_section_failure_survives_to_the_recovery_boundary(
+    engine, monkeypatch, mode: str
+) -> None:
+    """Duplicate keys, schema, empty body, and timeout stay classified."""
+    from langgraph.errors import GraphInterrupt
+
+    from mo_api.services.reader_report_llm import ReaderReportOutlinePlanner
+    from mo_api.services.report_progress import ReportProgressService
+    from mo_api.storage.tables import (
+        ReportCallReservationTable,
+        ReportGenerationStageTable,
+        ResearchGenerationOperationTable,
+    )
+    from mo_api.tests.unit.test_reader_report_pipeline import (
+        _outline,
+        _seed_approved_context,
+    )
+    from mo_api.workflows.nodes import report_writer as report_writer_module
+
+    task_id = f"diag-{mode}"
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "legacy",
+    )
+    gateway = _scripted_gateway(monkeypatch, mode)
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.get_model_gateway",
+        lambda: gateway,
+    )
+
+    async def plan(self, context, artifact_summaries, **kwargs):
+        usable = [
+            claim["id"]
+            for artifact in artifact_summaries
+            for claim in artifact.get("claims", [])
+            if claim.get("label") != "pending" and claim.get("evidence_ids") and claim.get("id")
+        ]
+        language = getattr(getattr(context, "task", None), "output_language", "en")
+        language = getattr(language, "value", language) or "en"
+        return _outline(str(language), required_claim_ids=usable[:1])
+
+    monkeypatch.setattr(ReaderReportOutlinePlanner, "plan", plan)
+    bus = _EventBus()
+
+    class _Ctx:
+        allow_legacy_reader_fallback = False
+        report_fail_window = None
+
+        def __init__(self) -> None:
+            self.task_id = task_id
+            self.event_bus = bus
+
+    monkeypatch.setattr(report_writer_module, "get_context", lambda _task_id: _Ctx())
+    monkeypatch.setattr(report_writer_module.db, "get_engine", lambda: engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id=task_id)
+    try:
+        await report_writer_module.report_writer({"task_id": task_id})
+    except GraphInterrupt:
+        pass
+    except RuntimeError as exc:
+        if "runnable context" not in str(exc):
+            raise
+
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).get_active(task_id)
+        assert pending is not None
+        boundary = session.get(ExecutionBoundaryTable, pending.id)
+        assert boundary is not None
+        reservations = session.exec(select(ReportCallReservationTable)).all()
+        stage = session.exec(
+            select(ReportGenerationStageTable).where(
+                ReportGenerationStageTable.task_id == task_id,
+                ReportGenerationStageTable.stage_name == "section_write",
+                ReportGenerationStageTable.section_key == "method_comparison",
+            )
+        ).first()
+        progress = ReportProgressService(session).get(task_id)
+        operation_summaries = [
+            row.error_summary
+            for row in session.exec(
+                select(ResearchGenerationOperationTable).where(
+                    ResearchGenerationOperationTable.task_id == task_id
+                )
+            ).all()
+        ]
+    method_rows = [
+        row for row in reservations if ":method_comparison:" in row.stage_key
+    ]
+    assert method_rows
+    reservation = method_rows[-1]
+    if mode == "timeout":
+        assert boundary.failure_code == "MODEL_OUTCOME_UNKNOWN"
+        assert reservation.state == "unknown"
+        assert reservation.state != "not_sent"
+    else:
+        assert boundary.failure_code == "MODEL_OUTPUT_CONTRACT_INVALID"
+        assert boundary.failure_code != "GENERATION_INTERNAL_ERROR"
+        assert reservation.state == "response_recorded"
+        assert reservation.state != "unknown"
+    assert stage is not None
+    assert stage.status == "needs_review"
+    recorded = {
+        "boundary": boundary.failure_data,
+        "stage": stage.failure_data,
+        "summary": stage.error_summary,
+        "progress": progress.model_dump(mode="json"),
+        "events": [
+            item.model_dump(mode="json") if hasattr(item, "model_dump") else str(item)
+            for item in bus.events
+        ],
+        "operation_summaries": operation_summaries,
+    }
+    blob = __import__("json").dumps(recorded, default=str)
+    assert _SECRET not in blob
+    assert _PROVIDER_TEXT not in blob
+    assert "Users\\Admin" not in blob
+    assert "Users/Admin" not in blob
+    assert boundary.failure_data["section_key"] == "method_comparison"
+    assert boundary.failure_data["stage_id"] == stage.id
+    assert stage.failure_data["code"] == boundary.failure_data["code"]
+    assert stage.failure_data["request_state"] == boundary.failure_data["request_state"]
+    if mode == "duplicate":
+        assert boundary.failure_data["request_state"] == "response_recorded"
+        assert boundary.failure_data["code"] == "MODEL_OUTPUT_CONTRACT_INVALID"
+        assert "DUPLICATE_JSON_KEY" in boundary.failure_data["issue_codes"]
+        assert reservation.state == "response_recorded"
+    elif mode == "schema":
+        assert "SCHEMA_INVALID" in boundary.failure_data["issue_codes"]
+        assert boundary.failure_data["request_state"] == "response_recorded"
+    elif mode == "empty":
+        assert boundary.failure_data["request_state"] == "response_recorded"
+        assert boundary.failure_data["response_arrived"] is True
+    else:
+        assert boundary.failure_data["request_state"] == "unknown"
+        assert boundary.failure_data["response_arrived"] is False
+    assert progress.recovery is not None
+    assert progress.recovery.failure_code == boundary.failure_code
+    if mode == "timeout":
+        assert progress.next_action == "确认费用后批准；批准不会开始执行"
+    else:
+        assert progress.next_action != "确认费用后批准；批准不会开始执行"
+
+
+def test_paid_recovery_actions_require_an_unknown_charge_ack(engine) -> None:
+    _seed(engine, "ack-boundary")
+    _seed(engine, "ack-recorded")
+    with Session(engine) as session:
+        TaskRepository(session).update_status("ack-boundary", TaskStatus.EXECUTING)
+        service = ReportRecoveryService(session)
+        unknown_id = service.open_wait(
+            "ack-boundary",
+            plan_version=1,
+            manifest_fingerprint="sha256:" + "a" * 64,
+            failure_code="MODEL_OUTCOME_UNKNOWN",
+            failure_data={"request_state": "unknown", "code": "MODEL_OUTCOME_UNKNOWN"},
+        )
+        for action in ("approve_retry", "choose_bounded_report"):
+            with pytest.raises(Exception) as caught:
+                service.decide(
+                    "ack-boundary",
+                    ReportRecoveryRequest(
+                        interrupt_id=unknown_id,
+                        idempotency_key=f"ack-missing-{action}",
+                        expected_plan_version=1,
+                        expected_manifest_fingerprint="sha256:" + "a" * 64,
+                        action=action,  # type: ignore[arg-type]
+                        approved_budget=_budget(),
+                        acknowledge_possible_duplicate_charge=False,
+                    ),
+                )
+            assert caught.value.code == "RECOVERY_ACK_REQUIRED"
+        TaskRepository(session).update_status("ack-recorded", TaskStatus.EXECUTING)
+        recorded_id = service.open_wait(
+            "ack-recorded",
+            plan_version=1,
+            manifest_fingerprint="sha256:" + "b" * 64,
+            failure_code="MODEL_OUTPUT_CONTRACT_INVALID",
+            failure_data={
+                "request_state": "response_recorded",
+                "code": "MODEL_OUTPUT_CONTRACT_INVALID",
+            },
+        )
+        decision = service.decide(
+            "ack-recorded",
+            ReportRecoveryRequest(
+                interrupt_id=recorded_id,
+                idempotency_key="ack-recorded-bounded",
+                expected_plan_version=1,
+                expected_manifest_fingerprint="sha256:" + "b" * 64,
+                action="choose_bounded_report",
+                approved_budget=_budget(),
+                acknowledge_possible_duplicate_charge=False,
+            ),
+        )
+    assert decision.status == "resume_pending"
+
+
+def test_replaced_failure_rejects_the_previous_manifest(engine) -> None:
+    from mo_api.services.report_generation_failure import (
+        failure_data_payload,
+        failure_for_output,
+        recovery_manifest_fingerprint,
+    )
+
+    task_id = "replace-manifest"
+    _seed(engine, task_id)
+    first_failure = failure_for_output(
+        stage_name="section_write",
+        section_key="method_comparison",
+        issue_codes=("DUPLICATE_JSON_KEY",),
+    )
+    second_failure = failure_for_output(
+        stage_name="section_write",
+        section_key="method_comparison",
+        issue_codes=("SCHEMA_INVALID",),
+    )
+    first_manifest = recovery_manifest_fingerprint(
+        task_id=task_id,
+        plan_version=1,
+        stage_name=first_failure.stage_name,
+        section_key=first_failure.section_key,
+        input_fingerprint="sha256:" + "1" * 64,
+        issue_fingerprint=first_failure.issue_fingerprint,
+        strategy=first_failure.retry_action,
+        request_state=first_failure.request_state,
+    )
+    second_manifest = recovery_manifest_fingerprint(
+        task_id=task_id,
+        plan_version=1,
+        stage_name=second_failure.stage_name,
+        section_key=second_failure.section_key,
+        input_fingerprint="sha256:" + "2" * 64,
+        issue_fingerprint=second_failure.issue_fingerprint,
+        strategy=second_failure.retry_action,
+        request_state=second_failure.request_state,
+    )
+    assert first_manifest != second_manifest
+    with Session(engine) as session:
+        TaskRepository(session).update_status(task_id, TaskStatus.EXECUTING)
+        service = ReportRecoveryService(session)
+        first_id = service.open_wait(
+            task_id,
+            plan_version=1,
+            manifest_fingerprint=first_manifest,
+            failure_code="MODEL_OUTPUT_CONTRACT_INVALID",
+            failure_data=failure_data_payload(first_failure, stage_id="stage-a"),
+            stage_id="stage-a",
+        )
+        PendingInterruptRepository(session).mark_resume_pending(first_id)
+        TaskRepository(session).update_status(task_id, TaskStatus.EXECUTING)
+        second_id = service.open_or_replace_wait(
+            task_id,
+            plan_version=1,
+            manifest_fingerprint=second_manifest,
+            failure_code="MODEL_OUTPUT_CONTRACT_INVALID",
+            failure_data=failure_data_payload(second_failure, stage_id="stage-b"),
+            stage_id="stage-b",
+        )
+        assert second_id != first_id
+        with pytest.raises(Exception) as stale:
+            service.decide(
+                task_id,
+                ReportRecoveryRequest(
+                    interrupt_id=second_id,
+                    idempotency_key="replace-old-manifest",
+                    expected_plan_version=1,
+                    expected_manifest_fingerprint=first_manifest,
+                    action="approve_retry",
+                    approved_budget=_budget(),
+                ),
+            )
+        assert stale.value.code == "RECOVERY_CONFLICT"
+        with pytest.raises(Exception) as consumed:
+            service.decide(
+                task_id,
+                ReportRecoveryRequest(
+                    interrupt_id=first_id,
+                    idempotency_key="replace-old-interrupt",
+                    expected_plan_version=1,
+                    expected_manifest_fingerprint=first_manifest,
+                    action="approve_retry",
+                    approved_budget=_budget(),
+                ),
+            )
+        assert consumed.value.code == "RECOVERY_CONFLICT"

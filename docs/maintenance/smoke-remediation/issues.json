@@ -306,7 +306,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
       ],
       "owner_task": "S4、S5",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S4 keeps the safe diagnostic on the stage, reservation, transport ledger, and recovery boundary; status stays open until S5 attaches the durable grant. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-006",
@@ -341,7 +341,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
       ],
       "owner_task": "S4、S5",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S4 keeps the same failure object for recovery decisions, including unknown-charge acknowledgement on both paid actions; status stays open until S5 attaches the durable grant. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-008",

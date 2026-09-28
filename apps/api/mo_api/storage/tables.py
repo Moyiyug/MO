@@ -251,6 +251,7 @@ class ExecutionBoundaryTable(SQLModel, table=True):
     plan_version: int
     input_fingerprint: str
     failure_code: str | None = None
+    failure_data: dict | None = Field(default=None, sa_column=Column(JSON))
 
 
 class ExecutionStartIntentTable(SQLModel, table=True):
@@ -332,6 +333,7 @@ class ReportGenerationStageTable(SQLModel, table=True):
     output_fingerprint: str | None = None
     error_summary: str | None = None
     output_validation_status: str | None = Field(default=None, index=True)
+    failure_data: dict | None = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow, index=True)
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
 

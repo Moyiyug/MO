@@ -169,6 +169,96 @@ def test_changed_prompt_or_section_input_fingerprint_creates_distinct_stage(engi
     }
 
 
+def test_needs_review_persists_safe_failure_data(engine):
+    from mo_api.services.report_generation_failure import (
+        failure_data_payload,
+        failure_for_output,
+    )
+
+    failure = failure_for_output(
+        stage_name="section_write",
+        section_key="method_comparison",
+        issue_codes=("DUPLICATE_JSON_KEY",),
+    )
+    payload = failure_data_payload(
+        failure,
+        stage_id="stage-1",
+        provider_meta={
+            "response_arrived": True,
+            "finish_reason": "stop",
+            "token_usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+            "body": "sk-live-secret-value C:\\Users\\Admin\\secret.py",
+        },
+    )
+    with Session(engine) as session:
+        repo = ReportGenerationStageRepository(session)
+        stage = repo.claim(_stage())
+        repo.mark_needs_review(
+            stage.id,
+            error_summary="provider said the hidden body",
+            failure_data=payload,
+            updated_at=NOW,
+        )
+        session.commit()
+    with Session(engine) as session:
+        row = session.get(ReportGenerationStageTable, "stage-1")
+    assert row is not None
+    assert row.failure_data["code"] == "MODEL_OUTPUT_CONTRACT_INVALID"
+    assert row.failure_data["request_state"] == "response_recorded"
+    assert row.failure_data["section_key"] == "method_comparison"
+    assert "DUPLICATE_JSON_KEY" in row.failure_data["issue_codes"]
+    assert row.failure_data["stage_id"] == "stage-1"
+    assert row.failure_data["finish_reason"] == "stop"
+    assert row.error_summary == "Narrative generation stage requires review"
+    blob = str(row.failure_data)
+    assert "sk-live-secret-value" not in blob
+    assert "Users\\Admin" not in blob
+    assert "body" not in row.failure_data
+
+
+def test_old_stage_rows_gain_a_null_failure_snapshot(tmp_path):
+    from sqlalchemy import create_engine
+
+    from mo_api.storage.db import upgrade_sqlite_failure_data_columns
+
+    path = tmp_path / "legacy-failure.sqlite"
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE report_generation_stages (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE execution_boundaries (
+                interrupt_id TEXT PRIMARY KEY,
+                failure_code TEXT
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO report_generation_stages (id, status) VALUES ('old-1', 'needs_review')"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO execution_boundaries (interrupt_id, failure_code) VALUES ('old-b', 'GENERATION_INTERNAL_ERROR')"
+        )
+    upgrade_sqlite_failure_data_columns(engine)
+    upgrade_sqlite_failure_data_columns(engine)
+    with engine.connect() as connection:
+        stage = connection.exec_driver_sql(
+            "SELECT failure_data FROM report_generation_stages WHERE id = 'old-1'"
+        ).scalar_one()
+        boundary = connection.exec_driver_sql(
+            "SELECT failure_data FROM execution_boundaries WHERE interrupt_id = 'old-b'"
+        ).scalar_one()
+    assert stage is None
+    assert boundary is None
+
+
 def test_claim_returns_completed_winner_after_unique_conflict_reread(
     engine, monkeypatch
 ):

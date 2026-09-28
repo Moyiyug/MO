@@ -308,7 +308,7 @@ async def test_gateway_retries_match_the_ledger_and_timeout_is_not_resent(
     assert text == "ok"
     assert calls["n"] == 2
     assert count_transports(engine, "op-retry") == calls["n"]
-    assert _states(engine, "op-retry") == ["not_sent", "response_recorded"]
+    assert _states(engine, "op-retry") == ["unknown", "response_recorded"]
 
     timed = {"n": 0}
 
@@ -447,3 +447,85 @@ async def test_same_issue_fingerprint_does_not_call_the_model_again(
     assert calls["n"] == 1
     assert count_transports(engine, "op-repair") == 1
     assert repeated_issue_action(already_seen=True) == "operator_review"
+
+
+def test_manifest_fingerprint_includes_stage_section_input_issue_and_strategy() -> None:
+    from mo_api.services.report_generation_failure import recovery_manifest_fingerprint
+
+    base = dict(
+        task_id="task-1",
+        plan_version=2,
+        stage_name="section_write",
+        section_key="method_comparison",
+        input_fingerprint="sha256:" + "a" * 64,
+        issue_fingerprint="sha256:" + "b" * 64,
+        strategy="local_repair",
+        request_state="response_recorded",
+    )
+    first = recovery_manifest_fingerprint(**base)
+    assert first != recovery_manifest_fingerprint(**{**base, "stage_name": "outline_candidate"})
+    assert first != recovery_manifest_fingerprint(**{**base, "section_key": "conclusion"})
+    assert first != recovery_manifest_fingerprint(
+        **{**base, "input_fingerprint": "sha256:" + "c" * 64}
+    )
+    assert first != recovery_manifest_fingerprint(
+        **{**base, "issue_fingerprint": "sha256:" + "d" * 64}
+    )
+    assert first != recovery_manifest_fingerprint(**{**base, "strategy": "approved_retry"})
+    assert "sk-" not in first
+
+
+def test_recorded_ledger_is_not_rewritten_as_unknown_or_not_sent() -> None:
+    from mo_api.services.reader_report_llm import ReaderReportStageError
+    from mo_api.services.report_generation_failure import resolve_paid_failure
+
+    recorded = resolve_paid_failure(
+        ReaderReportStageError("Reader-ready narrative stage requires review"),
+        [{"transport_attempt_id": "t-1", "request_state": "response_recorded"}],
+        stage_name="section_write",
+        section_key="method_comparison",
+        logical_call_id="section_write:method_comparison:input",
+    )
+    assert recorded.request_state == "response_recorded"
+    assert recorded.code == "MODEL_OUTPUT_CONTRACT_INVALID"
+    assert recorded.request_state != "unknown"
+
+    hidden = resolve_paid_failure(
+        ReaderReportStageError("Reader-ready narrative stage requires review"),
+        [
+            {"transport_attempt_id": "t-1", "request_state": "response_recorded"},
+            {"transport_attempt_id": "t-2", "request_state": "unknown"},
+        ],
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert hidden.request_state == "unknown"
+    assert hidden.code == "MODEL_OUTCOME_UNKNOWN"
+
+    from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelCallFailureKind
+
+    timed = resolve_paid_failure(
+        ModelCallError(kind=ModelCallFailureKind.TIMEOUT, code="MODEL_TIMEOUT"),
+        [{"transport_attempt_id": "t-1", "request_state": "not_sent"}],
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert timed.request_state == "unknown"
+    assert timed.request_state != "not_sent"
+
+
+def test_storage_failure_after_a_recorded_response_stays_invariant() -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from mo_api.services.report_generation_failure import resolve_paid_failure
+
+    failure = resolve_paid_failure(
+        IntegrityError("INSERT", {}, Exception("constraint")),
+        [{"transport_attempt_id": "t-1", "request_state": "response_recorded"}],
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert failure.request_state == "response_recorded"
+    assert failure.category == "invariant"
+    assert failure.retry_action == "operator_review"
+    assert failure.code == "GENERATION_INTERNAL_ERROR"

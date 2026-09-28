@@ -44,6 +44,7 @@ class ReportGenerationStageResult(BaseModel):
     structured_output: dict[str, object] | None = None
     output_fingerprint: str | None = None
     error_summary: str | None = Field(default=None, max_length=1000)
+    failure_data: dict[str, object] | None = None
     created_at: datetime
     updated_at: datetime
 

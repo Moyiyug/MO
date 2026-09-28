@@ -136,6 +136,7 @@ def upgrade_sqlite_report_generation_stage_route(engine: Engine) -> None:
         else:
             _rebuild_stage_route_table(connection, normalize_legacy_paid_rows)
     upgrade_sqlite_stage_validation_status(engine)
+    upgrade_sqlite_failure_data_columns(engine)
 
 
 def _rebuild_stage_route_table(connection, normalize_legacy_paid_rows) -> None:
@@ -311,6 +312,28 @@ def upgrade_sqlite_stage_validation_status(engine: Engine) -> None:
             )
 
 
+def upgrade_sqlite_failure_data_columns(engine: Engine) -> None:
+    """Add the nullable failure snapshot without rewriting old rows."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as connection:
+        for table in ("report_generation_stages", "execution_boundaries"):
+            exists = connection.exec_driver_sql(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).first()
+            if exists is None:
+                continue
+            columns = {
+                row[1]
+                for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")
+            }
+            if "failure_data" not in columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE {table} ADD COLUMN failure_data JSON"
+                )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
     engine = get_engine()
@@ -320,6 +343,7 @@ def init_db() -> None:
     upgrade_sqlite_repo_ingest_budget_column(engine)
     upgrade_sqlite_report_operation_contract(engine)
     upgrade_sqlite_stage_validation_status(engine)
+    upgrade_sqlite_failure_data_columns(engine)
 
 
 def get_session() -> Iterator[Session]:

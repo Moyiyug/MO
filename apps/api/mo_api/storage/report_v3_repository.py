@@ -380,6 +380,7 @@ def _row_to_generation_stage(
             "structured_output": row.structured_output,
             "output_fingerprint": row.output_fingerprint,
             "error_summary": row.error_summary,
+            "failure_data": row.failure_data,
             "created_at": _as_utc(row.created_at),
             "updated_at": _as_utc(row.updated_at),
         }
@@ -572,6 +573,7 @@ class ReportGenerationStageRepository:
         row.structured_output = structured_output
         row.output_fingerprint = output_fingerprint
         row.error_summary = None
+        row.failure_data = None
         row.updated_at = completed_at
         self.session.add(row)
         self.session.flush()
@@ -583,12 +585,14 @@ class ReportGenerationStageRepository:
         *,
         error_summary: str,
         updated_at: datetime,
+        failure_data: dict[str, object] | None = None,
     ) -> ReportGenerationStageResult:
         row = self.session.get(ReportGenerationStageTable, stage_id)
         if row is None or row.status != ReportGenerationStageStatus.RUNNING.value:
             raise ReportGenerationStageAmbiguous(stage_id)
         row.status = ReportGenerationStageStatus.NEEDS_REVIEW.value
         row.error_summary = sanitize_generation_stage_error_summary(error_summary)
+        row.failure_data = failure_data
         row.updated_at = updated_at
         self.session.add(row)
         self.session.flush()

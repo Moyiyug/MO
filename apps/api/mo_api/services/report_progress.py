@@ -12,6 +12,7 @@ from ..models.enums import TaskStatus
 from ..models.report_progress import ReportGenerationProgress
 from ..models.research_generation import GenerationOperationStatus
 from ..models.report_v3 import CANONICAL_SECTION_KEYS
+from .report_generation_failure import unknown_charge_pending
 from ..storage.repositories import RepoCardRepository, TaskRepository
 from ..storage.report_v3_repository import (
     ReportGenerationStageRepository,
@@ -214,7 +215,14 @@ class ReportProgressService:
                 "estimated_remaining_seconds_low": None,
                 "estimated_remaining_seconds_high": None,
                 "message": "报告生成已暂停，等待决定后才能继续。",
-                "next_action": next_action_for_failure(boundary.failure_code),
+                "next_action": (
+                    "确认费用后批准；批准不会开始执行"
+                    if unknown_charge_pending(
+                        failure_code=boundary.failure_code,
+                        failure_data=boundary.failure_data,
+                    )
+                    else next_action_for_failure(boundary.failure_code)
+                ),
                 "required_input": required_input_for_failure(
                     boundary.failure_code,
                     repeated=self._repeated_recovery(progress.task_id),

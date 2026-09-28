@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-29 S4 安全失败诊断
+
+- 同一次失败用同一个 `GenerationFailure` 从模型调用传到阶段行、`report_call_reservations`、传输账本和恢复边界。`failure_data` 是可空 JSON，只保存安全字段和响应是否到达、`finish_reason`、token 用量。不保存原始正文，也不补造 2026-09-27 已丢失的响应。
+- 收到响应后的重复 JSON 键、schema 或空正文保持 `response_recorded`，不再收成 `GENERATION_INTERNAL_ERROR` 或 `unknown`。超时保持 `unknown`，不能记成 `not_sent`。`retryable=True` 本身不是未发送。同一逻辑调用里后一次 `unknown` 不会被更早的 `response_recorded` 盖住。账本无法判断的旧异常是 `UNKNOWN_LEGACY`。
+- 恢复按 `request_state` 和 `retry_action` 决定。`approve_retry` 与 `choose_bounded_report` 在未知费用时都要求确认，不依赖前端按钮。清单指纹包含阶段、章节、输入、问题指纹和策略；新失败替换中断后，旧批准不能复用。
+- 空包仍是发送前 `not_sent`。`EMPTY_SUPPORT_PACKET` 在边界上仍是 `EVIDENCE_INSUFFICIENT`。没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。RPT-005 和 RPT-007 仍是 open，要等 S5 接上持久 grant。
+- 三态离线门禁各是退出码 0：收集 1781，通过 1780，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。JUnit 的 skipped=1 是这条 xfail。
+
 ## 2026-09-28 S3 八章可写性与真实缺口
 
 - 有证据但没有 run log 时，EvidenceMap 增加 `code=RUN_LOG_MISSING` 的覆盖缺口，并保留原来的来源。这个 code 不等于资料全部缺失。证据里有一条真实 run log 时不再写这个 code。`SMOKE-RUN-LOG-GAP` 因此改为 verified。`RPT-010` 仍是 open。

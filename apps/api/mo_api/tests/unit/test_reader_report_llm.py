@@ -635,6 +635,32 @@ async def test_section_batch_and_pipeline_preserve_safe_schema_diagnostics(
 
 
 @pytest.mark.asyncio
+async def test_section_batch_keeps_the_duplicate_key_failure(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    gateway = AsyncFakeGateway(lambda *_: '{"title":"a","title":"b"}')
+    packet = packets["method_comparison"]
+    batch = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"method_comparison": packet})
+    failure = batch.failures["method_comparison"]
+    assert failure.code == "MODEL_OUTPUT_CONTRACT_INVALID"
+    assert failure.request_state == "response_recorded"
+    assert "DUPLICATE_JSON_KEY" in failure.issue_codes
+    assert failure.local_repair_used is True
+
+    stages = DefaultReaderReportStages(gateway)
+    with pytest.raises(ReaderReportStageError) as captured:
+        await stages.write_section(outline, packet)
+    assert captured.value.failure is not None
+    assert captured.value.failure.issue_codes == failure.issue_codes
+    assert captured.value.request_state == "response_recorded"
+
+
+@pytest.mark.asyncio
 async def test_section_writer_retries_one_output_limit_with_compact_contract(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,

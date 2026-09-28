@@ -75,9 +75,25 @@ from .research_quality import ReportQualityGate
 class ReaderReportPipelineError(RuntimeError):
     """A safe orchestration failure that requires an explicit recovery action."""
 
-    def __init__(self, message: str = "", *args, failure_code: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *args,
+        failure_code: str | None = None,
+        failure: object | None = None,
+    ) -> None:
+        from .report_generation_failure import GenerationFailure, exception_failure_code
+
         super().__init__(message, *args)
+        self.failure = failure if isinstance(failure, GenerationFailure) else None
+        if self.failure is not None and failure_code is None:
+            failure_code = exception_failure_code(self.failure)
         self.failure_code = failure_code
+        if self.failure is not None:
+            self.request_state = self.failure.request_state
+        self.stage_id: str | None = None
+        self.stage_input_fingerprint: str | None = None
+        self.provider_meta: dict[str, object] | None = None
 
 
 class ReaderReportPipelineUnavailable(ReaderReportPipelineError):
@@ -353,10 +369,22 @@ def _unwritable_support_code(exc: BaseException) -> str | None:
     return None
 
 
-def _unwritable_pipeline_error(code: str) -> ReaderReportPipelineError:
+def _unwritable_pipeline_error(
+    code: str,
+    *,
+    stage_name: str = "section_write",
+    section_key: CanonicalSectionKey | None = None,
+) -> ReaderReportPipelineError:
     from .report_chapter_support import UNWRITABLE_PUBLIC_MESSAGE
+    from .report_generation_failure import failure_for_unwritable
 
-    error = ReaderReportPipelineError(UNWRITABLE_PUBLIC_MESSAGE, failure_code=code)
+    error = ReaderReportPipelineError(
+        UNWRITABLE_PUBLIC_MESSAGE,
+        failure_code=code,
+        failure=failure_for_unwritable(
+            code, stage_name=stage_name, section_key=section_key
+        ),
+    )
     error.request_state = "not_sent"
     return error
 
@@ -491,6 +519,11 @@ class DefaultReaderReportStages:
             failure.schema_validation_errors = tuple(
                 result.failure_diagnostics.get(packet.section_key, [])
             )
+            stored = result.failures.get(packet.section_key)
+            if stored is not None:
+                failure.failure = stored
+                failure.request_state = stored.request_state
+            failure.provider_meta = result.failure_provider_meta.get(packet.section_key)
             raise failure
         return draft
 
@@ -829,6 +862,9 @@ class ReaderReadyReportPipeline:
             ) from exc
 
         reservation_key: str | None = None
+        logical_id = self._reservation_stage_key(
+            stage_name, section_key, input_fingerprint
+        )
         try:
             reservation_key = self._gate_paid_attempt(
                 stage_name=stage_name,
@@ -838,9 +874,6 @@ class ReaderReadyReportPipeline:
             )
             from .report_budget import logical_call
 
-            logical_id = self._reservation_stage_key(
-                stage_name, section_key, input_fingerprint
-            )
             with logical_call(logical_id):
                 value = call()
                 if inspect.isawaitable(value):
@@ -877,32 +910,63 @@ class ReaderReadyReportPipeline:
             self.session.rollback()
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            transport_code = self._classify_paid_failure(
+            from .report_generation_failure import (
+                exception_failure_code,
+                failure_data_payload,
+            )
+
+            failure = self._classify_paid_failure(
                 stage_name=stage_name,
+                section_key=section_key,
                 reservation_key=reservation_key,
+                logical_call_id=logical_id,
                 exc=exc,
             )
+            provider_meta = self._provider_meta(exc)
             try:
                 self.stage_repo.mark_needs_review(
                     stage.id,
-                    error_summary=f"{type(exc).__name__}: {exc}",
+                    error_summary="Narrative generation stage requires review",
+                    failure_data=failure_data_payload(
+                        failure,
+                        stage_id=stage.id,
+                        provider_meta=provider_meta,
+                    ),
                     updated_at=datetime.now(timezone.utc),
                 )
                 self.session.commit()
             except Exception:
                 self.session.rollback()
-            if transport_code in {"EMPTY_SUPPORT_PACKET", "REQUIREMENT_UNSATISFIED"}:
-                raise _unwritable_pipeline_error(transport_code) from exc
-            if transport_code is not None:
-                message = transport_code
+            if any(
+                code in {"EMPTY_SUPPORT_PACKET", "REQUIREMENT_UNSATISFIED"}
+                for code in failure.issue_codes
+            ):
+                error = _unwritable_pipeline_error(
+                    exception_failure_code(failure),
+                    stage_name=stage_name,
+                    section_key=section_key,
+                )
             else:
                 message = (
                     "Reader-ready required section requires review"
                     if isinstance(exc, ReaderReportPipelineError)
+                    and exc.failure is None
                     and "required section output is missing" in str(exc)
-                    else "Reader-ready narrative stage requires review"
+                    else (
+                        "Reader-ready narrative stage requires review"
+                        if failure.code == "UNKNOWN_LEGACY"
+                        else failure.code
+                    )
                 )
-            raise ReaderReportPipelineError(message) from exc
+                error = ReaderReportPipelineError(
+                    message,
+                    failure=failure,
+                    failure_code=exception_failure_code(failure),
+                )
+            error.stage_id = stage.id
+            error.stage_input_fingerprint = input_fingerprint
+            error.provider_meta = provider_meta
+            raise error from exc
 
     async def _outline(self) -> ReaderReportOutline:
         outline_artifacts = self.reusable_artifacts or self.artifacts
@@ -1860,10 +1924,16 @@ class ReaderReadyReportPipeline:
             except (IntegrityError, sqlite3.IntegrityError):
                 reserved = False
             if not reserved:
-                blocked = classify_transport_failure(
-                    stage_name=stage_name, request_state="unknown", attempt=attempt
+                from .report_generation_failure import failure_for_budget
+
+                blocked = failure_for_budget(
+                    stage_name=stage_name, section_key=section_key, attempt=attempt
                 )
-                raise ReaderReportPipelineError(blocked.code)
+                raise ReaderReportPipelineError(
+                    blocked.code,
+                    failure=blocked,
+                    failure_code=blocked.code,
+                )
         return stage_key
 
     def _record_paid_outcome(self, stage_key: str, state: str) -> None:
@@ -1877,42 +1947,48 @@ class ReaderReadyReportPipeline:
             state=state,
         )
 
+    def _logical_ledger(self, logical_call_id: str) -> list[dict[str, object]]:
+        from .report_budget import list_transport_attempts
+
+        return list_transport_attempts(
+            self.session.get_bind(),
+            operation_key=self.operation_key,
+            logical_call_id=logical_call_id,
+        )
+
+    def _provider_meta(self, exc: BaseException) -> dict[str, object] | None:
+        current: BaseException | None = exc
+        seen: set[int] = set()
+        found: dict[str, object] | None = None
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            meta = getattr(current, "provider_meta", None)
+            if isinstance(meta, dict):
+                found = meta
+            current = current.__cause__
+        return found
+
     def _classify_paid_failure(
         self,
         *,
         stage_name: str,
+        section_key: CanonicalSectionKey | None,
         reservation_key: str | None,
+        logical_call_id: str,
         exc: BaseException,
-    ) -> str | None:
-        from .report_generation_failure import classify_transport_failure
+    ):
+        from .report_generation_failure import resolve_paid_failure
 
-        known = {
-            "MODEL_OUTCOME_UNKNOWN",
-            "MODEL_RETRYABLE_FAILURE",
-            "MODEL_OUTPUT_CONTRACT_INVALID",
-        }
-        if isinstance(exc, ReaderReportPipelineError) and str(exc) in known:
-            return str(exc)
-        unwritable = _unwritable_support_code(exc)
-        if unwritable is not None:
-            if reservation_key is not None:
-                self._record_paid_outcome(reservation_key, "not_sent")
-            return unwritable
-        if getattr(exc, "code", None) in {"timeout", "MODEL_TIMEOUT"}:
-            if reservation_key is not None:
-                self._record_paid_outcome(reservation_key, "unknown")
-            return "MODEL_OUTCOME_UNKNOWN"
-        state = getattr(exc, "request_state", None)
-        if state not in {"not_sent", "response_recorded", "unknown"}:
-            if reservation_key is not None:
-                self._record_paid_outcome(reservation_key, "unknown")
-            return None
-        failure = classify_transport_failure(
-            stage_name=stage_name, request_state=state, attempt=1
+        failure = resolve_paid_failure(
+            exc,
+            self._logical_ledger(logical_call_id),
+            stage_name=stage_name,
+            section_key=section_key,
+            logical_call_id=logical_call_id,
         )
         if reservation_key is not None:
             self._record_paid_outcome(reservation_key, failure.request_state)
-        return failure.code
+        return failure
 
     async def generate(self, task_id: str) -> ReportSnapshot:
         from .report_budget import operation_transport_scope

@@ -9,7 +9,13 @@ from sqlmodel import Session
 
 from ...models.enums import NodeStatus, TaskStatus
 from ...services.reader_report_pipeline import ReaderReportPipelineError
-from ...services.report_context import source_fingerprint
+from ...services.report_generation_failure import (
+    GenerationFailure,
+    boundary_failure_code,
+    ensure_failure,
+    failure_data_payload,
+    recovery_manifest_fingerprint,
+)
 from ...services.report_recovery_service import (
     RecoveryWindowHalt,
     ReportRecoveryError,
@@ -121,14 +127,28 @@ def _open_report_recovery(
                 return None
             plan_row = PlanRepository(session).get_latest_row(task_id)
             plan_version = int(plan_row.version) if plan_row is not None else 1
-            manifest_fingerprint = source_fingerprint(
-                {"failure": type(exc).__name__, "task_id": task_id}
+            failure = _recovery_failure(exc)
+            manifest_fingerprint = recovery_manifest_fingerprint(
+                task_id=task_id,
+                plan_version=plan_version,
+                stage_name=failure.stage_name,
+                section_key=failure.section_key,
+                input_fingerprint=getattr(exc, "stage_input_fingerprint", None) or "",
+                issue_fingerprint=failure.issue_fingerprint,
+                strategy=failure.retry_action,
+                request_state=failure.request_state,
             )
             interrupt_id = ReportRecoveryService(session).open_or_replace_wait(
                 task_id,
                 plan_version=plan_version,
                 manifest_fingerprint=manifest_fingerprint,
-                failure_code=_recovery_failure_code(exc),
+                failure_code=boundary_failure_code(failure),
+                failure_data=failure_data_payload(
+                    failure,
+                    stage_id=getattr(exc, "stage_id", None),
+                    provider_meta=getattr(exc, "provider_meta", None),
+                ),
+                stage_id=getattr(exc, "stage_id", None),
             )
             return interrupt_id, plan_version, manifest_fingerprint
     except ReportRecoveryError:
@@ -140,22 +160,11 @@ def _halt_for_window(ctx: object, window: str) -> None:
         raise RecoveryWindowHalt(window)
 
 
+def _recovery_failure(exc: ReaderReportPipelineError) -> GenerationFailure:
+    """Project the stored object. The exception text is not a classifier."""
+    return ensure_failure(exc, stage_name="report_writer")
+
+
 def _recovery_failure_code(exc: ReaderReportPipelineError) -> str:
     """A preflight or contract failure is not an unknown paid charge."""
-    from ...services.report_chapter_support import UNWRITABLE_RECOVERY_CODES
-
-    explicit = getattr(exc, "failure_code", None)
-    if explicit in UNWRITABLE_RECOVERY_CODES:
-        return UNWRITABLE_RECOVERY_CODES[explicit]
-    if isinstance(explicit, str) and explicit:
-        return explicit
-    text = str(exc)
-    if text in UNWRITABLE_RECOVERY_CODES:
-        return UNWRITABLE_RECOVERY_CODES[text]
-    if text in {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"}:
-        return "MODEL_OUTCOME_UNKNOWN"
-    if text in {"MODEL_RETRYABLE_FAILURE", "MODEL_OUTPUT_CONTRACT_INVALID"}:
-        return text
-    if "preflight" in text:
-        return "SUPPORT_PLAN_INVALID"
-    return "GENERATION_INTERNAL_ERROR"
+    return boundary_failure_code(_recovery_failure(exc))

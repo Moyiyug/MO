@@ -31,6 +31,45 @@ TransportObserver = Callable[[str, int], None]
 _transport_observer: ContextVar[TransportObserver | None] = ContextVar(
     "mo_transport_observer", default=None
 )
+_SAFE_FINISH_REASONS = {"stop", "length", "max_tokens", "content_filter", "tool_calls", "function_call"}
+_provider_response_meta: ContextVar[dict[str, object] | None] = ContextVar(
+    "mo_provider_response_meta", default=None
+)
+
+
+def note_provider_response(
+    *,
+    response_arrived: bool | None,
+    finish_reason: object = None,
+    token_usage: dict[str, int] | None = None,
+) -> None:
+    """Remember safe response metadata for the current task. The body is not kept."""
+    finish = finish_reason if isinstance(finish_reason, str) and finish_reason in _SAFE_FINISH_REASONS else None
+    _provider_response_meta.set(
+        {
+            "response_arrived": response_arrived,
+            "finish_reason": finish,
+            "token_usage": dict(token_usage) if token_usage else None,
+        }
+    )
+
+
+def current_provider_meta() -> dict[str, object] | None:
+    value = _provider_response_meta.get()
+    return None if value is None else dict(value)
+
+
+def _safe_token_usage(response: Any) -> dict[str, int] | None:
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+    if usage is None:
+        return None
+    cleaned: dict[str, int] = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        raw = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            continue
+        cleaned[key] = raw
+    return cleaned or None
 
 
 def push_transport_observer(observer: TransportObserver) -> object:
@@ -226,10 +265,18 @@ class ModelGateway:
 
     @staticmethod
     def _transport_state_for_kind(kind: ModelCallFailureKind, retryable: bool) -> str:
-        if kind is ModelCallFailureKind.TIMEOUT:
+        # retryable alone is not proof the request never left.
+        del retryable
+        if kind is ModelCallFailureKind.TIMEOUT or kind is ModelCallFailureKind.CONNECTION:
             return "unknown"
-        if retryable:
-            return "not_sent"
+        if kind in {
+            ModelCallFailureKind.REQUEST,
+            ModelCallFailureKind.PROVIDER,
+            ModelCallFailureKind.RATE_LIMIT,
+            ModelCallFailureKind.OUTPUT_LIMIT,
+            ModelCallFailureKind.EMPTY_RESPONSE,
+        }:
+            return "response_recorded"
         return "unknown"
 
     def select(
@@ -373,11 +420,13 @@ class ModelGateway:
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
             self._note_transport("start", attempt + 1)
+            _provider_response_meta.set(None)
             try:
                 response = await self._complete_provider_call(
                     litellm, kwargs, call_timeout
                 )
             except asyncio.CancelledError:
+                note_provider_response(response_arrived=None)
                 self._note_transport("unknown", attempt + 1)
                 raise
             except ModelCallError as exc:
@@ -387,6 +436,10 @@ class ModelGateway:
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                if last_failure_kind is ModelCallFailureKind.TIMEOUT:
+                    note_provider_response(response_arrived=False)
+                elif current_provider_meta() is None:
+                    note_provider_response(response_arrived=None)
                 self._note_transport(
                     self._transport_state_for_kind(last_failure_kind, retryable),
                     attempt + 1,
@@ -766,6 +819,12 @@ class ModelGateway:
                 code="MODEL_RESPONSE_INVALID",
             ) from None
         truncated = finish_reason in {"length", "max_tokens"}
+        usage = _safe_token_usage(response)
+        note_provider_response(
+            response_arrived=True,
+            finish_reason=finish_reason,
+            token_usage=usage,
+        )
         if json_mode and truncated:
             raise ModelCallError(
                 "model response was truncated",
