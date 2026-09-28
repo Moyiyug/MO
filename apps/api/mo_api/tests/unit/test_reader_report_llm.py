@@ -767,6 +767,41 @@ async def test_section_writer_stops_after_one_empty_response_retry(
 
 
 @pytest.mark.asyncio
+async def test_empty_length_and_schema_share_one_local_repair(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    """One section issue gets the initial call plus one repair, not three."""
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            raise ModelCallError(
+                "sanitized empty response",
+                kind=ModelCallFailureKind.EMPTY_RESPONSE,
+            )
+        if index == 1:
+            raise ModelCallError(
+                "sanitized output limit",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+            )
+        if index == 2:
+            return "{}"
+        return _draft("conclusion").model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert len(gateway.calls) == 2
+    failure = result.failures["conclusion"]
+    assert failure.local_repair_used is True
+    assert failure.request_state != "unknown"
+
+
+@pytest.mark.asyncio
 async def test_section_writer_retries_one_safe_schema_contract_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
@@ -1224,7 +1259,7 @@ async def test_section_anchor_repair_cannot_replace_an_existing_location(
 
 
 @pytest.mark.asyncio
-async def test_empty_anchor_repair_triggers_one_bounded_section_rewrite(
+async def test_empty_anchor_repair_does_not_send_a_second_rewrite(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
     packets: dict[str, SectionEvidencePacket],
@@ -1246,13 +1281,16 @@ async def test_empty_anchor_repair_triggers_one_bounded_section_rewrite(
         prompt_loader=prompt_loader,
     ).write_all(outline, {"conclusion": packets["conclusion"]})
 
-    assert list(result.completed) == ["conclusion"]
-    assert len(gateway.calls) == 3
-    rewrite_system = gateway.calls[2]["messages"][0]["content"]
-    rewrite_payload = gateway.calls[2]["messages"][1]["content"]
-    assert "reader-report section author" in rewrite_system.casefold()
-    assert "anchor_repair_unavailable" in rewrite_payload
-    assert invalid.title in rewrite_payload
+    assert "conclusion" in result.failed
+    assert len(gateway.calls) == 2
+    failure = result.failures["conclusion"]
+    assert failure.local_repair_used is True
+    assert all(
+        "anchor_repair_unavailable" not in call["messages"][1]["content"]
+        for call in gateway.calls
+    )
+    assert "frozen" in gateway.calls[1]["messages"][0]["content"].casefold()
+    assert invalid.title in gateway.calls[1]["messages"][1]["content"]
 
 
 @pytest.fixture

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 import json
 import re
@@ -65,6 +66,7 @@ from .reader_report_validation import (
 )
 from .report_generation_failure import (
     GenerationFailure,
+    failure_for_budget,
     failure_for_configuration,
     failure_for_model_kind,
     failure_for_output,
@@ -940,7 +942,16 @@ class _ReaderReportStageClient:
                     )
                 )
                 raise stage_error from None
-            except Exception:
+            except Exception as exc:
+                if type(exc).__name__ == "ReportBudgetExceeded":
+                    stage_error = ReaderReportStageError("report budget exhausted")
+                    stage_error.attach(
+                        failure_for_budget(
+                            stage_name=stage_name,
+                            section_key=section_key,
+                        )
+                    )
+                    raise stage_error from exc
                 stage_error = ReaderReportStageError(
                     "Reader-report model call failed; retry the stage or check model "
                     "availability."
@@ -1131,13 +1142,50 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     else None
                 )
 
+                repair_budget = {"used": False}
+
+                def repair_blocked() -> bool:
+                    from .report_budget import section_repair_already_used
+
+                    return repair_budget["used"] or section_repair_already_used(key)
+
+                def take_repair() -> bool:
+                    if repair_blocked():
+                        return False
+                    repair_budget["used"] = True
+                    return True
+
+                def repair_context(armed: bool):
+                    if not armed:
+                        return nullcontext()
+                    from .report_budget import (
+                        SECTION_LOCAL_REPAIR,
+                        repair_mark,
+                        section_local_repair_fingerprint,
+                    )
+
+                    return repair_mark(
+                        section_local_repair_fingerprint(key),
+                        SECTION_LOCAL_REPAIR,
+                    )
+
+                def binding_blocked(message: str) -> ReaderReportStageError:
+                    blocked = ReaderReportStageError(message)
+                    blocked.attach(
+                        failure_for_output(
+                            stage_name="section_write",
+                            section_key=key,
+                            issue_codes=("BINDING_INVALID",),
+                            local_repair_used=True,
+                        )
+                    )
+                    return blocked
+
                 async def complete_section(
                     contract_retry_feedback: dict[str, object] | None = None,
                 ) -> NarrativeSectionDraft:
                     schema_retry_feedback: list[dict[str, object]] = []
-                    schema_retry_used = False
-                    output_limit_retry_used = False
-                    empty_response_retry_used = False
+                    armed = False
                     effective_contract_feedback = contract_retry_feedback
                     while True:
                         _reject_unwritable_v2_packet(packet)
@@ -1155,22 +1203,26 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             prompt_name="section",
                         )
                         try:
-                            generated = await self._complete_structured(
-                                request,
-                                NarrativeSectionGeneration,
-                                profile=profile,
-                                empty_response_max_attempts=1,
-                                stage_name="section_write",
-                                section_key=key,
-                            )
+                            with repair_context(armed):
+                                generated = await self._complete_structured(
+                                    request,
+                                    NarrativeSectionGeneration,
+                                    profile=profile,
+                                    empty_response_max_attempts=1,
+                                    stage_name="section_write",
+                                    section_key=key,
+                                )
                             return _materialize_section_generation(generated)
                         except ReaderReportStageError as exc:
+                            if armed or repair_blocked():
+                                _mark_local_repair(exc)
+                                raise
+                            kind = exc.model_failure_kind
                             if (
-                                not empty_response_retry_used
-                                and exc.model_failure_kind
-                                is ModelCallFailureKind.EMPTY_RESPONSE
+                                kind is ModelCallFailureKind.EMPTY_RESPONSE
+                                and take_repair()
                             ):
-                                empty_response_retry_used = True
+                                armed = True
                                 effective_contract_feedback = dict(
                                     contract_retry_feedback or {}
                                 )
@@ -1189,11 +1241,10 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 schema_retry_feedback = []
                                 continue
                             if (
-                                not output_limit_retry_used
-                                and exc.model_failure_kind
-                                is ModelCallFailureKind.OUTPUT_LIMIT
+                                kind is ModelCallFailureKind.OUTPUT_LIMIT
+                                and take_repair()
                             ):
-                                output_limit_retry_used = True
+                                armed = True
                                 effective_contract_feedback = dict(
                                     contract_retry_feedback or {}
                                 )
@@ -1213,15 +1264,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 schema_retry_feedback = []
                                 continue
                             safe_feedback = _safe_structured_retry_feedback(exc)
-                            if not schema_retry_used and safe_feedback:
-                                schema_retry_used = True
+                            if safe_feedback and take_repair():
+                                armed = True
                                 schema_retry_feedback = safe_feedback
                                 continue
-                            if (
-                                empty_response_retry_used
-                                or output_limit_retry_used
-                                or schema_retry_used
-                            ):
+                            if repair_budget["used"]:
                                 _mark_local_repair(exc)
                             raise
 
@@ -1240,6 +1287,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             draft,
                             code=failure_code,
                         )
+                        if not take_repair():
+                            raise binding_blocked(safe_message)
                         if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
                             _reject_unwritable_v2_packet(packet)
                             repair_request = self._build_request(
@@ -1250,35 +1299,39 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 ),
                                 prompt_name="section_anchor_repair",
                             )
-                            repair = await self._complete_structured(
-                                repair_request,
-                                NarrativeAnchorRepair,
-                                profile=profile,
-                                stage_name="section_write",
-                                section_key=key,
-                            )
-                            if repair.claim_anchors:
-                                draft = _apply_anchor_repair(draft, repair)
-                            else:
-                                rewrite_feedback = dict(contract_retry_feedback)
-                                rewrite_feedback.update(
-                                    {
-                                        "anchor_repair_unavailable": True,
-                                        "repair_instruction": (
-                                            "Rewrite only unsupported sentences at the "
-                                            "missing typed locations so each derives from "
-                                            "a supplied claim relationship; preserve all "
-                                            "other prose and the evidence boundary."
-                                        ),
-                                    }
+                            with repair_context(True):
+                                repair = await self._complete_structured(
+                                    repair_request,
+                                    NarrativeAnchorRepair,
+                                    profile=profile,
+                                    stage_name="section_write",
+                                    section_key=key,
                                 )
-                                draft = await complete_section(
-                                    rewrite_feedback
+                            if repair.claim_anchors:
+                                try:
+                                    draft = _apply_anchor_repair(draft, repair)
+                                except ReaderReportStageError as repair_exc:
+                                    _mark_local_repair(repair_exc)
+                                    if repair_exc.failure is None:
+                                        repair_exc.attach(
+                                            failure_for_output(
+                                                stage_name="section_write",
+                                                section_key=key,
+                                                issue_codes=("BINDING_INVALID",),
+                                                local_repair_used=True,
+                                            )
+                                        )
+                                    raise
+                            else:
+                                raise binding_blocked(
+                                    "Section anchor repair did not cover exactly "
+                                    "the missing typed locations."
                                 )
                         else:
-                            draft = await complete_section(
-                                contract_retry_feedback
-                            )
+                            with repair_context(True):
+                                draft = await complete_section(
+                                    contract_retry_feedback
+                                )
                         try:
                             draft = bind_narrative_draft_fingerprints(draft)
                         except ValueError as retry_exc:

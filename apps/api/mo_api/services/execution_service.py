@@ -189,7 +189,16 @@ class ExecutionService:
     def _require_start_intent(self, session, task_id: str, pending, start_request) -> None:
         from ..services.report_context import source_fingerprint
         from ..storage.repositories import PlanRepository
+        from .report_budget import (
+            INITIAL_MAX_LOGICAL_CALLS,
+            INITIAL_MAX_TRANSPORT_ATTEMPTS,
+            INITIAL_MAX_WALL_SECONDS,
+            activate_grant_in_session,
+            grant_id_for_interrupt,
+            persist_grant_in_session,
+        )
 
+        now = datetime.now(timezone.utc)
         if pending is not None and pending.kind in {
             InterruptKind.REPLAN,
             InterruptKind.REPORT_RECOVERY,
@@ -211,6 +220,25 @@ class ExecutionService:
                 or boundary.input_fingerprint != start_request.expected_input_fingerprint
             ):
                 raise ExecutionConflictError("execute fingerprint does not match the approval")
+            budget_id = None
+            if pending.kind is InterruptKind.REPORT_RECOVERY:
+                budget_id = grant_id_for_interrupt(session, pending.id)
+            else:
+                budget_id = persist_grant_in_session(
+                    session,
+                    task_id=task_id,
+                    plan_version=boundary.plan_version,
+                    research_fingerprint=boundary.input_fingerprint,
+                    interrupt_id=pending.id,
+                    source_request_id=f"{pending.id}:replan",
+                    mode="replan",
+                    max_logical_calls=INITIAL_MAX_LOGICAL_CALLS,
+                    max_transport_attempts=INITIAL_MAX_TRANSPORT_ATTEMPTS,
+                    max_wall_seconds=INITIAL_MAX_WALL_SECONDS,
+                    acknowledge_unknown=False,
+                )
+            if budget_id is not None:
+                activate_grant_in_session(session, budget_id, now)
             try:
                 record_start_intent(
                     session,
@@ -219,6 +247,7 @@ class ExecutionService:
                     interrupt_id=pending.id,
                     input_fingerprint=boundary.input_fingerprint,
                     idempotency_key=start_request.idempotency_key,
+                    approved_budget_id=budget_id,
                 )
             except StartIntentConflict as exc:
                 raise ExecutionConflictError(str(exc)) from exc
@@ -233,6 +262,20 @@ class ExecutionService:
             if start_request is not None and start_request.idempotency_key
             else f"{task_id}:initial:{version}"
         )
+        budget_id = persist_grant_in_session(
+            session,
+            task_id=task_id,
+            plan_version=version,
+            research_fingerprint=fingerprint,
+            interrupt_id=None,
+            source_request_id=f"{task_id}:initial-plan:{version}",
+            mode="initial",
+            max_logical_calls=INITIAL_MAX_LOGICAL_CALLS,
+            max_transport_attempts=INITIAL_MAX_TRANSPORT_ATTEMPTS,
+            max_wall_seconds=INITIAL_MAX_WALL_SECONDS,
+            acknowledge_unknown=False,
+        )
+        activate_grant_in_session(session, budget_id, now)
         try:
             record_start_intent(
                 session,
@@ -241,6 +284,7 @@ class ExecutionService:
                 interrupt_id=None,
                 input_fingerprint=fingerprint,
                 idempotency_key=key,
+                approved_budget_id=budget_id,
             )
         except StartIntentConflict as exc:
             raise ExecutionConflictError(str(exc)) from exc

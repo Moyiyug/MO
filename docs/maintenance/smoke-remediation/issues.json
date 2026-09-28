@@ -321,7 +321,7 @@
       "fixture_case_ids": [],
       "test_node_ids": [],
       "owner_task": "S6",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S5 attaches the durable report grant so a new operation key does not zero the approved counters. Status stays open until a later slice proves research-fingerprint restart reuse. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-007",
@@ -341,7 +341,7 @@
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
       ],
       "owner_task": "S4、S5",
-      "last_verification_ref": "S4 keeps the same failure object for recovery decisions, including unknown-charge acknowledgement on both paid actions; status stays open until S5 attaches the durable grant. The 2026-09-27 task is not recovered."
+      "last_verification_ref": "S5 attaches the durable grant for the approved retry. Unknown-charge acknowledgement is still required. The deadline is read from SQLite after a new process. Status stays open until a later slice proves research-fingerprint restart reuse. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-008",

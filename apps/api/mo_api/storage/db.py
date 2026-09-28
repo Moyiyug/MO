@@ -334,6 +334,33 @@ def upgrade_sqlite_failure_data_columns(engine: Engine) -> None:
                 )
 
 
+def upgrade_sqlite_report_budget_columns(engine: Engine) -> None:
+    """Add grant links without rewriting existing reservation or ledger rows."""
+    if engine.dialect.name != "sqlite":
+        return
+    additions = {
+        "report_call_reservations": {"grant_id": "TEXT"},
+        "report_transport_ledger": {"grant_id": "TEXT", "stage_key": "TEXT"},
+    }
+    with engine.begin() as connection:
+        for table, columns in additions.items():
+            exists = connection.exec_driver_sql(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).first()
+            if exists is None:
+                continue
+            present = {
+                row[1]
+                for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")
+            }
+            for name, column_type in columns.items():
+                if name not in present:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {column_type}"
+                    )
+
+
 def init_db() -> None:
     """创建所有表（幂等）。"""
     engine = get_engine()
@@ -344,6 +371,7 @@ def init_db() -> None:
     upgrade_sqlite_report_operation_contract(engine)
     upgrade_sqlite_stage_validation_status(engine)
     upgrade_sqlite_failure_data_columns(engine)
+    upgrade_sqlite_report_budget_columns(engine)
 
 
 def get_session() -> Iterator[Session]:

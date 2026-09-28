@@ -28,8 +28,15 @@ from .vendor import build_completion_kwargs
 logger = logging.getLogger("mo_api.model_gateway")
 
 TransportObserver = Callable[[str, int], None]
+TransportGuard = Callable[[int], None]
 _transport_observer: ContextVar[TransportObserver | None] = ContextVar(
     "mo_transport_observer", default=None
+)
+_transport_guard: ContextVar[TransportGuard | None] = ContextVar(
+    "mo_transport_guard", default=None
+)
+_timeout_cap: ContextVar[float | None] = ContextVar(
+    "mo_report_timeout_cap", default=None
 )
 _SAFE_FINISH_REASONS = {"stop", "length", "max_tokens", "content_filter", "tool_calls", "function_call"}
 _provider_response_meta: ContextVar[dict[str, object] | None] = ContextVar(
@@ -79,6 +86,35 @@ def push_transport_observer(observer: TransportObserver) -> object:
 
 def reset_transport_observer(token: object) -> None:
     _transport_observer.reset(token)  # type: ignore[arg-type]
+
+
+def push_transport_guard(guard: TransportGuard | None) -> object:
+    """Install one pre-send guard. An observer must not skip it."""
+    return _transport_guard.set(guard)
+
+
+def reset_transport_guard(token: object) -> None:
+    _transport_guard.reset(token)  # type: ignore[arg-type]
+
+
+def push_report_timeout_cap(seconds: float | None) -> object:
+    return _timeout_cap.set(seconds)
+
+
+def reset_report_timeout_cap(token: object) -> None:
+    _timeout_cap.reset(token)  # type: ignore[arg-type]
+
+
+def set_report_timeout_cap(seconds: float | None) -> None:
+    """Cap the next provider timeout at the grant's remaining wall time."""
+    _timeout_cap.set(seconds)
+
+
+def _bounded_timeout(call_timeout: float) -> float:
+    cap = _timeout_cap.get()
+    if cap is None:
+        return float(call_timeout)
+    return min(float(call_timeout), max(0.0, float(cap)))
 
 
 class ModelCallFailureKind(StrEnum):
@@ -246,16 +282,17 @@ class ModelGateway:
         self.max_retries = settings.model_call_max_retries
 
     def _note_transport(self, phase: str, attempt: int) -> None:
-        """Tell the active operation ledger about one provider attempt."""
+        """Run every send guard, then record the attempt. A refusal is not sent."""
+        if phase == "start":
+            guard = getattr(self, "before_transport", None)
+            if callable(guard):
+                guard(attempt)
+            extra = _transport_guard.get()
+            if extra is not None:
+                extra(attempt)
         observer = _transport_observer.get()
         if observer is not None:
             observer(phase, attempt)
-            return
-        if phase != "start":
-            return
-        guard = getattr(self, "before_transport", None)
-        if guard is not None:
-            guard(attempt)
 
     @staticmethod
     def _transport_state_for_model_error(exc: ModelCallError) -> str:
@@ -420,10 +457,12 @@ class ModelGateway:
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
             self._note_transport("start", attempt + 1)
+            effective_timeout = _bounded_timeout(call_timeout)
+            kwargs["timeout"] = effective_timeout
             _provider_response_meta.set(None)
             try:
                 response = await self._complete_provider_call(
-                    litellm, kwargs, call_timeout
+                    litellm, kwargs, effective_timeout
                 )
             except asyncio.CancelledError:
                 note_provider_response(response_arrived=None)
@@ -503,13 +542,14 @@ class ModelGateway:
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
             self._note_transport("start", attempt + 1)
+            effective_timeout = _bounded_timeout(call_timeout)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
                     "messages": messages,
                     "api_key": api_key,
                     "max_tokens": max_tokens,
-                    "timeout": call_timeout,
+                    "timeout": effective_timeout,
                     "num_retries": 0,
                 }
                 if base_url:
@@ -529,7 +569,7 @@ class ModelGateway:
                     kwargs["response_format"] = {"type": "json_object"}
 
                 response = await self._complete_provider_call(
-                    litellm, kwargs, call_timeout
+                    litellm, kwargs, effective_timeout
                 )
                 text = self._normalize_text_response(response, json_mode=json_mode)
             except asyncio.CancelledError:
@@ -726,13 +766,14 @@ class ModelGateway:
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
             self._note_transport("start", attempt + 1)
+            effective_timeout = _bounded_timeout(call_timeout)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
                     "messages": messages,
                     "api_key": api_key,
                     "max_tokens": max_tokens,
-                    "timeout": call_timeout,
+                    "timeout": effective_timeout,
                     "num_retries": 0,
                     "tools": provider_tools,
                     "tool_choice": "auto",
@@ -744,7 +785,7 @@ class ModelGateway:
                 if profile.reasoning_effort is not None:
                     kwargs["reasoning_effort"] = profile.reasoning_effort
                 response = await self._complete_provider_call(
-                    litellm, kwargs, call_timeout
+                    litellm, kwargs, effective_timeout
                 )
                 turn = self._normalize_tool_response(response)
             except asyncio.CancelledError:

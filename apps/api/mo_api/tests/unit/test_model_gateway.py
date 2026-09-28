@@ -447,6 +447,97 @@ async def test_complete_wraps_call_errors(
 
 
 @pytest.mark.asyncio
+async def test_transport_observer_does_not_skip_the_send_guard(
+    monkeypatch,
+) -> None:
+    """A ledger observer records the attempt and still runs every send guard."""
+    from mo_api.adapters.model_gateway.gateway import (
+        push_transport_observer,
+        reset_transport_observer,
+    )
+
+    profile = _guard_profile()
+    calls = {"n": 0}
+
+    async def ok(**_kwargs):
+        calls["n"] += 1
+        return _guard_response("ok")
+
+    gateway = _guard_gateway(monkeypatch, ok)
+    order: list[str] = []
+    gateway.before_transport = lambda _attempt: order.append("guard")
+
+    def observe(phase: str, _attempt: int) -> None:
+        if phase == "start":
+            order.append("observer")
+
+    token = push_transport_observer(observe)
+    try:
+        text = await gateway.complete(profile, [{"role": "user", "content": "hi"}])
+    finally:
+        reset_transport_observer(token)
+    assert text == "ok"
+    assert order == ["guard", "observer"]
+    assert calls["n"] == 1
+
+    calls["n"] = 0
+    gateway.before_transport = lambda _attempt: (_ for _ in ()).throw(RuntimeError("refused"))
+    token = push_transport_observer(lambda _phase, _attempt: None)
+    try:
+        with pytest.raises(RuntimeError, match="refused"):
+            await gateway.complete(profile, [{"role": "user", "content": "hi"}])
+    finally:
+        reset_transport_observer(token)
+    assert calls["n"] == 0
+
+
+def _guard_profile():
+    from mo_api.models.model import ModelCapability, ModelProfile
+
+    return ModelProfile(
+        id="fast-profile",
+        provider="fake",
+        model_name="offline",
+        api_key_env="IGNORED_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=True),
+    )
+
+
+class _GuardStore:
+    def __init__(self, profile) -> None:
+        self._profile = profile
+
+    def resolve_api_key(self, profile) -> str:
+        return "test-key"
+
+    def resolve_base_url(self, profile):
+        return None
+
+    def profile_for_role(self, role):
+        return self._profile
+
+    def by_id(self, profile_id: str):
+        return self._profile
+
+
+def _guard_response(content: str):
+    message = type("M", (), {"content": content})()
+    choice = type("C", (), {"message": message, "finish_reason": "stop"})()
+    return type("R", (), {"choices": [choice]})()
+
+
+def _guard_gateway(monkeypatch, responder):
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        lambda self: type("L", (), {"acompletion": staticmethod(responder)})(),
+    )
+    gateway = ModelGateway(_GuardStore(_guard_profile()))
+    gateway.max_retries = 0
+    return gateway
+
+
+@pytest.mark.asyncio
 async def test_complete_uses_async_provider_call_and_preserves_content(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:

@@ -545,6 +545,133 @@ def test_explicit_pre_send_codes_are_not_unknown_charges() -> None:
             assert failure.request_state == "response_recorded"
 
 
+def test_grant_counters_survive_a_new_operation_and_a_new_process(tmp_path) -> None:
+    """The approved grant is the counter. A new operation key does not zero it."""
+    from datetime import datetime, timedelta, timezone
+
+    from mo_api.services.report_budget import (
+        ReportBudgetExceeded,
+        activate_grant,
+        count_charged_logical_calls,
+        count_charged_transports,
+        persist_grant,
+        record_transport_outcome,
+        reserve_transport,
+    )
+    from sqlmodel import SQLModel
+
+    path = tmp_path / "grant.sqlite"
+    engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
+    SQLModel.metadata.create_all(engine)
+    now = datetime.now(timezone.utc)
+    fields = dict(
+        task_id="task-grant",
+        plan_version=2,
+        interrupt_id="interrupt-1",
+        mode="recovery",
+        max_logical_calls=1,
+        max_transport_attempts=1,
+        max_wall_seconds=60,
+        acknowledge_unknown=True,
+    )
+    grant_id = persist_grant(
+        engine,
+        research_fingerprint="manifest-1",
+        source_request_id="approval-1",
+        **fields,
+    )
+    again = persist_grant(
+        engine,
+        research_fingerprint="manifest-changed",
+        source_request_id="approval-1",
+        **{**fields, "max_logical_calls": 9, "max_transport_attempts": 9},
+    )
+    assert again == grant_id
+    with engine.connect() as connection:
+        row = connection.exec_driver_sql(
+            "SELECT research_fingerprint, max_logical_calls, activated_at FROM report_budget_grants WHERE id = ?",
+            (grant_id,),
+        ).one()
+    assert row[0] == "manifest-1"
+    assert int(row[1]) == 1
+    assert row[2] is None
+    activate_grant(engine, grant_id, now)
+    first = reserve_transport(
+        engine, grant_id, "logical-1", "transport-1", now, operation_key="operation-a"
+    )
+    assert first
+    record_transport_outcome(engine, grant_id, "transport-1", "unknown", now)
+    record_transport_outcome(engine, grant_id, "transport-1", "not_sent", now)
+    assert count_charged_transports(engine, grant_id) == 1
+    with pytest.raises(ReportBudgetExceeded):
+        reserve_transport(
+            engine, grant_id, "logical-2", "transport-2", now, operation_key="operation-b"
+        )
+    reopened = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "UPDATE report_budget_grants SET deadline_at = ? WHERE id = ?",
+            ((now - timedelta(seconds=5)).isoformat(), grant_id),
+        )
+    with pytest.raises(ReportBudgetExceeded):
+        reserve_transport(
+            reopened,
+            grant_id,
+            "logical-3",
+            "transport-3",
+            datetime.now(timezone.utc),
+            operation_key="operation-c",
+        )
+    assert count_charged_logical_calls(reopened, grant_id) == 1
+    fresh = persist_grant(
+        engine,
+        research_fingerprint="manifest-2",
+        source_request_id="approval-2",
+        **{**fields, "max_logical_calls": 1, "max_transport_attempts": 1},
+    )
+    assert fresh != grant_id
+
+
+def test_returned_not_sent_reservation_is_idempotent(tmp_path) -> None:
+    from datetime import datetime, timezone
+
+    from mo_api.services.report_budget import (
+        activate_grant,
+        count_charged_transports,
+        persist_grant,
+        record_transport_outcome,
+        reserve_transport,
+    )
+    from sqlmodel import SQLModel
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'return.sqlite'}",
+        connect_args={"check_same_thread": False},
+    )
+    SQLModel.metadata.create_all(engine)
+    now = datetime.now(timezone.utc)
+    grant_id = persist_grant(
+        engine,
+        task_id="task-return",
+        plan_version=1,
+        research_fingerprint="manifest",
+        interrupt_id=None,
+        source_request_id="approval-return",
+        mode="initial",
+        max_logical_calls=1,
+        max_transport_attempts=1,
+        max_wall_seconds=30,
+        acknowledge_unknown=False,
+    )
+    activate_grant(engine, grant_id, now)
+    reserve_transport(engine, grant_id, "logical-1", "transport-1", now, operation_key="op")
+    record_transport_outcome(engine, grant_id, "transport-1", "not_sent", now)
+    record_transport_outcome(engine, grant_id, "transport-1", "not_sent", now)
+    assert count_charged_transports(engine, grant_id) == 0
+    reserve_transport(engine, grant_id, "logical-2", "transport-2", now, operation_key="op-2")
+    assert count_charged_transports(engine, grant_id) == 1
+
+
 def test_received_http_error_has_one_request_state() -> None:
     from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
     from mo_api.services.report_generation_failure import (

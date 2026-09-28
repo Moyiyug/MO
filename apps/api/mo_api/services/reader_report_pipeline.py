@@ -1999,9 +1999,14 @@ class ReaderReadyReportPipeline:
         return failure
 
     async def generate(self, task_id: str) -> ReportSnapshot:
-        from .report_budget import operation_transport_scope
+        from .report_budget import lookup_active_grant_id, operation_transport_scope
 
-        with operation_transport_scope(self.session.get_bind(), self.operation_key):
+        grant_id = lookup_active_grant_id(self.session.get_bind(), task_id)
+        with operation_transport_scope(
+            self.session.get_bind(),
+            self.operation_key,
+            grant_id=grant_id,
+        ):
             return await self._generate_for_operation(task_id)
 
     async def _generate_for_operation(self, task_id: str) -> ReportSnapshot:

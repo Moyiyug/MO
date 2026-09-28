@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-29 S5 持久报告预算
+
+- 已批准的报告发送额度写入 `report_budget_grants`。同一 `source_request_id` 继续原来的额度，清单指纹变化不会再发一份满额。新的显式批准可以再增加一份有界 grant。批准只落库，不启动墙钟，也不发模型。显式 execute 才激活绝对 deadline。重启后的发送从 SQLite 读取这个截止时间。
+- 发送前 `reserve_transport` 占位。拒绝记 `not_sent` 和 `BUDGET_EXHAUSTED`，不是 `MODEL_OUTCOME_UNKNOWN`。零预算不发送。未知结果不释放名额；已证实的 `not_sent` 返还且幂等。网关先执行 guard 再占 grant，observer 不能跳过 guard。非报告调用不经过这份 grant。
+- 空响应、输出上限、schema 和 anchor repair 共用一次本地修复，并写入传输账本。anchor 没有补上位置时不再另发 rewrite。新的 operation key 不会把同一 grant 的计数清零。未知费用确认仍然必须由后端检查。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`，也没有补造 2026-09-27 已丢失的响应。RPT-006 和 RPT-007 仍是 open。研究指纹的重启复用留给后续切片。
+- 三态离线门禁各是退出码 0：收集 1796，通过 1795，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。JUnit 的 skipped=1 是这条 xfail。
+
 ## 2026-09-29 S4 安全失败诊断
 
 - 同一次失败用同一个 `GenerationFailure` 从模型调用传到阶段行、`report_call_reservations`、传输账本和恢复边界。`failure_data` 是可空 JSON，只保存安全字段和响应是否到达、`finish_reason`、token 用量。不保存原始正文，也不补造 2026-09-27 已丢失的响应。

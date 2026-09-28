@@ -6,11 +6,17 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, select
+
+INITIAL_MAX_LOGICAL_CALLS = 128
+INITIAL_MAX_TRANSPORT_ATTEMPTS = 1024
+INITIAL_MAX_WALL_SECONDS = 7 * 24 * 3600
+SECTION_LOCAL_REPAIR = "section-local-repair"
 
 
 def try_reserve(
@@ -97,25 +103,13 @@ def record_transport_attempt(
     request_state: str,
     issue_fingerprint: str | None = None,
     repair_strategy: str | None = None,
+    grant_id: str | None = None,
+    stage_key: str | None = None,
 ) -> bool:
     """Insert one transport row. A repeated attempt id does not add another charge."""
+    ensure_budget_schema(engine)
     with engine.begin() as connection:
-        connection.exec_driver_sql(
-            """
-            CREATE TABLE IF NOT EXISTS report_transport_ledger (
-                ledger_id TEXT NOT NULL PRIMARY KEY,
-                operation_key TEXT NOT NULL,
-                logical_call_id TEXT NOT NULL,
-                transport_attempt_id TEXT NOT NULL,
-                parent_call_id TEXT,
-                request_state TEXT NOT NULL,
-                issue_fingerprint TEXT,
-                repair_strategy TEXT,
-                created_at TEXT NOT NULL,
-                UNIQUE (operation_key, transport_attempt_id)
-            )
-            """
-        )
+        _ensure_transport_ledger(connection)
         existing = connection.exec_driver_sql(
             """
             SELECT 1 FROM report_transport_ledger
@@ -129,8 +123,9 @@ def record_transport_attempt(
             """
             INSERT INTO report_transport_ledger (
                 ledger_id, operation_key, logical_call_id, transport_attempt_id,
-                parent_call_id, request_state, issue_fingerprint, repair_strategy, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                parent_call_id, request_state, issue_fingerprint, repair_strategy,
+                created_at, grant_id, stage_key
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 uuid4().hex,
@@ -142,6 +137,8 @@ def record_transport_attempt(
                 issue_fingerprint,
                 repair_strategy,
                 datetime.now(timezone.utc).isoformat(),
+                grant_id,
+                stage_key,
             ),
         )
     return True
@@ -194,16 +191,27 @@ def issue_already_repaired(
     operation_key: str,
     issue_fingerprint: str,
     repair_strategy: str,
+    grant_id: str | None = None,
 ) -> bool:
     try:
         with engine.connect() as connection:
-            row = connection.exec_driver_sql(
-                """
-                SELECT 1 FROM report_transport_ledger
-                WHERE operation_key = ? AND issue_fingerprint = ? AND repair_strategy = ?
-                """,
-                (operation_key, issue_fingerprint, repair_strategy),
-            ).first()
+            if grant_id:
+                row = connection.exec_driver_sql(
+                    """
+                    SELECT 1 FROM report_transport_ledger
+                    WHERE grant_id = ? AND issue_fingerprint = ? AND repair_strategy = ?
+                        AND request_state != 'not_sent'
+                    """,
+                    (grant_id, issue_fingerprint, repair_strategy),
+                ).first()
+            else:
+                row = connection.exec_driver_sql(
+                    """
+                    SELECT 1 FROM report_transport_ledger
+                    WHERE operation_key = ? AND issue_fingerprint = ? AND repair_strategy = ?
+                    """,
+                    (operation_key, issue_fingerprint, repair_strategy),
+                ).first()
     except (OperationalError, sqlite3.OperationalError):
         return False
     return row is not None
@@ -274,17 +282,73 @@ def repair_mark(issue_fingerprint: str, repair_strategy: str):
         _repair_mark.reset(token)
 
 
+_repair_scope: ContextVar[tuple[Engine, str, str | None] | None] = ContextVar(
+    "mo_report_repair_scope", default=None
+)
+
+
+def section_repair_already_used(section_key: str) -> bool:
+    """The shared section repair is one ledger row, not one flag per failure kind."""
+    scope = _repair_scope.get()
+    if scope is None:
+        return False
+    engine, operation_key, grant_id = scope
+    return issue_already_repaired(
+        engine,
+        operation_key=operation_key,
+        issue_fingerprint=section_local_repair_fingerprint(section_key),
+        repair_strategy=SECTION_LOCAL_REPAIR,
+        grant_id=grant_id,
+    )
+
+
 @contextmanager
-def operation_transport_scope(engine: Engine, operation_key: str):
-    """Count provider attempts on this operation, including gateway retries."""
+def operation_transport_scope(
+    engine: Engine,
+    operation_key: str,
+    grant_id: str | None = None,
+):
+    """Count provider attempts. A grant guard runs before the observer records."""
     from ..adapters.model_gateway.gateway import (
+        push_report_timeout_cap,
+        push_transport_guard,
         push_transport_observer,
+        reset_report_timeout_cap,
+        reset_transport_guard,
         reset_transport_observer,
     )
 
     parents: dict[str, str | None] = {}
     open_ids: dict[str, str] = {}
     lock = threading.Lock()
+
+    def guard(attempt: int) -> None:
+        del attempt
+        if not grant_id:
+            return
+        logical = _logical_call_id.get()
+        mark = _repair_mark.get()
+        transport_id = f"{logical}:{uuid4().hex}"
+        now = datetime.now(timezone.utc)
+        reserve_transport(
+            engine,
+            grant_id,
+            logical,
+            transport_id,
+            now,
+            operation_key=operation_key,
+            issue_fingerprint=None if mark is None else mark[0],
+            repair_strategy=None if mark is None else mark[1],
+            stage_key=logical,
+        )
+        from ..adapters.model_gateway.gateway import set_report_timeout_cap
+
+        remaining = grant_remaining_seconds(engine, grant_id, now)
+        if remaining is not None:
+            set_report_timeout_cap(remaining)
+        with lock:
+            parents[logical] = transport_id
+            open_ids[logical] = transport_id
 
     def observe(phase: str, attempt: int) -> None:
         del attempt
@@ -293,6 +357,8 @@ def operation_transport_scope(engine: Engine, operation_key: str):
         fingerprint = None if mark is None else mark[0]
         strategy = None if mark is None else mark[1]
         if phase == "start":
+            if grant_id:
+                return
             with lock:
                 parent = parents.get(logical)
                 transport_id = f"{logical}:{uuid4().hex}"
@@ -305,20 +371,32 @@ def operation_transport_scope(engine: Engine, operation_key: str):
                     request_state="reserved",
                     issue_fingerprint=fingerprint,
                     repair_strategy=strategy,
+                    grant_id=None,
+                    stage_key=logical,
                 )
                 parents[logical] = transport_id
                 open_ids[logical] = transport_id
             return
         with lock:
             transport_id = open_ids.get(logical)
-        if transport_id:
+        if not transport_id:
+            return
+        if grant_id:
+            record_transport_outcome(engine, grant_id, transport_id, phase)
+        else:
             update_transport_state(engine, operation_key, transport_id, phase)
 
-    token = push_transport_observer(observe)
+    observer_token = push_transport_observer(observe)
+    guard_token = push_transport_guard(guard if grant_id else None)
+    cap_token = push_report_timeout_cap(None)
+    repair_token = _repair_scope.set((engine, operation_key, grant_id))
     try:
         yield
     finally:
-        reset_transport_observer(token)
+        _repair_scope.reset(repair_token)
+        reset_report_timeout_cap(cap_token)
+        reset_transport_guard(guard_token)
+        reset_transport_observer(observer_token)
 
 
 def reserve_concurrently(
@@ -341,3 +419,761 @@ def reserve_concurrently(
 
     with ThreadPoolExecutor(max_workers=requests) as pool:
         return list(pool.map(one, range(requests)))
+
+
+class ReportBudgetExceeded(RuntimeError):
+    """A pre-send refusal. The provider is not called and this is not an unknown charge."""
+
+    code = "BUDGET_EXHAUSTED"
+    failure_code = "BUDGET_EXHAUSTED"
+    request_state = "not_sent"
+
+    def __init__(self, message: str = "report budget exhausted") -> None:
+        super().__init__(message)
+
+
+def section_local_repair_fingerprint(section_key: str) -> str:
+    """One fingerprint covers empty, length, schema, and anchor repair for a section."""
+    from .report_stage_identity import issue_set_fingerprint
+
+    return issue_set_fingerprint(
+        research_fingerprint=str(section_key),
+        draft_fingerprint=str(section_key),
+        strategy=SECTION_LOCAL_REPAIR,
+        issue_codes=("shared-local-repair",),
+    )
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _parse_time(value: object) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return _as_utc(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    if " " in text and "T" not in text:
+        text = text.replace(" ", "T", 1)
+    parsed = datetime.fromisoformat(text)
+    return _as_utc(parsed)
+
+
+def ensure_budget_schema(engine: Engine) -> None:
+    """Create the grant table and add ledger columns on engines that predate them."""
+    if engine.dialect.name != "sqlite":
+        return
+    from ..storage.db import upgrade_sqlite_report_budget_columns
+
+    upgrade_sqlite_report_budget_columns(engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE IF NOT EXISTS report_budget_grants (
+                id TEXT NOT NULL PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                plan_version INTEGER NOT NULL,
+                research_fingerprint TEXT NOT NULL,
+                interrupt_id TEXT,
+                source_request_id TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                max_logical_calls INTEGER NOT NULL,
+                max_transport_attempts INTEGER NOT NULL,
+                max_wall_seconds INTEGER NOT NULL,
+                activated_at DATETIME,
+                deadline_at DATETIME,
+                acknowledge_unknown BOOLEAN NOT NULL,
+                status TEXT NOT NULL,
+                CONSTRAINT uq_report_budget_grant_source UNIQUE (source_request_id)
+            )
+            """
+        )
+        _ensure_transport_ledger(connection)
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE IF NOT EXISTS report_call_reservations (
+                reservation_id TEXT NOT NULL PRIMARY KEY,
+                operation_key TEXT NOT NULL,
+                stage_key TEXT NOT NULL,
+                attempt INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                grant_id TEXT,
+                CONSTRAINT uq_report_call_reservation UNIQUE (
+                    operation_key, stage_key, attempt
+                )
+            )
+            """
+        )
+        reservation_columns = {
+            row[1]
+            for row in connection.exec_driver_sql(
+                "PRAGMA table_info(report_call_reservations)"
+            )
+        }
+        if "grant_id" not in reservation_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE report_call_reservations ADD COLUMN grant_id TEXT"
+            )
+
+
+def _ensure_transport_ledger(connection) -> None:
+    connection.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS report_transport_ledger (
+            ledger_id TEXT NOT NULL PRIMARY KEY,
+            operation_key TEXT NOT NULL,
+            logical_call_id TEXT NOT NULL,
+            transport_attempt_id TEXT NOT NULL,
+            parent_call_id TEXT,
+            request_state TEXT NOT NULL,
+            issue_fingerprint TEXT,
+            repair_strategy TEXT,
+            created_at TEXT NOT NULL,
+            grant_id TEXT,
+            stage_key TEXT,
+            UNIQUE (operation_key, transport_attempt_id)
+        )
+        """
+    )
+    present = {
+        row[1]
+        for row in connection.exec_driver_sql("PRAGMA table_info(report_transport_ledger)")
+    }
+    for name, column_type in (("grant_id", "TEXT"), ("stage_key", "TEXT")):
+        if name not in present:
+            connection.exec_driver_sql(
+                f"ALTER TABLE report_transport_ledger ADD COLUMN {name} {column_type}"
+            )
+
+
+def _grant_table():
+    from ..storage.tables import ReportBudgetGrantTable
+
+    return ReportBudgetGrantTable
+
+
+def persist_grant_in_session(
+    session: Session,
+    *,
+    task_id: str,
+    plan_version: int,
+    research_fingerprint: str,
+    interrupt_id: str | None,
+    source_request_id: str,
+    mode: str,
+    max_logical_calls: int,
+    max_transport_attempts: int,
+    max_wall_seconds: int,
+    acknowledge_unknown: bool,
+) -> str:
+    """Return the grant for this approval. A changed fingerprint does not mint another."""
+    table = _grant_table()
+    existing = session.exec(
+        select(table).where(table.source_request_id == source_request_id)
+    ).first()
+    if existing is not None:
+        return existing.id
+    row = table(
+        id=uuid4().hex,
+        task_id=task_id,
+        plan_version=int(plan_version),
+        research_fingerprint=research_fingerprint,
+        interrupt_id=interrupt_id,
+        source_request_id=source_request_id,
+        mode=mode,
+        max_logical_calls=int(max_logical_calls),
+        max_transport_attempts=int(max_transport_attempts),
+        max_wall_seconds=int(max_wall_seconds),
+        activated_at=None,
+        deadline_at=None,
+        acknowledge_unknown=bool(acknowledge_unknown),
+        status="approved",
+    )
+    session.add(row)
+    session.flush()
+    return row.id
+
+
+def persist_grant(engine: Engine, **kwargs: object) -> str:
+    ensure_budget_schema(engine)
+    with Session(engine) as session:
+        grant_id = persist_grant_in_session(session, **kwargs)  # type: ignore[arg-type]
+        session.commit()
+        return grant_id
+
+
+def _activate_row(row, now: datetime) -> bool:
+    now = _as_utc(now)
+    if row.activated_at is not None and row.deadline_at is not None and row.status == "active":
+        return False
+    if row.activated_at is None:
+        row.activated_at = now
+        row.deadline_at = now + timedelta(seconds=int(row.max_wall_seconds))
+    row.status = "active"
+    return True
+
+
+def activate_grant_in_session(session: Session, grant_id: str, now: datetime) -> bool:
+    row = session.get(_grant_table(), grant_id)
+    if row is None:
+        raise ReportBudgetExceeded("report budget grant is missing")
+    changed = _activate_row(row, now)
+    if changed:
+        session.add(row)
+    return changed
+
+
+def activate_grant(engine: Engine, grant_id: str, now: datetime) -> None:
+    ensure_budget_schema(engine)
+    with Session(engine) as session:
+        activate_grant_in_session(session, grant_id, now)
+        session.commit()
+
+
+def activate_source_grant(
+    session: Session,
+    source_request_id: str,
+    now: datetime | None = None,
+) -> str | None:
+    table = _grant_table()
+    row = session.exec(
+        select(table).where(table.source_request_id == source_request_id)
+    ).first()
+    if row is None:
+        return None
+    if _activate_row(row, now or datetime.now(timezone.utc)):
+        session.add(row)
+    return row.id
+
+
+def grant_id_for_interrupt(session: Session, interrupt_id: str) -> str | None:
+    table = _grant_table()
+    rows = list(
+        session.exec(select(table).where(table.interrupt_id == interrupt_id)).all()
+    )
+    if not rows:
+        return None
+    active = [row for row in rows if row.status == "active"]
+    if active:
+        return active[-1].id
+    approved = [row for row in rows if row.status == "approved"]
+    if approved:
+        return approved[-1].id
+    return rows[-1].id
+
+
+def grant_remaining_seconds(engine: Engine, grant_id: str, now: datetime) -> float | None:
+    """Remaining wall time from SQLite. Callers cap one provider timeout with it."""
+    try:
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT deadline_at FROM report_budget_grants WHERE id = ?",
+                (grant_id,),
+            ).first()
+    except (OperationalError, sqlite3.OperationalError):
+        return None
+    if row is None:
+        return None
+    deadline = _parse_time(row[0])
+    if deadline is None:
+        return None
+    return max(0.0, (deadline - _as_utc(now)).total_seconds())
+
+
+def lookup_active_grant_id(engine: Engine, task_id: str) -> str | None:
+    try:
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                """
+                SELECT id FROM report_budget_grants
+                WHERE task_id = ? AND status = 'active'
+                ORDER BY activated_at DESC
+                LIMIT 1
+                """,
+                (task_id,),
+            ).first()
+    except (OperationalError, sqlite3.OperationalError):
+        return None
+    if row is None or row[0] is None:
+        return None
+    return str(row[0])
+
+
+def _charged_logical_ids(connection, grant_id: str) -> set[str]:
+    found: set[str] = set()
+    transports = connection.exec_driver_sql(
+        """
+        SELECT logical_call_id FROM report_transport_ledger
+        WHERE grant_id = ? AND request_state != 'not_sent'
+        """,
+        (grant_id,),
+    ).all()
+    found.update(str(row[0]) for row in transports if row[0] is not None)
+    reservations = connection.exec_driver_sql(
+        """
+        SELECT stage_key FROM report_call_reservations
+        WHERE grant_id = ? AND state != 'not_sent' AND stage_key LIKE 'logical:%'
+        """,
+        (grant_id,),
+    ).all()
+    for row in reservations:
+        key = str(row[0])
+        if key.startswith("logical:"):
+            found.add(key[len("logical:") :])
+    return found
+
+
+def _charged_transport_count(connection, grant_id: str) -> int:
+    value = connection.exec_driver_sql(
+        """
+        SELECT COUNT(*) FROM report_transport_ledger
+        WHERE grant_id = ? AND request_state != 'not_sent'
+        """,
+        (grant_id,),
+    ).scalar_one()
+    return int(value)
+
+
+def count_charged_transports(engine: Engine, grant_id: str) -> int:
+    ensure_budget_schema(engine)
+    with engine.connect() as connection:
+        _ensure_transport_ledger(connection)
+        return _charged_transport_count(connection, grant_id)
+
+
+def count_charged_logical_calls(engine: Engine, grant_id: str) -> int:
+    ensure_budget_schema(engine)
+    with engine.connect() as connection:
+        _ensure_transport_ledger(connection)
+        return len(_charged_logical_ids(connection, grant_id))
+
+
+def _load_grant(connection, grant_id: str):
+    return connection.exec_driver_sql(
+        """
+        SELECT status, max_logical_calls, max_transport_attempts, deadline_at, activated_at
+        FROM report_budget_grants
+        WHERE id = ?
+        """,
+        (grant_id,),
+    ).first()
+
+
+def _insert_transport(
+    connection,
+    *,
+    operation_key: str,
+    logical_call_id: str,
+    transport_id: str,
+    request_state: str,
+    issue_fingerprint: str | None,
+    repair_strategy: str | None,
+    grant_id: str,
+    stage_key: str | None,
+    created_at: str,
+) -> str:
+    ledger_id = uuid4().hex
+    connection.exec_driver_sql(
+        """
+        INSERT INTO report_transport_ledger (
+            ledger_id, operation_key, logical_call_id, transport_attempt_id,
+            parent_call_id, request_state, issue_fingerprint, repair_strategy,
+            created_at, grant_id, stage_key
+        ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            ledger_id,
+            operation_key,
+            logical_call_id,
+            transport_id,
+            request_state,
+            issue_fingerprint,
+            repair_strategy,
+            created_at,
+            grant_id,
+            stage_key,
+        ),
+    )
+    return ledger_id
+
+
+def _insert_logical_reservation(
+    connection,
+    *,
+    operation_key: str,
+    logical_call_id: str,
+    state: str,
+    grant_id: str,
+    created_at: str,
+) -> str:
+    reservation_id = uuid4().hex
+    connection.exec_driver_sql(
+        """
+        INSERT INTO report_call_reservations (
+            reservation_id, operation_key, stage_key, attempt, state, created_at, grant_id
+        ) VALUES (?, ?, ?, 1, ?, ?, ?)
+        """,
+        (
+            reservation_id,
+            operation_key,
+            f"logical:{logical_call_id}",
+            state,
+            created_at,
+            grant_id,
+        ),
+    )
+    return reservation_id
+
+
+def _existing_logical_reservation(connection, grant_id: str, logical_call_id: str):
+    return connection.exec_driver_sql(
+        """
+        SELECT reservation_id, state FROM report_call_reservations
+        WHERE grant_id = ? AND stage_key = ?
+        ORDER BY rowid
+        LIMIT 1
+        """,
+        (grant_id, f"logical:{logical_call_id}"),
+    ).first()
+
+
+def _refuse_transport(
+    connection,
+    *,
+    operation_key: str,
+    logical_call_id: str,
+    transport_id: str | None,
+    issue_fingerprint: str | None,
+    repair_strategy: str | None,
+    grant_id: str,
+    stage_key: str | None,
+    created_at: str,
+) -> None:
+    if transport_id is not None:
+        existing = connection.exec_driver_sql(
+            """
+            SELECT 1 FROM report_transport_ledger
+            WHERE operation_key = ? AND transport_attempt_id = ?
+            """,
+            (operation_key, transport_id),
+        ).first()
+        if existing is None:
+            _insert_transport(
+                connection,
+                operation_key=operation_key,
+                logical_call_id=logical_call_id,
+                transport_id=transport_id,
+                request_state="not_sent",
+                issue_fingerprint=issue_fingerprint,
+                repair_strategy=repair_strategy,
+                grant_id=grant_id,
+                stage_key=stage_key,
+                created_at=created_at,
+            )
+    else:
+        existing = _existing_logical_reservation(connection, grant_id, logical_call_id)
+        if existing is None:
+            _insert_logical_reservation(
+                connection,
+                operation_key=operation_key,
+                logical_call_id=logical_call_id,
+                state="not_sent",
+                grant_id=grant_id,
+                created_at=created_at,
+            )
+
+
+def _occupy(
+    engine: Engine,
+    grant_id: str,
+    logical_call_id: str,
+    now: datetime,
+    *,
+    operation_key: str,
+    transport_id: str | None,
+    issue_fingerprint: str | None = None,
+    repair_strategy: str | None = None,
+    stage_key: str | None = None,
+) -> str:
+    ensure_budget_schema(engine)
+    now = _as_utc(now)
+    created_at = now.isoformat()
+    connection = engine.connect()
+    refused = False
+    reservation_id = ""
+    try:
+        connection.exec_driver_sql("PRAGMA busy_timeout = 5000")
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        _ensure_transport_ledger(connection)
+        grant = _load_grant(connection, grant_id)
+        if grant is None:
+            connection.exec_driver_sql("ROLLBACK")
+            raise ReportBudgetExceeded("report budget grant is missing")
+        status = str(grant[0])
+        max_logical = int(grant[1])
+        max_transport = int(grant[2])
+        deadline = _parse_time(grant[3])
+        activated = grant[4]
+        active = status == "active" and activated is not None and deadline is not None
+        if not active or deadline is None or now >= deadline:
+            _refuse_transport(
+                connection,
+                operation_key=operation_key,
+                logical_call_id=logical_call_id,
+                transport_id=transport_id,
+                issue_fingerprint=issue_fingerprint,
+                repair_strategy=repair_strategy,
+                grant_id=grant_id,
+                stage_key=stage_key,
+                created_at=created_at,
+            )
+            connection.exec_driver_sql("COMMIT")
+            refused = True
+        else:
+            if transport_id is not None:
+                existing_transport = connection.exec_driver_sql(
+                    """
+                    SELECT ledger_id, request_state FROM report_transport_ledger
+                    WHERE operation_key = ? AND transport_attempt_id = ?
+                    """,
+                    (operation_key, transport_id),
+                ).first()
+                if existing_transport is not None:
+                    reservation_id = str(existing_transport[0])
+                    refused = str(existing_transport[1]) == "not_sent"
+                    connection.exec_driver_sql("COMMIT")
+                else:
+                    logical_ids = _charged_logical_ids(connection, grant_id)
+                    needs_logical = logical_call_id not in logical_ids
+                    transport_count = _charged_transport_count(connection, grant_id)
+                    if (needs_logical and len(logical_ids) >= max_logical) or (
+                        transport_count >= max_transport
+                    ):
+                        _refuse_transport(
+                            connection,
+                            operation_key=operation_key,
+                            logical_call_id=logical_call_id,
+                            transport_id=transport_id,
+                            issue_fingerprint=issue_fingerprint,
+                            repair_strategy=repair_strategy,
+                            grant_id=grant_id,
+                            stage_key=stage_key,
+                            created_at=created_at,
+                        )
+                        connection.exec_driver_sql("COMMIT")
+                        refused = True
+                    else:
+                        if needs_logical and _existing_logical_reservation(
+                            connection, grant_id, logical_call_id
+                        ) is None:
+                            _insert_logical_reservation(
+                                connection,
+                                operation_key=operation_key,
+                                logical_call_id=logical_call_id,
+                                state="reserved",
+                                grant_id=grant_id,
+                                created_at=created_at,
+                            )
+                        reservation_id = _insert_transport(
+                            connection,
+                            operation_key=operation_key,
+                            logical_call_id=logical_call_id,
+                            transport_id=transport_id,
+                            request_state="reserved",
+                            issue_fingerprint=issue_fingerprint,
+                            repair_strategy=repair_strategy,
+                            grant_id=grant_id,
+                            stage_key=stage_key,
+                            created_at=created_at,
+                        )
+                        connection.exec_driver_sql("COMMIT")
+            else:
+                existing_logical = _existing_logical_reservation(
+                    connection, grant_id, logical_call_id
+                )
+                if existing_logical is not None and str(existing_logical[1]) != "not_sent":
+                    reservation_id = str(existing_logical[0])
+                    connection.exec_driver_sql("COMMIT")
+                else:
+                    logical_ids = _charged_logical_ids(connection, grant_id)
+                    if logical_call_id not in logical_ids and len(logical_ids) >= max_logical:
+                        _refuse_transport(
+                            connection,
+                            operation_key=operation_key,
+                            logical_call_id=logical_call_id,
+                            transport_id=None,
+                            issue_fingerprint=None,
+                            repair_strategy=None,
+                            grant_id=grant_id,
+                            stage_key=None,
+                            created_at=created_at,
+                        )
+                        connection.exec_driver_sql("COMMIT")
+                        refused = True
+                    else:
+                        if existing_logical is None:
+                            reservation_id = _insert_logical_reservation(
+                                connection,
+                                operation_key=operation_key,
+                                logical_call_id=logical_call_id,
+                                state="reserved",
+                                grant_id=grant_id,
+                                created_at=created_at,
+                            )
+                        else:
+                            reservation_id = str(existing_logical[0])
+                            connection.exec_driver_sql(
+                                """
+                                UPDATE report_call_reservations
+                                SET state = 'reserved'
+                                WHERE reservation_id = ?
+                                """,
+                                (reservation_id,),
+                            )
+                        connection.exec_driver_sql("COMMIT")
+    except ReportBudgetExceeded:
+        raise
+    except Exception:
+        try:
+            connection.exec_driver_sql("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        connection.close()
+    if refused:
+        raise ReportBudgetExceeded("report budget exhausted")
+    return reservation_id
+
+
+def reserve_logical_call(
+    engine: Engine,
+    grant_id: str,
+    logical_call_id: str,
+    now: datetime,
+    *,
+    operation_key: str = "",
+) -> str:
+    return _occupy(
+        engine,
+        grant_id,
+        logical_call_id,
+        now,
+        operation_key=operation_key,
+        transport_id=None,
+    )
+
+
+def reserve_transport(
+    engine: Engine,
+    grant_id: str,
+    logical_call_id: str,
+    transport_id: str,
+    now: datetime,
+    *,
+    operation_key: str = "",
+    issue_fingerprint: str | None = None,
+    repair_strategy: str | None = None,
+    stage_key: str | None = None,
+) -> str:
+    """Occupy one transport before the provider send. Refusal is not_sent."""
+    return _occupy(
+        engine,
+        grant_id,
+        logical_call_id,
+        now,
+        operation_key=operation_key,
+        transport_id=transport_id,
+        issue_fingerprint=issue_fingerprint,
+        repair_strategy=repair_strategy,
+        stage_key=stage_key,
+    )
+
+
+def record_transport_outcome(
+    engine: Engine,
+    grant_id: str,
+    transport_id: str,
+    outcome: str,
+    now: datetime | None = None,
+) -> None:
+    """Return a confirmed not_sent slot once. Unknown and recorded responses stay charged."""
+    del now
+    ensure_budget_schema(engine)
+    connection = engine.connect()
+    try:
+        connection.exec_driver_sql("PRAGMA busy_timeout = 5000")
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        _ensure_transport_ledger(connection)
+        row = connection.exec_driver_sql(
+            """
+            SELECT request_state, logical_call_id, operation_key
+            FROM report_transport_ledger
+            WHERE grant_id = ? AND transport_attempt_id = ?
+            """,
+            (grant_id, transport_id),
+        ).first()
+        if row is None:
+            connection.exec_driver_sql("COMMIT")
+            return
+        current = str(row[0])
+        logical_id = str(row[1])
+        operation_key = str(row[2])
+        if outcome == "not_sent":
+            if current != "reserved":
+                connection.exec_driver_sql("COMMIT")
+                return
+            connection.exec_driver_sql(
+                """
+                UPDATE report_transport_ledger
+                SET request_state = 'not_sent'
+                WHERE grant_id = ? AND transport_attempt_id = ?
+                """,
+                (grant_id, transport_id),
+            )
+        elif current == "not_sent":
+            connection.exec_driver_sql("COMMIT")
+            return
+        else:
+            connection.exec_driver_sql(
+                """
+                UPDATE report_transport_ledger
+                SET request_state = ?
+                WHERE grant_id = ? AND transport_attempt_id = ?
+                """,
+                (outcome, grant_id, transport_id),
+            )
+        still = connection.exec_driver_sql(
+            """
+            SELECT 1 FROM report_transport_ledger
+            WHERE grant_id = ? AND logical_call_id = ? AND request_state != 'not_sent'
+            """,
+            (grant_id, logical_id),
+        ).first()
+        if still is None:
+            connection.exec_driver_sql(
+                """
+                UPDATE report_call_reservations
+                SET state = 'not_sent'
+                WHERE grant_id = ? AND stage_key = ? AND state != 'not_sent'
+                """,
+                (grant_id, f"logical:{logical_id}"),
+            )
+        del operation_key
+        connection.exec_driver_sql("COMMIT")
+    except Exception:
+        try:
+            connection.exec_driver_sql("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        connection.close()

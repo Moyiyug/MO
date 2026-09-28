@@ -655,6 +655,18 @@ class ResearchReportRegenerationService:
             )
         return snapshot
 
+    def _bind_regeneration_grant(self, request: RegenerateArtifactRequest) -> None:
+        """The three regeneration entries share the approved grant. A new operation does not zero it."""
+        plan_id = request.approved_regeneration_plan_id
+        if not plan_id:
+            return
+        from datetime import datetime, timezone
+
+        from .report_budget import activate_source_grant
+
+        activate_source_grant(self.session, plan_id, datetime.now(timezone.utc))
+        self.session.commit()
+
     async def _regenerate(
         self,
         *,
@@ -666,6 +678,7 @@ class ResearchReportRegenerationService:
         expected_versions: dict[ArtifactType, int],
         result_artifact_type: ArtifactType | None = None,
     ) -> ReportSnapshot:
+        self._bind_regeneration_grant(request)
         context = ReportContextService(self.session).build(task_id)
         if (
             target_kind == "section"

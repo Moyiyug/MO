@@ -586,6 +586,8 @@ def _preserved_issue(failure: GenerationFailure) -> str | None:
 
 
 def _is_pre_send_failure(failure: GenerationFailure) -> bool:
+    if "BUDGET_EXHAUSTED" in failure.issue_codes and failure.request_state == "not_sent":
+        return True
     if any(code in _NO_SEND_CODES for code in failure.issue_codes):
         return True
     return (
@@ -856,6 +858,20 @@ def legacy_unknown_failure(
     )
 
 
+def _is_budget_refusal(exc: BaseException) -> bool:
+    """A grant refusal is not an unknown charge, even when the ledger row is not_sent."""
+    for current in _walk_causes(exc):
+        if type(current).__name__ == "ReportBudgetExceeded":
+            return True
+        if getattr(current, "code", None) == "BUDGET_EXHAUSTED":
+            return True
+        failure = getattr(current, "failure", None)
+        issue_codes = getattr(failure, "issue_codes", ())
+        if "BUDGET_EXHAUSTED" in issue_codes:
+            return True
+    return False
+
+
 def resolve_paid_failure(
     exc: BaseException,
     ledger: Sequence[Mapping[str, object]],
@@ -867,6 +883,19 @@ def resolve_paid_failure(
 ) -> GenerationFailure:
     """Use the failure object and the whole logical-call ledger. Do not read str(exc)."""
     ledger_state = _ledger_state(ledger)
+    if _is_budget_refusal(exc) and ledger_state != "unknown":
+        failure = failure_for_budget(
+            stage_name=stage_name, section_key=section_key, attempt=attempt
+        )
+        return _with_call(
+            failure,
+            logical_call_id=logical_call_id,
+            transport_attempt_ids=tuple(
+                str(row["transport_attempt_id"])
+                for row in ledger
+                if isinstance(row.get("transport_attempt_id"), str) and row.get("transport_attempt_id")
+            ),
+        )
     transport_ids = tuple(
         str(row["transport_attempt_id"])
         for row in ledger

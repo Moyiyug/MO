@@ -229,6 +229,34 @@ class ReportCallReservationTable(SQLModel, table=True):
     attempt: int
     state: str
     created_at: datetime = Field(default_factory=_utcnow)
+    grant_id: str | None = Field(default=None, index=True)
+
+
+class ReportBudgetGrantTable(SQLModel, table=True):
+    """One approved report send budget. Approval does not start the clock."""
+
+    __tablename__ = "report_budget_grants"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_request_id",
+            name="uq_report_budget_grant_source",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    plan_version: int
+    research_fingerprint: str
+    interrupt_id: str | None = Field(default=None, index=True)
+    source_request_id: str
+    mode: str
+    max_logical_calls: int
+    max_transport_attempts: int
+    max_wall_seconds: int
+    activated_at: datetime | None = None
+    deadline_at: datetime | None = None
+    acknowledge_unknown: bool = Field(default=False)
+    status: str = Field(index=True)
 
 
 class ReportRecoveryRequestTable(SQLModel, table=True):
@@ -358,6 +386,8 @@ class ReportTransportLedgerTable(SQLModel, table=True):
     request_state: str
     issue_fingerprint: str | None = Field(default=None, index=True)
     repair_strategy: str | None = None
+    grant_id: str | None = Field(default=None, index=True)
+    stage_key: str | None = None
     created_at: datetime = Field(default_factory=_utcnow)
 
 

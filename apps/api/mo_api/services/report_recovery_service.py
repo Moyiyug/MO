@@ -207,6 +207,9 @@ class ReportRecoveryService:
                 )
             return ReportRecoveryDecision.model_validate(existing.decision)
 
+        request_id = uuid4().hex
+        grant_id: str | None = None
+        stored_budget = None
         task = TaskRepository(self.session).get(task_id)
         if task is None:
             raise ReportRecoveryError("RECOVERY_NOT_FOUND", "task not found", status_code=404)
@@ -238,6 +241,8 @@ class ReportRecoveryService:
             if request.approved_budget is None:
                 raise ReportRecoveryError("RECOVERY_BUDGET_REQUIRED", "approved budget is required", status_code=422)
             _require_unknown_charge_ack(boundary, request)
+            grant_id = _persist_recovery_grant(self.session, task_id, pending.id, boundary, request, request_id)
+            stored_budget = request.approved_budget
             PendingInterruptRepository(self.session).mark_resume_pending(pending.id)
             ensure_transition(task.status, TaskStatus.PLAN_APPROVED)
             updated = TaskRepository(self.session).update_status(task_id, TaskStatus.PLAN_APPROVED)
@@ -267,6 +272,8 @@ class ReportRecoveryService:
             if request.approved_budget is None:
                 raise ReportRecoveryError("RECOVERY_BUDGET_REQUIRED", "bounded report budget is required", status_code=422)
             _require_unknown_charge_ack(boundary, request)
+            grant_id = _persist_recovery_grant(self.session, task_id, pending.id, boundary, request, request_id)
+            stored_budget = request.approved_budget
             PendingInterruptRepository(self.session).mark_resume_pending(pending.id)
             ensure_transition(task.status, TaskStatus.PLAN_APPROVED)
             TaskRepository(self.session).update_status(task_id, TaskStatus.PLAN_APPROVED)
@@ -278,12 +285,14 @@ class ReportRecoveryService:
                 expected_input_fingerprint=boundary.input_fingerprint,
             )
         decision = ReportRecoveryDecision(
-            request_id=uuid4().hex,
+            request_id=request_id,
             status=status,  # type: ignore[arg-type]
             task_status=task_status,
             requires_explicit_execute=status != "rejected",
             next_action="execute" if status == "resume_pending" else status,
             execution_context=context,
+            approved_budget=stored_budget,
+            grant_id=grant_id,
         )
         self.session.add(
             ReportRecoveryRequestTable(
@@ -299,6 +308,26 @@ class ReportRecoveryService:
         if self.fail_window == "after_approval_commit":
             raise RecoveryWindowHalt("after_approval_commit")
         return decision
+
+
+def _persist_recovery_grant(session, task_id: str, interrupt_id: str, boundary, request, request_id: str) -> str:
+    """Store the approved numbers. The same approval does not mint a second grant."""
+    from .report_budget import persist_grant_in_session
+
+    assert request.approved_budget is not None
+    return persist_grant_in_session(
+        session,
+        task_id=task_id,
+        plan_version=boundary.plan_version,
+        research_fingerprint=boundary.input_fingerprint,
+        interrupt_id=interrupt_id,
+        source_request_id=request_id,
+        mode="recovery",
+        max_logical_calls=request.approved_budget.max_logical_calls,
+        max_transport_attempts=request.approved_budget.max_transport_attempts,
+        max_wall_seconds=request.approved_budget.max_wall_seconds,
+        acknowledge_unknown=request.acknowledge_possible_duplicate_charge,
+    )
 
 
 def _payload_hash(request: ReportRecoveryRequest) -> str:
