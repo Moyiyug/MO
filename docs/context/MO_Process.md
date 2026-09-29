@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-29 已存研究指纹与按发送哈希
+
+- 重试按产物 provenance 上已存的研究指纹，以及完成的 `section_write` 行上已存的 `artifact_source_fingerprint` 复用章节。生产路径不调用 `source_fingerprint(version=1)`。seed 写入时间前移后，已完成章节的 provider 增量是 0，不新建 artifact。新写入仍盖第 2 版。已有快照和原 stage key 不改。`needs_review` 与 unknown 行保留。
+- Grounding 对每一批和每一个实际送出的 anchor slice 把 `sent_prompt_text` 当作缓存输入。大纲修复每次只带一个 blocking code，缓存输入是这一次发送所用的大纲。哈希字符串与发送字符串相同。
+- 没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。没有改 `_drop_unsent_stage` 或多种意图的 unknown 绑定。RPT-006 和 RPT-007 仍是 `open`。2026-09-27 的任务没有恢复。
+- 聚焦测试覆盖 reader-report LLM、pipeline、orchestration、report context 和 recovery lifecycle，退出码 0，163 passed。
+- 三态离线门禁各是退出码 0。每态收集 1818、通过 1817、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1818、failures=0、errors=0、skipped=1。legacy 1242.12s，shadow 1269.66s，v2 1367.71s。
+
 ## 2026-09-29 稳定研究身份与安全复用
 
 - 研究指纹默认是 `ReportContext.source_fingerprint()` 的第 2 版消费者白名单。只把 seed 的 `updated_at` 加一秒，指纹不变；`task.goal` 改为 `A genuinely different research question` 时指纹改变。来源日期仍参与哈希。`execution_summary` 排除事件数量、状态播报和写入时间，并去掉 `report_writer` 恢复噪声。显式 `version=1` 读取旧载荷。已存 `sha256:`、快照和原 stage key 不回写。

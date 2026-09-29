@@ -15,6 +15,7 @@ from ..models.research_generation import (
 )
 from ..storage.report_v3_repository import (
     GenerationOperationAmbiguous,
+    ReportGenerationStageRepository,
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
     ResearchGenerationOperationRepository,
@@ -114,6 +115,15 @@ class ResearchReportOrchestrationService:
         operation_repo = ResearchGenerationOperationRepository(self.session)
         artifact_repo = ResearchArtifactRepository(self.session)
         context_fingerprint = context.source_fingerprint()
+        stage_repo = ReportGenerationStageRepository(self.session)
+
+        def stored_fingerprint(artifacts) -> str | None:
+            fingerprints = {
+                artifacts[kind].provenance.source_fingerprint for kind in ArtifactType
+            }
+            if len(fingerprints) != 1:
+                return None
+            return next(iter(fingerprints))
 
         def reusable_artifacts():
             latest = artifact_repo.list_latest_set(task_id)
@@ -122,13 +132,35 @@ class ResearchReportOrchestrationService:
             if any(
                 latest[kind].task_id != task_id
                 or latest[kind].artifact_type is not kind
-                or latest[kind].provenance.source_fingerprint != context_fingerprint
                 for kind in ArtifactType
             ):
                 return {}
-            return latest
+            fingerprint = stored_fingerprint(latest)
+            if fingerprint is None:
+                return {}
+            if fingerprint == context_fingerprint:
+                return latest
+            # A pre-change fingerprint stays on the artifact row. Do not
+            # recompute version 1: execution_summary.updated_at may have moved.
+            chapter_fingerprint = ReaderReadyReportPipeline._fingerprint_artifacts(
+                latest
+            )
+            if stage_repo.has_completed_chapter(
+                task_id=task_id,
+                artifact_source_fingerprint=chapter_fingerprint,
+            ):
+                return latest
+            return {}
 
         existing = operation_repo.get(key)
+        if existing is None:
+            carried = reusable_artifacts()
+            fingerprint = stored_fingerprint(carried) if carried else None
+            if fingerprint is not None and fingerprint != context_fingerprint:
+                prior = operation_repo.find_by_input_fingerprint(task_id, fingerprint)
+                if prior is not None:
+                    key = prior.operation_key
+                    existing = prior
         if existing is not None:
             if (
                 existing.status is GenerationOperationStatus.COMPLETED

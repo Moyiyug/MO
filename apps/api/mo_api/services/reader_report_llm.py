@@ -1519,18 +1519,18 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             batches.append(current)
         return batches
 
-    async def review(self, payload: Any) -> GroundingReview:
+    @classmethod
+    def send_payloads(cls, payload: Any) -> list[Any]:
+        """Payloads whose prompt text is sent, including anchor slices."""
         if not isinstance(payload, Mapping):
-            return await self._review_batch(payload)
+            return [payload]
         raw_drafts = payload.get("drafts")
         if not isinstance(raw_drafts, list):
-            return await self._review_batch(payload)
-
-        batches = self._bounded_batches(raw_drafts)
+            return [payload]
+        batches = cls._bounded_batches(raw_drafts)
         if len(batches) <= 1:
-            return await self._review_batch(payload)
-
-        reviews: list[GroundingReview] = []
+            return [payload]
+        sent: list[Any] = []
         for batch_drafts in batches:
             section_keys = {
                 (
@@ -1564,17 +1564,27 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     for key, value in raw_fingerprints.items()
                     if key in section_keys
                 }
-            reviews.append(await self._review_batch(batch_payload))
+            sent.append(batch_payload)
+        return sent
 
+    @staticmethod
+    def assemble_reviews(
+        payload: Any, reviews: list[GroundingReview],
+    ) -> GroundingReview:
+        raw_drafts = payload.get("drafts") if isinstance(payload, Mapping) else None
         drafts = [
             (
                 item
                 if isinstance(item, NarrativeSectionDraft)
                 else NarrativeSectionDraft.model_validate(item)
             )
-            for item in raw_drafts
+            for item in (raw_drafts or [])
         ]
-        requested_stage = payload.get("review_stage", "pre_edit")
+        requested_stage = (
+            payload.get("review_stage", "pre_edit")
+            if isinstance(payload, Mapping)
+            else "pre_edit"
+        )
         review_stage = (
             requested_stage
             if requested_stage in {"pre_edit", "post_edit"}
@@ -1611,6 +1621,13 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                 for assessment in review.binding_assessments
             ],
         )
+
+    async def review(self, payload: Any) -> GroundingReview:
+        payloads = self.send_payloads(payload)
+        if len(payloads) <= 1:
+            return await self._review_batch(payloads[0] if payloads else payload)
+        reviews = [await self._review_batch(batch) for batch in payloads]
+        return self.assemble_reviews(payload, reviews)
 
     async def _review_batch(self, payload: Any) -> GroundingReview:
         schema_retry_feedback: list[dict[str, object]] | None = None

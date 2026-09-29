@@ -287,6 +287,21 @@ class ResearchGenerationOperationRepository:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
         return _row_to_operation(row) if row is not None else None
 
+    def find_by_input_fingerprint(
+        self, task_id: str, input_fingerprint: str,
+    ) -> ResearchGenerationOperation | None:
+        """Return the operation that already stored this research fingerprint."""
+        row = self.session.exec(
+            select(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.task_id == task_id)
+            .where(
+                ResearchGenerationOperationTable.input_fingerprint
+                == input_fingerprint
+            )
+            .order_by(ResearchGenerationOperationTable.started_at.desc())
+        ).first()
+        return _row_to_operation(row) if row is not None else None
+
     def claim(self, operation: ResearchGenerationOperation) -> ResearchGenerationOperation:
         existing = self.get(operation.operation_key)
         if existing is not None:
@@ -588,6 +603,28 @@ class ReportGenerationStageRepository:
                 return _row_to_generation_stage(completed)
             raise ReportGenerationStageAmbiguous(stage.operation_key) from exc
         return _row_to_generation_stage(row)
+
+    def has_completed_chapter(
+        self,
+        *,
+        task_id: str,
+        artifact_source_fingerprint: str,
+    ) -> bool:
+        """Find a finished chapter by the fingerprint already stored on its row."""
+        row = self.session.exec(
+            select(ReportGenerationStageTable)
+            .where(ReportGenerationStageTable.task_id == task_id)
+            .where(
+                ReportGenerationStageTable.artifact_source_fingerprint
+                == artifact_source_fingerprint
+            )
+            .where(ReportGenerationStageTable.stage_name == "section_write")
+            .where(
+                ReportGenerationStageTable.status
+                == ReportGenerationStageStatus.COMPLETED.value
+            )
+        ).first()
+        return row is not None
 
     def find_reusable(
         self,

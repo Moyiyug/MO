@@ -2519,6 +2519,161 @@ async def test_all_clients_sanitize_ordinary_profile_lookup_exceptions(
     assert gateway.calls == []
 
 
+def _sent_prompt_text(call: dict[str, Any]) -> str:
+    return "\n".join(message["content"] for message in call["messages"])
+
+
+@pytest.mark.asyncio
+async def test_grounding_batches_and_outline_repair_hash_each_sent_text(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    """The stage hash input is the prompt string that was sent, per batch and code."""
+    from mo_api.services.reader_report_prompts import (
+        build_outline_repair_messages,
+        build_review_messages,
+        sent_prompt_text,
+    )
+
+    drafts = [_draft(key).model_dump(mode="json") for key in CANONICAL_SECTION_KEYS]
+    payload = {"review_stage": "pre_edit", "drafts": drafts}
+
+    def respond_grounding(_profile, messages, _call_index):
+        user_content = messages[-1]["content"]
+        payload_text = user_content.split("<untrusted_source_data>\n", 1)[1].split(
+            "\n</untrusted_source_data>", 1
+        )[0]
+        binding_count = sum(
+            len(draft.get("claim_anchors") or [])
+            for draft in json.loads(payload_text)["review_payload"]["drafts"]
+        )
+        return json.dumps(
+            {
+                "review_kind": "grounding",
+                "review_stage": "pre_edit",
+                "status": "pass",
+                "summary": "Bounded batch grounded.",
+                "issues": [],
+                "resolved_issue_fingerprints": [],
+                "binding_judgments": [
+                    {"status": "supported", "rationale": "Supported."}
+                    for _ in range(binding_count)
+                ],
+            }
+        )
+
+    gateway = AsyncFakeGateway(respond_grounding)
+    await ReaderReportGroundingReviewer(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).review(payload)
+    sent = [_sent_prompt_text(call) for call in gateway.calls]
+    hashed = [
+        sent_prompt_text(build_review_messages("grounding", batch))
+        for batch in ReaderReportGroundingReviewer.send_payloads(payload)
+    ]
+    assert len(sent) == 2
+    assert len({*sent}) == 2
+    assert sent == hashed
+    full_grounding = sent_prompt_text(build_review_messages("grounding", payload))
+    assert full_grounding not in sent
+
+    base_draft = _draft("conclusion")
+    sliced = base_draft.model_copy(
+        update={
+            "claim_anchors": [
+                base_draft.claim_anchors[index % len(base_draft.claim_anchors)].model_copy(
+                    update={"claim_id": f"claim-{index}"}
+                )
+                for index in range(13)
+            ]
+        }
+    )
+    slice_payload = {
+        "review_stage": "pre_edit",
+        "drafts": [sliced],
+    }
+    slice_gateway = AsyncFakeGateway(respond_grounding)
+    await ReaderReportGroundingReviewer(
+        gateway=slice_gateway,
+        prompt_loader=prompt_loader,
+    ).review(slice_payload)
+    sliced_sent = [_sent_prompt_text(call) for call in slice_gateway.calls]
+    sliced_hashed = [
+        sent_prompt_text(build_review_messages("grounding", batch))
+        for batch in ReaderReportGroundingReviewer.send_payloads(slice_payload)
+    ]
+    assert len(sliced_sent) >= 2
+    assert len({*sliced_sent}) == len(sliced_sent)
+    assert sliced_sent == sliced_hashed
+    assert (
+        sent_prompt_text(build_review_messages("grounding", slice_payload))
+        not in sliced_sent
+    )
+
+    from mo_api.services.reader_report_llm import _apply_outline_repair
+
+    context = {"repo_urls": ["https://github.com/owner/method-a"]}
+    summaries = [{"artifact_type": "research_brief"}]
+    feedback = ["Repair only the blocked fields."]
+    codes = ["RESEARCH_OBJECT_MISMATCH", "CHAPTER_REQUIRED_IDEA_MISSING"]
+    patches = [
+        ReaderReportOutlineRepair(
+            central_question="How should owner/method-a be assessed?",
+            chapter_repairs=[],
+        ),
+        ReaderReportOutlineRepair(central_question=None, chapter_repairs=[]),
+    ]
+
+    def respond_repair(_profile, _messages, index):
+        return patches[index].model_dump_json()
+
+    repair_gateway = AsyncFakeGateway(respond_repair)
+    await ReaderReportOutlinePlanner(
+        gateway=repair_gateway,
+        prompt_loader=prompt_loader,
+    ).repair(
+        outline,
+        context,
+        summaries,
+        blocking_issue_codes=codes,
+        retry_feedback=feedback,
+    )
+    repair_sent = [_sent_prompt_text(call) for call in repair_gateway.calls]
+    current_outline = outline
+    repair_hashed: list[str] = []
+    for issue_code, patch in zip(codes, patches, strict=True):
+        repair_hashed.append(
+            sent_prompt_text(
+                build_outline_repair_messages(
+                    current_outline,
+                    context,
+                    summaries,
+                    blocking_issue_codes=[issue_code],
+                    retry_feedback=feedback,
+                )
+            )
+        )
+        current_outline = _apply_outline_repair(
+            current_outline,
+            patch,
+            blocking_issue_codes=[issue_code],
+            artifact_summaries=summaries,
+        )
+    assert len(repair_sent) == 2
+    assert repair_sent[0] != repair_sent[1]
+    assert repair_sent == repair_hashed
+    assert sent_prompt_text(
+        build_outline_repair_messages(
+            outline,
+            context,
+            summaries,
+            blocking_issue_codes=codes,
+            retry_feedback=feedback,
+        )
+    ) not in repair_sent
+
+
 @pytest.mark.asyncio
 async def test_prompt_loader_failure_is_bounded_and_does_not_leak_path(
     outline: ReaderReportOutline,

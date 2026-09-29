@@ -533,6 +533,9 @@ class DefaultReaderReportStages:
             raise failure
         return draft
 
+    def grounding_send_payloads(self, payload):
+        return ReaderReportGroundingReviewer.send_payloads(payload)
+
     async def review_grounding(self, payload):
         return await self._grounding.review(payload)
 
@@ -711,9 +714,16 @@ class ReaderReadyReportPipeline:
                 "Reader-ready research object context conflicts with the approved task"
             )
         expected_source = self.context.source_fingerprint()
-        if any(
-            artifact.provenance.source_fingerprint != expected_source
+        stored_sources = {
+            artifact.provenance.source_fingerprint
             for artifact in self.artifacts.values()
+        }
+        if stored_sources != {expected_source} and not (
+            len(stored_sources) == 1
+            and self.stage_repo.has_completed_chapter(
+                task_id=task_id,
+                artifact_source_fingerprint=self._artifact_fingerprint,
+            )
         ):
             raise ReaderReportPipelineError(
                 "Reader-ready research objects are stale for the current context"
@@ -1091,35 +1101,41 @@ class ReaderReadyReportPipeline:
                             sent_prompt_text,
                         )
 
-                        candidate = await self._stage(
-                            stage_name="outline_repair",
-                            section_key=None,
-                            inputs=sent_prompt_text(
-                                build_outline_repair_messages(
-                                    repair_candidate,
-                                    self.context,
-                                    artifact_summaries,
-                                    blocking_issue_codes=list(repair_issue_codes),
-                                    retry_feedback=list(feedback),
-                                )
-                            ),
-                            legacy_inputs={
-                                "outline": repair_candidate.model_dump(mode="json"),
-                                "context": self.context.model_dump(mode="json"),
-                                "artifact_summaries": artifact_summaries,
-                                "attempt": attempt,
-                                "blocking_issue_codes": repair_issue_codes,
-                                "retry_feedback": feedback,
-                            },
-                            call=lambda: repair_method(
-                                repair_candidate,
-                                self.context,
-                                artifact_summaries,
-                                blocking_issue_codes=list(repair_issue_codes),
-                                retry_feedback=list(feedback),
-                            ),
-                            load=ReaderReportOutline.model_validate,
-                        )
+                        repaired_outline = repair_candidate
+                        for issue_code in dict.fromkeys(repair_issue_codes):
+                            prompt_outline = repaired_outline
+                            repaired_outline = await self._stage(
+                                stage_name="outline_repair",
+                                section_key=None,
+                                inputs=sent_prompt_text(
+                                    build_outline_repair_messages(
+                                        prompt_outline,
+                                        self.context,
+                                        artifact_summaries,
+                                        blocking_issue_codes=[issue_code],
+                                        retry_feedback=list(feedback),
+                                    )
+                                ),
+                                legacy_inputs={
+                                    "outline": prompt_outline.model_dump(mode="json"),
+                                    "context": self.context.model_dump(mode="json"),
+                                    "artifact_summaries": artifact_summaries,
+                                    "attempt": attempt,
+                                    "blocking_issue_codes": [issue_code],
+                                    "retry_feedback": feedback,
+                                },
+                                call=lambda prompt_outline=prompt_outline, issue_code=issue_code: (
+                                    repair_method(
+                                        prompt_outline,
+                                        self.context,
+                                        artifact_summaries,
+                                        blocking_issue_codes=[issue_code],
+                                        retry_feedback=list(feedback),
+                                    )
+                                ),
+                                load=ReaderReportOutline.model_validate,
+                            )
+                        candidate = repaired_outline
                 else:
                     from .reader_report_prompts import (
                         build_outline_messages,
@@ -1420,26 +1436,43 @@ class ReaderReadyReportPipeline:
                 )
             return bound
 
-        async def call_review() -> GroundingReview:
-            value = self.stages.review_grounding(payload)
-            if inspect.isawaitable(value):
-                value = await value
-            return bind_review(value)
-
         from .reader_report_prompts import build_review_messages, sent_prompt_text
 
-        return await self._stage(
-            stage_name=stage_name
-            or (
-                "grounding_review"
-                if review_stage == "pre_edit"
-                else "grounding_review_post_edit"
-            ),
-            section_key=None,
-            inputs=sent_prompt_text(build_review_messages("grounding", payload)),
-            legacy_inputs=payload,
-            call=call_review,
-            load=GroundingReview.model_validate,
+        splitter = getattr(self.stages, "grounding_send_payloads", None)
+        payloads = list(splitter(payload)) if callable(splitter) else [payload]
+        resolved_stage = stage_name or (
+            "grounding_review"
+            if review_stage == "pre_edit"
+            else "grounding_review_post_edit"
+        )
+
+        async def call_review(batch_payload: object) -> GroundingReview:
+            value = self.stages.review_grounding(batch_payload)
+            if inspect.isawaitable(value):
+                value = await value
+            # One payload keeps the stored stage output bound, matching the
+            # pre-split cache. Split batches stay unbound until one assembly bind.
+            if len(payloads) == 1:
+                return bind_review(value)
+            return GroundingReview.model_validate(value)
+
+        async def stage_one(batch_payload: object) -> GroundingReview:
+            return await self._stage(
+                stage_name=resolved_stage,
+                section_key=None,
+                inputs=sent_prompt_text(
+                    build_review_messages("grounding", batch_payload)
+                ),
+                legacy_inputs=batch_payload,
+                call=lambda batch_payload=batch_payload: call_review(batch_payload),
+                load=GroundingReview.model_validate,
+            )
+
+        if len(payloads) == 1:
+            return await stage_one(payloads[0])
+        parts = [await stage_one(batch_payload) for batch_payload in payloads]
+        return bind_review(
+            ReaderReportGroundingReviewer.assemble_reviews(payload, parts)
         )
 
     async def _review_pedagogy(
