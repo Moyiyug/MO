@@ -1293,6 +1293,92 @@ async def test_empty_anchor_repair_does_not_send_a_second_rewrite(
     assert invalid.title in gateway.calls[1]["messages"][1]["content"]
 
 
+@pytest.mark.asyncio
+async def test_anchor_repair_empty_body_uses_one_local_repair(
+    engine,
+    monkeypatch,
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    """One anchor repair does not spend three empty-body transports."""
+    from datetime import datetime, timezone
+
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.services.report_budget import (
+        activate_grant,
+        operation_transport_scope,
+        persist_grant,
+    )
+    from mo_api.tests.unit.test_model_gateway import _guard_gateway, _guard_response
+
+    invalid = _draft("conclusion").model_copy(deep=True)
+    invalid.claim_anchors.pop()
+    provider_calls: list[str] = []
+
+    async def respond(**_kwargs):
+        if not provider_calls:
+            provider_calls.append("section")
+            return _guard_response(invalid.model_dump_json())
+        if "connection" not in provider_calls:
+            provider_calls.append("connection")
+            raise ConnectionError("offline")
+        provider_calls.append("empty")
+        return _guard_response("")
+
+    async def _no_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.asyncio.sleep",
+        _no_sleep,
+    )
+    gateway = _guard_gateway(monkeypatch, respond)
+    gateway.max_retries = 1
+    assert isinstance(gateway, ModelGateway)
+    now = datetime.now(timezone.utc)
+    grant_id = persist_grant(
+        engine,
+        task_id="anchor-empty",
+        plan_version=1,
+        research_fingerprint="manifest-anchor",
+        interrupt_id=None,
+        source_request_id="anchor-empty-approval",
+        mode="recovery",
+        max_logical_calls=8,
+        max_transport_attempts=16,
+        max_wall_seconds=120,
+        acknowledge_unknown=False,
+    )
+    activate_grant(engine, grant_id, now)
+    with operation_transport_scope(engine, "anchor-empty", grant_id=grant_id):
+        result = await ReaderReportSectionWriter(
+            gateway=gateway,
+            prompt_loader=prompt_loader,
+        ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    local_repairs_for_one_issue = provider_calls.count("empty")
+    assert provider_calls[0] == "section"
+    assert provider_calls.count("connection") == 1
+    assert local_repairs_for_one_issue <= 1
+    assert local_repairs_for_one_issue == 1
+    assert "conclusion" in result.failed
+    assert result.failure_kinds["conclusion"] is ModelCallFailureKind.EMPTY_RESPONSE
+    with engine.connect() as connection:
+        repair_rows = connection.exec_driver_sql(
+            """
+            SELECT request_state, repair_strategy
+            FROM report_transport_ledger
+            WHERE grant_id = ? AND repair_strategy IS NOT NULL
+                AND request_state != 'not_sent'
+            """,
+            (grant_id,),
+        ).all()
+    assert len(repair_rows) > local_repairs_for_one_issue
+    assert any(str(row[0]) == "unknown" for row in repair_rows)
+    assert any(str(row[0]) == "response_recorded" for row in repair_rows)
+
+
 @pytest.fixture
 def prompt_loader() -> ReaderReportPromptLoader:
     return ReaderReportPromptLoader()

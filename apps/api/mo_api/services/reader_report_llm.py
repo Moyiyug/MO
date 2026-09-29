@@ -1304,6 +1304,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                     repair_request,
                                     NarrativeAnchorRepair,
                                     profile=profile,
+                                    empty_response_max_attempts=1,
                                     stage_name="section_write",
                                     section_key=key,
                                 )

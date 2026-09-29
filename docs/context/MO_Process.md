@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-29 绑定 grant 与请求状态
+
+- 后一次 `ReportBudgetExceeded` 跟着该逻辑调用的账本。已经记成 `unknown` 或 `response_recorded` 的调用不会被改成 `not_sent`。任何一次 `unknown` 都让这次调用保持 `unknown`，再次发送仍要确认。发送前的拒绝仍是 `not_sent`，子码仍是 `BUDGET_EXHAUSTED`。`boundary_failure_code` 保留这个子码。公开 `GenerationFailure.code` 仍可以是 `GENERATION_INTERNAL_ERROR`。传输行、失败对象和 operation 预约使用同一个 request state。
+- `generate()` 使用这次执行最新 start intent 上的 `approved_budget_id`，不取该任务最新的 active 行。再生成绑定在退出前优先。更紧的恢复额度在它仍是绑定 grant 时继续当上限。别的 grant 过期不挡住仍有时间的绑定 grant。绑定 grant 过期、表缺失、查询失败，或没有 grant，都不发送。没有已批准计划的 full 再生成不发送，也不另开 operation。拒绝的 execute 不写 `activated_at` / `deadline_at`，也不启动模型；之后被接受的 execute 从那次接受开始算 deadline。
+- anchor repair 的空正文和章节写作一样只再试一次。真实 HTTP 重试仍各算一次传输。
+- 没有调用真实模型。RPT-006 和 RPT-007 仍是 open。大纲计划器在 anchor 循环外的空响应、`try_reserve` 按每一行计数、同一 `source_request_id` 上更大的后一份预算，以及 `parent_call_id` NULL，都没有改。
+- 三态离线门禁各是退出码 0：收集 1807，通过 1806，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。legacy 1479.97s，shadow 1515.11s，v2 1494.91s。
+
 ## 2026-09-29 S5 持久报告预算
 
 - 已批准的报告发送额度写入 `report_budget_grants`。同一 `source_request_id` 继续原来的额度，清单指纹变化不会再发一份满额。新的显式批准可以再增加一份有界 grant。批准只落库，不启动墙钟，也不发模型。显式 execute 才激活绝对 deadline。重启后的发送从 SQLite 读取这个截止时间。

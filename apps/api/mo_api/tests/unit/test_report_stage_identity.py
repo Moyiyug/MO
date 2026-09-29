@@ -740,3 +740,181 @@ def test_storage_failure_after_a_recorded_response_stays_invariant() -> None:
     assert failure.category == "invariant"
     assert failure.retry_action == "operator_review"
     assert failure.code == "GENERATION_INTERNAL_ERROR"
+
+
+def test_budget_refusal_keeps_a_charged_request_state(engine) -> None:
+    """A later budget refusal follows the ledger. It does not rewrite a charged call."""
+    from sqlmodel import Session
+
+    from mo_api.services.reader_report_llm import ReaderReportStageError
+    from mo_api.services.report_budget import (
+        ReportBudgetExceeded,
+        lookup_reservation_state,
+        record_transport_attempt,
+        try_reserve,
+    )
+    from mo_api.services.report_generation_failure import (
+        boundary_failure_code,
+        exception_failure_code,
+        failure_for_budget,
+        resolve_paid_failure,
+        unknown_charge_pending,
+    )
+    from mo_api.tests.unit.test_reader_report_pipeline import (
+        FakeStages,
+        _pipeline,
+        _seed_approved_context,
+    )
+
+    def charged(ledger):
+        stage = ReaderReportStageError("report budget exhausted")
+        stage.attach(
+            failure_for_budget(
+                stage_name="section_write",
+                section_key="method_comparison",
+            )
+        )
+        stage.__cause__ = ReportBudgetExceeded("later refusal")
+        return resolve_paid_failure(
+            stage,
+            ledger,
+            stage_name="section_write",
+            section_key="method_comparison",
+        )
+
+    unknown = charged(
+        (
+            {"transport_attempt_id": "t-unknown", "request_state": "unknown"},
+            {"transport_attempt_id": "t-later", "request_state": "not_sent"},
+        )
+    )
+    assert unknown.request_state == "unknown"
+    assert unknown.request_state != "not_sent"
+    assert unknown.code == "GENERATION_INTERNAL_ERROR"
+    assert "BUDGET_EXHAUSTED" in unknown.issue_codes
+    assert boundary_failure_code(unknown) == "BUDGET_EXHAUSTED"
+    assert exception_failure_code(unknown) == "GENERATION_INTERNAL_ERROR"
+    assert should_automatically_resend(unknown) is False
+    assert unknown_charge_pending(
+        failure_code=unknown.code,
+        failure_data={"request_state": unknown.request_state, "code": unknown.code},
+    ) is True
+
+    recorded = charged(
+        ({"transport_attempt_id": "t-recorded", "request_state": "response_recorded"},)
+    )
+    assert recorded.request_state == "response_recorded"
+    assert recorded.request_state != "not_sent"
+    assert "BUDGET_EXHAUSTED" in recorded.issue_codes
+    assert boundary_failure_code(recorded) == "BUDGET_EXHAUSTED"
+
+    hidden = charged(
+        (
+            {"transport_attempt_id": "t-recorded", "request_state": "response_recorded"},
+            {"transport_attempt_id": "t-later", "request_state": "unknown"},
+        )
+    )
+    assert hidden.request_state == "unknown"
+    assert hidden.request_state != "response_recorded"
+
+    pure = resolve_paid_failure(
+        ReportBudgetExceeded("report budget exhausted"),
+        (),
+        stage_name="section_write",
+        section_key="method_comparison",
+    )
+    assert pure.request_state == "not_sent"
+    assert "BUDGET_EXHAUSTED" in pure.issue_codes
+    assert pure.code == "GENERATION_INTERNAL_ERROR"
+    assert boundary_failure_code(pure) == "BUDGET_EXHAUSTED"
+    assert unknown_charge_pending(
+        failure_code=boundary_failure_code(pure),
+        failure_data={"request_state": pure.request_state, "code": pure.code},
+    ) is False
+
+    operation_key = "budget-state"
+    unknown_key = "section:method_comparison:unknown"
+    recorded_key = "section:method_comparison:recorded"
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id="budget-state")
+        pipeline = _pipeline(
+            session,
+            FakeStages(),
+            operation_key=operation_key,
+            task_id="budget-state",
+        )
+        assert try_reserve(
+            engine,
+            operation_key=operation_key,
+            stage_key=unknown_key,
+            attempt=1,
+            maximum=8,
+        )
+        record_transport_attempt(
+            engine,
+            operation_key=operation_key,
+            logical_call_id="call-unknown",
+            transport_attempt_id="saved-unknown",
+            parent_call_id=None,
+            request_state="unknown",
+        )
+        unknown_stage = ReaderReportStageError("report budget exhausted")
+        unknown_stage.attach(
+            failure_for_budget(
+                stage_name="section_write",
+                section_key="method_comparison",
+            )
+        )
+        unknown_stage.__cause__ = ReportBudgetExceeded("later refusal")
+        saved_unknown = pipeline._classify_paid_failure(
+            stage_name="section_write",
+            section_key="method_comparison",
+            reservation_key=unknown_key,
+            logical_call_id="call-unknown",
+            exc=unknown_stage,
+        )
+        assert try_reserve(
+            engine,
+            operation_key=operation_key,
+            stage_key=recorded_key,
+            attempt=1,
+            maximum=8,
+        )
+        record_transport_attempt(
+            engine,
+            operation_key=operation_key,
+            logical_call_id="call-recorded",
+            transport_attempt_id="saved-recorded",
+            parent_call_id=None,
+            request_state="response_recorded",
+        )
+        recorded_stage = ReaderReportStageError("report budget exhausted")
+        recorded_stage.attach(
+            failure_for_budget(
+                stage_name="section_write",
+                section_key="method_comparison",
+            )
+        )
+        recorded_stage.__cause__ = ReportBudgetExceeded("later refusal")
+        saved_recorded = pipeline._classify_paid_failure(
+            stage_name="section_write",
+            section_key="method_comparison",
+            reservation_key=recorded_key,
+            logical_call_id="call-recorded",
+            exc=recorded_stage,
+        )
+    assert saved_unknown.request_state == "unknown"
+    assert saved_unknown.request_state != "not_sent"
+    assert lookup_reservation_state(
+        engine,
+        operation_key=operation_key,
+        stage_key=unknown_key,
+        attempt=1,
+    ) == "unknown"
+    assert saved_recorded.request_state == "response_recorded"
+    assert lookup_reservation_state(
+        engine,
+        operation_key=operation_key,
+        stage_key=recorded_key,
+        attempt=1,
+    ) == "response_recorded"

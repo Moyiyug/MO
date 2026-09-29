@@ -2006,6 +2006,7 @@ class ReaderReadyReportPipeline:
             self.session.get_bind(),
             self.operation_key,
             grant_id=grant_id,
+            require_grant=True,
         ):
             return await self._generate_for_operation(task_id)
 

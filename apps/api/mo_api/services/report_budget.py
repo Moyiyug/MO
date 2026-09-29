@@ -285,6 +285,22 @@ def repair_mark(issue_fingerprint: str, repair_strategy: str):
 _repair_scope: ContextVar[tuple[Engine, str, str | None] | None] = ContextVar(
     "mo_report_repair_scope", default=None
 )
+_bound_generation_grant: ContextVar[str | None] = ContextVar(
+    "mo_bound_generation_grant", default=None
+)
+
+
+@contextmanager
+def bind_generation_grant(grant_id: str | None):
+    """Prefer this grant for nested report sends. None leaves the start intent in place."""
+    if not grant_id:
+        yield
+        return
+    token = _bound_generation_grant.set(grant_id)
+    try:
+        yield
+    finally:
+        _bound_generation_grant.reset(token)
 
 
 def section_repair_already_used(section_key: str) -> bool:
@@ -307,6 +323,8 @@ def operation_transport_scope(
     engine: Engine,
     operation_key: str,
     grant_id: str | None = None,
+    *,
+    require_grant: bool = False,
 ):
     """Count provider attempts. A grant guard runs before the observer records."""
     from ..adapters.model_gateway.gateway import (
@@ -325,6 +343,8 @@ def operation_transport_scope(
     def guard(attempt: int) -> None:
         del attempt
         if not grant_id:
+            if require_grant:
+                raise ReportBudgetExceeded("report budget grant is missing")
             return
         logical = _logical_call_id.get()
         mark = _repair_mark.get()
@@ -387,7 +407,7 @@ def operation_transport_scope(
             update_transport_state(engine, operation_key, transport_id, phase)
 
     observer_token = push_transport_observer(observe)
-    guard_token = push_transport_guard(guard if grant_id else None)
+    guard_token = push_transport_guard(guard if grant_id or require_grant else None)
     cap_token = push_report_timeout_cap(None)
     repair_token = _repair_scope.set((engine, operation_key, grant_id))
     try:
@@ -689,13 +709,23 @@ def grant_remaining_seconds(engine: Engine, grant_id: str, now: datetime) -> flo
 
 
 def lookup_active_grant_id(engine: Engine, task_id: str) -> str | None:
+    """Grant bound to this execution's latest start intent, not the newest active row.
+
+    A regeneration bind wins until it exits. A missing table, a lookup error,
+    or a latest intent with no grant returns None. Callers must not send then.
+    """
+    bound = _bound_generation_grant.get()
+    if bound:
+        return bound
     try:
         with engine.connect() as connection:
             row = connection.exec_driver_sql(
                 """
-                SELECT id FROM report_budget_grants
-                WHERE task_id = ? AND status = 'active'
-                ORDER BY activated_at DESC
+                SELECT approved_budget_id
+                FROM execution_start_intents
+                WHERE task_id = ?
+                  AND status IN ('claimed', 'requested')
+                ORDER BY requested_at DESC, rowid DESC
                 LIMIT 1
                 """,
                 (task_id,),

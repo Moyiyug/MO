@@ -375,16 +375,37 @@ def failure_for_unwritable(
     )
 
 
-def failure_for_budget(*, stage_name: str, section_key: CanonicalSectionKey | None = None, attempt: int = 1) -> GenerationFailure:
-    """A refused send is not an unknown charge and is not proof of a provider call."""
+def _budget_request_state(
+    ledger_state: str | None,
+) -> Literal["not_sent", "response_recorded", "unknown"]:
+    """A later refusal follows the logical call. It does not rewrite a charged state."""
+    if ledger_state == "unknown":
+        return "unknown"
+    if ledger_state == "response_recorded":
+        return "response_recorded"
+    return "not_sent"
+
+
+def failure_for_budget(
+    *,
+    stage_name: str,
+    section_key: CanonicalSectionKey | None = None,
+    attempt: int = 1,
+    request_state: Literal["not_sent", "response_recorded", "unknown"] = "not_sent",
+) -> GenerationFailure:
+    """Budget refusal keeps BUDGET_EXHAUSTED. The public code stays internal.
+
+    A refusal before any send is not_sent. An already charged unknown or
+    recorded response is not rewritten to not_sent.
+    """
     return GenerationFailure(
         code="GENERATION_INTERNAL_ERROR",
         category="invariant",
         stage_name=stage_name,
         section_key=section_key,
         attempt=attempt,
-        request_state="not_sent",
-        retry_action="operator_review",
+        request_state=request_state,
+        retry_action="approved_retry" if request_state == "unknown" else "operator_review",
         issue_codes=("BUDGET_EXHAUSTED",),
     )
 
@@ -489,6 +510,8 @@ def boundary_failure_code(failure: GenerationFailure) -> str:
     for issue in failure.issue_codes:
         if issue in UNWRITABLE_RECOVERY_CODES:
             return UNWRITABLE_RECOVERY_CODES[issue]
+    if "BUDGET_EXHAUSTED" in failure.issue_codes:
+        return "BUDGET_EXHAUSTED"
     preserved = _preserved_issue(failure)
     if preserved is not None:
         return preserved
@@ -883,9 +906,12 @@ def resolve_paid_failure(
 ) -> GenerationFailure:
     """Use the failure object and the whole logical-call ledger. Do not read str(exc)."""
     ledger_state = _ledger_state(ledger)
-    if _is_budget_refusal(exc) and ledger_state != "unknown":
+    if _is_budget_refusal(exc):
         failure = failure_for_budget(
-            stage_name=stage_name, section_key=section_key, attempt=attempt
+            stage_name=stage_name,
+            section_key=section_key,
+            attempt=attempt,
+            request_state=_budget_request_state(ledger_state),
         )
         return _with_call(
             failure,
@@ -948,7 +974,14 @@ def resolve_paid_failure(
             section_key=section_key if section_key is not None else found.section_key,
             attempt=attempt,
         )
-        if not _is_pre_send_failure(found):
+        if "BUDGET_EXHAUSTED" in found.issue_codes:
+            found = failure_for_budget(
+                stage_name=stage_name,
+                section_key=section_key,
+                attempt=attempt,
+                request_state=_budget_request_state(ledger_state),
+            )
+        elif not _is_pre_send_failure(found):
             found = _guard_ledger(found, ledger_state)
         return _with_call(
             found, logical_call_id=logical_call_id, transport_attempt_ids=transport_ids

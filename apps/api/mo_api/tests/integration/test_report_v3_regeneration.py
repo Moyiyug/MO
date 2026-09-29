@@ -431,12 +431,15 @@ async def test_ordinary_root_terms_do_not_force_full_regeneration(
 
 
 @pytest.mark.asyncio
-async def test_full_regeneration_versions_all_six(client, seeded_v3_task):
+async def test_full_regeneration_without_a_plan_does_not_version_artifacts(
+    client, seeded_v3_task
+):
     before = await _artifact_versions(client, seeded_v3_task)
     response = await client.post(f"/api/tasks/{seeded_v3_task}/regenerate-report")
-    assert response.status_code == 200
+    assert response.status_code == 409
+    assert response.json()["error"] == "REGENERATION_APPROVAL_REQUIRED"
     after = await _artifact_versions(client, seeded_v3_task)
-    assert after == {key: value + 1 for key, value in before.items()}
+    assert after == before
 
 
 @pytest.mark.asyncio

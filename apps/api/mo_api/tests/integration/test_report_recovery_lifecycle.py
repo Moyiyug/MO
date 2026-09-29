@@ -779,6 +779,32 @@ async def test_section_failure_survives_to_the_recovery_boundary(
     monkeypatch.setattr(report_writer_module.db, "get_engine", lambda: engine)
     with Session(engine) as session:
         _seed_approved_context(session, task_id=task_id)
+    from mo_api.services.report_budget import activate_grant, persist_grant
+
+    diag_grant = persist_grant(
+        engine,
+        task_id=task_id,
+        plan_version=1,
+        research_fingerprint="manifest-diag",
+        interrupt_id=None,
+        source_request_id=f"{task_id}:diag",
+        mode="initial",
+        max_logical_calls=128,
+        max_transport_attempts=1024,
+        max_wall_seconds=3600,
+        acknowledge_unknown=False,
+    )
+    activate_grant(engine, diag_grant, datetime.now(timezone.utc))
+    with Session(engine) as session:
+        record_start_intent(
+            session,
+            task_id=task_id,
+            plan_version=1,
+            interrupt_id=None,
+            input_fingerprint="manifest-diag",
+            idempotency_key=f"{task_id}:initial:1",
+            approved_budget_id=diag_grant,
+        )
     try:
         await report_writer_module.report_writer({"task_id": task_id})
     except GraphInterrupt:
@@ -810,7 +836,10 @@ async def test_section_failure_survives_to_the_recovery_boundary(
             ).all()
         ]
     method_rows = [
-        row for row in reservations if ":method_comparison:" in row.stage_key
+        row
+        for row in reservations
+        if ":method_comparison:" in row.stage_key
+        and not str(row.stage_key).startswith("logical:")
     ]
     assert method_rows
     reservation = method_rows[-1]

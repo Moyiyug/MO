@@ -158,14 +158,26 @@ class ExecutionService:
                 if task is None:
                     raise TaskNotFoundError(task_id)
                 pending = PendingInterruptRepository(session).get_active(task_id)
-                self._require_start_intent(session, task_id, pending, start_request)
+                budget_id = self._require_start_intent(
+                    session, task_id, pending, start_request
+                )
+                if (
+                    task.status is not TaskStatus.EXECUTING
+                    and task.status is not TaskStatus.PLAN_APPROVED
+                ):
+                    raise InvalidTransitionError(
+                        f"cannot execute from status {task.status.value}"
+                    )
+                if budget_id is not None:
+                    from .report_budget import activate_grant_in_session
+
+                    activate_grant_in_session(
+                        session, budget_id, datetime.now(timezone.utc)
+                    )
                 if task.status is TaskStatus.EXECUTING:
+                    session.commit()
                     status = task.status
                 else:
-                    if task.status is not TaskStatus.PLAN_APPROVED:
-                        raise InvalidTransitionError(
-                            f"cannot execute from status {task.status.value}"
-                        )
                     ensure_transition(TaskStatus.PLAN_APPROVED, TaskStatus.EXECUTING)
                     updated = task_repo.update_status(task_id, TaskStatus.EXECUTING)
                     assert updated is not None
@@ -186,19 +198,17 @@ class ExecutionService:
                 await self.resume_after_replan(task_id)
             return status
 
-    def _require_start_intent(self, session, task_id: str, pending, start_request) -> None:
+    def _require_start_intent(self, session, task_id: str, pending, start_request) -> str | None:
         from ..services.report_context import source_fingerprint
         from ..storage.repositories import PlanRepository
         from .report_budget import (
             INITIAL_MAX_LOGICAL_CALLS,
             INITIAL_MAX_TRANSPORT_ATTEMPTS,
             INITIAL_MAX_WALL_SECONDS,
-            activate_grant_in_session,
             grant_id_for_interrupt,
             persist_grant_in_session,
         )
 
-        now = datetime.now(timezone.utc)
         if pending is not None and pending.kind in {
             InterruptKind.REPLAN,
             InterruptKind.REPORT_RECOVERY,
@@ -237,8 +247,6 @@ class ExecutionService:
                     max_wall_seconds=INITIAL_MAX_WALL_SECONDS,
                     acknowledge_unknown=False,
                 )
-            if budget_id is not None:
-                activate_grant_in_session(session, budget_id, now)
             try:
                 record_start_intent(
                     session,
@@ -251,9 +259,9 @@ class ExecutionService:
                 )
             except StartIntentConflict as exc:
                 raise ExecutionConflictError(str(exc)) from exc
-            return
+            return budget_id
         if pending is not None:
-            return
+            return None
         plan_row = PlanRepository(session).get_latest_row(task_id)
         version = int(plan_row.version) if plan_row is not None else 1
         fingerprint = source_fingerprint({"task_id": task_id, "plan_version": version})
@@ -275,7 +283,6 @@ class ExecutionService:
             max_wall_seconds=INITIAL_MAX_WALL_SECONDS,
             acknowledge_unknown=False,
         )
-        activate_grant_in_session(session, budget_id, now)
         try:
             record_start_intent(
                 session,
@@ -288,6 +295,7 @@ class ExecutionService:
             )
         except StartIntentConflict as exc:
             raise ExecutionConflictError(str(exc)) from exc
+        return budget_id
 
     @asynccontextmanager
     async def _registered_context(self, task_id: str):
