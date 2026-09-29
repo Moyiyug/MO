@@ -27,6 +27,7 @@ def try_reserve(
     attempt: int,
     maximum: int,
     state: str = "reserved",
+    grant_id: str | None = None,
 ) -> bool:
     with engine.connect() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -37,21 +38,47 @@ def try_reserve(
         if int(count) >= maximum:
             connection.exec_driver_sql("ROLLBACK")
             return False
-        connection.exec_driver_sql(
-            """
-            INSERT INTO report_call_reservations (
-                reservation_id, operation_key, stage_key, attempt, state, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                uuid4().hex,
-                operation_key,
-                stage_key,
-                attempt,
-                state,
-                datetime.now(timezone.utc).isoformat(),
-            ),
-        )
+        columns = {
+            info[1]
+            for info in connection.exec_driver_sql(
+                "PRAGMA table_info(report_call_reservations)"
+            )
+        }
+        created_at = datetime.now(timezone.utc).isoformat()
+        if "grant_id" in columns:
+            connection.exec_driver_sql(
+                """
+                INSERT INTO report_call_reservations (
+                    reservation_id, operation_key, stage_key, attempt, state,
+                    created_at, grant_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    uuid4().hex,
+                    operation_key,
+                    stage_key,
+                    attempt,
+                    state,
+                    created_at,
+                    grant_id,
+                ),
+            )
+        else:
+            connection.exec_driver_sql(
+                """
+                INSERT INTO report_call_reservations (
+                    reservation_id, operation_key, stage_key, attempt, state, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    uuid4().hex,
+                    operation_key,
+                    stage_key,
+                    attempt,
+                    state,
+                    created_at,
+                ),
+            )
         connection.exec_driver_sql("COMMIT")
         return True
 
@@ -708,6 +735,91 @@ def grant_remaining_seconds(engine: Engine, grant_id: str, now: datetime) -> flo
     return max(0.0, (deadline - _as_utc(now)).total_seconds())
 
 
+def reservation_grant_id(
+    engine: Engine,
+    *,
+    operation_key: str,
+    stage_key: str,
+    attempt: int,
+) -> str | None:
+    """Grant already stored on one reservation. Empty means it is not bound yet."""
+    try:
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                """
+                SELECT grant_id FROM report_call_reservations
+                WHERE operation_key = ? AND stage_key = ? AND attempt = ?
+                """,
+                (operation_key, stage_key, attempt),
+            ).first()
+    except (OperationalError, sqlite3.OperationalError):
+        return None
+    if row is None or row[0] in (None, ""):
+        return None
+    return str(row[0])
+
+
+def _previous_start_grant_id(engine: Engine, task_id: str) -> str | None:
+    """The start intent before the latest one. The latest grant is not reused."""
+    try:
+        with engine.connect() as connection:
+            rows = connection.exec_driver_sql(
+                """
+                SELECT approved_budget_id
+                FROM execution_start_intents
+                WHERE task_id = ?
+                  AND status IN ('claimed', 'requested')
+                ORDER BY requested_at DESC, rowid DESC
+                LIMIT 2
+                """,
+                (task_id,),
+            ).all()
+    except (OperationalError, sqlite3.OperationalError):
+        return None
+    if len(rows) < 2 or rows[1][0] in (None, ""):
+        return None
+    return str(rows[1][0])
+
+
+def bind_historical_unknown_charges(
+    engine: Engine,
+    *,
+    task_id: str,
+    operation_key: str,
+) -> str | None:
+    """Attach unbound unknown charges to the previous grant. Do not release them."""
+    previous = _previous_start_grant_id(engine, task_id)
+    if not previous:
+        return None
+    ensure_budget_schema(engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            UPDATE report_call_reservations
+            SET grant_id = ?
+            WHERE operation_key = ?
+              AND state = 'unknown'
+              AND (grant_id IS NULL OR grant_id = '')
+            """,
+            (previous, operation_key),
+        )
+        ledger = connection.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'report_transport_ledger'"
+        ).first()
+        if ledger is not None:
+            connection.exec_driver_sql(
+                """
+                UPDATE report_transport_ledger
+                SET grant_id = ?
+                WHERE operation_key = ?
+                  AND request_state = 'unknown'
+                  AND (grant_id IS NULL OR grant_id = '')
+                """,
+                (previous, operation_key),
+            )
+    return previous
+
+
 def lookup_active_grant_id(engine: Engine, task_id: str) -> str | None:
     """Grant bound to this execution's latest start intent, not the newest active row.
 
@@ -845,16 +957,27 @@ def _insert_logical_reservation(
     created_at: str,
 ) -> str:
     reservation_id = uuid4().hex
+    stage_key = f"logical:{logical_call_id}"
+    # Content attempt 1 can already own this logical row on an older grant.
+    # A later grant appends its own row and does not rewrite that charge.
+    taken = connection.exec_driver_sql(
+        """
+        SELECT COALESCE(MAX(attempt), 0) FROM report_call_reservations
+        WHERE operation_key = ? AND stage_key = ?
+        """,
+        (operation_key, stage_key),
+    ).scalar_one()
     connection.exec_driver_sql(
         """
         INSERT INTO report_call_reservations (
             reservation_id, operation_key, stage_key, attempt, state, created_at, grant_id
-        ) VALUES (?, ?, ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             reservation_id,
             operation_key,
-            f"logical:{logical_call_id}",
+            stage_key,
+            int(taken or 0) + 1,
             state,
             created_at,
             grant_id,

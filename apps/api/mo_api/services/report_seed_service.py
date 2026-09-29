@@ -8,9 +8,31 @@ from typing import Any
 
 from sqlmodel import Session
 
+from ..models.events import NodeEvent
 from ..models.report import REPORT_SECTION_KEYS, REPORT_SECTION_TITLES
 from ..models.report_seed import ReportSectionSeed
 from ..storage.repositories import ReportSectionSeedRepository
+
+_RECOVERY_NOISE_NODE = "report_writer"
+
+
+def research_execution_events(events: list[NodeEvent]) -> list[NodeEvent]:
+    """Keep one status broadcast per node and drop this node's own recovery noise."""
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
+    kept: list[NodeEvent] = []
+    for event in events:
+        if event.node == _RECOVERY_NOISE_NODE:
+            continue
+        identity = (
+            event.node,
+            event.status.value,
+            tuple(event.evidence_ids or []),
+        )
+        if identity in seen:
+            continue
+        seen.add(identity)
+        kept.append(event)
+    return kept
 
 
 class ReportSeedService:

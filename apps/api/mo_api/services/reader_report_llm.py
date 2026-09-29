@@ -1779,6 +1779,8 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
         self,
         outline: ReaderReportOutline,
         drafts: list[NarrativeSectionDraft],
+        *,
+        section_output_fingerprints: dict[str, str] | None = None,
     ) -> GlobalEditResult:
         expected_keys = [draft.section_key for draft in drafts]
         canonical_input_order = [
@@ -1795,7 +1797,11 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
             )
 
         request = self._build_request(
-            lambda: build_editor_messages(outline, drafts),
+            lambda: build_editor_messages(
+                outline,
+                drafts,
+                section_output_fingerprints=section_output_fingerprints,
+            ),
             prompt_name="editor",
         )
         generated = await self._complete_structured(

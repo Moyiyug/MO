@@ -338,6 +338,7 @@ class ReportGenerationStageTable(SQLModel, table=True):
             "prompt_version",
             "logical_route",
             "model_profile_id",
+            "attempt_number",
             name="uq_report_generation_stage_input",
         ),
     )

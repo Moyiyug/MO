@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -17,6 +17,7 @@ from mo_api.models.enums import (
 )
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
+from mo_api.models.report_seed import ReportSectionSeed
 from mo_api.models.task import TaskPermissions, TaskResponse
 from mo_api.services.report_context import ReportContext, ReportContextService
 from mo_api.storage.repositories import PlanRepository
@@ -119,3 +120,87 @@ def test_repo_card_content_changes_the_fingerprint_and_status_does_not():
     reordered = case.context.model_copy(deep=True)
     reordered.repo_cards = list(reversed(reordered.repo_cards))
     assert reordered.source_fingerprint() == original
+
+
+def _writing_seed(context: ReportContext, *, moment: datetime) -> ReportSectionSeed:
+    return ReportSectionSeed(
+        id="seed-written",
+        task_id=context.task.task_id,
+        section_key="repo_overview",
+        node="repo_ingest",
+        title="仓库概览",
+        narrative_seed="The repository documents one local method.",
+        structured_data={"published_on": "2020-05-01", "repo": "local-method"},
+        evidence_ids=["e1"],
+        warnings=[],
+        created_at=moment,
+        updated_at=moment,
+    )
+
+
+def test_seed_write_time_does_not_change_research_fingerprint():
+    """A one-second seed write does not mint a new research identity."""
+    context = make_support_case("evidence-map-only").context.model_copy(deep=True)
+    moment = datetime(2026, 9, 24, tzinfo=timezone.utc)
+    context.report_seeds = [_writing_seed(context, moment=moment)]
+    before = context.source_fingerprint()
+    changed = context.model_copy(deep=True)
+    seed = changed.report_seeds[0]
+    seed.updated_at = (seed.updated_at or seed.created_at) + timedelta(seconds=1)
+    assert changed.source_fingerprint() == before
+    changed.task.goal = "A genuinely different research question"
+    assert changed.source_fingerprint() != before
+
+
+def test_research_fingerprint_keeps_source_dates_and_drops_execution_noise():
+    context = make_support_case("evidence-map-only").context.model_copy(deep=True)
+    moment = datetime(2026, 9, 24, tzinfo=timezone.utc)
+    context.report_seeds = [
+        _writing_seed(context, moment=moment),
+        ReportSectionSeed(
+            id="seed-exec",
+            task_id=context.task.task_id,
+            section_key="execution_summary",
+            node="report_writer",
+            title="执行摘要",
+            narrative_seed="已完成节点：repo_ingest。失败节点：无。",
+            structured_data={
+                "completed_nodes": ["repo_ingest"],
+                "failed_nodes": [],
+                "event_count": 2,
+                "published_on": "2019-01-01",
+            },
+            evidence_ids=["e1"],
+            warnings=["失败节点：无"],
+            created_at=moment,
+            updated_at=moment,
+        ),
+    ]
+    before = context.source_fingerprint()
+    noisy = context.model_copy(deep=True)
+    summary = next(seed for seed in noisy.report_seeds if seed.section_key == "execution_summary")
+    summary.updated_at = moment + timedelta(seconds=3)
+    summary.narrative_seed = "已完成节点：repo_ingest, report_writer。事件 9。"
+    summary.structured_data = {
+        "completed_nodes": ["repo_ingest", "report_writer", "report_writer"],
+        "failed_nodes": ["report_writer"],
+        "event_count": 9,
+        "published_on": "2019-01-01",
+    }
+    summary.warnings = ["失败节点：report_writer"]
+    assert noisy.source_fingerprint() == before
+
+    dated = context.model_copy(deep=True)
+    overview = next(seed for seed in dated.report_seeds if seed.section_key == "repo_overview")
+    overview.structured_data = {"published_on": "2021-06-01", "repo": "local-method"}
+    assert dated.source_fingerprint() != before
+
+    rewritten = context.model_copy(deep=True)
+    rewritten.report_seeds[0].narrative_seed = "A different method narrative"
+    assert rewritten.source_fingerprint() != before
+
+    historical = context.model_copy(deep=True)
+    historical.report_seeds[0].updated_at = moment + timedelta(seconds=1)
+    assert historical.source_fingerprint(version=1) != context.source_fingerprint(version=1)
+    assert context.source_fingerprint(version=2) == before
+    assert context.report_seeds[0].updated_at == moment

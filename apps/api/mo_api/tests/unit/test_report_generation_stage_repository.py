@@ -322,3 +322,181 @@ def test_duplicate_claim_conflict_preserves_uncommitted_outer_work(engine, monke
 
     with Session(engine) as verification_session:
         assert verification_session.get(TaskTable, "outer-task") is not None
+
+
+def test_approved_attempt_appends_without_deleting_needs_review(engine):
+    with Session(engine) as session:
+        repo = ReportGenerationStageRepository(session)
+        failed = repo.claim(_stage())
+        repo.mark_needs_review(
+            failed.id,
+            error_summary="provider outcome unknown",
+            updated_at=NOW,
+        )
+        retry = _stage(id="stage-2", operation_key="operation-2")
+        appended = repo.claim(retry.model_copy(update={"attempt_number": 2}))
+        saved = repo.complete(
+            appended.id,
+            structured_output={"title": "recovered"},
+            output_fingerprint="sha256:recovered",
+            completed_at=NOW,
+        )
+        session.commit()
+        reused = repo.find_reusable(
+            task_id=failed.task_id,
+            plan_version=failed.plan_version,
+            artifact_source_fingerprint=failed.artifact_source_fingerprint,
+            stage_name=failed.stage_name,
+            section_key=failed.section_key,
+            input_fingerprint=failed.input_fingerprint,
+            prompt_version=failed.prompt_version,
+            logical_route=failed.logical_route,
+            model_profile_id=failed.model_profile_id,
+        )
+        stored_v1 = repo.read_stored_input_fingerprint(failed.id, version=1)
+        stored_v2 = repo.read_stored_input_fingerprint(failed.id, version=2)
+        kept = repo.get(failed.id)
+
+    assert appended.id == "stage-2"
+    assert appended.attempt_number == 2
+    assert kept is not None
+    assert kept.status is ReportGenerationStageStatus.NEEDS_REVIEW
+    assert kept.input_fingerprint == "sha256:section-input-v1"
+    assert reused == saved
+    assert stored_v1 == kept.input_fingerprint
+    assert stored_v2 == kept.input_fingerprint
+    with pytest.raises(ValueError):
+        repo.read_stored_input_fingerprint(failed.id, version=3)
+
+
+def test_same_approved_attempt_has_one_winner(engine):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlmodel import select
+
+    def claim_once(number: int):
+        with Session(engine) as session:
+            repo = ReportGenerationStageRepository(session)
+            try:
+                claimed = repo.claim(
+                    _stage(id=f"race-{number}", operation_key=f"race-op-{number}")
+                )
+                session.commit()
+                return "won", claimed.id
+            except ReportGenerationStageAmbiguous:
+                return "ambiguous", None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim_once, (1, 2)))
+
+    assert sorted(item[0] for item in results) == ["ambiguous", "won"]
+    with Session(engine) as session:
+        rows = session.exec(select(ReportGenerationStageTable)).all()
+    assert len(rows) == 1
+    assert rows[0].attempt_number == 1
+    assert rows[0].input_fingerprint == "sha256:section-input-v1"
+
+
+def test_attempt_migration_on_a_copy_preserves_historical_rows(tmp_path):
+    import shutil
+    import sqlite3
+
+    from sqlalchemy import create_engine
+
+    from mo_api.storage.db import upgrade_sqlite_stage_attempt_identity
+
+    source = tmp_path / "historical.sqlite"
+    copied = tmp_path / "historical-copy.sqlite"
+    connection = sqlite3.connect(source)
+    connection.executescript(
+        """
+        CREATE TABLE report_generation_stages (
+            id TEXT NOT NULL PRIMARY KEY,
+            operation_key TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            plan_version INTEGER NOT NULL,
+            artifact_source_fingerprint TEXT NOT NULL,
+            stage_name TEXT NOT NULL,
+            section_key TEXT NOT NULL,
+            input_fingerprint TEXT NOT NULL,
+            prompt_version TEXT NOT NULL,
+            logical_route TEXT NOT NULL,
+            model_profile_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            attempt_number INTEGER NOT NULL,
+            structured_output JSON,
+            output_fingerprint TEXT,
+            error_summary TEXT,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NOT NULL,
+            CONSTRAINT uq_report_generation_stage_input UNIQUE (
+                task_id, plan_version, artifact_source_fingerprint,
+                stage_name, section_key, input_fingerprint, prompt_version,
+                logical_route, model_profile_id
+            )
+        );
+        INSERT INTO report_generation_stages VALUES (
+            'needs-review-row', 'op', 'task-old', 1, 'sha256:artifacts',
+            'section_write', 'method_comparison', 'sha256:historical-input',
+            'narrative-v1', 'report.section', 'fast-profile', 'needs_review',
+            1, NULL, NULL, 'Narrative generation stage requires review',
+            '2026-09-27T00:00:00', '2026-09-27T00:00:00'
+        );
+        INSERT INTO report_generation_stages VALUES (
+            'failed-row', 'op', 'task-old', 1, 'sha256:artifacts',
+            'section_write', 'conclusion', 'sha256:other-input',
+            'narrative-v1', 'report.section', 'fast-profile', 'failed',
+            1, NULL, NULL, 'Narrative generation stage requires review',
+            '2026-09-27T00:00:00', '2026-09-27T00:00:00'
+        );
+        """
+    )
+    connection.commit()
+    original_sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'report_generation_stages'"
+    ).fetchone()[0]
+    connection.close()
+    shutil.copy(source, copied)
+    upgraded = create_engine(f"sqlite:///{copied}")
+    upgrade_sqlite_stage_attempt_identity(upgraded)
+    upgraded.dispose()
+    untouched = sqlite3.connect(source)
+    assert (
+        untouched.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'report_generation_stages'"
+        ).fetchone()[0]
+        == original_sql
+    )
+    assert untouched.execute("SELECT COUNT(*) FROM report_generation_stages").fetchone()[0] == 2
+    untouched.close()
+    migrated = sqlite3.connect(copied)
+    migrated_sql = migrated.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'report_generation_stages'"
+    ).fetchone()[0]
+    assert "attempt_number" in migrated_sql.split("UNIQUE", 1)[1]
+    kept = migrated.execute(
+        "SELECT status, input_fingerprint FROM report_generation_stages WHERE id = 'needs-review-row'"
+    ).fetchone()
+    failed = migrated.execute(
+        "SELECT status, input_fingerprint FROM report_generation_stages WHERE id = 'failed-row'"
+    ).fetchone()
+    assert kept == ("needs_review", "sha256:historical-input")
+    assert failed == ("failed", "sha256:other-input")
+    migrated.execute(
+        """
+        INSERT INTO report_generation_stages (
+            id, operation_key, task_id, plan_version, artifact_source_fingerprint,
+            stage_name, section_key, input_fingerprint, prompt_version,
+            logical_route, model_profile_id, status, attempt_number,
+            created_at, updated_at
+        ) VALUES (
+            'attempt-2', 'op-2', 'task-old', 1, 'sha256:artifacts',
+            'section_write', 'method_comparison', 'sha256:historical-input',
+            'narrative-v1', 'report.section', 'fast-profile', 'running',
+            2, '2026-09-29T00:00:00', '2026-09-29T00:00:00'
+        )
+        """
+    )
+    migrated.commit()
+    assert migrated.execute("SELECT COUNT(*) FROM report_generation_stages").fetchone()[0] == 3
+    migrated.close()

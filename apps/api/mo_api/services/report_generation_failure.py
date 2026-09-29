@@ -180,32 +180,40 @@ def stage_cache_key(
     support_ids: tuple[str, ...] = (),
     directive: str | None = None,
     attempt: int = 1,
+    profile_config: dict[str, object] | None = None,
+    recipe_config: dict[str, object] | None = None,
+    reader_mode: str | None = None,
 ) -> str:
-    """Cache identity includes contract and validator digests, never a secret."""
+    """Content identity for one stage. attempt_number is stored separately."""
     from ..services.report_reader_mode import POLICY_VERSION, VALIDATOR_VERSION
+    from ..services.report_stage_identity import stage_identity
 
-    profile_digest = _stable_hash({"profile_id": profile_id})
-    return _stable_hash(
-        {
-            "task_id": task_id,
-            "approved_plan_version": plan_version,
-            "stage_name": stage_name,
-            "section_key": section_key,
-            "consumed_support_ids": list(support_ids),
-            "contract_fingerprint": contract_fingerprint,
-            "schema_version": "reader-support-v2",
-            "policy_version": POLICY_VERSION,
-            "validator_version": VALIDATOR_VERSION,
-            "builder_version": "artifact-builder-v3",
-            "prompt_hash": prompt_version,
-            "recipe_digest": _stable_hash({"route": logical_route}),
-            "profile_config_digest": profile_digest,
-            "bounded_revision_directive": directive,
-            "retry_attempt": attempt,
-            "logical_route": logical_route,
-            "inputs": inputs,
-        }
-    )
+    # attempt_number is a durable column, not part of the reusable content key.
+    _ = attempt
+    facts: dict[str, object] = {
+        "task_id": task_id,
+        "approved_plan_version": plan_version,
+        "stage_name": stage_name,
+        "section_key": section_key,
+        "consumed_support_ids": list(support_ids),
+        "contract_fingerprint": contract_fingerprint,
+        "schema_version": "reader-support-v2",
+        "policy_version": POLICY_VERSION,
+        "validator_version": VALIDATOR_VERSION,
+        "builder_version": "artifact-builder-v3",
+        "prompt_hash": prompt_version,
+        "logical_route": logical_route,
+        "recipe_config": recipe_config if recipe_config is not None else {"route": logical_route},
+        "profile_id": profile_id,
+        "profile_config": (
+            profile_config if profile_config is not None else {"profile_id": profile_id}
+        ),
+        "bounded_revision_directive": directive,
+        "inputs": inputs,
+    }
+    if reader_mode is not None:
+        facts["reader_mode"] = reader_mode
+    return stage_identity(facts)
 
 
 def _stable_hash(value: object) -> str:

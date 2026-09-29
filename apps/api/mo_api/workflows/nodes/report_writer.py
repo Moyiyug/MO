@@ -23,7 +23,7 @@ from ...services.report_recovery_service import (
     report_recovery_interrupt_payload,
 )
 from ...services.report_v3_orchestration import ResearchReportOrchestrationService
-from ...services.report_seed_service import ReportSeedService
+from ...services.report_seed_service import ReportSeedService, research_execution_events
 from ...storage import db
 from ...storage.repositories import EventRepository, PlanRepository, TaskRepository
 from ..execute_context import get_context, maybe_skip_node, publish_node_event
@@ -51,7 +51,7 @@ async def report_writer(state: MOState) -> MOState:
     )
     try:
         with Session(db.get_engine()) as session:
-            events = EventRepository(session).list_since(task_id, 0)
+            events = research_execution_events(EventRepository(session).list_since(task_id, 0))
             completed = [e.node for e in events if e.status is NodeStatus.COMPLETED]
             failed = [e.node for e in events if e.status is NodeStatus.FAILED]
             evidence_ids = list(

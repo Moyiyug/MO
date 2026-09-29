@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-29 稳定研究身份与安全复用
+
+- 研究指纹默认是 `ReportContext.source_fingerprint()` 的第 2 版消费者白名单。只把 seed 的 `updated_at` 加一秒，指纹不变；`task.goal` 改为 `A genuinely different research question` 时指纹改变。来源日期仍参与哈希。`execution_summary` 排除事件数量、状态播报和写入时间，并去掉 `report_writer` 恢复噪声。显式 `version=1` 读取旧载荷。已存 `sha256:`、快照和原 stage key 不回写。
+- 阶段缓存只有 `stage_identity`。键是实际发送的 prompt 文本，加上 mode、schema、builder、policy、validator、prompt、recipe、profile 的非秘密语义配置。同一 profile id 的语义配置变化会使该阶段失效。`attempt` 不进入内容键。缓存命中不申请 grant。
+- 内容身份和 `attempt_number` 分开。同一稳定输入可以追加一次已批准尝试，旧的失败行保留。已经证明未发出的同一尝试重新打开该行再调用。`needs_review` 和 unknown 行不被删除。新发送前，尚未绑定的 unknown 记到上一条 start intent 的 grant。
+- 没有调用真实模型。RPT-006 和 RPT-007 仍是 `open`。开放行的台账测试要求 `verification_level` 保持 `integration_pending`。2026-09-27 的任务没有恢复。
+- 三态离线门禁各是退出码 0。每态收集 1816、通过 1815、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1816、failures=0、errors=0、skipped=1。legacy 1349.82s，shadow 1308.15s，v2 1268.88s。
+
 ## 2026-09-29 绑定 grant 与请求状态
 
 - 后一次 `ReportBudgetExceeded` 跟着该逻辑调用的账本。已经记成 `unknown` 或 `response_recorded` 的调用不会被改成 `not_sent`。任何一次 `unknown` 都让这次调用保持 `unknown`，再次发送仍要确认。发送前的拒绝仍是 `not_sent`，子码仍是 `BUDGET_EXHAUSTED`。`boundary_failure_code` 保留这个子码。公开 `GenerationFailure.code` 仍可以是 `GENERATION_INTERNAL_ERROR`。传输行、失败对象和 operation 预约使用同一个 request state。

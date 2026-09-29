@@ -918,3 +918,121 @@ def test_budget_refusal_keeps_a_charged_request_state(engine) -> None:
         stage_key=recorded_key,
         attempt=1,
     ) == "response_recorded"
+
+
+def test_stage_cache_key_is_stage_identity_of_the_sent_prompt_and_semantic_config(monkeypatch) -> None:
+    """The hashed stage input is the prompt that is sent, plus non-secret config."""
+    from mo_api.services.reader_report_prompts import (
+        build_section_messages,
+        sent_prompt_text,
+    )
+    from mo_api.services.report_generation_failure import stage_cache_key
+
+    outline = {
+        "central_question": "What does the evidence support?",
+        "language": "en",
+        "argument_thesis": "A bounded conclusion.",
+        "learning_objectives": ["Read the evidence."],
+        "chapter_plans": [
+            {
+                "section_key": "conclusion",
+                "purpose": "State the conclusion chapter only.",
+                "questions": ["What is concluded?"],
+            },
+            {
+                "section_key": "method_comparison",
+                "purpose": "UNRELATED-CHAPTER-TOKEN",
+                "questions": ["How do methods differ?"],
+            },
+        ],
+    }
+    packet = {
+        "section_key": "conclusion",
+        "research_question": "What does the evidence support?",
+        "evidence": [{"id": "e1", "excerpt": "the local method is documented"}],
+    }
+    sent = build_section_messages(outline, packet)
+    text = sent_prompt_text(sent)
+    assert text == "\n".join(message["content"] for message in sent.messages)
+    assert "UNRELATED-CHAPTER-TOKEN" not in text
+    assert "State the conclusion chapter only." in text
+    profile = {
+        "profile_id": "fast-profile",
+        "provider": "fake",
+        "model_name": "offline",
+        "capabilities": {"text": True, "json_mode": True},
+        "default_temperature": 0.0,
+        "reasoning_effort": None,
+    }
+    recipe = {
+        "id": "report.section",
+        "role": "fast",
+        "thinking": "off",
+        "json_mode": True,
+        "max_tokens": 4096,
+        "timeout_seconds": None,
+        "tool_calling": False,
+    }
+    captured: dict[str, object] = {}
+
+    def _capture(facts):
+        captured.clear()
+        captured.update(facts)
+        return stage_identity(facts)
+
+    monkeypatch.setattr(
+        "mo_api.services.report_stage_identity.stage_identity",
+        _capture,
+    )
+    common = dict(
+        task_id="task-1",
+        plan_version=1,
+        stage_name="section_write",
+        section_key="conclusion",
+        inputs=text,
+        logical_route="report.section",
+        prompt_version=sent.prompt_version,
+        profile_id="fast-profile",
+        profile_config=profile,
+        recipe_config=recipe,
+        reader_mode="legacy",
+    )
+    original = stage_cache_key(**common)
+    assert captured["inputs"] == text
+    assert captured["profile_config"] == profile
+    assert captured["recipe_config"] == recipe
+    assert captured.get("reader_mode") == "legacy"
+    assert "retry_attempt" not in captured
+    assert "api_key" not in captured
+    assert original == stage_identity(captured)
+    monkeypatch.undo()
+    original = stage_cache_key(**common)
+    assert original == stage_cache_key(**{**common, "attempt": 4})
+    assert "sk-" not in original
+    hotter = dict(profile)
+    hotter["default_temperature"] = 0.7
+    assert stage_cache_key(**{**common, "profile_config": hotter}) != original
+    renamed = dict(profile)
+    renamed["model_name"] = "offline-revised"
+    assert stage_cache_key(**{**common, "profile_config": renamed}) != original
+    changed_packet = {
+        **packet,
+        "evidence": [{"id": "e1", "excerpt": "a genuinely different evidence quote"}],
+    }
+    changed_text = sent_prompt_text(build_section_messages(outline, changed_packet))
+    assert changed_text != text
+    assert stage_cache_key(**{**common, "inputs": changed_text}) != original
+    moved = {
+        **outline,
+        "chapter_plans": [
+            outline["chapter_plans"][0],
+            {
+                "section_key": "method_comparison",
+                "purpose": "A different unrelated chapter.",
+                "questions": ["Still not this section."],
+            },
+        ],
+    }
+    reused = sent_prompt_text(build_section_messages(moved, packet))
+    assert reused == text
+    assert stage_cache_key(**{**common, "inputs": reused}) == original

@@ -41,15 +41,20 @@ class ReportContext(BaseModel):
     reproducibility: ReproducibilityReport | None = None
     report_seeds: list[ReportSectionSeed] = Field(default_factory=list)
 
-    def source_fingerprint(self) -> str:
-        task_input = {
-            "goal": self.task.goal,
-            "repo_urls": self.task.repo_urls,
-            "paper_urls": self.task.paper_urls,
-            "output_language": self.task.output_language.value,
-            "template": self.task.template,
-            "permissions": self.task.permissions.model_dump(mode="json"),
-        }
+    def source_fingerprint(self, version: int | None = None) -> str:
+        """Hash the research consumer payload. Version 1 is the historical algorithm."""
+        return source_fingerprint(self.research_consumer_payload(version))
+
+    def research_consumer_payload(self, version: int | None = None) -> dict[str, object]:
+        selected = _CURRENT_FINGERPRINT_VERSION if version is None else version
+        if selected == 1:
+            return self._fingerprint_payload_v1()
+        if selected == 2:
+            return self._fingerprint_payload_v2()
+        raise ValueError(f"unsupported fingerprint version: {selected}")
+
+    def _fingerprint_payload_v1(self) -> dict[str, object]:
+        task_input = _task_research_input(self)
         evidence = [
             {
                 "id": item.id,
@@ -57,7 +62,7 @@ class ReportContext(BaseModel):
             }
             for item in sorted(self.evidence_items, key=lambda item: item.id)
         ]
-        payload: dict[str, object] = {
+        return {
             "task": task_input,
             "plan": self.plan.model_dump(mode="json") if self.plan else None,
             "plan_version": self.plan_version,
@@ -89,12 +94,117 @@ class ReportContext(BaseModel):
                 for seed in sorted(self.report_seeds, key=lambda seed: seed.id)
             ],
         }
-        return source_fingerprint(payload)
+
+    def _fingerprint_payload_v2(self) -> dict[str, object]:
+        seeds = [
+            projected
+            for projected in (
+                _seed_research_content(seed)
+                for seed in sorted(
+                    self.report_seeds,
+                    key=lambda seed: (seed.section_key, seed.node, seed.id),
+                )
+            )
+            if projected is not None
+        ]
+        return {
+            "fingerprint_version": 2,
+            "task": _task_research_input(self),
+            "plan": _plan_research_content(self.plan) if self.plan else None,
+            "plan_version": self.plan_version,
+            "plan_approved": self.plan_approved,
+            "evidence": [
+                _evidence_research_content(item)
+                for item in sorted(self.evidence_items, key=lambda item: item.id)
+            ],
+            "repo_cards": [
+                card.model_dump(mode="json")
+                for card in sorted(self.repo_cards, key=lambda card: card.id)
+            ],
+            "comparison": (
+                self.comparison.model_dump(mode="json", exclude={"generated_at"})
+                if self.comparison
+                else None
+            ),
+            "reproducibility": (
+                self.reproducibility.model_dump(mode="json", exclude={"generated_at"})
+                if self.reproducibility
+                else None
+            ),
+            "report_seeds": seeds,
+        }
+
+
+_CURRENT_FINGERPRINT_VERSION = 2
+_EXECUTION_STATUS_KEYS = frozenset(
+    {"event_count", "completed_nodes", "failed_nodes", "status", "node_status", "node_statuses"}
+)
+_EVIDENCE_RESEARCH_FIELDS = {
+    "id",
+    "task_id",
+    "source_type",
+    "source_uri",
+    "locator",
+    "quote_or_summary",
+    "strength",
+    "material_type",
+}
 
 
 def source_fingerprint(payload: dict[str, object]) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+
+
+def _task_research_input(context: ReportContext) -> dict[str, object]:
+    task = context.task
+    return {
+        "goal": task.goal,
+        "repo_urls": task.repo_urls,
+        "paper_urls": task.paper_urls,
+        "output_language": task.output_language.value,
+        "template": task.template,
+        "permissions": task.permissions.model_dump(mode="json"),
+    }
+
+
+def _plan_research_content(plan: Plan) -> dict[str, object]:
+    payload = plan.model_dump(mode="json", exclude={"created_at"})
+    payload["proposed_steps"] = [
+        {key: value for key, value in step.items() if key != "status"}
+        for step in payload.get("proposed_steps") or []
+    ]
+    return payload
+
+
+def _evidence_research_content(item: EvidenceItem) -> dict[str, object]:
+    return item.model_dump(mode="json", include=_EVIDENCE_RESEARCH_FIELDS)
+
+
+def _seed_research_content(seed: ReportSectionSeed) -> dict[str, object] | None:
+    """Writing seeds keep research content. execution_summary keeps source facts only."""
+    if seed.section_key == "execution_summary":
+        retained = {
+            key: value
+            for key, value in seed.structured_data.items()
+            if key not in _EXECUTION_STATUS_KEYS
+        }
+        if not retained:
+            return None
+        return {
+            "section_key": seed.section_key,
+            "node": seed.node,
+            "structured_data": retained,
+        }
+    return {
+        "section_key": seed.section_key,
+        "node": seed.node,
+        "title": seed.title,
+        "narrative_seed": seed.narrative_seed,
+        "structured_data": seed.structured_data,
+        "evidence_ids": list(seed.evidence_ids),
+        "warnings": list(seed.warnings),
+    }
 
 
 class ReportContextService:

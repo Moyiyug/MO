@@ -1115,3 +1115,256 @@ def test_replaced_failure_rejects_the_previous_manifest(engine) -> None:
                 ),
             )
         assert consumed.value.code == "RECOVERY_CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_repeated_recovery_reuses_chapters_without_minting_a_grant(
+    engine, monkeypatch
+) -> None:
+    """Same research input reuses finished chapters and does not mint a cache-hit grant."""
+    from langgraph.errors import GraphInterrupt
+
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.models.model import ModelCapability, ModelProfile
+    from mo_api.services.reader_report_llm import ReaderReportOutlinePlanner
+    from mo_api.services.report_budget import count_charged_transports, persist_grant, activate_grant
+    from mo_api.storage.tables import (
+        ReportBudgetGrantTable,
+        ReportCallReservationTable,
+        ReportTransportLedgerTable,
+        ResearchArtifactTable,
+    )
+    from mo_api.tests.unit.test_reader_report_llm import _draft
+    from mo_api.tests.unit.test_reader_report_pipeline import (
+        _outline,
+        _seed_approved_context,
+    )
+    from mo_api.workflows.nodes import report_writer as report_writer_module
+
+    task_id = "reuse-s6"
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "legacy",
+    )
+    profile = ModelProfile(
+        id="fast-profile",
+        provider="fake",
+        model_name="offline",
+        api_key_env="IGNORED_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=True),
+        default_temperature=0.0,
+    )
+
+    class _Store:
+        def resolve_api_key(self, profile) -> str:
+            return "test-key"
+
+        def resolve_base_url(self, profile):
+            return None
+
+        def profile_for_role(self, role):
+            return profile
+
+        def by_id(self, profile_id: str):
+            return profile
+
+    calls = {"outline": 0, "conclusion": 0, "problem_framing": 0, "research_landscape": 0, "method_comparison": 0}
+    phase = {"second": False, "checked": False, "old_grant": ""}
+
+    async def respond(**kwargs):
+        section_key = _section_key_from_messages(kwargs["messages"])
+        if phase["second"] and not phase["checked"]:
+            phase["checked"] = True
+            with Session(engine) as session:
+                unknown_rows = session.exec(
+                    select(ReportCallReservationTable).where(
+                        ReportCallReservationTable.state == "unknown"
+                    )
+                ).all()
+                unknown_ledger = session.exec(
+                    select(ReportTransportLedgerTable).where(
+                        ReportTransportLedgerTable.request_state == "unknown"
+                    )
+                ).all()
+            assert unknown_rows
+            assert {row.grant_id for row in unknown_rows} == {phase["old_grant"]}
+            if unknown_ledger:
+                assert {row.grant_id for row in unknown_ledger} == {phase["old_grant"]}
+        calls[section_key] = calls.get(section_key, 0) + 1
+        if section_key == "method_comparison":
+            raise TimeoutError("response never arrived")
+        content = _draft(section_key).model_dump_json() if section_key in {
+            "conclusion", "problem_framing", "research_landscape"
+        } else _draft("conclusion").model_dump_json()
+        message = type("M", (), {"content": content})()
+        choice = type("C", (), {"message": message, "finish_reason": "stop"})()
+        usage = type("U", (), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18})()
+        return type("R", (), {"choices": [choice], "usage": usage})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        lambda self: type("L", (), {"acompletion": staticmethod(respond)})(),
+    )
+    gateway = ModelGateway(_Store())
+    gateway.max_retries = 0
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.get_model_gateway",
+        lambda: gateway,
+    )
+
+    async def plan(self, context, artifact_summaries, **kwargs):
+        calls["outline"] += 1
+        usable = [
+            claim["id"]
+            for artifact in artifact_summaries
+            for claim in artifact.get("claims", [])
+            if claim.get("label") != "pending" and claim.get("evidence_ids") and claim.get("id")
+        ]
+        language = getattr(getattr(context, "task", None), "output_language", "en")
+        language = getattr(language, "value", language) or "en"
+        return _outline(str(language), required_claim_ids=usable[:1])
+
+    monkeypatch.setattr(ReaderReportOutlinePlanner, "plan", plan)
+    bus = _EventBus()
+
+    class _Ctx:
+        allow_legacy_reader_fallback = False
+        report_fail_window = None
+
+        def __init__(self) -> None:
+            self.task_id = task_id
+            self.event_bus = bus
+
+    monkeypatch.setattr(report_writer_module, "get_context", lambda _task_id: _Ctx())
+    monkeypatch.setattr(report_writer_module.db, "get_engine", lambda: engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id=task_id)
+    old_grant = persist_grant(
+        engine,
+        task_id=task_id,
+        plan_version=1,
+        research_fingerprint="manifest-reuse",
+        interrupt_id=None,
+        source_request_id=f"{task_id}:initial",
+        mode="initial",
+        max_logical_calls=128,
+        max_transport_attempts=1024,
+        max_wall_seconds=3600,
+        acknowledge_unknown=False,
+    )
+    activate_grant(engine, old_grant, datetime.now(timezone.utc))
+    phase["old_grant"] = old_grant
+    with Session(engine) as session:
+        record_start_intent(
+            session,
+            task_id=task_id,
+            plan_version=1,
+            interrupt_id=None,
+            input_fingerprint="manifest-reuse",
+            idempotency_key=f"{task_id}:initial:1",
+            approved_budget_id=old_grant,
+        )
+
+    async def run_writer() -> None:
+        try:
+            await report_writer_module.report_writer({"task_id": task_id})
+        except GraphInterrupt:
+            return
+        except ReaderReportPipelineError:
+            return
+        except RuntimeError as exc:
+            if "runnable context" not in str(exc):
+                raise
+
+    await run_writer()
+    with Session(engine) as session:
+        pending = PendingInterruptRepository(session).get_active(task_id)
+        assert pending is not None
+        boundary = session.get(ExecutionBoundaryTable, pending.id)
+        assert boundary is not None
+        decision = ReportRecoveryService(session).decide(
+            task_id,
+            ReportRecoveryRequest(
+                interrupt_id=pending.id,
+                idempotency_key="approve-s6-retry",
+                expected_plan_version=boundary.plan_version,
+                expected_manifest_fingerprint=boundary.input_fingerprint,
+                action="approve_retry",
+                approved_budget=ApprovedBudget(
+                    max_logical_calls=32,
+                    max_transport_attempts=64,
+                    max_wall_seconds=3600,
+                ),
+                acknowledge_possible_duplicate_charge=True,
+            ),
+        )
+        recovery_grant = session.get(ReportBudgetGrantTable, decision.grant_id)
+        assert recovery_grant is not None
+        assert recovery_grant.activated_at is None
+        interrupt_id = pending.id
+        plan_version = boundary.plan_version
+        manifest_fingerprint = boundary.input_fingerprint
+    monkeypatch.setattr("mo_api.services.execution_service.get_engine", lambda: engine)
+    monkeypatch.setattr("mo_api.services.event_bus.get_engine", lambda: engine)
+    executor = ExecutionService(EventBus())
+    monkeypatch.setattr(executor, "_schedule_report_recovery", lambda *args, **kwargs: None)
+    monkeypatch.setattr(executor, "_schedule_run", lambda *args, **kwargs: None)
+    await executor.start(
+        task_id,
+        ExecuteStartRequest(
+            idempotency_key="execute-s6-retry",
+            interrupt_id=interrupt_id,
+            expected_plan_version=plan_version,
+            expected_input_fingerprint=manifest_fingerprint,
+        ),
+    )
+    with Session(engine) as session:
+        activated = session.get(ReportBudgetGrantTable, decision.grant_id)
+        assert activated is not None
+        assert activated.activated_at is not None
+    old_transports = count_charged_transports(engine, old_grant)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "UPDATE report_call_reservations SET grant_id = NULL WHERE state = 'unknown'"
+        )
+        connection.exec_driver_sql(
+            "UPDATE report_transport_ledger SET grant_id = NULL WHERE request_state = 'unknown'"
+        )
+    with Session(engine) as session:
+        artifact_count = len(session.exec(select(ResearchArtifactTable)).all())
+        grant_count = len(session.exec(select(ReportBudgetGrantTable)).all())
+    before_calls = dict(calls)
+    new_transports = count_charged_transports(engine, decision.grant_id)
+    phase["second"] = True
+    await run_writer()
+    assert phase["checked"] is True
+    assert calls["outline"] == before_calls["outline"]
+    assert calls["conclusion"] == before_calls["conclusion"]
+    assert calls["problem_framing"] == before_calls["problem_framing"]
+    assert calls["research_landscape"] == before_calls["research_landscape"]
+    assert calls["method_comparison"] == before_calls["method_comparison"] + 1
+    assert count_charged_transports(engine, old_grant) == old_transports
+    assert count_charged_transports(engine, decision.grant_id) == (
+        new_transports + (calls["method_comparison"] - before_calls["method_comparison"])
+    )
+    with Session(engine) as session:
+        assert len(session.exec(select(ResearchArtifactTable)).all()) == artifact_count
+        assert len(session.exec(select(ReportBudgetGrantTable)).all()) == grant_count
+        unknown_rows = session.exec(
+            select(ReportCallReservationTable).where(
+                ReportCallReservationTable.state == "unknown"
+            )
+        ).all()
+    assert unknown_rows
+    assert any(row.grant_id == old_grant for row in unknown_rows)
+    profile.default_temperature = 0.7
+    phase["second"] = False
+    invalidated = dict(calls)
+    await run_writer()
+    assert calls["outline"] > invalidated["outline"]
+    assert calls["conclusion"] > invalidated["conclusion"]
+    assert calls["problem_framing"] > invalidated["problem_framing"]
+    assert calls["research_landscape"] > invalidated["research_landscape"]
+    with Session(engine) as session:
+        assert len(session.exec(select(ResearchArtifactTable)).all()) == artifact_count

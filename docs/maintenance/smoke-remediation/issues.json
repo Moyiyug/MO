@@ -319,9 +319,12 @@
         "investigation-2026-09-28-section-4"
       ],
       "fixture_case_ids": [],
-      "test_node_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_context.py::test_seed_write_time_does_not_change_research_fingerprint",
+        "apps/api/mo_api/tests/integration/test_report_recovery_lifecycle.py::test_repeated_recovery_reuses_chapters_without_minting_a_grant"
+      ],
       "owner_task": "S6",
-      "last_verification_ref": "S5 attaches the durable report grant so a new operation key does not zero the approved counters. Status stays open until a later slice proves research-fingerprint restart reuse. The 2026-09-27 task is not recovered."
+      "last_verification_ref": "S6 keeps the research fingerprint stable when only a seed write time changes, and a repeated report_writer recovery reuses the finished chapters without minting a grant. Status stays open. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-007",
@@ -338,10 +341,11 @@
         "mixed-retry-expected"
       ],
       "test_node_ids": [
-        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix",
+        "apps/api/mo_api/tests/integration/test_report_recovery_lifecycle.py::test_repeated_recovery_reuses_chapters_without_minting_a_grant"
       ],
       "owner_task": "S4、S5",
-      "last_verification_ref": "S5 attaches the durable grant for the approved retry. Unknown-charge acknowledgement is still required. The deadline is read from SQLite after a new process. Status stays open until a later slice proves research-fingerprint restart reuse. The 2026-09-27 task is not recovered."
+      "last_verification_ref": "S6 reuses a finished chapter on the same research fingerprint and charges only the newly approved attempt. An old unknown charge is tied to the previous grant before the new send. Unknown-charge acknowledgement is still required. Status stays open. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-008",

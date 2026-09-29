@@ -17,6 +17,35 @@ def _stable(value: object) -> str:
     return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
+def semantic_profile_config(profile: object) -> dict[str, object]:
+    """Non-secret profile fields. A profile id alone does not cover these."""
+    capabilities = getattr(profile, "capabilities", None)
+    if hasattr(capabilities, "model_dump"):
+        capabilities = capabilities.model_dump(mode="json")
+    return {
+        "profile_id": getattr(profile, "id", None),
+        "provider": getattr(profile, "provider", None),
+        "model_name": getattr(profile, "model_name", None),
+        "capabilities": capabilities,
+        "default_temperature": getattr(profile, "default_temperature", None),
+        "reasoning_effort": getattr(profile, "reasoning_effort", None),
+    }
+
+
+def semantic_recipe_config(recipe: object) -> dict[str, object]:
+    role = getattr(recipe, "role", None)
+    thinking = getattr(recipe, "thinking", None)
+    return {
+        "id": getattr(recipe, "id", None),
+        "role": getattr(role, "value", role),
+        "thinking": getattr(thinking, "value", thinking),
+        "json_mode": getattr(recipe, "json_mode", None),
+        "max_tokens": getattr(recipe, "max_tokens", None),
+        "timeout_seconds": getattr(recipe, "timeout_seconds", None),
+        "tool_calling": getattr(recipe, "tool_calling", None),
+    }
+
+
 def stage_identity(facts: Mapping[str, object]) -> str:
     """Fingerprint the research inputs. Event time and retry count do not change it."""
     material = {
