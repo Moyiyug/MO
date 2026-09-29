@@ -68,7 +68,11 @@ from .reader_report_validation import (
     narrative_sentence_hash,
 )
 from .artifact_validation import ValidationIssue
-from .report_context import ReportContext, source_fingerprint
+from .report_context import (
+    ReportContext,
+    source_fingerprint,
+    stored_artifacts_describe_current_research,
+)
 from .research_quality import ReportQualityGate
 
 
@@ -720,6 +724,7 @@ class ReaderReadyReportPipeline:
         }
         if stored_sources != {expected_source} and not (
             len(stored_sources) == 1
+            and stored_artifacts_describe_current_research(self.context, self.artifacts)
             and self.stage_repo.has_completed_chapter(
                 task_id=task_id,
                 artifact_source_fingerprint=self._artifact_fingerprint,

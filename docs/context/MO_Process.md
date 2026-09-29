@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-09-29 研究内容变化不再复用旧章节
+
+- 已存的第 1 版 provenance 只在研究简报的问题和目标、证据 id、以及 `source-{id}` 论断仍等于当前 goal 和证据正文时，才复用完成章节。seed 写入时间前移仍复用：已完成章节 provider 增量是 0，不新建 artifact。goal 改为 `A genuinely different research question`，或证据正文改为另一段文字，都会新建产物并再次调用已完成章节。旧快照指纹和原 stage key 不改。生产路径仍不调用 `source_fingerprint(version=1)`。
+- 按发送哈希保持不变：grounding 每一批和每一个 anchor slice，以及单 code 大纲修复，哈希字符串仍是发出的那一段。
+- 没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。RPT-006 和 RPT-007 仍是 `open`。
+- 内容变化测试在修复前失败：`research_landscape` 调用次数仍是 1。修复后与 seed 写入时间测试一起退出码 0。
+- 聚焦测试覆盖 pipeline、orchestration、report context、recovery lifecycle，以及按发送哈希那一条。退出码 0，78 passed，命令耗时 97.42s。
+- 三态离线门禁各是退出码 0。每态收集 1820、通过 1819、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1820、failures=0、errors=0、skipped=1。legacy 1258.98s（JUnit 1258.845s），shadow 1198.65s（JUnit 1198.508s），v2 1182.85s（JUnit 1182.711s）。
+
 ## 2026-09-29 已存研究指纹与按发送哈希
 
 - 重试按产物 provenance 上已存的研究指纹，以及完成的 `section_write` 行上已存的 `artifact_source_fingerprint` 复用章节。生产路径不调用 `source_fingerprint(version=1)`。seed 写入时间前移后，已完成章节的 provider 增量是 0，不新建 artifact。新写入仍盖第 2 版。已有快照和原 stage key 不改。`needs_review` 与 unknown 行保留。

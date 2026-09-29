@@ -26,7 +26,11 @@ from .reader_report_pipeline import (
     ReaderReadyReportPipeline,
     ReaderReportPipelineUnavailable,
 )
-from .report_context import ReportContext, ReportContextService
+from .report_context import (
+    ReportContext,
+    ReportContextService,
+    stored_artifacts_describe_current_research,
+)
 from .report_v3_renderer import ReportNarrativeRenderer
 from .research_quality import ReportQualityGate
 
@@ -142,6 +146,10 @@ class ResearchReportOrchestrationService:
                 return latest
             # A pre-change fingerprint stays on the artifact row. Do not
             # recompute version 1: execution_summary.updated_at may have moved.
+            # Reuse it only while the stored objects still describe this goal
+            # and evidence body.
+            if not stored_artifacts_describe_current_research(context, latest):
+                return {}
             chapter_fingerprint = ReaderReadyReportPipeline._fingerprint_artifacts(
                 latest
             )
