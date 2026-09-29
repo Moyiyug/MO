@@ -318,6 +318,7 @@ def _provenance(request: ArtifactBuildRequest, artifact_type: ArtifactType) -> A
         plan_version=request.context.plan_version,
         input_evidence_ids=_evidence_ids(request.context),
         source_fingerprint=request.context.source_fingerprint(),
+        research_consumer_payload=request.context.research_consumer_payload(version=2),
         generation_reason=request.generation_reason,
     )
 

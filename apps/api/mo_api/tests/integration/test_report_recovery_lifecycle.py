@@ -1699,8 +1699,13 @@ async def test_seed_write_time_bump_reuses_chapter_stored_fingerprint(
 
 
 def _replace_research_content(engine, task_id: str, change: str) -> None:
-    """Replace the goal or the evidence body without touching stored fingerprints."""
-    from mo_api.storage.tables import EvidenceTable, TaskTable
+    """Replace one version-2 research field without touching stored fingerprints."""
+    from mo_api.storage.tables import (
+        ComparisonTable,
+        EvidenceTable,
+        RepoCardTable,
+        TaskTable,
+    )
 
     with Session(engine) as session:
         if change == "goal":
@@ -1708,7 +1713,7 @@ def _replace_research_content(engine, task_id: str, change: str) -> None:
             assert task is not None
             task.goal = "A genuinely different research question"
             session.add(task)
-        else:
+        elif change == "evidence":
             rows = list(
                 session.exec(
                     select(EvidenceTable).where(EvidenceTable.task_id == task_id)
@@ -1720,15 +1725,73 @@ def _replace_research_content(engine, task_id: str, change: str) -> None:
                 payload["quote_or_summary"] = "A genuinely different evidence body"
                 row.evidence_data = payload
                 session.add(row)
+        elif change == "repo_card":
+            rows = list(
+                session.exec(
+                    select(RepoCardTable).where(RepoCardTable.task_id == task_id)
+                ).all()
+            )
+            assert rows
+            for row in rows:
+                payload = dict(row.card_data or {})
+                payload["summary"] = "A genuinely different repository summary"
+                row.card_data = payload
+                session.add(row)
+        elif change == "comparison":
+            rows = list(
+                session.exec(
+                    select(ComparisonTable).where(ComparisonTable.task_id == task_id)
+                ).all()
+            )
+            assert rows
+            for row in rows:
+                payload = dict(row.comparison_data or {})
+                scores = [dict(score) for score in payload.get("scores") or []]
+                assert scores
+                for score in scores:
+                    score["rationale"] = "A genuinely different comparison rationale"
+                payload["scores"] = scores
+                row.comparison_data = payload
+                session.add(row)
+        elif change == "strength":
+            rows = list(
+                session.exec(
+                    select(EvidenceTable).where(EvidenceTable.task_id == task_id)
+                ).all()
+            )
+            assert rows
+            for row in rows:
+                payload = dict(row.evidence_data or {})
+                payload["strength"] = "weak"
+                row.evidence_data = payload
+                session.add(row)
+        elif change == "source_uri":
+            rows = list(
+                session.exec(
+                    select(EvidenceTable).where(EvidenceTable.task_id == task_id)
+                ).all()
+            )
+            assert rows
+            for row in rows:
+                payload = dict(row.evidence_data or {})
+                payload["source_uri"] = "https://example.com/different-source"
+                row.evidence_data = payload
+                row.source_uri = "https://example.com/different-source"
+                session.add(row)
+        else:
+            raise AssertionError(change)
         session.commit()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["goal", "evidence"])
+@pytest.mark.parametrize(
+    "change",
+    ["goal", "evidence", "repo_card", "comparison", "strength", "source_uri"],
+)
 async def test_research_content_change_does_not_reuse_stored_pre_v2_chapter(
     engine, monkeypatch, change: str
 ) -> None:
-    """A goal or evidence change must not reuse a pre-version-2 chapter.
+    """A version-2 research-field change must not reuse a pre-version-2 chapter.
 
     The stored provenance stays the pre-change fingerprint, and a seed write
     time has already moved. Version 2 of the new content differs. The retry
@@ -1743,7 +1806,11 @@ async def test_research_content_change_does_not_reuse_stored_pre_v2_chapter(
     from mo_api.services.report_budget import activate_grant, persist_grant
     from mo_api.services.report_context import ReportContext
     from mo_api.storage.research_artifact_repository import ResearchArtifactRepository
-    from mo_api.storage.tables import ReportBudgetGrantTable, ResearchArtifactTable
+    from mo_api.storage.tables import (
+        ReportBudgetGrantTable,
+        ResearchArtifactTable,
+        ResearchGenerationOperationTable,
+    )
     from mo_api.tests.unit.test_reader_report_llm import _draft
     from mo_api.tests.unit.test_reader_report_pipeline import (
         _outline,
@@ -1922,6 +1989,18 @@ async def test_research_content_change_does_not_reuse_stored_pre_v2_chapter(
             ).all()
         }
         artifact_ids = {row.id for row in artifacts}
+        operation_rows = list(
+            session.exec(
+                select(ResearchGenerationOperationTable).where(
+                    ResearchGenerationOperationTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert operation_rows
+        operation_fingerprints = {
+            row.operation_key: row.input_fingerprint for row in operation_rows
+        }
+        assert stored_fingerprint in set(operation_fingerprints.values())
         pending = PendingInterruptRepository(session).get_active(task_id)
         assert pending is not None
         boundary = session.get(ExecutionBoundaryTable, pending.id)
@@ -2006,3 +2085,15 @@ async def test_research_content_change_does_not_reuse_stored_pre_v2_chapter(
                 select(ReportSnapshotTable).where(ReportSnapshotTable.task_id == task_id)
             ).all()
         }
+        operations = {
+            row.operation_key: row.input_fingerprint
+            for row in session.exec(
+                select(ResearchGenerationOperationTable).where(
+                    ResearchGenerationOperationTable.task_id == task_id
+                )
+            ).all()
+        }
+        for key, fingerprint in operation_fingerprints.items():
+            assert operations[key] == fingerprint
+        assert after.source_fingerprint() in set(operations.values())
+        assert after.source_fingerprint() != stored_fingerprint

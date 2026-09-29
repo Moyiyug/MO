@@ -7,7 +7,7 @@ import json
 import re
 from datetime import datetime
 from enum import Enum
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -321,6 +321,10 @@ class ArtifactProvenance(BaseModel):
     input_artifact_versions: dict[ArtifactType, int] = Field(default_factory=dict)
     input_evidence_ids: list[str] = Field(default_factory=list)
     source_fingerprint: str
+    # Version-2 consumer payload captured at build. A later hash mismatch
+    # reuses the row only when this payload still matches the current context.
+    # Absent on rows written before that capture. Not a fingerprint hash.
+    research_consumer_payload: dict[str, Any] | None = None
     model_profile_id: str | None = None
     generation_reason: str
     warnings: list[str] = Field(default_factory=list)

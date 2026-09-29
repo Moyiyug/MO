@@ -156,33 +156,27 @@ def source_fingerprint(payload: dict[str, object]) -> str:
     return f"sha256:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
+def _canonical_research_payload(payload: dict[str, object]) -> str:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def stored_artifacts_describe_current_research(context: ReportContext, artifacts) -> bool:
-    """True when stored research objects still carry the current goal and evidence body.
+    """True when every stored artifact recorded this context's version-2 payload.
 
     A pre-version-2 provenance hash can stay on the row after a seed write-time
-    bump. That hash is not recomputed. Goal and evidence text are compared to
-    the objects that were built from them.
+    bump. That hash is not recomputed, and version 1 is not called. The captured
+    payload is the same whitelist ``research_consumer_payload(version=2)`` hashes.
     """
-    from ..models.research_artifact import ArtifactType
-
-    brief = artifacts.get(ArtifactType.RESEARCH_BRIEF)
-    evidence_map = artifacts.get(ArtifactType.EVIDENCE_MAP)
-    if brief is None or evidence_map is None:
+    if not artifacts:
         return False
-    if getattr(brief.payload, "research_question", None) != context.task.goal:
-        return False
-    if context.plan is not None and list(getattr(brief.payload, "objectives", [])) != [
-        context.plan.task_summary
-    ]:
-        return False
-    claims = {claim.id: claim.claim for claim in evidence_map.claims}
-    evidence_ids = [item.id for item in context.evidence_items]
-    if set(evidence_ids) != set(evidence_map.evidence_ids):
-        return False
-    return all(
-        claims.get(f"source-{item.id}") == item.quote_or_summary
-        for item in context.evidence_items
-    )
+    current = _canonical_research_payload(context.research_consumer_payload(version=2))
+    for artifact in artifacts.values():
+        stored = getattr(artifact.provenance, "research_consumer_payload", None)
+        if not isinstance(stored, dict):
+            return False
+        if _canonical_research_payload(stored) != current:
+            return False
+    return True
 
 
 def _task_research_input(context: ReportContext) -> dict[str, object]:

@@ -146,8 +146,8 @@ class ResearchReportOrchestrationService:
                 return latest
             # A pre-change fingerprint stays on the artifact row. Do not
             # recompute version 1: execution_summary.updated_at may have moved.
-            # Reuse it only while the stored objects still describe this goal
-            # and evidence body.
+            # Reuse it only when the captured version-2 research payload still
+            # matches this context.
             if not stored_artifacts_describe_current_research(context, latest):
                 return {}
             chapter_fingerprint = ReaderReadyReportPipeline._fingerprint_artifacts(
