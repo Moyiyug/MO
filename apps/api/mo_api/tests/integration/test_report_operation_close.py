@@ -26,6 +26,7 @@ from mo_api.services.report_context import ReportContextService
 from mo_api.services.report_generation_failure import GenerationFailure
 from mo_api.services.report_progress import ReportProgressService
 from mo_api.services.report_recovery_service import RecoveryWindowHalt
+from mo_api.services.state_machine import InvalidTransitionError
 from mo_api.services.report_v3_orchestration import ResearchReportOrchestrationService
 from mo_api.services.report_v3_renderer import ReportNarrativeRenderer
 from mo_api.services.research_quality import ReportQualityGate
@@ -551,7 +552,7 @@ async def test_before_operation_close_keeps_both_rows_running(engine) -> None:
 
 
 @pytest.mark.asyncio
-async def test_after_close_before_event_is_repaired_on_startup(engine, monkeypatch) -> None:
+async def test_after_close_before_event_is_repaired_on_startup(engine) -> None:
     task_id = "s7-after-close"
     _register(task_id, "after_close_before_event")
     try:
@@ -577,16 +578,122 @@ async def test_after_close_before_event_is_repaired_on_startup(engine, monkeypat
     assert reader.status == research.status == "needs_review"
 
     executor = ExecutionService(EventBus())
-    monkeypatch.setattr(executor, "_schedule_run", lambda *args, **kwargs: False)
-    assert await executor.reconcile_startup() == []
+    try:
+        assert await executor.reconcile_startup() == []
+        assert executor._background_tasks == {}
+    finally:
+        for job in list(executor._background_tasks.values()):
+            job.cancel()
     with Session(engine) as session:
         event = _last_report_event(session, task_id)
         reader, research, snapshots = _rows(session, task_id, key)
+        task = session.get(TaskTable, task_id)
+        pending = PendingInterruptRepository(session).get_active(task_id)
     assert snapshots == []
     assert reader.status == research.status == "needs_review"
     assert event is not None and event.status.value == "waiting_user"
     assert event.input_summary
     assert event.next_action
+    assert task is not None and task.status == TaskStatus.WAITING_USER_APPROVAL.value
+    assert pending is None
+
+
+@pytest.mark.asyncio
+async def test_closed_report_is_not_rerun_on_startup(engine, monkeypatch) -> None:
+    needs_review_task = "s7-closed-needs-review"
+    failed_task = "s7-closed-failed"
+    failed_key = f"{failed_task}:op"
+    with Session(engine) as session:
+        _seed_context(session, needs_review_task)
+        needs_key = _operation_key(session, needs_review_task)
+        _reader(session, needs_review_task, needs_key)
+        _seed_task(session, failed_task)
+        _research(
+            session,
+            failed_task,
+            failed_key,
+            status="failed",
+            completed_at=NOW,
+            error_summary="OPERATOR_REVIEW",
+        )
+        _reader(
+            session,
+            failed_task,
+            failed_key,
+            status="failed",
+            completed_at=NOW,
+        )
+        session.commit()
+        with pytest.raises(RuntimeError):
+            await ResearchReportOrchestrationService(
+                session,
+                builder_registry=_FailingRegistry(),
+            ).generate_for_workflow(needs_review_task)
+    with Session(engine) as session:
+        assert _last_report_event(session, needs_review_task) is None
+        assert _last_report_event(session, failed_task) is None
+        assert PendingInterruptRepository(session).get_active(needs_review_task) is None
+        assert PendingInterruptRepository(session).get_active(failed_task) is None
+
+    calls = {"generate": 0, "model": 0}
+
+    async def _generate(self, task_id):
+        del self, task_id
+        calls["generate"] += 1
+        raise AssertionError("generate_for_workflow")
+
+    async def _model(*args, **kwargs):
+        del args, kwargs
+        calls["model"] += 1
+        raise AssertionError("model call")
+
+    monkeypatch.setattr(
+        ResearchReportOrchestrationService,
+        "generate_for_workflow",
+        _generate,
+    )
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.ModelGateway.complete",
+        _model,
+    )
+    executor = ExecutionService(EventBus())
+    try:
+        assert await executor.reconcile_startup() == []
+        assert executor._background_tasks == {}
+        with pytest.raises(InvalidTransitionError):
+            await executor.start(needs_review_task)
+        with pytest.raises(InvalidTransitionError):
+            await executor.start(failed_task)
+    finally:
+        for job in list(executor._background_tasks.values()):
+            job.cancel()
+        for job in list(executor._deferred_reconciliations.values()):
+            job.cancel()
+
+    with Session(engine) as session:
+        needs_reader, needs_research, needs_snapshots = _rows(
+            session, needs_review_task, needs_key
+        )
+        failed_reader = session.get(ReportGenerationOperationTable, failed_key)
+        failed_research = session.get(ResearchGenerationOperationTable, failed_key)
+        needs_task = session.get(TaskTable, needs_review_task)
+        failed_row = session.get(TaskTable, failed_task)
+        needs_event = _last_report_event(session, needs_review_task)
+        failed_event = _last_report_event(session, failed_task)
+    assert calls == {"generate": 0, "model": 0}
+    assert needs_snapshots == []
+    assert needs_reader is not None and needs_research is not None
+    assert needs_reader.status == needs_research.status == "needs_review"
+    assert failed_reader is not None and failed_research is not None
+    assert failed_reader.status == failed_research.status == "failed"
+    assert needs_task is not None
+    assert needs_task.status == TaskStatus.WAITING_USER_APPROVAL.value
+    assert failed_row is not None
+    assert failed_row.status == TaskStatus.WAITING_USER_APPROVAL.value
+    assert needs_event is not None and needs_event.status.value == "waiting_user"
+    assert needs_event.input_summary and needs_event.next_action
+    assert failed_event is not None and failed_event.status.value == "waiting_user"
+    assert failed_event.input_summary and failed_event.next_action
 
 
 @pytest.mark.asyncio

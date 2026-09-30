@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-09-30 已收尾的报告不再在启动时重跑
+
+- 最新报告 operation 已是 `needs_review` 或 `failed`、且没有恢复中断时，重启不把该 `EXECUTING` 任务再排进执行，也不进入 `generate_for_workflow`。已有的投影修复补上缺失的等待事件。别的进程持有未过期 lease 时不改这个任务。否则经 `REPLANNING` 放到 `WAITING_USER_APPROVAL`。这次启动不新开恢复中断。另一次执行仍要新的批准。带快照的 `completed` 仍可调度。已批准且已有 start intent 的 `resume_pending` 恢复仍先继续。
+- `test_after_close_before_event_is_repaired_on_startup` 不再桩掉 `_schedule_run`。`test_closed_report_is_not_rerun_on_startup` 覆盖 builder 失败后的 `needs_review`，以及直接写下的 `failed`。启动后 `generate_for_workflow` 和模型调用都是 0，任务停在 `WAITING_USER_APPROVAL`，`start()` 拒绝再执行。
+- 没有调用真实模型。没有改 S5 grant、S6 指纹、`EMPTY_SUPPORT_PACKET`，也没有改后端未知费用确认。RPT-008、RPT-009 仍是 `open`。2026-09-27 的任务没有恢复。评审里的 Minor 和两条已披露限制没有改。没有改 `apps/web`，没有跑前端门禁。
+- 聚焦测试覆盖 `test_report_operation_close.py` 与 `test_execution_service.py`。退出码 0，42 passed，49.32s。安静输出是 42 个点，没有失败、跳过、xfailed 或 xpassed 行。
+- 三态离线门禁各按 `passed + xfailed` 计收集数。唯一 xfail 是中文改写。另有 3 条 `live_model` 未选。legacy 退出码 0：收集 1847、通过 1846、失败 0、跳过 0、xfailed 1、xpassed 0，1521.32s。shadow 第一次全量退出码 1：1 failed，1845 passed，1 xfailed，3 deselected，3856.45s，失败在 `test_execute_graph_interrupt_and_resume`。单独重跑 legacy 一次、shadow 两次都通过。这里的 shadow 计数是第二次全量：退出码 0，收集 1847、通过 1846、失败 0、跳过 0、xfailed 1、xpassed 0，3182.70s。v2 退出码 0：收集 1847、通过 1846、失败 0、跳过 0、xfailed 1、xpassed 0，2471.46s。
+
 ## 2026-09-30 两张报告操作表同一次收尾
 
 - `close_report_operations` 在一次提交里同时把 `research_generation_operations` 和 `report_generation_operations` 收到 `completed`、`needs_review` 或 `failed`，并写下 `completed_at`。不新增第三张可变 operation 表。`completed` 要求这次 operation 引用本任务已提交的 snapshot，且没有 `waiting_user` 或 `requested` 的报告恢复；同一次提交只消费仍是 `resume_pending` 的报告恢复。失败收尾不挂 snapshot，也不消费 `resume_pending`。缺读者行时插入 `owner_id=reader-pipeline`，`reader_contract_version` 保持空。已完成且快照仍在的行不能降级，也不能换成另一份 snapshot。错误摘要只留安全码或脱敏短句。

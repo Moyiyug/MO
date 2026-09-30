@@ -323,6 +323,17 @@ def _latest_report_operation(
     ).first()
 
 
+def report_attempt_closed(session: Session, task_id: str) -> bool:
+    """The latest report attempt already ended. Startup must not run it again."""
+    operation = _latest_report_operation(session, task_id)
+    if operation is None:
+        return False
+    return operation.status in {
+        GenerationOperationStatus.NEEDS_REVIEW.value,
+        GenerationOperationStatus.FAILED.value,
+    }
+
+
 def _waiting_copy(
     session: Session,
     operation: ResearchGenerationOperationTable,

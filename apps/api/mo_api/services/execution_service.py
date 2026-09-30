@@ -554,6 +554,7 @@ class ExecutionService:
             resume_steps: list[str] = []
             resume_recoveries: list[tuple[str, ExecuteStartRequest]] = []
             waiting_interrupts: list[str] = []
+            closed_reports: list[str] = []
             for task in tasks:
                 pending = pending_repo.get_active(task.task_id)
 
@@ -606,6 +607,9 @@ class ExecutionService:
                     }:
                         waiting_interrupts.append(task.task_id)
                     continue
+                if self._report_attempt_closed(session, task.task_id):
+                    closed_reports.append(task.task_id)
+                    continue
                 recoverable.append(task.task_id)
 
             runnable = set(
@@ -616,7 +620,7 @@ class ExecutionService:
             )
             blocked: set[str] = set()
             now = datetime.now(timezone.utc)
-            for task_id in runnable:
+            for task_id in list(runnable) + closed_reports:
                 lease = lease_repo.get(task_id)
                 if (
                     lease is not None
@@ -627,6 +631,10 @@ class ExecutionService:
                     blocked.add(task_id)
 
         scheduled: list[str] = []
+        for task_id in closed_reports:
+            if task_id in blocked:
+                continue
+            self._park_closed_report(task_id)
         for task_id in waiting_interrupts:
             await self._repair_waiting_interrupt(task_id)
         for task_id in resume_replans:
@@ -650,6 +658,23 @@ class ExecutionService:
             if self._schedule_run(task_id):
                 scheduled.append(task_id)
         return scheduled
+
+    def _report_attempt_closed(self, session: Session, task_id: str) -> bool:
+        from .report_operation_close import report_attempt_closed
+
+        return report_attempt_closed(session, task_id)
+
+    def _park_closed_report(self, task_id: str) -> None:
+        """Leave a finished report attempt waiting. Another execute needs approval."""
+        with Session(get_engine()) as session:
+            task_repo = TaskRepository(session)
+            task = task_repo.get(task_id)
+            if task is None or task.status is not TaskStatus.EXECUTING:
+                return
+            ensure_transition(TaskStatus.EXECUTING, TaskStatus.REPLANNING)
+            task_repo.update_status(task_id, TaskStatus.REPLANNING)
+            ensure_transition(TaskStatus.REPLANNING, TaskStatus.WAITING_USER_APPROVAL)
+            task_repo.update_status(task_id, TaskStatus.WAITING_USER_APPROVAL)
 
     async def _repair_report_operation_projections(self) -> None:
         """Repair running projections that already have durable evidence.
