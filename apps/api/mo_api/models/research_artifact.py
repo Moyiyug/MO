@@ -322,8 +322,9 @@ class ArtifactProvenance(BaseModel):
     input_evidence_ids: list[str] = Field(default_factory=list)
     source_fingerprint: str
     # Version-2 consumer payload captured at build. A later hash mismatch
-    # reuses the row only when this payload still matches the current context.
-    # Absent on rows written before that capture. Not a fingerprint hash.
+    # reuses the row when this payload still matches. Rows written before
+    # the capture omit it and are compared by the brief and evidence they
+    # already store. Not a fingerprint hash.
     research_consumer_payload: dict[str, Any] | None = None
     model_profile_id: str | None = None
     generation_reason: str

@@ -161,22 +161,51 @@ def _canonical_research_payload(payload: dict[str, object]) -> str:
 
 
 def stored_artifacts_describe_current_research(context: ReportContext, artifacts) -> bool:
-    """True when every stored artifact recorded this context's version-2 payload.
+    """True when stored artifacts still describe this research context.
 
-    A pre-version-2 provenance hash can stay on the row after a seed write-time
-    bump. That hash is not recomputed, and version 1 is not called. The captured
-    payload is the same whitelist ``research_consumer_payload(version=2)`` hashes.
+    A captured payload must match ``research_consumer_payload(version=2)``.
+    Rows written before that capture omit it. Those rows are reused only when
+    the brief and evidence they already store still match. Version 1 is not
+    recomputed, and the missing payload is not backfilled.
     """
     if not artifacts:
         return False
     current = _canonical_research_payload(context.research_consumer_payload(version=2))
+    missing_payload = False
     for artifact in artifacts.values():
         stored = getattr(artifact.provenance, "research_consumer_payload", None)
         if not isinstance(stored, dict):
-            return False
+            missing_payload = True
+            continue
         if _canonical_research_payload(stored) != current:
             return False
-    return True
+    if not missing_payload:
+        return True
+    return _recorded_research_still_matches(context, artifacts)
+
+
+def _recorded_research_still_matches(context: ReportContext, artifacts) -> bool:
+    """Compare the brief and evidence a pre-capture artifact already stored."""
+    from ..models.research_artifact import ArtifactType
+
+    brief = artifacts.get(ArtifactType.RESEARCH_BRIEF)
+    evidence_map = artifacts.get(ArtifactType.EVIDENCE_MAP)
+    if brief is None or evidence_map is None:
+        return False
+    if getattr(brief.payload, "research_question", None) != context.task.goal:
+        return False
+    if context.plan is not None and list(getattr(brief.payload, "objectives", [])) != [
+        context.plan.task_summary
+    ]:
+        return False
+    claims = {claim.id: claim.claim for claim in evidence_map.claims}
+    evidence_ids = [item.id for item in context.evidence_items]
+    if set(evidence_ids) != set(evidence_map.evidence_ids):
+        return False
+    return all(
+        claims.get(f"source-{item.id}") == item.quote_or_summary
+        for item in context.evidence_items
+    )
 
 
 def _task_research_input(context: ReportContext) -> dict[str, object]:

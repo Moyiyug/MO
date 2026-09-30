@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-09-30 写入时间变化后复用未捕获载荷的旧章节
+
+- 没有 `research_consumer_payload` 的旧 provenance 仍保留原来的哈希，也不回填这份载荷。只把 execution summary 的写入时间前移，而简报问题仍等于 `task.goal`、计划存在时目标仍等于 `[plan.task_summary]`、证据 id 仍一致、且每条 `source-{id}` 论断仍等于当前 `quote_or_summary` 时，复用完成章节：provider 增量是 0，不新建 artifact，已存指纹和原 stage key 不改，旧快照不改。`needs_review` 和 unknown 行保留。生产路径不调用 `source_fingerprint(version=1)`。
+- 载荷缺失时，`task.goal` 改为 `A genuinely different research question`，或证据正文偏离已存 `source-{id}` 论断，都会新建产物并再次调用已完成章节。新产物仍写下第 2 版载荷。
+- 载荷还在时，第 2 版白名单仍然生效。RepoCard 摘要、comparison rationale、证据 `strength` 或 `source_uri` 变化不复用。
+- 没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。RPT-006 和 RPT-007 仍是 `open`。2026-09-27 的任务没有恢复。
+- 聚焦测试覆盖预捕获章节、研究内容变化、seed 写入时间，以及 report context、context seed、artifact builders、research artifact models 和 orchestration。退出码 0，95 passed，命令耗时 71.18s。
+- 三态离线门禁各是退出码 0。每态收集 1827、通过 1826、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1827、failures=0、errors=0、skipped=1。legacy 1433.115s，shadow 1625.182s，v2 2825.059s。shadow 第一次全量在无关的 `test_execute_graph_interrupt_and_resume` 上失败，单独重跑通过；这里的 shadow 计数是第二次全量。
+
 ## 2026-09-29 复用前比较完整研究指纹
 
 - 已存指纹和当前第 2 版不一致时，只有构建时记下的 `research_consumer_payload` 仍等于当前 `research_consumer_payload(version=2)`，才复用产物和完成章节，并接回原 operation。这份载荷就是第 2 版哈希的白名单：目标与对象、计划里除 `created_at` 和步骤状态以外的研究内容、证据归属与强度、RepoCard、comparison 与 reproducibility 里除 `generated_at` 以外的内容，以及写作 seed 的研究内容。RepoCard 摘要、comparison rationale、证据 `strength` 或 `source_uri` 变化都会新建产物并再次调用已完成章节。旧快照指纹和原 stage key 不改。生产路径不调用 `source_fingerprint(version=1)`。

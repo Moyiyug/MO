@@ -2097,3 +2097,529 @@ async def test_research_content_change_does_not_reuse_stored_pre_v2_chapter(
             assert operations[key] == fingerprint
         assert after.source_fingerprint() in set(operations.values())
         assert after.source_fingerprint() != stored_fingerprint
+
+
+def _packet_stage_input(pipeline, outline, section_key: str, composite: str) -> str:
+    """Rebuild the evidence-packet cache input for one stored chapter."""
+    from mo_api.models.research_artifact import ArtifactType
+
+    chapter = next(
+        plan
+        for plan in outline.chapter_plans
+        if str(getattr(plan.section_key, "value", plan.section_key)) == section_key
+    )
+    scope = list(pipeline.artifacts[ArtifactType.RESEARCH_BRIEF].payload.scope)
+    return pipeline._stage_input_fingerprint(
+        stage_name="evidence_packet",
+        section_key=chapter.section_key,
+        inputs={
+            "chapter": chapter.model_dump(mode="json"),
+            "outline_question": outline.central_question,
+            "scope": scope,
+            "artifacts": composite,
+            "evidence": [item.id for item in pipeline.context.evidence_items],
+        },
+        identity=pipeline.stages.identity("evidence_packet"),
+    )
+
+
+def _stamp_pre_capture_rows(engine, task_id: str) -> str:
+    """Turn the latest rows into a pre-capture provenance.
+
+    The builder wrote a version-2 hash and ``research_consumer_payload``.
+    A row from before that field keeps the version-1 hash and omits the key.
+    ``source_fingerprint`` is not patched. Stage rows keep the content key the
+    retry will look up: the artifact composite changes, and each evidence
+    packet input embeds that composite. Cached packet bodies are not rewritten,
+    so section prompt hashes stay. The operation key becomes the stored hash
+    so a later version-2 lookup has to read that row. Snapshots are not rewritten.
+    """
+    from sqlalchemy import update
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from mo_api.models.reader_report import ReaderReportOutline
+    from mo_api.models.research_artifact import ArtifactType
+    from mo_api.services.reader_report_pipeline import (
+        ReaderReadyReportPipeline,
+        ReaderReportStageIdentity,
+    )
+    from mo_api.storage.research_artifact_repository import ResearchArtifactRepository
+    from mo_api.storage.tables import (
+        ReportCallReservationTable,
+        ReportGenerationOperationTable,
+        ReportGenerationStageTable,
+        ReportTransportLedgerTable,
+        ResearchArtifactTable,
+        ResearchGenerationOperationTable,
+    )
+
+    class _PacketStages:
+        def identity(self, stage_name: str) -> ReaderReportStageIdentity:
+            assert stage_name == "evidence_packet"
+            return ReaderReportStageIdentity(
+                logical_route="deterministic",
+                prompt_version="deterministic-v1",
+                model_profile_id="deterministic",
+                paid=False,
+            )
+
+    with Session(engine) as session:
+        context = ReportContextService(session).build(task_id)
+        historical = context.source_fingerprint(version=1)
+        assert historical != context.source_fingerprint()
+        before = ResearchArtifactRepository(session).list_latest_set(task_id)
+        assert set(before) == set(ArtifactType)
+        old_composite = ReaderReadyReportPipeline._fingerprint_artifacts(before)
+        rows = list(
+            session.exec(
+                select(ResearchArtifactTable).where(
+                    ResearchArtifactTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert {row.id for row in rows} == {artifact.id for artifact in before.values()}
+        for row in rows:
+            provenance = dict(row.provenance or {})
+            assert isinstance(provenance.get("research_consumer_payload"), dict)
+            provenance.pop("research_consumer_payload")
+            provenance["source_fingerprint"] = historical
+            row.provenance = provenance
+            flag_modified(row, "provenance")
+            session.add(row)
+        session.flush()
+        session.expire_all()
+        stamped = ResearchArtifactRepository(session).list_latest_set(task_id)
+        assert {
+            artifact.provenance.research_consumer_payload for artifact in stamped.values()
+        } == {None}
+        assert {
+            artifact.provenance.source_fingerprint for artifact in stamped.values()
+        } == {historical}
+        new_composite = ReaderReadyReportPipeline._fingerprint_artifacts(stamped)
+        assert new_composite != old_composite
+        outline_row = session.exec(
+            select(ReportGenerationStageTable)
+            .where(ReportGenerationStageTable.task_id == task_id)
+            .where(ReportGenerationStageTable.stage_name == "outline_candidate")
+            .where(ReportGenerationStageTable.status == "completed")
+            .order_by(ReportGenerationStageTable.created_at.desc())
+        ).first()
+        assert outline_row is not None and isinstance(outline_row.structured_output, dict)
+        outline = ReaderReportOutline.model_validate(outline_row.structured_output)
+        pipeline = ReaderReadyReportPipeline(
+            session,
+            context=context,
+            artifacts=stamped,
+            operation_key="pre-capture-fingerprint",
+            stages=_PacketStages(),
+        )
+        stages = list(
+            session.exec(
+                select(ReportGenerationStageTable).where(
+                    ReportGenerationStageTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert stages
+        assert {row.artifact_source_fingerprint for row in stages} == {old_composite}
+        packet_rows = [row for row in stages if row.stage_name == "evidence_packet"]
+        assert packet_rows
+        operations = list(
+            session.exec(
+                select(ResearchGenerationOperationTable).where(
+                    ResearchGenerationOperationTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert len(operations) == 1
+        old_key = operations[0].operation_key
+        historical_key = (
+            f"{task_id}:workflow:v3:plan:{context.plan_version}:{historical}"
+        )
+        assert old_key != historical_key
+        for row in packet_rows:
+            assert row.input_fingerprint == _packet_stage_input(
+                pipeline, outline, row.section_key, old_composite
+            )
+            row.input_fingerprint = _packet_stage_input(
+                pipeline, outline, row.section_key, new_composite
+            )
+        for row in stages:
+            row.artifact_source_fingerprint = new_composite
+            row.operation_key = historical_key
+            session.add(row)
+        session.flush()
+        session.expire_all()
+        for table in (
+            ReportCallReservationTable,
+            ReportTransportLedgerTable,
+            ReportGenerationOperationTable,
+        ):
+            session.exec(
+                update(table)
+                .where(table.operation_key == old_key)
+                .values(operation_key=historical_key)
+            )
+        session.exec(
+            update(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.operation_key == old_key)
+            .values(operation_key=historical_key, input_fingerprint=historical)
+        )
+        session.commit()
+    return historical
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["write_time", "goal", "evidence"])
+async def test_pre_capture_chapter_without_consumer_payload(
+    engine, monkeypatch, change: str
+) -> None:
+    """A row with no consumer payload still reuses after a write-time bump.
+
+    The artifact is built by the current builder, then the payload key is
+    removed and the stored hash is the version-1 hash from before the bump.
+    ``source_fingerprint`` is not monkeypatched. A bump alone reuses the
+    completed chapter. A goal or evidence-body change that the old artifact
+    already records does not.
+    """
+    from langgraph.errors import GraphInterrupt
+
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.models.model import ModelCapability, ModelProfile
+    from mo_api.services.reader_report_llm import ReaderReportOutlinePlanner
+    from mo_api.services.report_budget import activate_grant, persist_grant
+    from mo_api.storage.research_artifact_repository import ResearchArtifactRepository
+    from mo_api.storage.tables import (
+        ReportBudgetGrantTable,
+        ReportCallReservationTable,
+        ResearchArtifactTable,
+        ResearchGenerationOperationTable,
+    )
+    from mo_api.tests.unit.test_reader_report_llm import _draft
+    from mo_api.tests.unit.test_reader_report_pipeline import (
+        _outline,
+        _seed_approved_context,
+    )
+    from mo_api.workflows.nodes import report_writer as report_writer_module
+
+    task_id = f"pre-capture-{change}"
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "legacy",
+    )
+    profile = ModelProfile(
+        id="fast-profile",
+        provider="fake",
+        model_name="offline",
+        api_key_env="IGNORED_TEST_KEY",
+        capabilities=ModelCapability(text=True, json_mode=True),
+        default_temperature=0.0,
+    )
+
+    class _Store:
+        def resolve_api_key(self, profile) -> str:
+            return "test-key"
+
+        def resolve_base_url(self, profile):
+            return None
+
+        def profile_for_role(self, role):
+            return profile
+
+        def by_id(self, profile_id: str):
+            return profile
+
+    calls = {"provider": 0, "outline": 0}
+
+    async def respond(**kwargs):
+        section_key = _section_key_from_messages(kwargs["messages"])
+        calls["provider"] += 1
+        calls[section_key] = calls.get(section_key, 0) + 1
+        if section_key == "method_comparison":
+            raise TimeoutError("response never arrived")
+        content = _draft(section_key).model_dump_json() if section_key in {
+            "conclusion", "problem_framing", "research_landscape"
+        } else _draft("conclusion").model_dump_json()
+        message = type("M", (), {"content": content})()
+        choice = type("C", (), {"message": message, "finish_reason": "stop"})()
+        usage = type("U", (), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18})()
+        return type("R", (), {"choices": [choice], "usage": usage})()
+
+    monkeypatch.setattr(
+        ModelGateway,
+        "_import_litellm",
+        lambda self: type("L", (), {"acompletion": staticmethod(respond)})(),
+    )
+    gateway = ModelGateway(_Store())
+    gateway.max_retries = 0
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.get_model_gateway",
+        lambda: gateway,
+    )
+
+    async def plan(self, context, artifact_summaries, **kwargs):
+        calls["outline"] += 1
+        usable = [
+            claim["id"]
+            for artifact in artifact_summaries
+            for claim in artifact.get("claims", [])
+            if claim.get("label") != "pending" and claim.get("evidence_ids") and claim.get("id")
+        ]
+        language = getattr(getattr(context, "task", None), "output_language", "en")
+        language = getattr(language, "value", language) or "en"
+        return _outline(str(language), required_claim_ids=usable[:1])
+
+    monkeypatch.setattr(ReaderReportOutlinePlanner, "plan", plan)
+    bus = _EventBus()
+
+    class _Ctx:
+        allow_legacy_reader_fallback = False
+        report_fail_window = None
+
+        def __init__(self) -> None:
+            self.task_id = task_id
+            self.event_bus = bus
+
+    monkeypatch.setattr(report_writer_module, "get_context", lambda _task_id: _Ctx())
+    monkeypatch.setattr(report_writer_module.db, "get_engine", lambda: engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id=task_id)
+    old_grant = persist_grant(
+        engine,
+        task_id=task_id,
+        plan_version=1,
+        research_fingerprint=f"manifest-{task_id}",
+        interrupt_id=None,
+        source_request_id=f"{task_id}:initial",
+        mode="initial",
+        max_logical_calls=128,
+        max_transport_attempts=1024,
+        max_wall_seconds=3600,
+        acknowledge_unknown=False,
+    )
+    activate_grant(engine, old_grant, datetime.now(timezone.utc))
+    with Session(engine) as session:
+        record_start_intent(
+            session,
+            task_id=task_id,
+            plan_version=1,
+            interrupt_id=None,
+            input_fingerprint=f"manifest-{task_id}",
+            idempotency_key=f"{task_id}:initial:1",
+            approved_budget_id=old_grant,
+        )
+
+    async def run_writer() -> None:
+        try:
+            await report_writer_module.report_writer({"task_id": task_id})
+        except GraphInterrupt:
+            return
+        except ReaderReportPipelineError:
+            return
+        except RuntimeError as exc:
+            if "runnable context" not in str(exc):
+                raise
+
+    await run_writer()
+    stored_fingerprint = _stamp_pre_capture_rows(engine, task_id)
+    _bump_execution_summary_write_time(engine, task_id)
+
+    with Session(engine) as session:
+        context = ReportContextService(session).build(task_id)
+        artifacts = list(
+            session.exec(
+                select(ResearchArtifactTable).where(
+                    ResearchArtifactTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert artifacts
+        assert all(
+            "research_consumer_payload" not in row.provenance for row in artifacts
+        )
+        assert {
+            row.provenance["source_fingerprint"] for row in artifacts
+        } == {stored_fingerprint}
+        fresh_v2 = context.source_fingerprint()
+        assert fresh_v2 == context.source_fingerprint(version=2)
+        assert stored_fingerprint != fresh_v2
+        assert stored_fingerprint != context.source_fingerprint(version=1)
+        stages = list(
+            session.exec(
+                select(ReportGenerationStageTable).where(
+                    ReportGenerationStageTable.task_id == task_id
+                )
+            ).all()
+        )
+        completed_sections = {
+            row.section_key
+            for row in stages
+            if row.stage_name == "section_write" and row.status == "completed"
+        }
+        assert completed_sections
+        stage_keys = {
+            (row.id, row.artifact_source_fingerprint, row.input_fingerprint)
+            for row in stages
+        }
+        snapshots = {
+            (row.id, row.provenance.get("source_fingerprint"))
+            for row in session.exec(
+                select(ReportSnapshotTable).where(ReportSnapshotTable.task_id == task_id)
+            ).all()
+        }
+        unknown_ids = {
+            row.reservation_id
+            for row in session.exec(
+                select(ReportCallReservationTable).where(
+                    ReportCallReservationTable.state == "unknown"
+                )
+            ).all()
+        }
+        needs_review_ids = {
+            row.id for row in stages if row.status == "needs_review"
+        }
+        artifact_ids = {row.id for row in artifacts}
+        operation_rows = list(
+            session.exec(
+                select(ResearchGenerationOperationTable).where(
+                    ResearchGenerationOperationTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert operation_rows
+        operation_fingerprints = {
+            row.operation_key: row.input_fingerprint for row in operation_rows
+        }
+        assert stored_fingerprint in set(operation_fingerprints.values())
+        pending = PendingInterruptRepository(session).get_active(task_id)
+        assert pending is not None
+        boundary = session.get(ExecutionBoundaryTable, pending.id)
+        assert boundary is not None
+        decision = ReportRecoveryService(session).decide(
+            task_id,
+            ReportRecoveryRequest(
+                interrupt_id=pending.id,
+                idempotency_key=f"approve-{task_id}",
+                expected_plan_version=boundary.plan_version,
+                expected_manifest_fingerprint=boundary.input_fingerprint,
+                action="approve_retry",
+                approved_budget=ApprovedBudget(
+                    max_logical_calls=32,
+                    max_transport_attempts=64,
+                    max_wall_seconds=3600,
+                ),
+                acknowledge_possible_duplicate_charge=True,
+            ),
+        )
+        assert session.get(ReportBudgetGrantTable, decision.grant_id) is not None
+        interrupt_id = pending.id
+        plan_version = boundary.plan_version
+        manifest_fingerprint = boundary.input_fingerprint
+    if change != "write_time":
+        _replace_research_content(engine, task_id, change)
+        with Session(engine) as session:
+            changed = ReportContextService(session).build(task_id)
+            assert changed.source_fingerprint() != fresh_v2
+    monkeypatch.setattr("mo_api.services.execution_service.get_engine", lambda: engine)
+    monkeypatch.setattr("mo_api.services.event_bus.get_engine", lambda: engine)
+    executor = ExecutionService(EventBus())
+    monkeypatch.setattr(executor, "_schedule_report_recovery", lambda *args, **kwargs: None)
+    monkeypatch.setattr(executor, "_schedule_run", lambda *args, **kwargs: None)
+    await executor.start(
+        task_id,
+        ExecuteStartRequest(
+            idempotency_key=f"execute-{task_id}",
+            interrupt_id=interrupt_id,
+            expected_plan_version=plan_version,
+            expected_input_fingerprint=manifest_fingerprint,
+        ),
+    )
+    before_calls = dict(calls)
+    await run_writer()
+
+    with Session(engine) as session:
+        retained = list(
+            session.exec(
+                select(ResearchArtifactTable).where(
+                    ResearchArtifactTable.task_id == task_id
+                )
+            ).all()
+        )
+        original = [row for row in retained if row.id in artifact_ids]
+        assert original
+        assert all(
+            "research_consumer_payload" not in row.provenance for row in original
+        )
+        assert {
+            row.provenance["source_fingerprint"] for row in original
+        } == {stored_fingerprint}
+        stages = list(
+            session.exec(
+                select(ReportGenerationStageTable).where(
+                    ReportGenerationStageTable.task_id == task_id
+                )
+            ).all()
+        )
+        assert stage_keys <= {
+            (row.id, row.artifact_source_fingerprint, row.input_fingerprint)
+            for row in stages
+        }
+        assert snapshots <= {
+            (row.id, row.provenance.get("source_fingerprint"))
+            for row in session.exec(
+                select(ReportSnapshotTable).where(ReportSnapshotTable.task_id == task_id)
+            ).all()
+        }
+        if change == "write_time":
+            for section_key in completed_sections:
+                assert calls.get(section_key, 0) == before_calls.get(section_key, 0)
+            assert sum(
+                calls.get(section_key, 0) - before_calls.get(section_key, 0)
+                for section_key in completed_sections
+            ) == 0
+            open_sections = {
+                key
+                for key in calls
+                if key not in {"provider", "outline"} and key not in completed_sections
+            }
+            assert calls["provider"] - before_calls["provider"] == sum(
+                calls.get(key, 0) - before_calls.get(key, 0) for key in open_sections
+            )
+            assert {row.id for row in retained} == artifact_ids
+            remaining_unknown = {
+                row.reservation_id
+                for row in session.exec(
+                    select(ReportCallReservationTable).where(
+                        ReportCallReservationTable.state == "unknown"
+                    )
+                ).all()
+            }
+            assert unknown_ids <= remaining_unknown
+            assert needs_review_ids <= {
+                row.id for row in stages if row.status == "needs_review"
+            }
+            return
+        for section_key in completed_sections:
+            assert calls.get(section_key, 0) > before_calls.get(section_key, 0)
+        latest = ResearchArtifactRepository(session).list_latest_set(task_id)
+        after = ReportContextService(session).build(task_id)
+        assert {artifact.id for artifact in latest.values()}.isdisjoint(artifact_ids)
+        assert {
+            artifact.provenance.source_fingerprint for artifact in latest.values()
+        } == {after.source_fingerprint()}
+        assert all(
+            isinstance(artifact.provenance.research_consumer_payload, dict)
+            for artifact in latest.values()
+        )
+        operations = {
+            row.operation_key: row.input_fingerprint
+            for row in session.exec(
+                select(ResearchGenerationOperationTable).where(
+                    ResearchGenerationOperationTable.task_id == task_id
+                )
+            ).all()
+        }
+        for key, fingerprint in operation_fingerprints.items():
+            assert operations[key] == fingerprint
+        assert after.source_fingerprint() in set(operations.values())
+        assert after.source_fingerprint() != stored_fingerprint
