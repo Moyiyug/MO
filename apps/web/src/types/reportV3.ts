@@ -67,8 +67,16 @@ export interface ReportGenerationProgress {
     expected_plan_version: number
     expected_manifest_fingerprint: string
     failure_code?: string | null
+    allowed_actions?: ReportRecoveryAction[]
+    requires_unknown_charge_ack?: boolean
   } | null
 }
+
+export type ReportRecoveryAction =
+  | 'approve_retry'
+  | 'choose_bounded_report'
+  | 'request_replan'
+  | 'reject'
 
 export interface ReportSectionV3 {
   key: CanonicalReportSectionKey

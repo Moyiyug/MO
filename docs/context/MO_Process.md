@@ -5,6 +5,18 @@
 
 ---
 
+## 2026-09-30 两张报告操作表同一次收尾
+
+- `close_report_operations` 在一次提交里同时把 `research_generation_operations` 和 `report_generation_operations` 收到 `completed`、`needs_review` 或 `failed`，并写下 `completed_at`。不新增第三张可变 operation 表。`completed` 要求这次 operation 引用本任务已提交的 snapshot，且没有 `waiting_user` 或 `requested` 的报告恢复；同一次提交只消费仍是 `resume_pending` 的报告恢复。失败收尾不挂 snapshot，也不消费 `resume_pending`。缺读者行时插入 `owner_id=reader-pipeline`，`reader_contract_version` 保持空。已完成且快照仍在的行不能降级，也不能换成另一份 snapshot。错误摘要只留安全码或脱敏短句。
+- `report_writer` 的完成或等待事件只从这次持久结果推导。没有被引用的 snapshot 不能记完成，进度百分比低于 100，任务也不收成报告草稿。等待事件写安全原因和下一步。仍在 `running` 且没有恢复中断时，不把任务标成完成或失败。
+- 启动对账只修有证据的历史 `running` 投影，并追加 `report_operation_reconciliation_audits`。别的进程仍持有未过期 lease 时不修。已批准但尚未执行的恢复保持 `PLAN_APPROVED` 与 `resume_pending`，重启不调度执行。`GET /api/tasks/{task_id}/report/progress` 只读，不迁移、不修库、不发模型。
+- 进度卡按钮来自后端 `allowed_actions`。`choose_bounded_report` 在 `requires_unknown_charge_ack` 为真时带上未知费用确认；后端检查仍在。`approve_retry` 同样带上确认。付费动作的 `approved_budget` 是 `max_logical_calls` 2、`max_transport_attempts` 2、`max_wall_seconds` 240。`request_replan` 与 `reject` 不带预算。幂等键是 `recovery-${interrupt_id}`。空支持、证据不足、格式失败、未知结果和额度用尽保持不同动作。
+- 定向再生成在 pipeline 已经把同一 snapshot 收成 completed 之后，仍把 artifact id 补到这一行，不把这次收尾报成另一次不确定尝试。已经完成且快照仍在的行，`mark_needs_review` 不能把它降回去。
+- 没有调用真实模型。没有改 S5 grant：没有 grant 不发送，预算拒绝不改写已经记下的 `unknown` 或 `response_recorded`，`BUDGET_EXHAUSTED` 仍是子码。没有改 S6 指纹。空包 `EMPTY_SUPPORT_PACKET` 未放宽。RPT-006、RPT-007、RPT-008、RPT-009 仍是 `open`。2026-09-27 的任务没有恢复。
+- 修复前的 legacy 全量退出码 1：9 failed，1836 passed，1 xfailed，3 deselected，1586.44s。pipeline 已提交 completed 后，再生成的 `complete()` 把同一 snapshot 当成 `GenerationOperationAmbiguous`。修复后这 9 条与 `test_report_v3_repository.py` 一起退出码 0，19 passed，40.48s。
+- 三态离线门禁各是退出码 0。每态收集 1846、通过 1845、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。legacy 1528.49s，shadow 1533.69s，v2 1540.20s。
+- 前端 `test:contracts` 退出码 0，55 pass。`test:unit` 退出码 0，75 files、499 tests。`lint` 退出码 0。`build` 退出码 0。
+
 ## 2026-09-30 写入时间变化后复用未捕获载荷的旧章节
 
 - 没有 `research_consumer_payload` 的旧 provenance 仍保留原来的哈希，也不回填这份载荷。只把 execution summary 的写入时间前移，而简报问题仍等于 `task.goal`、计划存在时目标仍等于 `[plan.task_summary]`、证据 id 仍一致、且每条 `source-{id}` 论断仍等于当前 `quote_or_summary` 时，复用完成章节：provider 增量是 0，不新建 artifact，已存指纹和原 stage key 不改，旧快照不改。`needs_review` 和 unknown 行保留。生产路径不调用 `source_fingerprint(version=1)`。

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from ..models.report_v3 import ReportFeedback, ReportQualityEvaluation, ReportSnapshot
+from ..models.report_operation import OperationCloseRejected
 from ..models.research_generation import (
     GenerationOperationStatus,
     ResearchGenerationOperation,
@@ -335,12 +337,24 @@ class ResearchGenerationOperationRepository:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
         if row is None:
             raise GenerationOperationAmbiguous(operation_key)
+        # 同一次提交已经把这份 snapshot 收成 completed 时，后来的 artifact id
+        # 只补在同一行上，不能再报成另一次不确定的尝试。
+        if row.status == GenerationOperationStatus.COMPLETED.value:
+            if row.result_snapshot_id != result_snapshot_id:
+                raise GenerationOperationAmbiguous(operation_key)
+            row.result_artifact_ids = list(result_artifact_ids)
+            row.completed_at = completed_at
+            row.error_summary = None
+            self.session.add(row)
+            self.session.flush()
+            return _row_to_operation(row)
         # 失败路径会先把同一次尝试记为 needs_review（含完成时间），若之后复用
         # 已提交产物重跑并成功，这里必须允许把它提升为 completed；否则合法的
         # 续跑会在收尾时报"结果不明确"。
         if row.status not in {
             GenerationOperationStatus.RUNNING.value,
             GenerationOperationStatus.NEEDS_REVIEW.value,
+            GenerationOperationStatus.FAILED.value,
         }:
             raise GenerationOperationAmbiguous(operation_key)
         row.status = GenerationOperationStatus.COMPLETED.value
@@ -358,12 +372,75 @@ class ResearchGenerationOperationRepository:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
         if row is None:
             raise GenerationOperationAmbiguous(operation_key)
+        if (
+            row.status == GenerationOperationStatus.COMPLETED.value
+            and row.result_snapshot_id
+        ):
+            raise OperationCloseRejected("report operation close rejected")
         row.status = GenerationOperationStatus.NEEDS_REVIEW.value
         row.completed_at = completed_at
         row.error_summary = sanitize_generation_error_summary(error_summary)
         self.session.add(row)
         self.session.flush()
         return _row_to_operation(row)
+
+    def apply_terminal(
+        self,
+        operation_key: str,
+        *,
+        status: str,
+        completed_at: datetime,
+        result_snapshot_id: str | None = None,
+        result_artifact_ids: list[str] | None = None,
+        error_summary: str | None = None,
+    ) -> None:
+        """Flush one legal terminal transition. The caller commits."""
+        values: dict[str, object] = {
+            "status": status,
+            "completed_at": completed_at,
+        }
+        if status == GenerationOperationStatus.COMPLETED.value:
+            values["result_snapshot_id"] = result_snapshot_id
+            if result_artifact_ids is not None:
+                values["result_artifact_ids"] = list(result_artifact_ids)
+            values["error_summary"] = None
+            legal = or_(
+                ResearchGenerationOperationTable.status.in_(
+                    [
+                        GenerationOperationStatus.RUNNING.value,
+                        GenerationOperationStatus.NEEDS_REVIEW.value,
+                        GenerationOperationStatus.FAILED.value,
+                    ]
+                ),
+                (
+                    (ResearchGenerationOperationTable.status == status)
+                    & (
+                        ResearchGenerationOperationTable.result_snapshot_id
+                        == result_snapshot_id
+                    )
+                ),
+            )
+        else:
+            if error_summary is not None:
+                values["error_summary"] = sanitize_generation_error_summary(
+                    error_summary
+                )
+            legal = ResearchGenerationOperationTable.status.in_(
+                [
+                    GenerationOperationStatus.RUNNING.value,
+                    GenerationOperationStatus.NEEDS_REVIEW.value,
+                    GenerationOperationStatus.FAILED.value,
+                ]
+            )
+        result = self.session.exec(
+            update(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.operation_key == operation_key)
+            .where(legal)
+            .values(**values)
+        )
+        if result.rowcount != 1:
+            raise OperationCloseRejected("report operation close rejected")
+        self.session.flush()
 
 
 def _persisted_section_key(section_key: str | None) -> str:

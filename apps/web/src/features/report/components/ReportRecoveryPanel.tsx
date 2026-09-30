@@ -3,8 +3,9 @@ import { recoveryOffersRetry } from '@/api/reportV3'
 export type RecoveryAction = 'approve_retry' | 'choose_bounded_report' | 'request_replan' | 'reject'
 
 interface ReportRecoveryPanelProps {
-  onApprove: (idempotencyKey: string) => void | Promise<void>
+  onApprove?: (idempotencyKey: string) => void | Promise<void>
   onDecide?: (action: RecoveryAction, idempotencyKey: string) => void | Promise<void>
+  allowedActions?: RecoveryAction[]
   savedPhase?: string
   gapSummary?: string
   unknownCharge?: boolean
@@ -25,6 +26,7 @@ const ACTIONS: Array<{ action: RecoveryAction; label: string }> = [
 export function ReportRecoveryPanel({
   onApprove,
   onDecide,
+  allowedActions,
   savedPhase = '报告生成',
   gapSummary = '需要查看已保存的阶段后再继续。',
   unknownCharge = false,
@@ -34,12 +36,15 @@ export function ReportRecoveryPanel({
   nextAction = null,
   requiredInput = null,
 }: ReportRecoveryPanelProps) {
-  const actions = ACTIONS.filter(
-    (item) => item.action !== 'approve_retry' || recoveryOffersRetry(failureCode),
-  )
+  const actions = allowedActions
+    ? ACTIONS.filter((item) => allowedActions.includes(item.action))
+    : ACTIONS.filter((item) => item.action !== 'approve_retry' || recoveryOffersRetry(failureCode))
   const decide = (action: RecoveryAction) => {
-    if (action === 'approve_retry') void onApprove(idempotencyKey)
-    void onDecide?.(action, idempotencyKey)
+    if (onDecide) {
+      void onDecide(action, idempotencyKey)
+      return
+    }
+    if (action === 'approve_retry') void onApprove?.(idempotencyKey)
   }
   return (
     <section aria-label="报告恢复" className="mt-4 border border-amber-300 bg-amber-50 p-4">

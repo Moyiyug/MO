@@ -8,10 +8,15 @@ from enum import Enum
 from pydantic import BaseModel
 
 
+class OperationCloseRejected(RuntimeError):
+    """The two operation rows were left unchanged."""
+
+
 class ReportGenerationStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     NEEDS_REVIEW = "needs_review"
+    FAILED = "failed"
 
 
 class ReportGenerationOperation(BaseModel):

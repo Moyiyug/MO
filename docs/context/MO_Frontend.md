@@ -95,7 +95,7 @@ M16-C 使用 A 强度：
 - Evidence/claim 跳转用瞬时连接和目标高亮，不能隐藏标签和 weak/missing evidence；
 - Comparison 使用编辑式列排，不回到等宽 SaaS 卡片墙；
 - Report V3 是安静阅读面，提供版本/质量脊柱、section 导航、缺口/矛盾、定向再生成与反馈历史；
-- 定向再生成明确说明会创建新版本，不覆盖旧版本。报告恢复的「批准本次重试」只提交恢复决定，不调用执行接口。历史报告缺少冻结摘录时，证据页显示无法核实，不改用当前证据。
+- 定向再生成明确说明会创建新版本，不覆盖旧版本。报告恢复按钮来自后端 `allowed_actions`。「批准本次重试」和「改为有限报告」只提交恢复决定，不调用执行接口；后端要求时，「改为有限报告」带上未知费用确认。历史报告缺少冻结摘录时，证据页显示无法核实，不改用当前证据。
 
 M16-C 不引入全屏 WebGL、持续视差或移动正文。
 
@@ -190,7 +190,7 @@ UI 可以给重试和启动/配置提示，但不能展示实际 base URL、绝�
 ## 12. 读者报告与证据导航
 
 - 工作流进入 `report_writer` 后显示独立报告进度卡：轮询只读 progress API，展示真实阶段、当前章节、已持久化完成数、已耗时和动态剩余区间。百分比要标明是阶段估算；质量复审触发定向修订时允许延长，不能伪装成线性精确进度。进度卡同时展示只读的摄取覆盖、零来源资料缺口和批准仓库未到齐。任务 `b56d6c99ad3c4c8b98158758901df50c` 在 2026-09-27 的两次只读检查里都没有可打开的报告快照，T10B 没有打开读者页，也不能声称该任务的报告已经打开过。
-- 模型响应超过阈值且没有恢复审批时，显示“仍在等待模型/受控重试”，并明确页面可安全离开、后台继续、返回后按服务端状态恢复。存在报告恢复审批时，进度卡改为暂停文案，冻结已用时，不显示后台继续。没有证据类或人工复核失败码时仍显示「批准本次重试」，并且只提交恢复决定，不调用执行接口。`EVIDENCE_INSUFFICIENT`、`RESEARCH_QUESTION_UNSATISFIED`、`APPROVED_OBJECT_COVERAGE_GAP` 和 `OPERATOR_REVIEW` 不提供该重试按钮，改为展示后端 `next_action`；重复问题同时展示 `required_input`。当前候选带 `blocker_reason` 时，进度卡最高显示 99%。progress API 暂时失败时只降级细粒度展示，不得宣称任务失败或停止。
+- 模型响应超过阈值且没有恢复审批时，显示“仍在等待模型/受控重试”，并明确页面可安全离开、后台继续、返回后按服务端状态恢复。存在报告恢复审批时，进度卡改为暂停文案，冻结已用时，不显示后台继续。进度卡按钮来自后端 `allowed_actions`，不在前端再按失败码做第二套策略。`allowed_actions` 缺省时才沿用旧的失败码兼容：`EVIDENCE_INSUFFICIENT`、`RESEARCH_QUESTION_UNSATISFIED`、`APPROVED_OBJECT_COVERAGE_GAP` 和 `OPERATOR_REVIEW` 不提供「批准本次重试」。选择 `choose_bounded_report` 时，若 `requires_unknown_charge_ack` 为真，请求带上 `acknowledge_possible_duplicate_charge`；后端仍检查这份确认。`approve_retry` 在未知费用时同样带上确认。这些动作只提交恢复决定，不调用执行接口。付费动作附带 `approved_budget`：`max_logical_calls` 2、`max_transport_attempts` 2、`max_wall_seconds` 240。`request_replan` 与 `reject` 不带预算，确认字段为假。幂等键是 `recovery-${interrupt_id}`。重复问题同时展示 `required_input`，并展示后端 `next_action`。没有本次 operation 引用的已提交快照，或仍有阻断中的报告恢复时，进度不是完成，百分比低于 100。当前候选带 `blocker_reason` 时，进度卡最高显示 99%。progress API 暂时失败时只降级细粒度展示，不得宣称任务失败或停止。
 - `/tasks/:taskId/report?version=:version` 以八章学习型文章为主要阅读面；标题区显示研究范围、版本、结论状态与预计阅读时间。质量和确认操作置于正文之后，详细数据不抢占文章主线。
 - 文章证据入口携带 `reportVersion`、`section`，需要时再携带 `evidence`、`claim` 与 `relationship`。`/tasks/:taskId/evidence` 在历史模式只请求该版本的 evidence-index，不得把最新 Evidence API 或最新 claim 关系混入旧报告。
 - 读者可见标签使用 `E01` 等稳定编号与来源标题，不显示原始 evidence/claim UUID；技术详情由显式 disclosure 控制，切换证据时默认收起。

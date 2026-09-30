@@ -30,6 +30,7 @@ def _operation(
     *,
     status: str = "running",
     completed_at: datetime | None = None,
+    result_snapshot_id: str | None = None,
 ) -> ResearchGenerationOperationTable:
     return ResearchGenerationOperationTable(
         operation_key="task-1:workflow:v3:plan:1:progress-fixture",
@@ -39,6 +40,7 @@ def _operation(
         target_key="full",
         input_fingerprint="sha256:fixture",
         status=status,
+        result_snapshot_id=result_snapshot_id,
         started_at=NOW - timedelta(minutes=20),
         completed_at=completed_at,
     )
@@ -126,7 +128,25 @@ def test_running_progress_uses_durable_sections_and_bounded_estimate(engine) -> 
 
 def test_completed_progress_is_exact_and_has_no_remaining_estimate(engine) -> None:
     with Session(engine) as session:
-        session.add(_operation(status="completed", completed_at=NOW))
+        session.add(
+            _operation(
+                status="completed",
+                completed_at=NOW,
+                result_snapshot_id="snap-complete",
+            )
+        )
+        session.add(
+            ReportSnapshotTable(
+                id="snap-complete",
+                task_id="task-1",
+                version=1,
+                schema_version="reader-report-v3",
+                report_template="method_selection",
+                markdown="# done",
+                status="draft",
+                reader_ready=True,
+            )
+        )
         session.commit()
         progress = ReportProgressService(
             session,
@@ -267,7 +287,25 @@ def _blocking_evaluation(code: str) -> ReportQualityEvaluation:
 def test_completed_candidate_with_a_source_gap_is_not_one_hundred(engine) -> None:
     evaluation = _blocking_evaluation("EVIDENCE_INSUFFICIENT")
     with Session(engine) as session:
-        session.add(_operation(status="completed", completed_at=NOW))
+        session.add(
+            _operation(
+                status="completed",
+                completed_at=NOW,
+                result_snapshot_id="snap-source",
+            )
+        )
+        session.add(
+            ReportSnapshotTable(
+                id="snap-source",
+                task_id="task-1",
+                version=1,
+                schema_version="reader-report-v3",
+                report_template="method_selection",
+                markdown="# candidate",
+                status="draft",
+                reader_ready=True,
+            )
+        )
         session.add(
             ReportQualityEvaluationTable(
                 id=evaluation.id,
@@ -292,7 +330,13 @@ def test_completed_candidate_with_a_source_gap_is_not_one_hundred(engine) -> Non
 
 def test_unready_snapshot_does_not_report_complete(engine) -> None:
     with Session(engine) as session:
-        session.add(_operation(status="completed", completed_at=NOW))
+        session.add(
+            _operation(
+                status="completed",
+                completed_at=NOW,
+                result_snapshot_id="snap-1",
+            )
+        )
         session.add(
             ReportSnapshotTable(
                 id="snap-1",

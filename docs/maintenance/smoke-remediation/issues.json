@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-09-28",
+  "updated": "2026-09-30",
   "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation. verification_level splits an older function-test verified status: unit_verified keeps that evidence, and integration_pending means the row only has a unit or helper test, or the production chain is still open. status and last_verification_ref are unchanged for historical rows.",
   "issues": [
     {
@@ -358,9 +358,14 @@
         "investigation-2026-09-28-section-4"
       ],
       "fixture_case_ids": [],
-      "test_node_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_empty_report_writer_update_does_not_publish_completed",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_failure_closes_both_tables_and_waits_without_a_snapshot",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_snapshot_close_halts_before_the_event_and_startup_publishes_it",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_progress_get_does_not_repair_or_publish"
+      ],
       "owner_task": "S7",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S7 2026-09-30: report_writer completion follows the durable snapshot, and a missing snapshot stays waiting_user. Status stays open. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-009",
@@ -373,9 +378,14 @@
         "investigation-2026-09-28-section-4"
       ],
       "fixture_case_ids": [],
-      "test_node_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_failure_closes_both_tables_and_waits_without_a_snapshot",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_after_close_before_event_is_repaired_on_startup",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_terminal_close_is_one_commit_and_refuses_a_false_completion",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_reconciliation_is_idempotent_and_missing_snapshot_is_not_complete"
+      ],
       "owner_task": "S7",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S7 2026-09-30: one close transaction sets both operation tables, and a failure no longer leaves the reader row running. Status stays open. The 2026-09-27 task is not recovered."
     },
     {
       "issue_id": "RPT-010",

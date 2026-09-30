@@ -443,3 +443,21 @@ class ResearchGenerationOperationTable(SQLModel, table=True):
     started_at: datetime = Field(default_factory=_utcnow)
     completed_at: datetime | None = None
     error_summary: str | None = None
+
+
+class ReportOperationReconciliationAuditTable(SQLModel, table=True):
+    """Evidence that a startup repair changed a historical projection.
+
+    This is an audit of one repair, not a third operation status.
+    """
+
+    __tablename__ = "report_operation_reconciliation_audits"
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    operation_key: str = Field(index=True)
+    evidence: str
+    previous_reader_status: str | None = None
+    previous_research_status: str | None = None
+    applied_status: str
+    created_at: datetime = Field(default_factory=_utcnow, index=True)

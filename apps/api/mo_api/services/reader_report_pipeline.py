@@ -1656,7 +1656,23 @@ class ReaderReadyReportPipeline:
             )
             self.session.flush()
             if self.owns_final_commit:
-                self.session.commit()
+                from ..storage.tables import ResearchGenerationOperationTable
+                from .report_operation_close import close_report_operations
+
+                research = self.session.get(
+                    ResearchGenerationOperationTable,
+                    self.operation_key,
+                )
+                if research is None:
+                    self.session.commit()
+                else:
+                    close_report_operations(
+                        self.session,
+                        operation_key=self.operation_key,
+                        status="completed",
+                        snapshot_id=snapshot.id,
+                        task_id=task_id,
+                    )
             return snapshot
         except BaseException as exc:
             self.session.rollback()

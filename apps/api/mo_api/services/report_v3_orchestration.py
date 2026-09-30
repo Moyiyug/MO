@@ -31,8 +31,23 @@ from .report_context import (
     ReportContextService,
     stored_artifacts_describe_current_research,
 )
+from .report_generation_failure import GenerationFailure
+from .report_operation_close import (
+    OperationCloseRejected,
+    close_report_operations,
+    reconcile_report_operation_projections,
+)
+from .report_recovery_service import RecoveryWindowHalt
 from .report_v3_renderer import ReportNarrativeRenderer
 from .research_quality import ReportQualityGate
+from ..workflows.execute_context import get_context
+
+__all__ = [
+    "OperationCloseRejected",
+    "ResearchReportOrchestrationService",
+    "close_report_operations",
+    "reconcile_report_operation_projections",
+]
 
 
 class ResearchReportOrchestrationService:
@@ -112,6 +127,59 @@ class ResearchReportOrchestrationService:
         ReportQualityEvaluationRepository(self.session).add(evaluation)
         self.session.commit()
         return snapshot
+
+    @staticmethod
+    def _report_fail_window(task_id: str) -> str | None:
+        try:
+            context = get_context(task_id)
+        except KeyError:
+            return None
+        window = getattr(context, "report_fail_window", None)
+        return window if isinstance(window, str) else None
+
+    def _close_success(
+        self,
+        *,
+        task_id: str,
+        operation_key: str,
+        snapshot: ReportSnapshot,
+        artifact_ids: list[str],
+    ) -> None:
+        window = self._report_fail_window(task_id)
+        if window == "before_operation_close":
+            raise RecoveryWindowHalt("before_operation_close")
+        close_report_operations(
+            self.session,
+            operation_key=operation_key,
+            status="completed",
+            snapshot_id=snapshot.id,
+            result_artifact_ids=artifact_ids,
+            task_id=task_id,
+        )
+        if window == "after_snapshot_before_event":
+            raise RecoveryWindowHalt("after_snapshot_before_event")
+
+    def _close_failure(self, *, task_id: str, operation_key: str, exc: Exception) -> None:
+        window = self._report_fail_window(task_id)
+        if window == "before_operation_close":
+            raise RecoveryWindowHalt("before_operation_close") from exc
+        failure = getattr(exc, "failure", None)
+        if not isinstance(failure, GenerationFailure):
+            failure = None
+        try:
+            close_report_operations(
+                self.session,
+                operation_key=operation_key,
+                status="needs_review",
+                failure=failure,
+                error_summary=None if failure is not None else f"{type(exc).__name__}: {exc}",
+                task_id=task_id,
+            )
+        except Exception:
+            self.session.rollback()
+            raise exc
+        if window == "after_close_before_event":
+            raise RecoveryWindowHalt("after_close_before_event") from exc
 
     async def generate_for_workflow(self, task_id: str) -> ReportSnapshot:
         context = ReportContextService(self.session).build(task_id)
@@ -236,28 +304,19 @@ class ResearchReportOrchestrationService:
                     )
                 else:
                     snapshot = await pipeline.generate(task_id)
-            operation_repo.complete(
-                key,
-                result_artifact_ids=[artifacts[kind].id for kind in ArtifactType],
-                result_snapshot_id=snapshot.id,
-                completed_at=datetime.now(timezone.utc),
+            self._close_success(
+                task_id=task_id,
+                operation_key=key,
+                snapshot=snapshot,
+                artifact_ids=[artifacts[kind].id for kind in ArtifactType],
             )
-            self.session.commit()
             return snapshot
+        except RecoveryWindowHalt:
+            self.session.rollback()
+            raise
         except Exception as exc:
             self.session.rollback()
-            # 一次生成尝试在异常路径上必须留下终态：写入完成时间与脱敏摘要，
-            # 否则读侧只能一直报告 "running"（问题 2a）。
-            # 只回答"这批产物还能不能被下次复用"的 reusable_artifacts() 不能替
-            # 这次尝试回答"是否已结束"；续跑能力由产物指纹与 stage 记录表达，
-            # 与 operation 是否开放无关（同一 key 的重跑仍由 stage 层拦截）。
-            try:
-                operation_repo.mark_needs_review(
-                    key,
-                    error_summary=f"{type(exc).__name__}: {exc}",
-                    completed_at=datetime.now(timezone.utc),
-                )
-                self.session.commit()
-            except Exception:
-                self.session.rollback()
+            # 一次生成尝试在异常路径上必须留下终态：两张操作表同一事务写入
+            # 完成时间与脱敏摘要，否则读侧只能一直报告 "running"。
+            self._close_failure(task_id=task_id, operation_key=key, exc=exc)
             raise

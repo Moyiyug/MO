@@ -56,6 +56,12 @@ from ..workflows.state import MOState
 from .event_bus import EventBus, get_event_bus
 
 
+def _safe_interrupt_text(value: object, fallback: str) -> str:
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:300]
+    return fallback
+
+
 def _interrupt_payload(snapshot: Any) -> dict[str, Any]:
     for paused in getattr(snapshot, "tasks", None) or ():
         for item in getattr(paused, "interrupts", None) or ():
@@ -531,6 +537,7 @@ class ExecutionService:
                     return False
 
     async def reconcile_startup(self) -> list[str]:
+        await self._repair_report_operation_projections()
         with Session(get_engine()) as session:
             tasks = TaskRepository(session).list_by_statuses(
                 {
@@ -643,6 +650,42 @@ class ExecutionService:
             if self._schedule_run(task_id):
                 scheduled.append(task_id)
         return scheduled
+
+    async def _repair_report_operation_projections(self) -> None:
+        """Repair running projections that already have durable evidence.
+
+        A live lease owned by someone else is left alone, including its events.
+        """
+        from .report_operation_close import reconcile_report_operation_projections
+
+        now = datetime.now(timezone.utc)
+        publish: list[str] = []
+        with Session(get_engine()) as session:
+            tasks = TaskRepository(session).list_by_statuses(
+                {
+                    TaskStatus.EXECUTING,
+                    TaskStatus.PLAN_APPROVED,
+                    TaskStatus.WAITING_USER_APPROVAL,
+                }
+            )
+            lease_repo = ExecutionLeaseRepository(session)
+            for task in tasks:
+                lease = lease_repo.get(task.task_id)
+                if (
+                    lease is not None
+                    and lease.owner_id != self._owner_id
+                    and lease.expires_at > now
+                ):
+                    continue
+                if reconcile_report_operation_projections(
+                    session,
+                    task_id=task.task_id,
+                    now=now,
+                ):
+                    session.commit()
+                publish.append(task.task_id)
+        for task_id in publish:
+            await self._publish_durable_report_writer(task_id)
 
     def _defer_reconciliation(
         self,
@@ -1208,6 +1251,57 @@ class ExecutionService:
             ):
                 repository.resolve(task_id, pending.idempotency_key)
 
+    async def _report_writer_outcome(self, task_id: str):
+        from .report_operation_close import report_writer_durable_outcome
+
+        with Session(get_engine()) as session:
+            return report_writer_durable_outcome(session, task_id)
+
+    @staticmethod
+    def _report_writer_event_matches(event: NodeEvent, outcome: Any) -> bool:
+        if event.status.value != outcome.status:
+            return False
+        if outcome.status == "waiting_user":
+            return (
+                bool(event.input_summary)
+                and bool(event.next_action)
+                and event.input_summary == outcome.input_summary
+                and event.next_action == outcome.next_action
+            )
+        if outcome.status == "completed":
+            return bool(event.output_summary) and event.output_summary == outcome.output_summary
+        return False
+
+    async def _publish_durable_report_writer(self, task_id: str) -> bool:
+        """Publish report_writer from the durable result. An empty update is not enough."""
+        outcome = await self._report_writer_outcome(task_id)
+        if outcome is None or outcome.status == "in_progress":
+            return False
+        with Session(get_engine()) as session:
+            events = EventRepository(session).list_since(task_id, 0)
+        last = None
+        for event in events:
+            if event.node == "report_writer":
+                last = event
+        if last is not None and self._report_writer_event_matches(last, outcome):
+            return True
+        if outcome.status == "completed":
+            await self._publish_node(
+                task_id,
+                "report_writer",
+                NodeStatus.COMPLETED,
+                output_summary=outcome.output_summary,
+            )
+            return True
+        await self._publish_node(
+            task_id,
+            "report_writer",
+            NodeStatus.WAITING_USER,
+            input_summary=outcome.input_summary,
+            next_action=outcome.next_action,
+        )
+        return True
+
     async def _complete_task(self, task_id: str) -> None:
         self._resolve_finished_control_interrupt(task_id)
         with Session(get_engine()) as session:
@@ -1278,17 +1372,38 @@ class ExecutionService:
                     if snapshot.next:
                         node = snapshot.next[0]
                         self._persist_step_interrupt(task_id, node, snapshot)
-                        await self._publish_node(
-                            task_id,
-                            node,
-                            NodeStatus.WAITING_USER,
-                            input_summary="等待用户审批",
-                            next_action="请审批以继续执行",
-                        )
+                        if node == "report_writer":
+                            published = await self._publish_durable_report_writer(task_id)
+                            if not published:
+                                payload = _interrupt_payload(snapshot)
+                                await self._publish_node(
+                                    task_id,
+                                    node,
+                                    NodeStatus.WAITING_USER,
+                                    input_summary=_safe_interrupt_text(
+                                        payload.get("reason"),
+                                        "等待用户审批",
+                                    ),
+                                    next_action=_safe_interrupt_text(
+                                        payload.get("required_action"),
+                                        "请审批以继续执行",
+                                    ),
+                                )
+                        else:
+                            await self._publish_node(
+                                task_id,
+                                node,
+                                NodeStatus.WAITING_USER,
+                                input_summary="等待用户审批",
+                                next_action="请审批以继续执行",
+                            )
                     return
 
                 for node_name, node_update in chunk.items():
                     self._resolve_resumed_step(task_id, node_name)
+                    if node_name == "report_writer":
+                        await self._publish_durable_report_writer(task_id)
+                        continue
                     # 提取输出摘要与证据 ID 用于 COMPLETED 事件
                     output_summary = None
                     evidence_ids: list[str] = []
@@ -1324,7 +1439,15 @@ class ExecutionService:
                             input_summary="准备执行",
                         )
 
-            # 图正常结束
+            # 图正常结束。report_writer 只认已提交的快照和恢复中断。
+            outcome = await self._report_writer_outcome(task_id)
+            if outcome is not None and outcome.status == "waiting_user":
+                await self._publish_durable_report_writer(task_id)
+                return
+            if outcome is not None and outcome.status == "in_progress":
+                return
+            if outcome is not None and outcome.status == "completed":
+                await self._publish_durable_report_writer(task_id)
             await self._complete_task(task_id)
 
         except RecoveryWindowHalt:
@@ -1335,13 +1458,31 @@ class ExecutionService:
             if snapshot.next:
                 node = snapshot.next[0]
                 self._persist_step_interrupt(task_id, node, snapshot)
-                await self._publish_node(
-                    task_id,
-                    node,
-                    NodeStatus.WAITING_USER,
-                    input_summary="等待用户审批",
-                    next_action="请审批以继续执行",
-                )
+                if node == "report_writer":
+                    published = await self._publish_durable_report_writer(task_id)
+                    if not published:
+                        payload = _interrupt_payload(snapshot)
+                        await self._publish_node(
+                            task_id,
+                            node,
+                            NodeStatus.WAITING_USER,
+                            input_summary=_safe_interrupt_text(
+                                payload.get("reason"),
+                                "等待用户审批",
+                            ),
+                            next_action=_safe_interrupt_text(
+                                payload.get("required_action"),
+                                "请审批以继续执行",
+                            ),
+                        )
+                else:
+                    await self._publish_node(
+                        task_id,
+                        node,
+                        NodeStatus.WAITING_USER,
+                        input_summary="等待用户审批",
+                        next_action="请审批以继续执行",
+                    )
 
         except Exception as exc:
             # 兜底：节点异常 → 统一通过 _fail_task 发布 FAILED（F-010: 不重复发布）
@@ -1349,6 +1490,12 @@ class ExecutionService:
             failed_node = (
                 snapshot.next[0] if snapshot.next else "unknown"
             )
+            if failed_node == "report_writer":
+                outcome = await self._report_writer_outcome(task_id)
+                if outcome is not None and outcome.status != "completed":
+                    if outcome.status == "waiting_user":
+                        await self._publish_durable_report_writer(task_id)
+                    return
             await self._fail_task(task_id, failed_node, str(exc)[:500])
 
     async def _run(self, task_id: str) -> None:

@@ -12,6 +12,7 @@ import type {
   ReportQualityEvaluation,
   ReportEvidenceIndexResponse,
   ReportGenerationProgress,
+  ReportRecoveryAction,
   ReportSnapshot,
   ReportSnapshotSummary,
 } from '@/types'
@@ -91,6 +92,40 @@ export function regenerateReportSection(
     `${taskReportPath(taskId)}/sections/${encodeURIComponent(sectionKey)}/regenerate`,
     { method: 'POST', body: JSON.stringify(payload) },
   )
+}
+
+export function decideReportRecovery(
+  taskId: string,
+  recovery: NonNullable<ReportGenerationProgress['recovery']>,
+  action: ReportRecoveryAction,
+): Promise<{ task_status: string; requires_explicit_execute: boolean }> {
+  const paid = action === 'approve_retry' || action === 'choose_bounded_report'
+  const acknowledgePossibleDuplicateCharge =
+    action === 'approve_retry'
+      ? true
+      : action === 'choose_bounded_report'
+        ? recovery.requires_unknown_charge_ack === true
+        : false
+  return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recovery`, {
+    method: 'POST',
+    body: JSON.stringify({
+      interrupt_id: recovery.interrupt_id,
+      idempotency_key: `recovery-${recovery.interrupt_id}`,
+      expected_plan_version: recovery.expected_plan_version,
+      expected_manifest_fingerprint: recovery.expected_manifest_fingerprint,
+      action,
+      acknowledge_possible_duplicate_charge: acknowledgePossibleDuplicateCharge,
+      ...(paid
+        ? {
+            approved_budget: {
+              max_logical_calls: 2,
+              max_transport_attempts: 2,
+              max_wall_seconds: 240,
+            },
+          }
+        : {}),
+    }),
+  })
 }
 
 export function approveReportRecovery(

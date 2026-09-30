@@ -31,6 +31,15 @@ class ReportRecoverySummary(BaseModel):
     expected_plan_version: int
     expected_manifest_fingerprint: str
     failure_code: str | None = None
+    allowed_actions: list[str] = Field(
+        default_factory=lambda: [
+            "approve_retry",
+            "choose_bounded_report",
+            "request_replan",
+            "reject",
+        ]
+    )
+    requires_unknown_charge_ack: bool = False
 
 
 class ReportGenerationProgress(BaseModel):
@@ -62,3 +71,7 @@ class ReportGenerationProgress(BaseModel):
     ingest_note: str | None = None
     literature_note: str | None = None
     comparison_note: str | None = None
+
+    @property
+    def percent(self) -> int:
+        return self.progress_percent

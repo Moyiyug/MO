@@ -29,6 +29,7 @@ from ..models.comparison import ComparisonMatrix
 from ..models.reproducibility import ReproducibilityReport
 from ..models.report import Report
 from ..models.report_operation import (
+    OperationCloseRejected,
     ReportGenerationOperation,
     ReportGenerationStatus,
 )
@@ -733,6 +734,20 @@ class PendingInterruptRepository:
             self.session.refresh(row)
         return _row_to_pending_interrupt(row)
 
+    def resolve_in_transaction(self, task_id: str, idempotency_key: str) -> None:
+        """Mark one interrupt resolved without committing the caller's transaction."""
+        row = self.session.exec(
+            select(PendingInterruptTable)
+            .where(PendingInterruptTable.task_id == task_id)
+            .where(PendingInterruptTable.idempotency_key == idempotency_key)
+        ).first()
+        if row is None or row.status == InterruptStatus.RESOLVED.value:
+            return
+        row.status = InterruptStatus.RESOLVED.value
+        row.resolved_at = _as_utc(self._now())
+        self.session.add(row)
+        self.session.flush()
+
 
 def _row_to_repo_card(row: RepoCardTable) -> RepoCard:
     data = dict(row.card_data or {})
@@ -1079,6 +1094,86 @@ class ReportGenerationOperationRepository:
             self.session.commit()
             self.session.refresh(row)
         return _row_to_report_generation_operation(row)
+
+    def apply_terminal(
+        self,
+        *,
+        operation_key: str,
+        task_id: str,
+        status: str,
+        completed_at: datetime,
+        report_id: str | None = None,
+        error_summary: str | None = None,
+        started_at: datetime | None = None,
+    ) -> None:
+        """Flush one legal reader transition. A missing row is inserted.
+
+        The stored reader contract version is left untouched. A new row does
+        not copy the current process mode.
+        """
+        row = self.session.get(ReportGenerationOperationTable, operation_key)
+        if row is None:
+            self.session.add(
+                ReportGenerationOperationTable(
+                    operation_key=operation_key,
+                    task_id=task_id,
+                    owner_id="reader-pipeline",
+                    status=status,
+                    started_at=_as_utc(started_at or completed_at),
+                    completed_at=_as_utc(completed_at),
+                    report_id=(
+                        report_id
+                        if status == ReportGenerationStatus.COMPLETED.value
+                        else None
+                    ),
+                    error_summary=(
+                        None
+                        if status == ReportGenerationStatus.COMPLETED.value
+                        else error_summary
+                    ),
+                    reader_contract_version=None,
+                )
+            )
+            self.session.flush()
+            return
+        values: dict[str, object] = {
+            "status": status,
+            "completed_at": _as_utc(completed_at),
+        }
+        if status == ReportGenerationStatus.COMPLETED.value:
+            values["report_id"] = report_id
+            values["error_summary"] = None
+            legal = or_(
+                ReportGenerationOperationTable.status.in_(
+                    [
+                        ReportGenerationStatus.RUNNING.value,
+                        ReportGenerationStatus.NEEDS_REVIEW.value,
+                        ReportGenerationStatus.FAILED.value,
+                    ]
+                ),
+                (
+                    (ReportGenerationOperationTable.status == status)
+                    & (ReportGenerationOperationTable.report_id == report_id)
+                ),
+            )
+        else:
+            values["error_summary"] = error_summary
+            legal = ReportGenerationOperationTable.status.in_(
+                [
+                    ReportGenerationStatus.RUNNING.value,
+                    ReportGenerationStatus.NEEDS_REVIEW.value,
+                    ReportGenerationStatus.FAILED.value,
+                ]
+            )
+        result = self.session.exec(
+            update(ReportGenerationOperationTable)
+            .where(ReportGenerationOperationTable.operation_key == operation_key)
+            .where(legal)
+            .values(**values)
+        )
+        if result.rowcount != 1:
+            raise OperationCloseRejected("report operation close rejected")
+        self.session.flush()
 
 
 def _row_to_report_seed(row: ReportSectionSeedTable) -> ReportSectionSeed:

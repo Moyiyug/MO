@@ -92,12 +92,14 @@ async def report_writer(state: MOState) -> MOState:
                 ),
             ).generate_for_workflow(task_id)
     except ReaderReportPipelineError as exc:
+        _align_closed_projection(task_id)
         _halt_for_window(ctx, "before_interrupt_create")
         opened = _open_report_recovery(task_id, exc)
         if opened is None:
             raise
         _halt_for_window(ctx, "after_interrupt_create")
     else:
+        _align_closed_projection(task_id)
         _halt_for_window(ctx, "after_model_return")
     if opened is not None:
         interrupt_id, plan_version, manifest_fingerprint = opened
@@ -113,6 +115,15 @@ async def report_writer(state: MOState) -> MOState:
             interrupt(details)
         return {}
     return {"report_id": snapshot.id, "report_snapshot_id": snapshot.id}
+
+
+def _align_closed_projection(task_id: str) -> None:
+    """Repair one task when the closer already committed. No event is published."""
+    from ...services.report_operation_close import reconcile_report_operation_projections
+
+    with Session(db.get_engine()) as session:
+        if reconcile_report_operation_projections(session, task_id=task_id):
+            session.commit()
 
 
 def _open_report_recovery(

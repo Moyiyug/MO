@@ -1,9 +1,15 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { api } from '@/api/client'
 import type { ReportGenerationProgress } from '@/types'
 
 import { ReportGenerationProgressCard } from './ReportGenerationProgressCard'
+
+vi.mock('@/api/client', () => ({
+  api: vi.fn(),
+}))
 
 
 const runningProgress: ReportGenerationProgress = {
@@ -158,5 +164,62 @@ describe('ReportGenerationProgressCard', () => {
     expect(screen.getByText('早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。')).toBeInTheDocument()
     expect(screen.getByText('调研调用已完成，但没有抓到可引用页面。')).toBeInTheDocument()
     expect(screen.getByText('批准的仓库还没有全部摄取完成，比较先停下来。')).toBeInTheDocument()
+  })
+
+  describe('bounded report acknowledgement', () => {
+    beforeEach(() => {
+      vi.mocked(api).mockReset()
+    })
+
+    async function chooseBounded(
+      requiresUnknownChargeAck: boolean | undefined,
+    ): Promise<void> {
+      const user = userEvent.setup()
+      render(
+        <ReportGenerationProgressCard
+          progress={{
+            ...runningProgress,
+            recovery: {
+              interrupt_id: 'interrupt-1',
+              expected_plan_version: 1,
+              expected_manifest_fingerprint: 'sha256:frozen',
+              failure_code: 'EVIDENCE_INSUFFICIENT',
+              allowed_actions: ['choose_bounded_report', 'request_replan', 'reject'],
+              ...(requiresUnknownChargeAck === undefined
+                ? {}
+                : { requires_unknown_charge_ack: requiresUnknownChargeAck }),
+            },
+          }}
+        />,
+      )
+      await user.click(screen.getByRole('button', { name: '改为有限报告' }))
+    }
+
+    it('sends the acknowledgement when the backend requires it', async () => {
+      await chooseBounded(true)
+      expect(api).toHaveBeenCalledTimes(1)
+      const [path, init] = vi.mocked(api).mock.calls[0]
+      expect(path).toBe('/api/tasks/task-1/report/recovery')
+      expect(JSON.parse(String(init?.body))).toEqual({
+        interrupt_id: 'interrupt-1',
+        idempotency_key: 'recovery-interrupt-1',
+        expected_plan_version: 1,
+        expected_manifest_fingerprint: 'sha256:frozen',
+        action: 'choose_bounded_report',
+        acknowledge_possible_duplicate_charge: true,
+        approved_budget: {
+          max_logical_calls: 2,
+          max_transport_attempts: 2,
+          max_wall_seconds: 240,
+        },
+      })
+    })
+
+    it('does not acknowledge a bounded report when the backend does not require it', async () => {
+      await chooseBounded(false)
+      const init = vi.mocked(api).mock.calls[0][1]
+      expect(JSON.parse(String(init?.body)).acknowledge_possible_duplicate_charge).toBe(false)
+      expect(screen.queryByText(/可能的重复费用/)).not.toBeInTheDocument()
+    })
   })
 })

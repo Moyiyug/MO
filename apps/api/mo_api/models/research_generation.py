@@ -36,6 +36,7 @@ class GenerationOperationStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     NEEDS_REVIEW = "needs_review"
+    FAILED = "failed"
 
 
 class ResearchGenerationOperation(BaseModel):

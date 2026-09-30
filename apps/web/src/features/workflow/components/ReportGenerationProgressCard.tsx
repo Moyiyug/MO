@@ -1,4 +1,4 @@
-import { approveReportRecovery, sourceStatusLines } from '@/api/reportV3'
+import { decideReportRecovery, sourceStatusLines } from '@/api/reportV3'
 import { ReportRecoveryPanel } from '@/features/report/components/ReportRecoveryPanel'
 import { recoveryContextFromProgress } from '@/features/report/readerContract'
 import type { ReportGenerationProgress } from '@/types'
@@ -86,14 +86,19 @@ export function ReportGenerationProgressCard({
         <ReportRecoveryPanel
           savedPhase={progress.phase_label}
           gapSummary={progress.message}
-          unknownCharge={recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' || recovery.failure_code === 'UNKNOWN_LEGACY'}
+          allowedActions={recovery.allowed_actions}
+          unknownCharge={
+            recovery.requires_unknown_charge_ack ??
+            (recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' ||
+              recovery.failure_code === 'UNKNOWN_LEGACY')
+          }
           failureCode={recovery.failure_code}
           nextAction={progress.next_action}
           requiredInput={progress.required_input}
           affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
           idempotencyKey={`recovery-${recovery.interrupt_id}`}
-          onApprove={() => {
-            void approveReportRecovery(progress.task_id, recovery)
+          onDecide={(action) => {
+            void decideReportRecovery(progress.task_id, recovery, action)
           }}
         />
       ) : null}

@@ -185,6 +185,25 @@ class ReportProgressService:
             return None
         return pending, boundary
 
+    def _operation_snapshot_ready(self, operation: ResearchGenerationOperationTable) -> bool:
+        if not operation.result_snapshot_id:
+            return False
+        row = self.session.get(ReportSnapshotTable, operation.result_snapshot_id)
+        return row is not None and row.task_id == operation.task_id
+
+    def _report_recovery_blocks_completion(self, task_id: str) -> bool:
+        row = self.session.exec(
+            select(PendingInterruptTable)
+            .where(PendingInterruptTable.task_id == task_id)
+            .where(PendingInterruptTable.kind == "report_recovery")
+            .where(
+                PendingInterruptTable.status.in_(
+                    ["requested", "waiting_user", "resume_pending"]
+                )
+            )
+        ).first()
+        return row is not None
+
     def _with_recovery(self, progress: ReportGenerationProgress) -> ReportGenerationProgress:
         from ..models.report_progress import ReportRecoverySummary
 
@@ -200,6 +219,13 @@ class ReportProgressService:
                 0,
                 int((_as_utc(frozen_end) - _as_utc(started)).total_seconds()),
             )
+        from .report_operation_close import recovery_allowed_actions
+
+        failure_data = boundary.failure_data if isinstance(boundary.failure_data, dict) else None
+        actions, ack = recovery_allowed_actions(
+            failure_code=boundary.failure_code,
+            failure_data=failure_data,
+        )
         updated = progress.model_copy(
             update={
                 "recovery": ReportRecoverySummary(
@@ -207,6 +233,8 @@ class ReportProgressService:
                     expected_plan_version=boundary.plan_version,
                     expected_manifest_fingerprint=boundary.input_fingerprint,
                     failure_code=boundary.failure_code,
+                    allowed_actions=actions,
+                    requires_unknown_charge_ack=ack,
                 ),
                 "elapsed_seconds": elapsed,
                 "stage_elapsed_seconds": 0,
@@ -367,7 +395,13 @@ class ReportProgressService:
             int((operation_end - started_at).total_seconds()),
         )
 
-        if operation.status == GenerationOperationStatus.COMPLETED.value:
+        snapshot_ready = self._operation_snapshot_ready(operation)
+        recovery_blocks_completion = self._report_recovery_blocks_completion(task_id)
+        if (
+            operation.status == GenerationOperationStatus.COMPLETED.value
+            and snapshot_ready
+            and not recovery_blocks_completion
+        ):
             return self._with_recovery(ReportGenerationProgress(
                 task_id=task_id,
                 status="completed",
@@ -388,8 +422,12 @@ class ReportProgressService:
             ReportGenerationStageStatus.FAILED,
             ReportGenerationStageStatus.NEEDS_REVIEW,
         }
-        operation_needs_review = (
-            operation.status == GenerationOperationStatus.NEEDS_REVIEW.value
+        operation_needs_review = operation.status in {
+            GenerationOperationStatus.NEEDS_REVIEW.value,
+            GenerationOperationStatus.FAILED.value,
+        } or (
+            operation.status == GenerationOperationStatus.COMPLETED.value
+            and not snapshot_ready
         )
         needs_review = stage_needs_review or operation_needs_review or abandoned
 
@@ -445,6 +483,7 @@ class ReportProgressService:
             wait_state = "needs_review"
             message = "报告生成已暂停，需要检查当前阶段后再继续。"
             status = "needs_review"
+            progress_percent = min(progress_percent, 99)
             estimate_low = None
             estimate_high = None
         else:
