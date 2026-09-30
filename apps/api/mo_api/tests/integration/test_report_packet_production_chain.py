@@ -60,7 +60,7 @@ _HISTORICAL_VERIFICATION = {
     "SMOKE-IDENTITY-ALIAS": "T0 replay",
     "SMOKE-NUMERIC-METRIC": "T0 replay",
     "SMOKE-V2-NUMERIC-EMPTY": "T0 replay",
-    "SMOKE-CROSS-LANG": "T10B focused pytest 2026-09-27; supported paraphrase still strict xfail",
+    "SMOKE-CROSS-LANG": "S8 offline validator 2026-10-01; supported paraphrase passes the real validator; status remains open",
     "SMOKE-STALE-DRAFT": "T0 replay",
     "SMOKE-MISSING-BINDING": "T0 replay",
     "SMOKE-PROPOSAL-AS-RESULT": "T10B focused pytest 2026-09-27",

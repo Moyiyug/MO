@@ -434,10 +434,6 @@ def test_v2_packet_keeps_shared_numeric_observations() -> None:
     assert projected == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SMOKE-CROSS-LANG: supported Chinese paraphrase is still a semantic blocker",
-)
 def test_supported_chinese_paraphrase_passes_real_validator() -> None:
     spec = _load("chapter_coverage.json")
     issues = _conclusion_issues(spec["supported_paraphrase"], spec["source"])
@@ -448,6 +444,170 @@ def test_exaggerated_chinese_claim_is_rejected() -> None:
     spec = _load("chapter_coverage.json")
     issues = _conclusion_issues(spec["exaggerated_claim"], spec["source"])
     assert _semantic_conclusion_block(issues)
+
+
+def test_chinese_subject_swap_is_rejected() -> None:
+    spec = _load("chapter_coverage.json")
+    issues = _conclusion_issues(
+        "Nimbus 在公开样本上使用顺序层。",
+        spec["source"],
+    )
+    assert _semantic_conclusion_block(issues)
+
+
+def test_chinese_number_on_the_wrong_axis_is_rejected() -> None:
+    spec = _load("chapter_coverage.json")
+    issues = _conclusion_issues(
+        "训练路线的耗时是 99 ms。",
+        spec["source"],
+    )
+    assert _semantic_conclusion_block(issues)
+
+
+def test_chinese_negation_reversal_is_rejected() -> None:
+    spec = _load("chapter_coverage.json")
+    issues = _conclusion_issues(
+        "训练路线在公开样本上并不使用顺序层。",
+        spec["source"],
+    )
+    assert _semantic_conclusion_block(issues)
+
+
+def test_chinese_paraphrase_without_grounding_judgment_stays_review() -> None:
+    from mo_api.models.reader_report import GroundingReview
+    from mo_api.services.reader_report_validation import narrative_sentence_hash
+    from mo_api.tests.unit.test_reader_report_validation import (
+        _rebuild_packets,
+        _replace_conclusion_paragraph,
+        _valid_inputs,
+    )
+
+    spec = _load("chapter_coverage.json")
+    sentence = spec["supported_paraphrase"]
+    sentence_hash = narrative_sentence_hash(sentence)
+
+    def _issues_after(mutate) -> list:
+        inputs = _valid_inputs()
+        evidence = next(item for item in inputs["evidence_items"] if item.id == "e1")
+        evidence.quote_or_summary = f"{evidence.quote_or_summary} {spec['source']}"
+        _rebuild_packets(inputs)
+        inputs["output_language"] = "zh"
+        inputs["outline"].language = "zh"
+        _replace_conclusion_paragraph(inputs, sentence)
+        review = next(
+            item for item in inputs["reviews"] if isinstance(item, GroundingReview)
+        )
+        mutate(review)
+        return ReaderReportValidator().validate(**inputs)
+
+    missing = _issues_after(
+        lambda review: setattr(
+            review,
+            "binding_assessments",
+            [
+                item
+                for item in review.binding_assessments
+                if item.sentence_hash != sentence_hash
+            ],
+        )
+    )
+    unsupported = _issues_after(
+        lambda review: setattr(
+            review,
+            "binding_assessments",
+            [
+                (
+                    item.model_copy(update={"status": "unsupported"})
+                    if item.sentence_hash == sentence_hash
+                    else item
+                )
+                for item in review.binding_assessments
+            ],
+        )
+    )
+    mismatched = _issues_after(
+        lambda review: setattr(review, "draft_fingerprint", "sha256:" + "d" * 64)
+    )
+    assert _semantic_conclusion_block(missing)
+    assert _semantic_conclusion_block(unsupported)
+    assert _semantic_conclusion_block(mismatched)
+
+
+def test_real_validator_checks_the_revised_production_sentence() -> None:
+    from mo_api.models.enums import ClaimLabel
+    from mo_api.models.reader_report import (
+        NarrativeClaimAnchor,
+        NarrativeParagraph,
+        NarrativeSectionDraft,
+        NarrativeSentence,
+        NarrativeSentenceField,
+        NarrativeSentenceKind,
+        NarrativeSentenceLocation,
+        NarrativeSupportRelationship,
+    )
+    from mo_api.services.report_sentence_revision import apply_v2_production_revision
+
+    spec = _load("chapter_coverage.json")
+    _draft, packet, catalog = _binding_case("下一步比较仍是计划。", "proposal")
+    location = NarrativeSentenceLocation(
+        field=NarrativeSentenceField.PARAGRAPH,
+        paragraph_anchor="p1",
+        sentence_index=0,
+    )
+    previous = NarrativeSectionDraft(
+        section_key="experiment_plan",
+        title="实验计划",
+        lead="计划导语。",
+        paragraphs=[NarrativeParagraph(anchor="p1", text="原句保持到修订前。")],
+        sentence_annotations=[
+            NarrativeSentence(
+                location=location,
+                text="原句保持到修订前。",
+                kind=NarrativeSentenceKind.CLAIM,
+            )
+        ],
+        claim_anchors=[
+            NarrativeClaimAnchor(
+                location=location,
+                claim_id="not-in-packet",
+                label=ClaimLabel.PENDING,
+                relationship=NarrativeSupportRelationship.SUPPORT,
+            )
+        ],
+    )
+
+    def _revise(text: str) -> str:
+        candidate = previous.model_copy(
+            update={
+                "paragraphs": [NarrativeParagraph(anchor="p1", text=text)],
+                "sentence_annotations": [
+                    NarrativeSentence(
+                        location=location,
+                        text=text,
+                        kind=NarrativeSentenceKind.CLAIM,
+                    )
+                ],
+            }
+        )
+        revised = apply_v2_production_revision(
+            previous,
+            candidate,
+            packet,
+            catalog,
+            {location.model_dump_json()},
+        )
+        assert revised.sentence_annotations[0].text == text
+        assert revised.sentence_annotations[0].text != previous.sentence_annotations[0].text
+        return revised.sentence_annotations[0].text
+
+    paraphrase = _revise(spec["supported_paraphrase"])
+    exaggerated = _revise(spec["exaggerated_claim"])
+    assert not _semantic_conclusion_block(
+        _conclusion_issues(paraphrase, spec["source"])
+    )
+    assert _semantic_conclusion_block(
+        _conclusion_issues(exaggerated, spec["source"])
+    )
 
 
 def test_corrected_candidate_is_not_blocked_by_obsolete_draft() -> None:

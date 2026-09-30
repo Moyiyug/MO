@@ -890,6 +890,161 @@ def _semantic_source_covered(
     )
 
 
+def _trusted_source_units(trusted_fragments: Sequence[str]) -> list[str]:
+    source_units: list[str] = []
+    for fragment in trusted_fragments:
+        if not isinstance(fragment, str) or not fragment.strip():
+            continue
+        spans = split_narrative_sentence_spans(fragment)
+        if spans:
+            source_units.extend(text for text, _ in spans)
+        else:
+            source_units.append(fragment.strip())
+    return source_units
+
+
+def _contains_cjk(value: str) -> bool:
+    return re.search(r"[\u4e00-\u9fff]", value) is not None
+
+
+def _cjk_bigrams(value: str) -> set[str]:
+    characters = "".join(re.findall(r"[\u4e00-\u9fff]", value))
+    return {
+        characters[index : index + 2]
+        for index in range(max(len(characters) - 1, 0))
+    }
+
+
+def _semantic_proper_entities(value: str) -> set[str]:
+    return {
+        match.group(0).casefold()
+        for match in _PROPER_ENTITY_RE.finditer(value)
+        if match.group(0).casefold()
+        not in (
+            _SEMANTIC_FUNCTION_TOKENS
+            | _SEMANTIC_DISCOURSE_TOKENS
+        )
+    }
+
+
+def _sentence_has_polarity(value: str) -> bool:
+    if _CJK_POLARITY_RE.search(value) is not None:
+        return True
+    if _ENGLISH_CONTRACTED_NEGATION_RE.search(value) is not None:
+        return True
+    return any(
+        token.casefold() in _ENGLISH_POLARITY_TOKENS
+        for token in re.findall(r"\b[A-Za-z]+\b", value)
+    )
+
+
+# Completion wording stays a contradiction even when grounding says supported.
+# Bare 优于 is included; the measured-result regex only has the longer phrase.
+_FINISHED_RESULT_RE = re.compile(
+    r"已经验证|已验证|优于基线|优于|已完成实验|已完成|已达到|"
+    r"已复现|复现成功|"
+    r"has been verified|outperformed the baseline|"
+    r"reproduced successfully|reproduction succeeded|reached 90%",
+    re.IGNORECASE,
+)
+
+
+def _sentence_adds_finished_result(
+    sentence: str,
+    trusted_fragments: Sequence[str],
+) -> bool:
+    source = "\n".join(
+        fragment
+        for fragment in trusted_fragments
+        if isinstance(fragment, str)
+    ).casefold()
+    return any(
+        match.group(0).casefold() not in source
+        for match in _FINISHED_RESULT_RE.finditer(sentence)
+    )
+
+
+def _semantic_deterministic_contradiction(
+    sentence: str,
+    trusted_fragments: Sequence[str],
+) -> bool:
+    """Numbers, entities, negation, and completion claims are not lexical misses."""
+
+    units = _trusted_source_units(trusted_fragments)
+    sentence_numbers, sentence_quantities = _semantic_numeric_inventory(sentence)
+    source_numbers: set[str] = set()
+    source_quantities: set[tuple[str, str]] = set()
+    source_entities: set[str] = set()
+    for unit in units:
+        numbers, quantities = _semantic_numeric_inventory(unit)
+        source_numbers.update(numbers)
+        source_quantities.update(quantities)
+        source_entities.update(_semantic_proper_entities(unit))
+    if (
+        not sentence_numbers <= source_numbers
+        or not sentence_quantities <= source_quantities
+    ):
+        return True
+    if not _semantic_proper_entities(sentence) <= source_entities:
+        return True
+    if _sentence_has_polarity(sentence):
+        return True
+    return _sentence_adds_finished_result(sentence, trusted_fragments)
+
+
+def _cross_language_lexical_miss(
+    sentence: str,
+    trusted_fragments: Sequence[str],
+) -> bool:
+    """True only when CJK text fails to overlap a non-Chinese source and nothing else conflicts."""
+
+    if not _contains_cjk(sentence):
+        return False
+    if _semantic_deterministic_contradiction(sentence, trusted_fragments):
+        return False
+    units = _trusted_source_units(trusted_fragments)
+    non_chinese = [
+        unit for unit in units if unit.strip() and not _contains_cjk(unit)
+    ]
+    if not non_chinese:
+        return False
+    sentence_bigrams = _cjk_bigrams(sentence)
+    for unit in units:
+        if not _contains_cjk(unit):
+            continue
+        if sentence_bigrams & _cjk_bigrams(unit):
+            return False
+    sentence_english = _semantic_english_clause_sequences(sentence)
+    if not sentence_english:
+        return True
+    return any(
+        _semantic_clauses_covered(
+            sentence_english,
+            _semantic_english_clause_sequences(unit),
+        )
+        for unit in non_chinese
+    )
+
+
+def _supported_cross_language_assessment(
+    sentence: str,
+    *,
+    draft_fingerprint: str,
+    reviews: Sequence[GroundingReview],
+) -> bool:
+    sentence_hash = narrative_sentence_hash(sentence)
+    matched = [
+        assessment
+        for review in reviews
+        if review.draft_fingerprint == draft_fingerprint
+        for assessment in review.binding_assessments
+        if assessment.sentence_hash == sentence_hash
+    ]
+    return bool(matched) and all(
+        item.status == "supported" for item in matched
+    )
+
+
 def _valid_decision_identifier(value: object) -> bool:
     return (
         isinstance(value, str)
@@ -1356,6 +1511,9 @@ class ReaderReportValidator:
         task_id = next(iter(task_ids), None)
 
         issues: list[ValidationIssue] = []
+        grounding_reviews = [
+            review for review in reviews if isinstance(review, GroundingReview)
+        ]
         issues.extend(
             self._validate_packet_integrity(
                 outline=outline,
@@ -1401,6 +1559,7 @@ class ReaderReportValidator:
                     claims=claims,
                     evidence_by_id=evidence_by_id,
                     task_id=task_id,
+                    reviews=grounding_reviews,
                 )
             )
             issues.extend(semantic_issues)
@@ -1421,9 +1580,6 @@ class ReaderReportValidator:
                 output_language=language,
             )
         )
-        grounding_reviews = [
-            review for review in reviews if isinstance(review, GroundingReview)
-        ]
         issues.extend(
             self._validate_grounding_reviews(
                 grounding_reviews,
@@ -1904,9 +2060,11 @@ class ReaderReportValidator:
         claims: Mapping[str, ReportClaim],
         evidence_by_id: Mapping[str, EvidenceItem],
         task_id: str | None,
+        reviews: Sequence[GroundingReview] = (),
     ) -> tuple[list[ValidationIssue], set[tuple]]:
         issues: list[ValidationIssue] = []
         invalid_signatures: set[tuple] = set()
+        stage_fingerprint = narrative_report_fingerprint(drafts)
         for draft in drafts:
             anchors_by_location: dict[str, list] = {}
             for anchor in draft.claim_anchors:
@@ -1955,6 +2113,15 @@ class ReaderReportValidator:
                         annotation.text,
                         trusted_fragments,
                     )
+                ):
+                    continue
+                if _cross_language_lexical_miss(
+                    annotation.text,
+                    trusted_fragments,
+                ) and _supported_cross_language_assessment(
+                    annotation.text,
+                    draft_fingerprint=stage_fingerprint,
+                    reviews=reviews,
                 ):
                     continue
                 invalid_signatures.update(

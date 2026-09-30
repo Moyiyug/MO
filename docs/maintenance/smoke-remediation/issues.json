@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-09-30",
+  "updated": "2026-10-01",
   "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation. verification_level splits an older function-test verified status: unit_verified keeps that evidence, and integration_pending means the row only has a unit or helper test, or the production chain is still open. status and last_verification_ref are unchanged for historical rows.",
   "issues": [
     {
@@ -60,10 +60,15 @@
       "fixture_case_ids": ["supported-paraphrase", "exaggerated-claim"],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_supported_chinese_paraphrase_passes_real_validator",
-        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_exaggerated_chinese_claim_is_rejected"
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_exaggerated_chinese_claim_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_subject_swap_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_number_on_the_wrong_axis_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_negation_reversal_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_paraphrase_without_grounding_judgment_stays_review",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_real_validator_checks_the_revised_production_sentence"
       ],
       "owner_task": "T4",
-      "last_verification_ref": "T10B focused pytest 2026-09-27; supported paraphrase still strict xfail"
+      "last_verification_ref": "S8 offline validator 2026-10-01; supported paraphrase passes the real validator; status remains open"
     },
     {
       "issue_id": "SMOKE-STALE-DRAFT",
@@ -479,9 +484,16 @@
         "investigation-2026-09-28-section-4.1"
       ],
       "fixture_case_ids": [],
-      "test_node_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_revision_changes_one_paragraph_and_keeps_the_other",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_second_sentence_binding_changes_and_the_first_stays",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_v2_production_revision_changes_only_the_authorized_sentence",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_optional_follow_up_delete_reindexes_the_next_sentence",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_required_paragraph_delete_is_rejected_and_draft_stays",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_real_validator_checks_the_revised_production_sentence"
+      ],
       "owner_task": "S8",
-      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+      "last_verification_ref": "S8 offline revision 2026-10-01; one V2 revision path covered; status remains open"
     },
     {
       "issue_id": "RPT-016",

@@ -22,6 +22,9 @@ class SectionRevision(FrozenDTO):
     replacements: tuple[UnitReplacement, ...]
     deleted_optional_unit_ids: tuple[str, ...] = ()
     resolves_issue_fingerprints: tuple[str, ...] = ()
+    payload_version: int = 1
+    authorized_unit_ids: tuple[str, ...] = ()
+    prior_texts: tuple[str, ...] = ()
 
 
 class NarrativeUnit(FrozenDTO):

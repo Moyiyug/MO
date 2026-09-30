@@ -1317,9 +1317,22 @@ class ReaderReadyReportPipeline:
                     and authorized_revision_locations is not None
                     and authorized_revision_locations.get(key)
                 ):
+                    candidate = NarrativeSectionDraft.model_validate(result)
+                    if self.reader_mode == "v2":
+                        from .report_sentence_revision import (
+                            apply_v2_production_revision,
+                        )
+
+                        return apply_v2_production_revision(
+                            previous_draft,
+                            candidate,
+                            packets[key],
+                            self.support_catalog,
+                            authorized_revision_locations[key],
+                        )
                     return _apply_bounded_section_revision(
                         previous_draft,
-                        NarrativeSectionDraft.model_validate(result),
+                        candidate,
                         allowed_location_keys=authorized_revision_locations[key],
                     )
                 return result
