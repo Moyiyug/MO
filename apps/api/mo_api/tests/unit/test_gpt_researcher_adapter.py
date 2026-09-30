@@ -2,27 +2,53 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import os
 import sys
 import types
 
+import httpx
 import pytest
 
 from mo_api.adapters.paper_research import GPTResearcherAdapter, PaperResearchError
+from mo_api.adapters.paper_research.base import WebResearchResult, WebSource
 from mo_api.models.model import ModelRole
 
 
+def _fingerprint(value: str | None) -> str:
+    if value is None:
+        return "absent"
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
 class _RoleProfile:
-    def __init__(self, provider: str, model_name: str) -> None:
+    def __init__(
+        self,
+        provider: str,
+        model_name: str,
+        api_key_env: str | None = None,
+        base_url: str | None = None,
+        base_url_env: str | None = None,
+    ) -> None:
         self.provider = provider
         self.model_name = model_name
+        self.api_key_env = api_key_env
+        self.base_url = base_url
+        self.base_url_env = base_url_env
 
 
 class _RoleGateway:
-    def __init__(self, *, fast: _RoleProfile, thinking: _RoleProfile) -> None:
+    def __init__(
+        self,
+        *,
+        fast: _RoleProfile,
+        thinking: _RoleProfile,
+        embedding: _RoleProfile | None = None,
+    ) -> None:
         self.fast = fast
         self.thinking = thinking
+        self.embedding = embedding or _RoleProfile("openai", "embed-slot")
         self.roles: list[object] = []
 
     def resolve_role(self, role):
@@ -31,6 +57,8 @@ class _RoleGateway:
             return self.fast
         if role == ModelRole.THINKING:
             return self.thinking
+        if role == ModelRole.EMBEDDING:
+            return self.embedding
         raise AssertionError(f"unexpected role {role!r}")
 
 
@@ -54,7 +82,22 @@ def _install_fake_researcher(monkeypatch, *, captured: dict, report: str = "web 
 
     fake_mod = types.ModuleType("gpt_researcher")
     fake_mod.GPTResearcher = _FakeResearcher
+    memory_mod = types.ModuleType("gpt_researcher.memory")
+    embeddings_mod = types.ModuleType("gpt_researcher.memory.embeddings")
+    embeddings_mod._SUPPORTED_PROVIDERS = {
+        "openai",
+        "azure_openai",
+        "dashscope",
+        "custom",
+        "ollama",
+    }
+    memory_mod.embeddings = embeddings_mod
+    fake_mod.memory = memory_mod
     monkeypatch.setitem(sys.modules, "gpt_researcher", fake_mod)
+    monkeypatch.setitem(sys.modules, "gpt_researcher.memory", memory_mod)
+    monkeypatch.setitem(
+        sys.modules, "gpt_researcher.memory.embeddings", embeddings_mod
+    )
     return _FakeResearcher
 
 
@@ -77,7 +120,11 @@ async def test_gpt_researcher_sets_llm_env_from_role_slots(monkeypatch) -> None:
     assert captured["FAST_LLM"] == "deepseek:deepseek-flash"
     assert captured["SMART_LLM"] == "deepseek:deepseek-v4-pro"
     assert captured["STRATEGIC_LLM"] == "deepseek:deepseek-v4-pro"
-    assert gateway.roles == [ModelRole.FAST, ModelRole.THINKING]
+    assert gateway.roles == [
+        ModelRole.FAST,
+        ModelRole.THINKING,
+        ModelRole.EMBEDDING,
+    ]
     assert "deepseek-v4-flash" not in captured.values()
     assert result.report == "web report"
     assert result.sources[0].url == "https://example.com/ref"
@@ -367,3 +414,308 @@ def test_gpt_researcher_request_path_has_no_hardcoded_flash_alias() -> None:
     src = inspect.getsource(GPTResearcherAdapter)
     assert "deepseek-v4-flash" not in src
     assert "deepseek:deepseek-v4" not in src
+    assert "text-embedding-3-small" not in src
+    assert "text-embedding-3-large" not in src
+    assert "text-embedding-v1" not in src
+
+
+def _install_embedding_module(monkeypatch, researcher_cls) -> None:
+    fake_mod = types.ModuleType("gpt_researcher")
+    fake_mod.GPTResearcher = researcher_cls
+    memory_mod = types.ModuleType("gpt_researcher.memory")
+    embeddings_mod = types.ModuleType("gpt_researcher.memory.embeddings")
+    embeddings_mod._SUPPORTED_PROVIDERS = {
+        "openai",
+        "azure_openai",
+        "dashscope",
+        "custom",
+        "ollama",
+    }
+    memory_mod.embeddings = embeddings_mod
+    fake_mod.memory = memory_mod
+    monkeypatch.setitem(sys.modules, "gpt_researcher", fake_mod)
+    monkeypatch.setitem(sys.modules, "gpt_researcher.memory", memory_mod)
+    monkeypatch.setitem(sys.modules, "gpt_researcher.memory.embeddings", embeddings_mod)
+
+
+def _llm_gateway(embedding: _RoleProfile) -> _RoleGateway:
+    gateway = _RoleGateway(
+        fast=_RoleProfile("deepseek", "deepseek-flash"),
+        thinking=_RoleProfile("deepseek", "deepseek-v4-pro"),
+    )
+    gateway.embedding = embedding
+
+    def resolve_role(role):
+        gateway.roles.append(role)
+        if role == ModelRole.FAST:
+            return gateway.fast
+        if role == ModelRole.THINKING:
+            return gateway.thinking
+        if role == ModelRole.EMBEDDING:
+            return gateway.embedding
+        raise AssertionError(f"unexpected role {role!r}")
+
+    gateway.resolve_role = resolve_role
+    return gateway
+
+
+def test_empty_web_result_is_not_complete() -> None:
+    empty = WebResearchResult(report="一段没有来源的摘要", sources=[])
+    assert empty.status == "failed"
+    coerced = WebResearchResult(report="x", sources=[], status="partial")
+    assert coerced.status == "failed"
+    kept = WebResearchResult(
+        report="",
+        sources=[WebSource(url="https://example.com/a", summary="kept")],
+        status="partial",
+        diagnostic_codes=["EMBEDDING_REQUEST_FAILED"],
+    )
+    assert kept.status == "partial"
+    assert kept.sources[0].url == "https://example.com/a"
+
+
+@pytest.mark.asyncio
+async def test_embedding_profile_is_mapped_without_a_default_model(monkeypatch) -> None:
+    captured: dict = {}
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            captured["embedding_mapped"] = (
+                os.environ.get("EMBEDDING") == "dashscope:slot-model"
+            )
+            captured["key_mapped"] = os.environ.get("DASHSCOPE_API_KEY") == "unit-test-key"
+            captured["base_left_alone"] = "OPENAI_BASE_URL" not in os.environ
+
+        async def conduct_research(self):
+            return "context"
+
+        async def write_report(self):
+            return "web report"
+
+        def get_source_urls(self):
+            return ["https://example.com/ref"]
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    monkeypatch.setenv("QWEN_API_KEY", "unit-test-key")
+    monkeypatch.delenv("EMBEDDING", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(
+            _RoleProfile(
+                "dashscope",
+                "slot-model",
+                api_key_env="QWEN_API_KEY",
+                base_url_env="QWEN_BASE_URL",
+            )
+        )
+    )
+
+    result = await adapter.research("compare image models")
+
+    assert captured["embedding_mapped"] is True
+    assert captured["key_mapped"] is True
+    assert captured["base_left_alone"] is True
+    assert _fingerprint(os.environ.get("DASHSCOPE_API_KEY")) == "absent"
+    assert _fingerprint(os.environ.get("EMBEDDING")) == "absent"
+    assert result.status == "complete"
+    assert "unit-test-key" not in result.model_dump_json()
+    assert "EMBEDDING_REQUEST_FAILED" not in result.diagnostic_codes
+
+
+@pytest.mark.asyncio
+async def test_unsupported_embedding_protocol_fails_before_research(monkeypatch) -> None:
+    calls = {"n": 0}
+    before_embedding = _fingerprint(os.environ.get("EMBEDDING"))
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            calls["n"] += 1
+
+        async def conduct_research(self):
+            calls["n"] += 1
+            return None
+
+        async def write_report(self):
+            return "unused"
+
+        def get_source_urls(self):
+            return []
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("deepseek", "deepseek-embed"))
+    )
+
+    with pytest.raises(PaperResearchError, match="EMBEDDING_PROTOCOL_UNSUPPORTED"):
+        await adapter.research("q")
+
+    assert calls["n"] == 0
+    assert _fingerprint(os.environ.get("EMBEDDING")) == before_embedding
+
+
+@pytest.mark.asyncio
+async def test_custom_embedding_without_endpoint_fails_before_research(monkeypatch) -> None:
+    calls = {"n": 0}
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            calls["n"] += 1
+
+        async def conduct_research(self):
+            calls["n"] += 1
+            return None
+
+        async def write_report(self):
+            return "unused"
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("custom", "local-embed"))
+    )
+
+    with pytest.raises(PaperResearchError, match="EMBEDDING_PROTOCOL_UNSUPPORTED"):
+        await adapter.research("q")
+    assert calls["n"] == 0
+
+
+def _http_404() -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://embedding.invalid/v1/embeddings")
+    response = httpx.Response(404, request=request)
+    return httpx.HTTPStatusError("missing", request=request, response=response)
+
+
+class _EmbeddingMemory:
+    def __init__(self) -> None:
+        self._embeddings = self._Client()
+
+    class _Client:
+        def embed_documents(self, texts):
+            raise _http_404()
+
+        def embed_query(self, text):
+            raise _http_404()
+
+    def get_embeddings(self):
+        return self._embeddings
+
+
+@pytest.mark.asyncio
+async def test_embedding_404_keeps_partial_sources_without_resend(monkeypatch) -> None:
+    calls = {"research": 0, "write": 0}
+    usable_urls = ["https://example.com/a", "https://example.com/b"]
+    usable_sources = [
+        WebSource(url=url, summary=f"Web source: {url}") for url in usable_urls
+    ]
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            self.memory = _EmbeddingMemory()
+            self._urls: list[str] = []
+
+        async def conduct_research(self):
+            calls["research"] += 1
+            self._urls = list(usable_urls)
+            try:
+                self.memory.get_embeddings().embed_documents(["page"])
+            except Exception:
+                return []
+            return ["context"]
+
+        async def write_report(self):
+            calls["write"] += 1
+            return "这是一份完整结论"
+
+        def get_source_urls(self):
+            return list(self._urls)
+
+        def get_research_context(self):
+            return []
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+    )
+
+    result = await adapter.research("compare image models")
+
+    assert calls["research"] == 1
+    assert calls["write"] == 0
+    assert result.status == "partial"
+    assert result.sources == usable_sources
+    assert "EMBEDDING_REQUEST_FAILED" in result.diagnostic_codes
+    assert "这是一份完整结论" not in result.report
+
+
+@pytest.mark.asyncio
+async def test_embedding_404_with_zero_sources_stays_failed(monkeypatch) -> None:
+    calls = {"research": 0, "write": 0}
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            self.memory = _EmbeddingMemory()
+
+        async def conduct_research(self):
+            calls["research"] += 1
+            try:
+                self.memory.get_embeddings().embed_documents(["page"])
+            except Exception:
+                return []
+            return []
+
+        async def write_report(self):
+            calls["write"] += 1
+            return "不应保留的摘要"
+
+        def get_source_urls(self):
+            return []
+
+        def get_research_context(self):
+            return []
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+    )
+
+    result = await adapter.research("q")
+
+    assert calls["research"] == 1
+    assert calls["write"] == 0
+    assert result.status == "failed"
+    assert result.sources == []
+    assert "EMBEDDING_REQUEST_FAILED" in result.diagnostic_codes
+
+
+@pytest.mark.asyncio
+async def test_log_encoding_failure_keeps_one_completed_result(monkeypatch) -> None:
+    calls = {"n": 0}
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            self.query = query
+
+        async def conduct_research(self):
+            calls["n"] += 1
+            sys.stdout.write("研究结果：中文页面\n")
+            return "context"
+
+        async def write_report(self):
+            return "已经返回的报告"
+
+        def get_source_urls(self):
+            return ["https://example.com/paper"]
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    monkeypatch.setattr(sys, "stdout", _AsciiStdout())
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+    )
+
+    result = await adapter.research("compare image models")
+
+    assert calls["n"] == 1
+    assert result.status == "complete"
+    assert result.sources[0].url == "https://example.com/paper"
+    assert "LOG_ENCODING_FAILED" in result.diagnostic_codes
+    assert "EMBEDDING_REQUEST_FAILED" not in result.diagnostic_codes

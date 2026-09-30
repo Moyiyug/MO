@@ -389,7 +389,7 @@ ReportV3CompatibilityMapper
 
 - 业务只调用 `complete_recipe` / `complete_recipe_with_tools`，配方 ID 见 `recipes.py`。网关不写 prompt、不解析业务 JSON、不出现「仓库发现」等产品词。
 - 供应商翻译在 `vendor.py`：DeepSeek thinking 必须 `extra_body` + `reasoning_effort` 同时发；Kimi k2.6 温度 1.0。JSON 配方若 `finish_reason` 为 length，即使有半截 content 也视为 `output_limit`；json 且 thinking≠off 时网关可再打一次 off。
-- PaperQA / gpt-researcher 不走 `complete_recipe`（上游库自己打网），但模型字符串必须从角色槽解析。embedding 不走 `complete()`，仍走 DashScope REST。
+- PaperQA / gpt-researcher 不走 `complete_recipe`（上游库自己打网），但模型字符串必须从角色槽解析。embedding 不走 `complete()`。PaperQA 仍走 DashScope 多模态 REST。gpt-researcher 的 `EMBEDDING` 由适配器从同一 EMBEDDING 角色槽映射，业务节点不选 provider、模型名或 base URL。
 
 ### Paper/Web Research
 
@@ -398,9 +398,11 @@ ReportV3CompatibilityMapper
   直接传给 PaperQA。PaperQA 只接收用户明确提供的论文/文档源，直到 adapter
   能提供带来源归属的 typed materialized document reference。
 - 每条 paper/web context 转为 `EvidenceItem`，保留 source/locator。
-- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用；`FAST_LLM` 来自 FAST 角色，`SMART_LLM` / `STRATEGIC_LLM` 来自 THINKING 角色。
-- 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。
-- 仓库 `TaskVectorStore` 当前使用 Chroma 默认 embedding；`MODEL_ROLE_EMBEDDING` 只接入 PaperQA 的 DashScope 模型解析。后续统一向量化时需处理既有索引维度，不能仅切 profile 后复用旧索引。
+- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用；`FAST_LLM` 来自 FAST 角色，`SMART_LLM` / `STRATEGIC_LLM` 来自 THINKING 角色。`EMBEDDING` 来自 EMBEDDING 角色槽，写成安装版 gpt-researcher 0.15.1 所读的 `<provider>:<model>`。provider 必须在该安装版 `memory/embeddings.py` 的支持集合里。需要端点却没有 profile base URL 的协议（custom、ollama、azure_openai）在 `conduct_research` 之前返回 `EMBEDDING_PROTOCOL_UNSUPPORTED`，不改用安装包默认模型。业务节点不写 provider、模型名或 base URL。
+- 安装版没有结构化失败状态；子查询异常会被上游吞掉。适配器只观察 `memory.get_embeddings()` 的调用失败，并用 `get_source_urls` / `get_research_context` 判断已返回的来源，不扫描日志关键词。嵌入请求失败且已有来源时，`WebResearchResult.status` 为 `partial`，`diagnostic_codes` 含 `EMBEDDING_REQUEST_FAILED`，来源保留，研究调用不重发。零来源是 `failed`，不是 `partial`，也不是 `complete`。日志编码失败不重发，已完成且有来源的结果仍是 `complete`，并记下 `LOG_ENCODING_FAILED`。
+- `paper_research` 对 `partial` 保留页面证据，不把调研正文当成超出这些页面的结论。进度 `literature_note` 在只有部分来源时说明结论不能超过已返回来源；零页面缺口文案不变。
+- 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。MO 先前未设置 `EMBEDDING`。安装包默认配置里的模型字符串不是这次 404 的结论。
+- 仓库 `TaskVectorStore` 当前使用 Chroma 默认 embedding；`MODEL_ROLE_EMBEDDING` 接入 PaperQA 的 DashScope 模型解析，并供 gpt-researcher 的 `EMBEDDING` 映射。它仍不驱动仓库 Chroma。后续统一向量化时需处理既有索引维度，不能仅切 profile 后复用旧索引。
 
 ### Sandbox
 

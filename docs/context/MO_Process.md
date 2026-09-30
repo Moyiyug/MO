@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-01 文献嵌入失败时保留已返回来源
+
+- 安装版 gpt-researcher 0.15.1 在 `config.py` 读取 `EMBEDDING`。MO 此前只设置 FAST/SMART/STRATEGIC，没有绑定这条路径。安装包默认配置里的模型字符串不作为 404 原因。适配器把 EMBEDDING 角色槽映射成 `<provider>:<model>`；不支持的协议在调用前返回 `EMBEDDING_PROTOCOL_UNSUPPORTED`，不静默改用默认模型。业务节点不选 provider、模型名或 base URL。
+- 该安装版没有公开的失败状态。子查询异常会被吞掉。适配器观察 `memory.get_embeddings()` 的失败，并读取已返回的 URL。嵌入失败且已有来源时结果是 `partial`，诊断码 `EMBEDDING_REQUEST_FAILED`，研究只调用一次。零来源保持 `failed`。日志编码失败不重发。`paper_research` 与 `literature_note` 把结论文案限制在已返回来源内。
+- 没有调用真实模型。没有新增设置。没有改 S8 修订、中文校验、S7 启动停放或 S6 指纹。RPT-011 仍是 `open`。2026-09-27 的任务没有恢复。
+- 实现前新增测试为红。聚焦测试随后退出码 0，45 项通过，没有失败、跳过、xfailed 或 xpassed。三态离线门禁各是退出码 0。`-q` 没有单独的 collected 行；collected 按 passed + deselected 计为 1872。每态 1869 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected。legacy 1346.03s，shadow 1340.05s，v2 1336.14s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
+---
+
 ## 2026-10-01 一节 V2 修订保留中文语义门禁
 
 - V2 已授权的句子只走 `apply_v2_production_revision`，再进入 `apply_section_revision`。legacy 与 shadow 仍用 `_apply_bounded_section_revision`。没有支持目录时 V2 拒绝为 `UNIT_NOT_AUTHORIZED`，不改走旧合并。教学示例和后续问题可以删，下一句按 `split_narrative_sentence_spans` 重排；导语、段落和局限不能删，拒绝时草稿不变。

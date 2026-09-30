@@ -561,3 +561,88 @@ async def test_paper_research_all_questions_failed_writes_warning(engine) -> Non
     assert any("所有" in w and "失败" in w for w in seeds[0].warnings)
 
     clear_context(task_id)
+
+
+def test_paper_research_node_does_not_select_embedding_endpoint() -> None:
+    import inspect
+    from pathlib import Path
+
+    import mo_api.workflows.nodes.paper_research as paper_node
+
+    text = Path(paper_node.__file__).read_text(encoding="utf-8")
+    function_source = inspect.getsource(paper_node.paper_research)
+    for src in (text, function_source):
+        assert "base_url" not in src
+        assert "text-embedding" not in src
+        assert "openai:" not in src
+        assert "dashscope:" not in src
+        assert 'os.environ["EMBEDDING"]' not in src
+        assert "EMBEDDING =" not in src
+        assert "resolve_role" not in src
+
+
+@pytest.mark.asyncio
+async def test_partial_embedding_sources_bound_the_conclusion(engine) -> None:
+    from mo_api.models.enums import EvidenceStrength
+    from mo_api.services.report_progress import ReportProgressService
+
+    task_id = uuid.uuid4().hex
+    overclaim = "这是一份完整结论"
+    usable_sources = [
+        WebSource(url="https://example.com/a", summary="第一页"),
+        WebSource(url="https://example.com/b", summary="第二页"),
+    ]
+
+    class _Web:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def research(self, query: str, report_type: str = "research_report"):
+            self.calls += 1
+            return WebResearchResult(
+                report=overclaim,
+                sources=usable_sources,
+                fetched_pages=len(usable_sources),
+                status="partial",
+                diagnostic_codes=["EMBEDDING_REQUEST_FAILED"],
+            )
+
+    web = _Web()
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        ctx = _make_execute_context(session, task_id, web_adapter=web)
+        try:
+            await paper_research(
+                {
+                    "task_id": task_id,
+                    "goal": "比较三个图像仓库",
+                    "permissions": {"allow_web_search": True},
+                    "paper_urls": [],
+                    "repo_urls": [],
+                }
+            )
+            items = ctx.evidence_service.list_by_task(task_id)
+            seeds = ReportSectionSeedRepository(session).list_by_task_and_section(
+                task_id, "paper_supplement"
+            )
+            progress = ReportProgressService(session).get(task_id)
+        finally:
+            clear_context(task_id)
+
+    assert web.calls == 1
+    assert seeds
+    data = seeds[0].structured_data or {}
+    assert data.get("web_research_status") == "partial"
+    assert "EMBEDDING_REQUEST_FAILED" in (data.get("web_diagnostic_codes") or [])
+    assert data.get("web_report") in ("", None)
+    narrative = seeds[0].narrative_seed or ""
+    assert overclaim not in narrative
+    assert "结论不能超过这些已返回来源" in narrative
+    urls = {item.source_uri for item in items}
+    assert "https://example.com/a" in urls
+    assert "https://example.com/b" in urls
+    assert any(item.strength is EvidenceStrength.MEDIUM for item in items)
+    assert any(item.source_uri == "web_research_partial" for item in items)
+    assert progress.literature_note == (
+        "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
+    )
