@@ -9,9 +9,10 @@
 
 - V2 已授权的句子只走 `apply_v2_production_revision`，再进入 `apply_section_revision`。legacy 与 shadow 仍用 `_apply_bounded_section_revision`。没有支持目录时 V2 拒绝为 `UNIT_NOT_AUTHORIZED`，不改走旧合并。教学示例和后续问题可以删，下一句按 `split_narrative_sentence_spans` 重排；导语、段落和局限不能删，拒绝时草稿不变。
 - `_semantic_source_covered` 仍在。中文句对不上非中文来源、且没有数字、数量、专名、否定或完成措辞冲突时，才是跨语言不确定。它仍阻断，除非这次 `validate()` 里的 `GroundingReview` 指纹等于正在校验的草稿，并且有一条 `supported` 的 `GroundingBindingAssessment`，`sentence_hash` 等于该句哈希。判断缺失、`unsupported` 或指纹不符时维持阻断。`已经验证`、`优于`、`复现成功` 和既有完成标记即使判断写成 supported 也阻断。不新增模型、词典或表。
-- 支持的中文改写不再是 strict xfail。夸大、主体置换、错轴数字和否定反转仍由真实 `ReaderReportValidator` 阻断。`apply_v2_production_revision` 写回的句子就是校验器看到的正文。
+- 支持的中文改写不再是 strict xfail。夸大、错轴数字和否定反转仍由真实 `ReaderReportValidator` 阻断。未判断或 `unsupported` 的中文主体置换仍阻断；匹配的 `supported` 判断仍可放行没有数字、拉丁专名、否定或完成冲突的跨语言词面未覆盖。`apply_v2_production_revision` 写回的句子就是校验器看到的正文，并重新绑定 `sentence_content_hash` 与 `section_draft_fingerprint`。教学修订只授权点名的段落；缺少段落锚点时保留上一稿。示例、局限和问题句可以改写。
 - 没有调用真实模型。没有改 S7 的两表收尾，也没有改启动时不重跑已收尾报告的规则。`RPT-015` 与 `SMOKE-CROSS-LANG` 仍是 open。2026-09-27 的任务没有恢复。没有改 `apps/web`。
 - 三态离线门禁各是退出码 0。每态收集 1856、通过 1856、失败 0、跳过 0、xfailed 0、xpassed 0，另有 3 条 `live_model` 未选。中文改写不再计入 xfail。legacy 1314.99s，shadow 1350.35s，v2 1346.71s。
+- 同一天的后续修订重新绑定生产草稿的 `sentence_content_hash` 与 `section_draft_fingerprint`。未定位的 grounding 或 pedagogy 问题不再改写整节，上一稿保留。三态再次退出码 0：每态收集 1860、通过 1860、失败 0、跳过 0、xfailed 0、xpassed 0，另有 3 条 `live_model` 未选。legacy 1339.87s，shadow 1324.53s，v2 1335.75s。`RPT-015` 与 `SMOKE-CROSS-LANG` 仍是 open。
 
 ## 2026-09-30 已收尾的报告不再在启动时重跑
 

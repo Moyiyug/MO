@@ -249,27 +249,42 @@ def _annotation_for_key(draft: object, key: str):
 
 
 def _server_unit_id(projected: NarrativeSectionDraftV2, location: object) -> str | None:
-    """Server-owned id: lead, paragraph anchor, or paragraph:<anchor>:<index>."""
+    """Server-owned id for lead, a paragraph sentence, or a list sentence."""
     field = _field_name(getattr(location, "field", ""))
     if field == "lead":
         return "lead" if projected.lead else None
-    if field != "paragraph":
+    if field == "paragraph":
+        anchor = getattr(location, "paragraph_anchor", None)
+        paragraph = next(
+            (item for item in projected.paragraphs if item.anchor == anchor),
+            None,
+        )
+        if paragraph is None or not anchor:
+            return None
+        spans = split_narrative_sentence_spans(paragraph.text)
+        if len(spans) < 2:
+            return str(anchor)
+        index = int(getattr(location, "sentence_index", 0) or 0)
+        if index < 0 or index >= len(spans):
+            return None
+        return f"paragraph:{anchor}:{index}"
+    if field not in _LIST_FIELD_NAMES:
         return None
-    anchor = getattr(location, "paragraph_anchor", None)
-    paragraph = next(
-        (item for item in projected.paragraphs if item.anchor == anchor),
-        None,
-    )
-    if paragraph is None or not anchor:
+    item_index = getattr(location, "item_index", None)
+    if not isinstance(item_index, int) or item_index < 0:
         return None
-    spans = split_narrative_sentence_spans(paragraph.text)
-    # One-sentence paragraphs keep the anchor id so the model never picks it.
-    if len(spans) < 2:
-        return str(anchor)
+    attr = dict(_LIST_FIELD_ATTRS)[field]
+    items = tuple(getattr(projected, attr, ()) or ())
+    if item_index >= len(items):
+        return None
+    text = str(items[item_index])
+    spans = split_narrative_sentence_spans(text)
+    if not spans and text.strip():
+        spans = [(text.strip(), (0, len(text)))]
     index = int(getattr(location, "sentence_index", 0) or 0)
     if index < 0 or index >= len(spans):
         return None
-    return f"paragraph:{anchor}:{index}"
+    return f"{field}:{item_index}:{index}"
 
 
 def apply_v2_production_revision(
@@ -348,13 +363,21 @@ def apply_v2_production_revision(
         )
         for annotation in copied.sentence_annotations
     ]
-    return copied.model_copy(
+    produced = copied.model_copy(
         update={
             "lead": revised.lead,
             "paragraphs": paragraphs,
             "sentence_annotations": sentence_annotations,
+            "teaching_examples": list(revised.teaching_examples),
+            "misconception_corrections": list(revised.misconception_corrections),
+            "project_implications": list(revised.project_implications),
+            "limitations": list(revised.limitations),
+            "follow_up_questions": list(revised.follow_up_questions),
         }
     )
+    from .reader_report_validation import bind_narrative_draft_fingerprints
+
+    return bind_narrative_draft_fingerprints(produced)
 
 
 def _use_for_role(role: str) -> str:
@@ -460,9 +483,22 @@ def _draft_with_units(
 ) -> NarrativeSectionDraftV2:
     lead = current.lead
     paragraph_edits: dict[str, list[tuple[int, str]]] = {}
-    binding_edits: dict[tuple[str, str | None, int], tuple[str, tuple[str, ...]]] = {}
+    replaced_fields: set[str] = set()
+    binding_edits: dict[
+        tuple[str, str | None, int] | tuple[str, str, int, int],
+        tuple[str, tuple[str, ...]],
+    ] = {}
     for unit in units:
         if unit.unit_id not in replaced_ids:
+            continue
+        parsed = _parse_list_unit_id(unit.unit_id)
+        if parsed is not None:
+            field, item_index, sentence_index = parsed
+            replaced_fields.add(field)
+            binding_edits[("list", field, item_index, sentence_index)] = (
+                unit.text,
+                tuple(unit.support_ids),
+            )
             continue
         target = _replacement_target(unit.unit_id)
         if target is None:
@@ -511,11 +547,15 @@ def _draft_with_units(
                     }
                 )
                 sentence_index = new_sentence
-        key = (
-            field,
-            getattr(binding.location, "paragraph_anchor", None),
-            sentence_index,
-        )
+                item_index = new_item
+        if field in _LIST_FIELD_NAMES:
+            key = ("list", field, item_index, sentence_index)
+        else:
+            key = (
+                field,
+                getattr(binding.location, "paragraph_anchor", None),
+                sentence_index,
+            )
         if key not in binding_edits:
             bindings.append(binding)
             continue
@@ -534,7 +574,7 @@ def _draft_with_units(
         "bindings": tuple(bindings),
     }
     for field, attr in _LIST_FIELD_ATTRS:
-        if field in deleted_fields:
+        if field in deleted_fields or field in replaced_fields:
             update[attr] = _rebuilt_list_texts(field, units)
     if "units" in current.__class__.model_fields:
         update["units"] = units

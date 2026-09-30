@@ -276,11 +276,6 @@ def _grounding_revision_location_keys(
                 if anchor.location is not None
                 and anchor.claim_id == issue.claim_id
             )
-        if not matches and not result[issue.section_key]:
-            matches.update(
-                annotation.location.model_dump_json()
-                for annotation in draft.sentence_annotations
-            )
         result[issue.section_key].update(matches)
     return result
 
@@ -358,6 +353,26 @@ def _pedagogy_revision_directives(
             ),
         )
     return directives
+
+
+def _pedagogy_revision_location_keys(review, drafts, targets) -> dict:
+    result = {}
+    for target in targets:
+        anchors = {
+            issue.paragraph_anchor
+            for issue in review.issues
+            if issue.section_key == target and issue.paragraph_anchor
+        }
+        if not anchors:
+            continue
+        keys = {
+            annotation.location.model_dump_json()
+            for annotation in drafts[target].sentence_annotations
+            if annotation.location.paragraph_anchor in anchors
+        }
+        if keys:
+            result[target] = keys
+    return result
 
 
 def _unwritable_support_code(exc: BaseException) -> str | None:
@@ -1291,6 +1306,12 @@ class ReaderReadyReportPipeline:
                 revisions.get(key, revision) if revisions is not None else revision
             )
             previous_draft = drafts.get(key)
+            if (
+                previous_draft is not None
+                and authorized_revision_locations is not None
+                and not authorized_revision_locations.get(key)
+            ):
+                continue
 
             async def call_write_section(
                 *,
@@ -2361,6 +2382,17 @@ class ReaderReadyReportPipeline:
             )
         )
         if pedagogy_targets:
+            pedagogy_location_keys = _pedagogy_revision_location_keys(
+                pedagogy,
+                drafts,
+                pedagogy_targets,
+            )
+            pedagogy_targets = [
+                target
+                for target in pedagogy_targets
+                if pedagogy_location_keys.get(target)
+            ]
+        if pedagogy_targets:
             drafts = await self._write_sections(
                 outline=outline,
                 packets=writing_packets,
@@ -2371,6 +2403,7 @@ class ReaderReadyReportPipeline:
                 ),
                 only=pedagogy_targets,
                 existing=drafts,
+                authorized_revision_locations=pedagogy_location_keys,
             )
             self._reject_model_sentences(drafts, writing_packets)
 

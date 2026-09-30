@@ -473,6 +473,52 @@ def test_chinese_negation_reversal_is_rejected() -> None:
     assert _semantic_conclusion_block(issues)
 
 
+def test_chinese_subject_swap_without_judgment_or_unsupported_stays_review() -> None:
+    from mo_api.models.reader_report import GroundingReview
+    from mo_api.services.reader_report_validation import narrative_sentence_hash
+    from mo_api.tests.unit.test_reader_report_validation import (
+        _rebuild_packets,
+        _replace_conclusion_paragraph,
+        _valid_inputs,
+    )
+
+    spec = _load("chapter_coverage.json")
+    sentence = "推理路线在公开样本上使用顺序层。"
+    sentence_hash = narrative_sentence_hash(sentence)
+
+    def _issues_after(mutate) -> list:
+        inputs = _valid_inputs()
+        evidence = next(item for item in inputs["evidence_items"] if item.id == "e1")
+        evidence.quote_or_summary = f"{evidence.quote_or_summary} {spec['source']}"
+        _rebuild_packets(inputs)
+        inputs["output_language"] = "zh"
+        inputs["outline"].language = "zh"
+        _replace_conclusion_paragraph(inputs, sentence)
+        review = next(item for item in inputs["reviews"] if isinstance(item, GroundingReview))
+        mutate(review)
+        return ReaderReportValidator().validate(**inputs)
+
+    missing = _issues_after(
+        lambda review: setattr(
+            review,
+            "binding_assessments",
+            [item for item in review.binding_assessments if item.sentence_hash != sentence_hash],
+        )
+    )
+    unsupported = _issues_after(
+        lambda review: setattr(
+            review,
+            "binding_assessments",
+            [
+                item.model_copy(update={"status": "unsupported"}) if item.sentence_hash == sentence_hash else item
+                for item in review.binding_assessments
+            ],
+        )
+    )
+    assert _semantic_conclusion_block(missing)
+    assert _semantic_conclusion_block(unsupported)
+
+
 def test_chinese_paraphrase_without_grounding_judgment_stays_review() -> None:
     from mo_api.models.reader_report import GroundingReview
     from mo_api.services.reader_report_validation import narrative_sentence_hash
@@ -545,10 +591,16 @@ def test_real_validator_checks_the_revised_production_sentence() -> None:
         NarrativeSentenceLocation,
         NarrativeSupportRelationship,
     )
+    from mo_api.services.reader_report_validation import (
+        narrative_section_fingerprint,
+        narrative_sentence_hash,
+    )
     from mo_api.services.report_sentence_revision import apply_v2_production_revision
 
     spec = _load("chapter_coverage.json")
     _draft, packet, catalog = _binding_case("下一步比较仍是计划。", "proposal")
+    title_location = NarrativeSentenceLocation(field=NarrativeSentenceField.TITLE)
+    lead_location = NarrativeSentenceLocation(field=NarrativeSentenceField.LEAD)
     location = NarrativeSentenceLocation(
         field=NarrativeSentenceField.PARAGRAPH,
         paragraph_anchor="p1",
@@ -561,18 +613,34 @@ def test_real_validator_checks_the_revised_production_sentence() -> None:
         paragraphs=[NarrativeParagraph(anchor="p1", text="原句保持到修订前。")],
         sentence_annotations=[
             NarrativeSentence(
+                location=title_location,
+                text="实验计划",
+                kind=NarrativeSentenceKind.TEACHING,
+            ),
+            NarrativeSentence(
+                location=lead_location,
+                text="计划导语。",
+                kind=NarrativeSentenceKind.CLAIM,
+            ),
+            NarrativeSentence(
                 location=location,
                 text="原句保持到修订前。",
                 kind=NarrativeSentenceKind.CLAIM,
-            )
+            ),
         ],
         claim_anchors=[
+            NarrativeClaimAnchor(
+                location=lead_location,
+                claim_id="not-in-packet",
+                label=ClaimLabel.PENDING,
+                relationship=NarrativeSupportRelationship.SUPPORT,
+            ),
             NarrativeClaimAnchor(
                 location=location,
                 claim_id="not-in-packet",
                 label=ClaimLabel.PENDING,
                 relationship=NarrativeSupportRelationship.SUPPORT,
-            )
+            ),
         ],
     )
 
@@ -596,9 +664,17 @@ def test_real_validator_checks_the_revised_production_sentence() -> None:
             catalog,
             {location.model_dump_json()},
         )
-        assert revised.sentence_annotations[0].text == text
-        assert revised.sentence_annotations[0].text != previous.sentence_annotations[0].text
-        return revised.sentence_annotations[0].text
+        paragraph_sentence = next(
+            item.text
+            for item in revised.sentence_annotations
+            if item.location == location
+        )
+        anchor = next(item for item in revised.claim_anchors if item.location == location)
+        assert paragraph_sentence == text
+        assert paragraph_sentence != "原句保持到修订前。"
+        assert anchor.sentence_content_hash == narrative_sentence_hash(paragraph_sentence)
+        assert anchor.section_draft_fingerprint == narrative_section_fingerprint(revised)
+        return paragraph_sentence
 
     paraphrase = _revise(spec["supported_paraphrase"])
     exaggerated = _revise(spec["exaggerated_claim"])

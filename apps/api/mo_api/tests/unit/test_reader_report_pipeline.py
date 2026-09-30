@@ -1609,7 +1609,7 @@ async def test_nonblocking_reader_validation_issue_is_persisted_in_quality_evalu
 
 
 @pytest.mark.asyncio
-async def test_grounding_regeneration_uses_section_typed_revision_directive(engine):
+async def test_unlocated_grounding_issue_keeps_the_previous_draft(engine):
     class GroundingStages(FakeStages):
         def __init__(self):
             super().__init__()
@@ -1645,6 +1645,8 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
                             issue_code="SOURCE_SCOPE_MISMATCH",
                             severity="warning",
                             section_key="problem_framing",
+                            paragraph_anchor=None,
+                            claim_id=None,
                             revision_instruction=(
                                 "Narrow the sentence to the supplied evidence scope."
                             ),
@@ -1658,16 +1660,18 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
     stages = GroundingStages()
     with Session(engine) as session:
         _seed_approved_context(session)
-        await _pipeline(session, stages).generate("t1")
-
-    assert len(stages.revisions) == 1
-    revision = stages.revisions[0]
-    assert revision.target_section == "problem_framing"
-    assert revision.feedback_category == "evidence_boundary"
-    assert "SOURCE_SCOPE_MISMATCH" in revision.feedback
-    assert "Narrow the sentence" in revision.feedback
-    assert len(stages.previous_drafts) == 1
-    assert stages.previous_drafts[0].section_key == "problem_framing"
+        snapshot = await _pipeline(session, stages).generate("t1")
+        stage_names = {
+            row.stage_name
+            for row in session.exec(select(ReportGenerationStageTable)).all()
+        }
+    section = next(item for item in snapshot.sections if item.key == "problem_framing")
+    assert stages.revisions == []
+    assert stages.previous_drafts == []
+    assert stages.call_counts["section:problem_framing"] == 1
+    assert "section_grounding_regeneration" not in stage_names
+    assert r"problem\_framing lead" in section.markdown
+    assert "regenerated" not in section.markdown
 
 
 @pytest.mark.asyncio
@@ -1813,7 +1817,7 @@ def test_final_grounding_merge_reuses_only_unchanged_section_judgments() -> None
 
 
 @pytest.mark.asyncio
-async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engine):
+async def test_unlocated_pedagogy_issue_keeps_the_previous_draft(engine):
     class PedagogyStages(FakeStages):
         def __init__(self):
             super().__init__()
@@ -1838,6 +1842,7 @@ async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engin
                         "issue_code": "MISSING_CONCEPT_BRIDGE",
                         "severity": "critical",
                         "section_key": "method_comparison",
+                        "paragraph_anchor": None,
                         "revision_instruction": (
                             "Explain the comparison bridge without adding claims."
                         ),
@@ -1861,18 +1866,21 @@ async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engin
     stages = PedagogyStages()
     with Session(engine) as session:
         _seed_approved_context(session)
-        await _pipeline(
+        snapshot = await _pipeline(
             session,
             stages,
             validator=PedagogyValidator(),
         ).generate("t1")
-
-    assert len(stages.revisions) == 1
-    revision = stages.revisions[0]
-    assert revision.target_section == "method_comparison"
-    assert revision.feedback_category == "structure"
-    assert "MISSING_CONCEPT_BRIDGE" in revision.feedback
-    assert "Explain the comparison bridge" in revision.feedback
+        stage_names = {
+            row.stage_name
+            for row in session.exec(select(ReportGenerationStageTable)).all()
+        }
+    section = next(item for item in snapshot.sections if item.key == "method_comparison")
+    assert stages.revisions == []
+    assert stages.call_counts["section:method_comparison"] == 1
+    assert "section_pedagogy_regeneration" not in stage_names
+    assert r"method\_comparison lead" in section.markdown
+    assert "regenerated" not in section.markdown
 
 
 @pytest.mark.asyncio
