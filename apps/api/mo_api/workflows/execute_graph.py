@@ -10,6 +10,7 @@ from typing import Any
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command
 
 from ..config import get_settings
 from .nodes.code_understanding import code_understanding
@@ -28,7 +29,6 @@ _init_lock = asyncio.Lock()
 
 EXECUTE_EDGES = (
     (START, "repo_ingest"),
-    ("repo_ingest", "code_understanding"),
     ("code_understanding", "paper_research"),
     ("paper_research", "reproducibility"),
     ("reproducibility", "sandbox_runner"),
@@ -38,9 +38,18 @@ EXECUTE_EDGES = (
 )
 
 
+async def route_repo_ingest(state: MOState) -> Any:
+    """Keep repo ingest serial. A Command chooses the next node; a dict moves on."""
+    result = await repo_ingest(state)
+    if isinstance(result, Command):
+        return result
+    update = result if isinstance(result, dict) else {}
+    return Command(update=update, goto="code_understanding")
+
+
 def build_execute_graph(checkpointer: Any) -> Any:
     graph = StateGraph(MOState)
-    graph.add_node("repo_ingest", repo_ingest)
+    graph.add_node("repo_ingest", route_repo_ingest)
     graph.add_node("code_understanding", code_understanding)
     graph.add_node("paper_research", paper_research)
     graph.add_node("reproducibility", reproducibility)

@@ -84,14 +84,14 @@ apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --reload --host 127
 apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
 ```
 
-前端在 `apps/web`：
+前端在 `apps/web`。PowerShell 用 `npm.cmd`，避免执行被策略拦住的 `npm.ps1`：
 
 ```powershell
-npm run dev
-npm run test:contracts
-npm run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism
-npm run lint
-npm run build
+npm.cmd run dev
+npm.cmd run test:contracts
+npm.cmd run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism
+npm.cmd run lint
+npm.cmd run build
 ```
 
 聚焦验证按改动选择；后端新增行为覆盖成功、失败与相关审批/幂等路径。前端改动至少 build，交互修改补相关行为测试。文档/注释改动做链接、命令、变量和代码一致性检查，不为改文案新增同构测试。完整门禁与 live lane 见测试上下文。

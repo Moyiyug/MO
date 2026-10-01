@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-01 主目录未合并的摄取修复
+
+- 来源是主检出 `07b8542` 上尚未提交的改动。与已合并的报告收口（PR #2，`7cd1ebc`）重叠的文本没有覆盖收口行为。本切片只提交能够单独落到当前 master 上的部分。
+- 克隆等待改为 `REPO_INGEST_CLONE_TIMEOUT_SECONDS`，默认 150 秒，范围 30～600。它替换 gitingest 导入时写死的 60 秒，并用于同一次 Git 命令。worker 请求带上这个秒数。
+- 执行图去掉 `repo_ingest -> code_understanding` 固定边。摄取返回 `Command` 时原样转发；返回普通字典时才进入代码理解。流式执行在检查点读失败时只调用一次 `_fail_task`，自跳转不把该节点发布成已完成。`report_writer` 的完成、等待和恢复发布仍按收口后的路径。
+- 大纲未覆盖的学习目标会把原文写进重试反馈。章节进度按章节 key 去重，阶段内百分比不超过 99。
+- 一并入库的是 2026-09-24 摄取并发调查、串行路由计划、2026-09-25 两份烟测调查，以及页面卡死调查的后补说明。09-25 调查里描述、但会改写收口后恢复/句子门禁的产品差异没有并入本提交。运行时数据库、诊断库和烟测脚本的旧副本没有入库。
+- 聚焦测试在跟进工作树执行，命令是 `apps/api/.venv/Scripts/python.exe -m pytest -q -ra -p no:cacheprovider --override-ini addopts= -m "not live_model"`。第一组 `test_repo_ingest_contract.py`、`test_repo_ingest_serial_routing.py`、`test_execution_service.py`、`test_reader_report_outline.py`、`test_report_progress.py`、`test_execute_graph.py` 退出码 0：passed 99，failed 0，70.02s。随后 `test_repo_ingest_worker.py` 退出码 0：passed 27，failed 0，38.89s。没有调用真实模型，没有打开主数据库。这不是三态全量，也不是 live 通过。
+
 ## 2026-10-01 缺快照的完成行不再保持 completed
 
 - 已完成但 snapshot 行读不到时，`research_generation_operations` 与 `report_generation_operations` 一起离开 `completed`。读者已是 `failed` 则记 `failed`，否则记 `needs_review`，并写一条 `snapshot_missing` 审计。不新开恢复中断。快照仍在的 `completed` 不降级，也不能换成另一份 snapshot。`apply_terminal` 只在 snapshot 行读不到时允许离开 `completed`。

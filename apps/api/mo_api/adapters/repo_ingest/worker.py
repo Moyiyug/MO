@@ -15,6 +15,11 @@ import re
 import sys
 from pathlib import Path
 
+from ...config import (
+    REPO_INGEST_CLONE_TIMEOUT_DEFAULT,
+    REPO_INGEST_CLONE_TIMEOUT_MAX,
+    REPO_INGEST_CLONE_TIMEOUT_MIN,
+)
 from ...models.repo import RepoDigest
 from ...models.validators import is_valid_github_repo_url
 from ...storage.repo_snapshot_store import _canonical_bytes
@@ -54,7 +59,7 @@ def parse_request(payload: dict) -> dict:
         not isinstance(payload, dict)
         or payload.get("v") != 1
         or not REQUEST_KEYS <= set(payload)
-        or not set(payload) <= REQUEST_KEYS | {"deadline"}
+        or not set(payload) <= REQUEST_KEYS | {"deadline", "clone_timeout_seconds"}
     ):
         raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
     repo_url = payload.get("repo_url")
@@ -102,6 +107,14 @@ def parse_request(payload: dict) -> dict:
         if isinstance(raw_deadline, bool) or type(raw_deadline) not in (int, float):
             raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
         deadline = float(raw_deadline)
+    raw_clone_timeout = payload.get("clone_timeout_seconds", REPO_INGEST_CLONE_TIMEOUT_DEFAULT)
+    if (
+        isinstance(raw_clone_timeout, bool)
+        or type(raw_clone_timeout) is not int
+        or raw_clone_timeout < REPO_INGEST_CLONE_TIMEOUT_MIN
+        or raw_clone_timeout > REPO_INGEST_CLONE_TIMEOUT_MAX
+    ):
+        raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
     return {
         "v": 1,
         "repo_url": repo_url,
@@ -110,6 +123,7 @@ def parse_request(payload: dict) -> dict:
         "include_patterns": patterns["include_patterns"],
         "exclude_patterns": patterns["exclude_patterns"],
         "deadline": deadline,
+        "clone_timeout_seconds": raw_clone_timeout,
     }
 
 
@@ -135,6 +149,7 @@ def perform_ingest(request: dict) -> RepoDigest:
         adapter._ingest_in_process(
             request["repo_url"],
             deadline=request.get("deadline"),
+            clone_timeout_seconds=int(request["clone_timeout_seconds"]),
         )
     )
 

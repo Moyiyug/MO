@@ -923,3 +923,41 @@ async def test_step_approval_survives_execution_service_recreation(
 
     with Session(engine) as session:
         assert PendingInterruptRepository(session).get_active(task_id) is None
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_read_failure_records_one_terminal_error(
+    engine, event_bus
+) -> None:
+    class _BoomGraph:
+        def __init__(self) -> None:
+            self.reads = 0
+
+        async def aget_state(self, config):
+            del config
+            self.reads += 1
+            if self.reads == 1:
+                return type("Snapshot", (), {"values": {}, "next": ()})()
+            raise RuntimeError("InvalidUpdateError concurrent evidence_items")
+
+        async def astream(self, *args, **kwargs):
+            del args, kwargs
+            raise RuntimeError("InvalidUpdateError concurrent evidence_items")
+            yield {}
+
+    recorded: list[tuple[str, str]] = []
+
+    async def record_failure(task_id: str, node: str, message: str) -> None:
+        del task_id
+        recorded.append((node, message))
+
+    executor = ExecutionService(event_bus)
+    executor._fail_task = record_failure  # type: ignore[method-assign]
+    await executor._stream_graph(
+        "exec-bad-checkpoint",
+        _BoomGraph(),
+        {},
+        {"configurable": {"thread_id": "exec-bad-checkpoint"}},
+    )
+    assert len(recorded) == 1
+    assert "InvalidUpdateError" in recorded[0][1]

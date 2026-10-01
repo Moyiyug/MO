@@ -257,6 +257,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - PlanMode 中 RepoDiscovery 只取 GitHub 元数据，不克隆；流程为点名抽取 → DiscoveryBrief → 召回解析 → 补漏搜索 → 去镜像/结构过滤 → keep/drop 重排，再由用户勾选。
 - 执行前必须检查模型 key、profile 能力、git 可用性。
 - 节点开始、运行、等待用户、完成、失败都要通过 `EventBus`/`NodeEvent` 留痕。
+- `repo_ingest` 与 `code_understanding` 之间没有固定边。摄取节点返回 `Command` 时按该命令前进或自跳转；返回普通字典时才进入代码理解。自跳转期间不把摄取发布成整段已完成。执行图在流式更新后如果读不到检查点，只记一次失败，不再无保护地读第二次。
 - `waiting_user` 必须提供 `next_action`，让前端能解释为什么暂停。
 - 节点重复执行时优先从 DB 重建 state 或检查既有产物，避免重复副作用。
 
@@ -381,6 +382,7 @@ ReportV3CompatibilityMapper
 - 必须支持 exclude/include pattern、体积上限、token 脱敏。
 - `REPO_INGEST_MAX_BYTES` 控制 digest 内容字节，不是 Git clone 总下载量的硬限制；失败可能降级为轻量内容，报告应保留证据不足的边界。
 - A timeout or a size limit does not start a second ingest, and a transient error retries at most once inside the same deadline.
+- `REPO_INGEST_CLONE_TIMEOUT_SECONDS` 默认 150，范围 30～600。摄取前用它替换 gitingest 导入时写死的 60 秒克隆等待，同一次 Git 命令也使用这个上限。它应小于 `REPO_INGEST_WORKER_TIMEOUT_SECONDS`（默认 180）。父进程仍按 worker 预算结束子进程。克隆超时不会自动再克隆。
 - Windows 下临时设置 `GIT_SSL_BACKEND=openssl`、`GIT_LFS_SKIP_SMUDGE=1` 后必须恢复环境。
 - 未确认字段在 RepoCard/报告中标 `inference` 或 `pending`。
 - v2 记录在 `repo_ingest_records`。完成标记是同一事务里的 `published_collection` 和 `card_id`，不是“有一行 RepoCard”。快照在任务 Chroma 目录的 `repo_ingest/snapshots/`。同一 task 和 plan version 上已完成的快照会直接装载，不再次 ingest。`tiered` 只把 `select_index_content` 选中的路径写入索引。`tiered` is the quota selector, `tiered-v1` is the previous selector, and `full` is still the default. `full`、成功的 `tiered` 选择和完整回退共用 `repo_ingest_records.budget` 上的每仓 `BudgetGrant`（schema_version 1，范围是 task、plan、canonical source 与 attempt）：传给选择器的 `approved_seconds` 是该仓基础额度加本仓批准增量，`elapsed_seconds` 只累加单调时钟差值。一次批准只补本仓重新算出的缺口，不会变成节点级无限布尔值；拒绝不加额度也不发布。建卡 `needs_review` 在批准后调用 `approve_card_retry` 再请求一次，未批准不会自动重试。生产节点始终把 Git 摄取交给 worker 客户端，不在父进程改 Git 环境。The worker child receives a whitelist environment, not a copy of the parent, and this is not evidence that a secret was exposed. `ISOLATED_WORKER_ENABLED` 仍是 false，只表示没有额外的环境开关；它不表示生产走进程内摄取。执行中断后由新的 ExecutionService 从 SQLite checkpointer 继续；未过期的 lease 不会被另一个 runner 抢走。缺本地 ONNX 缓存时报 `EMBEDDING_MODEL_CACHE_MISSING`，不下载。模型请求已发出但输出未落库时为 `needs_review`，批准前不自动再扣费。`build_repo_card` 仍是旧调用的兼容包装；新路径是 `prepare_repo_card` / `infer_repo_card` / `commit_repo_result`。隔离 worker 默认关闭。摄取管道在 clone 返回 `RepoSnapshotHandle` 后按可信 `utf8_bytes` 申请一份所有者 ticket，不再按调用方估计先占 1 字节再扩容；超预算对象独占且不会等自己的 ticket。v2 `build_candidate` 必须带 `ExecutionGuard`，缺 guard、lease 所有者不匹配、租约过期或协作取消时记 `INGEST_EXECUTION_LOST`，缺检查不再当成允许计算。计算批为 32，Chroma 写入批不超过 `min(512, client max)`。已落库的 SelectionManifest 是索引与建卡共用的执行记录，建卡读取该清单而不再重算索引选择。摄取计时按 task、plan、repo 和 attempt 区分，并保存在该记录上。基准的 pipeline 变体调用 v2 candidate 路径，缓存总数不守恒时会被拒绝。a snapshot is saved once per digest, identical cache keys in a batch are embedded once, and leftover files are removed only after a preview that keeps published refs and live leases.

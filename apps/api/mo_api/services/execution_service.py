@@ -1359,6 +1359,7 @@ class ExecutionService:
         """
         snapshot = await graph.aget_state(config)
         is_resume = bool(snapshot.values) and bool(snapshot.next)
+        last_node = snapshot.next[0] if snapshot.next else "execute_graph"
 
         # ---- 发布初始节点状态 ----
         if is_resume:
@@ -1393,7 +1394,19 @@ class ExecutionService:
             ):
                 # 检测 interrupt（stream_mode="updates" 以 chunk 形式返回）
                 if "__interrupt__" in chunk:
-                    snapshot = await graph.aget_state(config)
+                    try:
+                        snapshot = await graph.aget_state(config)
+                    except Exception:
+                        logger.exception(
+                            "checkpoint read failed while pausing task %s",
+                            task_id,
+                        )
+                        await self._fail_task(
+                            task_id,
+                            last_node,
+                            "workflow paused but the checkpoint could not be read",
+                        )
+                        return
                     if snapshot.next:
                         node = snapshot.next[0]
                         self._persist_step_interrupt(task_id, node, snapshot)
@@ -1424,12 +1437,27 @@ class ExecutionService:
                             )
                     return
 
+                node_names = [name for name in chunk if name != "__interrupt__"]
+                if node_names:
+                    last_node = node_names[-1]
+                try:
+                    snapshot = await graph.aget_state(config)
+                except Exception as state_exc:
+                    logger.exception(
+                        "checkpoint read failed after %s for task %s",
+                        last_node,
+                        task_id,
+                    )
+                    await self._fail_task(task_id, last_node, str(state_exc)[:500])
+                    return
+                next_nodes = set(snapshot.next or ())
+
                 for node_name, node_update in chunk.items():
                     self._resolve_resumed_step(task_id, node_name)
                     if node_name == "report_writer":
                         await self._publish_durable_report_writer(task_id)
                         continue
-                    # 提取输出摘要与证据 ID 用于 COMPLETED 事件
+                    # 自跳转仍在 next 中时保持进行中，不把该节点发布成已完成。
                     output_summary = None
                     evidence_ids: list[str] = []
                     if isinstance(node_update, dict):
@@ -1445,7 +1473,7 @@ class ExecutionService:
                     await self._publish_node(
                         task_id,
                         node_name,
-                        NodeStatus.COMPLETED,
+                        NodeStatus.RUNNING if node_name in next_nodes else NodeStatus.COMPLETED,
                         output_summary=output_summary,
                         evidence_ids=evidence_ids,
                     )
@@ -1453,10 +1481,8 @@ class ExecutionService:
                 if await self._pause_if_replan_requested(task_id):
                     return
 
-                # 下一个节点 → PENDING
-                snapshot = await graph.aget_state(config)
-                if snapshot.next:
-                    for node in snapshot.next:
+                for node in snapshot.next or ():
+                    if node not in chunk:
                         await self._publish_node(
                             task_id,
                             node,
@@ -1479,7 +1505,19 @@ class ExecutionService:
             raise
         except GraphInterrupt:
             # ainvoke 模式下的中断（兼容旧调用路径）
-            snapshot = await graph.aget_state(config)
+            try:
+                snapshot = await graph.aget_state(config)
+            except Exception:
+                logger.exception(
+                    "checkpoint read failed while handling interrupt for task %s",
+                    task_id,
+                )
+                await self._fail_task(
+                    task_id,
+                    last_node,
+                    "workflow interrupted but the checkpoint could not be read",
+                )
+                return
             if snapshot.next:
                 node = snapshot.next[0]
                 self._persist_step_interrupt(task_id, node, snapshot)
@@ -1511,10 +1549,17 @@ class ExecutionService:
 
         except Exception as exc:
             # 兜底：节点异常 → 统一通过 _fail_task 发布 FAILED（F-010: 不重复发布）
-            snapshot = await graph.aget_state(config)
-            failed_node = (
-                snapshot.next[0] if snapshot.next else "unknown"
-            )
+            failed_node = last_node
+            try:
+                snapshot = await graph.aget_state(config)
+                if snapshot.next:
+                    failed_node = snapshot.next[0]
+            except Exception:
+                logger.exception(
+                    "checkpoint read failed while handling %s for task %s",
+                    failed_node,
+                    task_id,
+                )
             if failed_node == "report_writer":
                 outcome = await self._report_writer_outcome(task_id)
                 if outcome is not None and outcome.status != "completed":

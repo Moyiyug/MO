@@ -17,6 +17,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # 项目根目录：本文件位于 apps/api/mo_api/config.py，向上 4 层即为仓库根
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
+REPO_INGEST_CLONE_TIMEOUT_DEFAULT = 150
+REPO_INGEST_CLONE_TIMEOUT_MIN = 30
+REPO_INGEST_CLONE_TIMEOUT_MAX = 600
+
 
 def _root(rel: str) -> str:
     """将 ./ 开头的相对路径转为基于项目根的绝对路径."""
@@ -81,6 +85,12 @@ class Settings(BaseSettings):
     repo_ingest_max_buffer_bytes: int = Field(default=67_108_864, ge=1_048_576)
     # 建卡模型请求并发。不随仓库在途数自动升高，也不增加付费重试。
     repo_card_concurrency: int = Field(default=1, ge=1, le=3)
+    # 单次 Git 克隆等待。替换 gitingest 写死的 60 秒；应小于 worker 总预算。
+    repo_ingest_clone_timeout_seconds: int = Field(
+        default=REPO_INGEST_CLONE_TIMEOUT_DEFAULT,
+        ge=REPO_INGEST_CLONE_TIMEOUT_MIN,
+        le=REPO_INGEST_CLONE_TIMEOUT_MAX,
+    )
     # 隔离 worker 的总预算秒数，还受任务剩余时间限制。
     repo_ingest_worker_timeout_seconds: int = Field(default=180, ge=30, le=600)
     # 可选的克隆批准秒数。设置后克隆截止时间取它和 worker 超时里更小的一个。

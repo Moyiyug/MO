@@ -78,6 +78,58 @@ class RepoIngestResultUnknown(_CodedIngestError):
     code = "INGEST_RESULT_UNKNOWN"
 
 
+_CLONE_ORIGINAL = None
+_RUN_ORIGINAL = None
+_INSTALLED_CLONE_TIMEOUT: int | None = None
+
+
+def install_gitingest_clone_timeout(seconds: int) -> None:
+    """Replace gitingest's import-time 60s clone wait and its 300s git command cap."""
+    global _CLONE_ORIGINAL, _RUN_ORIGINAL, _INSTALLED_CLONE_TIMEOUT
+
+    seconds = int(seconds)
+    if _INSTALLED_CLONE_TIMEOUT == seconds:
+        return
+    import gitingest.clone as clone_mod
+    import gitingest.entrypoint as entry_mod
+    import gitingest.utils.git_utils as git_utils
+    from gitingest.utils.timeout_wrapper import async_timeout
+
+    if _CLONE_ORIGINAL is None:
+        original = clone_mod.clone_repo
+        while getattr(original, "__wrapped__", None) is not None:
+            original = original.__wrapped__
+        _CLONE_ORIGINAL = original
+    if _RUN_ORIGINAL is None:
+        _RUN_ORIGINAL = git_utils.run_command
+
+    wrapped = async_timeout(seconds)(_CLONE_ORIGINAL)
+    clone_mod.clone_repo = wrapped
+    entry_mod.clone_repo = wrapped
+
+    async def run_command(*args: str) -> tuple[bytes, bytes]:
+        import asyncio
+        import subprocess
+
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                list(args),
+                capture_output=True,
+                timeout=seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"Command timed out after {seconds} seconds") from exc
+        if result.returncode != 0:
+            detail = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"Command failed: {detail}")
+        return result.stdout, result.stderr
+
+    git_utils.run_command = run_command
+    clone_mod.run_command = run_command
+    _INSTALLED_CLONE_TIMEOUT = seconds
+
+
 _FAILURE_TYPES: dict[str, type[_CodedIngestError]] = {
     "INGEST_TIMEOUT": RepoIngestTimeout,
     "INGEST_CONTENT_LIMIT": RepoIngestSizeLimit,
@@ -449,6 +501,11 @@ class GitingestAdapter(RepoIngestAdapter):
             kwargs["include_patterns"] = set(include_patterns)
         if token:
             kwargs["token"] = token
+        timeout = getattr(self, "_clone_timeout_seconds", None)
+        if isinstance(timeout, int) and not isinstance(timeout, bool) and getattr(
+            ingest_async, "__module__", ""
+        ).startswith("gitingest."):
+            install_gitingest_clone_timeout(timeout)
         prev_ssl = os.environ.get("GIT_SSL_BACKEND")
         prev_lfs = os.environ.get("GIT_LFS_SKIP_SMUDGE")
         prev_cfg_count = os.environ.get("GIT_CONFIG_COUNT")
@@ -521,11 +578,17 @@ class GitingestAdapter(RepoIngestAdapter):
         repo_url: str,
         token: str | None = None,
         deadline: float | None = None,
+        clone_timeout_seconds: int | None = None,
     ) -> RepoDigest:
         # 读取 GITHUB_TOKEN（参数优先，其次 env）
         effective_token = token
         if effective_token is None:
             effective_token = os.environ.get("GITHUB_TOKEN", "").strip() or None
+        if clone_timeout_seconds is None:
+            from ...config import get_settings
+
+            clone_timeout_seconds = int(get_settings().repo_ingest_clone_timeout_seconds)
+        self._clone_timeout_seconds = int(clone_timeout_seconds)
 
         # BUG-009: Windows schannel 与代理冲突 → 强制 git 用 OpenSSL
         # BUG-011: LFS 仓库 smudge 失败 → 跳过 LFS 文件
