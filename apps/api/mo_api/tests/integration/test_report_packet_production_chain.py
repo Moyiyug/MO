@@ -52,7 +52,7 @@ _HISTORICAL_STATUS = {
     "SMOKE-DUPLICATE-JSON": "verified",
     "SMOKE-PARTIAL-REPO-SET": "verified",
     "SMOKE-RESEARCH-REQUIREMENT": "verified",
-    "SMOKE-RUN-LOG-GAP": "verified",
+    "SMOKE-RUN-LOG-GAP": "open",
     "SMOKE-READER-MODE": "verified",
     "SMOKE-V2-PACKET-FALLBACK": "verified",
 }

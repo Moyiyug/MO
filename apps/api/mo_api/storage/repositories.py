@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, func, or_, update
+from sqlalchemy import and_, case, exists, func, or_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
@@ -1158,12 +1158,30 @@ class ReportGenerationOperationRepository:
             )
         else:
             values["error_summary"] = error_summary
-            legal = ReportGenerationOperationTable.status.in_(
-                [
-                    ReportGenerationStatus.RUNNING.value,
-                    ReportGenerationStatus.NEEDS_REVIEW.value,
-                    ReportGenerationStatus.FAILED.value,
-                ]
+            # Completed stays completed while its report snapshot row still loads.
+            report_missing = ~exists(
+                select(ReportSnapshotTable.id)
+                .where(
+                    ReportSnapshotTable.id == ReportGenerationOperationTable.report_id
+                )
+                .where(
+                    ReportSnapshotTable.task_id == ReportGenerationOperationTable.task_id
+                )
+                .correlate(ReportGenerationOperationTable)
+            )
+            legal = or_(
+                ReportGenerationOperationTable.status.in_(
+                    [
+                        ReportGenerationStatus.RUNNING.value,
+                        ReportGenerationStatus.NEEDS_REVIEW.value,
+                        ReportGenerationStatus.FAILED.value,
+                    ]
+                ),
+                and_(
+                    ReportGenerationOperationTable.status
+                    == ReportGenerationStatus.COMPLETED.value,
+                    report_missing,
+                ),
             )
         result = self.session.exec(
             update(ReportGenerationOperationTable)

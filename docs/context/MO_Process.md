@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-01 缺快照的完成行不再保持 completed
+
+- 已完成但 snapshot 行读不到时，`research_generation_operations` 与 `report_generation_operations` 一起离开 `completed`。读者已是 `failed` 则记 `failed`，否则记 `needs_review`，并写一条 `snapshot_missing` 审计。不新开恢复中断。快照仍在的 `completed` 不降级，也不能换成另一份 snapshot。`apply_terminal` 只在 snapshot 行读不到时允许离开 `completed`。
+- `generate_for_workflow` 在复用产物和 `build_all_enhanced` 之前，对这条 operation 抛 `GenerationOperationAmbiguous`。指纹仍匹配且快照行仍在时仍返回该快照。`needs_review` 与 `failed` 不走这条例外，已批准的重试仍可领取新的 running operation。
+- 启动对账后，该 `EXECUTING` 任务不在调度列表里。两行是 `needs_review`。任务经 `REPLANNING` 到 `WAITING_USER_APPROVAL`。另一次执行仍要新的批准。
+- `SMOKE-RUN-LOG-GAP` 改回 `open` / `integration_pending`。`last_verification_ref` 仍是 S3 那句。别的 issue 没有改。账本测试里这一行的历史状态期望同步为 `open`。没有调用真实模型。没有打开主数据库。RPT-011、RPT-015、RPT-016、SMOKE-CROSS-LANG 仍是 open。
+- 聚焦 `apps/api/mo_api/tests/integration/test_report_operation_close.py` 退出码 0。collected 22，passed 22，failed 0，skipped 0，xfailed 0，xpassed 0，deselected 0，16.66s。
+- 三态命令是 `-m "not live_model"`，并带 `--override-ini addopts=`。collected 按 passed + failed + skipped + xfailed + xpassed + deselected 计算。legacy 第一次退出码 1：collected 1901、passed 1897、failed 1、skipped 0、xfailed 0、xpassed 0、deselected 3，1770.61s。失败是 `test_rpt_ledger_splits_verification_without_rewriting_history`，因为期望仍写着 verified。改期望后的 legacy 重跑退出码 0：collected 1901、passed 1898、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，6625.32s。shadow 退出码 0：collected 1901、passed 1898、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，1425.28s。v2 退出码 0：collected 1901、passed 1898、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，1638.68s。每态另有 1 条既有 langchain 弃用警告。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。这不是 live 通过。
+
 ## 2026-10-01 报告生成收口的离线验收
 
 - 离线链 `integration/test_report_closure_offline_chain.py::test_offline_chain_covers_templates_chapters_and_dispositions` 调用真实 artifact builders、V2 catalog、写作器、strict parser、`ClaimEvidenceValidator`、`ReaderReportValidator`、两张 operation repository、`ReportRecoveryService` 和报告 API。模型网关是假的。四模板各有八章，并各有 `write` 与 `block`。三仓无证据分数夹具的预检是 `bounded`，`decision_path` 是 `bounded_gap`，`method_comparison` 是 `block` 且发送数为 0。校验器给出 `NARRATIVE_CLAIM_ANCHOR_INVALID` 与 `NARRATIVE_SECTION_MISSING`。这不是 reader-ready 快照。

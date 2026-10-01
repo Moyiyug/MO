@@ -548,16 +548,28 @@ def _reconcile_operation(
         )
         return True
     if operation.status == GenerationOperationStatus.COMPLETED.value and snapshot is None:
-        if reader is not None and reader.status != GenerationOperationStatus.RUNNING.value:
-            return False
-        ReportGenerationOperationRepository(session).apply_terminal(
-            operation_key=operation.operation_key,
-            task_id=operation.task_id,
-            status=GenerationOperationStatus.NEEDS_REVIEW.value,
-            completed_at=moment,
-            error_summary=operation.error_summary or "OPERATOR_REVIEW",
-            started_at=operation.started_at,
+        applied = (
+            GenerationOperationStatus.FAILED.value
+            if reader is not None
+            and reader.status == GenerationOperationStatus.FAILED.value
+            else GenerationOperationStatus.NEEDS_REVIEW.value
         )
+        summary = operation.error_summary or "OPERATOR_REVIEW"
+        ResearchGenerationOperationRepository(session).apply_terminal(
+            operation.operation_key,
+            status=applied,
+            completed_at=operation.completed_at or moment,
+            error_summary=summary,
+        )
+        if reader is None or reader.status != applied:
+            ReportGenerationOperationRepository(session).apply_terminal(
+                operation_key=operation.operation_key,
+                task_id=operation.task_id,
+                status=applied,
+                completed_at=operation.completed_at or moment,
+                error_summary=summary,
+                started_at=operation.started_at,
+            )
         _audit(
             session,
             task_id=operation.task_id,
@@ -565,7 +577,7 @@ def _reconcile_operation(
             evidence="snapshot_missing",
             previous_reader=reader_status,
             previous_research=operation.status,
-            applied_status=GenerationOperationStatus.NEEDS_REVIEW.value,
+            applied_status=applied,
             moment=moment,
         )
         return True
@@ -635,8 +647,9 @@ def reconcile_report_operation_projections(
     now: datetime | None = None,
     task_id: str | None = None,
 ) -> bool:
-    """Align historical running projections when the durable evidence is already there.
+    """Align historical projections when the durable evidence is already there.
 
+    A completed row whose snapshot does not load becomes needs_review or failed.
     The caller commits. A matching pair writes no audit.
     """
     del owner_id

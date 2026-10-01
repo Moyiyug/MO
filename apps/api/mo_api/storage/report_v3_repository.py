@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, update
+from sqlalchemy import and_, exists, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -425,12 +425,32 @@ class ResearchGenerationOperationRepository:
                 values["error_summary"] = sanitize_generation_error_summary(
                     error_summary
                 )
-            legal = ResearchGenerationOperationTable.status.in_(
-                [
-                    GenerationOperationStatus.RUNNING.value,
-                    GenerationOperationStatus.NEEDS_REVIEW.value,
-                    GenerationOperationStatus.FAILED.value,
-                ]
+            # Completed stays completed while its snapshot row still loads.
+            snapshot_missing = ~exists(
+                select(ReportSnapshotTable.id)
+                .where(
+                    ReportSnapshotTable.id
+                    == ResearchGenerationOperationTable.result_snapshot_id
+                )
+                .where(
+                    ReportSnapshotTable.task_id
+                    == ResearchGenerationOperationTable.task_id
+                )
+                .correlate(ResearchGenerationOperationTable)
+            )
+            legal = or_(
+                ResearchGenerationOperationTable.status.in_(
+                    [
+                        GenerationOperationStatus.RUNNING.value,
+                        GenerationOperationStatus.NEEDS_REVIEW.value,
+                        GenerationOperationStatus.FAILED.value,
+                    ]
+                ),
+                and_(
+                    ResearchGenerationOperationTable.status
+                    == GenerationOperationStatus.COMPLETED.value,
+                    snapshot_missing,
+                ),
             )
         result = self.session.exec(
             update(ResearchGenerationOperationTable)

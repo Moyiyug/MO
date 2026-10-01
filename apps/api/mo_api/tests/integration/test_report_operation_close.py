@@ -64,6 +64,16 @@ class _FailingRegistry:
         )
 
 
+class _CountingRegistry:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def build_all_enhanced(self, request):
+        del request
+        self.calls += 1
+        raise AssertionError("builder must not run")
+
+
 class _FlushSnapshotPipeline:
     def __init__(self, session, *, context, artifacts, operation_key, **kwargs):
         del operation_key, kwargs
@@ -1189,11 +1199,72 @@ def test_reconciliation_is_idempotent_and_missing_snapshot_is_not_complete(engin
         progress = ReportProgressService(session, now=lambda: NOW).get(task_id)
         kept = session.get(ReportSnapshotTable, "s7-unreferenced")
     assert reader is not None and reader.status == "needs_review"
-    assert research is not None and research.status == "completed"
+    assert research is not None and research.status == "needs_review"
     assert [row.evidence for row in audits] == ["snapshot_missing"]
     assert progress.percent < 100
     assert progress.status != "completed"
     assert kept is not None and kept.markdown == "# kept"
+
+
+@pytest.mark.asyncio
+async def test_missing_snapshot_is_parked_on_startup(engine) -> None:
+    task_id = "s7-missing-snapshot-parked"
+    key = f"{task_id}:workflow:v3:plan:1:missing"
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        _research(
+            session,
+            task_id,
+            key,
+            status="completed",
+            snapshot_id="missing-snap",
+            completed_at=NOW,
+        )
+        _reader(session, task_id, key)
+        session.commit()
+
+    executor = ExecutionService(EventBus())
+    scheduled = await executor.reconcile_startup()
+    assert task_id not in scheduled
+    with Session(engine) as session:
+        reader = session.get(ReportGenerationOperationTable, key)
+        research = session.get(ResearchGenerationOperationTable, key)
+        task = session.get(TaskTable, task_id)
+    assert reader is not None and reader.status == "needs_review"
+    assert research is not None and research.status == "needs_review"
+    assert task is not None and task.status == TaskStatus.WAITING_USER_APPROVAL.value
+
+
+@pytest.mark.asyncio
+async def test_completed_missing_snapshot_does_not_build(engine) -> None:
+    from mo_api.storage.report_v3_repository import GenerationOperationAmbiguous
+
+    task_id = "s7-missing-snapshot-build"
+    registry = _CountingRegistry()
+    with Session(engine) as session:
+        _seed_context(session, task_id)
+        context = ReportContextService(session).build(task_id)
+        key = ResearchReportOrchestrationService.operation_key(task_id, context)
+        _research(
+            session,
+            task_id,
+            key,
+            status="completed",
+            snapshot_id="missing-snap",
+            completed_at=NOW,
+        )
+        research = session.get(ResearchGenerationOperationTable, key)
+        assert research is not None
+        research.input_fingerprint = context.source_fingerprint()
+        session.add(research)
+        session.commit()
+        with pytest.raises(GenerationOperationAmbiguous) as caught:
+            await ResearchReportOrchestrationService(
+                session,
+                builder_registry=registry,
+            ).generate_for_workflow(task_id)
+    assert caught.value.args[0] == key
+    assert registry.calls == 0
 
 
 def test_recovery_actions_stay_distinct(engine) -> None:

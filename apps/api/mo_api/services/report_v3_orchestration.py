@@ -241,13 +241,14 @@ class ResearchReportOrchestrationService:
         if existing is not None:
             if (
                 existing.status is GenerationOperationStatus.COMPLETED
-                and existing.input_fingerprint == context_fingerprint
                 and existing.result_snapshot_id is not None
             ):
                 snapshot = ReportSnapshotRepository(self.session).get_by_id(
                     existing.result_snapshot_id
                 )
-                if snapshot is not None:
+                if snapshot is None:
+                    raise GenerationOperationAmbiguous(existing.operation_key)
+                if existing.input_fingerprint == context_fingerprint:
                     return snapshot
             artifacts = reusable_artifacts()
             if not artifacts:
