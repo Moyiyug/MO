@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-01 嵌入失败经安装过滤器记录
+
+- 观察器改为 `langchain_core.embeddings.Embeddings` 子类，安装版 `EmbeddingsFilter` 接受该对象。只有观察器看到嵌入调用失败时，诊断码才是 `EMBEDDING_REQUEST_FAILED`。已有来源为 `partial` 并保留来源，不调用 `write_report`；零来源为 `failed`。来源已返回、检索正文为空、且观察器没有失败时是 `partial` / `WEB_RESEARCH_CONTEXT_UNVERIFIED`，不是嵌入失败。
+- 两种部分文案分开。嵌入失败：“已保留返回的来源，但嵌入未完成，结论不能超过这些来源。”未核实正文：“已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。”零页面缺口文案不变，且优先于这两种。不是每一个 partial 都是嵌入未完成。
+- 角色槽环境变量从 `_swap_env` 到 `_restore_env` 由一把延迟创建的 `asyncio.Lock` 串行持有，覆盖 `conduct_research` 与 `write_report`。调用前已在 `sys.modules` 中的 `dashscope.api_key` 会恢复；仅在调用期间出现的模块把 `api_key` 置为 `None`。没有新设置，没有打印密钥。
+- 没有调用真实模型。没有改 S6 指纹、S7 启动停放或 S8 中文语义门禁。RPT-011 仍是 `open`。2026-09-27 的任务没有恢复。
+- 聚焦测试退出码 0。安静输出是 54 个点，没有失败、跳过、xfailed 或 xpassed 行，也没有 deselected。墙钟 43.90s。pytest.ini 已有 `-q`，命令再加 `-q` 后没有单独的秒数行。
+- 三态离线门禁各是退出码 0。pytest.ini 的 `-q` 再叠加命令行 `-q` 会藏掉统计行，所以这三次加了 `--override-ini addopts=`，只保留命令里的一个 `-q`。没有单独的 collected 行。collected 按 passed + failed + skipped + xfailed + xpassed + deselected 计为 1881。每态 1878 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected。legacy 1361.79s，shadow 1378.69s，v2 1435.51s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
 ## 2026-10-01 文献嵌入失败时保留已返回来源
 
 - 安装版 gpt-researcher 0.15.1 在 `config.py` 读取 `EMBEDDING`。MO 此前只设置 FAST/SMART/STRATEGIC，没有绑定这条路径。安装包默认配置里的模型字符串不作为 404 原因。适配器把 EMBEDDING 角色槽映射成 `<provider>:<model>`；不支持的协议在调用前返回 `EMBEDDING_PROTOCOL_UNSUPPORTED`，不静默改用默认模型。业务节点不选 provider、模型名或 base URL。

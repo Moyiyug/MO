@@ -646,3 +646,61 @@ async def test_partial_embedding_sources_bound_the_conclusion(engine) -> None:
     assert progress.literature_note == (
         "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
     )
+
+
+@pytest.mark.asyncio
+async def test_unverified_context_partial_does_not_claim_embedding_failure(engine) -> None:
+    from mo_api.models.enums import EvidenceStrength
+    from mo_api.services.report_progress import ReportProgressService
+
+    task_id = uuid.uuid4().hex
+    usable_sources = [
+        WebSource(url="https://example.com/a", summary="第一页"),
+        WebSource(url="https://example.com/b", summary="第二页"),
+    ]
+
+    class _Web:
+        async def research(self, query: str, report_type: str = "research_report"):
+            return WebResearchResult(
+                report="不应当成已核实正文",
+                sources=usable_sources,
+                fetched_pages=len(usable_sources),
+                status="partial",
+                diagnostic_codes=["WEB_RESEARCH_CONTEXT_UNVERIFIED"],
+            )
+
+    web = _Web()
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        ctx = _make_execute_context(session, task_id, web_adapter=web)
+        try:
+            await paper_research(
+                {
+                    "task_id": task_id,
+                    "goal": "比较三个图像仓库",
+                    "permissions": {"allow_web_search": True},
+                    "paper_urls": [],
+                    "repo_urls": [],
+                }
+            )
+            items = ctx.evidence_service.list_by_task(task_id)
+            seeds = ReportSectionSeedRepository(session).list_by_task_and_section(
+                task_id, "paper_supplement"
+            )
+            progress = ReportProgressService(session).get(task_id)
+        finally:
+            clear_context(task_id)
+
+    assert seeds
+    data = seeds[0].structured_data or {}
+    assert data.get("web_diagnostic_codes") == ["WEB_RESEARCH_CONTEXT_UNVERIFIED"]
+    narrative = seeds[0].narrative_seed or ""
+    assert "联网调研返回了来源，但检索正文未能核实。结论不能超过这些已返回来源。" in narrative
+    assert "嵌入未完成" not in narrative
+    partial = [item for item in items if item.source_uri == "web_research_partial"]
+    assert len(partial) == 1
+    assert partial[0].locator == "web_research_context_unverified"
+    assert any(item.strength is EvidenceStrength.MEDIUM for item in items)
+    assert progress.literature_note == (
+        "已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。"
+    )

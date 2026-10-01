@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import os
@@ -10,9 +11,13 @@ import types
 
 import httpx
 import pytest
+from langchain_classic.retrievers.document_compressors import EmbeddingsFilter
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 
 from mo_api.adapters.paper_research import GPTResearcherAdapter, PaperResearchError
 from mo_api.adapters.paper_research.base import WebResearchResult, WebSource
+from mo_api.adapters.paper_research.gpt_researcher_adapter import _EmbeddingCallObserver
 from mo_api.models.model import ModelRole
 
 
@@ -719,3 +724,214 @@ async def test_log_encoding_failure_keeps_one_completed_result(monkeypatch) -> N
     assert result.sources[0].url == "https://example.com/paper"
     assert "LOG_ENCODING_FAILED" in result.diagnostic_codes
     assert "EMBEDDING_REQUEST_FAILED" not in result.diagnostic_codes
+
+
+class _FailingEmbeddings(Embeddings):
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        raise _http_404()
+
+    def embed_query(self, text: str) -> list[float]:
+        raise _http_404()
+
+
+def test_installed_embeddings_filter_accepts_observer() -> None:
+    observer = _EmbeddingCallObserver(_FailingEmbeddings())
+    assert isinstance(observer, Embeddings)
+    compressor = EmbeddingsFilter(embeddings=observer, similarity_threshold=0.8)
+    with pytest.raises(httpx.HTTPStatusError):
+        compressor.compress_documents([Document(page_content="page text")], "query")
+    assert observer.failed is True
+
+
+@pytest.mark.asyncio
+async def test_filter_failure_inside_conduct_research_is_embedding_partial(
+    monkeypatch,
+) -> None:
+    calls = {"research": 0, "write": 0}
+    usable_urls = ["https://example.com/a", "https://example.com/b"]
+    usable_sources = [
+        WebSource(url=url, summary=f"Web source: {url}") for url in usable_urls
+    ]
+
+    class _Memory:
+        def __init__(self) -> None:
+            self._embeddings = _FailingEmbeddings()
+
+        def get_embeddings(self):
+            return self._embeddings
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            self.memory = _Memory()
+            self._urls: list[str] = []
+
+        async def conduct_research(self):
+            calls["research"] += 1
+            self._urls = list(usable_urls)
+            try:
+                EmbeddingsFilter(
+                    embeddings=self.memory.get_embeddings(),
+                    similarity_threshold=0.8,
+                ).compress_documents([Document(page_content="page text")], "query")
+            except Exception:
+                return
+            return ["context"]
+
+        async def write_report(self):
+            calls["write"] += 1
+            return "这是一份完整结论"
+
+        def get_source_urls(self):
+            return list(self._urls)
+
+        def get_research_context(self):
+            return ""
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+    )
+
+    result = await adapter.research("compare image models")
+
+    assert calls["research"] == 1
+    assert calls["write"] == 0
+    assert result.status == "partial"
+    assert result.sources == usable_sources
+    assert "EMBEDDING_REQUEST_FAILED" in result.diagnostic_codes
+    assert "WEB_RESEARCH_CONTEXT_UNVERIFIED" not in result.diagnostic_codes
+
+
+@pytest.mark.asyncio
+async def test_overlapping_research_serializes_env_swap(monkeypatch) -> None:
+    import mo_api.adapters.paper_research.gpt_researcher_adapter as adapter_module
+
+    order: list[str] = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+    before = dict(os.environ)
+    real_swap = adapter_module._swap_env
+    real_restore = adapter_module._restore_env
+
+    def _tracking_swap(updates):
+        order.append("swap")
+        return real_swap(updates)
+
+    def _tracking_restore(previous):
+        order.append("restore")
+        return real_restore(previous)
+
+    monkeypatch.setattr(adapter_module, "_swap_env", _tracking_swap)
+    monkeypatch.setattr(adapter_module, "_restore_env", _tracking_restore)
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            self.query = query
+
+        async def conduct_research(self):
+            if not started.is_set():
+                started.set()
+                await release.wait()
+            return "context"
+
+        async def write_report(self):
+            return "report"
+
+        def get_source_urls(self):
+            return ["https://example.com/a"]
+
+        def get_research_context(self):
+            return "context"
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+    )
+    first = asyncio.create_task(adapter.research("first"))
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        second = asyncio.create_task(adapter.research("second"))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert order == ["swap"]
+        assert not second.done()
+    finally:
+        release.set()
+    if second is None:
+        await first
+        raise AssertionError("second research did not start")
+    await asyncio.gather(first, second)
+
+    assert order == ["swap", "restore", "swap", "restore"]
+    assert dict(os.environ) == before
+
+
+@pytest.mark.asyncio
+async def test_dashscope_api_key_is_restored(monkeypatch) -> None:
+    module = types.SimpleNamespace(api_key="before-sentinel")
+    monkeypatch.setitem(sys.modules, "dashscope", module)
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            pass
+
+        async def conduct_research(self):
+            sys.modules["dashscope"].api_key = "during-sentinel"
+            return "context"
+
+        async def write_report(self):
+            return "report"
+
+        def get_source_urls(self):
+            return ["https://example.com/a"]
+
+        def get_research_context(self):
+            return "context"
+
+    _install_embedding_module(monkeypatch, _Researcher)
+    adapter = GPTResearcherAdapter(
+        model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+    )
+
+    await adapter.research("q")
+
+    assert sys.modules["dashscope"] is module
+    assert module.api_key == "before-sentinel"
+
+
+@pytest.mark.asyncio
+async def test_dashscope_imported_during_research_clears_api_key(monkeypatch) -> None:
+    saved = sys.modules.pop("dashscope", None)
+    inserted: dict[str, types.SimpleNamespace] = {}
+
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            pass
+
+        async def conduct_research(self):
+            module = types.SimpleNamespace(api_key="during-sentinel")
+            sys.modules["dashscope"] = module
+            inserted["module"] = module
+            return "context"
+
+        async def write_report(self):
+            return "report"
+
+        def get_source_urls(self):
+            return ["https://example.com/a"]
+
+        def get_research_context(self):
+            return "context"
+
+    try:
+        _install_embedding_module(monkeypatch, _Researcher)
+        adapter = GPTResearcherAdapter(
+            model_gateway=_llm_gateway(_RoleProfile("dashscope", "slot-model"))
+        )
+        await adapter.research("q")
+        assert inserted["module"].api_key is None
+    finally:
+        sys.modules.pop("dashscope", None)
+        if saved is not None:
+            sys.modules["dashscope"] = saved

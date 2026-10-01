@@ -523,6 +523,112 @@ def test_progress_shows_a_zero_page_literature_gap(engine) -> None:
     assert after == before
 
 
+def test_progress_embedding_failed_locator_names_the_embedding(engine) -> None:
+    from mo_api.storage.tables import EvidenceTable
+
+    with Session(engine) as session:
+        session.add(
+            EvidenceTable(
+                id="ev-embed",
+                task_id="task-1",
+                source_uri="web_research_partial",
+                locator="web_research_embedding_failed",
+                evidence_data={
+                    "source_uri": "web_research_partial",
+                    "locator": "web_research_embedding_failed",
+                    "strength": "missing",
+                },
+                created_at=NOW,
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.literature_note == (
+        "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
+    )
+
+
+def test_progress_unverified_context_locator_does_not_claim_embedding_failure(
+    engine,
+) -> None:
+    from mo_api.storage.tables import EvidenceTable
+
+    with Session(engine) as session:
+        session.add(
+            EvidenceTable(
+                id="ev-unverified",
+                task_id="task-1",
+                source_uri="web_research_partial",
+                locator="web_research_context_unverified",
+                evidence_data={
+                    "source_uri": "web_research_partial",
+                    "locator": "web_research_context_unverified",
+                    "strength": "missing",
+                },
+                created_at=NOW,
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.literature_note == (
+        "已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。"
+    )
+
+
+def test_progress_literature_gap_hides_embedding_and_unverified_notes(engine) -> None:
+    from mo_api.storage.tables import EvidenceTable
+
+    with Session(engine) as session:
+        session.add(
+            EvidenceTable(
+                id="ev-gap-hides",
+                task_id="task-1",
+                source_uri="web_research_gap",
+                locator="fetched_pages",
+                evidence_data={
+                    "source_uri": "web_research_gap",
+                    "locator": "fetched_pages",
+                    "strength": "missing",
+                },
+                created_at=NOW,
+            )
+        )
+        session.add(
+            EvidenceTable(
+                id="ev-embed-hidden",
+                task_id="task-1",
+                source_uri="web_research_partial",
+                locator="web_research_embedding_failed",
+                evidence_data={
+                    "source_uri": "web_research_partial",
+                    "locator": "web_research_embedding_failed",
+                    "strength": "missing",
+                },
+                created_at=NOW,
+            )
+        )
+        session.add(
+            EvidenceTable(
+                id="ev-unverified-hidden",
+                task_id="task-1",
+                source_uri="web_research_partial",
+                locator="web_research_context_unverified",
+                evidence_data={
+                    "source_uri": "web_research_partial",
+                    "locator": "web_research_context_unverified",
+                    "strength": "missing",
+                },
+                created_at=NOW,
+            )
+        )
+        session.commit()
+        progress = ReportProgressService(session, now=lambda: NOW).get("task-1")
+
+    assert progress.literature_note == "调研调用已完成，但没有抓到可引用页面。"
+
+
 def test_progress_shows_an_incomplete_approved_repo_set(engine) -> None:
     from mo_api.models.repo import RepoCard
     from mo_api.storage.repositories import RepoCardRepository

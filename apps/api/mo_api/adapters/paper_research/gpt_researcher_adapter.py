@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sys
+
+from langchain_core.embeddings import Embeddings
 
 from ...adapters.model_gateway.gateway import ModelGateway, get_model_gateway
 from ...models.model import ModelProfile, ModelRole
@@ -160,6 +163,36 @@ def _restore_env(previous: dict[str, str | None]) -> None:
             os.environ[key] = value
 
 
+# One lock for the process env and dashscope.api_key. Created on first use
+# inside a running loop; asyncio.Lock() at import has no loop to bind to.
+_ENV_SWAP_LOCK: asyncio.Lock | None = None
+
+
+def _env_swap_lock() -> asyncio.Lock:
+    global _ENV_SWAP_LOCK
+    if _ENV_SWAP_LOCK is None:
+        _ENV_SWAP_LOCK = asyncio.Lock()
+    return _ENV_SWAP_LOCK
+
+
+def _remember_dashscope_api_key() -> tuple[object, object] | None:
+    module = sys.modules.get("dashscope")
+    if module is None:
+        return None
+    return module, getattr(module, "api_key", None)
+
+
+def _restore_dashscope_api_key(remembered: tuple[object, object] | None) -> None:
+    current = sys.modules.get("dashscope")
+    if current is None:
+        return
+    if remembered is not None and remembered[0] is current:
+        current.api_key = remembered[1]
+        return
+    if remembered is None:
+        current.api_key = None
+
+
 def _status_code(exc: BaseException, depth: int = 0) -> int | None:
     if depth > 4:
         return None
@@ -176,31 +209,28 @@ def _status_code(exc: BaseException, depth: int = 0) -> int | None:
     return None
 
 
-class _EmbeddingCallObserver:
-    """Record a failure on the embedding object the package actually calls."""
+class _EmbeddingCallObserver(Embeddings):
+    """Record a failure on the embedding object the installed filter calls."""
 
     def __init__(self, inner: object) -> None:
-        object.__setattr__(self, "_inner", inner)
-        object.__setattr__(self, "failed", False)
-        object.__setattr__(self, "status_code", None)
+        self._inner = inner
+        self.failed = False
+        self.status_code: int | None = None
 
-    def __getattr__(self, name: str):
-        return getattr(object.__getattribute__(self, "_inner"), name)
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._invoke("embed_documents", texts)
 
-    def embed_documents(self, texts, *args, **kwargs):
-        return self._invoke("embed_documents", texts, *args, **kwargs)
+    def embed_query(self, text: str) -> list[float]:
+        return self._invoke("embed_query", text)
 
-    def embed_query(self, text, *args, **kwargs):
-        return self._invoke("embed_query", text, *args, **kwargs)
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return await self._ainvoke("aembed_documents", texts)
 
-    async def aembed_documents(self, texts, *args, **kwargs):
-        return await self._ainvoke("aembed_documents", texts, *args, **kwargs)
-
-    async def aembed_query(self, text, *args, **kwargs):
-        return await self._ainvoke("aembed_query", text, *args, **kwargs)
+    async def aembed_query(self, text: str) -> list[float]:
+        return await self._ainvoke("aembed_query", text)
 
     def _invoke(self, name: str, *args, **kwargs):
-        method = getattr(object.__getattribute__(self, "_inner"), name)
+        method = getattr(self._inner, name)
         try:
             return method(*args, **kwargs)
         except Exception as exc:
@@ -208,7 +238,7 @@ class _EmbeddingCallObserver:
             raise
 
     async def _ainvoke(self, name: str, *args, **kwargs):
-        method = getattr(object.__getattribute__(self, "_inner"), name)
+        method = getattr(self._inner, name)
         try:
             return await method(*args, **kwargs)
         except Exception as exc:
@@ -216,10 +246,10 @@ class _EmbeddingCallObserver:
             raise
 
     def _note(self, exc: BaseException) -> None:
-        object.__setattr__(self, "failed", True)
+        self.failed = True
         status = _status_code(exc)
         if isinstance(status, int):
-            object.__setattr__(self, "status_code", status)
+            self.status_code = status
 
 
 def _attach_embedding_observer(researcher: object) -> _EmbeddingCallObserver | None:
@@ -408,48 +438,55 @@ class GPTResearcherAdapter(WebResearchAdapter):
         fast_llm, thinking_llm = self._role_llm_env()
         supported = _supported_embedding_providers()
         embedding_updates = _embedding_env_updates(self._embedding_profile(), supported)
-        previous_env = _swap_env(
-            {
-                "FAST_LLM": fast_llm,
-                "SMART_LLM": thinking_llm,
-                "STRATEGIC_LLM": thinking_llm,
-                **embedding_updates,
-            }
-        )
+        async with _env_swap_lock():
+            previous_env = _swap_env(
+                {
+                    "FAST_LLM": fast_llm,
+                    "SMART_LLM": thinking_llm,
+                    "STRATEGIC_LLM": thinking_llm,
+                    **embedding_updates,
+                }
+            )
+            dashscope_api_key = _remember_dashscope_api_key()
 
-        previous_stdout = sys.stdout
-        safe_stdout = _EncodingSafeStream(previous_stdout)
-        sys.stdout = safe_stdout
-        researcher = None
-        observer: _EmbeddingCallObserver | None = None
-        try:
+            previous_stdout = sys.stdout
+            safe_stdout = _EncodingSafeStream(previous_stdout)
+            sys.stdout = safe_stdout
+            researcher = None
+            observer: _EmbeddingCallObserver | None = None
             try:
-                researcher = GPTResearcher(query=query, report_type=report_type)
-                observer = _attach_embedding_observer(researcher)
-                await researcher.conduct_research()
-                urls = _source_urls(researcher)
-                if observer is not None and observer.failed:
-                    return _embedding_failure_result(urls, encoding_failed=safe_stdout.failed)
-                if not urls or not _context_present(researcher):
-                    if urls and not _context_present(researcher):
-                        return _unverified_context_result(
+                try:
+                    researcher = GPTResearcher(query=query, report_type=report_type)
+                    observer = _attach_embedding_observer(researcher)
+                    await researcher.conduct_research()
+                    urls = _source_urls(researcher)
+                    if observer is not None and observer.failed:
+                        return _embedding_failure_result(
                             urls, encoding_failed=safe_stdout.failed
                         )
-                    return _failed_gap_result(encoding_failed=safe_stdout.failed)
-                report = await researcher.write_report()
-                if safe_stdout.failed:
-                    safe_stdout.write("research log encoding failed; response kept\n")
-            except PaperResearchError:
-                raise
-            except Exception as exc:
-                urls = _source_urls(researcher)
-                if observer is not None and observer.failed:
-                    return _embedding_failure_result(urls, encoding_failed=safe_stdout.failed)
-                raise PaperResearchError(_sanitize_error(str(exc))) from exc
+                    if not urls or not _context_present(researcher):
+                        if urls and not _context_present(researcher):
+                            return _unverified_context_result(
+                                urls, encoding_failed=safe_stdout.failed
+                            )
+                        return _failed_gap_result(encoding_failed=safe_stdout.failed)
+                    report = await researcher.write_report()
+                    if safe_stdout.failed:
+                        safe_stdout.write("research log encoding failed; response kept\n")
+                except PaperResearchError:
+                    raise
+                except Exception as exc:
+                    urls = _source_urls(researcher)
+                    if observer is not None and observer.failed:
+                        return _embedding_failure_result(
+                            urls, encoding_failed=safe_stdout.failed
+                        )
+                    raise PaperResearchError(_sanitize_error(str(exc))) from exc
+                finally:
+                    sys.stdout = previous_stdout
             finally:
-                sys.stdout = previous_stdout
-        finally:
-            _restore_env(previous_env)
+                _restore_dashscope_api_key(dashscope_api_key)
+                _restore_env(previous_env)
 
         codes = ["LOG_ENCODING_FAILED"] if safe_stdout.failed else []
         return WebResearchResult(

@@ -338,19 +338,28 @@ class ReportProgressService:
             select(EvidenceTable).where(EvidenceTable.task_id == task_id)
         ).all()
         gap = False
-        partial = False
+        embedding_failed = False
+        other_partial = False
         for row in rows:
             data = row.evidence_data if isinstance(row.evidence_data, dict) else {}
             source = row.source_uri or data.get("source_uri")
-            locator = data.get("locator")
+            locator = data.get("locator") or row.locator
             if source == "web_research_gap" or locator == "fetched_pages":
                 gap = True
-            if source == "web_research_partial" or locator == "web_research_partial":
-                partial = True
-        if partial and not gap:
-            return "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
+            if locator == "web_research_embedding_failed":
+                embedding_failed = True
+            if (
+                source == "web_research_partial"
+                or locator == "web_research_partial"
+                or locator == "web_research_context_unverified"
+            ):
+                other_partial = True
         if gap:
             return "调研调用已完成，但没有抓到可引用页面。"
+        if embedding_failed:
+            return "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
+        if other_partial:
+            return "已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。"
         return None
 
     def _comparison_note(self, task_id: str) -> str | None:

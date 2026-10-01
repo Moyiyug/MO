@@ -371,15 +371,24 @@ async def paper_research(state: MOState) -> MOState:
                         source_row["conclusion_ceiling"] = "returned_sources_only"
                     web_sources.append(source_row)
                 if web_bounded:
+                    embedding_failed = "EMBEDDING_REQUEST_FAILED" in web_diagnostic_codes
+                    if embedding_failed:
+                        partial_locator = "web_research_embedding_failed"
+                        partial_summary = (
+                            "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
+                        )
+                    else:
+                        partial_locator = "web_research_context_unverified"
+                        partial_summary = (
+                            "已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。"
+                        )
                     item = EvidenceItem(
                         id=uuid.uuid4().hex,
                         task_id=task_id,
                         source_type=SourceType.WEB,
                         source_uri="web_research_partial",
-                        locator="web_research_partial",
-                        quote_or_summary=(
-                            "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
-                        ),
+                        locator=partial_locator,
+                        quote_or_summary=partial_summary,
                         strength=EvidenceStrength.MISSING,
                         material_type=MaterialType.UNVERIFIED_REFERENCE,
                         created_at=datetime.now(timezone.utc),
@@ -446,9 +455,14 @@ async def paper_research(state: MOState) -> MOState:
 
         if web_bounded:
             narrative_lines.append("")
-            narrative_lines.append(
-                "联网调研只保留了已返回的来源。结论不能超过这些已返回来源。"
-            )
+            if "EMBEDDING_REQUEST_FAILED" in web_diagnostic_codes:
+                narrative_lines.append(
+                    "已保留返回的来源，但嵌入未完成。结论不能超过这些已返回来源。"
+                )
+            else:
+                narrative_lines.append(
+                    "联网调研返回了来源，但检索正文未能核实。结论不能超过这些已返回来源。"
+                )
         elif web_report:
             narrative_lines.append("")
             narrative_lines.append("联网调研摘要：")
