@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-01 报告生成收口的离线验收
+
+- 离线链 `integration/test_report_closure_offline_chain.py::test_offline_chain_covers_templates_chapters_and_dispositions` 调用真实 artifact builders、V2 catalog、写作器、strict parser、`ClaimEvidenceValidator`、`ReaderReportValidator`、两张 operation repository、`ReportRecoveryService` 和报告 API。模型网关是假的。四模板各有八章，并各有 `write` 与 `block`。三仓无证据分数夹具的预检是 `bounded`，`decision_path` 是 `bounded_gap`，`method_comparison` 是 `block` 且发送数为 0。校验器给出 `NARRATIVE_CLAIM_ANCHOR_INVALID` 与 `NARRATIVE_SECTION_MISSING`。这不是 reader-ready 快照。
+- GET `/report` 为 404，GET progress 为 200，GET quality 为 409。这三次不创建快照、grant 或中断。显式 `open_wait` 之后，POST recovery 的动作是 `reject`。任务进入 `FAILED`，快照数仍是 0。0 张快照表示 GET 和拒绝没有生成报告。夹具任务 id 是 `desensitized-method-comparison-empty`。
+- 新鲜中文 v2 三仓 live 链、live confirm 和 Markdown 导出都没有运行。没有新的 provider grant。干跑字段保持未知。任务 `5b82785d9da24ee98a3b4ca4176ec6c9` 没有恢复。中断 `f343b9a43db84e1dbf9bfd262f417986` 没有批准。任务 `b56d6c99ad3c4c8b98158758901df50c` 没有纳入。主数据库没有打开。RPT-011、RPT-015、RPT-016、SMOKE-CROSS-LANG 仍是 open。`issues.json` 没有改。S9 的 embedding 部分结果不阻塞这次离线验收，并阻塞“live 文献结论已被接受”的声称。记录见 `docs/maintenance/2026-10-01-report-generation-closure-acceptance.md`。
+- 烟测驱动文件没有改。空白或普通 `--authorize-live` 字符串仍退出码 2。
+- 聚焦测试退出码 0，collected 1，passed 1，failed 0，skipped 0，xfailed 0，xpassed 0，deselected 0，1.48s。`scripts/test_smoke_live_image_framework.py` 退出码 0，collected 22，passed 22，其余计数为 0，0.90s。根 pytest 不收集这个文件。
+- 三态命令带 `--override-ini addopts=`。collected 按 passed + failed + skipped + xfailed + xpassed + deselected 计算。legacy 退出码 0：collected 1899、passed 1896、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，3197.34s。shadow 第一次退出码 1：collected 1899、passed 1895、failed 1、skipped 0、xfailed 0、xpassed 0、deselected 3，2359.63s。失败是 `test_execute_graph_interrupt_and_resume`。同一条单独重跑退出码 0，1 passed，3.00s。v2 退出码 0：collected 1899、passed 1896、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，2333.75s。每态另有 1 条既有 langchain 弃用警告。没有加长 sleep，没有删索引，没有改 live 数据库。
+
 ## 2026-10-01 烟测续跑不重做计划
 
 - 已有 `task_id` 的续跑不重新生成计划，也不再 POST `/api/tasks`、`/plan`、`/approve-plan` 或第一次 execute。任务事件游标是 `task_event_seq`，和烟测日志 `last_seq` 分开。`record_recovery` 只在后续 execute 返回 200 之后。没有 live run。RPT-016 仍是 `open`。
