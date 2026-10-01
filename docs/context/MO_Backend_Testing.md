@@ -75,7 +75,7 @@ Remove-Item Env:MO_RUN_AGENT_LIVE_MODEL_TESTS
 
 报告两个 lane 同样选择精确文件及对应开关；不要一次打开三个开关跑全部测试。离线通过、单次 selection probe 和完整 live chain 必须分开记账；本轮文档维护未运行任何 live lane。
 
-烟测入口 `scripts/smoke_live_image_framework.py` 在没有已有授权时拒绝真实运行，也不发出模型请求。离线判定和会话续记由 `scripts/test_smoke_live_image_framework.py` 覆盖。会话文件只写在调用方给出的目录，默认是 `output/smoke-remediation/<smoke_session_id>/`。根 pytest 的 `testpaths` 不收集 `scripts/`，三态门禁需要单独跑这个文件。`--task-id` 只在已有授权下表示准备恢复哪一个任务；授权检查通过也不会在本入口自动调用模型。
+烟测入口 `scripts/smoke_live_image_framework.py` 在没有已有授权时拒绝真实运行，也不发出模型请求。`--authorize-live` 的普通非空字符串同样拒绝，不会把未知费用自动确认。离线判定和会话续记由 `scripts/test_smoke_live_image_framework.py` 覆盖。结构化 `SmokeAuthorization` 只驱动 `run_smoke_driver`：它经任务 API 创建、生成计划、确认候选、批准计划，批准响应为 200 后才 `POST /execute`，再读取任务、卡片、比较、快照、证据、进度和质量。没有账本 HTTP 路由；会话账本游标仍指向本地 ledger ref。会话文件只写在调用方给出的目录，默认是 `output/smoke-remediation/<smoke_session_id>/`。根 pytest 的 `testpaths` 不收集 `scripts/`，三态门禁需要单独跑这个文件，并另跑 `apps/api/mo_api/tests/integration/test_smoke_driver_api_flow.py`。`--task-id` 只在已有授权下表示准备恢复哪一个任务；CLI 授权检查通过也不会在本入口自动调用模型。这次没有 live run。RPT-016 仍是 open。
 
 T10A 的离线验收使用 `test_reader_report_failure_replay.py`、`test_report_recovery_lifecycle.py` 和 `test_report_v3_workflow.py`，再加三态全量。它不代替 live lane。没有 `MO_RUN_LIVE_MODEL_TESTS` 时不能把离线通过写成真实三仓报告已验收。
 

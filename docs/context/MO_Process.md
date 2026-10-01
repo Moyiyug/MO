@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-01 烟测离线驱动走已批准任务 API
+
+- `run_smoke_driver` 只在结构化 `SmokeAuthorization` 下调用任务 API。授权缺失或 `create` 为假时退出码 2，请求数为 0。CLI 没有 `--authorize-live`，或该参数只是普通字符串，仍然退出码 2，不发模型请求，也不自动确认未知费用。`--evaluate` 和 `--status` 不变。`perform_authorized_action` 对 execute 仍抛 `PermissionError`。
+- 授权同时允许创建和执行时，顺序是 POST `/api/tasks`（目标「机器学习的图像识别框架」，Keras、Detectron2、ml-cvnets），POST plan，GET repo-candidates，候选非空才 POST 这三个 URL，必填澄清后 POST approve-plan。批准不是 200 就不 execute。随后读取任务、卡片、比较、快照、证据、进度和质量。没有账本 HTTP；会话 ledger ref 仍指向本地账本。不读 `runtime/mo.db`。
+- 这些响应映射到 `evaluate_report_success`。`export` 为假时 `review_export_passed` 仍为假。授权类别不含 `report_recovery` 时不 POST 恢复。同一错误不刷新 `last_substantive_at`；新快照 id 会。时间预算用尽退出码 3，留下 `session.json`，并且 `task_seconds_used` 大于 0。日志中部损坏退出码 4，不改写 `session.json`。
+- 离线 FastAPI 客户端里，approve 与 execute 都是 200。比较是 404，质量是 409，一次读取后报告未通过，驱动退出码 3。这不是 live 通过。
+- 没有调用真实模型。没有恢复 2026-09-27 的任务。RPT-016 仍是 `open`。没有改 `issues.json`。
+- 实现前新增测试为红：6 failed，`AttributeError`，没有 `run_smoke_driver`，4.40s。最终聚焦测试退出码 0，6 passed，4.64s，没有失败、跳过、xfailed 或 xpassed。`scripts/test_smoke_live_image_framework.py` 退出码 0，21 passed，0.28s。根 pytest 不收集这个文件。
+- 三态离线门禁各是退出码 0。命令带 `--override-ini addopts=`，所以统计行还在。没有失败、跳过、xfailed 或 xpassed 行。每态 1884 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected，另有 1 条既有 langchain 弃用警告。collected 按 passed + deselected 计为 1887。legacy 1370.50s，shadow 1385.01s，v2 1350.85s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
 ## 2026-10-01 嵌入失败经安装过滤器记录
 
 - 观察器改为 `langchain_core.embeddings.Embeddings` 子类，安装版 `EmbeddingsFilter` 接受该对象。只有观察器看到嵌入调用失败时，诊断码才是 `EMBEDDING_REQUEST_FAILED`。已有来源为 `partial` 并保留来源，不调用 `write_report`；零来源为 `failed`。来源已返回、检索正文为空、且观察器没有失败时是 `partial` / `WEB_RESEARCH_CONTEXT_UNVERIFIED`，不是嵌入失败。
