@@ -104,6 +104,62 @@ def _seed_paper_supplement(task_id: str) -> ReportSectionSeed:
 # ── 基础聚合 ────────────────────────────────────────────────────────────
 
 
+def test_execution_events_drop_writer_noise_and_duplicates() -> None:
+    from mo_api.models.enums import NodeStatus
+    from mo_api.models.events import NodeEvent
+    from mo_api.services.report_seed_service import research_execution_events
+
+    moment = datetime(2026, 9, 29, tzinfo=timezone.utc)
+    events = [
+        NodeEvent(
+            task_id="t",
+            seq=1,
+            node="repo_ingest",
+            status=NodeStatus.COMPLETED,
+            evidence_ids=["e1"],
+            created_at=moment,
+        ),
+        NodeEvent(
+            task_id="t",
+            seq=2,
+            node="repo_ingest",
+            status=NodeStatus.COMPLETED,
+            evidence_ids=["e1"],
+            created_at=moment,
+        ),
+        NodeEvent(
+            task_id="t",
+            seq=3,
+            node="report_writer",
+            status=NodeStatus.RUNNING,
+            created_at=moment,
+        ),
+    ]
+    kept = research_execution_events(events)
+    assert [event.seq for event in kept] == [1]
+
+
+def test_loaded_seed_write_time_does_not_change_research_fingerprint(engine) -> None:
+    """The brief's identity: a one-second seed write is not a new research question."""
+    from datetime import timedelta
+
+    task_id = uuid.uuid4().hex
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        ReportSectionSeedRepository(session).upsert(_seed_report_section(task_id))
+
+    with Session(engine) as session:
+        context = ReportContextService(session).build(task_id)
+
+    before = context.source_fingerprint()
+    changed = context.model_copy(deep=True)
+    seed = changed.report_seeds[0]
+    seed.updated_at = (seed.updated_at or seed.created_at) + timedelta(seconds=1)
+    assert changed.source_fingerprint() == before
+    changed.task.goal = "A genuinely different research question"
+    assert changed.source_fingerprint() != before
+
+
 def test_report_context_includes_report_seeds(engine) -> None:
     task_id = uuid.uuid4().hex
     with Session(engine) as session:

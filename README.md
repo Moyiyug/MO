@@ -34,7 +34,7 @@ Set-Location ../..
 
 Linux/macOS 对应使用 `python3 -m venv apps/api/.venv`、`apps/api/.venv/bin/python` 和 `cp`。这些命令会安装依赖；本文档列出部署步骤，不代表项目运行时可以静默安装依赖。
 
-根 `requirements.txt` 转引 `apps/api/requirements.txt`，后者目前包含测试及 paper-qa/gpt-researcher 依赖，并非最小生产依赖集；多数 Python 依赖未锁版本，不能承诺全新环境完全复现历史环境。前端提交了 `package-lock.json`，协作安装使用 `npm ci`。`external/` 是可选参考源码，不需要克隆上游仓库才能启动 MO。
+根 `requirements.txt` 转引 `apps/api/requirements.txt`，后者目前包含测试及 paper-qa/gpt-researcher 依赖，并非最小生产依赖集；多数 Python 依赖未锁版本，不能承诺全新环境完全复现历史环境。任务事件流使用 FastAPI 依赖的 `scope="function"`，因此 FastAPI 需要 `>=0.121.0`；当前环境已满足，不必为这项修复升级。前端提交了 `package-lock.json`，协作安装使用 `npm ci`。`external/` 是可选参考源码，不需要克隆上游仓库才能启动 MO。
 
 ## 2. 配置：先区分启动、演示与真实调研
 
@@ -151,7 +151,7 @@ npm run lint
 npm run build
 ```
 
-`npm test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。不要用旧测试总数代替本次运行结果。
+`npm test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。没有已有授权，或 `--authorize-live` 只是普通非空字符串时，它拒绝真实运行，也不发请求。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
 
 协作前读 [AGENTS.md](AGENTS.md) 和 [docs 索引](docs/README.md)。改配置同步示例与上下文，改 API 同步前端 types/调用；小切片提交，不删除他人的改动。测试冗余的具体候选见[2026-09-21 审计](docs/maintenance/2026-09-21-test-suite-audit.md)，本轮未删除测试。
 

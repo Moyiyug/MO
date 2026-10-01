@@ -19,6 +19,7 @@
 | [操作指南](MO_操作指南.md) | 使用流程与排障，配置表仅链接回 README/env |
 | [发布运维](operations/MO_RELEASE_REMEDIATION_RUNBOOK.md) | 受控发布、备份、恢复、真实验收与签字 |
 | [测试审计](maintenance/2026-09-21-test-suite-audit.md) | 冗余清单、保留理由、落地对照与验证范围 |
+| [2026-09-24 真实任务页面卡死](maintenance/2026-09-24-live-task-ingest-ui-hang.md) | 大型仓库全量索引时 API 不再响应、前端无法操作的只读调查 |
 
 ## 历史资料的使用边界
 

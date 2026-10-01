@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
@@ -26,6 +28,7 @@ from ..models.execution_control import InterruptKind, InterruptStatus
 from ..models.report_recovery import ExecuteStartRequest
 from ..storage.tables import ExecutionBoundaryTable
 from .execution_start_intent import StartIntentConflict, claimed_start_intent, record_start_intent
+from .report_recovery_service import RecoveryWindowHalt
 from ..models.events import NodeEvent
 from ..models.task import TaskPermissions
 from ..services.evidence_service import EvidenceService
@@ -51,6 +54,12 @@ from ..workflows.execute_context import (
 from ..workflows.execute_graph import ensure_execute_graph
 from ..workflows.state import MOState
 from .event_bus import EventBus, get_event_bus
+
+
+def _safe_interrupt_text(value: object, fallback: str) -> str:
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:300]
+    return fallback
 
 
 def _interrupt_payload(snapshot: Any) -> dict[str, Any]:
@@ -102,6 +111,27 @@ class ExecutionConflictError(Exception):
     """执行状态冲突（如无等待审批的节点）。"""
 
 
+def inspect_checkpoint_copy(path: str) -> str:
+    """Read a checkpoint file. A damaged copy is not an automatic resume."""
+    uri = path.replace("\\", "/")
+    try:
+        connection = sqlite3.connect(f"file:{uri}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return "unrecoverable"
+    try:
+        try:
+            row = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoints'"
+            ).fetchone()
+        except sqlite3.DatabaseError:
+            return "unrecoverable"
+    finally:
+        connection.close()
+    if row is None:
+        return "unrecoverable"
+    return "readable"
+
+
 class ExecutionService:
     _LEASE_TTL_SECONDS = 60
     _LEASE_HEARTBEAT_SECONDS = 20
@@ -119,6 +149,8 @@ class ExecutionService:
         self._start_lock = asyncio.Lock()
         self._resumed_report_boundaries: list[str] = []
         self._last_report_resume: dict[str, object] | None = None
+        self.recovery_fail_window: str | None = None
+        self._unrecoverable_checkpoints: list[str] = []
 
     async def start(
         self,
@@ -132,18 +164,32 @@ class ExecutionService:
                 if task is None:
                     raise TaskNotFoundError(task_id)
                 pending = PendingInterruptRepository(session).get_active(task_id)
-                self._require_start_intent(session, task_id, pending, start_request)
+                budget_id = self._require_start_intent(
+                    session, task_id, pending, start_request
+                )
+                if (
+                    task.status is not TaskStatus.EXECUTING
+                    and task.status is not TaskStatus.PLAN_APPROVED
+                ):
+                    raise InvalidTransitionError(
+                        f"cannot execute from status {task.status.value}"
+                    )
+                if budget_id is not None:
+                    from .report_budget import activate_grant_in_session
+
+                    activate_grant_in_session(
+                        session, budget_id, datetime.now(timezone.utc)
+                    )
                 if task.status is TaskStatus.EXECUTING:
+                    session.commit()
                     status = task.status
                 else:
-                    if task.status is not TaskStatus.PLAN_APPROVED:
-                        raise InvalidTransitionError(
-                            f"cannot execute from status {task.status.value}"
-                        )
                     ensure_transition(TaskStatus.PLAN_APPROVED, TaskStatus.EXECUTING)
                     updated = task_repo.update_status(task_id, TaskStatus.EXECUTING)
                     assert updated is not None
                     status = updated.status
+            if self.recovery_fail_window == "after_execute_intent":
+                raise RecoveryWindowHalt("after_execute_intent")
             if pending is None:
                 self._schedule_run(task_id)
             elif (
@@ -158,9 +204,16 @@ class ExecutionService:
                 await self.resume_after_replan(task_id)
             return status
 
-    def _require_start_intent(self, session, task_id: str, pending, start_request) -> None:
+    def _require_start_intent(self, session, task_id: str, pending, start_request) -> str | None:
         from ..services.report_context import source_fingerprint
         from ..storage.repositories import PlanRepository
+        from .report_budget import (
+            INITIAL_MAX_LOGICAL_CALLS,
+            INITIAL_MAX_TRANSPORT_ATTEMPTS,
+            INITIAL_MAX_WALL_SECONDS,
+            grant_id_for_interrupt,
+            persist_grant_in_session,
+        )
 
         if pending is not None and pending.kind in {
             InterruptKind.REPLAN,
@@ -183,6 +236,23 @@ class ExecutionService:
                 or boundary.input_fingerprint != start_request.expected_input_fingerprint
             ):
                 raise ExecutionConflictError("execute fingerprint does not match the approval")
+            budget_id = None
+            if pending.kind is InterruptKind.REPORT_RECOVERY:
+                budget_id = grant_id_for_interrupt(session, pending.id)
+            else:
+                budget_id = persist_grant_in_session(
+                    session,
+                    task_id=task_id,
+                    plan_version=boundary.plan_version,
+                    research_fingerprint=boundary.input_fingerprint,
+                    interrupt_id=pending.id,
+                    source_request_id=f"{pending.id}:replan",
+                    mode="replan",
+                    max_logical_calls=INITIAL_MAX_LOGICAL_CALLS,
+                    max_transport_attempts=INITIAL_MAX_TRANSPORT_ATTEMPTS,
+                    max_wall_seconds=INITIAL_MAX_WALL_SECONDS,
+                    acknowledge_unknown=False,
+                )
             try:
                 record_start_intent(
                     session,
@@ -191,12 +261,13 @@ class ExecutionService:
                     interrupt_id=pending.id,
                     input_fingerprint=boundary.input_fingerprint,
                     idempotency_key=start_request.idempotency_key,
+                    approved_budget_id=budget_id,
                 )
             except StartIntentConflict as exc:
                 raise ExecutionConflictError(str(exc)) from exc
-            return
+            return budget_id
         if pending is not None:
-            return
+            return None
         plan_row = PlanRepository(session).get_latest_row(task_id)
         version = int(plan_row.version) if plan_row is not None else 1
         fingerprint = source_fingerprint({"task_id": task_id, "plan_version": version})
@@ -204,6 +275,19 @@ class ExecutionService:
             start_request.idempotency_key
             if start_request is not None and start_request.idempotency_key
             else f"{task_id}:initial:{version}"
+        )
+        budget_id = persist_grant_in_session(
+            session,
+            task_id=task_id,
+            plan_version=version,
+            research_fingerprint=fingerprint,
+            interrupt_id=None,
+            source_request_id=f"{task_id}:initial-plan:{version}",
+            mode="initial",
+            max_logical_calls=INITIAL_MAX_LOGICAL_CALLS,
+            max_transport_attempts=INITIAL_MAX_TRANSPORT_ATTEMPTS,
+            max_wall_seconds=INITIAL_MAX_WALL_SECONDS,
+            acknowledge_unknown=False,
         )
         try:
             record_start_intent(
@@ -213,9 +297,27 @@ class ExecutionService:
                 interrupt_id=None,
                 input_fingerprint=fingerprint,
                 idempotency_key=key,
+                approved_budget_id=budget_id,
             )
         except StartIntentConflict as exc:
             raise ExecutionConflictError(str(exc)) from exc
+        return budget_id
+
+    @asynccontextmanager
+    async def _registered_context(self, task_id: str):
+        """One register/clear lifecycle for execute, resume, and recovery."""
+        if self.recovery_fail_window == "before_context":
+            raise RecoveryWindowHalt("before_context")
+        session = Session(get_engine())
+        try:
+            context = self._build_execute_context(task_id, session)
+            if self.recovery_fail_window:
+                context.report_fail_window = self.recovery_fail_window
+            register_context(task_id, context)
+            yield session
+        finally:
+            clear_context(task_id)
+            session.close()
 
     def _schedule_report_recovery(self, task_id: str, start_request) -> None:
         resume_value = {
@@ -225,10 +327,19 @@ class ExecutionService:
         }
         self._last_report_resume = resume_value
         self._resumed_report_boundaries.append(task_id)
+        self._background_tasks[task_id] = asyncio.create_task(
+            self._resume_report_boundary(task_id, resume_value)
+        )
 
-        async def _run() -> None:
+    async def _resume_report_boundary(self, task_id: str, resume_value: dict[str, object]) -> None:
+        try:
             graph = await ensure_execute_graph()
-            snapshot = await graph.aget_state(self._graph_config(task_id))
+            config = self._graph_config(task_id)
+            try:
+                snapshot = await graph.aget_state(config)
+            except Exception:
+                self._unrecoverable_checkpoints.append(task_id)
+                return
             if not getattr(snapshot, "values", None):
                 raise ExecutionConflictError(
                     f"task {task_id} has no durable execution checkpoint"
@@ -238,15 +349,20 @@ class ExecutionService:
                 raise ExecutionConflictError(
                     f"task {task_id} report recovery is not at the report boundary"
                 )
-            await self._stream_graph(
-                task_id,
-                graph,
-                Command(resume=resume_value),
-                self._graph_config(task_id),
-            )
-
-        scheduled_run = asyncio.create_task(_run())
-        self._background_tasks[task_id] = scheduled_run
+            async with self._registered_context(task_id):
+                await self._stream_graph(
+                    task_id,
+                    graph,
+                    Command(resume=resume_value),
+                    config,
+                )
+        except RecoveryWindowHalt:
+            raise
+        except ExecutionConflictError:
+            raise
+        except Exception as exc:
+            logger.exception("report recovery failed for task %s", task_id)
+            await self._fail_task(task_id, "report_writer", str(exc)[:500])
 
     async def approve_step(
         self, task_id: str, step_id: str, approved: bool
@@ -421,6 +537,7 @@ class ExecutionService:
                     return False
 
     async def reconcile_startup(self) -> list[str]:
+        await self._repair_report_operation_projections()
         with Session(get_engine()) as session:
             tasks = TaskRepository(session).list_by_statuses(
                 {
@@ -437,6 +554,7 @@ class ExecutionService:
             resume_steps: list[str] = []
             resume_recoveries: list[tuple[str, ExecuteStartRequest]] = []
             waiting_interrupts: list[str] = []
+            closed_reports: list[str] = []
             for task in tasks:
                 pending = pending_repo.get_active(task.task_id)
 
@@ -489,6 +607,9 @@ class ExecutionService:
                     }:
                         waiting_interrupts.append(task.task_id)
                     continue
+                if self._report_attempt_closed(session, task.task_id):
+                    closed_reports.append(task.task_id)
+                    continue
                 recoverable.append(task.task_id)
 
             runnable = set(
@@ -499,7 +620,7 @@ class ExecutionService:
             )
             blocked: set[str] = set()
             now = datetime.now(timezone.utc)
-            for task_id in runnable:
+            for task_id in list(runnable) + closed_reports:
                 lease = lease_repo.get(task_id)
                 if (
                     lease is not None
@@ -510,6 +631,10 @@ class ExecutionService:
                     blocked.add(task_id)
 
         scheduled: list[str] = []
+        for task_id in closed_reports:
+            if task_id in blocked:
+                continue
+            self._park_closed_report(task_id)
         for task_id in waiting_interrupts:
             await self._repair_waiting_interrupt(task_id)
         for task_id in resume_replans:
@@ -533,6 +658,59 @@ class ExecutionService:
             if self._schedule_run(task_id):
                 scheduled.append(task_id)
         return scheduled
+
+    def _report_attempt_closed(self, session: Session, task_id: str) -> bool:
+        from .report_operation_close import report_attempt_closed
+
+        return report_attempt_closed(session, task_id)
+
+    def _park_closed_report(self, task_id: str) -> None:
+        """Leave a finished report attempt waiting. Another execute needs approval."""
+        with Session(get_engine()) as session:
+            task_repo = TaskRepository(session)
+            task = task_repo.get(task_id)
+            if task is None or task.status is not TaskStatus.EXECUTING:
+                return
+            ensure_transition(TaskStatus.EXECUTING, TaskStatus.REPLANNING)
+            task_repo.update_status(task_id, TaskStatus.REPLANNING)
+            ensure_transition(TaskStatus.REPLANNING, TaskStatus.WAITING_USER_APPROVAL)
+            task_repo.update_status(task_id, TaskStatus.WAITING_USER_APPROVAL)
+
+    async def _repair_report_operation_projections(self) -> None:
+        """Repair running projections that already have durable evidence.
+
+        A live lease owned by someone else is left alone, including its events.
+        """
+        from .report_operation_close import reconcile_report_operation_projections
+
+        now = datetime.now(timezone.utc)
+        publish: list[str] = []
+        with Session(get_engine()) as session:
+            tasks = TaskRepository(session).list_by_statuses(
+                {
+                    TaskStatus.EXECUTING,
+                    TaskStatus.PLAN_APPROVED,
+                    TaskStatus.WAITING_USER_APPROVAL,
+                }
+            )
+            lease_repo = ExecutionLeaseRepository(session)
+            for task in tasks:
+                lease = lease_repo.get(task.task_id)
+                if (
+                    lease is not None
+                    and lease.owner_id != self._owner_id
+                    and lease.expires_at > now
+                ):
+                    continue
+                if reconcile_report_operation_projections(
+                    session,
+                    task_id=task.task_id,
+                    now=now,
+                ):
+                    session.commit()
+                publish.append(task.task_id)
+        for task_id in publish:
+            await self._publish_durable_report_writer(task_id)
 
     def _defer_reconciliation(
         self,
@@ -613,16 +791,80 @@ class ExecutionService:
         ):
             return False
 
-        graph = await ensure_execute_graph()
-        snapshot = await graph.aget_state(self._graph_config(task_id))
-        needs_resume_command = pending.node in tuple(snapshot.next or ())
-        if not needs_resume_command:
+        decision = await self._match_checkpoint_approval(task_id)
+        if decision == "resume":
+            return self._schedule_run(task_id, resume=True)
+        if decision == "continue":
+            return self._schedule_run(task_id, resume=False)
+        return False
+
+    async def _match_checkpoint_approval(self, task_id: str) -> str:
+        """Compare the stored approval with the checkpoint before any resume command.
+
+        The database session is closed before the checkpoint read. Returns
+        ``resume``, ``continue``, ``wait``, or ``stop``.
+        """
+        with Session(get_engine()) as session:
+            pending = PendingInterruptRepository(session).get_active(task_id)
+        if (
+            pending is None
+            or pending.kind is not InterruptKind.STEP_APPROVAL
+            or pending.status is not InterruptStatus.RESUME_PENDING
+        ):
+            return "stop"
+        try:
+            graph = await ensure_execute_graph()
+            snapshot = await graph.aget_state(self._graph_config(task_id))
+        except Exception:
+            await self._publish_manual_interrupt_review(task_id, pending.node)
+            return "stop"
+        status, identity = self._classify_step_interrupt(
+            task_id, pending.node, snapshot
+        )
+        if status == "unknown":
+            await self._publish_manual_interrupt_review(task_id, pending.node)
+            return "stop"
+        if status == "known" and identity != pending.idempotency_key:
+            fields = _whitelist_interrupt(snapshot, pending.node)
+            kind = interrupt_kind_from_payload(_interrupt_payload(snapshot))
+            with Session(get_engine()) as session:
+                PendingInterruptRepository(session).handoff_resumed(
+                    old_id=pending.id,
+                    task_id=task_id,
+                    node=pending.node,
+                    kind=kind,
+                    reason=fields["reason"],
+                    required_action=fields["required_action"],
+                    risk=fields["risk"],
+                    idempotency_key=identity or "",
+                )
+            await self._publish_node(
+                task_id,
+                pending.node,
+                NodeStatus.WAITING_USER,
+                input_summary=fields["reason"],
+                next_action=fields["required_action"],
+                logs=["checkpoint interrupt replaced the previous approval"],
+            )
+            return "wait"
+        if pending.node not in tuple(getattr(snapshot, "next", None) or ()):
             with Session(get_engine()) as session:
                 PendingInterruptRepository(session).resolve(
                     task_id,
                     pending.idempotency_key,
                 )
-        return self._schedule_run(task_id, resume=needs_resume_command)
+            return "continue"
+        return "resume"
+
+    async def _publish_manual_interrupt_review(self, task_id: str, node: str) -> None:
+        await self._publish_node(
+            task_id,
+            node,
+            NodeStatus.WAITING_USER,
+            input_summary="审批身份无法确认",
+            next_action="请人工核对此任务的审批后再继续",
+            logs=["automatic resume stopped because the interrupt identity is unknown"],
+        )
 
     async def pause_for_replan(
         self,
@@ -869,33 +1111,64 @@ class ExecutionService:
         configurable = config.get("configurable") or {}
         return str(configurable.get("checkpoint_id") or "current")
 
+    def _classify_step_interrupt(
+        self,
+        task_id: str,
+        node: str,
+        snapshot: Any,
+    ) -> tuple[str, str | None]:
+        values: list[Any] = []
+        for paused in getattr(snapshot, "tasks", None) or ():
+            for item in getattr(paused, "interrupts", None) or ():
+                values.append(getattr(item, "value", None))
+        if not values:
+            return "absent", None
+        if not any(isinstance(value, dict) for value in values):
+            return "unknown", None
+        payload = _interrupt_payload(snapshot)
+        kind = interrupt_kind_from_payload(payload)
+        identity = f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:{kind.value}"
+        repo_url = payload.get("repo")
+        if isinstance(repo_url, str) and repo_url:
+            identity = f"{identity}:{repo_url}"
+        return "known", identity
+
+    def _step_interrupt_identity(
+        self,
+        task_id: str,
+        node: str,
+        snapshot: Any,
+    ) -> str | None:
+        status, identity = self._classify_step_interrupt(task_id, node, snapshot)
+        if status == "known":
+            return identity
+        return None
+
     def _persist_step_interrupt(
         self,
         task_id: str,
         node: str,
         snapshot: Any,
     ) -> None:
-        idempotency_key = (
-            f"{task_id}:{node}:{self._checkpoint_id(snapshot)}:step-approval"
-        )
-        named_repo = ""
-        for paused in getattr(snapshot, "tasks", None) or ():
-            for item in getattr(paused, "interrupts", None) or ():
-                value = getattr(item, "value", None)
-                if isinstance(value, dict) and isinstance(value.get("repo"), str):
-                    named_repo = value["repo"]
-                    break
-            if named_repo:
-                break
-        if named_repo:
-            idempotency_key = f"{idempotency_key}:{named_repo}"
+        identity = self._step_interrupt_identity(task_id, node, snapshot)
+        if identity is None:
+            raise ExecutionConflictError(
+                f"task {task_id} checkpoint has no interrupt identity"
+            )
+        payload = _interrupt_payload(snapshot)
+        payload_id = payload.get("interrupt_id")
         fields = _whitelist_interrupt(snapshot, node)
-        kind = interrupt_kind_from_payload(_interrupt_payload(snapshot))
-        idempotency_key = idempotency_key.replace("step-approval", kind.value)
+        kind = interrupt_kind_from_payload(payload)
         with Session(get_engine()) as session:
             repo = PendingInterruptRepository(session)
             active = repo.get_active(task_id)
-            if active is None:
+            if (
+                isinstance(payload_id, str)
+                and active is not None
+                and active.id == payload_id
+            ):
+                pending = active
+            elif active is None:
                 pending = repo.request(
                     task_id=task_id,
                     node=node,
@@ -903,10 +1176,22 @@ class ExecutionService:
                     reason=fields["reason"],
                     required_action=fields["required_action"],
                     risk=fields["risk"],
-                    idempotency_key=idempotency_key,
+                    idempotency_key=identity,
+                    status=InterruptStatus.WAITING_USER,
                 )
-            elif active.kind is kind and active.node == node:
+            elif active.idempotency_key == identity:
                 pending = active
+            elif active.status is InterruptStatus.RESUME_PENDING:
+                pending = repo.handoff_resumed(
+                    old_id=active.id,
+                    task_id=task_id,
+                    node=node,
+                    kind=kind,
+                    reason=fields["reason"],
+                    required_action=fields["required_action"],
+                    risk=fields["risk"],
+                    idempotency_key=identity,
+                )
             else:
                 raise PendingInterruptConflict(
                     f"task {task_id} already has a different active interrupt"
@@ -991,6 +1276,57 @@ class ExecutionService:
             ):
                 repository.resolve(task_id, pending.idempotency_key)
 
+    async def _report_writer_outcome(self, task_id: str):
+        from .report_operation_close import report_writer_durable_outcome
+
+        with Session(get_engine()) as session:
+            return report_writer_durable_outcome(session, task_id)
+
+    @staticmethod
+    def _report_writer_event_matches(event: NodeEvent, outcome: Any) -> bool:
+        if event.status.value != outcome.status:
+            return False
+        if outcome.status == "waiting_user":
+            return (
+                bool(event.input_summary)
+                and bool(event.next_action)
+                and event.input_summary == outcome.input_summary
+                and event.next_action == outcome.next_action
+            )
+        if outcome.status == "completed":
+            return bool(event.output_summary) and event.output_summary == outcome.output_summary
+        return False
+
+    async def _publish_durable_report_writer(self, task_id: str) -> bool:
+        """Publish report_writer from the durable result. An empty update is not enough."""
+        outcome = await self._report_writer_outcome(task_id)
+        if outcome is None or outcome.status == "in_progress":
+            return False
+        with Session(get_engine()) as session:
+            events = EventRepository(session).list_since(task_id, 0)
+        last = None
+        for event in events:
+            if event.node == "report_writer":
+                last = event
+        if last is not None and self._report_writer_event_matches(last, outcome):
+            return True
+        if outcome.status == "completed":
+            await self._publish_node(
+                task_id,
+                "report_writer",
+                NodeStatus.COMPLETED,
+                output_summary=outcome.output_summary,
+            )
+            return True
+        await self._publish_node(
+            task_id,
+            "report_writer",
+            NodeStatus.WAITING_USER,
+            input_summary=outcome.input_summary,
+            next_action=outcome.next_action,
+        )
+        return True
+
     async def _complete_task(self, task_id: str) -> None:
         self._resolve_finished_control_interrupt(task_id)
         with Session(get_engine()) as session:
@@ -1061,17 +1397,38 @@ class ExecutionService:
                     if snapshot.next:
                         node = snapshot.next[0]
                         self._persist_step_interrupt(task_id, node, snapshot)
-                        await self._publish_node(
-                            task_id,
-                            node,
-                            NodeStatus.WAITING_USER,
-                            input_summary="等待用户审批",
-                            next_action="请审批以继续执行",
-                        )
+                        if node == "report_writer":
+                            published = await self._publish_durable_report_writer(task_id)
+                            if not published:
+                                payload = _interrupt_payload(snapshot)
+                                await self._publish_node(
+                                    task_id,
+                                    node,
+                                    NodeStatus.WAITING_USER,
+                                    input_summary=_safe_interrupt_text(
+                                        payload.get("reason"),
+                                        "等待用户审批",
+                                    ),
+                                    next_action=_safe_interrupt_text(
+                                        payload.get("required_action"),
+                                        "请审批以继续执行",
+                                    ),
+                                )
+                        else:
+                            await self._publish_node(
+                                task_id,
+                                node,
+                                NodeStatus.WAITING_USER,
+                                input_summary="等待用户审批",
+                                next_action="请审批以继续执行",
+                            )
                     return
 
                 for node_name, node_update in chunk.items():
                     self._resolve_resumed_step(task_id, node_name)
+                    if node_name == "report_writer":
+                        await self._publish_durable_report_writer(task_id)
+                        continue
                     # 提取输出摘要与证据 ID 用于 COMPLETED 事件
                     output_summary = None
                     evidence_ids: list[str] = []
@@ -1107,22 +1464,50 @@ class ExecutionService:
                             input_summary="准备执行",
                         )
 
-            # 图正常结束
+            # 图正常结束。report_writer 只认已提交的快照和恢复中断。
+            outcome = await self._report_writer_outcome(task_id)
+            if outcome is not None and outcome.status == "waiting_user":
+                await self._publish_durable_report_writer(task_id)
+                return
+            if outcome is not None and outcome.status == "in_progress":
+                return
+            if outcome is not None and outcome.status == "completed":
+                await self._publish_durable_report_writer(task_id)
             await self._complete_task(task_id)
 
+        except RecoveryWindowHalt:
+            raise
         except GraphInterrupt:
             # ainvoke 模式下的中断（兼容旧调用路径）
             snapshot = await graph.aget_state(config)
             if snapshot.next:
                 node = snapshot.next[0]
                 self._persist_step_interrupt(task_id, node, snapshot)
-                await self._publish_node(
-                    task_id,
-                    node,
-                    NodeStatus.WAITING_USER,
-                    input_summary="等待用户审批",
-                    next_action="请审批以继续执行",
-                )
+                if node == "report_writer":
+                    published = await self._publish_durable_report_writer(task_id)
+                    if not published:
+                        payload = _interrupt_payload(snapshot)
+                        await self._publish_node(
+                            task_id,
+                            node,
+                            NodeStatus.WAITING_USER,
+                            input_summary=_safe_interrupt_text(
+                                payload.get("reason"),
+                                "等待用户审批",
+                            ),
+                            next_action=_safe_interrupt_text(
+                                payload.get("required_action"),
+                                "请审批以继续执行",
+                            ),
+                        )
+                else:
+                    await self._publish_node(
+                        task_id,
+                        node,
+                        NodeStatus.WAITING_USER,
+                        input_summary="等待用户审批",
+                        next_action="请审批以继续执行",
+                    )
 
         except Exception as exc:
             # 兜底：节点异常 → 统一通过 _fail_task 发布 FAILED（F-010: 不重复发布）
@@ -1130,49 +1515,54 @@ class ExecutionService:
             failed_node = (
                 snapshot.next[0] if snapshot.next else "unknown"
             )
+            if failed_node == "report_writer":
+                outcome = await self._report_writer_outcome(task_id)
+                if outcome is not None and outcome.status != "completed":
+                    if outcome.status == "waiting_user":
+                        await self._publish_durable_report_writer(task_id)
+                    return
             await self._fail_task(task_id, failed_node, str(exc)[:500])
 
     async def _run(self, task_id: str) -> None:
         try:
             graph = await ensure_execute_graph()
             config = self._graph_config(task_id)
-            with Session(get_engine()) as session:
-                register_context(
-                    task_id,
-                    self._build_execute_context(task_id, session),
-                )
+            try:
                 snapshot = await graph.aget_state(config)
+            except Exception:
+                self._unrecoverable_checkpoints.append(task_id)
+                return
+            async with self._registered_context(task_id) as session:
                 if not snapshot.values:
                     state = self._build_initial_state(session, task_id)
                 else:
                     state = None
                 await self._stream_graph(task_id, graph, state, config)
+        except RecoveryWindowHalt:
+            raise
         except Exception as exc:
             logger.exception("_run failed for task %s", task_id)
             await self._fail_task(task_id, "execute_graph", str(exc)[:500])
-        finally:
-            clear_context(task_id)
 
     async def _resume(self, task_id: str) -> None:
+        decision = await self._match_checkpoint_approval(task_id)
+        if decision != "resume":
+            return
         try:
             graph = await ensure_execute_graph()
             config = self._graph_config(task_id)
-            with Session(get_engine()) as session:
-                register_context(
-                    task_id,
-                    self._build_execute_context(task_id, session),
-                )
+            async with self._registered_context(task_id):
                 await self._stream_graph(
                     task_id,
                     graph,
                     Command(resume={"approved": True}),
                     config,
                 )
+        except RecoveryWindowHalt:
+            raise
         except Exception as exc:
             logger.exception("_resume failed for task %s", task_id)
             await self._fail_task(task_id, "execute_graph", str(exc)[:500])
-        finally:
-            clear_context(task_id)
 
 
 @lru_cache

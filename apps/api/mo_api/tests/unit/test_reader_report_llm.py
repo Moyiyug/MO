@@ -635,6 +635,32 @@ async def test_section_batch_and_pipeline_preserve_safe_schema_diagnostics(
 
 
 @pytest.mark.asyncio
+async def test_section_batch_keeps_the_duplicate_key_failure(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    gateway = AsyncFakeGateway(lambda *_: '{"title":"a","title":"b"}')
+    packet = packets["method_comparison"]
+    batch = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"method_comparison": packet})
+    failure = batch.failures["method_comparison"]
+    assert failure.code == "MODEL_OUTPUT_CONTRACT_INVALID"
+    assert failure.request_state == "response_recorded"
+    assert "DUPLICATE_JSON_KEY" in failure.issue_codes
+    assert failure.local_repair_used is True
+
+    stages = DefaultReaderReportStages(gateway)
+    with pytest.raises(ReaderReportStageError) as captured:
+        await stages.write_section(outline, packet)
+    assert captured.value.failure is not None
+    assert captured.value.failure.issue_codes == failure.issue_codes
+    assert captured.value.request_state == "response_recorded"
+
+
+@pytest.mark.asyncio
 async def test_section_writer_retries_one_output_limit_with_compact_contract(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
@@ -738,6 +764,41 @@ async def test_section_writer_stops_after_one_empty_response_retry(
 
     assert result.failure_kinds["conclusion"] is ModelCallFailureKind.EMPTY_RESPONSE
     assert len(gateway.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_empty_length_and_schema_share_one_local_repair(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    """One section issue gets the initial call plus one repair, not three."""
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            raise ModelCallError(
+                "sanitized empty response",
+                kind=ModelCallFailureKind.EMPTY_RESPONSE,
+            )
+        if index == 1:
+            raise ModelCallError(
+                "sanitized output limit",
+                kind=ModelCallFailureKind.OUTPUT_LIMIT,
+            )
+        if index == 2:
+            return "{}"
+        return _draft("conclusion").model_dump_json()
+
+    gateway = AsyncFakeGateway(respond)
+    result = await ReaderReportSectionWriter(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert len(gateway.calls) == 2
+    failure = result.failures["conclusion"]
+    assert failure.local_repair_used is True
+    assert failure.request_state != "unknown"
 
 
 @pytest.mark.asyncio
@@ -1198,7 +1259,7 @@ async def test_section_anchor_repair_cannot_replace_an_existing_location(
 
 
 @pytest.mark.asyncio
-async def test_empty_anchor_repair_triggers_one_bounded_section_rewrite(
+async def test_empty_anchor_repair_does_not_send_a_second_rewrite(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
     packets: dict[str, SectionEvidencePacket],
@@ -1220,13 +1281,102 @@ async def test_empty_anchor_repair_triggers_one_bounded_section_rewrite(
         prompt_loader=prompt_loader,
     ).write_all(outline, {"conclusion": packets["conclusion"]})
 
-    assert list(result.completed) == ["conclusion"]
-    assert len(gateway.calls) == 3
-    rewrite_system = gateway.calls[2]["messages"][0]["content"]
-    rewrite_payload = gateway.calls[2]["messages"][1]["content"]
-    assert "reader-report section author" in rewrite_system.casefold()
-    assert "anchor_repair_unavailable" in rewrite_payload
-    assert invalid.title in rewrite_payload
+    assert "conclusion" in result.failed
+    assert len(gateway.calls) == 2
+    failure = result.failures["conclusion"]
+    assert failure.local_repair_used is True
+    assert all(
+        "anchor_repair_unavailable" not in call["messages"][1]["content"]
+        for call in gateway.calls
+    )
+    assert "frozen" in gateway.calls[1]["messages"][0]["content"].casefold()
+    assert invalid.title in gateway.calls[1]["messages"][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_anchor_repair_empty_body_uses_one_local_repair(
+    engine,
+    monkeypatch,
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+) -> None:
+    """One anchor repair does not spend three empty-body transports."""
+    from datetime import datetime, timezone
+
+    from mo_api.adapters.model_gateway.gateway import ModelGateway
+    from mo_api.services.report_budget import (
+        activate_grant,
+        operation_transport_scope,
+        persist_grant,
+    )
+    from mo_api.tests.unit.test_model_gateway import _guard_gateway, _guard_response
+
+    invalid = _draft("conclusion").model_copy(deep=True)
+    invalid.claim_anchors.pop()
+    provider_calls: list[str] = []
+
+    async def respond(**_kwargs):
+        if not provider_calls:
+            provider_calls.append("section")
+            return _guard_response(invalid.model_dump_json())
+        if "connection" not in provider_calls:
+            provider_calls.append("connection")
+            raise ConnectionError("offline")
+        provider_calls.append("empty")
+        return _guard_response("")
+
+    async def _no_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "mo_api.adapters.model_gateway.gateway.asyncio.sleep",
+        _no_sleep,
+    )
+    gateway = _guard_gateway(monkeypatch, respond)
+    gateway.max_retries = 1
+    assert isinstance(gateway, ModelGateway)
+    now = datetime.now(timezone.utc)
+    grant_id = persist_grant(
+        engine,
+        task_id="anchor-empty",
+        plan_version=1,
+        research_fingerprint="manifest-anchor",
+        interrupt_id=None,
+        source_request_id="anchor-empty-approval",
+        mode="recovery",
+        max_logical_calls=8,
+        max_transport_attempts=16,
+        max_wall_seconds=120,
+        acknowledge_unknown=False,
+    )
+    activate_grant(engine, grant_id, now)
+    with operation_transport_scope(engine, "anchor-empty", grant_id=grant_id):
+        result = await ReaderReportSectionWriter(
+            gateway=gateway,
+            prompt_loader=prompt_loader,
+        ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    local_repairs_for_one_issue = provider_calls.count("empty")
+    assert provider_calls[0] == "section"
+    assert provider_calls.count("connection") == 1
+    assert local_repairs_for_one_issue <= 1
+    assert local_repairs_for_one_issue == 1
+    assert "conclusion" in result.failed
+    assert result.failure_kinds["conclusion"] is ModelCallFailureKind.EMPTY_RESPONSE
+    with engine.connect() as connection:
+        repair_rows = connection.exec_driver_sql(
+            """
+            SELECT request_state, repair_strategy
+            FROM report_transport_ledger
+            WHERE grant_id = ? AND repair_strategy IS NOT NULL
+                AND request_state != 'not_sent'
+            """,
+            (grant_id,),
+        ).all()
+    assert len(repair_rows) > local_repairs_for_one_issue
+    assert any(str(row[0]) == "unknown" for row in repair_rows)
+    assert any(str(row[0]) == "response_recorded" for row in repair_rows)
 
 
 @pytest.fixture
@@ -2367,6 +2517,161 @@ async def test_all_clients_sanitize_ordinary_profile_lookup_exceptions(
     assert "secret" not in lowered
     assert "api_key_env" not in lowered
     assert gateway.calls == []
+
+
+def _sent_prompt_text(call: dict[str, Any]) -> str:
+    return "\n".join(message["content"] for message in call["messages"])
+
+
+@pytest.mark.asyncio
+async def test_grounding_batches_and_outline_repair_hash_each_sent_text(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+) -> None:
+    """The stage hash input is the prompt string that was sent, per batch and code."""
+    from mo_api.services.reader_report_prompts import (
+        build_outline_repair_messages,
+        build_review_messages,
+        sent_prompt_text,
+    )
+
+    drafts = [_draft(key).model_dump(mode="json") for key in CANONICAL_SECTION_KEYS]
+    payload = {"review_stage": "pre_edit", "drafts": drafts}
+
+    def respond_grounding(_profile, messages, _call_index):
+        user_content = messages[-1]["content"]
+        payload_text = user_content.split("<untrusted_source_data>\n", 1)[1].split(
+            "\n</untrusted_source_data>", 1
+        )[0]
+        binding_count = sum(
+            len(draft.get("claim_anchors") or [])
+            for draft in json.loads(payload_text)["review_payload"]["drafts"]
+        )
+        return json.dumps(
+            {
+                "review_kind": "grounding",
+                "review_stage": "pre_edit",
+                "status": "pass",
+                "summary": "Bounded batch grounded.",
+                "issues": [],
+                "resolved_issue_fingerprints": [],
+                "binding_judgments": [
+                    {"status": "supported", "rationale": "Supported."}
+                    for _ in range(binding_count)
+                ],
+            }
+        )
+
+    gateway = AsyncFakeGateway(respond_grounding)
+    await ReaderReportGroundingReviewer(
+        gateway=gateway,
+        prompt_loader=prompt_loader,
+    ).review(payload)
+    sent = [_sent_prompt_text(call) for call in gateway.calls]
+    hashed = [
+        sent_prompt_text(build_review_messages("grounding", batch))
+        for batch in ReaderReportGroundingReviewer.send_payloads(payload)
+    ]
+    assert len(sent) == 2
+    assert len({*sent}) == 2
+    assert sent == hashed
+    full_grounding = sent_prompt_text(build_review_messages("grounding", payload))
+    assert full_grounding not in sent
+
+    base_draft = _draft("conclusion")
+    sliced = base_draft.model_copy(
+        update={
+            "claim_anchors": [
+                base_draft.claim_anchors[index % len(base_draft.claim_anchors)].model_copy(
+                    update={"claim_id": f"claim-{index}"}
+                )
+                for index in range(13)
+            ]
+        }
+    )
+    slice_payload = {
+        "review_stage": "pre_edit",
+        "drafts": [sliced],
+    }
+    slice_gateway = AsyncFakeGateway(respond_grounding)
+    await ReaderReportGroundingReviewer(
+        gateway=slice_gateway,
+        prompt_loader=prompt_loader,
+    ).review(slice_payload)
+    sliced_sent = [_sent_prompt_text(call) for call in slice_gateway.calls]
+    sliced_hashed = [
+        sent_prompt_text(build_review_messages("grounding", batch))
+        for batch in ReaderReportGroundingReviewer.send_payloads(slice_payload)
+    ]
+    assert len(sliced_sent) >= 2
+    assert len({*sliced_sent}) == len(sliced_sent)
+    assert sliced_sent == sliced_hashed
+    assert (
+        sent_prompt_text(build_review_messages("grounding", slice_payload))
+        not in sliced_sent
+    )
+
+    from mo_api.services.reader_report_llm import _apply_outline_repair
+
+    context = {"repo_urls": ["https://github.com/owner/method-a"]}
+    summaries = [{"artifact_type": "research_brief"}]
+    feedback = ["Repair only the blocked fields."]
+    codes = ["RESEARCH_OBJECT_MISMATCH", "CHAPTER_REQUIRED_IDEA_MISSING"]
+    patches = [
+        ReaderReportOutlineRepair(
+            central_question="How should owner/method-a be assessed?",
+            chapter_repairs=[],
+        ),
+        ReaderReportOutlineRepair(central_question=None, chapter_repairs=[]),
+    ]
+
+    def respond_repair(_profile, _messages, index):
+        return patches[index].model_dump_json()
+
+    repair_gateway = AsyncFakeGateway(respond_repair)
+    await ReaderReportOutlinePlanner(
+        gateway=repair_gateway,
+        prompt_loader=prompt_loader,
+    ).repair(
+        outline,
+        context,
+        summaries,
+        blocking_issue_codes=codes,
+        retry_feedback=feedback,
+    )
+    repair_sent = [_sent_prompt_text(call) for call in repair_gateway.calls]
+    current_outline = outline
+    repair_hashed: list[str] = []
+    for issue_code, patch in zip(codes, patches, strict=True):
+        repair_hashed.append(
+            sent_prompt_text(
+                build_outline_repair_messages(
+                    current_outline,
+                    context,
+                    summaries,
+                    blocking_issue_codes=[issue_code],
+                    retry_feedback=feedback,
+                )
+            )
+        )
+        current_outline = _apply_outline_repair(
+            current_outline,
+            patch,
+            blocking_issue_codes=[issue_code],
+            artifact_summaries=summaries,
+        )
+    assert len(repair_sent) == 2
+    assert repair_sent[0] != repair_sent[1]
+    assert repair_sent == repair_hashed
+    assert sent_prompt_text(
+        build_outline_repair_messages(
+            outline,
+            context,
+            summaries,
+            blocking_issue_codes=codes,
+            retry_feedback=feedback,
+        )
+    ) not in repair_sent
 
 
 @pytest.mark.asyncio

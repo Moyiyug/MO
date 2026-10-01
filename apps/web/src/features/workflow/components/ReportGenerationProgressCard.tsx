@@ -1,4 +1,4 @@
-import { approveReportRecovery } from '@/api/reportV3'
+import { decideReportRecovery, sourceStatusLines } from '@/api/reportV3'
 import { ReportRecoveryPanel } from '@/features/report/components/ReportRecoveryPanel'
 import { recoveryContextFromProgress } from '@/features/report/readerContract'
 import type { ReportGenerationProgress } from '@/types'
@@ -27,7 +27,11 @@ export function ReportGenerationProgressCard({
   progress,
 }: ReportGenerationProgressCardProps) {
   const recovery = recoveryContextFromProgress(progress)
+  const shownPercent = progress.blocker_reason
+    ? Math.min(99, progress.progress_percent)
+    : progress.progress_percent
   const remaining = remainingCopy(progress)
+  const sourceLines = sourceStatusLines(progress)
   const awaitingApproval = recovery != null
   const isSlow =
     !awaitingApproval &&
@@ -60,16 +64,16 @@ export function ReportGenerationProgressCard({
           aria-label="最终报告生成进度"
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={progress.progress_percent}
+          aria-valuenow={shownPercent}
           className="h-2 overflow-hidden bg-blue-100"
         >
           <div
             className="h-full bg-blue-600 transition-[width] duration-500"
-            style={{ width: `${progress.progress_percent}%` }}
+            style={{ width: `${shownPercent}%` }}
           />
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
-          <span className="font-medium text-blue-900">{progress.progress_percent}%</span>
+          <span className="font-medium text-blue-900">{shownPercent}%</span>
           <span>已用时 {formatDuration(progress.elapsed_seconds)}</span>
           {remaining && <span>{remaining}</span>}
         </div>
@@ -82,14 +86,30 @@ export function ReportGenerationProgressCard({
         <ReportRecoveryPanel
           savedPhase={progress.phase_label}
           gapSummary={progress.message}
-          unknownCharge={recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' || recovery.failure_code === 'UNKNOWN_LEGACY'}
+          allowedActions={recovery.allowed_actions}
+          unknownCharge={
+            recovery.requires_unknown_charge_ack ??
+            (recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' ||
+              recovery.failure_code === 'UNKNOWN_LEGACY')
+          }
+          failureCode={recovery.failure_code}
+          nextAction={progress.next_action}
+          requiredInput={progress.required_input}
           affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
           idempotencyKey={`recovery-${recovery.interrupt_id}`}
-          onApprove={() => {
-            void approveReportRecovery(progress.task_id, recovery)
+          onDecide={(action) => {
+            void decideReportRecovery(progress.task_id, recovery, action)
           }}
         />
       ) : null}
+
+      {sourceLines.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm text-amber-950" aria-label="摄取与资料状态">
+          {sourceLines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
 
       {progress.phase_completed_items != null && progress.phase_total_items != null && (
         <p className="mt-3 text-sm font-medium text-[var(--mo-ink)]">

@@ -5,6 +5,338 @@
 
 ---
 
+## 2026-10-01 缺快照的完成行不再保持 completed
+
+- 已完成但 snapshot 行读不到时，`research_generation_operations` 与 `report_generation_operations` 一起离开 `completed`。读者已是 `failed` 则记 `failed`，否则记 `needs_review`，并写一条 `snapshot_missing` 审计。不新开恢复中断。快照仍在的 `completed` 不降级，也不能换成另一份 snapshot。`apply_terminal` 只在 snapshot 行读不到时允许离开 `completed`。
+- `generate_for_workflow` 在复用产物和 `build_all_enhanced` 之前，对这条 operation 抛 `GenerationOperationAmbiguous`。指纹仍匹配且快照行仍在时仍返回该快照。`needs_review` 与 `failed` 不走这条例外，已批准的重试仍可领取新的 running operation。
+- 启动对账后，该 `EXECUTING` 任务不在调度列表里。两行是 `needs_review`。任务经 `REPLANNING` 到 `WAITING_USER_APPROVAL`。另一次执行仍要新的批准。
+- `SMOKE-RUN-LOG-GAP` 改回 `open` / `integration_pending`。`last_verification_ref` 仍是 S3 那句。别的 issue 没有改。账本测试里这一行的历史状态期望同步为 `open`。没有调用真实模型。没有打开主数据库。RPT-011、RPT-015、RPT-016、SMOKE-CROSS-LANG 仍是 open。
+- 聚焦 `apps/api/mo_api/tests/integration/test_report_operation_close.py` 退出码 0。collected 22，passed 22，failed 0，skipped 0，xfailed 0，xpassed 0，deselected 0，16.66s。
+- 三态命令是 `-m "not live_model"`，并带 `--override-ini addopts=`。collected 按 passed + failed + skipped + xfailed + xpassed + deselected 计算。legacy 第一次退出码 1：collected 1901、passed 1897、failed 1、skipped 0、xfailed 0、xpassed 0、deselected 3，1770.61s。失败是 `test_rpt_ledger_splits_verification_without_rewriting_history`，因为期望仍写着 verified。改期望后的 legacy 重跑退出码 0：collected 1901、passed 1898、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，6625.32s。shadow 退出码 0：collected 1901、passed 1898、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，1425.28s。v2 退出码 0：collected 1901、passed 1898、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，1638.68s。每态另有 1 条既有 langchain 弃用警告。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。这不是 live 通过。
+
+## 2026-10-01 报告生成收口的离线验收
+
+- 离线链 `integration/test_report_closure_offline_chain.py::test_offline_chain_covers_templates_chapters_and_dispositions` 调用真实 artifact builders、V2 catalog、写作器、strict parser、`ClaimEvidenceValidator`、`ReaderReportValidator`、两张 operation repository、`ReportRecoveryService` 和报告 API。模型网关是假的。四模板各有八章，并各有 `write` 与 `block`。三仓无证据分数夹具的预检是 `bounded`，`decision_path` 是 `bounded_gap`，`method_comparison` 是 `block` 且发送数为 0。校验器给出 `NARRATIVE_CLAIM_ANCHOR_INVALID` 与 `NARRATIVE_SECTION_MISSING`。这不是 reader-ready 快照。
+- GET `/report` 为 404，GET progress 为 200，GET quality 为 409。这三次不创建快照、grant 或中断。显式 `open_wait` 之后，POST recovery 的动作是 `reject`。任务进入 `FAILED`，快照数仍是 0。0 张快照表示 GET 和拒绝没有生成报告。夹具任务 id 是 `desensitized-method-comparison-empty`。
+- 新鲜中文 v2 三仓 live 链、live confirm 和 Markdown 导出都没有运行。没有新的 provider grant。干跑字段保持未知。任务 `5b82785d9da24ee98a3b4ca4176ec6c9` 没有恢复。中断 `f343b9a43db84e1dbf9bfd262f417986` 没有批准。任务 `b56d6c99ad3c4c8b98158758901df50c` 没有纳入。主数据库没有打开。RPT-011、RPT-015、RPT-016、SMOKE-CROSS-LANG 仍是 open。`issues.json` 没有改。S9 的 embedding 部分结果不阻塞这次离线验收，并阻塞“live 文献结论已被接受”的声称。记录见 `docs/maintenance/2026-10-01-report-generation-closure-acceptance.md`。
+- 烟测驱动文件没有改。空白或普通 `--authorize-live` 字符串仍退出码 2。
+- 聚焦测试退出码 0，collected 1，passed 1，failed 0，skipped 0，xfailed 0，xpassed 0，deselected 0，1.48s。`scripts/test_smoke_live_image_framework.py` 退出码 0，collected 22，passed 22，其余计数为 0，0.90s。根 pytest 不收集这个文件。
+- 三态命令带 `--override-ini addopts=`。collected 按 passed + failed + skipped + xfailed + xpassed + deselected 计算。legacy 退出码 0：collected 1899、passed 1896、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，3197.34s。shadow 第一次退出码 1：collected 1899、passed 1895、failed 1、skipped 0、xfailed 0、xpassed 0、deselected 3，2359.63s。失败是 `test_execute_graph_interrupt_and_resume`。同一条单独重跑退出码 0，1 passed，3.00s。v2 退出码 0：collected 1899、passed 1896、failed 0、skipped 0、xfailed 0、xpassed 0、deselected 3，2333.75s。每态另有 1 条既有 langchain 弃用警告。没有加长 sleep，没有删索引，没有改 live 数据库。
+
+## 2026-10-01 烟测续跑不重做计划
+
+- 已有 `task_id` 的续跑不重新生成计划，也不再 POST `/api/tasks`、`/plan`、`/approve-plan` 或第一次 execute。任务事件游标是 `task_event_seq`，和烟测日志 `last_seq` 分开。`record_recovery` 只在后续 execute 返回 200 之后。没有 live run。RPT-016 仍是 `open`。
+- 聚焦测试退出码 0，17 passed，36.43s。`scripts/test_smoke_live_image_framework.py` 退出码 0，22 passed，0.93s。三态离线门禁各是退出码 0：1895 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected，另有 1 条既有 langchain 弃用警告。collected 按 passed + deselected 计为 1898。legacy 2492.71s，shadow 1829.57s，v2 1866.37s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
+## 2026-10-01 烟测驱动跟随任务直到停止
+
+- `run_smoke_driver` 在会话里已经有 `task_id` 时不再 POST `/api/tasks`，沿用该 id。create、execute、confirm、export、恢复类别、逻辑预算、传输预算和已批准仓库写入 `SmokeSessionState`；旧投影没有这些字段时用默认值。`perform_authorized_action` 对 execute 仍抛 `PermissionError`。
+- 本次调用的 `task_seconds_used` 只从这次的起始时钟累加，不从 `last_substantive_at` 把空闲时间记进去。第一次 execute 在批准为 200 时仍可以是 `{}`。之后状态若是 `PLANNING`、`PLAN_APPROVED` 或 `EXECUTING`，且报告未通过、限额未触发，就继续读。时钟不动并且观察相同，两次后停止，不睡眠。新快照 id 调用 `note_output`。同一条错误不改 `last_substantive_at`。成功的调用会 `note_api_up`。
+- `call` 返回 None 表示 60 分钟窗口内的传输失败，循环重试。一次断线不迫使退出码 3。连续 API 失败到 61 分钟，或任务时间预算用尽，才是退出码 3。`no_substantive_progress` 命中时也会停。
+- `report_recovery` 只在授权且中断未见过时 POST。不是 200 不调用 `record_recovery`。422 不增加 `recovery_count`，并以非 0 退出。200 且带 `execution_context` 时，随后的 execute JSON 含 `idempotency_key`、`interrupt_id`、`expected_plan_version`、`expected_input_fingerprint`。同一组澄清答案不会提交第二次。错误指纹含 `unknown` 时 `reconcile(unknown_paid=True)`，捕获损坏后退出码 4，不降低计数。
+- 事件请求是 `GET /api/tasks/{id}/events?since=<last_seq>`，超时 1 秒。JSON `events` 里的 `seq` 在高于会话序号时推进 `last_seq`。SSE、超时或没有 `json()` 是游标缺口，循环继续。不读 SQLite。空证据或较短比较不会让 `generation_passed` 为真。离线 happy path 仍是 `generation_passed is True`，未授权仍是 `api_calls == 0`。
+- 没有调用真实模型。没有恢复 2026-09-27 的任务。RPT-016 仍是 `open`。没有改 `issues.json`。
+- 聚焦测试退出码 0，15 passed，13.11s，没有失败、跳过、xfailed 或 xpassed。`scripts/test_smoke_live_image_framework.py` 退出码 0，22 passed，0.25s。根 pytest 不收集这个文件。
+- 三态离线门禁各是退出码 0。命令带 `--override-ini addopts=`。没有失败、跳过、xfailed 或 xpassed 行。每态 1893 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected，另有 1 条既有 langchain 弃用警告。collected 按 passed + deselected 计为 1896。legacy 1364.55s，shadow 1409.01s，v2 1367.61s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
+## 2026-10-01 烟测离线驱动走已批准任务 API
+
+- `run_smoke_driver` 只在结构化 `SmokeAuthorization` 下调用任务 API。授权缺失或 `create` 为假时退出码 2，请求数为 0。CLI 没有 `--authorize-live`，或该参数只是普通字符串，仍然退出码 2，不发模型请求，也不自动确认未知费用。`--evaluate` 和 `--status` 不变。`perform_authorized_action` 对 execute 仍抛 `PermissionError`。
+- 授权同时允许创建和执行时，顺序是 POST `/api/tasks`（目标「机器学习的图像识别框架」，Keras、Detectron2、ml-cvnets），POST plan，GET repo-candidates，候选非空才 POST 这三个 URL，必填澄清后 POST approve-plan。批准不是 200 就不 execute。随后读取任务、卡片、比较、快照、证据、进度和质量。没有账本 HTTP；会话 ledger ref 仍指向本地账本。不读 `runtime/mo.db`。
+- 这些响应映射到 `evaluate_report_success`。`export` 为假时 `review_export_passed` 仍为假。授权类别不含 `report_recovery` 时不 POST 恢复。同一错误不刷新 `last_substantive_at`；新快照 id 会。时间预算用尽退出码 3，留下 `session.json`，并且 `task_seconds_used` 大于 0。日志中部损坏退出码 4，不改写 `session.json`。
+- 离线 FastAPI 客户端里，approve 与 execute 都是 200。比较是 404，质量是 409，一次读取后报告未通过，驱动退出码 3。这不是 live 通过。
+- 没有调用真实模型。没有恢复 2026-09-27 的任务。RPT-016 仍是 `open`。没有改 `issues.json`。
+- 实现前新增测试为红：6 failed，`AttributeError`，没有 `run_smoke_driver`，4.40s。最终聚焦测试退出码 0，6 passed，4.64s，没有失败、跳过、xfailed 或 xpassed。`scripts/test_smoke_live_image_framework.py` 退出码 0，21 passed，0.28s。根 pytest 不收集这个文件。
+- 三态离线门禁各是退出码 0。命令带 `--override-ini addopts=`，所以统计行还在。没有失败、跳过、xfailed 或 xpassed 行。每态 1884 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected，另有 1 条既有 langchain 弃用警告。collected 按 passed + deselected 计为 1887。legacy 1370.50s，shadow 1385.01s，v2 1350.85s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
+## 2026-10-01 嵌入失败经安装过滤器记录
+
+- 观察器改为 `langchain_core.embeddings.Embeddings` 子类，安装版 `EmbeddingsFilter` 接受该对象。只有观察器看到嵌入调用失败时，诊断码才是 `EMBEDDING_REQUEST_FAILED`。已有来源为 `partial` 并保留来源，不调用 `write_report`；零来源为 `failed`。来源已返回、检索正文为空、且观察器没有失败时是 `partial` / `WEB_RESEARCH_CONTEXT_UNVERIFIED`，不是嵌入失败。
+- 两种部分文案分开。嵌入失败：“已保留返回的来源，但嵌入未完成，结论不能超过这些来源。”未核实正文：“已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。”零页面缺口文案不变，且优先于这两种。不是每一个 partial 都是嵌入未完成。
+- 角色槽环境变量从 `_swap_env` 到 `_restore_env` 由一把延迟创建的 `asyncio.Lock` 串行持有，覆盖 `conduct_research` 与 `write_report`。调用前已在 `sys.modules` 中的 `dashscope.api_key` 会恢复；仅在调用期间出现的模块把 `api_key` 置为 `None`。没有新设置，没有打印密钥。
+- 没有调用真实模型。没有改 S6 指纹、S7 启动停放或 S8 中文语义门禁。RPT-011 仍是 `open`。2026-09-27 的任务没有恢复。
+- 聚焦测试退出码 0。安静输出是 54 个点，没有失败、跳过、xfailed 或 xpassed 行，也没有 deselected。墙钟 43.90s。pytest.ini 已有 `-q`，命令再加 `-q` 后没有单独的秒数行。
+- 三态离线门禁各是退出码 0。pytest.ini 的 `-q` 再叠加命令行 `-q` 会藏掉统计行，所以这三次加了 `--override-ini addopts=`，只保留命令里的一个 `-q`。没有单独的 collected 行。collected 按 passed + failed + skipped + xfailed + xpassed + deselected 计为 1881。每态 1878 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected。legacy 1361.79s，shadow 1378.69s，v2 1435.51s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
+## 2026-10-01 文献嵌入失败时保留已返回来源
+
+- 安装版 gpt-researcher 0.15.1 在 `config.py` 读取 `EMBEDDING`。MO 此前只设置 FAST/SMART/STRATEGIC，没有绑定这条路径。安装包默认配置里的模型字符串不作为 404 原因。适配器把 EMBEDDING 角色槽映射成 `<provider>:<model>`；不支持的协议在调用前返回 `EMBEDDING_PROTOCOL_UNSUPPORTED`，不静默改用默认模型。业务节点不选 provider、模型名或 base URL。
+- 该安装版没有公开的失败状态。子查询异常会被吞掉。适配器观察 `memory.get_embeddings()` 的失败，并读取已返回的 URL。嵌入失败且已有来源时结果是 `partial`，诊断码 `EMBEDDING_REQUEST_FAILED`，研究只调用一次。零来源保持 `failed`。日志编码失败不重发。`paper_research` 与 `literature_note` 把结论文案限制在已返回来源内。
+- 没有调用真实模型。没有新增设置。没有改 S8 修订、中文校验、S7 启动停放或 S6 指纹。RPT-011 仍是 `open`。2026-09-27 的任务没有恢复。
+- 实现前新增测试为红。聚焦测试随后退出码 0，45 项通过，没有失败、跳过、xfailed 或 xpassed。三态离线门禁各是退出码 0。`-q` 没有单独的 collected 行；collected 按 passed + deselected 计为 1872。每态 1869 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected。legacy 1346.03s，shadow 1340.05s，v2 1336.14s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
+---
+
+## 2026-10-01 一节 V2 修订保留中文语义门禁
+
+- V2 已授权的句子只走 `apply_v2_production_revision`，再进入 `apply_section_revision`。legacy 与 shadow 仍用 `_apply_bounded_section_revision`。没有支持目录时 V2 拒绝为 `UNIT_NOT_AUTHORIZED`，不改走旧合并。教学示例和后续问题可以删，下一句按 `split_narrative_sentence_spans` 重排；导语、段落和局限不能删，拒绝时草稿不变。
+- `_semantic_source_covered` 仍在。中文句对不上非中文来源、且没有数字、数量、专名、否定或完成措辞冲突时，才是跨语言不确定。它仍阻断，除非这次 `validate()` 里的 `GroundingReview` 指纹等于正在校验的草稿，并且有一条 `supported` 的 `GroundingBindingAssessment`，`sentence_hash` 等于该句哈希。判断缺失、`unsupported` 或指纹不符时维持阻断。`已经验证`、`优于`、`复现成功` 和既有完成标记即使判断写成 supported 也阻断。不新增模型、词典或表。
+- 支持的中文改写不再是 strict xfail。夸大、错轴数字和否定反转仍由真实 `ReaderReportValidator` 阻断。未判断或 `unsupported` 的中文主体置换仍阻断；匹配的 `supported` 判断仍可放行没有数字、拉丁专名、否定或完成冲突的跨语言词面未覆盖。`apply_v2_production_revision` 写回的句子就是校验器看到的正文，并重新绑定 `sentence_content_hash` 与 `section_draft_fingerprint`。教学修订只授权点名的段落；缺少段落锚点时保留上一稿。示例、局限和问题句可以改写。
+- 没有调用真实模型。没有改 S7 的两表收尾，也没有改启动时不重跑已收尾报告的规则。`RPT-015` 与 `SMOKE-CROSS-LANG` 仍是 open。2026-09-27 的任务没有恢复。没有改 `apps/web`。
+- 三态离线门禁各是退出码 0。每态收集 1856、通过 1856、失败 0、跳过 0、xfailed 0、xpassed 0，另有 3 条 `live_model` 未选。中文改写不再计入 xfail。legacy 1314.99s，shadow 1350.35s，v2 1346.71s。
+- 同一天的后续修订重新绑定生产草稿的 `sentence_content_hash` 与 `section_draft_fingerprint`。未定位的 grounding 或 pedagogy 问题不再改写整节，上一稿保留。三态再次退出码 0：每态收集 1860、通过 1860、失败 0、跳过 0、xfailed 0、xpassed 0，另有 3 条 `live_model` 未选。legacy 1339.87s，shadow 1324.53s，v2 1335.75s。`RPT-015` 与 `SMOKE-CROSS-LANG` 仍是 open。
+
+## 2026-09-30 已收尾的报告不再在启动时重跑
+
+- 最新报告 operation 已是 `needs_review` 或 `failed`、且没有恢复中断时，重启不把该 `EXECUTING` 任务再排进执行，也不进入 `generate_for_workflow`。已有的投影修复补上缺失的等待事件。别的进程持有未过期 lease 时不改这个任务。否则经 `REPLANNING` 放到 `WAITING_USER_APPROVAL`。这次启动不新开恢复中断。另一次执行仍要新的批准。带快照的 `completed` 仍可调度。已批准且已有 start intent 的 `resume_pending` 恢复仍先继续。
+- `test_after_close_before_event_is_repaired_on_startup` 不再桩掉 `_schedule_run`。`test_closed_report_is_not_rerun_on_startup` 覆盖 builder 失败后的 `needs_review`，以及直接写下的 `failed`。启动后 `generate_for_workflow` 和模型调用都是 0，任务停在 `WAITING_USER_APPROVAL`，`start()` 拒绝再执行。
+- 没有调用真实模型。没有改 S5 grant、S6 指纹、`EMPTY_SUPPORT_PACKET`，也没有改后端未知费用确认。RPT-008、RPT-009 仍是 `open`。2026-09-27 的任务没有恢复。评审里的 Minor 和两条已披露限制没有改。没有改 `apps/web`，没有跑前端门禁。
+- 聚焦测试覆盖 `test_report_operation_close.py` 与 `test_execution_service.py`。退出码 0，42 passed，49.32s。安静输出是 42 个点，没有失败、跳过、xfailed 或 xpassed 行。
+- 三态离线门禁各按 `passed + xfailed` 计收集数。唯一 xfail 是中文改写。另有 3 条 `live_model` 未选。legacy 退出码 0：收集 1847、通过 1846、失败 0、跳过 0、xfailed 1、xpassed 0，1521.32s。shadow 第一次全量退出码 1：1 failed，1845 passed，1 xfailed，3 deselected，3856.45s，失败在 `test_execute_graph_interrupt_and_resume`。单独重跑 legacy 一次、shadow 两次都通过。这里的 shadow 计数是第二次全量：退出码 0，收集 1847、通过 1846、失败 0、跳过 0、xfailed 1、xpassed 0，3182.70s。v2 退出码 0：收集 1847、通过 1846、失败 0、跳过 0、xfailed 1、xpassed 0，2471.46s。
+
+## 2026-09-30 两张报告操作表同一次收尾
+
+- `close_report_operations` 在一次提交里同时把 `research_generation_operations` 和 `report_generation_operations` 收到 `completed`、`needs_review` 或 `failed`，并写下 `completed_at`。不新增第三张可变 operation 表。`completed` 要求这次 operation 引用本任务已提交的 snapshot，且没有 `waiting_user` 或 `requested` 的报告恢复；同一次提交只消费仍是 `resume_pending` 的报告恢复。失败收尾不挂 snapshot，也不消费 `resume_pending`。缺读者行时插入 `owner_id=reader-pipeline`，`reader_contract_version` 保持空。已完成且快照仍在的行不能降级，也不能换成另一份 snapshot。错误摘要只留安全码或脱敏短句。
+- `report_writer` 的完成或等待事件只从这次持久结果推导。没有被引用的 snapshot 不能记完成，进度百分比低于 100，任务也不收成报告草稿。等待事件写安全原因和下一步。仍在 `running` 且没有恢复中断时，不把任务标成完成或失败。
+- 启动对账只修有证据的历史 `running` 投影，并追加 `report_operation_reconciliation_audits`。别的进程仍持有未过期 lease 时不修。已批准但尚未执行的恢复保持 `PLAN_APPROVED` 与 `resume_pending`，重启不调度执行。`GET /api/tasks/{task_id}/report/progress` 只读，不迁移、不修库、不发模型。
+- 进度卡按钮来自后端 `allowed_actions`。`choose_bounded_report` 在 `requires_unknown_charge_ack` 为真时带上未知费用确认；后端检查仍在。`approve_retry` 同样带上确认。付费动作的 `approved_budget` 是 `max_logical_calls` 2、`max_transport_attempts` 2、`max_wall_seconds` 240。`request_replan` 与 `reject` 不带预算。幂等键是 `recovery-${interrupt_id}`。空支持、证据不足、格式失败、未知结果和额度用尽保持不同动作。
+- 定向再生成在 pipeline 已经把同一 snapshot 收成 completed 之后，仍把 artifact id 补到这一行，不把这次收尾报成另一次不确定尝试。已经完成且快照仍在的行，`mark_needs_review` 不能把它降回去。
+- 没有调用真实模型。没有改 S5 grant：没有 grant 不发送，预算拒绝不改写已经记下的 `unknown` 或 `response_recorded`，`BUDGET_EXHAUSTED` 仍是子码。没有改 S6 指纹。空包 `EMPTY_SUPPORT_PACKET` 未放宽。RPT-006、RPT-007、RPT-008、RPT-009 仍是 `open`。2026-09-27 的任务没有恢复。
+- 修复前的 legacy 全量退出码 1：9 failed，1836 passed，1 xfailed，3 deselected，1586.44s。pipeline 已提交 completed 后，再生成的 `complete()` 把同一 snapshot 当成 `GenerationOperationAmbiguous`。修复后这 9 条与 `test_report_v3_repository.py` 一起退出码 0，19 passed，40.48s。
+- 三态离线门禁各是退出码 0。每态收集 1846、通过 1845、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。legacy 1528.49s，shadow 1533.69s，v2 1540.20s。
+- 前端 `test:contracts` 退出码 0，55 pass。`test:unit` 退出码 0，75 files、499 tests。`lint` 退出码 0。`build` 退出码 0。
+
+## 2026-09-30 写入时间变化后复用未捕获载荷的旧章节
+
+- 没有 `research_consumer_payload` 的旧 provenance 仍保留原来的哈希，也不回填这份载荷。只把 execution summary 的写入时间前移，而简报问题仍等于 `task.goal`、计划存在时目标仍等于 `[plan.task_summary]`、证据 id 仍一致、且每条 `source-{id}` 论断仍等于当前 `quote_or_summary` 时，复用完成章节：provider 增量是 0，不新建 artifact，已存指纹和原 stage key 不改，旧快照不改。`needs_review` 和 unknown 行保留。生产路径不调用 `source_fingerprint(version=1)`。
+- 载荷缺失时，`task.goal` 改为 `A genuinely different research question`，或证据正文偏离已存 `source-{id}` 论断，都会新建产物并再次调用已完成章节。新产物仍写下第 2 版载荷。
+- 载荷还在时，第 2 版白名单仍然生效。RepoCard 摘要、comparison rationale、证据 `strength` 或 `source_uri` 变化不复用。
+- 没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。RPT-006 和 RPT-007 仍是 `open`。2026-09-27 的任务没有恢复。
+- 聚焦测试覆盖预捕获章节、研究内容变化、seed 写入时间，以及 report context、context seed、artifact builders、research artifact models 和 orchestration。退出码 0，95 passed，命令耗时 71.18s。
+- 三态离线门禁各是退出码 0。每态收集 1827、通过 1826、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1827、failures=0、errors=0、skipped=1。legacy 1433.115s，shadow 1625.182s，v2 2825.059s。shadow 第一次全量在无关的 `test_execute_graph_interrupt_and_resume` 上失败，单独重跑通过；这里的 shadow 计数是第二次全量。
+
+## 2026-09-29 复用前比较完整研究指纹
+
+- 已存指纹和当前第 2 版不一致时，只有构建时记下的 `research_consumer_payload` 仍等于当前 `research_consumer_payload(version=2)`，才复用产物和完成章节，并接回原 operation。这份载荷就是第 2 版哈希的白名单：目标与对象、计划里除 `created_at` 和步骤状态以外的研究内容、证据归属与强度、RepoCard、comparison 与 reproducibility 里除 `generated_at` 以外的内容，以及写作 seed 的研究内容。RepoCard 摘要、comparison rationale、证据 `strength` 或 `source_uri` 变化都会新建产物并再次调用已完成章节。旧快照指纹和原 stage key 不改。生产路径不调用 `source_fingerprint(version=1)`。
+- seed 写入时间前移且白名单字段不变时仍复用：已完成章节 provider 增量是 0，不新建 artifact。没有记下这份载荷的旧行不能只凭完成章节复用。
+- 按发送哈希保持不变。没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。RPT-006 和 RPT-007 仍是 `open`。
+- RepoCard、comparison、`strength`、`source_uri` 四项在修复前失败：`problem_framing` 调用次数仍是 1。修复后与 seed 写入时间测试、goal 和证据正文测试一起退出码 0。
+- 聚焦测试退出码 0，140 passed，命令耗时 123.46s。覆盖 pipeline、orchestration、report context、artifact builders、research artifact models、recovery lifecycle，以及按发送哈希那一条。
+- 三态离线门禁各是退出码 0。每态收集 1824、通过 1823、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1824、failures=0、errors=0、skipped=1。legacy 1267.58s（JUnit 1267.431s），shadow 1268.14s（JUnit 1267.994s），v2 1360.80s（JUnit 1360.627s）。
+
+## 2026-09-29 研究内容变化不再复用旧章节
+
+- 已存的第 1 版 provenance 只在研究简报的问题和目标、证据 id、以及 `source-{id}` 论断仍等于当前 goal 和证据正文时，才复用完成章节。seed 写入时间前移仍复用：已完成章节 provider 增量是 0，不新建 artifact。goal 改为 `A genuinely different research question`，或证据正文改为另一段文字，都会新建产物并再次调用已完成章节。旧快照指纹和原 stage key 不改。生产路径仍不调用 `source_fingerprint(version=1)`。
+- 按发送哈希保持不变：grounding 每一批和每一个 anchor slice，以及单 code 大纲修复，哈希字符串仍是发出的那一段。
+- 没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。RPT-006 和 RPT-007 仍是 `open`。
+- 内容变化测试在修复前失败：`research_landscape` 调用次数仍是 1。修复后与 seed 写入时间测试一起退出码 0。
+- 聚焦测试覆盖 pipeline、orchestration、report context、recovery lifecycle，以及按发送哈希那一条。退出码 0，78 passed，命令耗时 97.42s。
+- 三态离线门禁各是退出码 0。每态收集 1820、通过 1819、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1820、failures=0、errors=0、skipped=1。legacy 1258.98s（JUnit 1258.845s），shadow 1198.65s（JUnit 1198.508s），v2 1182.85s（JUnit 1182.711s）。
+
+## 2026-09-29 已存研究指纹与按发送哈希
+
+- 重试按产物 provenance 上已存的研究指纹，以及完成的 `section_write` 行上已存的 `artifact_source_fingerprint` 复用章节。生产路径不调用 `source_fingerprint(version=1)`。seed 写入时间前移后，已完成章节的 provider 增量是 0，不新建 artifact。新写入仍盖第 2 版。已有快照和原 stage key 不改。`needs_review` 与 unknown 行保留。
+- Grounding 对每一批和每一个实际送出的 anchor slice 把 `sent_prompt_text` 当作缓存输入。大纲修复每次只带一个 blocking code，缓存输入是这一次发送所用的大纲。哈希字符串与发送字符串相同。
+- 没有调用真实模型。没有改 grant 预约实现、`request_state` 或 grant 时钟。没有改 `_drop_unsent_stage` 或多种意图的 unknown 绑定。RPT-006 和 RPT-007 仍是 `open`。2026-09-27 的任务没有恢复。
+- 聚焦测试覆盖 reader-report LLM、pipeline、orchestration、report context 和 recovery lifecycle，退出码 0，163 passed。
+- 三态离线门禁各是退出码 0。每态收集 1818、通过 1817、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1818、failures=0、errors=0、skipped=1。legacy 1242.12s，shadow 1269.66s，v2 1367.71s。
+
+## 2026-09-29 稳定研究身份与安全复用
+
+- 研究指纹默认是 `ReportContext.source_fingerprint()` 的第 2 版消费者白名单。只把 seed 的 `updated_at` 加一秒，指纹不变；`task.goal` 改为 `A genuinely different research question` 时指纹改变。来源日期仍参与哈希。`execution_summary` 排除事件数量、状态播报和写入时间，并去掉 `report_writer` 恢复噪声。显式 `version=1` 读取旧载荷。已存 `sha256:`、快照和原 stage key 不回写。
+- 阶段缓存只有 `stage_identity`。键是实际发送的 prompt 文本，加上 mode、schema、builder、policy、validator、prompt、recipe、profile 的非秘密语义配置。同一 profile id 的语义配置变化会使该阶段失效。`attempt` 不进入内容键。缓存命中不申请 grant。
+- 内容身份和 `attempt_number` 分开。同一稳定输入可以追加一次已批准尝试，旧的失败行保留。已经证明未发出的同一尝试重新打开该行再调用。`needs_review` 和 unknown 行不被删除。新发送前，尚未绑定的 unknown 记到上一条 start intent 的 grant。
+- 没有调用真实模型。RPT-006 和 RPT-007 仍是 `open`。开放行的台账测试要求 `verification_level` 保持 `integration_pending`。2026-09-27 的任务没有恢复。
+- 三态离线门禁各是退出码 0。每态收集 1816、通过 1815、失败 0、跳过 0、xfailed 1、xpassed 0，另有 3 条 `live_model` 未选。唯一 xfail 是中文改写。JUnit 各是 tests=1816、failures=0、errors=0、skipped=1。legacy 1349.82s，shadow 1308.15s，v2 1268.88s。
+
+## 2026-09-29 绑定 grant 与请求状态
+
+- 后一次 `ReportBudgetExceeded` 跟着该逻辑调用的账本。已经记成 `unknown` 或 `response_recorded` 的调用不会被改成 `not_sent`。任何一次 `unknown` 都让这次调用保持 `unknown`，再次发送仍要确认。发送前的拒绝仍是 `not_sent`，子码仍是 `BUDGET_EXHAUSTED`。`boundary_failure_code` 保留这个子码。公开 `GenerationFailure.code` 仍可以是 `GENERATION_INTERNAL_ERROR`。传输行、失败对象和 operation 预约使用同一个 request state。
+- `generate()` 使用这次执行最新 start intent 上的 `approved_budget_id`，不取该任务最新的 active 行。再生成绑定在退出前优先。更紧的恢复额度在它仍是绑定 grant 时继续当上限。别的 grant 过期不挡住仍有时间的绑定 grant。绑定 grant 过期、表缺失、查询失败，或没有 grant，都不发送。没有已批准计划的 full 再生成不发送，也不另开 operation。拒绝的 execute 不写 `activated_at` / `deadline_at`，也不启动模型；之后被接受的 execute 从那次接受开始算 deadline。
+- anchor repair 的空正文和章节写作一样只再试一次。真实 HTTP 重试仍各算一次传输。
+- 没有调用真实模型。RPT-006 和 RPT-007 仍是 open。大纲计划器在 anchor 循环外的空响应、`try_reserve` 按每一行计数、同一 `source_request_id` 上更大的后一份预算，以及 `parent_call_id` NULL，都没有改。
+- 三态离线门禁各是退出码 0：收集 1807，通过 1806，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。legacy 1479.97s，shadow 1515.11s，v2 1494.91s。
+
+## 2026-09-29 S5 持久报告预算
+
+- 已批准的报告发送额度写入 `report_budget_grants`。同一 `source_request_id` 继续原来的额度，清单指纹变化不会再发一份满额。新的显式批准可以再增加一份有界 grant。批准只落库，不启动墙钟，也不发模型。显式 execute 才激活绝对 deadline。重启后的发送从 SQLite 读取这个截止时间。
+- 发送前 `reserve_transport` 占位。拒绝记 `not_sent` 和 `BUDGET_EXHAUSTED`，不是 `MODEL_OUTCOME_UNKNOWN`。零预算不发送。未知结果不释放名额；已证实的 `not_sent` 返还且幂等。网关先执行 guard 再占 grant，observer 不能跳过 guard。非报告调用不经过这份 grant。
+- 空响应、输出上限、schema 和 anchor repair 共用一次本地修复，并写入传输账本。anchor 没有补上位置时不再另发 rewrite。新的 operation key 不会把同一 grant 的计数清零。未知费用确认仍然必须由后端检查。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`，也没有补造 2026-09-27 已丢失的响应。RPT-006 和 RPT-007 仍是 open。研究指纹的重启复用留给后续切片。
+- 三态离线门禁各是退出码 0：收集 1796，通过 1795，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。JUnit 的 skipped=1 是这条 xfail。
+
+## 2026-09-29 S4 安全失败诊断
+
+- 同一次失败用同一个 `GenerationFailure` 从模型调用传到阶段行、`report_call_reservations`、传输账本和恢复边界。`failure_data` 是可空 JSON，只保存安全字段和响应是否到达、`finish_reason`、token 用量。不保存原始正文，也不补造 2026-09-27 已丢失的响应。
+- 收到响应后的重复 JSON 键、schema 或空正文保持 `response_recorded`，不再收成 `GENERATION_INTERNAL_ERROR` 或 `unknown`。超时保持 `unknown`，不能记成 `not_sent`。`retryable=True` 本身不是未发送。同一逻辑调用里后一次 `unknown` 不会被更早的 `response_recorded` 盖住。账本无法判断的旧异常是 `UNKNOWN_LEGACY`。
+- 恢复按 `request_state` 和 `retry_action` 决定。`approve_retry` 与 `choose_bounded_report` 在未知费用时都要求确认，不依赖前端按钮。清单指纹包含阶段、章节、输入、问题指纹和策略；新失败替换中断后，旧批准不能复用。
+- 空包仍是发送前 `not_sent`。`EMPTY_SUPPORT_PACKET` 在边界上仍是 `EVIDENCE_INSUFFICIENT`。没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。RPT-005 和 RPT-007 仍是 open，要等 S5 接上持久 grant。
+- 三态离线门禁各是退出码 0：收集 1785，通过 1784，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。JUnit 的 skipped=1 是这条 xfail。
+- 复查修复：显式的发送前失败码（如 `V2_PACKET_MISSING`、`OPERATOR_REVIEW`）保持 `not_sent`，不变成 `UNKNOWN_LEGACY`，也不要求确认重复扣费。大纲后的复查码（如 `TEACHING_SYNONYM`）保留原码。收到的 HTTP 错误在传输行、预约、`failure_data` 和恢复边界上都是 `response_recorded`；结果无法确定的发送才是 `unknown`。
+
+## 2026-09-28 S3 八章可写性与真实缺口
+
+- 有证据但没有 run log 时，EvidenceMap 增加 `code=RUN_LOG_MISSING` 的覆盖缺口，并保留原来的来源。这个 code 不等于资料全部缺失。证据里有一条真实 run log 时不再写这个 code。`SMOKE-RUN-LOG-GAP` 因此改为 verified。`RPT-010` 仍是 open。
+- 八章规则在同一个 requirement registry。方法选择模板的 `method_comparison.selection` 用途改为 `planned_action`，只引用已有条件选型 proposal，不给比较 claim 加 selection。空的方法比较 packet 仍是 `block` / `EMPTY_SUPPORT_PACKET`，发送数仍是 0。
+- `write` 只在该章必要用途被实际满足时给出。`bounded_gap` 必须有可引用的冻结缺口，写明缺失、影响和下一步，并且锚点目录非空；否则继续 `block`。`compile_chapter_support` 和 `assert_section_writable` 使用这个结果。时间预算只算 scope。无关来源里的仓库名不能通过对象覆盖。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。默认仍是 legacy。shadow 没有新增付费写作。
+- 三态离线门禁各是退出码 0：收集 1766，通过 1765，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。
+
+## 2026-09-28 S2 比较 owner claims 与条件选型
+
+- 确定性方法评估现在为每个已校验的比较单元生成 owner claim。claim id 来自 task、已批准规范仓库 URL 和 criterion，不随评估文本变化。文本只复述该单元的静态 assessment，标签是 inference，置信度 0.5，并要求用户复核。EvidenceMap 只链接这些 claim，不复制同 ID claim。模型增强不能改 claim id 或证据来源。
+- 没有可证实的分数证据时不再回退到整张 RepoCard evidence。同名不同 URL 保持两条 claim。重复维度、错仓证据、把静态分数写成准确率或胜者、以及 run_log，都变成显式 pending，不生成肯定比较结论。
+- 条件选型来自已有 DecisionMemo proposal，用途是 planned_action，depends_on 比较支持并写上决策条件。比较 claim 本身不加 method_comparison.selection。没有证据支持的推荐不会被新造出来。
+- 三仓生产夹具在有逐仓分数证据时，方法比较章有 support。没有已校验分数证据的另一路输入仍是空包，outline 和 section 发送数是 0。缺口章的八章规则仍留给 S3。RPT-002 和 RPT-003 仍是 open。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。
+- 三态离线门禁各是退出码 0：收集 1722，通过 1721，失败 0，跳过 0，xfailed 1，xpassed 0，另有 3 条 live_model 未选。唯一 xfail 是中文改写。S0 的方法比较 strict xfail 已去掉，没有变成 xpass。frontend contracts 55 通过，unit 75 个文件 496 通过，lint 和 build 退出码 0。
+
+## 2026-09-28 S1 空章节不再付费发送
+
+- v2 在八章真实 packet 生成之后、每次大纲或章节发送之前调用同一个 `assert_section_writable`。空的方法比较和缺口 packet 不会发出 outline 或 section 调用。恢复再次进入生成，以及 section、artifact、full 再生成，都走这条发送路径，发送数仍是 0。
+- 已有锚点的章节在本切片仍是 `write`，包括要求仍是 bounded 的结论、问题界定和研究脉络。比较 claim 仍然没有。`test_production_builder_supplies_method_comparison` 保持 strict xfail。链路没有完成。
+- 失败记为 not_sent。`EMPTY_SUPPORT_PACKET` 在恢复边界上映射为 `EVIDENCE_INSUFFICIENT`，`REQUIREMENT_UNSATISFIED` 映射为 `SUPPORT_PLAN_INVALID`，不再落成 `GENERATION_INTERNAL_ERROR`，也不要求确认重复扣费。公开文案是补资料或 replan。
+- 没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。RPT-001 和 RPT-004 仍是 open，要等 S3 写完可写性规则。
+- 三态离线门禁各是 1708 条收集、1703 通过、0 失败、0 跳过、2 xfailed、0 xpassed，另有 3 条 live_model 未选。两条 xfail 是中文改写和 S0 的方法比较 strict xfail，后者没有变成 xpass。
+
+## 2026-09-28 S0 报告生成失败样本
+
+- 用生产 `ArtifactBuilderRegistry.deterministic().build_all` 和临时库的 `create_next` 冻结了脱敏最小输入。方法比较和缺口章的支持数仍是 0，方法评估仍是 3 条 methods、0 条 claims，三种来源都在，没有 run_log。这是当前缺陷的记录，不是修复。
+- `test_production_builder_supplies_method_comparison` 保持 strict xfail，留给 S2 去掉。没有调用真实模型，没有批准任务 `5b82785d9da24ee98a3b4ca4176ec6c9`。
+- RPT-001–017 写入问题账本，状态仍是 open。历史 verified 行的 status 和 last_verification_ref 没有改。
+- 新集成文件退出码 0：6 条，通过 5，失败 0，跳过 0，xfail 1，xpass 0。既有 manifest 读取 2 条通过。
+
+## 2026-09-27 T10B 框架治理离线验收
+
+- 三仓只成功一仓时比较仍停在等待，不写成仓库不足后跳过。把覆盖判断强行改成 skip 后，同一断言失败。0 个可引用页面仍是证据缺口，进度能读到这条说明，调研只调用一次。同一任务上的摄取覆盖、零来源和未到齐仓库可以一次读出，存储的 pending 和证据正文不改。
+- 计划列出的三个集成文件退出码 0：34 条，非跳过 33，跳过 1。剩下的跳过是中文改写。日志编码失败不重发已返回研究，这条留在适配器测试里，因为集成夹具会替换适配器。
+- 再次只读了任务 `b56d6c99ad3c4c8b98158758901df50c` 的库副本。活库和检查点的大小、修改时间没有变化。状态仍是 `WAITING_USER_APPROVAL`，快照 0 份，阶段 completed 73、needs_review 25，一条报告恢复仍在等待。没有走正式恢复，旧错误没有标成 resolved。
+- 没有 `MO_RUN_LIVE_*` 为 1 的授权，所以没有跑 Keras/Detectron2/CVNets。大仓容量没有测。`SMOKE-CROSS-LANG` 和 `SMOKE-RUN-LOG-GAP` 仍是 open。`SMOKE-PROPOSAL-AS-RESULT` 改为 verified。默认仍是 legacy。
+- 三态全量第一次退出码 0：legacy、shadow、v2 都是 1692 条，非跳过 1691，跳过 1。剩下的跳过仍是中文改写。烟测脚本 21 条，非跳过 21，跳过 0。
+- 映射 F-001–F-012/F-015/F-018–F-020，P-003/P-007，R-001–R-004。没有 push。离线验收不是 live 通过。
+
+## 2026-09-27 T9B 摄取与资料状态展示
+
+- 报告进度 GET 只读三件已有事实，不写摄取记录、证据、卡片或比较。早期摄取子阶段被后续索引导出覆盖时，说明是「早期摄取子阶段没有单独完成记录，已被后续索引导出覆盖。」库里的 pending 行仍是 pending。
+- 证据来源是 `web_research_gap`，或定位是 `fetched_pages` 时，说明是「调研调用已完成，但没有抓到可引用页面。」证据正文不改。
+- 批准了两个及以上仓库、卡片还没到齐时，比较说明是「批准的仓库还没有全部摄取完成，比较先停下来。」只批准一个仓库，或批准集合已经都有卡片时，不写这条说明。缺任务时也不写。
+- 进度卡把这三条放进「摄取与资料状态」。GET 仍不生成报告，当前候选有阻断时百分比仍最高 99。
+- 计划命令退出码 0：35 条，非跳过 35，跳过 0。前端 contracts、unit、lint、build 退出码都是 0。unit 是 75 个文件、494 条。
+- 三态全量第一次就退出码 0：legacy、shadow、v2 都是 1689 条，非跳过 1688，跳过 1。剩下的跳过仍是中文改写。烟测脚本 21 条，非跳过 21，跳过 0。
+- 映射 F-001/F-002/F-010/F-011/F-015/F-019，P-003/P-007。没有 push。T10B 没有开始。
+
+## 2026-09-27 T8B 研究日志编码与零来源
+
+- 联网调研在适配器里隔离控制台编码。日志写不进去时保留已经返回的报告，不把这次调用再发一次。研究调用本身失败时仍是错误，不会被记成一次成功的空结果。
+- 调用完成和抓到可引用页面是两件事。0 个来源时证据是缺口，结论上限是证据不足，摘要不会被写成充分文献。有来源的页面仍按原来的可引用证据保存。
+- 适配器、论文节点和长连接测试退出码 0：33 条，非跳过 33，跳过 0。其中空闲流测试通过，测试环境里健康、任务和审批采样仍满足 p95 小于 500 毫秒、最大值小于 2 秒。没有改前端，也没有扩大连接池。
+- 三态全量：legacy 和 v2 第一次退出码 0，1686 条，非跳过 1685，跳过 1。shadow 第一次退出码 1，失败的是 `test_reject_step_fails_task`：0.3 秒后批准时 `repo_ingest` 还没有进入等待审批。这条测试不读研究日志。shadow 整套重跑退出码 0，同样 1686 / 1685 / 1，该测试通过。剩下的跳过仍是中文改写。烟测脚本 21 条，非跳过 21，跳过 0。
+- 映射 F-006/F-010，R-003/R-004。没有 push。T9B 没有开始。
+
+## 2026-09-27 T7B 摄取诊断和索引健康
+
+- 批准了两个及以上仓库、卡片还没到齐时，比较停在等待并返回 `needs_replan`，不再写成“仓库不足 2 个”后跳过。只批准一个仓库时仍跳过。三仓只成功一仓的回放现在通过，strict xfail 已去掉。
+- 克隆截止时间取 worker 超时和可选 `REPO_INGEST_APPROVED_CLONE_SECONDS` 里更小的一个。不设置后者时仍是 worker 超时。索引批准秒数不占用克隆额度。
+- 已完成的 index/card/publish 不会把仍是 pending 的 ingest/select/split/embed 改成 completed。可见投影把它们标成 folded，并写明被后续输出覆盖。
+- 坏索引查询返回 `REPO_INDEX_DAMAGED`，不把磁盘异常当成空结果，也不删除集合。Git 非零退出和残缺结果文件仍只返回安全错误码，令牌不出现在异常文本里。
+- 执行图仍是摄取节点结束后才进入一次代码理解。TensorFlow/PyTorch 只补了失败诊断测试，没有重跑大仓。
+- 计划列出的摄取回归退出码 0：88 条，非跳过 88，跳过 0。第一次把新测试插进旧测试里时有 1 条 NameError，改正位置后这条命令通过。
+- 三态全量退出码 0：legacy、shadow、v2 都是 1682 条，非跳过 1681，跳过 1。剩下的跳过是中文改写。烟测脚本 21 条，非跳过 21，跳过 0。
+- 映射 F-004/F-005/F-008，R-002/R-004。默认仍是 legacy。没有 push。T8B 没有开始。
+
+## 2026-09-27 T10A 报告主链离线验收
+
+- 没有绑定的历史 operation 按 legacy 读取。环境是 v2 时，恢复不会把 v2 写进该行，也不会改掉原来的 `needs_review` 和错误摘要。旧快照按原版本读取；确认失败不追加快照，也不改契约。提示词版本只让对应阶段失去复用，未改版本的章节仍复用。版本变化不授权新的付费调用。默认仍是 legacy。
+- 聚焦 `test_reader_report_failure_replay.py`、`test_report_recovery_lifecycle.py`、`test_report_v3_workflow.py` 退出码 0：31 条，非跳过 29，跳过 2。新增三条通过。跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 三态全量：legacy 与 v2 第一次退出码 0，1675 条，非跳过 1673，跳过 2。shadow 第一次退出码 1，失败的是 `test_comparison_builder_via_execute`。任务在代码理解阶段失败，错误是 chroma hnsw “Nothing found on disk”，报告 operation 还没有生成。shadow 整套重跑退出码 0，同样 1675 / 1673 / 2。烟测脚本 21 条，非跳过 21，跳过 0。
+- 只读备份了主目录 `runtime/mo.db` 和执行检查点后再看任务 `b56d6c99ad3c4c8b98158758901df50c`。检查前后活库和检查点大小、修改时间没有变化。任务仍是 `WAITING_USER_APPROVAL`，批准计划是版本 2，快照 0 份，阶段 completed 73、needs_review 25。一条报告恢复还在等待。检查点副本可以打开。这次没有走正式恢复，也没有改库。旧错误没有标成 resolved。
+- 没有 `MO_RUN_LIVE_*` 授权，所以没有跑 Keras/Detectron2/CVNets。大仓容量没有测。`SMOKE-CROSS-LANG`、`SMOKE-PARTIAL-REPO-SET`、`SMOKE-RUN-LOG-GAP` 仍未关闭。T7B、T8B、T9B 没有完成。记录在 `docs/maintenance/2026-09-27-three-repo-remediation-acceptance.md`。
+- 映射 F-001–F-012/F-015/F-018–F-020，P-003/P-007，R-001–R-004。没有 push。
+
+## 2026-09-27 T9A 报告成功判据、会话续记与进度
+
+- 烟测会话写在调用方指定的 `output/smoke-remediation/<smoke_session_id>/`。事件先追加到 `events.jsonl`，再原子替换 `session.json`。状态来回跳和同一条错误不算实质进展。启动检查和后续跟随共用 60 分钟 API 故障窗口。90 分钟没有新的验收输出会停，任务资源默认 120 分钟，用尽后必须批准才能续期。重启保留恢复次数、已处理中断和传输计数。日志中部损坏、任务不一致或未知付费结果会停住，不把额度清零。
+- 生成通过要求恰好三个不同的批准仓库，卡片身份和发布身份一致，比较覆盖这三仓，快照指纹等于当前输入，`reader_ready`，critical 为 0，证据索引可读。审阅和导出是另一个标志。`REPORT_DRAFT` 不算审阅导出完成。有限报告如果把结论标成 supported，生成通过为假。确认和导出必须已有授权；execute 不在这张授权里。`scripts/smoke_live_image_framework.py` 没有已有授权时拒绝真实运行，也不发模型请求。带上授权标记同样不在这一片发出模型请求，真实 Keras/Detectron2/CVNets 运行留给 T10。
+- 进度 GET 不写快照。当前候选有阻断质量问题，或最新快照 `reader_ready` 为假时，完成态百分比是 99，并带 `blocker_reason`。实验计划再生成显示「正在修复实验计划」。恢复等待带 `next_action`：证据类是补研究或有限报告，`OPERATOR_REVIEW` 要求新输入，未知费用要求确认后批准，批准不开始执行。重复问题带 `required_input`。这四类失败码下前端不显示「批准本次重试」。
+- 计划里的聚焦命令跑了两遍，每次新的 basetemp，都是退出码 0：32 条，非跳过 32，跳过 0。前端契约 55 通过，Vitest 75 个文件、493 条通过，lint 退出码 0，build 退出码 0。
+- 三态全量退出码 0：legacy、shadow、v2 都是 1672 条，非跳过 1670，跳过 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。烟测脚本单独 21 条，非跳过 21，跳过 0。T9B 的摄取和资料状态展示没有做。
+- 映射 F-001/F-002/F-010/F-011/F-015/F-019，P-003/P-007，R-001/R-003/R-004。默认仍是 legacy。没有 push。
+
+## 2026-09-27 T8A 长连接与三仓研究产物
+
+- 只读备份了主目录 `runtime/mo.db` 后再用现有 `ResearchArtifactRepository` 读取任务 `b56d6c99ad3c4c8b98158758901df50c`。检查前后活库大小和修改时间没有变化。
+- 六类研究产物都能按当前模型读出。每份都有 119 条证据编号，这些编号都在该任务的证据表里。`paper_research` 有完成事件。研究版图的来源计数是仓库 3、论文 0、网页 1、方法 3。论文数为 0 已经写在产物里，零来源契约留给 T8B，这次没有改适配器。
+- 现有长连接和适配器回归退出码 0：15 条，非跳过 15，跳过 0。其中空闲流测试断言健康、任务和审批采样的 p95 小于 500 毫秒、最大值小于 2 秒，该测试通过。`WorkflowView.test.tsx` 8 项通过，使用的是已安装依赖，没有新装包，也没有改前端。
+- 没有发现 API 不可用或编码导致的重复调用，所以没有改 SSE 或研究适配器。
+- 三态全量退出码 0：1668 条，非跳过 1666，跳过 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 映射 F-006/F-010，R-003。没有 push。
+
+## 2026-09-27 T7A 三仓摄取健康检查
+
+- 只读备份了主目录 `runtime/mo.db`，并复制了任务 `b56d6c99ad3c4c8b98158758901df50c` 的索引后再查询。检查前后活库和 `chroma.sqlite3` 的大小与修改时间没有变化。没有写主目录的 `runtime/mo.db`。
+- 批准计划版本 2，仓库是 Keras、Detectron2、CVNets。三张卡片和三条摄取记录的来源一致，发布指针都能读到索引：8046、3309、2027 条。对副本调用 `query_repo`，每个仓库返回 3 条且来源就是该仓库。比较记录覆盖这三条 URL。任务状态仍是 `WAITING_USER_APPROVAL`。
+- `ingest`、`select`、`split`、`embed` 仍是 pending，`snapshot`、`index`、`card`、`publish` 是 completed。这是已记录的子阶段记账缺口，留给 T7B，不把它当成这次健康检查失败。
+- 计划列出的摄取回归里，现存文件退出码 0：83 条，非跳过 83，跳过 0。`test_repo_ingest_serial_routing.py` 不在当前树上，没有把它算成通过。没有新的 P0 故障，所以没有改摄取实现。
+- 三态全量退出码 0：1668 条，非跳过 1666，跳过 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 映射 F-004/F-005/F-008。没有 push。
+
+## 2026-09-27 T6 执行恢复统一
+
+- 普通执行、批准后的报告恢复和启动对账共用 `_registered_context`。上下文在跑的时候登记，结束就清掉。进程内 registry 不是唯一真相。
+- 报告失败停在 `WAITING_USER_APPROVAL`。批准之后是 `PLAN_APPROVED`，这时不再调用模型。显式 execute 才恢复报告阶段，同一次批准只消费一次。再次失败会打开新的等待，任务仍是 `WAITING_USER_APPROVAL`。
+- 已经完成的同一次 generation operation 再次进入 `generate_for_workflow` 时返回同一份快照，不追加第二份。损坏的检查点副本记为 unrecoverable，不改原文件，也不改原任务状态。别的 owner 持有 lease 时，启动对账不调用模型。
+- 计划列出的聚焦测试退出码 0：45 条，非跳过 45，跳过 0。三态全量退出码 0：1668 条，非跳过 1666，跳过 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 映射 F-003/F-010/F-019，R-001/R-004。默认仍是 legacy。没有 push。
+
+## 2026-09-27 T5 阶段身份、失败分类与调用预算
+
+- `stage_identity` 只哈希研究输入。事件时间、重试次数和密钥不进入摘要。`classify_model_exchange` 只看请求有没有发出、正文有没有回来：非法正文是 `response_recorded`，发出后没有正文是 `unknown`，发出前的配置错误是 `not_sent` / `MODEL_CONFIG_INVALID`。超时不再自动重发。版本变化不授权新的付费调用。
+- `report_transport_ledger` 记下网关重试、空输出重试和已经收到的非法正文。同一个问题指纹和修复策略只付一次局部修复，第二次停在 operator review。旧阶段行升级后 `output_validation_status` 仍是 NULL。
+- 计划列出的聚焦测试退出码 0：124 条，非跳过 124，跳过 0。三态全量里 legacy 与 shadow 退出码 0，1661 条，非跳过 1659，跳过 2。v2 前两次各有 1 条比较测试在代码理解阶段失败，错误是 chroma hnsw “Nothing found on disk”，当时传输账本是 0 行；这条单独重跑通过。第三次 v2 全量退出码 0，同样 1661 / 1659 / 2。剩下的跳过仍是中文改写，以及三仓只成功一仓仍跳过比较。
+- 映射 F-012/F-019，R-001/R-004。默认仍是 legacy。没有 push。
+
+## 2026-09-26 T4 当前候选与历史审计
+
+- 旧稿阶段的问题仍留在校验结果里，但 `blocking` 为 false。`current_publish_blockers` 只看当前候选。修好的结论不再被旧稿里的错误措辞挡住；当前稿仍然错误时继续拒绝。未授权修改和过期评审字段仍会阻断发布。
+- 聚焦 `test_report_final_gate.py`、旧稿回放和 `test_reader_report_validation.py` 退出码 0。三态全量退出码 0：1650 条，非跳过 1648，跳过 2（中文改写、三仓只成功一仓仍跳过比较）。
+- 映射 F-009/F-019/F-020，R-003。没有 push。
+
+## 2026-09-26 T3 正文与绑定原子修订
+
+- 新增 `apply_section_revision`。它核对基稿指纹和 unit id，正文与支持一起改；过期指纹、未授权单元，以及把提案写成“已达到 90%”都会拒绝，原草稿不变。改一段时其他段保持原文。
+- `test_report_sentence_revision.py` 3 项通过。三态全量退出码 0：1647 条，非跳过 1644，跳过 3（中文改写、旧稿阻断、三仓跳过比较）。
+- 映射 F-011/F-019，R-003。定向再生成入口还没有接到这个函数。没有 push。
+
+## 2026-09-26 T2 共用数值观察
+
+- `extract_numeric_observations` 是 V1 builder 和 V2 packet 的同一提取函数。V2 包写入 `allowed_numeric_observations`，并用 `NumericSupportBinding` 只保存 observation fingerprint、support id 和 quantity_kind，不另存一份数值。校验要求指标词全部出现，85% 的 accuracy 不能批准 documentation score，计划句里的 85% 也不能当实测。
+- 聚焦 `test_report_numeric_support.py`、`test_reader_report_validation.py`、`test_artifact_builders.py`、`test_report_support_catalog.py` 和两条回放退出码 0。
+- 三态全量：legacy 退出码 0，1644 条，非跳过 1641，跳过 3。v2 同样退出码 0。shadow 第一次有 1 条 `test_recompute_without_comparison_returns_404` 失败，单独重跑通过，整套重跑 1641 passed / 3 xfailed / 3 deselected，1128.03 秒，退出码 0。剩下的 xfail 是中文改写、旧稿阻断和三仓跳过比较。
+- 映射 F-006/F-008/F-018/F-020，R-003。没有改默认值，没有 push。
+
+## 2026-09-26 T1 支持身份与可写性预检
+
+- `canonical_support_id` 接受规范 id 和唯一 claim 别名，重复别名返回 `CLAIM_ID_COLLISION`。packet 解析同时核对任务和内容哈希。`v2` 在调用大纲前建包，缺包时 `failure_code=V2_PACKET_MISSING`，outline 与 section 调用为 0，不回落 V1 packet。执行时限单独出现时记 `RESEARCH_QUESTION_UNSATISFIED`；批准对象没有全部进入比较支持时记 `APPROVED_OBJECT_COVERAGE_GAP`。默认仍是 legacy，shadow 保留。
+- 聚焦：回放、`test_report_support_contract.py`、`test_report_support_preflight.py`、`test_report_support_v2.py`、`test_reader_report_validation.py`、`test_report_sentence_bindings_v2.py` 退出码 0。原先两条预检 xfail 已通过。数值、中文改写、旧稿阻断和三仓跳过比较仍是 strict xfail。
+- 三态全量：legacy 与 shadow 退出码 0，1643 条，非跳过 1638，跳过 5。v2 第一次全量有 1 条 `test_comparison_builder_via_execute` 失败（任务 FAILED），单独重跑和随后整套重跑都是退出码 0，同样 1638 passed / 5 xfailed / 3 deselected，1158.34 秒。跳过的 5 条是仍未修的 strict xfail。
+- 映射 F-009/F-018/F-019，R-002/R-003。没有改默认值，没有 push。
+
+## 2026-09-26 T0 烟测失败回放基线
+
+- 工作树 `D:\MyProject\MO-worktrees\smoke-framework-remediation`，分支 `feat/smoke-framework-remediation`，起点 `07b8542`。主检出未改。映射 F-009/F-019/F-020、R-003。
+- 脱敏夹具和 `test_reader_report_failure_replay.py` 调用现有 `ReaderReportValidator`、`resolve_support`、`bindings_from_production_draft`、`validate_bindings`、`compile_chapter_support`、`build_section_packet`、`SectionEvidencePacketBuilder._numeric_observations` 和 `comparison_builder`。问题账本在 `docs/maintenance/smoke-remediation/issues.json`。身份回归在强制旧的 support_id 精确匹配时失败。
+- 聚焦回放：退出码 0，收集 21，通过 14，失败 0，xfail 7。7 个 strict xfail 复现了跨指标 85%、V2 空数值、中文改写被拦、旧稿阻断、三仓只成功一仓仍跳过比较、执行时限满足问题章、单仓支持满足方法比较。
+- 三态全量离线后端（`pytest -q -ra -m "not live_model" -p no:cacheprovider`，各自新 basetemp，工作树 `output/verification-t0-*`）：legacy、shadow、v2 都是退出码 0，1641 条，非跳过 1634，跳过 7。这 7 条就是上面的 xfail，不是空跑。`scripts/test_smoke_live_image_framework.py` 不在 `07b8542`，本切片没有收集它，也不把它算作通过。
+- 基线上有两条摄取恢复测试的批准键和检查点身份不一致，恢复直接返回 false。测试改为保存检查点身份。`test_reader_report_pipeline.py` 的 FakeStages 编排固定 legacy，避免 v2 预检在断言前拒绝；这不证明 v2 正文质量。
+- 没有安装依赖，没有跑 live lane，没有 push。
+
+---
+
+## 2026-09-24 任务事件流连接占用与审批交接修复
+
+- 任务 SSE 的存在性检查改为 function scope，开流前释放 Session。连接池耗尽时返回 503 `event_service_busy`，公开响应不包含连接池原文。事件历史先订阅再读取，持久化写入放到线程里，保持先落库再通知。
+- 工作流订阅不再依赖整个 TanStack Query 对象。错误重试为 2、4、8、16、30 秒，卸载后不再重连。
+- 检查点里的新步骤中断如果和活动的 `resume_pending` 不是同一次审批，会在一个事务里关闭旧记录并插入新的 `waiting_user`，不自动带着旧批准继续。同一身份仍按原恢复路径处理。
+- 验证：`test_sse_connection_lifecycle.py` 覆盖 20 条空闲流、100 次开关、503、异常断开、历史失败取消订阅，以及 20 条流开启时对健康检查、任务详情、审批状态各采样 8 次（共 24 次，30 秒假延迟期间 p95 小于 500 毫秒、最大值小于 2 秒）。执行服务与 SSE 集成测试退出码 0。前端 `WorkflowView.test.tsx` 8 项通过，含 100 次重渲染、2/4/8/16/30 秒退避和切换任务。没有跑 live lane，没有在正式库上恢复真实任务。一致备份在 `output/recovery-backup-20260924/`。
+- 历史判断「async 函数里的同步 SQLite 影响可忽略」不适用于长连接占住连接池的情况。这次故障是 QueuePool 5 + 10、30 秒超时，不是仓库 embedding 把 API 算死。
+
+## 2026-09-24 真实任务页面失联根因复核（仅调查与计划）
+
+- 根据新增 ASGI 栈和当前代码，确认任务 SSE 前置查询发生 QueuePool 5 + 10、30 秒取连接超时；默认 request scope 的 Session 随长流存活，异步路由同步取连接放大为 API 失联。另确认 WorkflowView effect 依赖整个不稳定查询对象，增加重订阅；不再将本次故障直接归因于第二仓库持续 embedding。
+- 只读检查点确认第二仓库已发出扩容 interrupt，而业务审批仍为第一仓库的 `MODEL_RESPONSE_INVALID/resume_pending`。交付[根因与快速修复计划](../superpowers/plans/2026-09-24-task-sse-pool-recovery.md)，覆盖短 Session、稳定订阅、审批对账及长连接验收，映射 F-010、R-001～R-004。
+- 临时 SQLite/ASGI 探针复现当前 2 条空闲 SSE 占用 2 个连接；最小修复原型 20 条空闲 SSE 占用 0 个连接。人为耗尽时 20 ms 定时探针为 158.4 ms / 28.4 ms。原型仅在诊断脚本中，不是生产修复或性能验收。现有 SSE 集成测试本轮 6 个通过、退出码 0；测试主要走总线，未覆盖 HTTP 长连接持有会话。
+- 没有修改产品代码、真实配置、业务数据或用户原故障报告，没有重启服务或重跑真实任务，没有安装依赖/调用模型。保留用户已有 docs/README.md 与 runtime 改动；本次仅新增计划并追加本记录。
+
 ## 当前快照（2026-09-24）
 
 - 报告支持契约 V2 在分支 `feat/report-support-contract-v2`。新 operation 默认 `legacy`，恢复沿用 operation 上已写入的模式。标题和教学示例上的 `TEACHING` 句按结构标题处理，不要求证据锚点。`generate` 与确认共用支持解析器，v2 快照保存 `support_manifest`。范围变化返回 `RESEARCH_REPLAN_REQUIRED`。`report_writer` 打开 `REPORT_RECOVERY`，启动对账只在有 start intent 时续跑。风格再生成保持未改章节原文；比较主张重查方法比较、结论和决策路径。未知付费结果不自动重发。恢复等待冻结用时，界面不显示后台继续。生产句子按 `claim_anchors` 连到 packet 的 `support_id`；V2 锚点目录来自 `selected_support_entries`，grounding 使用同一写作包。
@@ -402,7 +734,7 @@ apps/web/src/
 | React Flow 包名 | 已处理 | 使用 `@xyflow/react`（非旧 `reactflow`） |
 | 前端 bundle > 500 kB | pending | build 有 chunk size 警告，M4 后可考虑 code-split |
 | `MO_DevPlan.md` 里程碑表状态 | 已处理 | M13 状态与本文件已同步；后续里程碑完成时继续同时更新 |
-| async 函数内同步 SQLModel Session | known | 20+ 处同步 DB 调用在 async 上下文中执行，SQLite 下影响可忽略；切换到 PostgreSQL 前需统一 `asyncio.to_thread` 包装 |
+| async 函数内同步 SQLModel Session | known | 短查询在 SQLite 上通常很快。任务 SSE 若把 Session 留到长连接结束，会耗尽默认 QueuePool（5 + 10，等待 30 秒）并堵住事件循环；该路径已改为开流前释放连接。其余同步调用仍应在改 PostgreSQL 前复核 |
 
 ---
 

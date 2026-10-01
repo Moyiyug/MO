@@ -15,6 +15,7 @@ from ..models.research_generation import (
 )
 from ..storage.report_v3_repository import (
     GenerationOperationAmbiguous,
+    ReportGenerationStageRepository,
     ReportQualityEvaluationRepository,
     ReportSnapshotRepository,
     ResearchGenerationOperationRepository,
@@ -25,9 +26,28 @@ from .reader_report_pipeline import (
     ReaderReadyReportPipeline,
     ReaderReportPipelineUnavailable,
 )
-from .report_context import ReportContext, ReportContextService
+from .report_context import (
+    ReportContext,
+    ReportContextService,
+    stored_artifacts_describe_current_research,
+)
+from .report_generation_failure import GenerationFailure
+from .report_operation_close import (
+    OperationCloseRejected,
+    close_report_operations,
+    reconcile_report_operation_projections,
+)
+from .report_recovery_service import RecoveryWindowHalt
 from .report_v3_renderer import ReportNarrativeRenderer
 from .research_quality import ReportQualityGate
+from ..workflows.execute_context import get_context
+
+__all__ = [
+    "OperationCloseRejected",
+    "ResearchReportOrchestrationService",
+    "close_report_operations",
+    "reconcile_report_operation_projections",
+]
 
 
 class ResearchReportOrchestrationService:
@@ -108,12 +128,74 @@ class ResearchReportOrchestrationService:
         self.session.commit()
         return snapshot
 
+    @staticmethod
+    def _report_fail_window(task_id: str) -> str | None:
+        try:
+            context = get_context(task_id)
+        except KeyError:
+            return None
+        window = getattr(context, "report_fail_window", None)
+        return window if isinstance(window, str) else None
+
+    def _close_success(
+        self,
+        *,
+        task_id: str,
+        operation_key: str,
+        snapshot: ReportSnapshot,
+        artifact_ids: list[str],
+    ) -> None:
+        window = self._report_fail_window(task_id)
+        if window == "before_operation_close":
+            raise RecoveryWindowHalt("before_operation_close")
+        close_report_operations(
+            self.session,
+            operation_key=operation_key,
+            status="completed",
+            snapshot_id=snapshot.id,
+            result_artifact_ids=artifact_ids,
+            task_id=task_id,
+        )
+        if window == "after_snapshot_before_event":
+            raise RecoveryWindowHalt("after_snapshot_before_event")
+
+    def _close_failure(self, *, task_id: str, operation_key: str, exc: Exception) -> None:
+        window = self._report_fail_window(task_id)
+        if window == "before_operation_close":
+            raise RecoveryWindowHalt("before_operation_close") from exc
+        failure = getattr(exc, "failure", None)
+        if not isinstance(failure, GenerationFailure):
+            failure = None
+        try:
+            close_report_operations(
+                self.session,
+                operation_key=operation_key,
+                status="needs_review",
+                failure=failure,
+                error_summary=None if failure is not None else f"{type(exc).__name__}: {exc}",
+                task_id=task_id,
+            )
+        except Exception:
+            self.session.rollback()
+            raise exc
+        if window == "after_close_before_event":
+            raise RecoveryWindowHalt("after_close_before_event") from exc
+
     async def generate_for_workflow(self, task_id: str) -> ReportSnapshot:
         context = ReportContextService(self.session).build(task_id)
         key = self.operation_key(task_id, context)
         operation_repo = ResearchGenerationOperationRepository(self.session)
         artifact_repo = ResearchArtifactRepository(self.session)
         context_fingerprint = context.source_fingerprint()
+        stage_repo = ReportGenerationStageRepository(self.session)
+
+        def stored_fingerprint(artifacts) -> str | None:
+            fingerprints = {
+                artifacts[kind].provenance.source_fingerprint for kind in ArtifactType
+            }
+            if len(fingerprints) != 1:
+                return None
+            return next(iter(fingerprints))
 
         def reusable_artifacts():
             latest = artifact_repo.list_latest_set(task_id)
@@ -122,23 +204,51 @@ class ResearchReportOrchestrationService:
             if any(
                 latest[kind].task_id != task_id
                 or latest[kind].artifact_type is not kind
-                or latest[kind].provenance.source_fingerprint != context_fingerprint
                 for kind in ArtifactType
             ):
                 return {}
-            return latest
+            fingerprint = stored_fingerprint(latest)
+            if fingerprint is None:
+                return {}
+            if fingerprint == context_fingerprint:
+                return latest
+            # A pre-change fingerprint stays on the artifact row. Do not
+            # recompute version 1: execution_summary.updated_at may have moved.
+            # Reuse when the captured version-2 payload still matches, or when
+            # that payload was never stored and the brief and evidence on the
+            # row still match. Do not backfill the payload.
+            if not stored_artifacts_describe_current_research(context, latest):
+                return {}
+            chapter_fingerprint = ReaderReadyReportPipeline._fingerprint_artifacts(
+                latest
+            )
+            if stage_repo.has_completed_chapter(
+                task_id=task_id,
+                artifact_source_fingerprint=chapter_fingerprint,
+            ):
+                return latest
+            return {}
 
         existing = operation_repo.get(key)
+        if existing is None:
+            carried = reusable_artifacts()
+            fingerprint = stored_fingerprint(carried) if carried else None
+            if fingerprint is not None and fingerprint != context_fingerprint:
+                prior = operation_repo.find_by_input_fingerprint(task_id, fingerprint)
+                if prior is not None:
+                    key = prior.operation_key
+                    existing = prior
         if existing is not None:
             if (
                 existing.status is GenerationOperationStatus.COMPLETED
-                and existing.input_fingerprint == context_fingerprint
                 and existing.result_snapshot_id is not None
             ):
                 snapshot = ReportSnapshotRepository(self.session).get_by_id(
                     existing.result_snapshot_id
                 )
-                if snapshot is not None:
+                if snapshot is None:
+                    raise GenerationOperationAmbiguous(existing.operation_key)
+                if existing.input_fingerprint == context_fingerprint:
                     return snapshot
             artifacts = reusable_artifacts()
             if not artifacts:
@@ -195,28 +305,19 @@ class ResearchReportOrchestrationService:
                     )
                 else:
                     snapshot = await pipeline.generate(task_id)
-            operation_repo.complete(
-                key,
-                result_artifact_ids=[artifacts[kind].id for kind in ArtifactType],
-                result_snapshot_id=snapshot.id,
-                completed_at=datetime.now(timezone.utc),
+            self._close_success(
+                task_id=task_id,
+                operation_key=key,
+                snapshot=snapshot,
+                artifact_ids=[artifacts[kind].id for kind in ArtifactType],
             )
-            self.session.commit()
             return snapshot
+        except RecoveryWindowHalt:
+            self.session.rollback()
+            raise
         except Exception as exc:
             self.session.rollback()
-            # 一次生成尝试在异常路径上必须留下终态：写入完成时间与脱敏摘要，
-            # 否则读侧只能一直报告 "running"（问题 2a）。
-            # 只回答"这批产物还能不能被下次复用"的 reusable_artifacts() 不能替
-            # 这次尝试回答"是否已结束"；续跑能力由产物指纹与 stage 记录表达，
-            # 与 operation 是否开放无关（同一 key 的重跑仍由 stage 层拦截）。
-            try:
-                operation_repo.mark_needs_review(
-                    key,
-                    error_summary=f"{type(exc).__name__}: {exc}",
-                    completed_at=datetime.now(timezone.utc),
-                )
-                self.session.commit()
-            except Exception:
-                self.session.rollback()
+            # 一次生成尝试在异常路径上必须留下终态：两张操作表同一事务写入
+            # 完成时间与脱敏摘要，否则读侧只能一直报告 "running"。
+            self._close_failure(task_id=task_id, operation_key=key, exc=exc)
             raise

@@ -1,0 +1,9 @@
+{
+  "task_id": "replay-support-identity",
+  "support_id": "sup-route-keras",
+  "unique_alias": "alias-route-keras",
+  "use": "assertion",
+  "text": "Keras exposes a sequential training route on the public sample.",
+  "evidence_id": "ev-route-keras",
+  "desensitization": "Synthetic support identity. No live task id, credential, local path, or supplier payload."
+}

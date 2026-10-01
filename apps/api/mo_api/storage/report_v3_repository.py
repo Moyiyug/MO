@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from sqlalchemy import and_, exists, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from ..models.report_v3 import ReportFeedback, ReportQualityEvaluation, ReportSnapshot
+from ..models.report_operation import OperationCloseRejected
 from ..models.research_generation import (
     GenerationOperationStatus,
     ResearchGenerationOperation,
@@ -287,6 +289,21 @@ class ResearchGenerationOperationRepository:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
         return _row_to_operation(row) if row is not None else None
 
+    def find_by_input_fingerprint(
+        self, task_id: str, input_fingerprint: str,
+    ) -> ResearchGenerationOperation | None:
+        """Return the operation that already stored this research fingerprint."""
+        row = self.session.exec(
+            select(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.task_id == task_id)
+            .where(
+                ResearchGenerationOperationTable.input_fingerprint
+                == input_fingerprint
+            )
+            .order_by(ResearchGenerationOperationTable.started_at.desc())
+        ).first()
+        return _row_to_operation(row) if row is not None else None
+
     def claim(self, operation: ResearchGenerationOperation) -> ResearchGenerationOperation:
         existing = self.get(operation.operation_key)
         if existing is not None:
@@ -320,12 +337,24 @@ class ResearchGenerationOperationRepository:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
         if row is None:
             raise GenerationOperationAmbiguous(operation_key)
+        # 同一次提交已经把这份 snapshot 收成 completed 时，后来的 artifact id
+        # 只补在同一行上，不能再报成另一次不确定的尝试。
+        if row.status == GenerationOperationStatus.COMPLETED.value:
+            if row.result_snapshot_id != result_snapshot_id:
+                raise GenerationOperationAmbiguous(operation_key)
+            row.result_artifact_ids = list(result_artifact_ids)
+            row.completed_at = completed_at
+            row.error_summary = None
+            self.session.add(row)
+            self.session.flush()
+            return _row_to_operation(row)
         # 失败路径会先把同一次尝试记为 needs_review（含完成时间），若之后复用
         # 已提交产物重跑并成功，这里必须允许把它提升为 completed；否则合法的
         # 续跑会在收尾时报"结果不明确"。
         if row.status not in {
             GenerationOperationStatus.RUNNING.value,
             GenerationOperationStatus.NEEDS_REVIEW.value,
+            GenerationOperationStatus.FAILED.value,
         }:
             raise GenerationOperationAmbiguous(operation_key)
         row.status = GenerationOperationStatus.COMPLETED.value
@@ -343,12 +372,95 @@ class ResearchGenerationOperationRepository:
         row = self.session.get(ResearchGenerationOperationTable, operation_key)
         if row is None:
             raise GenerationOperationAmbiguous(operation_key)
+        if (
+            row.status == GenerationOperationStatus.COMPLETED.value
+            and row.result_snapshot_id
+        ):
+            raise OperationCloseRejected("report operation close rejected")
         row.status = GenerationOperationStatus.NEEDS_REVIEW.value
         row.completed_at = completed_at
         row.error_summary = sanitize_generation_error_summary(error_summary)
         self.session.add(row)
         self.session.flush()
         return _row_to_operation(row)
+
+    def apply_terminal(
+        self,
+        operation_key: str,
+        *,
+        status: str,
+        completed_at: datetime,
+        result_snapshot_id: str | None = None,
+        result_artifact_ids: list[str] | None = None,
+        error_summary: str | None = None,
+    ) -> None:
+        """Flush one legal terminal transition. The caller commits."""
+        values: dict[str, object] = {
+            "status": status,
+            "completed_at": completed_at,
+        }
+        if status == GenerationOperationStatus.COMPLETED.value:
+            values["result_snapshot_id"] = result_snapshot_id
+            if result_artifact_ids is not None:
+                values["result_artifact_ids"] = list(result_artifact_ids)
+            values["error_summary"] = None
+            legal = or_(
+                ResearchGenerationOperationTable.status.in_(
+                    [
+                        GenerationOperationStatus.RUNNING.value,
+                        GenerationOperationStatus.NEEDS_REVIEW.value,
+                        GenerationOperationStatus.FAILED.value,
+                    ]
+                ),
+                (
+                    (ResearchGenerationOperationTable.status == status)
+                    & (
+                        ResearchGenerationOperationTable.result_snapshot_id
+                        == result_snapshot_id
+                    )
+                ),
+            )
+        else:
+            if error_summary is not None:
+                values["error_summary"] = sanitize_generation_error_summary(
+                    error_summary
+                )
+            # Completed stays completed while its snapshot row still loads.
+            snapshot_missing = ~exists(
+                select(ReportSnapshotTable.id)
+                .where(
+                    ReportSnapshotTable.id
+                    == ResearchGenerationOperationTable.result_snapshot_id
+                )
+                .where(
+                    ReportSnapshotTable.task_id
+                    == ResearchGenerationOperationTable.task_id
+                )
+                .correlate(ResearchGenerationOperationTable)
+            )
+            legal = or_(
+                ResearchGenerationOperationTable.status.in_(
+                    [
+                        GenerationOperationStatus.RUNNING.value,
+                        GenerationOperationStatus.NEEDS_REVIEW.value,
+                        GenerationOperationStatus.FAILED.value,
+                    ]
+                ),
+                and_(
+                    ResearchGenerationOperationTable.status
+                    == GenerationOperationStatus.COMPLETED.value,
+                    snapshot_missing,
+                ),
+            )
+        result = self.session.exec(
+            update(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.operation_key == operation_key)
+            .where(legal)
+            .values(**values)
+        )
+        if result.rowcount != 1:
+            raise OperationCloseRejected("report operation close rejected")
+        self.session.flush()
 
 
 def _persisted_section_key(section_key: str | None) -> str:
@@ -380,6 +492,7 @@ def _row_to_generation_stage(
             "structured_output": row.structured_output,
             "output_fingerprint": row.output_fingerprint,
             "error_summary": row.error_summary,
+            "failure_data": row.failure_data,
             "created_at": _as_utc(row.created_at),
             "updated_at": _as_utc(row.updated_at),
         }
@@ -396,7 +509,7 @@ class ReportGenerationStageRepository:
         row = self.session.get(ReportGenerationStageTable, stage_id)
         return _row_to_generation_stage(row) if row is not None else None
 
-    def _find_row(
+    def _content_query(
         self,
         *,
         task_id: str,
@@ -408,8 +521,8 @@ class ReportGenerationStageRepository:
         prompt_version: str,
         logical_route: str,
         model_profile_id: str,
-    ) -> ReportGenerationStageTable | None:
-        return self.session.exec(
+    ):
+        return (
             select(ReportGenerationStageTable)
             .where(ReportGenerationStageTable.task_id == task_id)
             .where(ReportGenerationStageTable.plan_version == plan_version)
@@ -426,14 +539,112 @@ class ReportGenerationStageRepository:
             .where(ReportGenerationStageTable.prompt_version == prompt_version)
             .where(ReportGenerationStageTable.logical_route == logical_route)
             .where(ReportGenerationStageTable.model_profile_id == model_profile_id)
-        ).first()
+        )
+
+    def _find_row(
+        self,
+        *,
+        task_id: str,
+        plan_version: int,
+        artifact_source_fingerprint: str,
+        stage_name: str,
+        section_key: str | None,
+        input_fingerprint: str,
+        prompt_version: str,
+        logical_route: str,
+        model_profile_id: str,
+        attempt_number: int | None = None,
+    ) -> ReportGenerationStageTable | None:
+        statement = self._content_query(
+            task_id=task_id,
+            plan_version=plan_version,
+            artifact_source_fingerprint=artifact_source_fingerprint,
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=input_fingerprint,
+            prompt_version=prompt_version,
+            logical_route=logical_route,
+            model_profile_id=model_profile_id,
+        )
+        if attempt_number is not None:
+            statement = statement.where(
+                ReportGenerationStageTable.attempt_number == attempt_number
+            )
+        return self.session.exec(statement).first()
+
+    def _find_completed_row(
+        self,
+        *,
+        task_id: str,
+        plan_version: int,
+        artifact_source_fingerprint: str,
+        stage_name: str,
+        section_key: str | None,
+        input_fingerprint: str,
+        prompt_version: str,
+        logical_route: str,
+        model_profile_id: str,
+    ) -> ReportGenerationStageTable | None:
+        statement = self._content_query(
+            task_id=task_id,
+            plan_version=plan_version,
+            artifact_source_fingerprint=artifact_source_fingerprint,
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=input_fingerprint,
+            prompt_version=prompt_version,
+            logical_route=logical_route,
+            model_profile_id=model_profile_id,
+        ).where(
+            ReportGenerationStageTable.status
+            == ReportGenerationStageStatus.COMPLETED.value
+        ).order_by(ReportGenerationStageTable.attempt_number.desc())
+        return self.session.exec(statement).first()
+
+    def list_content_attempts(
+        self,
+        *,
+        task_id: str,
+        plan_version: int,
+        artifact_source_fingerprint: str,
+        stage_name: str,
+        section_key: str | None,
+        input_fingerprint: str,
+        prompt_version: str,
+        logical_route: str,
+        model_profile_id: str,
+    ) -> list[ReportGenerationStageResult]:
+        statement = self._content_query(
+            task_id=task_id,
+            plan_version=plan_version,
+            artifact_source_fingerprint=artifact_source_fingerprint,
+            stage_name=stage_name,
+            section_key=section_key,
+            input_fingerprint=input_fingerprint,
+            prompt_version=prompt_version,
+            logical_route=logical_route,
+            model_profile_id=model_profile_id,
+        ).order_by(ReportGenerationStageTable.attempt_number.asc())
+        return [
+            _row_to_generation_stage(row)
+            for row in self.session.exec(statement).all()
+        ]
+
+    def read_stored_input_fingerprint(self, stage_id: str, *, version: int) -> str:
+        """Return the stored stage key for an explicit version. Do not recompute it."""
+        if version not in {1, 2}:
+            raise ValueError(f"unsupported fingerprint version: {version}")
+        row = self.session.get(ReportGenerationStageTable, stage_id)
+        if row is None:
+            raise ValueError("stage not found")
+        return row.input_fingerprint
 
     def claim(
         self, stage: ReportGenerationStageResult,
     ) -> ReportGenerationStageResult:
         if stage.status is not ReportGenerationStageStatus.RUNNING:
             raise ReportGenerationStageAmbiguous(stage.operation_key)
-        existing = self._find_row(
+        identity = dict(
             task_id=stage.task_id,
             plan_version=stage.plan_version,
             artifact_source_fingerprint=stage.artifact_source_fingerprint,
@@ -444,6 +655,10 @@ class ReportGenerationStageRepository:
             logical_route=stage.logical_route,
             model_profile_id=stage.model_profile_id,
         )
+        completed = self._find_completed_row(**identity)
+        if completed is not None:
+            return _row_to_generation_stage(completed)
+        existing = self._find_row(**identity, attempt_number=stage.attempt_number)
         if existing is not None:
             result = _row_to_generation_stage(existing)
             if result.status is ReportGenerationStageStatus.COMPLETED:
@@ -474,23 +689,39 @@ class ReportGenerationStageRepository:
                 self.session.add(row)
                 self.session.flush()
         except IntegrityError as exc:
-            existing = self._find_row(
-                task_id=stage.task_id,
-                plan_version=stage.plan_version,
-                artifact_source_fingerprint=stage.artifact_source_fingerprint,
-                stage_name=stage.stage_name,
-                section_key=stage.section_key,
-                input_fingerprint=stage.input_fingerprint,
-                prompt_version=stage.prompt_version,
-                logical_route=stage.logical_route,
-                model_profile_id=stage.model_profile_id,
-            )
+            existing = self._find_row(**identity, attempt_number=stage.attempt_number)
             if existing is not None:
                 result = _row_to_generation_stage(existing)
                 if result.status is ReportGenerationStageStatus.COMPLETED:
                     return result
+                raise ReportGenerationStageAmbiguous(stage.operation_key) from exc
+            completed = self._find_completed_row(**identity)
+            if completed is not None:
+                return _row_to_generation_stage(completed)
             raise ReportGenerationStageAmbiguous(stage.operation_key) from exc
         return _row_to_generation_stage(row)
+
+    def has_completed_chapter(
+        self,
+        *,
+        task_id: str,
+        artifact_source_fingerprint: str,
+    ) -> bool:
+        """Find a finished chapter by the fingerprint already stored on its row."""
+        row = self.session.exec(
+            select(ReportGenerationStageTable)
+            .where(ReportGenerationStageTable.task_id == task_id)
+            .where(
+                ReportGenerationStageTable.artifact_source_fingerprint
+                == artifact_source_fingerprint
+            )
+            .where(ReportGenerationStageTable.stage_name == "section_write")
+            .where(
+                ReportGenerationStageTable.status
+                == ReportGenerationStageStatus.COMPLETED.value
+            )
+        ).first()
+        return row is not None
 
     def find_reusable(
         self,
@@ -505,7 +736,7 @@ class ReportGenerationStageRepository:
         logical_route: str,
         model_profile_id: str,
     ) -> ReportGenerationStageResult | None:
-        row = self._find_row(
+        row = self._find_completed_row(
             task_id=task_id,
             plan_version=plan_version,
             artifact_source_fingerprint=artifact_source_fingerprint,
@@ -516,7 +747,7 @@ class ReportGenerationStageRepository:
             logical_route=logical_route,
             model_profile_id=model_profile_id,
         )
-        if row is None or row.status != ReportGenerationStageStatus.COMPLETED.value:
+        if row is None or row.structured_output is None:
             return None
         return _row_to_generation_stage(row)
 
@@ -533,19 +764,32 @@ class ReportGenerationStageRepository:
         logical_route: str,
         model_profile_id: str,
     ) -> ReportGenerationStageResult | None:
-        """Read the pre-route fingerprint boundary without replaying ambiguity."""
-        row = self._find_row(
-            task_id=task_id,
-            plan_version=plan_version,
-            artifact_source_fingerprint=artifact_source_fingerprint,
-            stage_name=stage_name,
-            section_key=section_key,
-            input_fingerprint=legacy_input_fingerprint,
-            prompt_version=prompt_version,
-            logical_route=logical_route,
-            model_profile_id=model_profile_id,
+        """Read a stored stage key. A later attempt does not rewrite it."""
+        rows = list(
+            self.session.exec(
+                self._content_query(
+                    task_id=task_id,
+                    plan_version=plan_version,
+                    artifact_source_fingerprint=artifact_source_fingerprint,
+                    stage_name=stage_name,
+                    section_key=section_key,
+                    input_fingerprint=legacy_input_fingerprint,
+                    prompt_version=prompt_version,
+                    logical_route=logical_route,
+                    model_profile_id=model_profile_id,
+                )
+            ).all()
         )
-        return _row_to_generation_stage(row) if row is not None else None
+        if not rows:
+            return None
+        completed = [
+            row
+            for row in rows
+            if row.status == ReportGenerationStageStatus.COMPLETED.value
+            and row.structured_output is not None
+        ]
+        chosen = completed[-1] if completed else rows[0]
+        return _row_to_generation_stage(chosen)
 
     def list_for_operation(
         self, operation_key: str,
@@ -572,7 +816,24 @@ class ReportGenerationStageRepository:
         row.structured_output = structured_output
         row.output_fingerprint = output_fingerprint
         row.error_summary = None
+        row.failure_data = None
         row.updated_at = completed_at
+        self.session.add(row)
+        self.session.flush()
+        return _row_to_generation_stage(row)
+
+    def reopen_unsent(
+        self, stage_id: str, *, updated_at: datetime,
+    ) -> ReportGenerationStageResult:
+        """Resume one unsent attempt. The stored fingerprint stays on the row."""
+        row = self.session.get(ReportGenerationStageTable, stage_id)
+        if row is None or row.status not in {
+            ReportGenerationStageStatus.NEEDS_REVIEW.value,
+            ReportGenerationStageStatus.RUNNING.value,
+        }:
+            raise ReportGenerationStageAmbiguous(stage_id)
+        row.status = ReportGenerationStageStatus.RUNNING.value
+        row.updated_at = updated_at
         self.session.add(row)
         self.session.flush()
         return _row_to_generation_stage(row)
@@ -583,12 +844,14 @@ class ReportGenerationStageRepository:
         *,
         error_summary: str,
         updated_at: datetime,
+        failure_data: dict[str, object] | None = None,
     ) -> ReportGenerationStageResult:
         row = self.session.get(ReportGenerationStageTable, stage_id)
         if row is None or row.status != ReportGenerationStageStatus.RUNNING.value:
             raise ReportGenerationStageAmbiguous(stage_id)
         row.status = ReportGenerationStageStatus.NEEDS_REVIEW.value
         row.error_summary = sanitize_generation_stage_error_summary(error_summary)
+        row.failure_data = failure_data
         row.updated_at = updated_at
         self.session.add(row)
         self.session.flush()

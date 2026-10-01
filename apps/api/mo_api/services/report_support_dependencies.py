@@ -18,6 +18,15 @@ _COMPARISON_FIELDS = frozenset({
 })
 
 
+def criterion_comparison_support_ids(entries) -> tuple[str, ...]:
+    """Comparison supports are axis-bearing entries, not every claim."""
+    return tuple(
+        entry.support_id
+        for entry in entries
+        if getattr(entry, "criterion_id", None)
+    )
+
+
 def plan_targeted_regeneration(
     *,
     target_section: str | None,
@@ -25,6 +34,7 @@ def plan_targeted_regeneration(
     changed_support_ids: tuple[str, ...] = (),
     comparison_support_ids: tuple[str, ...] = (),
     changed_fields: tuple[str, ...] = (),
+    support_entries: tuple = (),
 ) -> dict[str, object]:
     """Return disjoint rewrite, revalidate, and reuse section sets."""
     sections = list(CANONICAL_SECTION_KEYS)
@@ -47,10 +57,21 @@ def plan_targeted_regeneration(
             field in _COMPARISON_FIELDS or field.endswith("comparisons")
             for field in changed_fields
         )
-        if changed_support_ids and comparison_support_ids:
-            if set(changed_support_ids) & set(comparison_support_ids):
-                rewrite_set.update(_COMPARISON_CONSUMERS)
-        elif target_section == "method_comparison" or field_hits_comparison:
+        if support_entries:
+            linked_comparison = bool(
+                set(changed_support_ids) & set(criterion_comparison_support_ids(support_entries))
+            )
+        else:
+            linked_comparison = bool(
+                changed_support_ids
+                and comparison_support_ids
+                and set(changed_support_ids) & set(comparison_support_ids)
+            )
+        if (
+            linked_comparison
+            or target_section == "method_comparison"
+            or field_hits_comparison
+        ):
             rewrite_set.update(_COMPARISON_CONSUMERS)
         rewrite = tuple(key for key in sections if key in rewrite_set)
         revalidate = tuple(

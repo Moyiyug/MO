@@ -26,6 +26,18 @@ _execute_checkpoint_conn: Any | None = None
 _init_lock = asyncio.Lock()
 
 
+EXECUTE_EDGES = (
+    (START, "repo_ingest"),
+    ("repo_ingest", "code_understanding"),
+    ("code_understanding", "paper_research"),
+    ("paper_research", "reproducibility"),
+    ("reproducibility", "sandbox_runner"),
+    ("sandbox_runner", "comparison_builder"),
+    ("comparison_builder", "report_writer"),
+    ("report_writer", END),
+)
+
+
 def build_execute_graph(checkpointer: Any) -> Any:
     graph = StateGraph(MOState)
     graph.add_node("repo_ingest", repo_ingest)
@@ -35,14 +47,8 @@ def build_execute_graph(checkpointer: Any) -> Any:
     graph.add_node("sandbox_runner", sandbox_runner)
     graph.add_node("comparison_builder", comparison_builder)
     graph.add_node("report_writer", report_writer)
-    graph.add_edge(START, "repo_ingest")
-    graph.add_edge("repo_ingest", "code_understanding")
-    graph.add_edge("code_understanding", "paper_research")
-    graph.add_edge("paper_research", "reproducibility")
-    graph.add_edge("reproducibility", "sandbox_runner")
-    graph.add_edge("sandbox_runner", "comparison_builder")
-    graph.add_edge("comparison_builder", "report_writer")
-    graph.add_edge("report_writer", END)
+    for source, target in EXECUTE_EDGES:
+        graph.add_edge(source, target)
     return graph.compile(checkpointer=checkpointer)
 
 

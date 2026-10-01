@@ -63,7 +63,12 @@ section. Its `topic` is the factual boundary for that binding. For every anchor,
 `claim_id`, `evidence_ids`, `label`, `relationship`, and `requires_user_review` exactly
 from one catalog entry. `claim_id` must never be empty. If no catalog entry can support a
 planned sentence, rewrite that sentence so it stays within a catalog entry's evidence
-boundary; never emit an empty or invented binding.
+boundary; never emit an empty or invented binding. A `proposal` row (label `pending`,
+relationship `support`) is a planned action, not a completed result. A `gap` row
+(label `pending`, relationship `gap`) states a missing item, its effect, and the next
+step; it is not a fact. A scope row (label `pending`, relationship `support`, no
+evidence ids) is only the approved boundary, not experimental sufficiency. A template
+sentence with no catalog row is not a fact.
 
 Emit exactly one `sentence_bindings` item for every sentence in every report-owned field.
 Every binding must have one or two anchors at the exact same typed location, regardless of

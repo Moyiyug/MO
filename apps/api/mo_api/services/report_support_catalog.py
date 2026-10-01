@@ -20,10 +20,35 @@ from ..models.research_artifact import (
     DecisionMemoPayload,
     EvidenceMapPayload,
     ExperimentPlanPayload,
+    MethodAssessmentPayload,
     ResearchArtifact,
     ResearchBriefPayload,
+    ResearchLandscapePayload,
+)
+from .report_chapter_support import (
+    EXPERIMENT_PLAN_SLOTS,
+    REQUIREMENT_COMPARE,
+    REQUIREMENT_CONCLUSION_ANSWER,
+    REQUIREMENT_CONCLUSION_SCOPE,
+    REQUIREMENT_DECISION_ALTERNATIVE,
+    REQUIREMENT_DECISION_ANSWER,
+    REQUIREMENT_DECISION_PROPOSAL,
+    REQUIREMENT_EXPERIMENT_ATTRIBUTION,
+    REQUIREMENT_EXPERIMENT_DESIGN,
+    REQUIREMENT_EXPERIMENT_PROPOSAL,
+    REQUIREMENT_GAPS,
+    REQUIREMENT_LANDSCAPE_ATTRIBUTION,
+    REQUIREMENT_LANDSCAPE_COVERAGE,
+    REQUIREMENT_LANDSCAPE_RELATION,
+    REQUIREMENT_LIMITATIONS_BOUNDARY,
+    REQUIREMENT_LIMITATIONS_REPRODUCTION,
+    REQUIREMENT_PROBLEM_CRITERIA,
+    REQUIREMENT_PROBLEM_QUESTION,
+    REQUIREMENT_PROBLEM_SCOPE,
+    REQUIREMENT_SELECTION,
 )
 from .report_context import source_fingerprint
+from .report_research_contract import goal_plan_field
 
 
 class SupportCatalogError(Exception):
@@ -148,6 +173,14 @@ def build_support_catalog(
                 "EVIDENCE_REFERENCE_INVALID",
                 "artifact does not belong to this task",
             )
+        comparison_meta: dict[str, tuple[str, str]] = {}
+        if isinstance(artifact.payload, MethodAssessmentPayload):
+            for method in artifact.payload.methods:
+                if not method.repo_url:
+                    continue
+                for item in method.comparison_evidence:
+                    if item.claim_id:
+                        comparison_meta[item.claim_id] = (method.repo_url, item.criterion)
         for index, claim in enumerate(artifact.claims):
             signature = _claim_signature(claim)
             if claim.id in seen_claims:
@@ -164,6 +197,7 @@ def build_support_catalog(
             source = claim.id.startswith("source-")
             origin = _origin(artifact, f"/claims/{index}", claim.claim, len(artifact.claims))
             kind = "source_observation" if source else "claim"
+            repo_url, criterion = comparison_meta.get(claim.id, ("", ""))
             add_entry(
                 SupportEntry(
                     support_id=_support_id(contract.task_id, origin, kind),
@@ -177,6 +211,8 @@ def build_support_catalog(
                     allowed_uses=_uses_for_claim(claim, source=source),  # type: ignore[arg-type]
                     affected_requirement_ids=_claim_requirements(artifact_type, source),
                     requires_user_review=claim.requires_user_review or source,
+                    object_refs=(repo_url,) if repo_url else (),
+                    criterion_id=criterion or None,
                 )
             )
         payload = artifact.payload
@@ -197,32 +233,192 @@ def build_support_catalog(
                         evidence_refs=require_evidence(hypothesis.evidence_ids),
                         depends_on=(),
                         allowed_uses=("planned_action",),
-                        affected_requirement_ids=("experiment_plan.proposal",),
+                        affected_requirement_ids=(
+                            REQUIREMENT_EXPERIMENT_PROPOSAL,
+                            REQUIREMENT_EXPERIMENT_DESIGN,
+                        ),
                         requires_user_review=True,
                     )
                 )
+            slot_values = {
+                "baseline": list(payload.baselines),
+                "variables": [
+                    *payload.variables.independent,
+                    *payload.variables.dependent,
+                    *payload.variables.controlled,
+                ],
+                "data": list(payload.datasets),
+                "metrics": list(payload.metrics),
+                "resources": list(payload.resource_requirements),
+                "falsification": list(payload.falsification_criteria),
+            }
+            for slot in EXPERIMENT_PLAN_SLOTS:
+                values = [item.strip() for item in slot_values[slot] if item and item.strip()]
+                if values:
+                    statement = f"{slot}: " + "; ".join(values)
+                    origin = _origin(
+                        artifact,
+                        f"/payload/plan_slots/{EXPERIMENT_PLAN_SLOTS.index(slot)}",
+                        statement,
+                        len(EXPERIMENT_PLAN_SLOTS),
+                    )
+                    add_entry(
+                        SupportEntry(
+                            support_id=_support_id(contract.task_id, origin, "proposal"),
+                            kind="proposal",
+                            origin=origin,
+                            text=statement,
+                            evidence_refs=(),
+                            depends_on=(),
+                            allowed_uses=("planned_action",),
+                            affected_requirement_ids=(
+                                REQUIREMENT_EXPERIMENT_PROPOSAL,
+                                REQUIREMENT_EXPERIMENT_DESIGN,
+                            ),
+                            requires_user_review=True,
+                            criterion_id=slot,
+                        )
+                    )
+                else:
+                    statement = (
+                        f"Missing: experiment plan has no {slot}. "
+                        "Affects: the plan cannot treat that slot as known. "
+                        "Next step: fill the slot before calling the plan executable."
+                    )
+                    origin = _origin(
+                        artifact,
+                        f"/payload/plan_slots/{EXPERIMENT_PLAN_SLOTS.index(slot)}",
+                        statement,
+                        len(EXPERIMENT_PLAN_SLOTS),
+                    )
+                    add_entry(
+                        SupportEntry(
+                            support_id=_support_id(contract.task_id, origin, "gap"),
+                            kind="gap",
+                            origin=origin,
+                            text=statement,
+                            evidence_refs=(),
+                            depends_on=(),
+                            allowed_uses=("gap_notice",),
+                            affected_requirement_ids=(REQUIREMENT_EXPERIMENT_PROPOSAL,),
+                            requires_user_review=True,
+                            criterion_id=slot,
+                        )
+                    )
         if isinstance(payload, DecisionMemoPayload):
+            comparison_support_ids = tuple(
+                entry.support_id
+                for entry in entries
+                if entry.kind == "claim"
+                and entry.label is ClaimLabel.INFERENCE
+                and entry.criterion_id
+            )
+            trigger_by_id = {
+                item.id: item for item in payload.decision_triggers if item.id
+            }
             for index, recommendation in enumerate(payload.recommendations):
+                conditions = [
+                    trigger_by_id[trigger_id].condition.strip()
+                    for trigger_id in recommendation.condition_trigger_ids
+                    if trigger_id in trigger_by_id
+                    and trigger_by_id[trigger_id].condition.strip()
+                ]
+                condition_text = "; ".join(conditions)
+                selection = bool(
+                    comparison_support_ids
+                    and recommendation.evidence_ids
+                    and condition_text
+                )
                 origin = _origin(
                     artifact,
                     f"/payload/recommendations/{index}",
                     recommendation.recommendation,
                     len(payload.recommendations),
                 )
-                text = (
-                    f"{recommendation.recommendation} "
-                    "该条未可用于肯定推荐。"
+                if condition_text:
+                    text = (
+                        f"{recommendation.recommendation} "
+                        f"条件：{condition_text} "
+                        "该条未可用于肯定推荐。"
+                    )
+                else:
+                    text = (
+                        f"{recommendation.recommendation} "
+                        "该条未可用于肯定推荐。"
+                    )
+                if selection:
+                    requirements = (
+                        REQUIREMENT_DECISION_PROPOSAL,
+                        REQUIREMENT_CONCLUSION_ANSWER,
+                        REQUIREMENT_SELECTION,
+                    )
+                    depends_on = comparison_support_ids
+                else:
+                    requirements = (REQUIREMENT_DECISION_PROPOSAL, REQUIREMENT_CONCLUSION_ANSWER)
+                    depends_on = ()
+                proposal_id = _support_id(contract.task_id, origin, "proposal")
+                add_entry(
+                    SupportEntry(
+                        support_id=proposal_id,
+                        kind="proposal",
+                        origin=origin,
+                        text=text,
+                        evidence_refs=require_evidence(recommendation.evidence_ids),
+                        depends_on=depends_on,
+                        allowed_uses=("planned_action",),
+                        affected_requirement_ids=requirements,
+                        requires_user_review=True,
+                    )
+                )
+                if not condition_text:
+                    continue
+                trigger_index = next(
+                    position
+                    for position, item in enumerate(payload.decision_triggers)
+                    if item.id in recommendation.condition_trigger_ids
+                )
+                relation_origin = _origin(
+                    artifact,
+                    f"/payload/decision_triggers/{trigger_index}",
+                    condition_text,
+                    len(payload.decision_triggers),
+                )
+                relations.append(
+                    SupportRelation(
+                        relation_id=_support_id(
+                            contract.task_id, relation_origin, "condition_for"
+                        ),
+                        kind="condition_for",
+                        origin=relation_origin,
+                        subject_support_ids=(proposal_id, *depends_on),
+                        evidence_refs=require_evidence(recommendation.evidence_ids),
+                        affected_requirement_ids=(
+                            (REQUIREMENT_SELECTION,)
+                            if selection
+                            else (REQUIREMENT_DECISION_PROPOSAL,)
+                        ),
+                        description=condition_text,
+                    )
+                )
+            for index, alternative in enumerate(payload.alternatives):
+                origin = _origin(
+                    artifact,
+                    f"/payload/alternatives/{index}",
+                    alternative.name,
+                    len(payload.alternatives),
                 )
                 add_entry(
                     SupportEntry(
                         support_id=_support_id(contract.task_id, origin, "proposal"),
                         kind="proposal",
                         origin=origin,
-                        text=text,
-                        evidence_refs=require_evidence(recommendation.evidence_ids),
+                        text=f"Alternative: {alternative.name}",
+                        evidence_refs=require_evidence(
+                            [item for item in alternative.evidence_ids if item in evidence_by_id]
+                        ),
                         depends_on=(),
                         allowed_uses=("planned_action",),
-                        affected_requirement_ids=("decision_path.proposal", "conclusion.answer"),
+                        affected_requirement_ids=(REQUIREMENT_DECISION_ALTERNATIVE,),
                         requires_user_review=True,
                     )
                 )
@@ -234,6 +430,13 @@ def build_support_catalog(
                     gap.topic,
                     len(payload.coverage_gaps),
                 )
+                gap_requirements = [REQUIREMENT_GAPS]
+                if gap.code == "RUN_LOG_MISSING":
+                    gap_requirements.extend(
+                        [REQUIREMENT_CONCLUSION_ANSWER, REQUIREMENT_LIMITATIONS_REPRODUCTION]
+                    )
+                if gap.code == "COMPARISON_AXIS_MISSING":
+                    gap_requirements.append(REQUIREMENT_COMPARE)
                 add_entry(
                     SupportEntry(
                         support_id=_support_id(contract.task_id, origin, "gap"),
@@ -245,8 +448,10 @@ def build_support_catalog(
                         ),
                         depends_on=(),
                         allowed_uses=("gap_notice",),
-                        affected_requirement_ids=("gaps_and_contradictions.coverage",),
+                        affected_requirement_ids=tuple(dict.fromkeys(gap_requirements)),
                         requires_user_review=True,
+                        object_refs=tuple(gap.object_refs),
+                        criterion_id=gap.criterion_id,
                     )
                 )
             for index, contradiction in enumerate(payload.contradictions):
@@ -277,7 +482,7 @@ def build_support_catalog(
                             evidence_refs=(),
                             depends_on=(),
                             allowed_uses=("gap_notice",),
-                            affected_requirement_ids=("gaps_and_contradictions.coverage",),
+                            affected_requirement_ids=(REQUIREMENT_GAPS,),
                             requires_user_review=True,
                         )
                     )
@@ -300,15 +505,137 @@ def build_support_catalog(
                             [item for item in evidence_ids if item in evidence_by_id]
                         ),
                         affected_requirement_ids=(
-                            "gaps_and_contradictions.coverage",
-                            "conclusion.answer",
-                            "decision_path.answer",
-                            "method_comparison.compare",
+                            REQUIREMENT_GAPS,
+                            REQUIREMENT_CONCLUSION_ANSWER,
+                            REQUIREMENT_DECISION_ANSWER,
+                            REQUIREMENT_COMPARE,
                         ),
                         description=contradiction.topic,
                     )
                 )
+        if isinstance(payload, ResearchLandscapePayload):
+            for index, relation in enumerate(payload.relationships):
+                known = [item for item in relation.evidence_ids if item in evidence_by_id]
+                confirmed = bool(known) and len(known) == len(relation.evidence_ids)
+                statement = (
+                    f"{relation.source_id} {relation.relationship} {relation.target_id}"
+                )
+                origin = _origin(
+                    artifact,
+                    f"/payload/relationships/{index}",
+                    statement,
+                    len(payload.relationships),
+                )
+                if confirmed:
+                    add_entry(
+                        SupportEntry(
+                            support_id=_support_id(contract.task_id, origin, "source_observation"),
+                            kind="source_observation",
+                            origin=origin,
+                            text=statement,
+                            evidence_refs=require_evidence(known),
+                            depends_on=(),
+                            allowed_uses=("source_attribution",),
+                            affected_requirement_ids=(
+                                REQUIREMENT_LANDSCAPE_RELATION,
+                                REQUIREMENT_LANDSCAPE_ATTRIBUTION,
+                                REQUIREMENT_LANDSCAPE_COVERAGE,
+                            ),
+                            requires_user_review=True,
+                        )
+                    )
+                else:
+                    gap_text = (
+                        "Missing: the relationship is not confirmed by evidence. "
+                        "Affects: a source mention is not a method-family relation. "
+                        "Next step: cite evidence for both sides before stating the relation."
+                    )
+                    add_entry(
+                        SupportEntry(
+                            support_id=_support_id(contract.task_id, origin, "gap"),
+                            kind="gap",
+                            origin=origin,
+                            text=gap_text,
+                            evidence_refs=(),
+                            depends_on=(),
+                            allowed_uses=("gap_notice",),
+                            affected_requirement_ids=(REQUIREMENT_LANDSCAPE_RELATION,),
+                            requires_user_review=True,
+                        )
+                    )
         if isinstance(payload, ResearchBriefPayload):
+            if payload.research_question.strip():
+                origin = _origin(
+                    artifact,
+                    "/payload/research_question/0",
+                    payload.research_question,
+                    1,
+                )
+                add_entry(
+                    SupportEntry(
+                        support_id=_support_id(contract.task_id, origin, "constraint"),
+                        kind="constraint",
+                        origin=origin,
+                        text=payload.research_question,
+                        evidence_refs=(),
+                        depends_on=(),
+                        allowed_uses=("scope",),
+                        affected_requirement_ids=(REQUIREMENT_PROBLEM_QUESTION,),
+                        requires_user_review=False,
+                    )
+                )
+            for index, item in enumerate(payload.scope):
+                if not item.strip():
+                    continue
+                origin = _origin(
+                    artifact,
+                    f"/payload/scope/{index}",
+                    item,
+                    len(payload.scope),
+                )
+                add_entry(
+                    SupportEntry(
+                        support_id=_support_id(contract.task_id, origin, "constraint"),
+                        kind="constraint",
+                        origin=origin,
+                        text=item,
+                        evidence_refs=(),
+                        depends_on=(),
+                        allowed_uses=("scope",),
+                        affected_requirement_ids=(
+                            REQUIREMENT_PROBLEM_SCOPE,
+                            REQUIREMENT_CONCLUSION_SCOPE,
+                        ),
+                        requires_user_review=False,
+                    )
+                )
+            criteria = [
+                *payload.inclusion_criteria,
+                *payload.exclusion_criteria,
+                *payload.success_criteria,
+            ]
+            for index, item in enumerate(criteria):
+                if not item.strip():
+                    continue
+                origin = _origin(
+                    artifact,
+                    f"/payload/criteria/{index}",
+                    item,
+                    len(criteria),
+                )
+                add_entry(
+                    SupportEntry(
+                        support_id=_support_id(contract.task_id, origin, "constraint"),
+                        kind="constraint",
+                        origin=origin,
+                        text=item,
+                        evidence_refs=(),
+                        depends_on=(),
+                        allowed_uses=("scope",),
+                        affected_requirement_ids=(REQUIREMENT_PROBLEM_CRITERIA,),
+                        requires_user_review=False,
+                    )
+                )
             for index, constraint in enumerate(payload.constraints):
                 origin = _origin(
                     artifact,
@@ -325,7 +652,7 @@ def build_support_catalog(
                         evidence_refs=(),
                         depends_on=(),
                         allowed_uses=("scope",),
-                        affected_requirement_ids=("problem_framing.scope",),
+                        affected_requirement_ids=(REQUIREMENT_PROBLEM_SCOPE,),
                         requires_user_review=False,
                     )
                 )
@@ -348,12 +675,37 @@ def build_support_catalog(
                 evidence_refs=(),
                 depends_on=(),
                 allowed_uses=("scope",),
-                affected_requirement_ids=("problem_framing.scope", "conclusion.answer"),
+                affected_requirement_ids=(
+                    REQUIREMENT_PROBLEM_SCOPE,
+                    REQUIREMENT_CONCLUSION_ANSWER,
+                ),
                 requires_user_review=False,
             )
         )
         del index
 
+    if contract.goal.strip():
+        goal_ref = goal_plan_field(contract)
+        goal_origin = SupportOrigin(
+            plan_field=goal_ref,
+            pointer=goal_ref.pointer,
+            value_hash=goal_ref.value_hash,
+        )
+        add_entry(
+            SupportEntry(
+                support_id=_support_id(contract.task_id, goal_origin, "constraint"),
+                kind="constraint",
+                origin=goal_origin,
+                text=contract.goal,
+                evidence_refs=(),
+                depends_on=(),
+                allowed_uses=("scope",),
+                affected_requirement_ids=(REQUIREMENT_PROBLEM_QUESTION,),
+                requires_user_review=False,
+            )
+        )
+
+    # Absence of a contradiction row is not a proof that no conflict exists.
     entries = tuple(sorted(entries, key=lambda item: item.support_id))
     relations = tuple(sorted(relations, key=lambda item: item.relation_id))
     fingerprint = source_fingerprint(
@@ -375,17 +727,19 @@ def build_support_catalog(
 def _claim_requirements(artifact_type: ArtifactType, source: bool) -> tuple[str, ...]:
     if source:
         return (
-            "research_landscape.attribution",
-            "limitations_and_references.boundary",
+            REQUIREMENT_LANDSCAPE_ATTRIBUTION,
+            REQUIREMENT_LANDSCAPE_COVERAGE,
+            REQUIREMENT_LIMITATIONS_BOUNDARY,
+            REQUIREMENT_EXPERIMENT_ATTRIBUTION,
         )
     if artifact_type is ArtifactType.METHOD_ASSESSMENT:
         return (
-            "method_comparison.compare",
-            "conclusion.answer",
-            "decision_path.answer",
+            REQUIREMENT_COMPARE,
+            REQUIREMENT_CONCLUSION_ANSWER,
+            REQUIREMENT_DECISION_ANSWER,
         )
     if artifact_type is ArtifactType.DECISION_MEMO:
-        return ("conclusion.answer", "decision_path.answer")
+        return (REQUIREMENT_CONCLUSION_ANSWER, REQUIREMENT_DECISION_ANSWER)
     if artifact_type is ArtifactType.RESEARCH_LANDSCAPE:
-        return ("research_landscape.attribution",)
-    return ("conclusion.answer",)
+        return (REQUIREMENT_LANDSCAPE_ATTRIBUTION, REQUIREMENT_LANDSCAPE_COVERAGE)
+    return (REQUIREMENT_CONCLUSION_ANSWER,)

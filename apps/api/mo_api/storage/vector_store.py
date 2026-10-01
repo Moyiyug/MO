@@ -203,6 +203,41 @@ def _compute_in_thread(embedder: Any, texts: list[str]) -> list[list[float]]:
     return value
 
 
+def read_published_hits(collection, embedder, *, text: str, n: int, canonical: str) -> list[RepoHit]:
+    """Read one published collection. A broken index is a gap, not a successful empty search."""
+    try:
+        count = int(collection.count())
+        if count <= 0 or n <= 0:
+            return []
+        with measure_stage("embed"):
+            vector = embedder.embed_query(text)
+        result = collection.query(
+            query_embeddings=[vector],
+            n_results=min(int(n), count),
+            where={"source_uri": canonical},
+            include=["documents", "metadatas", "distances"],
+        )
+    except RepoVectorError:
+        raise
+    except Exception:
+        raise RepoVectorError("REPO_INDEX_DAMAGED") from None
+    documents = (result.get("documents") or [[]])[0]
+    metadatas = (result.get("metadatas") or [[]])[0]
+    distances = (result.get("distances") or [[]])[0]
+    hits: list[RepoHit] = []
+    for document, meta, distance in zip(documents, metadatas, distances, strict=False):
+        meta = meta or {}
+        hits.append(
+            RepoHit(
+                document=str(document or ""),
+                locator=str(meta.get("locator", "")),
+                source_uri=str(meta.get("source_uri", "")),
+                distance=float(distance),
+            )
+        )
+    return hits
+
+
 class TaskVectorStore:
     """Legacy ``mo_task_*`` collection plus one v2 candidate per repo attempt."""
 
@@ -801,32 +836,14 @@ class TaskVectorStore:
             raise
         except Exception:
             raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED") from None
-        count = int(collection.count())
-        if count <= 0 or n <= 0:
-            return []
-        with measure_stage("embed"):
-            vector = embedder.embed_query(text)
-        result = collection.query(
-            query_embeddings=[vector],
-            n_results=min(int(n), count),
-            where={"source_uri": canonical},
-            include=["documents", "metadatas", "distances"],
+        return read_published_hits(
+            collection,
+            embedder,
+            text=text,
+            n=n,
+            canonical=canonical,
         )
-        documents = (result.get("documents") or [[]])[0]
-        metadatas = (result.get("metadatas") or [[]])[0]
-        distances = (result.get("distances") or [[]])[0]
-        hits: list[RepoHit] = []
-        for document, meta, distance in zip(documents, metadatas, distances, strict=False):
-            meta = meta or {}
-            hits.append(
-                RepoHit(
-                    document=str(document or ""),
-                    locator=str(meta.get("locator", "")),
-                    source_uri=str(meta.get("source_uri", "")),
-                    distance=float(distance),
-                )
-            )
-        return hits
+
 
     async def query_repo(self, source_uri: str, text: str, n: int = 5) -> list[RepoHit]:
         return await asyncio.to_thread(self._query_repo, source_uri, text, n)

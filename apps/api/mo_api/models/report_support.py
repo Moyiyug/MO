@@ -80,6 +80,8 @@ class SupportEntry(FrozenDTO):
     ]
     affected_requirement_ids: tuple[str, ...] = ()
     requires_user_review: bool = True
+    object_refs: tuple[str, ...] = ()
+    criterion_id: str | None = None
 
 
 class SupportRelation(FrozenDTO):
@@ -119,6 +121,9 @@ class ChapterSupportPlan(FrozenDTO):
     support_ids: tuple[str, ...]
     conclusion_ceiling: ReportConclusionStatus
     dependency_fingerprint: str
+    # Stored default stays blocked. compile_chapter_support sets the real value.
+    write_disposition: Literal["write", "bounded_gap", "block"] = "block"
+    blocking_codes: tuple[str, ...] = ()
 
 
 class ReportPreflightResult(FrozenDTO):
@@ -138,6 +143,14 @@ class SentenceBindingV2(FrozenDTO):
     structural_reason: Literal["heading", "transition", "question"] | None = None
 
 
+class NumericSupportBinding(FrozenDTO):
+    """Points at one AllowedNumericObservation. It does not copy the number."""
+
+    observation_fingerprint: str
+    support_id: str
+    quantity_kind: Literal["observed", "evaluated", "planned", "constraint"]
+
+
 class SectionEvidencePacketV2(FrozenDTO):
     schema_version: Literal["section-packet-v2"] = "section-packet-v2"
     task_id: str
@@ -148,6 +161,7 @@ class SectionEvidencePacketV2(FrozenDTO):
     evidence: tuple[EvidenceItem, ...]
     relations: tuple[SupportRelation, ...]
     allowed_numeric_observations: tuple[AllowedNumericObservation, ...]
+    numeric_support_bindings: tuple[NumericSupportBinding, ...] = ()
     fingerprint: str
 
 

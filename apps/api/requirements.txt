@@ -1,6 +1,6 @@
 # MO 后端核心依赖 (P1)
 # Web 框架
-fastapi
+fastapi>=0.121.0
 uvicorn[standard]
 sse-starlette
 python-multipart

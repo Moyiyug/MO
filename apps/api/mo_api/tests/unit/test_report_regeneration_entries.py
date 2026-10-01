@@ -403,3 +403,235 @@ async def test_service_keeps_reuse_bytes_and_rechecks_comparison_consumers(engin
         assert compared["problem_framing"] == "bytes:problem_framing"
         assert compared["experiment_plan"] == "bytes:experiment_plan"
         assert comparison_builder.built == [ArtifactType.METHOD_ASSESSMENT]
+
+
+def _approved_plan(
+    session: Session,
+    *,
+    plan_id: str,
+    task_id: str,
+    target_kind: str,
+    target_key: str,
+    feedback_category: str,
+    rewrite_sections: tuple[str, ...],
+    owner: ArtifactType | None,
+) -> RegenerationPlan:
+    from mo_api.models.report_v3 import CANONICAL_SECTION_KEYS
+    from mo_api.storage.tables import ReportRegenerationPlanTable
+
+    reuse = tuple(key for key in CANONICAL_SECTION_KEYS if key not in rewrite_sections)
+    plan = RegenerationPlan(
+        id=plan_id,
+        task_id=task_id,
+        base_snapshot_version=1,
+        contract_fingerprint="sha256:" + "a" * 64,
+        target_kind=target_kind,  # type: ignore[arg-type]
+        target_key=target_key,
+        feedback_id=plan_id,
+        feedback_category=feedback_category,
+        owner_artifact_type=owner,
+        artifact_types_to_rebuild=(owner,) if owner is not None else (),
+        rewrite_sections=rewrite_sections,
+        revalidate_sections=(),
+        reuse_sections=reuse,
+        proposed_budget=ApprovedBudget(
+            max_logical_calls=8,
+            max_transport_attempts=8,
+            max_wall_seconds=240,
+        ),
+        fingerprint="",
+        status="approved",
+    )
+    plan = plan.model_copy(
+        update={
+            "fingerprint": source_fingerprint(
+                plan.model_dump(mode="json", exclude={"fingerprint"})
+            )
+        }
+    )
+    session.add(
+        ReportRegenerationPlanTable(
+            id=plan.id,
+            task_id=task_id,
+            idempotency_key=f"plan-{plan_id}",
+            payload_hash=plan.fingerprint,
+            plan=plan.model_dump(mode="json"),
+            status="approved",
+        )
+    )
+    session.commit()
+    return plan
+
+
+@pytest.mark.asyncio
+async def test_three_entries_do_not_send_an_empty_production_packet(engine, monkeypatch):
+    from mo_api.models.report_v3 import (
+        ArtifactReference,
+        CANONICAL_SECTION_KEYS,
+        ReportSectionV3,
+        ReportSnapshot,
+        ReportSnapshotProvenance,
+        ReportSnapshotStatus,
+    )
+    from mo_api.services.artifact_builders import ArtifactBuilderRegistry
+    from mo_api.services.reader_report_pipeline import (
+        ReaderReadyReportPipeline,
+        ReaderReportPipelineError,
+    )
+    from mo_api.services.report_context import ReportContextService
+    from mo_api.services.report_v3_renderer import SECTION_ARTIFACT_OWNER
+    from mo_api.storage.report_v3_repository import ReportSnapshotRepository
+    from mo_api.tests.helpers.report_production_case import (
+        build_unsupported_production_case,
+        persist_production_context,
+    )
+    from mo_api.tests.integration.test_report_packet_production_chain import _CountingStages
+    from mo_api.tests.unit.test_reader_report_pipeline import _PassValidator
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "v2",
+    )
+    case = build_unsupported_production_case(engine)
+    with Session(engine) as session:
+        persist_production_context(session, case)
+        rebuilt = ReportContextService(session).build(case.task_id)
+        assert rebuilt.source_fingerprint() == case.context.source_fingerprint()
+        ReportSnapshotRepository(session).create_next(
+            ReportSnapshot(
+                id="production-base",
+                task_id=case.task_id,
+                version=1,
+                report_template=case.context.task.template or "method_selection",
+                artifact_references=[
+                    ArtifactReference(
+                        artifact_type=kind,
+                        artifact_id=artifact.id,
+                        version=artifact.version,
+                    )
+                    for kind, artifact in case.artifacts.items()
+                ],
+                sections=[
+                    ReportSectionV3(
+                        key=key,  # type: ignore[arg-type]
+                        title=key,
+                        markdown=f"bytes:{key}",
+                        primary_artifact_type=SECTION_ARTIFACT_OWNER[key],
+                    )
+                    for key in CANONICAL_SECTION_KEYS
+                ],
+                markdown="base",
+                status=ReportSnapshotStatus.DRAFT,
+                provenance=ReportSnapshotProvenance(
+                    renderer_name="test",
+                    renderer_version="1",
+                    source_fingerprint=case.context.source_fingerprint(),
+                ),
+                created_at=NOW,
+                reader_contract_version="reader-support-v2",
+            )
+        )
+        session.commit()
+        section_plan = _approved_plan(
+            session,
+            plan_id="plan-section-empty",
+            task_id=case.task_id,
+            target_kind="section",
+            target_key="method_comparison",
+            feedback_category="structure",
+            rewrite_sections=("method_comparison",),
+            owner=ArtifactType.METHOD_ASSESSMENT,
+        )
+        artifact_plan = _approved_plan(
+            session,
+            plan_id="plan-artifact-empty",
+            task_id=case.task_id,
+            target_kind="artifact",
+            target_key=ArtifactType.METHOD_ASSESSMENT.value,
+            feedback_category="accuracy",
+            rewrite_sections=(),
+            owner=ArtifactType.METHOD_ASSESSMENT,
+        )
+        full_plan = _approved_plan(
+            session,
+            plan_id="plan-full-empty",
+            task_id=case.task_id,
+            target_kind="report",
+            target_key="full",
+            feedback_category="structure",
+            rewrite_sections=tuple(CANONICAL_SECTION_KEYS),
+            owner=None,
+        )
+        stages = _CountingStages(case.gateway)
+
+        def factory(bound_session, **kwargs):
+            return ReaderReadyReportPipeline(
+                bound_session,
+                stages=stages,
+                validator=_PassValidator(),
+                **kwargs,
+            )
+
+        service = ResearchReportRegenerationService(
+            session,
+            builder_registry=ArtifactBuilderRegistry.deterministic(),
+            reader_pipeline_factory=factory,
+        )
+        requests = (
+            (
+                "section",
+                section_plan,
+                lambda: service.regenerate_section(
+                    case.task_id,
+                    "method_comparison",
+                    RegenerateSectionRequest(
+                        base_version=1,
+                        feedback="Tighten the local wording of this section.",
+                        feedback_category="structure",
+                        idempotency_key="section-empty-0001",
+                        approved_regeneration_plan_id=section_plan.id,
+                        expected_plan_fingerprint=section_plan.fingerprint,
+                    ),
+                ),
+            ),
+            (
+                "artifact",
+                artifact_plan,
+                lambda: service.regenerate_artifact(
+                    case.task_id,
+                    ArtifactType.METHOD_ASSESSMENT,
+                    RegenerateArtifactRequest(
+                        base_version=1,
+                        feedback="Correct one local assessment sentence.",
+                        feedback_category="accuracy",
+                        idempotency_key="artifact-empty-0001",
+                        approved_regeneration_plan_id=artifact_plan.id,
+                        expected_plan_fingerprint=artifact_plan.fingerprint,
+                    ),
+                ),
+            ),
+            (
+                "full",
+                full_plan,
+                lambda: service.regenerate_full(
+                    case.task_id,
+                    RegenerateArtifactRequest(
+                        base_version=1,
+                        feedback="Regenerate from the current approved context.",
+                        feedback_category="structure",
+                        idempotency_key="full-empty-0001",
+                        approved_regeneration_plan_id=full_plan.id,
+                        expected_plan_fingerprint=full_plan.fingerprint,
+                    ),
+                ),
+            ),
+        )
+        for name, _plan, call in requests:
+            with pytest.raises(ReportV3Error) as caught:
+                await call()
+            assert caught.value.code == "GENERATION_NEEDS_REVIEW", name
+            cause = caught.value.__cause__
+            assert isinstance(cause, ReaderReportPipelineError), name
+            assert cause.failure_code == "EMPTY_SUPPORT_PACKET", name
+            assert getattr(cause, "request_state", None) == "not_sent", name
+        assert case.gateway.send_count == 0

@@ -103,6 +103,55 @@ def _request(name: str, route: str, payload: dict[str, Any]) -> PromptRequest:
     )
 
 
+def sent_prompt_text(request: PromptRequest) -> str:
+    """The exact text a stage sends. Cache identity uses this string."""
+    return "\n".join(message["content"] for message in request.messages)
+
+
+def _prompt_context(context: Any) -> Any:
+    from ..services.report_context import ReportContext
+
+    if isinstance(context, ReportContext):
+        return context.research_consumer_payload()
+    return context
+
+
+def _section_key_of(packet: Any) -> str | None:
+    if isinstance(packet, dict):
+        value = packet.get("section_key")
+    else:
+        value = getattr(packet, "section_key", None)
+    if value is None:
+        return None
+    value = getattr(value, "value", value)
+    return str(value)
+
+
+def chapter_outline_fragment(outline: Any, section_key: str | None) -> Any:
+    """Keep the shared outline fields and only the chapter being written."""
+    if section_key is None:
+        return outline
+    if hasattr(outline, "model_dump"):
+        raw = outline.model_dump(mode="json")
+    elif isinstance(outline, dict):
+        raw = outline
+    else:
+        return outline
+    plans = raw.get("chapter_plans") if isinstance(raw, dict) else None
+    if not isinstance(plans, list):
+        return outline
+    selected = []
+    for plan in plans:
+        if not isinstance(plan, dict):
+            continue
+        plan_key = getattr(plan.get("section_key"), "value", plan.get("section_key"))
+        if str(plan_key) == section_key:
+            selected.append(plan)
+    fragment = dict(raw)
+    fragment["chapter_plans"] = selected
+    return fragment
+
+
 def build_outline_messages(
     context: Any,
     artifact_summaries: Any,
@@ -114,7 +163,7 @@ def build_outline_messages(
         "outline",
         "report.outline",
         {
-            "context": context,
+            "context": _prompt_context(context),
             "artifact_summaries": artifact_summaries,
             "attempt": attempt,
             "retry_feedback": retry_feedback or [],
@@ -135,11 +184,26 @@ def build_outline_repair_messages(
         "report.outline",
         {
             "outline": outline,
-            "context": context,
+            "context": _prompt_context(context),
             "artifact_summaries": artifact_summaries,
             "blocking_issue_codes": blocking_issue_codes,
             "retry_feedback": retry_feedback,
         },
+    )
+
+
+def generation_anchor_from_row(row: dict[str, object]):
+    """A catalog row the production section schema can copy."""
+    from ..models.reader_report import NarrativeAnchorBinding
+
+    return NarrativeAnchorBinding.model_validate(
+        {
+            "claim_id": row["claim_id"],
+            "evidence_ids": list(row.get("evidence_ids") or []),
+            "label": row["label"],
+            "relationship": row["relationship"],
+            "requires_user_review": bool(row.get("requires_user_review", False)),
+        }
     )
 
 
@@ -222,7 +286,7 @@ def build_section_messages(
         "section",
         "report.section",
         {
-            "outline": outline,
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
             "section_evidence_packet": packet,
             "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "revision_request": revision_request,
@@ -243,7 +307,7 @@ def build_section_anchor_repair_messages(
         "section_anchor_repair",
         "report.section",
         {
-            "outline": outline,
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
             "section_evidence_packet": packet,
             "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "contract_retry_feedback": contract_retry_feedback,
@@ -266,9 +330,13 @@ def build_review_messages(
     return _request(review_kind, route, request_payload)
 
 
-def build_editor_messages(outline: Any, drafts: Any) -> PromptRequest:
-    return _request(
-        "editor",
-        "report.editor",
-        {"outline": outline, "section_drafts": drafts},
-    )
+def build_editor_messages(
+    outline: Any,
+    drafts: Any,
+    *,
+    section_output_fingerprints: dict[str, str] | None = None,
+) -> PromptRequest:
+    payload: dict[str, Any] = {"outline": outline, "section_drafts": drafts}
+    if section_output_fingerprints is not None:
+        payload["section_output_fingerprints"] = section_output_fingerprints
+    return _request("editor", "report.editor", payload)

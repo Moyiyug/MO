@@ -15,4 +15,8 @@ def project_v1_catalog(
     artifacts: Mapping[ArtifactType, ResearchArtifact],
     evidence: Sequence[EvidenceItem],
 ) -> SupportCatalog:
-    return build_support_catalog(contract, artifacts, evidence)
+    """Read stored artifacts. Do not invent comparison claims or rewrite old rows."""
+    isolated = {
+        kind: artifact.model_copy(deep=True) for kind, artifact in artifacts.items()
+    }
+    return build_support_catalog(contract, isolated, evidence)

@@ -8,6 +8,8 @@ M0–M16 均已有代码基线，M12 遗留路由/页面工作已并入 M16 完�
 
 2026-09-24 已落地报告支持契约 V2 的默认 `legacy` 切片：预检、冻结证据读取、范围变化回 PlanMode，以及批准与 `/execute` 分离。未跑 live lane。细节见 `MO_Process.md` 同日条目和 `MO_Backend.md` §6.3。
 
+2026-09-27 报告主链和随后的框架治理离线验收都记在 `docs/maintenance/2026-09-27-three-repo-remediation-acceptance.md`。默认仍是 `legacy`。真实 Keras/Detectron2/CVNets 运行和大仓容量还没有验收。`SMOKE-CROSS-LANG` 与 `SMOKE-RUN-LOG-GAP` 仍是 open。
+
 后续小切片（建议顺序，尚未实施，不视为额外授权）：
 
 1. 决定 `DEFAULT_ALLOW_*`、`WEB_SEARCH_RETRIEVER` 等未接线配置的保留/接线方案，同步 API/前端默认值和测试，不能只改注释宣称生效。

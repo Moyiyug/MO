@@ -20,6 +20,16 @@ class ResearchContractError(Exception):
         self.issue_codes = (code,)
 
 
+def goal_plan_field(contract: ResearchContract) -> PlanFieldRef:
+    """Project contract.goal separately from time and permission constraints."""
+    return PlanFieldRef(
+        plan_id=contract.plan_id,
+        plan_version=contract.plan_version,
+        pointer="/goal",
+        value_hash=source_fingerprint({"value": contract.goal}),
+    )
+
+
 def freeze_research_contract(context: ReportContext) -> ResearchContract:
     plan = context.plan
     if (

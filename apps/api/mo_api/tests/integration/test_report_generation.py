@@ -228,7 +228,7 @@ async def test_regenerate_report_endpoint(client, created_task_id, engine) -> No
         f"/api/tasks/{created_task_id}/regenerate-report"
     )
     assert regen.status_code == 409
-    assert regen.json()["error"] == "GENERATION_NEEDS_REVIEW"
+    assert regen.json()["error"] == "REGENERATION_APPROVAL_REQUIRED"
     latest = await client.get(f"/api/tasks/{created_task_id}/report")
     assert latest.status_code == 200
     assert latest.json()["id"] == first_id

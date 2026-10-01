@@ -670,8 +670,12 @@ async def test_startup_recovery_does_not_apply_repo_a_approval_to_repo_b(
         paused = await execute_graph.aget_state(config)
         assert paused.next == ("repo_ingest",)
         assert _interrupt_value(paused)["repo"] == url_a
+        checkpoint_identity = ExecutionService(EventBus())._step_interrupt_identity(
+            task_id, "repo_ingest", paused
+        )
     finally:
         clear_context(task_id)
+    assert checkpoint_identity
 
     with Session(engine) as session:
         from mo_api.storage.repo_ingest_tables import RepoIngestRecordTable
@@ -723,7 +727,7 @@ async def test_startup_recovery_does_not_apply_repo_a_approval_to_repo_b(
             reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
             required_action="批准后才继续该仓库的未完成阶段",
             risk="medium",
-            idempotency_key=f"{task_id}:repo_ingest:recovery",
+            idempotency_key=checkpoint_identity,
             status=InterruptStatus.WAITING_USER,
         )
         PendingInterruptRepository(session).mark_resume_pending(pending.id)
@@ -862,8 +866,12 @@ async def test_recovery_does_not_give_prefix_repo_the_longer_uri_approval(
         paused = await execute_graph.aget_state(config)
         assert paused.next == ("repo_ingest",)
         assert _interrupt_value(paused)["repo"] == url_long
+        checkpoint_identity = ExecutionService(EventBus())._step_interrupt_identity(
+            task_id, "repo_ingest", paused
+        )
     finally:
         clear_context(task_id)
+    assert checkpoint_identity
 
     with Session(engine) as session:
         row = session.exec(
@@ -912,9 +920,7 @@ async def test_recovery_does_not_give_prefix_repo_the_longer_uri_approval(
             reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
             required_action="批准后才继续该仓库的未完成阶段",
             risk="medium",
-            idempotency_key=(
-                f"{task_id}:repo_ingest:ckpt:step-approval:{url_long}"
-            ),
+            idempotency_key=checkpoint_identity,
             status=InterruptStatus.WAITING_USER,
         )
         PendingInterruptRepository(session).mark_resume_pending(pending.id)

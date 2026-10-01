@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 import json
 import re
@@ -15,6 +16,7 @@ from ..adapters.model_gateway.gateway import (
     ModelCallError,
     ModelCallFailureKind,
     ModelGateway,
+    current_provider_meta,
 )
 from ..adapters.model_gateway.profiles import ModelConfigError
 from ..adapters.model_gateway.recipes import get_recipe
@@ -62,6 +64,14 @@ from .reader_report_validation import (
     narrative_report_fingerprint,
     narrative_sentence_hash,
 )
+from .report_generation_failure import (
+    GenerationFailure,
+    failure_for_budget,
+    failure_for_configuration,
+    failure_for_model_kind,
+    failure_for_output,
+    retarget_failure,
+)
 
 
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
@@ -105,6 +115,15 @@ _NARRATIVE_BINDING_FAILURE_CODES = {
         "NARRATIVE_ANCHOR_LOCATION_ABSENT"
     ),
 }
+
+
+def _reject_unwritable_v2_packet(packet: object) -> None:
+    """Block a paid section send. Legacy packets are not SectionEvidencePacketV2."""
+    from ..models.report_support import SectionEvidencePacketV2
+    from .report_chapter_support import assert_section_writable
+
+    if isinstance(packet, SectionEvidencePacketV2):
+        assert_section_writable(packet)
 
 
 def _binding_retry_feedback(
@@ -177,6 +196,29 @@ def _apply_anchor_repair(
         anchor.section_draft_fingerprint = None
         repaired.claim_anchors.append(anchor)
     return repaired
+
+
+def _mark_local_repair(exc: ReaderReportStageError) -> None:
+    if exc.failure is None:
+        return
+    exc.failure = retarget_failure(
+        exc.failure,
+        local_repair_used=True,
+        retry_action=(
+            "approved_retry"
+            if exc.failure.request_state == "response_recorded"
+            else exc.failure.retry_action
+        ),
+    )
+
+
+def _output_locations(exc: ReaderReportStageError) -> tuple[tuple[str | int, ...], ...]:
+    locations: list[tuple[str | int, ...]] = []
+    for item in exc.schema_validation_errors:
+        location = item.get("location")
+        if isinstance(location, (list, tuple)):
+            locations.append(tuple(location))
+    return tuple(locations)
 
 
 def _safe_structured_retry_feedback(
@@ -579,6 +621,14 @@ class ReaderReportStageError(RuntimeError):
         self.schema_validation_errors: tuple[dict[str, object], ...] = ()
         self.schema_validation_failed = False
         self.model_failure_kind: ModelCallFailureKind | None = None
+        self.failure: GenerationFailure | None = None
+        self.provider_meta: dict[str, object] | None = None
+
+    def attach(self, failure: GenerationFailure) -> "ReaderReportStageError":
+        self.failure = failure
+        self.provider_meta = current_provider_meta()
+        self.request_state = failure.request_state
+        return self
 
     @classmethod
     def from_model_call(cls, exc: ModelCallError) -> "ReaderReportStageError":
@@ -618,6 +668,10 @@ class _DuplicateJsonKeyError(ValueError):
 class SectionWriteBatchResult(BaseModel):
     completed: dict[CanonicalSectionKey, NarrativeSectionDraft]
     failed: dict[CanonicalSectionKey, str]
+    failures: dict[CanonicalSectionKey, GenerationFailure] = Field(default_factory=dict)
+    failure_provider_meta: dict[CanonicalSectionKey, dict[str, object]] = Field(
+        default_factory=dict
+    )
     failure_kinds: dict[CanonicalSectionKey, ModelCallFailureKind] = Field(
         default_factory=dict
     )
@@ -634,6 +688,16 @@ class SectionWriteBatchResult(BaseModel):
         }
         self.failed = {
             key: self.failed[key] for key in CANONICAL_SECTION_KEYS if key in self.failed
+        }
+        self.failures = {
+            key: self.failures[key]
+            for key in CANONICAL_SECTION_KEYS
+            if key in self.failures
+        }
+        self.failure_provider_meta = {
+            key: self.failure_provider_meta[key]
+            for key in CANONICAL_SECTION_KEYS
+            if key in self.failure_provider_meta
         }
         self.failure_kinds = {
             key: self.failure_kinds[key]
@@ -848,6 +912,8 @@ class _ReaderReportStageClient:
         *,
         profile: ModelProfile | None = None,
         empty_response_max_attempts: int = _EMPTY_RESPONSE_MAX_ATTEMPTS,
+        stage_name: str = "model_call",
+        section_key: CanonicalSectionKey | None = None,
     ) -> _OutputModel:
         if profile is None:
             self._resolve_profile(request.logical_route)
@@ -866,12 +932,39 @@ class _ReaderReportStageClient:
                     and exc.kind is ModelCallFailureKind.EMPTY_RESPONSE
                 ):
                     continue
-                raise ReaderReportStageError.from_model_call(exc) from None
-            except Exception:
-                raise ReaderReportStageError(
+                stage_error = ReaderReportStageError.from_model_call(exc)
+                stage_error.attach(
+                    failure_for_model_kind(
+                        kind=exc.kind.value,
+                        code=exc.code,
+                        stage_name=stage_name,
+                        section_key=section_key,
+                    )
+                )
+                raise stage_error from None
+            except Exception as exc:
+                if type(exc).__name__ == "ReportBudgetExceeded":
+                    stage_error = ReaderReportStageError("report budget exhausted")
+                    stage_error.attach(
+                        failure_for_budget(
+                            stage_name=stage_name,
+                            section_key=section_key,
+                        )
+                    )
+                    raise stage_error from exc
+                stage_error = ReaderReportStageError(
                     "Reader-report model call failed; retry the stage or check model "
                     "availability."
-                ) from None
+                )
+                stage_error.attach(
+                    failure_for_model_kind(
+                        kind="unknown",
+                        code="MODEL_CALL_FAILED",
+                        stage_name=stage_name,
+                        section_key=section_key,
+                    )
+                )
+                raise stage_error from None
         else:  # pragma: no cover - the bounded loop either succeeds or raises
             raise ReaderReportStageError(
                 "Reader-report model call failed; retry the stage or check model "
@@ -882,27 +975,52 @@ class _ReaderReportStageClient:
         try:
             payload = _load_json_strict(normalized)
         except _DuplicateJsonKeyError:
-            raise ReaderReportStageError(
+            stage_error = ReaderReportStageError(
                 "Reader-report output contains duplicate JSON object keys; retry the "
                 "stage."
-            ) from None
+            )
+            stage_error.attach(
+                failure_for_output(
+                    stage_name=stage_name,
+                    section_key=section_key,
+                    issue_codes=("DUPLICATE_JSON_KEY",),
+                )
+            )
+            raise stage_error from None
         except json.JSONDecodeError:
             payload = _normalize_trailing_comma_json(normalized)
             if payload is None:
-                raise ReaderReportStageError(
+                stage_error = ReaderReportStageError(
                     "Reader-report JSON repair equivalence could not be proven; retry "
                     "the stage with valid structured output."
-                ) from None
+                )
+                stage_error.attach(
+                    failure_for_output(
+                        stage_name=stage_name,
+                        section_key=section_key,
+                        issue_codes=("SCHEMA_INVALID",),
+                    )
+                )
+                raise stage_error from None
 
         try:
             return output_type.model_validate(payload)
         except ValidationError as exc:
-            raise ReaderReportStageError.from_validation_error(
+            stage_error = ReaderReportStageError.from_validation_error(
                 "Reader-report output does not match the required schema; retry the "
                 "stage without inventing missing fields.",
                 validation_error=exc,
                 output_type=output_type,
-            ) from None
+            )
+            stage_error.attach(
+                failure_for_output(
+                    stage_name=stage_name,
+                    section_key=section_key,
+                    issue_codes=("SCHEMA_INVALID",),
+                    schema_locations=_output_locations(stage_error),
+                )
+            )
+            raise stage_error from None
 
 
 class ReaderReportOutlinePlanner(_ReaderReportStageClient):
@@ -923,7 +1041,9 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
             ),
             prompt_name="outline",
         )
-        return await self._complete_structured(request, ReaderReportOutline)
+        return await self._complete_structured(
+            request, ReaderReportOutline, stage_name="outline_candidate"
+        )
 
     async def repair(
         self,
@@ -953,6 +1073,7 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
                 request,
                 ReaderReportOutlineRepair,
                 profile=profile,
+                stage_name="outline_repair",
             )
             repaired = _apply_outline_repair(
                 repaired,
@@ -986,6 +1107,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             Mapping[CanonicalSectionKey, NarrativeSectionDraft] | None
         ) = None,
     ) -> SectionWriteBatchResult:
+        from .report_support_policy import SupportUseError
+
         revision = (
             RevisionDirective.model_validate(revision_request)
             if revision_request is not None
@@ -1002,7 +1125,10 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             str | None,
             ModelCallFailureKind | None,
             list[dict[str, object]],
+            GenerationFailure | None,
+            dict[str, object] | None,
         ]:
+            _reject_unwritable_v2_packet(packet)
             try:
                 profile = self._resolve_profile("report.section")
                 section_revision = (
@@ -1016,15 +1142,53 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     else None
                 )
 
+                repair_budget = {"used": False}
+
+                def repair_blocked() -> bool:
+                    from .report_budget import section_repair_already_used
+
+                    return repair_budget["used"] or section_repair_already_used(key)
+
+                def take_repair() -> bool:
+                    if repair_blocked():
+                        return False
+                    repair_budget["used"] = True
+                    return True
+
+                def repair_context(armed: bool):
+                    if not armed:
+                        return nullcontext()
+                    from .report_budget import (
+                        SECTION_LOCAL_REPAIR,
+                        repair_mark,
+                        section_local_repair_fingerprint,
+                    )
+
+                    return repair_mark(
+                        section_local_repair_fingerprint(key),
+                        SECTION_LOCAL_REPAIR,
+                    )
+
+                def binding_blocked(message: str) -> ReaderReportStageError:
+                    blocked = ReaderReportStageError(message)
+                    blocked.attach(
+                        failure_for_output(
+                            stage_name="section_write",
+                            section_key=key,
+                            issue_codes=("BINDING_INVALID",),
+                            local_repair_used=True,
+                        )
+                    )
+                    return blocked
+
                 async def complete_section(
                     contract_retry_feedback: dict[str, object] | None = None,
                 ) -> NarrativeSectionDraft:
                     schema_retry_feedback: list[dict[str, object]] = []
-                    schema_retry_used = False
-                    output_limit_retry_used = False
-                    empty_response_retry_used = False
+                    armed = False
                     effective_contract_feedback = contract_retry_feedback
                     while True:
+                        _reject_unwritable_v2_packet(packet)
                         request = self._build_request(
                             lambda: build_section_messages(
                                 outline,
@@ -1039,20 +1203,26 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             prompt_name="section",
                         )
                         try:
-                            generated = await self._complete_structured(
-                                request,
-                                NarrativeSectionGeneration,
-                                profile=profile,
-                                empty_response_max_attempts=1,
-                            )
+                            with repair_context(armed):
+                                generated = await self._complete_structured(
+                                    request,
+                                    NarrativeSectionGeneration,
+                                    profile=profile,
+                                    empty_response_max_attempts=1,
+                                    stage_name="section_write",
+                                    section_key=key,
+                                )
                             return _materialize_section_generation(generated)
                         except ReaderReportStageError as exc:
+                            if armed or repair_blocked():
+                                _mark_local_repair(exc)
+                                raise
+                            kind = exc.model_failure_kind
                             if (
-                                not empty_response_retry_used
-                                and exc.model_failure_kind
-                                is ModelCallFailureKind.EMPTY_RESPONSE
+                                kind is ModelCallFailureKind.EMPTY_RESPONSE
+                                and take_repair()
                             ):
-                                empty_response_retry_used = True
+                                armed = True
                                 effective_contract_feedback = dict(
                                     contract_retry_feedback or {}
                                 )
@@ -1071,11 +1241,10 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 schema_retry_feedback = []
                                 continue
                             if (
-                                not output_limit_retry_used
-                                and exc.model_failure_kind
-                                is ModelCallFailureKind.OUTPUT_LIMIT
+                                kind is ModelCallFailureKind.OUTPUT_LIMIT
+                                and take_repair()
                             ):
-                                output_limit_retry_used = True
+                                armed = True
                                 effective_contract_feedback = dict(
                                     contract_retry_feedback or {}
                                 )
@@ -1095,10 +1264,12 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 schema_retry_feedback = []
                                 continue
                             safe_feedback = _safe_structured_retry_feedback(exc)
-                            if not schema_retry_used and safe_feedback:
-                                schema_retry_used = True
+                            if safe_feedback and take_repair():
+                                armed = True
                                 schema_retry_feedback = safe_feedback
                                 continue
+                            if repair_budget["used"]:
+                                _mark_local_repair(exc)
                             raise
 
                 async with semaphore:
@@ -1116,7 +1287,10 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             draft,
                             code=failure_code,
                         )
+                        if not take_repair():
+                            raise binding_blocked(safe_message)
                         if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
+                            _reject_unwritable_v2_packet(packet)
                             repair_request = self._build_request(
                                 lambda: build_section_anchor_repair_messages(
                                     outline,
@@ -1125,63 +1299,95 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 ),
                                 prompt_name="section_anchor_repair",
                             )
-                            repair = await self._complete_structured(
-                                repair_request,
-                                NarrativeAnchorRepair,
-                                profile=profile,
-                            )
-                            if repair.claim_anchors:
-                                draft = _apply_anchor_repair(draft, repair)
-                            else:
-                                rewrite_feedback = dict(contract_retry_feedback)
-                                rewrite_feedback.update(
-                                    {
-                                        "anchor_repair_unavailable": True,
-                                        "repair_instruction": (
-                                            "Rewrite only unsupported sentences at the "
-                                            "missing typed locations so each derives from "
-                                            "a supplied claim relationship; preserve all "
-                                            "other prose and the evidence boundary."
-                                        ),
-                                    }
+                            with repair_context(True):
+                                repair = await self._complete_structured(
+                                    repair_request,
+                                    NarrativeAnchorRepair,
+                                    profile=profile,
+                                    empty_response_max_attempts=1,
+                                    stage_name="section_write",
+                                    section_key=key,
                                 )
-                                draft = await complete_section(
-                                    rewrite_feedback
+                            if repair.claim_anchors:
+                                try:
+                                    draft = _apply_anchor_repair(draft, repair)
+                                except ReaderReportStageError as repair_exc:
+                                    _mark_local_repair(repair_exc)
+                                    if repair_exc.failure is None:
+                                        repair_exc.attach(
+                                            failure_for_output(
+                                                stage_name="section_write",
+                                                section_key=key,
+                                                issue_codes=("BINDING_INVALID",),
+                                                local_repair_used=True,
+                                            )
+                                        )
+                                    raise
+                            else:
+                                raise binding_blocked(
+                                    "Section anchor repair did not cover exactly "
+                                    "the missing typed locations."
                                 )
                         else:
-                            draft = await complete_section(
-                                contract_retry_feedback
-                            )
+                            with repair_context(True):
+                                draft = await complete_section(
+                                    contract_retry_feedback
+                                )
                         try:
                             draft = bind_narrative_draft_fingerprints(draft)
                         except ValueError as retry_exc:
                             retry_message = str(retry_exc)
                             if retry_message in _NARRATIVE_BINDING_FAILURE_CODES:
-                                raise ReaderReportStageError(retry_message) from None
+                                binding_error = ReaderReportStageError(retry_message)
+                                binding_error.attach(
+                                    failure_for_output(
+                                        stage_name="section_write",
+                                        section_key=key,
+                                        issue_codes=("BINDING_INVALID",),
+                                        local_repair_used=True,
+                                    )
+                                )
+                                raise binding_error from None
                             raise
                 if draft.section_key != key:
-                    raise ReaderReportStageError(
+                    mismatch = ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "
                         "key; retry this section."
                     )
-                return key, draft, None, None, []
+                    mismatch.attach(
+                        failure_for_output(
+                            stage_name="section_write",
+                            section_key=key,
+                            issue_codes=("SCHEMA_INVALID",),
+                        )
+                    )
+                    raise mismatch
+                return key, draft, None, None, [], None, None
             except asyncio.CancelledError:
                 raise
-            except (ModelConfigError, ReaderReportStageError) as exc:
+            except SupportUseError:
+                raise
+            except ModelConfigError as exc:
                 return (
                     key,
                     None,
                     sanitize_generation_error_summary(str(exc)),
-                    (
-                        exc.model_failure_kind
-                        if isinstance(exc, ReaderReportStageError)
-                        else None
+                    None,
+                    [],
+                    failure_for_configuration(
+                        stage_name="section_write", section_key=key
                     ),
-                    (
-                        [dict(item) for item in exc.schema_validation_errors]
-                        if isinstance(exc, ReaderReportStageError)
-                        else []
-                    ),
+                    None,
+                )
+            except ReaderReportStageError as exc:
+                return (
+                    key,
+                    None,
+                    sanitize_generation_error_summary(str(exc)),
+                    exc.model_failure_kind,
+                    [dict(item) for item in exc.schema_validation_errors],
+                    exc.failure,
+                    exc.provider_meta,
                 )
             except Exception:
                 return (
@@ -1192,6 +1398,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     ),
                     None,
                     [],
+                    None,
+                    None,
                 )
 
         expected_keys = [plan.section_key for plan in outline.chapter_plans]
@@ -1209,12 +1417,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         outcome_by_key = {
-            key: (draft, error, failure_kind, diagnostics)
-            for key, draft, error, failure_kind, diagnostics in outcomes
+            key: (draft, error, failure_kind, diagnostics, failure, provider_meta)
+            for key, draft, error, failure_kind, diagnostics, failure, provider_meta in outcomes
         }
 
         completed: dict[CanonicalSectionKey, NarrativeSectionDraft] = {}
         failed: dict[CanonicalSectionKey, str] = {}
+        failures: dict[CanonicalSectionKey, GenerationFailure] = {}
+        failure_provider_meta: dict[CanonicalSectionKey, dict[str, object]] = {}
         failure_kinds: dict[CanonicalSectionKey, ModelCallFailureKind] = {}
         failure_diagnostics: dict[
             CanonicalSectionKey, list[dict[str, object]]
@@ -1226,13 +1436,17 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     "this section."
                 )
                 continue
-            draft, error, failure_kind, diagnostics = outcome_by_key[key]
+            draft, error, failure_kind, diagnostics, failure, provider_meta = outcome_by_key[key]
             if draft is not None:
                 completed[key] = draft
             else:
                 failed[key] = error or sanitize_generation_error_summary(
                     "Reader-report section generation failed; retry this section."
                 )
+                if failure is not None:
+                    failures[key] = failure
+                if provider_meta is not None:
+                    failure_provider_meta[key] = provider_meta
                 if failure_kind is not None:
                     failure_kinds[key] = failure_kind
                 if diagnostics:
@@ -1241,6 +1455,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         return SectionWriteBatchResult(
             completed=completed,
             failed=failed,
+            failures=failures,
+            failure_provider_meta=failure_provider_meta,
             failure_kinds=failure_kinds,
             failure_diagnostics=failure_diagnostics,
         )
@@ -1303,18 +1519,18 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             batches.append(current)
         return batches
 
-    async def review(self, payload: Any) -> GroundingReview:
+    @classmethod
+    def send_payloads(cls, payload: Any) -> list[Any]:
+        """Payloads whose prompt text is sent, including anchor slices."""
         if not isinstance(payload, Mapping):
-            return await self._review_batch(payload)
+            return [payload]
         raw_drafts = payload.get("drafts")
         if not isinstance(raw_drafts, list):
-            return await self._review_batch(payload)
-
-        batches = self._bounded_batches(raw_drafts)
+            return [payload]
+        batches = cls._bounded_batches(raw_drafts)
         if len(batches) <= 1:
-            return await self._review_batch(payload)
-
-        reviews: list[GroundingReview] = []
+            return [payload]
+        sent: list[Any] = []
         for batch_drafts in batches:
             section_keys = {
                 (
@@ -1348,17 +1564,27 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     for key, value in raw_fingerprints.items()
                     if key in section_keys
                 }
-            reviews.append(await self._review_batch(batch_payload))
+            sent.append(batch_payload)
+        return sent
 
+    @staticmethod
+    def assemble_reviews(
+        payload: Any, reviews: list[GroundingReview],
+    ) -> GroundingReview:
+        raw_drafts = payload.get("drafts") if isinstance(payload, Mapping) else None
         drafts = [
             (
                 item
                 if isinstance(item, NarrativeSectionDraft)
                 else NarrativeSectionDraft.model_validate(item)
             )
-            for item in raw_drafts
+            for item in (raw_drafts or [])
         ]
-        requested_stage = payload.get("review_stage", "pre_edit")
+        requested_stage = (
+            payload.get("review_stage", "pre_edit")
+            if isinstance(payload, Mapping)
+            else "pre_edit"
+        )
         review_stage = (
             requested_stage
             if requested_stage in {"pre_edit", "post_edit"}
@@ -1395,6 +1621,13 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                 for assessment in review.binding_assessments
             ],
         )
+
+    async def review(self, payload: Any) -> GroundingReview:
+        payloads = self.send_payloads(payload)
+        if len(payloads) <= 1:
+            return await self._review_batch(payloads[0] if payloads else payload)
+        reviews = [await self._review_batch(batch) for batch in payloads]
+        return self.assemble_reviews(payload, reviews)
 
     async def _review_batch(self, payload: Any) -> GroundingReview:
         schema_retry_feedback: list[dict[str, object]] | None = None
@@ -1563,6 +1796,8 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
         self,
         outline: ReaderReportOutline,
         drafts: list[NarrativeSectionDraft],
+        *,
+        section_output_fingerprints: dict[str, str] | None = None,
     ) -> GlobalEditResult:
         expected_keys = [draft.section_key for draft in drafts]
         canonical_input_order = [
@@ -1579,7 +1814,11 @@ class ReaderReportGlobalEditor(_ReaderReportStageClient):
             )
 
         request = self._build_request(
-            lambda: build_editor_messages(outline, drafts),
+            lambda: build_editor_messages(
+                outline,
+                drafts,
+                section_output_fingerprints=section_output_fingerprints,
+            ),
             prompt_name="editor",
         )
         generated = await self._complete_structured(

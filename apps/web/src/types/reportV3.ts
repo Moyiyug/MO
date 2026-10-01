@@ -56,13 +56,27 @@ export interface ReportGenerationProgress {
   estimated_remaining_seconds_high: number | null
   wait_state: ReportProgressWaitState
   can_leave_page: boolean
+  blocker_reason?: string | null
+  next_action?: string | null
+  required_input?: string | null
+  ingest_note?: string | null
+  literature_note?: string | null
+  comparison_note?: string | null
   recovery?: {
     interrupt_id: string
     expected_plan_version: number
     expected_manifest_fingerprint: string
     failure_code?: string | null
+    allowed_actions?: ReportRecoveryAction[]
+    requires_unknown_charge_ack?: boolean
   } | null
 }
+
+export type ReportRecoveryAction =
+  | 'approve_retry'
+  | 'choose_bounded_report'
+  | 'request_replan'
+  | 'reject'
 
 export interface ReportSectionV3 {
   key: CanonicalReportSectionKey

@@ -91,10 +91,12 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   }, [fitView, graph.nodes.length, nodesInitialized])
 
   const shouldSubscribe = Boolean(task && SUBSCRIBED_STATUSES.has(task.status))
+  const refetchTask = taskQuery.refetch
   useEffect(() => {
     if (!shouldSubscribe || !plan) return
     let disposed = false
     let unsubscribe: (() => void) | undefined
+    let retryDelay = 2000
 
     const clearReconnect = () => {
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
@@ -108,13 +110,14 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
         taskId,
         (event) => {
           if (disposed || event.seq <= useWorkflowStore.getState().lastSeq) return
+          retryDelay = 2000
           applyEvent(event)
           const matchingStep = plan.proposed_steps.find((step) => step.node_id === event.node)
           if (event.status === 'waiting_user' && matchingStep) {
             openDrawer(matchingStep)
           }
           if (event.status === 'completed' || event.status === 'skipped' || event.status === 'failed') {
-            void taskQuery.refetch()
+            void refetchTask()
           }
         },
         {
@@ -122,7 +125,9 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
           onError: () => {
             if (disposed) return
             clearReconnect()
-            reconnectTimer.current = setTimeout(connect, 2000)
+            const delay = retryDelay
+            retryDelay = Math.min(delay * 2, 30000)
+            reconnectTimer.current = setTimeout(connect, delay)
           },
         },
       )
@@ -133,7 +138,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
       unsubscribe?.()
       clearReconnect()
     }
-  }, [applyEvent, openDrawer, plan, shouldSubscribe, taskId, taskQuery])
+  }, [applyEvent, openDrawer, plan, shouldSubscribe, taskId, refetchTask])
 
   const onNodeClick = useCallback(
     (_event: React.MouseEvent, node: { id: string }) => {

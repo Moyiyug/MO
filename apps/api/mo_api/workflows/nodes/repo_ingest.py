@@ -252,6 +252,16 @@ def _pattern_list(raw: object) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def _clone_budget_seconds(settings) -> float:
+    from ...adapters.repo_ingest.worker_contract import effective_clone_seconds
+
+    seconds, _source = effective_clone_seconds(
+        getattr(settings, "repo_ingest_worker_timeout_seconds", None),
+        getattr(settings, "repo_ingest_approved_clone_seconds", None),
+    )
+    return seconds
+
+
 def build_worker_ingest_kwargs(task_id: str) -> dict[str, object]:
     """Arguments that keep Git env changes inside the ingest child."""
     import time
@@ -275,7 +285,7 @@ def build_worker_ingest_kwargs(task_id: str) -> dict[str, object]:
                 getattr(settings, "repo_ingest_exclude_patterns", "")
             ),
         },
-        "deadline": time.monotonic() + float(settings.repo_ingest_worker_timeout_seconds),
+        "deadline": time.monotonic() + _clone_budget_seconds(settings),
         "task_id": task_id,
         "snapshot_base": base,
         "worker_client": RepoIngestWorkerClient(task_id=task_id, snapshot_base=base),

@@ -5,6 +5,7 @@ import {
   type ArtifactEnvelope,
   type ArtifactPayloadByType,
   type ArtifactType,
+  type MethodAssessment,
   type ResearchArtifact,
 } from './researchArtifact'
 
@@ -74,9 +75,15 @@ const payloads: ArtifactPayloadByType = {
         implementation_maturity: 'Prototype',
         reproducibility: 'Static assessment',
         transferability: 'Unknown',
+        repo_url: 'https://github.com/example/method-one',
         limitations: ['Small benchmark'],
         comparison_evidence: [
-          { criterion: 'Quality', assessment: 'Promising', evidence_ids: ['ev-1'] },
+          {
+            criterion: 'Quality',
+            assessment: 'Promising',
+            evidence_ids: ['ev-1'],
+            claim_id: 'comparison-method-one',
+          },
         ],
       },
     ],
@@ -173,5 +180,33 @@ describe('ResearchArtifact contracts', () => {
     ]
 
     expect(artifacts.map((artifact) => artifact.artifact_type)).toEqual(ARTIFACT_TYPES)
+    const current = artifacts[3]
+    expect(current.artifact_type).toBe('method_assessment')
+    if (current.artifact_type !== 'method_assessment') {
+      throw new Error('expected method assessment')
+    }
+    expect(current.payload.methods[0].repo_url).toBe('https://github.com/example/method-one')
+    expect(current.payload.methods[0].comparison_evidence[0].claim_id).toBe(
+      'comparison-method-one',
+    )
+  })
+
+  it('still accepts a stored method assessment without repo_url or claim_id', () => {
+    const legacy: MethodAssessment = {
+      method_id: 'method-1',
+      name: 'Method one',
+      conceptual_contribution: 'Contribution',
+      empirical_support: 'Limited',
+      implementation_maturity: 'Prototype',
+      reproducibility: 'Static assessment',
+      transferability: 'Unknown',
+      limitations: [],
+      comparison_evidence: [
+        { criterion: 'Quality', assessment: 'Promising', evidence_ids: ['ev-1'] },
+      ],
+    }
+
+    expect(legacy.repo_url).toBeUndefined()
+    expect(legacy.comparison_evidence[0].claim_id).toBeUndefined()
   })
 })

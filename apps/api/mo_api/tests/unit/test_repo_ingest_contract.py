@@ -8,9 +8,11 @@ from mo_api.adapters.repo_ingest.worker import parse_request
 from mo_api.adapters.repo_ingest.worker_client import _validate_settings
 from mo_api.adapters.repo_ingest.worker_contract import (
     IngestLimitError,
+    effective_clone_seconds,
     public_error_code,
     validate_max_content_bytes,
 )
+from mo_api.models.repo_ingest import visible_ingest_stages
 from mo_api.models.repo import RepoCard
 from mo_api.workflows.nodes.comparison_builder import _card_context
 from mo_api.workflows.nodes.repo_ingest import _pending_repo_urls
@@ -70,6 +72,46 @@ def test_public_error_code_drops_raw_exception_text() -> None:
         code = "CARD_RESULT_UNKNOWN"
 
     assert public_error_code(_Coded("hidden")) == "CARD_RESULT_UNKNOWN"
+
+
+def test_clone_budget_uses_the_smaller_limit_and_rejects_a_negative() -> None:
+    assert effective_clone_seconds(600, 90) == (90.0, "smaller")
+    assert effective_clone_seconds(90, 600) == (90.0, "worker")
+    assert effective_clone_seconds(180, None) == (180.0, "worker")
+    with pytest.raises(IngestLimitError):
+        effective_clone_seconds(-1, 90)
+    with pytest.raises(IngestLimitError):
+        effective_clone_seconds(None, None)
+
+
+def test_published_index_does_not_rewrite_pending_early_stages() -> None:
+    stored = {
+        name: {"status": "pending", "output_hash": None, "completed_at": None}
+        for name in (
+            "ingest",
+            "snapshot",
+            "select",
+            "split",
+            "embed",
+            "index",
+            "card",
+            "publish",
+        )
+    }
+    for name in ("index", "card", "publish"):
+        stored[name] = {
+            "status": "completed",
+            "output_hash": "abc",
+            "completed_at": "2026-09-27T00:00:00Z",
+        }
+    view = visible_ingest_stages(stored)
+    assert stored["ingest"]["status"] == "pending"
+    assert view["ingest"]["status"] == "folded"
+    assert view["ingest"]["covered_by"] == "publish"
+    assert view["select"]["record"] == "absent"
+    assert view["index"]["status"] == "completed"
+    assert view["index"]["record"] == "own"
+    assert view["publish"]["status"] == "completed"
 
 
 def test_pending_urls_collapse_git_alias_when_published() -> None:

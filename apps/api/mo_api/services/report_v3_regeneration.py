@@ -574,21 +574,14 @@ class ResearchReportRegenerationService:
             raise ReportV3Error(
                 "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
             )
-        if request is None:
-            if latest_snapshot.reader_contract_version == "reader-support-v2":
-                raise ReportV3Error(
-                    "REGENERATION_APPROVAL_REQUIRED",
-                    "v2 regeneration requires an approved plan",
-                )
-            request = RegenerateArtifactRequest(
-                base_version=latest_snapshot.version,
-                feedback="Regenerate the full report from the current research context.",
-                idempotency_key=f"full-{uuid.uuid4().hex}",
+        if request is None or not request.approved_regeneration_plan_id:
+            raise ReportV3Error(
+                "REGENERATION_APPROVAL_REQUIRED",
+                "full regeneration requires an approved plan",
             )
-        else:
-            if request.base_version != latest_snapshot.version:
-                raise ReportV3Error("VERSION_CONFLICT", "report snapshot base version is stale")
-            self._claim_approved_plan(task_id, latest_snapshot, request)
+        if request.base_version != latest_snapshot.version:
+            raise ReportV3Error("VERSION_CONFLICT", "report snapshot base version is stale")
+        self._claim_approved_plan(task_id, latest_snapshot, request)
         return await self._regenerate(
             task_id=task_id,
             target_types=tuple(ArtifactType),
@@ -655,7 +648,45 @@ class ResearchReportRegenerationService:
             )
         return snapshot
 
+    def _bind_regeneration_grant(self, request: RegenerateArtifactRequest) -> str | None:
+        """The three regeneration entries share the approved grant. A new operation does not zero it."""
+        plan_id = request.approved_regeneration_plan_id
+        if not plan_id:
+            return None
+        from datetime import datetime, timezone
+
+        from .report_budget import activate_source_grant
+
+        grant_id = activate_source_grant(self.session, plan_id, datetime.now(timezone.utc))
+        self.session.commit()
+        return grant_id
+
     async def _regenerate(
+        self,
+        *,
+        task_id: str,
+        target_types: tuple[ArtifactType, ...],
+        request: RegenerateArtifactRequest,
+        target_kind: str,
+        target_key: str,
+        expected_versions: dict[ArtifactType, int],
+        result_artifact_type: ArtifactType | None = None,
+    ) -> ReportSnapshot:
+        from .report_budget import bind_generation_grant
+
+        grant_id = self._bind_regeneration_grant(request)
+        with bind_generation_grant(grant_id):
+            return await self._regenerate_bound(
+                task_id=task_id,
+                target_types=target_types,
+                request=request,
+                target_kind=target_kind,
+                target_key=target_key,
+                expected_versions=expected_versions,
+                result_artifact_type=result_artifact_type,
+            )
+
+    async def _regenerate_bound(
         self,
         *,
         task_id: str,

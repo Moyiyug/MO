@@ -1,0 +1,535 @@
+{
+  "schema_version": 1,
+  "updated": "2026-10-01",
+  "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation. verification_level splits an older function-test verified status: unit_verified keeps that evidence, and integration_pending means the row only has a unit or helper test, or the production chain is still open. status and last_verification_ref are unchanged for historical rows.",
+  "issues": [
+    {
+      "issue_id": "SMOKE-IDENTITY-ALIAS",
+      "module": "report-support",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-E4", "investigation-2026-09-26-E5"],
+      "fixture_case_ids": ["legal-support-id", "identity-old-parse"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_legal_support_id_and_unique_alias_resolve",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_fixed_identity_regression_fails_when_old_parse_is_forced"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-NUMERIC-METRIC",
+      "module": "reader-report-validation",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["same-number-different-metrics"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_same_number_on_different_metrics_are_not_interchangeable"
+      ],
+      "owner_task": "T2",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-V2-NUMERIC-EMPTY",
+      "module": "report-chapter-support",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-1"],
+      "fixture_case_ids": ["v2-shared-numerics"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_v2_packet_keeps_shared_numeric_observations"
+      ],
+      "owner_task": "T2",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-CROSS-LANG",
+      "module": "reader-report-validation",
+      "confidence": "medium",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3.1"],
+      "fixture_case_ids": ["supported-paraphrase", "exaggerated-claim"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_supported_chinese_paraphrase_passes_real_validator",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_exaggerated_chinese_claim_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_subject_swap_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_number_on_the_wrong_axis_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_negation_reversal_is_rejected",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_chinese_paraphrase_without_grounding_judgment_stays_review",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_real_validator_checks_the_revised_production_sentence"
+      ],
+      "owner_task": "T4",
+      "last_verification_ref": "S8 offline validator 2026-10-01; supported paraphrase passes the real validator; status remains open"
+    },
+    {
+      "issue_id": "SMOKE-STALE-DRAFT",
+      "module": "reader-report-validation",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3.1"],
+      "fixture_case_ids": ["stale-corrected", "stale-still-wrong"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_corrected_candidate_is_not_blocked_by_obsolete_draft",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_still_wrong_revision_is_rejected_by_real_validator"
+      ],
+      "owner_task": "T4",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-MISSING-BINDING",
+      "module": "report-support-policy",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["missing-binding"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_binding_is_rejected"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-PROPOSAL-AS-RESULT",
+      "module": "report-support-policy",
+      "confidence": "medium",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["proposal-not-a-win"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_proposal_text_is_not_a_finished_win"
+      ],
+      "owner_task": "T2",
+      "last_verification_ref": "T10B focused pytest 2026-09-27"
+    },
+    {
+      "issue_id": "SMOKE-DUPLICATE-JSON",
+      "module": "reader-report-llm",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-E6"],
+      "fixture_case_ids": ["duplicate-json-keys"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_duplicate_json_keys_are_a_hard_format_error"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-PARTIAL-REPO-SET",
+      "module": "comparison-builder",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-25",
+      "evidence_refs": ["investigation-2026-09-26-E3"],
+      "fixture_case_ids": ["three-repo-one-success", "partial-repo-coverage"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_approved_three_repo_target_with_one_success_does_not_skip",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_guard_fails_when_coverage_is_forced_to_skip",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_set_does_not_satisfy_method_comparison"
+      ],
+      "owner_task": "T7B",
+      "last_verification_ref": "T10B focused pytest 2026-09-27"
+    },
+    {
+      "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
+      "module": "report-chapter-support",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-5.2"],
+      "fixture_case_ids": ["research-question-present", "execution-limit-only"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_research_question_remains_distinct_from_execution_limit",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_execution_limit_does_not_satisfy_problem_framing"
+      ],
+      "owner_task": "T1",
+      "last_verification_ref": "T0 replay"
+    },
+    {
+      "issue_id": "SMOKE-RUN-LOG-GAP",
+      "module": "report-chapter-support",
+      "confidence": "medium",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-3"],
+      "fixture_case_ids": ["missing-run-log-gap"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_run_log_is_an_explicit_preflight_gap",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_run_log_gap_is_specific",
+        "apps/api/mo_api/tests/unit/test_report_support_v2.py::test_run_log_clears_the_specific_gap_code"
+      ],
+      "owner_task": "T1",
+      "last_verification_ref": "S3 2026-09-28; RUN_LOG_MISSING when evidence has no run log, and a real run log clears that code"
+    },
+    {
+      "issue_id": "SMOKE-READER-MODE",
+      "module": "report-reader-mode",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "unit_verified",
+      "first_seen": "2026-09-24",
+      "evidence_refs": ["plan-2026-09-26-section-1.2"],
+      "fixture_case_ids": ["mode-code-default-env", "mode-bound-operation"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_reader_mode_code_default_and_env_override",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_unbound_historical_operation_is_not_upgraded_to_the_current_mode"
+      ],
+      "owner_task": "T0",
+      "last_verification_ref": "T10A focused pytest 2026-09-27"
+    },
+    {
+      "issue_id": "SMOKE-V2-PACKET-FALLBACK",
+      "module": "reader-report-pipeline",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-26",
+      "evidence_refs": ["investigation-2026-09-26-section-1"],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_support_v2.py::test_missing_v2_packet_blocks_before_outline"
+      ],
+      "owner_task": "T1",
+      "last_verification_ref": "T1 focused pytest and three-mode gate"
+    },
+    {
+      "issue_id": "RPT-001",
+      "module": "report-chapter-support",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      ],
+      "owner_task": "S1、S3",
+      "last_verification_ref": "S1 blocks the empty send; status stays open until S3 finishes the writability rules"
+    },
+    {
+      "issue_id": "RPT-002",
+      "module": "artifact-builders",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed",
+        "method-comparison-support-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      ],
+      "owner_task": "S2、S3",
+      "last_verification_ref": "S2 gives comparison claims and a selection producer; status stays open until S3 finishes the eight-chapter rules"
+    },
+    {
+      "issue_id": "RPT-003",
+      "module": "report-support-catalog",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed",
+        "method-comparison-support-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      ],
+      "owner_task": "S2、S3",
+      "last_verification_ref": "S2 gives comparison claims and a selection producer; status stays open until S3 finishes the eight-chapter rules"
+    },
+    {
+      "issue_id": "RPT-004",
+      "module": "reader-report-pipeline",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      ],
+      "owner_task": "S1、S3",
+      "last_verification_ref": "S1 blocks the empty send; status stays open until S3 finishes the writability rules"
+    },
+    {
+      "issue_id": "RPT-005",
+      "module": "reader-report-pipeline",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "mixed-retry-as-observed",
+        "mixed-retry-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      ],
+      "owner_task": "S4、S5",
+      "last_verification_ref": "S4 keeps the safe diagnostic on the stage, reservation, transport ledger, and recovery boundary; status stays open until S5 attaches the durable grant. The 2026-09-27 task is not recovered."
+    },
+    {
+      "issue_id": "RPT-006",
+      "module": "report-context",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_context.py::test_seed_write_time_does_not_change_research_fingerprint",
+        "apps/api/mo_api/tests/integration/test_report_recovery_lifecycle.py::test_repeated_recovery_reuses_chapters_without_minting_a_grant"
+      ],
+      "owner_task": "S6",
+      "last_verification_ref": "S6 keeps the research fingerprint stable when only a seed write time changes, and a repeated report_writer recovery reuses the finished chapters without minting a grant. Status stays open. The 2026-09-27 task is not recovered."
+    },
+    {
+      "issue_id": "RPT-007",
+      "module": "report-recovery",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "mixed-retry-as-observed",
+        "mixed-retry-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix",
+        "apps/api/mo_api/tests/integration/test_report_recovery_lifecycle.py::test_repeated_recovery_reuses_chapters_without_minting_a_grant"
+      ],
+      "owner_task": "S4、S5",
+      "last_verification_ref": "S6 reuses a finished chapter on the same research fingerprint and charges only the newly approved attempt. An old unknown charge is tied to the previous grant before the new send. Unknown-charge acknowledgement is still required. Status stays open. The 2026-09-27 task is not recovered."
+    },
+    {
+      "issue_id": "RPT-008",
+      "module": "execution-service",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_empty_report_writer_update_does_not_publish_completed",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_failure_closes_both_tables_and_waits_without_a_snapshot",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_snapshot_close_halts_before_the_event_and_startup_publishes_it",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_progress_get_does_not_repair_or_publish"
+      ],
+      "owner_task": "S7",
+      "last_verification_ref": "S7 2026-09-30: report_writer completion follows the durable snapshot, and a missing snapshot stays waiting_user. Status stays open. The 2026-09-27 task is not recovered."
+    },
+    {
+      "issue_id": "RPT-009",
+      "module": "report-generation-operations",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_failure_closes_both_tables_and_waits_without_a_snapshot",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_after_close_before_event_is_repaired_on_startup",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_terminal_close_is_one_commit_and_refuses_a_false_completion",
+        "apps/api/mo_api/tests/integration/test_report_operation_close.py::test_reconciliation_is_idempotent_and_missing_snapshot_is_not_complete"
+      ],
+      "owner_task": "S7",
+      "last_verification_ref": "S7 2026-09-30: one close transaction sets both operation tables, and a failure no longer leaves the reader row running. Status stays open. The 2026-09-27 task is not recovered."
+    },
+    {
+      "issue_id": "RPT-010",
+      "module": "evidence-map",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4",
+        "investigation-2026-09-28-section-4.1"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      ],
+      "owner_task": "S3",
+      "last_verification_ref": "S3 2026-09-28 records RUN_LOG_MISSING; RPT-010 stays open"
+    },
+    {
+      "issue_id": "RPT-011",
+      "module": "paper-research",
+      "confidence": "medium",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S9",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-012",
+      "module": "report-generation-failure",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S4–S6",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-013",
+      "module": "report-budget",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S5",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-014",
+      "module": "model-gateway",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S5",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-015",
+      "module": "report-sentence-revision",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4",
+        "investigation-2026-09-28-section-4.1"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_revision_changes_one_paragraph_and_keeps_the_other",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_second_sentence_binding_changes_and_the_first_stays",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_v2_production_revision_changes_only_the_authorized_sentence",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_optional_follow_up_delete_reindexes_the_next_sentence",
+        "apps/api/mo_api/tests/unit/test_report_sentence_revision.py::test_required_paragraph_delete_is_rejected_and_draft_stays",
+        "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_real_validator_checks_the_revised_production_sentence"
+      ],
+      "owner_task": "S8",
+      "last_verification_ref": "S8 offline revision 2026-10-01; one V2 revision path covered; status remains open"
+    },
+    {
+      "issue_id": "RPT-016",
+      "module": "smoke-driver",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [],
+      "owner_task": "S10",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    },
+    {
+      "issue_id": "RPT-017",
+      "module": "report-production-chain",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-09-28",
+      "evidence_refs": [
+        "investigation-2026-09-28-section-4"
+      ],
+      "fixture_case_ids": [
+        "method-comparison-empty-as-observed",
+        "method-comparison-support-expected"
+      ],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs",
+        "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      ],
+      "owner_task": "S0、S11",
+      "last_verification_ref": "S0 ledger 2026-09-28; not accepted"
+    }
+  ]
+}

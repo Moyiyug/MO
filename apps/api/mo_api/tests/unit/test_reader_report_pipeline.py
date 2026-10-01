@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlmodel import SQLModel, Session, create_engine, select
 
+from mo_api.models.comparison import ComparisonMatrix, DimensionScore
 from mo_api.models.enums import EvidenceStrength, OutputLanguage, SourceType, TaskStatus
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.plan import Plan
@@ -66,6 +67,7 @@ from mo_api.storage.research_artifact_repository import (
     ResearchArtifactRepository,
 )
 from mo_api.storage.db import upgrade_sqlite_report_generation_stage_route
+from mo_api.storage.repositories import ComparisonRepository
 from mo_api.storage.tables import (
     EvidenceTable,
     PlanTable,
@@ -73,6 +75,17 @@ from mo_api.storage.tables import (
     ReportGenerationStageTable,
     TaskTable,
 )
+
+
+@pytest.fixture(autouse=True)
+def legacy_orchestration_reader_mode(monkeypatch):
+    """FakeStages counts in this module are the legacy orchestration path."""
+    from mo_api.config import get_settings
+
+    monkeypatch.setenv("REPORT_READER_CONTRACT_MODE", "legacy")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 NOW = datetime.now(timezone.utc)
@@ -153,6 +166,50 @@ def _seed_approved_context(
         )
     )
     session.commit()
+    ComparisonRepository(session).upsert_by_task(
+        ComparisonMatrix(
+            id=f"comparison-{task_id}",
+            task_id=task_id,
+            repo_urls=[repo_url],
+            scores=[
+                DimensionScore(
+                    dimension="technical_route",
+                    repo_url=repo_url,
+                    score=0.5,
+                    rationale="Static layout only.",
+                    evidence_ids=[evidence.id],
+                )
+            ],
+            generated_at=NOW,
+        )
+    )
+
+
+def _anchor_fixture_chapters(candidates, evidence_id: str):
+    """Pad the gap chapter the builder still leaves empty.
+
+    Method-comparison claims come from the builder. This helper must not add
+    a second method claim.
+    """
+    from mo_api.models.research_artifact import CoverageGap
+
+    evidence_map = candidates[ArtifactType.EVIDENCE_MAP]
+    payload = evidence_map.payload.model_copy(
+        update={
+            "coverage_gaps": [
+                *evidence_map.payload.coverage_gaps,
+                CoverageGap(
+                    topic="comparison-gap",
+                    reason="A documented gap remains in the approved scope.",
+                    required_evidence=[evidence_id],
+                ),
+            ]
+        }
+    )
+    candidates[ArtifactType.EVIDENCE_MAP] = evidence_map.model_copy(
+        update={"payload": payload}
+    )
+    return candidates
 
 
 def _build_artifacts(session: Session, task_id: str = "t1"):
@@ -160,6 +217,8 @@ def _build_artifacts(session: Session, task_id: str = "t1"):
     candidates = ArtifactBuilderRegistry.deterministic().build_all(
         ArtifactBuildRequest(context=context, generation_reason="workflow")
     )
+    evidence_id = context.evidence_items[0].id
+    candidates = _anchor_fixture_chapters(candidates, evidence_id)
     repo = ResearchArtifactRepository(session)
     artifacts = {
         kind: repo.create_next(candidates[kind])
@@ -1550,7 +1609,7 @@ async def test_nonblocking_reader_validation_issue_is_persisted_in_quality_evalu
 
 
 @pytest.mark.asyncio
-async def test_grounding_regeneration_uses_section_typed_revision_directive(engine):
+async def test_unlocated_grounding_issue_keeps_the_previous_draft(engine):
     class GroundingStages(FakeStages):
         def __init__(self):
             super().__init__()
@@ -1586,6 +1645,8 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
                             issue_code="SOURCE_SCOPE_MISMATCH",
                             severity="warning",
                             section_key="problem_framing",
+                            paragraph_anchor=None,
+                            claim_id=None,
                             revision_instruction=(
                                 "Narrow the sentence to the supplied evidence scope."
                             ),
@@ -1599,16 +1660,18 @@ async def test_grounding_regeneration_uses_section_typed_revision_directive(engi
     stages = GroundingStages()
     with Session(engine) as session:
         _seed_approved_context(session)
-        await _pipeline(session, stages).generate("t1")
-
-    assert len(stages.revisions) == 1
-    revision = stages.revisions[0]
-    assert revision.target_section == "problem_framing"
-    assert revision.feedback_category == "evidence_boundary"
-    assert "SOURCE_SCOPE_MISMATCH" in revision.feedback
-    assert "Narrow the sentence" in revision.feedback
-    assert len(stages.previous_drafts) == 1
-    assert stages.previous_drafts[0].section_key == "problem_framing"
+        snapshot = await _pipeline(session, stages).generate("t1")
+        stage_names = {
+            row.stage_name
+            for row in session.exec(select(ReportGenerationStageTable)).all()
+        }
+    section = next(item for item in snapshot.sections if item.key == "problem_framing")
+    assert stages.revisions == []
+    assert stages.previous_drafts == []
+    assert stages.call_counts["section:problem_framing"] == 1
+    assert "section_grounding_regeneration" not in stage_names
+    assert r"problem\_framing lead" in section.markdown
+    assert "regenerated" not in section.markdown
 
 
 @pytest.mark.asyncio
@@ -1754,7 +1817,7 @@ def test_final_grounding_merge_reuses_only_unchanged_section_judgments() -> None
 
 
 @pytest.mark.asyncio
-async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engine):
+async def test_unlocated_pedagogy_issue_keeps_the_previous_draft(engine):
     class PedagogyStages(FakeStages):
         def __init__(self):
             super().__init__()
@@ -1779,6 +1842,7 @@ async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engin
                         "issue_code": "MISSING_CONCEPT_BRIDGE",
                         "severity": "critical",
                         "section_key": "method_comparison",
+                        "paragraph_anchor": None,
                         "revision_instruction": (
                             "Explain the comparison bridge without adding claims."
                         ),
@@ -1802,18 +1866,21 @@ async def test_pedagogy_regeneration_uses_section_typed_revision_directive(engin
     stages = PedagogyStages()
     with Session(engine) as session:
         _seed_approved_context(session)
-        await _pipeline(
+        snapshot = await _pipeline(
             session,
             stages,
             validator=PedagogyValidator(),
         ).generate("t1")
-
-    assert len(stages.revisions) == 1
-    revision = stages.revisions[0]
-    assert revision.target_section == "method_comparison"
-    assert revision.feedback_category == "structure"
-    assert "MISSING_CONCEPT_BRIDGE" in revision.feedback
-    assert "Explain the comparison bridge" in revision.feedback
+        stage_names = {
+            row.stage_name
+            for row in session.exec(select(ReportGenerationStageTable)).all()
+        }
+    section = next(item for item in snapshot.sections if item.key == "method_comparison")
+    assert stages.revisions == []
+    assert stages.call_counts["section:method_comparison"] == 1
+    assert "section_pedagogy_regeneration" not in stage_names
+    assert r"method\_comparison lead" in section.markdown
+    assert "regenerated" not in section.markdown
 
 
 @pytest.mark.asyncio

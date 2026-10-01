@@ -113,6 +113,21 @@ class ReportRegenerationPlanService:
         if request.approved_budget.max_logical_calls < plan.proposed_budget.max_logical_calls:
             raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "approved budget is smaller than the plan")
         approved = plan.model_copy(update={"status": "approved", "proposed_budget": request.approved_budget})
+        from .report_budget import persist_grant_in_session
+
+        persist_grant_in_session(
+            self.session,
+            task_id=task_id,
+            plan_version=plan.base_snapshot_version,
+            research_fingerprint=approved.fingerprint,
+            interrupt_id=None,
+            source_request_id=plan.id,
+            mode="regeneration",
+            max_logical_calls=request.approved_budget.max_logical_calls,
+            max_transport_attempts=request.approved_budget.max_transport_attempts,
+            max_wall_seconds=request.approved_budget.max_wall_seconds,
+            acknowledge_unknown=request.acknowledge_possible_duplicate_charge,
+        )
         row.status = "approved"
         row.plan = approved.model_dump(mode="json")
         self.session.add(row)
@@ -140,6 +155,8 @@ class ReportRegenerationPlanService:
             raise ReportV3Error("VERSION_CONFLICT", "regeneration plan is stale")
         if row.status == "claimed":
             if plan.claimed_idempotency_key == idempotency_key:
+                self._activate_plan_grant(plan_id)
+                self.session.commit()
                 return plan
             raise ReportV3Error(
                 "VERSION_CONFLICT",
@@ -156,5 +173,14 @@ class ReportRegenerationPlanService:
         row.status = "claimed"
         row.plan = claimed.model_dump(mode="json")
         self.session.add(row)
+        self._activate_plan_grant(plan_id)
         self.session.commit()
         return claimed
+
+    def _activate_plan_grant(self, plan_id: str) -> None:
+        """Execution activates the approved regeneration grant. Approval does not."""
+        from datetime import datetime, timezone
+
+        from .report_budget import activate_source_grant
+
+        activate_source_grant(self.session, plan_id, datetime.now(timezone.utc))

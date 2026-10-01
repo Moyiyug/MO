@@ -72,6 +72,11 @@ export interface CoverageGap {
   topic: string
   reason: string
   required_evidence: string[]
+  controls_decision?: boolean | null
+  affected_claim_ids?: string[]
+  code?: string | null
+  object_refs?: string[]
+  criterion_id?: string | null
 }
 
 export interface SourceStrengthSummary {
@@ -85,10 +90,12 @@ export interface ComparisonEvidence {
   criterion: string
   assessment: string
   evidence_ids: string[]
+  claim_id?: string | null
 }
 
 export interface MethodAssessment {
   method_id: string
+  repo_url?: string | null
   name: string
   conceptual_contribution: string
   empirical_support: string

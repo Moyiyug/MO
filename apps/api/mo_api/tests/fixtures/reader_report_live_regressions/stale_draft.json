@@ -1,0 +1,6 @@
+{
+  "obsolete_wording": "The method has been verified to outperform the baseline by 90%.",
+  "corrected_wording": "The approved comparison stays conditional until a current run log exists.",
+  "still_wrong_wording": "The method has been verified to outperform the baseline by 90%.",
+  "desensitization": "Synthetic conclusion sentences. No live draft, path, or supplier text."
+}

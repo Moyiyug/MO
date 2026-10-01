@@ -497,38 +497,45 @@ class SectionEvidencePacketBuilder:
     def _numeric_observations(
         evidence: list[EvidenceItem],
     ) -> tuple[list[AllowedNumericObservation], list[ForbiddenClaim]]:
-        observations: list[AllowedNumericObservation] = []
-        forbidden: list[ForbiddenClaim] = []
-        for item in evidence:
-            mentions = iter_numeric_mentions(item.quote_or_summary)
-            covered_spans = [span for _, _, span in mentions]
-            for value, unit, span in mentions:
-                observations.append(AllowedNumericObservation(
-                    value=value,
-                    unit=unit,
-                    context=_numeric_context(
-                        item.quote_or_summary,
-                        span=span,
-                    ),
-                    sample_or_version=(
-                        value if unit in {"year", "version"} else None
-                    ),
-                    evidence_ids=[item.id],
-                ))
-            for match in _NUMBER_TOKEN_RE.finditer(item.quote_or_summary):
-                if any(
-                    start <= match.start() and match.end() <= end
-                    for start, end in covered_spans
-                ):
-                    continue
-                forbidden.append(ForbiddenClaim(
-                    topic=match.group(0),
-                    reason="numeric observation lacks an explicit reliable unit",
-                    evidence_ids=[item.id],
-                ))
-        return observations, forbidden
+        return extract_numeric_observations(evidence)
 
     @staticmethod
     def _fingerprint(**payload: object) -> str:
         canonical = json.dumps(payload, default=lambda value: value.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
         return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+
+
+def extract_numeric_observations(
+    evidence: list[EvidenceItem],
+) -> tuple[list[AllowedNumericObservation], list[ForbiddenClaim]]:
+    """One numeric extractor for the V1 packet builder and the V2 packet."""
+    observations: list[AllowedNumericObservation] = []
+    forbidden: list[ForbiddenClaim] = []
+    for item in evidence:
+        mentions = iter_numeric_mentions(item.quote_or_summary)
+        covered_spans = [span for _, _, span in mentions]
+        for value, unit, span in mentions:
+            observations.append(AllowedNumericObservation(
+                value=value,
+                unit=unit,
+                context=_numeric_context(
+                    item.quote_or_summary,
+                    span=span,
+                ),
+                sample_or_version=(
+                    value if unit in {"year", "version"} else None
+                ),
+                evidence_ids=[item.id],
+            ))
+        for match in _NUMBER_TOKEN_RE.finditer(item.quote_or_summary):
+            if any(
+                start <= match.start() and match.end() <= end
+                for start, end in covered_spans
+            ):
+                continue
+            forbidden.append(ForbiddenClaim(
+                topic=match.group(0),
+                reason="numeric observation lacks an explicit reliable unit",
+                evidence_ids=[item.id],
+            ))
+    return observations, forbidden

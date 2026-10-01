@@ -229,6 +229,34 @@ class ReportCallReservationTable(SQLModel, table=True):
     attempt: int
     state: str
     created_at: datetime = Field(default_factory=_utcnow)
+    grant_id: str | None = Field(default=None, index=True)
+
+
+class ReportBudgetGrantTable(SQLModel, table=True):
+    """One approved report send budget. Approval does not start the clock."""
+
+    __tablename__ = "report_budget_grants"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_request_id",
+            name="uq_report_budget_grant_source",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    plan_version: int
+    research_fingerprint: str
+    interrupt_id: str | None = Field(default=None, index=True)
+    source_request_id: str
+    mode: str
+    max_logical_calls: int
+    max_transport_attempts: int
+    max_wall_seconds: int
+    activated_at: datetime | None = None
+    deadline_at: datetime | None = None
+    acknowledge_unknown: bool = Field(default=False)
+    status: str = Field(index=True)
 
 
 class ReportRecoveryRequestTable(SQLModel, table=True):
@@ -251,6 +279,7 @@ class ExecutionBoundaryTable(SQLModel, table=True):
     plan_version: int
     input_fingerprint: str
     failure_code: str | None = None
+    failure_data: dict | None = Field(default=None, sa_column=Column(JSON))
 
 
 class ExecutionStartIntentTable(SQLModel, table=True):
@@ -309,6 +338,7 @@ class ReportGenerationStageTable(SQLModel, table=True):
             "prompt_version",
             "logical_route",
             "model_profile_id",
+            "attempt_number",
             name="uq_report_generation_stage_input",
         ),
     )
@@ -331,8 +361,35 @@ class ReportGenerationStageTable(SQLModel, table=True):
     structured_output: dict[str, object] | None = Field(default=None, sa_column=Column(JSON))
     output_fingerprint: str | None = None
     error_summary: str | None = None
+    output_validation_status: str | None = Field(default=None, index=True)
+    failure_data: dict | None = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow, index=True)
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class ReportTransportLedgerTable(SQLModel, table=True):
+    """One row per transport attempt. The count survives a new connection."""
+
+    __tablename__ = "report_transport_ledger"
+    __table_args__ = (
+        UniqueConstraint(
+            "operation_key",
+            "transport_attempt_id",
+            name="uq_report_transport_attempt",
+        ),
+    )
+
+    ledger_id: str = Field(primary_key=True)
+    operation_key: str = Field(index=True)
+    logical_call_id: str = Field(index=True)
+    transport_attempt_id: str
+    parent_call_id: str | None = None
+    request_state: str
+    issue_fingerprint: str | None = Field(default=None, index=True)
+    repair_strategy: str | None = None
+    grant_id: str | None = Field(default=None, index=True)
+    stage_key: str | None = None
+    created_at: datetime = Field(default_factory=_utcnow)
 
 
 class ReportQualityEvaluationTable(SQLModel, table=True):
@@ -386,3 +443,21 @@ class ResearchGenerationOperationTable(SQLModel, table=True):
     started_at: datetime = Field(default_factory=_utcnow)
     completed_at: datetime | None = None
     error_summary: str | None = None
+
+
+class ReportOperationReconciliationAuditTable(SQLModel, table=True):
+    """Evidence that a startup repair changed a historical projection.
+
+    This is an audit of one repair, not a third operation status.
+    """
+
+    __tablename__ = "report_operation_reconciliation_audits"
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    operation_key: str = Field(index=True)
+    evidence: str
+    previous_reader_status: str | None = None
+    previous_research_status: str | None = None
+    applied_status: str
+    created_at: datetime = Field(default_factory=_utcnow, index=True)

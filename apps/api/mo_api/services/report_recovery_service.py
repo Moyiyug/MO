@@ -16,12 +16,21 @@ from ..models.report_recovery import (
     ReportRecoveryRequest,
 )
 from ..services.report_context import source_fingerprint
+from ..services.report_generation_failure import unknown_charge_pending
 from ..services.state_machine import can_transition, ensure_transition
 from ..storage.repositories import PendingInterruptRepository, TaskRepository
 from ..storage.tables import (
     ExecutionBoundaryTable,
     ReportRecoveryRequestTable,
 )
+
+
+class RecoveryWindowHalt(Exception):
+    """Stop one recovery step. The task status stays where the last commit left it."""
+
+    def __init__(self, window: str) -> None:
+        super().__init__(window)
+        self.window = window
 
 
 class ReportRecoveryError(Exception):
@@ -51,6 +60,7 @@ def report_recovery_interrupt_payload(
 class ReportRecoveryService:
     def __init__(self, session: Session) -> None:
         self.session = session
+        self.fail_window: str | None = None
 
     def open_wait(
         self,
@@ -59,6 +69,8 @@ class ReportRecoveryService:
         plan_version: int,
         manifest_fingerprint: str,
         failure_code: str = "MODEL_OUTCOME_UNKNOWN",
+        failure_data: dict | None = None,
+        stage_id: str | None = None,
     ) -> str:
         """Move EXECUTING to the legal approval path and record the boundary."""
         task_repo = TaskRepository(self.session)
@@ -96,10 +108,89 @@ class ReportRecoveryService:
                 plan_version=plan_version,
                 input_fingerprint=manifest_fingerprint,
                 failure_code=failure_code,
+                failure_data=_boundary_failure_data(failure_data, stage_id),
             )
         )
         self.session.commit()
         return interrupt.id
+
+    def open_or_replace_wait(
+        self,
+        task_id: str,
+        *,
+        plan_version: int,
+        manifest_fingerprint: str,
+        failure_code: str = "MODEL_OUTCOME_UNKNOWN",
+        failure_data: dict | None = None,
+        stage_id: str | None = None,
+    ) -> str:
+        """Open a wait, or replace the approval that this resumed attempt just used."""
+        active = PendingInterruptRepository(self.session).get_active(task_id)
+        if (
+            active is not None
+            and active.kind is InterruptKind.REPORT_RECOVERY
+            and active.status is InterruptStatus.RESUME_PENDING
+        ):
+            return self._replace_consumed_retry(
+                task_id,
+                active.id,
+                plan_version=plan_version,
+                manifest_fingerprint=manifest_fingerprint,
+                failure_code=failure_code,
+                failure_data=failure_data,
+                stage_id=stage_id,
+            )
+        return self.open_wait(
+            task_id,
+            plan_version=plan_version,
+            manifest_fingerprint=manifest_fingerprint,
+            failure_code=failure_code,
+            failure_data=failure_data,
+            stage_id=stage_id,
+        )
+
+    def _replace_consumed_retry(
+        self,
+        task_id: str,
+        old_id: str,
+        *,
+        plan_version: int,
+        manifest_fingerprint: str,
+        failure_code: str,
+        failure_data: dict | None = None,
+        stage_id: str | None = None,
+    ) -> str:
+        new = PendingInterruptRepository(self.session).handoff_resumed(
+            old_id=old_id,
+            task_id=task_id,
+            node="report_writer",
+            kind=InterruptKind.REPORT_RECOVERY,
+            reason="report generation needs an approved retry",
+            required_action="approve a bounded retry or return to the plan",
+            risk="medium",
+            idempotency_key=f"{task_id}:report-recovery:{uuid4().hex}",
+        )
+        task_repo = TaskRepository(self.session)
+        task = task_repo.get(task_id)
+        if task is not None and task.status is TaskStatus.EXECUTING:
+            ensure_transition(TaskStatus.EXECUTING, TaskStatus.REPLANNING)
+            task_repo.update_status(task_id, TaskStatus.REPLANNING)
+            task = task_repo.get(task_id)
+        if task is not None and task.status is TaskStatus.REPLANNING:
+            ensure_transition(TaskStatus.REPLANNING, TaskStatus.WAITING_USER_APPROVAL)
+            task_repo.update_status(task_id, TaskStatus.WAITING_USER_APPROVAL)
+        self.session.add(
+            ExecutionBoundaryTable(
+                interrupt_id=new.id,
+                task_id=task_id,
+                plan_version=plan_version,
+                input_fingerprint=manifest_fingerprint,
+                failure_code=failure_code,
+                failure_data=_boundary_failure_data(failure_data, stage_id),
+            )
+        )
+        self.session.commit()
+        return new.id
 
     def decide(self, task_id: str, request: ReportRecoveryRequest) -> ReportRecoveryDecision:
         payload_hash = _payload_hash(request)
@@ -116,6 +207,9 @@ class ReportRecoveryService:
                 )
             return ReportRecoveryDecision.model_validate(existing.decision)
 
+        request_id = uuid4().hex
+        grant_id: str | None = None
+        stored_budget = None
         task = TaskRepository(self.session).get(task_id)
         if task is None:
             raise ReportRecoveryError("RECOVERY_NOT_FOUND", "task not found", status_code=404)
@@ -138,17 +232,17 @@ class ReportRecoveryService:
             or boundary.input_fingerprint != request.expected_manifest_fingerprint
         ):
             raise ReportRecoveryError("RECOVERY_CONFLICT", "plan or manifest fingerprint is stale")
+        if pending.status is not InterruptStatus.WAITING_USER:
+            raise ReportRecoveryError(
+                "RECOVERY_CONFLICT",
+                "recovery interrupt is no longer waiting",
+            )
         if request.action == "approve_retry":
             if request.approved_budget is None:
                 raise ReportRecoveryError("RECOVERY_BUDGET_REQUIRED", "approved budget is required", status_code=422)
-            if boundary.failure_code in {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"} and (
-                not request.acknowledge_possible_duplicate_charge
-            ):
-                raise ReportRecoveryError(
-                    "RECOVERY_ACK_REQUIRED",
-                    "possible duplicate charge must be acknowledged",
-                    status_code=422,
-                )
+            _require_unknown_charge_ack(boundary, request)
+            grant_id = _persist_recovery_grant(self.session, task_id, pending.id, boundary, request, request_id)
+            stored_budget = request.approved_budget
             PendingInterruptRepository(self.session).mark_resume_pending(pending.id)
             ensure_transition(task.status, TaskStatus.PLAN_APPROVED)
             updated = TaskRepository(self.session).update_status(task_id, TaskStatus.PLAN_APPROVED)
@@ -177,6 +271,9 @@ class ReportRecoveryService:
         else:
             if request.approved_budget is None:
                 raise ReportRecoveryError("RECOVERY_BUDGET_REQUIRED", "bounded report budget is required", status_code=422)
+            _require_unknown_charge_ack(boundary, request)
+            grant_id = _persist_recovery_grant(self.session, task_id, pending.id, boundary, request, request_id)
+            stored_budget = request.approved_budget
             PendingInterruptRepository(self.session).mark_resume_pending(pending.id)
             ensure_transition(task.status, TaskStatus.PLAN_APPROVED)
             TaskRepository(self.session).update_status(task_id, TaskStatus.PLAN_APPROVED)
@@ -188,12 +285,14 @@ class ReportRecoveryService:
                 expected_input_fingerprint=boundary.input_fingerprint,
             )
         decision = ReportRecoveryDecision(
-            request_id=uuid4().hex,
+            request_id=request_id,
             status=status,  # type: ignore[arg-type]
             task_status=task_status,
             requires_explicit_execute=status != "rejected",
             next_action="execute" if status == "resume_pending" else status,
             execution_context=context,
+            approved_budget=stored_budget,
+            grant_id=grant_id,
         )
         self.session.add(
             ReportRecoveryRequestTable(
@@ -206,7 +305,29 @@ class ReportRecoveryService:
             )
         )
         self.session.commit()
+        if self.fail_window == "after_approval_commit":
+            raise RecoveryWindowHalt("after_approval_commit")
         return decision
+
+
+def _persist_recovery_grant(session, task_id: str, interrupt_id: str, boundary, request, request_id: str) -> str:
+    """Store the approved numbers. The same approval does not mint a second grant."""
+    from .report_budget import persist_grant_in_session
+
+    assert request.approved_budget is not None
+    return persist_grant_in_session(
+        session,
+        task_id=task_id,
+        plan_version=boundary.plan_version,
+        research_fingerprint=boundary.input_fingerprint,
+        interrupt_id=interrupt_id,
+        source_request_id=request_id,
+        mode="recovery",
+        max_logical_calls=request.approved_budget.max_logical_calls,
+        max_transport_attempts=request.approved_budget.max_transport_attempts,
+        max_wall_seconds=request.approved_budget.max_wall_seconds,
+        acknowledge_unknown=request.acknowledge_possible_duplicate_charge,
+    )
 
 
 def _payload_hash(request: ReportRecoveryRequest) -> str:
@@ -216,3 +337,24 @@ def _payload_hash(request: ReportRecoveryRequest) -> str:
 
 def boundary_fingerprint(value: str) -> str:
     return source_fingerprint({"manifest": value})
+
+
+def _boundary_failure_data(failure_data: dict | None, stage_id: str | None) -> dict | None:
+    if failure_data is None and stage_id is None:
+        return None
+    payload = dict(failure_data or {})
+    if stage_id and "stage_id" not in payload:
+        payload["stage_id"] = stage_id
+    return payload
+
+
+def _require_unknown_charge_ack(boundary: ExecutionBoundaryTable, request: ReportRecoveryRequest) -> None:
+    if unknown_charge_pending(
+        failure_code=boundary.failure_code,
+        failure_data=boundary.failure_data,
+    ) and not request.acknowledge_possible_duplicate_charge:
+        raise ReportRecoveryError(
+            "RECOVERY_ACK_REQUIRED",
+            "possible duplicate charge must be acknowledged",
+            status_code=422,
+        )

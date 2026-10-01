@@ -27,11 +27,34 @@ from ...services.comparison_service import (
 )
 from ...services.report_seed_service import ReportSeedService
 from ...storage import db
-from ...storage.repositories import ComparisonRepository, PlanRepository, RepoCardRepository
+from ...storage.repositories import (
+    ComparisonRepository,
+    PlanRepository,
+    RepoCardRepository,
+    TaskRepository,
+)
 from ..execute_context import get_context, maybe_skip_node, publish_node_event
 from ..state import MOState
 
 NODE_ID = "comparison_builder"
+
+
+def _canonical_repo(url: str) -> str:
+    text = url.strip().rstrip("/")
+    if text.lower().endswith(".git"):
+        text = text[:-4]
+    return text.lower()
+
+
+def comparison_coverage(approved_urls: list[str], card_urls: list[str]) -> str:
+    """3/3 compares. A short approved set waits. One approved repo still skips."""
+    approved = {_canonical_repo(url) for url in approved_urls if url and url.strip()}
+    have = {_canonical_repo(url) for url in card_urls if url and url.strip()}
+    if len(approved) >= 2 and not approved <= have:
+        return "replan"
+    if len(have) < 2:
+        return "skip"
+    return "compare"
 
 
 def _parse_score(raw: str) -> tuple[float, str]:
@@ -248,8 +271,20 @@ async def comparison_builder(state: MOState) -> MOState:
 
     with Session(db.get_engine()) as session:
         repo_cards = RepoCardRepository(session).list_by_task(task_id)
+        task = TaskRepository(session).get(task_id)
+    approved = list(task.repo_urls) if task is not None else []
+    coverage = comparison_coverage(approved, [card.repo_url for card in repo_cards])
+    if coverage == "replan":
+        await publish_node_event(
+            ctx,
+            NODE_ID,
+            NodeStatus.WAITING_USER,
+            input_summary="批准的仓库还没有全部摄取完成，比较先停下来。",
+            logs=["approved repo set is incomplete; comparison waits for ingest or replan"],
+        )
+        return {"comparison": None, "needs_replan": True}
 
-    if len(repo_cards) < 2:
+    if coverage == "skip":
         await publish_node_event(
             ctx,
             NODE_ID,

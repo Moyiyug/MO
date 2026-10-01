@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
+from contextvars import ContextVar
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any
@@ -24,6 +26,95 @@ from .recipes import CallRecipe, get_recipe
 from .vendor import build_completion_kwargs
 
 logger = logging.getLogger("mo_api.model_gateway")
+
+TransportObserver = Callable[[str, int], None]
+TransportGuard = Callable[[int], None]
+_transport_observer: ContextVar[TransportObserver | None] = ContextVar(
+    "mo_transport_observer", default=None
+)
+_transport_guard: ContextVar[TransportGuard | None] = ContextVar(
+    "mo_transport_guard", default=None
+)
+_timeout_cap: ContextVar[float | None] = ContextVar(
+    "mo_report_timeout_cap", default=None
+)
+_SAFE_FINISH_REASONS = {"stop", "length", "max_tokens", "content_filter", "tool_calls", "function_call"}
+_provider_response_meta: ContextVar[dict[str, object] | None] = ContextVar(
+    "mo_provider_response_meta", default=None
+)
+
+
+def note_provider_response(
+    *,
+    response_arrived: bool | None,
+    finish_reason: object = None,
+    token_usage: dict[str, int] | None = None,
+) -> None:
+    """Remember safe response metadata for the current task. The body is not kept."""
+    finish = finish_reason if isinstance(finish_reason, str) and finish_reason in _SAFE_FINISH_REASONS else None
+    _provider_response_meta.set(
+        {
+            "response_arrived": response_arrived,
+            "finish_reason": finish,
+            "token_usage": dict(token_usage) if token_usage else None,
+        }
+    )
+
+
+def current_provider_meta() -> dict[str, object] | None:
+    value = _provider_response_meta.get()
+    return None if value is None else dict(value)
+
+
+def _safe_token_usage(response: Any) -> dict[str, int] | None:
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+    if usage is None:
+        return None
+    cleaned: dict[str, int] = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        raw = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            continue
+        cleaned[key] = raw
+    return cleaned or None
+
+
+def push_transport_observer(observer: TransportObserver) -> object:
+    """Record each provider attempt for the current task. The token resets the scope."""
+    return _transport_observer.set(observer)
+
+
+def reset_transport_observer(token: object) -> None:
+    _transport_observer.reset(token)  # type: ignore[arg-type]
+
+
+def push_transport_guard(guard: TransportGuard | None) -> object:
+    """Install one pre-send guard. An observer must not skip it."""
+    return _transport_guard.set(guard)
+
+
+def reset_transport_guard(token: object) -> None:
+    _transport_guard.reset(token)  # type: ignore[arg-type]
+
+
+def push_report_timeout_cap(seconds: float | None) -> object:
+    return _timeout_cap.set(seconds)
+
+
+def reset_report_timeout_cap(token: object) -> None:
+    _timeout_cap.reset(token)  # type: ignore[arg-type]
+
+
+def set_report_timeout_cap(seconds: float | None) -> None:
+    """Cap the next provider timeout at the grant's remaining wall time."""
+    _timeout_cap.set(seconds)
+
+
+def _bounded_timeout(call_timeout: float) -> float:
+    cap = _timeout_cap.get()
+    if cap is None:
+        return float(call_timeout)
+    return min(float(call_timeout), max(0.0, float(cap)))
 
 
 class ModelCallFailureKind(StrEnum):
@@ -71,7 +162,7 @@ def _provider_failure(
 ) -> tuple[ModelCallFailureKind, str, bool]:
     """Return a safe kind, public code, and retry decision from exception type."""
     if isinstance(exc, TimeoutError):
-        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", True
+        return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", False
 
     try:
         from litellm import exceptions as litellm_exc
@@ -122,7 +213,7 @@ def _provider_failure(
             exception_types("Timeout"),
             ModelCallFailureKind.TIMEOUT,
             "MODEL_TIMEOUT",
-            True,
+            False,
         ),
         (
             exception_types("RateLimitError"),
@@ -189,6 +280,41 @@ class ModelGateway:
         settings = get_settings()
         self.timeout_seconds = settings.model_call_timeout_seconds
         self.max_retries = settings.model_call_max_retries
+
+    def _note_transport(self, phase: str, attempt: int) -> None:
+        """Run every send guard, then record the attempt. A refusal is not sent."""
+        if phase == "start":
+            guard = getattr(self, "before_transport", None)
+            if callable(guard):
+                guard(attempt)
+            extra = _transport_guard.get()
+            if extra is not None:
+                extra(attempt)
+        observer = _transport_observer.get()
+        if observer is not None:
+            observer(phase, attempt)
+
+    @staticmethod
+    def _transport_state_for_model_error(exc: ModelCallError) -> str:
+        if exc.kind is ModelCallFailureKind.TIMEOUT:
+            return "unknown"
+        return "response_recorded"
+
+    @staticmethod
+    def _transport_state_for_kind(kind: ModelCallFailureKind, retryable: bool) -> str:
+        # retryable alone is not proof the request never left.
+        del retryable
+        if kind is ModelCallFailureKind.TIMEOUT or kind is ModelCallFailureKind.CONNECTION:
+            return "unknown"
+        if kind in {
+            ModelCallFailureKind.REQUEST,
+            ModelCallFailureKind.PROVIDER,
+            ModelCallFailureKind.RATE_LIMIT,
+            ModelCallFailureKind.OUTPUT_LIMIT,
+            ModelCallFailureKind.EMPTY_RESPONSE,
+        }:
+            return "response_recorded"
+        return "unknown"
 
     def select(
         self,
@@ -330,19 +456,33 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
-            guard = getattr(self, "before_transport", None)
-            if guard is not None:
-                guard(attempt + 1)
+            self._note_transport("start", attempt + 1)
+            effective_timeout = _bounded_timeout(call_timeout)
+            kwargs["timeout"] = effective_timeout
+            _provider_response_meta.set(None)
             try:
-                return await self._complete_provider_call(
-                    litellm, kwargs, call_timeout
+                response = await self._complete_provider_call(
+                    litellm, kwargs, effective_timeout
                 )
             except asyncio.CancelledError:
+                note_provider_response(response_arrived=None)
+                self._note_transport("unknown", attempt + 1)
                 raise
-            except ModelCallError:
+            except ModelCallError as exc:
+                self._note_transport(
+                    self._transport_state_for_model_error(exc), attempt + 1
+                )
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                if last_failure_kind is ModelCallFailureKind.TIMEOUT:
+                    note_provider_response(response_arrived=False)
+                elif current_provider_meta() is None:
+                    note_provider_response(response_arrived=None)
+                self._note_transport(
+                    self._transport_state_for_kind(last_failure_kind, retryable),
+                    attempt + 1,
+                )
                 logger.warning(
                     "model call failed code=%s attempt=%s profile_id=%s",
                     last_code,
@@ -355,6 +495,9 @@ class ModelGateway:
                         code=last_code,
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
+                continue
+            self._note_transport("response_recorded", attempt + 1)
+            return response
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
@@ -398,16 +541,15 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
-            guard = getattr(self, "before_transport", None)
-            if guard is not None:
-                guard(attempt + 1)
+            self._note_transport("start", attempt + 1)
+            effective_timeout = _bounded_timeout(call_timeout)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
                     "messages": messages,
                     "api_key": api_key,
                     "max_tokens": max_tokens,
-                    "timeout": call_timeout,
+                    "timeout": effective_timeout,
                     "num_retries": 0,
                 }
                 if base_url:
@@ -427,15 +569,23 @@ class ModelGateway:
                     kwargs["response_format"] = {"type": "json_object"}
 
                 response = await self._complete_provider_call(
-                    litellm, kwargs, call_timeout
+                    litellm, kwargs, effective_timeout
                 )
-                return self._normalize_text_response(response, json_mode=json_mode)
+                text = self._normalize_text_response(response, json_mode=json_mode)
             except asyncio.CancelledError:
+                self._note_transport("unknown", attempt + 1)
                 raise
-            except ModelCallError:
+            except ModelCallError as exc:
+                self._note_transport(
+                    self._transport_state_for_model_error(exc), attempt + 1
+                )
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                self._note_transport(
+                    self._transport_state_for_kind(last_failure_kind, retryable),
+                    attempt + 1,
+                )
                 logger.warning(
                     "model call failed code=%s attempt=%s profile_id=%s",
                     last_code,
@@ -448,6 +598,9 @@ class ModelGateway:
                         code=last_code,
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
+                continue
+            self._note_transport("response_recorded", attempt + 1)
+            return text
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
@@ -612,16 +765,15 @@ class ModelGateway:
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
         for attempt in range(retry_count + 1):
-            guard = getattr(self, "before_transport", None)
-            if guard is not None:
-                guard(attempt + 1)
+            self._note_transport("start", attempt + 1)
+            effective_timeout = _bounded_timeout(call_timeout)
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
                     "messages": messages,
                     "api_key": api_key,
                     "max_tokens": max_tokens,
-                    "timeout": call_timeout,
+                    "timeout": effective_timeout,
                     "num_retries": 0,
                     "tools": provider_tools,
                     "tool_choice": "auto",
@@ -633,15 +785,23 @@ class ModelGateway:
                 if profile.reasoning_effort is not None:
                     kwargs["reasoning_effort"] = profile.reasoning_effort
                 response = await self._complete_provider_call(
-                    litellm, kwargs, call_timeout
+                    litellm, kwargs, effective_timeout
                 )
-                return self._normalize_tool_response(response)
+                turn = self._normalize_tool_response(response)
             except asyncio.CancelledError:
+                self._note_transport("unknown", attempt + 1)
                 raise
-            except ModelCallError:
+            except ModelCallError as exc:
+                self._note_transport(
+                    self._transport_state_for_model_error(exc), attempt + 1
+                )
                 raise
             except Exception as exc:
                 last_failure_kind, last_code, retryable = _provider_failure(exc)
+                self._note_transport(
+                    self._transport_state_for_kind(last_failure_kind, retryable),
+                    attempt + 1,
+                )
                 logger.warning(
                     "tool model call failed code=%s attempt=%s profile_id=%s",
                     last_code,
@@ -654,6 +814,9 @@ class ModelGateway:
                         code=last_code,
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
+                continue
+            self._note_transport("response_recorded", attempt + 1)
+            return turn
 
         raise ModelCallError(
             f"model call failed for profile {profile.id}: request unsuccessful",
@@ -697,6 +860,12 @@ class ModelGateway:
                 code="MODEL_RESPONSE_INVALID",
             ) from None
         truncated = finish_reason in {"length", "max_tokens"}
+        usage = _safe_token_usage(response)
+        note_provider_response(
+            response_arrived=True,
+            finish_reason=finish_reason,
+            token_usage=usage,
+        )
         if json_mode and truncated:
             raise ModelCallError(
                 "model response was truncated",

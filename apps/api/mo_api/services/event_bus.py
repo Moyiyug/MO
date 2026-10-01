@@ -32,10 +32,13 @@ class EventBus:
         with Session(get_engine()) as session:
             return EventRepository(session).list_since(task_id, since_seq)
 
+    def _append_event(self, event: NodeEvent) -> NodeEvent:
+        with Session(get_engine()) as session:
+            return EventRepository(session).append(event)
+
     async def publish(self, event: NodeEvent) -> NodeEvent:
         async with self._lock:
-            with Session(get_engine()) as session:
-                saved = EventRepository(session).append(event)
+            saved = await asyncio.to_thread(self._append_event, event)
             for queue in list(self._subscribers.get(event.task_id, set())):
                 await queue.put(saved)
         return saved

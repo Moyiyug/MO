@@ -222,6 +222,9 @@ async def paper_research(state: MOState) -> MOState:
     paperqa_answers: list[PaperQAAnswerRecord] = []
     web_report: str = ""
     web_sources: list[dict] = []
+    web_research_status: str | None = None
+    web_diagnostic_codes: list[str] = []
+    web_bounded = False
 
     # PaperQA 多问题深度查询（PRD F-006 / F-009）
     if doc_paths:
@@ -300,45 +303,122 @@ async def paper_research(state: MOState) -> MOState:
     if allow_web and goal:
         try:
             web_result = await ctx.web_adapter.research(goal)
-            for src in web_result.sources:
+            web_research_status = web_result.status
+            web_diagnostic_codes = list(web_result.diagnostic_codes)
+            fetched_pages = web_result.citable_page_count
+            if not web_result.sources:
                 item = EvidenceItem(
                     id=uuid.uuid4().hex,
                     task_id=task_id,
                     source_type=SourceType.WEB,
-                    source_uri=src.url,
-                    locator="web_research",
-                    quote_or_summary=src.summary[:2000],
-                    strength=EvidenceStrength.MEDIUM,
-                    material_type=MaterialType.BACKGROUND_REFERENCE,
+                    source_uri="web_research_gap",
+                    locator="fetched_pages",
+                    quote_or_summary=(
+                        "调研调用已完成，但没有抓到可引用页面。"
+                        "结论上限是证据不足。"
+                    ),
+                    strength=EvidenceStrength.MISSING,
+                    material_type=MaterialType.UNVERIFIED_REFERENCE,
                     created_at=datetime.now(timezone.utc),
                 )
                 eid = ctx.evidence_service.add(item)
                 evidence_ids.append(eid)
                 materials.append(
                     PaperMaterial(
-                        source_uri=src.url,
-                        material_type=MaterialType.BACKGROUND_REFERENCE,
+                        source_uri="web_research_gap",
+                        material_type=MaterialType.UNVERIFIED_REFERENCE,
                         evidence_id=eid,
                         relationship_clear=False,
-                        summary=src.summary[:300],
+                        summary="没有可引用页面",
                     )
                 )
-                web_sources.append({"url": src.url, "summary": src.summary})
-            if web_result.report:
-                web_report = web_result.report[:6000]
-                item = EvidenceItem(
-                    id=uuid.uuid4().hex,
-                    task_id=task_id,
-                    source_type=SourceType.WEB,
-                    source_uri="web_research_report",
-                    locator="summary",
-                    quote_or_summary=web_result.report[:2000],
-                    strength=EvidenceStrength.MEDIUM,
-                    material_type=MaterialType.BACKGROUND_REFERENCE,
-                    created_at=datetime.now(timezone.utc),
+                web_sources.append(
+                    {
+                        "url": "web_research_gap",
+                        "summary": "fetched_pages=0",
+                        "conclusion_ceiling": "insufficient",
+                    }
                 )
-                eid = ctx.evidence_service.add(item)
-                evidence_ids.append(eid)
+            else:
+                # Partial keeps the pages already returned. The report text is
+                # not a conclusion beyond that coverage.
+                web_bounded = web_result.status != "complete"
+                for src in web_result.sources:
+                    item = EvidenceItem(
+                        id=uuid.uuid4().hex,
+                        task_id=task_id,
+                        source_type=SourceType.WEB,
+                        source_uri=src.url,
+                        locator="web_research",
+                        quote_or_summary=src.summary[:2000],
+                        strength=EvidenceStrength.MEDIUM,
+                        material_type=MaterialType.BACKGROUND_REFERENCE,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    eid = ctx.evidence_service.add(item)
+                    evidence_ids.append(eid)
+                    materials.append(
+                        PaperMaterial(
+                            source_uri=src.url,
+                            material_type=MaterialType.BACKGROUND_REFERENCE,
+                            evidence_id=eid,
+                            relationship_clear=False,
+                            summary=src.summary[:300],
+                        )
+                    )
+                    source_row = {"url": src.url, "summary": src.summary}
+                    if web_bounded:
+                        source_row["conclusion_ceiling"] = "returned_sources_only"
+                    web_sources.append(source_row)
+                if web_bounded:
+                    embedding_failed = "EMBEDDING_REQUEST_FAILED" in web_diagnostic_codes
+                    if embedding_failed:
+                        partial_locator = "web_research_embedding_failed"
+                        partial_summary = (
+                            "已保留返回的来源，但嵌入未完成，结论不能超过这些来源。"
+                        )
+                    else:
+                        partial_locator = "web_research_context_unverified"
+                        partial_summary = (
+                            "已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。"
+                        )
+                    item = EvidenceItem(
+                        id=uuid.uuid4().hex,
+                        task_id=task_id,
+                        source_type=SourceType.WEB,
+                        source_uri="web_research_partial",
+                        locator=partial_locator,
+                        quote_or_summary=partial_summary,
+                        strength=EvidenceStrength.MISSING,
+                        material_type=MaterialType.UNVERIFIED_REFERENCE,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    eid = ctx.evidence_service.add(item)
+                    evidence_ids.append(eid)
+                    materials.append(
+                        PaperMaterial(
+                            source_uri="web_research_partial",
+                            material_type=MaterialType.UNVERIFIED_REFERENCE,
+                            evidence_id=eid,
+                            relationship_clear=False,
+                            summary="结论不能超过这些已返回来源",
+                        )
+                    )
+                elif web_result.report and fetched_pages > 0:
+                    web_report = web_result.report[:6000]
+                    item = EvidenceItem(
+                        id=uuid.uuid4().hex,
+                        task_id=task_id,
+                        source_type=SourceType.WEB,
+                        source_uri="web_research_report",
+                        locator="summary",
+                        quote_or_summary=web_result.report[:2000],
+                        strength=EvidenceStrength.MEDIUM,
+                        material_type=MaterialType.BACKGROUND_REFERENCE,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    eid = ctx.evidence_service.add(item)
+                    evidence_ids.append(eid)
         except PaperResearchError:
             await publish_node_event(
                 ctx,
@@ -373,7 +453,17 @@ async def paper_research(state: MOState) -> MOState:
         else:
             narrative_lines.append("PaperQA 未能生成有效综合回答，本节仅保留资料证据和待核实项。")
 
-        if web_report:
+        if web_bounded:
+            narrative_lines.append("")
+            if "EMBEDDING_REQUEST_FAILED" in web_diagnostic_codes:
+                narrative_lines.append(
+                    "已保留返回的来源，但嵌入未完成。结论不能超过这些已返回来源。"
+                )
+            else:
+                narrative_lines.append(
+                    "联网调研返回了来源，但检索正文未能核实。结论不能超过这些已返回来源。"
+                )
+        elif web_report:
             narrative_lines.append("")
             narrative_lines.append("联网调研摘要：")
             narrative_lines.append(web_report[:1200])
@@ -395,6 +485,8 @@ async def paper_research(state: MOState) -> MOState:
             warnings_list.append("存在资料关系不明项")
         if paperqa_answers and all(a.failed for a in paperqa_answers):
             warnings_list.append("所有 PaperQA 查询均失败")
+        if "EMBEDDING_REQUEST_FAILED" in web_diagnostic_codes:
+            warnings_list.append("嵌入请求失败，结论受已返回来源限制")
 
         with Session(db.get_engine()) as session:
             ReportSeedService(session).upsert_seed(
@@ -407,6 +499,8 @@ async def paper_research(state: MOState) -> MOState:
                     "paperqa_answers": [a.model_dump(mode="json") for a in paperqa_answers],
                     "web_report": web_report,
                     "web_sources": web_sources,
+                    "web_research_status": web_research_status,
+                    "web_diagnostic_codes": web_diagnostic_codes,
                 },
                 evidence_ids=evidence_ids,
                 warnings=warnings_list,

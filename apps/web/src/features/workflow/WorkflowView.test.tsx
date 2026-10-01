@@ -313,4 +313,114 @@ describe('WorkflowView', () => {
     )
     expect(fitView).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps one event subscription when the task query object changes', async () => {
+    const refetch = vi.fn()
+    let subscriptions = 0
+    vi.mocked(useTask).mockImplementation(
+      () =>
+        ({
+          data: task,
+          isLoading: false,
+          isError: false,
+          error: null,
+          refetch,
+        }) as never,
+    )
+    vi.mocked(subscribeEvents).mockImplementation((_taskId, onEvent) => {
+      subscriptions += 1
+      eventHandler = onEvent
+      return vi.fn()
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const view = render(
+      <MemoryRouter>
+        <WorkflowView taskId={task.task_id} />
+      </MemoryRouter>,
+      { wrapper: wrapper(queryClient) },
+    )
+    await waitFor(() => expect(subscriptions).toBe(1))
+
+    for (let renderCount = 0; renderCount < 100; renderCount += 1) {
+      view.rerender(
+        <MemoryRouter>
+          <WorkflowView taskId={task.task_id} />
+        </MemoryRouter>,
+      )
+    }
+    act(() => eventHandler?.(waitingEvent))
+    act(() => eventHandler?.({ ...waitingEvent, seq: 4, status: 'running' }))
+    act(() => eventHandler?.({ ...waitingEvent, seq: 4, status: 'failed' }))
+    expect(useWorkflowStore.getState().nodeStatuses.repo_ingest).toBe('running')
+    expect(subscriptions).toBe(1)
+  })
+
+  it('backs off failed event streams and does not reconnect after unmount', async () => {
+    vi.useFakeTimers()
+    const closes: Array<ReturnType<typeof vi.fn>> = []
+    let failStream: (() => void) | undefined
+    vi.mocked(subscribeEvents).mockImplementation((_taskId, _onEvent, options) => {
+      failStream = options?.onError
+      const close = vi.fn()
+      closes.push(close)
+      return close
+    })
+    const view = renderView()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(closes).toHaveLength(1)
+
+    const delays = [2000, 4000, 8000, 16000, 30000, 30000]
+    let openStreams = 1
+    for (const delay of delays) {
+      act(() => failStream?.())
+      expect(vi.getTimerCount()).toBe(1)
+      await act(async () => {
+        vi.advanceTimersByTime(delay - 1)
+      })
+      expect(closes).toHaveLength(openStreams)
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+      })
+      openStreams += 1
+      expect(closes).toHaveLength(openStreams)
+    }
+
+    view.unmount()
+    const stopped = closes.length
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(closes).toHaveLength(stopped)
+    vi.useRealTimers()
+  })
+
+  it('closes the previous event stream when the task changes', async () => {
+    const closes: Array<ReturnType<typeof vi.fn>> = []
+    vi.mocked(subscribeEvents).mockImplementation(() => {
+      const close = vi.fn()
+      closes.push(close)
+      return close
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const view = render(
+      <MemoryRouter>
+        <WorkflowView taskId="task-1" />
+      </MemoryRouter>,
+      { wrapper: wrapper(queryClient) },
+    )
+    await waitFor(() => expect(closes).toHaveLength(1))
+    view.rerender(
+      <MemoryRouter>
+        <WorkflowView taskId="task-2" />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(closes).toHaveLength(2))
+    expect(closes[0]).toHaveBeenCalled()
+  })
 })

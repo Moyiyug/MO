@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "source_task": "desensitized-from-b56d6c99",
+  "source_stage": "section_final_validation_regeneration/experiment_plan",
+  "code_version": "07b85420261fa218739c28b96587800cb8744bc8",
+  "contract_version": "reader-support-v2",
+  "desensitization": "Task, evidence, and operation ids are synthetic. Prose and evidence relations are shortened reconstructions, not supplier payloads, local paths, or credentials.",
+  "cases": [
+    {
+      "case_id": "legal-support-id",
+      "issue_id": "SMOKE-IDENTITY-ALIAS",
+      "fixture": "v2_identity.json",
+      "fixture_sha256": "sha256:adfa8b357091e2809592a810a152e4fcb1bbf054a990194a1216ccfea16cae31",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_legal_support_id_and_unique_alias_resolve"
+    },
+    {
+      "case_id": "identity-old-parse",
+      "issue_id": "SMOKE-IDENTITY-ALIAS",
+      "fixture": "v2_identity.json",
+      "fixture_sha256": "sha256:adfa8b357091e2809592a810a152e4fcb1bbf054a990194a1216ccfea16cae31",
+      "expected": "pass",
+      "reader_modes": ["v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_fixed_identity_regression_fails_when_old_parse_is_forced"
+    },
+    {
+      "case_id": "same-number-different-metrics",
+      "issue_id": "SMOKE-NUMERIC-METRIC",
+      "fixture": "numeric_context.json",
+      "fixture_sha256": "sha256:8af5634f9550394aa5469f1cd001d01ae377449f4ff4adac123929b65599fad9",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_same_number_on_different_metrics_are_not_interchangeable"
+    },
+    {
+      "case_id": "v2-shared-numerics",
+      "issue_id": "SMOKE-V2-NUMERIC-EMPTY",
+      "fixture": "numeric_context.json",
+      "fixture_sha256": "sha256:8af5634f9550394aa5469f1cd001d01ae377449f4ff4adac123929b65599fad9",
+      "expected": "pass",
+      "reader_modes": ["v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_v2_packet_keeps_shared_numeric_observations"
+    },
+    {
+      "case_id": "supported-paraphrase",
+      "issue_id": "SMOKE-CROSS-LANG",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "fail",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "active_failure",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_supported_chinese_paraphrase_passes_real_validator"
+    },
+    {
+      "case_id": "exaggerated-claim",
+      "issue_id": "SMOKE-CROSS-LANG",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_exaggerated_chinese_claim_is_rejected"
+    },
+    {
+      "case_id": "stale-corrected",
+      "issue_id": "SMOKE-STALE-DRAFT",
+      "fixture": "stale_draft.json",
+      "fixture_sha256": "sha256:f0ebc30ededf7f07a8cae923e50e50131e6a2dde4b281d16db37b6c530e5ccdf",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_corrected_candidate_is_not_blocked_by_obsolete_draft"
+    },
+    {
+      "case_id": "stale-still-wrong",
+      "issue_id": "SMOKE-STALE-DRAFT",
+      "fixture": "stale_draft.json",
+      "fixture_sha256": "sha256:f0ebc30ededf7f07a8cae923e50e50131e6a2dde4b281d16db37b6c530e5ccdf",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_still_wrong_revision_is_rejected_by_real_validator"
+    },
+    {
+      "case_id": "missing-binding",
+      "issue_id": "SMOKE-MISSING-BINDING",
+      "fixture": "section_revision.json",
+      "fixture_sha256": "sha256:9bcbc1bc2866bcab291252478fa334628b728df53e75c2291e5ee47c732d110b",
+      "expected": "pass",
+      "reader_modes": ["v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_binding_is_rejected"
+    },
+    {
+      "case_id": "proposal-not-a-win",
+      "issue_id": "SMOKE-PROPOSAL-AS-RESULT",
+      "fixture": "section_revision.json",
+      "fixture_sha256": "sha256:9bcbc1bc2866bcab291252478fa334628b728df53e75c2291e5ee47c732d110b",
+      "expected": "pass",
+      "reader_modes": ["v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_proposal_text_is_not_a_finished_win"
+    },
+    {
+      "case_id": "duplicate-json-keys",
+      "issue_id": "SMOKE-DUPLICATE-JSON",
+      "fixture": "duplicate_keys.txt",
+      "fixture_sha256": "sha256:d230a1a3c66530d67f6c5a756cea226c49371419a10a1ff8af5906796d8770ba",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_duplicate_json_keys_are_a_hard_format_error"
+    },
+    {
+      "case_id": "three-repo-one-success",
+      "issue_id": "SMOKE-PARTIAL-REPO-SET",
+      "fixture": "three_repo_replay.json",
+      "fixture_sha256": "sha256:9d49beabc1ff67620d76f1bb432d18f3035020167cf4ddddcd117f263e7294fd",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_approved_three_repo_target_with_one_success_does_not_skip"
+    },
+    {
+      "case_id": "research-question-present",
+      "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_research_question_remains_distinct_from_execution_limit"
+    },
+    {
+      "case_id": "execution-limit-only",
+      "issue_id": "SMOKE-RESEARCH-REQUIREMENT",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_execution_limit_does_not_satisfy_problem_framing"
+    },
+    {
+      "case_id": "partial-repo-coverage",
+      "issue_id": "SMOKE-PARTIAL-REPO-SET",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_set_does_not_satisfy_method_comparison"
+    },
+    {
+      "case_id": "missing-run-log-gap",
+      "issue_id": "SMOKE-RUN-LOG-GAP",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "hypothesis",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_run_log_is_an_explicit_preflight_gap"
+    },
+    {
+      "case_id": "mode-code-default-env",
+      "issue_id": "SMOKE-READER-MODE",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_reader_mode_code_default_and_env_override"
+    },
+    {
+      "case_id": "mode-bound-operation",
+      "issue_id": "SMOKE-READER-MODE",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change"
+    },
+    {
+      "case_id": "mode-historical-unbound",
+      "issue_id": "SMOKE-READER-MODE",
+      "fixture": "chapter_coverage.json",
+      "fixture_sha256": "sha256:6561a13eee9ec8ae9cd5e11e1a09ad04f6996da3db4f4759203c3b6d2959ba6a",
+      "expected": "pass",
+      "reader_modes": ["legacy", "shadow", "v2"],
+      "status": "fixed_regression",
+      "pytest_node_id": "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_unbound_historical_operation_is_not_upgraded_to_the_current_mode"
+    }
+  ],
+  "production_chain": {
+    "source_task_id": "5b82785d9da24ee98a3b4ca4176ec6c9",
+    "code_version": "e432b6d46f916458b640beec980574ca21c0ebc0",
+    "reader_contract_version": "v2",
+    "faithful_cvnets_url": "https://github.com/apple-aiml-research/ml-cvnets",
+    "fictional_cvnets_url": "https://github.com/facebookresearch/CVNets",
+    "fictional_fixtures_not_replay": ["three_repo_replay.json", "chapter_coverage.json"],
+    "cases": [
+      {
+        "case_id": "method-comparison-empty-as-observed",
+        "scenario": "as_observed",
+        "issue_ids": ["RPT-001", "RPT-002", "RPT-003", "RPT-004", "RPT-010", "RPT-017"],
+        "fixture": "method_comparison_empty_packet.json",
+        "fixture_sha256": "sha256:44920402ad4ff36a173ec758ecdda2678b0da403be3440db49dbf81bf976f3c4",
+        "source_ref": "task 5b82785d9da24ee98a3b4ca4176ec6c9 read-only counts at e432b6d46f916458b640beec980574ca21c0ebc0; desensitized minimal input",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_reproduces_empty_method_comparison_and_gap_catalogs"
+      },
+      {
+        "case_id": "method-comparison-support-expected",
+        "scenario": "expected_fix",
+        "issue_ids": ["RPT-002", "RPT-003", "RPT-017"],
+        "fixture": "method_comparison_empty_packet.json",
+        "fixture_sha256": "sha256:44920402ad4ff36a173ec758ecdda2678b0da403be3440db49dbf81bf976f3c4",
+        "source_ref": "same desensitized input; expected method-comparison support is not built into the fixture",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_production_builder_supplies_method_comparison"
+      },
+      {
+        "case_id": "mixed-retry-as-observed",
+        "scenario": "as_observed",
+        "issue_ids": ["RPT-005", "RPT-007"],
+        "fixture": "mixed_retry_sequence.json",
+        "fixture_sha256": "sha256:ee375bb5a27523a67c276ffa0dde8bd8cf31f7eb49510a8cc8ec569dba83729d",
+        "source_ref": "task 5b82785d9da24ee98a3b4ca4176ec6c9 method_comparison reservation, transport, and boundary counts; no response body",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      },
+      {
+        "case_id": "mixed-retry-expected",
+        "scenario": "expected_fix",
+        "issue_ids": ["RPT-005", "RPT-007"],
+        "fixture": "mixed_retry_sequence.json",
+        "fixture_sha256": "sha256:ee375bb5a27523a67c276ffa0dde8bd8cf31f7eb49510a8cc8ec569dba83729d",
+        "source_ref": "marker only; S4-S7 must observe the production failure object",
+        "pytest_node_id": "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_mixed_retry_sequence_keeps_observed_shape_apart_from_expected_fix"
+      }
+    ]
+  }
+}

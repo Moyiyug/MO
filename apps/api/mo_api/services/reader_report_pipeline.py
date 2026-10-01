@@ -68,16 +68,36 @@ from .reader_report_validation import (
     narrative_sentence_hash,
 )
 from .artifact_validation import ValidationIssue
-from .report_context import ReportContext, source_fingerprint
+from .report_context import (
+    ReportContext,
+    source_fingerprint,
+    stored_artifacts_describe_current_research,
+)
 from .research_quality import ReportQualityGate
 
 
 class ReaderReportPipelineError(RuntimeError):
     """A safe orchestration failure that requires an explicit recovery action."""
 
-    def __init__(self, message: str = "", *args, failure_code: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *args,
+        failure_code: str | None = None,
+        failure: object | None = None,
+    ) -> None:
+        from .report_generation_failure import GenerationFailure, exception_failure_code
+
         super().__init__(message, *args)
+        self.failure = failure if isinstance(failure, GenerationFailure) else None
+        if self.failure is not None and failure_code is None:
+            failure_code = exception_failure_code(self.failure)
         self.failure_code = failure_code
+        if self.failure is not None:
+            self.request_state = self.failure.request_state
+        self.stage_id: str | None = None
+        self.stage_input_fingerprint: str | None = None
+        self.provider_meta: dict[str, object] | None = None
 
 
 class ReaderReportPipelineUnavailable(ReaderReportPipelineError):
@@ -90,6 +110,8 @@ class ReaderReportStageIdentity:
     prompt_version: str
     model_profile_id: str
     paid: bool
+    profile_config: dict[str, object] | None = None
+    recipe_config: dict[str, object] | None = None
 
 
 _T = TypeVar("_T")
@@ -254,11 +276,6 @@ def _grounding_revision_location_keys(
                 if anchor.location is not None
                 and anchor.claim_id == issue.claim_id
             )
-        if not matches and not result[issue.section_key]:
-            matches.update(
-                annotation.location.model_dump_json()
-                for annotation in draft.sentence_annotations
-            )
         result[issue.section_key].update(matches)
     return result
 
@@ -338,6 +355,61 @@ def _pedagogy_revision_directives(
     return directives
 
 
+def _pedagogy_revision_location_keys(review, drafts, targets) -> dict:
+    result = {}
+    for target in targets:
+        anchors = {
+            issue.paragraph_anchor
+            for issue in review.issues
+            if issue.section_key == target and issue.paragraph_anchor
+        }
+        if not anchors:
+            continue
+        keys = {
+            annotation.location.model_dump_json()
+            for annotation in drafts[target].sentence_annotations
+            if annotation.location.paragraph_anchor in anchors
+        }
+        if keys:
+            result[target] = keys
+    return result
+
+
+def _unwritable_support_code(exc: BaseException) -> str | None:
+    from .report_chapter_support import UNWRITABLE_RECOVERY_CODES
+
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for name in ("code", "failure_code"):
+            code = getattr(current, name, None)
+            if code in UNWRITABLE_RECOVERY_CODES:
+                return str(code)
+        current = current.__cause__
+    return None
+
+
+def _unwritable_pipeline_error(
+    code: str,
+    *,
+    stage_name: str = "section_write",
+    section_key: CanonicalSectionKey | None = None,
+) -> ReaderReportPipelineError:
+    from .report_chapter_support import UNWRITABLE_PUBLIC_MESSAGE
+    from .report_generation_failure import failure_for_unwritable
+
+    error = ReaderReportPipelineError(
+        UNWRITABLE_PUBLIC_MESSAGE,
+        failure_code=code,
+        failure=failure_for_unwritable(
+            code, stage_name=stage_name, section_key=section_key
+        ),
+    )
+    error.request_state = "not_sent"
+    return error
+
+
 def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     current: BaseException | None = exc
     seen: set[int] = set()
@@ -399,11 +471,15 @@ class DefaultReaderReportStages:
             raise ReaderReportPipelineError(
                 "Reader-ready report model profile lacks required capabilities"
             )
+        from .report_stage_identity import semantic_profile_config, semantic_recipe_config
+
         return ReaderReportStageIdentity(
             logical_route=recipe_id,
             prompt_version=self._prompts.load(prompt_name).version,
             model_profile_id=profile.id,
             paid=True,
+            profile_config=semantic_profile_config(profile),
+            recipe_config=semantic_recipe_config(recipe),
         )
 
     async def plan_outline(
@@ -468,8 +544,16 @@ class DefaultReaderReportStages:
             failure.schema_validation_errors = tuple(
                 result.failure_diagnostics.get(packet.section_key, [])
             )
+            stored = result.failures.get(packet.section_key)
+            if stored is not None:
+                failure.failure = stored
+                failure.request_state = stored.request_state
+            failure.provider_meta = result.failure_provider_meta.get(packet.section_key)
             raise failure
         return draft
+
+    def grounding_send_payloads(self, payload):
+        return ReaderReportGroundingReviewer.send_payloads(payload)
 
     async def review_grounding(self, payload):
         return await self._grounding.review(payload)
@@ -477,8 +561,12 @@ class DefaultReaderReportStages:
     async def review_pedagogy(self, payload):
         return await self._pedagogy.review(payload)
 
-    async def edit(self, outline, drafts):
-        return await self._editor.edit(outline, list(drafts))
+    async def edit(self, outline, drafts, *, section_output_fingerprints=None):
+        return await self._editor.edit(
+            outline,
+            list(drafts),
+            section_output_fingerprints=section_output_fingerprints,
+        )
 
 
 class ReaderReadyReportPipeline:
@@ -645,9 +733,17 @@ class ReaderReadyReportPipeline:
                 "Reader-ready research object context conflicts with the approved task"
             )
         expected_source = self.context.source_fingerprint()
-        if any(
-            artifact.provenance.source_fingerprint != expected_source
+        stored_sources = {
+            artifact.provenance.source_fingerprint
             for artifact in self.artifacts.values()
+        }
+        if stored_sources != {expected_source} and not (
+            len(stored_sources) == 1
+            and stored_artifacts_describe_current_research(self.context, self.artifacts)
+            and self.stage_repo.has_completed_chapter(
+                task_id=task_id,
+                artifact_source_fingerprint=self._artifact_fingerprint,
+            )
         ):
             raise ReaderReportPipelineError(
                 "Reader-ready research objects are stale for the current context"
@@ -709,6 +805,9 @@ class ReaderReadyReportPipeline:
             contract_fingerprint=contract_fingerprint,
             support_ids=support_ids,
             directive=directive,
+            profile_config=identity.profile_config,
+            recipe_config=identity.recipe_config,
+            reader_mode=self.reader_mode,
         )
 
     async def _stage(
@@ -720,6 +819,7 @@ class ReaderReadyReportPipeline:
         call: Callable[[], _T | Awaitable[_T]],
         load: Callable[[dict[str, object]], _T],
         dump: Callable[[_T], dict[str, object]] | None = None,
+        legacy_inputs: object | None = None,
     ) -> _T:
         identity = self.stages.identity(stage_name)
         artifact_source_fingerprint = self._stage_artifact_fingerprint(
@@ -755,7 +855,9 @@ class ReaderReadyReportPipeline:
             artifact_source_fingerprint=self._artifact_fingerprint,
             stage_name=stage_name,
             section_key=section_key,
-            legacy_input_fingerprint=_fingerprint(inputs),
+            legacy_input_fingerprint=_fingerprint(
+                inputs if legacy_inputs is None else legacy_inputs
+            ),
             prompt_version=identity.prompt_version,
             logical_route=identity.logical_route,
             model_profile_id=identity.model_profile_id,
@@ -773,49 +875,70 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(
                 "Reader-ready narrative stage requires review before retry"
             )
-        self._drop_unsent_stage(
-            stage_name=stage_name,
-            section_key=section_key,
-            input_fingerprint=input_fingerprint,
-            identity=identity,
-        )
-        stage = self._new_stage(
-            stage_name=stage_name,
-            section_key=section_key,
-            input_fingerprint=input_fingerprint,
-            identity=identity,
-            artifact_source_fingerprint=artifact_source_fingerprint,
-        )
-        try:
-            claimed = self.stage_repo.claim(stage)
-            if claimed.id != stage.id:
-                if claimed.structured_output is None:
-                    raise ReaderReportPipelineError(
-                        "Reader-ready narrative stage requires review"
-                    )
-                if claimed.output_fingerprint is not None:
-                    self._stage_output_fingerprints[
-                        (stage_name, section_key)
-                    ] = claimed.output_fingerprint
-                return load(claimed.structured_output)
+        if identity.paid:
+            from .report_budget import bind_historical_unknown_charges
+
+            bind_historical_unknown_charges(
+                self.session.get_bind(),
+                task_id=self.context.task.task_id,
+                operation_key=self.operation_key,
+            )
+        attempt_number = self._next_approved_attempt(lookup, identity)
+        stage = self._reclaim_unsent_attempt(lookup, identity, attempt_number)
+        if stage is None:
+            self._drop_unsent_stage(
+                stage_name=stage_name,
+                section_key=section_key,
+                input_fingerprint=input_fingerprint,
+                identity=identity,
+            )
+            stage = self._new_stage(
+                stage_name=stage_name,
+                section_key=section_key,
+                input_fingerprint=input_fingerprint,
+                identity=identity,
+                artifact_source_fingerprint=artifact_source_fingerprint,
+            )
+            stage = stage.model_copy(update={"attempt_number": attempt_number})
+            try:
+                claimed = self.stage_repo.claim(stage)
+                if claimed.id != stage.id:
+                    if claimed.structured_output is None:
+                        raise ReaderReportPipelineError(
+                            "Reader-ready narrative stage requires review"
+                        )
+                    if claimed.output_fingerprint is not None:
+                        self._stage_output_fingerprints[
+                            (stage_name, section_key)
+                        ] = claimed.output_fingerprint
+                    return load(claimed.structured_output)
+                self.session.commit()
+            except ReportGenerationStageAmbiguous as exc:
+                self.session.rollback()
+                raise ReaderReportPipelineError(
+                    "Reader-ready narrative stage requires review before retry"
+                ) from exc
+        else:
             self.session.commit()
-        except ReportGenerationStageAmbiguous as exc:
-            self.session.rollback()
-            raise ReaderReportPipelineError(
-                "Reader-ready narrative stage requires review before retry"
-            ) from exc
 
         reservation_key: str | None = None
+        logical_id = self._reservation_stage_key(
+            stage_name, section_key, input_fingerprint
+        )
         try:
             reservation_key = self._gate_paid_attempt(
                 stage_name=stage_name,
                 section_key=section_key,
                 input_fingerprint=input_fingerprint,
                 identity=identity,
+                attempt=attempt_number,
             )
-            value = call()
-            if inspect.isawaitable(value):
-                value = await value
+            from .report_budget import logical_call
+
+            with logical_call(logical_id):
+                value = call()
+                if inspect.isawaitable(value):
+                    value = await value
             if value is None:
                 raise ReaderReportPipelineError(
                     "Reader-ready required section output is missing"
@@ -842,36 +965,76 @@ class ReaderReadyReportPipeline:
                     (stage_name, section_key)
                 ] = completed.output_fingerprint
             if reservation_key is not None:
-                self._record_paid_outcome(reservation_key, "response_recorded")
+                self._record_paid_outcome(
+                    reservation_key, "response_recorded", attempt=attempt_number
+                )
             return loaded
         except BaseException as exc:
             self.session.rollback()
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            transport_code = self._classify_paid_failure(
-                stage_name=stage_name,
-                reservation_key=reservation_key,
-                exc=exc,
+            from .report_generation_failure import (
+                exception_failure_code,
+                failure_data_payload,
             )
+
+            if reservation_key is None and identity.model_profile_id != "deterministic":
+                reservation_key = logical_id
+            failure = self._classify_paid_failure(
+                stage_name=stage_name,
+                section_key=section_key,
+                reservation_key=reservation_key,
+                logical_call_id=logical_id,
+                exc=exc,
+                attempt=attempt_number,
+            )
+            provider_meta = self._provider_meta(exc)
             try:
                 self.stage_repo.mark_needs_review(
                     stage.id,
-                    error_summary=f"{type(exc).__name__}: {exc}",
+                    error_summary="Narrative generation stage requires review",
+                    failure_data=failure_data_payload(
+                        failure,
+                        stage_id=stage.id,
+                        provider_meta=provider_meta,
+                    ),
                     updated_at=datetime.now(timezone.utc),
                 )
                 self.session.commit()
             except Exception:
                 self.session.rollback()
-            if transport_code is not None:
-                message = transport_code
+            if any(
+                code in {"EMPTY_SUPPORT_PACKET", "REQUIREMENT_UNSATISFIED"}
+                for code in failure.issue_codes
+            ):
+                error = _unwritable_pipeline_error(
+                    exception_failure_code(failure),
+                    stage_name=stage_name,
+                    section_key=section_key,
+                )
             else:
                 message = (
                     "Reader-ready required section requires review"
                     if isinstance(exc, ReaderReportPipelineError)
+                    and exc.failure is None
                     and "required section output is missing" in str(exc)
-                    else "Reader-ready narrative stage requires review"
+                    else (
+                        "Reader-ready narrative stage requires review"
+                        if failure.code == "UNKNOWN_LEGACY"
+                        else failure.code
+                    )
                 )
-            raise ReaderReportPipelineError(message) from exc
+                error = ReaderReportPipelineError(
+                    message,
+                    failure=failure,
+                    failure_code=exception_failure_code(failure),
+                )
+            error.stage_id = stage.id
+            error.stage_input_fingerprint = input_fingerprint
+            error.provider_meta = provider_meta
+            error.operation_key = self.operation_key
+            error.logical_call_id = logical_id
+            raise error from exc
 
     async def _outline(self) -> ReaderReportOutline:
         outline_artifacts = self.reusable_artifacts or self.artifacts
@@ -892,6 +1055,8 @@ class ReaderReadyReportPipeline:
         repair_issue_codes: list[str] = []
         max_attempts = get_settings().report_outline_max_attempts
         for attempt in range(1, max_attempts + 1):
+            self._assert_v2_packets_writable()
+
             def call_outline(
                 *,
                 attempt: int = attempt,
@@ -922,32 +1087,93 @@ class ReaderReadyReportPipeline:
             )
             try:
                 if use_targeted_repair:
-                    repair_candidate = candidate_to_repair
-                    candidate = await self._stage(
-                        stage_name="outline_repair",
-                        section_key=None,
-                        inputs={
-                            "outline": repair_candidate.model_dump(mode="json"),
-                            "context": self.context.model_dump(mode="json"),
-                            "artifact_summaries": artifact_summaries,
-                            "attempt": attempt,
-                            "blocking_issue_codes": repair_issue_codes,
-                            "retry_feedback": feedback,
-                        },
-                        call=lambda: repair_method(
-                            repair_candidate,
-                            self.context,
-                            artifact_summaries,
-                            blocking_issue_codes=list(repair_issue_codes),
-                            retry_feedback=list(feedback),
-                        ),
-                        load=ReaderReportOutline.model_validate,
+                    from .report_budget import (
+                        RepeatedIssueBlocked,
+                        assert_issue_repair_allowed,
+                        repair_mark,
                     )
+                    from .report_stage_identity import issue_set_fingerprint
+
+                    repair_candidate = candidate_to_repair
+                    repair_fingerprint = issue_set_fingerprint(
+                        research_fingerprint=self._artifact_fingerprint,
+                        draft_fingerprint=_fingerprint(
+                            repair_candidate.model_dump(mode="json")
+                        ),
+                        strategy="outline-local-repair",
+                        issue_codes=tuple(repair_issue_codes),
+                    )
+                    try:
+                        assert_issue_repair_allowed(
+                            self.session.get_bind(),
+                            operation_key=self.operation_key,
+                            issue_fingerprint=repair_fingerprint,
+                            repair_strategy="outline-local-repair",
+                        )
+                    except RepeatedIssueBlocked as exc:
+                        raise ReaderReportPipelineError(
+                            "same issue set requires operator review",
+                            failure_code="OPERATOR_REVIEW",
+                        ) from exc
+                    with repair_mark(repair_fingerprint, "outline-local-repair"):
+                        from .reader_report_prompts import (
+                            build_outline_repair_messages,
+                            sent_prompt_text,
+                        )
+
+                        repaired_outline = repair_candidate
+                        for issue_code in dict.fromkeys(repair_issue_codes):
+                            prompt_outline = repaired_outline
+                            repaired_outline = await self._stage(
+                                stage_name="outline_repair",
+                                section_key=None,
+                                inputs=sent_prompt_text(
+                                    build_outline_repair_messages(
+                                        prompt_outline,
+                                        self.context,
+                                        artifact_summaries,
+                                        blocking_issue_codes=[issue_code],
+                                        retry_feedback=list(feedback),
+                                    )
+                                ),
+                                legacy_inputs={
+                                    "outline": prompt_outline.model_dump(mode="json"),
+                                    "context": self.context.model_dump(mode="json"),
+                                    "artifact_summaries": artifact_summaries,
+                                    "attempt": attempt,
+                                    "blocking_issue_codes": [issue_code],
+                                    "retry_feedback": feedback,
+                                },
+                                call=lambda prompt_outline=prompt_outline, issue_code=issue_code: (
+                                    repair_method(
+                                        prompt_outline,
+                                        self.context,
+                                        artifact_summaries,
+                                        blocking_issue_codes=[issue_code],
+                                        retry_feedback=list(feedback),
+                                    )
+                                ),
+                                load=ReaderReportOutline.model_validate,
+                            )
+                        candidate = repaired_outline
                 else:
+                    from .reader_report_prompts import (
+                        build_outline_messages,
+                        sent_prompt_text,
+                    )
+
                     candidate = await self._stage(
                         stage_name="outline_candidate",
                         section_key=None,
-                        inputs={
+                        inputs=sent_prompt_text(
+                            build_outline_messages(
+                                self.context,
+                                artifact_summaries,
+                                attempt=attempt,
+                                retry_feedback=list(feedback),
+                            )
+                        ),
+                        legacy_inputs={
                             "context": self.context.model_dump(mode="json"),
                             "artifact_summaries": artifact_summaries,
                             "attempt": attempt,
@@ -1075,10 +1301,17 @@ class ReaderReadyReportPipeline:
         drafts = dict(existing or {})
         keys = list(only or CANONICAL_SECTION_KEYS)
         for key in keys:
+            self._assert_v2_packets_writable({key: packets[key]})
             section_revision = (
                 revisions.get(key, revision) if revisions is not None else revision
             )
             previous_draft = drafts.get(key)
+            if (
+                previous_draft is not None
+                and authorized_revision_locations is not None
+                and not authorized_revision_locations.get(key)
+            ):
+                continue
 
             async def call_write_section(
                 *,
@@ -1105,17 +1338,40 @@ class ReaderReadyReportPipeline:
                     and authorized_revision_locations is not None
                     and authorized_revision_locations.get(key)
                 ):
+                    candidate = NarrativeSectionDraft.model_validate(result)
+                    if self.reader_mode == "v2":
+                        from .report_sentence_revision import (
+                            apply_v2_production_revision,
+                        )
+
+                        return apply_v2_production_revision(
+                            previous_draft,
+                            candidate,
+                            packets[key],
+                            self.support_catalog,
+                            authorized_revision_locations[key],
+                        )
                     return _apply_bounded_section_revision(
                         previous_draft,
-                        NarrativeSectionDraft.model_validate(result),
+                        candidate,
                         allowed_location_keys=authorized_revision_locations[key],
                     )
                 return result
 
+            from .reader_report_prompts import build_section_messages, sent_prompt_text
+
             draft = await self._stage(
                 stage_name=stage_name,
                 section_key=key,
-                inputs={
+                inputs=sent_prompt_text(
+                    build_section_messages(
+                        outline,
+                        packets[key],
+                        revision_request=section_revision,
+                        previous_draft=previous_draft,
+                    )
+                ),
+                legacy_inputs={
                     "outline": outline.model_dump(mode="json"),
                     "packet": packets[key].model_dump(mode="json"),
                     "revision": section_revision,
@@ -1219,23 +1475,43 @@ class ReaderReadyReportPipeline:
                 )
             return bound
 
-        async def call_review() -> GroundingReview:
-            value = self.stages.review_grounding(payload)
+        from .reader_report_prompts import build_review_messages, sent_prompt_text
+
+        splitter = getattr(self.stages, "grounding_send_payloads", None)
+        payloads = list(splitter(payload)) if callable(splitter) else [payload]
+        resolved_stage = stage_name or (
+            "grounding_review"
+            if review_stage == "pre_edit"
+            else "grounding_review_post_edit"
+        )
+
+        async def call_review(batch_payload: object) -> GroundingReview:
+            value = self.stages.review_grounding(batch_payload)
             if inspect.isawaitable(value):
                 value = await value
-            return bind_review(value)
+            # One payload keeps the stored stage output bound, matching the
+            # pre-split cache. Split batches stay unbound until one assembly bind.
+            if len(payloads) == 1:
+                return bind_review(value)
+            return GroundingReview.model_validate(value)
 
-        return await self._stage(
-            stage_name=stage_name
-            or (
-                "grounding_review"
-                if review_stage == "pre_edit"
-                else "grounding_review_post_edit"
-            ),
-            section_key=None,
-            inputs=payload,
-            call=call_review,
-            load=GroundingReview.model_validate,
+        async def stage_one(batch_payload: object) -> GroundingReview:
+            return await self._stage(
+                stage_name=resolved_stage,
+                section_key=None,
+                inputs=sent_prompt_text(
+                    build_review_messages("grounding", batch_payload)
+                ),
+                legacy_inputs=batch_payload,
+                call=lambda batch_payload=batch_payload: call_review(batch_payload),
+                load=GroundingReview.model_validate,
+            )
+
+        if len(payloads) == 1:
+            return await stage_one(payloads[0])
+        parts = [await stage_one(batch_payload) for batch_payload in payloads]
+        return bind_review(
+            ReaderReportGroundingReviewer.assemble_reviews(payload, parts)
         )
 
     async def _review_pedagogy(
@@ -1251,10 +1527,13 @@ class ReaderReadyReportPipeline:
             },
             "generation_directive": self._generation_directive,
         }
+        from .reader_report_prompts import build_review_messages, sent_prompt_text
+
         return await self._stage(
             stage_name="pedagogy_review",
             section_key=None,
-            inputs=payload,
+            inputs=sent_prompt_text(build_review_messages("pedagogy", payload)),
+            legacy_inputs=payload,
             call=lambda: self.stages.review_pedagogy(payload),
             load=PedagogyReview.model_validate,
         )
@@ -1411,7 +1690,23 @@ class ReaderReadyReportPipeline:
             )
             self.session.flush()
             if self.owns_final_commit:
-                self.session.commit()
+                from ..storage.tables import ResearchGenerationOperationTable
+                from .report_operation_close import close_report_operations
+
+                research = self.session.get(
+                    ResearchGenerationOperationTable,
+                    self.operation_key,
+                )
+                if research is None:
+                    self.session.commit()
+                else:
+                    close_report_operations(
+                        self.session,
+                        operation_key=self.operation_key,
+                        status="completed",
+                        snapshot_id=snapshot.id,
+                        task_id=task_id,
+                    )
             return snapshot
         except BaseException as exc:
             self.session.rollback()
@@ -1514,8 +1809,7 @@ class ReaderReadyReportPipeline:
         """Outline, packets, and later reviews share resolve_support."""
         if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
             return
-        from .report_chapter_support import build_section_packet, finalize_support_outline
-        from .report_support_policy import SupportUseError, resolve_support
+        from .report_chapter_support import finalize_support_outline
 
         self.support_outline_issues = finalize_support_outline(
             outline,
@@ -1532,24 +1826,7 @@ class ReaderReadyReportPipeline:
                 blocking_outline[0],
                 failure_code=blocking_outline[0],
             )
-        packets: dict[str, object] = {}
-        for chapter in self.support_preflight.chapters:
-            try:
-                packet = build_section_packet(
-                    self.support_contract,
-                    self.support_catalog,
-                    chapter,
-                    list(self.context.evidence_items),
-                )
-                for entry in packet.selected_support_entries:
-                    use = entry.allowed_uses[0] if entry.allowed_uses else "gap_notice"
-                    resolve_support(self.support_catalog, entry.support_id, use)
-            except SupportUseError as exc:
-                if self.reader_mode == "v2":
-                    raise ReaderReportPipelineError(exc.code) from exc
-                continue
-            packets[chapter.section_key] = packet
-        self.v2_packets = packets
+        self._ensure_v2_packets()
 
     def _recheck_resolved_support(self) -> None:
         if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
@@ -1565,11 +1842,78 @@ class ReaderReadyReportPipeline:
                     if self.reader_mode == "v2":
                         raise ReaderReportPipelineError(exc.code) from exc
 
+    def _assert_v2_packets_writable(self, packets=None) -> None:
+        """Same writability predicate immediately before a v2 paid call."""
+        if self.reader_mode != "v2":
+            return
+        from ..models.report_support import SectionEvidencePacketV2
+        from .report_chapter_support import assert_section_writable
+        from .report_support_policy import SupportUseError
+
+        chosen = self.v2_packets if packets is None else packets
+        if not chosen:
+            raise ReaderReportPipelineError(
+                "V2 packet is missing",
+                failure_code="V2_PACKET_MISSING",
+            )
+        for packet in chosen.values():
+            if not isinstance(packet, SectionEvidencePacketV2):
+                raise ReaderReportPipelineError(
+                    "V2 packet is missing",
+                    failure_code="V2_PACKET_MISSING",
+                )
+            try:
+                assert_section_writable(packet)
+            except SupportUseError as exc:
+                raise _unwritable_pipeline_error(exc.code) from exc
+
+    def _ensure_v2_packets(self) -> None:
+        """Build V2 packets before any outline or section model call."""
+        if self.reader_mode not in {"shadow", "v2"} or self.support_catalog is None:
+            return
+        if self.support_preflight is None or self.v2_packets:
+            return
+        from .report_chapter_support import build_section_packet
+        from .report_support_policy import SupportUseError, resolve_support
+
+        packets: dict[str, object] = {}
+        for chapter in self.support_preflight.chapters:
+            try:
+                packet = build_section_packet(
+                    self.support_contract,
+                    self.support_catalog,
+                    chapter,
+                    list(self.context.evidence_items),
+                )
+                for entry in packet.selected_support_entries:
+                    use = entry.allowed_uses[0] if entry.allowed_uses else "gap_notice"
+                    resolve_support(self.support_catalog, entry.support_id, use)
+            except SupportUseError as exc:
+                if self.reader_mode == "v2":
+                    raise ReaderReportPipelineError(
+                        "V2 packet is missing",
+                        failure_code="V2_PACKET_MISSING",
+                    ) from exc
+                continue
+            packets[chapter.section_key] = packet
+        self.v2_packets = packets
+        if self.reader_mode == "v2" and set(self.v2_packets) != set(CANONICAL_SECTION_KEYS):
+            raise ReaderReportPipelineError(
+                "V2 packet is missing",
+                failure_code="V2_PACKET_MISSING",
+            )
+
     def _packets_for_writing(self, packets):
         """V2 section writes use the shared packet, not the owner-type filter."""
-        if self.reader_mode != "v2" or not self.v2_packets:
+        if self.reader_mode != "v2":
             return packets
-        return {key: self.v2_packets.get(key, packets[key]) for key in packets}
+        missing = [key for key in packets if key not in self.v2_packets]
+        if missing or not self.v2_packets:
+            raise ReaderReportPipelineError(
+                "V2 packet is missing",
+                failure_code="V2_PACKET_MISSING",
+            )
+        return {key: self.v2_packets[key] for key in packets}
 
     def _reject_model_sentences(self, drafts, packets=None) -> None:
         if self.reader_mode != "v2" or self.support_catalog is None:
@@ -1583,6 +1927,61 @@ class ReaderReadyReportPipeline:
         self.support_binding_issues = issues
         if issues:
             raise ReaderReportPipelineError(issues[0].code, failure_code=issues[0].code)
+
+    def _reclaim_unsent_attempt(self, lookup: dict[str, object], identity, attempt_number: int):
+        """Open the same unsent attempt again. Unknown and needs_review rows stay."""
+        if not identity.paid or identity.model_profile_id == "deterministic":
+            return None
+        from .report_budget import lookup_reservation_state
+        from .report_generation_failure import (
+            classify_transport_failure,
+            should_automatically_resend,
+        )
+
+        stage_key = self._reservation_stage_key(
+            str(lookup["stage_name"]),
+            lookup["section_key"],
+            str(lookup["input_fingerprint"]),
+        )
+        state = lookup_reservation_state(
+            self.session.get_bind(),
+            operation_key=self.operation_key,
+            stage_key=stage_key,
+            attempt=attempt_number,
+        )
+        if state != "not_sent":
+            return None
+        failure = classify_transport_failure(
+            stage_name=str(lookup["stage_name"]),
+            request_state="not_sent",
+            attempt=attempt_number,
+        )
+        if not should_automatically_resend(failure):
+            return None
+        rows = self.stage_repo.list_content_attempts(
+            task_id=lookup["task_id"],
+            plan_version=lookup["plan_version"],
+            artifact_source_fingerprint=lookup["artifact_source_fingerprint"],
+            stage_name=lookup["stage_name"],
+            section_key=lookup["section_key"],
+            input_fingerprint=lookup["input_fingerprint"],
+            prompt_version=lookup["prompt_version"],
+            logical_route=lookup["logical_route"],
+            model_profile_id=lookup["model_profile_id"],
+        )
+        match = next(
+            (row for row in rows if row.attempt_number == attempt_number),
+            None,
+        )
+        if match is None or match.status is ReportGenerationStageStatus.COMPLETED:
+            return None
+        if match.status is ReportGenerationStageStatus.RUNNING:
+            return match
+        if match.status is not ReportGenerationStageStatus.NEEDS_REVIEW:
+            return None
+        return self.stage_repo.reopen_unsent(
+            match.id, updated_at=datetime.now(timezone.utc)
+        )
 
     def _drop_unsent_stage(self, *, stage_name, section_key, input_fingerprint, identity) -> None:
         """A proven unsent attempt can be called again. An unknown outcome stays blocked."""
@@ -1619,9 +2018,10 @@ class ReaderReadyReportPipeline:
         ).all()
         released = False
         for row in rows:
-            if row.status != "completed":
-                self.session.delete(row)
-                released = True
+            if row.status in {"needs_review", "failed", "completed"}:
+                continue
+            self.session.delete(row)
+            released = True
         if released:
             self.session.commit()
 
@@ -1681,6 +2081,51 @@ class ReaderReadyReportPipeline:
     ) -> str:
         return f"{stage_name}:{section_key or ''}:{input_fingerprint}"
 
+    def _next_approved_attempt(self, lookup: dict[str, object], identity) -> int:
+        """A new grant may append one attempt. The same grant does not resend."""
+        rows = self.stage_repo.list_content_attempts(
+            task_id=lookup["task_id"],
+            plan_version=lookup["plan_version"],
+            artifact_source_fingerprint=lookup["artifact_source_fingerprint"],
+            stage_name=lookup["stage_name"],
+            section_key=lookup["section_key"],
+            input_fingerprint=lookup["input_fingerprint"],
+            prompt_version=lookup["prompt_version"],
+            logical_route=lookup["logical_route"],
+            model_profile_id=lookup["model_profile_id"],
+        )
+        if not rows:
+            return 1
+        completed = [
+            row
+            for row in rows
+            if row.status is ReportGenerationStageStatus.COMPLETED
+            and row.structured_output is not None
+        ]
+        if completed:
+            return max(row.attempt_number for row in completed)
+        latest = max(rows, key=lambda row: row.attempt_number)
+        if not identity.paid or identity.model_profile_id == "deterministic":
+            return latest.attempt_number
+        from .report_budget import lookup_active_grant_id, reservation_grant_id
+
+        active = lookup_active_grant_id(
+            self.session.get_bind(), self.context.task.task_id
+        )
+        owner = reservation_grant_id(
+            self.session.get_bind(),
+            operation_key=self.operation_key,
+            stage_key=self._reservation_stage_key(
+                str(lookup["stage_name"]),
+                lookup["section_key"],
+                str(lookup["input_fingerprint"]),
+            ),
+            attempt=latest.attempt_number,
+        )
+        if active and owner and active != owner:
+            return latest.attempt_number + 1
+        return latest.attempt_number
+
     def _gate_paid_attempt(
         self,
         *,
@@ -1688,6 +2133,7 @@ class ReaderReadyReportPipeline:
         section_key: CanonicalSectionKey | None,
         input_fingerprint: str,
         identity,
+        attempt: int = 1,
     ) -> str | None:
         """Reserve a paid attempt and refuse an unknown resend before transport."""
         if identity.model_profile_id == "deterministic":
@@ -1705,7 +2151,6 @@ class ReaderReadyReportPipeline:
         stage_key = self._reservation_stage_key(
             stage_name, section_key, input_fingerprint
         )
-        attempt = 1
         engine = self.session.get_bind()
         existing = lookup_reservation_state(
             engine,
@@ -1718,7 +2163,11 @@ class ReaderReadyReportPipeline:
                 stage_name=stage_name, request_state="unknown", attempt=attempt
             )
             if not should_automatically_resend(failure):
-                raise ReaderReportPipelineError(failure.code)
+                raise ReaderReportPipelineError(
+                    failure.code,
+                    failure=failure,
+                    failure_code=failure.code,
+                )
         if existing == "not_sent":
             failure = classify_transport_failure(
                 stage_name=stage_name, request_state="not_sent", attempt=attempt
@@ -1739,66 +2188,104 @@ class ReaderReadyReportPipeline:
             ):
                 raise ReaderReportPipelineError("MODEL_OUTCOME_UNKNOWN")
             try:
+                from .report_budget import lookup_active_grant_id
+
                 reserved = try_reserve(
                     engine,
                     operation_key=self.operation_key,
                     stage_key=stage_key,
                     attempt=attempt,
                     maximum=self.call_budget,
+                    grant_id=lookup_active_grant_id(
+                        engine, self.context.task.task_id
+                    ),
                 )
             except (IntegrityError, sqlite3.IntegrityError):
                 reserved = False
             if not reserved:
-                blocked = classify_transport_failure(
-                    stage_name=stage_name, request_state="unknown", attempt=attempt
+                from .report_generation_failure import failure_for_budget
+
+                blocked = failure_for_budget(
+                    stage_name=stage_name, section_key=section_key, attempt=attempt
                 )
-                raise ReaderReportPipelineError(blocked.code)
+                raise ReaderReportPipelineError(
+                    blocked.code,
+                    failure=blocked,
+                    failure_code=blocked.code,
+                )
         return stage_key
 
-    def _record_paid_outcome(self, stage_key: str, state: str) -> None:
+    def _record_paid_outcome(self, stage_key: str, state: str, *, attempt: int = 1) -> None:
         from .report_budget import record_reservation_state
 
         record_reservation_state(
             self.session.get_bind(),
             operation_key=self.operation_key,
             stage_key=stage_key,
-            attempt=1,
+            attempt=attempt,
             state=state,
         )
+
+    def _logical_ledger(self, logical_call_id: str) -> list[dict[str, object]]:
+        from .report_budget import list_transport_attempts
+
+        return list_transport_attempts(
+            self.session.get_bind(),
+            operation_key=self.operation_key,
+            logical_call_id=logical_call_id,
+        )
+
+    def _provider_meta(self, exc: BaseException) -> dict[str, object] | None:
+        current: BaseException | None = exc
+        seen: set[int] = set()
+        found: dict[str, object] | None = None
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            meta = getattr(current, "provider_meta", None)
+            if isinstance(meta, dict):
+                found = meta
+            current = current.__cause__
+        return found
 
     def _classify_paid_failure(
         self,
         *,
         stage_name: str,
+        section_key: CanonicalSectionKey | None,
         reservation_key: str | None,
+        logical_call_id: str,
         exc: BaseException,
-    ) -> str | None:
-        from .report_generation_failure import classify_transport_failure
+        attempt: int = 1,
+    ):
+        from .report_generation_failure import resolve_paid_failure
 
-        known = {
-            "MODEL_OUTCOME_UNKNOWN",
-            "MODEL_RETRYABLE_FAILURE",
-            "MODEL_OUTPUT_CONTRACT_INVALID",
-        }
-        if isinstance(exc, ReaderReportPipelineError) and str(exc) in known:
-            return str(exc)
-        if getattr(exc, "code", None) in {"timeout", "MODEL_TIMEOUT"}:
-            if reservation_key is not None:
-                self._record_paid_outcome(reservation_key, "unknown")
-            return "MODEL_OUTCOME_UNKNOWN"
-        state = getattr(exc, "request_state", None)
-        if state not in {"not_sent", "response_recorded", "unknown"}:
-            if reservation_key is not None:
-                self._record_paid_outcome(reservation_key, "unknown")
-            return None
-        failure = classify_transport_failure(
-            stage_name=stage_name, request_state=state, attempt=1
+        failure = resolve_paid_failure(
+            exc,
+            self._logical_ledger(logical_call_id),
+            stage_name=stage_name,
+            section_key=section_key,
+            attempt=attempt,
+            logical_call_id=logical_call_id,
         )
         if reservation_key is not None:
-            self._record_paid_outcome(reservation_key, failure.request_state)
-        return failure.code
+            self._record_paid_outcome(
+                reservation_key, failure.request_state, attempt=attempt
+            )
+        return failure
 
     async def generate(self, task_id: str) -> ReportSnapshot:
+        from .report_budget import lookup_active_grant_id, operation_transport_scope
+
+        grant_id = lookup_active_grant_id(self.session.get_bind(), task_id)
+        with operation_transport_scope(
+            self.session.get_bind(),
+            self.operation_key,
+            grant_id=grant_id,
+            require_grant=True,
+        ):
+            return await self._generate_for_operation(task_id)
+
+    async def _generate_for_operation(self, task_id: str) -> ReportSnapshot:
         self._preconditions(task_id)
         mode = self._bound_reader_mode()
         if mode in {"shadow", "v2"}:
@@ -1808,6 +2295,7 @@ class ReaderReadyReportPipeline:
                     f"reader support preflight {preflight.disposition}",
                     failure_code="SUPPORT_PLAN_INVALID",
                 )
+            self._ensure_v2_packets()
         if self.reader_mode == "v2":
             self.outline_finalizer.allow_multi_object = True
         outline = await self._outline()
@@ -1894,6 +2382,17 @@ class ReaderReadyReportPipeline:
             )
         )
         if pedagogy_targets:
+            pedagogy_location_keys = _pedagogy_revision_location_keys(
+                pedagogy,
+                drafts,
+                pedagogy_targets,
+            )
+            pedagogy_targets = [
+                target
+                for target in pedagogy_targets
+                if pedagogy_location_keys.get(target)
+            ]
+        if pedagogy_targets:
             drafts = await self._write_sections(
                 outline=outline,
                 packets=writing_packets,
@@ -1904,28 +2403,53 @@ class ReaderReadyReportPipeline:
                 ),
                 only=pedagogy_targets,
                 existing=drafts,
+                authorized_revision_locations=pedagogy_location_keys,
             )
             self._reject_model_sentences(drafts, writing_packets)
 
         self._recheck_resolved_support()
+        from .reader_report_prompts import build_editor_messages, sent_prompt_text
+
+        section_output_fingerprints = {
+            key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
+        }
+        editor_drafts_in = [drafts[key] for key in CANONICAL_SECTION_KEYS]
+
+        def call_editor():
+            method = self.stages.edit
+            parameters = inspect.signature(method).parameters
+            supports_kwargs = any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            )
+            if supports_kwargs or "section_output_fingerprints" in parameters:
+                return method(
+                    outline,
+                    editor_drafts_in,
+                    section_output_fingerprints=section_output_fingerprints,
+                )
+            return method(outline, editor_drafts_in)
+
         edit_result = await self._stage(
             stage_name="constrained_editor",
             section_key=None,
-            inputs={
+            inputs=sent_prompt_text(
+                build_editor_messages(
+                    outline,
+                    editor_drafts_in,
+                    section_output_fingerprints=section_output_fingerprints,
+                )
+            ),
+            legacy_inputs={
                 "outline": outline.model_dump(mode="json"),
                 "drafts": [
                     drafts[key].model_dump(mode="json")
                     for key in CANONICAL_SECTION_KEYS
                 ],
-                "section_output_fingerprints": {
-                    key: self._draft_dependencies[key]
-                    for key in CANONICAL_SECTION_KEYS
-                },
+                "section_output_fingerprints": section_output_fingerprints,
                 "generation_directive": self._generation_directive,
             },
-            call=lambda: self.stages.edit(
-                outline, [drafts[key] for key in CANONICAL_SECTION_KEYS]
-            ),
+            call=call_editor,
             load=GlobalEditResult.model_validate,
         )
         edited = {
@@ -2063,6 +2587,13 @@ class ReaderReadyReportPipeline:
                 pre_grounding_draft_fingerprint=(
                     pre_grounding_draft_fingerprint
                 ),
+                support_entries=tuple(
+                    entry
+                    for packet in self.v2_packets.values()
+                    for entry in packet.selected_support_entries  # type: ignore[attr-defined]
+                )
+                if self.reader_mode == "v2"
+                else (),
             ),
             load=lambda value: list(value.get("issues", [])),
             dump=lambda value: {
@@ -2077,7 +2608,9 @@ class ReaderReadyReportPipeline:
         validation_issues = [
             ValidationIssue.model_validate(issue) for issue in issues
         ]
-        if any(issue.blocking for issue in validation_issues):
+        from .report_final_gate import current_publish_blockers
+
+        if current_publish_blockers(validation_issues):
             raise ReaderReportPipelineError(
                 "Reader-ready deterministic validation is blocked"
             )

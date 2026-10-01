@@ -15,6 +15,8 @@ from ..models.research_artifact import (
     MethodAssessmentPayload,
     ResearchArtifact,
     ResearchLandscapePayload,
+    evidence_belongs_to_repo,
+    static_assessment_overclaim,
 )
 
 
@@ -242,9 +244,134 @@ class ClaimEvidenceValidator:
                 issues.extend(self._validate_experiment(artifact))
             elif artifact_type is ArtifactType.DECISION_MEMO:
                 issues.extend(self._validate_decision(artifact))
+            elif artifact_type is ArtifactType.METHOD_ASSESSMENT:
+                issues.extend(self._validate_method_assessment(artifact, evidence_by_id))
 
         if snapshot is not None:
             issues.extend(self._validate_snapshot(task_id, artifacts, snapshot))
+        return issues
+
+    @staticmethod
+    def _validate_method_assessment(
+        artifact: ResearchArtifact,
+        evidence_by_id: dict[str, EvidenceItem],
+    ) -> list[ValidationIssue]:
+        payload = artifact.payload
+        if not isinstance(payload, MethodAssessmentPayload):
+            return []
+        new_output = any(method.repo_url for method in payload.methods) or any(
+            item.claim_id
+            for method in payload.methods
+            for item in method.comparison_evidence
+        )
+        if not new_output:
+            return []
+        issues: list[ValidationIssue] = []
+        local_claims = {claim.id: claim for claim in artifact.claims}
+        seen_claim_ids: set[str] = set()
+        seen_axes: set[tuple[str, str]] = set()
+        present: dict[str, set[str]] = {}
+        for method in payload.methods:
+            if not method.repo_url:
+                continue
+            present.setdefault(method.repo_url, set())
+            for item in method.comparison_evidence:
+                axis = (method.repo_url, item.criterion)
+                if axis in seen_axes:
+                    issues.append(
+                        ValidationIssue(
+                            code="COMPARISON_AXIS_DUPLICATE",
+                            message="The same repository and criterion are compared twice",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            field="comparison_evidence",
+                            claim_id=item.claim_id,
+                        )
+                    )
+                seen_axes.add(axis)
+                present[method.repo_url].add(item.criterion)
+                if not item.claim_id or item.claim_id not in local_claims:
+                    issues.append(
+                        ValidationIssue(
+                            code="COMPARISON_CLAIM_UNRESOLVED",
+                            message="Comparison evidence does not point at an owner claim",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            field="comparison_evidence.claim_id",
+                            claim_id=item.claim_id,
+                        )
+                    )
+                    continue
+                if item.claim_id in seen_claim_ids:
+                    issues.append(
+                        ValidationIssue(
+                            code="COMPARISON_CLAIM_UNRESOLVED",
+                            message="Comparison claim id is reused",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            field="comparison_evidence.claim_id",
+                            claim_id=item.claim_id,
+                        )
+                    )
+                seen_claim_ids.add(item.claim_id)
+                claim = local_claims[item.claim_id]
+                if list(claim.evidence_ids) != list(item.evidence_ids):
+                    issues.append(
+                        ValidationIssue(
+                            code="COMPARISON_EVIDENCE_MISMATCH",
+                            message="Comparison evidence does not match the owner claim",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            field="comparison_evidence.evidence_ids",
+                            claim_id=claim.id,
+                        )
+                    )
+                linked = [evidence_by_id.get(evidence_id) for evidence_id in claim.evidence_ids]
+                if any(
+                    evidence is not None
+                    and not evidence_belongs_to_repo(evidence.source_uri, method.repo_url)
+                    for evidence in linked
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            code="COMPARISON_EVIDENCE_REPO_MISMATCH",
+                            message="Comparison evidence belongs to another repository",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            claim_id=claim.id,
+                        )
+                    )
+                if claim.label is ClaimLabel.INFERENCE and static_assessment_overclaim(claim.claim):
+                    issues.append(
+                        ValidationIssue(
+                            code="STATIC_ASSESSMENT_OVERCLAIM",
+                            message="A static comparison cannot be stated as accuracy or a winner",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            claim_id=claim.id,
+                        )
+                    )
+                if claim.label is ClaimLabel.INFERENCE and any(
+                    evidence is not None and evidence.source_type is SourceType.RUN_LOG
+                    for evidence in linked
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            code="STATIC_COMPARISON_RUN_LOG",
+                            message="A measured comparison cannot reuse the static assessment rule",
+                            artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                            claim_id=claim.id,
+                        )
+                    )
+        counts: dict[str, int] = {}
+        for criteria in present.values():
+            for criterion in criteria:
+                counts[criterion] = counts.get(criterion, 0) + 1
+        common = {criterion for criterion, count in counts.items() if count >= 2}
+        for repo_url, criteria in present.items():
+            if common - criteria:
+                issues.append(
+                    ValidationIssue(
+                        code="COMPARISON_COVERAGE_MISSING",
+                        message="An approved repository is missing a shared comparison axis",
+                        artifact_type=ArtifactType.METHOD_ASSESSMENT,
+                        field=repo_url,
+                    )
+                )
         return issues
 
     @staticmethod

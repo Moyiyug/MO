@@ -77,8 +77,28 @@ def _artifacts(session: Session, task_id: str = "t1"):
     return context, artifacts
 
 
-def test_reader_contract_mode_defaults_to_legacy():
-    assert reader_contract_mode() == "legacy"
+def test_reader_contract_mode_defaults_to_legacy(monkeypatch):
+    from mo_api.config import get_settings
+
+    monkeypatch.delenv("REPORT_READER_CONTRACT_MODE", raising=False)
+    get_settings.cache_clear()
+    try:
+        assert reader_contract_mode() == "legacy"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_reader_contract_mode_env_override_does_not_change_code_default(monkeypatch):
+    from mo_api.config import Settings, get_settings
+
+    assert Settings.model_fields["report_reader_contract_mode"].default == "legacy"
+    monkeypatch.delenv("REPORT_READER_CONTRACT_MODE", raising=False)
+    monkeypatch.setenv("REPORT_READER_CONTRACT_MODE", "v2")
+    get_settings.cache_clear()
+    try:
+        assert reader_contract_mode() == "v2"
+    finally:
+        get_settings.cache_clear()
 
 
 def test_invalid_reader_contract_mode_fails_at_startup(monkeypatch):
@@ -206,6 +226,66 @@ def test_same_claim_id_different_content_is_rejected(engine):
     with pytest.raises(SupportCatalogError) as caught:
         build_support_catalog(contract, changed, context.evidence_items)
     assert caught.value.code == "CLAIM_ID_COLLISION"
+
+
+def test_unique_alias_resolves_and_ambiguous_alias_is_rejected():
+    from mo_api.services.report_support_policy import SupportUseError, canonical_support_id
+
+    draft, packet, catalog = _binding_case("下一步实验设计。", "proposal")
+    entry = catalog.entries[0].model_copy(update={"claim_id": "alias-unique"})
+    catalog = catalog.model_copy(update={"entries": (entry,)})
+    assert canonical_support_id(catalog, "alias-unique") == entry.support_id
+    twin = entry.model_copy(update={"support_id": "support-2"})
+    collided = catalog.model_copy(update={"entries": (entry, twin)})
+    with pytest.raises(SupportUseError) as caught:
+        canonical_support_id(collided, "alias-unique")
+    assert caught.value.code == "CLAIM_ID_COLLISION"
+    changed = packet.model_copy(
+        update={
+            "selected_support_entries": (
+                entry.model_copy(
+                    update={
+                        "origin": entry.origin.model_copy(
+                            update={"value_hash": "sha256:" + "9" * 64}
+                        )
+                    }
+                ),
+            )
+        }
+    )
+    from mo_api.services.report_support_policy import resolve_packet_support
+
+    with pytest.raises(SupportUseError) as hashed:
+        resolve_packet_support(catalog, changed, entry.support_id, "planned_action")
+    assert hashed.value.code == "EVIDENCE_REFERENCE_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_missing_v2_packet_blocks_before_outline(engine, monkeypatch):
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.services.report_support_policy import SupportUseError
+
+    monkeypatch.setattr(
+        "mo_api.services.report_reader_mode.reader_contract_mode",
+        lambda: "v2",
+    )
+
+    def _missing_packet(*_args, **_kwargs):
+        raise SupportUseError("EVIDENCE_REFERENCE_INVALID", "packet missing")
+
+    monkeypatch.setattr(
+        "mo_api.services.report_chapter_support.build_section_packet",
+        _missing_packet,
+    )
+    stages = FakeStages()
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError) as caught:
+            await pipeline.generate("t1")
+    assert caught.value.failure_code == "V2_PACKET_MISSING"
+    assert stages.call_counts["outline"] == 0
+    assert all(not key.startswith("section:") or value == 0 for key, value in stages.call_counts.items())
 
 
 @pytest.mark.asyncio
@@ -2147,3 +2227,292 @@ async def test_four_templates_reach_snapshot_confirm_or_history(engine, monkeypa
                 assert latest is not None
                 assert latest.version == before
         assert stages.call_counts["outline"] >= 1
+
+
+def test_old_coverage_gap_rows_still_load():
+    from mo_api.models.research_artifact import CoverageGap
+
+    gap = CoverageGap.model_validate({"topic": "cost", "reason": "not reported"})
+    assert gap.code is None
+    assert gap.object_refs == []
+    assert gap.criterion_id is None
+
+
+def test_run_log_clears_the_specific_gap_code():
+    from mo_api.models.enums import SourceType
+    from mo_api.models.research_artifact import ArtifactType
+    from mo_api.tests.unit.test_artifact_builders import _method_case
+
+    url = "https://github.com/owner/repo-a"
+    _, missing = _method_case(
+        [{"name": "repo-a", "url": url, "evidence": [("ev-doc", url, SourceType.REPO_FILE)]}],
+        [],
+    )
+    assert any(
+        gap.code == "RUN_LOG_MISSING"
+        for gap in missing[ArtifactType.EVIDENCE_MAP].payload.coverage_gaps
+    )
+    assert missing[ArtifactType.EVIDENCE_MAP].claims
+    _, present = _method_case(
+        [{"name": "repo-a", "url": url, "evidence": [("ev-run", url, SourceType.RUN_LOG)]}],
+        [],
+    )
+    assert present[ArtifactType.EVIDENCE_MAP].claims
+    assert not any(
+        gap.code == "RUN_LOG_MISSING"
+        for gap in present[ArtifactType.EVIDENCE_MAP].payload.coverage_gaps
+    )
+
+
+def test_no_recorded_conflict_is_not_a_proved_absence():
+    from mo_api.models.research_artifact import ArtifactType
+    from mo_api.tests.helpers.report_support_cases import make_support_case
+
+    case = make_support_case("evidence-map-only")
+    assert case.artifacts[ArtifactType.EVIDENCE_MAP].payload.contradictions == []
+    banned = ("no conflict", "proved no conflict", "无冲突", "已证明没有冲突")
+    for entry in case.catalog.entries:
+        if entry.kind == "gap" or (entry.label is not None and entry.label.value == "pending"):
+            continue
+        lowered = entry.text.casefold()
+        assert not any(phrase in lowered or phrase in entry.text for phrase in banned)
+
+
+def test_proposal_is_not_a_completed_result():
+    draft, packet, catalog = _binding_case("实验已经验证方案优于基线。", "proposal")
+    issues = validate_bindings(draft, packet, catalog)
+    assert "PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED" in {item.code for item in issues}
+
+
+def test_proposal_gap_and_scope_anchors_fit_generation_and_the_final_gate():
+    from mo_api.models.reader_report import (
+        NarrativeParagraph,
+        NarrativeSectionGeneration,
+        NarrativeSentenceField,
+        NarrativeSentenceLocation,
+    )
+    from mo_api.models.report_support import SentenceBindingV2
+    from mo_api.models.research_artifact import coverage_gap_reason
+    from mo_api.services.reader_report_prompts import generation_anchor_from_row
+    from mo_api.services.report_chapter_support import build_section_packet
+    from mo_api.services.report_support_policy import project_anchor_catalog
+    from mo_api.tests.helpers.report_support_cases import make_support_case
+
+    case = make_support_case("evidence-map-only")
+    preflight = case.preflight()
+    kinds = set()
+    for section_key in (
+        "conclusion",
+        "problem_framing",
+        "gaps_and_contradictions",
+        "experiment_plan",
+    ):
+        chapter = case.chapter(preflight, section_key)
+        packet = build_section_packet(
+            case.contract, case.catalog, chapter, case.context.evidence_items
+        )
+        for row in project_anchor_catalog(packet):
+            anchor = generation_anchor_from_row(row)
+            kinds.add((row["relationship"], anchor.label.value))
+            NarrativeSectionGeneration(
+                section_key=section_key,
+                title="Bounded section",
+                lead=(str(row["topic"])[:120] or "Bounded section lead."),
+                paragraphs=[
+                    NarrativeParagraph(anchor="p1", text="The section stays inside the anchor.")
+                ],
+                sentence_bindings=[
+                    {
+                        "location": {
+                            "field": "lead",
+                            "paragraph_anchor": None,
+                            "item_index": None,
+                            "sentence_index": 0,
+                        },
+                        "kind": "limitation" if anchor.relationship.value == "gap" else "proposal",
+                        "anchors": [anchor.model_dump(mode="json")],
+                    }
+                ],
+            )
+    assert ("gap", "pending") in kinds
+    assert ("support", "pending") in kinds
+    gap_text = coverage_gap_reason(
+        missing="no run log was recorded",
+        affects="measured performance stays unsettled",
+        next_step="collect a run log before stating a measured result",
+    )
+    honest, packet, catalog = _binding_case(gap_text, "structural")
+    gap_entry = packet.selected_support_entries[0].model_copy(
+        update={
+            "kind": "gap",
+            "allowed_uses": ("gap_notice",),
+            "text": gap_text,
+            "label": None,
+            "evidence_refs": (),
+        }
+    )
+    packet = packet.model_copy(update={"selected_support_entries": (gap_entry,)})
+    catalog = catalog.model_copy(update={"entries": (gap_entry,)})
+    honest = honest.model_copy(
+        update={
+            "lead": gap_text,
+            "bindings": (
+                SentenceBindingV2(
+                    location=NarrativeSentenceLocation(field=NarrativeSentenceField.LEAD),
+                    sentence_hash="sha256:" + "f" * 64,
+                    kind="gap",
+                    support_ids=(gap_entry.support_id,),
+                ),
+            ),
+        }
+    )
+    assert validate_bindings(honest, packet, catalog) == []
+    bare = honest.model_copy(
+        update={
+            "lead": "The template sentence is a fact.",
+            "bindings": (
+                SentenceBindingV2(
+                    location=NarrativeSentenceLocation(field=NarrativeSentenceField.LEAD),
+                    sentence_hash="sha256:" + "f" * 64,
+                    kind="assertion",
+                    support_ids=(),
+                ),
+            ),
+        }
+    )
+    assert validate_bindings(bare, packet, catalog)
+
+    from mo_api.models.enums import ClaimLabel
+    from mo_api.models.reader_report import (
+        NarrativeClaimAnchor,
+        NarrativeSectionDraft,
+        NarrativeSentence,
+        NarrativeSentenceKind,
+        SectionEvidencePacket,
+    )
+    from mo_api.services.reader_report_validation import (
+        ReaderReportValidator,
+        bind_narrative_draft_fingerprints,
+    )
+    from mo_api.services.report_final_gate import current_publish_blockers
+
+    conclusion = case.chapter(preflight, "conclusion")
+    cited = build_section_packet(
+        case.contract, case.catalog, conclusion, case.context.evidence_items
+    )
+    by_kind = {}
+    for entry in cited.selected_support_entries:
+        by_kind.setdefault(entry.kind, entry)
+    assert {"proposal", "gap", "constraint"} <= set(by_kind)
+    rows = {row["claim_id"]: row for row in project_anchor_catalog(cited)}
+    proposal = by_kind["proposal"]
+    gap_support = by_kind["gap"]
+    scope_entry = by_kind["constraint"]
+    lead = "Evaluate the candidate only under the stated condition"
+    paragraph = "The approved scope stays the frozen boundary"
+    limitation = "No run log was recorded so measured performance stays unsettled"
+    bare = NarrativeSectionDraft(
+        section_key="conclusion",
+        title="Bounded section",
+        lead=lead,
+        paragraphs=[NarrativeParagraph(anchor="p1", text=paragraph)],
+        limitations=[limitation],
+    )
+    from mo_api.services.reader_report_validation import iter_narrative_sentences
+
+    kind_by_field = {
+        NarrativeSentenceField.TITLE: NarrativeSentenceKind.TEACHING,
+        NarrativeSentenceField.LEAD: NarrativeSentenceKind.PROPOSAL,
+        NarrativeSentenceField.PARAGRAPH: NarrativeSentenceKind.TEACHING,
+        NarrativeSentenceField.LIMITATION: NarrativeSentenceKind.LIMITATION,
+    }
+    sentences = iter_narrative_sentences(bare)
+    row_by_field = {
+        NarrativeSentenceField.LEAD: rows[proposal.support_id],
+        NarrativeSentenceField.PARAGRAPH: rows[scope_entry.support_id],
+        NarrativeSentenceField.LIMITATION: rows[gap_support.support_id],
+    }
+
+    def _cite(row, location):
+        return NarrativeClaimAnchor(
+            location=location,
+            paragraph_anchor=location.paragraph_anchor,
+            sentence_index=location.sentence_index,
+            claim_id=str(row["claim_id"]),
+            evidence_ids=list(row["evidence_ids"]),
+            label=row["label"],
+            relationship=row["relationship"],
+            requires_user_review=bool(row["requires_user_review"]),
+        )
+
+    draft = bind_narrative_draft_fingerprints(
+        bare.model_copy(
+            update={
+                "sentence_annotations": [
+                    NarrativeSentence(
+                        location=location,
+                        text=text,
+                        kind=kind_by_field[location.field],
+                    )
+                    for location, text in sentences
+                ],
+                "claim_anchors": [
+                    _cite(row_by_field[location.field], location)
+                    for location, _text in sentences
+                    if location.field in row_by_field
+                ],
+            }
+        )
+    )
+    v1_packet = SectionEvidencePacket(
+        task_id=case.contract.task_id,
+        section_key="conclusion",
+        research_question=case.contract.goal,
+        scope=list(case.contract.approved_objects),
+        fingerprint="sha256:" + "a" * 64,
+    )
+    validator = ReaderReportValidator()
+    issues, _invalid = validator._validate_claim_anchors(
+        stage_name="edited_drafts",
+        drafts=[draft],
+        packets={"conclusion": v1_packet},
+        claims={},
+        evidence_by_id={item.id: item for item in case.context.evidence_items},
+        task_id=case.contract.task_id,
+        artifact_task_ids={case.contract.task_id},
+        support_entries=cited.selected_support_entries,
+    )
+    assert current_publish_blockers(issues) == []
+    measured = draft.model_copy(deep=True)
+    measured.limitations = ["The method has been verified."]
+    measured.sentence_annotations[3].text = "The method has been verified."
+    measured = bind_narrative_draft_fingerprints(measured)
+    measured_issues, _invalid = validator._validate_claim_anchors(
+        stage_name="edited_drafts",
+        drafts=[measured],
+        packets={"conclusion": v1_packet},
+        claims={},
+        evidence_by_id={item.id: item for item in case.context.evidence_items},
+        task_id=case.contract.task_id,
+        artifact_task_ids={case.contract.task_id},
+        support_entries=cited.selected_support_entries,
+    )
+    assert current_publish_blockers(measured_issues)
+    assert any(item.code == "NARRATIVE_CLAIM_ANCHOR_INVALID" for item in measured_issues)
+    fake_fact = draft.model_copy(deep=True)
+    fake_fact.claim_anchors[0].claim_id = "missing-claim"
+    fake_fact.claim_anchors[0].label = ClaimLabel.FACT
+    fake_fact = bind_narrative_draft_fingerprints(fake_fact)
+    fact_issues, _invalid = validator._validate_claim_anchors(
+        stage_name="edited_drafts",
+        drafts=[fake_fact],
+        packets={"conclusion": v1_packet},
+        claims={},
+        evidence_by_id={item.id: item for item in case.context.evidence_items},
+        task_id=case.contract.task_id,
+        artifact_task_ids={case.contract.task_id},
+        support_entries=cited.selected_support_entries,
+    )
+    assert any(item.code == "NARRATIVE_CLAIM_ANCHOR_INVALID" for item in fact_issues)
+    assert current_publish_blockers(fact_issues)
+    del NarrativeParagraph

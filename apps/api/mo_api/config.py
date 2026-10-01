@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     repo_card_concurrency: int = Field(default=1, ge=1, le=3)
     # 隔离 worker 的总预算秒数，还受任务剩余时间限制。
     repo_ingest_worker_timeout_seconds: int = Field(default=180, ge=30, le=600)
+    # 可选的克隆批准秒数。设置后克隆截止时间取它和 worker 超时里更小的一个。
+    # 索引批准秒数不占用这条克隆额度。
+    repo_ingest_approved_clone_seconds: float | None = None
 
     # 模型 profile 表路径（M5 ModelGateway 使用，此处仅声明）
     model_profiles_path: str = "./apps/api/model_profiles.json"

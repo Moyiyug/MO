@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "desensitization": "Synthetic task id, goal, card text, evidence summaries, and comparison text. Public repository URLs only. Observed counts are read-only aggregates. No supplier payload, prompt, quote, credential, fingerprint, or local path.",
+  "source_ref": {
+    "task_id": "5b82785d9da24ee98a3b4ca4176ec6c9",
+    "commit": "e432b6d46f916458b640beec980574ca21c0ebc0",
+    "branch": "feat/smoke-framework-remediation",
+    "read_mode": "sqlite uri mode=ro; PRAGMA query_only=ON",
+    "template": "method_selection",
+    "output_language": "zh",
+    "plan_version": 2,
+    "plan_approved": true,
+    "task_status": "WAITING_USER_APPROVAL",
+    "reader_contract_version": "v2",
+    "report_snapshot_count": 0,
+    "research_operation_status": "needs_review",
+    "research_operation_count": 3,
+    "report_operation_status": "running",
+    "report_operation_count": 3,
+    "approved_repo_urls": [
+      "https://github.com/keras-team/keras",
+      "https://github.com/facebookresearch/detectron2",
+      "https://github.com/apple-aiml-research/ml-cvnets"
+    ],
+    "observed_evidence_counts": {
+      "repo_file": 58,
+      "model_inference": 72,
+      "web": 4,
+      "run_log": 0,
+      "total": 134
+    },
+    "observed_method_assessment": {
+      "version": 3,
+      "methods": 3,
+      "claims": 0
+    },
+    "observed_evidence_map": {
+      "version": 3,
+      "claims": 134,
+      "coverage_gaps": 0,
+      "unresolved_questions": 1
+    },
+    "observed_reservations": {
+      "response_recorded": 17,
+      "unknown": 3
+    },
+    "observed_transports": {
+      "response_recorded": 23
+    },
+    "observed_boundaries": {
+      "GENERATION_INTERNAL_ERROR": 3
+    }
+  },
+  "minimal_input": {
+    "task_id": "desensitized-method-comparison-empty",
+    "goal": "Compare three public training libraries on one shared static axis.",
+    "template": "method_selection",
+    "output_language": "zh",
+    "task_status": "WAITING_USER_APPROVAL",
+    "plan_id": "plan-desensitized-method-comparison-empty",
+    "plan_version": 2,
+    "plan_approved": true,
+    "unknowns": [
+      "A shared measured outcome remains unresolved without a run log."
+    ],
+    "repos": [
+      {
+        "name": "keras",
+        "url": "https://github.com/keras-team/keras",
+        "summary": "Public keras training library."
+      },
+      {
+        "name": "detectron2",
+        "url": "https://github.com/facebookresearch/detectron2",
+        "summary": "Public detectron2 training library."
+      },
+      {
+        "name": "ml-cvnets",
+        "url": "https://github.com/apple-aiml-research/ml-cvnets",
+        "summary": "Public ml-cvnets training library."
+      }
+    ],
+    "evidence": [
+      {
+        "id": "ev-repo-file",
+        "source_type": "repo_file",
+        "repo": "keras",
+        "summary": "The keras repository tree names a training entry point."
+      },
+      {
+        "id": "ev-model-inference",
+        "source_type": "model_inference",
+        "repo": "detectron2",
+        "summary": "A static reading of detectron2 notes the library layout and no measured score."
+      },
+      {
+        "id": "ev-web",
+        "source_type": "web",
+        "repo": "ml-cvnets",
+        "summary": "A public project page names ml-cvnets."
+      }
+    ],
+    "comparison": {
+      "dimension": "technical_route",
+      "score": 0.5,
+      "assessment": "Static layout only."
+    }
+  },
+  "scenarios": {
+    "as_observed": {
+      "scenario": "as_observed",
+      "method_comparison_support_count": 0,
+      "gaps_and_contradictions_support_count": 0,
+      "method_count": 3,
+      "method_claim_count": 0,
+      "run_log_evidence_count": 0
+    },
+    "expected_fix": {
+      "scenario": "expected_fix",
+      "marker_only": true,
+      "owner_task": "S2",
+      "method_comparison_support_nonempty": true,
+      "note": "The expected support catalog is not materialized here. The production builder must create it."
+    }
+  }
+}

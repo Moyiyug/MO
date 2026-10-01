@@ -36,6 +36,8 @@ class ReportRecoveryDecision(BaseModel):
     requires_explicit_execute: bool
     next_action: str
     execution_context: ExecutionContext | None = None
+    approved_budget: ApprovedBudget | None = None
+    grant_id: str | None = None
 
 
 class ExecuteStartRequest(BaseModel):

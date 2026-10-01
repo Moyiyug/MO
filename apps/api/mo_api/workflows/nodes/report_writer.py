@@ -9,14 +9,21 @@ from sqlmodel import Session
 
 from ...models.enums import NodeStatus, TaskStatus
 from ...services.reader_report_pipeline import ReaderReportPipelineError
-from ...services.report_context import source_fingerprint
+from ...services.report_generation_failure import (
+    GenerationFailure,
+    boundary_failure_code,
+    ensure_failure,
+    failure_data_payload,
+    recovery_manifest_fingerprint,
+)
 from ...services.report_recovery_service import (
+    RecoveryWindowHalt,
     ReportRecoveryError,
     ReportRecoveryService,
     report_recovery_interrupt_payload,
 )
 from ...services.report_v3_orchestration import ResearchReportOrchestrationService
-from ...services.report_seed_service import ReportSeedService
+from ...services.report_seed_service import ReportSeedService, research_execution_events
 from ...storage import db
 from ...storage.repositories import EventRepository, PlanRepository, TaskRepository
 from ..execute_context import get_context, maybe_skip_node, publish_node_event
@@ -44,7 +51,7 @@ async def report_writer(state: MOState) -> MOState:
     )
     try:
         with Session(db.get_engine()) as session:
-            events = EventRepository(session).list_since(task_id, 0)
+            events = research_execution_events(EventRepository(session).list_since(task_id, 0))
             completed = [e.node for e in events if e.status is NodeStatus.COMPLETED]
             failed = [e.node for e in events if e.status is NodeStatus.FAILED]
             evidence_ids = list(
@@ -72,6 +79,7 @@ async def report_writer(state: MOState) -> MOState:
 
     # 报告生成是本节点的真实职责。异常必须向上传播，使执行任务失败，
     # 不能在没有报告产物时提前进入 REPORT_DRAFT。
+    _halt_for_window(ctx, "before_model_call")
     opened = None
     try:
         with Session(db.get_engine()) as session:
@@ -84,20 +92,38 @@ async def report_writer(state: MOState) -> MOState:
                 ),
             ).generate_for_workflow(task_id)
     except ReaderReportPipelineError as exc:
+        _align_closed_projection(task_id)
+        _halt_for_window(ctx, "before_interrupt_create")
         opened = _open_report_recovery(task_id, exc)
         if opened is None:
             raise
+        _halt_for_window(ctx, "after_interrupt_create")
+    else:
+        _align_closed_projection(task_id)
+        _halt_for_window(ctx, "after_model_return")
     if opened is not None:
         interrupt_id, plan_version, manifest_fingerprint = opened
-        interrupt(
-            report_recovery_interrupt_payload(
-                interrupt_id=interrupt_id,
-                plan_version=plan_version,
-                manifest_fingerprint=manifest_fingerprint,
-            )
+        details = report_recovery_interrupt_payload(
+            interrupt_id=interrupt_id,
+            plan_version=plan_version,
+            manifest_fingerprint=manifest_fingerprint,
         )
+        # The first call pauses a new failure. On resume it returns the approval,
+        # and the failed attempt must pause again instead of finishing the node.
+        resumed = interrupt(details)
+        if isinstance(resumed, dict):
+            interrupt(details)
         return {}
     return {"report_id": snapshot.id, "report_snapshot_id": snapshot.id}
+
+
+def _align_closed_projection(task_id: str) -> None:
+    """Repair one task when the closer already committed. No event is published."""
+    from ...services.report_operation_close import reconcile_report_operation_projections
+
+    with Session(db.get_engine()) as session:
+        if reconcile_report_operation_projections(session, task_id=task_id):
+            session.commit()
 
 
 def _open_report_recovery(
@@ -112,30 +138,66 @@ def _open_report_recovery(
                 return None
             plan_row = PlanRepository(session).get_latest_row(task_id)
             plan_version = int(plan_row.version) if plan_row is not None else 1
-            manifest_fingerprint = source_fingerprint(
-                {"failure": type(exc).__name__, "task_id": task_id}
+            failure = _recovery_failure(exc)
+            manifest_fingerprint = recovery_manifest_fingerprint(
+                task_id=task_id,
+                plan_version=plan_version,
+                stage_name=failure.stage_name,
+                section_key=failure.section_key,
+                input_fingerprint=getattr(exc, "stage_input_fingerprint", None) or "",
+                issue_fingerprint=failure.issue_fingerprint,
+                strategy=failure.retry_action,
+                request_state=failure.request_state,
             )
-            interrupt_id = ReportRecoveryService(session).open_wait(
+            interrupt_id = ReportRecoveryService(session).open_or_replace_wait(
                 task_id,
                 plan_version=plan_version,
                 manifest_fingerprint=manifest_fingerprint,
-                failure_code=_recovery_failure_code(exc),
+                failure_code=boundary_failure_code(failure),
+                failure_data=failure_data_payload(
+                    failure,
+                    stage_id=getattr(exc, "stage_id", None),
+                    provider_meta=getattr(exc, "provider_meta", None),
+                ),
+                stage_id=getattr(exc, "stage_id", None),
             )
             return interrupt_id, plan_version, manifest_fingerprint
     except ReportRecoveryError:
         return None
 
 
+def _halt_for_window(ctx: object, window: str) -> None:
+    if getattr(ctx, "report_fail_window", None) == window:
+        raise RecoveryWindowHalt(window)
+
+
+def _ledger_for_exception(exc: ReaderReportPipelineError):
+    """Read only this logical call. Another call's rows do not decide it."""
+    logical_call_id = getattr(exc, "logical_call_id", None)
+    operation_key = getattr(exc, "operation_key", None)
+    attached = getattr(exc, "failure", None)
+    if logical_call_id is None and attached is not None:
+        logical_call_id = getattr(attached, "logical_call_id", None)
+    if not isinstance(logical_call_id, str) or not isinstance(operation_key, str):
+        return ()
+    from ...services.report_budget import list_transport_attempts
+
+    return list_transport_attempts(
+        db.get_engine(),
+        operation_key=operation_key,
+        logical_call_id=logical_call_id,
+    )
+
+
+def _recovery_failure(exc: ReaderReportPipelineError) -> GenerationFailure:
+    """Project the stored object or rebuild it from this call's ledger."""
+    return ensure_failure(
+        exc,
+        stage_name="report_writer",
+        ledger=_ledger_for_exception(exc),
+    )
+
+
 def _recovery_failure_code(exc: ReaderReportPipelineError) -> str:
     """A preflight or contract failure is not an unknown paid charge."""
-    explicit = getattr(exc, "failure_code", None)
-    if isinstance(explicit, str) and explicit:
-        return explicit
-    text = str(exc)
-    if text in {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"}:
-        return "MODEL_OUTCOME_UNKNOWN"
-    if text in {"MODEL_RETRYABLE_FAILURE", "MODEL_OUTPUT_CONTRACT_INVALID"}:
-        return text
-    if "preflight" in text:
-        return "SUPPORT_PLAN_INVALID"
-    return "GENERATION_INTERNAL_ERROR"
+    return boundary_failure_code(_recovery_failure(exc))

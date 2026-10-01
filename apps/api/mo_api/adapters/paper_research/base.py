@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class PaperContext(BaseModel):
@@ -28,6 +29,23 @@ class WebSource(BaseModel):
 class WebResearchResult(BaseModel):
     report: str = ""
     sources: list[WebSource] = Field(default_factory=list)
+    fetched_pages: int | None = None
+    status: Literal["complete", "partial", "failed"] = "complete"
+    diagnostic_codes: list[str] = Field(default_factory=list)
+    diagnostics: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def empty_sources_are_not_complete(self) -> "WebResearchResult":
+        # Callers may omit status. An empty source list is a gap, not success.
+        if not self.sources and self.status != "failed":
+            self.status = "failed"
+        return self
+
+    @property
+    def citable_page_count(self) -> int:
+        if self.fetched_pages is not None:
+            return self.fetched_pages
+        return len(self.sources)
 
 
 class PaperResearchError(Exception):
