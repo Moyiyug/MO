@@ -86,6 +86,7 @@ class SmokeSessionState:
     session_id: str
     task_id: str | None = None
     last_seq: int = 0
+    task_event_seq: int = 0
     handled_interrupt_ids: list[str] = field(default_factory=list)
     recovery_count: int = 0
     transport_count: int = 0
@@ -219,6 +220,12 @@ class SmokeSession:
             self.state.last_seq = int(seq)
             self._write_projection()
 
+    def advance_task_event_seq(self, seq: int) -> None:
+        """Move the task-event cursor only. The smoke-log sequence stays put."""
+        if seq > self.state.task_event_seq:
+            self.state.task_event_seq = int(seq)
+            self._write_projection()
+
     def observe_status(self, status: str, *, error_fingerprint: str | None = None) -> None:
         """Status flaps and a repeated error do not count as progress."""
         if error_fingerprint is not None:
@@ -349,6 +356,9 @@ class SmokeSession:
             saved_seq = int(saved.get("last_seq") or 0)
             if saved_seq > replayed.last_seq:
                 replayed.last_seq = saved_seq
+            saved_task_event_seq = int(saved.get("task_event_seq") or 0)
+            if saved_task_event_seq > replayed.task_event_seq:
+                replayed.task_event_seq = saved_task_event_seq
         self.state = replayed
         if self.state.last_substantive_at is None:
             self.state.last_substantive_at = _iso(self.clock())
@@ -379,6 +389,7 @@ class SmokeSession:
             "issue_fingerprints": list(self.state.issue_fingerprints),
             "ledger_ref": self.state.ledger_ref,
             "schema_version": SCHEMA_VERSION,
+            "task_event_seq": self.state.task_event_seq,
             "result_version": self.state.result_version,
             "result_revision": self.state.result_revision,
             "result_hash": self.state.result_hash,
@@ -410,6 +421,7 @@ class SmokeSession:
             "session_id": self.session_id,
             "task_id": self.state.task_id,
             "last_seq": self.state.last_seq,
+            "task_event_seq": self.state.task_event_seq,
             "handled_interrupt_ids": list(self.state.handled_interrupt_ids),
             "recovery_count": self.state.recovery_count,
             "transport_count": self.state.transport_count,
@@ -470,6 +482,7 @@ def _state_from_saved(saved: dict) -> SmokeSessionState:
         session_id=str(saved["session_id"]),
         task_id=saved.get("task_id"),
         last_seq=int(saved.get("last_seq") or 0),
+        task_event_seq=int(saved.get("task_event_seq") or 0),
         handled_interrupt_ids=[str(item) for item in saved.get("handled_interrupt_ids") or []],
         recovery_count=int(saved.get("recovery_count") or 0),
         transport_count=int(saved.get("transport_count") or 0),
@@ -514,6 +527,10 @@ def _replay(events: list[dict], *, session_id: str) -> SmokeSessionState:
             raise SmokeSessionDamaged("event sequence went backwards")
         last_seq = seq
         state.last_seq = seq
+        if "task_event_seq" in event:
+            state.task_event_seq = max(
+                state.task_event_seq, int(event.get("task_event_seq") or 0)
+            )
         if event.get("task_id"):
             state.task_id = str(event["task_id"])
         state.recovery_count = int(event.get("recovery_count") or state.recovery_count)

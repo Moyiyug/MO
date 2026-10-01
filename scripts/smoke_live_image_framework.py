@@ -278,13 +278,13 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
         logical_budget=authorization.logical_budget,
         transport_budget=authorization.transport_budget,
     )
-    seen_task_seq = session.state.last_seq
+    seen_task_seq = session.state.task_event_seq
     posted_answers: set[tuple[tuple[str, str], ...]] = set()
     stalled: dict[str, object] = {"key": None, "clock": None, "count": 0}
 
     def finish(code: int, *, generation: bool, review: bool) -> SmokeDriverResult:
-        if seen_task_seq > session.state.last_seq:
-            session.advance_event_cursor(seen_task_seq)
+        if seen_task_seq > session.state.task_event_seq:
+            session.advance_task_event_seq(seen_task_seq)
         _remember(session, generation=generation, review=review)
         return SmokeDriverResult(exit_code=code, api_calls=counted.api_calls, session=session)
 
@@ -324,7 +324,7 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
         guard = stopped()
         if guard is not None:
             raise _Stop(guard)
-        url = f"/api/tasks/{task_id}/events?since={session.state.last_seq}"
+        url = f"/api/tasks/{task_id}/events?since={session.state.task_event_seq}"
         try:
             response = await asyncio.wait_for(counted.get(url, timeout=1), timeout=1)
         except Exception:
@@ -355,8 +355,11 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
                 continue
             if seq > seen_task_seq:
                 seen_task_seq = seq
+        if seen_task_seq > session.state.task_event_seq:
+            session.advance_task_event_seq(seen_task_seq)
 
     task_id = str(session.state.task_id or "")
+    resuming = bool(task_id)
     if not task_id:
         created_body: object = None
         while not task_id:
@@ -394,52 +397,53 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
             created_status = str(created_body.get("status"))
         session.observe_status(created_status)
 
-    plan = await until("POST", f"/api/tasks/{task_id}/plan")
-    if plan is None:
-        return finish(3, generation=False, review=False)
-    plan_body = _response_body(plan)
-    candidates = await until("GET", f"/api/tasks/{task_id}/repo-candidates")
-    candidate_body = _response_body(candidates) if candidates is not None else None
-    listed = candidate_body.get("candidates") if isinstance(candidate_body, dict) else None
-    if candidates is not None and _response_status(candidates) == 200 and isinstance(listed, list) and listed:
-        await until(
-            "POST",
-            f"/api/tasks/{task_id}/repo-candidates",
-            {"selected_repo_urls": list(SEEDED_REPOSITORIES)},
-        )
-    clarified = await post_clarifications(_clarification_answers(plan_body))
-    if clarified == "duplicate":
-        return finish(3, generation=False, review=False)
-    if clarified is not None:
-        follow = await post_clarifications(_clarification_answers(_response_body(clarified)))
-        if follow == "duplicate":
+    if not resuming:
+        plan = await until("POST", f"/api/tasks/{task_id}/plan")
+        if plan is None:
             return finish(3, generation=False, review=False)
-    approved = await until(
-        "POST",
-        f"/api/tasks/{task_id}/approve-plan",
-        {"disabled_step_ids": []},
-    )
-    if approved is None:
-        return finish(3, generation=False, review=False)
-    if _response_status(approved) != 200:
-        refreshed = await until("GET", f"/api/tasks/{task_id}/plan")
-        if refreshed is None:
-            return finish(3, generation=False, review=False)
-        retry = await post_clarifications(_clarification_answers(_response_body(refreshed)))
-        if retry == "duplicate":
-            return finish(3, generation=False, review=False)
-        if retry is not None:
-            approved = await until(
+        plan_body = _response_body(plan)
+        candidates = await until("GET", f"/api/tasks/{task_id}/repo-candidates")
+        candidate_body = _response_body(candidates) if candidates is not None else None
+        listed = candidate_body.get("candidates") if isinstance(candidate_body, dict) else None
+        if candidates is not None and _response_status(candidates) == 200 and isinstance(listed, list) and listed:
+            await until(
                 "POST",
-                f"/api/tasks/{task_id}/approve-plan",
-                {"disabled_step_ids": []},
+                f"/api/tasks/{task_id}/repo-candidates",
+                {"selected_repo_urls": list(SEEDED_REPOSITORIES)},
             )
-            if approved is None:
-                return finish(3, generation=False, review=False)
-    if authorization.execute and approved is not None and _response_status(approved) == 200:
-        first_execute = await until("POST", f"/api/tasks/{task_id}/execute", {})
-        if first_execute is None:
+        clarified = await post_clarifications(_clarification_answers(plan_body))
+        if clarified == "duplicate":
             return finish(3, generation=False, review=False)
+        if clarified is not None:
+            follow = await post_clarifications(_clarification_answers(_response_body(clarified)))
+            if follow == "duplicate":
+                return finish(3, generation=False, review=False)
+        approved = await until(
+            "POST",
+            f"/api/tasks/{task_id}/approve-plan",
+            {"disabled_step_ids": []},
+        )
+        if approved is None:
+            return finish(3, generation=False, review=False)
+        if _response_status(approved) != 200:
+            refreshed = await until("GET", f"/api/tasks/{task_id}/plan")
+            if refreshed is None:
+                return finish(3, generation=False, review=False)
+            retry = await post_clarifications(_clarification_answers(_response_body(refreshed)))
+            if retry == "duplicate":
+                return finish(3, generation=False, review=False)
+            if retry is not None:
+                approved = await until(
+                    "POST",
+                    f"/api/tasks/{task_id}/approve-plan",
+                    {"disabled_step_ids": []},
+                )
+                if approved is None:
+                    return finish(3, generation=False, review=False)
+        if authorization.execute and approved is not None and _response_status(approved) == 200:
+            first_execute = await until("POST", f"/api/tasks/{task_id}/execute", {})
+            if first_execute is None:
+                return finish(3, generation=False, review=False)
 
     while True:
         task_response = await until("GET", f"/api/tasks/{task_id}")
@@ -600,10 +604,9 @@ async def _maybe_recover(session, authorization, until, task_id: str, progress, 
         return None
     body = _response_body(response)
     context = body.get("execution_context") if isinstance(body, dict) else None
-    session.record_recovery(interrupt_id)
     if not isinstance(context, dict):
-        return None
-    await until(
+        return finish(3, generation=False, review=False)
+    follow = await until(
         "POST",
         f"/api/tasks/{task_id}/execute",
         {
@@ -613,6 +616,9 @@ async def _maybe_recover(session, authorization, until, task_id: str, progress, 
             "expected_input_fingerprint": context.get("expected_input_fingerprint"),
         },
     )
+    if follow is None or _response_status(follow) != 200:
+        return finish(3, generation=False, review=False)
+    session.record_recovery(interrupt_id)
     return None
 
 

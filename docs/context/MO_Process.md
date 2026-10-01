@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-01 烟测续跑不重做计划
+
+- 已有 `task_id` 的续跑不重新生成计划，也不再 POST `/api/tasks`、`/plan`、`/approve-plan` 或第一次 execute。任务事件游标是 `task_event_seq`，和烟测日志 `last_seq` 分开。`record_recovery` 只在后续 execute 返回 200 之后。没有 live run。RPT-016 仍是 `open`。
+- 聚焦测试退出码 0，17 passed，36.43s。`scripts/test_smoke_live_image_framework.py` 退出码 0，22 passed，0.93s。三态离线门禁各是退出码 0：1895 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected，另有 1 条既有 langchain 弃用警告。collected 按 passed + deselected 计为 1898。legacy 2492.71s，shadow 1829.57s，v2 1866.37s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
 ## 2026-10-01 烟测驱动跟随任务直到停止
 
 - `run_smoke_driver` 在会话里已经有 `task_id` 时不再 POST `/api/tasks`，沿用该 id。create、execute、confirm、export、恢复类别、逻辑预算、传输预算和已批准仓库写入 `SmokeSessionState`；旧投影没有这些字段时用默认值。`perform_authorized_action` 对 execute 仍抛 `PermissionError`。

@@ -164,6 +164,18 @@ async def test_authorized_driver_reads_api_payloads_and_passes_generation(tmp_pa
     )
     assert resumed.session.session_id == result.session.session_id
     assert ("POST", "/api/tasks") not in resumed_client.calls
+    assert not any(
+        method == "POST" and path.endswith("/plan")
+        for method, path in resumed_client.calls
+    )
+    assert not any(
+        method == "POST" and path.endswith("/approve-plan")
+        for method, path in resumed_client.calls
+    )
+    assert not any(
+        method == "POST" and path.endswith("/execute")
+        for method, path in resumed_client.calls
+    )
     assert resumed.session.state.task_id == result.session.state.task_id == "task-1"
     stored = json.loads((tmp_path / "smoke-1" / "session.json").read_text(encoding="utf-8"))
     assert stored["task_id"] == "task-1"
@@ -424,11 +436,114 @@ async def test_recovery_200_posts_execute_context(tmp_path) -> None:
     assert first_execute == {}
 
 
+class _FollowUpExecuteClient:
+    """The first execute stays on the route. The recovery follow-up does not."""
+
+    def __init__(self, inner: _RecordingClient, follow_status: int) -> None:
+        self.inner = inner
+        self.follow_status = follow_status
+        self._execute_posts = 0
+
+    async def get(self, url: str, **kwargs: object) -> object:
+        return await self.inner.get(url, **kwargs)
+
+    async def post(self, url: str, **kwargs: object) -> object:
+        response = await self.inner.post(url, **kwargs)
+        if url.split("?", 1)[0].endswith("/execute"):
+            self._execute_posts += 1
+            if self._execute_posts > 1:
+                return _Response(self.follow_status, {"status": "error"})
+        return response
+
+
 @pytest.mark.asyncio
-async def test_scripted_events_move_last_seq(tmp_path) -> None:
+async def test_recovery_execute_500_can_be_retried(tmp_path) -> None:
     module = _driver()
     routes = _routes()
-    routes[("GET", "/api/tasks/task-1/events")] = (200, {"events": [{"seq": 10000}]})
+    routes[("GET", "/api/tasks/task-1/report/progress")] = (200, _progress("int-500"))
+    routes[("POST", "/api/tasks/task-1/report/recovery")] = (
+        200,
+        {
+            "execution_context": {
+                "idempotency_key": "idem-recovery-500",
+                "interrupt_id": "int-500",
+                "expected_plan_version": 2,
+                "expected_input_fingerprint": "sha256:input",
+            }
+        },
+    )
+    inner = _RecordingClient(routes)
+    result = await module.run_smoke_driver(
+        client=_FollowUpExecuteClient(inner, 500),
+        root=tmp_path,
+        clock=_clock,
+        authorization=_grant(module, recovery_categories=("report_recovery",)),
+        session_id="smoke-recover-500",
+    )
+    recovery_at = next(
+        index
+        for index, (method, url, _body) in enumerate(inner.requests)
+        if method == "POST" and url.endswith("/report/recovery")
+    )
+    follow = [
+        index
+        for index, (method, url, _body) in enumerate(inner.requests)
+        if method == "POST" and url.endswith("/execute") and index > recovery_at
+    ]
+    assert follow
+    assert result.exit_code != 0
+    assert result.session.state.recovery_count == 0
+    assert "int-500" not in result.session.state.handled_interrupt_ids
+    stored = json.loads((tmp_path / "smoke-recover-500" / "session.json").read_text(encoding="utf-8"))
+    assert stored["recovery_count"] == 0
+    later = _RecordingClient(routes)
+    await module.run_smoke_driver(
+        client=later,
+        root=tmp_path,
+        clock=_clock,
+        authorization=_grant(module, recovery_categories=("report_recovery",)),
+        session_id="smoke-recover-500",
+    )
+    assert any(
+        method == "POST" and url.endswith("/execute")
+        for method, url, _body in later.requests
+    )
+
+
+class _TimeoutEventsClient:
+    def __init__(self, inner: _RecordingClient) -> None:
+        self.inner = inner
+
+    async def get(self, url: str, **kwargs: object) -> object:
+        if "/events" in str(url):
+            raise TimeoutError("events timed out")
+        return await self.inner.get(url, **kwargs)
+
+    async def post(self, url: str, **kwargs: object) -> object:
+        return await self.inner.post(url, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_event_timeout_leaves_task_event_seq(tmp_path) -> None:
+    module = _driver()
+    client = _RecordingClient(_routes())
+    result = await module.run_smoke_driver(
+        client=_TimeoutEventsClient(client),
+        root=tmp_path,
+        clock=_clock,
+        authorization=_grant(module),
+        session_id="smoke-event-timeout",
+    )
+    assert result.exit_code == 0
+    assert result.session.generation_passed is True
+    assert result.session.state.task_event_seq == 0
+
+
+@pytest.mark.asyncio
+async def test_scripted_task_event_does_not_replace_last_seq(tmp_path) -> None:
+    module = _driver()
+    routes = _routes()
+    routes[("GET", "/api/tasks/task-1/events")] = (200, {"events": [{"seq": 1}]})
     client = _RecordingClient(routes)
     result = await module.run_smoke_driver(
         client=client,
@@ -437,11 +552,22 @@ async def test_scripted_events_move_last_seq(tmp_path) -> None:
         authorization=_grant(module),
         session_id="smoke-events",
     )
-    assert any(
-        method == "GET" and "/events?since=" in url
+    event_urls = [
+        url
         for method, url, _body in client.requests
-    )
-    assert result.session.state.last_seq == 10000
+        if method == "GET" and "/events?" in url
+    ]
+    assert event_urls
+    assert any("since=0" in url for url in event_urls)
+    assert result.session.state.last_seq != 1
+    assert result.session.state.last_seq > 1
+    assert result.session.state.task_event_seq == 1
+    stored = json.loads((tmp_path / "smoke-events" / "session.json").read_text(encoding="utf-8"))
+    assert stored["task_event_seq"] == 1
+    assert stored["last_seq"] == result.session.state.last_seq
+    reopened = SmokeSession.open(tmp_path, "smoke-events", clock=_clock)
+    assert reopened.state.task_event_seq == 1
+    assert reopened.state.last_seq == result.session.state.last_seq
 
 
 @pytest.mark.asyncio
