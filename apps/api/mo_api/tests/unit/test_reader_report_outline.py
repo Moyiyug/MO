@@ -319,6 +319,22 @@ def test_unrelated_chinese_objective_with_shared_bigram_is_uncovered() -> None:
     assert "LEARNING_OBJECTIVE_UNCOVERED" in result.blocking_issue_codes
 
 
+def test_uncovered_objective_feedback_names_exact_missing_objective() -> None:
+    outline = _chinese_outline()
+    outline.learning_objectives.append("解释未验证图像分类的证据边界")
+
+    result = ReaderReportOutlineFinalizer().finalize(
+        outline,
+        _chinese_context(),
+    )
+
+    assert "LEARNING_OBJECTIVE_UNCOVERED" in result.blocking_issue_codes
+    assert any(
+        "解释未验证图像分类的证据边界" in feedback
+        for feedback in result.retry_feedback
+    )
+
+
 def test_reordered_chinese_objective_terms_are_uncovered() -> None:
     outline = _chinese_outline()
     outline.learning_objectives = ["理解生成增强检索机制"]

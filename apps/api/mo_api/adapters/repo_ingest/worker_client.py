@@ -284,6 +284,8 @@ class RepoIngestWorkerClient:
             raise RepoIngestWorkerError("WORKER_BAD_REQUEST")
         settings = _validate_settings(settings_snapshot)
         attempt = self._attempt_dir(attempt_dir)
+        from ...config import get_settings
+
         request = {
             "v": 1,
             "repo_url": repo_url,
@@ -292,6 +294,7 @@ class RepoIngestWorkerClient:
             "include_patterns": settings["include_patterns"],
             "exclude_patterns": settings["exclude_patterns"],
             "deadline": float(deadline),
+            "clone_timeout_seconds": int(get_settings().repo_ingest_clone_timeout_seconds),
         }
         payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode(
             "utf-8"

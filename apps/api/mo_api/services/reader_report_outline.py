@@ -154,14 +154,16 @@ class ReaderReportOutlineFinalizer:
         ]
         coverage_text = " ".join(coverage_fields)
         coverage_terms = _tokens(coverage_text)
-        if any(
-            not self._objective_is_covered(
+        uncovered_objectives = [
+            objective
+            for objective in outline.learning_objectives
+            if not self._objective_is_covered(
                 objective,
                 coverage_fields,
                 coverage_terms,
             )
-            for objective in outline.learning_objectives
-        ):
+        ]
+        if uncovered_objectives:
             codes.append("LEARNING_OBJECTIVE_UNCOVERED")
 
         pairs = {
@@ -242,6 +244,12 @@ class ReaderReportOutlineFinalizer:
 
         codes = sorted(set(codes))
         retry_feedback = [self._feedback(code) for code in codes]
+        if uncovered_objectives:
+            retry_feedback.append(
+                "Copy each of these exact uncovered learning objectives into the "
+                "covered_learning_objectives patch of one relevant chapter: "
+                + "; ".join(uncovered_objectives)
+            )
         if "CHAPTER_REQUIRED_IDEA_MISSING" in codes:
             for chapter in chapters:
                 if chapter.section_key in _NON_SUBSTANTIVE_SECTIONS:

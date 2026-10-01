@@ -460,15 +460,17 @@ class ReportProgressService:
         total_items: int | None = None
         if latest is not None and latest.stage_name in _SECTION_STAGE_RANGES:
             total_items = len(CANONICAL_SECTION_KEYS)
-            completed_items = sum(
-                item.stage_name == latest.stage_name
-                and item.status is ReportGenerationStageStatus.COMPLETED
+            completed_items = len({
+                item.section_key
                 for item in stages
-            )
+                if item.stage_name == latest.stage_name
+                and item.status is ReportGenerationStageStatus.COMPLETED
+                and item.section_key in CANONICAL_SECTION_KEYS
+            })
             low, high = _SECTION_STAGE_RANGES[latest.stage_name]
-            progress_percent = low + round(
+            progress_percent = min(99, low + round(
                 (high - low) * completed_items / total_items
-            )
+            ))
         elif latest is not None:
             progress_percent = _FIXED_STAGE_PROGRESS.get(
                 latest.stage_name,

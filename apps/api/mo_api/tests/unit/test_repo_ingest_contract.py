@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
+from pydantic import ValidationError
+
+from mo_api.adapters.repo_ingest.gitingest_adapter import install_gitingest_clone_timeout
 from mo_api.adapters.repo_ingest.worker import parse_request
+from mo_api.config import Settings
 from mo_api.adapters.repo_ingest.worker_client import _validate_settings
 from mo_api.adapters.repo_ingest.worker_contract import (
     IngestLimitError,
@@ -58,6 +64,106 @@ def test_content_limit_rejects_outside_contract(limit: int) -> None:
                 "exclude_patterns": [".git"],
             }
         )
+
+
+def test_clone_timeout_defaults_to_150_seconds() -> None:
+    assert Settings.model_fields["repo_ingest_clone_timeout_seconds"].default == 150
+    assert Settings(_env_file=None, repo_ingest_clone_timeout_seconds=150).repo_ingest_clone_timeout_seconds == 150
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, repo_ingest_clone_timeout_seconds=29)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, repo_ingest_clone_timeout_seconds=601)
+
+
+def test_worker_request_uses_configured_clone_timeout(tmp_path) -> None:
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+    payload = _request(50_000_000)
+    payload["attempt_dir"] = str(attempt)
+    assert parse_request(payload)["clone_timeout_seconds"] == 150
+    payload["clone_timeout_seconds"] = 90
+    assert parse_request(payload)["clone_timeout_seconds"] == 90
+    payload["clone_timeout_seconds"] = True
+    with pytest.raises(Exception, match="WORKER_BAD_REQUEST"):
+        parse_request(payload)
+    payload["clone_timeout_seconds"] = 10
+    with pytest.raises(Exception, match="WORKER_BAD_REQUEST"):
+        parse_request(payload)
+
+
+def test_installed_clone_timeout_replaces_gitingest_default() -> None:
+    import gitingest.entrypoint as entry_mod
+
+    install_gitingest_clone_timeout(150)
+    cells = [cell.cell_contents for cell in entry_mod.clone_repo.__closure__ or ()]
+    assert 150 in cells
+    assert 60 not in cells
+
+
+@pytest.mark.asyncio
+async def test_parent_sends_clone_timeout(tmp_path, monkeypatch) -> None:
+    from mo_api.adapters.repo_ingest.worker_client import RepoIngestWorkerClient
+
+    class _Settings:
+        repo_ingest_clone_timeout_seconds = 90
+
+    class _Proc:
+        def __init__(self) -> None:
+            self.payload = b""
+            self.returncode: int | None = None
+            self._handle = None
+
+        def communicate(self, payload: bytes, timeout: float | None = None):
+            del timeout
+            self.payload = payload
+            self.returncode = 1
+            return b"", b""
+
+        def poll(self) -> int | None:
+            return self.returncode
+
+        def terminate(self) -> None:
+            self.returncode = 1
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
+            return 1
+
+    monkeypatch.setattr("mo_api.config.get_settings", lambda: _Settings())
+    proc = _Proc()
+    attempt = tmp_path / "task-a" / "repo_ingest" / "attempts" / "a1"
+    attempt.mkdir(parents=True)
+    client = RepoIngestWorkerClient(task_id="task-a", snapshot_base=tmp_path, popen=lambda *a, **k: proc)
+    with pytest.raises(Exception):
+        await client.ingest(
+            "https://github.com/o/r",
+            attempt,
+            {
+                "max_bytes": 50_000_000,
+                "include_patterns": [],
+                "exclude_patterns": [".git"],
+            },
+            time.monotonic() + 20.0,
+        )
+    request = __import__("json").loads(proc.payload.decode("utf-8"))
+    assert request["clone_timeout_seconds"] == 90
+
+
+@pytest.mark.asyncio
+async def test_git_command_uses_the_configured_clone_timeout() -> None:
+    import sys
+    import time
+
+    import gitingest.clone as clone_mod
+
+    install_gitingest_clone_timeout(1)
+    started = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="timed out after 1 seconds"):
+            await clone_mod.run_command(sys.executable, "-c", "import time; time.sleep(8)")
+        assert time.monotonic() - started < 4
+    finally:
+        install_gitingest_clone_timeout(150)
 
 
 def test_public_error_code_drops_raw_exception_text() -> None:
