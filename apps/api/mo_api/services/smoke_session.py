@@ -105,6 +105,14 @@ class SmokeSessionState:
     call_count: int | None = None
     repair_count: int | None = None
     issue_summary: str | None = None
+    create: bool = False
+    execute: bool = False
+    confirm: bool = False
+    export: bool = False
+    recovery_categories: list[str] = field(default_factory=list)
+    logical_budget: int = 0
+    transport_budget: int = 0
+    approved_repo_urls: list[str] = field(default_factory=list)
 
 
 class SmokeSession:
@@ -177,6 +185,39 @@ class SmokeSession:
     def note_api_up(self) -> None:
         self.state.api_down_since = None
         self._append("api_up", substantive=False)
+
+    def remember_grant(
+        self,
+        *,
+        create: bool,
+        execute: bool,
+        confirm: bool,
+        export: bool,
+        recovery_categories: list[str] | tuple[str, ...],
+        logical_budget: int,
+        transport_budget: int,
+    ) -> None:
+        """Persist this invocation's grant. Execute stays outside perform_authorized_action."""
+        self.state.create = bool(create)
+        self.state.execute = bool(execute)
+        self.state.confirm = bool(confirm)
+        self.state.export = bool(export)
+        self.state.recovery_categories = [str(item) for item in recovery_categories]
+        self.state.logical_budget = int(logical_budget)
+        self.state.transport_budget = int(transport_budget)
+        self._append("grant", substantive=False)
+
+    def remember_approved_repos(self, urls: list[str] | tuple[str, ...]) -> None:
+        cleaned = [str(item) for item in urls]
+        if cleaned == self.state.approved_repo_urls:
+            return
+        self.state.approved_repo_urls = cleaned
+        self._append("approved_repos", substantive=False)
+
+    def advance_event_cursor(self, seq: int) -> None:
+        if seq > self.state.last_seq:
+            self.state.last_seq = int(seq)
+            self._write_projection()
 
     def observe_status(self, status: str, *, error_fingerprint: str | None = None) -> None:
         """Status flaps and a repeated error do not count as progress."""
@@ -304,6 +345,10 @@ class SmokeSession:
             if saved.get("ledger_ref") and not replayed.ledger_ref:
                 replayed.ledger_ref = str(saved["ledger_ref"])
             _keep_result_fields(replayed, saved)
+            _keep_grant_fields(replayed, saved)
+            saved_seq = int(saved.get("last_seq") or 0)
+            if saved_seq > replayed.last_seq:
+                replayed.last_seq = saved_seq
         self.state = replayed
         if self.state.last_substantive_at is None:
             self.state.last_substantive_at = _iso(self.clock())
@@ -341,6 +386,14 @@ class SmokeSession:
             "call_count": self.state.call_count,
             "repair_count": self.state.repair_count,
             "issue_summary": self.state.issue_summary,
+            "create": self.state.create,
+            "execute": self.state.execute,
+            "confirm": self.state.confirm,
+            "export": self.state.export,
+            "recovery_categories": list(self.state.recovery_categories),
+            "logical_budget": self.state.logical_budget,
+            "transport_budget": self.state.transport_budget,
+            "approved_repo_urls": list(self.state.approved_repo_urls),
         }
         if payload:
             event.update(payload)
@@ -375,6 +428,14 @@ class SmokeSession:
             "call_count": self.state.call_count,
             "repair_count": self.state.repair_count,
             "issue_summary": self.state.issue_summary,
+            "create": self.state.create,
+            "execute": self.state.execute,
+            "confirm": self.state.confirm,
+            "export": self.state.export,
+            "recovery_categories": list(self.state.recovery_categories),
+            "logical_budget": self.state.logical_budget,
+            "transport_budget": self.state.transport_budget,
+            "approved_repo_urls": list(self.state.approved_repo_urls),
         }
         target = self.directory / "session.json"
         temporary = self.directory / "session.json.tmp"
@@ -427,6 +488,14 @@ def _state_from_saved(saved: dict) -> SmokeSessionState:
         call_count=_optional_int(saved.get("call_count")),
         repair_count=_optional_int(saved.get("repair_count")),
         issue_summary=saved.get("issue_summary"),
+        create=bool(saved.get("create", False)),
+        execute=bool(saved.get("execute", False)),
+        confirm=bool(saved.get("confirm", False)),
+        export=bool(saved.get("export", False)),
+        recovery_categories=[str(item) for item in saved.get("recovery_categories") or []],
+        logical_budget=int(saved.get("logical_budget") or 0),
+        transport_budget=int(saved.get("transport_budget") or 0),
+        approved_repo_urls=[str(item) for item in saved.get("approved_repo_urls") or []],
     )
 
 
@@ -470,6 +539,7 @@ def _replay(events: list[dict], *, session_id: str) -> SmokeSessionState:
         if event.get("ledger_ref"):
             state.ledger_ref = str(event["ledger_ref"])
         _keep_result_fields(state, event)
+        _keep_grant_fields(state, event)
     return state
 
 
@@ -489,6 +559,28 @@ def _keep_result_fields(state: SmokeSessionState, saved: dict) -> None:
         state.repair_count = _optional_int(saved.get("repair_count"))
         summary = saved.get("issue_summary")
         state.issue_summary = str(summary) if summary is not None else None
+
+
+def _keep_grant_fields(state: SmokeSessionState, saved: dict) -> None:
+    """Old events omit the grant. Missing keys keep the previous value."""
+    if "create" in saved:
+        state.create = bool(saved.get("create"))
+    if "execute" in saved:
+        state.execute = bool(saved.get("execute"))
+    if "confirm" in saved:
+        state.confirm = bool(saved.get("confirm"))
+    if "export" in saved:
+        state.export = bool(saved.get("export"))
+    categories = saved.get("recovery_categories")
+    if isinstance(categories, list):
+        state.recovery_categories = [str(item) for item in categories]
+    if "logical_budget" in saved:
+        state.logical_budget = int(saved.get("logical_budget") or 0)
+    if "transport_budget" in saved:
+        state.transport_budget = int(saved.get("transport_budget") or 0)
+    urls = saved.get("approved_repo_urls")
+    if isinstance(urls, list):
+        state.approved_repo_urls = [str(item) for item in urls]
 
 
 def _contains_secret(value: str) -> bool:

@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-10-01 烟测驱动跟随任务直到停止
+
+- `run_smoke_driver` 在会话里已经有 `task_id` 时不再 POST `/api/tasks`，沿用该 id。create、execute、confirm、export、恢复类别、逻辑预算、传输预算和已批准仓库写入 `SmokeSessionState`；旧投影没有这些字段时用默认值。`perform_authorized_action` 对 execute 仍抛 `PermissionError`。
+- 本次调用的 `task_seconds_used` 只从这次的起始时钟累加，不从 `last_substantive_at` 把空闲时间记进去。第一次 execute 在批准为 200 时仍可以是 `{}`。之后状态若是 `PLANNING`、`PLAN_APPROVED` 或 `EXECUTING`，且报告未通过、限额未触发，就继续读。时钟不动并且观察相同，两次后停止，不睡眠。新快照 id 调用 `note_output`。同一条错误不改 `last_substantive_at`。成功的调用会 `note_api_up`。
+- `call` 返回 None 表示 60 分钟窗口内的传输失败，循环重试。一次断线不迫使退出码 3。连续 API 失败到 61 分钟，或任务时间预算用尽，才是退出码 3。`no_substantive_progress` 命中时也会停。
+- `report_recovery` 只在授权且中断未见过时 POST。不是 200 不调用 `record_recovery`。422 不增加 `recovery_count`，并以非 0 退出。200 且带 `execution_context` 时，随后的 execute JSON 含 `idempotency_key`、`interrupt_id`、`expected_plan_version`、`expected_input_fingerprint`。同一组澄清答案不会提交第二次。错误指纹含 `unknown` 时 `reconcile(unknown_paid=True)`，捕获损坏后退出码 4，不降低计数。
+- 事件请求是 `GET /api/tasks/{id}/events?since=<last_seq>`，超时 1 秒。JSON `events` 里的 `seq` 在高于会话序号时推进 `last_seq`。SSE、超时或没有 `json()` 是游标缺口，循环继续。不读 SQLite。空证据或较短比较不会让 `generation_passed` 为真。离线 happy path 仍是 `generation_passed is True`，未授权仍是 `api_calls == 0`。
+- 没有调用真实模型。没有恢复 2026-09-27 的任务。RPT-016 仍是 `open`。没有改 `issues.json`。
+- 聚焦测试退出码 0，15 passed，13.11s，没有失败、跳过、xfailed 或 xpassed。`scripts/test_smoke_live_image_framework.py` 退出码 0，22 passed，0.25s。根 pytest 不收集这个文件。
+- 三态离线门禁各是退出码 0。命令带 `--override-ini addopts=`。没有失败、跳过、xfailed 或 xpassed 行。每态 1893 passed、0 failed、0 skipped、0 xfailed、0 xpassed、3 deselected，另有 1 条既有 langchain 弃用警告。collected 按 passed + deselected 计为 1896。legacy 1364.55s，shadow 1409.01s，v2 1367.61s。`test_execute_graph_interrupt_and_resume` 没有失败，没有单独重跑。
+
 ## 2026-10-01 烟测离线驱动走已批准任务 API
 
 - `run_smoke_driver` 只在结构化 `SmokeAuthorization` 下调用任务 API。授权缺失或 `create` 为假时退出码 2，请求数为 0。CLI 没有 `--authorize-live`，或该参数只是普通字符串，仍然退出码 2，不发模型请求，也不自动确认未知费用。`--evaluate` 和 `--status` 不变。`perform_authorized_action` 对 execute 仍抛 `PermissionError`。

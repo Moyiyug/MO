@@ -448,3 +448,36 @@ def test_status_reads_the_same_session_without_resetting_budget(tmp_path, capsys
     body = json.loads(capsys.readouterr().out)
     assert body["recovery_count"] == 1
     assert body["task_id"] == "task-1"
+
+
+def test_old_session_file_loads_grant_defaults(tmp_path) -> None:
+    now, _advance = _clock(datetime(2026, 9, 27, tzinfo=timezone.utc))
+    session = SmokeSession.open(tmp_path / "smoke-remediation", "smoke-old", clock=now)
+    directory = tmp_path / "smoke-remediation" / "smoke-old"
+    projection = directory / "session.json"
+    saved = json.loads(projection.read_text(encoding="utf-8"))
+    for key in (
+        "create",
+        "execute",
+        "confirm",
+        "export",
+        "recovery_categories",
+        "logical_budget",
+        "transport_budget",
+        "approved_repo_urls",
+    ):
+        saved.pop(key, None)
+    projection.write_text(json.dumps(saved), encoding="utf-8")
+    events = directory / "events.jsonl"
+    if events.exists():
+        events.unlink()
+    resumed = SmokeSession.open(tmp_path / "smoke-remediation", "smoke-old", clock=now)
+    assert resumed.state.create is False
+    assert resumed.state.execute is False
+    assert resumed.state.confirm is False
+    assert resumed.state.export is False
+    assert resumed.state.recovery_categories == []
+    assert resumed.state.logical_budget == 0
+    assert resumed.state.transport_budget == 0
+    assert resumed.state.approved_repo_urls == []
+    assert resumed.state.session_id == session.session_id

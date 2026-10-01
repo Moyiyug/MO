@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -100,9 +101,9 @@ class _CountedClient:
         self._client = client
         self.api_calls = 0
 
-    async def get(self, url: str) -> object:
+    async def get(self, url: str, timeout: float = 60) -> object:
         self.api_calls += 1
-        return await self._client.get(url, timeout=60)
+        return await self._client.get(url, timeout=timeout)
 
     async def post(self, url: str, body: dict | None = None) -> object:
         self.api_calls += 1
@@ -182,11 +183,11 @@ def _remember(session: SmokeSession, *, generation: bool, review: bool) -> None:
     session.review_export_passed = review
 
 
-def _charge_elapsed(session: SmokeSession, clock, origin: datetime) -> None:
-    elapsed = int((clock() - origin).total_seconds())
-    pending = elapsed - session.state.task_seconds_used
-    if pending > 0:
-        session.charge_task_seconds(pending)
+_POLLING_STATUSES = {"PLANNING", "PLAN_APPROVED", "EXECUTING"}
+
+
+def _answer_key(answers: list[dict[str, str]]) -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((str(item["question_id"]), str(item["answer"])) for item in answers))
 
 
 async def run_smoke_driver(
@@ -197,7 +198,7 @@ async def run_smoke_driver(
     authorization: SmokeAuthorization | None,
     session_id: str | None = None,
 ) -> SmokeDriverResult:
-    """One API pass. No authorization, or create false, sends nothing."""
+    """Follow one authorized task until it stops. No authorization sends nothing."""
     if authorization is None or not authorization.create:
         return SmokeDriverResult(exit_code=2, api_calls=0, session=None)
     try:
@@ -212,17 +213,26 @@ async def run_smoke_driver(
     except SmokeSessionDamaged:
         return SmokeDriverResult(exit_code=4, api_calls=0, session=None)
 
-    origin_text = session.state.last_substantive_at
-    origin = _parse_clock(origin_text) if origin_text else clock()
+    started = clock()
     counted = _CountedClient(client)
+    charged = 0
+
+    def charge_invocation() -> None:
+        nonlocal charged
+        elapsed = int((clock() - started).total_seconds())
+        pending = elapsed - charged
+        if pending > 0:
+            session.charge_task_seconds(pending)
+            charged += pending
 
     def stopped() -> SmokeDriverResult | None:
-        now = clock()
-        over_time = now - origin >= authorization.time_budget
-        limited = session.limits() is not None
-        if not over_time and not limited:
+        charge_invocation()
+        limited = session.limits()
+        charge_invocation()
+        if limited is None:
+            limited = session.limits()
+        if limited is None:
             return None
-        _charge_elapsed(session, clock, origin)
         _remember(session, generation=False, review=False)
         return SmokeDriverResult(exit_code=3, api_calls=counted.api_calls, session=session)
 
@@ -232,18 +242,23 @@ async def run_smoke_driver(
             raise _Stop(guard)
         try:
             if method == "GET":
-                return await counted.get(url)
-            return await counted.post(url, body)
+                response = await counted.get(url)
+            else:
+                response = await counted.post(url, body)
         except _Stop:
             raise
         except Exception:
-            session.note_follow_failure()
-            raise _Stop(
-                SmokeDriverResult(exit_code=3, api_calls=counted.api_calls, session=session)
-            ) from None
+            session.note_api_down()
+            if session.limits() == "api_failure_limit":
+                raise _Stop(
+                    SmokeDriverResult(exit_code=3, api_calls=counted.api_calls, session=session)
+                ) from None
+            return None
+        session.note_api_up()
+        return response
 
     try:
-        return await _drive(session, counted, authorization, call, stopped)
+        return await _drive(session, counted, authorization, call, stopped, clock)
     except _Stop as stop:
         return stop.result
 
@@ -253,174 +268,352 @@ class _Stop(Exception):
         self.result = result
 
 
-async def _drive(session, counted, authorization, call, stopped) -> SmokeDriverResult:
-    created = await call(
-        "POST",
-        "/api/tasks",
-        {
-            "goal": GOAL,
-            "repo_urls": list(SEEDED_REPOSITORIES),
-            "paper_urls": [],
-            "output_language": "zh",
-            "permissions": {
-                "allow_web_search": True,
-                "allow_repo_clone": True,
-                "allow_smoke_test": False,
-                "allow_dependency_install": False,
-                "has_gpu": False,
-                "max_runtime_minutes": max(1, int(authorization.time_budget.total_seconds() // 60)),
-            },
-        },
+async def _drive(session, counted, authorization, call, stopped, clock) -> SmokeDriverResult:
+    session.remember_grant(
+        create=authorization.create,
+        execute=authorization.execute,
+        confirm=authorization.confirm,
+        export=authorization.export,
+        recovery_categories=authorization.recovery_categories,
+        logical_budget=authorization.logical_budget,
+        transport_budget=authorization.transport_budget,
     )
-    created_body = _response_body(created)
-    task_id = ""
-    if isinstance(created_body, dict):
-        task_id = str(created_body.get("task_id") or "")
-    if not task_id or _response_status(created) not in {200, 201}:
-        _remember(session, generation=False, review=False)
-        return SmokeDriverResult(exit_code=3, api_calls=counted.api_calls, session=session)
-    session.state.task_id = task_id
-    session.observe_status(str(created_body.get("status") or "PLANNING") if isinstance(created_body, dict) else "PLANNING")
+    seen_task_seq = session.state.last_seq
+    posted_answers: set[tuple[tuple[str, str], ...]] = set()
+    stalled: dict[str, object] = {"key": None, "clock": None, "count": 0}
 
-    plan = await call("POST", f"/api/tasks/{task_id}/plan")
-    plan_body = _response_body(plan)
-    candidates = await call("GET", f"/api/tasks/{task_id}/repo-candidates")
-    candidate_body = _response_body(candidates)
-    listed = candidate_body.get("candidates") if isinstance(candidate_body, dict) else None
-    if _response_status(candidates) == 200 and isinstance(listed, list) and listed:
-        await call(
-            "POST",
-            f"/api/tasks/{task_id}/repo-candidates",
-            {"selected_repo_urls": list(SEEDED_REPOSITORIES)},
-        )
-    answers = _clarification_answers(plan_body)
-    if answers:
-        clarified = await call(
+    def finish(code: int, *, generation: bool, review: bool) -> SmokeDriverResult:
+        if seen_task_seq > session.state.last_seq:
+            session.advance_event_cursor(seen_task_seq)
+        _remember(session, generation=generation, review=review)
+        return SmokeDriverResult(exit_code=code, api_calls=counted.api_calls, session=session)
+
+    def note_stall(key: object) -> bool:
+        now = clock()
+        if stalled["key"] == key and stalled["clock"] == now:
+            stalled["count"] = int(stalled["count"]) + 1
+        else:
+            stalled["key"] = key
+            stalled["clock"] = now
+            stalled["count"] = 1
+        return int(stalled["count"]) >= 2
+
+    async def until(method: str, url: str, body: dict | None = None) -> object | None:
+        while True:
+            response = await call(method, url, body)
+            if response is not None:
+                return response
+            if note_stall(("transport", method, url)):
+                return None
+
+    async def post_clarifications(answers: list[dict[str, str]]) -> object | None:
+        if not answers:
+            return None
+        key = _answer_key(answers)
+        if key in posted_answers:
+            return "duplicate"
+        posted_answers.add(key)
+        return await until(
             "POST",
             f"/api/tasks/{task_id}/clarifications",
             {"answers": answers},
         )
-        follow_up = _clarification_answers(_response_body(clarified))
-        if follow_up:
-            await call(
+
+    async def pull_events(task_id: str) -> None:
+        nonlocal seen_task_seq
+        guard = stopped()
+        if guard is not None:
+            raise _Stop(guard)
+        url = f"/api/tasks/{task_id}/events?since={session.state.last_seq}"
+        try:
+            response = await asyncio.wait_for(counted.get(url, timeout=1), timeout=1)
+        except Exception:
+            return
+        headers = getattr(response, "headers", None)
+        content_type = ""
+        getter = getattr(headers, "get", None)
+        if callable(getter):
+            content_type = str(getter("content-type", "") or "")
+        if "event-stream" in content_type.lower():
+            return
+        reader = getattr(response, "json", None)
+        if not callable(reader):
+            return
+        try:
+            body = reader()
+        except Exception:
+            return
+        if not isinstance(body, dict) or not isinstance(body.get("events"), list):
+            return
+        session.note_api_up()
+        for item in body["events"]:
+            if not isinstance(item, dict) or item.get("seq") is None:
+                continue
+            try:
+                seq = int(item["seq"])
+            except (TypeError, ValueError):
+                continue
+            if seq > seen_task_seq:
+                seen_task_seq = seq
+
+    task_id = str(session.state.task_id or "")
+    if not task_id:
+        created_body: object = None
+        while not task_id:
+            created = await until(
                 "POST",
-                f"/api/tasks/{task_id}/clarifications",
-                {"answers": follow_up},
+                "/api/tasks",
+                {
+                    "goal": GOAL,
+                    "repo_urls": list(SEEDED_REPOSITORIES),
+                    "paper_urls": [],
+                    "output_language": "zh",
+                    "permissions": {
+                        "allow_web_search": True,
+                        "allow_repo_clone": True,
+                        "allow_smoke_test": False,
+                        "allow_dependency_install": False,
+                        "has_gpu": False,
+                        "max_runtime_minutes": max(
+                            1, int(authorization.time_budget.total_seconds() // 60)
+                        ),
+                    },
+                },
             )
-    approved = await call(
+            if created is None:
+                return finish(3, generation=False, review=False)
+            created_body = _response_body(created)
+            if isinstance(created_body, dict):
+                task_id = str(created_body.get("task_id") or "")
+            if task_id and _response_status(created) in {200, 201}:
+                break
+            return finish(3, generation=False, review=False)
+        session.state.task_id = task_id
+        created_status = "PLANNING"
+        if isinstance(created_body, dict) and created_body.get("status"):
+            created_status = str(created_body.get("status"))
+        session.observe_status(created_status)
+
+    plan = await until("POST", f"/api/tasks/{task_id}/plan")
+    if plan is None:
+        return finish(3, generation=False, review=False)
+    plan_body = _response_body(plan)
+    candidates = await until("GET", f"/api/tasks/{task_id}/repo-candidates")
+    candidate_body = _response_body(candidates) if candidates is not None else None
+    listed = candidate_body.get("candidates") if isinstance(candidate_body, dict) else None
+    if candidates is not None and _response_status(candidates) == 200 and isinstance(listed, list) and listed:
+        await until(
+            "POST",
+            f"/api/tasks/{task_id}/repo-candidates",
+            {"selected_repo_urls": list(SEEDED_REPOSITORIES)},
+        )
+    clarified = await post_clarifications(_clarification_answers(plan_body))
+    if clarified == "duplicate":
+        return finish(3, generation=False, review=False)
+    if clarified is not None:
+        follow = await post_clarifications(_clarification_answers(_response_body(clarified)))
+        if follow == "duplicate":
+            return finish(3, generation=False, review=False)
+    approved = await until(
         "POST",
         f"/api/tasks/{task_id}/approve-plan",
         {"disabled_step_ids": []},
     )
+    if approved is None:
+        return finish(3, generation=False, review=False)
     if _response_status(approved) != 200:
-        refreshed = await call("GET", f"/api/tasks/{task_id}/plan")
-        retry_answers = _clarification_answers(_response_body(refreshed))
-        if retry_answers:
-            await call(
-                "POST",
-                f"/api/tasks/{task_id}/clarifications",
-                {"answers": retry_answers},
-            )
-            approved = await call(
+        refreshed = await until("GET", f"/api/tasks/{task_id}/plan")
+        if refreshed is None:
+            return finish(3, generation=False, review=False)
+        retry = await post_clarifications(_clarification_answers(_response_body(refreshed)))
+        if retry == "duplicate":
+            return finish(3, generation=False, review=False)
+        if retry is not None:
+            approved = await until(
                 "POST",
                 f"/api/tasks/{task_id}/approve-plan",
                 {"disabled_step_ids": []},
             )
-    if authorization.execute and _response_status(approved) == 200:
-        await call("POST", f"/api/tasks/{task_id}/execute", {})
+            if approved is None:
+                return finish(3, generation=False, review=False)
+    if authorization.execute and approved is not None and _response_status(approved) == 200:
+        first_execute = await until("POST", f"/api/tasks/{task_id}/execute", {})
+        if first_execute is None:
+            return finish(3, generation=False, review=False)
 
-    task_response = await call("GET", f"/api/tasks/{task_id}")
-    task = _response_body(task_response) if _response_status(task_response) == 200 else None
-    repos = await call("GET", f"/api/tasks/{task_id}/repos")
-    comparison = await call("GET", f"/api/tasks/{task_id}/comparison")
-    versions_response = await call("GET", f"/api/tasks/{task_id}/report/versions")
-    evidence = await call("GET", f"/api/tasks/{task_id}/evidence")
-    progress_response = await call("GET", f"/api/tasks/{task_id}/report/progress")
-    quality_response = await call("GET", f"/api/tasks/{task_id}/report/quality")
+    while True:
+        task_response = await until("GET", f"/api/tasks/{task_id}")
+        if task_response is None:
+            return finish(3, generation=False, review=False)
+        task = _response_body(task_response) if _response_status(task_response) == 200 else None
+        task_status = str(task.get("status") or "") if isinstance(task, dict) else ""
+        error = task.get("error") if isinstance(task, dict) else None
+        fingerprint = str(error) if error else None
+        if fingerprint and "unknown" in fingerprint.casefold():
+            try:
+                session.reconcile(task_id=task_id, unknown_paid=True)
+            except SmokeSessionDamaged:
+                return finish(4, generation=False, review=False)
+        session.observe_status(task_status, error_fingerprint=fingerprint)
+        approved_urls = _texts(task.get("repo_urls") if isinstance(task, dict) else None)
+        if approved_urls:
+            session.remember_approved_repos(approved_urls)
 
-    task_status = str(task.get("status") or "") if isinstance(task, dict) else ""
-    error = task.get("error") if isinstance(task, dict) else None
-    session.observe_status(task_status, error_fingerprint=str(error) if error else None)
+        repos = await until("GET", f"/api/tasks/{task_id}/repos")
+        comparison = await until("GET", f"/api/tasks/{task_id}/comparison")
+        versions_response = await until("GET", f"/api/tasks/{task_id}/report/versions")
+        evidence = await until("GET", f"/api/tasks/{task_id}/evidence")
+        progress_response = await until("GET", f"/api/tasks/{task_id}/report/progress")
+        quality_response = await until("GET", f"/api/tasks/{task_id}/report/quality")
+        await pull_events(task_id)
 
-    latest = _latest_version(_response_body(versions_response) if _response_status(versions_response) == 200 else None)
-    snapshot = None
-    if latest is not None:
-        version = int(latest.get("version") or 0)
-        if version > 0:
-            snapshot_response = await call("GET", f"/api/tasks/{task_id}/report/versions/{version}")
-            if _response_status(snapshot_response) == 200:
-                snapshot = _response_body(snapshot_response)
-        snapshot_id = latest.get("id")
-        if isinstance(snapshot, dict) and snapshot.get("id"):
-            snapshot_id = snapshot.get("id")
-        if snapshot_id:
-            session.note_output(str(snapshot_id))
+        versions_body = (
+            _response_body(versions_response) if versions_response is not None and _response_status(versions_response) == 200 else None
+        )
+        latest = _latest_version(versions_body)
+        snapshot = None
+        snapshot_id = None
+        if latest is not None:
+            version = int(latest.get("version") or 0)
+            if version > 0:
+                snapshot_response = await until(
+                    "GET", f"/api/tasks/{task_id}/report/versions/{version}"
+                )
+                if snapshot_response is not None and _response_status(snapshot_response) == 200:
+                    snapshot = _response_body(snapshot_response)
+            if latest.get("id"):
+                snapshot_id = str(latest.get("id"))
+            if isinstance(snapshot, dict) and snapshot.get("id"):
+                snapshot_id = str(snapshot.get("id"))
+            if snapshot_id:
+                session.note_output(snapshot_id)
 
-    progress = _response_body(progress_response) if _response_status(progress_response) == 200 else None
-    if "report_recovery" in authorization.recovery_categories and isinstance(progress, dict):
-        recovery = progress.get("recovery")
-        if isinstance(recovery, dict) and recovery.get("interrupt_id"):
-            interrupt_id = str(recovery["interrupt_id"])
-            await call(
-                "POST",
-                f"/api/tasks/{task_id}/report/recovery",
-                {
-                    "interrupt_id": interrupt_id,
-                    "idempotency_key": f"smoke-recovery-{interrupt_id}",
-                    "expected_plan_version": int(recovery.get("expected_plan_version") or 1),
-                    "expected_manifest_fingerprint": str(recovery.get("expected_manifest_fingerprint") or ""),
-                    "action": "approve_retry",
-                    "approved_budget": {
-                        "max_logical_calls": int(authorization.logical_budget),
-                        "max_transport_attempts": int(authorization.transport_budget),
-                        "max_wall_seconds": int(authorization.time_budget.total_seconds()),
-                    },
-                    "acknowledge_possible_duplicate_charge": False,
-                },
+        progress = (
+            _response_body(progress_response)
+            if progress_response is not None and _response_status(progress_response) == 200
+            else None
+        )
+        recovery_result = await _maybe_recover(
+            session,
+            authorization,
+            until,
+            task_id,
+            progress,
+            finish,
+        )
+        if recovery_result is not None:
+            return recovery_result
+
+        cards = _card_identities(
+            _response_body(repos) if repos is not None and _response_status(repos) == 200 else None
+        )
+        reader_ready = bool(snapshot.get("reader_ready")) if isinstance(snapshot, dict) else False
+        provenance = snapshot.get("provenance") if isinstance(snapshot, dict) else None
+        source_fingerprint = None
+        if isinstance(provenance, dict) and provenance.get("source_fingerprint"):
+            source_fingerprint = str(provenance["source_fingerprint"])
+        context = task.get("execution_context") if isinstance(task, dict) else None
+        expected = None
+        if isinstance(context, dict) and context.get("expected_input_fingerprint"):
+            expected = str(context["expected_input_fingerprint"])
+        if expected:
+            current_fingerprint = expected
+            snapshot_fingerprint = source_fingerprint
+        else:
+            snapshot_fingerprint = source_fingerprint
+            current_fingerprint = source_fingerprint or ""
+        comparison_body = (
+            _response_body(comparison)
+            if comparison is not None and _response_status(comparison) == 200
+            else None
+        )
+        evidence_body = (
+            _response_body(evidence) if evidence is not None and _response_status(evidence) == 200 else None
+        )
+        quality_body = _response_body(quality_response) if quality_response is not None else None
+        observation = ReportObservation(
+            approved_repo_urls=approved_urls,
+            card_identities=cards,
+            published_identities=cards if reader_ready else (),
+            comparison_repo_urls=_texts(
+                comparison_body.get("repo_urls") if isinstance(comparison_body, dict) else None
+            ),
+            snapshot_input_fingerprint=snapshot_fingerprint,
+            current_input_fingerprint=current_fingerprint,
+            reader_ready=reader_ready,
+            critical_issue_count=_critical_issue_count(
+                _response_status(quality_response) if quality_response is not None else 0,
+                quality_body,
+            ),
+            evidence_index_readable=isinstance(evidence_body, list) and len(evidence_body) > 0,
+            task_status=task_status,
+            review_completed=False,
+            export_completed=False,
+        )
+        verdict = evaluate_report_success(observation)
+        review_passed = verdict.review_export_passed if authorization.export else False
+        if session.limits() is not None:
+            return finish(3, generation=False, review=False)
+        if verdict.generation_passed or task_status not in _POLLING_STATUSES:
+            return finish(
+                0 if verdict.generation_passed else 3,
+                generation=verdict.generation_passed,
+                review=review_passed,
             )
-            session.record_recovery(interrupt_id)
+        if note_stall((task_status, fingerprint, snapshot_id)):
+            return finish(3, generation=False, review=False)
 
-    cards = _card_identities(_response_body(repos) if _response_status(repos) == 200 else None)
-    reader_ready = bool(snapshot.get("reader_ready")) if isinstance(snapshot, dict) else False
-    provenance = snapshot.get("provenance") if isinstance(snapshot, dict) else None
-    source_fingerprint = None
-    if isinstance(provenance, dict) and provenance.get("source_fingerprint"):
-        source_fingerprint = str(provenance["source_fingerprint"])
-    context = task.get("execution_context") if isinstance(task, dict) else None
-    expected = None
-    if isinstance(context, dict) and context.get("expected_input_fingerprint"):
-        expected = str(context["expected_input_fingerprint"])
-    if expected:
-        current_fingerprint = expected
-        snapshot_fingerprint = source_fingerprint
-    else:
-        snapshot_fingerprint = source_fingerprint
-        current_fingerprint = source_fingerprint or ""
-    comparison_body = _response_body(comparison) if _response_status(comparison) == 200 else None
-    evidence_body = _response_body(evidence) if _response_status(evidence) == 200 else None
-    quality_body = _response_body(quality_response)
-    observation = ReportObservation(
-        approved_repo_urls=_texts(task.get("repo_urls") if isinstance(task, dict) else None),
-        card_identities=cards,
-        published_identities=cards if reader_ready else (),
-        comparison_repo_urls=_texts(comparison_body.get("repo_urls") if isinstance(comparison_body, dict) else None),
-        snapshot_input_fingerprint=snapshot_fingerprint,
-        current_input_fingerprint=current_fingerprint,
-        reader_ready=reader_ready,
-        critical_issue_count=_critical_issue_count(_response_status(quality_response), quality_body),
-        evidence_index_readable=isinstance(evidence_body, list) and len(evidence_body) > 0,
-        task_status=task_status,
-        review_completed=False,
-        export_completed=False,
+
+async def _maybe_recover(session, authorization, until, task_id: str, progress, finish):
+    if "report_recovery" not in authorization.recovery_categories or not isinstance(progress, dict):
+        return None
+    recovery = progress.get("recovery")
+    if not isinstance(recovery, dict) or not recovery.get("interrupt_id"):
+        return None
+    interrupt_id = str(recovery["interrupt_id"])
+    if interrupt_id in session.state.handled_interrupt_ids:
+        return None
+    idempotency_key = f"smoke-recovery-{interrupt_id}"
+    response = await until(
+        "POST",
+        f"/api/tasks/{task_id}/report/recovery",
+        {
+            "interrupt_id": interrupt_id,
+            "idempotency_key": idempotency_key,
+            "expected_plan_version": int(recovery.get("expected_plan_version") or 1),
+            "expected_manifest_fingerprint": str(recovery.get("expected_manifest_fingerprint") or ""),
+            "action": "approve_retry",
+            "approved_budget": {
+                "max_logical_calls": int(authorization.logical_budget),
+                "max_transport_attempts": int(authorization.transport_budget),
+                "max_wall_seconds": int(authorization.time_budget.total_seconds()),
+            },
+            "acknowledge_possible_duplicate_charge": False,
+        },
     )
-    verdict = evaluate_report_success(observation)
-    review_passed = verdict.review_export_passed if authorization.export else False
-    _remember(session, generation=verdict.generation_passed, review=review_passed)
-    halt = stopped()
-    if halt is not None:
-        return halt
-    code = 0 if verdict.generation_passed else 3
-    return SmokeDriverResult(exit_code=code, api_calls=counted.api_calls, session=session)
+    if response is None:
+        return finish(3, generation=False, review=False)
+    status = _response_status(response)
+    if status == 422:
+        return finish(3, generation=False, review=False)
+    if status != 200:
+        return None
+    body = _response_body(response)
+    context = body.get("execution_context") if isinstance(body, dict) else None
+    session.record_recovery(interrupt_id)
+    if not isinstance(context, dict):
+        return None
+    await until(
+        "POST",
+        f"/api/tasks/{task_id}/execute",
+        {
+            "idempotency_key": str(context.get("idempotency_key") or idempotency_key),
+            "interrupt_id": str(context.get("interrupt_id") or interrupt_id),
+            "expected_plan_version": context.get("expected_plan_version"),
+            "expected_input_fingerprint": context.get("expected_input_fingerprint"),
+        },
+    )
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
