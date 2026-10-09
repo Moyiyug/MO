@@ -93,6 +93,7 @@ JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角
 - `REPORT_READER_CONTRACT_MODE` 默认 `legacy`，只影响新的报告 operation。`shadow` 编译 V2 预检且不额外调用模型；`v2` 才按新的支持契约生成。进行中的 operation 仍按已保存的 manifest 恢复。
 - `DEFAULT_ALLOW_*` 当前只有 Settings 声明，未接入任务创建默认值；实际使用请求中的 `permissions`、后端 `TaskPermissions` 和前端 `DEFAULT_PERMISSIONS`。
 - `WEB_SEARCH_RETRIEVER` 当前未被 adapter 消费；上游直接读取的 `RETRIEVER` 与 `TAVILY_API_KEY` 按需配置。
+- `WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false。本机代理把公网域名解析到 `198.18.0.0/15` 等保留段时，网页研究会跳过页面并只记警告，不阻断执行。仅在可信网络设为 true；开启后会关闭 gpt-researcher 对私有地址的 SSRF 防护。
 - 改 `RUNTIME_DIR` 不会自动重定位数据库、checkpoint 和索引；隔离环境须一起修改各个路径。`./` 路径由 `get_settings()` 相对仓库根解析。
 
 ## 3. 启动与首次使用

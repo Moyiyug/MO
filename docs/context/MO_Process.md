@@ -861,3 +861,9 @@ apps/web/src/
 - 产品决定：轻量方案 A。Demo 种子不再把任务直接写成 `DONE` 同时只留 draft 快照。固定中文大纲和八章草稿不调用模型；`generate_for_workflow` 之后生成 `reader_ready` 快照，确定性质量门通过，再调用现有 `confirm_report`。最终任务为 `DONE`，最新快照为 `confirmed` 且 `reader_ready`。已经完成的种子再次执行不会追加版本。`confirm=False` 停在 `REVIEW_REQUIRED`，路由参数未改。没有改确认逻辑、质量门、渲染器、状态机或仓储。
 - 测试：`test_demo_fixtures.py` 6 passed。全量 `pytest -m "not live_model"` 为 2054 passed、3 deselected、0 failed（1681.94s）。前端 `npm run test:unit` 为 75 files / 505 passed。未运行 `live_model`，未调用付费模型。
 - 偏离：`test_demo_seed_endpoint_idempotent` 的版本数断言从 `== 1` 改为 `>= 2`。种子现在先有 workflow draft，再追加一份已确认的阅读版，所以一次成功种子不可能仍是 1 个版本。该测试仍要求连续两次种子后的数量稳定；新增测试断言第二次不增加版本。没有删除断言，也没有 skip。
+
+## 2026-10-10 P0-10 研究网络预检与私有地址开关
+
+- 任务 P0-10（ARCH-014）。新增 `WEB_RESEARCH_ALLOW_PRIVATE_URLS`，默认 false。为 true 时只在 gpt-researcher 调用期间写入 `ALLOW_PRIVATE_URLS=true`，结束后恢复；为 false 时不改写该变量。任务允许网页搜索时，执行前解析 `example.com`；若落到 `198.18.0.0/15` 或其他私有/保留地址，记录 `RESEARCH_DNS_RESERVED_RANGE`，不加入 `preflight_errors`，不阻断执行。`.env.example`、README 和 `MO_Backend.md` 写明 SSRF 风险。没有改 `_swap_env`、锁，也没有把开关默认打开。
+- 测试：`test_preflight_service.py` 与 `test_gpt_researcher_adapter.py` 通过。全量 `pytest -m "not live_model"` 为 2060 passed、3 deselected、0 failed（1677.48s）。未运行 `live_model`。
+- 偏离：`MO_Backend.md` 补了一句配置说明。任务文件点名的是 `.env.example` 和 README；按配置变更同步规则补了这一句。

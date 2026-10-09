@@ -935,3 +935,61 @@ async def test_dashscope_imported_during_research_clears_api_key(monkeypatch) ->
         sys.modules.pop("dashscope", None)
         if saved is not None:
             sys.modules["dashscope"] = saved
+
+
+def _private_url_settings(enabled: bool):
+    return types.SimpleNamespace(web_research_allow_private_urls=enabled)
+
+
+async def _research_while_recording_private_urls(monkeypatch, seen: dict) -> None:
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            del query, report_type
+
+        async def conduct_research(self):
+            seen["during"] = os.environ.get("ALLOW_PRIVATE_URLS")
+            return "context"
+
+        async def write_report(self):
+            return "web report"
+
+        def get_source_urls(self):
+            return ["https://example.com/ref"]
+
+        def get_research_context(self):
+            return "context"
+
+    _install_fake_researcher(monkeypatch, captured={})
+    fake_mod = sys.modules["gpt_researcher"]
+    fake_mod.GPTResearcher = _Researcher
+    adapter = GPTResearcherAdapter(
+        model_gateway=_RoleGateway(
+            fast=_RoleProfile("deepseek", "deepseek-flash"),
+            thinking=_RoleProfile("deepseek", "deepseek-v4-pro"),
+        )
+    )
+    await adapter.research("compare rag frameworks")
+
+
+@pytest.mark.asyncio
+async def test_private_urls_flag_is_set_only_during_research(monkeypatch) -> None:
+    monkeypatch.delenv("ALLOW_PRIVATE_URLS", raising=False)
+    monkeypatch.setattr(
+        "mo_api.config.get_settings", lambda: _private_url_settings(True)
+    )
+    seen: dict = {}
+    await _research_while_recording_private_urls(monkeypatch, seen)
+    assert seen["during"] == "true"
+    assert os.environ.get("ALLOW_PRIVATE_URLS") is None
+
+
+@pytest.mark.asyncio
+async def test_private_urls_flag_is_not_written_when_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("ALLOW_PRIVATE_URLS", "keep-me")
+    monkeypatch.setattr(
+        "mo_api.config.get_settings", lambda: _private_url_settings(False)
+    )
+    seen: dict = {}
+    await _research_while_recording_private_urls(monkeypatch, seen)
+    assert seen["during"] == "keep-me"
+    assert os.environ.get("ALLOW_PRIVATE_URLS") == "keep-me"

@@ -76,7 +76,7 @@ apps/api/mo_api/
 - 历史预留权限字段：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`（当前无业务消费者；创建任务使用 `TaskPermissions` / 请求 payload，前端另有 `DEFAULT_PERMISSIONS`）
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
 
-配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 尚未被 adapter 消费，上游可读取 `RETRIEVER`。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
+配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 尚未被 adapter 消费，上游可读取 `RETRIEVER`。`WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false；为 true 时只在研究调用期间设置 `ALLOW_PRIVATE_URLS`，并关闭 gpt-researcher 的私有地址防护，仅用于可信网络。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
 
 模型调用边界（F-012）：
 

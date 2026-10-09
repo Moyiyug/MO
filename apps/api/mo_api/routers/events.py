@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -132,6 +135,16 @@ async def execute_task(
     git_error = await preflight.check_git_available()
     if git_error:
         preflight_errors.append(git_error)
+
+    task_row = TaskRepository(session).get(task_id)
+    if task_row is not None and task_row.permissions.allow_web_search:
+        network_code = await preflight.check_research_network()
+        if network_code:
+            logger.warning(
+                "preflight %s: public DNS resolves to a reserved range; "
+                "web research will skip pages unless WEB_RESEARCH_ALLOW_PRIVATE_URLS=true",
+                network_code,
+            )
 
     if preflight_errors:
         raise HTTPException(

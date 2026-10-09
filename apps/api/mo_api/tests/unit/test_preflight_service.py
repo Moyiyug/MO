@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import types
 from pathlib import Path
 
 import pytest
@@ -182,3 +183,48 @@ class TestCheckGitAvailable:
         result = await svc.check_git_available()
         assert result is not None
         assert "git 不可用" in result
+
+
+def _addrinfo(ip: str):
+    def _fake(*_args, **_kwargs):
+        return [(None, None, None, None, (ip, 443))]
+
+    return _fake
+
+
+@pytest.mark.asyncio
+async def test_research_network_flags_reserved_range(monkeypatch) -> None:
+    monkeypatch.setattr("socket.getaddrinfo", _addrinfo("198.18.0.1"))
+    result = await PreflightService(gateway=None, store=None).check_research_network()
+    assert result == "RESEARCH_DNS_RESERVED_RANGE"
+
+
+@pytest.mark.asyncio
+async def test_research_network_public_address_is_clear(monkeypatch) -> None:
+    monkeypatch.setattr("socket.getaddrinfo", _addrinfo("93.184.215.14"))
+    result = await PreflightService(gateway=None, store=None).check_research_network()
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_research_network_oserror_is_clear(monkeypatch) -> None:
+    def _boom(*_args, **_kwargs):
+        raise OSError("dns unavailable")
+
+    monkeypatch.setattr("socket.getaddrinfo", _boom)
+    result = await PreflightService(gateway=None, store=None).check_research_network()
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_research_network_skips_dns_when_private_urls_allowed(monkeypatch) -> None:
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("getaddrinfo should not run")
+
+    monkeypatch.setattr("socket.getaddrinfo", _boom)
+    monkeypatch.setattr(
+        "mo_api.config.get_settings",
+        lambda: types.SimpleNamespace(web_research_allow_private_urls=True),
+    )
+    result = await PreflightService(gateway=None, store=None).check_research_network()
+    assert result is None

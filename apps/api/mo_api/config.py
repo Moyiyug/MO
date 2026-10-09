@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # paper-qa 是否联网查询论文元数据（Semantic Scholar/Crossref）。默认关闭，避免 429 限流。
     paperqa_use_doc_details: bool = False
     web_search_retriever: str = ""
+    # 仅在本机代理把公网域名解析到保留段（如 198.18.0.0/15）时开启。
+    # 开启后 gpt-researcher 不再拒绝私有/保留地址，存在 SSRF 风险，只在可信网络使用。
+    web_research_allow_private_urls: bool = False
     runtime_dir: str = "./runtime"
 
     # RepoDiscovery（F-015：GitHub Search API 自动发现热门相关仓库）

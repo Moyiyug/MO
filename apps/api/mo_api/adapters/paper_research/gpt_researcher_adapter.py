@@ -438,6 +438,11 @@ class GPTResearcherAdapter(WebResearchAdapter):
         fast_llm, thinking_llm = self._role_llm_env()
         supported = _supported_embedding_providers()
         embedding_updates = _embedding_env_updates(self._embedding_profile(), supported)
+        from ...config import get_settings
+
+        extra_env: dict[str, str] = {}
+        if getattr(get_settings(), "web_research_allow_private_urls", False):
+            extra_env["ALLOW_PRIVATE_URLS"] = "true"
         async with _env_swap_lock():
             previous_env = _swap_env(
                 {
@@ -445,6 +450,7 @@ class GPTResearcherAdapter(WebResearchAdapter):
                     "SMART_LLM": thinking_llm,
                     "STRATEGIC_LLM": thinking_llm,
                     **embedding_updates,
+                    **extra_env,
                 }
             )
             dashscope_api_key = _remember_dashscope_api_key()

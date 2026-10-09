@@ -6,9 +6,13 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import shutil
 import subprocess
+
+_PROBE_HOST = "example.com"
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 
 logger = logging.getLogger("mo_api.preflight")
 
@@ -92,3 +96,30 @@ class PreflightService:
             return "未找到 git。请安装 Git（https://git-scm.com/）并确保其在 PATH 中。"
         except Exception as exc:
             return f"无法检查 git 可用性：{type(exc).__name__}: {exc}"
+
+    async def check_research_network(self) -> str | None:
+        """Return a safe code when public DNS resolves to reserved space. Never blocks."""
+        import asyncio
+        import socket
+
+        from ..config import get_settings
+
+        if getattr(get_settings(), "web_research_allow_private_urls", False):
+            return None
+        try:
+            infos = await asyncio.wait_for(
+                asyncio.to_thread(
+                    socket.getaddrinfo,
+                    _PROBE_HOST,
+                    443,
+                    type=socket.SOCK_STREAM,
+                ),
+                timeout=5,
+            )
+        except (OSError, asyncio.TimeoutError):
+            return None
+        for info in infos:
+            address = ipaddress.ip_address(info[4][0])
+            if address in _FAKE_IP_NET or address.is_private or address.is_reserved:
+                return "RESEARCH_DNS_RESERVED_RANGE"
+        return None
