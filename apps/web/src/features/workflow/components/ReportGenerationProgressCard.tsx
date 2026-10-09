@@ -97,8 +97,8 @@ export function ReportGenerationProgressCard({
           requiredInput={progress.required_input}
           affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
           idempotencyKey={`recovery-${recovery.interrupt_id}`}
-          onDecide={(action) => {
-            void decideReportRecovery(progress.task_id, recovery, action)
+          onDecide={(action, _key, ack) => {
+            void decideReportRecovery(progress.task_id, recovery, action, ack)
           }}
         />
       ) : null}

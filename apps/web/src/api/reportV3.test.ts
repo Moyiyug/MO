@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { artifactKeys } from './artifacts'
 import { reportKeys } from './report'
 import {
+  approveReportRecovery,
   confirmReportSnapshot,
+  decideReportRecovery,
   fetchReportProgress,
   fetchReportEvidenceIndex,
   fetchReportQuality,
@@ -20,7 +22,7 @@ import {
   useReportVersions,
 } from './reportV3'
 import { taskKeys } from './tasks'
-import type { ReportSnapshot } from '@/types'
+import type { ReportRecoveryAction, ReportSnapshot } from '@/types'
 
 const taskId = 'task /?#'
 
@@ -240,5 +242,90 @@ describe('Report V3 mutation cache scope', () => {
     expect(queryClient.getQueryState(reportV3Keys.version(taskId, 4))?.isInvalidated).toBe(true)
     expect(queryClient.getQueryState(reportV3Keys.quality(taskId))?.isInvalidated).toBe(true)
     expect(queryClient.getQueryState(artifactKeys.index(taskId))?.isInvalidated).toBe(false)
+  })
+})
+
+describe('report recovery duplicate-charge acknowledgement', () => {
+  const recovery = {
+    interrupt_id: 'interrupt-1',
+    expected_plan_version: 3,
+    expected_manifest_fingerprint: 'sha256:frozen',
+    requires_unknown_charge_ack: false,
+  }
+
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  async function postedAcknowledge(
+    action: ReportRecoveryAction,
+    requiresUnknownChargeAck: boolean,
+    chargeAcknowledged = false,
+  ): Promise<boolean> {
+    mockJson({ task_status: 'RUNNING', requires_explicit_execute: true })
+    await decideReportRecovery(
+      taskId,
+      { ...recovery, requires_unknown_charge_ack: requiresUnknownChargeAck },
+      action,
+      chargeAcknowledged,
+    )
+    const init = vi.mocked(fetch).mock.calls.at(-1)?.[1]
+    const body = JSON.parse(String(init && 'body' in init ? init.body : '')) as {
+      acknowledge_possible_duplicate_charge: boolean
+      idempotency_key: string
+      approved_budget?: { max_logical_calls: number; max_transport_attempts: number; max_wall_seconds: number }
+    }
+    expect(body.idempotency_key).toBe('recovery-interrupt-1')
+    if (action === 'approve_retry' || action === 'choose_bounded_report') {
+      expect(body.approved_budget).toEqual({
+        max_logical_calls: 2,
+        max_transport_attempts: 2,
+        max_wall_seconds: 240,
+      })
+    }
+    return body.acknowledge_possible_duplicate_charge
+  }
+
+  it('sends false when the backend does not require a charge acknowledgement', async () => {
+    expect(await postedAcknowledge('approve_retry', false, true)).toBe(false)
+  })
+
+  it('sends false when a charge acknowledgement is required but the user has not checked it', async () => {
+    expect(await postedAcknowledge('approve_retry', true, false)).toBe(false)
+    expect(await postedAcknowledge('choose_bounded_report', true, false)).toBe(false)
+  })
+
+  it('sends true only when the backend requires acknowledgement and the user checked it', async () => {
+    expect(await postedAcknowledge('approve_retry', true, true)).toBe(true)
+    expect(await postedAcknowledge('choose_bounded_report', true, true)).toBe(true)
+  })
+
+  it('never acknowledges a duplicate charge for replan or reject', async () => {
+    expect(await postedAcknowledge('request_replan', true, true)).toBe(false)
+    expect(await postedAcknowledge('reject', true, true)).toBe(false)
+  })
+
+  it('approveReportRecovery follows the same acknowledgement rule', async () => {
+    mockJson({ task_status: 'RUNNING', requires_explicit_execute: true })
+    await approveReportRecovery(taskId, { ...recovery, requires_unknown_charge_ack: true }, false)
+    const unchecked = JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body)) as {
+      acknowledge_possible_duplicate_charge: boolean
+    }
+    expect(unchecked.acknowledge_possible_duplicate_charge).toBe(false)
+
+    mockJson({ task_status: 'RUNNING', requires_explicit_execute: true })
+    await approveReportRecovery(taskId, { ...recovery, requires_unknown_charge_ack: true }, true)
+    const checked = JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body)) as {
+      acknowledge_possible_duplicate_charge: boolean
+      approved_budget: { max_logical_calls: number; max_transport_attempts: number; max_wall_seconds: number }
+    }
+    expect(checked.acknowledge_possible_duplicate_charge).toBe(true)
+    expect(checked.approved_budget).toEqual({
+      max_logical_calls: 2,
+      max_transport_attempts: 2,
+      max_wall_seconds: 240,
+    })
   })
 })

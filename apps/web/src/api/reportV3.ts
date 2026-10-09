@@ -98,14 +98,11 @@ export function decideReportRecovery(
   taskId: string,
   recovery: NonNullable<ReportGenerationProgress['recovery']>,
   action: ReportRecoveryAction,
+  chargeAcknowledged = false,
 ): Promise<{ task_status: string; requires_explicit_execute: boolean }> {
   const paid = action === 'approve_retry' || action === 'choose_bounded_report'
   const acknowledgePossibleDuplicateCharge =
-    action === 'approve_retry'
-      ? true
-      : action === 'choose_bounded_report'
-        ? recovery.requires_unknown_charge_ack === true
-        : false
+    paid && recovery.requires_unknown_charge_ack === true && chargeAcknowledged === true
   return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recovery`, {
     method: 'POST',
     body: JSON.stringify({
@@ -131,6 +128,7 @@ export function decideReportRecovery(
 export function approveReportRecovery(
   taskId: string,
   recovery: NonNullable<ReportGenerationProgress['recovery']>,
+  chargeAcknowledged = false,
 ): Promise<{ task_status: string; requires_explicit_execute: boolean }> {
   return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recovery`, {
     method: 'POST',
@@ -145,7 +143,8 @@ export function approveReportRecovery(
         max_transport_attempts: 2,
         max_wall_seconds: 240,
       },
-      acknowledge_possible_duplicate_charge: true,
+      acknowledge_possible_duplicate_charge:
+        recovery.requires_unknown_charge_ack === true && chargeAcknowledged === true,
     }),
   })
 }

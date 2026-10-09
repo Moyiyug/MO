@@ -192,6 +192,9 @@ describe('ReportGenerationProgressCard', () => {
           }}
         />,
       )
+      if (requiresUnknownChargeAck) {
+        await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
+      }
       await user.click(screen.getByRole('button', { name: '改为有限报告' }))
     }
 

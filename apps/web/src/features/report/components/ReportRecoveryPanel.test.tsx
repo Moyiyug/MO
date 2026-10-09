@@ -33,6 +33,7 @@ describe('ReportRecoveryPanel', () => {
       />,
     )
 
+    await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
     const approve = screen.getByRole('button', { name: '批准本次重试' })
     await user.click(approve)
     await user.click(approve)
@@ -96,7 +97,7 @@ describe('ReportRecoveryPanel', () => {
     expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '改为有限报告' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '回到研究计划' }))
-    expect(decide).toHaveBeenCalledWith('request_replan', 'recovery-server')
+    expect(decide).toHaveBeenCalledWith('request_replan', 'recovery-server', false)
     expect(approve).not.toHaveBeenCalled()
 
     rerender(
@@ -111,5 +112,28 @@ describe('ReportRecoveryPanel', () => {
 
     rerender(<ReportRecoveryPanel onDecide={decide} allowedActions={[]} />)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('requires a personal charge acknowledgement before paid recovery actions', async () => {
+    const user = userEvent.setup()
+    const decide = vi.fn()
+    render(
+      <ReportRecoveryPanel
+        onDecide={decide}
+        unknownCharge
+        idempotencyKey="recovery-charge"
+      />,
+    )
+
+    expect(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '改为有限报告' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
+
+    await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '批准本次重试' }))
+    expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-charge', true)
   })
 })

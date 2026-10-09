@@ -817,3 +817,9 @@ apps/web/src/
 | 2026-06-11 | M9 全量修复：PaperQA URL 支持、reproducibility LLM 单维兜底、docs_paths 接入、web relationship_clear 修正、_parse_classification 5 种完整、_card_signals None 兜底、env 隔离、gpt-researcher 脱敏 |
 | 2026-06-11 | M10 历史 + Demo + 沙箱：clone_task/rerun、HistoryPage、DemoMode fixtures+seed、SandboxRunner guard+subprocess、sandbox_runner 节点 6 节点链 |
 | 2026-06-11 | M10 全量修复：沙箱正则缩小、reproducibility 标签更新、clone_task 权限重置、MOState sandbox_completed、repo_slug 复用、Demo fixtures 补全维度 |
+
+## 2026-10-09 P0-01 前端不再自动确认可能重复扣费
+
+- 任务 P0-01（ARCH-003，PRD R-004）。`decideReportRecovery` 与 `approveReportRecovery` 增加 `chargeAcknowledged`。只有动作为 `approve_retry` 或 `choose_bounded_report`、后端 `requires_unknown_charge_ack` 为真、且用户亲手勾选时，请求才发送 `acknowledge_possible_duplicate_charge: true`。`request_replan` 与 `reject` 始终为 false。恢复面板在未知费用时显示勾选框；未勾选时“批准本次重试”和“改为有限报告”保持禁用。预算仍是 2/2/240，幂等键生成方式未改。后端无改动。
+- 测试：`apps/web` 的 `npm run test:unit` 为 75 files / 505 passed；`test:contracts` 55 passed；lint 通过；build 通过。后端 `apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider` 为 2035 passed、3 deselected、0 failed（1757.96s）。未运行 `live_model`。
+- 偏离：既有恢复面板测试在未知费用场景先勾选确认框，原有“同一幂等键、不调用执行”的断言保留；`onDecide` 期望增加第三个参数 `false`，因为回调签名新增了确认状态。进度卡“后端要求确认”用例先勾选再点击，请求体仍断言为 true。首次全量回归失败 1 项 `test_production_manifest_binds_hash_scenario_and_cvnets_url`：本机 `core.autocrlf=true` 把夹具写成 CRLF，字节哈希与 git 中的 LF 不一致。工作区夹具已还原为与 HEAD blob 相同的 LF 字节，无内容差异、未纳入提交。重跑全量后通过。

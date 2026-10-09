@@ -1,10 +1,16 @@
+import { useState } from 'react'
+
 import { recoveryOffersRetry } from '@/api/reportV3'
 
 export type RecoveryAction = 'approve_retry' | 'choose_bounded_report' | 'request_replan' | 'reject'
 
 interface ReportRecoveryPanelProps {
   onApprove?: (idempotencyKey: string) => void | Promise<void>
-  onDecide?: (action: RecoveryAction, idempotencyKey: string) => void | Promise<void>
+  onDecide?: (
+    action: RecoveryAction,
+    idempotencyKey: string,
+    chargeAcknowledged: boolean,
+  ) => void | Promise<void>
   allowedActions?: RecoveryAction[]
   savedPhase?: string
   gapSummary?: string
@@ -36,12 +42,13 @@ export function ReportRecoveryPanel({
   nextAction = null,
   requiredInput = null,
 }: ReportRecoveryPanelProps) {
+  const [chargeAck, setChargeAck] = useState(false)
   const actions = allowedActions
     ? ACTIONS.filter((item) => allowedActions.includes(item.action))
     : ACTIONS.filter((item) => item.action !== 'approve_retry' || recoveryOffersRetry(failureCode))
   const decide = (action: RecoveryAction) => {
     if (onDecide) {
-      void onDecide(action, idempotencyKey)
+      void onDecide(action, idempotencyKey, chargeAck)
       return
     }
     if (action === 'approve_retry') void onApprove?.(idempotencyKey)
@@ -58,20 +65,37 @@ export function ReportRecoveryPanel({
           上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。
         </p>
       )}
+      {unknownCharge && (
+        <label className="mt-2 flex items-center gap-2 text-sm text-amber-950">
+          <input
+            type="checkbox"
+            checked={chargeAck}
+            onChange={(event) => setChargeAck(event.target.checked)}
+            aria-label="我已知晓可能产生重复费用"
+          />
+          我已知晓可能产生重复费用
+        </label>
+      )}
       {affectedSections.length > 0 && (
         <p className="mt-2 text-sm text-amber-900">影响章节：{affectedSections.join('、')}</p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        {actions.map((item) => (
-          <button
-            key={item.action}
-            type="button"
-            className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
-            onClick={() => decide(item.action)}
-          >
-            {item.label}
-          </button>
-        ))}
+        {actions.map((item) => {
+          const needsAck =
+            unknownCharge &&
+            (item.action === 'approve_retry' || item.action === 'choose_bounded_report')
+          return (
+            <button
+              key={item.action}
+              type="button"
+              className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
+              disabled={needsAck && !chargeAck}
+              onClick={() => decide(item.action)}
+            >
+              {item.label}
+            </button>
+          )
+        })}
       </div>
     </section>
   )
