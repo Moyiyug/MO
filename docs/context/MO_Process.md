@@ -830,3 +830,9 @@ apps/web/src/
 - 同步 `.env.example`、README 配置表，以及 `docs/context/MO_Backend.md` 的配置清单（任务文件未点名该文档，按配置变更同步规则补了一句）。
 - 测试：`test_paperqa_adapter.py`、`test_paper_research_node.py`、`test_paperqa_real.py` 通过。全量 `pytest -m "not live_model"` 为 2037 passed、3 deselected、0 failed（1730.83s）。未运行 `live_model`，未运行 `scripts/verify_paperqa_e2e.py`。
 - 偏离：`test_nonexistent_file_graceful_degradation` 原先断言全部失败时返回空答案。本任务要求该路径改为抛诊断码，因此把期望改成 `PAPERQA_ALL_DOCUMENTS_FAILED:`，并断言消息不含绝对路径。没有删除测试，也没有改成 skip。
+
+## 2026-10-10 P0-05 任务详情返回脱敏的 blocking
+
+- 任务 P0-05。`GET /api/tasks/{task_id}` 增加只读字段 `blocking`。开放中的 `step_approval`、`replan`、`report_recovery` 中断，以及 `FAILED` 任务，返回 kind、脱敏后的 reason、node、since、required_action；存在执行边界时 `report_recovery` 带 `reason_code`。正常执行且没有开放中断时 `blocking` 为 null。失败事件里的绝对路径和 `api_key` 经 `sanitize_generation_error_summary` 去掉。没有新增数据库列，没有改状态流转，没有改 `public_execution_context`，没有改列表查询。前端只在 `TaskResponse` 上增加可选类型，没有渲染。
+- 测试：`test_task_blocking.py`、`test_tasks_api.py`、`test_plan_flow.py` 共 30 passed。全量 `pytest -m "not live_model"` 为 2043 passed、3 deselected、0 failed（1738.34s）。前端 `test:contracts` 55 passed、`test:unit` 75 files / 505 passed、lint 通过、build 通过。未运行 `live_model`。
+- 偏离：列表接口与详情共用 `TaskResponse`，因此列表 JSON 也会带 `blocking: null`。列表处理函数未改，也没有为列表做额外查询。

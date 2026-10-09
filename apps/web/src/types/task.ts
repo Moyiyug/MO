@@ -19,6 +19,15 @@ export interface TaskCreateRequest {
   permissions?: TaskPermissions
 }
 
+export interface TaskBlocking {
+  kind: 'step_approval' | 'replan' | 'report_recovery' | 'failure'
+  reason_code?: string | null
+  reason?: string | null
+  node?: string | null
+  since?: string | null
+  required_action?: string | null
+}
+
 export interface TaskResponse {
   task_id: string
   goal: string
@@ -30,6 +39,7 @@ export interface TaskResponse {
   permissions: TaskPermissions
   created_at: string
   updated_at: string
+  blocking?: TaskBlocking | null
 }
 
 export interface TaskCreateResponse {

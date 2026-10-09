@@ -81,11 +81,16 @@ def get_task(
             detail="task not found",
         ) from exc
     from ..services.execution_start_intent import public_execution_context
+    from ..services.task_blocking import public_task_blocking
 
+    update: dict[str, object] = {}
     context = public_execution_context(session, task_id)
-    if context is None:
-        return task
-    return task.model_copy(update={"execution_context": context})
+    if context is not None:
+        update["execution_context"] = context
+    blocking = public_task_blocking(session, task_id, task.status)
+    if blocking is not None:
+        update["blocking"] = blocking
+    return task.model_copy(update=update) if update else task
 
 
 @router.post(

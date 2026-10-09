@@ -7,6 +7,7 @@ M1 最小范围：权限、创建请求、响应。校验委托 models/validator
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -48,6 +49,17 @@ class TaskCreateRequest(BaseModel):
             raise ValueError(str(exc)) from exc
 
 
+class TaskBlocking(BaseModel):
+    """Why the task is paused or failed. Safe for public display."""
+
+    kind: Literal["step_approval", "replan", "report_recovery", "failure"]
+    reason_code: str | None = None
+    reason: str | None = None
+    node: str | None = None
+    since: datetime | None = None
+    required_action: str | None = None
+
+
 class TaskResponse(BaseModel):
     """任务详情响应（PRD §5）。"""
 
@@ -62,6 +74,7 @@ class TaskResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     execution_context: dict | None = None
+    blocking: TaskBlocking | None = None
 
 
 class TaskCreateResponse(BaseModel):
