@@ -182,6 +182,74 @@ async def test_not_found_calls_run_ingest_once(monkeypatch) -> None:
     assert "exist" not in str(caught.value).lower()
 
 
+async def test_not_found_recheck_reachable_retries_as_transient(
+    monkeypatch, caplog
+) -> None:
+    async def handler(repo_url, patterns):
+        raise RuntimeError("404 repository does not exist")
+
+    calls = _install_fake_run_ingest(monkeypatch, handler)
+
+    async def _exists(repo_url):
+        del repo_url
+        return True
+
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.gitingest_adapter._ls_remote_exists",
+        _exists,
+    )
+    caplog.set_level(logging.WARNING)
+    with pytest.raises(RepoIngestError) as caught:
+        await GitingestAdapter().ingest(_URL, deadline=time.monotonic() + 60)
+    assert len(calls) == 2
+    # Second failure is attempts == 2, so it is not rechecked and stays NOT_FOUND.
+    _assert_failure(caught.value, "INGEST_NOT_FOUND", 2)
+    assert _URL not in caplog.text
+    assert "repository does not exist" not in caplog.text
+
+
+async def test_not_found_recheck_missing_keeps_not_found(monkeypatch) -> None:
+    async def handler(repo_url, patterns):
+        raise RuntimeError("404 repository does not exist")
+
+    calls = _install_fake_run_ingest(monkeypatch, handler)
+
+    async def _exists(repo_url):
+        del repo_url
+        return False
+
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.gitingest_adapter._ls_remote_exists",
+        _exists,
+    )
+    with pytest.raises(RepoIngestError) as caught:
+        await GitingestAdapter().ingest(_URL, deadline=time.monotonic() + 60)
+    assert len(calls) == 1
+    _assert_failure(caught.value, "INGEST_NOT_FOUND", 1)
+
+
+async def test_not_found_recheck_reachable_after_deadline_is_transient(
+    monkeypatch,
+) -> None:
+    async def handler(repo_url, patterns):
+        raise RuntimeError("404 repository does not exist")
+
+    calls = _install_fake_run_ingest(monkeypatch, handler)
+
+    async def _exists(repo_url):
+        del repo_url
+        return True
+
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.gitingest_adapter._ls_remote_exists",
+        _exists,
+    )
+    with pytest.raises(RepoIngestError) as caught:
+        await GitingestAdapter().ingest(_URL, deadline=time.monotonic() - 1)
+    assert len(calls) == 1
+    _assert_failure(caught.value, "INGEST_TRANSIENT", 1)
+
+
 def _node_settings(tmp_path):
     return SimpleNamespace(
         chroma_index_dir=str(tmp_path / "chroma"),

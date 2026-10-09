@@ -297,6 +297,39 @@ def _classify_ingest_failure(message: str) -> str:
     return "INGEST_RESULT_UNKNOWN"
 
 
+_LS_REMOTE_TIMEOUT_SECONDS = 15
+
+
+async def _ls_remote_exists(repo_url: str) -> bool | None:
+    """Return True if the remote answers, False if git says it is missing, None if unknown.
+
+    Never passes a token: only public repositories can be confirmed.
+    Never logs stderr: only the boolean result is used.
+    """
+    import asyncio
+    import subprocess
+
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_ASKPASS"] = ""
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            ["git", "ls-remote", "--heads", "--", repo_url],
+            capture_output=True,
+            timeout=_LS_REMOTE_TIMEOUT_SECONDS,
+            env=env,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode == 0:
+        return True
+    stderr = result.stderr.decode(errors="replace").lower()
+    if "repository not found" in stderr or "not found" in stderr:
+        return False
+    return None
+
+
 def _owner_repo(repo_url: str) -> tuple[str, str] | None:
     parsed = urlparse(repo_url)
     if parsed.netloc.lower() != "github.com":
@@ -550,6 +583,12 @@ class GitingestAdapter(RepoIngestAdapter):
     ) -> tuple[str, str, str | dict[str, str]] | RepoDigest:
         # 分类只用上游句子。公开异常和日志只有安全代码。
         code = _classify_ingest_failure(_format_ingest_error(exc, token))
+        if code == "INGEST_NOT_FOUND" and attempts == 1:
+            if await _ls_remote_exists(repo_url) is True:
+                logger.warning(
+                    "repo ingest not-found recheck: remote reachable; treating as transient"
+                )
+                code = "INGEST_TRANSIENT"
         if code == "INGEST_CHECKOUT_INCOMPATIBLE":
             fallback = await _raw_github_fallback_digest(
                 repo_url,

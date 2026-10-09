@@ -849,3 +849,9 @@ apps/web/src/
 - 任务 P0-04（ARCH-010）。`DashScopeEmbeddingModel` 默认名改为 `tongyi-embedding-vision-flash`，请求地址由 `base_url`（profile 的 `QWEN_BASE_URL`）决定，空则仍用 `https://dashscope.aliyuncs.com`。维度表保留带日期快照键。`qwen-embedding-vision-plus` 的 `model_name` 改为无日期别名，并注明可选、非默认。paper-qa 构造 embedding 时传入 `store.resolve_base_url(profile)`。`scripts/verify_paperqa_e2e.py` 改为 flash、768 维，并传入 `QWEN_BASE_URL`。没有改 `MODEL_ROLE_EMBEDDING`、flash profile、gpt-researcher 或仓库 Chroma。没有新增 text-embedding 端点。
 - 测试：`test_dashscope_embedding.py`、`test_paperqa_adapter.py`、`test_gpt_researcher_adapter.py` 通过。全量 `pytest -m "not live_model"` 为 2048 passed、3 deselected、0 failed（1787.72s）。未运行 `live_model`。未运行 `scripts/verify_paperqa_e2e.py`。待人工验证。
 - 偏离：第 4 节文档串样例含 `2026-03-06`，验收要求该字符串只留在维度表。文档串改为说明“带日期快照可显式指定”，没有重复日期。验证脚本里紧随构造参数的维度断言从 1152 改为 768，与 flash 一致。
+
+## 2026-10-10 P0-06 仓库不存在误判先用 git ls-remote 复核
+
+- 任务 P0-06（ARCH-007）。`INGEST_NOT_FOUND` 且是第一次失败时，用无 token 的 `git ls-remote`（15 秒）复核。远端可达则改按 `INGEST_TRANSIENT` 并沿用原来的一次重试；复核为不存在或未知则保持 `INGEST_NOT_FOUND`。第二次失败不再复核。日志只有固定句子，不写 URL、stderr 或 token。`tests/conftest.py` 的 autouse fixture 默认把复核函数换成返回 `None`，离线测试不会启动 git。
+- 测试：`test_repo_ingest_failure.py` 与 `test_repo_ingest_adapter.py` 通过。全量 `pytest -m "not live_model"` 为 2051 passed、3 deselected、0 failed（1684.89s）。未运行 `live_model`。
+- 偏离：无。样例里“可达后重试，第二次仍是 NOT_FOUND、attempts 为 2”与真实控制流一致，断言未改。原 `test_not_found_calls_run_ingest_once` 未改。

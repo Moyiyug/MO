@@ -538,3 +538,17 @@ def valid_task_payload() -> dict:
         ],
         "permissions": {"allow_repo_clone": True},
     }
+
+
+@pytest.fixture(autouse=True)
+def _offline_ls_remote(monkeypatch):
+    """Offline tests must not spawn git ls-remote."""
+
+    async def _unknown(repo_url: str):
+        del repo_url
+        return None
+
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.gitingest_adapter._ls_remote_exists",
+        _unknown,
+    )
