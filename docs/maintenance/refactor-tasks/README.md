@@ -22,11 +22,11 @@
 | [P0-01](P0-01-frontend-charge-ack.md) | 前端不再自动确认“可能重复扣费” | ARCH-003 | S | — |
 | [P0-02](P0-02-declare-error-responses.md) | 报告/恢复路由声明非 2xx 响应 | ARCH-003 | S | — |
 | [P0-03](P0-03-paperqa-explicit-failure.md) | PaperQA 全部失败时抛错、默认关闭元数据查询 | ARCH-009 | S | — |
-| [P0-04](P0-04-embedding-alias-and-endpoint.md) | embedding 改用不带日期别名，端点读 `QWEN_BASE_URL` | ARCH-010 | S | — |
+| [P0-04](P0-04-embedding-alias-and-endpoint.md) | embedding 默认改用免费额度内的 `tongyi-embedding-vision-flash`，端点读 `QWEN_BASE_URL` | ARCH-010 | S | — |
 | [P0-05](P0-05-task-blocking-projection.md) | 任务资源返回阻塞/失败原因 `blocking` | ARCH-005 | M | — |
 | [P0-06](P0-06-repo-not-found-recheck.md) | “仓库不存在”先用 `git ls-remote` 复核 | ARCH-007 | S | — |
-| [P0-07](P0-07-demo-status-consistency.md) | Demo 任务状态与快照一致 | ARCH-006 | S | — |
-| [P0-08](P0-08-untrack-runtime-files.md) | 运行时文件出库、收紧 `.gitignore` | ARCH-008 | S | 仓库所有者确认 |
+| [P0-07](P0-07-demo-status-consistency.md) | Demo 走通“阅读版报告 → 确认 → DONE”（轻量方案 A） | ARCH-006 | S | — |
+| [P0-08](P0-08-untrack-runtime-files.md) | 运行时文件出库、收紧 `.gitignore` | ARCH-008 | S | —（所有者已确认） |
 | [P0-09](P0-09-linux-ci.md) | Linux CI（后端离线 + 前端） | ARCH-012 | S | P0-08 |
 | [P0-10](P0-10-research-network-preflight.md) | 研究网络预检与 `ALLOW_PRIVATE_URLS` 文档 | ARCH-014 | S | — |
 | [P1-01](P1-01-settings-consumption-test.md) | 配置“声明即消费”检查测试 | ARCH-011 | S | — |
@@ -94,7 +94,7 @@ flowchart TD
     P001[P0-01 扣费确认]
     P002[P0-02 错误响应声明]
     P003[P0-03 PaperQA 显式失败]
-    P004[P0-04 embedding 别名]
+    P004[P0-04 embedding flash]
     P005[P0-05 阻塞原因]
     P006[P0-06 not found 复核]
     P007[P0-07 Demo 一致]
@@ -165,7 +165,7 @@ P0 内部除 P0-08 → P0-09 外互不依赖，可以任意顺序；推荐先做
 
 ## 5. 推荐执行顺序
 
-1. **P0**（可并行，约 1–2 周）：P0-01 → P0-03 → P0-05 → 其余；P0-08 获得仓库所有者确认后再做，然后 P0-09。
+1. **P0**（可并行，约 1–2 周）：P0-01 → P0-03 → P0-05 → 其余；P0-08（所有者已确认）之后做 P0-09。
 2. **P1 第一批（不依赖迁移）**：P1-01 → P1-02/P1-03；P1-04 → P1-05；P1-08、P1-09（尽早开始收集影子数据）；P1-12 → P1-13 → P1-14；P0-10 + P1-02 → P1-15。
 3. **P1 第二批（数据模型）**：P1-06 → P1-07；然后 P1-10 → P1-11（A 部分）。
 4. **P2**：P2-01 → P2-02 → P2-03 → P2-04；P2-05 的工具部分（生成文档、棘轮）可在 P2-01 后即做，报告模块拆分放到 P2-04 后。
@@ -189,7 +189,15 @@ P0 内部除 P0-08 → P0-09 外互不依赖，可以任意顺序；推荐先做
 | P2-03 | ORM `after_flush` + `after_flush_postexec` 同事务投影原型（提交生效、回滚一起回滚） |
 | P2-05 | 生成文档脚本输出、模块大小棘轮（当前 18 个文件超过 800 行） |
 
-需要人工决定后才能做的：P0-07（Demo 修正方向，产品）、P0-08（运行时文件出库，仓库所有者）、P1-08 的 `DEGRADABLE_CODES` 范围、P1-11 B 部分（带缺口发布，PRD R-003 签字）、P2-02 第 4 步（旧接口行为变更）、P2-04 C 阶段（停写/删表）、所有真实付费验证（P0-04、P1-14 首次运行、P1-15 联网验证）。
+已确认的决定（2026-10-09，项目负责人）：
+
+| 任务 | 决定 |
+|---|---|
+| P0-07 | 采用**轻量方案 A**：Demo 用固定文本生成 reader_ready 快照，通过确定性质量门，走 `confirm_report`，最终 `DONE` + confirmed 快照；不追求文字质量。已离线验证可行 |
+| P0-08 | 同意停止跟踪运行时文件。从 git 历史中清除（`git filter-repo` + 强制推送）**仍需另行明确批准**，见 P0-08 §10，本任务不做 |
+| P0-04 | 不用带日期的付费快照，默认改为 `tongyi-embedding-vision-flash`（768 维）。2026-10-09 实测：flash 返回 200，带日期快照返回 403 `AllocationQuota.FreeTierOnly`。“免费”指免费额度内（每模型 100 万 token、90 天）且开启了仅免费额度保护，不是永久免费 |
+
+仍需人工决定后才能做的：P1-08 的 `DEGRADABLE_CODES` 范围、P1-11 B 部分（带缺口发布，PRD R-003 签字）、P2-02 第 4 步（旧接口行为变更）、P2-04 C 阶段（停写/删表）、所有真实付费验证（P1-14 首次运行、P1-15 联网验证；P0-04 的真实脚本只在免费额度内运行，也需人确认）。
 
 ## 7. 所有任务共同遵守的约束
 

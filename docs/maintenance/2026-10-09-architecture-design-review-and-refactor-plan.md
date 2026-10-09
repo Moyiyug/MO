@@ -732,7 +732,7 @@ CI 检查：`git ls-files | grep -E '\.db(-wal|-shm)?$|^runtime/'` 必须为空�
 
 #### 分阶段步骤
 
-1. **P0（可本地做）**：默认 profile 与脚本改为不带日期的别名，维度显式写入；`dashscope_embedding.py` 端点读 `QWEN_BASE_URL`。
+1. **P0（可本地做）**：默认值与脚本改为免费额度内的 `tongyi-embedding-vision-flash`（768 维，2026-10-09 负责人决定，见任务 P0-04），维度显式写入；`dashscope_embedding.py` 端点读 `QWEN_BASE_URL`。
 2. 索引身份戳与校验。
 3. `EmbeddingService` 统一入口。
 
@@ -1146,7 +1146,7 @@ gantt
 |---|---|---|---|---|
 | 前端不再自动确认重复扣费 | `apps/web/src/api/reportV3.ts`、恢复对话框组件 | 0.5–1 天 | Vitest：未勾选时请求体不含 `true` | 最高性价比；直接对应 R-004 |
 | PaperQA 全部失败时抛错 + 默认关闭元数据查询 | `adapters/paper_research/paperqa_adapter.py` | 0.5 天 | 单元测试模拟 429 | 消除静默空答案 |
-| embedding 默认改为不带日期别名、端点读 `QWEN_BASE_URL` | `model_profiles.json`、`dashscope_embedding.py`、`scripts/verify_paperqa_e2e.py` | 0.5 天 | 现有 embedding 单测 + 一次真实小请求（几分钱） | |
+| embedding 默认改为免费额度内的 `tongyi-embedding-vision-flash`、端点读 `QWEN_BASE_URL` | `model_profiles.json`、`dashscope_embedding.py`、`scripts/verify_paperqa_e2e.py` | 0.5 天 | 现有 embedding 单测 + 一次免费额度内的真实小请求 | |
 | 失败原因写入任务资源 | `execution_service._fail_task`、`execution_start_intent.public_execution_context`、`models/task.py` | 1–2 天 | 集成测试断言 `blocking` | 新增可选字段，兼容 |
 | “not found” 二次复核（`git ls-remote`） | `adapters/repo_ingest/gitingest_adapter.py` | 1 天 | 子进程 fake + respx | |
 | Demo 一致性测试与种子修正 | `services/demo_service.py`、fixture | 1 天 | 新增不变量测试 | |
