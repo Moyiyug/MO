@@ -290,6 +290,7 @@ def mock_execute_dependencies(monkeypatch, request, tmp_path):
             "repo_ingest_max_bytes": 50_000_000,
             "repo_ingest_exclude_patterns": ".git,.env",
             "paper_index_dir": str(tmp_path / "paper_idx"),
+            "paperqa_use_doc_details": False,
             "web_search_retriever": "",
         },
     )()

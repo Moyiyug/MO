@@ -223,8 +223,8 @@ async def test_empty_doc_paths_returns_empty():
 
 @pytest.mark.asyncio
 async def test_nonexistent_file_graceful_degradation(monkeypatch, tmp_path):
-    """验证文件不存在时适配器优雅降级（不崩溃，continue 处理）。"""
-    from mo_api.adapters.paper_research import PaperQAAdapter
+    """全部文档都加不进去时抛出诊断码，且公开错误不含绝对路径。"""
+    from mo_api.adapters.paper_research import PaperQAAdapter, PaperResearchError
 
     # 构造一个假 gateway 返回合理 profile
     class _FakeProfile:
@@ -245,16 +245,15 @@ async def test_nonexistent_file_graceful_degradation(monkeypatch, tmp_path):
 
     adapter = PaperQAAdapter(model_gateway=_FakeGateway())
 
-    # 给一个不存在的文件路径 — paper-qa aadd 会在内部抛异常
-    # 适配器应 catch 并标记 failed，最终返回空结果
+    # 给一个不存在的文件路径 — paper-qa aadd 会在内部抛异常。
+    # 全部失败不再返回空答案，改为带诊断码的错误。
     nonexistent = str(tmp_path / "nonexistent.pdf")
-    result = await adapter.query_papers(
-        [nonexistent], question="test", task_id="t-missing"
-    )
-
-    # 所有文件都失败了 → 应返回空答案
-    assert result.answer == ""
-    assert result.contexts == []
+    with pytest.raises(PaperResearchError, match="PAPERQA_ALL_DOCUMENTS_FAILED:") as caught:
+        await adapter.query_papers(
+            [nonexistent], question="test", task_id="t-missing"
+        )
+    assert nonexistent not in str(caught.value)
+    assert str(tmp_path) not in str(caught.value)
 
 
 @pytest.mark.asyncio

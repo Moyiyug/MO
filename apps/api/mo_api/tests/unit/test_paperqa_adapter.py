@@ -83,6 +83,75 @@ async def test_paperqa_adapter_maps_contexts(monkeypatch, tmp_path) -> None:
     assert "RAG" in result.contexts[0].text
 
 
+class _FailingDocs(_FakeDocs):
+    async def aadd(self, path, settings=None, *, embedding_model=None):
+        raise RuntimeError(
+            "Client error '429 Too Many Requests' for url "
+            "'https://api.semanticscholar.org/graph/v1/paper/search'"
+        )
+
+
+@pytest.mark.asyncio
+async def test_all_documents_failing_raises_with_code(monkeypatch, tmp_path) -> None:
+    pdf = tmp_path / "demo.pdf"
+    pdf.write_text("demo", encoding="utf-8")
+
+    fake_paperqa = type(
+        "paperqa",
+        (),
+        {
+            "Docs": _FailingDocs,
+            "Settings": lambda **kwargs: object(),
+        },
+    )
+    monkeypatch.setitem(__import__("sys").modules, "paperqa", fake_paperqa)
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.paperqa_adapter.get_settings",
+        lambda: type("S", (), {"paper_index_dir": str(tmp_path / "idx")})(),
+    )
+
+    adapter = PaperQAAdapter(model_gateway=_FakeGateway())
+    with pytest.raises(
+        PaperResearchError,
+        match="PAPERQA_ALL_DOCUMENTS_FAILED:METADATA_RATE_LIMITED",
+    ) as caught:
+        await adapter.query_papers([str(pdf)], question="q", task_id="t1")
+    message = str(caught.value)
+    assert str(pdf) not in message
+    assert "semanticscholar" not in message
+    assert "api_key" not in message
+
+
+@pytest.mark.asyncio
+async def test_settings_disable_doc_details_by_default(monkeypatch, tmp_path) -> None:
+    pdf = tmp_path / "demo.pdf"
+    pdf.write_text("demo", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def fake_settings(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    fake_paperqa = type(
+        "paperqa",
+        (),
+        {
+            "Docs": _FakeDocs,
+            "Settings": fake_settings,
+        },
+    )
+    monkeypatch.setitem(__import__("sys").modules, "paperqa", fake_paperqa)
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.paperqa_adapter.get_settings",
+        lambda: type("S", (), {"paper_index_dir": str(tmp_path / "idx")})(),
+    )
+
+    adapter = PaperQAAdapter(model_gateway=_FakeGateway())
+    await adapter.query_papers([str(pdf)], question="q", task_id="t1")
+
+    assert captured["parsing"] == {"use_doc_details": False}
+
+
 @pytest.mark.asyncio
 async def test_paperqa_adapter_not_installed(monkeypatch) -> None:
     monkeypatch.delitem(__import__("sys").modules, "paperqa", raising=False)

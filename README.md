@@ -45,7 +45,7 @@ Linux/macOS 对应使用 `python3 -m venv apps/api/.venv`、`apps/api/.venv/bin/
 | 启动 API / 查看界面和历史 | 可先不填模型密钥；`/health` 成功仅说明 API 存活 |
 | 查看离线样例 | 设置 `DEMO_MODE=true` 后启动，打开 `/tasks`；或显式调用 `POST /api/demo/seed`。样例使用确定性兼容叙事，不代表真实报告质量 |
 | 真实 Agent / 仓库调研 | 默认 thinking/fast 槽均使用 DeepSeek profile，需填 `DEEPSEEK_API_KEY`；仓库读取需要 Git 和网络。GitHub token 可选 |
-| 论文 / 网络补充 | 按所用能力配置 Qwen embedding、检索供应商及任务权限；上游库有自己的网络调用 |
+| 论文 / 网络补充 | 按所用能力配置 Qwen embedding、检索供应商及任务权限；上游库有自己的网络调用。`PAPERQA_USE_DOC_DETAILS` 默认 false，不联网查询 Semantic Scholar/Crossref；设为 true 时建议配置 `SEMANTIC_SCHOLAR_API_KEY`，否则容易 429 |
 | 视觉 / 沙箱 | 视觉 profile 的配置不等于每条产品链路已支持视觉输入；沙箱默认关闭，启用后仍受任务权限、白名单及审批约束 |
 
 `DEMO_MODE` 仅负责启动 seed 和仓库发现的 fixture 分支，**不是全局禁联网开关**；新建 Agent 对话或执行新任务仍可能调用真实服务。

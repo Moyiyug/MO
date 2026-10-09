@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     execute_checkpoint_db_path: str = "./runtime/mo_execute_checkpoints.db"
     chroma_index_dir: str = "./runtime/indexes"
     paper_index_dir: str = "./runtime/indexes/paper"
+    # paper-qa 是否联网查询论文元数据（Semantic Scholar/Crossref）。默认关闭，避免 429 限流。
+    paperqa_use_doc_details: bool = False
     web_search_retriever: str = ""
     runtime_dir: str = "./runtime"
 

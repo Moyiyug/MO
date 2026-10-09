@@ -84,6 +84,17 @@ def _sanitize_error(message: str) -> str:
     return text[:500]
 
 
+def _doc_failure_code(exc: BaseException) -> str:
+    text = str(exc).lower()
+    if "429" in text or "too many requests" in text or "rate limit" in text:
+        return "METADATA_RATE_LIMITED"
+    if "403" in text and "quota" in text:
+        return "EMBEDDING_QUOTA_EXHAUSTED"
+    if "embedding" in text:
+        return "EMBEDDING_FAILED"
+    return "DOCUMENT_ADD_FAILED"
+
+
 class PaperQAAdapter(PaperResearchAdapter):
     def __init__(self, model_gateway: ModelGateway | None = None) -> None:
         self._gateway = model_gateway
@@ -204,10 +215,16 @@ class PaperQAAdapter(PaperResearchAdapter):
             embedding=pqa_embedding,
             llm_config=llm_config if llm_config else None,
             summary_llm_config=llm_config if llm_config else None,
+            parsing={
+                "use_doc_details": bool(
+                    getattr(settings, "paperqa_use_doc_details", False)
+                )
+            },
         )
 
         docs = Docs()
         failed = 0
+        failure_codes: list[str] = []
         for path in doc_paths:
             try:
                 await docs.aadd(
@@ -216,11 +233,17 @@ class PaperQAAdapter(PaperResearchAdapter):
                     embedding_model=embedding_model,
                 )
             except Exception as exc:
-                logger.warning("paperqa aadd failed for %s: %s", path, exc)
+                logger.warning(
+                    "paperqa aadd failed for %s: %s",
+                    path,
+                    _sanitize_error(str(exc)),
+                )
                 failed += 1
+                failure_codes.append(_doc_failure_code(exc))
 
         if failed == len(doc_paths):
-            return PaperAnswer(answer="", contexts=[])
+            codes = ",".join(sorted(set(failure_codes)))
+            raise PaperResearchError(f"PAPERQA_ALL_DOCUMENTS_FAILED:{codes}")
 
         try:
             session = await docs.aquery(
