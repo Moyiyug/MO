@@ -9,3 +9,4 @@
 # 详细说明见 README.md 与 docs/MO_操作指南.md
 
 -r apps/api/requirements.txt
+-c apps/api/constraints.txt
