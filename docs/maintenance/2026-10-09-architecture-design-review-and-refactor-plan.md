@@ -3,6 +3,7 @@
 > 日期：2026-10-09。性质：架构评审与重构设计，**方案尚未实施、未获真实模型验收**，也不构成新的功能开发、真实付费调用或清理 runtime 的授权。
 > 基线：`e4b124b`（`master`），外加同日工作区内尚未提交的基础修复（工具名编码、依赖锁定、视觉角色改用 DeepSeek、重新规划恢复等，见 §5）。下文行号以该工作区为准；未改动文件的行号与 `e4b124b` 一致。
 > 入口：[文档导航](../README.md)；相关历史：[报告失败根因复核](2026-09-23-report-failure-architecture-research.md)、[图像框架烟测失败](2026-10-01-live-image-framework-smoke-failure.md)、[报告质量与审批体验讨论](2026-10-06-report-quality-and-approval-ux-discussion.md)。
+> 实施拆分：[重构任务索引（P0–P3，33 个可单独实施的任务文件）](refactor-tasks/README.md)。
 
 ## 1. 结论与范围
 
@@ -1136,6 +1137,8 @@ gantt
 - ARCH-017/018 应在 ARCH-002 之后，避免在将被替换的表上做分布式与多租户改造。
 
 ## 7. 适合在本地自行实施的切片
+
+逐步实施说明（每个任务含文件与行号、代码草图、测试命令、验收清单、回滚说明与 Grok Build 提示词）见 [refactor-tasks/README.md](refactor-tasks/README.md)。
 
 挑选标准：改动集中在 1–3 个文件、不需要真实付费调用即可验证、不改变对外 API 形状或只做向后兼容的新增、可单独回滚。
 

@@ -1,0 +1,201 @@
+# 架构重构任务拆分：索引、顺序与依赖
+
+> 日期：2026-10-09。性质：实施任务拆分，**全部尚未实施**；不构成真实付费调用、清理 runtime 或改写 git 历史的授权。
+> 来源：[架构设计问题与重构设计](../2026-10-09-architecture-design-review-and-refactor-plan.md)（下称“主文档”）§4、§6、§7。
+> 基线：分支 `fix/basic-bugs-and-arch-review`（提交 `607eb98`）。任务中的行号以该提交为准；动手前先用 `rg` 重新定位，行号漂移时以函数名为准。
+> 读者：在本地用 Grok Build 等编码模型逐个实施的开发者。每个任务文件末尾都有可直接粘贴的提示词。
+
+## 1. 使用方法（给弱模型与操作者）
+
+0. 每个任务文件结构相同：1 目标、2 背景（带行号）、3 要改的文件、4 逐步修改（含可照抄的代码）、5 不要改动、6 测试、7 验收清单、8 回滚、9 Grok Build 提示词。L/M 任务的提示词按“第 N 步”拆开，**一次只粘贴一步**，该步测试全绿并提交后再给下一步。
+
+1. **严格按顺序**做，一次只做一个任务；前置任务未合并不要开始后续任务。
+2. 每个任务一个分支、一个提交（或一个 PR），提交信息写任务编号，例如 `fix(report): P0-01 require explicit duplicate-charge ack`。
+3. 把任务文件里“Grok Build 提示词”整段粘贴给模型；如模型改了“不要改动”清单里的文件，直接丢弃本次修改重来。
+4. 每个任务完成后跑该任务列出的测试，再跑一次全量离线回归（见 §3），全部通过才算完成。
+5. 完成后在 `docs/context/MO_Process.md` 追加一条带日期的记录（做了什么、跑了什么命令、结果），遵守 `docs/README.md` 的同步规则。
+
+## 2. 任务总表
+
+| 编号 | 任务 | 对应主文档 | 规模 | 前置 |
+|---|---|---|---|---|
+| [P0-01](P0-01-frontend-charge-ack.md) | 前端不再自动确认“可能重复扣费” | ARCH-003 | S | — |
+| [P0-02](P0-02-declare-error-responses.md) | 报告/恢复路由声明非 2xx 响应 | ARCH-003 | S | — |
+| [P0-03](P0-03-paperqa-explicit-failure.md) | PaperQA 全部失败时抛错、默认关闭元数据查询 | ARCH-009 | S | — |
+| [P0-04](P0-04-embedding-alias-and-endpoint.md) | embedding 改用不带日期别名，端点读 `QWEN_BASE_URL` | ARCH-010 | S | — |
+| [P0-05](P0-05-task-blocking-projection.md) | 任务资源返回阻塞/失败原因 `blocking` | ARCH-005 | M | — |
+| [P0-06](P0-06-repo-not-found-recheck.md) | “仓库不存在”先用 `git ls-remote` 复核 | ARCH-007 | S | — |
+| [P0-07](P0-07-demo-status-consistency.md) | Demo 任务状态与快照一致 | ARCH-006 | S | — |
+| [P0-08](P0-08-untrack-runtime-files.md) | 运行时文件出库、收紧 `.gitignore` | ARCH-008 | S | 仓库所有者确认 |
+| [P0-09](P0-09-linux-ci.md) | Linux CI（后端离线 + 前端） | ARCH-012 | S | P0-08 |
+| [P0-10](P0-10-research-network-preflight.md) | 研究网络预检与 `ALLOW_PRIVATE_URLS` 文档 | ARCH-014 | S | — |
+| [P1-01](P1-01-settings-consumption-test.md) | 配置“声明即消费”检查测试 | ARCH-011 | S | — |
+| [P1-02](P1-02-wire-web-search-retriever.md) | 接线 `WEB_SEARCH_RETRIEVER` | ARCH-011 | S | P1-01 |
+| [P1-03](P1-03-wire-default-permissions.md) | 接线 `DEFAULT_ALLOW_*` 与 `GET /api/meta/defaults` | ARCH-011 | M | P1-01 |
+| [P1-04](P1-04-graph-resume-contract-tests.md) | 执行图恢复契约测试 | ARCH-013 | M | — |
+| [P1-05](P1-05-graph-controller-facade.md) | `GraphController` 门面收敛 `update_state` | ARCH-013 | M | P1-04 |
+| [P1-06](P1-06-alembic-baseline.md) | Alembic 基线与版本检查 | ARCH-015 | L | P0-09 |
+| [P1-07](P1-07-utc-datetime-normalization.md) | 时间字段统一为带时区 UTC，解除 sqlmodel 锁 | ARCH-015 | L | P1-06 |
+| [P1-08](P1-08-report-shadow-grading.md) | 报告句子分级“影子判定”（只记录不拦截） | ARCH-001 | M | — |
+| [P1-09](P1-09-lenient-binding-parse.md) | `sentence_bindings` 逐条容错解析 | ARCH-001 | S | — |
+| [P1-10](P1-10-server-sentence-ids.md) | 服务器生成 `sentence_id`（先用于锚点修复，默认关闭） | ARCH-001 | M | P1-08、P1-09 |
+| [P1-11](P1-11-publication-level.md) | 快照 `publication_level` 与句子单元表（A 部分只记录；带缺口发布需产品签字） | ARCH-001 | L | P1-06、P1-08、P1-10 |
+| [P1-12](P1-12-action-descriptors.md) | 动作描述符与 `decision_token` | ARCH-003 | M | P0-01、P0-05 |
+| [P1-13](P1-13-decisions-endpoint-problem-json.md) | `POST /decisions` 与 problem+json 错误 | ARCH-003 | L | P1-12 |
+| [P1-14](P1-14-smoke-authorization-cli.md) | 烟测授权文件与可执行 CLI | ARCH-004 | M | P1-12 |
+| [P1-15](P1-15-research-worker-subprocess.md) | 网页研究子进程化（父进程不改 `os.environ`，默认关闭） | ARCH-014 | M | P0-10、P1-02 |
+| [P2-01](P2-01-execution-policy-table.md) | 抽取执行策略表（1508 组合等价） | ARCH-002 | S | P1-12 |
+| [P2-02](P2-02-invariant-tests.md) | 不变量组合测试 + 旧接口拒绝未提供的动作 | ARCH-002 | M | P2-01；第 4 步需负责人确认 |
+| [P2-03](P2-03-run-aggregates-shadow-projection.md) | 7 张聚合表与影子投影（“双写”） | ARCH-002 | L | P1-06、P1-07、P2-02 |
+| [P2-04](P2-04-reconcile-read-switch-retire.md) | 对账、读切换（旧表下线只写草案） | ARCH-002 | L | P2-03；C 阶段需负责人批准 |
+| [P2-05](P2-05-split-modules-and-generated-docs.md) | 生成式规范文档、模块大小棘轮、逐个拆分超大模块 | ARCH-016 | M+ | P0-09、P2-01（拆分报告模块宜在 P2-04 后） |
+| [P3-01](P3-01-worker-process-separation.md) | 执行器进程与 API 分离（SSE 持久化轮询可提前做） | ARCH-017 | L | P1-07、P2-04 |
+| [P3-02](P3-02-auth-and-ownership.md) | 认证、`owner_id` 与按用户费用 | ARCH-018 | L | P1-06、P1-13；第 4 步需 P2-04 |
+| [P3-03](P3-03-containers-and-windows-ci.md) | 容器镜像与 Windows CI 矩阵 | ARCH-012 | M | P0-08、P0-09 |
+
+规模：S ≈ 半天到 1 天，M ≈ 1–3 天，L ≈ 3 天以上（L 类任务内部已拆成多个可单独提交的小步）。
+
+## 3. 通用命令
+
+后端离线回归（仓库根目录执行）：
+
+```bash
+# Linux / macOS
+apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+```
+
+```powershell
+# Windows
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+```
+
+前端（在 `apps/web` 执行；Windows 用 `npm.cmd`）：
+
+```bash
+npm run test:contracts
+npm run test:unit
+npm run lint
+npm run build
+```
+
+依赖安装必须带锁：
+
+```bash
+uv pip install --python apps/api/.venv/bin/python -r apps/api/requirements.txt -c apps/api/constraints.txt
+```
+
+新增依赖时，同时更新 `apps/api/requirements.txt`（`==` 精确版本）与 `apps/api/constraints.txt`（`uv pip freeze` 结果），并在提交信息里说明原因。
+
+## 4. 依赖关系
+
+```mermaid
+flowchart TD
+  subgraph P0[P0 止损与诊断]
+    P001[P0-01 扣费确认]
+    P002[P0-02 错误响应声明]
+    P003[P0-03 PaperQA 显式失败]
+    P004[P0-04 embedding 别名]
+    P005[P0-05 阻塞原因]
+    P006[P0-06 not found 复核]
+    P007[P0-07 Demo 一致]
+    P008[P0-08 runtime 出库]
+    P009[P0-09 Linux CI]
+    P010[P0-10 研究网络预检]
+  end
+  subgraph P1[P1 解阻与契约]
+    P101[P1-01 配置消费检查]
+    P102[P1-02 检索器接线]
+    P103[P1-03 默认权限接线]
+    P104[P1-04 恢复契约测试]
+    P105[P1-05 GraphController]
+    P106[P1-06 Alembic]
+    P107[P1-07 UTC 时间]
+    P108[P1-08 影子判定]
+    P109[P1-09 容错解析]
+    P110[P1-10 sentence_id]
+    P111[P1-11 发布分级]
+    P112[P1-12 动作描述符]
+    P113[P1-13 decisions API]
+    P114[P1-14 烟测 CLI]
+    P115[P1-15 研究子进程]
+  end
+  subgraph P2[P2 复杂度收敛]
+    P201[P2-01 策略表]
+    P202[P2-02 不变量测试]
+    P203[P2-03 聚合影子投影]
+    P204[P2-04 读切换]
+    P205[P2-05 拆模块]
+  end
+  subgraph P3[P3 商用基础设施]
+    P301[P3-01 worker 分离]
+    P302[P3-02 认证]
+    P303[P3-03 容器与 Windows CI]
+  end
+  P008 --> P009
+  P009 --> P106 --> P107
+  P101 --> P102
+  P101 --> P103
+  P104 --> P105
+  P108 --> P110
+  P109 --> P110
+  P110 --> P111
+  P106 --> P111
+  P108 --> P111
+  P001 --> P112
+  P005 --> P112
+  P112 --> P113
+  P112 --> P114
+  P010 --> P115
+  P102 --> P115
+  P112 --> P201 --> P202 --> P203 --> P204
+  P106 --> P203
+  P107 --> P203
+  P201 --> P205
+  P009 --> P205
+  P204 --> P301
+  P107 --> P301
+  P106 --> P302
+  P113 --> P302
+  P204 -.第4步.-> P302
+  P008 --> P303
+  P009 --> P303
+```
+
+P0 内部除 P0-08 → P0-09 外互不依赖，可以任意顺序；推荐先做 P0-01、P0-03、P0-05。
+
+## 5. 推荐执行顺序
+
+1. **P0**（可并行，约 1–2 周）：P0-01 → P0-03 → P0-05 → 其余；P0-08 获得仓库所有者确认后再做，然后 P0-09。
+2. **P1 第一批（不依赖迁移）**：P1-01 → P1-02/P1-03；P1-04 → P1-05；P1-08、P1-09（尽早开始收集影子数据）；P1-12 → P1-13 → P1-14；P0-10 + P1-02 → P1-15。
+3. **P1 第二批（数据模型）**：P1-06 → P1-07；然后 P1-10 → P1-11（A 部分）。
+4. **P2**：P2-01 → P2-02 → P2-03 → P2-04；P2-05 的工具部分（生成文档、棘轮）可在 P2-01 后即做，报告模块拆分放到 P2-04 后。
+5. **P3**（按需）：P3-03 可在 P0-09 后任何时候做；P3-01、P3-02 在 P2-04 之后。
+
+## 6. 调研中已离线验证的代码与需要人工确认的事项
+
+已用当前代码离线验证（任务文件中的代码可直接照抄）：
+
+| 任务 | 验证内容 |
+|---|---|
+| P1-01 | 配置消费测试，2 passed |
+| P1-04 | 执行图恢复契约测试，10 passed |
+| P1-08 | 影子判定函数；注意测试固件句子类型全是 `not_required`，测试需改为 CLAIM |
+| P1-09 | 宽松解析：首版原型丢弃绑定导致 `NARRATIVE_ANNOTATION_MISMATCH` 与整节重写，最终方案在物化阶段补齐缺失标注；“全部无效”时原样交还校验，否则会破坏 `test_section_writer_retries_empty_compact_claim_ids` |
+| P1-10 | `sentence_units` 与 id→位置换算，4 个测试通过，能经由现有 `_apply_anchor_repair` |
+| P1-12 | `decision_token` 签发/校验 |
+| P1-15 | 子进程客户端：并发两次父进程环境不变、错误、非 JSON、超时 |
+| P2-01 | 策略表与旧 if 链 1508 个组合完全等价 |
+| P2-02 | 策略自洽 3216 例；修复额度 11 例；“提供的动作都可执行”32 例中 23 个提供动作全部可执行，**发现旧 `/report/recovery` 接受 9 个未提供的动作** |
+| P2-03 | ORM `after_flush` + `after_flush_postexec` 同事务投影原型（提交生效、回滚一起回滚） |
+| P2-05 | 生成文档脚本输出、模块大小棘轮（当前 18 个文件超过 800 行） |
+
+需要人工决定后才能做的：P0-07（Demo 修正方向，产品）、P0-08（运行时文件出库，仓库所有者）、P1-08 的 `DEGRADABLE_CODES` 范围、P1-11 B 部分（带缺口发布，PRD R-003 签字）、P2-02 第 4 步（旧接口行为变更）、P2-04 C 阶段（停写/删表）、所有真实付费验证（P0-04、P1-14 首次运行、P1-15 联网验证）。
+
+## 7. 所有任务共同遵守的约束
+
+- 不降低 PRD R-001～R-004：不绕过 PlanMode 与审批；不在没有证据时把结论写成事实；付费调用与高风险动作必须审批。
+- 不运行 `live_model` 标记的测试，不调用真实付费模型；需要真实验证的步骤在任务里单独标出，由人决定是否执行。
+- 不把密钥、`.env`、数据库、`runtime/` 下文件加入提交。
+- 不顺手重构任务范围外的代码；不删除或改写既有测试的断言意图（只有任务明确要求时才更新期望值）。
+- 公开错误不得包含密钥、绝对路径、堆栈、operation key 或供应商原文（沿用现有脱敏函数）。
+- 配置变更同步 `.env.example`、`README.md` 与相应 `docs/context/*.md`；API 变更同步后端 schema、前端 `apps/web/src/types`、`apps/web/src/api` 与测试。
