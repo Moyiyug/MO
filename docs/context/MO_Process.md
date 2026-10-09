@@ -836,3 +836,10 @@ apps/web/src/
 - 任务 P0-05。`GET /api/tasks/{task_id}` 增加只读字段 `blocking`。开放中的 `step_approval`、`replan`、`report_recovery` 中断，以及 `FAILED` 任务，返回 kind、脱敏后的 reason、node、since、required_action；存在执行边界时 `report_recovery` 带 `reason_code`。正常执行且没有开放中断时 `blocking` 为 null。失败事件里的绝对路径和 `api_key` 经 `sanitize_generation_error_summary` 去掉。没有新增数据库列，没有改状态流转，没有改 `public_execution_context`，没有改列表查询。前端只在 `TaskResponse` 上增加可选类型，没有渲染。
 - 测试：`test_task_blocking.py`、`test_tasks_api.py`、`test_plan_flow.py` 共 30 passed。全量 `pytest -m "not live_model"` 为 2043 passed、3 deselected、0 failed（1738.34s）。前端 `test:contracts` 55 passed、`test:unit` 75 files / 505 passed、lint 通过、build 通过。未运行 `live_model`。
 - 偏离：列表接口与详情共用 `TaskResponse`，因此列表 JSON 也会带 `blocking: null`。列表处理函数未改，也没有为列表做额外查询。
+
+## 2026-10-10 P0-02 报告与执行写接口声明错误响应
+
+- 任务 P0-02（ARCH-003）。新增 `ApiError` 与 `REPORT_ERROR_RESPONSES`。报告写接口、恢复写接口、`approve-plan`、`replan`、`execute`、步骤审批在 OpenAPI 中声明 404、409、422。`GET /report/progress` 只声明 404。没有改异常处理器、状态码、错误文案或服务层。前端无改动。
+- `/execute` 与 `/steps/{step_id}/approve` 实际在 `routers/events.py`，不在任务文件点名的 `tasks.py`。按路由函数定位后只给这两个装饰器加了 `responses=`。
+- 测试：`test_openapi_error_responses.py` 与 `test_agent_architecture_boundaries.py` 共 6 passed。全量 `pytest -m "not live_model"` 为 2045 passed、3 deselected、0 failed（1714.61s）。未运行 `live_model`。未改前端，未跑前端四项。
+- 偏离：第 3 节表格提到 `ValidationErrorBody`，第 4 节要求 422 也用 `ApiError` 并在描述里说明两种形状，因此没有另建模型。创建任务、删除、生成计划、澄清和候选仓库选择不是报告、恢复或执行写接口，没有加声明。测试除样例里的三个路径外，覆盖了本次声明的全部写路径。

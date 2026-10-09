@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
+from ..models.api_errors import REPORT_ERROR_RESPONSES
 from ..models.plan import (
     ApprovePlanRequest,
     ApprovePlanResponse,
@@ -88,7 +89,11 @@ def submit_clarifications(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/{task_id}/approve-plan", response_model=ApprovePlanResponse)
+@router.post(
+    "/{task_id}/approve-plan",
+    response_model=ApprovePlanResponse,
+    responses=REPORT_ERROR_RESPONSES,
+)
 async def approve_plan(
     task_id: str,
     payload: ApprovePlanRequest,
@@ -146,7 +151,11 @@ def select_repo_candidates(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/{task_id}/replan", response_model=PlanResponse)
+@router.post(
+    "/{task_id}/replan",
+    response_model=PlanResponse,
+    responses=REPORT_ERROR_RESPONSES,
+)
 async def replan(
     task_id: str,
     payload: ReplanRequest,

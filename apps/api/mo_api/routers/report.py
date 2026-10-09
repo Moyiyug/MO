@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from sqlmodel import Session
 
+from ..models.api_errors import REPORT_ERROR_RESPONSES
 from ..models.enums import TaskStatus
 from ..models.report import Report
 from ..models.report_evidence_index import ReportEvidenceIndexResponse
@@ -136,6 +137,7 @@ def get_report_quality(
 @router.get(
     "/{task_id}/report/progress",
     response_model=ReportGenerationProgress,
+    responses={404: REPORT_ERROR_RESPONSES[404]},
 )
 def get_report_progress(
     task_id: str,
@@ -167,7 +169,11 @@ async def get_report(
     return cached
 
 
-@router.post("/{task_id}/generate-report", response_model=Report)
+@router.post(
+    "/{task_id}/generate-report",
+    response_model=Report,
+    responses=REPORT_ERROR_RESPONSES,
+)
 async def generate_report(
     task_id: str,
     service: ReportService = Depends(get_report_service),
@@ -184,7 +190,7 @@ async def generate_report(
         ) from exc
 
 
-@router.post("/{task_id}/export")
+@router.post("/{task_id}/export", responses=REPORT_ERROR_RESPONSES)
 async def export_report(
     task_id: str,
     service: ReportService = Depends(get_report_service),
@@ -208,7 +214,11 @@ async def export_report(
     )
 
 
-@router.post("/{task_id}/regenerate-report", response_model=Report)
+@router.post(
+    "/{task_id}/regenerate-report",
+    response_model=Report,
+    responses=REPORT_ERROR_RESPONSES,
+)
 async def regenerate_report(
     task_id: str,
     service: ReportService = Depends(get_report_service),
@@ -227,6 +237,7 @@ async def regenerate_report(
 @router.post(
     "/{task_id}/report/recovery",
     response_model=ReportRecoveryDecision,
+    responses=REPORT_ERROR_RESPONSES,
 )
 def decide_report_recovery(
     task_id: str,
@@ -243,6 +254,7 @@ def decide_report_recovery(
 @router.post(
     "/{task_id}/report/regeneration-plans",
     response_model=RegenerationPlan,
+    responses=REPORT_ERROR_RESPONSES,
 )
 def create_regeneration_plan(
     task_id: str,
@@ -256,6 +268,7 @@ def create_regeneration_plan(
 @router.post(
     "/{task_id}/report/regeneration-plans/{plan_id}/approve",
     response_model=RegenerationPlan,
+    responses=REPORT_ERROR_RESPONSES,
 )
 def approve_regeneration_plan(
     task_id: str,
@@ -270,6 +283,7 @@ def approve_regeneration_plan(
 @router.post(
     "/{task_id}/report/sections/{section_key}/regenerate",
     response_model=RegenerationResult,
+    responses=REPORT_ERROR_RESPONSES,
 )
 async def regenerate_report_section(
     task_id: str,
@@ -283,7 +297,7 @@ async def regenerate_report_section(
     )
 
 
-@router.post("/{task_id}/confirm-report")
+@router.post("/{task_id}/confirm-report", responses=REPORT_ERROR_RESPONSES)
 def confirm_report(
     task_id: str,
     payload: ConfirmReportRequest | None = None,
