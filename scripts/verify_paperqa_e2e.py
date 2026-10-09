@@ -60,9 +60,10 @@ async def main():
     print(f"  QWEN_API_KEY: {'configured' if qwen_key else 'MISSING'}")
 
     emb_model = DashScopeEmbeddingModel(
-        name="tongyi-embedding-vision-plus-2026-03-06",
+        name="tongyi-embedding-vision-flash",
         api_key=qwen_key,
-        dimension=1152,
+        dimension=768,
+        base_url=os.environ.get("QWEN_BASE_URL"),
     )
     texts = [
         "MO is a research repository survey and planning assistant.",
@@ -71,7 +72,7 @@ async def main():
     vectors = await emb_model.embed_documents(texts)
     print(f"  texts={len(texts)} vectors={len(vectors)} dims=[{len(vectors[0]) if vectors else 0}]")
     assert len(vectors) == 2, f"Expected 2 vectors, got {len(vectors)}"
-    assert len(vectors[0]) == 1152, f"Expected 1152 dims, got {len(vectors[0])}"
+    assert len(vectors[0]) == 768, f"Expected 768 dims, got {len(vectors[0])}"
     results["dashscope_embedding"] = True
     print("  => PASSED\n")
 

@@ -4,8 +4,9 @@
 Multimodal Embedding API（非 OpenAI 兼容端点）。
 
 支持的模型：
-- tongyi-embedding-vision-plus-2026-03-06（默认 1152 维，64-1152）
-- tongyi-embedding-vision-flash（默认 768 维，64-768）
+- tongyi-embedding-vision-flash（默认，768 维，64-768；免费额度内可用）
+- tongyi-embedding-vision-plus（可选，1152 维，64-1152；单独计免费额度）
+- 带日期快照可在 profile 中显式指定，额度单独计算
 
 参考：https://help.aliyun.com/zh/model-studio/multimodal-embedding-api-reference
 """
@@ -22,11 +23,22 @@ from pydantic import Field
 
 logger = logging.getLogger("mo_api.dashscope_embedding")
 
-# DashScope 多模态 Embedding API 端点
-_DASHSCOPE_EMBEDDING_URL = (
-    "https://dashscope.aliyuncs.com/api/v1/services/embeddings/"
-    "multimodal-embedding/multimodal-embedding"
+_DEFAULT_DASHSCOPE_BASE = "https://dashscope.aliyuncs.com"
+_EMBEDDING_PATH = (
+    "/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding"
 )
+# 保留旧常量名，供外部引用时不报错
+_DASHSCOPE_EMBEDDING_URL = _DEFAULT_DASHSCOPE_BASE + _EMBEDDING_PATH
+
+
+def _embedding_url(base_url: str | None) -> str:
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        return _DASHSCOPE_EMBEDDING_URL
+    for suffix in ("/compatible-mode/v1", "/api/v1"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+    return base + _EMBEDDING_PATH
 
 # 各模型默认维度
 _MODEL_DIMENSIONS: dict[str, int] = {
@@ -42,8 +54,9 @@ class DashScopeEmbeddingModel(EmbeddingModel):
     通过 httpx 直接调 DashScope REST API，不依赖 LiteLLM 路由。
     """
 
-    name: str = "tongyi-embedding-vision-plus-2026-03-06"
+    name: str = "tongyi-embedding-vision-flash"
     api_key: str = ""
+    base_url: str | None = None
     dimension: int | None = None
     max_text_length: int = 1024  # token 近似值，官方限制 1024 token
     _mode: EmbeddingModes = EmbeddingModes.DOCUMENT
@@ -82,7 +95,7 @@ class DashScopeEmbeddingModel(EmbeddingModel):
 
                 try:
                     response = await client.post(
-                        _DASHSCOPE_EMBEDDING_URL,
+                        _embedding_url(self.base_url),
                         json=payload,
                         headers={
                             "Authorization": f"Bearer {api_key}",

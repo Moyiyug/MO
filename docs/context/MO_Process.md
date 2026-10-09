@@ -843,3 +843,9 @@ apps/web/src/
 - `/execute` 与 `/steps/{step_id}/approve` 实际在 `routers/events.py`，不在任务文件点名的 `tasks.py`。按路由函数定位后只给这两个装饰器加了 `responses=`。
 - 测试：`test_openapi_error_responses.py` 与 `test_agent_architecture_boundaries.py` 共 6 passed。全量 `pytest -m "not live_model"` 为 2045 passed、3 deselected、0 failed（1714.61s）。未运行 `live_model`。未改前端，未跑前端四项。
 - 偏离：第 3 节表格提到 `ValidationErrorBody`，第 4 节要求 422 也用 `ApiError` 并在描述里说明两种形状，因此没有另建模型。创建任务、删除、生成计划、澄清和候选仓库选择不是报告、恢复或执行写接口，没有加声明。测试除样例里的三个路径外，覆盖了本次声明的全部写路径。
+
+## 2026-10-10 P0-04 embedding 默认改为 flash
+
+- 任务 P0-04（ARCH-010）。`DashScopeEmbeddingModel` 默认名改为 `tongyi-embedding-vision-flash`，请求地址由 `base_url`（profile 的 `QWEN_BASE_URL`）决定，空则仍用 `https://dashscope.aliyuncs.com`。维度表保留带日期快照键。`qwen-embedding-vision-plus` 的 `model_name` 改为无日期别名，并注明可选、非默认。paper-qa 构造 embedding 时传入 `store.resolve_base_url(profile)`。`scripts/verify_paperqa_e2e.py` 改为 flash、768 维，并传入 `QWEN_BASE_URL`。没有改 `MODEL_ROLE_EMBEDDING`、flash profile、gpt-researcher 或仓库 Chroma。没有新增 text-embedding 端点。
+- 测试：`test_dashscope_embedding.py`、`test_paperqa_adapter.py`、`test_gpt_researcher_adapter.py` 通过。全量 `pytest -m "not live_model"` 为 2048 passed、3 deselected、0 failed（1787.72s）。未运行 `live_model`。未运行 `scripts/verify_paperqa_e2e.py`。待人工验证。
+- 偏离：第 4 节文档串样例含 `2026-03-06`，验收要求该字符串只留在维度表。文档串改为说明“带日期快照可显式指定”，没有重复日期。验证脚本里紧随构造参数的维度断言从 1152 改为 768，与 flash 一致。

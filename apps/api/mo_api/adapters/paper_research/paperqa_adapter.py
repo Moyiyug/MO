@@ -151,6 +151,7 @@ class PaperQAAdapter(PaperResearchAdapter):
                 name=profile.model_name,
                 api_key=api_key,
                 dimension=dimension,
+                base_url=store.resolve_base_url(profile),
             )
             logger.info(
                 "Resolved embedding model: %s (dim=%s)",

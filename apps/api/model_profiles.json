@@ -86,7 +86,7 @@
     {
       "id": "qwen-embedding-vision-plus",
       "provider": "dashscope",
-      "model_name": "tongyi-embedding-vision-plus-2026-03-06",
+      "model_name": "tongyi-embedding-vision-plus",
       "api_key_env": "QWEN_API_KEY",
       "base_url_env": "QWEN_BASE_URL",
       "capabilities": {
@@ -102,7 +102,7 @@
         "type": "embedding",
         "dimension": 1152,
         "dimensions_range": [64, 128, 256, 512, 1024, 1152],
-        "description": "Qwen3 多模态向量模型 (Plus)，支持 30+ 语言，1K token / 文本"
+        "description": "Qwen3 多模态向量模型 (Plus)，可选，非默认；单独消耗自己的免费额度"
       }
     },
     {
