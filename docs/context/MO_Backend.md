@@ -79,7 +79,7 @@ apps/api/mo_api/
 
 模型调用边界（F-012）：
 
-- 用户绑定入口只有仓库根 `.env` 的四个 `MODEL_ROLE_*`（无前端、无配置 API）。值为 `model_profiles.json` 的 **profile id**，不是上游模型名。默认 thinking/fast 均为 `deepseek-flash`；vision=`kimi-vision`；embedding=`qwen-embedding-vision-flash`。切回 Pro 只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。
+- 用户绑定入口只有仓库根 `.env` 的四个 `MODEL_ROLE_*`（无前端、无配置 API）。值为 `model_profiles.json` 的 **profile id**，不是上游模型名。默认 thinking/fast 均为 `deepseek-flash`；vision=`deepseek-vision`（DeepSeek Flash 图像输入；视频仍需 `kimi-vision`）；embedding=`qwen-embedding-vision-flash`。切回 Pro 只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。
 - `model_profiles.json` 只存供应商名片（provider / model_name / capabilities / 温度 / `api_key_env` / `base_url_env`）。JSON 里的 `default_routes` 不再是绑定真相源；`ProfileStore.default_routes` 一律由角色槽派生（thinking → planning/reasoning/report/report_editor；fast → summarize/classify 与读者报告 outline/section/grounding/pedagogy；vision/embedding 各一槽）。
 - `api_key_env` / `base_url_env` 只存变量名，真实值只从 `.env` 或进程环境读取。
 - 业务节点只报配方 ID 和 messages：`gateway.complete_recipe("discovery.brief", messages)`；工具拍用 `complete_recipe_with_tools`。不选模型、不写供应商 `thinking` 字段。配方目录在 `adapters/model_gateway/recipes.py`（角色、思考档、json_mode、max_tokens、timeout）。
