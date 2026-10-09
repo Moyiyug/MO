@@ -867,3 +867,10 @@ apps/web/src/
 - 任务 P0-10（ARCH-014）。新增 `WEB_RESEARCH_ALLOW_PRIVATE_URLS`，默认 false。为 true 时只在 gpt-researcher 调用期间写入 `ALLOW_PRIVATE_URLS=true`，结束后恢复；为 false 时不改写该变量。任务允许网页搜索时，执行前解析 `example.com`；若落到 `198.18.0.0/15` 或其他私有/保留地址，记录 `RESEARCH_DNS_RESERVED_RANGE`，不加入 `preflight_errors`，不阻断执行。`.env.example`、README 和 `MO_Backend.md` 写明 SSRF 风险。没有改 `_swap_env`、锁，也没有把开关默认打开。
 - 测试：`test_preflight_service.py` 与 `test_gpt_researcher_adapter.py` 通过。全量 `pytest -m "not live_model"` 为 2060 passed、3 deselected、0 failed（1677.48s）。未运行 `live_model`。
 - 偏离：`MO_Backend.md` 补了一句配置说明。任务文件点名的是 `.env.example` 和 README；按配置变更同步规则补了这一句。
+
+## 2026-10-10 P0-08 停止跟踪运行时文件
+
+- 所有者确认（2026-10-09）：停止跟踪，不清理历史。`git rm --cached` 移出 33 个已跟踪文件，本地副本保留（`runtime/live_repo_discovery.json`、`apps/api/runtime/mo.db` 以及空的 `test.db-journal` 仍在磁盘上）。`.gitignore` 忽略 `runtime/*`、`apps/api/runtime/`、`scripts/runtime/` 和 `*.db` 及其 wal/shm/journal。新增空的 `runtime/.gitkeep`。没有执行 `filter-repo`，没有 force push，没有删除本地文件。
+- 清单：`apps/api/runtime/mo.db`；`runtime/diagnostics/graph-routing-20260924/` 下 `probe.py`、`pytest-results.xml`、`result.json`；`runtime/diagnostics/sse-pool-20260924/` 下 `probe.py`、`production.db`、`prototype.db`、`result.json`；`runtime/live_brief_diagnose.json`、`runtime/live_repo_discovery.json`、`runtime/live_repo_discovery.md`；`runtime/mo_execute_checkpoints.db-shm`、`runtime/mo_execute_checkpoints.db-wal`；`runtime/pytest-basetemp/` 下 17 个 `test.db`、`checkpoints.db`、`test.db-journal`；`runtime/run_demo_test.py`、`runtime/test_final.md`、`runtime/test_report_rag.md`。数量与任务预期的 33 一致。
+- 测试：`pytest apps/api/mo_api/tests/unit -x` 通过。全量 `pytest -m "not live_model"` 为 2060 passed、3 deselected、0 failed（1650.59s）。测试后 `git status --short` 只有本任务的暂存删除和 `.gitignore`，没有新的运行时文件。未运行 `live_model`。
+- 偏离：空的 `test.db-journal` 与空的 `runtime/.gitkeep` 内容相同，git 把这次变更显示为重命名。索引里该 journal 路径已不存在，`.gitkeep` 被跟踪，本地 journal 仍在。提交信息按总目标使用 `P0-08:`，没有用任务文件里的 `chore:`，并且推送到 `origin/refactor/p0`。第 10 节历史清理没有做。

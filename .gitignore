@@ -21,14 +21,15 @@ apps/web/dist/
 # 上游仓库 (按需 vendor, 不纳入主仓库版本控制)
 external/
 
-# 运行时产物
-runtime/repos/
-runtime/reports/
-runtime/indexes/
-runtime/*.db
-runtime/*.db-shm
-runtime/*.db-wal
-runtime/audit-*/
+# 运行时产物（整个目录不入库，仅保留 .gitkeep）
+runtime/*
+!runtime/.gitkeep
+apps/api/runtime/
+scripts/runtime/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
 
 # IDE / 系统
 .DS_Store
