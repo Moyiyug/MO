@@ -42,11 +42,14 @@ async def test_seed_demo_offline_readable(client, engine) -> None:
 
     versions = await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")
     assert versions.status_code == 200
-    assert len(versions.json()) == 1
+    assert len(versions.json()) >= 2
 
     quality = await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/quality")
     assert quality.status_code == 200
-    assert quality.json()["snapshot_id"] == versions.json()[0]["id"]
+    confirmed = next(
+        item for item in versions.json() if item["status"] == "confirmed"
+    )
+    assert quality.json()["snapshot_id"] == confirmed["id"]
 
     comparison = await client.get(f"/api/tasks/{DEMO_TASK_ID}/comparison")
     assert comparison.status_code == 200
@@ -71,7 +74,46 @@ async def test_demo_seed_endpoint_idempotent(client) -> None:
 
     versions = await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")
     assert versions.status_code == 200
-    assert len(versions.json()) == 1
+    assert len(versions.json()) >= 2
+
+
+@pytest.mark.asyncio
+async def test_demo_done_has_confirmed_reader_ready_snapshot(client, engine) -> None:
+    with Session(engine) as session:
+        await DemoService(session).seed_demo_task()
+    task = (await client.get(f"/api/tasks/{DEMO_TASK_ID}")).json()
+    assert task["status"] == "DONE"
+    versions = (await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")).json()
+    latest = max(versions, key=lambda item: item["version"])
+    assert latest["status"] == "confirmed"
+    detail = (
+        await client.get(
+            f"/api/tasks/{DEMO_TASK_ID}/report/versions/{latest['version']}"
+        )
+    ).json()
+    assert detail["reader_ready"] is True
+
+
+@pytest.mark.asyncio
+async def test_demo_seed_twice_does_not_add_snapshots(client, engine) -> None:
+    with Session(engine) as session:
+        await DemoService(session).seed_demo_task()
+    first = (await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")).json()
+    with Session(engine) as session:
+        await DemoService(session).seed_demo_task()
+    second = (await client.get(f"/api/tasks/{DEMO_TASK_ID}/report/versions")).json()
+    assert len(second) == len(first)
+    assert (await client.get(f"/api/tasks/{DEMO_TASK_ID}")).json()["status"] == "DONE"
+
+
+@pytest.mark.asyncio
+async def test_demo_confirm_report_endpoint(client, engine) -> None:
+    with Session(engine) as session:
+        resp = await DemoService(session).seed_demo_task(confirm=False)
+        assert resp.status is TaskStatus.REVIEW_REQUIRED
+    r = await client.post(f"/api/tasks/{DEMO_TASK_ID}/confirm-report")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "DONE"
 
 
 @pytest.mark.asyncio

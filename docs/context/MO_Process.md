@@ -855,3 +855,9 @@ apps/web/src/
 - 任务 P0-06（ARCH-007）。`INGEST_NOT_FOUND` 且是第一次失败时，用无 token 的 `git ls-remote`（15 秒）复核。远端可达则改按 `INGEST_TRANSIENT` 并沿用原来的一次重试；复核为不存在或未知则保持 `INGEST_NOT_FOUND`。第二次失败不再复核。日志只有固定句子，不写 URL、stderr 或 token。`tests/conftest.py` 的 autouse fixture 默认把复核函数换成返回 `None`，离线测试不会启动 git。
 - 测试：`test_repo_ingest_failure.py` 与 `test_repo_ingest_adapter.py` 通过。全量 `pytest -m "not live_model"` 为 2051 passed、3 deselected、0 failed（1684.89s）。未运行 `live_model`。
 - 偏离：无。样例里“可达后重试，第二次仍是 NOT_FOUND、attempts 为 2”与真实控制流一致，断言未改。原 `test_not_found_calls_run_ingest_once` 未改。
+
+## 2026-10-10 P0-07 Demo 轻量方案 A 走到确认
+
+- 产品决定：轻量方案 A。Demo 种子不再把任务直接写成 `DONE` 同时只留 draft 快照。固定中文大纲和八章草稿不调用模型；`generate_for_workflow` 之后生成 `reader_ready` 快照，确定性质量门通过，再调用现有 `confirm_report`。最终任务为 `DONE`，最新快照为 `confirmed` 且 `reader_ready`。已经完成的种子再次执行不会追加版本。`confirm=False` 停在 `REVIEW_REQUIRED`，路由参数未改。没有改确认逻辑、质量门、渲染器、状态机或仓储。
+- 测试：`test_demo_fixtures.py` 6 passed。全量 `pytest -m "not live_model"` 为 2054 passed、3 deselected、0 failed（1681.94s）。前端 `npm run test:unit` 为 75 files / 505 passed。未运行 `live_model`，未调用付费模型。
+- 偏离：`test_demo_seed_endpoint_idempotent` 的版本数断言从 `== 1` 改为 `>= 2`。种子现在先有 workflow draft，再追加一份已确认的阅读版，所以一次成功种子不可能仍是 1 个版本。该测试仍要求连续两次种子后的数量稳定；新增测试断言第二次不增加版本。没有删除断言，也没有 skip。

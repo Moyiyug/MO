@@ -356,7 +356,7 @@ def build_demo_bundle() -> dict:
             "output_language": "zh",
             "template": "github_repo_comparison",
             "permissions": TaskPermissions().model_dump(),
-            "status": TaskStatus.DONE.value,
+            "status": TaskStatus.REPORT_DRAFT.value,
             "created_at": _NOW,
         },
         "evidence": evidence,
