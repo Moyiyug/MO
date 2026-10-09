@@ -223,16 +223,19 @@ _CHILD_ENV_ALLOWED = frozenset(
         "GIT_CONFIG_VALUE_0",
     }
 )
-_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-_KERNEL32.OpenProcess.restype = wintypes.HANDLE
-_KERNEL32.GetExitCodeProcess.argtypes = [
-    wintypes.HANDLE,
-    ctypes.POINTER(wintypes.DWORD),
-]
-_KERNEL32.GetExitCodeProcess.restype = wintypes.BOOL
-_KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
-_KERNEL32.CloseHandle.restype = wintypes.BOOL
+_WINDOWS = sys.platform == "win32"
+_KERNEL32 = None
+if _WINDOWS:
+    _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _KERNEL32.OpenProcess.restype = wintypes.HANDLE
+    _KERNEL32.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _KERNEL32.GetExitCodeProcess.restype = wintypes.BOOL
+    _KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _KERNEL32.CloseHandle.restype = wintypes.BOOL
 
 
 def _settings() -> dict[str, object]:
@@ -262,6 +265,24 @@ def _mode(attempt: Path, mode: str) -> None:
 
 
 def _alive(pid: int) -> bool:
+    if not _WINDOWS:
+        try:
+            waited, _status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                return False
+        except ChildProcessError:
+            pass
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii") as handle:
+                return handle.read().split(") ", 1)[1][:1] != "Z"
+        except OSError:
+            return True
     handle = _KERNEL32.OpenProcess(0x1000, False, pid)
     if not handle:
         return False
@@ -346,7 +367,8 @@ def test_worker_flag_defaults_off_and_max_inflight_is_one() -> None:
 async def test_process_factory_uses_fixed_module_and_hides_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert sys.platform == "win32"
+    if not _WINDOWS:
+        pytest.skip("Windows-only: asserts Windows process creation flags")
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.setenv("GIT_SSL_BACKEND", "schannel")
     before = dict(os.environ)
@@ -567,7 +589,8 @@ async def test_timeout_kills_worker(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_cancel_kills_synthetic_grandchild(tmp_path: Path) -> None:
     """Windows process-tree proof: a grandchild must die with this worker."""
-    assert sys.platform == "win32"
+    if not _WINDOWS:
+        pytest.skip("Windows-only: Job Object process-tree kill")
     attempt = _attempt(tmp_path, "tree")
     _mode(attempt, "hang")
     client = _client(tmp_path, worker_argv=_SYNTHETIC_ARGV)

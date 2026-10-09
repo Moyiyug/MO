@@ -142,11 +142,15 @@ async def test_events_endpoint_replay_matches_db(client, created_task_id, engine
     await client.post(f"/api/tasks/{created_task_id}/execute")
     await asyncio.sleep(0.3)
 
-    with Session(engine) as session:
-        db_events = EventRepository(session).list_since(created_task_id, 0)
-
+    # 后台执行仍可能在写事件：等事件数稳定后再比较，避免 DB/bus 两次读取之间的竞态。
     bus = EventBus()
-    replay = bus.list_since(created_task_id, 0)
+    for _ in range(50):
+        with Session(engine) as session:
+            db_events = EventRepository(session).list_since(created_task_id, 0)
+        replay = bus.list_since(created_task_id, 0)
+        if len(replay) == len(db_events):
+            break
+        await asyncio.sleep(0.1)
     assert len(replay) == len(db_events)
     assert replay[0].seq == db_events[0].seq
     assert replay[-1].status == db_events[-1].status
@@ -175,3 +179,31 @@ async def test_event_stream_replays_history_as_node_events(engine) -> None:
     assert item["event"] == "node"
     assert f'"seq":{saved.seq}' in item["data"]
     assert '"evidence_ids":["ev-1"]' in item["data"]
+
+
+async def test_step_approve_accepts_plan_step_id(client, engine) -> None:
+    """The plan shows ``step_<x>`` ids; the approve route must accept them too."""
+    payload = {
+        "goal": "对比两个 RAG 框架的可复现性",
+        "repo_urls": ["https://github.com/owner/repo-a"],
+        "permissions": {"allow_repo_clone": False},
+    }
+    create = await client.post("/api/tasks", json=payload)
+    task_id = create.json()["task_id"]
+    await _approve_plan_flow(client, task_id)
+    await client.post(f"/api/tasks/{task_id}/execute")
+
+    node_id = await _wait_for_waiting_step(task_id, engine)
+    assert node_id is not None
+    plan = (await client.get(f"/api/tasks/{task_id}/plan")).json()
+    plan_step_ids = [
+        step["id"] for step in plan["proposed_steps"] if step["node_id"] == node_id
+    ]
+    assert plan_step_ids and plan_step_ids[0] != node_id
+
+    reject = await client.post(
+        f"/api/tasks/{task_id}/steps/{plan_step_ids[0]}/approve",
+        json={"approved": False},
+    )
+    assert reject.status_code == 200, reject.text
+    assert reject.json()["status"] == "failed"

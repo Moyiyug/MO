@@ -57,7 +57,7 @@ async def main():
     from mo_api.adapters.embeddings import DashScopeEmbeddingModel
 
     qwen_key = os.environ.get("QWEN_API_KEY", "")
-    print(f"  QWEN_API_KEY: {'configured (' + qwen_key[:8] + '...)' if qwen_key else 'MISSING'}")
+    print(f"  QWEN_API_KEY: {'configured' if qwen_key else 'MISSING'}")
 
     emb_model = DashScopeEmbeddingModel(
         name="tongyi-embedding-vision-plus-2026-03-06",

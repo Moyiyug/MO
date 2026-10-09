@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from mo_api.services.repo_ingest_acceptance import (
@@ -244,6 +246,10 @@ def test_two_repeats_keep_distinct_run_files(monkeypatch, tmp_path, capsys):
     later = _read_results(tmp_path)
     assert len(later) == 3
     assert len({payload["run_id"] for _path, payload in later}) == 3
+    summary = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
+    assert sorted(run["run_id"] for run in summary["runs"]) == sorted(run_ids)
+    assert summary["exit_code"] == 0
+    assert len(json.loads((tmp_path / "b.json").read_text(encoding="utf-8"))["runs"]) == 1
 
 
 def test_held_work_lock_exits_without_writing(monkeypatch, tmp_path, capsys):

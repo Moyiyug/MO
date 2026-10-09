@@ -989,3 +989,31 @@ def test_repo_discovery_node_writes_discovery_note(monkeypatch, stub_settings) -
     assert update["repo_candidates"][0]["repo_name"] == "o/a"
     assert update["errors"][0]["message"] == "已过滤 1 个非工程仓"
 
+
+
+def test_seed_repo_also_found_by_discovery_is_labeled_user_seed() -> None:
+    """A repo the user passed in repo_urls stays ``user_seed`` even if recall found it."""
+    recalled = RepoCandidate(
+        repo_url="https://github.com/pallets/itsdangerous",
+        repo_name="pallets/itsdangerous",
+        stars=3138,
+        relevance_score=1.0,
+        discovered_by="model_recall",
+    )
+    other = RepoCandidate(
+        repo_url="https://github.com/pallets/flask",
+        repo_name="pallets/flask",
+        stars=70000,
+        relevance_score=0.5,
+        discovered_by="model_recall",
+    )
+    merged = node._merge_seeds_and_selection(
+        [recalled, other], ["https://github.com/pallets/itsdangerous.git"]
+    )
+    by_name = {c.repo_name: c for c in merged}
+    assert len(merged) == 2
+    assert by_name["pallets/itsdangerous"].discovered_by == "user_seed"
+    assert by_name["pallets/itsdangerous"].selected is True
+    assert by_name["pallets/itsdangerous"].stars == 3138
+    assert by_name["pallets/flask"].discovered_by == "model_recall"
+    assert by_name["pallets/flask"].selected is False

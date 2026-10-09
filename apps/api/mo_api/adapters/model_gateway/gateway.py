@@ -23,9 +23,24 @@ from ...models.model import (
 )
 from .profiles import ModelConfigError, ProfileStore, get_profile_store
 from .recipes import CallRecipe, get_recipe
+from .tool_names import ToolNameMap
 from .vendor import build_completion_kwargs
 
 logger = logging.getLogger("mo_api.model_gateway")
+
+
+def _decode_tool_turn(turn: ModelAssistantTurn, name_map: ToolNameMap) -> ModelAssistantTurn:
+    """Map provider-safe tool names back to MO's registered tool names."""
+    if not turn.tool_calls:
+        return turn
+    return turn.model_copy(
+        update={
+            "tool_calls": [
+                call.model_copy(update={"name": name_map.to_registered(call.name)})
+                for call in turn.tool_calls
+            ]
+        }
+    )
 
 TransportObserver = Callable[[str, int], None]
 TransportGuard = Callable[[int], None]
@@ -680,10 +695,13 @@ class ModelGateway:
         api_key = self.store.resolve_api_key(profile)
         base_url = self.store.resolve_base_url(profile)
         call_timeout = self._recipe_timeout(recipe)
-        provider_tools = [tool.to_provider_schema() for tool in tools]
+        name_map = ToolNameMap([tool.name for tool in tools])
+        provider_tools = name_map.encode_tools(
+            [tool.to_provider_schema() for tool in tools]
+        )
         kwargs = build_completion_kwargs(
             profile,
-            messages=messages,
+            messages=name_map.encode_messages(messages),
             thinking=recipe.thinking,
             json_mode=recipe.json_mode,
             max_tokens=recipe.max_tokens,
@@ -700,7 +718,7 @@ class ModelGateway:
             call_timeout=call_timeout,
             retry_ambiguous=retry_ambiguous,
         )
-        return self._normalize_tool_response(response)
+        return _decode_tool_turn(self._normalize_tool_response(response), name_map)
 
     async def _complete_recipe_attempt(
         self,
@@ -759,7 +777,11 @@ class ModelGateway:
         temp = temperature if temperature is not None else profile.default_temperature
         litellm = self._import_litellm()
         call_timeout = timeout if timeout is not None else float(self.timeout_seconds)
-        provider_tools = [tool.to_provider_schema() for tool in tools]
+        name_map = ToolNameMap([tool.name for tool in tools])
+        provider_tools = name_map.encode_tools(
+            [tool.to_provider_schema() for tool in tools]
+        )
+        provider_messages = name_map.encode_messages(messages)
 
         retry_count = self.max_retries if retry_ambiguous else 0
         last_failure_kind = ModelCallFailureKind.UNKNOWN
@@ -770,7 +792,7 @@ class ModelGateway:
             try:
                 kwargs: dict[str, Any] = {
                     "model": f"{profile.provider}/{profile.model_name}",
-                    "messages": messages,
+                    "messages": provider_messages,
                     "api_key": api_key,
                     "max_tokens": max_tokens,
                     "timeout": effective_timeout,
@@ -787,7 +809,9 @@ class ModelGateway:
                 response = await self._complete_provider_call(
                     litellm, kwargs, effective_timeout
                 )
-                turn = self._normalize_tool_response(response)
+                turn = _decode_tool_turn(
+                    self._normalize_tool_response(response), name_map
+                )
             except asyncio.CancelledError:
                 self._note_transport("unknown", attempt + 1)
                 raise

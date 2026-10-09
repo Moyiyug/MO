@@ -107,6 +107,20 @@ def _whitelist_interrupt(snapshot: Any, node: str) -> dict[str, str]:
     return {"reason": code[:200], "required_action": action[:200], "risk": "medium"}
 
 
+def _resolve_step_node_id(session: Session, task_id: str, step_id: str) -> str:
+    """Map a plan step id (``step_repo_ingest``) to its workflow node id."""
+    from ..storage.repositories import PlanRepository
+
+    try:
+        plan = PlanRepository(session).get_latest_by_task(task_id)
+    except Exception:
+        return step_id
+    for step in getattr(plan, "proposed_steps", None) or ():
+        if getattr(step, "id", None) == step_id and getattr(step, "node_id", None):
+            return str(step.node_id)
+    return step_id
+
+
 class ExecutionConflictError(Exception):
     """执行状态冲突（如无等待审批的节点）。"""
 
@@ -380,6 +394,9 @@ class ExecutionService:
         with Session(get_engine()) as session:
             pending_repo = PendingInterruptRepository(session)
             pending = pending_repo.get_active(task_id)
+            # Accept either the workflow node id (``repo_ingest``) or the plan
+            # step id the UI shows (``step_repo_ingest``).
+            step_id = _resolve_step_node_id(session, task_id, step_id)
         if (
             pending is None
             or pending.kind is not InterruptKind.STEP_APPROVAL
@@ -994,10 +1011,19 @@ class ExecutionService:
 
             await graph.aupdate_state(config, refreshed, as_node=START)
         else:
-            await graph.aupdate_state(
-                config,
-                {"disabled_node_ids": state.get("disabled_node_ids", [])},
-            )
+            update = {"disabled_node_ids": state.get("disabled_node_ids", [])}
+            pending_next = [str(node) for node in (snapshot.next or ())]
+            if pending_next:
+                # update_state 默认按最后写入的节点重算后继，只看静态边；
+                # repo_ingest 用 Command(goto=...) 路由、没有静态出边，
+                # 直接写 dict 会让 next 变空、图直接结束。显式保留原待执行节点。
+                from langgraph.types import Command
+
+                await graph.aupdate_state(
+                    config, Command(update=update, goto=pending_next)
+                )
+            else:
+                await graph.aupdate_state(config, update)
 
         self._pause_events.pop(task_id, None)
         current_run = self._background_tasks.get(task_id)

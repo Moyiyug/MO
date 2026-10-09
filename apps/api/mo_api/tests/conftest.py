@@ -398,12 +398,64 @@ def _is_repo_vector_ordinary_test(module_name: str) -> bool:
     return short.startswith("test_repo_ingest")
 
 
+_REAL_ONNX_CACHE_MODULES = {
+    # These exercise the real cache lookup/loader and patch paths themselves.
+    "mo_api.tests.unit.test_local_repo_embedding",
+    "mo_api.tests.unit.test_repo_ingest_metrics",
+}
+
+
+@pytest.fixture(scope="session")
+def _fake_onnx_minilm_cache(tmp_path_factory):
+    from mo_api.services.repo_ingest_metrics import ONNX_MINILM_REQUIRED_FILES
+
+    root = tmp_path_factory.mktemp("fake-chroma-onnx") / "all-MiniLM-L6-v2"
+    (root / "onnx").mkdir(parents=True)
+    for name in ONNX_MINILM_REQUIRED_FILES:
+        (root / "onnx" / name).write_text("{}", encoding="utf-8")
+    return root
+
+
+@pytest.fixture(autouse=True)
+def isolate_onnx_minilm_cache(request, monkeypatch, _fake_onnx_minilm_cache):
+    """Do not let offline results depend on ~/.cache/chroma of the dev machine.
+
+    Ordinary tests embed with DeterministicFakeEmbeddingFunction; the repo
+    ingest node only checks that the cache *exists*. Point the default cache
+    dir at a synthetic one so a fresh machine and a provisioned one behave the
+    same. Tests that need "missing" still monkeypatch it themselves.
+    """
+    module = request.node.module.__name__
+    if (
+        request.node.get_closest_marker("live_model") is not None
+        or module in _REAL_ONNX_CACHE_MODULES
+    ):
+        yield
+        return
+    from mo_api.services import repo_ingest_metrics
+
+    monkeypatch.setattr(
+        repo_ingest_metrics,
+        "default_onnx_minilm_cache_dir",
+        lambda: _fake_onnx_minilm_cache,
+    )
+    yield
+
+
 @pytest.fixture(autouse=True)
 def fake_repo_vector_embedding(request, monkeypatch):
     """Ordinary repo/vector tests use real temp Chroma + deterministic 384-d vectors."""
     module = request.node.module.__name__
     live_model = request.node.get_closest_marker("live_model") is not None
-    if live_model or not _is_repo_vector_ordinary_test(module):
+    # Every offline test that builds a TaskVectorStore without an explicit
+    # embedding gets the deterministic fake; otherwise execute-flow tests
+    # (comparison/report generation) silently load the real ONNX MiniLM from
+    # ~/.cache/chroma and fail on a fresh machine. Only the real-loader module
+    # opts out.
+    if live_model or (
+        module == "mo_api.tests.unit.test_local_repo_embedding"
+        and not _is_repo_vector_ordinary_test(module)
+    ):
         yield
         return
 

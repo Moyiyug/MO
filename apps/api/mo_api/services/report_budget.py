@@ -281,15 +281,27 @@ def assert_issue_repair_allowed(
     operation_key: str,
     issue_fingerprint: str,
     repair_strategy: str,
+    grant_id: str | None = None,
 ) -> None:
-    """Allow one local repair. The same fingerprint does not pay again."""
+    """Allow one local repair per budget grant. The same fingerprint does not pay twice.
+
+    Scoped like ``section_repair_already_used``: inside an approved recovery
+    grant the user explicitly paid for a new attempt, so the one local repair
+    is available again under that grant. Without a grant scope the check
+    stays operation-wide (unchanged behaviour).
+    """
     from .report_stage_identity import repeated_issue_action
 
+    if grant_id is None:
+        scope = _repair_scope.get()
+        if scope is not None and scope[1] == operation_key:
+            grant_id = scope[2]
     seen = issue_already_repaired(
         engine,
         operation_key=operation_key,
         issue_fingerprint=issue_fingerprint,
         repair_strategy=repair_strategy,
+        grant_id=grant_id,
     )
     if repeated_issue_action(already_seen=seen) == "operator_review":
         raise RepeatedIssueBlocked("same issue set requires operator review")

@@ -1072,3 +1072,57 @@ def test_stage_cache_key_is_stage_identity_of_the_sent_prompt_and_semantic_confi
     reused = sent_prompt_text(build_section_messages(moved, packet))
     assert reused == text
     assert stage_cache_key(**{**common, "inputs": reused}) == original
+
+
+def test_repeat_guard_allows_one_new_repair_per_approved_grant(tmp_path) -> None:
+    """approve_retry must be honoured: a new grant may repair the same issue once.
+
+    Mirrors ``section_repair_already_used`` (grant-scoped). Before, the outline
+    guard was operation-wide, so a resumed run under a freshly approved retry
+    grant hit RepeatedIssueBlocked without sending anything.
+    """
+    from sqlmodel import SQLModel
+
+    from mo_api.services import report_budget
+    from mo_api.storage import tables  # noqa: F401  (register tables)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'grant-repair.sqlite'}")
+    SQLModel.metadata.create_all(engine)
+    fingerprint = "sha256:" + "c" * 64
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            INSERT INTO report_transport_ledger (
+                ledger_id, operation_key, logical_call_id, transport_attempt_id,
+                parent_call_id, request_state, issue_fingerprint, repair_strategy,
+                grant_id, stage_key, created_at
+            ) VALUES ('l1', 'op-g', 'outline', 't1', NULL, 'response_recorded',
+                      ?, 'outline-local-repair', 'grant-initial', 'outline', '2026-10-09')
+            """,
+            (fingerprint,),
+        )
+
+    def check() -> None:
+        assert_issue_repair_allowed(
+            engine,
+            operation_key="op-g",
+            issue_fingerprint=fingerprint,
+            repair_strategy="outline-local-repair",
+        )
+
+    # No grant scope: operation-wide, unchanged.
+    with pytest.raises(RepeatedIssueBlocked):
+        check()
+    # Same grant that already paid for the repair: still blocked.
+    token = report_budget._repair_scope.set((engine, "op-g", "grant-initial"))
+    try:
+        with pytest.raises(RepeatedIssueBlocked):
+            check()
+    finally:
+        report_budget._repair_scope.reset(token)
+    # A newly approved recovery grant: one repair is allowed again.
+    token = report_budget._repair_scope.set((engine, "op-g", "grant-recovery"))
+    try:
+        check()
+    finally:
+        report_budget._repair_scope.reset(token)
