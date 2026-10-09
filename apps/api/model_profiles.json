@@ -10,7 +10,7 @@
     "report_editor": "deepseek-flash",
     "summarize": "deepseek-flash",
     "classify": "deepseek-flash",
-    "vision": "kimi-vision",
+    "vision": "deepseek-vision",
     "embedding": "qwen-embedding-vision-flash"
   },
   "profiles": [
@@ -42,6 +42,23 @@
         "text": true,
         "reasoning": false,
         "vision": false,
+        "video": false,
+        "tool_calling": true,
+        "json_mode": true,
+        "long_context": true
+      },
+      "default_temperature": 0.1
+    },
+    {
+      "id": "deepseek-vision",
+      "provider": "deepseek",
+      "model_name": "deepseek-flash",
+      "base_url_env": "DEEPSEEK_BASE_URL",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "capabilities": {
+        "text": true,
+        "reasoning": false,
+        "vision": true,
         "video": false,
         "tool_calling": true,
         "json_mode": true,

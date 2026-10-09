@@ -1,38 +1,45 @@
 # MO 后端核心依赖 (P1)
+# 直接依赖锁定为精确版本（2026-10-09 离线回归通过的组合）。
+# 传递依赖由同目录 constraints.txt 锁定；根 requirements.txt 已同时引用两者。
+# 注意：sqlmodel>=0.0.45 拒绝无时区 datetime、并把 UTC 序列化为 'Z'；
+# fastapi>=0.137 改为惰性 include_router（app.routes 不再平铺 APIRoute）。
+# 升级这两个包前需先适配对应代码/测试。
 # Web 框架
-fastapi>=0.121.0
-uvicorn[standard]
-sse-starlette
-python-multipart
+fastapi==0.136.3
+uvicorn[standard]==0.54.0
+sse-starlette==3.5.0
+python-multipart==0.0.32
 
 # 数据校验 / 配置
-pydantic
-pydantic-settings
+pydantic==2.13.5
+pydantic-settings==2.15.0
 
 # Agent 编排
-langgraph
-langgraph-checkpoint-sqlite
-langchain-core
+langgraph==1.2.12
+langgraph-checkpoint-sqlite==3.1.1
+langchain-core==1.6.6
 
 # 存储 / 检索
-sqlmodel
-chromadb
+sqlmodel==0.0.44
+chromadb==1.5.9
 
 # 模型路由 / HTTP
-httpx
-litellm>=1.88
+httpx==0.28.1
+litellm==1.104.0
 
 # 工具
-python-dotenv
-gitingest
-aiosqlite
+python-dotenv==1.2.4
+gitingest==0.3.1
+aiosqlite==0.22.1
 
 # M9 PaperResearch（隔离接入，懒加载；安装需审批 R-004）
-paper-qa
-gpt-researcher
+paper-qa==2026.8.12
+gpt-researcher==0.16.1
+# gpt-researcher 的 DashScope embedding（langchain_community.DashScopeEmbeddings）运行时需要。
+dashscope==1.27.7
 
 # 测试
-pytest
-pytest-asyncio
-pytest-cov
-respx
+pytest==9.1.1
+pytest-asyncio==1.4.0
+pytest-cov==7.1.0
+respx==0.23.1

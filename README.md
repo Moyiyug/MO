@@ -64,7 +64,7 @@ Linux/macOS 对应使用 `python3 -m venv apps/api/.venv`、`apps/api/.venv/bin/
 |---|---|---|
 | `MODEL_ROLE_THINKING` | `deepseek-flash` | 深度 Agent turn、研究综合、报告编辑 |
 | `MODEL_ROLE_FAST` | `deepseek-flash` | 仓库发现、分类、普通 Agent turn、报告大纲/章节/复审 |
-| `MODEL_ROLE_VISION` | `kimi-vision` | 视觉能力槽 |
+| `MODEL_ROLE_VISION` | `deepseek-vision` | 视觉能力槽（DeepSeek Flash 图像输入，复用 `DEEPSEEK_API_KEY`；视频需改回 `kimi-vision`） |
 | `MODEL_ROLE_EMBEDDING` | `qwen-embedding-vision-flash` | PaperQA 的 DashScope embedding |
 
 值是 profile ID，**不是供应商模型名称**。例如切换 thinking 槽为已有 Pro 名片，只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。新增供应商时先在 `apps/api/model_profiles.json` 定义名片，再绑定角色；key 与地址从名片的 `api_key_env` / `base_url_env` 指定的环境变量读取。

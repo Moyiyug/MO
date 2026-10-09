@@ -24,6 +24,7 @@
 | [2026-09-25 三仓烟测](maintenance/2026-09-25-live-three-repo-smoke-investigation.md) | TensorFlow/PyTorch/Keras 那次未通过烟测的当时记录 |
 | [2026-09-25 小仓库报告恢复](maintenance/2026-09-25-small-repo-report-recovery-investigation.md) | Keras/Detectron2/CVNets 报告恢复与支持缺口的当时记录 |
 | [2026-10-01 图像框架真实烟测失败](maintenance/2026-10-01-live-image-framework-smoke-failure.md) | 合并后的真实三仓任务在八章写完后被 v2 句子种类检查拒绝，快照为 0；只读库与离线重放 |
+| [2026-10-09 架构设计问题与重构设计](maintenance/2026-10-09-architecture-design-review-and-refactor-plan.md) | 18 项架构问题（ARCH-001～018）的证据、根因与商用级重构设计、P0～P3 路线和适合本地实施的切片；设计未实施 |
 
 ## 历史资料的使用边界
 

@@ -131,6 +131,29 @@ if _KERNEL32 is not None:
     _KERNEL32.CloseHandle.restype = wintypes.BOOL
 
 
+def _kill_posix_group(proc) -> None:
+    """POSIX twin of the Windows job kill: SIGKILL the worker's own session."""
+    if sys.platform == "win32":
+        return
+    pid = getattr(proc, "pid", None)
+    if not isinstance(pid, int) or pid <= 0:
+        return
+    import signal
+
+    try:
+        if os.getpgid(pid) != pid:
+            return
+    except (ProcessLookupError, PermissionError, OSError):
+        # Leader already reaped: the group id is still the old pid.
+        pass
+    try:
+        if os.getpgrp() == pid:
+            return
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
 def isolated_worker_enabled() -> bool:
     """Constant stays false. A child copy may carry the gate without writing the parent."""
     raw = os.environ.get(_WORKER_FLAG_ENV, "").strip()
@@ -375,6 +398,9 @@ class RepoIngestWorkerClient:
                 shell=False,
                 env=env,
                 creationflags=_creation_flags(),
+                # POSIX: own process group so _reap can kill grandchildren
+                # (git etc.), mirroring the Windows Job Object below.
+                **({} if sys.platform == "win32" else {"start_new_session": True}),
             )
         except OSError:
             raise RepoIngestWorkerError("WORKER_FAILED") from None
@@ -423,6 +449,7 @@ class RepoIngestWorkerClient:
             pass
         if job is not None and _KERNEL32 is not None:
             _KERNEL32.TerminateJobObject(job, 1)
+        _kill_posix_group(proc)
         try:
             if proc.poll() is None:
                 proc.kill()

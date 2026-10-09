@@ -23,7 +23,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from mo_api.services.smoke_session import (
+# Run from any cwd without PYTHONPATH: make apps/api importable like the
+# other scripts/ entry points (live_repo_discovery.py, verify_paperqa_e2e.py).
+_API_ROOT = Path(__file__).resolve().parent.parent / "apps" / "api"
+if str(_API_ROOT) not in sys.path:
+    sys.path.insert(0, str(_API_ROOT))
+
+from mo_api.services.smoke_session import (  # noqa: E402
     ReportObservation,
     SmokeSession,
     SmokeSessionDamaged,

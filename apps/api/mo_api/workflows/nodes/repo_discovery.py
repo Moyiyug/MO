@@ -316,12 +316,23 @@ def _merge_seeds_and_selection(
 ) -> list[RepoCandidate]:
     """合并已发现候选与用户种子/已选仓库；已选项置顶。"""
     by_url: dict[str, RepoCandidate] = {c.repo_url: c for c in discovered}
+    seed_urls = _seed_url_set(repo_urls)
+    seeded_names: set[str] = set()
+    for key, candidate in list(by_url.items()):
+        if _is_user_seed_url(candidate, seed_urls):
+            # The user named this repo; discovery only enriched its metadata.
+            by_url[key] = candidate.model_copy(
+                update={"selected": True, "discovered_by": "user_seed"}
+            )
+            seeded_names.add(candidate.repo_name.lower())
     for url in repo_urls:
         url = url.strip()
         if not url:
             continue
         if url in by_url:
-            by_url[url].selected = True
+            continue
+        if _name_from_url(url).lower() in seeded_names:
+            continue
         else:
             by_url[url] = RepoCandidate(
                 repo_url=url,

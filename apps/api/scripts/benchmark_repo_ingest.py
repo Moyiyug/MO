@@ -625,7 +625,9 @@ def _public_rows(rows: list[dict]) -> list[dict[str, str]]:
     return public
 
 
-def _execute(args: argparse.Namespace, work: Path) -> int:
+def _execute(
+    args: argparse.Namespace, work: Path, results: list[dict] | None = None
+) -> int:
     seed = _resolve_seed(args.seed)
     scenario = args.scenario
     variant = args.variant
@@ -703,6 +705,8 @@ def _execute(args: argparse.Namespace, work: Path) -> int:
             "performance_claim": "Simulated fixture only. Not a speed comparison.",
         }
         _write_json(run_dir / "result.json", payload)
+        if results is not None:
+            results.append(payload)
         if quality != "pass":
             exit_code = 1
     return exit_code
@@ -747,8 +751,24 @@ def main(argv: list[str] | None = None) -> int:
     if not lock.acquire():
         _emit("BENCHMARK_LOCKED")
         return _EXIT_USAGE
+    results: list[dict] = []
     try:
-        return _execute(args, work)
+        exit_code = _execute(args, work, results)
+        # --output is the documented result file; _work/<run>/result.json stays
+        # as the per-run record that recovery baselines read.
+        _write_json(
+            output_path,
+            {
+                "dataset": args.dataset,
+                "scenario": args.scenario,
+                "variant": args.variant,
+                "repeats": max(1, int(args.repeats)),
+                "strict_offline": bool(args.strict_offline),
+                "exit_code": exit_code,
+                "runs": results,
+            },
+        )
+        return exit_code
     except SystemExit:
         raise
     except Exception as exc:

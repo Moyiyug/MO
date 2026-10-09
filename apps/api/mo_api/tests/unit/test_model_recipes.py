@@ -494,6 +494,8 @@ async def test_complete_recipe_with_tools_sends_vendor_thinking_off(
         tools=[tool.to_provider_schema()],
     )
     expected["tool_choice"] = "auto"
+    # 供应商只接受 ^[a-zA-Z0-9_-]+$ 的函数名：网关把 task.read 编码为 task__read。
+    expected["tools"][0]["function"]["name"] = "task__read"
     assert captured == expected
     assert captured["extra_body"]["thinking"]["type"] == "disabled"
     assert captured["reasoning_effort"] == "none"

@@ -1153,7 +1153,7 @@ async def test_complete_with_tools_normalizes_provider_tool_calls(
     function = type(
         "Function",
         (),
-        {"name": "task_manage.get_task", "arguments": '{"task_id":"task-1"}'},
+        {"name": "task_manage__get_task", "arguments": '{"task_id":"task-1"}'},
     )()
     tool_call = type("ToolCall", (), {"id": "provider-call-1", "function": function})()
     message = type("Message", (), {"content": None, "tool_calls": [tool_call]})()
@@ -1191,7 +1191,9 @@ async def test_complete_with_tools_normalizes_provider_tool_calls(
     assert result.tool_calls[0].name == "task_manage.get_task"
     assert result.tool_calls[0].arguments == {"task_id": "task-1"}
     assert captured["tool_choice"] == "auto"
-    assert captured["tools"][0]["function"]["name"] == "task_manage.get_task"
+    # Providers only accept ^[a-zA-Z0-9_-]+$; the dotted registered name is
+    # encoded on the wire and mapped back on the reply.
+    assert captured["tools"][0]["function"]["name"] == "task_manage__get_task"
 
 
 @pytest.mark.asyncio
