@@ -874,3 +874,9 @@ apps/web/src/
 - 清单：`apps/api/runtime/mo.db`；`runtime/diagnostics/graph-routing-20260924/` 下 `probe.py`、`pytest-results.xml`、`result.json`；`runtime/diagnostics/sse-pool-20260924/` 下 `probe.py`、`production.db`、`prototype.db`、`result.json`；`runtime/live_brief_diagnose.json`、`runtime/live_repo_discovery.json`、`runtime/live_repo_discovery.md`；`runtime/mo_execute_checkpoints.db-shm`、`runtime/mo_execute_checkpoints.db-wal`；`runtime/pytest-basetemp/` 下 17 个 `test.db`、`checkpoints.db`、`test.db-journal`；`runtime/run_demo_test.py`、`runtime/test_final.md`、`runtime/test_report_rag.md`。数量与任务预期的 33 一致。
 - 测试：`pytest apps/api/mo_api/tests/unit -x` 通过。全量 `pytest -m "not live_model"` 为 2060 passed、3 deselected、0 failed（1650.59s）。测试后 `git status --short` 只有本任务的暂存删除和 `.gitignore`，没有新的运行时文件。未运行 `live_model`。
 - 偏离：空的 `test.db-journal` 与空的 `runtime/.gitkeep` 内容相同，git 把这次变更显示为重命名。索引里该 journal 路径已不存在，`.gitkeep` 被跟踪，本地 journal 仍在。提交信息按总目标使用 `P0-08:`，没有用任务文件里的 `chore:`，并且推送到 `origin/refactor/p0`。第 10 节历史清理没有做。
+
+## 2026-10-10 P0-09 Linux CI
+
+- 任务 P0-09（ARCH-012）。新增 `.github/workflows/ci.yml`。`ubuntu-latest` 上，push 与 pull_request 运行三个作业：hygiene（已跟踪文件里除 `runtime/.gitkeep` 外没有数据库或 `runtime/`）、backend（Python 3.13，uv 按 `apps/api/requirements.txt` 与 `constraints.txt` 安装，再跑 `pytest -m "not live_model"`）、frontend（Node 24，在 `apps/web` 执行 `npm ci`、contracts、unit、lint、build）。`permissions` 只有 `contents: read`。工作流不引用 secrets，不跑 `live_model`，没有 Windows 矩阵。README 测试章节加了一句指向该工作流。
+- 测试：PyYAML `safe_load` 输出 `ok`。把根目录 `.env` 移走且去掉 `DEEPSEEK_API_KEY`、`QWEN_API_KEY`、`TAVILY_API_KEY`、`GITHUB_TOKEN` 后，全量 `pytest -m "not live_model"` 为 2060 passed、3 deselected、0 failed（1693.83s）。演练开始时环境文件不存在、四个变量都未设置；结束后 `.env` 已移回，没有打印内容。这次无环境演练就是本任务的全量离线回归。未运行 `live_model`。没有改前端代码，本任务未再跑前端四项。
+- 偏离：任务文件第 9 节写不要 push；按总目标推送到 `origin/refactor/p0`。本地演练使用 Windows 的 `apps/api/.venv/Scripts/python.exe`，工作流文件保持 Linux 路径。没有因读取真实配置而失败的用例，所以没有改测试。远端三个作业在推送后用 `gh` 核对。

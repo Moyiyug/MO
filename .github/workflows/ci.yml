@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: No runtime artifacts tracked
+        run: |
+          if git ls-files | grep -E '\.db(-wal|-shm|-journal)?$|(^|/)runtime/' | grep -v '^runtime/.gitkeep$'; then
+            echo "runtime artifacts are tracked" >&2
+            exit 1
+          fi
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install locked dependencies
+        run: |
+          uv venv apps/api/.venv --python "$(which python)"
+          uv pip install --python apps/api/.venv/bin/python -r apps/api/requirements.txt -c apps/api/constraints.txt
+      - name: Offline tests
+        run: apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider --durations=30
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run test:contracts
+      - run: npm run test:unit
+      - run: npm run lint
+      - run: npm run build
