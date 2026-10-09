@@ -67,6 +67,8 @@ _STAGE_PHASE = {
     "outline_finalization": "outline",
     "evidence_packet": "evidence_packets",
     "section_write": "section_writing",
+    "section_support_regeneration": "grounding",
+    "section_post_edit_support_regeneration": "editing",
     "grounding_review": "grounding",
     "section_grounding_regeneration": "grounding",
     "pedagogy_review": "grounding",
@@ -75,6 +77,17 @@ _STAGE_PHASE = {
     "grounding_review_post_edit": "editing",
     "section_post_edit_grounding_regeneration": "editing",
     "grounding_review_final": "editing",
+    "section_final_validation_regeneration": "editing",
+    "grounding_review_final_repair": "editing",
+    "section_final_feedback_regeneration": "editing",
+    "grounding_review_final_feedback": "editing",
+    "deterministic_validation_final_feedback": "final_validation",
+    "section_final_precise_regeneration": "editing",
+    "grounding_review_final_precise": "editing",
+    "deterministic_validation_final_precise": "final_validation",
+    "final_sentence_correction": "editing",
+    "grounding_review_final_sentences": "editing",
+    "deterministic_validation_final_sentences": "final_validation",
     "deterministic_validation": "final_validation",
     "append_snapshot": "final_validation",
 }
@@ -82,9 +95,14 @@ _STAGE_PHASE = {
 _SECTION_STAGE_RANGES = {
     "evidence_packet": (15, 25),
     "section_write": (25, 55),
+    "section_support_regeneration": (55, 58),
+    "section_post_edit_support_regeneration": (82, 84),
     "section_grounding_regeneration": (58, 68),
     "section_pedagogy_regeneration": (70, 78),
     "section_post_edit_grounding_regeneration": (84, 93),
+    "section_final_validation_regeneration": (94, 97),
+    "section_final_feedback_regeneration": (94, 97),
+    "section_final_precise_regeneration": (94, 97),
 }
 
 _SOURCE_GAP_CODES = {
@@ -123,6 +141,11 @@ _FIXED_STAGE_PROGRESS = {
     "constrained_editor": 80,
     "grounding_review_post_edit": 84,
     "grounding_review_final": 94,
+    "grounding_review_final_repair": 98,
+    "grounding_review_final_feedback": 98,
+    "grounding_review_final_precise": 98,
+    "final_sentence_correction": 98,
+    "grounding_review_final_sentences": 98,
     "deterministic_validation": 97,
     "append_snapshot": 99,
 }
@@ -183,6 +206,13 @@ class ReportProgressService:
         boundary = self.session.get(ExecutionBoundaryTable, pending.id)
         if boundary is None:
             return None
+        if pending.status is InterruptStatus.RESUME_PENDING and self._task_status(task_id) is TaskStatus.EXECUTING:
+            from .execution_start_intent import claimed_start_intent
+
+            intent = claimed_start_intent(self.session, task_id, pending.id)
+            if (intent is not None and intent.plan_version == boundary.plan_version
+                and intent.input_fingerprint == boundary.input_fingerprint):
+                return None
         return pending, boundary
 
     def _operation_snapshot_ready(self, operation: ResearchGenerationOperationTable) -> bool:

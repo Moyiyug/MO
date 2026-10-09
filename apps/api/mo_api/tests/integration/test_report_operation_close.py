@@ -57,6 +57,37 @@ from mo_api.workflows.execute_context import (
 NOW = datetime(2026, 9, 30, 12, 0, tzinfo=timezone.utc)
 
 
+@pytest.mark.parametrize("task_status,explicit,expected", [
+    (TaskStatus.PLAN_APPROVED.value, False, False),
+    (TaskStatus.EXECUTING.value, False, False),
+    (TaskStatus.EXECUTING.value, True, True),
+])
+def test_recovery_reopens_both_operations_only_after_explicit_execute(engine, task_status, explicit, expected):
+    from mo_api.services.execution_start_intent import record_start_intent
+    from mo_api.services.report_operation_close import reopen_report_operations
+    task_id, key = "progress-resume", "progress-resume:report"
+    with Session(engine) as session:
+        _seed_task(session, task_id, status=task_status)
+        _research(session, task_id, key, status="needs_review", completed_at=NOW)
+        _reader(session, task_id, key, status="needs_review", completed_at=NOW)
+        _interrupt(session, task_id, "approved", status="resume_pending", created_at=NOW, idempotency_key="approved")
+        session.add(ExecutionBoundaryTable(interrupt_id="approved", task_id=task_id, plan_version=1, input_fingerprint="manifest"))
+        session.commit()
+        if explicit:
+            record_start_intent(session, task_id=task_id, plan_version=1, interrupt_id="approved", input_fingerprint="manifest", idempotency_key="start")
+        assert reopen_report_operations(session, task_id=task_id, operation_key=key) is expected
+        for table in (ResearchGenerationOperationTable, ReportGenerationOperationTable):
+            row = session.get(table, key)
+            assert row.status == ("running" if expected else "needs_review")
+            assert (row.completed_at is None) is expected
+        progress = ReportProgressService(session).get(task_id)
+        if expected:
+            assert progress.status == "running"
+            assert progress.recovery is None
+        else:
+            assert progress.recovery is not None
+
+
 class _FailingRegistry:
     async def build_all_enhanced(self, request):
         raise RuntimeError(

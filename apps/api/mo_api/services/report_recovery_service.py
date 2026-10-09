@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import timezone
 from uuid import uuid4
 
 from sqlmodel import Session, select
@@ -240,6 +241,7 @@ class ReportRecoveryService:
         if request.action == "approve_retry":
             if request.approved_budget is None:
                 raise ReportRecoveryError("RECOVERY_BUDGET_REQUIRED", "approved budget is required", status_code=422)
+            _reconcile_completed_validation(self.session, boundary)
             _require_unknown_charge_ack(boundary, request)
             grant_id = _persist_recovery_grant(self.session, task_id, pending.id, boundary, request, request_id)
             stored_budget = request.approved_budget
@@ -358,3 +360,55 @@ def _require_unknown_charge_ack(boundary: ExecutionBoundaryTable, request: Repor
             "possible duplicate charge must be acknowledged",
             status_code=422,
         )
+
+
+def _reconcile_completed_validation(session: Session, boundary: ExecutionBoundaryTable) -> bool:
+    """Repair old untyped local-gate failures only with durable, complete proof.
+
+    Called by explicit recovery POST, never by GET. Unknown transports and
+    reservations, later work, or an absent validation record leave the old
+    acknowledgement gate intact. The original failure is retained for audit.
+    """
+    from ..storage.tables import ReportGenerationStageTable, ReportTransportLedgerTable, ReportCallReservationTable
+    from .report_generation_failure import failure_for_validation, failure_data_payload
+    old = boundary.failure_data or {}
+    if (boundary.failure_code != "UNKNOWN_LEGACY" or old.get("stage_name") != "report_writer"
+            or old.get("logical_call_id") or old.get("stage_id")):
+        return False
+    stage = session.exec(select(ReportGenerationStageTable).where(
+        ReportGenerationStageTable.task_id == boundary.task_id,
+        ReportGenerationStageTable.plan_version == boundary.plan_version,
+    ).order_by(ReportGenerationStageTable.updated_at.desc())).first()
+    if (stage is None or stage.stage_name not in {"deterministic_validation", "deterministic_validation_final_repair"}
+            or stage.status != "completed" or stage.logical_route != "deterministic"):
+        return False
+    raw_issues = (stage.structured_output or {}).get("issues", [])
+    from .artifact_validation import ValidationIssue
+    from .report_final_gate import current_publish_blockers
+    try:
+        blockers = current_publish_blockers([ValidationIssue.model_validate(i) for i in raw_issues])
+    except (TypeError, ValueError):
+        return False
+    if not blockers:
+        return False
+    rows = session.exec(select(ReportTransportLedgerTable).where(
+        ReportTransportLedgerTable.operation_key == stage.operation_key)).all()
+    reservations = session.exec(select(ReportCallReservationTable).where(
+        ReportCallReservationTable.operation_key == stage.operation_key,
+        ~ReportCallReservationTable.stage_key.startswith("logical:"))).all()
+    def utc(value):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if (not rows or any(r.request_state not in {"not_sent", "response_recorded"}
+            or utc(r.created_at) > utc(stage.updated_at) for r in rows)
+            or any(r.state not in {"not_sent", "response_recorded"}
+            or utc(r.created_at) > utc(stage.updated_at) for r in reservations)):
+        return False
+    failure = failure_for_validation([i.code for i in blockers], stage_name=stage.stage_name)
+    boundary.failure_code = failure.code
+    boundary.failure_data = {
+        **failure_data_payload(failure, stage_id=stage.id),
+        "reconciled_from": old,
+        "reconciliation_proof": "completed_validation_and_resolved_transport_ledger",
+    }
+    session.add(boundary)
+    return True

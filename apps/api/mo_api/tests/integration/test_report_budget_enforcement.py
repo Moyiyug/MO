@@ -33,6 +33,47 @@ from mo_api.storage.tables import ReportBudgetGrantTable, ReportRecoveryRequestT
 NOW = datetime.now(timezone.utc)
 
 
+def test_stage_budget_does_not_count_logical_metadata_or_unsent_attempts_twice(engine):
+    from mo_api.services.report_budget import try_reserve
+
+    assert try_reserve(engine, operation_key='op-count', stage_key='logical:old',
+                       attempt=1, maximum=10)
+    assert try_reserve(engine, operation_key='op-count', stage_key='unsent',
+                       attempt=1, maximum=10, state='not_sent')
+    assert try_reserve(engine, operation_key='op-count', stage_key='actual',
+                       attempt=1, maximum=1)
+    # A reserved/in-flight content attempt still consumes the cap.
+    assert not try_reserve(engine, operation_key='op-count', stage_key='next',
+                           attempt=1, maximum=1)
+
+
+def test_stage_guard_honors_new_approved_grant_without_erasing_old_usage(engine):
+    from mo_api.services.report_budget import try_reserve, activate_grant
+
+    grants = [persist_grant(engine, task_id='renewed-budget', plan_version=1,
+        research_fingerprint='frozen-research', interrupt_id=None,
+        source_request_id=f'explicit-approval-{index}', mode='retry',
+        max_logical_calls=1,max_transport_attempts=1,max_wall_seconds=30,
+        acknowledge_unknown=False) for index in range(2)]
+    for grant in grants:
+        activate_grant(engine,grant,NOW)
+    assert try_reserve(engine,operation_key='same-operation',stage_key='old-stage',
+        attempt=1,maximum=1,state='response_recorded',grant_id=grants[0])
+    assert try_reserve(engine,operation_key='same-operation',stage_key='new-stage',
+        attempt=1,maximum=1,grant_id=grants[1])
+    assert not try_reserve(engine,operation_key='same-operation',stage_key='over-stage-cap',
+        attempt=1,maximum=1,grant_id=grants[1])
+    # No grant keeps the original operation-wide safety guard.
+    assert not try_reserve(engine,operation_key='same-operation',stage_key='unapproved-stage',
+        attempt=1,maximum=1)
+    reserve_transport(engine,grants[1],'new-logical','new-transport',NOW,operation_key='same-operation')
+    with pytest.raises(ReportBudgetExceeded):
+        reserve_transport(engine,grants[1],'extra-logical','extra-transport',NOW,operation_key='different-operation')
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql('SELECT COUNT(*) FROM report_call_reservations WHERE stage_key = ?',
+            ('old-stage',)).scalar_one() == 1
+
+
 def _task(session: Session, task_id: str) -> None:
     session.add(
         TaskTable(

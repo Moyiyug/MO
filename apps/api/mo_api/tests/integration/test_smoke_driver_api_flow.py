@@ -35,6 +35,10 @@ class _Response:
     def json(self) -> object:
         return self._payload
 
+    @property
+    def text(self) -> str:
+        return self._payload if isinstance(self._payload, str) else ""
+
 
 class _RecordingClient:
     def __init__(self, routes: dict[tuple[str, str], tuple[int, object]]) -> None:
@@ -81,6 +85,10 @@ def _grant(module, **overrides: object):
 
 
 def _routes(task_id: str = "task-1") -> dict[tuple[str, str], tuple[int, object]]:
+    references = [
+        {"artifact_type": kind, "artifact_id": f"{kind}-1", "version": 1}
+        for kind in ("research_brief", "research_landscape", "evidence_map", "method_assessment", "experiment_plan", "decision_memo")
+    ]
     cards = [
         {"id": "card-keras", "task_id": task_id, "repo_url": KERAS, "repo_name": "keras", "summary": "k"},
         {"id": "card-detectron2", "task_id": task_id, "repo_url": DETECTRON, "repo_name": "detectron2", "summary": "d"},
@@ -93,6 +101,9 @@ def _routes(task_id: str = "task-1") -> dict[tuple[str, str], tuple[int, object]
         ("POST", f"/api/tasks/{task_id}/repo-candidates"): (200, {"candidates": [{"repo_url": url} for url in REPOS]}),
         ("POST", f"/api/tasks/{task_id}/approve-plan"): (200, {"status": "PLAN_APPROVED"}),
         ("POST", f"/api/tasks/{task_id}/execute"): (200, {"status": "EXECUTING"}),
+        ("POST", f"/api/tasks/{task_id}/generate-report"): (200, {"task_id": task_id}),
+        ("POST", f"/api/tasks/{task_id}/confirm-report"): (200, {"status": "DONE"}),
+        ("POST", f"/api/tasks/{task_id}/export"): (200, "# Verified report\n"),
         ("GET", f"/api/tasks/{task_id}"): (
             200,
             {
@@ -104,15 +115,37 @@ def _routes(task_id: str = "task-1") -> dict[tuple[str, str], tuple[int, object]
         ),
         ("GET", f"/api/tasks/{task_id}/repos"): (200, cards),
         ("GET", f"/api/tasks/{task_id}/comparison"): (200, {"repo_urls": list(REPOS)}),
+        ("GET", f"/api/tasks/{task_id}/artifacts"): (200, references),
         ("GET", f"/api/tasks/{task_id}/report/versions"): (200, [{"id": "snap-1", "version": 1}]),
         ("GET", f"/api/tasks/{task_id}/report/versions/1"): (
             200,
-            {"reader_ready": True, "provenance": {"source_fingerprint": "sha256:input"}},
+            {"reader_ready": True, "provenance": {"source_fingerprint": "sha256:input"}, "artifact_references": references},
         ),
         ("GET", f"/api/tasks/{task_id}/evidence"): (200, [{"id": "ev-1"}]),
+        ("GET", f"/api/tasks/{task_id}/report/versions/1/evidence-index"): (200, {
+            "task_id":task_id,"snapshot_id":"snap-1","report_version":1,
+            "items":[{"evidence_id":"ev-1"}],"unresolved_references":[]}),
         ("GET", f"/api/tasks/{task_id}/report/progress"): (200, {"status": "ready"}),
         ("GET", f"/api/tasks/{task_id}/report/quality"): (200, {"blocking_issue_codes": []}),
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('broken',['empty','unresolved','foreign_snapshot','unavailable'])
+async def test_smoke_checks_snapshot_evidence_index_even_when_task_evidence_exists(tmp_path,broken):
+    module=_driver()
+    routes=_routes()
+    path='/api/tasks/task-1/report/versions/1/evidence-index'
+    body=dict(routes[('GET',path)][1])
+    if broken=='empty': body['items']=[]
+    if broken=='unresolved': body['unresolved_references']=[{'evidence_id':'ev-2'}]
+    if broken=='foreign_snapshot': body['snapshot_id']='other'
+    routes[('GET',path)]=(404 if broken=='unavailable' else 200,body)
+    client=_RecordingClient(routes)
+    result=await module.run_smoke_driver(client=client,root=tmp_path,clock=_clock,
+        authorization=_grant(module,export=True),session_id='broken-index')
+    assert result.exit_code!=0 and not result.session.generation_passed
+    assert not any(url.endswith('/confirm-report') or url.endswith('/export') for method,url in client.calls if method=='POST')
 
 
 @pytest.mark.asyncio
@@ -128,6 +161,86 @@ async def test_unapproved_driver_makes_no_api_call(tmp_path) -> None:
     assert result.exit_code == 2
     assert result.api_calls == 0
     assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_full_smoke_confirms_exact_version_and_saves_export(tmp_path) -> None:
+    module = _driver()
+    client = _RecordingClient(_routes())
+    result = await module.run_smoke_driver(
+        client=client, root=tmp_path, clock=_clock,
+        authorization=_grant(module, export=True), session_id="full",
+    )
+    assert result.exit_code == 0
+    assert result.session.review_export_passed is True
+    confirmation = next(body for method, url, body in client.requests if url.endswith("/confirm-report"))
+    assert confirmation == {"snapshot_version": 1}
+    paths = [url for method, url in client.calls if method == "POST"]
+    assert paths.index("/api/tasks/task-1/generate-report") < paths.index("/api/tasks/task-1/confirm-report")
+    assert (tmp_path / "full" / "report.md").read_text(encoding="utf-8") == "# Verified report\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint,payload", [("confirm-report", {"detail": "stale"}), ("export", "")])
+async def test_requested_closure_failure_is_not_a_green_smoke(tmp_path, endpoint, payload) -> None:
+    module = _driver()
+    routes = _routes()
+    routes[("POST", f"/api/tasks/task-1/{endpoint}")] = (409, payload)
+    result = await module.run_smoke_driver(
+        client=_RecordingClient(routes), root=tmp_path, clock=_clock,
+        authorization=_grant(module, export=True), session_id="blocked",
+    )
+    assert result.exit_code == 3
+    assert result.session.generation_passed is True
+    assert result.session.review_export_passed is False
+
+
+@pytest.mark.asyncio
+async def test_no_closure_grant_makes_no_confirmation_or_export_calls(tmp_path) -> None:
+    module = _driver()
+    client = _RecordingClient(_routes())
+    result = await module.run_smoke_driver(
+        client=client, root=tmp_path, clock=_clock,
+        authorization=_grant(module, confirm=False, export=False), session_id="read",
+    )
+    assert result.exit_code == 0
+    assert not any(url.endswith(("/confirm-report", "/export")) for _, url in client.calls)
+
+
+@pytest.mark.asyncio
+async def test_new_failure_does_not_multiply_the_recovery_budget_after_restart(tmp_path) -> None:
+    module = _driver()
+    session = SmokeSession.open(tmp_path, "spent", clock=_clock, task_id="task-1")
+    session.record_recovery("previous-interrupt")
+    routes = _routes()
+    routes[("GET", "/api/tasks/task-1/report/progress")] = (200, _progress("next-interrupt"))
+    client = _RecordingClient(routes)
+    result = await module.run_smoke_driver(
+        client=client, root=tmp_path, clock=_clock,
+        authorization=_grant(module, recovery_categories=("report_recovery",)), session_id="spent",
+    )
+    assert result.exit_code == 3
+    assert not any(url.endswith("/report/recovery") for _, url in client.calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale", [False, True])
+async def test_recovered_report_checks_artifact_versions_not_approval_hash(tmp_path, stale) -> None:
+    module = _driver()
+    routes = _routes()
+    routes[("GET", "/api/tasks/task-1")][1]["execution_context"] = {
+        "interrupt_id": "consumed", "expected_input_fingerprint": "sha256:recovery-boundary",
+    }
+    if stale:
+        current = [dict(row) for row in routes[("GET", "/api/tasks/task-1/artifacts")][1]]
+        current[0].update(artifact_id="brief-2", version=2)
+        routes[("GET", "/api/tasks/task-1/artifacts")] = (200, current)
+    result = await module.run_smoke_driver(
+        client=_RecordingClient(routes), root=tmp_path, clock=_clock,
+        authorization=_grant(module), session_id="identity",
+    )
+    assert result.session.generation_passed is (not stale)
+    assert result.exit_code == (3 if stale else 0)
 
 
 @pytest.mark.asyncio

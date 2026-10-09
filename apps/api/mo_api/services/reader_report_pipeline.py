@@ -119,15 +119,25 @@ _PROMPT_ROUTES = {
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
     "section_write": ("section", "report.section"),
+    "section_support_regeneration": ("section", "report.section"),
+    "section_post_edit_support_regeneration": ("section", "report.section"),
     "section_grounding_regeneration": ("section", "report.section"),
     "section_post_edit_grounding_regeneration": (
         "section",
         "report.section",
     ),
     "section_pedagogy_regeneration": ("section", "report.section"),
+    "section_final_validation_regeneration": ("section", "report.section"),
+    "section_final_feedback_regeneration": ("section", "report.section"),
+    "section_final_precise_regeneration": ("section", "report.section_repair"),
+    "final_sentence_correction": ("sentence_correction", "report.section_repair"),
     "grounding_review": ("grounding", "report.grounding"),
     "grounding_review_post_edit": ("grounding", "report.grounding"),
     "grounding_review_final": ("grounding", "report.grounding"),
+    "grounding_review_final_repair": ("grounding", "report.grounding"),
+    "grounding_review_final_feedback": ("grounding", "report.grounding"),
+    "grounding_review_final_precise": ("grounding", "report.grounding_precise"),
+    "grounding_review_final_sentences": ("grounding", "report.grounding_precise"),
     "pedagogy_review": ("pedagogy", "report.pedagogy"),
     "constrained_editor": ("editor", "report.editor"),
 }
@@ -180,10 +190,23 @@ def _grounding_revision_directives(
     targets: Sequence[CanonicalSectionKey],
     *,
     semantic_locations: Mapping[CanonicalSectionKey, set[str]] | None = None,
+    packets: Mapping[CanonicalSectionKey, object] | None = None,
 ) -> dict[CanonicalSectionKey, RevisionDirective]:
     directives: dict[CanonicalSectionKey, RevisionDirective] = {}
     for target in targets:
         lines = []
+        packet = (packets or {}).get(target)
+        uses = sorted({use for entry in getattr(packet, "selected_support_entries", ())
+                       for use in entry.allowed_uses})
+        if uses and "source_attribution" not in uses:
+            lines.append(
+                "The packet permits only these support uses: " + ", ".join(uses)
+                + ". Do not use source_attributed_claim: assertion -> claim, planned_action -> proposal, "
+                "gap_notice -> limitation, scope -> boundary. Explicit attribution can be written with kind=claim "
+                "when the selected row allows assertion. A review asking you to name the source does not "
+                "change the row's allowed_uses. Keep both the rewritten statement and its binding within "
+                "that row's factual boundary."
+            )
         for issue in review.issues:
             if issue.section_key != target:
                 continue
@@ -567,6 +590,9 @@ class DefaultReaderReportStages:
             list(drafts),
             section_output_fingerprints=section_output_fingerprints,
         )
+
+    async def correct_sentences(self, payload, drafts):
+        return await self._editor.correct_sentences(payload, drafts)
 
 
 class ReaderReadyReportPipeline:
@@ -1342,15 +1368,24 @@ class ReaderReadyReportPipeline:
                     if self.reader_mode == "v2":
                         from .report_sentence_revision import (
                             apply_v2_production_revision,
+                            SectionRevisionRejected,
                         )
 
-                        return apply_v2_production_revision(
-                            previous_draft,
-                            candidate,
-                            packets[key],
-                            self.support_catalog,
-                            authorized_revision_locations[key],
-                        )
+                        try:
+                            revised = apply_v2_production_revision(
+                                previous_draft, candidate, packets[key],
+                                self.support_catalog, authorized_revision_locations[key],
+                            )
+                        except SectionRevisionRejected as exc:
+                            from .report_generation_failure import failure_for_output
+
+                            raise ReaderReportPipelineError(exc.code, failure=failure_for_output(
+                                stage_name=stage_name, section_key=key,
+                                issue_codes=(exc.code,), local_repair_used=True,
+                            )) from exc
+                        if stage_name in {"section_support_regeneration", "section_post_edit_support_regeneration"}:
+                            self._reject_model_sentences({key: revised}, {key: packets[key]})
+                        return revised
                     return _apply_bounded_section_revision(
                         previous_draft,
                         candidate,
@@ -1428,6 +1463,21 @@ class ReaderReadyReportPipeline:
             ),
             "generation_directive": self._generation_directive,
         }
+        if stage_name == "grounding_review_final_repair" and self.reader_mode == "v2":
+            from .reader_report_prompts import INDEXED_GROUNDING_CONTRACT
+
+            payload["review_contract"] = INDEXED_GROUNDING_CONTRACT
+        if stage_name == "grounding_review_final_feedback" and self.reader_mode == "v2":
+            from .reader_report_prompts import SEMANTIC_GROUNDING_CONTRACT
+
+            payload["review_contract"] = SEMANTIC_GROUNDING_CONTRACT
+        if stage_name in {"grounding_review_final_precise", "grounding_review_final_sentences"} and self.reader_mode == "v2":
+            from .reader_report_prompts import PRECISE_GROUNDING_CONTRACT
+
+            payload["review_contract"] = PRECISE_GROUNDING_CONTRACT
+            payload["source_entities"] = self._frozen_source_entities()
+            if stage_name == "grounding_review_final_sentences":
+                payload["plan_grounding"] = "frozen-plan-v1"
         if review_stage == "pre_edit":
             payload["section_output_fingerprints"] = {
                 key: self._draft_dependencies[key] for key in CANONICAL_SECTION_KEYS
@@ -1926,7 +1976,92 @@ class ReaderReadyReportPipeline:
         issues = review_model_sentences(self.support_catalog, packet_map, drafts)
         self.support_binding_issues = issues
         if issues:
-            raise ReaderReportPipelineError(issues[0].code, failure_code=issues[0].code)
+            from .report_generation_failure import failure_for_output
+
+            first = issues[0]
+            failure = failure_for_output(
+                stage_name="sentence_support_validation",
+                section_key=first.section_key,
+                issue_codes=tuple(dict.fromkeys(issue.code for issue in issues)),
+                local_repair_used=True,
+            )
+            raise ReaderReportPipelineError(first.code, failure=failure)
+
+    async def _repair_model_sentences(self, drafts, packets, *, outline, stage_name):
+        """Repair only invalid sentence coordinates, once, through durable stages."""
+        if self.reader_mode != "v2" or self.support_catalog is None:
+            return drafts
+        from .report_support_policy import review_model_sentences, bindings_from_production_draft
+
+        issues = review_model_sentences(self.support_catalog, packets, drafts)
+        if not issues:
+            return drafts
+        # A fabricated result or a factual claim disguised as structure is a
+        # hard safety failure, not a metadata-only use mismatch.
+        for issue in issues:
+            projected = bindings_from_production_draft(drafts[issue.section_key], packets[issue.section_key])
+            structural = projected is not None and any(
+                binding.location.model_dump_json() == issue.field and binding.kind == "structural"
+                for binding in projected.bindings
+            )
+            if structural or issue.code in {"PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED", "STATIC_EVIDENCE_PRESENTED_AS_RUNTIME"}:
+                self._reject_model_sentences(drafts, packets)
+        locations = {}
+        details = {}
+        for issue in issues:
+            if issue.section_key is None or issue.field is None:
+                self._reject_model_sentences(drafts, packets)
+            locations.setdefault(issue.section_key, set()).add(issue.field)
+            details.setdefault(issue.section_key, []).append(f"{issue.code}: {issue.field}")
+        for key in details:
+            uses = sorted({use for entry in packets[key].selected_support_entries for use in entry.allowed_uses})
+            if uses == ["source_attribution"]:
+                details[key].insert(0,
+                    "This packet permits only source_attribution. For every flagged factual sentence, "
+                    "write a narrow observation explicitly attributed to the supplied source and use "
+                    "kind=source_attributed_claim. Do not preserve the unsupported claim by merely "
+                    "changing its kind: one repository's observation cannot establish a conclusion "
+                    "about all repositories or this task's execution. A purely organizational lead "
+                    "may be a transition without factual content. The rejected text below is not evidence; "
+                    "the bound topics are candidate source boundaries, not support for the old text. "
+                    "Choose a matching allowed_anchor_catalog row and copy its complete binding.")
+                for annotation in drafts[key].sentence_annotations:
+                    location = annotation.location.model_dump_json()
+                    if location not in locations[key]:
+                        continue
+                    tokens = {anchor.claim_id for anchor in drafts[key].claim_anchors
+                              if anchor.location == annotation.location}
+                    topics = [entry.text for entry in packets[key].selected_support_entries
+                              if entry.support_id in tokens or entry.claim_id in tokens]
+                    details[key].append(json.dumps({
+                        "location": annotation.location.model_dump(mode="json"),
+                        "rejected_kind": annotation.kind.value,
+                        "rejected_text": annotation.text,
+                        "bound_source_topics": topics,
+                    }, ensure_ascii=False))
+            elif "source_attribution" not in uses:
+                details[key].insert(0, "This packet allows only these support uses: " + ", ".join(uses)
+                    + ". Do not use source_attributed_claim here. Rewrite the flagged text to exactly one supported statement: "
+                    "assertion -> claim, planned_action -> proposal, gap_notice -> limitation, scope -> boundary. "
+                    "Select a matching catalog anchor; relabeling an unsupported statement is insufficient.")
+        revisions = {
+            key: RevisionDirective(
+                target_section=key,
+                feedback_category="accuracy",
+                feedback=_bounded_revision_feedback("Repair only these sentence locations and their kinds/anchors. "
+                "Use each catalog row only for its allowed_uses; source_attribution requires "
+                "source_attributed_claim with explicit attribution. Rewrite unsupported "
+                "proposals or limitations as supported source observations when needed. "
+                "Keep all other text and locations unchanged.", list(dict.fromkeys(lines))),
+            ) for key, lines in details.items()
+        }
+        revised = await self._write_sections(
+            outline=outline, packets=packets, stage_name=stage_name,
+            revisions=revisions, only=list(locations), existing=drafts,
+            authorized_revision_locations=locations,
+        )
+        self._reject_model_sentences(revised, packets)
+        return revised
 
     def _reclaim_unsent_attempt(self, lookup: dict[str, object], identity, attempt_number: int):
         """Open the same unsent attempt again. Unknown and needs_review rows stay."""
@@ -1949,7 +2084,7 @@ class ReaderReadyReportPipeline:
             stage_key=stage_key,
             attempt=attempt_number,
         )
-        if state != "not_sent":
+        if state not in {None, "not_sent"}:
             return None
         failure = classify_transport_failure(
             stage_name=str(lookup["stage_name"]),
@@ -1975,6 +2110,15 @@ class ReaderReadyReportPipeline:
         )
         if match is None or match.status is ReportGenerationStageStatus.COMPLETED:
             return None
+        if state is None:
+            stored = match.failure_data or {}
+            # The stage cap can refuse before a reservation exists. Absence
+            # alone is not proof: require its persisted pre-send budget failure
+            # and independently reject any charged/unknown transport.
+            if (stored.get("request_state") != "not_sent"
+                or "BUDGET_EXHAUSTED" not in stored.get("issue_codes", ())
+                or any(row.get("request_state") != "not_sent" for row in self._logical_ledger(stage_key))):
+                return None
         if match.status is ReportGenerationStageStatus.RUNNING:
             return match
         if match.status is not ReportGenerationStageStatus.NEEDS_REVIEW:
@@ -2285,6 +2429,193 @@ class ReaderReadyReportPipeline:
         ):
             return await self._generate_for_operation(task_id)
 
+    async def _repair_final_validation(self, *, outline, drafts, packets, review, issues,
+                                       allowed_resolution_fingerprints=()):
+        """One bounded repair after the final gate; never publish its result unchecked."""
+        targets = set(issue.section_key for issue in issues if issue.blocking and issue.section_key)
+        targets.update(issue.section_key for issue in review.issues)
+        targets.update(item.section_key for item in review.binding_assessments if item.status != "supported")
+        ordered = [key for key in CANONICAL_SECTION_KEYS if key in targets]
+        if not ordered:
+            return drafts, review
+        directives = _grounding_revision_directives(review, ordered, packets=packets)
+        prior_unit_failures = set()
+        prior_kind_failures = set()
+        if getattr(self, "stage_repo", None) is not None:
+            for saved in self.stage_repo.list_for_operation(self.operation_key):
+                if (saved.stage_name == "section_final_validation_regeneration"
+                        and "UNIT_NOT_AUTHORIZED" in (saved.failure_data or {}).get("issue_codes", ())):
+                    prior_unit_failures.add(saved.section_key)
+                if (saved.stage_name == "section_final_validation_regeneration"
+                        and set((saved.failure_data or {}).get("issue_codes", ())) & {
+                            "ASSERTION_KIND_MISMATCH", "SOURCE_ATTRIBUTION_REQUIRED", "SUPPORT_USE_NOT_ALLOWED"
+                        }):
+                    prior_kind_failures.add(saved.section_key)
+        for key in ordered:
+            lines = [issue.message for issue in issues if issue.blocking and issue.section_key == key]
+            feedback = (
+                "Final evidence repair: rewrite the flagged chapter conservatively using only its frozen catalog. "
+                "Each factual sentence should describe ONE repository or ONE source observation and use one "
+                "exact catalog row; never put three repositories into a sentence with only two anchors. "
+                "Every numeral, metric and constraint must occur in that sentence's own bound support or evidence. "
+                "Do not combine an approved object, time limit and approval rule under object-only anchors. "
+                "State model-inference scores explicitly as static model assessments, not measured results. "
+                "Preserve uncertainty and negation; do not add explanations, deductions, recommendations or "
+                "cross-dimension reasons to source_attributed_claim. Narrow such auxiliary items to an exact "
+                "source statement when no proposal/gap row authorizes interpretation. "
+                "Use short Chinese clauses, preserving identifiers and metric names. Preserve all existing "
+                "typed sentence locations and paragraph anchors; do not invent additional sentences. "
+                "All sentences in this chapter are authorized for correction, while other chapters are frozen."
+            )
+            if key in prior_unit_failures:
+                feedback = (
+                    "The previous candidate was rejected with UNIT_NOT_AUTHORIZED. Do NOT delete the lead, "
+                    "any paragraph, or any existing limitation: these are REQUIRED units. Keep every old "
+                    "limitation coordinate and rewrite it as a narrow statement supported by a catalog row "
+                    "with the correct kind. A reviewer suggesting omission does not authorize deleting a "
+                    "required unit. Do not return limitations=[] when the previous draft has limitations. "
+                ) + feedback
+            if key in prior_kind_failures:
+                uses = sorted({use for entry in packets[key].selected_support_entries for use in entry.allowed_uses})
+                feedback = (
+                    "The previous candidate failed the support-use gate. Exact allowed uses for this chapter: "
+                    + ", ".join(uses) + ". assertion rows MUST use kind=claim even when explicitly describing "
+                    "a model's static assessment; attribution in wording does not imply source_attributed_claim. "
+                    "Only source_attribution rows permit source_attributed_claim. planned_action -> proposal, "
+                    "gap_notice -> limitation, scope -> approved boundary. Preserve the catalog label and "
+                    "requires_user_review independently of sentence kind. Do not follow a review instruction "
+                    "to change kind when that conflicts with the selected row's allowed_uses. "
+                ) + feedback
+            directives[key] = directives[key].model_copy(update={
+                "feedback": _bounded_revision_feedback(feedback, [*lines, directives[key].feedback])
+            })
+        revised = await self._write_sections(outline=outline, packets=packets,
+            stage_name="section_final_validation_regeneration", revisions=directives,
+            only=ordered, existing=drafts, authorized_revision_locations={
+                key: {a.location.model_dump_json() for a in drafts[key].sentence_annotations}
+                for key in ordered
+            })
+        self._reject_model_sentences(revised, packets)
+        checked = await self._review_grounding(revised, packets, review_stage="post_edit",
+            allowed_resolution_fingerprints=allowed_resolution_fingerprints,
+            stage_name="grounding_review_final_repair", only=ordered, previous_review=review)
+        return revised, checked
+
+    def _frozen_source_entities(self):
+        artifact = self.artifacts.get(ArtifactType.RESEARCH_LANDSCAPE)
+        if artifact is None:
+            return []
+        return [{"id": item.id, "name": item.name, "entity_type": item.entity_type,
+                 "artifact_id": artifact.id, "artifact_version": artifact.version}
+                for item in artifact.payload.entities]
+
+    async def _repair_final_feedback(self, *, outline, drafts, packets, review, issues,
+                                     allowed_resolution_fingerprints=(), precise=False):
+        """One final correction driven by the latest exact review, with compact coordinates."""
+        from .report_final_gate import current_publish_blockers
+
+        current_issues = current_publish_blockers(issues)
+        targets = {issue.section_key for issue in current_issues if issue.section_key}
+        targets.update(issue.section_key for issue in review.issues)
+        targets.update(item.section_key for item in review.binding_assessments if item.status != "supported")
+        ordered = [key for key in CANONICAL_SECTION_KEYS if key in targets]
+        if not ordered:
+            return drafts, review
+        directives = {}
+        unit_retry_sections = set()
+        if precise and getattr(self, "stage_repo", None) is not None:
+            unit_retry_sections = {
+                saved.section_key for saved in self.stage_repo.list_for_operation(self.operation_key)
+                if saved.stage_name == "section_final_precise_regeneration"
+                and "UNIT_NOT_AUTHORIZED" in (saved.failure_data or {}).get("issue_codes", ())
+            }
+        for key in ordered:
+            lines = []
+            for item in review.binding_assessments:
+                if item.section_key != key or item.status == "supported":
+                    continue
+                loc = item.location
+                lines.append(f"field={loc.field.value} paragraph={loc.paragraph_anchor} "
+                             f"item={loc.item_index} sentence={loc.sentence_index}: {item.rationale}")
+            lines.extend(f"paragraph={issue.paragraph_anchor}: {issue.revision_instruction}"
+                         for issue in review.issues if issue.section_key == key)
+            lines.extend(f"{issue.field}: {issue.message}" for issue in current_issues if issue.section_key == key)
+            uses = sorted({use for entry in packets[key].selected_support_entries for use in entry.allowed_uses})
+            header = (
+                "Correct the latest final review below. Use exact frozen support text; do not add unsupported "
+                "causes, rankings or source attributions. Each factual sentence should cover one source/repository "
+                "with its correct catalog row. Stay in Chinese; faithful translation is allowed. Keep every "
+                "existing lead, paragraph and limitation coordinate; never delete mandatory units. For a rejected "
+                "auxiliary explanation, use a short faithful statement supported by a selected row. Preserve "
+                "unflagged sentences. Available uses: " + ", ".join(uses) + ". "
+                "assertion -> claim (including attributed model scores); source_attribution -> source_attributed_claim; "
+                "planned_action -> proposal; gap_notice -> limitation; scope -> approved boundary. "
+                "A gap may repeat its exact bounded limitation; do not invent other missing evidence. "
+                "Do not retain an unsupported sentence unchanged."
+            )
+            directives[key] = RevisionDirective(target_section=key, feedback_category="evidence_boundary",
+                feedback=_bounded_revision_feedback(header, list(dict.fromkeys(lines))))
+            if precise:
+                from .reader_report_prompts import PreciseRevisionDirective
+
+                corrections = [{"location": a.location.model_dump(mode="json"), "text": a.text,
+                    "reasons": list(dict.fromkeys(item.rationale for item in review.binding_assessments
+                        if item.section_key == key and item.location == a.location and item.status != "supported"))}
+                    for a in drafts[key].sentence_annotations]
+                if key in unit_retry_sections:
+                    from .report_sentence_revision import _OPTIONAL_LIST_FIELDS
+
+                    for item in corrections:
+                        item["required"] = item["location"]["field"] not in _OPTIONAL_LIST_FIELDS
+                    prefix = (
+                        "The previous candidate failed UNIT_NOT_AUTHORIZED by omitting an existing coordinate. "
+                        "Do NOT delete or move any correction_items entry with required=true, including existing "
+                        "project_implications and misconception_corrections. Retain the same field, item index, "
+                        "paragraph anchor and sentence index; rewrite its content and binding faithfully. "
+                        "Moving a proposal into a paragraph does not replace its required auxiliary coordinate. "
+                        "Only fully authorized teaching_examples or follow_up_questions may be deleted. "
+                    )
+                    directives[key] = directives[key].model_copy(update={
+                        "feedback": _bounded_revision_feedback(prefix, [directives[key].feedback])})
+                directives[key] = PreciseRevisionDirective(**directives[key].model_dump(),
+                    correction_items=corrections, source_entities=self._frozen_source_entities())
+        revised = await self._write_sections(outline=outline, packets=packets,
+            stage_name="section_final_precise_regeneration" if precise else "section_final_feedback_regeneration", revisions=directives,
+            only=ordered, existing=drafts, authorized_revision_locations={
+                key: {item.location.model_dump_json() for item in drafts[key].sentence_annotations}
+                for key in ordered})
+        self._reject_model_sentences(revised, packets)
+        checked = await self._review_grounding(revised, packets, review_stage="post_edit",
+            allowed_resolution_fingerprints=allowed_resolution_fingerprints,
+            stage_name="grounding_review_final_precise" if precise else "grounding_review_final_feedback",
+            only=ordered, previous_review=review)
+        return revised, checked
+
+    async def _repair_final_sentences(self, *, drafts, packets, review, issues,
+                                      allowed_resolution_fingerprints=()):
+        from .report_sentence_correction import correction_payload
+        from .reader_report_prompts import build_sentence_correction_messages, sent_prompt_text
+
+        payload = correction_payload(drafts, packets, review, issues, self._frozen_source_entities())
+        if not payload["correction_items"]:
+            return drafts, review
+        result = await self._stage(stage_name="final_sentence_correction",section_key=None,
+            inputs=sent_prompt_text(build_sentence_correction_messages(payload)),
+            call=lambda: self.stages.correct_sentences(payload,list(drafts.values())),
+            load=GlobalEditResult.model_validate)
+        revised = {draft.section_key: draft for draft in result.edited_section_drafts}
+        if set(revised) != set(drafts):
+            raise ReaderReportPipelineError("Final sentence correction changed the section set")
+        changed = [key for key in CANONICAL_SECTION_KEYS
+                   if revised[key].model_dump(mode="json") != drafts[key].model_dump(mode="json")]
+        if not changed:
+            raise ReaderReportPipelineError("Final sentence correction made no change")
+        self._reject_model_sentences(revised, packets)
+        checked = await self._review_grounding(revised, packets, review_stage="post_edit",
+            stage_name="grounding_review_final_sentences",only=changed,previous_review=review,
+            allowed_resolution_fingerprints=allowed_resolution_fingerprints)
+        return revised, checked
+
     async def _generate_for_operation(self, task_id: str) -> ReportSnapshot:
         self._preconditions(task_id)
         mode = self._bound_reader_mode()
@@ -2313,7 +2644,9 @@ class ReaderReadyReportPipeline:
                 else None
             ),
         )
-        self._reject_model_sentences(drafts, writing_packets)
+        drafts = await self._repair_model_sentences(
+            drafts, writing_packets, outline=outline, stage_name="section_support_regeneration"
+        )
 
         pre_grounding_draft_fingerprint = narrative_report_fingerprint(
             [drafts[key] for key in CANONICAL_SECTION_KEYS]
@@ -2361,6 +2694,7 @@ class ReaderReadyReportPipeline:
                     grounding,
                     grounding_targets,
                     semantic_locations=semantic_locations,
+                    packets=writing_packets,
                 ),
                 only=grounding_targets,
                 existing=drafts,
@@ -2464,7 +2798,9 @@ class ReaderReadyReportPipeline:
             key: edited[key].model_copy(deep=True)
             for key in CANONICAL_SECTION_KEYS
         }
-        self._reject_model_sentences(edited, writing_packets)
+        edited = await self._repair_model_sentences(
+            edited, writing_packets, outline=outline, stage_name="section_post_edit_support_regeneration"
+        )
 
         post_grounding = await self._review_grounding(
             edited,
@@ -2505,6 +2841,7 @@ class ReaderReadyReportPipeline:
                 revisions=_grounding_revision_directives(
                     post_grounding,
                     post_grounding_targets,
+                    packets=writing_packets,
                 ),
                 only=post_grounding_targets,
                 existing=edited,
@@ -2542,77 +2879,145 @@ class ReaderReadyReportPipeline:
         ]
         if final_grounding is not post_grounding:
             reviews.append(final_grounding)
-        validation_inputs = {
-            "outline": outline.model_dump(mode="json"),
-            "packets": {
-                key: packets[key].model_dump(mode="json")
-                for key in CANONICAL_SECTION_KEYS
-            },
-            "drafts": {
-                key: drafts[key].model_dump(mode="json")
-                for key in CANONICAL_SECTION_KEYS
-            },
-            "edited": {
-                key: edited[key].model_dump(mode="json")
-                for key in CANONICAL_SECTION_KEYS
-            },
-            "editor_drafts": {
-                key: editor_drafts[key].model_dump(mode="json")
-                for key in CANONICAL_SECTION_KEYS
-            },
-            "reviews": [review.model_dump(mode="json") for review in reviews],
-            "pre_grounding_draft_fingerprint": (
-                pre_grounding_draft_fingerprint
-            ),
-            "generation_directive": self._generation_directive,
-        }
-        issues = await self._stage(
-            stage_name="deterministic_validation",
-            section_key=None,
-            inputs=validation_inputs,
-            call=lambda: self.validator.validate(
-                outline=outline,
-                packets=packets,
-                drafts=list(drafts.values()),
-                reviews=reviews,
-                edited_drafts=[edited[key] for key in CANONICAL_SECTION_KEYS],
-                editor_drafts=[
-                    editor_drafts[key] for key in CANONICAL_SECTION_KEYS
-                ],
-                artifacts=self.artifacts,
-                evidence_items=self.context.evidence_items,
-                output_language=OutputLanguage(
-                    self.context.task.output_language.value
-                ),
-                pre_grounding_draft_fingerprint=(
+        async def validate_final(stage_name):
+            validation_inputs = {
+                "validation_contract": ("scoped-support-v2-20261005-r5" if stage_name == "deterministic_validation_final_sentences"
+                    else "scoped-support-v2-20261005-r4" if stage_name == "deterministic_validation_final_precise"
+                    else "scoped-support-v2-20261005-r3" if stage_name == "deterministic_validation_final_feedback"
+                    else "scoped-support-v2-20261004-r2"),
+                "support_packets": {
+                    key: value.model_dump(mode="json") for key, value in self.v2_packets.items()
+                } if self.reader_mode == "v2" else None,
+                "outline": outline.model_dump(mode="json"),
+                "packets": {
+                    key: packets[key].model_dump(mode="json")
+                    for key in CANONICAL_SECTION_KEYS
+                },
+                "drafts": {
+                    key: drafts[key].model_dump(mode="json")
+                    for key in CANONICAL_SECTION_KEYS
+                },
+                "edited": {
+                    key: edited[key].model_dump(mode="json")
+                    for key in CANONICAL_SECTION_KEYS
+                },
+                "editor_drafts": {
+                    key: editor_drafts[key].model_dump(mode="json")
+                    for key in CANONICAL_SECTION_KEYS
+                },
+                "reviews": [review.model_dump(mode="json") for review in reviews],
+                "pre_grounding_draft_fingerprint": (
                     pre_grounding_draft_fingerprint
                 ),
-                support_entries=tuple(
-                    entry
-                    for packet in self.v2_packets.values()
-                    for entry in packet.selected_support_entries  # type: ignore[attr-defined]
-                )
-                if self.reader_mode == "v2"
-                else (),
-            ),
-            load=lambda value: list(value.get("issues", [])),
-            dump=lambda value: {
-                "issues": [
-                    issue.model_dump(mode="json")
-                    if isinstance(issue, BaseModel)
-                    else dict(issue)
-                    for issue in value
-                ]
-            },
-        )
-        validation_issues = [
-            ValidationIssue.model_validate(issue) for issue in issues
-        ]
+                "generation_directive": self._generation_directive,
+            }
+            issues = await self._stage(
+                stage_name=stage_name,
+                section_key=None,
+                inputs=validation_inputs,
+                call=lambda: self.validator.validate(
+                    outline=outline,
+                    packets=packets,
+                    drafts=list(drafts.values()),
+                    reviews=reviews,
+                    edited_drafts=[edited[key] for key in CANONICAL_SECTION_KEYS],
+                    editor_drafts=[
+                        editor_drafts[key] for key in CANONICAL_SECTION_KEYS
+                    ],
+                    artifacts=self.artifacts,
+                    evidence_items=self.context.evidence_items,
+                    output_language=OutputLanguage(
+                        self.context.task.output_language.value
+                    ),
+                    pre_grounding_draft_fingerprint=(
+                        pre_grounding_draft_fingerprint
+                    ),
+                    support_entries=tuple(
+                        entry
+                        for packet in self.v2_packets.values()
+                        for entry in packet.selected_support_entries  # type: ignore[attr-defined]
+                    )
+                    if self.reader_mode == "v2"
+                    else (),
+                    support_packets=self.v2_packets if self.reader_mode == "v2" else None,
+                ),
+                load=lambda value: list(value.get("issues", [])),
+                dump=lambda value: {
+                    "issues": [
+                        issue.model_dump(mode="json")
+                        if isinstance(issue, BaseModel)
+                        else dict(issue)
+                        for issue in value
+                    ]
+                },
+            )
+            return [
+                ValidationIssue.model_validate(issue) for issue in issues
+            ]
+
+        validation_issues = await validate_final("deterministic_validation")
         from .report_final_gate import current_publish_blockers
 
+        if self.reader_mode == "v2" and current_publish_blockers(validation_issues):
+            edited, repaired_review = await self._repair_final_validation(
+                outline=outline, drafts=edited, packets=writing_packets,
+                review=final_grounding, issues=validation_issues,
+                allowed_resolution_fingerprints=[
+                    canonical_grounding_issue_fingerprint(issue,
+                        draft_fingerprint=pre_grounding_draft_fingerprint)
+                    for issue in grounding.issues if issue.severity.value == "critical"
+                ],
+            )
+            if repaired_review is not final_grounding:
+                final_grounding = repaired_review
+                reviews.append(repaired_review)
+                validation_issues = await validate_final("deterministic_validation_final_repair")
+        if self.reader_mode == "v2" and current_publish_blockers(validation_issues):
+            edited, feedback_review = await self._repair_final_feedback(
+                outline=outline, drafts=edited, packets=writing_packets,
+                review=final_grounding, issues=validation_issues,
+                allowed_resolution_fingerprints=[
+                    canonical_grounding_issue_fingerprint(issue, draft_fingerprint=pre_grounding_draft_fingerprint)
+                    for issue in grounding.issues if issue.severity.value == "critical"],
+            )
+            if feedback_review is not final_grounding:
+                final_grounding = feedback_review
+                reviews.append(feedback_review)
+                validation_issues = await validate_final("deterministic_validation_final_feedback")
+        if self.reader_mode == "v2" and current_publish_blockers(validation_issues):
+            edited, precise_review = await self._repair_final_feedback(
+                outline=outline, drafts=edited, packets=writing_packets,
+                review=final_grounding, issues=validation_issues, precise=True,
+                allowed_resolution_fingerprints=[
+                    canonical_grounding_issue_fingerprint(issue, draft_fingerprint=pre_grounding_draft_fingerprint)
+                    for issue in grounding.issues if issue.severity.value == "critical"],
+            )
+            if precise_review is not final_grounding:
+                final_grounding = precise_review
+                reviews.append(precise_review)
+                validation_issues = await validate_final("deterministic_validation_final_precise")
+        # Bounded text patches can address newly exposed precise review failures.
+        # Cache keys include the current drafts; approvals and both budgets still apply.
+        for _ in range(3):
+            if self.reader_mode != "v2" or not current_publish_blockers(validation_issues):
+                break
+            edited, sentence_review = await self._repair_final_sentences(
+                drafts=edited, packets=writing_packets, review=final_grounding, issues=validation_issues,
+                allowed_resolution_fingerprints=[
+                    canonical_grounding_issue_fingerprint(issue,draft_fingerprint=pre_grounding_draft_fingerprint)
+                    for issue in grounding.issues if issue.severity.value == "critical"])
+            if sentence_review is not final_grounding:
+                final_grounding = sentence_review
+                reviews.append(sentence_review)
+                validation_issues = await validate_final("deterministic_validation_final_sentences")
+            else:
+                break
         if current_publish_blockers(validation_issues):
+            from .report_generation_failure import failure_for_validation
+
             raise ReaderReportPipelineError(
-                "Reader-ready deterministic validation is blocked"
+                "Reader-ready deterministic validation is blocked",
+                failure=failure_for_validation([issue.code for issue in validation_issues if issue.blocking]),
             )
         return await self._append_snapshot(
             task_id=task_id,

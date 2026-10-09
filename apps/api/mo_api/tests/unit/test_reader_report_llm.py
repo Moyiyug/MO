@@ -877,17 +877,19 @@ async def test_section_writer_retries_empty_compact_claim_ids(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("repair_fails", [False, True])
 async def test_section_writer_retries_one_duplicate_json_contract_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
     packets: dict[str, SectionEvidencePacket],
+    repair_fails: bool,
 ) -> None:
     valid = _draft("conclusion")
     duplicate_json = '{"section_key":"conclusion","section_key":"conclusion"}'
 
     gateway = AsyncFakeGateway(
         lambda _profile, _messages, index: (
-            duplicate_json if index == 0 else valid.model_dump_json()
+            duplicate_json if index == 0 or repair_fails else valid.model_dump_json()
         )
     )
     result = await ReaderReportSectionWriter(
@@ -895,11 +897,16 @@ async def test_section_writer_retries_one_duplicate_json_contract_failure(
         prompt_loader=prompt_loader,
     ).write_all(outline, {"conclusion": packets["conclusion"]})
 
-    assert list(result.completed) == ["conclusion"]
+    assert list(result.completed) == ([] if repair_fails else ["conclusion"])
     assert len(gateway.calls) == 2
     retry_payload = gateway.calls[1]["messages"][1]["content"]
     assert "duplicate_json_keys" in retry_payload
     assert duplicate_json not in retry_payload
+    assert "each object key exactly once" in retry_payload
+    assert "sentence_bindings" in retry_payload
+    if repair_fails:
+        assert result.failures['conclusion'].issue_codes == ('DUPLICATE_JSON_KEY',)
+        assert result.failures['conclusion'].local_repair_used is True
 
 
 @pytest.mark.asyncio
@@ -958,10 +965,12 @@ async def test_section_writer_materializes_compact_sentence_bindings(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("v2", [False, True])
 async def test_section_writer_server_owns_structural_sentence_kinds(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
     packets: dict[str, SectionEvidencePacket],
+    v2: bool,
 ) -> None:
     draft = _draft("conclusion")
     draft.teaching_examples = ["A bounded example."]
@@ -1014,16 +1023,36 @@ async def test_section_writer_server_owns_structural_sentence_kinds(
         for annotation in draft.sentence_annotations
     ]
 
+    selected_packet = packets["conclusion"]
+    if v2:
+        from mo_api.tests.unit.test_report_sentence_recovery import production_case
+        _, selected_packet, _, _ = production_case()
+        selected_packet = selected_packet.model_copy(update={
+            "section_key": "conclusion",
+            "chapter_plan": selected_packet.chapter_plan.model_copy(update={
+                "section_key": "conclusion", "write_disposition": "write", "blocking_codes": (),
+            }),
+        })
+        for binding in payload["sentence_bindings"]:
+            if binding["location"]["field"] != "title":
+                binding["kind"] = "source_attributed_claim"
+            for anchor in binding["anchors"]:
+                anchor["claim_id"] = "support-1"
     result = await ReaderReportSectionWriter(
         gateway=AsyncFakeGateway(lambda *_: json.dumps(payload)),
         prompt_loader=prompt_loader,
-    ).write_all(outline, {"conclusion": packets["conclusion"]})
+    ).write_all(outline, {"conclusion": selected_packet})
 
     kinds = {
         item.location.field: item.kind
         for item in result.completed["conclusion"].sentence_annotations
     }
     assert kinds[NarrativeSentenceField.TITLE] is NarrativeSentenceKind.TEACHING
+    if v2:
+        # List field names cannot override the source-authorized semantic kind.
+        assert kinds[NarrativeSentenceField.PROJECT_IMPLICATION] is NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM
+        assert kinds[NarrativeSentenceField.TEACHING_EXAMPLE] is NarrativeSentenceKind.SOURCE_ATTRIBUTED_CLAIM
+        return
     assert (
         kinds[NarrativeSentenceField.TEACHING_EXAMPLE]
         is NarrativeSentenceKind.TEACHING

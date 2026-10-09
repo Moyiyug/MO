@@ -438,8 +438,9 @@ class GroundingReview(BaseModel):
 
 
 class GroundingBindingJudgment(BaseModel):
-    """Compact semantic judgment bound to server identifiers by list position."""
+    """Compact judgment; indexed review requires the server-issued coordinate."""
 
+    review_index: int | None = Field(default=None, ge=0, strict=True)
     status: Literal["supported", "unsupported"]
     rationale: str = Field(min_length=1, max_length=300)
 

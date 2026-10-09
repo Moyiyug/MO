@@ -70,6 +70,16 @@ step; it is not a fact. A scope row (label `pending`, relationship `support`, no
 evidence ids) is only the approved boundary, not experimental sufficiency. A template
 sentence with no catalog row is not a fact.
 
+V2 catalog rows include `allowed_uses`. Match the sentence kind to the row:
+`source_attribution` requires `source_attributed_claim` with explicit attribution to the
+supplied source; `assertion` allows source-faithful `claim`; `planned_action` requires
+`proposal`; `gap_notice` requires `limitation`; `scope` states only the approved boundary.
+Do not use `teaching`, `proposal`, or `limitation` to bypass a source-only row. A list's
+field name does not determine its sentence kind: a limitation reported by a source can
+be `source_attributed_claim`. Omit optional lists with no authorized support. Teaching
+titles and examples may be structural, but must not contain new factual conclusions.
+An explicit future success criterion is a proposal, never a completed result.
+
 Emit exactly one `sentence_bindings` item for every sentence in every report-owned field.
 Every binding must have one or two anchors at the exact same typed location, regardless of
 its model-selected sentence kind. The server derives sentence text and materializes the full

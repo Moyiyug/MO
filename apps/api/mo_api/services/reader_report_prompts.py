@@ -21,6 +21,7 @@ PROMPT_NAMES = (
     "grounding",
     "pedagogy",
     "editor",
+    "sentence_correction",
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
@@ -41,6 +42,7 @@ class PromptRequest:
     messages: list[dict[str, str]]
     prompt_version: str
     logical_route: str
+    system_suffix: str = ""
 
 
 class ReaderReportPromptLoader:
@@ -273,6 +275,20 @@ def _allowed_anchor_catalog(packet: Any) -> list[dict[str, object]]:
     return catalog
 
 
+class PreciseRevisionDirective(RevisionDirective):
+    """Internal, server-created correction input; public user feedback stays unchanged."""
+
+    correction_items: list[dict[str, Any]]
+    source_entities: list[dict[str, Any]]
+
+
+def _with_system_suffix(request: PromptRequest, suffix: str) -> PromptRequest:
+    content = request.messages[0]["content"] + suffix
+    request.messages[0]["content"] = content
+    return PromptRequest(request.messages, hashlib.sha256(content.encode("utf-8")).hexdigest()[:12],
+                        request.logical_route, system_suffix=request.system_suffix + suffix)
+
+
 def build_section_messages(
     outline: Any,
     packet: Any,
@@ -282,12 +298,25 @@ def build_section_messages(
     contract_retry_feedback: dict[str, Any] | None = None,
     schema_retry_feedback: list[dict[str, Any]] | None = None,
 ) -> PromptRequest:
-    return _request(
+    precise = isinstance(revision_request, PreciseRevisionDirective)
+    prompt_packet = packet
+    if precise:
+        from ..models.report_support import SectionEvidencePacketV2
+
+        if not isinstance(packet, SectionEvidencePacketV2):
+            raise ValueError("precise repair requires a frozen V2 packet")
+        prompt_packet = packet.model_dump(mode="json")
+        # Authoritative SupportEntry text remains complete. Evidence bodies are
+        # reviewed separately by grounding; the writer needs the legal identities.
+        prompt_packet["evidence"] = [item.model_dump(mode="json", include={
+            "id", "task_id", "source_type", "source_uri", "locator", "strength"
+        }) for item in packet.evidence]
+    request = _request(
         "section",
-        "report.section",
+        "report.section_repair" if precise else "report.section",
         {
             "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
-            "section_evidence_packet": packet,
+            "section_evidence_packet": prompt_packet,
             "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "revision_request": revision_request,
             "previous_draft": previous_draft,
@@ -295,6 +324,22 @@ def build_section_messages(
             "schema_retry_feedback": schema_retry_feedback or [],
         },
     )
+    if precise:
+        request = _with_system_suffix(request,
+            "\n## Final bounded sentence correction\n"
+            "Use revision_request.correction_items to find exact current sentences and rejection reasons. "
+            "Return the whole compact section, correcting the rejected content rather than echoing it. "
+            "Use selected_support_entries.text as the complete authoritative drafting content and copy the "
+            "catalog identities exactly. Evidence bodies are checked independently in the next review. "
+            "source_entities supplies names for IDs in frozen artifact relationships, not new findings. "
+            "A source-only row does not authorize an extra therefore-clause, recommendation, or claim that "
+            "other evidence is missing. Replace such an auxiliary clause with one short faithful source statement. "
+            "A mandatory limitation can describe the source's exact bounded observation; never delete its unit. "
+            "When a sentence covers more objects than its two anchors can support, narrow that sentence. "
+            "Keep model assessments explicitly attributed as model inference; never claim measured performance. "
+            "Faithful Chinese translation and omission of unrelated source clauses are allowed; preserve "
+            "entities, numbers, units, negation, scope and relation direction.\n")
+    return request
 
 
 def build_section_anchor_repair_messages(
@@ -315,6 +360,82 @@ def build_section_anchor_repair_messages(
     )
 
 
+INDEXED_GROUNDING_CONTRACT = "indexed-bindings-v1"
+SEMANTIC_GROUNDING_CONTRACT = "indexed-bindings-v2"
+PRECISE_GROUNDING_CONTRACT = "indexed-bindings-precise-v1"
+INDEXED_GROUNDING_CONTRACTS = {INDEXED_GROUNDING_CONTRACT, SEMANTIC_GROUNDING_CONTRACT,
+                               PRECISE_GROUNDING_CONTRACT}
+
+
+def grounding_binding_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """One explicit review item per anchor; a sentence retains its whole source group."""
+    from ..models.reader_report import NarrativeSectionDraft
+    from .reader_report_validation import narrative_sentence_hash
+
+    items: list[dict[str, Any]] = []
+    for raw in payload.get("drafts", []):
+        draft = raw if isinstance(raw, NarrativeSectionDraft) else NarrativeSectionDraft.model_validate(raw)
+        annotations = {item.location.model_dump_json(): item for item in draft.sentence_annotations}
+        if len(annotations) != len(draft.sentence_annotations):
+            raise ValueError("grounding sentence location is ambiguous")
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for anchor in draft.claim_anchors:
+            if anchor.location is None or anchor.location.model_dump_json() not in annotations:
+                raise ValueError("grounding anchor has no exact sentence location")
+            key = anchor.location.model_dump_json()
+            groups.setdefault(key, []).append(anchor.model_dump(mode="json"))
+        for anchor in draft.claim_anchors:
+            key = anchor.location.model_dump_json()
+            annotation = annotations[key]
+            items.append({
+                "review_index": len(items),
+                "section_key": draft.section_key,
+                "location": anchor.location.model_dump(mode="json"),
+                "text": annotation.text,
+                "kind": annotation.kind.value,
+                "sentence_hash": narrative_sentence_hash(annotation.text),
+                "binding": anchor.model_dump(mode="json"),
+                "sentence_bindings": groups[key],
+            })
+    return items
+
+
+def _indexed_grounding_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    from ..models.report_support import SectionEvidencePacketV2
+    from .report_support_policy import _unique_support_id
+
+    items = grounding_binding_items(payload)
+    packets = []
+    for raw in payload.get("packets", []):
+        packet = raw if isinstance(raw, SectionEvidencePacketV2) else SectionEvidencePacketV2.model_validate(raw)
+        bound = [item["binding"] for item in items if item["section_key"] == packet.section_key]
+        selected = {_unique_support_id(packet.selected_support_entries, item["claim_id"]) for item in bound}
+        entries = [entry for entry in packet.selected_support_entries if entry.support_id in selected]
+        evidence_ids = {ref.evidence_id for entry in entries for ref in entry.evidence_refs}
+        if payload.get("plan_grounding") == "frozen-plan-v1":
+            for item in items:
+                if item["section_key"] != packet.section_key or item["kind"] != "proposal":
+                    continue
+                ids = {_unique_support_id(packet.selected_support_entries, binding["claim_id"])
+                       for binding in item["sentence_bindings"]}
+                item["authorized_plan_support"] = [
+                    {"support_id": entry.support_id, "text": entry.text,
+                     "allowed_uses": entry.allowed_uses, "origin": entry.origin,
+                     "requires_user_review": entry.requires_user_review}
+                    for entry in entries if entry.support_id in ids and entry.kind == "proposal"
+                    and "planned_action" in entry.allowed_uses]
+        # Keep full authoritative text/provenance. Unbound chapter material cannot
+        # supply evidence for a sentence, and need not consume review context.
+        packets.append({
+            "section_key": packet.section_key,
+            "task_id": packet.task_id,
+            "fingerprint": packet.fingerprint,
+            "selected_support_entries": entries,
+            "evidence": [item for item in packet.evidence if item.id in evidence_ids],
+        })
+    return dict(payload) | {"binding_review_items": items, "packets": packets}
+
+
 def build_review_messages(
     review_kind: str,
     payload: Any,
@@ -324,10 +445,74 @@ def build_review_messages(
     route = _REVIEW_ROUTES.get(review_kind)
     if route is None:
         raise ValueError(f"unknown reader-report review kind: {review_kind}")
-    request_payload: dict[str, object] = {"review_payload": payload}
+    if (review_kind == "grounding" and isinstance(payload, dict)
+            and payload.get("review_contract") == PRECISE_GROUNDING_CONTRACT):
+        route = "report.grounding_precise"
+    indexed = (review_kind == "grounding" and isinstance(payload, dict)
+               and payload.get("review_contract") in INDEXED_GROUNDING_CONTRACTS)
+    request_payload: dict[str, object] = {
+        "review_payload": _indexed_grounding_payload(payload) if indexed else payload
+    }
     if schema_retry_feedback:
         request_payload["schema_retry_feedback"] = schema_retry_feedback
-    return _request(review_kind, route, request_payload)
+    request = _request(review_kind, route, request_payload)
+    if indexed:
+        supplement = (
+            "\n## Indexed sentence review contract\n"
+            "Use binding_review_items as the authoritative review work list. Each item includes the exact "
+            "sentence, kind, binding and all sentence_bindings at its location. Return exactly one judgment "
+            "for every review_index and COPY that integer in the judgment: "
+            '{"review_index":0,"status":"supported","rationale":"..."}. '
+            "This replaces positional binding: never infer order from the prose, annotations, or sorted keys. "
+            "Judge that item's text using only its sentence_bindings and their supplied support/evidence. "
+            "Full selected_support_entries.text is authoritative support context alongside its evidence; "
+            "keep its allowed_uses, label, uncertainty and attribution. It cannot authorize stronger facts. "
+            "Use the same sentence-level status across its bindings. Every rationale must describe that "
+            "exact sentence. Return no duplicate, missing or invented review_index. Never resolve an "
+            "issue while any binding is unsupported or unreviewed.\n"
+        )
+        if payload.get("review_contract") in {SEMANTIC_GROUNDING_CONTRACT, PRECISE_GROUNDING_CONTRACT}:
+            supplement += (
+                "For this semantic review, faithful Chinese translation and source-faithful paraphrase "
+                "are allowed; terminology means the same concept, not identical language or spelling. "
+                "For example '2 core modules' may be rendered as '2 个核心模块'. "
+                "Unrelated independent source clauses may be omitted when the remaining statement is "
+                "still true; do not require a summary to reproduce the entire source. Always preserve "
+                "negation, entity identity, numeric values/units, scope, attribution and causal direction. "
+                "A bare heading names a topic and does not itself assert a finding. "
+                "A gap/constraint/proposal is supported by its supplied SupportEntry.text and provenance "
+                "even when evidence_refs is empty; verify that exact bounded text, never invent a result "
+                "or treat absence of an external evidence ID as absence of a server-approved plan/gap. "
+                "Assess each sentence independently: evidence attached to another sentence cannot repair "
+                "an unsupported detail here.\n"
+            )
+        if payload.get("review_contract") == PRECISE_GROUNDING_CONTRACT:
+            supplement += (
+                "source_entities gives the exact ID/name mapping from the frozen artifact; resolve those "
+                "IDs before alleging a subject mismatch. A conditional proposal does not assert that its "
+                "condition has occurred. If every binding is supported and no concrete issue remains, return "
+                "status=pass; if needs_revision, give the specific unsupported binding or issue. Do not demand "
+                "that an unchanged source phrase be verified again merely because the same phrase occurs in "
+                "a faithful summary.\n"
+            )
+        if payload.get("plan_grounding") == "frozen-plan-v1":
+            supplement += (
+                "\n## Frozen plan review\n"
+                "For kind=proposal, authorized_plan_support beside the exact review item is the "
+                "authoritative planned action and its conditions, not an empirical finding. Verify "
+                "faithfulness to that full plan text: preserve every condition and recommendation limit. "
+                "A future condition is not claimed to have occurred merely by naming it under a plan; "
+                "completed work remains unsupported without execution evidence. Do not alternately demand "
+                "deleting and restoring the same source condition. Do not demand underlying repository "
+                "observations repeat the wording of the authorized plan. All original evidence remains "
+                "in the packet for provenance; factual claims must still pass their full evidence checks. "
+                "Reject added results, unconditional endorsement or a weakened condition.\n"
+            )
+        content = request.messages[0]["content"] + supplement
+        request.messages[0]["content"] = content
+        request = PromptRequest(request.messages, hashlib.sha256(content.encode("utf-8")).hexdigest()[:12],
+                                route, system_suffix=supplement)
+    return request
 
 
 def build_editor_messages(
@@ -340,3 +525,7 @@ def build_editor_messages(
     if section_output_fingerprints is not None:
         payload["section_output_fingerprints"] = section_output_fingerprints
     return _request("editor", "report.editor", payload)
+
+
+def build_sentence_correction_messages(payload: dict[str, Any]) -> PromptRequest:
+    return _request("sentence_correction", "report.section_repair", payload)

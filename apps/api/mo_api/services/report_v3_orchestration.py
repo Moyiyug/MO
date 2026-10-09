@@ -255,6 +255,9 @@ class ResearchReportOrchestrationService:
                 # An ambiguous artifact-building call has no durable structured
                 # boundary from which it can safely resume.
                 raise GenerationOperationAmbiguous(key)
+            from .report_operation_close import reopen_report_operations
+
+            reopen_report_operations(self.session, task_id=task_id, operation_key=key)
         else:
             operation_repo.claim(self.new_operation(key, task_id, context))
             self.session.commit()

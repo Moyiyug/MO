@@ -350,10 +350,20 @@ class ExecutionService:
                     f"task {task_id} report recovery is not at the report boundary"
                 )
             async with self._registered_context(task_id):
+                # Older retries could consume the interrupt and leave a terminal
+                # checkpoint without a report. The durable approved start intent
+                # authorizes re-entering only the report node; resume alone is a
+                # no-op at END and would leave the task EXECUTING forever.
+                command = Command(resume=resume_value)
+                if not nxt:
+                    # Persist a fresh report task so a new interrupt is durable;
+                    # a transient goto can retain consumed interrupt writes.
+                    await graph.aupdate_state(config, {}, as_node="comparison_builder")
+                    command = None
                 await self._stream_graph(
                     task_id,
                     graph,
-                    Command(resume=resume_value),
+                    command,
                     config,
                 )
         except RecoveryWindowHalt:

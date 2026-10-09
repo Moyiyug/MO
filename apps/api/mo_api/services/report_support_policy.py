@@ -13,7 +13,7 @@ from ..models.report_support import (
 from ..services.artifact_validation import ValidationIssue
 
 _COMPLETED = re.compile(
-    r"已经验证|已验证|优于基线|已完成实验|has been verified|outperformed the baseline",
+    r"已经验证|已验证|已完成实验|has been verified|outperformed the baseline",
     re.IGNORECASE,
 )
 _REPRODUCED = re.compile(r"已复现|复现成功|reproduced successfully|reproduction succeeded", re.IGNORECASE)
@@ -125,6 +125,7 @@ def project_anchor_catalog(packet) -> list[dict[str, object]]:
                 "relationship": relationship,
                 "requires_user_review": bool(entry.requires_user_review),
                 "topic": entry.text,
+                "allowed_uses": list(entry.allowed_uses),
             }
         )
     return rows
@@ -163,12 +164,15 @@ def bindings_from_production_draft(draft, packet):
             kind, reason = mapped
         support_ids: tuple[str, ...] = ()
         if kind != "structural":
-            anchor = _anchor_for_annotation(draft, annotation)
-            if anchor is not None:
-                resolved = _support_id_for_claim(packet, anchor.claim_id)
-                if resolved:
-                    support_ids = (resolved,)
-                    kind = _kind_for_support(packet, resolved, kind)
+            anchors = _anchors_for_annotation(draft, annotation)
+            support_ids = tuple(dict.fromkeys(
+                _support_id_for_claim(packet, anchor.claim_id) or anchor.claim_id
+                for anchor in anchors
+            ))
+            if support_ids:
+                kinds = {_kind_for_support(packet, token, kind) for token in support_ids}
+                if len(kinds) == 1:
+                    kind = kinds.pop()
         bindings.append(
             SentenceBindingV2(
                 location=annotation.location,
@@ -195,12 +199,17 @@ def bindings_from_production_draft(draft, packet):
 
 
 def _anchor_for_annotation(draft, annotation):
+    return next(iter(_anchors_for_annotation(draft, annotation)), None)
+
+
+def _anchors_for_annotation(draft, annotation):
     location = annotation.location
     location_key = location.model_dump(mode="json")
+    anchors = []
     for anchor in getattr(draft, "claim_anchors", ()) or ():
         anchor_location = getattr(anchor, "location", None)
         if anchor_location is not None and anchor_location.model_dump(mode="json") == location_key:
-            return anchor
+            anchors.append(anchor)
     for anchor in getattr(draft, "claim_anchors", ()) or ():
         if getattr(anchor, "location", None) is not None:
             continue
@@ -209,8 +218,8 @@ def _anchor_for_annotation(draft, annotation):
             and getattr(anchor, "paragraph_anchor", None) == location.paragraph_anchor
             and getattr(anchor, "sentence_index", None) == location.sentence_index
         ):
-            return anchor
-    return None
+            anchors.append(anchor)
+    return anchors
 
 
 def _support_id_for_claim(packet, claim_id: str) -> str | None:
@@ -233,7 +242,14 @@ def review_model_sentences(catalog: SupportCatalog, packets, drafts) -> list[Val
         projected = bindings_from_production_draft(draft, packet)
         if projected is None:
             continue
-        issues.extend(validate_bindings(projected, packet, catalog))
+        for binding in projected.bindings:
+            found = validate_bindings(
+                projected.model_copy(update={"bindings": (binding,)}), packet, catalog
+            )
+            issues.extend(issue.model_copy(update={
+                "field": binding.location.model_dump_json(),
+                "regeneration_target": key,
+            }) for issue in found)
     return issues
 
 
@@ -329,7 +345,7 @@ def validate_bindings(
         if binding.kind == "source_attribution" and _REPRODUCED.search(sentence):
             issues.append(_issue("STATIC_EVIDENCE_PRESENTED_AS_RUNTIME", draft.section_key))
         if binding.kind == "proposal" and (
-            _NUMERIC.search(sentence) or _COMPARISON.search(sentence)
+            _NUMERIC.search(sentence) or _unplanned_comparison(sentence)
         ):
             issues.append(_issue("ASSERTION_KIND_MISMATCH", draft.section_key))
         packet_evidence = {item.id for item in packet.evidence}
@@ -365,6 +381,24 @@ def validate_bindings(
 
 def _located_text(draft: NarrativeSectionDraftV2, location) -> str:
     """Check the sentence at the binding, not the rest of the chapter."""
+    from .reader_report_evidence import split_narrative_sentence_spans
+
+    text = _located_field_text(draft, location)
+    spans = split_narrative_sentence_spans(text)
+    return spans[location.sentence_index][0] if location.sentence_index < len(spans) else ""
+
+
+def _unplanned_comparison(sentence: str) -> bool:
+    """An explicit future success criterion is not an observed comparison."""
+    for clause in re.split(r"[。；;]", sentence):
+        for match in _COMPARISON.finditer(clause):
+            prefix = clause[:match.start()]
+            if not re.search(r"(?:成功标准|验收标准|目标|是否|success criterion|target)\s*[：:]?[^，,。；;]{0,30}$", prefix, re.I):
+                return True
+    return False
+
+
+def _located_field_text(draft: NarrativeSectionDraftV2, location) -> str:
     field = location.field.value if hasattr(location.field, "value") else str(location.field)
     if field == "title":
         return draft.title

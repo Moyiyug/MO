@@ -19,6 +19,7 @@ from .report_support_policy import (
     SupportUseError,
     bindings_from_production_draft,
     resolve_packet_support,
+    validate_bindings,
 )
 
 
@@ -109,6 +110,12 @@ def units_from_draft(draft: NarrativeSectionDraftV2) -> tuple[NarrativeUnit, ...
         return tuple(stored)
     units: list[NarrativeUnit] = []
     position = 0
+    if draft.title:
+        units.append(_unit_from_binding(
+            unit_id="title", position=position, text=draft.title,
+            binding=_binding_at(draft, field="title", paragraph_anchor=None, sentence_index=0),
+        ))
+        position += 1
     if draft.lead:
         binding = next(
             (
@@ -249,8 +256,10 @@ def _annotation_for_key(draft: object, key: str):
 
 
 def _server_unit_id(projected: NarrativeSectionDraftV2, location: object) -> str | None:
-    """Server-owned id for lead, a paragraph sentence, or a list sentence."""
+    """Server-owned id for a title, lead, paragraph, or list sentence."""
     field = _field_name(getattr(location, "field", ""))
+    if field == "title":
+        return "title" if projected.title and location.sentence_index == 0 else None
     if field == "lead":
         return "lead" if projected.lead else None
     if field == "paragraph":
@@ -301,11 +310,45 @@ def apply_v2_production_revision(
     projected = bindings_from_production_draft(previous, packet)
     if projected is None:
         raise SectionRevisionRejected("UNIT_NOT_AUTHORIZED")
+    candidate_projection = bindings_from_production_draft(candidate, packet)
+    if candidate_projection is None:
+        raise SectionRevisionRejected("UNIT_NOT_AUTHORIZED")
+    replacements_by_location = {
+        binding.location.model_dump_json(): binding
+        for binding in candidate_projection.bindings
+        if binding.location.model_dump_json() in allowed_location_keys
+    }
+    # A full optional field may be removed when every old coordinate in it is
+    # authorized. Partial deletions have ambiguous shifted indices without an
+    # explicit patch payload and must still fail closed.
+    deleted_location_keys: set[str] = set()
+    for field, attr in _LIST_FIELD_ATTRS:
+        if field not in _OPTIONAL_LIST_FIELDS or getattr(candidate, attr):
+            continue
+        field_keys = {annotation.location.model_dump_json()
+                      for annotation in previous.sentence_annotations
+                      if _field_name(annotation.location.field) == field}
+        if field_keys and field_keys <= set(allowed_location_keys):
+            deleted_location_keys.update(field_keys)
+    if set(replacements_by_location) | deleted_location_keys != set(allowed_location_keys):
+        raise SectionRevisionRejected("UNIT_NOT_AUTHORIZED")
+    issues = validate_bindings(candidate_projection.model_copy(update={
+        "bindings": tuple(replacements_by_location.values()),
+    }), packet, catalog)
+    if issues:
+        raise SectionRevisionRejected(issues[0].code)
+    # The server authorizes only these coordinates; validate their new metadata
+    # against the frozen packet before applying text and bindings atomically.
+    projected = projected.model_copy(update={"bindings": tuple(
+        replacements_by_location.get(binding.location.model_dump_json(), binding)
+        for binding in projected.bindings
+    )})
     units = units_from_draft(projected)
     by_id = {unit.unit_id: unit for unit in units}
     authorized: list[str] = []
     priors: list[str] = []
     replacements: list[UnitReplacement] = []
+    deleted_unit_ids: list[str] = []
     for key in sorted(allowed_location_keys):
         previous_sentence = _annotation_for_key(previous, key)
         candidate_sentence = _annotation_for_key(candidate, key)
@@ -316,6 +359,9 @@ def apply_v2_production_revision(
             location = candidate_sentence.location
         unit_id = _server_unit_id(projected, location) if location is not None else None
         unit = by_id.get(unit_id) if unit_id is not None else None
+        if key in deleted_location_keys and unit is not None and unit.optional:
+            deleted_unit_ids.append(unit.unit_id)
+            continue
         if unit is None or candidate_sentence is None:
             raise SectionRevisionRejected("UNIT_NOT_AUTHORIZED")
         authorized.append(unit.unit_id)
@@ -331,6 +377,7 @@ def apply_v2_production_revision(
         section_key=previous.section_key,
         base_fingerprint=section_fingerprint(units),
         replacements=tuple(replacements),
+        deleted_optional_unit_ids=tuple(deleted_unit_ids),
         payload_version=2,
         authorized_unit_ids=tuple(authorized),
         prior_texts=tuple(priors),
@@ -355,19 +402,29 @@ def apply_v2_production_revision(
         (
             annotation.model_copy(
                 update={
-                    "text": text_by_location[annotation.location.model_dump_json()]
+                    "text": text_by_location[annotation.location.model_dump_json()],
+                    "kind": _annotation_for_key(candidate, annotation.location.model_dump_json()).kind,
                 }
             )
             if annotation.location.model_dump_json() in allowed_location_keys
             else annotation
         )
         for annotation in copied.sentence_annotations
+        if annotation.location.model_dump_json() not in deleted_location_keys
     ]
     produced = copied.model_copy(
         update={
+            "title": revised.title,
             "lead": revised.lead,
             "paragraphs": paragraphs,
             "sentence_annotations": sentence_annotations,
+            "claim_anchors": [
+                anchor for anchor in copied.claim_anchors
+                if anchor.location is None or anchor.location.model_dump_json() not in allowed_location_keys
+            ] + [
+                anchor.model_copy(deep=True) for anchor in candidate.claim_anchors
+                if anchor.location is not None and anchor.location.model_dump_json() in allowed_location_keys
+            ],
             "teaching_examples": list(revised.teaching_examples),
             "misconception_corrections": list(revised.misconception_corrections),
             "project_implications": list(revised.project_implications),
@@ -397,8 +454,8 @@ def _states_finished_result(text: str) -> bool:
 
 
 def _replacement_target(unit_id: str) -> tuple[str, str | None, int] | None:
-    if unit_id == "lead":
-        return ("lead", None, 0)
+    if unit_id in {"title", "lead"}:
+        return (unit_id, None, 0)
     if unit_id.startswith("paragraph:"):
         anchor, index_text = unit_id[len("paragraph:") :].rsplit(":", 1)
         if not index_text.isdigit():
@@ -481,6 +538,7 @@ def _draft_with_units(
     replaced_ids: frozenset[str],
     deleted_ids: frozenset[str] = frozenset(),
 ) -> NarrativeSectionDraftV2:
+    title = current.title
     lead = current.lead
     paragraph_edits: dict[str, list[tuple[int, str]]] = {}
     replaced_fields: set[str] = set()
@@ -505,6 +563,9 @@ def _draft_with_units(
             continue
         field, anchor, sentence_index = target
         binding_edits[target] = (unit.text, tuple(unit.support_ids))
+        if field == "title":
+            title = unit.text
+            continue
         if field == "lead":
             lead = unit.text
             continue
@@ -569,6 +630,7 @@ def _draft_with_units(
             )
         )
     update: dict[str, object] = {
+        "title": title,
         "lead": lead,
         "paragraphs": paragraphs,
         "bindings": tuple(bindings),

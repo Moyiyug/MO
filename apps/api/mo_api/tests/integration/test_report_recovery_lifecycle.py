@@ -483,6 +483,36 @@ async def test_unreadable_checkpoint_does_not_change_task_status(
     assert task_id in service._unrecoverable_checkpoints
 
 
+@pytest.mark.asyncio
+async def test_approved_recovery_reenters_report_from_legacy_terminal_checkpoint(
+    engine, monkeypatch, execute_graph, failing_generate
+) -> None:
+    task_id = "report-terminal-recovery"
+    _patch_engines(monkeypatch, engine)
+    _seed(engine, task_id)
+    service = ExecutionService(EventBus())
+    await service.start(task_id)
+    await service._background_tasks[task_id]
+    active = _active(engine, task_id)
+    assert active is not None
+    config = service._graph_config(task_id)
+    # Historical report retries incorrectly consumed the interrupt and reached END.
+    await execute_graph.aupdate_state(config, {}, as_node="report_writer")
+    assert (await execute_graph.aget_state(config)).next == ()
+    decision = _approve(engine, task_id, active.id)
+    context = decision.execution_context
+    await service.start(task_id, ExecuteStartRequest(
+        idempotency_key="execute-terminal-recovery",
+        interrupt_id=context.interrupt_id,
+        expected_plan_version=context.expected_plan_version,
+        expected_input_fingerprint=context.expected_input_fingerprint,
+    ))
+    await service._background_tasks[task_id]
+    assert failing_generate["n"] == 2
+    assert _status(engine, task_id) is TaskStatus.WAITING_USER_APPROVAL
+    assert (await execute_graph.aget_state(config)).next == ("report_writer",)
+
+
 def test_prompt_change_recomputes_only_that_stage_and_does_not_authorize_payment(engine) -> None:
     now = datetime(2026, 9, 27, tzinfo=timezone.utc)
     boundary = {

@@ -31,19 +31,29 @@ def try_reserve(
 ) -> bool:
     with engine.connect() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
-        count = connection.exec_driver_sql(
-            "SELECT COUNT(*) FROM report_call_reservations WHERE operation_key = ?",
-            (operation_key,),
-        ).scalar_one()
-        if int(count) >= maximum:
-            connection.exec_driver_sql("ROLLBACK")
-            return False
         columns = {
             info[1]
             for info in connection.exec_driver_sql(
                 "PRAGMA table_info(report_call_reservations)"
             )
         }
+        # An explicitly approved recovery grant is a new bounded execution.
+        # Keep old usage in its grant; do not exhaust a renewal using all prior
+        # operations' stage attempts. The transport gate still validates and
+        # charges the durable grant across every operation before any send.
+        grant_scope = " AND grant_id = ?" if grant_id is not None and "grant_id" in columns else ""
+        count_params = (operation_key, grant_id) if grant_scope else (operation_key,)
+        count = connection.exec_driver_sql(
+            """
+            SELECT COUNT(*) FROM report_call_reservations
+            WHERE operation_key = ? AND state != 'not_sent'
+              AND stage_key NOT LIKE 'logical:%'
+            """ + grant_scope,
+            count_params,
+        ).scalar_one()
+        if int(count) >= maximum:
+            connection.exec_driver_sql("ROLLBACK")
+            return False
         created_at = datetime.now(timezone.utc).isoformat()
         if "grant_id" in columns:
             connection.exec_driver_sql(

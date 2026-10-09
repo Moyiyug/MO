@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
+import hashlib
 import json
 import re
 from typing import Any, TypeVar
@@ -48,6 +49,11 @@ from ..models.report_v3 import (
 from ..models.research_generation import sanitize_generation_error_summary
 from ..models.research_artifact import ArtifactType
 from .reader_report_prompts import (
+    INDEXED_GROUNDING_CONTRACT,
+    INDEXED_GROUNDING_CONTRACTS,
+    SEMANTIC_GROUNDING_CONTRACT,
+    PRECISE_GROUNDING_CONTRACT,
+    PreciseRevisionDirective,
     PromptRequest,
     ReaderReportPromptLoader,
     build_editor_messages,
@@ -56,6 +62,7 @@ from .reader_report_prompts import (
     build_review_messages,
     build_section_anchor_repair_messages,
     build_section_messages,
+    grounding_binding_items,
 )
 from .reader_report_outline import ReaderReportOutlineFinalizer
 from .reader_report_validation import (
@@ -342,6 +349,8 @@ def _apply_outline_repair(
 
 def _materialize_section_generation(
     generated: NarrativeSectionGeneration,
+    *,
+    preserve_semantic_kinds: bool = False,
 ) -> NarrativeSectionDraft:
     """Restore duplicated sentence text and anchor coordinates server-side."""
 
@@ -395,9 +404,10 @@ def _materialize_section_generation(
             NarrativeSentence(
                 location=binding.location,
                 text=text,
-                kind=_SERVER_OWNED_SENTENCE_KINDS.get(
-                    binding.location.field,
-                    binding.kind,
+                kind=(
+                    binding.kind
+                    if preserve_semantic_kinds and binding.location.field is not NarrativeSentenceField.TITLE
+                    else _SERVER_OWNED_SENTENCE_KINDS.get(binding.location.field, binding.kind)
                 ),
             )
         )
@@ -726,8 +736,11 @@ def _resolved_request(
 
     prompt = prompt_loader.load(prompt_name)
     messages = [dict(message) for message in request.messages]
-    messages[0]["content"] = prompt.content
-    return replace(request, messages=messages, prompt_version=prompt.version)
+    content = prompt.content + request.system_suffix
+    messages[0]["content"] = content
+    version = (hashlib.sha256(content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8"))
+               .hexdigest()[:12] if request.system_suffix else prompt.version)
+    return replace(request, messages=messages, prompt_version=version)
 
 
 def _normalize_json_text(raw: str) -> str:
@@ -1130,7 +1143,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         ]:
             _reject_unwritable_v2_packet(packet)
             try:
-                profile = self._resolve_profile("report.section")
+                profile = self._resolve_profile("report.section_repair" if isinstance(revision,
+                    PreciseRevisionDirective) else "report.section")
                 section_revision = (
                     revision
                     if revision is not None and revision.target_section == key
@@ -1212,7 +1226,12 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                     stage_name="section_write",
                                     section_key=key,
                                 )
-                            return _materialize_section_generation(generated)
+                            from ..models.report_support import SectionEvidencePacketV2
+
+                            return _materialize_section_generation(
+                                generated,
+                                preserve_semantic_kinds=isinstance(packet, SectionEvidencePacketV2),
+                            )
                         except ReaderReportStageError as exc:
                             if armed or repair_blocked():
                                 _mark_local_repair(exc)
@@ -1267,6 +1286,21 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             if safe_feedback and take_repair():
                                 armed = True
                                 schema_retry_feedback = safe_feedback
+                                if any(item.get("type") == "duplicate_json_keys" for item in safe_feedback):
+                                    effective_contract_feedback = dict(contract_retry_feedback or {})
+                                    effective_contract_feedback.update({
+                                        "failure_code": "DUPLICATE_JSON_KEY",
+                                        "repair_instruction": (
+                                            "Return one complete compact JSON object, with each object key exactly once. "
+                                            "Do not append revised properties or a second version of the section. "
+                                            "Use only sentence_bindings for sentence metadata; omit legacy "
+                                            "sentence_annotations and claim_anchors. Within each binding, emit "
+                                            "location, kind, and anchors once each. Do not repeat sentence text "
+                                            "inside bindings. Preserve the authorized revision locations and "
+                                            "evidence boundary; this is a serialization repair, not permission "
+                                            "to change other sentences or invent support."
+                                        ),
+                                    })
                                 continue
                             if repair_budget["used"]:
                                 _mark_local_repair(exc)
@@ -1473,6 +1507,7 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
     @staticmethod
     def _anchor_slices(
         draft: NarrativeSectionDraft | Mapping[str, Any],
+        *, keep_sentence_groups: bool = False,
     ) -> list[NarrativeSectionDraft | Mapping[str, Any]]:
         anchors = (
             list(draft.claim_anchors)
@@ -1482,10 +1517,30 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
         if not isinstance(anchors, list) or len(anchors) <= _GROUNDING_BATCH_MAX_ANCHORS:
             return [draft]
         slices: list[NarrativeSectionDraft | Mapping[str, Any]] = []
-        for start in range(0, len(anchors), _GROUNDING_BATCH_MAX_ANCHORS):
-            anchor_slice = anchors[
-                start : start + _GROUNDING_BATCH_MAX_ANCHORS
-            ]
+        if keep_sentence_groups:
+            groups: dict[str, list[Any]] = {}
+            for anchor in anchors:
+                location = anchor.location if isinstance(anchor, NarrativeClaimAnchor) else anchor.get("location")
+                if location is None:
+                    raise ValueError("grounding anchor has no exact sentence location")
+                key = json.dumps(location.model_dump(mode="json") if isinstance(location, BaseModel)
+                                 else location, sort_keys=True)
+                groups.setdefault(key, []).append(anchor)
+            anchor_slices: list[list[Any]] = []
+            current: list[Any] = []
+            for group in groups.values():
+                if len(group) > _GROUNDING_BATCH_MAX_ANCHORS:
+                    raise ValueError("grounding sentence group exceeds review anchor budget")
+                if current and len(current) + len(group) > _GROUNDING_BATCH_MAX_ANCHORS:
+                    anchor_slices.append(current)
+                    current = []
+                current.extend(group)
+            if current:
+                anchor_slices.append(current)
+        else:
+            anchor_slices = [anchors[start:start + _GROUNDING_BATCH_MAX_ANCHORS]
+                             for start in range(0, len(anchors), _GROUNDING_BATCH_MAX_ANCHORS)]
+        for anchor_slice in anchor_slices:
             if isinstance(draft, NarrativeSectionDraft):
                 slices.append(
                     draft.model_copy(update={"claim_anchors": anchor_slice})
@@ -1498,12 +1553,13 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
     def _bounded_batches(
         cls,
         drafts: list[NarrativeSectionDraft | Mapping[str, Any]],
+        *, keep_sentence_groups: bool = False,
     ) -> list[list[NarrativeSectionDraft | Mapping[str, Any]]]:
         batches: list[list[NarrativeSectionDraft | Mapping[str, Any]]] = []
         current: list[NarrativeSectionDraft | Mapping[str, Any]] = []
         current_anchor_count = 0
         for original_draft in drafts:
-            for draft in cls._anchor_slices(original_draft):
+            for draft in cls._anchor_slices(original_draft, keep_sentence_groups=keep_sentence_groups):
                 anchor_count = cls._anchor_count(draft)
                 if current and (
                     len(current) >= _GROUNDING_BATCH_MAX_SECTIONS
@@ -1527,7 +1583,8 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
         raw_drafts = payload.get("drafts")
         if not isinstance(raw_drafts, list):
             return [payload]
-        batches = cls._bounded_batches(raw_drafts)
+        batches = cls._bounded_batches(raw_drafts, keep_sentence_groups=(
+            payload.get("review_contract") in INDEXED_GROUNDING_CONTRACTS))
         if len(batches) <= 1:
             return [payload]
         sent: list[Any] = []
@@ -1645,6 +1702,20 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                     request,
                     GroundingReviewGeneration,
                 )
+                if (isinstance(payload, Mapping)
+                        and payload.get("review_contract") in {SEMANTIC_GROUNDING_CONTRACT, PRECISE_GROUNDING_CONTRACT}):
+                    expected_count = len(grounding_binding_items(dict(payload)))
+                    indices = [item.review_index for item in generated.binding_judgments]
+                    if len(indices) != expected_count or set(indices) != set(range(expected_count)):
+                        if attempt == 0:
+                            schema_retry_feedback = [{"location": ["binding_judgments"],
+                                "type": "exact_review_indices_required",
+                                "expected_review_indices": list(range(expected_count))}]
+                            continue
+                        error = ReaderReportStageError("Grounding review omitted or duplicated a server review index.")
+                        error.attach(failure_for_output(stage_name="grounding_review_final_feedback",
+                            section_key=None, issue_codes=("GROUNDING_BINDING_INDEX_INVALID",)))
+                        raise error
                 break
             except ReaderReportStageError as exc:
                 if attempt == 0 and exc.schema_validation_failed:
@@ -1725,7 +1796,26 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                 )
         binding_assessments = review.binding_assessments
         complete_binding_review = False
-        if generated.binding_judgments:
+        indexed = payload.get("review_contract") in INDEXED_GROUNDING_CONTRACTS
+        if indexed:
+            # The same work list builds both prompt and server-owned identities.
+            items = grounding_binding_items(dict(payload))
+            server_bindings = [{
+                "section_key": item["section_key"], "location": item["location"],
+                "sentence_hash": item["sentence_hash"],
+                **{key: item["binding"][key] for key in ("claim_id", "evidence_ids", "relationship")},
+            } for item in items]
+            judgments = generated.binding_judgments
+            indices = [item.review_index for item in judgments]
+            complete_binding_review = (len(indices) == len(server_bindings)
+                and set(indices) == set(range(len(server_bindings))))
+            binding_assessments = []
+            if complete_binding_review:
+                by_index = {item.review_index: item for item in judgments}
+                binding_assessments = [GroundingBindingAssessment.model_validate(binding | {
+                    "status": by_index[index].status, "rationale": by_index[index].rationale,
+                }) for index, binding in enumerate(server_bindings)]
+        elif generated.binding_judgments:
             binding_assessments = [
                 GroundingBindingAssessment.model_validate(
                     server_binding
@@ -1755,13 +1845,12 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                 )
             ]
             complete_binding_review = True
+        status = generated.status if complete_binding_review else "needs_revision"
+        if indexed and any(item.status != "supported" for item in binding_assessments):
+            status = "needs_revision"
         return GroundingReview(
             review_stage=review_stage,
-            status=(
-                generated.status
-                if complete_binding_review
-                else "needs_revision"
-            ),
+            status=status,
             summary=generated.summary,
             issues=[
                 item.model_copy(update={"issue_fingerprint": None})
@@ -1770,7 +1859,7 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
             resolved_issue_fingerprints=[
                 item
                 for item in generated.resolved_issue_fingerprints
-                if item in allowed_resolutions
+                if item in allowed_resolutions and (not indexed or status == "pass")
             ],
             draft_fingerprint=narrative_report_fingerprint(drafts),
             reviewed_sentence_hashes=[
@@ -1792,6 +1881,24 @@ class ReaderReportPedagogyReviewer(_ReaderReportStageClient):
 
 
 class ReaderReportGlobalEditor(_ReaderReportStageClient):
+    async def correct_sentences(self, payload, drafts) -> GlobalEditResult:
+        from .reader_report_prompts import build_sentence_correction_messages
+        from .report_sentence_correction import apply_corrections
+
+        request = self._build_request(lambda: build_sentence_correction_messages(payload),
+                                      prompt_name="sentence_correction")
+        generated = await self._complete_structured(request, GlobalEditGeneration,
+            stage_name="final_sentence_correction")
+        try:
+            corrected = apply_corrections(drafts, payload, generated)
+        except (ValueError, ReaderReportStageError) as exc:
+            error = ReaderReportStageError("Final sentence correction violated the exact patch contract")
+            error.attach(failure_for_output(stage_name="final_sentence_correction",
+                issue_codes=("SENTENCE_CORRECTION_INVALID",),local_repair_used=False))
+            raise error from exc
+        return GlobalEditResult(edited_section_drafts=corrected,
+            change_summary=generated.change_summary,warnings=generated.warnings)
+
     async def edit(
         self,
         outline: ReaderReportOutline,

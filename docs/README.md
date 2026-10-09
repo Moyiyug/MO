@@ -23,6 +23,7 @@
 | [2026-09-24 摄取并发状态](maintenance/2026-09-24-repo-ingest-concurrent-state-investigation.md) | 固定边与摄取自跳转并行写入 `evidence_items` 的调查 |
 | [2026-09-25 三仓烟测](maintenance/2026-09-25-live-three-repo-smoke-investigation.md) | TensorFlow/PyTorch/Keras 那次未通过烟测的当时记录 |
 | [2026-09-25 小仓库报告恢复](maintenance/2026-09-25-small-repo-report-recovery-investigation.md) | Keras/Detectron2/CVNets 报告恢复与支持缺口的当时记录 |
+| [2026-10-01 图像框架真实烟测失败](maintenance/2026-10-01-live-image-framework-smoke-failure.md) | 合并后的真实三仓任务在八章写完后被 v2 句子种类检查拒绝，快照为 0；只读库与离线重放 |
 
 ## 历史资料的使用边界
 

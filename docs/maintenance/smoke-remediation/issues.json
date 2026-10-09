@@ -1,8 +1,252 @@
 {
   "schema_version": 1,
-  "updated": "2026-10-01",
+  "updated": "2026-10-06",
   "note": "Desensitized engineering ledger. Product task state stays in SQLite. This file does not rewrite the 2026-09-26 investigation. verification_level splits an older function-test verified status: unit_verified keeps that evidence, and integration_pending means the row only has a unit or helper test, or the production chain is still open. status and last_verification_ref are unchanged for historical rows.",
   "issues": [
+    {
+      "issue_id": "OCT06-READER-CHAIN-ACCEPTANCE",
+      "module": "reader-report-production-chain",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "live_verified",
+      "first_seen": "2026-10-06",
+      "evidence_refs": ["docs/maintenance/2026-10-03-report-smoke-repair.md", "output/smoke-20261002/acceptance-20261006.json", "output/smoke-20261002/sessions/live-20261006-evidence-verified/summary.json"],
+      "fixture_case_ids": [],
+      "test_node_ids": ["apps/api/mo_api/tests/integration/test_report_closure_offline_chain.py", "apps/api/mo_api/tests/integration/test_smoke_driver_api_flow.py"],
+      "owner_task": "Oct 6 smoke acceptance",
+      "last_verification_ref": "Isolated existing three-repo task DONE; confirmed reader-ready v1, eight chapters, zero blocking issues, 118 resolved/zero unresolved citations; strict smoke exit 0 after restart. Cumulative 129 logical/155 transports, 2948 actual seconds; restart/export/index checks added zero model calls. Reused ingestion; not a fresh task or general stability guarantee. Earlier issue rows keep their historical scope."
+    },
+    {
+      "issue_id": "OCT06-FROZEN-EVIDENCE-INDEX",
+      "module": "report-evidence-index-and-smoke-gate",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "live_verified",
+      "first_seen": "2026-10-06",
+      "evidence_refs": ["docs/maintenance/2026-10-03-report-smoke-repair.md", "output/smoke-20261002/index-green2.log", "output/smoke-20261002/accepted-evidence-index.json"],
+      "fixture_case_ids": [],
+      "test_node_ids": ["apps/api/mo_api/tests/unit/test_report_evidence_index.py::test_v2_index_uses_frozen_packet_content_and_rejects_invalid_sources", "apps/api/mo_api/tests/integration/test_smoke_driver_api_flow.py::test_smoke_checks_snapshot_evidence_index_even_when_task_evidence_exists"],
+      "owner_task": "Oct 6 smoke acceptance",
+      "last_verification_ref": "Production snapshot had full V2 packet evidence but index read only legacy top-level excerpts: 0 items/118 unresolved. New reader verifies task/hash/conflicts and preserves frozen metadata; GET leaves snapshot unchanged. Smoke now checks exact version index in addition to task evidence. 37 tests passed; live read 118 items/0 unresolved; strict smoke exit 0 without paid requests."
+    },
+    {
+      "issue_id": "OCT05-BOUNDED-SENTENCE-CORRECTION",
+      "module": "reader-report-final-correction",
+      "confidence": "high",
+      "status": "verified",
+      "verification_level": "live_verified",
+      "first_seen": "2026-10-05",
+      "evidence_refs": ["docs/maintenance/2026-10-03-report-smoke-repair.md", "output/smoke-20261002/closing-pipeline.log"],
+      "fixture_case_ids": [],
+      "test_node_ids": ["apps/api/mo_api/tests/unit/test_report_sentence_correction.py", "apps/api/mo_api/tests/unit/test_report_final_support.py", "apps/api/mo_api/tests/unit/test_report_grounding_items.py::test_final_sentence_review_puts_frozen_plan_at_exact_item_without_hiding_evidence"],
+      "owner_task": "Oct 5-6 smoke continuation",
+      "last_verification_ref": "Exact text patches preserve typed bindings, reject stale reviews, bind every draft to cache identity, and undergo real support validation plus fresh grounding. Scoped alias/constraint fixes retain rejection cases. Frozen plan review preserves full primary plan and original evidence. Live final gate passed; no fabricated pass or lowered evidence gate."
+    },
+    {
+      "issue_id": "OCT05-REQUIRED-AUXILIARY-REPAIR",
+      "module": "report-sentence-revision",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-05",
+      "evidence_refs": ["docs/maintenance/2026-10-03-report-smoke-repair.md", "output/smoke-20261002/precise-experiment-candidate.json"],
+      "fixture_case_ids": ["required-auxiliary-coordinate"],
+      "test_node_ids": ["apps/api/mo_api/tests/unit/test_report_final_feedback.py::test_precise_recovery_lists_required_auxiliary_coordinates_only_for_failed_stage"],
+      "owner_task": "Oct 5 smoke continuation",
+      "last_verification_ref": "55 revision/pipeline tests passed; live experiment_plan precise revision completed after preserving the required project_implication coordinate; final report still pending"
+    },
+    {
+      "issue_id": "OCT05-GRANT-STAGE-COUNT",
+      "module": "report-budget",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-05",
+      "evidence_refs": ["docs/maintenance/2026-10-03-report-smoke-repair.md"],
+      "fixture_case_ids": ["renewed-grant-after-legacy-stage-cap"],
+      "test_node_ids": ["apps/api/mo_api/tests/integration/test_report_budget_enforcement.py::test_stage_guard_honors_new_approved_grant_without_erasing_old_usage"],
+      "owner_task": "Oct 5 smoke continuation",
+      "last_verification_ref": "69 budget/stage/recovery regressions passed; live continuation crossed legacy operation cap while durable grant and cumulative smoke limits remain enforced"
+    },
+    {
+      "issue_id": "OCT05-FINAL-FEEDBACK-PRECISE",
+      "module": "reader-report-revision-and-grounding",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-05",
+      "evidence_refs": ["docs/maintenance/2026-10-03-report-smoke-repair.md", "output/smoke-20261002/semantic-block-audit.json"],
+      "fixture_case_ids": ["bounded-latest-feedback", "frozen-entity-name-context", "cross-language-modifiers"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_final_feedback.py",
+        "apps/api/mo_api/tests/unit/test_report_final_support.py::test_cross_language_eligibility_handles_intensifiers_and_source_modifiers",
+        "apps/api/mo_api/tests/unit/test_report_grounding_items.py::test_indexed_review_cache_text_matches_actual_sent_prompt"
+      ],
+      "owner_task": "Oct 5 smoke continuation",
+      "last_verification_ref": "187 semantic regressions and 268 focused regressions passed; precise live continuation running from cumulative 104 logical / 116 transports under approved 120/180 cap"
+    },
+    {
+      "issue_id": "OCT05-GROUNDING-BINDING-ORDER",
+      "module": "reader-report-grounding",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-05",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md",
+        "output/smoke-20261002/final-grounding-audit.json"
+      ],
+      "fixture_case_ids": ["indexed-binding-order", "whole-sentence-evidence-group"],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_grounding_items.py::test_review_ids_reorder_results_and_fail_closed_on_bad_identity",
+        "apps/api/mo_api/tests/unit/test_report_grounding_items.py::test_review_batches_keep_nonadjacent_sentence_anchors_together",
+        "apps/api/mo_api/tests/unit/test_report_grounding_items.py::test_indexed_review_cache_text_matches_actual_sent_prompt"
+      ],
+      "owner_task": "Oct 5 smoke continuation",
+      "last_verification_ref": "2026-10-05: indexed live reviews completed, including missing-index bounded retry; 268 focused tests passed plus 3 sent-prompt identity cases. Report final acceptance still pending; cumulative 104/116 before precise continuation"
+    },
+    {
+      "issue_id": "OCT04-BUDGET-DOUBLE-COUNT",
+      "module": "report-budget",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-04",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_budget_enforcement.py"
+      ],
+      "owner_task": "Oct 4 smoke continuation",
+      "last_verification_ref": "2026-10-04 focused regressions passed; live final chain still pending"
+    },
+    {
+      "issue_id": "OCT04-LOCAL-VALIDATION-RECOVERY",
+      "module": "report-recovery",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-04",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_validation_recovery.py::test_historical_gate_reconciliation_requires_complete_durable_proof"
+      ],
+      "owner_task": "Oct 4 smoke continuation",
+      "last_verification_ref": "2026-10-04 focused regressions passed; live final chain still pending"
+    },
+    {
+      "issue_id": "OCT04-FINAL-SUPPORT",
+      "module": "reader-report-final-validation",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-04",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_final_support.py::test_final_anchor_rejects_v2_identity_corruption",
+        "apps/api/mo_api/tests/unit/test_report_final_support.py::test_v2_numeric_source_requires_exact_binding_and_grounding"
+      ],
+      "owner_task": "Oct 4 smoke continuation",
+      "last_verification_ref": "2026-10-04 focused regressions passed; live final chain still pending"
+    },
+    {
+      "issue_id": "OCT03-SENTENCE-USE-RECOVERY",
+      "module": "reader-report-support-and-revision",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-01",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md#逐项问题与修复"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_sentence_recovery.py::test_authorized_revision_replaces_kind_and_anchor_together",
+        "apps/api/mo_api/tests/unit/test_report_sentence_recovery.py::test_pipeline_repairs_only_the_bad_locations_before_rejecting",
+        "apps/api/mo_api/tests/unit/test_report_sentence_recovery.py::test_grounding_revision_explains_legal_kinds_even_when_review_requests_attribution"
+      ],
+      "owner_task": "2026-10-03-smoke-repair",
+      "last_verification_ref": "All eight sections passed live support-use repair; downstream grounding and closure remain pending"
+    },
+    {
+      "issue_id": "OCT03-TERMINAL-CHECKPOINT",
+      "module": "execution-report-recovery",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-03",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md#真实尝试账本"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_report_recovery_lifecycle.py::test_approved_recovery_reenters_report_from_legacy_terminal_checkpoint"
+      ],
+      "owner_task": "2026-10-03-smoke-repair",
+      "last_verification_ref": "Real backup resumed from END and correctly stopped at expired budget; full live closure pending"
+    },
+    {
+      "issue_id": "OCT03-SMOKE-CLOSURE",
+      "module": "smoke-driver",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-03",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md#逐项问题与修复"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/integration/test_smoke_driver_api_flow.py::test_full_smoke_confirms_exact_version_and_saves_export",
+        "apps/api/mo_api/tests/integration/test_smoke_driver_api_flow.py::test_new_failure_does_not_multiply_the_recovery_budget_after_restart",
+        "apps/api/mo_api/tests/integration/test_smoke_driver_api_flow.py::test_recovered_report_checks_artifact_versions_not_approval_hash"
+      ],
+      "owner_task": "2026-10-03-smoke-repair",
+      "last_verification_ref": "46 driver and session tests passed on 2026-10-03; live export pending"
+    },
+    {
+      "issue_id": "OCT03-REVISION-COORDINATES",
+      "module": "report-sentence-revision",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-03",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md#逐项问题与修复"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_report_sentence_recovery.py::test_authorized_title_revision_keeps_other_sentences_and_checks_factual_content",
+        "apps/api/mo_api/tests/unit/test_report_sentence_recovery.py::test_authorized_optional_field_removal_updates_text_annotations_and_anchors"
+      ],
+      "owner_task": "2026-10-03-smoke-repair",
+      "last_verification_ref": "71 revision/support tests and 190 pipeline/binding/validation tests passed; live title and optional deletion stages passed; final report pending"
+    },
+    {
+      "issue_id": "OCT03-DUPLICATE-JSON-REPAIR",
+      "module": "reader-report-llm",
+      "confidence": "high",
+      "status": "open",
+      "verification_level": "integration_pending",
+      "first_seen": "2026-10-03",
+      "evidence_refs": [
+        "docs/maintenance/2026-10-03-report-smoke-repair.md#逐项问题与修复"
+      ],
+      "fixture_case_ids": [],
+      "test_node_ids": [
+        "apps/api/mo_api/tests/unit/test_reader_report_llm.py::test_section_writer_retries_one_duplicate_json_contract_failure"
+      ],
+      "owner_task": "2026-10-03-smoke-repair",
+      "last_verification_ref": "90 LLM tests passed; live serialization repair yielded parseable output; invalid support use remained blocked"
+    },
     {
       "issue_id": "SMOKE-IDENTITY-ALIAS",
       "module": "report-support",
@@ -10,8 +254,14 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-E4", "investigation-2026-09-26-E5"],
-      "fixture_case_ids": ["legal-support-id", "identity-old-parse"],
+      "evidence_refs": [
+        "investigation-2026-09-26-E4",
+        "investigation-2026-09-26-E5"
+      ],
+      "fixture_case_ids": [
+        "legal-support-id",
+        "identity-old-parse"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_legal_support_id_and_unique_alias_resolve",
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_fixed_identity_regression_fails_when_old_parse_is_forced"
@@ -26,8 +276,12 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-section-3"],
-      "fixture_case_ids": ["same-number-different-metrics"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-3"
+      ],
+      "fixture_case_ids": [
+        "same-number-different-metrics"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_same_number_on_different_metrics_are_not_interchangeable"
       ],
@@ -41,8 +295,12 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
-      "evidence_refs": ["investigation-2026-09-26-section-1"],
-      "fixture_case_ids": ["v2-shared-numerics"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-1"
+      ],
+      "fixture_case_ids": [
+        "v2-shared-numerics"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_v2_packet_keeps_shared_numeric_observations"
       ],
@@ -56,8 +314,13 @@
       "status": "open",
       "verification_level": "integration_pending",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-section-3.1"],
-      "fixture_case_ids": ["supported-paraphrase", "exaggerated-claim"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-3.1"
+      ],
+      "fixture_case_ids": [
+        "supported-paraphrase",
+        "exaggerated-claim"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_supported_chinese_paraphrase_passes_real_validator",
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_exaggerated_chinese_claim_is_rejected",
@@ -77,8 +340,13 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-section-3.1"],
-      "fixture_case_ids": ["stale-corrected", "stale-still-wrong"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-3.1"
+      ],
+      "fixture_case_ids": [
+        "stale-corrected",
+        "stale-still-wrong"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_corrected_candidate_is_not_blocked_by_obsolete_draft",
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_still_wrong_revision_is_rejected_by_real_validator"
@@ -93,8 +361,12 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-section-3"],
-      "fixture_case_ids": ["missing-binding"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-3"
+      ],
+      "fixture_case_ids": [
+        "missing-binding"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_binding_is_rejected"
       ],
@@ -108,8 +380,12 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-section-3"],
-      "fixture_case_ids": ["proposal-not-a-win"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-3"
+      ],
+      "fixture_case_ids": [
+        "proposal-not-a-win"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_proposal_text_is_not_a_finished_win"
       ],
@@ -123,8 +399,12 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
-      "evidence_refs": ["investigation-2026-09-26-E6"],
-      "fixture_case_ids": ["duplicate-json-keys"],
+      "evidence_refs": [
+        "investigation-2026-09-26-E6"
+      ],
+      "fixture_case_ids": [
+        "duplicate-json-keys"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_duplicate_json_keys_are_a_hard_format_error"
       ],
@@ -138,8 +418,13 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-25",
-      "evidence_refs": ["investigation-2026-09-26-E3"],
-      "fixture_case_ids": ["three-repo-one-success", "partial-repo-coverage"],
+      "evidence_refs": [
+        "investigation-2026-09-26-E3"
+      ],
+      "fixture_case_ids": [
+        "three-repo-one-success",
+        "partial-repo-coverage"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_approved_three_repo_target_with_one_success_does_not_skip",
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_partial_repo_guard_fails_when_coverage_is_forced_to_skip",
@@ -155,8 +440,13 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-26",
-      "evidence_refs": ["investigation-2026-09-26-section-5.2"],
-      "fixture_case_ids": ["research-question-present", "execution-limit-only"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-5.2"
+      ],
+      "fixture_case_ids": [
+        "research-question-present",
+        "execution-limit-only"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_research_question_remains_distinct_from_execution_limit",
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_execution_limit_does_not_satisfy_problem_framing"
@@ -171,8 +461,12 @@
       "status": "open",
       "verification_level": "integration_pending",
       "first_seen": "2026-09-26",
-      "evidence_refs": ["investigation-2026-09-26-section-3"],
-      "fixture_case_ids": ["missing-run-log-gap"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-3"
+      ],
+      "fixture_case_ids": [
+        "missing-run-log-gap"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_missing_run_log_is_an_explicit_preflight_gap",
         "apps/api/mo_api/tests/integration/test_report_packet_production_chain.py::test_run_log_gap_is_specific",
@@ -188,8 +482,13 @@
       "status": "verified",
       "verification_level": "unit_verified",
       "first_seen": "2026-09-24",
-      "evidence_refs": ["plan-2026-09-26-section-1.2"],
-      "fixture_case_ids": ["mode-code-default-env", "mode-bound-operation"],
+      "evidence_refs": [
+        "plan-2026-09-26-section-1.2"
+      ],
+      "fixture_case_ids": [
+        "mode-code-default-env",
+        "mode-bound-operation"
+      ],
       "test_node_ids": [
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_reader_mode_code_default_and_env_override",
         "apps/api/mo_api/tests/integration/test_reader_report_failure_replay.py::test_bound_operation_mode_survives_environment_change",
@@ -205,7 +504,9 @@
       "status": "verified",
       "verification_level": "integration_pending",
       "first_seen": "2026-09-26",
-      "evidence_refs": ["investigation-2026-09-26-section-1"],
+      "evidence_refs": [
+        "investigation-2026-09-26-section-1"
+      ],
       "fixture_case_ids": [],
       "test_node_ids": [
         "apps/api/mo_api/tests/unit/test_report_support_v2.py::test_missing_v2_packet_blocks_before_outline"

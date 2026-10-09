@@ -84,6 +84,13 @@ class GenerationFailure(FrozenDTO):
         return self
 
 
+def failure_for_validation(issue_codes: Sequence[str], *, stage_name="deterministic_validation") -> GenerationFailure:
+    """A local evidence gate has no in-flight model request of its own."""
+    return GenerationFailure(code="MODEL_OUTPUT_CONTRACT_INVALID", category="evidence",
+        stage_name=stage_name, attempt=1, request_state="not_sent", retry_action="approved_retry",
+        issue_codes=tuple(dict.fromkeys(issue_codes)))
+
+
 _SAFE_ISSUE_CODE = re.compile(r"\A[A-Z][A-Z0-9_]{2,63}\Z")
 _SAFE_FIELD = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _SHA = re.compile(r"\Asha256:[0-9a-f]{64}\Z")

@@ -104,7 +104,9 @@ def _manifest() -> dict:
 
 
 def _sha256(name: str) -> str:
-    digest = hashlib.sha256((FIXTURE_ROOT / name).read_bytes()).hexdigest()
+    # Text fixtures use canonical LF hashes; Git may check them out as CRLF.
+    content = (FIXTURE_ROOT / name).read_bytes().replace(b"\r\n", b"\n")
+    digest = hashlib.sha256(content).hexdigest()
     return f"sha256:{digest}"
 
 
@@ -599,6 +601,15 @@ def test_real_validator_checks_the_revised_production_sentence() -> None:
 
     spec = _load("chapter_coverage.json")
     _draft, packet, catalog = _binding_case("下一步比较仍是计划。", "proposal")
+    entry = catalog.entries[0].model_copy(update={
+        "kind": "claim", "allowed_uses": ("assertion",),
+        "label": ClaimLabel.FACT, "text": spec["source"],
+    })
+    catalog = catalog.model_copy(update={"entries": (entry,)})
+    packet = packet.model_copy(update={
+        "selected_support_entries": (entry,),
+        "evidence": (_evidence("t1", "e1", spec["source"], "https://example.test/source"),),
+    })
     title_location = NarrativeSentenceLocation(field=NarrativeSentenceField.TITLE)
     lead_location = NarrativeSentenceLocation(field=NarrativeSentenceField.LEAD)
     location = NarrativeSentenceLocation(
@@ -637,8 +648,9 @@ def test_real_validator_checks_the_revised_production_sentence() -> None:
             ),
             NarrativeClaimAnchor(
                 location=location,
-                claim_id="not-in-packet",
-                label=ClaimLabel.PENDING,
+                claim_id="support-1",
+                evidence_ids=["e1"],
+                label=ClaimLabel.FACT,
                 relationship=NarrativeSupportRelationship.SUPPORT,
             ),
         ],

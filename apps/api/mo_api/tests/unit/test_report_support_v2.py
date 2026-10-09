@@ -78,9 +78,11 @@ def _artifacts(session: Session, task_id: str = "t1"):
 
 
 def test_reader_contract_mode_defaults_to_legacy(monkeypatch):
-    from mo_api.config import get_settings
+    from mo_api.config import Settings, get_settings
 
     monkeypatch.delenv("REPORT_READER_CONTRACT_MODE", raising=False)
+    # Exercise the shipped default, independently of the developer's .env mode.
+    monkeypatch.setattr("mo_api.services.report_reader_mode.get_settings", lambda: Settings(_env_file=None))
     get_settings.cache_clear()
     try:
         assert reader_contract_mode() == "legacy"

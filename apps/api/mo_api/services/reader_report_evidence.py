@@ -49,11 +49,11 @@ _MEASUREMENT_RE = re.compile(
 )
 _YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _NUMBER_TOKEN_RE = re.compile(
-    r"(?<![\w.])"
+    r"(?<![a-zA-Z0-9_.-])"
     r"(?:v\d+(?:\.\d+){1,}|"
     r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)"
     r"(?:\.\d+)?(?:e[-+]?\d+)?)"
-    r"(?![\w.])",
+    r"(?![a-zA-Z0-9_.])",
     re.IGNORECASE,
 )
 _SAMPLE_RE = re.compile(

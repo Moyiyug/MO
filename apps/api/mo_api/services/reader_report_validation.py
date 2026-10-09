@@ -25,7 +25,7 @@ from ..models.reader_report import (
     ReviewSeverity,
     SectionEvidencePacket,
 )
-from ..models.report_support import SupportEntry
+from ..models.report_support import SupportEntry, SectionEvidencePacketV2
 from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
     CanonicalSectionKey,
@@ -298,7 +298,7 @@ _CJK_CLAUSE_BOUNDARY_RE = re.compile(
     r"[。！？；：]|并且|但是|同时|然而|不过|并(?!非|不)|但|而|或|却"
 )
 _CJK_POLARITY_RE = re.compile(
-    r"并非|并不|从未|未曾|没有|不能|无法|不是|不|未|无|非"
+    r"并非|并不|从未|未曾|没有|不能|无法|不是|不|未|无|非(?!常)"
 )
 _CJK_REVIEWED_PREDICATE_RE = re.compile(
     r"支持|反驳|提高|降低|优于|公开|列出|指出|要求|确认|提供|说明|影响|"
@@ -347,8 +347,8 @@ _NUMBER_WORD_TOKENS = (
     | {"and"}
 )
 _SEMANTIC_UNIT_RE = re.compile(
-    r"\s*(%|(?:ms|milliseconds?|seconds?|s|minutes?|hours?|bytes?|kb|mb|gb|"
-    r"samples?|items?|runs?|tests?|cases?|rows?|x)\b)",
+    r"\s*(%|毫秒|秒|分钟|小时|个核心模块|(?:ms|milliseconds?|seconds?|s|minutes?|hours?|bytes?|kb|mb|gb|"
+    r"core modules?|samples?|items?|runs?|tests?|cases?|rows?|x)\b)",
     re.IGNORECASE,
 )
 _CJK_CONNECTORS = (
@@ -456,6 +456,8 @@ def _semantic_numeric_mentions(
 def _canonical_semantic_unit(value: str) -> str:
     unit = value.casefold()
     aliases = {
+        "毫秒": "ms", "秒": "s", "分钟": "minute", "小时": "hour",
+        "个核心模块": "core module", "core modules": "core module",
         "millisecond": "ms",
         "milliseconds": "ms",
         "second": "s",
@@ -967,6 +969,7 @@ def _sentence_adds_finished_result(
 def _semantic_deterministic_contradiction(
     sentence: str,
     trusted_fragments: Sequence[str],
+    *, polarity_sources: Sequence[str] = (),
 ) -> bool:
     """Numbers, entities, negation, and completion claims are not lexical misses."""
 
@@ -980,6 +983,7 @@ def _semantic_deterministic_contradiction(
         source_numbers.update(numbers)
         source_quantities.update(quantities)
         source_entities.update(_semantic_proper_entities(unit))
+    source_entities.update(entity[:-6] for entity in tuple(source_entities) if entity.endswith("-based"))
     if (
         not sentence_numbers <= source_numbers
         or not sentence_quantities <= source_quantities
@@ -987,20 +991,69 @@ def _semantic_deterministic_contradiction(
         return True
     if not _semantic_proper_entities(sentence) <= source_entities:
         return True
-    if _sentence_has_polarity(sentence):
+    source_polarity = len(polarity_sources) == 1 and _sentence_has_polarity(polarity_sources[0])
+    # A scoped 'less ideal/suitable' observation can be translated as 不太适合.
+    # Other negative clauses still need their own source polarity; no unrelated
+    # evidence fragment can supply this exception. Exact grounding is required
+    # by the caller before accepting this lexical fallback.
+    normalized_polarity = sentence
+    if len(polarity_sources) == 1:
+        if re.search(r"\bless\s+(?:ideal|suitable)\b", polarity_sources[0], re.I):
+            normalized_polarity = normalized_polarity.replace("不太适合", "适合")
+        if re.search(r"\b(?:flaky|unstable)\b", polarity_sources[0], re.I):
+            normalized_polarity = normalized_polarity.replace("不稳定", "波动")
+    bounded_comparative = normalized_polarity != sentence and not _sentence_has_polarity(normalized_polarity)
+    if _sentence_has_polarity(sentence) and not (source_polarity or bounded_comparative):
         return True
     return _sentence_adds_finished_result(sentence, trusted_fragments)
+
+
+def _scope_contradiction(sentence: str, sources: Sequence[str]) -> bool:
+    """Approved constraints may retain their own exact negative clauses only."""
+    clauses = [clause.strip() for clause in re.split(r"[，,；;。.!！？?\n]", sentence)]
+    negatives = [clause for clause in clauses if _sentence_has_polarity(clause)]
+    if any(not any(clause in source for source in sources) for clause in negatives):
+        return True
+    return _semantic_deterministic_contradiction(
+        sentence, sources, polarity_sources=["\n".join(sources)] if negatives else ())
+
+
+def _readable_relation_text(entry, artifacts, task_id):
+    """Expand exactly one frozen landscape relation, never unrelated aliases."""
+    from .report_context import source_fingerprint
+
+    ref = entry.origin.artifact
+    if ref is None or ref.artifact_type != ArtifactType.RESEARCH_LANDSCAPE:
+        return None
+    artifact = (artifacts or {}).get(ArtifactType.RESEARCH_LANDSCAPE)
+    if artifact is None or (artifact.id, artifact.version, artifact.task_id) != (ref.artifact_id, ref.version, task_id):
+        return None
+    match = re.fullmatch(r"/payload/relationships/(\d+)", entry.origin.pointer)
+    if match is None or int(match[1]) >= len(artifact.payload.relationships):
+        return None
+    relation = artifact.payload.relationships[int(match[1])]
+    text = f"{relation.source_id} {relation.relationship} {relation.target_id}"
+    if entry.text != text or entry.origin.value_hash != source_fingerprint({"value":text}):
+        return None
+    names = {}
+    for identity in (relation.source_id, relation.target_id):
+        matches = [entity.name for entity in artifact.payload.entities if entity.id == identity]
+        if len(matches) != 1:
+            return None
+        names[identity] = matches[0]
+    return f"{names[relation.source_id]} {relation.relationship} {names[relation.target_id]}"
 
 
 def _cross_language_lexical_miss(
     sentence: str,
     trusted_fragments: Sequence[str],
+    *, polarity_sources: Sequence[str] = (),
 ) -> bool:
     """True only when CJK text fails to overlap a non-Chinese source and nothing else conflicts."""
 
     if not _contains_cjk(sentence):
         return False
-    if _semantic_deterministic_contradiction(sentence, trusted_fragments):
+    if _semantic_deterministic_contradiction(sentence, trusted_fragments, polarity_sources=polarity_sources):
         return False
     units = _trusted_source_units(trusted_fragments)
     non_chinese = [
@@ -1014,16 +1067,13 @@ def _cross_language_lexical_miss(
             continue
         if sentence_bigrams & _cjk_bigrams(unit):
             return False
-    sentence_english = _semantic_english_clause_sequences(sentence)
-    if not sentence_english:
-        return True
-    return any(
-        _semantic_clauses_covered(
-            sentence_english,
-            _semantic_english_clause_sequences(unit),
-        )
-        for unit in non_chinese
-    )
+    # Embedded identifiers in a translated Chinese sentence have no English
+    # clause order. Keep their vocabulary exact; the bound review checks the
+    # translated predicates, polarity, metric and subject/object relationships.
+    english = lambda text: {t.casefold() for t in re.findall(r"[a-z][a-z0-9_-]*", text, re.I)}
+    source_tokens = set().union(*(english(unit) for unit in units))
+    source_tokens.update(token[:-6] for token in tuple(source_tokens) if token.endswith("-based"))
+    return english(sentence) <= source_tokens
 
 
 def _supported_cross_language_assessment(
@@ -1461,6 +1511,78 @@ def _pending_support_anchor_ok(anchor, annotation, support_by_id: Mapping[str, S
     return False
 
 
+def _packet_anchor_entry(anchor, packet, evidence_by_id, task_id):
+    """Resolve canonical or unique legacy identity inside the frozen chapter."""
+    from .report_support_policy import _unique_support_id, SupportUseError, project_anchor_catalog
+    from .report_support_catalog import _evidence_ref
+
+    if packet is None or packet.task_id != task_id:
+        return None
+    try:
+        support_id = _unique_support_id(packet.selected_support_entries, anchor.claim_id)
+    except SupportUseError:
+        return None
+    entry = next(e for e in packet.selected_support_entries if e.support_id == support_id)
+    row = next(r for r in project_anchor_catalog(packet) if r['claim_id'] == support_id)
+    if (anchor.label.value != row['label'] or anchor.relationship.value != row['relationship']
+            or anchor.requires_user_review != row['requires_user_review']
+            or set(anchor.evidence_ids) != set(row['evidence_ids'])):
+        return None
+    projected = {e.id:e for e in packet.evidence}
+    for ref in entry.evidence_refs:
+        source = evidence_by_id.get(ref.evidence_id)
+        if (source is None or source.task_id != task_id
+                or projected.get(source.id) != source or _evidence_ref(source) != ref):
+            return None
+    return entry
+
+
+def _exact_sentence_supported(draft, location, reviews, fingerprint):
+    anchors = [a for a in draft.claim_anchors if a.location == location]
+    expected = Counter(_binding_identity(location=a.location, sentence_hash=a.sentence_content_hash,
+        claim_id=a.claim_id, evidence_ids=a.evidence_ids, relationship=a.relationship.value) for a in anchors)
+    if not expected:
+        return False
+    for review in reversed(reviews):
+        if review.draft_fingerprint != fingerprint:
+            continue
+        assessments = [a for a in review.binding_assessments
+            if a.section_key == draft.section_key and a.location == location]
+        identities = Counter(_binding_identity(location=a.location, sentence_hash=a.sentence_hash,
+            claim_id=a.claim_id, evidence_ids=a.evidence_ids, relationship=a.relationship.value) for a in assessments)
+        if identities == expected:
+            return all(a.status == 'supported' for a in assessments)
+    return False
+
+
+def _v2_numeric_sentence_covered(text, *, draft, location, packet, evidence_by_id, task_id, supported):
+    """V2 quantities belong to exact bound support, including plan constraints.
+
+    The shared numeric grammar enforces value/unit equality. A current, exact
+    grounding assessment is also required for translated metrics and evaluated
+    scores; merely finding the same number elsewhere in the chapter never passes.
+    """
+    if not supported:
+        return False
+    anchors = [a for a in draft.claim_anchors if a.location == location]
+    if not anchors:
+        return False
+    fragments = []
+    for anchor in anchors:
+        entry = _packet_anchor_entry(anchor, packet, evidence_by_id, task_id)
+        if entry is None:
+            return False
+        fragments.append(entry.text)
+        fragments.extend(evidence_by_id[ref.evidence_id].quote_or_summary for ref in entry.evidence_refs)
+    numbers, quantities = _semantic_numeric_inventory(text)
+    source_numbers, source_quantities = set(), set()
+    for fragment in fragments:
+        values, units = _semantic_numeric_inventory(fragment)
+        source_numbers.update(values)
+        source_quantities.update(units)
+    return bool(numbers) and numbers <= source_numbers and quantities <= source_quantities
+
+
 class ReaderReportValidator:
     def semantic_revision_locations(
         self,
@@ -1502,6 +1624,7 @@ class ReaderReportValidator:
         snapshot: ReportSnapshot | None = None,
         pre_grounding_draft_fingerprint: str | None = None,
         support_entries: Sequence[SupportEntry] | None = None,
+        support_packets: Mapping[CanonicalSectionKey, SectionEvidencePacketV2] | None = None,
     ) -> list[ValidationIssue]:
         language = OutputLanguage(output_language)
         packet_by_section = _packet_map(packets)
@@ -1549,6 +1672,7 @@ class ReaderReportValidator:
                 task_id=task_id,
                 artifact_task_ids=task_ids,
                 support_entries=support_entries or (),
+                support_packets=support_packets,
             )
             issues.extend(stage_issues)
             invalid_anchor_signatures.update(stage_invalid)
@@ -1560,6 +1684,8 @@ class ReaderReportValidator:
                     evidence_by_id=evidence_by_id,
                     task_id=task_id,
                     reviews=grounding_reviews,
+                    support_packets=support_packets,
+                    artifacts=artifacts,
                 )
             )
             issues.extend(semantic_issues)
@@ -1578,6 +1704,8 @@ class ReaderReportValidator:
                 evidence_by_id,
                 task_id=task_id,
                 output_language=language,
+                support_packets=support_packets,
+                reviews=grounding_reviews,
             )
         )
         issues.extend(
@@ -1892,6 +2020,7 @@ class ReaderReportValidator:
         task_id: str | None,
         artifact_task_ids: set[str],
         support_entries: Sequence[SupportEntry] = (),
+        support_packets: Mapping[CanonicalSectionKey, SectionEvidencePacketV2] | None = None,
     ) -> tuple[list[ValidationIssue], set[tuple]]:
         issues: list[ValidationIssue] = []
         invalid_signatures: set[tuple] = set()
@@ -2000,6 +2129,10 @@ class ReaderReportValidator:
                 support_ok = _pending_support_anchor_ok(
                     anchor, annotation, support_by_id
                 )
+                if support_packets is not None:
+                    support_ok = _packet_anchor_entry(
+                        anchor, support_packets.get(draft.section_key), evidence_by_id, task_id
+                    ) is not None
                 support_evidence_ok = all(
                     item is not None and item.task_id == task_id
                     for item in linked_items
@@ -2036,7 +2169,7 @@ class ReaderReportValidator:
                     == expected_section_fingerprint
                     and (
                         (support_ok and support_evidence_ok)
-                        or claim_ok
+                        or (claim_ok and support_packets is None)
                     )
                 )
                 if valid:
@@ -2061,6 +2194,8 @@ class ReaderReportValidator:
         evidence_by_id: Mapping[str, EvidenceItem],
         task_id: str | None,
         reviews: Sequence[GroundingReview] = (),
+        support_packets: Mapping[CanonicalSectionKey, SectionEvidencePacketV2] | None = None,
+        artifacts: Mapping[ArtifactType, ResearchArtifact] | None = None,
     ) -> tuple[list[ValidationIssue], set[tuple]]:
         issues: list[ValidationIssue] = []
         invalid_signatures: set[tuple] = set()
@@ -2086,10 +2221,21 @@ class ReaderReportValidator:
                 }:
                     continue
                 trusted_fragments: list[str] = []
+                scoped_entries = []
                 for anchor in sentence_anchors:
                     claim = claims.get(anchor.claim_id)
                     if claim is not None:
                         trusted_fragments.append(claim.claim)
+                    if support_packets is not None:
+                        entry = _packet_anchor_entry(
+                            anchor, support_packets.get(draft.section_key), evidence_by_id, task_id
+                        )
+                        if entry is not None:
+                            trusted_fragments.append(entry.text)
+                            scoped_entries.append(entry)
+                            readable = _readable_relation_text(entry, artifacts, task_id)
+                            if readable is not None:
+                                trusted_fragments.append(readable)
                     evidence_ids = (
                         anchor.evidence_ids
                         if isinstance(anchor.evidence_ids, list)
@@ -2115,13 +2261,21 @@ class ReaderReportValidator:
                     )
                 ):
                     continue
+                if scoped_entries and len(scoped_entries) == len(sentence_anchors) and all(
+                    entry.kind == "constraint" for entry in scoped_entries
+                ) and _exact_sentence_supported(draft, annotation.location, reviews, stage_fingerprint):
+                    # Scope rows are approved plan fields, not measured facts.
+                    if not _scope_contradiction(annotation.text, [entry.text for entry in scoped_entries]):
+                        continue
                 if _cross_language_lexical_miss(
                     annotation.text,
                     trusted_fragments,
-                ) and _supported_cross_language_assessment(
-                    annotation.text,
-                    draft_fingerprint=stage_fingerprint,
-                    reviews=reviews,
+                    polarity_sources=[entry.text for entry in scoped_entries],
+                ) and (
+                    _exact_sentence_supported(draft, annotation.location, reviews, stage_fingerprint)
+                    if support_packets is not None else _supported_cross_language_assessment(
+                        annotation.text, draft_fingerprint=stage_fingerprint, reviews=reviews,
+                    )
                 ):
                     continue
                 invalid_signatures.update(
@@ -2182,6 +2336,8 @@ class ReaderReportValidator:
         *,
         task_id: str | None,
         output_language: OutputLanguage,
+        support_packets: Mapping[CanonicalSectionKey, SectionEvidencePacketV2] | None = None,
+        reviews: Sequence[GroundingReview] = (),
     ) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
         for draft in drafts:
@@ -2212,6 +2368,14 @@ class ReaderReportValidator:
                     packet=packet,
                     evidence_by_id=evidence_by_id,
                     task_id=task_id,
+                ):
+                    continue
+                if support_packets is not None and _v2_numeric_sentence_covered(
+                    text, draft=draft, location=sentence_location,
+                    packet=support_packets.get(draft.section_key),
+                    evidence_by_id=evidence_by_id, task_id=task_id,
+                    supported=_exact_sentence_supported(draft, sentence_location, reviews,
+                        narrative_report_fingerprint(drafts)),
                 ):
                     continue
                 issues.append(

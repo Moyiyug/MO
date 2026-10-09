@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from urllib.parse import urlparse
 
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from ..models.evidence import EvidenceItem
@@ -22,9 +23,43 @@ from ..storage.repositories import EvidenceRepository
 from .artifact_validation import collect_artifact_evidence_ids
 
 
+def _frozen_packet_evidence(snapshot: ReportSnapshot) -> dict[str, EvidenceItem]:
+    """Read the production V2 manifest, verifying task and frozen content hashes."""
+    from ..models.report_support import SectionEvidencePacketV2
+    from .report_support_catalog import _evidence_ref
+
+    manifest = snapshot.support_manifest or {}
+    packets = manifest.get("packets", []) if isinstance(manifest, dict) else []
+    if not isinstance(packets, list):
+        return {}
+    found: dict[str, EvidenceItem] = {}
+    invalid: set[str] = set()
+    for raw in packets:
+        try:
+            packet = SectionEvidencePacketV2.model_validate(raw)
+        except (ValidationError, TypeError):
+            continue
+        if packet.task_id != snapshot.task_id:
+            continue
+        refs = defaultdict(set)
+        for entry in packet.selected_support_entries:
+            for ref in entry.evidence_refs:
+                refs[ref.evidence_id].add(ref.content_hash)
+        for item in packet.evidence:
+            if item.id not in refs:
+                continue
+            if (item.task_id != snapshot.task_id or refs[item.id] != {_evidence_ref(item).content_hash}
+                    or (item.id in found and found[item.id] != item)):
+                invalid.add(item.id)
+                continue
+            found[item.id] = item
+    return {key: item for key, item in found.items() if key not in invalid}
+
+
 def _split_historical_evidence(
     snapshot,
     built_items: list[ReportEvidenceIndexItem],
+    packet_evidence: dict[str, EvidenceItem] | None = None,
 ) -> tuple[list[ReportEvidenceIndexItem], list[UnresolvedEvidenceReference]]:
     """Only excerpts frozen on the snapshot may appear as historical items."""
     manifest = snapshot.support_manifest or {}
@@ -36,6 +71,8 @@ def _split_historical_evidence(
                 quote = row.get("quote_or_summary")
                 if isinstance(quote, str):
                     frozen[row["id"]] = quote
+    frozen.update({key:item.quote_or_summary for key,item in
+                   (packet_evidence if packet_evidence is not None else _frozen_packet_evidence(snapshot)).items()})
     if not frozen:
         return [], [
             UnresolvedEvidenceReference(
@@ -112,6 +149,10 @@ class ReportEvidenceIndexService:
             for item in self._evidence_repository.list_by_task(task_id)
             if item.task_id == task_id
         }
+        frozen_evidence = _frozen_packet_evidence(snapshot)
+        # Full frozen rows also preserve URI, strength and capture time when
+        # current evidence changes or is removed. GET never repairs the snapshot.
+        task_evidence.update(frozen_evidence)
         also_used = self._also_used_versions(task_id, all_snapshots)
 
         built_items = [
@@ -164,7 +205,14 @@ class ReportEvidenceIndexService:
             )
         ]
         versions = sorted(item.version for item in all_snapshots)
-        items, unresolved = _split_historical_evidence(snapshot, built_items)
+        items, unresolved = _split_historical_evidence(snapshot, built_items, frozen_evidence)
+        for identity in sorted(set(usage) - set(task_evidence)):
+            current = self._evidence_repository.get(identity)
+            if current is not None and current.task_id != task_id:
+                continue
+            unresolved.append(UnresolvedEvidenceReference(evidence_id=identity,
+                affected_section_keys=sorted(usage[identity]["sections"]),
+                artifact_references=self._sorted_references(usage[identity]["references"])))
         return ReportEvidenceIndexResponse(
             task_id=task_id,
             report_version=version,

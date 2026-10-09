@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -157,6 +158,24 @@ def _card_identities(payload: object) -> tuple[tuple[str, str], ...]:
         if name and identity:
             pairs.append((str(name), str(identity)))
     return tuple(pairs)
+
+
+def _artifact_input_fingerprint(payload: object) -> str | None:
+    """Compare independently read artifact identities, never recovery hashes."""
+    required = {"research_brief", "research_landscape", "evidence_map", "method_assessment", "experiment_plan", "decision_memo"}
+    if not isinstance(payload, list) or len(payload) != len(required):
+        return None
+    rows = []
+    for row in payload:
+        if not isinstance(row, dict) or not row.get("artifact_id"):
+            return None
+        version = row.get("version")
+        if not isinstance(version, int) or version < 1:
+            return None
+        rows.append((str(row.get("artifact_type")), str(row["artifact_id"]), version))
+    if {row[0] for row in rows} != required:
+        return None
+    return "sha256:" + hashlib.sha256(json.dumps(sorted(rows), separators=(",", ":")).encode()).hexdigest()
 
 
 def _critical_issue_count(status: int, payload: object) -> int:
@@ -505,6 +524,9 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
             progress,
             finish,
         )
+        if recovery_result is True:
+            # Approval + execute changed the task; the status above is stale.
+            continue
         if recovery_result is not None:
             return recovery_result
 
@@ -516,23 +538,34 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
         source_fingerprint = None
         if isinstance(provenance, dict) and provenance.get("source_fingerprint"):
             source_fingerprint = str(provenance["source_fingerprint"])
-        context = task.get("execution_context") if isinstance(task, dict) else None
-        expected = None
-        if isinstance(context, dict) and context.get("expected_input_fingerprint"):
-            expected = str(context["expected_input_fingerprint"])
-        if expected:
-            current_fingerprint = expected
-            snapshot_fingerprint = source_fingerprint
-        else:
-            snapshot_fingerprint = source_fingerprint
-            current_fingerprint = source_fingerprint or ""
+        # Snapshot provenance hashes include generated prose. Execute-context
+        # hashes identify approvals. Neither is the current artifact-set hash.
+        current_fingerprint = ""
+        snapshot_fingerprint = None
+        if isinstance(snapshot, dict) and source_fingerprint:
+            artifact_response = await until("GET", f"/api/tasks/{task_id}/artifacts")
+            if _response_status(artifact_response) == 200:
+                current_fingerprint = _artifact_input_fingerprint(_response_body(artifact_response)) or ""
+                snapshot_fingerprint = _artifact_input_fingerprint(snapshot.get("artifact_references"))
         comparison_body = (
             _response_body(comparison)
             if comparison is not None and _response_status(comparison) == 200
             else None
         )
-        evidence_body = (
-            _response_body(evidence) if evidence is not None and _response_status(evidence) == 200 else None
+        evidence_body = None
+        if reader_ready and latest is not None:
+            index_response = await until("GET", f"/api/tasks/{task_id}/report/versions/{int(latest['version'])}/evidence-index")
+            if _response_status(index_response) == 200:
+                evidence_body = _response_body(index_response)
+        index_readable = (
+            _response_status(evidence) == 200
+            and isinstance(_response_body(evidence), list) and bool(_response_body(evidence))
+            and isinstance(evidence_body, dict)
+            and evidence_body.get("task_id") == task_id
+            and evidence_body.get("snapshot_id") == snapshot_id
+            and evidence_body.get("report_version") == int(latest["version"])
+            and isinstance(evidence_body.get("items"), list) and bool(evidence_body["items"])
+            and evidence_body.get("unresolved_references") == []
         )
         quality_body = _response_body(quality_response) if quality_response is not None else None
         observation = ReportObservation(
@@ -549,7 +582,7 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
                 _response_status(quality_response) if quality_response is not None else 0,
                 quality_body,
             ),
-            evidence_index_readable=isinstance(evidence_body, list) and len(evidence_body) > 0,
+            evidence_index_readable=index_readable,
             task_status=task_status,
             review_completed=False,
             export_completed=False,
@@ -558,6 +591,33 @@ async def _drive(session, counted, authorization, call, stopped, clock) -> Smoke
         review_passed = verdict.review_export_passed if authorization.export else False
         if session.limits() is not None:
             return finish(3, generation=False, review=False)
+        if verdict.generation_passed:
+            confirmed = task_status == "DONE"
+            if authorization.confirm and not confirmed:
+                if task_status == "REPORT_DRAFT":
+                    reviewed = await until("POST", f"/api/tasks/{task_id}/generate-report")
+                    if _response_status(reviewed) != 200:
+                        return finish(3, generation=True, review=False)
+                confirmation = await until(
+                    "POST", f"/api/tasks/{task_id}/confirm-report",
+                    {"snapshot_version": int(latest["version"])},
+                )
+                body = _response_body(confirmation)
+                confirmed = (
+                    _response_status(confirmation) == 200
+                    and isinstance(body, dict) and body.get("status") == "DONE"
+                )
+                if not confirmed:
+                    return finish(3, generation=True, review=False)
+            exported = False
+            if authorization.export:
+                response = await until("POST", f"/api/tasks/{task_id}/export")
+                markdown = getattr(response, "text", "")
+                exported = _response_status(response) == 200 and isinstance(markdown, str) and bool(markdown.strip())
+                if not exported:
+                    return finish(3, generation=True, review=False)
+                (session.directory / "report.md").write_text(markdown, encoding="utf-8")
+            return finish(0, generation=True, review=confirmed and exported)
         if verdict.generation_passed or task_status not in _POLLING_STATUSES:
             return finish(
                 0 if verdict.generation_passed else 3,
@@ -577,6 +637,11 @@ async def _maybe_recover(session, authorization, until, task_id: str, progress, 
     interrupt_id = str(recovery["interrupt_id"])
     if interrupt_id in session.state.handled_interrupt_ids:
         return None
+    if session.state.recovery_count:
+        # A grant is a total ceiling, not a fresh allowance for each failure.
+        # Another boundary needs investigation and a grant for the remaining
+        # budget; restarting this session must not multiply the original grant.
+        return finish(3, generation=False, review=False)
     idempotency_key = f"smoke-recovery-{interrupt_id}"
     response = await until(
         "POST",
@@ -619,7 +684,7 @@ async def _maybe_recover(session, authorization, until, task_id: str, progress, 
     if follow is None or _response_status(follow) != 200:
         return finish(3, generation=False, review=False)
     session.record_recovery(interrupt_id)
-    return None
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:

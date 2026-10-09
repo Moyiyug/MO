@@ -368,8 +368,8 @@ async def test_v2_production_revision_changes_only_the_authorized_sentence(monke
         def _assert_v2_packets_writable(self, packets=None) -> None:
             return None
 
-    async def _run(mode: str, support_catalog: object) -> None:
-        with pytest.raises(ReaderReportPipelineError):
+    async def _run(mode: str, support_catalog: object):
+        with pytest.raises(ReaderReportPipelineError) as caught:
             await ReaderReadyReportPipeline._write_sections(
                 _Pipeline(mode, support_catalog),
                 outline=_Model({"chapter_plans": []}),
@@ -378,15 +378,16 @@ async def test_v2_production_revision_changes_only_the_authorized_sentence(monke
                 existing={key: previous},
                 authorized_revision_locations={key: allowed},
             )
+        return caught.value
 
     sentinel = object()
     await _run("v2", sentinel)
     assert v2_calls == [sentinel]
     assert bounded_calls == []
     v2_calls.clear()
-    with pytest.raises(SectionRevisionRejected) as missing_catalog:
-        await _run("v2", None)
-    assert missing_catalog.value.code == "UNIT_NOT_AUTHORIZED"
+    missing_catalog = await _run("v2", None)
+    assert missing_catalog.failure_code == "UNIT_NOT_AUTHORIZED"
+    assert missing_catalog.failure.request_state == "response_recorded"
     assert bounded_calls == []
     v2_calls.clear()
     await _run("legacy", None)
@@ -497,12 +498,19 @@ def test_v2_production_revision_changes_one_limitation_sentence() -> None:
             ],
         }
     )
+    with pytest.raises(SectionRevisionRejected) as invalid:
+        apply_v2_production_revision(previous, candidate, packet, catalog, {limitation_location.model_dump_json()})
+    assert invalid.value.code == "EVIDENCE_REFERENCE_INVALID"
+    gap = catalog.entries[0].model_copy(update={"kind": "gap", "allowed_uses": ("gap_notice",)})
+    catalog = catalog.model_copy(update={"entries": (gap,)})
+    packet = packet.model_copy(update={"selected_support_entries": (gap,)})
+    candidate.claim_anchors = [
+        anchor.model_copy(update={"claim_id": gap.support_id})
+        if anchor.location == limitation_location else anchor
+        for anchor in candidate.claim_anchors
+    ]
     revised = apply_v2_production_revision(
-        previous,
-        candidate,
-        packet,
-        catalog,
-        {limitation_location.model_dump_json()},
+        previous, candidate, packet, catalog, {limitation_location.model_dump_json()},
     )
     assert revised.limitations == ["局限已经改写。"]
     assert revised.paragraphs[0].text == "段落保持不变。"

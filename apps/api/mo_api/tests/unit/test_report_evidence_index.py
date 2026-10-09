@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from sqlmodel import Session
 
 from mo_api.models.enums import EvidenceStrength, SourceType, TaskStatus
@@ -35,6 +36,46 @@ from mo_api.storage.tables import TaskTable
 
 
 NOW = datetime(2026, 7, 28, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize('variant',['frozen','current_missing','current_changed','foreign_packet','bad_hash','conflicting'])
+def test_v2_index_uses_frozen_packet_content_and_rejects_invalid_sources(engine,variant):
+    from mo_api.tests.unit.test_report_final_support import _case
+    from mo_api.services.report_support_catalog import _evidence_ref
+    from mo_api.storage.tables import EvidenceTable
+    _,packet,evidence=_case()
+    with Session(engine) as session:
+        session.add(TaskTable(id='t1',goal='test',repo_urls=[],paper_urls=[],output_language='en',
+            template='method_selection',permissions={},status='DONE',created_at=NOW))
+        artifact=ResearchArtifactRepository(session).create_next(ArtifactCandidate(
+            task_id='t1',artifact_type=ArtifactType.RESEARCH_BRIEF,payload=_brief_payload(),
+            claims=[],evidence_ids=[evidence.id],provenance=_provenance(),created_at=NOW))
+        if variant!='current_missing': EvidenceRepository(session).create(evidence)
+        frozen_packet=packet.model_dump(mode='json')
+        if variant=='foreign_packet': frozen_packet['task_id']='foreign'
+        if variant=='bad_hash': frozen_packet['evidence'][0]['quote_or_summary']='Corrupted frozen quote.'
+        manifest={'packets':[frozen_packet]}
+        if variant=='conflicting':
+            other=evidence.model_copy(update={'quote_or_summary':'A different frozen quote.'})
+            entry=packet.selected_support_entries[0].model_copy(update={'evidence_refs':(_evidence_ref(other),)})
+            manifest['packets'].append(packet.model_copy(update={'evidence':(other,),
+                'selected_support_entries':(entry,)}).model_dump(mode='json'))
+        ReportSnapshotRepository(session).create_next(_snapshot('t1',artifact.id).model_copy(update={'support_manifest':manifest}))
+        session.commit()
+        if variant=='current_changed':
+            row=session.get(EvidenceTable,evidence.id)
+            row.evidence_data=dict(row.evidence_data,quote_or_summary='Changed current quote.',source_uri='https://example.com/changed')
+            row.source_uri='https://example.com/changed'
+            session.add(row);session.commit()
+        result=ReportEvidenceIndexService(session).get('t1',1)
+        if variant in {'foreign_packet','bad_hash','conflicting'}:
+            assert result.items==[]
+            assert [r.evidence_id for r in result.unresolved_references]==[evidence.id]
+        else:
+            assert len(result.items)==1 and not result.unresolved_references
+            assert result.items[0].excerpt==evidence.quote_or_summary
+            assert result.items[0].source_uri==evidence.source_uri
+        assert ReportSnapshotRepository(session).get_version('t1',1).support_manifest==manifest
 
 
 def test_relationship_contract_exposes_only_supported_traceability_values():

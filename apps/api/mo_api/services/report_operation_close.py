@@ -323,6 +323,37 @@ def _latest_report_operation(
     ).first()
 
 
+def reopen_report_operations(session: Session, *, task_id: str, operation_key: str) -> bool:
+    """Reopen a failed attempt only after durable approval and explicit execute."""
+    from ..models.enums import TaskStatus
+    from ..storage.repositories import TaskRepository
+    from .execution_start_intent import claimed_start_intent
+
+    task = TaskRepository(session).get(task_id)
+    pending = PendingInterruptRepository(session).get_active(task_id)
+    if (task is None or task.status is not TaskStatus.EXECUTING or pending is None
+        or pending.kind is not InterruptKind.REPORT_RECOVERY
+        or pending.status is not InterruptStatus.RESUME_PENDING):
+        return False
+    intent = claimed_start_intent(session, task_id, pending.id)
+    boundary = session.get(ExecutionBoundaryTable, pending.id)
+    if (intent is None or boundary is None or intent.plan_version != boundary.plan_version
+        or intent.input_fingerprint != boundary.input_fingerprint):
+        return False
+    research = session.get(ResearchGenerationOperationTable, operation_key)
+    reader = session.get(ReportGenerationOperationTable, operation_key)
+    rows = [row for row in (research, reader) if row is not None]
+    if not research or any(row.task_id != task_id or row.status == "completed" for row in rows):
+        return False
+    for row in rows:
+        row.status = "running"
+        row.completed_at = None
+        row.error_summary = None
+        session.add(row)
+    session.commit()
+    return True
+
+
 def report_attempt_closed(session: Session, task_id: str) -> bool:
     """The latest report attempt already ended. Startup must not run it again."""
     operation = _latest_report_operation(session, task_id)
@@ -430,7 +461,7 @@ def recovery_allowed_actions(
         return ["choose_bounded_report", "request_replan", "reject"], False
     if code == "BUDGET_EXHAUSTED" or "BUDGET_EXHAUSTED" in issues:
         return ["approve_retry", "request_replan", "reject"], ack
-    if code == "MODEL_OUTPUT_CONTRACT_INVALID" or issues & {
+    if code == "MODEL_OUTPUT_CONTRACT_INVALID" or data.get("code") == "MODEL_OUTPUT_CONTRACT_INVALID" or issues & {
         "SCHEMA_INVALID",
         "DUPLICATE_JSON_KEY",
         "BINDING_INVALID",

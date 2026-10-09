@@ -57,6 +57,42 @@ def test_unknown_send_is_not_resent_after_a_version_change() -> None:
     ) is False
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('unknown_transport', [False, True])
+async def test_budget_refusal_without_reservation_reopens_only_when_proven_unsent(engine, unknown_transport):
+    from sqlmodel import Session, select
+    from mo_api.services.reader_report_pipeline import ReaderReportPipelineError
+    from mo_api.storage.tables import ReportGenerationStageTable
+    from mo_api.tests.unit.test_reader_report_pipeline import FakeStages, _pipeline, _seed_approved_context
+
+    calls = []
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, FakeStages())
+        pipeline.call_budget = 0
+        args = dict(stage_name='section_write', section_key='conclusion', inputs={'case': 'budget'},
+                    call=lambda: calls.append('sent') or {'ok': True}, load=dict)
+        with pytest.raises(ReaderReportPipelineError):
+            await pipeline._stage(**args)
+        assert calls == []
+        row = session.exec(select(ReportGenerationStageTable)).one()
+        assert row.failure_data['request_state'] == 'not_sent'
+        if unknown_transport:
+            record_transport_attempt(
+                engine, operation_key=pipeline.operation_key,
+                logical_call_id=pipeline._reservation_stage_key(row.stage_name, row.section_key, row.input_fingerprint),
+                transport_attempt_id='unresolved-send', parent_call_id=None, request_state='unknown',
+            )
+        pipeline.call_budget = 128
+        if unknown_transport:
+            with pytest.raises(ReaderReportPipelineError):
+                await pipeline._stage(**args)
+            assert calls == []
+        else:
+            assert await pipeline._stage(**args) == {'ok': True}
+            assert calls == ['sent']
+
+
 def test_configuration_error_before_send_is_not_a_recorded_body() -> None:
     failure = classify_model_exchange(
         stage_name="section_draft",
