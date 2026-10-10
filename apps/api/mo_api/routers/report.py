@@ -246,6 +246,7 @@ async def regenerate_report(
 @router.post(
     "/{task_id}/report/recovery",
     response_model=ReportRecoveryDecision,
+    deprecated=True,
     responses={
         **responses_using_http_exception(404, 409),
         422: {
