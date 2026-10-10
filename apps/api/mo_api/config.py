@@ -168,6 +168,9 @@ class Settings(BaseSettings):
     sandbox_timeout_seconds: int = 120
     sandbox_workdir_base: str = "./runtime/repos"
 
+    # 报告恢复决策令牌的 HMAC 密钥。空则进程内随机生成，重启后旧令牌失效；多进程部署必须显式设置。
+    decision_token_secret: str = ""
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_allow_origins.split(",") if o.strip()]
