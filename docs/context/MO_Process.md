@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-10 P1-01 配置“声明即消费”检查测试
+
+- 在 `refactor/p1` 新增 `apps/api/mo_api/tests/unit/test_settings_consumption.py`。`Settings` 的每个字段必须在 `mo_api` 非测试、非 `config.py` 的生产代码里按单词边界出现，或列入带理由的豁免表。未改 `config.py` 或其他生产代码。代码按任务文件 §4 照抄。`_PACKAGE = Path(__file__).parents[2]` 打印确认为 `D:\MyProject\MO\apps\api\mo_api`。
+- 豁免表 12 项，与任务 §2 一致：`cors_allow_origins`（经 `cors_origins_list`）、`sandbox_command_whitelist`（经 `sandbox_whitelist_entries`）、`runtime_dir`（仅路径规范化）、`app_env`（预留，P3-02）、`api_base_url`（未使用，保留或删除待决定）、`report_narrative_concurrency`（文档有、代码未读，接线或删除待决定）、`run_agent_live_model_tests`（测试直接读环境变量）、`web_search_retriever`（P1-02）、`default_allow_web_search` / `default_allow_repo_clone` / `default_allow_smoke_test` / `default_allow_dependency_install`（P1-03）。`api_base_url` 与 `report_narrative_concurrency` 仍需后续决定，本任务不删字段。
+- 反向验证：临时在 `Settings` 增加 `zz_probe: int = 0` 后，`test_every_setting_is_consumed_or_exempt` 失败并列出 `['zz_probe']`；随后删除该字段。`git diff` 不再包含 `config.py`。
+- 命令用 Windows 解释器 `apps/api/.venv/Scripts/python.exe`（任务文件写的是 `bin/python`）。本地 venv 原先没有已锁定的 `pytest-testmon==2.2.0` 与 `pytest-xdist==3.8.0`，按 `constraints.txt` 安装后才能跑规定命令；同一次安装把已落后于锁文件的 `pytest`、`coverage`、`pygments` 对齐到锁版本。没有读取 `.env`，没有 live_model，没有付费调用。
+- 针对性测试退出 0：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_settings_consumption.py`，2 passed。
+- 首次 `pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto` 退出 1：1 failed，2069 passed，1 warning，525.79s。失败是既有 `test_git_command_uses_the_configured_clone_timeout`（1 秒超时下断言耗时小于 4 秒，满负载 xdist 测到约 6.2 秒）。单独重跑该用例退出 0。第二次 testmon 退出 0：1 passed，33.37s。
+- 提交前快速层 `pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto` 退出 0：2029 passed，1 warning，443.35s。没有跑本地全量层。
+
 ## 2026-10-06 报告质量与审批体验讨论归档
 
 - 将用户对报告不连贯、仓库解释不足、评分导向和重复审批的反馈整理为[讨论报告](../maintenance/2026-10-06-report-quality-and-approval-ux-discussion.md)。记录证据校验粒度、分析与润色职责、最终内容验收、任务级授权和动态预算的建议顺序。
