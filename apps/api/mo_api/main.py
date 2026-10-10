@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .config import get_settings
+from .models.problem import ProblemError
 from .adapters.model_gateway.gateway import ModelCallError, ModelConfigError
 from .routers import (
     artifacts,
@@ -137,6 +138,14 @@ def create_app() -> FastAPI:
                 "resolution": exc.resolution,
                 "retryable": exc.retryable,
             },
+        )
+
+    @app.exception_handler(ProblemError)
+    async def _problem_handler(request: Request, exc: ProblemError):
+        return JSONResponse(
+            status_code=exc.problem.status,
+            content=exc.problem.model_dump(),
+            media_type="application/problem+json",
         )
 
     @app.exception_handler(Exception)
