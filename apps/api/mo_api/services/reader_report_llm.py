@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 import hashlib
 import json
+import logging
 import re
 from typing import Any, TypeVar
 
@@ -81,6 +82,7 @@ from .report_generation_failure import (
 )
 
 
+logger = logging.getLogger(__name__)
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
 _EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 _FENCED_JSON = re.compile(
@@ -428,6 +430,19 @@ def _materialize_section_generation(
                     requires_user_review=compact_anchor.requires_user_review,
                 )
             )
+    if getattr(generated, "_binding_rejections", None) and not duplicate_locations:
+        covered = {item.location.model_dump_json(): item for item in annotations}
+        annotations = [
+            covered.get(location.model_dump_json())
+            or NarrativeSentence(
+                location=location,
+                text=text,
+                kind=_SERVER_OWNED_SENTENCE_KINDS.get(
+                    location.field, NarrativeSentenceKind.CLAIM
+                ),
+            )
+            for location, text in expected_sentences
+        ]
     return NarrativeSectionDraft(
         **prose,
         sentence_annotations=annotations,
@@ -1228,6 +1243,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 )
                             from ..models.report_support import SectionEvidencePacketV2
 
+                            rejected = getattr(generated, "_binding_rejections", [])
+                            if rejected:
+                                logger.warning(
+                                    "SENTENCE_BINDING_PARTIAL section=%s rejected=%d codes=%s",
+                                    key,
+                                    len(rejected),
+                                    ",".join(rejected[:8]),
+                                )
                             return _materialize_section_generation(
                                 generated,
                                 preserve_semantic_kinds=isinstance(packet, SectionEvidencePacketV2),

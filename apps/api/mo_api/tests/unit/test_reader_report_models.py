@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -15,6 +16,7 @@ from mo_api.models.reader_report import (
     NarrativeSentence,
     NarrativeSentenceLocation,
     NarrativeSectionDraft,
+    NarrativeSectionGeneration,
     PedagogyReview,
     PedagogyReviewIssue,
     ReaderReportChapterPlan,
@@ -417,3 +419,57 @@ def test_legacy_decision_trigger_accepts_empty_or_whitespace_fields_for_reading(
     trigger = DecisionTrigger.model_validate(data)
 
     assert getattr(trigger, field) == value
+
+
+def _generation_payload(bindings: list[dict]) -> dict:
+    return {
+        "section_key": "conclusion",
+        "title": "Conclusion",
+        "lead": "A bounded lead.",
+        "paragraphs": [],
+        "sentence_bindings": bindings,
+    }
+
+
+def test_section_generation_keeps_valid_bindings_when_one_location_is_invalid() -> None:
+    generated = NarrativeSectionGeneration.model_validate(
+        _generation_payload(
+            [
+                {"location": {"field": "lead"}, "kind": "transition", "anchors": []},
+                {"location": {"field": "paragraph"}, "kind": "claim", "anchors": []},
+            ]
+        )
+    )
+
+    assert len(generated.sentence_bindings) == 1
+    assert generated._binding_rejections == ["1:value_error"]
+    assert generated.section_key == "conclusion"
+    assert generated.paragraphs == []
+
+
+def test_section_generation_rejects_when_every_binding_is_invalid() -> None:
+    with pytest.raises(ValidationError):
+        NarrativeSectionGeneration.model_validate(
+            _generation_payload(
+                [
+                    {"location": {"field": "paragraph"}, "kind": "claim", "anchors": []},
+                    {"location": {"field": "paragraph"}, "kind": "claim", "anchors": []},
+                ]
+            )
+        )
+
+
+def test_section_generation_keeps_sixteen_bindings_and_records_the_extra() -> None:
+    binding = {"location": {"field": "lead"}, "kind": "transition", "anchors": []}
+    generated = NarrativeSectionGeneration.model_validate(
+        _generation_payload([binding] * 17)
+    )
+
+    assert len(generated.sentence_bindings) == 16
+    assert generated._binding_rejections == ["16:too_many"]
+
+
+def test_binding_rejections_stay_out_of_the_json_schema() -> None:
+    assert "_binding_rejections" not in json.dumps(
+        NarrativeSectionGeneration.model_json_schema()
+    )

@@ -965,6 +965,60 @@ async def test_section_writer_materializes_compact_sentence_bindings(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_isolates_one_invalid_binding_location(
+    prompt_loader, outline, packets, caplog,
+) -> None:
+    draft = _draft("conclusion")
+    payload = draft.model_dump(mode="json", exclude={"sentence_annotations", "claim_anchors"})
+    anchors_by_location: dict[str, list[NarrativeClaimAnchor]] = {}
+    for anchor in draft.claim_anchors:
+        assert anchor.location is not None
+        anchors_by_location.setdefault(anchor.location.model_dump_json(), []).append(anchor)
+    bindings = [
+        {
+            "location": annotation.location.model_dump(mode="json"),
+            "kind": annotation.kind.value,
+            "anchors": [
+                {
+                    "claim_id": a.claim_id,
+                    "evidence_ids": a.evidence_ids,
+                    "label": a.label.value,
+                    "relationship": a.relationship.value,
+                    "requires_user_review": a.requires_user_review,
+                }
+                for a in anchors_by_location.get(annotation.location.model_dump_json(), [])
+            ],
+        }
+        for annotation in draft.sentence_annotations
+    ]
+    broken = max(i for i, b in enumerate(bindings) if b["anchors"])
+    broken_key = draft.sentence_annotations[broken].location.model_dump_json()
+    location = dict(bindings[broken]["location"])
+    location["item_index"] = 0          # paragraph + item_index is invalid
+    bindings[broken]["location"] = location
+    payload["sentence_bindings"] = bindings
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            return json.dumps(payload)
+        return json.dumps(
+            {"claim_anchors": [a.model_dump(mode="json") for a in anchors_by_location[broken_key]]}
+        )
+
+    gateway = AsyncFakeGateway(respond)
+    with caplog.at_level("WARNING"):
+        result = await ReaderReportSectionWriter(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert "conclusion" in result.completed
+    assert len(gateway.calls) == 2
+    assert "anchor repair" in gateway.calls[1]["messages"][0]["content"].casefold()
+    assert "SENTENCE_BINDING_PARTIAL" in caplog.text
+    assert "This paragraph stays within the supplied evidence packet." not in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("v2", [False, True])
 async def test_section_writer_server_owns_structural_sentence_kinds(
     prompt_loader: ReaderReportPromptLoader,

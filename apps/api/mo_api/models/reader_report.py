@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 
 from .enums import ClaimLabel, SourceType
@@ -341,6 +341,35 @@ class NarrativeSectionGeneration(BaseModel):
         max_length=16,
         exclude=True,
     )
+    _binding_rejections: list[str] = PrivateAttr(default_factory=list)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _lenient_sentence_bindings(cls, data, handler):
+        """Drop invalid bindings one by one instead of rejecting the whole section."""
+        rejected: list[str] = []
+        if isinstance(data, dict) and isinstance(data.get("sentence_bindings"), list):
+            raw = data["sentence_bindings"]
+            kept = []
+            for index, item in enumerate(raw):
+                try:
+                    NarrativeSentenceBinding.model_validate(item)
+                except ValidationError as exc:
+                    errors = exc.errors(include_url=False, include_input=False, include_context=False)
+                    rejected.append(f"{index}:{errors[0]['type'] if errors else 'invalid'}")
+                    continue
+                kept.append(item)
+            if raw and not kept:
+                # Nothing usable: keep the original payload so the detailed
+                # schema errors drive the existing contract retry.
+                return handler(data)
+            if len(kept) > 16:
+                rejected.extend(f"{index}:too_many" for index in range(16, len(kept)))
+                kept = kept[:16]
+            data = {**data, "sentence_bindings": kept}
+        instance = handler(data)
+        instance._binding_rejections = rejected
+        return instance
 
     @model_validator(mode="after")
     def _paragraph_anchor_integrity(self) -> "NarrativeSectionGeneration":
