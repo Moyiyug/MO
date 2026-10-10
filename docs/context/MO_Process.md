@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-10 P1-05 执行图检查点写入收到 GraphController
+
+- 前置 P1-04 已在 `refactor/p1`。新增 `GraphController`：`snapshot`、`patch_preserving_route`（有 `next` 时 `Command(update, goto=pending)`，否则写普通 dict）、`restart_from_start`（`as_node=START`）、`reenter_report_node`（空更新，`as_node="comparison_builder"`）。`execution_service` 三处写入改为这三方法：报告恢复重入、范围变化从 START 重跑、其余情况保留待执行节点。`repo_ingest` 的 `add_node` 增加 `destinations=("repo_ingest", "code_understanding")`，只影响 Mermaid，不改变执行。未改 `EXECUTE_EDGES`、节点实现或 P1-04 契约测试。
+- 核对：`rg` 确认生产代码里 `aupdate_state(` / `update_state(` 只剩 `graph_controller.py`。测试目录没有 `__init__.py`，控制器测试自行复制 `_ORDER`、`_make`、`_config`、`_initial_state`，不导入契约测试模块。静态扫描会跳过 `tests/` 与门面文件；`test_report_recovery_lifecycle.py` 和假 `aupdate_state` 因此不算违规。
+- 与任务文件的偏离：任务把静态扫描和 Mermaid 断言放在提交 1。这两条在调用方还没迁走、也还没有 `destinations` 时会失败，所以放到提交 2，提交 1 只保留四条行为测试，两个提交各自为绿。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。针对性测试退出 0：28 passed。第一次 testmon 退出 1：1 failed，2092 passed，1 warning，667.22s。失败是 `test_execute_idempotent` 第二次 execute 返回 409。该路径不经过本次替换的三处写入；`destinations` 在当前 LangGraph 里只用于画图。单独重跑该用例退出 0（1 passed，9.13s）。未改断言。第二次 testmon 退出 0：1 passed，33.30s。快速层退出 0：2052 passed，1 warning，453.02s。本记录提交的 testmon 为 no tests ran，24.03s，退出 0；快速层再次退出 0：2052 passed，1 warning，455.56s。没有 live_model，没有付费调用，没有跑本地全量层。
+
 ## 2026-10-10 P1-04 执行图恢复契约测试
 
 - 前置无。只新增 `apps/api/mo_api/tests/unit/test_execute_graph_resume_contract.py`，内容照抄任务 §4。用桩节点和 `InMemorySaver` 固定三条恢复语义：保留待执行节点后继续、`as_node=START` 重跑、对 `Command` 路由的 `repo_ingest` 直接写 dict 会使 `next` 变空。未改 `execute_graph.py`、`execution_service.py` 或任何节点。

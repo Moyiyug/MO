@@ -136,10 +136,10 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 
 ## 7. 验收清单
 
-- [ ] 生产代码中 `aupdate_state` 只在门面出现（静态测试保证）。
-- [ ] P1-04 契约测试、`test_plan_flow.py` 全部通过。
-- [ ] Mermaid 导出显示完整拓扑。
-- [ ] 后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）通过。
+- [x] 生产代码中 `aupdate_state` 只在门面出现（静态测试保证）。
+- [x] P1-04 契约测试、`test_plan_flow.py` 全部通过。
+- [x] Mermaid 导出显示完整拓扑。
+- [x] 后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）通过。
 
 ## 8. 回滚
 
