@@ -5,6 +5,10 @@
 
 ---
 
+## 2026-10-10 P1-10 CI：backend-full 审批竞态
+
+- PR #6 的 `backend-fast`（9m59s）与 `frontend`（2m30s）通过。`backend-full` 失败：`test_reject_step_fails_task` 在固定 `sleep(0.3)` 后调用 `approve_step`，中断尚未写入，抛出 `ExecutionConflictError: step repo_ingest is not awaiting approval`。断言未改。`test_reject_step_fails_task` 与同样在盲等后批准的 `test_approve_step_resumes_to_completed` 改为已有的 `_wait_for_waiting_event`。本地这两例退出 0（2 passed）。testmon 退出 0：2 passed，31.45s。没有跑全量，没有 live_model。
+
 ## 2026-10-10 P1-10 服务器 sentence_id（仅提交 1）
 
 - 用户授权自行处理工作区里已有的三处残留。核对后与任务 §4 提交 1 的照抄代码一致：`NarrativeAnchorRepairByIdItem` 与 `NarrativeAnchorRepairById` 放在 `NarrativeAnchorBinding` 之后；新建 `services/sentence_units.py`（`SentenceUnit`、`sentence_id_for`、`sentence_units`、`repair_by_id_to_location`、`UnknownSentenceId`）；新建 `tests/unit/test_sentence_units.py` 的 4 个用例。`sentence_id` 为 `sha1(section_key, block_id, ordinal, NFKC 规范化文本)[:12]`。未做提交 2、提交 3（本次范围明确排除，可选）。未改 `_apply_anchor_repair`、切句器、`section_anchor_repair.v1.md`、`config.py` 或 `report_reader_contract_mode`。默认仍无 `sentence_id` 开关，现有修复路径不变。
