@@ -62,6 +62,9 @@ class Settings(BaseSettings):
 
     # 存储（默认值经 _root() 基于项目根解析）
     database_url: str = "sqlite:///./runtime/mo.db"
+    # 生产建议设为 false，并在发布流程中显式执行
+    # python -m mo_api.storage.migrate upgrade
+    db_auto_upgrade: bool = True
     checkpoint_db_path: str = "./runtime/mo_checkpoints.db"
     execute_checkpoint_db_path: str = "./runtime/mo_execute_checkpoints.db"
     chroma_index_dir: str = "./runtime/indexes"

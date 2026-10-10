@@ -495,9 +495,8 @@ def upgrade_sqlite_stage_attempt_identity(engine: Engine) -> None:
             )
 
 
-def init_db() -> None:
-    """创建所有表（幂等）。"""
-    engine = get_engine()
+def _legacy_upgrade(engine: Engine) -> None:
+    """创建所有表，并沿用就地升级把旧库带到基线。"""
     SQLModel.metadata.create_all(engine)
     upgrade_sqlite_report_snapshot_columns(engine)
     upgrade_sqlite_report_generation_stage_route(engine)
@@ -507,6 +506,34 @@ def init_db() -> None:
     upgrade_sqlite_failure_data_columns(engine)
     upgrade_sqlite_report_budget_columns(engine)
     upgrade_sqlite_stage_attempt_identity(engine)
+
+
+def init_db() -> None:
+    """Bring the database to the Alembic head. Legacy databases are upgraded in place, then stamped."""
+    from sqlalchemy import inspect
+
+    from .migrations import current_revision, head_revision, stamp_baseline, upgrade_to_head
+
+    engine = get_engine()
+    existing = set(inspect(engine).get_table_names())
+    if "alembic_version" not in existing:
+        if existing:
+            _legacy_upgrade(engine)   # 旧库：沿用就地升级，带到基线
+            stamp_baseline(engine)
+        else:
+            upgrade_to_head(engine)   # 新库：迁移建表
+            return
+    current = current_revision(engine)
+    head = head_revision(engine)
+    if current == head:
+        return
+    if get_settings().db_auto_upgrade:
+        upgrade_to_head(engine)
+        return
+    raise RuntimeError(
+        f"database schema is at {current}, expected {head}; "
+        "run: python -m mo_api.storage.migrate upgrade"
+    )
 
 
 def get_session() -> Iterator[Session]:
