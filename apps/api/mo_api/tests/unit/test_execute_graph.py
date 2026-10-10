@@ -141,8 +141,17 @@ async def test_execute_graph_interrupt_and_resume(
     await executor.start(task_id)
     import asyncio
 
-    for _ in range(50):
-        if executor._pending_interrupt.get(task_id):
+    # 内存中的中断标记先于 waiting_user 事件落库；并行（xdist）高负载下两者之间
+    # 可能有延迟，所以等两者都出现再断言，断言本身不变。
+    def _waiting_event_persisted() -> bool:
+        with Session(engine) as session:
+            return any(
+                e.node == "repo_ingest" and e.status.value == "waiting_user"
+                for e in EventRepository(session).list_since(task_id, 0)
+            )
+
+    for _ in range(100):
+        if executor._pending_interrupt.get(task_id) and _waiting_event_persisted():
             break
         await asyncio.sleep(0.05)
     assert executor._pending_interrupt.get(task_id) == "repo_ingest"
@@ -156,7 +165,7 @@ async def test_execute_graph_interrupt_and_resume(
     await executor.approve_step(task_id, "repo_ingest", True)
 
     task = None
-    for _ in range(40):
+    for _ in range(100):
         await asyncio.sleep(0.1)
         with Session(engine) as session:
             task = TaskRepository(session).get(task_id)

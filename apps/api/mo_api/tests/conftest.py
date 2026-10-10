@@ -552,3 +552,35 @@ def _offline_ls_remote(monkeypatch):
         "mo_api.adapters.repo_ingest.gitingest_adapter._ls_remote_exists",
         _unknown,
     )
+
+
+# ── 测试分层自动标记 ─────────────────────────────────────────────
+# unit / integration 按目录；slow 按 slow_tests.txt 维护清单。
+# 不需要在测试文件里手写 @pytest.mark.unit / integration / slow。
+_TESTS_ROOT = __import__("pathlib").Path(__file__).resolve().parent
+
+
+def _load_slow_ids() -> set[str]:
+    path = _TESTS_ROOT / "slow_tests.txt"
+    ids: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            ids.add(entry)
+    return ids
+
+
+def pytest_collection_modifyitems(config, items):
+    slow_ids = _load_slow_ids()
+    for item in items:
+        try:
+            rel = item.path.resolve().relative_to(_TESTS_ROOT).as_posix()
+        except ValueError:
+            continue
+        layer = rel.split("/", 1)[0]
+        if layer in {"unit", "integration"}:
+            item.add_marker(getattr(pytest.mark, layer))
+        node = f"{rel}::{item.name}"
+        base = f"{rel}::{item.originalname}" if getattr(item, "originalname", None) else node
+        if node in slow_ids or base in slow_ids:
+            item.add_marker(pytest.mark.slow)

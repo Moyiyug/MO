@@ -42,4 +42,7 @@ dashscope==1.27.7
 pytest==9.1.1
 pytest-asyncio==1.4.0
 pytest-cov==7.1.0
+# 增量选择（--testmon）与并行（-n auto）
+pytest-testmon==2.2.0
+pytest-xdist==3.8.0
 respx==0.23.1

@@ -1,0 +1,46 @@
+# 慢测试清单：由 conftest.py 自动打上 slow 标记。
+# 标准：单个用例 call 阶段 >= 1.0s（2026-10-10，Linux 8 核，-n auto 实测）。
+# 格式：相对 apps/api/mo_api/tests/ 的 pytest 节点 id；带参数的用例可以只写函数名（匹配全部参数）。
+# 更新方法见 docs/context/MO_Backend_Testing.md。
+
+integration/test_conversations_api.py::test_conversation_openapi_has_typed_public_routes  # 1.1s
+integration/test_repo_ingest_resume.py::test_restart_window_resumes_on_a_new_execution_service[after_snapshot]  # 1.0s
+integration/test_report_budget_enforcement.py::test_provider_stops_at_the_grant_and_keeps_unknown_slots  # 1.9s
+integration/test_report_budget_enforcement.py::test_two_threads_cannot_both_take_the_last_slot  # 1.6s
+integration/test_report_budget_enforcement.py::test_zero_budget_records_not_sent_and_skips_the_provider  # 1.4s
+integration/test_report_generation.py::test_confirm_after_done_rejects  # 1.3s
+integration/test_report_generation.py::test_regenerate_report_endpoint  # 1.4s
+integration/test_report_generation.py::test_report_cache_hit  # 1.3s
+integration/test_report_generation.py::test_report_generation_and_export  # 1.1s
+integration/test_report_recovery_lifecycle.py::test_repeated_recovery_reuses_chapters_without_minting_a_grant  # 1.1s
+integration/test_report_recovery_lifecycle.py::test_research_content_change_does_not_reuse_stored_pre_v2_chapter[repo_card]  # 1.2s
+integration/test_smoke_driver_api_flow.py::test_real_client_create_plan_approve_execute  # 3.0s
+integration/test_sse_connection_lifecycle.py::test_idle_streams_release_connections_and_task_reads_still_work  # 1.3s
+integration/test_sse_connection_lifecycle.py::test_missing_task_is_404_before_the_stream  # 1.1s
+integration/test_sse_connection_lifecycle.py::test_pool_timeout_is_retryable_and_does_not_block_the_loop  # 1.2s
+integration/test_sse_connection_lifecycle.py::test_real_bus_keeps_health_responsive_while_streams_stay_open  # 31.0s
+integration/test_sse_connection_lifecycle.py::test_twenty_idle_streams_and_repeated_cycles_return_to_zero  # 1.1s
+integration/test_sse_events.py::test_execute_and_sse_event_sequence  # 4.0s
+unit/test_comparison.py::test_comparison_builder_via_execute  # 2.6s
+unit/test_comparison.py::test_comparison_skipped_single_repo  # 1.5s
+unit/test_comparison.py::test_recompute_endpoint  # 2.0s
+unit/test_comparison.py::test_recompute_invalid_weights_rejected  # 2.4s
+unit/test_comparison.py::test_recompute_without_comparison_returns_404  # 2.5s
+unit/test_reader_report_pipeline.py::test_accuracy_snapshot_base_then_depth_preserves_new_owner  # 1.3s
+unit/test_reader_report_pipeline.py::test_different_feedback_changes_section_stage_identity_and_draft  # 1.0s
+unit/test_reader_report_pipeline.py::test_migrated_ambiguous_paid_stage_blocks_replay_before_model_call[needs_review]  # 1.4s
+unit/test_reader_report_pipeline.py::test_narrative_regeneration_service_preserves_artifacts_and_is_idempotent[depth]  # 1.0s
+unit/test_repo_index_policy.py::test_tiered_hidden_names_follow_readme_and_source_omits_goldens  # 5.6s
+unit/test_repo_index_policy.py::test_tiered_large_fixture_keeps_examples_tests_and_caps_docs  # 2.7s
+unit/test_repo_ingest_benchmark.py::test_full_pipeline_uses_v2_and_full_serial_stays_legacy  # 1.3s
+unit/test_repo_ingest_benchmark.py::test_mixed_five_keeps_four_successes_and_does_not_clone  # 1.6s
+unit/test_repo_ingest_benchmark.py::test_v2_repeat_records_store_cache_keys  # 1.3s
+unit/test_repo_ingest_benchmark.py::test_v2_unverified_hit_fails_quality  # 1.4s
+unit/test_repo_ingest_contract.py::test_git_command_uses_the_configured_clone_timeout  # 1.0s
+unit/test_repo_ingest_failure.py::test_five_repo_pipeline_keeps_cards_when_one_times_out  # 1.3s
+unit/test_repo_ingest_node_followthrough.py::test_second_card_failure_interrupts_again_and_keeps_sibling  # 1.4s
+unit/test_repo_ingest_worker.py::test_timeout_kills_worker  # 1.0s
+unit/test_report_stage_identity.py::test_repeat_guard_allows_one_new_repair_per_approved_grant  # 2.1s
+unit/test_report_support_v2.py::test_four_templates_reach_snapshot_confirm_or_history  # 2.3s
+unit/test_report_support_v2.py::test_generate_accepts_teaching_heading_without_claim_anchor  # 1.6s
+unit/test_report_support_v2.py::test_snapshot_stays_unconfirmed_until_operation_commits  # 1.8s
