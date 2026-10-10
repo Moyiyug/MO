@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录：本文件位于 apps/api/mo_api/config.py，向上 4 层即为仓库根
@@ -20,6 +20,24 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 REPO_INGEST_CLONE_TIMEOUT_DEFAULT = 150
 REPO_INGEST_CLONE_TIMEOUT_MIN = 30
 REPO_INGEST_CLONE_TIMEOUT_MAX = 600
+
+# Names present in gpt-researcher 0.16.1 get_retriever. Empty means upstream default.
+_WEB_SEARCH_RETRIEVERS = frozenset(
+    {
+        "tavily",
+        "duckduckgo",
+        "searx",
+        "arxiv",
+        "semantic_scholar",
+        "bing",
+        "google",
+        "serper",
+        "serpapi",
+        "searchapi",
+        "brave",
+        "exa",
+    }
+)
 
 
 def _root(rel: str) -> str:
@@ -51,6 +69,19 @@ class Settings(BaseSettings):
     # paper-qa 是否联网查询论文元数据（Semantic Scholar/Crossref）。默认关闭，避免 429 限流。
     paperqa_use_doc_details: bool = False
     web_search_retriever: str = ""
+
+    @field_validator("web_search_retriever", mode="before")
+    @classmethod
+    def _normalize_retriever(cls, value: object) -> str:
+        text = str(value or "").strip().lower()
+        if not text:
+            return ""
+        names = [part.strip() for part in text.split(",") if part.strip()]
+        unknown = [name for name in names if name not in _WEB_SEARCH_RETRIEVERS]
+        if unknown:
+            raise ValueError(f"unsupported WEB_SEARCH_RETRIEVER: {','.join(unknown)}")
+        return ",".join(names)
+
     # 仅在本机代理把公网域名解析到保留段（如 198.18.0.0/15）时开启。
     # 开启后 gpt-researcher 不再拒绝私有/保留地址，存在 SSRF 风险，只在可信网络使用。
     web_research_allow_private_urls: bool = False

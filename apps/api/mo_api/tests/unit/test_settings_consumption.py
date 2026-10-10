@@ -18,7 +18,6 @@ _EXEMPT: dict[str, str] = {
     "api_base_url": "unused; decide keep or delete",
     "report_narrative_concurrency": "documented but not read; verify and wire or delete",
     "run_agent_live_model_tests": "tests read MO_RUN_AGENT_LIVE_MODEL_TESTS directly",
-    "web_search_retriever": "ARCH-011: wired in P1-02",
     "default_allow_web_search": "ARCH-011: wired in P1-03",
     "default_allow_repo_clone": "ARCH-011: wired in P1-03",
     "default_allow_smoke_test": "ARCH-011: wired in P1-03",

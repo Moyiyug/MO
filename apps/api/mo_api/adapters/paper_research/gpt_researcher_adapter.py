@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import sys
@@ -12,6 +13,8 @@ from langchain_core.embeddings import Embeddings
 from ...adapters.model_gateway.gateway import ModelGateway, get_model_gateway
 from ...models.model import ModelProfile, ModelRole
 from .base import PaperResearchError, WebResearchAdapter, WebResearchResult, WebSource
+
+logger = logging.getLogger(__name__)
 
 
 def _sanitize_error(message: str) -> str:
@@ -440,9 +443,14 @@ class GPTResearcherAdapter(WebResearchAdapter):
         embedding_updates = _embedding_env_updates(self._embedding_profile(), supported)
         from ...config import get_settings
 
+        settings = get_settings()
         extra_env: dict[str, str] = {}
-        if getattr(get_settings(), "web_research_allow_private_urls", False):
+        retriever = getattr(settings, "web_search_retriever", "")
+        if retriever:
+            extra_env["RETRIEVER"] = retriever
+        if getattr(settings, "web_research_allow_private_urls", False):
             extra_env["ALLOW_PRIVATE_URLS"] = "true"
+        logger.info("web research retriever: %s", retriever or "upstream-default")
         async with _env_swap_lock():
             previous_env = _swap_env(
                 {
