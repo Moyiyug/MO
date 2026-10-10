@@ -91,7 +91,7 @@ Plan 图为 `task_intake → repo_discovery → plan_builder → approval_gate`�
 | 任务权限 | TaskPermissions + 请求 payload，前端另有 DEFAULT_PERMISSIONS；不能用未接线 env 充当安全开关 |
 | Demo | startup seed + Discovery fixture，不是全局网络/模型 mock |
 | 安全边界 | 当前无内置登录/多租户隔离，使用本地或受控单用户部署，CORS 不是认证 |
-| 数据演进 | create_all + 有限 SQLite 字段升级；代码、主库、checkpoint、索引需成套备份，不能假设任意回滚兼容 |
+| 数据演进 | Alembic 基线 `0001_baseline`。新库由迁移建表；旧库首次启动就地升级后 stamp。`DB_AUTO_UPGRADE` 默认 true；false 且落后则拒绝启动。之后改表走新迁移，不再往 `db.py` 加 `ALTER TABLE`。代码、主库、checkpoint、索引仍需成套备份 |
 | Git 清洁 | runtime 不应跟踪，但已有历史 WAL/SHM/调试文件；清理需独立范围，不覆盖用户改动 |
 
 ## 7. 协作 DoD

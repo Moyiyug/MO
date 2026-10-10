@@ -39,6 +39,8 @@ I will not bypass PlanMode or approval gates.
 
 `main.py` 启动时加载根 `.env`，已设置的进程变量优先；`get_settings()` 将 `./` 开头的路径和 `sqlite:///./` 解析到仓库根。直接实例化 Settings 的 `env_file` 相对 CWD，脚本应从根运行或显式注入。各路径独立，改 `RUNTIME_DIR` 不会连带修改 DB/checkpoint/index。配置缓存需重启进程生效。
 
+主库 schema 由 Alembic 管理（`storage/alembic`，基线 `0001_baseline`）。空库启动时迁移建表。没有 `alembic_version` 的旧库先走 `storage/db.py` 里保留的就地升级，再 stamp 到基线。`DB_AUTO_UPGRADE` 默认 true。设为 false 且版本落后时启动失败，并提示 `python -m mo_api.storage.migrate upgrade`。新增或修改表用 `command.revision(..., autogenerate=True)` 增加迁移，不要再往 `db.py` 加 `ALTER TABLE`。
+
 ## 2. 代码边界
 
 ```text

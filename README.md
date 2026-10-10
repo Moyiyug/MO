@@ -133,7 +133,7 @@ npm run dev
 apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --host 127.0.0.1 --port 8000 --workers 1 --app-dir apps/api
 ```
 
-升级/回滚须使代码、主库、Plan/Execute checkpoint 与索引保持配套。SQLite 仍有 WAL/SHM 时不要只复制 `.db`；按[运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)停止写入后备份完整文件组。不要假设存在通用数据库迁移框架。
+升级/回滚须使代码、主库、Plan/Execute checkpoint 与索引保持配套。SQLite 仍有 WAL/SHM 时不要只复制 `.db`；按[运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)停止写入后备份完整文件组。主库由 Alembic 管理：新库启动时自动建表；已有库首次启动沿用就地升级并 stamp 到基线 `0001_baseline`。`DB_AUTO_UPGRADE=false` 且版本落后时进程拒绝启动，需手动执行 `python -m mo_api.storage.migrate upgrade`（工作目录要能导入 `mo_api`，或设置 `PYTHONPATH=apps/api`）。新增或修改表必须新增迁移脚本（`command.revision(..., autogenerate=True)`），不要再往 `db.py` 加 `ALTER TABLE`。
 
 ## 5. 开发与验证
 
