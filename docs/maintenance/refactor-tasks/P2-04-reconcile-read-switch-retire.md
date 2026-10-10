@@ -187,7 +187,7 @@ return runs_value
 
 1. 写路径迁移顺序（建议：grants → calls → interrupts/decisions → attempts → runs），每步用新聚合写入 + 反向投影到旧表（保持旧读路径可用），每步一个开关。
 2. 停写旧表的条件：所有读路径都在 `runs` 模式运行一个版本周期、对账差异 0、`decision_rejected_total` 为 0。
-3. 删表迁移放在下一个大版本，删除前导出旧表到归档文件，`downgrade` 只能重建空表（写明这是不可逆操作）。
+3. 删表范围只限 P2-03 的 13 张执行控制旧表；**不得删除** P1-16 的 `report_ledger_claims`/`report_ledger_links` 与 P1-11 的快照列。删表迁移放在下一个大版本，删除前导出旧表到归档文件，`downgrade` 只能重建空表（写明这是不可逆操作）。
 4. 验收：执行控制表 ≤ 7；`report_budget.py` + `report_generation_failure.py` + `report_operation_close.py` 行数合计下降 ≥ 40%。
 
 ## 5. 不要改动

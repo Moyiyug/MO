@@ -1,6 +1,6 @@
 # P3-03 容器化发布与 Windows CI 矩阵
 
-> 阶段：P3（按需）。对应：主文档 ARCH-012（容器与 Windows 矩阵部分）。前置：P0-08（运行时文件不入库）、P0-09（Linux CI）；与 P3-01 配合时 compose 增加 worker 服务。规模：M（3 个提交）。
+> 阶段：P3（按需）。对应：主文档 ARCH-012（容器与 Windows 矩阵部分）。前置：P0-08（运行时文件不入库）、P0-09（Linux CI）、P1-06（容器启动时先执行 `python -m mo_api.storage.migrate upgrade`，容器内设 `DB_AUTO_UPGRADE=false`）；与 P3-01 配合时 compose 增加 worker 服务。规模：M（3 个提交）。
 > 不改任何产品代码；只新增构建与 CI 文件。镜像中**不得**包含 `.env` 或任何密钥。
 
 ## 1. 目标
@@ -12,7 +12,7 @@
 
 ## 2. 背景
 
-- 启动命令：`README.md:103/132`、`AGENTS.md:78`：`python -m uvicorn mo_api.main:app --host 127.0.0.1 --port 8000 --workers 1 --app-dir apps/api`。容器内需改为 `--host 0.0.0.0`。
+- 启动命令：`README.md:104/133`、`AGENTS.md:78`：`python -m uvicorn mo_api.main:app --host 127.0.0.1 --port 8000 --workers 1 --app-dir apps/api`。容器内需改为 `--host 0.0.0.0`。
 - 数据路径：`config.py:46` `database_url="sqlite:///./runtime/mo.db"`，`:47-48` 两个 checkpoint 文件，`:52` `runtime_dir="./runtime"`，都是相对启动目录的路径。
 - 前端：`apps/web/src/api/client.ts:1` 读取构建时变量 `VITE_API_BASE_URL`；所有 API 路由都以 `/api/` 开头（`routers/*.py` 的 `prefix`）。SSE 路径在 `/api/tasks/{task_id}/events...`，nginx 需要关闭缓冲。
 - 仓库导入依赖系统 `git`（`adapters/repo_ingest/gitingest_adapter.py`，P0-06 的 `git ls-remote`）。
@@ -59,7 +59,8 @@ ENV DATABASE_URL=sqlite:////data/mo.db \
     RUNTIME_DIR=/data \
     PYTHONPATH=/app
 EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "mo_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+# P1-06: run migrations explicitly (DB_AUTO_UPGRADE=false in containers), then serve.
+CMD ["sh", "-c", "python -m mo_api.storage.migrate upgrade && exec python -m uvicorn mo_api.main:app --host 0.0.0.0 --port 8000 --workers 1"]
 ```
 
 动手前核对：

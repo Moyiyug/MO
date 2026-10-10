@@ -34,7 +34,7 @@ MO 的产品铁律（R-001～R-004）和证据优先的方向是对的，问题�
 
 | ID | 问题 | 等级 | 严重度 | 主要影响面 | 建议阶段 |
 |---|---|---|---|---|---|
-| ARCH-001 | 报告句子级 grounding / `sentence_bindings` 契约过严，失败全有或全无 | 已证实 | S1 | 报告产出率、费用 | P1 |
+| ARCH-001 | 报告句子级 grounding / `sentence_bindings` 契约过严，失败全有或全无（2026-10-10：改为证据账本“论断—证据—立场”裁决） | 已证实 | S1 | 报告产出率、费用 | P1 |
 | ARCH-002 | 预算/预留/恢复/checkpoint 机制过度复杂，33 张表、无统一领域模型 | 已证实 | S2 | 正确性、维护成本 | P2 |
 | ARCH-003 | 恢复 API 参数多、客户端写死预算并自动确认可能重复扣费；422 等错误未进 OpenAPI | 已证实 | S1 | 费用授权、集成 | P0/P1 |
 | ARCH-004 | 烟测 CLI 在任何真实路径上都拒绝（退出码 2） | 已证实 | S3 | 验收能力 | P1 |
@@ -78,6 +78,18 @@ MO 的产品铁律（R-001～R-004）和证据优先的方向是对的，问题�
 2. **形状校验与语义校验混在一个 Pydantic 对象里**。形状错误（坐标）和证据错误（引用不支持）走同一个失败分类、同一个修复额度。
 3. **门禁只有一档**：`blocking` 即不发布。没有“可发布但带缺口”的中间态，PRD R-003 的“非 pending 关键 claim 必须有证据”被实现成了“所有句子都必须通过”。
 
+#### 2026-10-10 修订：证据账本（evidence ledger）
+
+项目负责人决定只采纳一个外部思路：**从报告正文抽取论断，把每条论断链接到证据片段，用立场判定（SUPPORTS / REFUTES / NEUTRAL）验证**，以“论断—证据支撑检查”取代 `sentence_bindings` 坐标契约的裁决作用。外部项目核实（Lyra 有研究侧证据图与英文 DeBERTa NLI；MARVEL 实际仓库名为 `Nikhil-Mukund/marvel`，无 NLI、无账本数据模型）、MO 现有对应物与全部待决定事项（D1–D9）见 [2026-10-10 证据账本调研与决定清单](2026-10-10-evidence-ledger-research-and-decisions.md)。
+
+对下文目标架构的修订：
+
+- “确定性判定”一步由**证据账本**实现：论断 = 服务器切出的每个需证据句（`claim_key = section_key:sentence_id`）；候选链接 = 锚点中的 `evidence_id`；立场主路径为项目内置通用大模型判官（模型网关 → DeepSeek，D1 已确认），现有 grounding 评审逐锚点结论保留为影子基线与回退；费用按 D8，首次真实运行与默认切换需授权；论断结论 `supported / contradicted / insufficient`。
+- 原计划的 `report_sentence_units` 表取消，改为 `report_ledger_claims` + `report_ledger_links`（P1-16）。
+- 发布裁决（P1-19）：真实性阻断码照旧阻断；坐标/锚点类阻断码改由账本裁决；关键论断未获支持阻断；非关键论断可带可见缺口标注发布（D6 已确认），缺口比例上限按报告类型配置（研究全景 0.40、实验规划 0.35、方法选型 0.30、复现评审 0.25、兜底 0.35，数值已确认）。关键论断（D3 已确认）：结论、决策路径全部需证据句 + 方法比较中的数值指标与比较判断。
+- 坐标契约：P1-19 `enforce` 后坐标/锚点类问题不再阻断发布（D9 已确认，账本直接接管，无影子期）；写作 v3（P1-20）降为可选延后，视上线后锚点修复费用再定。
+- 默认值：P1-19 合入后 `REPORT_EVIDENCE_GATE_MODE=enforce`（`shadow` = 旧门禁裁决 + 记录账本，仅调试/回滚；`legacy` = 完全退回旧门禁）；`REPORT_CLAIM_STANCE_JUDGE` 在授权真实验证后为 `llm`；`REPORT_SECTION_WRITE_CONTRACT=bindings`。真实性阻断（跨任务引用、失效引用、把计划写成已完成）不变。
+
 #### 目标架构（设计决定）
 
 把“写作—定位—绑定—判定—发布”拆成职责单一的阶段，坐标完全由服务器负责，判定按句子分级，发布按章节分级。
@@ -87,7 +99,7 @@ flowchart LR
   A[章节写作<br/>模型只输出结构化段落文本] --> B[服务器切句<br/>生成稳定 sentence_id]
   B --> C[绑定<br/>模型只输出 sentence_id → support_id]
   C --> D[逐句容错解析<br/>坏条目隔离，不废整章]
-  D --> E[确定性判定<br/>supported / weak / unsupported / not_required]
+  D --> E[证据账本判定<br/>论断→证据→立场<br/>supported / contradicted / insufficient]
   E --> F{策略}
   F -->|关键论断 unsupported| G[定向修复该句<br/>或降级为 pending]
   F -->|非关键句 unsupported| H[标注缺口或删除该句]
@@ -113,36 +125,43 @@ flowchart LR
 | 对象 | 变化 | 兼容 |
 |---|---|---|
 | `NarrativeSectionGeneration` | 新版 `v3` 去掉 `sentence_bindings[].location`；正文仍是段落/列表 | 旧版继续可读，`reader_contract_version` 区分 |
-| 新表 `report_sentence_units` | `snapshot_id, section_key, sentence_id, block_id, ordinal, text_hash, kind, verdict, support_ids JSON, degraded_from, issue_codes JSON` | 只对 v3 快照写入 |
-| `report_snapshots` | 新列 `publication_level`、`gap_summary JSON` | 旧行回填：`reader_ready=true` → `reader_ready`，否则 `blocked` |
+| ~~新表 `report_sentence_units`~~（2026-10-10 取消） | 由下两行取代 | — |
+| 新表 `report_ledger_claims` | `snapshot_id, task_id, section_key, claim_key, sentence_id, block_id, ordinal, text_hash, kind, granularity, criticality, verdict, support_claim_ids JSON` | 每份叙事快照写入（影子）；旧快照无行 |
+| 新表 `report_ledger_links` | `snapshot_id, task_id, claim_key, evidence_id, support_claim_id, relationship, origin, stance, confidence, judge` | 同上 |
+| `report_snapshots` | 新列 `publication_level`、`gap_summary JSON`（账本汇总） | 旧行回填：`blocked` → `blocked`，`reader_ready=true` → `reader_ready`，否则 `legacy`；旧行 `gap_summary` 为空 |
 | `GET /report/versions/{v}` | 响应增加 `publication_level`、`gaps[]` | 新字段可选，旧前端忽略 |
 | `GET /report/progress` | `blocker_reason` 增加 `reader_ready_with_gaps` 语义 | 枚举扩展，前端已有兜底文案 |
-| 失败码 | 新增 `SENTENCE_BINDING_PARTIAL`（非阻断，记录性） | 不进入恢复分类 |
+| 失败码 | 新增 `SENTENCE_BINDING_PARTIAL`（非阻断，记录性）；`enforce` 下新增 issue code `EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED`、`EVIDENCE_LEDGER_GAPS_NOT_ALLOWED`、`EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED` | 外层 `code` 仍为 `MODEL_OUTPUT_CONTRACT_INVALID`，恢复分类不变 |
 
 #### 迁移与兼容
 
-- 以 `REPORT_READER_CONTRACT_MODE` 增加 `v3` 值，默认仍为当前值；v3 通过离线回放与一次授权真实验收后再切默认。
+- ~~以 `REPORT_READER_CONTRACT_MODE` 增加 `v3` 值~~（2026-10-10 修订：该开关表示 support 合同版本，与写作契约正交）。改用独立开关 `REPORT_SECTION_WRITE_CONTRACT=bindings|prose_then_ids`（P1-20）、`REPORT_EVIDENCE_GATE_MODE=off|shadow|enforce`（P1-17/P1-19）、`REPORT_CLAIM_STANCE_JUDGE=grounding|llm`（P1-18）；默认均为现行为或只记录，经离线回放与一次授权真实验收后再切默认。
 - 旧快照不重算；`publication_level` 回填为确定性映射。
 - 恢复中的旧 operation 继续按旧契约完成，不跨契约续跑（避免同一 operation 混用两套指纹）。
 
 #### 分阶段步骤
 
-1. **P1-a 只读影子判定**：在现有流水线末尾，对已生成草稿运行新切句与分级判定，只写日志与 `report_sentence_units`（影子），不影响发布。对比旧门禁结论，量化“本可发布但被阻断”的比例。
-2. **P1-b 容错解析**：绑定逐条校验上线（仍用旧坐标），坏条目隔离。这一步单独就能消除 `sentence_bindings[9].location` 类全章作废。
-3. **P1-c 服务器切句 + v3 绑定**：新提示词只要 `sentence_id`；旧坐标字段在 v3 中移除。
-4. **P1-d 分级发布**：`publication_level` 上线，前端展示缺口。
-5. **P1-e 切默认**：经授权真实三仓验收后切 v3 默认，保留 v2 一个版本周期。
+1. ~~**P1-a 只读影子判定**（P1-08）~~：**已取消**（D9：不设影子期）。
+2. **P1-b 容错解析**（P1-09，保留：解析失败在门禁之前，账本无法裁决）：绑定逐条校验上线（仍用旧坐标），坏条目隔离。这一步单独就能消除 `sentence_bindings[9].location` 类全章作废。
+3. **P1-c 服务器切句**（P1-10）：`sentence_units`/`sentence_id`；先用于锚点修复，同时作为账本论断键。
+4. **P1-c′ 证据账本**（P1-16 表 → P1-17 影子账本，grounding 立场作基线 → P1-18 DeepSeek 立场判官为主路径）：计算并落库；P1-19 合入前只记录。
+5. **P1-d 分级发布**（P1-11 记录/展示 `publication_level`、`gap_summary`；P1-19 `enforce` 裁决，合入即默认，D6、D9 已确认）。
+5′. **P1-d′ 方法比较表**（P1-21～P1-24，[设计](2026-10-10-method-comparison-design.md)）：方法比较章改为“章首结构化比较表（每格引用来源、测量条件、可比性标记）+ 分歧解释 + 场景建议（输入决策路径）+ 散文”；指标格与场景建议作为关键论断进账本（D3）；建议在 P1-19 默认 `enforce` 前完成。
+6. **P1-e 退役坐标契约**（P1-20，⏸ 可选延后）：写作 v3 “只写正文 → 按 `sentence_id` 选支撑”；坐标问题已不阻断，仅当锚点修复费用仍高时由负责人决定启动（需授权真实 A/B）。
 
 #### 测试与可观测性
 
 - 单元：切句器的确定性（同输入同 id）、中英文混排、编号列表、引号内句号；容错解析对 0/1/全部坏条目的行为。
 - 性质测试（Hypothesis）：任意段落文本切句后拼接等于原文（去空白规范化）。
 - 回放：用 `docs/maintenance` 中已留存的失败任务草稿（2026-10-01、2026-10-09）离线回放，断言 v3 产出 `reader_ready_with_gaps` 而非 `blocked`，且真实性门禁结果不变。
-- 指标：`report_publication_level_total{level}`、`sentence_verdict_total{verdict}`、`binding_rejections_total{reason}`、每份报告的降级句比例。降级比例超过阈值（如 20%）告警，防止“降级”掩盖质量下降。
+- 指标：`report_publication_level_total{level}`、`claim_verdict_total{verdict}`、`ledger_link_stance_total{stance,judge}`、`binding_rejections_total{reason}`、每份报告的缺口论断比例。缺口比例超过该报告类型的上限（0.25–0.40，D6 已确认）即阻断，防止“降级”掩盖质量下降。
+- 立场判定校准：≥100 对中文标注集，REFUTES 精确率 ≥ 0.9 后才允许用于 `enforce`（D4）。
 
 #### 风险
 
 - 降级过多导致报告空洞：用降级比例阈值与 `reader_ready_with_gaps` 的显式缺口展示约束；超过阈值时转为 `blocked` 并给出“补研究”动作。
+- 立场判官误判：LLM 判官有漂移、本地英文 NLI 对中文无保证。默认复用 grounding 评审；判官结果记录 `judge`（模型与提示词版本），可按版本回溯；`enforce` 前需离线标注集校准。
+- grounding 评审后又被改写的句子没有判定（`unverified`）：保守地视为 `insufficient`；若上线后数据显示比例高，再考虑对这些句子单独调用判官（受 D8 上限约束）。
 - 切句规则与模型写作风格不匹配（超长句、列表内多句）：切句器只决定身份，不改文本；超长句在判定阶段可要求拆分修复。
 - 与 R-003 的关系必须在 PRD 层确认：本设计不降低“关键论断有证据”的要求，只改变非关键句的处理方式。需要产品负责人签字。
 
@@ -1113,8 +1132,9 @@ gantt
   前端扣费确认与错误声明(ARCH-003a)   :p0d, after p0b, 2d
   Demo 一致性(ARCH-006)              :p0e, after p0d, 2d
   section P1 报告解阻与契约
-  影子判定与容错解析(ARCH-001 a/b)    :p1a, after p0e, 7d
-  服务器切句与分级发布(ARCH-001 c/d)  :p1b, after p1a, 10d
+  容错解析(ARCH-001 b)               :p1a, after p0e, 3d
+  服务器切句与证据账本(ARCH-001 c/c′)  :p1b, after p1a, 10d
+  分级发布与账本裁决(ARCH-001 d)      :p1h, after p1b, 6d
   动作描述符与 decisions API          :p1c, after p0e, 8d
   Alembic 与时间规范(ARCH-015)        :p1d, after p0a, 6d
   图控制门面与恢复契约(ARCH-013)      :p1e, after p1d, 5d
@@ -1133,7 +1153,7 @@ gantt
 
 - ARCH-015（Alembic）是 ARCH-002 双写迁移的前置。
 - ARCH-003 的动作描述符应先于 ARCH-004 烟测 CLI，否则 CLI 要再复制一次隐式规则。
-- ARCH-001 的影子判定（P1-a）不依赖其他项，可最早开始收集数据。
+- ARCH-001 的容错解析（P1-b）不依赖其他项，可最早开始；影子判定（P1-a）已取消。
 - ARCH-017/018 应在 ARCH-002 之后，避免在将被替换的表上做分布式与多租户改造。
 
 ## 7. 适合在本地自行实施的切片
@@ -1154,7 +1174,7 @@ gantt
 | CI（Linux 单平台） | `.github/workflows/ci.yml` | 0.5–1 天 | PR 上运行 | 以 `constraints.txt` 安装 |
 | 配置消费检查测试 | 新测试文件 | 0.5 天 | 测试本身 | 先豁免现有未接线项 |
 | 执行图恢复契约测试 | 新测试文件 | 1 天 | 测试本身 | 能提前发现 ARCH-013 类回归 |
-| 报告影子判定（只记录不拦截） | 新模块 + 流水线末尾挂钩 | 2–3 天 | 历史失败草稿离线回放 | 为 ARCH-001 提供数据 |
+| 证据账本落库（复用 grounding 立场，不调用模型） | `services/evidence_ledger.py` + 快照写入挂钩（需 P1-06/P1-10/P1-16） | 2–3 天 | 离线单测 + 假流水线 | 代码草图已在临时工作树验证 |
 
 不建议本地单独实施的：ARCH-002 聚合迁移、ARCH-015 Alembic 基线、ARCH-017/018。它们涉及数据迁移或部署形态，需要评审、对账脚本与回滚预案。
 
@@ -1163,7 +1183,7 @@ gantt
 - 本文没有修改产品代码、配置默认值或业务数据；没有清理被跟踪的 runtime 文件（仅列出范围）。
 - 引用的真实调用结果（DeepSeek、DashScope、Tavily）只代表 2026-10-09 当时的账号额度与网络环境，不能推断当前可用性（与 [环境配置与网关核查](../MO_环境配置与网关核查.md) 的约定一致）。
 - 工作量为粗略估算，未经团队排期确认。
-- 所有设计均不降低 PRD R-001～R-004；ARCH-001 对非关键句的降级处理需要产品负责人确认其与 R-003 的边界后才能实施。
+- 所有设计均不降低 PRD R-001～R-004；ARCH-001 对非关键句的降级处理需要产品负责人确认其与 R-003 的边界后才能实施（证据账本相关的 D1–D9 见 [2026-10-10 决定清单](2026-10-10-evidence-ledger-research-and-decisions.md)，文档中的默认值均待确认）。
 - 是否改写 git 历史以彻底移除入库数据库（ARCH-008）属于仓库所有者的决定，本文不作建议默认。
 
 ## 9. 关联文档与约束

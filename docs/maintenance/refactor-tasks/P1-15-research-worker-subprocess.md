@@ -295,7 +295,7 @@ class ResearchWorkerClient:
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_research_worker.py apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
 
 ## 7. 验收清单
@@ -322,5 +322,5 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovid
 第 3 步：config.py 加 web_research_isolated_worker=False 与 web_research_worker_timeout_seconds=900；research() 在开关为 True 时调用 ResearchWorkerClient.run 并直接返回。补用例 8，更新 .env.example。提交。
 
 约束：不修改 _swap_env/_restore_env/_env_swap_lock、_embedding_env_updates、repo_ingest/worker_client.py；不调用真实 gpt-researcher 或网络；错误信息必须经过 _sanitize_error，不得输出密钥。
-每步运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+每步运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```

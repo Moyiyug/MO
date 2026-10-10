@@ -12,7 +12,7 @@
 - 动作由 `recovery_allowed_actions(failure_code, failure_data)` 计算（`apps/api/mo_api/services/report_operation_close.py:438-473`），在 `services/report_progress.py:252-266` 填入摘要。
 - 请求体 `ReportRecoveryRequest`（`models/report_recovery.py:16-23`）需要 7 个字段；预算 `ApprovedBudget`（`:10-13`）。
 - 服务端校验：缺预算 422 `RECOVERY_BUDGET_REQUIRED`（`services/report_recovery_service.py:241-243、274-275`），缺确认 422 `RECOVERY_ACK_REQUIRED`（`:354-362`）。哪些动作需要预算：以这两处判断为准（实施前先读一遍，记录到描述符规则里）。
-- 前端写死预算：`apps/web/src/api/reportV3.ts:97-150`（P0-01 后确认已由用户勾选）。
+- 前端写死预算：`apps/web/src/api/reportV3.ts:97-149`（P0-01 后确认已由用户勾选）。
 - P0-05 新增的 `TaskBlocking`（`models/task.py`）。
 
 ## 3. 要改的文件
@@ -29,6 +29,8 @@
 | 测试 | 见 §6 |
 
 ## 4. 逐步修改
+
+> **提交划分（粒度审计 2026-10-10）**：提交 1 = 第 1–2 项（`decision_token_secret` 与 `services/decision_token.py` + 测试）；提交 2 = 第 3–6 项（描述符模型、`report_operation_close`、`report_progress`、`TaskBlocking`，含后端测试）；提交 3 = 第 7 项起（前端）。
 
 1. `config.py`：`decision_token_secret: str = ""`（注释：为空时进程启动生成随机密钥，重启后旧令牌失效；多进程部署必须显式设置）。`.env.example` 增加 `DECISION_TOKEN_SECRET=` 及说明（不要写入任何真实值）。
 
@@ -200,7 +202,7 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && npm run build
 ```
 
-再跑全量后端离线回归。
+再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
 
 ## 7. 验收清单
 
@@ -230,5 +232,5 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 前端：
 7. types/reportV3.ts 增加 ActionDescriptor；api/reportV3.ts 预算优先用 descriptor.suggested_budget，回退常量 FALLBACK_RECOVERY_BUDGET；确认框按 descriptor.requires 是否含 charge_ack 显示，文案用 charge_ack_message。确认值仍只能来自用户勾选，P0-01 的测试必须仍通过。
 
-不要改旧接口的请求、响应和校验；不要记录或返回密钥。运行新测试、前端 4 项检查和全量后端离线测试。
+不要改旧接口的请求、响应和校验；不要记录或返回密钥。运行新测试、前端 4 项检查和后端快速层测试（README §3）。
 ```

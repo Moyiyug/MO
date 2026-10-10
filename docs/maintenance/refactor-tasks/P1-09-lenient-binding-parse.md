@@ -1,6 +1,7 @@
 # P1-09 `sentence_bindings` 逐条容错解析
 
-> 阶段：P1。对应：主文档 ARCH-001 P1-b。前置：无（可与 P1-08 并行）。规模：S。
+> 阶段：P1。对应：主文档 ARCH-001 P1-b。前置：无。规模：S。基线：`master` `0d74c8c`（2026-10-10 复核：`models/reader_report.py`、`services/reader_report_llm.py` 自 `607eb98` 起未变，行号有效）。
+> **2026-10-10 修订（D9：账本直接接管）**：**保留，照常实施。** P1-19 `enforce` 之后坐标类问题不再阻断发布，但“一条坏坐标让整章结构化响应解析失败”发生在门禁之前，会导致整章重写（付费重试），账本无法裁决解析失败——本任务仍是消除这类浪费最便宜的手段。P1-20 已改为可选延后，本任务不再预设“随 P1-20 删除”。
 
 ## 1. 目标
 
@@ -25,6 +26,8 @@
 | `apps/api/mo_api/tests/unit/test_reader_report_models.py`、`test_reader_report_llm.py` | 新测试 |
 
 ## 4. 逐步修改
+
+> **提交划分**：单个提交（第 1–4 项，已原型验证）。
 
 1. `reader_report.py` 第 9 行导入改为：
 
@@ -176,17 +179,22 @@ async def test_section_writer_isolates_one_invalid_binding_location(
    注意：基线 fixture 中被破坏的句子是 `paragraph` 字段（`conclusion-p1`）；如果 fixture 变了，确保选中的是 `paragraph` 位置，否则改用把 `paragraph_anchor` 设到 list 字段上的方式制造非法坐标。
 
 ```bash
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_reader_report_models.py apps/api/mo_api/tests/unit/test_reader_report_llm.py
+# 每一步（仓库根）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+# 针对性
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_models.py apps/api/mo_api/tests/unit/test_reader_report_llm.py
+# 提交前快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
 ```
 
-（约 2–3 分钟。）再跑全量后端离线回归。
+（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`；全量层由 CI `backend-full` 负责，本地只在任务或用户明确要求时跑。）
 
 ## 7. 验收清单
 
 - [ ] 单条坏坐标 → 锚点修复（2 次调用、系统提示为 anchor repair），章节完成。
 - [ ] 全部坏 → 行为与改动前一致。
 - [ ] 日志出现 `SENTENCE_BINDING_PARTIAL`，不含模型原文。
-- [ ] 现有 `test_reader_report_llm.py`、`test_reader_report_models.py` 全部通过；全量回归通过。
+- [ ] 现有 `test_reader_report_llm.py`、`test_reader_report_models.py` 全部通过；快速层通过（全量由 CI `backend-full` 负责）。
 
 ## 8. 回滚
 
@@ -202,5 +210,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 3. 同文件 complete_section 中解析成功后，如有 _binding_rejections，logger.warning("SENTENCE_BINDING_PARTIAL section=%s rejected=%d codes=%s", ...)，不记录模型原文。
 4. 在 test_reader_report_models.py 加 4 个模型测试，在 test_reader_report_llm.py 加 test_section_writer_isolates_one_invalid_binding_location（代码见任务文件 §6）。
 5. 不要修改 Location/Binding 校验规则、失败分类、修复额度、最终门禁或提示词。补齐的句子种类不能低于 CLAIM。
-6. 运行 test_reader_report_models.py 与 test_reader_report_llm.py，再跑全量后端离线测试。
+6. 每步运行 apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto；提交前运行 apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto。
 ```

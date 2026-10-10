@@ -11,10 +11,10 @@
 
 ## 2. 背景
 
-- 配置：`apps/api/mo_api/config.py:117-121`（`default_allow_web_search=False`、`default_allow_repo_clone=True`、`default_allow_smoke_test=False`、`default_allow_dependency_install=False`），生产代码未读取。
-- 模型：`TaskPermissions`（`apps/api/mo_api/models/task.py:17-25`）默认值与配置默认值**一致**；`TaskCreateRequest.permissions = Field(default_factory=TaskPermissions)`（`task.py:40`）。
+- 配置：`apps/api/mo_api/config.py:122-126`（`default_allow_web_search=False`、`default_allow_repo_clone=True`、`default_allow_smoke_test=False`、`default_allow_dependency_install=False`），生产代码未读取。
+- 模型：`TaskPermissions`（`apps/api/mo_api/models/task.py:18-26`）默认值与配置默认值**一致**；`TaskCreateRequest.permissions = Field(default_factory=TaskPermissions)`（`task.py:41`）。
 - 创建：`TaskService.create_task`（`apps/api/mo_api/services/task_service.py:99-123`）直接保存 `payload.permissions`。
-- 前端：`DEFAULT_PERMISSIONS`（`apps/web/src/types/task.ts:52-59`），`TaskCreateView`（`apps/web/src/features/tasks/TaskCreateView.tsx:37-45`、`:218-222`）用 `useState` 保存权限。
+- 前端：`DEFAULT_PERMISSIONS`（`apps/web/src/types/task.ts:62-69`），`TaskCreateView`（`apps/web/src/features/tasks/TaskCreateView.tsx:37-45`、`:218-222`）用 `useState` 保存权限。
 - 查询写法参照 `apps/web/src/api/models.ts:1-23`；路由注册在 `apps/api/mo_api/main.py:154-164`。
 - 风险（主文档 §4.11）：`DEFAULT_ALLOW_REPO_CLONE=true` 作为服务端默认不违反 R-004，因为克隆仍受计划审批约束；本任务不改变任何审批逻辑。
 - 前端 lint 使用 `eslint-plugin-react-hooks` 7（`package.json:53`），**不要在 `useEffect` 中调用 `setState`**，用下文“派生状态”写法。
@@ -31,9 +31,11 @@
 | 新建 `apps/web/src/api/meta.ts`、`apps/web/src/types/meta.ts`（并在 `types/index.ts` 导出，如有） | 查询 |
 | `apps/web/src/features/tasks/TaskCreateView.tsx` | 初值来自接口 |
 | 测试：`tests/integration/test_meta_defaults.py`（新）、`TaskCreateView.test.tsx`、`src/api/meta.test.ts`（新） | 见 §6 |
-| `.env.example:144-150`、`README.md`、`docs/context/MO_Backend.md`（API 列表） | 删除“尚未接入”说明，补接口 |
+| `.env.example:150-156`、`README.md`、`docs/context/MO_Backend.md`（API 列表） | 删除“尚未接入”说明，补接口 |
 
 ## 4. 逐步修改
+
+> **提交划分（粒度审计 2026-10-10）**：提交 1 = 第 1–3、6 项（后端模型、路由、删豁免，含后端测试）；提交 2 = 第 4–5 项（前端类型与 `TaskCreateView`，跑前端四项检查）；提交 3 = 第 7 项（文档）。
 
 1. `models/task.py`：
 
@@ -138,7 +140,7 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 cd apps/web && npm run test:unit -- src/features/tasks/TaskCreateView.test.tsx src/api/meta.test.ts && npm run lint && npm run build
 ```
 
-再跑全量后端离线回归与前端 4 项检查。
+再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）与前端 4 项检查。
 
 ## 7. 验收清单
 

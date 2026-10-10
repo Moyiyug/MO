@@ -1,6 +1,7 @@
 # P1-10 服务器生成 sentence_id（先用于锚点修复阶段）
 
-> 阶段：P1。对应：主文档 ARCH-001 §4.1 第 3 步（P1-c）。前置：P1-08（影子判定）、P1-09（宽松绑定解析）。规模：M（3 个提交）。
+> 阶段：P1。对应：主文档 ARCH-001 §4.1 第 3 步（P1-c）。前置：提交 1 无前置；提交 2、3 在 P1-09 之后。规模：M（3 个提交）。基线：`master` `0d74c8c`（涉及文件自 `607eb98` 起只有 `config.py` 变化，`report_reader_contract_mode` 现在 `:117`）。
+> **2026-10-10 修订（证据账本决定）**：`sentence_units()` 现在也是证据账本的论断键来源（`claim_key = section_key:sentence_id`，P1-16/P1-17）。**提交 1 应尽早单独合入**，它是 P1-17 的前置；提交 2、3 照旧。
 > 本任务**默认关闭**（新开关默认值保持现行为）。第 2 部分“章节写作 v3（正文与绑定分离）”只给出设计，不在本任务实现。
 
 ## 1. 目标
@@ -19,7 +20,7 @@
 - 修复调用：`services/reader_report_llm.py:1325-1350`：失败码 `NARRATIVE_SENTENCE_UNANCHORED` 时构造 `build_section_anchor_repair_messages(...)`（`services/reader_report_prompts.py:345`），以 `NarrativeAnchorRepair` 解析，然后 `_apply_anchor_repair(draft, repair)`（`reader_report_llm.py:161`，要求修复恰好覆盖缺失位置）。
 - 反馈：`reader_report_llm.py:136` `_binding_retry_feedback` 返回 `required_locations`、`missing_anchor_locations`、`rejected_draft`。
 - 提示词：`prompts/reader_report/section_anchor_repair.v1.md`（34 行，要求模型逐字抄 `location`）。加载器 `ReaderReportPromptLoader.load(name)` 只接受 `PROMPT_NAMES`（`reader_report_prompts.py:16-25`）中的名字，文件名固定为 `<name>.v1.md`。
-- 配置：`config.py:112` 已有 `report_reader_contract_mode`（含义是 support 合同版本，**不要复用**）。
+- 配置：`config.py:117` 已有 `report_reader_contract_mode`（含义是 support 合同版本，**不要复用**）。
 
 ## 3. 要改的文件
 
@@ -235,9 +236,9 @@ if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
 - `prompt_name` 若在 `_build_request` 内有白名单或缓存键，按同样方式加入新名字（用 `rg -n "prompt_name" services/reader_report_llm.py` 查）。
 - `.env.example` 加注释：`# REPORT_SENTENCE_BINDING_MODE=location  # sentence_id: anchor repair uses server sentence ids`。
 
-### 第 2 部分（只设计，不实现）：章节写作 v3
+### 第 2 部分：章节写作 v3（已拆为独立任务）
 
-后续独立任务再做：章节写作改为两次调用：(a) 只输出正文（无 `sentence_bindings`）；(b) 服务器 `sentence_units` 后，模型按 `sentence_id` 返回全部句子的 `kind + anchors`。需要新的缓存键、新的成本预算和真实模型 A/B，必须经用户授权付费测试后才能启用。
+见 [P1-20](P1-20-retire-sentence-bindings.md)：(a) 只输出正文（无 `sentence_bindings`）；(b) 服务器 `sentence_units` 后，模型按 `sentence_id` 返回全部句子的 `kind + anchors`；物化函数已离线验证。需要新的缓存键、新的成本预算和真实模型 A/B，必须经用户授权付费测试后才能启用。
 
 ## 5. 不要改动
 
@@ -306,13 +307,19 @@ def test_text_change_changes_id():
 （以上 4 个用例已离线验证通过。）另在 `test_reader_report_llm.py` 仿照现有锚点修复用例（`rg -n "section_anchor_repair" tests/unit/test_reader_report_llm.py`）加一个 `sentence_id` 模式用例：monkeypatch `get_settings().report_sentence_binding_mode="sentence_id"`，假模型返回 by-id 结构，断言最终草稿通过；再加一个返回未知 id 的用例，断言走“无法修复”分支。提示词测试 `test_reader_report_prompts.py` 若枚举 `PROMPT_NAMES`，同步更新期望。
 
 ```bash
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_sentence_units.py apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+# 每一步（仓库根）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+# 针对性
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_sentence_units.py apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
+# 提交前快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
 ```
+
+（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`；全量层由 CI `backend-full` 负责，本地只在任务或用户明确要求时跑。）
 
 ## 7. 验收清单
 
-- [ ] 默认 `location` 模式下全量离线测试结果与改动前一致。
+- [ ] 默认 `location` 模式下快速层与 CI `backend-full` 结果与改动前一致。
 - [ ] `sentence_id` 模式下锚点修复只交换 id，最终仍经过 `_apply_anchor_repair` 的完全覆盖检查。
 - [ ] 未知 id 不崩溃，走原有一次有界重写路径，并有 `SENTENCE_ID_UNKNOWN` 日志。
 - [ ] `section_anchor_repair.v1.md` 未被修改（`git diff --stat` 确认）。
@@ -335,5 +342,7 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovid
 5. config.py 加 report_sentence_binding_mode: Literal["location","sentence_id"] = "location"。在 reader_report_llm.py 的 NARRATIVE_SENTENCE_UNANCHORED 修复分支中，sentence_id 模式下改用新提示词和 NarrativeAnchorRepairById，再用 repair_by_id_to_location 换算成 NarrativeAnchorRepair；未知 id 时记 warning 并当作空修复。之后的 _apply_anchor_repair 等代码一行不改。补 test_reader_report_llm.py 两个用例。提交。
 
 约束：不改 _apply_anchor_repair、_binding_retry_feedback、切句器、门禁、report_reader_contract_mode；不跑付费真实模型测试。
-每步运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+第 3 步（提交 1）完成后可以先单独开 PR 合入，P1-17 依赖它。
 ```

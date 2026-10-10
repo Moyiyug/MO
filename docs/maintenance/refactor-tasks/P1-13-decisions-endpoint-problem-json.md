@@ -11,9 +11,9 @@
 
 ## 2. 背景
 
-- 旧接口：`apps/api/mo_api/routers/report.py:227-240`，`ReportRecoveryError(code, message, status_code)`（`services/report_recovery_service.py:37-42`）转成 `HTTPException(detail=message)`。错误码：`RECOVERY_NOT_FOUND`（404）、`RECOVERY_BUDGET_REQUIRED`/`RECOVERY_ACK_REQUIRED`（422）、`RECOVERY_CONFLICT`/`RECOVERY_NOT_AVAILABLE`（409）。
+- 旧接口：`apps/api/mo_api/routers/report.py:246-266`，`ReportRecoveryError(code, message, status_code)`（`services/report_recovery_service.py:37-42`）转成 `HTTPException(detail=message)`。错误码：`RECOVERY_NOT_FOUND`（404）、`RECOVERY_BUDGET_REQUIRED`/`RECOVERY_ACK_REQUIRED`（422）、`RECOVERY_CONFLICT`/`RECOVERY_NOT_AVAILABLE`（409）。
 - 请求体：`ReportRecoveryRequest`（`models/report_recovery.py:16-23`）；响应 `ReportRecoveryDecision`（`:33-41`，含 `requires_explicit_execute`、`execution_context`）。
-- 执行入口：`routers/events.py:108-140` `execute_task`（预检 + `executor.start(task_id, payload)`；P0-10 后还有研究网络预检日志）。
+- 执行入口：`routers/events.py:112-162` `execute_task`（预检 + `executor.start(task_id, payload)`；P0-10 后还有研究网络预检日志）。
 - 全局异常处理：`apps/api/mo_api/main.py:90-125`。请求体校验错误为 `{"error":"validation_error","detail":[...]}`（`:106-113`），本任务不改。
 - 令牌：P1-12 的 `services/decision_token.py`（`verify` → `DecisionClaims`，错误码 `TOKEN_*`）。
 - P0-02 的 `ApiError` 与 `REPORT_ERROR_RESPONSES`（如已完成）。
@@ -157,7 +157,7 @@ async def post_decision(task_id: str, body: DecisionRequest, session: Session = 
 
 本提交暂不处理 `start_execution`：始终返回 `execution_started=False`（提交 3 再实现）。
 
-旧接口：`report.py:227` 的装饰器加 `deprecated=True`。
+旧接口：`report.py:246` 的装饰器加 `deprecated=True`。
 
 ### 提交 3：`start_execution` 与前端切换
 
@@ -195,7 +195,7 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && npm run build
 ```
 
-再跑全量后端离线回归。
+再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
 
 ## 7. 验收清单
 
@@ -220,5 +220,5 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 第 2 步：新建 models/decision.py、services/decision_service.py、routers/decisions.py 并注册。decide() 先用 decision_token.verify 校验令牌（错误 → 409，code 为令牌错误码），再检查 task_id 与 action 一致（否则 409 TOKEN_ACTION_MISMATCH），用令牌里的中断 id/版本/指纹构造 ReportRecoveryRequest 转调 ReportRecoveryService.decide；ReportRecoveryError 映射：NOT_FOUND→404，BUDGET_REQUIRED/ACK_REQUIRED→428（required_inputs 分别为 ["budget"]/["charge_ack"]），CONFLICT/NOT_AVAILABLE→409。旧接口 /report/recovery 加 deprecated=True，行为不变。写 tests/integration/test_decisions_api.py 覆盖任务文件 §6 的 1–7。
 第 3 步：把 routers/events.py 中 execute_task 的“预检 + executor.start”抽成 start_execution_with_preflight()（行为不变）；/decisions 在 start_execution=true 且决定要求显式执行时调用它。前端 client.ts 解析 problem+json，reportV3.ts 新增 submitDecision 并让恢复面板使用；“批准并立即开始”需二次确认，默认只批准。
 
-约束：不改 ReportRecoveryService 业务规则、旧接口行为、RequestValidationError 处理；start_execution 默认 false；problem 中不回显令牌或内部 id。每步运行相关测试、前端 4 项检查与全量后端离线测试。
+约束：不改 ReportRecoveryService 业务规则、旧接口行为、RequestValidationError 处理；start_execution 默认 false；problem 中不回显令牌或内部 id。每步运行相关测试、前端 4 项检查与后端快速层测试（README §3）。
 ```

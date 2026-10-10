@@ -8,14 +8,14 @@
 
 ## 2. 背景
 
-- `Settings`：`apps/api/mo_api/config.py:32-146`，共 51 个字段（基线 `607eb98`）。
+- `Settings`：`apps/api/mo_api/config.py:32-151`，共 53 个字段（基线 `607eb98` 为 51 个；`0d74c8c` 复核为 53 个，未命中字段仍是下表 12 个）。
 - 用“字段名在 `mo_api` 非测试代码（不含 `config.py`）中出现”判断，基线有 12 个字段未命中：
 
 | 字段 | 实际情况 | 豁免理由 |
 |---|---|---|
-| `cors_allow_origins` | 经 `config.py:136-137` 的 `cors_origins_list` 属性使用 | 通过属性消费 |
-| `sandbox_command_whitelist` | 经 `config.py:139-145` 的 `sandbox_whitelist_entries` 使用 | 通过属性消费 |
-| `runtime_dir` | 只在 `get_settings` 路径转换中出现（`config.py:158`） | 待“单一运行时根”任务接线 |
+| `cors_allow_origins` | 经 `config.py:141-142` 的 `cors_origins_list` 属性使用 | 通过属性消费 |
+| `sandbox_command_whitelist` | 经 `config.py:144-150` 的 `sandbox_whitelist_entries` 使用 | 通过属性消费 |
+| `runtime_dir` | 只在 `get_settings` 路径转换中出现（`config.py:163`） | 待“单一运行时根”任务接线 |
 | `app_env` | 未读取（`AGENTS.md` §3：不启用认证） | 预留，P3-02 使用 |
 | `api_base_url` | 未读取 | 待确认是否删除 |
 | `report_narrative_concurrency` | 未读取，但 README `:92`、`.env.example:63` 写了说明 | 待核实：可能是未接线配置 |
@@ -33,6 +33,8 @@
 不改任何生产代码。
 
 ## 4. 逐步修改
+
+> **提交划分**：单个提交（只新增测试，已验证）。
 
 新建测试文件：
 

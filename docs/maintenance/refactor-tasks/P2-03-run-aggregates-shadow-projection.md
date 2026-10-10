@@ -1,7 +1,8 @@
 # P2-03 执行控制 7 张聚合表与影子投影（“双写”）
 
-> 阶段：P2。对应：主文档 ARCH-002 “目标架构”“数据模型”“迁移与兼容”第 2 步（P2-c）。前置：P1-06（Alembic）、P1-07（UTC 时间）、P2-01、P2-02。规模：L（5 个提交）。
+> 阶段：P2。对应：主文档 ARCH-002 “目标架构”“数据模型”“迁移与兼容”第 2 步（P2-c）。前置：P1-06（Alembic）、P1-07（UTC 时间）、P2-01、P2-02；迁移链上还要求 P1-16（`0002_evidence_ledger`）与 P1-11（`0003_publication_level`）已合入。规模：L（5 个提交）。
 > 默认**关闭**（`EXECUTION_CONTROL_PROJECTION=false`）。新表只写不读；任何读路径都不改。
+> **2026-10-10 与 P1 对齐**：迁移链为 `0001_baseline`（P1-06）→ `0002_evidence_ledger`（P1-16）→ `0003_publication_level`（P1-11）→ **`0004_run_aggregates`（本任务）**。P1-16 的 `report_ledger_claims`/`report_ledger_links` 是**报告证据账本**，不是执行控制表：**不在本任务的 13 张旧表中、不投影、不对账**（注意别和 `report_transport_ledger` 混淆）。投影源表清单以本文 §2 的 13 张为准。
 
 ## 1. 目标
 
@@ -44,7 +45,7 @@
 | 新建 `apps/api/mo_api/storage/run_tables.py` | 7 个 SQLModel 表 |
 | 新建 `apps/api/mo_api/storage/run_projection.py` | 投影器、事件钩子、回填 CLI |
 | `apps/api/mo_api/storage/alembic/env.py` | 导入 `run_tables` 注册元数据 |
-| 新建 `apps/api/mo_api/storage/alembic/versions/0003_run_aggregates.py` | 迁移 |
+| 新建 `apps/api/mo_api/storage/alembic/versions/0004_run_aggregates.py` | 迁移 |
 | `apps/api/mo_api/services/report_budget.py` | 13 处原始写入后各加一行 |
 | `apps/api/mo_api/config.py` | `execution_control_projection: bool = False` |
 | `apps/api/mo_api/main.py` | 启动时按开关安装钩子 |
@@ -203,7 +204,7 @@ class RunAuditTable(SQLModel, table=True):
 
 旧表里 `evidence`、`decision`、`plan`、`failure_data`、`result_artifact_ids` 是 JSON 列，投影时原样复制到 `detail`/`evidence`/`failure_data`。若 P1-07 已完成，在本文件末尾调用 `apply_utc_datetime(SQLModel.metadata)` 的方式与其它表模块一致（`rg -n "apply_utc_datetime" apps/api/mo_api/storage`）。
 
-迁移 `0003_run_aggregates.py`：`down_revision` 为当前 head（`python -m mo_api.storage.migrate current` 查看；若 P1-11 已合入则是 `0002_publication_level`）。用 autogenerate 生成（`env.py` 先导入 `run_tables`），检查只包含 7 个 `create_table` 和索引；`downgrade` 删除这 7 张表。
+迁移 `0004_run_aggregates.py`：`down_revision` 为当前 head（`python -m mo_api.storage.migrate current` 查看；若 P1-16、P1-11 已合入则是 `0003_publication_level`）。用 autogenerate 生成（`env.py` 先导入 `run_tables`），检查只包含 7 个 `create_table` 和索引；`downgrade` 删除这 7 张表。
 
 ### 提交 2：投影器（纯函数，可单测）
 
@@ -481,7 +482,7 @@ EXECUTION_CONTROL_PROJECTION=true apps/api/.venv/bin/python -m pytest -q -ra -m 
 你在仓库 MO。任务 P2-03：新增 7 张执行控制聚合表，并用“确定性投影”从 13 张旧表影子写入。默认关闭，不改任何读路径和旧表。
 完整设计与代码在 docs/maintenance/refactor-tasks/P2-03-run-aggregates-shadow-projection.md §4。
 
-第 1 步：新建 storage/run_tables.py（照抄 7 个表类）；env.py 导入它；autogenerate 迁移 0003_run_aggregates（down_revision 为当前 head），检查只含 7 张表。提交。
+第 1 步：新建 storage/run_tables.py（照抄 7 个表类）；env.py 导入它；autogenerate 迁移 0004_run_aggregates（down_revision 为当前 head），检查只含 7 张表。提交。
 第 2 步：新建 storage/run_projection.py：project_task（先删该任务的新表行，再按文档映射插入）、各 _xxx 映射函数、project_operation、_safe_project。写测试 1–3、6。提交。
 第 3 步：加 ORM 钩子（after_flush 收集 task_id，after_flush_postexec 同事务重建）与 install_projection_hooks；main.py 在 init_db 之后调用。report_budget.py 的 13 处原始写入各加一行 project_operation(connection, operation_key)，不改 SQL。写测试 4、5、7。提交。
 第 4 步：回填 CLI（python -m mo_api.storage.run_projection backfill），只在数据库副本上演练。提交。

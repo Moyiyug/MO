@@ -13,7 +13,7 @@
 - 已证实（基线 `607eb98` 实测）：写入时 `_utcnow()` 返回带时区值（`apps/api/mo_api/storage/tables.py:15-16`，`agent_tables.py:11-12`，`repo_ingest_tables.py:15-16`），但 SQLite `DateTime` 列读出为**无时区**值。例：写入 `PendingInterruptTable.created_at` 后读回 `2026-10-09 12:12:41.953649`，`tzinfo=None`。
 - 因此代码中散落着多处“无时区就当 UTC”的补丁：`services/repo_ingest_control.py:144-145`、`report_operation_close.py:141-142`、`report_recovery_service.py:400`、`smoke_session.py:659-660`、`report_progress.py:155`、`report_budget.py:517-518`。
 - `sqlmodel>=0.0.45` 拒绝无时区 datetime 并把 UTC 序列化为 `Z`，曾导致 27 个测试失败；`fastapi>=0.137` 改为惰性 `include_router`，`app.routes` 不再平铺（`tests/unit/test_agent_architecture_boundaries.py:63-70` 依赖它）。当前锁定 `sqlmodel==0.0.44`、`fastapi==0.136.3`（`apps/api/requirements.txt:1-9` 注释）。
-- 三张表模块共 49 个 `DateTime` 列（实测）。
+- 三张表模块共 49 个 `DateTime` 列（`607eb98` 实测；`0d74c8c` 复核仍为 49 列、33 张表）。若 P1-16/P1-11 已先合入，账本两张表各多 1 个 `created_at`，测试中“全部 DateTime 列已替换”按实际列数断言，不要写死 49。
 - 前端 3 处 `new Date(...)`：`features/research-artifacts/components/ArtifactProvenance.tsx`、`features/workflow/WorkflowNodeDetailPanel.tsx`、`features/tasks/components/TaskListItem.tsx`。无后缀字符串会被浏览器当作**本地时间**解析（风险：显示偏差）。
 
 ## 3. 要改的文件
@@ -102,7 +102,7 @@ _apply_utc_datetime(SQLModel.metadata)
 uv venv /tmp/mo-upgrade-venv --python 3.13
 uv pip install --python /tmp/mo-upgrade-venv/bin/python -r apps/api/requirements.txt -c apps/api/constraints.txt
 uv pip install --python /tmp/mo-upgrade-venv/bin/python -U sqlmodel fastapi
-/tmp/mo-upgrade-venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+/tmp/mo-upgrade-venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
 
 - 失败若来自 FastAPI 惰性路由（`app.routes` 不再含全部 `APIRoute`），把相应测试改为从 `app.openapi()["paths"]` 取路由，**不要**改生产路由结构。
@@ -118,9 +118,11 @@ uv pip install --python /tmp/mo-upgrade-venv/bin/python -U sqlmodel fastapi
 
 ## 6. 测试
 
+本任务影响所有表的时间列，**本地要跑全量层**：`apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto`；每一步之间可先用 testmon：`apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto`。
+
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_utc_datetime.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 cd apps/web && npm run test:unit && npm run lint && npm run build
 ```
 

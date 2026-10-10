@@ -26,7 +26,7 @@
 | 提交 | 文件 | 改动 |
 |---|---|---|
 | 1 | 新建 `apps/api/mo_api/security/auth.py`、`security/__init__.py`；`config.py` | Principal 解析 |
-| 2 | Alembic 迁移 `00xx_owner_id`；`tables.py`、agent 表；仓储 | 归属列与过滤 |
+| 2 | Alembic 迁移 `0005_owner_id`（在 P2-03 `0004_run_aggregates` 之后；以 `migrate current` 显示的 head 为准）；`tables.py`、agent 表；仓储 | 归属列与过滤 |
 | 3 | `main.py`、各路由模块 | 依赖注入与 404 |
 | 4 | `run_tables.py`、投影/写入、新路由 `routers/me.py` | 按用户费用（P2 完成后） |
 
@@ -109,7 +109,7 @@ def resolve_principal(request: Request) -> Principal:
 
 ### 提交 2：归属列与仓储过滤
 
-迁移（`down_revision` 为当前 head）：
+迁移（`down_revision` 为当前 head，P2-03 合入后为 `0004_run_aggregates`；P1-16 的账本表通过 `task_id` 继承归属，**不加** `owner_id` 列，查询时按 `tasks.owner_id` 连接过滤）：
 
 ```python
 def upgrade() -> None:

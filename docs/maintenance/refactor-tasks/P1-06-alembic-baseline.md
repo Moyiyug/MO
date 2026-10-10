@@ -1,6 +1,7 @@
 # P1-06 Alembic 基线与版本检查
 
 > 阶段：P1。对应：主文档 ARCH-015 P1-a。前置：P0-09（CI 必须先在，迁移改动要有回归保障）。规模：L（拆成 4 个小提交）。
+> 后续迁移编号（2026-10-10 约定）：`0002_evidence_ledger`（P1-16）、`0003_publication_level`（P1-11）、`0004_run_aggregates`（P2-03）；实施时 `down_revision` 一律取当时的 head。
 > 主文档 §7 把它列为“不建议本地单独实施”：完成后必须由项目负责人评审，并在一份**真实库的副本**上演练，不要直接对 `runtime/mo.db` 操作。
 
 ## 1. 目标
@@ -241,7 +242,7 @@ assert diff == []
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_migrations.py
 ```
 
-再跑全量后端离线回归；最后在真实库**副本**上演练：
+再跑全量后端离线回归（本任务改动建库路径，本地要跑全量层：`apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto`；每一步之间可先用 `--testmon --testmon-forceselect -m "not live_model" -n auto`）；最后在真实库**副本**上演练：
 
 ```bash
 cp runtime/mo.db /tmp/mo-copy.db

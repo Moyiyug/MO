@@ -29,6 +29,8 @@
 
 ## 4. 逐步修改
 
+> **提交划分（粒度审计 2026-10-10）**：提交 1 = 第 1、4 项（新建 `GraphController` 与其测试，不改调用方）；提交 2 = 第 2–3 项（替换 `execution_service.py` 与 `execute_graph.py` 调用点），每个提交后跑 P1-04 契约测试。
+
 1. `graph_controller.py`：
 
 ```python
@@ -130,14 +132,14 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/integration/test_plan_flow.py apps/api/mo_api/tests/unit/test_execute_graph.py
 ```
 
-`rg -n "aupdate_state|update_state\(" apps/api/mo_api --glob '!**/tests/**'` 只应命中 `graph_controller.py`。最后跑全量后端离线回归。
+`rg -n "aupdate_state|update_state\(" apps/api/mo_api --glob '!**/tests/**'` 只应命中 `graph_controller.py`。最后跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
 
 ## 7. 验收清单
 
 - [ ] 生产代码中 `aupdate_state` 只在门面出现（静态测试保证）。
 - [ ] P1-04 契约测试、`test_plan_flow.py` 全部通过。
 - [ ] Mermaid 导出显示完整拓扑。
-- [ ] 全量离线回归通过。
+- [ ] 后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）通过。
 
 ## 8. 回滚
 
@@ -153,5 +155,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 3. apps/api/mo_api/workflows/execute_graph.py：repo_ingest 的 add_node 增加 destinations=("repo_ingest", "code_understanding")。
 4. 新建 apps/api/mo_api/tests/unit/test_graph_controller.py：用桩节点 + InMemorySaver 测试 4 个方法；静态测试保证 mo_api 非测试代码中只有 graph_controller.py 含 "update_state("；断言 draw_mermaid() 含 "repo_ingest -.-> code_understanding;"。
 5. 不要改恢复语义、锁、lease、节点实现、EXECUTE_EDGES，不要改 P1-04 的测试。
-6. 运行 test_graph_controller.py、test_execute_graph_resume_contract.py、integration/test_plan_flow.py、unit/test_execute_graph.py，再跑全量后端离线测试。
+6. 运行 test_graph_controller.py、test_execute_graph_resume_contract.py、integration/test_plan_flow.py、unit/test_execute_graph.py，再跑后端快速层测试（README §3）。
 ```

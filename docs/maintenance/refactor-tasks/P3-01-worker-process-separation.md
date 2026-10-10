@@ -1,6 +1,6 @@
 # P3-01 执行器与 API 进程分离（租约 + SSE 持久化轮询）
 
-> 阶段：P3（按需）。对应：主文档 ARCH-017。前置：P2-04（读切换完成，避免在将被替换的表上做分布式化）、P1-07。规模：L（3 个提交）。
+> 阶段：P3（按需）。对应：主文档 ARCH-017。前置：P2-04（读切换完成，避免在将被替换的表上做分布式化）、P1-07。P1 新增的报告阶段（`claim_stance_check`、`method_comparison_table_fill`）都经 `_stage` 执行，随报告流水线一起进入 worker，无需单独处理。规模：L（3 个提交）。
 > 默认 `EXECUTION_MODE=inline`，行为不变。提交 1 可以独立提前做；提交 2、3 需要评审。
 
 ## 1. 目标
@@ -14,7 +14,7 @@
 - 进程内执行：`services/execution_service.py:150-162`（`_LEASE_TTL_SECONDS=60`、`_LEASE_HEARTBEAT_SECONDS=20`、`_background_tasks`、`_pause_events` 等内存字典），`:169` `start()`，`:511` `_run_owned`（运行 + 租约心跳，心跳丢失则取消），`:552` `_heartbeat_lease`，`:566` `reconcile_startup()`（扫描 `EXECUTING/PLAN_APPROVED/WAITING_USER_APPROVAL` 任务；他人租约未过期则延后，`:651-657`）。
 - 租约仓储：`storage/repositories.py:388` `ExecutionLeaseRepository.acquire`、`:437` `renew`、`:461` `release`。
 - 开始意图：`services/execution_start_intent.py`（状态 `requested` → `claimed`）。
-- 事件：`services/event_bus.py:18-40`（内存订阅 + `EventRepository.append` 持久化，`list_since` 读历史）；SSE：`routers/events.py:41-64` `_event_stream`（先发历史，再等内存队列，30 秒无事件发 `ping`）。
+- 事件：`services/event_bus.py:18-40`（内存订阅 + `EventRepository.append` 持久化，`list_since` 读历史）；SSE：`routers/events.py:45-68` `_event_stream`（先发历史，再等内存队列，30 秒无事件发 `ping`）。
 - 启动：`main.py:60-74` lifespan 调用 `execution_service.reconcile_startup()`。
 
 ## 3. 要改的文件

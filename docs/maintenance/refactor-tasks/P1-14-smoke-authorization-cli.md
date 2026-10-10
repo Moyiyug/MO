@@ -191,7 +191,7 @@ python scripts/smoke_live_image_framework.py run --authorization <file> [--api-b
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_smoke_authorization.py apps/api/mo_api/tests/unit/test_smoke_live_image_framework.py
 ```
 
-再跑全量后端离线回归。
+再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
 
 ## 7. 验收清单
 
@@ -216,5 +216,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 第 3 步：脚本 main() 增加 authorize 子命令（逐项 input() 确认 yes，否则退出 2 且不写文件；写入 <root>/authorizations/<nonce>.json，不打印签名），保留 --evaluate、--status、--authorize-live 旧行为，--authorize-live 的提示改为指向 authorize 子命令。补测试 6、8。
 第 4 步：增加 run --authorization 子命令：校验失败退出 2 且零网络请求；成功先 consume_nonce 再用 httpx.AsyncClient 调 run_smoke_driver。测试 7 用 respx 断言零请求，并 monkeypatch run_smoke_driver。更新 MO_Backend.md 与 README。
 
-约束：不改 run_smoke_driver 和 SmokeSession；不提交密钥或授权文件；不对真实后端运行 run。每步运行这两个测试文件与全量后端离线测试。
+约束：不改 run_smoke_driver 和 SmokeSession；不提交密钥或授权文件；不对真实后端运行 run。每步运行这两个测试文件与后端快速层测试（README §3）。
 ```

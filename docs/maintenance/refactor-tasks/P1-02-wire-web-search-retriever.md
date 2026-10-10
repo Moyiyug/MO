@@ -8,10 +8,10 @@
 
 ## 2. 背景
 
-- 字段声明：`apps/api/mo_api/config.py:51`（`web_search_retriever: str = ""`），生产代码无读取（P1-01 豁免表中）。
-- `.env.example:139-142` 与 `README.md:95` 明确写着“当前未被 adapter 消费”。
+- 字段声明：`apps/api/mo_api/config.py:53`（`web_search_retriever: str = ""`），生产代码无读取（P1-01 豁免表中）。
+- `.env.example:145-148` 与 `README.md:95` 明确写着“当前未被 adapter 消费”。
 - gpt-researcher 0.16.1 通过配置 `retriever`（环境变量 `RETRIEVER`，逗号分隔可多个）选择检索器：`gpt_researcher/actions/retriever.py:150-175`；可用名称见同文件 `get_retriever` 的 `case`（`:50-130`）。
-- MO 在研究调用期间以 `_swap_env` 临时设置环境变量：`apps/api/mo_api/adapters/paper_research/gpt_researcher_adapter.py:441-448`。
+- MO 在研究调用期间以 `_swap_env` 临时设置环境变量：`apps/api/mo_api/adapters/paper_research/gpt_researcher_adapter.py:446-454`。
 - 已锁定的可选依赖：`duckduckgo-search==8.1.1`（`apps/api/constraints.txt:48`）；Tavily 需要 `TAVILY_API_KEY`。
 
 ## 3. 要改的文件
@@ -25,6 +25,8 @@
 | 测试：`tests/unit/test_config_web_search_retriever.py`（新建）、`tests/unit/test_gpt_researcher_adapter.py` | 新增用例 |
 
 ## 4. 逐步修改
+
+> **提交划分**：单个提交（第 1–4 项，约 50 行）。
 
 1. `config.py`：
 
@@ -68,7 +70,7 @@ _WEB_SEARCH_RETRIEVERS = frozenset(
 3. `test_settings_consumption.py`：删除 `"web_search_retriever"` 豁免项（否则 `test_exemptions_are_still_needed` 会失败，这正是预期提醒）。
 
 4. 文档：
-   - `.env.example:139-142` 改为：
+   - `.env.example:145-148` 改为：
 
 ```dotenv
 # 网页检索器（gpt-researcher）。空 = 上游默认（Tavily）或进程环境 RETRIEVER。
@@ -113,7 +115,7 @@ def test_retriever_unknown_rejected():
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_config_web_search_retriever.py apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py apps/api/mo_api/tests/unit/test_settings_consumption.py
 ```
 
-再跑全量后端离线回归。
+再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
 
 ## 7. 验收清单
 
@@ -137,5 +139,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 3. 从 apps/api/mo_api/tests/unit/test_settings_consumption.py 的 _EXEMPT 删除 web_search_retriever。
 4. 新建 apps/api/mo_api/tests/unit/test_config_web_search_retriever.py：规范化、空值、非法值三个测试（必要时 Settings(_env_file=None, ...)）。在 test_gpt_researcher_adapter.py 用已有假 GPTResearcher 验证 RETRIEVER 只在调用期间设置并恢复，空值不改写。
 5. 更新 .env.example（WEB_SEARCH_RETRIEVER 说明）和 README.md 第 95 行附近的说明。
-6. 运行这三个测试文件，再跑全量后端离线测试。
+6. 运行这三个测试文件，再跑后端快速层测试（README §3）。
 ```

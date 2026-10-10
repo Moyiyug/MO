@@ -1,6 +1,6 @@
 # P2-05 拆分超大模块与“代码生成规范文档”
 
-> 阶段：P2。对应：主文档 ARCH-016。前置：P2-01（策略表）、P0-09（CI）。规模：M（工具 2 个提交）+ 若干个“一次只拆一个文件”的小提交。
+> 阶段：P2。对应：主文档 ARCH-016。前置：P2-01（策略表）、P0-09（CI）；**报告模块拆分**（`reader_report_pipeline.py`、`reader_report_llm.py`、`reader_report_renderer.py`、`reader_report_validation.py`）还要求 P1-17～P1-19、P1-22、P1-24 已合入，避免与证据账本/比较表接线冲突。规模：M（工具 2 个提交）+ 若干个“一次只拆一个文件”的小提交。
 > 原则：**只搬代码，不改逻辑**；每次只拆一个文件；旧导入路径通过再导出保持可用。
 
 ## 1. 目标
@@ -8,11 +8,11 @@
 1. 生成式规范文档：`scripts/gen_spec_docs.py` 从代码生成 `docs/generated/task-state-machine.md`（Mermaid 状态图）和 `docs/generated/execution-policy.md`（策略表），CI 用 `--check` 校验无漂移。
 2. 模块大小棘轮：`scripts/check_module_size.py` + 基线 `scripts/module_size_baseline.json`；新文件不得超过 800 行，基线中的大文件只能变小。CI 运行。
 3. 按配方逐个拆分 18 个超过 800 行的模块，目标 ≤ 800 行。
-4. `docs/context/MO_Backend.md:336`、`:370` 的超长段落改为“要点 + 链接到生成文档”。
+4. `docs/context/MO_Backend.md:337`、`:370` 的超长段落改为“要点 + 链接到生成文档”。
 
 ## 2. 背景
 
-当前超过 800 行的后端模块（不含测试）：
+当前（`0d74c8c` 复核，行数未变）超过 800 行的后端模块（不含测试）。**P1 会让其中几个变大**（P1-17/18/19/22/24 向 `reader_report_pipeline.py` 加约 300–400 行；P1-18/P1-22 向 `reader_report_llm.py` 各加一个阶段客户端），因此 `scripts/module_size_baseline.json` 必须在执行本任务时用脚本**现场生成**，不要照抄下表；P1 新增模块（`evidence_ledger.py`、`evidence_gate.py`、`claim_stance.py`、`method_comparison_*.py` 等）都应 ≤ 800 行，若超出先报告。
 
 | 文件 | 行数 |
 |---|---|
@@ -218,7 +218,7 @@ from .X_sentences import (  # noqa: F401  re-exported for existing imports
 
 ### 文档
 
-`MO_Backend.md:336`、`:370` 两段：保留 3–6 条要点，其余替换为指向 `docs/generated/execution-policy.md`、`docs/generated/task-state-machine.md` 与对应源码的链接。不要删除生成文档无法表达的事实（例如崩溃窗口语义），把它们改成短列表。
+`MO_Backend.md:337`、`:370` 两段：保留 3–6 条要点，其余替换为指向 `docs/generated/execution-policy.md`、`docs/generated/task-state-machine.md` 与对应源码的链接。不要删除生成文档无法表达的事实（例如崩溃窗口语义），把它们改成短列表。
 
 ## 5. 不要改动
 

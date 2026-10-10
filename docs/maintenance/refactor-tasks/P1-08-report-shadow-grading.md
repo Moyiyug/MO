@@ -1,6 +1,13 @@
+# ❌ 已取消（2026-10-10，负责人决定 D9：不设影子期）
+
+> **不要实施本任务。** 它只为影子期积累观测数据；负责人决定账本规则实现后直接接管发布（P1-19 默认 `enforce`），观测数据不再需要。`DEGRADABLE_CODES` 的唯一定义改为 P1-19 `services/evidence_gate.py` 中的 `LEDGER_ADJUDICATED_CODES`。以下原文仅作历史记录。
+
+---
+
 # P1-08 报告句子分级“影子判定”（只记录，不拦截）
 
-> 阶段：P1。对应：主文档 ARCH-001 P1-a。前置：无。规模：M。
+> 阶段：P1。对应：主文档 ARCH-001 P1-a。前置：无。规模：M。基线：`master` `0d74c8c`（2026-10-10 复核：涉及文件自 `607eb98` 起未变，仅最终门禁行号为 `:3015`）。
+> **2026-10-10 修订（证据账本决定）**：本任务是“最早可做、零依赖”的过渡观测。论断级的权威判定改由证据账本（P1-17 影子账本 → P1-19 裁决）提供；本任务的 `DEGRADABLE_CODES` 同时作为 P1-19 的 `LEDGER_ADJUDICATED_CODES`（单一定义，【待负责人确认】）。P1-17 上线并稳定一个版本周期后，`REPORT_SHADOW_GRADE` 日志可删除（另开小任务）。
 
 ## 1. 目标
 
@@ -8,7 +15,7 @@
 
 ## 2. 背景
 
-- 最终门禁：`apps/api/mo_api/services/reader_report_pipeline.py:3014-3020`，只要 `current_publish_blockers(validation_issues)` 非空就抛 `Reader-ready deterministic validation is blocked`，不写快照；否则 `_append_snapshot`（`:3021-3028`）。
+- 最终门禁：`apps/api/mo_api/services/reader_report_pipeline.py:3015-3021`，只要 `current_publish_blockers(validation_issues)` 非空就抛 `Reader-ready deterministic validation is blocked`，不写快照；否则 `_append_snapshot`（`:3022-3029`）。
 - `edited` 是 `dict[CanonicalSectionKey, NarrativeSectionDraft]`（`:2789` 起）；`validation_issues` 是 `ValidationIssue` 列表（`services/artifact_validation.py:23-32`，字段 `code`、`blocking`、`section_key`）。
 - `current_publish_blockers`：`services/report_final_gate.py:13-19`。
 - 句子枚举已存在：`iter_narrative_sentences(draft)`（`services/reader_report_validation.py:1204`）返回 `(location, text)`。
@@ -104,7 +111,7 @@ def grade_drafts(drafts: Mapping[str, NarrativeSectionDraft], blocking_codes: Se
 
    注意：`kinds.get(key)` 为 `None`（句子没有标注）时按“需要证据”处理（`grade_sentence` 中 `kind is None` 不会返回 `not_required`）。
 
-2. `reader_report_pipeline.py`，在 `if current_publish_blockers(validation_issues):`（约 `:3014`）**之前**插入：
+2. `reader_report_pipeline.py`，在 `if current_publish_blockers(validation_issues):`（`:3015`）**之前**插入：
 
 ```python
         try:
@@ -129,12 +136,12 @@ def grade_drafts(drafts: Mapping[str, NarrativeSectionDraft], blocking_codes: Se
             logger.exception("REPORT_SHADOW_GRADE failed")
 ```
 
-   所在方法是 `_generate_for_operation(self, task_id: str)`（`reader_report_pipeline.py:2619`），`task_id`、`edited`、`validation_issues` 都在作用域内。该模块目前没有 `logger`：顶部加 `import logging` 与 `logger = logging.getLogger(__name__)`。
+   所在方法是 `_generate_for_operation(self, task_id: str)`（`reader_report_pipeline.py:2619`），`task_id`、`edited`、`validation_issues` 都在作用域内。该模块目前没有 `logger`：在 `from __future__ import annotations` 后加 `import logging`，在 `_T = TypeVar("_T")`（`:117`）下一行加 `logger = logging.getLogger(__name__)`（P1-17 用同一位置；先 `rg -n "^logger" apps/api/mo_api/services/reader_report_pipeline.py`，已有就不要重复加）。
 
 ## 5. 不要改动
 
 - 门禁条件、异常、快照写入；任何模型调用。
-- 不新增表（分级结果落库属于 P1-10/P1-11，需在 P1-06 之后）。
+- 不新增表（落库由 P1-16/P1-17 的证据账本负责，需在 P1-06 之后）。
 - 日志中不得包含句子原文、证据内容、模型输出。
 
 ## 6. 测试
@@ -149,17 +156,22 @@ def grade_drafts(drafts: Mapping[str, NarrativeSectionDraft], blocking_codes: Se
 6. 流水线挂钩：monkeypatch `report_shadow_grading.grade_drafts` 抛 `RuntimeError`，跑一条现有的“流水线成功写快照”的测试路径（`rg -n "_append_snapshot|Reader-ready deterministic validation is blocked" apps/api/mo_api/tests -l` 找一个），断言结果不变。
 
 ```bash
+# 每一步（仓库根）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+# 针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_report_shadow_grading.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests -k "reader_report_pipeline"
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
+# 提交前快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
 ```
 
-再跑全量后端离线回归。
+（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`；全量层由 CI `backend-full` 负责，本地只在任务或用户明确要求时跑。）
 
 ## 7. 验收清单
 
 - [ ] 纯函数测试通过；挂钩异常不影响流水线结果。
 - [ ] 日志一行、无原文；门禁与快照行为不变。
-- [ ] `MO_Process.md` 记录 `DEGRADABLE_CODES` 的选择理由，并注明“需产品负责人确认哪些码可降级”。
+- [ ] `MO_Process.md` 记录 `DEGRADABLE_CODES` 的选择理由，并注明“需产品负责人确认哪些码可降级”（与 P1-19 共用，见[决定清单](../2026-10-10-evidence-ledger-research-and-decisions.md)）。
 
 ## 8. 回滚
 
@@ -174,5 +186,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 2. 在 apps/api/mo_api/services/reader_report_pipeline.py 最终门禁 if current_publish_blockers(validation_issues): 之前，用 try/except Exception 包裹调用 grade_drafts(edited, 阻断码列表)，logger.info 一行 REPORT_SHADOW_GRADE（只含计数与码，不含原文）；异常时 logger.exception 后继续。
 3. 新建 tests/unit/test_report_shadow_grading.py，覆盖任务文件 §6 的 6 种情况。
 4. 不要改门禁条件、快照写入、模型调用，不要新增表。
-5. 运行新测试与 -k "reader_report_pipeline"，再跑全量后端离线测试。
+5. 每步运行 apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto；提交前运行 apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto。
 ```
