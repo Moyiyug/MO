@@ -882,3 +882,9 @@ apps/web/src/
 - 偏离：任务文件第 9 节写不要 push；按总目标推送到 `origin/refactor/p0`。本地演练使用 Windows 的 `apps/api/.venv/Scripts/python.exe`，工作流文件保持 Linux 路径。没有因读取真实配置而失败的用例，所以没有改测试。远端三个作业在推送后用 `gh` 核对。
 - 远端首次运行（run 37987474994，提交 `ac6e2d0`）：hygiene 通过。frontend 的 `npm ci` 失败，原文：`Invalid: lock file's @emnapi/wasi-threads@1.2.2 does not satisfy @emnapi/wasi-threads@1.2.3`（`@emnapi/core@1.11.3` 需要 1.2.3）。backend 依赖安装已通过，离线测试当时仍在进行；修复推送会因 concurrency 取消该次运行。第一次修复只改 `apps/web/package-lock.json`：可选传递依赖 `@emnapi/wasi-threads` 锁到 1.2.3，并补上 oxide wasm 的 bundled 条目。`package.json` 的直接依赖版本没有改。当时本地 `npm ci --dry-run` 通过。前端 `test:contracts` 55、`test:unit` 75 files / 505 passed、lint、build 通过。
 - 第二次远端运行（run 37988253045，提交 `b9b657e`）：hygiene 通过。frontend 的 `npm ci` 仍失败，原文：`Missing: @emnapi/core@1.11.3 from lock file` 与 `Missing: @emnapi/runtime@1.11.3 from lock file`。Actions 的 Node 是 v24.21.0（npm 11.19.0），本机是 v24.12.0（npm 11.6.2），所以本机 dry-run 看不出这个缺口。用 Node 24.21 的 npm 再次只更新锁文件，补上这两个可选 peer，并重写了若干 `peer` 标记。`package.json` 没有改。Node 24.21 的 `npm ci --dry-run --os linux --cpu x64 --libc glibc` 通过，本机 npm 11.6.2 的 dry-run 也通过。已推送的提交不能改写，所以这是 P0-09 的后续提交。
+
+## 2026-10-10 P0-06 `_ls_remote_exists` 单元测试
+
+- 新增 `apps/api/mo_api/tests/unit/test_gitingest_ls_remote.py`。用 monkeypatch 替换 `subprocess.run`，不启动 git。返回码 0 为 True；stderr 含 `not found` 或 `Repository not found` 为 False；`TimeoutExpired`、`OSError`、其他 stderr 为 None。调用参数的超时是 15 秒，命令是 `git ls-remote --heads --` 加公开 URL，不含 token。函数现有行为与这些期望一致，没有改 `gitingest_adapter.py`。离线夹具会把模块上的 `_ls_remote_exists` 换成恒为 None 的替身，测试使用导入时拿到的原函数。
+- 测试：新文件 6 passed。全量 `pytest -m "not live_model"` 为 2066 passed、3 deselected、0 failed（1662.57s）。未调用真实 git 或外部服务。
+- 偏离：无。全量结束时日志里有一条既有的未取回任务异常 `ExecutionConflictError: task recovery-task has no durable execution checkpoint`，pytest 退出码是 0，没有把它当成失败。
