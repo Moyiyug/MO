@@ -4,11 +4,36 @@
 
 ## 1. 命令与收集范围
 
-仓库根运行：
+仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。按场景选层，不要每步都跑全量：
 
-```powershell
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
-```
+| 场景 | 命令 | 说明 |
+|---|---|---|
+| 每完成一步改动 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto` | testmon 只跑受改动影响的用例 |
+| 提交前 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto` | 快速层 |
+| 全量 | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto` | 含 slow；CI 的 `backend-full` 作业负责，本地只在用户或任务明确要求时跑 |
+
+### 1.1 分层标记
+
+`pytest_collection_modifyitems`（`apps/api/mo_api/tests/conftest.py` 末尾）自动打标记，测试文件里不手写：
+
+- `unit`：`tests/unit/` 下全部用例；`integration`：`tests/integration/` 下全部用例。
+- `slow`：`apps/api/mo_api/tests/slow_tests.txt` 中列出的节点 id（标准：单个用例 call 阶段 ≥ 1 s，2026-10-10 Linux 8 核 `-n auto` 实测）。可只写函数名以匹配全部参数。新增或变慢的用例超过 1 s 时加入清单；变快后移出。重新测量：`python -m pytest -q -m "not live_model" -n auto --durations=0`，看 `call` 行。
+- `live_model`：手写标记，需要单独授权（见第 4 节）。
+
+### 1.2 testmon（增量选择）
+
+- pytest-testmon 用 coverage 记录“每个用例执行到了哪些代码”，存到运行根目录的 `.testmondata`（已 gitignore）。之后只选中依赖了改动代码的用例。只改注释或空白不会触发。
+- 第一次运行会跑全量并建库（与全量耗时相当）。之后无改动时几乎不跑用例。
+- 必须带 `--testmon-forceselect`：否则只要用了 `-m`，testmon 会自动关闭选择，退化为全量。
+- 不要和 `-p no:cacheprovider` 一起用：testmon 2.2.0 会因读不到 `--lf` 选项报 `KeyError: 'lf'`。
+- 从仓库根运行且不带路径参数，数据库在根目录。带上 `apps/api/...` 路径时，pytest 会改用 `apps/api/pytest.ini`，数据库落在 `apps/api/.testmondata`，两者互不共享。
+- 改了 `conftest.py`、`pytest.ini`、依赖版本或 fixture 数据文件后，testmon 未必能感知。有疑问时删掉 `.testmondata` 重建，或直接跑快速层。
+
+### 1.3 xdist（并行）
+
+- `-n auto` 按 CPU 核数起 worker。用例按 worker 分发，每个用例仍用自己的 `tmp_path` SQLite（`engine` fixture）、自己的 MemorySaver 执行图和 checkpoint 库。没有固定端口，也不写真实 `runtime/`，所以可以并行。
+- 已知的时序敏感用例：它们靠固定次数的轮询（`for _ in range(N): await asyncio.sleep(...)`）等待后台任务，在高负载并行下可能偶发超时。`unit/test_execute_graph.py::test_execute_graph_interrupt_and_resume` 曾在 8 worker 下 4 次中失败 2 次。原因是内存中断标记先于 `waiting_user` 事件落库，已改为两者都出现后再断言，并放宽轮询次数。类似写法还在 `test_repo_ingest_worker.py`、`test_sse_events.py`、`test_repo_ingest_control.py`、`test_sse_connection_lifecycle.py`、`test_repo_ingest_resume.py` 中。遇到偶发失败，先单独重跑该用例确认；不要为通过并行而删除断言。
+- 只跑一两个文件时，`-n` 的 worker 启动开销（约 5–8 s）比收益大，可以去掉 `-n auto`。
 
 聚焦最近改造：
 

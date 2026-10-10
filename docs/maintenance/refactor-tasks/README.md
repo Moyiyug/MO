@@ -57,17 +57,18 @@
 
 ## 3. 通用命令
 
-后端离线回归（仓库根目录执行）：
+后端测试（仓库根目录执行；Windows 把 `bin/python` 换成 `Scripts/python.exe`）。弱模型按以下顺序使用：
 
 ```bash
-# Linux / macOS
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+# 每完成一步：只跑受影响的用例（testmon；首次会全量建库）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+# 提交前：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+# 全量（含 slow）：只在 CI 或任务/用户明确要求时
+apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
 
-```powershell
-# Windows
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
-```
+任务文件里写的“全量离线回归”在本地默认用快速层代替，全量由 CI 的 `backend-full` 作业负责；任务明确要求本地全量时再跑第三条。
 
 前端（在 `apps/web` 执行；Windows 用 `npm.cmd`）：
 

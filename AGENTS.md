@@ -78,11 +78,18 @@ I will not bypass PlanMode or approval gates.
 apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --reload --host 127.0.0.1 --port 8000 --app-dir apps/api
 ```
 
-后端离线回归：
+后端测试分三层（仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`）：
 
 ```powershell
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+# 1) 每一步改动后：testmon 只跑受改动影响的用例（首次运行会全量建库 .testmondata，已 gitignore）
+apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+# 2) 提交前：快速层（不含 slow 和 live_model）
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+# 3) 全量（含 slow，不含 live_model）：只在 CI 里跑，或用户/任务明确要求时才在本地跑
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
+
+`unit`/`integration` 按目录、`slow` 按 `apps/api/mo_api/tests/slow_tests.txt` 由 conftest 自动标记，不要在测试文件里手写这些标记。新增用例单个 call 超过 1 秒时把节点 id 加进该清单。`live_model` 永远不在上述命令里，需单独授权。
 
 前端在 `apps/web`。PowerShell 用 `npm.cmd`，避免执行被策略拦住的 `npm.ps1`：
 

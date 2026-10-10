@@ -137,11 +137,18 @@ apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --host 127.0.0.1 --
 
 ## 5. 开发与验证
 
-后端离线回归（仓库根）：
+后端测试分三层（仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`）：
 
 ```powershell
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider
+# 1) 每一步改动后：testmon 只跑受改动影响的用例（首次运行会全量建库 .testmondata，已 gitignore）
+apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
+# 2) 提交前：快速层（不含 slow 和 live_model）
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+# 3) 全量（含 slow，不含 live_model）：只在 CI 里跑，或用户/任务明确要求时才在本地跑
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
+
+`unit`/`integration` 按目录、`slow` 按 `apps/api/mo_api/tests/slow_tests.txt` 由 conftest 自动标记，不要在测试文件里手写这些标记。新增用例单个 call 超过 1 秒时把节点 id 加进该清单。`live_model` 永远不在上述命令里，需单独授权。
 
 前端（`apps/web`）：
 
@@ -152,7 +159,7 @@ npm.cmd run lint
 npm.cmd run build
 ```
 
-Linux 上的 push 与 pull_request 由 `.github/workflows/ci.yml` 运行 hygiene、后端离线测试和前端 contracts、unit、lint、build，不跑 `live_model`。
+`.github/workflows/ci.yml` 在 push 到 master 与 pull_request 时于 Linux 运行四个作业：`hygiene`、`backend-fast`（快速层）、`backend-full`（含 slow 的全量，xdist 并行）、`frontend`（contracts、unit、lint、build）。都不跑 `live_model`，不使用 secrets。
 
 `npm.cmd test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。没有已有授权，或 `--authorize-live` 只是普通非空字符串时，它拒绝真实运行，也不发请求。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
 

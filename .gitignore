@@ -8,6 +8,8 @@ __pycache__/
 
 # Python 工具缓存
 .pytest_cache/
+.testmondata
+.testmondata-*
 .mypy_cache/
 .ruff_cache/
 .coverage
