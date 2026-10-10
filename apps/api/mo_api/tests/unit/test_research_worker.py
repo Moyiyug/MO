@@ -12,7 +12,11 @@ import sys
 import pytest
 
 from mo_api.adapters.paper_research.base import PaperResearchError, WebResearchResult, WebSource
+from mo_api.adapters.paper_research.gpt_researcher_adapter import GPTResearcherAdapter
 from mo_api.adapters.paper_research.research_worker_client import ResearchWorkerClient, child_env
+
+# conftest replaces this method for ordinary tests. Capture the real one at import.
+_REAL_RESEARCH = GPTResearcherAdapter.research
 
 _COMPLETE = {
     "report": "r",
@@ -117,6 +121,118 @@ async def test_timeout_kills_the_worker(monkeypatch) -> None:
         )
     assert len(created) == 1
     assert created[0].poll() is not None
+
+
+async def test_cancel_kills_the_worker(monkeypatch) -> None:
+    created: list[subprocess.Popen] = []
+    real_popen = subprocess.Popen
+
+    def tracking(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        created.append(proc)
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", tracking)
+    script = "import sys,time\nsys.stdin.read()\ntime.sleep(30)\n"
+    client = ResearchWorkerClient(argv=_argv(script), timeout_seconds=30)
+    task = asyncio.create_task(client.run("q", "research_report", {}))
+    for _ in range(50):
+        if created:
+            break
+        await asyncio.sleep(0.05)
+    assert created, "worker did not start"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert created[0].poll() is not None
+
+
+async def test_isolated_switch_calls_the_client_and_skips_the_env_swap(monkeypatch) -> None:
+    from mo_api.models.model import ModelRole
+
+    monkeypatch.setattr(GPTResearcherAdapter, "research", _REAL_RESEARCH)
+
+    class _Profile:
+        provider = "openai"
+        model_name = "embed-slot"
+        api_key_env = None
+        base_url = None
+        base_url_env = None
+
+    class _Gateway:
+        def resolve_role(self, role):
+            assert role in {ModelRole.FAST, ModelRole.THINKING, ModelRole.EMBEDDING}
+            return _Profile()
+
+    seen: dict[str, object] = {}
+
+    async def fake_run(self, query, report_type, updates):
+        seen["timeout"] = self._timeout
+        seen["query"] = query
+        seen["report_type"] = report_type
+        seen["updates"] = updates
+        return WebResearchResult(
+            report="ok",
+            sources=[WebSource(url="https://example.com")],
+            status="complete",
+        )
+
+    def fail_swap(updates):
+        raise AssertionError(f"env swap should not run: {updates}")
+
+    monkeypatch.setattr(
+        "mo_api.config.get_settings",
+        lambda: type("Settings", (), {
+            "web_search_retriever": "",
+            "web_research_allow_private_urls": False,
+            "web_research_isolated_worker": True,
+            "web_research_worker_timeout_seconds": 30,
+        })(),
+    )
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.gpt_researcher_adapter._supported_embedding_providers",
+        lambda: {"openai"},
+    )
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.gpt_researcher_adapter._swap_env",
+        fail_swap,
+    )
+
+    def fail_lock():
+        raise AssertionError("global env lock should not be taken")
+
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.gpt_researcher_adapter._env_swap_lock",
+        fail_lock,
+    )
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.research_worker_client.ResearchWorkerClient.run",
+        fake_run,
+    )
+    def fail_popen(*_args, **_kwargs):
+        raise AssertionError("subprocess should not start")
+
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.research_worker_client.subprocess.Popen",
+        fail_popen,
+    )
+
+    async def fail_conduct(query: str, report_type: str) -> WebResearchResult:
+        raise AssertionError("in-process research should not run")
+
+    monkeypatch.setattr(
+        "mo_api.adapters.paper_research.gpt_researcher_adapter._conduct_research",
+        fail_conduct,
+    )
+    result = await GPTResearcherAdapter(model_gateway=_Gateway()).research(
+        "q", report_type="research_report"
+    )
+    assert result.report == "ok"
+    assert seen["timeout"] == 30.0
+    assert seen["query"] == "q"
+    assert seen["report_type"] == "research_report"
+    assert seen["updates"]["FAST_LLM"] == "openai:embed-slot"
+    assert seen["updates"]["EMBEDDING"] == "openai:embed-slot"
 
 
 def test_worker_entry_writes_one_result_line(monkeypatch) -> None:

@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     # 仅在本机代理把公网域名解析到保留段（如 198.18.0.0/15）时开启。
     # 开启后 gpt-researcher 不再拒绝私有/保留地址，存在 SSRF 风险，只在可信网络使用。
     web_research_allow_private_urls: bool = False
+    web_research_isolated_worker: bool = False
+    web_research_worker_timeout_seconds: int = Field(default=900, ge=30, le=3600)
     runtime_dir: str = "./runtime"
 
     # RepoDiscovery（F-015：GitHub Search API 自动发现热门相关仓库）

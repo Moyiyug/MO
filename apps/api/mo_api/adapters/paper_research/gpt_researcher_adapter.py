@@ -492,7 +492,18 @@ class GPTResearcherAdapter(WebResearchAdapter):
             raise PaperResearchError(
                 "gpt-researcher is not installed; add gpt-researcher to requirements"
             ) from exc
+        from ...config import get_settings
+
         updates = self._env_updates()
+        if bool(getattr(get_settings(), "web_research_isolated_worker", False)):
+            from .research_worker_client import ResearchWorkerClient
+
+            client = ResearchWorkerClient(
+                timeout_seconds=float(
+                    getattr(get_settings(), "web_research_worker_timeout_seconds", 900)
+                )
+            )
+            return await client.run(query, report_type, updates)
         async with _env_swap_lock():
             previous_env = _swap_env(updates)
             try:
