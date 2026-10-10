@@ -303,6 +303,17 @@ class NarrativeAnchorBinding(BaseModel):
         return self
 
 
+class NarrativeAnchorRepairByIdItem(BaseModel):
+    sentence_id: str = Field(pattern=r"^[0-9a-f]{12}$")
+    anchors: list[NarrativeAnchorBinding] = Field(min_length=1, max_length=2)
+
+
+class NarrativeAnchorRepairById(BaseModel):
+    """Anchor repair keyed by server-owned sentence_id; the server maps ids to locations."""
+
+    bindings: list[NarrativeAnchorRepairByIdItem] = Field(default_factory=list, max_length=16)
+
+
 class NarrativeSentenceBinding(BaseModel):
     location: NarrativeSentenceLocation
     kind: NarrativeSentenceKind
