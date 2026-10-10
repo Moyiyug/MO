@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from mo_api.models.method_comparison import (
@@ -10,6 +12,10 @@ from mo_api.models.method_comparison import (
     comparable_pair,
     reproduction_difficulty,
 )
+from mo_api.models.repo import RepoCard
+from mo_api.models.repo_discovery import RepoCandidate
+from mo_api.models.reproducibility import ReproducibilityScore
+from mo_api.services.method_comparison_prefill import build_prefill
 
 
 def _metric(col, v, ds="imagenet", hw=None, by="original_authors"):
@@ -58,3 +64,17 @@ def test_difficulty_and_claim_key():
     assert [reproduction_difficulty(x) for x in (None, 0.8, 0.5, 0.1)] == ["未评估","较易","中等","较难"]
     r = ComparisonRow(method_id="a", name="A", cells=[_metric("metric_accuracy","85%")])
     k = cell_claim_key(r, r.cells[0]); assert k.startswith("method_comparison:cell:") and k == cell_claim_key(r, r.cells[0])
+
+
+def test_prefill_server_cells():
+    card = RepoCard(id="c1", task_id="t", repo_url="https://github.com/o/a", repo_name="o/a", summary="s", license="MIT", evidence_ids=["ev1"])
+    card2 = RepoCard(id="c2", task_id="t", repo_url="https://github.com/o/b", repo_name="o/b", summary="s")
+    score = ReproducibilityScore(repo_url=card.repo_url, repo_name="o/a", overall_score=0.55, evidence_ids=["ev2"], missing_info=["无 GPU 说明"])
+    cand = RepoCandidate(repo_url="https://github.com/o/a/", repo_name="o/a", stars=1200, pushed_at="2026-09-01T00:00:00Z")
+    t = build_prefill([card, card2], [score], [cand], now=datetime(2026, 10, 10, tzinfo=timezone.utc))
+    a, b = t.rows
+    assert a.cell("code_availability").value == "有开源代码（MIT）"
+    assert a.cell("maintenance_activity").value.startswith("活跃（最近提交 2026-09-01，★1200")
+    assert a.cell("reproducibility").value.startswith("中等") and a.cell("reproducibility").evidence_ids == ["ev2"]
+    assert b.cell("code_availability").status == "gap" and b.cell("maintenance_activity").status == "not_reported"
+    assert b.cell("reproducibility").status == "not_reported"
