@@ -15,6 +15,7 @@ export class MOError extends Error {
   readonly resolution?: string
   readonly retryable?: boolean
   readonly nextAction?: string
+  readonly requiredInputs?: string[]
 
   constructor(
     status: number,
@@ -22,7 +23,7 @@ export class MOError extends Error {
     detail: unknown,
     actionable: Pick<
       MOErrorBody,
-      'resolution' | 'retryable' | 'next_action'
+      'resolution' | 'retryable' | 'next_action' | 'required_inputs'
     > = {},
   ) {
     const message =
@@ -37,6 +38,7 @@ export class MOError extends Error {
     this.resolution = actionable.resolution
     this.retryable = actionable.retryable
     this.nextAction = actionable.next_action
+    this.requiredInputs = actionable.required_inputs
   }
 }
 
@@ -46,24 +48,39 @@ export interface MOErrorBody {
   resolution?: string
   retryable?: boolean
   next_action?: string
+  required_inputs?: string[]
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.filter((item): item is string => typeof item === 'string')
 }
 
 async function toMOError(res: Response): Promise<MOError> {
   let body: MOErrorBody = {}
+  const problem = (res.headers.get('content-type') ?? '').includes('application/problem+json')
   try {
     const parsed: unknown = await res.json()
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
       const candidate = parsed as Record<string, unknown>
-      body = {
-        error: typeof candidate.error === 'string' ? candidate.error : undefined,
-        detail: candidate.detail,
-        resolution:
-          typeof candidate.resolution === 'string' ? candidate.resolution : undefined,
-        retryable:
-          typeof candidate.retryable === 'boolean' ? candidate.retryable : undefined,
-        next_action:
-          typeof candidate.next_action === 'string' ? candidate.next_action : undefined,
-      }
+      body = problem
+        ? {
+            error: typeof candidate.code === 'string' ? candidate.code : undefined,
+            detail: typeof candidate.title === 'string' ? candidate.title : undefined,
+            next_action:
+              typeof candidate.next_action === 'string' ? candidate.next_action : undefined,
+            required_inputs: stringList(candidate.required_inputs),
+          }
+        : {
+            error: typeof candidate.error === 'string' ? candidate.error : undefined,
+            detail: candidate.detail,
+            resolution:
+              typeof candidate.resolution === 'string' ? candidate.resolution : undefined,
+            retryable:
+              typeof candidate.retryable === 'boolean' ? candidate.retryable : undefined,
+            next_action:
+              typeof candidate.next_action === 'string' ? candidate.next_action : undefined,
+          }
     }
   } catch {
     /* ignore parse errors */
@@ -76,6 +93,7 @@ async function toMOError(res: Response): Promise<MOError> {
       resolution: body.resolution,
       retryable: body.retryable,
       next_action: body.next_action,
+      required_inputs: body.required_inputs,
     },
   )
 }

@@ -197,4 +197,35 @@ describe('ReportRecoveryPanel', () => {
     await user.click(screen.getByRole('button', { name: '批准本次重试' }))
     expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-descriptor', true)
   })
+
+  it('asks for a second confirmation before starting execution', async () => {
+    const user = userEvent.setup()
+    const decide = vi.fn()
+    render(
+      <ReportRecoveryPanel
+        onDecide={decide}
+        allowedActions={['approve_retry', 'reject']}
+        idempotencyKey="recovery-start"
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '批准并立即开始' }))
+    expect(decide).not.toHaveBeenCalled()
+    expect(screen.getByText('批准后会立即开始执行。请再确认一次。')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '确认开始执行' }))
+    expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-start', false, true)
+  })
+
+  it('keeps immediate start disabled until a required charge acknowledgement is checked', () => {
+    render(
+      <ReportRecoveryPanel
+        onDecide={vi.fn()}
+        unknownCharge
+        allowedActions={['approve_retry']}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '批准并立即开始' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
+  })
 })

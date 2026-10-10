@@ -11,6 +11,7 @@ interface ReportRecoveryPanelProps {
     action: RecoveryAction,
     idempotencyKey: string,
     chargeAcknowledged: boolean,
+    startExecution?: boolean,
   ) => void | Promise<void>
   allowedActions?: RecoveryAction[]
   savedPhase?: string
@@ -48,6 +49,7 @@ export function ReportRecoveryPanel({
   requiredInput = null,
 }: ReportRecoveryPanelProps) {
   const [chargeAck, setChargeAck] = useState(false)
+  const [confirmStart, setConfirmStart] = useState(false)
   const actions = allowedActions
     ? ACTIONS.filter((item) => allowedActions.includes(item.action))
     : ACTIONS.filter((item) => item.action !== 'approve_retry' || recoveryOffersRetry(failureCode))
@@ -59,13 +61,22 @@ export function ReportRecoveryPanel({
     chargeAckMessage ||
     descriptorMessage ||
     '上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。'
-  const decide = (action: RecoveryAction) => {
+  const decide = (action: RecoveryAction, startExecution = false) => {
     if (onDecide) {
+      if (startExecution) {
+        void onDecide(action, idempotencyKey, chargeAck, true)
+        return
+      }
       void onDecide(action, idempotencyKey, chargeAck)
       return
     }
-    if (action === 'approve_retry') void onApprove?.(idempotencyKey)
+    if (action === 'approve_retry' && !startExecution) void onApprove?.(idempotencyKey)
   }
+  const approveVisible = actions.some((item) => item.action === 'approve_retry')
+  const approveDescriptor = descriptors?.find((item) => item.action === 'approve_retry')
+  const approveNeedsAck = approveDescriptor
+    ? approveDescriptor.requires.includes('charge_ack')
+    : unknownCharge && approveVisible
   return (
     <section aria-label="报告恢复" className="mt-4 border border-amber-300 bg-amber-50 p-4">
       <h2 className="text-base font-semibold text-amber-950">报告生成已暂停，需要批准后才能继续</h2>
@@ -89,6 +100,37 @@ export function ReportRecoveryPanel({
       )}
       {affectedSections.length > 0 && (
         <p className="mt-2 text-sm text-amber-900">影响章节：{affectedSections.join('、')}</p>
+      )}
+      {approveVisible && !confirmStart && (
+        <button
+          type="button"
+          className="mt-3 border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
+          disabled={approveNeedsAck && !chargeAck}
+          onClick={() => setConfirmStart(true)}
+        >
+          批准并立即开始
+        </button>
+      )}
+      {confirmStart && (
+        <div className="mt-3">
+          <p className="text-sm text-amber-950">批准后会立即开始执行。请再确认一次。</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
+              onClick={() => decide('approve_retry', true)}
+            >
+              确认开始执行
+            </button>
+            <button
+              type="button"
+              className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
+              onClick={() => setConfirmStart(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         {actions.map((item) => {

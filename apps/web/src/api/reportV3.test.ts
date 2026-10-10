@@ -9,6 +9,7 @@ import {
   approveReportRecovery,
   confirmReportSnapshot,
   decideReportRecovery,
+  submitDecision,
   fetchReportProgress,
   fetchReportEvidenceIndex,
   fetchReportQuality,
@@ -399,5 +400,59 @@ describe('report recovery descriptor budget', () => {
       max_wall_seconds: 240,
     })
     expect(body.acknowledge_possible_duplicate_charge).toBe(false)
+  })
+})
+
+describe('submitDecision', () => {
+  const descriptor: ActionDescriptor = {
+    action: 'approve_retry',
+    decision_token: 'signed-token',
+    requires: ['budget', 'charge_ack'],
+    suggested_budget: {
+      max_logical_calls: 1,
+      max_transport_attempts: 3,
+      max_wall_seconds: 90,
+    },
+  }
+
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('posts only the token, action, and the user inputs', async () => {
+    mockJson({ execution_started: false })
+    await submitDecision(taskId, descriptor, { chargeAck: false })
+    const init = vi.mocked(fetch).mock.calls.at(-1)?.[1]
+    const body = JSON.parse(String(init && 'body' in init ? init.body : '')) as Record<string, unknown>
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toContain('/decisions')
+    expect(body).toEqual({
+      decision_token: 'signed-token',
+      action: 'approve_retry',
+      charge_ack: false,
+      start_execution: false,
+      budget: descriptor.suggested_budget,
+    })
+    expect(body).not.toHaveProperty('interrupt_id')
+    expect(body).not.toHaveProperty('acknowledge_possible_duplicate_charge')
+  })
+
+  it('sends charge_ack only when the descriptor requires it and the user checked it', async () => {
+    mockJson({ execution_started: false })
+    await submitDecision(taskId, descriptor, { chargeAck: true, startExecution: true })
+    const checked = JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body)) as {
+      charge_ack: boolean
+      start_execution: boolean
+    }
+    expect(checked.charge_ack).toBe(true)
+    expect(checked.start_execution).toBe(true)
+
+    mockJson({ execution_started: false })
+    await submitDecision(taskId, { ...descriptor, requires: ['budget'] }, { chargeAck: true })
+    const ignored = JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body)) as {
+      charge_ack: boolean
+    }
+    expect(ignored.charge_ack).toBe(false)
   })
 })

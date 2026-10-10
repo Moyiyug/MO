@@ -218,6 +218,46 @@ describe('ReportGenerationProgressCard', () => {
       })
     })
 
+    it('posts charge_ack false when a descriptor does not require it', async () => {
+      const user = userEvent.setup()
+      render(
+        <ReportGenerationProgressCard
+          progress={{
+            ...runningProgress,
+            recovery: {
+              interrupt_id: 'interrupt-1',
+              expected_plan_version: 1,
+              expected_manifest_fingerprint: 'sha256:frozen',
+              failure_code: 'EVIDENCE_INSUFFICIENT',
+              allowed_actions: ['choose_bounded_report', 'reject'],
+              available_actions: [
+                {
+                  action: 'choose_bounded_report',
+                  decision_token: 'token-bounded',
+                  requires: ['budget'],
+                  suggested_budget: {
+                    max_logical_calls: 2,
+                    max_transport_attempts: 2,
+                    max_wall_seconds: 240,
+                  },
+                },
+              ],
+            },
+          }}
+        />,
+      )
+
+      await user.click(screen.getByRole('button', { name: '改为有限报告' }))
+      const [path, init] = vi.mocked(api).mock.calls[0]
+      expect(path).toBe('/api/tasks/task-1/decisions')
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        decision_token: 'token-bounded',
+        action: 'choose_bounded_report',
+        charge_ack: false,
+        start_execution: false,
+      })
+    })
+
     it('does not acknowledge a bounded report when the backend does not require it', async () => {
       await chooseBounded(false)
       const init = vi.mocked(api).mock.calls[0][1]

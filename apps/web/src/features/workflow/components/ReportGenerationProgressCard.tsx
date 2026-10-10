@@ -1,4 +1,4 @@
-import { decideReportRecovery, sourceStatusLines } from '@/api/reportV3'
+import { decideReportRecovery, sourceStatusLines, submitDecision } from '@/api/reportV3'
 import { ReportRecoveryPanel } from '@/features/report/components/ReportRecoveryPanel'
 import { recoveryContextFromProgress } from '@/features/report/readerContract'
 import type { ReportGenerationProgress } from '@/types'
@@ -104,14 +104,17 @@ export function ReportGenerationProgressCard({
           requiredInput={progress.required_input}
           affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
           idempotencyKey={`recovery-${recovery.interrupt_id}`}
-          onDecide={(action, _key, ack) => {
-            void decideReportRecovery(
-              progress.task_id,
-              recovery,
-              action,
-              ack,
-              recovery.available_actions?.find((item) => item.action === action),
-            )
+          onDecide={(action, _key, ack, startExecution) => {
+            const descriptor = recovery.available_actions?.find((item) => item.action === action)
+            if (descriptor) {
+              void submitDecision(progress.task_id, descriptor, {
+                budget: descriptor.suggested_budget,
+                chargeAck: ack,
+                startExecution,
+              })
+              return
+            }
+            void decideReportRecovery(progress.task_id, recovery, action, ack)
           }}
         />
       ) : null}

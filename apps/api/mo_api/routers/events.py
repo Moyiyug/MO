@@ -14,6 +14,7 @@ from sqlmodel import Session
 from sse_starlette.sse import EventSourceResponse
 
 from ..models.api_errors import responses_using_http_exception
+from ..models.enums import TaskStatus
 from ..models.events import (
     ExecuteResponse,
     StepApproveRequest,
@@ -109,24 +110,18 @@ async def stream_events(
     return EventSourceResponse(generator())
 
 
-@router.post(
-    "/{task_id}/execute",
-    response_model=ExecuteResponse,
-    responses=responses_using_http_exception(404, 409),
-)
-async def execute_task(
+async def start_execution_with_preflight(
     task_id: str,
-    payload: ExecuteStartRequest | None = None,
-    session: Session = Depends(get_session),
-    executor: ExecutionService = Depends(get_executor),
-) -> ExecuteResponse:
-    if TaskRepository(session).get(task_id) is None:
-        raise HTTPException(status_code=404, detail="task not found")
+    payload: ExecuteStartRequest | None,
+    session: Session,
+    executor: ExecutionService,
+) -> TaskStatus:
+    """Run the same preflight and start path as POST /execute."""
 
     # F-005: 执行前检查模型能力与 API 密钥是否就绪
-    from ..services.preflight_service import PreflightService
     from ..adapters.model_gateway.gateway import get_model_gateway
     from ..adapters.model_gateway.profiles import get_profile_store
+    from ..services.preflight_service import PreflightService
 
     preflight = PreflightService(get_model_gateway(), get_profile_store())
     preflight_errors = preflight.check_required_model_profiles()
@@ -153,11 +148,27 @@ async def execute_task(
         )
 
     try:
-        task_status = await executor.start(task_id, payload)
+        return await executor.start(task_id, payload)
     except InvalidTransitionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post(
+    "/{task_id}/execute",
+    response_model=ExecuteResponse,
+    responses=responses_using_http_exception(404, 409),
+)
+async def execute_task(
+    task_id: str,
+    payload: ExecuteStartRequest | None = None,
+    session: Session = Depends(get_session),
+    executor: ExecutionService = Depends(get_executor),
+) -> ExecuteResponse:
+    if TaskRepository(session).get(task_id) is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    task_status = await start_execution_with_preflight(task_id, payload, session, executor)
     return ExecuteResponse(task_id=task_id, status=task_status.value)
 
 

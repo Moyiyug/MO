@@ -25,6 +25,13 @@ _REQUIRED_INPUTS = {
 }
 
 
+def idempotency_key_for(body: DecisionRequest) -> str:
+    if body.idempotency_key:
+        return body.idempotency_key
+    digest = hashlib.sha256(body.decision_token.encode()).hexdigest()[:32]
+    return "decision-" + digest
+
+
 def decide(session: Session, task_id: str, body: DecisionRequest) -> ReportRecoveryDecision:
     try:
         claims = decision_token.verify(body.decision_token)
@@ -32,7 +39,7 @@ def decide(session: Session, task_id: str, body: DecisionRequest) -> ReportRecov
         raise ProblemError(409, exc.code, "决策令牌无效或已过期，请刷新后重试") from None
     if claims.task_id != task_id or claims.action != body.action:
         raise ProblemError(409, "TOKEN_ACTION_MISMATCH", "决策令牌与任务或动作不匹配")
-    key = body.idempotency_key or "decision-" + hashlib.sha256(body.decision_token.encode()).hexdigest()[:32]
+    key = idempotency_key_for(body)
     request = ReportRecoveryRequest(
         interrupt_id=claims.interrupt_id,
         idempotency_key=key,

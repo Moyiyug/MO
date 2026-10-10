@@ -16,6 +16,7 @@ import type {
   ReportRecoveryAction,
   ReportSnapshot,
   ReportSnapshotSummary,
+  SuggestedBudget,
 } from '@/types'
 
 import { artifactKeys } from './artifacts'
@@ -114,6 +115,7 @@ function needsChargeAck(
   return paidRecovery(action) && recovery.requires_unknown_charge_ack === true
 }
 
+/** @deprecated Prefer submitDecision. The old recovery endpoint stays for callers without a descriptor. */
 export function decideReportRecovery(
   taskId: string,
   recovery: NonNullable<ReportGenerationProgress['recovery']>,
@@ -140,6 +142,31 @@ export function decideReportRecovery(
   })
 }
 
+export function submitDecision(
+  taskId: string,
+  descriptor: ActionDescriptor,
+  input: {
+    budget?: SuggestedBudget | null
+    chargeAck?: boolean
+    startExecution?: boolean
+  } = {},
+): Promise<{ execution_started: boolean }> {
+  const sendBudget = descriptor.requires.includes('budget')
+  return api(`/api/tasks/${encodeURIComponent(taskId)}/decisions`, {
+    method: 'POST',
+    body: JSON.stringify({
+      decision_token: descriptor.decision_token,
+      action: descriptor.action,
+      charge_ack: descriptor.requires.includes('charge_ack') && input.chargeAck === true,
+      start_execution: input.startExecution === true,
+      ...(sendBudget
+        ? { budget: input.budget ?? descriptor.suggested_budget ?? FALLBACK_RECOVERY_BUDGET }
+        : {}),
+    }),
+  })
+}
+
+/** @deprecated Prefer submitDecision. */
 export function approveReportRecovery(
   taskId: string,
   recovery: NonNullable<ReportGenerationProgress['recovery']>,

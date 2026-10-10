@@ -13,7 +13,14 @@ from mo_api.storage.tables import ExecutionBoundaryTable, PendingInterruptTable,
 _FINGERPRINT = "sha256:" + "d" * 64
 
 
-def _seed(engine, task_id: str, failure_code: str, failure_data: dict) -> None:
+def _seed(
+    engine,
+    task_id: str,
+    failure_code: str,
+    failure_data: dict,
+    *,
+    status: str = TaskStatus.EXECUTING.value,
+) -> None:
     now = datetime.now(timezone.utc)
     with Session(engine) as session:
         session.add(
@@ -22,7 +29,7 @@ def _seed(engine, task_id: str, failure_code: str, failure_data: dict) -> None:
                 goal="理解仓库",
                 repo_urls=["https://github.com/o/r"],
                 paper_urls=[],
-                status=TaskStatus.EXECUTING.value,
+                status=status,
                 permissions={"allow_repo_clone": True},
                 created_at=now,
             )
@@ -168,6 +175,54 @@ async def test_missing_token_is_a_format_error(client) -> None:
     assert response.status_code == 422
     assert "problem+json" not in response.headers["content-type"]
     assert response.json()["error"] == "validation_error"
+
+
+async def test_start_execution_defaults_off(client, engine) -> None:
+    budget = {
+        "max_logical_calls": 2,
+        "max_transport_attempts": 2,
+        "max_wall_seconds": 240,
+    }
+    held = "decision-held"
+    _seed(
+        engine,
+        held,
+        "EVIDENCE_INSUFFICIENT",
+        {"issue_codes": ["REQUIREMENT_UNSATISFIED"]},
+        status=TaskStatus.WAITING_USER_APPROVAL.value,
+    )
+    held_token = await _token(client, held, "choose_bounded_report")
+    held_response = await client.post(
+        f"/api/tasks/{held}/decisions",
+        json={"decision_token": held_token, "action": "choose_bounded_report", "budget": budget},
+    )
+    assert held_response.status_code == 200
+    assert held_response.json()["execution_started"] is False
+    held_task = await client.get(f"/api/tasks/{held}")
+    assert held_task.json()["status"] == TaskStatus.PLAN_APPROVED.value
+
+    started = "decision-started"
+    _seed(
+        engine,
+        started,
+        "EVIDENCE_INSUFFICIENT",
+        {"issue_codes": ["REQUIREMENT_UNSATISFIED"]},
+        status=TaskStatus.WAITING_USER_APPROVAL.value,
+    )
+    started_token = await _token(client, started, "choose_bounded_report")
+    started_response = await client.post(
+        f"/api/tasks/{started}/decisions",
+        json={
+            "decision_token": started_token,
+            "action": "choose_bounded_report",
+            "budget": budget,
+            "start_execution": True,
+        },
+    )
+    assert started_response.status_code == 200
+    assert started_response.json()["execution_started"] is True
+    started_task = await client.get(f"/api/tasks/{started}")
+    assert started_task.json()["status"] == TaskStatus.EXECUTING.value
 
 
 def test_openapi_declares_decision_problems_and_deprecates_recovery() -> None:
