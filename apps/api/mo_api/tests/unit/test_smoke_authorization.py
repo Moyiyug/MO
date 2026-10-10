@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -75,6 +77,47 @@ def test_consumed_nonce_cannot_be_reused(tmp_path, smoke_key) -> None:
     with pytest.raises(SmokeAuthorizationError) as caught:
         load_and_verify(path, now=_NOW, used_nonces=used)
     assert caught.value.code == "AUTH_NONCE_REUSED"
+
+
+def _cli():
+    path = Path(__file__).resolve().parents[5] / "scripts" / "smoke_live_image_framework.py"
+    spec = importlib.util.spec_from_file_location("smoke_live_image_framework", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_authorize_writes_a_verifiable_file_when_every_answer_is_yes(tmp_path, smoke_key, monkeypatch, capsys) -> None:
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "yes")
+    cli = _cli()
+    code = cli.main(["authorize", "--issued-by", "tester", "--root", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 0
+    files = list((tmp_path / "authorizations").glob("*.json"))
+    assert len(files) == 1
+    loaded = load_and_verify(files[0], now=datetime.now(timezone.utc), used_nonces=tmp_path / "used.txt")
+    assert loaded.issued_by == "tester"
+    assert loaded.logical_budget == 2
+    assert loaded.signature not in captured.out
+    assert str(files[0]) in captured.out
+
+
+def test_authorize_writes_nothing_when_an_answer_is_not_yes(tmp_path, smoke_key, monkeypatch, capsys) -> None:
+    answers = iter(["yes", "no"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    cli = _cli()
+    code = cli.main(["authorize", "--issued-by", "tester", "--root", str(tmp_path)])
+    assert code == 2
+    assert list(tmp_path.rglob("*.json")) == []
+    capsys.readouterr()
+
+
+def test_authorize_live_still_refuses_and_names_the_subcommand(capsys) -> None:
+    cli = _cli()
+    code = cli.main(["--authorize-live", "x"])
+    assert code == 2
+    assert "authorize" in capsys.readouterr().err
 
 
 def test_missing_key_is_rejected(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

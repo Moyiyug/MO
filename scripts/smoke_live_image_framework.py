@@ -693,6 +693,50 @@ async def _maybe_recover(session, authorization, until, task_id: str, progress, 
     return True
 
 
+_AUTHORIZE_PROMPTS = (
+    "创建任务：允许。输入 yes 确认",
+    "执行：允许。输入 yes 确认",
+    "恢复类别：report_recovery。输入 yes 确认",
+    "逻辑调用上限：2。输入 yes 确认",
+    "传输调用上限：2。输入 yes 确认",
+    "时间上限（分钟）：30。输入 yes 确认",
+    "有效期：60 分钟（最多 24 小时）。输入 yes 确认",
+    "费用说明：真实运行需要另行批准。输入 yes 确认",
+)
+
+
+def _authorize(issued_by: str, root: str) -> int:
+    from mo_api.services.smoke_authorization import SmokeAuthorizationFile, new_nonce, sign
+
+    for prompt in _AUTHORIZE_PROMPTS:
+        if input(prompt).strip() != "yes":
+            print("authorization refused", file=sys.stderr)
+            return 2
+    now = datetime.now(timezone.utc)
+    nonce = new_nonce()
+    signed = sign(
+        SmokeAuthorizationFile(
+            issued_by=issued_by,
+            issued_at=now,
+            expires_at=now + timedelta(minutes=60),
+            nonce=nonce,
+            create=True,
+            execute=True,
+            recovery_categories=["report_recovery"],
+            logical_budget=2,
+            transport_budget=2,
+            time_budget_minutes=30,
+            max_cost_note="真实运行需要另行批准",
+        )
+    )
+    path = Path(root) / "authorizations" / f"{nonce}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(signed.model_dump_json(), encoding="utf-8")
+    print(path)
+    print(signed.expires_at.isoformat())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="图像框架烟测。真实运行需要已有授权。")
     parser.add_argument("--task-id", default=None)
@@ -708,7 +752,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-progress-minutes", type=int, default=90)
     parser.add_argument("--api-failure-minutes", type=int, default=60)
     parser.add_argument("--task-budget-minutes", type=int, default=120)
+    commands = parser.add_subparsers(dest="command")
+    authorize = commands.add_parser("authorize")
+    authorize.add_argument("--issued-by", required=True)
+    authorize.add_argument("--root", default="output/smoke-remediation")
     args = parser.parse_args(argv)
+    if args.command == "authorize":
+        return _authorize(args.issued_by, args.root)
     if args.evaluate:
         payload = json.loads(Path(args.evaluate).read_text(encoding="utf-8"))
         verdict = evaluate_report_success(observation_from_mapping(payload))
@@ -742,7 +792,8 @@ def main(argv: list[str] | None = None) -> int:
         print("live smoke refused: no existing authorization", file=sys.stderr)
         return 2
     print(
-        "live smoke refused: authorization was checked and no model request was sent",
+        "live smoke refused: use the \"authorize\" subcommand to create a signed "
+        "authorization file; no model request was sent",
         file=sys.stderr,
     )
     return 2
