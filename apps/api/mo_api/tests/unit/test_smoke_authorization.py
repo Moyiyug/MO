@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import respx
 
 from mo_api.services.smoke_authorization import (
     SmokeAuthorizationError,
@@ -40,6 +41,15 @@ def _write(tmp_path, data: SmokeAuthorizationFile):
     path = tmp_path / "authorization.json"
     path.write_text(data.model_dump_json(), encoding="utf-8")
     return path
+
+
+def _live_authorization() -> SmokeAuthorizationFile:
+    """A file the CLI clock (datetime.now) still accepts."""
+    now = datetime.now(timezone.utc)
+    return _authorization().model_copy(update={
+        "issued_at": now - timedelta(minutes=1),
+        "expires_at": now + timedelta(minutes=60),
+    })
 
 
 def test_signed_file_verifies(tmp_path, smoke_key) -> None:
@@ -111,6 +121,107 @@ def test_authorize_writes_nothing_when_an_answer_is_not_yes(tmp_path, smoke_key,
     assert code == 2
     assert list(tmp_path.rglob("*.json")) == []
     capsys.readouterr()
+
+
+@pytest.mark.parametrize("kind", ["schema", "signature", "expired", "missing_key", "reused"])
+def test_run_rejection_paths_make_no_requests(tmp_path, kind, smoke_key, monkeypatch, capsys) -> None:
+    root = tmp_path / kind
+    root.mkdir()
+    data = _live_authorization()
+    if kind == "expired":
+        data = data.model_copy(update={
+            "issued_at": _NOW - timedelta(hours=2),
+            "expires_at": _NOW - timedelta(hours=1),
+        })
+    signed = sign(data)
+    path = root / "authorization.json"
+    if kind == "schema":
+        path.write_text("{", encoding="utf-8")
+    else:
+        path.write_text(signed.model_dump_json(), encoding="utf-8")
+    if kind == "signature":
+        body = SmokeAuthorizationFile.model_validate_json(path.read_text(encoding="utf-8"))
+        path.write_text(
+            body.model_copy(update={"logical_budget": 9}).model_dump_json(),
+            encoding="utf-8",
+        )
+    if kind == "reused":
+        consume_nonce(signed, root / "used-nonces.txt")
+    if kind == "missing_key":
+        monkeypatch.delenv("MO_SMOKE_AUTH_KEY", raising=False)
+    expected = {
+        "schema": "AUTH_SCHEMA_INVALID",
+        "signature": "AUTH_SIGNATURE_INVALID",
+        "expired": "AUTH_EXPIRED",
+        "missing_key": "AUTH_KEY_MISSING",
+        "reused": "AUTH_NONCE_REUSED",
+    }[kind]
+    cli = _cli()
+    with respx.mock(assert_all_called=False):
+        code = cli.main([
+            "run",
+            "--authorization",
+            str(path),
+            "--root",
+            str(root),
+            "--api-base",
+            "http://127.0.0.1:9",
+        ])
+        assert len(respx.calls) == 0
+    assert code == 2
+    assert expected in capsys.readouterr().err
+
+
+def test_run_drives_with_the_file_budget_and_records_the_nonce(tmp_path, smoke_key, monkeypatch) -> None:
+    signed = sign(_live_authorization().model_copy(update={
+        "logical_budget": 4,
+        "transport_budget": 5,
+        "time_budget_minutes": 15,
+        "recovery_categories": ["report_recovery"],
+    }))
+    path = _write(tmp_path, signed)
+    cli = _cli()
+    seen: dict[str, object] = {}
+
+    async def fake_driver(*, client, root, clock, authorization, session_id=None):
+        seen["authorization"] = authorization
+        seen["root"] = root
+        return cli.SmokeDriverResult(exit_code=0, api_calls=0)
+
+    monkeypatch.setattr(cli, "run_smoke_driver", fake_driver)
+    with respx.mock(assert_all_called=False):
+        code = cli.main([
+            "run",
+            "--authorization",
+            str(path),
+            "--root",
+            str(tmp_path),
+            "--api-base",
+            "http://127.0.0.1:9",
+        ])
+        assert len(respx.calls) == 0
+    assert code == 0
+    grant = seen["authorization"]
+    assert grant.logical_budget == 4
+    assert grant.transport_budget == 5
+    assert grant.time_budget == timedelta(minutes=15)
+    assert grant.recovery_categories == ("report_recovery",)
+    assert signed.nonce in (tmp_path / "used-nonces.txt").read_text(encoding="utf-8").split()
+
+
+def test_run_refuses_a_scoped_task_without_consuming_the_nonce(tmp_path, smoke_key, monkeypatch, capsys) -> None:
+    signed = sign(_live_authorization().model_copy(update={"task_scope": "task-123"}))
+    path = _write(tmp_path, signed)
+    cli = _cli()
+
+    async def fail_driver(**_kwargs):
+        raise AssertionError("driver must not run")
+
+    monkeypatch.setattr(cli, "run_smoke_driver", fail_driver)
+    code = cli.main(["run", "--authorization", str(path), "--root", str(tmp_path)])
+    assert code == 2
+    assert "task_scope must be new" in capsys.readouterr().err
+    assert not (tmp_path / "used-nonces.txt").exists()
 
 
 def test_authorize_live_still_refuses_and_names_the_subcommand(capsys) -> None:

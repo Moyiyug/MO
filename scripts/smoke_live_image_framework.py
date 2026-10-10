@@ -1,15 +1,18 @@
 """图像框架烟测入口。
 
-没有已有授权时拒绝真实运行，也不发出模型请求。
+没有签名授权文件时拒绝真实运行，也不发出模型请求。
+`authorize` 逐项确认后写入签名文件。密钥只来自环境变量 MO_SMOKE_AUTH_KEY。
+`run --authorization <file>` 校验通过后才调用 run_smoke_driver。
 `--authorize-live` 的普通字符串同样不发请求。
 `run_smoke_driver` 只在调用方传入结构化授权时走任务 API。
 会话只写在调用方指定的 output/smoke-remediation/<smoke_session_id>/。
 离线判定用 --evaluate。读取已有会话用 --status --session-id。
+第一次真实运行需要用户另行批准。
 
 示例：
 
-    apps/api/.venv/Scripts/python.exe scripts/smoke_live_image_framework.py
-    apps/api/.venv/Scripts/python.exe scripts/smoke_live_image_framework.py --task-id <已核实并获准恢复的任务ID> --authorize-live <已有授权>
+    apps/api/.venv/Scripts/python.exe scripts/smoke_live_image_framework.py authorize --issued-by <name>
+    apps/api/.venv/Scripts/python.exe scripts/smoke_live_image_framework.py run --authorization <file>
 """
 
 from __future__ import annotations
@@ -737,6 +740,48 @@ def _authorize(issued_by: str, root: str) -> int:
     return 0
 
 
+def _used_nonces(root: str) -> Path:
+    return Path(root) / "used-nonces.txt"
+
+
+def _run(authorization: str, api_base: str, root: str) -> int:
+    from mo_api.services.smoke_authorization import (
+        SmokeAuthorizationError,
+        consume_nonce,
+        load_and_verify,
+        to_runtime,
+    )
+
+    used = _used_nonces(root)
+    try:
+        data = load_and_verify(
+            Path(authorization),
+            now=datetime.now(timezone.utc),
+            used_nonces=used,
+        )
+    except SmokeAuthorizationError as exc:
+        print(exc.code, file=sys.stderr)
+        return 2
+    # run_smoke_driver has no task id argument, so a scoped file cannot run.
+    if data.task_scope != "new":
+        print("task_scope must be new", file=sys.stderr)
+        return 2
+    consume_nonce(data, used)
+    import httpx
+
+    async def _drive() -> int:
+        async with httpx.AsyncClient(base_url=api_base, timeout=120) as client:
+            result = await run_smoke_driver(
+                client=client,
+                root=root,
+                clock=lambda: datetime.now(timezone.utc),
+                authorization=SmokeAuthorization(**to_runtime(data)),
+            )
+        return int(result.exit_code)
+
+    return asyncio.run(_drive())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="图像框架烟测。真实运行需要已有授权。")
     parser.add_argument("--task-id", default=None)
@@ -756,9 +801,15 @@ def main(argv: list[str] | None = None) -> int:
     authorize = commands.add_parser("authorize")
     authorize.add_argument("--issued-by", required=True)
     authorize.add_argument("--root", default="output/smoke-remediation")
+    run = commands.add_parser("run")
+    run.add_argument("--authorization", required=True)
+    run.add_argument("--api-base", default="http://127.0.0.1:8000")
+    run.add_argument("--root", default="output/smoke-remediation")
     args = parser.parse_args(argv)
     if args.command == "authorize":
         return _authorize(args.issued_by, args.root)
+    if args.command == "run":
+        return _run(args.authorization, args.api_base, args.root)
     if args.evaluate:
         payload = json.loads(Path(args.evaluate).read_text(encoding="utf-8"))
         verdict = evaluate_report_success(observation_from_mapping(payload))
