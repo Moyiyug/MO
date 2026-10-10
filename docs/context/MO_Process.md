@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-10 P1-09 sentence_bindings 逐条容错
+
+- 前置无。`NarrativeSectionGeneration` 用 `mode="wrap"` 的校验器逐条校验 `sentence_bindings`。单条不合法只记录 `序号:错误类型` 并丢弃；全部不合法仍交给原来的 `ValidationError`。超过 16 条保留前 16 条并记录 `too_many`。`_binding_rejections` 是 `PrivateAttr`，不进 JSON schema。
+- `_materialize_section_generation` 只在有隔离且位置不重复时，按 `expected_sentences` 补上缺失标注。种类用 `_SERVER_OWNED_SENTENCE_KINDS`，缺省为 `CLAIM`。`complete_section` 在结构化解析成功后记录 `SENTENCE_BINDING_PARTIAL`，只含序号和错误类型，不含模型原文。未改坐标校验、`max_length`、失败分类、修复额度、最终门禁或提示词。
+- 核对：`sentence_annotations` 仍在 `_paragraph_anchor_integrity` 之前；`iter_narrative_sentences` 返回 list，补齐时可以再次遍历。被破坏的结论章句子是 `paragraph`（`conclusion-p1`），`item_index=0` 能造出非法坐标。任务给出的 LLM 测试照抄，并额外用 `caplog` 断言日志含 `SENTENCE_BINDING_PARTIAL`、不含该段正文。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。新用例 5 passed。§6 两个测试文件退出 0（进度 116 项）。第一次 testmon 在 xdist 收集阶段报 workers 收集顺序不一致，未进入断言失败；第二次 testmon 退出 0：515 passed，147.63s。第一次快速层退出 1：`test_start_recovers_stale_executing_task` 在 5 秒内仍为 EXECUTING。单独重跑退出 0（1 passed，2.72s）。未改断言。第二次快速层退出 0：2057 passed，1 warning，441.99s。本记录提交的 testmon 为 no tests ran，32.94s，退出 0；快速层再次退出 0：2057 passed，1 warning，451.13s。没有 live_model，没有付费调用。
+
 ## 2026-10-10 P1-05 执行图检查点写入收到 GraphController
 
 - 前置 P1-04 已在 `refactor/p1`。新增 `GraphController`：`snapshot`、`patch_preserving_route`（有 `next` 时 `Command(update, goto=pending)`，否则写普通 dict）、`restart_from_start`（`as_node=START`）、`reenter_report_node`（空更新，`as_node="comparison_builder"`）。`execution_service` 三处写入改为这三方法：报告恢复重入、范围变化从 START 重跑、其余情况保留待执行节点。`repo_ingest` 的 `add_node` 增加 `destinations=("repo_ingest", "code_understanding")`，只影响 Mermaid，不改变执行。未改 `EXECUTE_EDGES`、节点实现或 P1-04 契约测试。

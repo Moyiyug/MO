@@ -191,10 +191,10 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 ## 7. 验收清单
 
-- [ ] 单条坏坐标 → 锚点修复（2 次调用、系统提示为 anchor repair），章节完成。
-- [ ] 全部坏 → 行为与改动前一致。
-- [ ] 日志出现 `SENTENCE_BINDING_PARTIAL`，不含模型原文。
-- [ ] 现有 `test_reader_report_llm.py`、`test_reader_report_models.py` 全部通过；快速层通过（全量由 CI `backend-full` 负责）。
+- [x] 单条坏坐标 → 锚点修复（2 次调用、系统提示为 anchor repair），章节完成。
+- [x] 全部坏 → 行为与改动前一致。
+- [x] 日志出现 `SENTENCE_BINDING_PARTIAL`，不含模型原文。
+- [x] 现有 `test_reader_report_llm.py`、`test_reader_report_models.py` 全部通过；快速层通过（全量由 CI `backend-full` 负责）。
 
 ## 8. 回滚
 
