@@ -73,7 +73,7 @@ apps/api/mo_api/
 - RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`（含 `REPO_DISCOVERY_MIN_STARS`，自动发现硬门槛，用户 seed URL 豁免）
 - RepoIngest：`REPO_INGEST_MAX_BYTES`, `REPO_INGEST_EXCLUDE_PATTERNS`, `REPO_INGEST_INCLUDE_PATTERNS`
 - 论文元数据：`PAPERQA_USE_DOC_DETAILS`（默认 false）。为 true 时 paper-qa 才联网查询 Semantic Scholar/Crossref。
-- 历史预留权限字段：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`（当前无业务消费者；创建任务使用 `TaskPermissions` / 请求 payload，前端另有 `DEFAULT_PERMISSIONS`）
+- 新建任务权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`。请求未带 `permissions` 时使用这些值；请求带了则以请求为准。`GET /api/meta/defaults` 只读返回同一组默认。前端表单初值来自该接口，失败时回退 `DEFAULT_PERMISSIONS`。已创建任务不改写。
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
 
 配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 在研究调用期间作为 `RETRIEVER` 传给 gpt-researcher，空值沿用上游默认或进程已有的 `RETRIEVER`。`WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false；为 true 时只在研究调用期间设置 `ALLOW_PRIVATE_URLS`，并关闭 gpt-researcher 的私有地址防护，仅用于可信网络。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
@@ -135,6 +135,7 @@ apps/api/mo_api/
 | POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
 | POST | `/tasks/{task_id}/confirm-report` | 确认报告并推进状态 |
 | POST | `/tasks/{task_id}/export` | 导出 Markdown |
+| GET | `/meta/defaults` | 新建任务的服务端默认权限，只读 |
 | GET | `/models/capabilities` | 模型能力与 key 配置状态 |
 | POST | `/models/test` | 测试指定模型 profile |
 | POST | `/demo/seed` | 写入离线 demo 任务 |
