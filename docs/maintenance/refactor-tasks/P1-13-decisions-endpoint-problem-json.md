@@ -199,11 +199,11 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 
 ## 7. 验收清单
 
-- [ ] 仅凭 `available_actions` 即可完成恢复（测试 1、8）。
-- [ ] 新接口错误 100% 为 problem+json；422 只出现在格式错误。
-- [ ] 旧接口行为不变且标记 deprecated。
-- [ ] `start_execution` 默认不启动。
-- [ ] 前端切换完成，P0-01 的确认规则仍成立。
+- [x] 仅凭 `available_actions` 即可完成恢复（测试 1、8）。
+- [x] 新接口错误 100% 为 problem+json；422 只出现在格式错误。
+- [x] 旧接口行为不变且标记 deprecated。
+- [x] `start_execution` 默认不启动。
+- [x] 前端切换完成，P0-01 的确认规则仍成立。
 
 ## 8. 回滚
 

@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-10 P1-13 decisions 与 problem+json
+
+- 前置 P1-12 已在 `refactor/p1`。新增 `POST /api/tasks/{task_id}/decisions`：用 `decision_token.verify` 取出中断、计划版本和指纹，转调 `ReportRecoveryService.decide`。`ReportRecoveryService` 的业务规则和旧接口的请求、响应、状态码都没改。旧接口只加了 `deprecated=True`。`RequestValidationError` 仍返回原来的 `validation_error`。
+- 令牌错误和任务/动作不匹配是 409 problem+json。缺预算、缺确认是 428，`required_inputs` 分别是 `["budget"]`、`["charge_ack"]`。找不到是 404。请求体缺 `decision_token` 仍是 422，且不是 problem+json。problem 里不放令牌或指纹。
+- `start_execution` 默认 false。只有为 true、决定要求显式执行、并且带 `execution_context` 时，才调用从 `execute_task` 抽出的 `start_execution_with_preflight`。抽出后 `POST /execute` 仍先查任务是否存在，预检失败仍是 409 `preflight_failed`。新接口把预检失败改成 409 `PREFLIGHT_FAILED`；其他启动期 `HTTPException` 改成 problem+json 的 `EXECUTION_NOT_STARTED`，避免新接口漏出旧错误体。
+- 前端 `submitDecision` 只提交令牌、动作、预算、`charge_ack` 和 `start_execution`。有描述符时进度卡走这个函数。没有描述符时仍走旧的 `decideReportRecovery`，所以原来锁定旧请求体的卡片断言不用改。`decideReportRecovery` 和 `approveReportRecovery` 标了 `@deprecated`。确认值仍只在用户勾选且该动作要求确认时为 true。「批准本次重试」只批准；「批准并立即开始」要点第二次「确认开始执行」才带 `start_execution: true`。
+- 与任务文件的偏离：篡改测试改的是签名的第一个字符。签名是 32 字节，去掉填充后最后一个 base64 字符可能只动到两个未使用的位，改它不一定让校验失败。`idempotency_key_for` 抽出来，是为了让启动执行用的键和决定用的键一致。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 `7777c81` 的 testmon 退出 0：41 passed，49.00s。提交 2 `9b0e8d4`：第一次 testmon 在 xdist 收集阶段报两个 worker 收集结果不一致，没有进入断言；第二次退出 1，`test_tampered_token_is_problem_json` 得到 200，因为末位篡改没有改变解码后的签名。改成篡改签名首字符后，第 0 级退出 0：7 passed。第三次 testmon 退出 0：7 passed，26.65s。提交 3 `5cb23f4`：第 0 级退出 0：8 passed。前端 `npm.cmd run test:unit` 只跑四个相关文件，退出 0：44 passed，15.07s。testmon 退出 0：38 passed，99.96s。三次 testmon 都少于 300，也没有改共享基础设施清单里的文件，所以没有跑第 2 级。没有 live_model，没有付费调用，没有跑本地全量。本记录提交的 testmon 为 no tests ran，15.73s，退出 0。
+
 ## 2026-10-10 P1-12 CI
 
 - PR #6 run `38063105600`，提交 `ca0cbb8`：hygiene 6 秒、frontend 2 分 34 秒、backend-fast 10 分 9 秒、backend-full 11 分 58 秒，四个作业都是 success。§7 第 5 条已勾。没有改代码。本记录提交的 testmon 为 no tests ran，12.85s，退出 0。
