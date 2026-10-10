@@ -173,9 +173,9 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 
 ## 7. 验收清单
 
-- [ ] 10 个用例全部通过（1 全程 + 6 参数化 + 陷阱 + 重跑 + 自循环）。
-- [ ] 反向验证能让测试失败。
-- [ ] 无生产代码改动；后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）通过。
+- [x] 10 个用例全部通过（1 全程 + 6 参数化 + 陷阱 + 重跑 + 自循环）。
+- [x] 反向验证能让测试失败。
+- [x] 无生产代码改动；后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）通过。
 
 ## 8. 回滚
 

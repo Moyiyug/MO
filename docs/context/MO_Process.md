@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-10 P1-04 执行图恢复契约测试
+
+- 前置无。只新增 `apps/api/mo_api/tests/unit/test_execute_graph_resume_contract.py`，内容照抄任务 §4。用桩节点和 `InMemorySaver` 固定三条恢复语义：保留待执行节点后继续、`as_node=START` 重跑、对 `Command` 路由的 `repo_ingest` 直接写 dict 会使 `next` 变空。未改 `execute_graph.py`、`execution_service.py` 或任何节点。
+- 反向验证：临时删掉 `EXECUTE_EDGES` 中 `("code_understanding", "paper_research")`，契约测试 9 failed / 1 passed；随后 `git checkout --` 该文件，`git diff` 为空，再跑回 10 passed。
+- 针对性测试退出 0：契约 10 passed，34.42s；`test_plan_flow.py -k replan` 2 passed。testmon 退出 0：10 passed，34.42s。快速层退出 0：2046 passed，1 warning，489.70s。解释器为 `apps/api/.venv/Scripts/python.exe`。没有 live_model，没有付费调用。第一次快速层因会话中断未完成，重跑后通过。
+
 ## 2026-10-10 P1-03 接线 DEFAULT_ALLOW_* 与 GET /api/meta/defaults
 
 - 前置 P1-01 已在 `refactor/p1`。请求体未带 `permissions` 时，`TaskCreateRequest` 用 `default_task_permissions()` 读取四个 `DEFAULT_ALLOW_*`。请求体带了 `permissions` 时仍只解析请求，不与配置合并。`GET /api/meta/defaults` 返回同一组默认，并出现在 OpenAPI。未改 `TaskService.create_task`、复制任务的权限收紧、审批和执行期权限检查。`DEFAULT_PERMISSIONS` 仍是前端失败回退。
