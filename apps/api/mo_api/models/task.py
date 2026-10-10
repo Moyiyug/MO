@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from .enums import OutputLanguage, TaskStatus
+from .report_progress import ActionDescriptor
 from .validators import RepoUrlError, validate_repo_urls
 
 
@@ -73,6 +74,7 @@ class TaskBlocking(BaseModel):
     node: str | None = None
     since: datetime | None = None
     required_action: str | None = None
+    available_actions: list[ActionDescriptor] = Field(default_factory=list)
 
 
 class TaskResponse(BaseModel):

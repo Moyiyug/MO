@@ -474,6 +474,41 @@ def recovery_allowed_actions(
     return list(_ALL_ACTIONS), False
 
 
+DEFAULT_RECOVERY_BUDGET = {"max_logical_calls": 2, "max_transport_attempts": 2, "max_wall_seconds": 240}
+_PAID_ACTIONS = {"approve_retry", "choose_bounded_report"}
+CHARGE_ACK_MESSAGE = "上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。"
+
+
+def recovery_action_descriptors(*, task_id, interrupt_id, plan_version, input_fingerprint, actions, requires_ack):
+    from ..models.report_progress import ActionDescriptor, SuggestedBudget
+    from .decision_token import issue
+
+    descriptors = []
+    for action in actions:
+        paid = action in _PAID_ACTIONS
+        requires = []
+        if paid:
+            requires.append("budget")
+        if paid and requires_ack:
+            requires.append("charge_ack")
+        descriptors.append(
+            ActionDescriptor(
+                action=action,
+                decision_token=issue({
+                    "task_id": task_id,
+                    "interrupt_id": interrupt_id,
+                    "plan_version": plan_version,
+                    "input_fingerprint": input_fingerprint,
+                    "action": action,
+                }),
+                requires=requires,
+                suggested_budget=SuggestedBudget(**DEFAULT_RECOVERY_BUDGET) if paid else None,
+                charge_ack_message=CHARGE_ACK_MESSAGE if "charge_ack" in requires else None,
+            )
+        )
+    return descriptors
+
+
 def _reader_status(session: Session, operation_key: str) -> str | None:
     row = session.get(ReportGenerationOperationTable, operation_key)
     return None if row is None else row.status

@@ -249,7 +249,7 @@ class ReportProgressService:
                 0,
                 int((_as_utc(frozen_end) - _as_utc(started)).total_seconds()),
             )
-        from .report_operation_close import recovery_allowed_actions
+        from .report_operation_close import recovery_action_descriptors, recovery_allowed_actions
 
         failure_data = boundary.failure_data if isinstance(boundary.failure_data, dict) else None
         actions, ack = recovery_allowed_actions(
@@ -265,6 +265,14 @@ class ReportProgressService:
                     failure_code=boundary.failure_code,
                     allowed_actions=actions,
                     requires_unknown_charge_ack=ack,
+                    available_actions=recovery_action_descriptors(
+                        task_id=progress.task_id,
+                        interrupt_id=pending.id,
+                        plan_version=boundary.plan_version,
+                        input_fingerprint=boundary.input_fingerprint,
+                        actions=actions,
+                        requires_ack=ack,
+                    ),
                 ),
                 "elapsed_seconds": elapsed,
                 "stage_elapsed_seconds": 0,

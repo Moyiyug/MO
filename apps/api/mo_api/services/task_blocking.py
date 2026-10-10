@@ -30,6 +30,23 @@ def public_task_blocking(
     pending = PendingInterruptRepository(session).get_active(task_id)
     if pending is not None and pending.status in _OPEN:
         boundary = session.get(ExecutionBoundaryTable, pending.id)
+        available_actions = []
+        if pending.kind.value == "report_recovery" and boundary is not None:
+            from .report_operation_close import recovery_action_descriptors, recovery_allowed_actions
+
+            failure_data = boundary.failure_data if isinstance(boundary.failure_data, dict) else None
+            actions, ack = recovery_allowed_actions(
+                failure_code=boundary.failure_code,
+                failure_data=failure_data,
+            )
+            available_actions = recovery_action_descriptors(
+                task_id=task_id,
+                interrupt_id=pending.id,
+                plan_version=boundary.plan_version,
+                input_fingerprint=boundary.input_fingerprint,
+                actions=actions,
+                requires_ack=ack,
+            )
         return TaskBlocking(
             kind=pending.kind.value,
             reason_code=boundary.failure_code if boundary is not None else None,
@@ -37,6 +54,7 @@ def public_task_blocking(
             node=pending.node,
             since=pending.created_at,
             required_action=_safe(pending.required_action, 200),
+            available_actions=available_actions,
         )
     if status is TaskStatus.FAILED:
         events = EventRepository(session).list_since(task_id, 0)
