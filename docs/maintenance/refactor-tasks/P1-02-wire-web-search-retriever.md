@@ -119,10 +119,10 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 
 ## 7. 验收清单
 
-- [ ] 配置非空时研究调用期间 `RETRIEVER` 等于配置值，结束后恢复。
-- [ ] 非白名单值启动失败，错误信息不含其他配置。
-- [ ] P1-01 豁免表已删除该项，测试通过。
-- [ ] `.env.example`/README 不再写“未被消费”。
+- [x] 配置非空时研究调用期间 `RETRIEVER` 等于配置值，结束后恢复。
+- [x] 非白名单值启动失败，错误信息不含其他配置。
+- [x] P1-01 豁免表已删除该项，测试通过。
+- [x] `.env.example`/README 不再写“未被消费”。
 - [ ] （可选，需人工决定）真实运行一次网页研究，日志显示 `web research retriever: duckduckgo`。
 
 ## 8. 回滚

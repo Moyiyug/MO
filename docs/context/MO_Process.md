@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-10 P1-02 接线 WEB_SEARCH_RETRIEVER
+
+- 前置 P1-01 已在 `refactor/p1`。`web_search_retriever` 增加 `field_validator`：去空白、转小写、逗号拆分，不在白名单则 `ValueError`。白名单按任务 §4 照抄（含 `brave`）。核对：本机 venv 的 gpt-researcher 是 0.15.1，`get_retriever` 没有 `brave`；`constraints.txt` 锁定 0.16.1，任务写明白名单以 0.16.1 为准，因此没有改名单，也没有升级已安装的包。空值不写 `RETRIEVER`。
+- `GPTResearcherAdapter.research` 在已有 `extra_env` 上，非空时加入 `RETRIEVER`，并保留 P0-10 的 `ALLOW_PRIVATE_URLS`。记录 `web research retriever: <值或 upstream-default>`。未改 `_swap_env` 或锁。P1-01 豁免表删除 `web_search_retriever`。
+- `.env.example`、`README.md`、`docs/context/MO_Backend.md` 改为说明研究调用期间传入。`AGENTS.md`、`MO_Tech.md`、`docs/MO_操作指南.md` 仍写“未消费”，不在本任务 §3，未改。
+- 未做可选的真实网页研究。没有 live_model，没有读取 `.env`。
+- 针对性测试退出 0：三个测试文件 31 passed，1 warning，约 37s。`pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto` 退出 0：145 passed，2 warnings，84.22s。快速层退出 0：2034 passed，1 warning，458.84s。解释器为 `apps/api/.venv/Scripts/python.exe`。
+
 ## 2026-10-10 P1-01 配置“声明即消费”检查测试
 
 - 在 `refactor/p1` 新增 `apps/api/mo_api/tests/unit/test_settings_consumption.py`。`Settings` 的每个字段必须在 `mo_api` 非测试、非 `config.py` 的生产代码里按单词边界出现，或列入带理由的豁免表。未改 `config.py` 或其他生产代码。代码按任务文件 §4 照抄。`_PACKAGE = Path(__file__).parents[2]` 打印确认为 `D:\MyProject\MO\apps\api\mo_api`。
