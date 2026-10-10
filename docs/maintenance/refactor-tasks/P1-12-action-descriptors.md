@@ -206,10 +206,10 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 
 ## 7. 验收清单
 
-- [ ] 进度与任务资源都带 `available_actions`，与 `allowed_actions` 一致。
-- [ ] `requires` 与服务端校验一致（测试覆盖所有分支）。
-- [ ] 令牌可校验、篡改/过期被拒。
-- [ ] 前端预算来自描述符；确认仍需用户勾选。
+- [x] 进度与任务资源都带 `available_actions`，与 `allowed_actions` 一致。
+- [x] `requires` 与服务端校验一致（测试覆盖所有分支）。
+- [x] 令牌可校验、篡改/过期被拒。
+- [x] 前端预算来自描述符；确认仍需用户勾选。
 - [ ] 推送后 CI 四个作业通过。
 
 ## 8. 回滚

@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-10 P1-12 动作描述符与 decision_token
+
+- 前置 P0-01、P0-05 已在 `refactor/p1`。只新增只读字段和令牌签发。旧 `POST /report/recovery` 的请求、响应、校验，以及 `recovery_allowed_actions` 的判定都没改。令牌不写入旧接口请求体，校验留给 P1-13。
+- 草图核对：读 `report_recovery_service.py` 的预算与确认分支。`approve_retry` 和 `choose_bounded_report` 都要 `approved_budget`；`request_replan` 拒绝预算；`reject` 不收预算。`unknown_charge_pending` 且请求未带确认时抛 `RECOVERY_ACK_REQUIRED`，确认是恢复级别的，只加在付费动作上。因此 `_PAID_ACTIONS` 就是这两个动作，建议预算仍是 2/2/240，文案是「上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。」密钥字段在 `decision_token.py` 里按名字读取，没有放进消费豁免表，也没有写入真实值。
+- 提交 1 `37e514c`：`decision_token_secret` 为空时进程内随机生成；`.env.example` 只增加空的 `DECISION_TOKEN_SECRET=`。HMAC-SHA256，TTL 30 分钟，错误码 `TOKEN_MALFORMED` / `TOKEN_SIGNATURE_INVALID` / `TOKEN_EXPIRED`。
+- 提交 2 `63b91eb`：`SuggestedBudget`、`ActionDescriptor`，进度摘要和 `TaskBlocking` 增加 `available_actions`。任务阻塞只在中断种类是 `report_recovery` 且有 boundary 时填充，失败种类和缺少 boundary 时列表为空。
+- 提交 3 `6a68cdc`：前端预算优先用描述符的 `suggested_budget`，没有时用 `FALLBACK_RECOVERY_BUDGET`（2/2/240）。有描述符时，确认框和按钮禁用看 `requires` 是否含 `charge_ack`，文案用 `charge_ack_message`；没有描述符时仍看 `requires_unknown_charge_ack`。用户没勾选就不发送确认。
+- 与任务文件的偏离：草图给 `decideReportRecovery` 写了可选的 `budget?`。实现只增加 `descriptor`，预算从 `descriptor.suggested_budget` 取。面板在父组件没传文案时，自己从含 `charge_ack` 的描述符读取 `charge_ack_message`。进度资源的集成断言覆盖了动作列表和令牌校验；任务资源走同一个 `recovery_action_descriptors`，没有单独断言。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。第 0 级令牌测试退出 0：4 passed。提交 1 的 testmon 退出 0：89 passed，92.05s。提交 2 的第 0 级退出 0：2 passed（描述符单测与 `test_recovery_actions_stay_distinct`）；testmon 退出 0：242 passed，215.77s。提交 3 的前端 `npm.cmd run test:unit` 只跑三个相关文件：第一次 1 failed，因为面板没有从描述符读文案；补上后退出 0：33 passed（`reportV3.test.ts` 17、面板 8、进度卡 8），12.22s。该提交没有 Python 改动，testmon 为 no tests ran，14.42s，退出 0。第 2 级因提交 1 改了 `config.py`，退出 0：2066 passed，1 warning（既有 `langchain-community` DeprecationWarning），1077.00s。相对 P1-10 记录的 2061，多出的 5 个是令牌 4 个用例和描述符 1 个用例（内含 6 个分支）。没有 live_model，没有付费调用，没有跑本地全量。本记录提交的 testmon 为 no tests ran，16.34s，退出 0。§7 第 5 条等推送后 CI 通过再勾。
+
 ## 2026-10-10 P1-10 CI：backend-full 审批竞态
 
 - PR #6 的 `backend-fast`（9m59s）与 `frontend`（2m30s）通过。`backend-full` 失败：`test_reject_step_fails_task` 在固定 `sleep(0.3)` 后调用 `approve_step`，中断尚未写入，抛出 `ExecutionConflictError: step repo_ingest is not awaiting approval`。断言未改。`test_reject_step_fails_task` 与同样在盲等后批准的 `test_approve_step_resumes_to_completed` 改为已有的 `_wait_for_waiting_event`。本地这两例退出 0（2 passed）。testmon 退出 0：2 passed，31.45s。没有跑全量，没有 live_model。
