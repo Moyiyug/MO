@@ -364,7 +364,7 @@ def test_confirm_and_export_require_a_grant_and_execute_is_refused() -> None:
 def _cli():
     import importlib.util
 
-    path = Path(__file__).with_name("smoke_live_image_framework.py")
+    path = Path(__file__).resolve().parents[5] / "scripts" / "smoke_live_image_framework.py"
     spec = importlib.util.spec_from_file_location("smoke_live_image_framework", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
