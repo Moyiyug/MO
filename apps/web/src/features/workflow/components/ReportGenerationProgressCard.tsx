@@ -87,10 +87,17 @@ export function ReportGenerationProgressCard({
           savedPhase={progress.phase_label}
           gapSummary={progress.message}
           allowedActions={recovery.allowed_actions}
+          descriptors={recovery.available_actions}
+          chargeAckMessage={
+            recovery.available_actions?.find((item) => item.requires.includes('charge_ack'))
+              ?.charge_ack_message
+          }
           unknownCharge={
-            recovery.requires_unknown_charge_ack ??
-            (recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' ||
-              recovery.failure_code === 'UNKNOWN_LEGACY')
+            recovery.available_actions && recovery.available_actions.length > 0
+              ? recovery.available_actions.some((item) => item.requires.includes('charge_ack'))
+              : (recovery.requires_unknown_charge_ack ??
+                (recovery.failure_code === 'MODEL_OUTCOME_UNKNOWN' ||
+                  recovery.failure_code === 'UNKNOWN_LEGACY'))
           }
           failureCode={recovery.failure_code}
           nextAction={progress.next_action}
@@ -98,7 +105,13 @@ export function ReportGenerationProgressCard({
           affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
           idempotencyKey={`recovery-${recovery.interrupt_id}`}
           onDecide={(action, _key, ack) => {
-            void decideReportRecovery(progress.task_id, recovery, action, ack)
+            void decideReportRecovery(
+              progress.task_id,
+              recovery,
+              action,
+              ack,
+              recovery.available_actions?.find((item) => item.action === action),
+            )
           }}
         />
       ) : null}

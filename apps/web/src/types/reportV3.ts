@@ -69,6 +69,7 @@ export interface ReportGenerationProgress {
     failure_code?: string | null
     allowed_actions?: ReportRecoveryAction[]
     requires_unknown_charge_ack?: boolean
+    available_actions?: ActionDescriptor[]
   } | null
 }
 
@@ -77,6 +78,20 @@ export type ReportRecoveryAction =
   | 'choose_bounded_report'
   | 'request_replan'
   | 'reject'
+
+export interface SuggestedBudget {
+  max_logical_calls: number
+  max_transport_attempts: number
+  max_wall_seconds: number
+}
+
+export interface ActionDescriptor {
+  action: ReportRecoveryAction
+  decision_token: string
+  requires: Array<'budget' | 'charge_ack'>
+  suggested_budget?: SuggestedBudget | null
+  charge_ack_message?: string | null
+}
 
 export interface ReportSectionV3 {
   key: CanonicalReportSectionKey

@@ -22,7 +22,7 @@ import {
   useReportVersions,
 } from './reportV3'
 import { taskKeys } from './tasks'
-import type { ReportRecoveryAction, ReportSnapshot } from '@/types'
+import type { ActionDescriptor, ReportRecoveryAction, ReportSnapshot } from '@/types'
 
 const taskId = 'task /?#'
 
@@ -327,5 +327,77 @@ describe('report recovery duplicate-charge acknowledgement', () => {
       max_transport_attempts: 2,
       max_wall_seconds: 240,
     })
+  })
+})
+
+describe('report recovery descriptor budget', () => {
+  const recovery = {
+    interrupt_id: 'interrupt-1',
+    expected_plan_version: 3,
+    expected_manifest_fingerprint: 'sha256:frozen',
+    requires_unknown_charge_ack: true,
+  }
+  const suggested = {
+    max_logical_calls: 1,
+    max_transport_attempts: 3,
+    max_wall_seconds: 90,
+  }
+  const paidDescriptor: ActionDescriptor = {
+    action: 'approve_retry',
+    decision_token: 'signed-token',
+    requires: ['budget', 'charge_ack'],
+    suggested_budget: suggested,
+    charge_ack_message: '上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。',
+  }
+
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  async function postedBody(
+    descriptor: ActionDescriptor,
+    chargeAcknowledged: boolean,
+  ): Promise<{
+    acknowledge_possible_duplicate_charge: boolean
+    approved_budget?: { max_logical_calls: number; max_transport_attempts: number; max_wall_seconds: number }
+    decision_token?: string
+  }> {
+    mockJson({ task_status: 'RUNNING', requires_explicit_execute: true })
+    await decideReportRecovery(taskId, recovery, descriptor.action, chargeAcknowledged, descriptor)
+    const init = vi.mocked(fetch).mock.calls.at(-1)?.[1]
+    return JSON.parse(String(init && 'body' in init ? init.body : '')) as {
+      acknowledge_possible_duplicate_charge: boolean
+      approved_budget?: { max_logical_calls: number; max_transport_attempts: number; max_wall_seconds: number }
+      decision_token?: string
+    }
+  }
+
+  it('posts the descriptor suggested budget and does not send the token', async () => {
+    const body = await postedBody({ ...paidDescriptor, requires: ['budget'] }, true)
+    expect(body.approved_budget).toEqual(suggested)
+    expect(body.acknowledge_possible_duplicate_charge).toBe(false)
+    expect(body.decision_token).toBeUndefined()
+  })
+
+  it('acknowledges a duplicate charge only when the descriptor requires it and the user checked it', async () => {
+    const unchecked = await postedBody(paidDescriptor, false)
+    expect(unchecked.acknowledge_possible_duplicate_charge).toBe(false)
+    expect(unchecked.approved_budget).toEqual(suggested)
+
+    const checked = await postedBody(paidDescriptor, true)
+    expect(checked.acknowledge_possible_duplicate_charge).toBe(true)
+    expect(checked.approved_budget).toEqual(suggested)
+  })
+
+  it('falls back to the constant budget when the descriptor requires a budget but suggests none', async () => {
+    const body = await postedBody({ ...paidDescriptor, requires: ['budget'], suggested_budget: null }, false)
+    expect(body.approved_budget).toEqual({
+      max_logical_calls: 2,
+      max_transport_attempts: 2,
+      max_wall_seconds: 240,
+    })
+    expect(body.acknowledge_possible_duplicate_charge).toBe(false)
   })
 })

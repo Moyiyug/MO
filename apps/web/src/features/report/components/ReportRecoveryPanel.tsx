@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { recoveryOffersRetry } from '@/api/reportV3'
+import type { ActionDescriptor } from '@/types'
 
 export type RecoveryAction = 'approve_retry' | 'choose_bounded_report' | 'request_replan' | 'reject'
 
@@ -15,6 +16,8 @@ interface ReportRecoveryPanelProps {
   savedPhase?: string
   gapSummary?: string
   unknownCharge?: boolean
+  descriptors?: ActionDescriptor[]
+  chargeAckMessage?: string | null
   affectedSections?: string[]
   idempotencyKey?: string
   failureCode?: string | null
@@ -36,6 +39,8 @@ export function ReportRecoveryPanel({
   savedPhase = '报告生成',
   gapSummary = '需要查看已保存的阶段后再继续。',
   unknownCharge = false,
+  descriptors,
+  chargeAckMessage = null,
   affectedSections = [],
   idempotencyKey = 'recovery-once',
   failureCode = null,
@@ -46,6 +51,14 @@ export function ReportRecoveryPanel({
   const actions = allowedActions
     ? ACTIONS.filter((item) => allowedActions.includes(item.action))
     : ACTIONS.filter((item) => item.action !== 'approve_retry' || recoveryOffersRetry(failureCode))
+  const chargeFromDescriptor = descriptors?.some((item) => item.requires.includes('charge_ack')) ?? false
+  const showChargeAck = descriptors && descriptors.length > 0 ? chargeFromDescriptor : unknownCharge
+  const descriptorMessage =
+    descriptors?.find((item) => item.requires.includes('charge_ack'))?.charge_ack_message
+  const chargeCopy =
+    chargeAckMessage ||
+    descriptorMessage ||
+    '上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。'
   const decide = (action: RecoveryAction) => {
     if (onDecide) {
       void onDecide(action, idempotencyKey, chargeAck)
@@ -60,12 +73,10 @@ export function ReportRecoveryPanel({
       <p className="mt-1 text-sm text-amber-900">{gapSummary}</p>
       {nextAction && <p className="mt-2 text-sm text-amber-950">{nextAction}</p>}
       {requiredInput && <p className="mt-2 text-sm text-amber-950">{requiredInput}</p>}
-      {unknownCharge && (
-        <p className="mt-2 text-sm text-amber-950">
-          上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。
-        </p>
+      {showChargeAck && (
+        <p className="mt-2 text-sm text-amber-950">{chargeCopy}</p>
       )}
-      {unknownCharge && (
+      {showChargeAck && (
         <label className="mt-2 flex items-center gap-2 text-sm text-amber-950">
           <input
             type="checkbox"
@@ -81,9 +92,11 @@ export function ReportRecoveryPanel({
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         {actions.map((item) => {
-          const needsAck =
-            unknownCharge &&
-            (item.action === 'approve_retry' || item.action === 'choose_bounded_report')
+          const descriptor = descriptors?.find((entry) => entry.action === item.action)
+          const needsAck = descriptor
+            ? descriptor.requires.includes('charge_ack')
+            : unknownCharge &&
+              (item.action === 'approve_retry' || item.action === 'choose_bounded_report')
           return (
             <button
               key={item.action}
