@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
+import { useMetaDefaults } from '@/api/meta'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
 import { StatusGuide } from '@/components/common/StatusGuide'
 import { Button } from '@/components/ui/button'
@@ -34,9 +35,13 @@ export function TaskCreateView() {
   const [paperText, setPaperText] = useState('')
   const [template, setTemplate] = useState('')
   const [outputLanguage, setOutputLanguage] = useState<OutputLanguage>('zh')
-  const [permissions, setPermissions] = useState<TaskPermissions>(() => ({
-    ...DEFAULT_PERMISSIONS,
-  }))
+  const metaDefaults = useMetaDefaults()
+  const [permissionsOverride, setPermissionsOverride] = useState<TaskPermissions | null>(null)
+  const basePermissions = metaDefaults.data?.permissions ?? DEFAULT_PERMISSIONS
+  const permissions = permissionsOverride ?? basePermissions
+  const setPermissions = (update: (current: TaskPermissions) => TaskPermissions) => {
+    setPermissionsOverride((current) => update(current ?? basePermissions))
+  }
   const [formError, setFormError] = useState<string | null>(null)
   const isSubmitting = createTask.isPending || generatePlan.isPending
   const guide = PAGE_GUIDE_COPY.taskCreate
