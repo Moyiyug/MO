@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-10 P1-10 服务器 sentence_id（仅提交 1）
+
+- 用户授权自行处理工作区里已有的三处残留。核对后与任务 §4 提交 1 的照抄代码一致：`NarrativeAnchorRepairByIdItem` 与 `NarrativeAnchorRepairById` 放在 `NarrativeAnchorBinding` 之后；新建 `services/sentence_units.py`（`SentenceUnit`、`sentence_id_for`、`sentence_units`、`repair_by_id_to_location`、`UnknownSentenceId`）；新建 `tests/unit/test_sentence_units.py` 的 4 个用例。`sentence_id` 为 `sha1(section_key, block_id, ordinal, NFKC 规范化文本)[:12]`。未做提交 2、提交 3（本次范围明确排除，可选）。未改 `_apply_anchor_repair`、切句器、`section_anchor_repair.v1.md`、`config.py` 或 `report_reader_contract_mode`。默认仍无 `sentence_id` 开关，现有修复路径不变。
+- 验收：§7 第 4 条已勾（`37240c5` 的 `--stat` 只有上述 3 个文件）。第 2、3 条依赖提交 3 的开关与 `SENTENCE_ID_UNKNOWN` 接线，保持未勾。第 1 条的快速层已过；CI `backend-full` 待推送后查看，故该条暂不勾。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。第 0 级 `test_sentence_units.py` 退出 0：4 passed，4.98s。提交前 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）退出 0：no tests ran，19.11s。`.testmondata` 已覆盖这三处当时未再变化的文件，新行为由第 0 级 4 个用例覆盖。第 2 级因 §7 明确要求快速层，退出 0：2061 passed，1 warning（既有 `langchain-community` DeprecationWarning），972.12s。相对 P1-09 记录的 2057，多出的 4 个是本任务新用例。没有 live_model，没有付费调用，没有跑本地全量。本记录提交的 testmon 为 no tests ran，17.38s，退出 0。
+
 ## 2026-10-10 P1-09 sentence_bindings 逐条容错
 
 - 前置无。`NarrativeSectionGeneration` 用 `mode="wrap"` 的校验器逐条校验 `sentence_bindings`。单条不合法只记录 `序号:错误类型` 并丢弃；全部不合法仍交给原来的 `ValidationError`。超过 16 条保留前 16 条并记录 `too_many`。`_binding_rejections` 是 `PrivateAttr`，不进 JSON schema。

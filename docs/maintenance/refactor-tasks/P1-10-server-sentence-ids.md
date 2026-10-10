@@ -322,7 +322,7 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 - [ ] 默认 `location` 模式下快速层与 CI `backend-full` 结果与改动前一致。
 - [ ] `sentence_id` 模式下锚点修复只交换 id，最终仍经过 `_apply_anchor_repair` 的完全覆盖检查。
 - [ ] 未知 id 不崩溃，走原有一次有界重写路径，并有 `SENTENCE_ID_UNKNOWN` 日志。
-- [ ] `section_anchor_repair.v1.md` 未被修改（`git diff --stat` 确认）。
+- [x] `section_anchor_repair.v1.md` 未被修改（`git diff --stat` 确认）。
 
 ## 8. 回滚
 
