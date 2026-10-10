@@ -49,7 +49,11 @@ async def route_repo_ingest(state: MOState) -> Any:
 
 def build_execute_graph(checkpointer: Any) -> Any:
     graph = StateGraph(MOState)
-    graph.add_node("repo_ingest", route_repo_ingest)
+    graph.add_node(
+        "repo_ingest",
+        route_repo_ingest,
+        destinations=("repo_ingest", "code_understanding"),
+    )
     graph.add_node("code_understanding", code_understanding)
     graph.add_node("paper_research", paper_research)
     graph.add_node("reproducibility", reproducibility)

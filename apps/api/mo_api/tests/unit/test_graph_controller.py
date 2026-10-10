@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -86,3 +88,23 @@ async def test_reenter_report_node_schedules_report_writer(stub_graph) -> None:
     assert tuple((await controller.snapshot()).next) == ()
     await controller.reenter_report_node()
     assert tuple((await controller.snapshot()).next) == ("report_writer",)
+
+
+def test_aupdate_state_only_in_controller() -> None:
+    package = Path(__file__).resolve().parents[2]
+    offenders = []
+    for path in package.rglob("*.py"):
+        rel = path.relative_to(package).as_posix()
+        if rel.startswith("tests/") or rel == "workflows/graph_controller.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "aupdate_state(" in text or "update_state(" in text:
+            offenders.append(rel)
+    assert offenders == []
+
+
+def test_execute_graph_mermaid_shows_command_destinations() -> None:
+    graph = eg.build_execute_graph(InMemorySaver())
+    diagram = graph.get_graph().draw_mermaid()
+    assert "repo_ingest -.-> code_understanding;" in diagram
+    assert "report_writer --> __end__;" in diagram
