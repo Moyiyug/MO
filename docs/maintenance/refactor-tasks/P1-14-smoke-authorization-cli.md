@@ -191,7 +191,7 @@ python scripts/smoke_live_image_framework.py run --authorization <file> [--api-b
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_smoke_authorization.py apps/api/mo_api/tests/unit/test_smoke_live_image_framework.py
 ```
 
-再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
+再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责。
 
 ## 7. 验收清单
 

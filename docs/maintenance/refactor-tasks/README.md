@@ -55,6 +55,7 @@
 | [P1-22](P1-22-method-comparison-table-fill.md) | 方法比较表：模型填表阶段 + 服务器逐格校验 + 注入方法比较/决策路径写作包（默认 off，授权真实验证后 on） | ARCH-001 | M | P1-21（建议 P1-18 后） |
 | [P1-23](P1-23-method-comparison-ledger.md) | 方法比较表进证据账本（逐格论断；指标格与场景建议为关键，D3） | ARCH-001 | S–M | P1-17、P1-22 |
 | [P1-24](P1-24-method-comparison-render-export.md) | 方法比较表渲染（章首 GFM 表、可比性说明、分歧、场景建议）、前端、导出 | ARCH-001 | M | P1-21、P1-22 |
+| [P1-25](P1-25-test-db-template-proposal.md) | **提议，未排期**：测试库模板化（会话级建一次表，每用例复制文件），降低本地磁盘与耗时 | 测试基础设施 | S | 无；需负责人决定是否排期，不在 P1 总提示词顺序内 |
 | [P2-01](P2-01-execution-policy-table.md) | 抽取执行策略表（1508 组合等价） | ARCH-002 | S | P1-12 |
 | [P2-02](P2-02-invariant-tests.md) | 不变量组合测试 + 旧接口拒绝未提供的动作 | ARCH-002 | M | P2-01；第 4 步需负责人确认 |
 | [P2-03](P2-03-run-aggregates-shadow-projection.md) | 7 张聚合表与影子投影（“双写”） | ARCH-002 | L | P1-06、P1-07、P2-02 |
@@ -68,27 +69,32 @@
 
 ## 3. 通用命令
 
-后端测试（仓库根目录执行；Windows 把 `bin/python` 换成 `Scripts/python.exe`）。弱模型按以下顺序使用：
+后端测试（仓库根目录执行；Windows 把 `bin/python` 换成 `Scripts/python.exe`）。**本地尽量少跑**（2026-10-10 负责人决定），按需逐级扩大，快速层与全量交给 CI：
 
 ```bash
-# 每完成一步：只跑受影响的用例（testmon；首次会全量建库）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 提交前：快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
-# 全量（含 slow）：只在 CI 或任务/用户明确要求时
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
+# 第 0 级（每一步）：只跑任务 §6 点名的测试文件/用例；少于约 50 个用例时串行（不加 -n）
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
+# 第 1 级（每次提交前）：testmon 选受影响用例；仓库根、不带路径；最多 -n 2（首次会全量建库 .testmondata）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 2 级（仅触发时，每个任务最多一次）：快速层，-n 2..4
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
+# 全量（含 slow）：本地不跑，除非负责人明确要求；由 CI backend-full 负责
 ```
 
-任务文件里写的“全量离线回归”在本地默认用快速层代替，全量由 CI 的 `backend-full` 作业负责；任务明确要求本地全量时再跑第三条。
+第 2 级触发条件（任一）：改了共享基础设施——`tests/conftest.py`、`pytest.ini`、持久化模型或 `storage/tables.py`、数据库/迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py` 设置；第 1 级 testmon 选中超过 300 例；任务验收清单明确要求。任务文件里旧写法“全量离线回归”一律按本节理解：本地最多第 2 级，全量看 CI。
 
-前端（在 `apps/web` 执行；Windows 用 `npm.cmd`）：
+CI 是关卡：每个任务完成即推送 `refactor/p1`；`ci.yml` 只对 push master 与 pull_request 运行，所以功能分支要有一个指向 master 的草稿 PR。CI（`backend-fast`、`backend-full`、`frontend`）失败就在同一分支追加修复提交，不改历史。
 
-```bash
-npm run test:contracts
-npm run test:unit
-npm run lint
-npm run build
-```
+本地慢、写盘多的原因：`apps/api/mo_api/tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表，xdist 每个 worker 再重复。优化提议见 [P1-25](P1-25-test-db-template-proposal.md)（提议，未排期）。
+
+前端（在 `apps/web` 执行；Windows 用 `npm.cmd`）只跑与改动相关的那一个脚本，四项全跑交给 CI `frontend`：
+
+| 改动 | 本地只跑 |
+|---|---|
+| `src/types/`、API 客户端/契约 | `npm run test:contracts` |
+| 组件、hooks、页面逻辑 | `npm run test:unit -- <相关测试文件>` |
+| 仅样式/文案 | `npm run lint` |
+| 路由、构建配置、类型导出 | `npm run build` |
 
 依赖安装必须带锁：
 
@@ -245,6 +251,7 @@ P0 内部除 P0-08 → P0-09 外互不依赖，可以任意顺序；推荐先做
 ## 7. 所有任务共同遵守的约束
 
 - 不降低 PRD R-001～R-004：不绕过 PlanMode 与审批；不在没有证据时把结论写成事实；付费调用与高风险动作必须审批。
+- 本地测试按 §3 分级、尽量少跑；全量本地不跑，CI 是关卡。
 - 不运行 `live_model` 标记的测试，不调用真实付费模型；需要真实验证的步骤在任务里单独标出，由人决定是否执行。
 - 不把密钥、`.env`、数据库、`runtime/` 下文件加入提交。
 - 不顺手重构任务范围外的代码；不删除或改写既有测试的断言意图（只有任务明确要求时才更新期望值）。

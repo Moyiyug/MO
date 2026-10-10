@@ -205,13 +205,13 @@ if rejected:
 ## 6. 测试
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_section_support_v3.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 ## 7. 验收清单
@@ -237,6 +237,6 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 第 4 步：只写 A/B 与退役方案文档，不做真实调用。提交。
 
 约束：默认 bindings；不改 NarrativeSectionDraft、Location、下游阶段、section.v1.md；不跑 live_model。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```

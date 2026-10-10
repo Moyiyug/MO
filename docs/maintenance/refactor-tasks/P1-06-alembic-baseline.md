@@ -242,7 +242,7 @@ assert diff == []
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_migrations.py
 ```
 
-再跑全量后端离线回归（本任务改动建库路径，本地要跑全量层：`apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto`；每一步之间可先用 `--testmon --testmon-forceselect -m "not live_model" -n auto`）；最后在真实库**副本**上演练：
+本任务改动建库路径，属于第 2 级触发条件：每一步只跑 `test_migrations.py` 等点名文件，提交前跑第 1 级 testmon（`-n 2`），整个任务结束时本地跑**一次**快速层（`apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4`）；**全量不在本地跑**，推送后看 CI `backend-full`，失败就在分支上修复；最后在真实库**副本**上演练：
 
 ```bash
 cp runtime/mo.db /tmp/mo-copy.db
@@ -278,5 +278,5 @@ DATABASE_URL=sqlite:////tmp/mo-copy.db apps/api/.venv/bin/python -m mo_api.stora
 第 3 步：config.py 增加 db_auto_upgrade: bool = True；db.py 把原 init_db 内容移到 _legacy_upgrade(engine)，新 init_db：无 alembic_version 表时，有旧表则 _legacy_upgrade + stamp 基线，空库则 upgrade head；有版本表时，落后则按 db_auto_upgrade 升级或抛 RuntimeError（提示 python -m mo_api.storage.migrate upgrade）。新建 storage/migrate.py CLI（upgrade/current/stamp-baseline）。新建 tests/unit/test_migrations.py 覆盖空库、旧库、落后拒绝、CLI 四种情况。
 第 4 步：更新 README、.env.example（DB_AUTO_UPGRADE=true）、MO_Backend.md、MO_Tech.md。
 
-约束：不改表结构，不删 upgrade_sqlite_* 函数，不改测试 fixture engine，不对 runtime/ 下真实库执行命令（只在 /tmp 副本上演练）。每步运行 test_migrations.py 和全量后端离线测试。
+约束：不改表结构，不删 upgrade_sqlite_* 函数，不改测试 fixture engine，不对 runtime/ 下真实库执行命令（只在 /tmp 副本上演练）。每步只运行 test_migrations.py 与点名测试；提交前第 1 级 testmon（-n 2）；任务结束时本地快速层一次（-n 4）；全量交给 CI backend-full，推送后检查。
 ```

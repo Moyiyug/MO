@@ -307,15 +307,15 @@ def test_text_change_changes_id():
 （以上 4 个用例已离线验证通过。）另在 `test_reader_report_llm.py` 仿照现有锚点修复用例（`rg -n "section_anchor_repair" tests/unit/test_reader_report_llm.py`）加一个 `sentence_id` 模式用例：monkeypatch `get_settings().report_sentence_binding_mode="sentence_id"`，假模型返回 by-id 结构，断言最终草稿通过；再加一个返回未知 id 的用例，断言走“无法修复”分支。提示词测试 `test_reader_report_prompts.py` 若枚举 `PROMPT_NAMES`，同步更新期望。
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_sentence_units.py apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_sentence_units.py apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
-（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`；全量层由 CI `backend-full` 负责，本地只在任务或用户明确要求时跑。）
+（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`；第 2 级快速层只在满足 README §3 触发条件时每任务一次；全量本地不跑，由 CI `backend-full` 负责。）
 
 ## 7. 验收清单
 
@@ -342,7 +342,7 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 5. config.py 加 report_sentence_binding_mode: Literal["location","sentence_id"] = "location"。在 reader_report_llm.py 的 NARRATIVE_SENTENCE_UNANCHORED 修复分支中，sentence_id 模式下改用新提示词和 NarrativeAnchorRepairById，再用 repair_by_id_to_location 换算成 NarrativeAnchorRepair；未知 id 时记 warning 并当作空修复。之后的 _apply_anchor_repair 等代码一行不改。补 test_reader_report_llm.py 两个用例。提交。
 
 约束：不改 _apply_anchor_repair、_binding_retry_feedback、切句器、门禁、report_reader_contract_mode；不跑付费真实模型测试。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 第 3 步（提交 1）完成后可以先单独开 PR 合入，P1-17 依赖它。
 ```

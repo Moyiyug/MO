@@ -239,15 +239,15 @@ class ReportLedgerRepository:
 2. `test_migrations.py` 追加：在临时文件 SQLite 上 `upgrade head`，`sa.inspect(engine).get_table_names()` 含两张新表；`downgrade 0001_baseline` 后两张表消失；再次 `upgrade head` 成功。若 P1-06 的 `compare_metadata` 测试存在，它必须仍然无差异。
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_report_ledger_repository.py apps/api/mo_api/tests/unit/test_migrations.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
-（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`。全量层由 CI `backend-full` 负责。）
+（Windows 把 `apps/api/.venv/bin/python` 换成 `apps/api/.venv/Scripts/python.exe`。本任务改 `storage/tables.py` 与迁移，属第 2 级触发条件：任务结束时本地跑一次快速层；全量由 CI `backend-full` 负责。）
 
 ## 7. 验收清单
 
@@ -269,6 +269,6 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 第 2 步：新建 apps/api/mo_api/storage/report_ledger_repository.py（ReportLedgerRepository：add_claims、add_links、list_claims、list_links、stance_counts）。新建 tests/unit/test_report_ledger_repository.py 覆盖排序、唯一约束、快照隔离。docs/context/MO_Backend.md 存储章节加一句说明。提交。
 
 约束：不改 ReportSnapshotTable、db.py、流水线、提示词、前端；不对 runtime/ 下真实数据库执行迁移；不跑 live_model 测试。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```

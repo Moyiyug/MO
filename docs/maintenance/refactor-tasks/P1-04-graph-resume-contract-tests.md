@@ -175,7 +175,7 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 
 - [x] 10 个用例全部通过（1 全程 + 6 参数化 + 陷阱 + 重跑 + 自循环）。
 - [x] 反向验证能让测试失败。
-- [x] 无生产代码改动；后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）通过。
+- [x] 无生产代码改动；第 1 级 testmon 通过、推送后 CI `backend-fast`/`backend-full` 通过。
 
 ## 8. 回滚
 
@@ -190,5 +190,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 2. 原理：monkeypatch mo_api.workflows.execute_graph 模块里的 7 个节点函数为桩（记录访问顺序并返回 {}），用 langgraph.checkpoint.memory.InMemorySaver 构建图；用 ainvoke(..., interrupt_after=[节点]) 暂停；用 Command(update=..., goto=snapshot.next) 更新后恢复，断言剩余节点按序执行。
 3. 运行 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_execute_graph_resume_contract.py，应为 10 passed。
 4. 反向验证：临时删除 execute_graph.py 的 EXECUTE_EDGES 中 ("code_understanding", "paper_research")，确认测试失败，然后恢复原文件（git diff 必须为空）。
-5. 不要修改 execute_graph.py、execution_service.py 或任何节点。跑后端快速层测试（README §3）后在 docs/context/MO_Process.md 记录。
+5. 不要修改 execute_graph.py、execution_service.py 或任何节点。按 README §3 跑第 1 级 testmon（第 2 级仅触发时）后在 docs/context/MO_Process.md 记录。
 ```

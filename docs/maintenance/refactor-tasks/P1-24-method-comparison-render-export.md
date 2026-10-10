@@ -183,8 +183,8 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_method_comparison.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_renderer.py apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_renderer.py apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 （若渲染器测试文件名不同，先 `rg -l "ReaderReadyReportRenderer" apps/api/mo_api/tests`。）

@@ -4,13 +4,18 @@
 
 ## 1. 命令与收集范围
 
-仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。按场景选层，不要每步都跑全量：
+仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。**本地尽量少跑**（2026-10-10 负责人决定），按需逐级扩大，快速层/全量交给 CI：
 
-| 场景 | 命令 | 说明 |
-|---|---|---|
-| 每完成一步改动 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto` | testmon 只跑受改动影响的用例 |
-| 提交前 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto` | 快速层 |
-| 全量 | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto` | 含 slow；CI 的 `backend-full` 作业负责，本地只在用户或任务明确要求时跑 |
+| 级别 | 何时 | 命令 | 说明 |
+|---|---|---|---|
+| 0 | 每一步 | `python -m pytest -q -p no:cacheprovider <任务点名的测试文件或 ::用例>` | 少于约 50 个用例时串行（不加 `-n`）；多于时最多 `-n 2` |
+| 1 | 每次提交前 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2` | 仓库根、不带路径；也可串行 |
+| 2 | 仅触发时，每任务最多一次 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2` | `-n` 最多 4；触发条件见下 |
+| 全量 | 本地不跑（负责人要求时除外） | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4` | CI `backend-full` 负责 |
+
+第 2 级触发条件：改了 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py`；第 1 级 testmon 选中 >300 例；任务验收明确要求。推送后 CI（`backend-fast`/`backend-full`/`frontend`）是关卡，失败在同一分支追加修复提交；功能分支需有指向 master 的（草稿）PR 才会触发 CI。
+
+磁盘与耗时的主因：`tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表（xdist 每个 worker 重复）。优化提议见 [P1-25](../maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)（未实施）。
 
 ### 1.1 分层标记
 

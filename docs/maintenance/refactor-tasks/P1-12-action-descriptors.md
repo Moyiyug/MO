@@ -202,7 +202,7 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && npm run build
 ```
 
-再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
+再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责。
 
 ## 7. 验收清单
 
@@ -210,7 +210,7 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 - [ ] `requires` 与服务端校验一致（测试覆盖所有分支）。
 - [ ] 令牌可校验、篡改/过期被拒。
 - [ ] 前端预算来自描述符；确认仍需用户勾选。
-- [ ] 全量回归与前端 4 项通过。
+- [ ] 推送后 CI 四个作业通过。
 
 ## 8. 回滚
 
@@ -232,5 +232,5 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 前端：
 7. types/reportV3.ts 增加 ActionDescriptor；api/reportV3.ts 预算优先用 descriptor.suggested_budget，回退常量 FALLBACK_RECOVERY_BUDGET；确认框按 descriptor.requires 是否含 charge_ack 显示，文案用 charge_ack_message。确认值仍只能来自用户勾选，P0-01 的测试必须仍通过。
 
-不要改旧接口的请求、响应和校验；不要记录或返回密钥。运行新测试、前端 4 项检查和后端快速层测试（README §3）。
+不要改旧接口的请求、响应和校验；不要记录或返回密钥。运行新测试、与改动相关的前端脚本（四项由 CI `frontend` 负责）和 README §3 第 1 级 testmon（第 2 级仅触发时）。
 ```

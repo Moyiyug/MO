@@ -362,13 +362,13 @@ class GapItem(BaseModel):
 ## 6. 测试
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_evidence_gate.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_report_final_support.py apps/api/mo_api/tests/unit/test_report_final_feedback.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_report_final_support.py apps/api/mo_api/tests/unit/test_report_final_feedback.py
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 # 提交 3 前端（apps/web；Windows 用 npm.cmd）
 npm run test:contracts && npm run test:unit && npm run lint && npm run build
 ```
@@ -405,6 +405,6 @@ npm run test:contracts && npm run test:unit && npm run lint && npm run build
 第 2、3 步：D6 已确认，可以实施；这两步默认 report_evidence_gate_mode 保持 shadow。第 2 步：config 模式为 legacy|shadow|enforce，加 report_gap_publication_enabled=True、report_gap_ratio_default=0.35、report_gap_ratio_by_template；门禁按 gap_ratio_for(task.template) 取上限；抽出 _compute_ledger；把 _judge_claim_stance 调用移到最终门禁前；按文档替换门禁代码；_append_snapshot 使用 _ledger_decision；按 §4 第 5 点加 5 个流水线测试。提交。第 3 步：GapItem/GapSummary.gaps 与前端缺口清单。提交。第 4 步（D9 已确认，可直接做）：按 §4“提交 4”把默认改为 enforce，旧门禁测试加 legacy 夹具（不得删改断言），核对修复阶段浪费只记录不改。提交。
 
 约束：第 2、3 步默认 shadow，第 4 步才改为 enforce；真实性阻断码在 enforce 下也必须阻断；不改质量门禁规则、审批、付费确认；不跑 live_model。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```

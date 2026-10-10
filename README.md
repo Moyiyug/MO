@@ -137,16 +137,23 @@ apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --host 127.0.0.1 --
 
 ## 5. 开发与验证
 
-后端测试分三层（仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`）：
+后端测试**本地尽量少跑**（2026-10-10 负责人决定）：本地只跑快且必要的，范围按需逐级扩大；快速层与全量由 CI 负责。仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`。
 
 ```powershell
-# 1) 每一步改动后：testmon 只跑受改动影响的用例（首次运行会全量建库 .testmondata，已 gitignore）
-apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 2) 提交前：快速层（不含 slow 和 live_model）
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
-# 3) 全量（含 slow，不含 live_model）：只在 CI 里跑，或用户/任务明确要求时才在本地跑
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
+# 第 0 级（每一步）：只跑任务点名的测试文件/用例；少于约 50 个用例时串行（不加 -n），避免拉起进程和反复建库
+apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
+# 第 1 级（每次提交前）：testmon 选出受影响用例；从仓库根运行、不带路径；最多 -n 2（或串行）
+apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 2 级（只在触发条件满足时，每个任务最多一次）：快速层，限制 worker
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
+# 全量（含 slow）：本地不跑，除非负责人明确要求；由 CI backend-full 负责
 ```
+
+第 2 级触发条件（满足任一）：改了共享基础设施（`tests/conftest.py`、`pytest.ini`、`models/` 中的持久化模型或 `storage/tables.py`、数据库/迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py` 设置）；第 1 级 testmon 选中超过 300 个用例；任务验收清单明确要求。`-n` 最多 4。
+
+推送后由 CI（`backend-fast`、`backend-full`、`frontend`）把关：每个任务完成即推送；CI 失败就在同一分支追加修复提交（不改历史）。注意 `ci.yml` 只在 push 到 master 和 pull_request 时运行，功能分支需要一个指向 master 的（草稿）PR，CI 才会对每次推送运行。
+
+本地慢、磁盘写入多的主要原因：`tests/conftest.py:46-56` 的 `engine` fixture 是函数级的，**每个用例都在 `tmp_path` 新建 SQLite 文件并 `SQLModel.metadata.create_all` 建全部表**；xdist 每个 worker 还各自重复一遍。优化方案（会话级模板库 + 每用例复制文件）见 [P1-25 提议](docs/maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)，尚未实施。
 
 `unit`/`integration` 按目录、`slow` 按 `apps/api/mo_api/tests/slow_tests.txt` 由 conftest 自动标记，不要在测试文件里手写这些标记。新增用例单个 call 超过 1 秒时把节点 id 加进该清单。`live_model` 永远不在上述命令里，需单独授权。
 
@@ -158,6 +165,8 @@ npm.cmd run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism
 npm.cmd run lint
 npm.cmd run build
 ```
+
+前端本地也只跑与改动相关的那一个脚本：改 `src/types/` 或 API 契约跑 `test:contracts`；改组件/逻辑跑 `test:unit -- <相关测试文件>`；只改样式或文案跑 `lint`；改路由、构建配置或类型导出跑 `build`。四项全跑交给 CI `frontend` 作业。
 
 `.github/workflows/ci.yml` 在 push 到 master 与 pull_request 时于 Linux 运行四个作业：`hygiene`、`backend-fast`（快速层）、`backend-full`（含 slow 的全量，xdist 并行）、`frontend`（contracts、unit、lint、build）。都不跑 `live_model`，不使用 secrets。
 

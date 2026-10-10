@@ -140,7 +140,7 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 cd apps/web && npm run test:unit -- src/features/tasks/TaskCreateView.test.tsx src/api/meta.test.ts && npm run lint && npm run build
 ```
 
-再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）与前端 4 项检查。
+再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责与改动相关的前端脚本（四项全跑由 CI `frontend` 负责）。
 
 ## 7. 验收清单
 
@@ -171,5 +171,5 @@ cd apps/web && npm run test:unit -- src/features/tasks/TaskCreateView.test.tsx s
 7. TaskCreateView.test.tsx 增加 vi.mock('@/api/meta')，默认返回 { data: undefined }；新增一个用例验证接口返回 allow_web_search=true 时复选框为勾选。新增 src/api/meta.test.ts。
 
 8. 更新 .env.example 权限段说明、MO_Backend.md API 列表，在 MO_Process.md 记录。
-9. 运行 test_meta_defaults.py、test_settings_consumption.py、test_tasks_api.py，前端 test:unit、lint、build，再跑全量回归。不要修改审批逻辑与复制任务的权限收紧逻辑。
+9. 运行 test_meta_defaults.py、test_settings_consumption.py、test_tasks_api.py，与改动相关的前端脚本（test:unit 相关文件 + build，因为改了类型），再按 README §3 跑第 1 级 testmon；本任务改 `config.py`，属第 2 级触发条件，任务结束跑一次快速层（-n 2）；全量与前端四项由 CI 负责。不要修改审批逻辑与复制任务的权限收紧逻辑。
 ```
