@@ -254,11 +254,11 @@ DATABASE_URL=sqlite:////tmp/mo-copy.db apps/api/.venv/bin/python -m mo_api.stora
 
 ## 7. 验收清单
 
-- [ ] 依赖以 `==` 锁定，`constraints.txt` 同步。
-- [ ] 新库经迁移建表，与模型无差异。
-- [ ] 旧库启动后被 stamp，数据不丢。
-- [ ] `DB_AUTO_UPGRADE=false` 且落后时拒绝启动并给出命令。
-- [ ] 真实库副本演练成功，结果记录在 `MO_Process.md`。
+- [x] 依赖以 `==` 锁定，`constraints.txt` 同步。
+- [x] 新库经迁移建表，与模型无差异。
+- [x] 旧库启动后被 stamp，数据不丢。
+- [x] `DB_AUTO_UPGRADE=false` 且落后时拒绝启动并给出命令。
+- [x] 真实库副本演练成功，结果记录在 `MO_Process.md`。
 - [ ] 负责人评审通过。
 
 ## 8. 回滚

@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-10-11 P1-06 Alembic 基线与版本检查
+
+- 前置 P0-09：`refactor/p1` 上已有 Linux CI，P1-21 的 run `38073514334` 四个作业都是 success，之后才改迁移。没有改表结构，没有删 8 个 `upgrade_sqlite_*`，没有改测试夹具 `engine`。没有对 `runtime/mo.db` 执行 SQL。
+- 提交 1 `a64b741`：`alembic==1.20.0`、`Mako==1.4.3`。`uv pip install -r -c` 两次都解析出 255 个包，没有版本冲突。完整重装在下载 `numpy` 时超时；离线重试缺 Windows wheel 缓存。本地虚拟环境仍是原来的包加上这两个新包（`alembic` 1.20.0 可导入）。CI 会在 Linux 上按锁全新安装。
+- 提交 2 `30258d5`：程序化 Alembic。对空的临时库自动生成基线，`revision` 是 `0001_baseline`，`down_revision` 是 None。33 张 `create_table` 与三个表模块的 `__tablename__` 一致。空库升级后 `compare_metadata`（`compare_type=True`）差异为 0。没有手改表定义。
+- 提交 3 `1faf19e`：`db_auto_upgrade` 默认 true。旧库走原来的 `create_all` 加 8 个就地升级，再 stamp；空库走迁移；有版本表且落后时，按开关升级或抛出含 `migrate upgrade` 的 `RuntimeError`。
+- 提交 4 `272ba80`：README、`.env.example`、`MO_Backend.md`、`MO_Tech.md` 写了新库、旧库 stamp、`DB_AUTO_UPGRADE=false` 和“改表走新迁移”。
+- 副本演练：只复制 `runtime/mo.db`（没有 WAL/SHM）到任务临时目录。`stamp-baseline` 打印 `stamped baseline`，`current` 打印 `current=0001_baseline head=0001_baseline`。副本里的表与模型一致，多出来的只有 `alembic_version`。原库的修改时间仍是 2026-09-25 22:24:45，大小仍是 9728000。
+- 与任务文件的偏离：生成文件名是 `0001_baseline_baseline.py`，改名为任务要求的 `0001_baseline.py`，正文未改。`migrate.main` 在函数内导入 `get_engine`，这样测试替换 `mo_api.storage.db.get_engine` 时不会打开真实库。演练目录用任务临时目录，不用 `/tmp`。§7 第 6 条“负责人评审通过”未勾。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 的 testmon 退出 0：2168 passed，1 warning，1280.92s。提交 2 的 testmon 为 no tests ran，14.82s，退出 0。提交 3 第 0 级退出 0：4 passed。testmon 退出 0：126 passed，126.06s。提交 4 的 testmon 为 no tests ran，15.22s，退出 0。第 2 级只跑了这一次（改了 `config.py` 和迁移），退出 0：2131 passed，2 warnings（既有 `langchain-community` DeprecationWarning），665.09s。没有 live_model，没有付费调用，没有跑本地全量。
+
 ## 2026-10-11 P1-21 方法比较表模型与服务器预填
 
 - 前置：无。只新增 `models/method_comparison.py`、`services/method_comparison_prefill.py`、`tests/unit/test_method_comparison.py`。没有接入流水线、渲染器或前端，没有改 `models/comparison.py`、`comparison_service.py`、`artifact_builders.py`、`report_v3_renderer.py`。分档常量仍是 0.7/0.4 与 90/365 天。没有调用模型。
