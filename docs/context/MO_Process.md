@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-11 P1-14 烟测授权文件与 CLI
+
+- 前置 P1-12 已在 `refactor/p1`。烟测测试从 `scripts/` 迁入 `apps/api/mo_api/tests/unit/`，加载路径改为 `parents[5]`。新增 `services/smoke_authorization.py`：HMAC-SHA256 签名，错误码 `AUTH_SCHEMA_INVALID` / `AUTH_SIGNATURE_INVALID` / `AUTH_EXPIRED` / `AUTH_NONCE_REUSED` / `AUTH_KEY_MISSING`。密钥只读环境变量 `MO_SMOKE_AUTH_KEY`，测试用 `unit-test-smoke-key`，不打印、不入库。
+- `authorize` 逐项要求输入 `yes`，否则退出 2 且不写文件。全部确认后签名写入 `<root>/authorizations/<nonce>.json`，只打印路径和过期时间。`run --authorization` 校验失败打印错误码并退出 2，此时不创建 HTTP 客户端。通过后先把 nonce 写入 `<root>/used-nonces.txt`，再用 `httpx.AsyncClient` 调用原来的 `run_smoke_driver`。`run_smoke_driver` 和 `SmokeSession` 的逻辑没改。
+- 与任务文件的偏离：`--authorize-live` 的新提示仍保留旧断言所需的 `no model request was sent`，并写明使用 `authorize` 子命令。任务只要求逐项确认，没有给预算数字；交互默认是创建/执行允许、恢复类别 `report_recovery`、逻辑 2、传输 2、时间 30 分钟、有效期 60 分钟、费用说明「真实运行需要另行批准」，`confirm`/`export` 保持模型默认 false。驱动入口没有 task id 参数，所以 `task_scope` 不是 `new` 时退出 2，并且不消费 nonce。已用 nonce 的路径任务文件没有指定，放在 `<root>/used-nonces.txt`。文档原句在 `MO_Backend.md` 第 372 行，不在第 370 行。CLI 测试不能用固定的 `_NOW`（2026-10-10），因为命令用 `datetime.now()`，该时刻已经过期；拒绝和成功用例改用当前时间窗口。四类拒绝另在 CLI 上用 respx 断言零请求。提交 3 和提交 4 的第一次 testmon 都是 xdist 两个 worker 收集顺序不一致（同一批用例），没有进入断言；各重跑一次通过。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 `dafd2f8`：第 0 级退出 0，22 passed；testmon 退出 0，22 passed，31.43s。提交 2 `9d49dd3`：第 0 级退出 0，5 passed；testmon 退出 0，5 passed，23.73s。提交 3 `9ac7684`：第 0 级退出 0，30 passed；testmon 第二次退出 0，40 passed，46.19s。提交 4 `2a95756`：第 0 级第一次 2 failed，原因是授权文件相对当前时钟已过期；改成当前时间窗口后退出 0，37 passed，39.11s。testmon 第二次退出 0，47 passed，48.10s。四次 testmon 都少于 300，也没有改共享基础设施清单里的文件，所以没有跑第 2 级。没有 live_model，没有对真实后端运行 `run`，没有付费调用，没有跑本地全量。本记录提交的 testmon 为 no tests ran，14.29s，退出 0。
+
 ## 2026-10-10 P1-13 decisions 与 problem+json
 
 - 前置 P1-12 已在 `refactor/p1`。新增 `POST /api/tasks/{task_id}/decisions`：用 `decision_token.verify` 取出中断、计划版本和指纹，转调 `ReportRecoveryService.decide`。`ReportRecoveryService` 的业务规则和旧接口的请求、响应、状态码都没改。旧接口只加了 `deprecated=True`。`RequestValidationError` 仍返回原来的 `validation_error`。
