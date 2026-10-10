@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-11 P1-15 网页研究子进程
+
+- 前置 P0-10、P1-02 已在 `refactor/p1`。`research()` 里交换环境之后的主体抽成模块级 `_conduct_research`，环境字典抽成 `_env_updates`。默认仍是加锁、`_swap_env`、调用、`_restore_env`。`_swap_env`、`_restore_env`、`_env_swap_lock`、`_embedding_env_updates` 和 `repo_ingest/worker_client.py` 没改。
+- 新开关 `web_research_isolated_worker` 默认 false，超时默认 900 秒。打开后用显式环境字典起子进程，父进程不写 `os.environ`，也不拿全局锁。密钥不进日志；子进程异常经 `_sanitize_error`。没有调用真实 gpt-researcher 或网络。真实联网验证仍需另行授权。
+- 核对：现有适配器测试把假的 `gpt_researcher.GPTResearcher` 放进 `sys.modules`，研究主体里的 `from gpt_researcher import GPTResearcher` 仍能拿到它。P0-10 的 `ALLOW_PRIVATE_URLS` 和 P1-02 的 `RETRIEVER` 留在 `_env_updates`，原来的 retriever 日志也留在那里。`PaperResearchError` 在 `base.py`。`_kill_posix_group(proc)` 与任务草图一致；Windows 仍按草图 `proc.kill()`，没有进程组。
+- 与任务文件的偏离：普通测试的 autouse 夹具会把 `GPTResearcherAdapter.research` 换成演示实现，只有 `test_gpt_researcher_adapter` 豁免。开关测试在 `test_research_worker.py`，所以测试开始时把导入时保存的原方法设回去，没有改 `conftest.py`。验收里的取消和“不再拿锁”没有单独的编号用例，补了取消后进程已退出，以及开关打开时 `_env_swap_lock` 被调用即失败。任务文件写本任务不跑快速层；目标规则把 `config.py` 算作共享基础设施，所以跑了一次。LiteLLM 在导入时访问远程价格表失败并回退本地备份，不是 `live_model`，也不是本任务发起的付费调用。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 `e8441df`：第 0 级退出 0，26 passed，33.97s；testmon 退出 0，72 passed，89.41s。提交 2 `f30da41`：第 0 级退出 0，33 passed，40.78s；testmon 退出 0，7 passed，24.63s。提交 3 `1fc2b65`：第 0 级第一次因开关测试打到演示夹具失败；改回原方法后退出 0，35 passed，49.82s。testmon 先是 106 passed，97.95s；补上取消和锁断言后再跑退出 0，9 passed，36.02s。第 2 级退出 0：2119 passed，1 warning（既有 `langchain-community` DeprecationWarning），1072.26s。没有 live_model，没有付费调用，没有跑本地全量。本记录提交的 testmon 为 no tests ran，22.23s，退出 0。
+
 ## 2026-10-11 P1-14 烟测授权文件与 CLI
 
 - 前置 P1-12 已在 `refactor/p1`。烟测测试从 `scripts/` 迁入 `apps/api/mo_api/tests/unit/`，加载路径改为 `parents[5]`。新增 `services/smoke_authorization.py`：HMAC-SHA256 签名，错误码 `AUTH_SCHEMA_INVALID` / `AUTH_SIGNATURE_INVALID` / `AUTH_EXPIRED` / `AUTH_NONCE_REUSED` / `AUTH_KEY_MISSING`。密钥只读环境变量 `MO_SMOKE_AUTH_KEY`，测试用 `unit-test-smoke-key`，不打印、不入库。
