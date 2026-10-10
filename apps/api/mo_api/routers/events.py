@@ -13,7 +13,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlmodel import Session
 from sse_starlette.sse import EventSourceResponse
 
-from ..models.api_errors import REPORT_ERROR_RESPONSES
+from ..models.api_errors import responses_using_http_exception
 from ..models.events import (
     ExecuteResponse,
     StepApproveRequest,
@@ -112,7 +112,7 @@ async def stream_events(
 @router.post(
     "/{task_id}/execute",
     response_model=ExecuteResponse,
-    responses=REPORT_ERROR_RESPONSES,
+    responses=responses_using_http_exception(404, 409),
 )
 async def execute_task(
     task_id: str,
@@ -164,7 +164,7 @@ async def execute_task(
 @router.post(
     "/{task_id}/steps/{step_id}/approve",
     response_model=StepApproveResponse,
-    responses=REPORT_ERROR_RESPONSES,
+    responses=responses_using_http_exception(404, 409),
 )
 async def approve_step(
     task_id: str,

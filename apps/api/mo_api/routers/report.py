@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from sqlmodel import Session
 
-from ..models.api_errors import REPORT_ERROR_RESPONSES
+from ..models.api_errors import (
+    REPORT_ERROR_RESPONSES,
+    HttpExceptionError,
+    responses_using_http_exception,
+)
 from ..models.enums import TaskStatus
 from ..models.report import Report
 from ..models.report_evidence_index import ReportEvidenceIndexResponse
@@ -137,7 +141,12 @@ def get_report_quality(
 @router.get(
     "/{task_id}/report/progress",
     response_model=ReportGenerationProgress,
-    responses={404: REPORT_ERROR_RESPONSES[404]},
+    responses={
+        404: {
+            "model": HttpExceptionError,
+            "description": "任务或资源不存在",
+        }
+    },
 )
 def get_report_progress(
     task_id: str,
@@ -172,7 +181,7 @@ async def get_report(
 @router.post(
     "/{task_id}/generate-report",
     response_model=Report,
-    responses=REPORT_ERROR_RESPONSES,
+    responses=responses_using_http_exception(404, 409),
 )
 async def generate_report(
     task_id: str,
@@ -190,7 +199,7 @@ async def generate_report(
         ) from exc
 
 
-@router.post("/{task_id}/export", responses=REPORT_ERROR_RESPONSES)
+@router.post("/{task_id}/export", responses=responses_using_http_exception(404))
 async def export_report(
     task_id: str,
     service: ReportService = Depends(get_report_service),
@@ -217,7 +226,7 @@ async def export_report(
 @router.post(
     "/{task_id}/regenerate-report",
     response_model=Report,
-    responses=REPORT_ERROR_RESPONSES,
+    responses=responses_using_http_exception(404, 409),
 )
 async def regenerate_report(
     task_id: str,
@@ -237,7 +246,13 @@ async def regenerate_report(
 @router.post(
     "/{task_id}/report/recovery",
     response_model=ReportRecoveryDecision,
-    responses=REPORT_ERROR_RESPONSES,
+    responses={
+        **responses_using_http_exception(404, 409),
+        422: {
+            "model": HttpExceptionError,
+            "description": "恢复预算或确认条件不足时 detail 为字符串",
+        },
+    },
 )
 def decide_report_recovery(
     task_id: str,
@@ -297,7 +312,10 @@ async def regenerate_report_section(
     )
 
 
-@router.post("/{task_id}/confirm-report", responses=REPORT_ERROR_RESPONSES)
+@router.post(
+    "/{task_id}/confirm-report",
+    responses=responses_using_http_exception(404),
+)
 def confirm_report(
     task_id: str,
     payload: ConfirmReportRequest | None = None,

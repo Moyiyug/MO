@@ -888,3 +888,9 @@ apps/web/src/
 - 新增 `apps/api/mo_api/tests/unit/test_gitingest_ls_remote.py`。用 monkeypatch 替换 `subprocess.run`，不启动 git。返回码 0 为 True；stderr 含 `not found` 或 `Repository not found` 为 False；`TimeoutExpired`、`OSError`、其他 stderr 为 None。调用参数的超时是 15 秒，命令是 `git ls-remote --heads --` 加公开 URL，不含 token。函数现有行为与这些期望一致，没有改 `gitingest_adapter.py`。离线夹具会把模块上的 `_ls_remote_exists` 换成恒为 None 的替身，测试使用导入时拿到的原函数。
 - 测试：新文件 6 passed。全量 `pytest -m "not live_model"` 为 2066 passed、3 deselected、0 failed（1662.57s）。未调用真实 git 或外部服务。
 - 偏离：无。全量结束时日志里有一条既有的未取回任务异常 `ExecutionConflictError: task recovery-task has no durable execution checkpoint`，pytest 退出码是 0，没有把它当成失败。
+
+## 2026-10-10 P0-02 HTTPException 响应声明
+
+- 只改 OpenAPI 声明，没有改运行时返回。`api_errors.py` 新增 `HttpExceptionError`，只有 `detail: str | dict`。直接 `raise HTTPException` 的状态码改用这个模型：报告进度、生成、导出、重生成的 404；生成和重生成的 409；恢复接口的 404、409、422；确认报告的 404；execute、步骤批准、批准计划和 replan 的 404 与 409。422 的请求体校验，以及再生计划、章节重生成这些 `ReportV3Error` 路由，仍声明 `ApiError`。
+- 测试：`test_openapi_error_responses.py` 4 passed。不存在的任务调用 confirm-report 返回 404，响应体有 `detail` 字符串且没有 `error`。全量 `pytest -m "not live_model"` 为 2068 passed、3 deselected、0 failed（1779.83s）。前端 `npm run test:contracts` 为 55 passed。未调用真实外部服务。
+- 偏离：confirm-report 的 409 仍声明 `ApiError`。路由里的 `ValueError` 会转成 HTTPException，但 `confirm_report` 的状态冲突实际抛 `ReportV3Error`，响应是 `error` 加 `detail`。同一路由的快照不存在仍是 `ReportV3Error` 404，声明按用户点名的“任务不存在”路径写成 `HttpExceptionError`。生成和重生成的 409 同时还有 `ReportV3Error` 信封。恢复接口的非法请求体仍由校验处理器返回 `error=validation_error`。再生计划三条路由的任务不存在是 HTTPException，但业务 404 是 `ReportV3Error`，所以整条声明保持 `ApiError`。共享 422 说明不再把恢复预算错误写成 `error=RECOVERY_BUDGET_REQUIRED`。
