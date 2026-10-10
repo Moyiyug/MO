@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-10 P1-03 接线 DEFAULT_ALLOW_* 与 GET /api/meta/defaults
+
+- 前置 P1-01 已在 `refactor/p1`。请求体未带 `permissions` 时，`TaskCreateRequest` 用 `default_task_permissions()` 读取四个 `DEFAULT_ALLOW_*`。请求体带了 `permissions` 时仍只解析请求，不与配置合并。`GET /api/meta/defaults` 返回同一组默认，并出现在 OpenAPI。未改 `TaskService.create_task`、复制任务的权限收紧、审批和执行期权限检查。`DEFAULT_PERMISSIONS` 仍是前端失败回退。
+- 当前默认值与原来的 `TaskPermissions` / `DEFAULT_PERMISSIONS` 一致（联网、冒烟、安装依赖为关，克隆为开），所以未改配置时创建行为不变。本机环境把联网默认设成了开，针对性测试因此清掉进程里的四个 `DEFAULT_ALLOW_*` 并用 `Settings(_env_file=None)` 走字段默认，没有打印环境或 `.env`。另一条用例用 `SimpleNamespace` 把 `default_allow_web_search` 打成 True，确认省略权限的创建结果为 True、显式 `permissions` 仍为 False。
+- 前端 `TaskCreateView` 用派生状态：`permissionsOverride` 初始 null，初值是接口数据，否则 `DEFAULT_PERMISSIONS`。没有在 `useEffect` 里 `setState`。测试默认 mock `useMetaDefaults` 为 `{ data: undefined }`，并在 `beforeEach` 复位，避免新用例污染原有“回退常量”断言。
+- 豁免表删除四个 `default_allow_*`。`AGENTS.md`、`MO_Tech.md` 仍写这些字段未接线，不在本任务 §3，未改。
+- 提交 1 针对性测试退出 0：19 passed。testmon 退出 0：116 passed，79.29s。快速层退出 0：2036 passed，440.41s。
+- 提交 2 前端：`test:contracts` 55 pass；`test:unit` 76 files / 507 passed，346.11s；`lint` 退出 0；`build` 退出 0（vite built in 4.21s）。该提交无 Python 改动，testmon 为 no tests ran，24.71s，退出 0。快速层退出 0：2036 passed，416.39s。
+- 提交 3 只改说明。针对性测试退出 0：19 passed。testmon no tests ran，23.59s，退出 0。快速层退出 0：2036 passed，451.36s。解释器为 `apps/api/.venv/Scripts/python.exe`。没有 live_model，没有付费调用。
+
 ## 2026-10-10 P1-02 接线 WEB_SEARCH_RETRIEVER
 
 - 前置 P1-01 已在 `refactor/p1`。`web_search_retriever` 增加 `field_validator`：去空白、转小写、逗号拆分，不在白名单则 `ValueError`。白名单按任务 §4 照抄（含 `brave`）。核对：本机 venv 的 gpt-researcher 是 0.15.1，`get_retriever` 没有 `brave`；`constraints.txt` 锁定 0.16.1，任务写明白名单以 0.16.1 为准，因此没有改名单，也没有升级已安装的包。空值不写 `RETRIEVER`。

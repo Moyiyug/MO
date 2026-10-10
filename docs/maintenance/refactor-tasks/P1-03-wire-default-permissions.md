@@ -144,11 +144,11 @@ cd apps/web && npm run test:unit -- src/features/tasks/TaskCreateView.test.tsx s
 
 ## 7. 验收清单
 
-- [ ] 未带 `permissions` 的创建请求使用配置默认值；带 `permissions` 时不变。
-- [ ] `GET /api/meta/defaults` 可用并出现在 OpenAPI 中。
-- [ ] 前端初值来自接口，失败回退常量；lint 无 `set-state-in-effect` 告警。
-- [ ] P1-01 豁免表删除 4 项后通过。
-- [ ] 文档与 `MO_Process.md` 已更新。
+- [x] 未带 `permissions` 的创建请求使用配置默认值；带 `permissions` 时不变。
+- [x] `GET /api/meta/defaults` 可用并出现在 OpenAPI 中。
+- [x] 前端初值来自接口，失败回退常量；lint 无 `set-state-in-effect` 告警。
+- [x] P1-01 豁免表删除 4 项后通过。
+- [x] 文档与 `MO_Process.md` 已更新。
 
 ## 8. 回滚
 
