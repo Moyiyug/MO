@@ -5,6 +5,10 @@
 
 ---
 
+## 2026-10-10 P1-12 CI
+
+- PR #6 run `38063105600`，提交 `ca0cbb8`：hygiene 6 秒、frontend 2 分 34 秒、backend-fast 10 分 9 秒、backend-full 11 分 58 秒，四个作业都是 success。§7 第 5 条已勾。没有改代码。本记录提交的 testmon 为 no tests ran，12.85s，退出 0。
+
 ## 2026-10-10 P1-12 动作描述符与 decision_token
 
 - 前置 P0-01、P0-05 已在 `refactor/p1`。只新增只读字段和令牌签发。旧 `POST /report/recovery` 的请求、响应、校验，以及 `recovery_allowed_actions` 的判定都没改。令牌不写入旧接口请求体，校验留给 P1-13。
