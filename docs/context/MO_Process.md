@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-11 P1-21 方法比较表模型与服务器预填
+
+- 前置：无。只新增 `models/method_comparison.py`、`services/method_comparison_prefill.py`、`tests/unit/test_method_comparison.py`。没有接入流水线、渲染器或前端，没有改 `models/comparison.py`、`comparison_service.py`、`artifact_builders.py`、`report_v3_renderer.py`。分档常量仍是 0.7/0.4 与 90/365 天。没有调用模型。
+- 提交 1a `b89bc0c` 照抄表、行、格和约束。提交 1b `09084cc` 照抄可比性、分档和 claim key。提交 2 `05961db` 照抄服务器预填。`RepoCard`、`ReproducibilityScore`、`RepoCandidate` 的字段与任务里的构造参数一致。相对 `a7e723a` 的 diff 只有这 3 个新文件。
+- 与任务文件的偏离：§4 提交 1 列出 6 个测试函数（可比性 4 个、模型约束、分档/键）。§7 写成「7 个用例」。第 7 个是提交 2 的预填用例，没有另造一条。§6 第二行是本地快速层；§7 把 `backend-fast` 交给 CI。新模块不在共享基础设施清单里，testmon 最多 7 例，所以没有跑本地第 2 级。§7 第 2 条已勾；文件范围已用 diff 核对，`backend-fast` 以本次推送后的 CI 为准，通过后才开始 P1-06。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1a 的 testmon 退出 0：1 passed，19.28s。提交 1b 第 0 级退出 0（6 个用例）；testmon 退出 0：6 passed，24.28s。提交 2 第 0 级退出 0（7 个用例）。第一次 testmon 是 xdist 两个 worker 收集顺序不一致，没有进入断言；第二次退出 0：7 passed，23.51s。没有 live_model，没有付费调用，没有跑本地全量。本记录提交的 testmon 为 no tests ran，18.04s，退出 0。
+
 ## 2026-10-11 P1-15 网页研究子进程
 
 - 前置 P0-10、P1-02 已在 `refactor/p1`。`research()` 里交换环境之后的主体抽成模块级 `_conduct_research`，环境字典抽成 `_env_updates`。默认仍是加锁、`_swap_env`、调用、`_restore_env`。`_swap_env`、`_restore_env`、`_env_swap_lock`、`_embedding_env_updates` 和 `repo_ingest/worker_client.py` 没改。

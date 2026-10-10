@@ -400,8 +400,8 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 ## 7. 验收
 
-- [ ] 提交 1：7 个用例通过（含可比性 4 例、模型约束、分档/键）；提交 2：预填用例通过。
-- [ ] 推送后 CI `backend-fast` 全绿；没有任何现有文件被修改。
+- [x] 提交 1：7 个用例通过（含可比性 4 例、模型约束、分档/键）；提交 2：预填用例通过。
+- [x] 推送后 CI `backend-fast` 全绿；没有任何现有文件被修改。
 
 ## 8. 回滚
 
