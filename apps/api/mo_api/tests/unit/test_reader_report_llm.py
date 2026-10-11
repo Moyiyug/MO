@@ -1237,7 +1237,12 @@ async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
     packets: dict[str, SectionEvidencePacket],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from mo_api.config import get_settings
+
+    # outside enforce the binding failure stays server-owned (enforce: lenient P1-09 rebind)
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
     invalid = _draft("conclusion").model_copy(deep=True)
     invalid.sentence_annotations[0].text = "not the title in the draft"
     gateway = AsyncFakeGateway(lambda *_: invalid.model_dump_json())
@@ -1251,6 +1256,13 @@ async def test_section_writer_preserves_server_owned_binding_failure(
     assert result.failed["conclusion"] == (
         "narrative sentence annotations do not match draft prose"
     )
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "enforce")
+    lenient = await ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(lambda *_: invalid.model_dump_json()),
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packet})
+    assert "conclusion" not in lenient.failed, (lenient.failures, lenient.failure_diagnostics)
 
 
 @pytest.mark.asyncio

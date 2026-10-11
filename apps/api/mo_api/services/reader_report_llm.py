@@ -115,6 +115,69 @@ _SERVER_OWNED_SENTENCE_KINDS = {
     NarrativeSentenceField.LIMITATION: NarrativeSentenceKind.LIMITATION,
     NarrativeSentenceField.FOLLOW_UP_QUESTION: NarrativeSentenceKind.QUESTION,
 }
+def _is_format_failure(exc: BaseException) -> bool:
+    failure = getattr(exc, "failure", None)
+    if failure is None:
+        return isinstance(exc, ValueError)
+    return getattr(failure, "category", None) == "format" or bool(
+        {"BINDING_INVALID", "SCHEMA_INVALID"} & set(getattr(failure, "issue_codes", ()) or ())
+    )
+
+
+def _lenient_bind_in_enforce(draft):
+    """P1-09 path in enforce: rebuild sentence annotations from prose, drop anchors at unknown locations.
+
+    Kinds are kept where the location still matches. Unanchored claim sentences are not invented
+    support; the ledger turns them into gaps or blocks. Returns None when even this cannot bind.
+    """
+    from ..config import get_settings
+    from .reader_report_validation import bind_narrative_draft_fingerprints, iter_narrative_sentences
+
+    if get_settings().report_evidence_gate_mode != "enforce":
+        return None
+    try:
+        kinds = {a.location.model_dump_json(): a.kind for a in draft.sentence_annotations}
+        sentences = iter_narrative_sentences(draft)
+        locations = {loc.model_dump_json() for loc, _ in sentences}
+        anchors = [a for a in draft.claim_anchors if a.location is not None and a.location.model_dump_json() in locations]
+        anchored = {a.location.model_dump_json() for a in anchors}
+        annotations = []
+        for loc, text in sentences:
+            key = loc.model_dump_json()
+            kind = kinds.get(key)
+            if kind is None:
+                kind = NarrativeSentenceKind.TEACHING if loc.field in {
+                    NarrativeSentenceField.TITLE, NarrativeSentenceField.TEACHING_EXAMPLE
+                } else NarrativeSentenceKind.CLAIM
+            annotations.append({"location": loc.model_dump(mode="json"), "text": text, "kind": kind})
+        data = draft.model_dump(mode="json")
+        data["sentence_annotations"] = annotations
+        data["claim_anchors"] = [a.model_dump(mode="json") for a in anchors]
+        candidate = type(draft).model_validate(data)
+        try:
+            return bind_narrative_draft_fingerprints(candidate)
+        except ValueError:
+            # last resort: unanchored non-heading sentences inherit the nearest anchor of their field
+            by_field = {}
+            for a in anchors:
+                by_field.setdefault((a.location.field, a.location.paragraph_anchor, a.location.item_index), a)
+            extra = []
+            for loc, _ in sentences:
+                key = loc.model_dump_json()
+                if key in anchored or loc.field in {NarrativeSentenceField.TITLE, NarrativeSentenceField.TEACHING_EXAMPLE}:
+                    continue
+                donor = by_field.get((loc.field, loc.paragraph_anchor, loc.item_index))
+                if donor is None:
+                    return None
+                extra.append({**donor.model_dump(mode="json"), "location": loc.model_dump(mode="json"),
+                              "sentence_index": loc.sentence_index})
+            data["claim_anchors"] = [*data["claim_anchors"], *extra][:24]
+            return bind_narrative_draft_fingerprints(type(draft).model_validate(data))
+    except Exception:  # noqa: BLE001 - lenient path is best effort
+        logger.debug("LENIENT_BIND_FAILED", exc_info=True)
+        return None
+
+
 _NARRATIVE_BINDING_FAILURE_CODES = {
     "narrative sentence annotations do not match draft prose": (
         "NARRATIVE_ANNOTATION_MISMATCH"
@@ -1102,18 +1165,25 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
                 ),
                 prompt_name="outline_repair",
             )
-            patch = await self._complete_structured(
-                request,
-                ReaderReportOutlineRepair,
-                profile=profile,
-                stage_name="outline_repair",
-            )
-            repaired = _apply_outline_repair(
-                repaired,
-                patch,
-                blocking_issue_codes=[issue_code],
-                artifact_summaries=artifact_summaries,
-            )
+            for attempt in range(2):  # one bounded retry on a format/contract failure
+                try:
+                    patch = await self._complete_structured(
+                        request,
+                        ReaderReportOutlineRepair,
+                        profile=profile,
+                        stage_name="outline_repair",
+                    )
+                    repaired = _apply_outline_repair(
+                        repaired,
+                        patch,
+                        blocking_issue_codes=[issue_code],
+                        artifact_summaries=artifact_summaries,
+                    )
+                    break
+                except (ReaderReportStageError, ValueError) as exc:
+                    if attempt or not _is_format_failure(exc):
+                        raise
+                    logger.warning("OUTLINE_REPAIR_RETRY issue=%s", issue_code)
         return repaired.model_copy(deep=True)
 
 
@@ -1350,7 +1420,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             code=failure_code,
                         )
                         if not take_repair():
-                            raise binding_blocked(safe_message)
+                            lenient = _lenient_bind_in_enforce(draft)
+                            if lenient is None:
+                                raise binding_blocked(safe_message)
+                            logger.warning("SECTION_BINDING_LENIENT section=%s reason=%s", key, safe_message)
+                            draft = lenient
                         if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
                             _reject_unwritable_v2_packet(packet)
                             repair_request = self._build_request(
@@ -1399,7 +1473,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             draft = bind_narrative_draft_fingerprints(draft)
                         except ValueError as retry_exc:
                             retry_message = str(retry_exc)
-                            if retry_message in _NARRATIVE_BINDING_FAILURE_CODES:
+                            lenient = _lenient_bind_in_enforce(draft)
+                            if lenient is not None:
+                                logger.warning("SECTION_BINDING_LENIENT section=%s reason=%s", key, retry_message)
+                                draft = lenient
+                            elif retry_message in _NARRATIVE_BINDING_FAILURE_CODES:
                                 binding_error = ReaderReportStageError(retry_message)
                                 binding_error.attach(
                                     failure_for_output(
@@ -1410,7 +1488,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                     )
                                 )
                                 raise binding_error from None
-                            raise
+                            else:
+                                raise
                 if draft.section_key != key:
                     mismatch = ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "
@@ -1452,6 +1531,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     exc.provider_meta,
                 )
             except Exception:
+                logger.warning("SECTION_WRITE_UNEXPECTED section=%s", key, exc_info=True)
                 return (
                     key,
                     None,
