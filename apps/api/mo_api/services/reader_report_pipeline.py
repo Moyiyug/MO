@@ -3179,7 +3179,7 @@ class ReaderReadyReportPipeline:
                 if pedagogy_location_keys.get(target)
             ]
         if pedagogy_targets:
-            drafts = await self._write_sections(
+            drafts, _ = await self._regenerate_with_ledger_fallback(
                 outline=outline,
                 packets=writing_packets,
                 stage_name="section_pedagogy_regeneration",

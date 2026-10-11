@@ -104,3 +104,13 @@ def test_v2_sentence_issues_drop_ledger_adjudicated_codes_only_in_enforce(monkey
     assert [i.code for i in pipeline._without_ledger_adjudicated(issues)] == ["ASSERTION_KIND_MISMATCH"]
     _mode(monkeypatch, "legacy")
     assert pipeline._without_ledger_adjudicated(issues) == issues
+
+
+def test_pedagogy_regeneration_uses_the_ledger_fallback():
+    import inspect
+
+    from mo_api.services import reader_report_pipeline as module
+
+    source = inspect.getsource(module)
+    call = source.index('stage_name="section_pedagogy_regeneration"')
+    assert "_regenerate_with_ledger_fallback(" in source[call - 200:call]
