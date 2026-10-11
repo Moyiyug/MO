@@ -471,3 +471,44 @@ def test_packet_projects_current_task_controlling_gap_for_non_chapter_claim() ->
 
     assert packet.gap_relationships[0].controls_decision is True
     assert packet.gap_relationships[0].affected_claim_ids == ["source-run1"]
+
+
+def _thick_artifacts() -> dict[ArtifactType, ResearchArtifact]:
+    artifacts = _artifacts()
+    brief = artifacts[ArtifactType.RESEARCH_BRIEF]
+    brief.claims.extend([
+        ReportClaim(id="claim-extra-paper", claim="Paper reports the mechanism.", label=ClaimLabel.FACT,
+                    evidence_ids=["e-paper"]),
+        ReportClaim(id="claim-extra-pending", claim="Not yet checked.", label=ClaimLabel.PENDING,
+                    evidence_ids=["e-repo"]),
+    ])
+    return artifacts
+
+
+def test_supplemental_claims_thicken_a_chapter_with_required_claims() -> None:
+    evidence = _fixture_evidence()
+    chapter = _chapter()
+    chapter.required_claim_ids = ["claim-supported"]
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a", chapter_plan=chapter, research_question="Q", scope=["repo-a"],
+        artifacts=_thick_artifacts(), evidence_items=[evidence[0], evidence[1], evidence[3]],
+    )
+    ids = [item.claim_id for item in packet.support_relationships]
+    assert ids[0] == "claim-supported"
+    assert "claim-extra-paper" in ids
+    assert "claim-extra-pending" not in ids and "claim-cross-task" not in ids
+    assert chapter.required_claim_ids == ["claim-supported"]
+
+
+def test_packet_claim_cap_of_one_keeps_the_old_shape(monkeypatch) -> None:
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_packet_max_claims", 1)
+    evidence = _fixture_evidence()
+    chapter = _chapter()
+    chapter.required_claim_ids = ["claim-supported"]
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a", chapter_plan=chapter, research_question="Q", scope=["repo-a"],
+        artifacts=_thick_artifacts(), evidence_items=[evidence[0], evidence[1], evidence[3]],
+    )
+    assert [item.claim_id for item in packet.support_relationships] == ["claim-supported"]

@@ -157,6 +157,8 @@ class Settings(BaseSettings):
     report_gap_ratio_by_template: dict[str, float] = Field(default_factory=dict)  # JSON，覆盖 GAP_RATIO_BY_TEMPLATE
     report_claim_stance_judge: Literal["grounding", "llm"] = "llm"  # P1-18 c4：2026-10-11 真实验证后默认 DeepSeek
     report_claim_stance_max_pairs: int = Field(default=64, ge=1, le=64)
+    report_packet_max_claims: int = Field(default=4, ge=1, le=8)  # 每章证据包最多结论数（含大纲必选）
+    report_packet_max_evidence_per_claim: int = Field(default=4, ge=1, le=8)
     report_method_comparison_table: Literal["off", "on"] = "on"  # P1-22 c4：2026-10-11 真实验证后默认开启
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
