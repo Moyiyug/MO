@@ -151,7 +151,7 @@ class Settings(BaseSettings):
     report_outline_max_attempts: int = Field(default=3, ge=1, le=3)
     # New report operations only. Resume keeps the persisted manifest version.
     report_reader_contract_mode: Literal["legacy", "shadow", "v2"] = "legacy"
-    report_evidence_gate_mode: Literal["legacy", "shadow", "enforce"] = "shadow"  # 提交 4 改为 "enforce"
+    report_evidence_gate_mode: Literal["legacy", "shadow", "enforce"] = "enforce"
     report_gap_publication_enabled: bool = True    # D6 已确认；false = 运维紧急关闭带缺口发布
     report_gap_ratio_default: float = Field(default=0.35, ge=0.0, le=0.8)
     report_gap_ratio_by_template: dict[str, float] = Field(default_factory=dict)  # JSON，覆盖 GAP_RATIO_BY_TEMPLATE

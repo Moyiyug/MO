@@ -88,6 +88,15 @@ def legacy_orchestration_reader_mode(monkeypatch):
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _legacy_evidence_gate(monkeypatch, legacy_orchestration_reader_mode):
+    """这些用例验证旧门禁。"""
+    from mo_api.config import get_settings
+
+    del legacy_orchestration_reader_mode
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "legacy")
+
+
 NOW = datetime.now(timezone.utc)
 
 
@@ -2223,9 +2232,11 @@ async def test_append_snapshot_reuses_completed_winner_across_real_sessions(
 
 
 @pytest.mark.asyncio
-async def test_snapshot_writes_shadow_evidence_ledger(engine, caplog):
+async def test_snapshot_writes_shadow_evidence_ledger(engine, caplog, monkeypatch):
+    from mo_api.config import get_settings
     from mo_api.storage.report_ledger_repository import ReportLedgerRepository
 
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
     stages = FakeStages(engine=engine)
     with Session(engine) as session:
         _seed_approved_context(session)
@@ -2249,6 +2260,9 @@ async def test_snapshot_writes_shadow_evidence_ledger(engine, caplog):
 @pytest.mark.asyncio
 async def test_evidence_ledger_failure_never_blocks_snapshot(engine, monkeypatch, caplog):
     import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("ledger down")
@@ -2283,6 +2297,7 @@ async def test_llm_stance_judge_runs_as_cached_stage(engine, monkeypatch):
     from mo_api.config import get_settings
     from mo_api.models.reader_report import ClaimStanceResponse
 
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
     monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
     # FakeStages drafts carry no anchors, so force one synthetic pair.
     monkeypatch.setattr(stance, "stance_pairs", lambda *a, **k: [{
@@ -2313,6 +2328,7 @@ async def test_llm_stance_judge_runs_as_cached_stage(engine, monkeypatch):
 async def test_llm_stance_judge_failure_never_blocks(engine, monkeypatch, caplog):
     from mo_api.config import get_settings
 
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
     monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
     import mo_api.services.claim_stance as stance
 
@@ -2450,6 +2466,7 @@ async def test_method_table_claims_in_ledger(engine, monkeypatch, caplog):
     from mo_api.services.method_comparison_ledger import table_claims
     from mo_api.storage.report_ledger_repository import ReportLedgerRepository
 
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
     monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
     monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
     seen_pairs: list[list[dict]] = []

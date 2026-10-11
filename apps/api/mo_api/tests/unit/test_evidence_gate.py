@@ -58,3 +58,10 @@ def test_gap_ratio_per_template_and_clamp():
     assert gap_ratio_for(None) == 0.35
     assert gap_ratio_for("method_selection", overrides={"method_selection": 0.5}) == 0.5
     assert gap_ratio_for("x", overrides={"x": 2.0}) == 0.8
+
+
+def test_default_gate_mode_is_enforce(monkeypatch):
+    monkeypatch.delenv("REPORT_EVIDENCE_GATE_MODE", raising=False)
+    from mo_api.config import Settings
+
+    assert Settings(_env_file=None).report_evidence_gate_mode == "enforce"
