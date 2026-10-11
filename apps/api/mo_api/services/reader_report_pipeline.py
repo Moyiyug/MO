@@ -36,6 +36,7 @@ from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
     CanonicalSectionKey,
     FeedbackCategory,
+    PublicationLevel,
     ReportSnapshot,
     ReportSnapshotProvenance,
     ReportSnapshotStatus,
@@ -678,6 +679,7 @@ class ReaderReadyReportPipeline:
         self.support_diff_count = 0
         self._comparison_table = None
         self._method_table_issues: list[str] = []
+        self._ledger_decision = None
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
@@ -1718,6 +1720,35 @@ class ReaderReadyReportPipeline:
         except Exception:  # shadow: stance check must never block the report
             logger.warning("CLAIM_STANCE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
 
+    def _compute_ledger(self, *, outline, drafts, reviews):
+        from .evidence_ledger import (
+            CRITICAL_SECTIONS,
+            apply_grounding_review,
+            extract_claims,
+            summarize,
+        )
+        from .method_comparison_ledger import table_claims
+
+        critical_ids = [
+            claim_id
+            for plan in outline.chapter_plans
+            if str(getattr(plan.section_key, "value", plan.section_key)) in CRITICAL_SECTIONS
+            for claim_id in plan.required_claim_ids
+        ]
+        claims, links = extract_claims(drafts, critical_claim_ids=critical_ids)
+        table_claims_, table_links = table_claims(getattr(self, "_comparison_table", None))
+        claims = [*claims, *table_claims_]
+        links = [*links, *table_links]
+        final_review = next((item for item in reversed(reviews) if isinstance(item, GroundingReview)), None)
+        links = apply_grounding_review(claims, links, final_review)
+        judged = getattr(self, "_claim_stance_links", None) or {}
+        links = [
+            judged.get((link.claim_key, link.evidence_id, link.support_claim_id), link)
+            for link in links
+        ]
+        verdicts, summary = summarize(claims, links)
+        return claims, links, verdicts, summary
+
     def _build_evidence_ledger(
         self,
         *,
@@ -1731,37 +1762,11 @@ class ReaderReadyReportPipeline:
         if get_settings().report_evidence_gate_mode == "legacy":
             return None
         try:
-            from .evidence_ledger import (
-                CRITICAL_SECTIONS,
-                apply_grounding_review,
-                extract_claims,
-                ledger_rows,
-                summarize,
-            )
+            from .evidence_ledger import ledger_rows
 
-            critical_ids = [
-                claim_id
-                for plan in outline.chapter_plans
-                if str(getattr(plan.section_key, "value", plan.section_key)) in CRITICAL_SECTIONS
-                for claim_id in plan.required_claim_ids
-            ]
-            claims, links = extract_claims(drafts, critical_claim_ids=critical_ids)
-            from .method_comparison_ledger import table_claims
-
-            table_claims_, table_links = table_claims(getattr(self, "_comparison_table", None))
-            claims = [*claims, *table_claims_]
-            links = [*links, *table_links]
-            final_review = next(
-                (item for item in reversed(reviews) if isinstance(item, GroundingReview)),
-                None,
+            claims, links, verdicts, summary = self._compute_ledger(
+                outline=outline, drafts=drafts, reviews=reviews,
             )
-            links = apply_grounding_review(claims, links, final_review)
-            judged = getattr(self, "_claim_stance_links", None) or {}
-            links = [
-                judged.get((link.claim_key, link.evidence_id, link.support_claim_id), link)
-                for link in links
-            ]
-            verdicts, summary = summarize(claims, links)
             claim_rows, link_rows = ledger_rows(
                 snapshot_id=snapshot_id,
                 task_id=task_id,
@@ -1914,6 +1919,21 @@ class ReaderReadyReportPipeline:
                 if evaluation.is_blocked
                 else ReportSnapshotStatus.DRAFT
             )
+            publication_level = publication_level_for(
+                status=publication_status,
+                reader_ready=snapshot.reader_ready,
+            )
+            gap_summary = gap_summary_from_ledger(
+                ledger[2] if ledger else None,
+                claims=ledger[3] if ledger else 0,
+            )
+            decision = getattr(self, "_ledger_decision", None)
+            if (
+                decision is not None
+                and decision.level == "reader_ready_with_gaps"
+                and not evaluation.is_blocked
+            ):
+                publication_level = PublicationLevel.READER_READY_WITH_GAPS
             snapshot = snapshot.model_copy(
                 update={
                     "status": publication_status,
@@ -1924,14 +1944,8 @@ class ReaderReadyReportPipeline:
                         if manifest is not None
                         else {}
                     ),
-                    "publication_level": publication_level_for(
-                        status=publication_status,
-                        reader_ready=snapshot.reader_ready,
-                    ),
-                    "gap_summary": gap_summary_from_ledger(
-                        ledger[2] if ledger else None,
-                        claims=ledger[3] if ledger else 0,
-                    ),
+                    "publication_level": publication_level,
+                    "gap_summary": gap_summary,
                 }
             )
             snapshot = ReportSnapshotRepository(self.session).create_next(
@@ -3301,6 +3315,52 @@ class ReaderReadyReportPipeline:
                     for code in self._method_table_issues
                 ],
             ]
+        await self._judge_claim_stance(
+            outline=outline, drafts=edited, packets=packets, reviews=reviews,
+        )
+        self._ledger_decision = None
+        if get_settings().report_evidence_gate_mode == "enforce":
+            from .evidence_gate import decide_publication, gap_ratio_for
+            from .report_generation_failure import failure_for_validation
+
+            blockers = current_publish_blockers(validation_issues)
+            claims, _links, verdicts, _summary = self._compute_ledger(
+                outline=outline, drafts=edited, reviews=reviews,
+            )
+            decision = decide_publication(
+                [issue.code for issue in blockers],
+                claims,
+                verdicts,
+                allow_gaps=get_settings().report_gap_publication_enabled,
+                max_gap_ratio=gap_ratio_for(
+                    self.context.task.template or "research_landscape",
+                    overrides=get_settings().report_gap_ratio_by_template,
+                    default=get_settings().report_gap_ratio_default,
+                ),
+            )
+            logger.info(
+                "REPORT_EVIDENCE_GATE task=%s publish=%s level=%s reasons=%s adjudicated=%s gaps=%d",
+                task_id,
+                decision.publish,
+                decision.level,
+                ",".join(decision.reasons) or "-",
+                ",".join(decision.adjudicated_codes) or "-",
+                len(decision.gaps),
+            )
+            if not decision.publish:
+                raise ReaderReportPipelineError(
+                    "Reader-ready evidence ledger gate is blocked",
+                    failure=failure_for_validation(
+                        [*decision.reasons, *[issue.code for issue in blockers]]
+                    ),
+                )
+            validation_issues = [
+                issue.model_copy(update={"blocking": False})
+                if issue.blocking and issue.code in decision.adjudicated_codes
+                else issue
+                for issue in validation_issues
+            ]
+            self._ledger_decision = decision
         if current_publish_blockers(validation_issues):
             from .report_generation_failure import failure_for_validation
 
@@ -3308,9 +3368,6 @@ class ReaderReadyReportPipeline:
                 "Reader-ready deterministic validation is blocked",
                 failure=failure_for_validation([issue.code for issue in validation_issues if issue.blocking]),
             )
-        await self._judge_claim_stance(
-            outline=outline, drafts=edited, packets=packets, reviews=reviews,
-        )
         return await self._append_snapshot(
             task_id=task_id,
             outline=outline,

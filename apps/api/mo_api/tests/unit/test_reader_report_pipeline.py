@@ -2517,3 +2517,235 @@ async def test_method_table_claims_in_ledger(engine, monkeypatch, caplog):
     assert critical_table_keys
     assert seen_pairs
     assert critical_table_keys <= {pair["claim_key"] for pair in seen_pairs[0]}
+
+
+class _AnchorValidator(_PassValidator):
+    def validate(self, **kwargs):
+        return [
+            ValidationIssue(
+                code="NARRATIVE_CLAIM_ANCHOR_INVALID",
+                message="Narrative claim anchor does not match the current claim.",
+                blocking=True,
+                section_key="conclusion",
+            )
+        ]
+
+
+def _enforce(monkeypatch) -> None:
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "enforce")
+
+
+def _gap_claims(drafts, critical_claim_ids=()):
+    """Two non-critical gaps among ten claims. Critical claims are supported."""
+    from mo_api.services.evidence_ledger import LedgerClaim, LedgerLink
+
+    claims: list[LedgerClaim] = []
+    links: list[LedgerLink] = []
+    critical = LedgerClaim(
+        claim_key="conclusion:000000000001",
+        section_key="conclusion",
+        sentence_id="000000000001",
+        block_id="lead",
+        ordinal=0,
+        text="critical supported",
+        text_hash="sha256:" + "1" * 64,
+        kind="claim",
+        criticality="critical",
+        support_claim_ids=(),
+    )
+    claims.append(critical)
+    links.append(LedgerLink(
+        claim_key=critical.claim_key,
+        evidence_id="e1",
+        support_claim_id=critical.claim_key,
+        relationship="support",
+        stance="supports",
+    ))
+    for index in range(1, 10):
+        claim = LedgerClaim(
+            claim_key=f"problem_framing:{index:012d}",
+            section_key="problem_framing",
+            sentence_id=f"{index:012d}",
+            block_id="lead",
+            ordinal=index,
+            text=f"gap {index}",
+            text_hash="sha256:" + f"{index % 10}" * 64,
+            kind="claim",
+            criticality="non_critical",
+            support_claim_ids=(),
+        )
+        claims.append(claim)
+        if index > 2:
+            links.append(LedgerLink(
+                claim_key=claim.claim_key,
+                evidence_id="e1",
+                support_claim_id=claim.claim_key,
+                relationship="support",
+                stance="supports",
+            ))
+    return claims, links
+
+
+@pytest.mark.asyncio
+async def test_shadow_gate_still_blocks_location_codes(engine):
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages, validator=_AnchorValidator())
+        with pytest.raises(ReaderReportPipelineError, match="Reader-ready deterministic validation is blocked"):
+            await pipeline.generate("t1")
+
+
+@pytest.mark.asyncio
+async def test_enforce_publishes_when_ledger_supports_location_codes(engine, monkeypatch, caplog):
+    import mo_api.services.evidence_ledger as ledger
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(ledger, "claim_verdict", lambda _links: "supported")
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages, validator=_AnchorValidator())
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await pipeline.generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert any(
+        "REPORT_EVIDENCE_GATE " in record.getMessage() and "publish=True" in record.getMessage() and "level=reader_ready" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" not in set(evaluation.blocking_issue_codes)
+    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in {issue.code for issue in evaluation.non_blocking_issues}
+    # This seed's quality gate still blocks on artifact rules outside the ledger.
+    # The publication override applies only when the evaluation is not blocked.
+    assert {"REPRODUCTION_RUN_LOG_REQUIRED", "DECISION_FIELD_REQUIRED"} <= set(evaluation.blocking_issue_codes)
+    assert snapshot.status == ReportSnapshotStatus.BLOCKED
+    assert snapshot.publication_level == "blocked"
+    assert snapshot.gap_summary is not None
+    assert snapshot.gap_summary.ledger_level == "reader_ready"
+
+
+@pytest.mark.asyncio
+async def test_enforce_blocks_critical_claim_that_is_insufficient(engine, monkeypatch):
+    _enforce(monkeypatch)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in caught.value.failure.issue_codes
+
+
+@pytest.mark.asyncio
+async def test_enforce_blocks_critical_table_claim_that_is_insufficient(engine, monkeypatch):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+    monkeypatch.setattr(ledger, "extract_claims", lambda *args, **kwargs: ([], []))
+
+    class TableStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            return TableFillResponse.model_validate({
+                "cells": [{
+                    "row_index": 0,
+                    "column": "metric_accuracy",
+                    "value": "",
+                    "status": "gap",
+                }],
+            })
+
+    stages = TableStages(engine=engine)
+    seen: list[list] = []
+    import mo_api.services.evidence_gate as gate
+
+    real = gate.decide_publication
+
+    def spy(blocking_codes, claims, verdicts, **kwargs):
+        seen.append(list(claims))
+        return real(blocking_codes, claims, verdicts, **kwargs)
+
+    monkeypatch.setattr(gate, "decide_publication", spy)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in caught.value.failure.issue_codes
+    assert seen
+    assert any(
+        claim.kind == "table_cell" and claim.criticality == "critical" and claim.section_key == "method_comparison"
+        for claim in seen[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_enforce_still_blocks_integrity_codes(engine, monkeypatch):
+    _enforce(monkeypatch)
+
+    class IntegrityValidator(_PassValidator):
+        def validate(self, **kwargs):
+            return [
+                ValidationIssue(
+                    code="EVIDENCE_TASK_MISMATCH",
+                    message="Referenced evidence belongs to another task.",
+                    blocking=True,
+                )
+            ]
+
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages, validator=IntegrityValidator())
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_TASK_MISMATCH" in caught.value.failure.issue_codes
+
+
+@pytest.mark.asyncio
+async def test_enforce_publishes_noncritical_gaps_under_template_cap(engine, monkeypatch, caplog):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(ledger, "extract_claims", _gap_claims)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, template="research_landscape")
+        pipeline = _pipeline(session, stages)
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await pipeline.generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert any("level=reader_ready_with_gaps" in record.getMessage() for record in caplog.records)
+    monkeypatch.setattr(get_settings(), "report_gap_publication_enabled", False)
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id="t2", template="research_landscape")
+        pipeline = _pipeline(session, stages, task_id="t2", operation_key="t2:reader-ready:test")
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t2")
+    assert "EVIDENCE_LEDGER_GAPS_NOT_ALLOWED" in caught.value.failure.issue_codes
+    assert {"REPRODUCTION_RUN_LOG_REQUIRED", "DECISION_FIELD_REQUIRED"} <= set(evaluation.blocking_issue_codes)
+    assert snapshot.publication_level == "blocked"
+    assert snapshot.gap_summary is not None
+    assert snapshot.gap_summary.ledger_level == "reader_ready_with_gaps"
+
+
+@pytest.mark.asyncio
+async def test_enforce_blocks_when_gap_ratio_exceeds_template_cap(engine, monkeypatch):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(get_settings(), "report_gap_ratio_by_template", {"research_landscape": 0.0})
+    monkeypatch.setattr(ledger, "extract_claims", _gap_claims)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, template="research_landscape")
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED" in caught.value.failure.issue_codes
