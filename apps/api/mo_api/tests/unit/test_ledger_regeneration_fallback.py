@@ -95,3 +95,12 @@ async def test_legacy_mode_still_raises_from_the_helper(monkeypatch):
         await pipeline.ReaderReadyReportPipeline._regenerate_with_ledger_fallback(
             fake, only=["conclusion"], existing={}, stage_name="section_grounding_regeneration",
         )
+
+
+def test_v2_sentence_issues_drop_ledger_adjudicated_codes_only_in_enforce(monkeypatch):
+    issues = [SimpleNamespace(code="CLAIM_EVIDENCE_REQUIRED"), SimpleNamespace(code="ASSERTION_KIND_MISMATCH"),
+              SimpleNamespace(code="NUMERIC_SOURCE_CONTEXT_MISSING")]
+    _mode(monkeypatch, "enforce")
+    assert [i.code for i in pipeline._without_ledger_adjudicated(issues)] == ["ASSERTION_KIND_MISMATCH"]
+    _mode(monkeypatch, "legacy")
+    assert pipeline._without_ledger_adjudicated(issues) == issues

@@ -276,6 +276,15 @@ def _grounding_revision_directives(
     return directives
 
 
+def _without_ledger_adjudicated(issues):
+    """Under enforce the evidence ledger adjudicates these codes; no paid v2 repair or block for them."""
+    if get_settings().report_evidence_gate_mode != "enforce":
+        return issues
+    from .evidence_gate import LEDGER_ADJUDICATED_CODES
+
+    return [issue for issue in issues if issue.code not in LEDGER_ADJUDICATED_CODES]
+
+
 def _ledger_may_adjudicate(exc: BaseException) -> bool:
     """True when a failed grounding regeneration can fall back to the reviewed drafts.
 
@@ -2321,7 +2330,7 @@ class ReaderReadyReportPipeline:
             return
         from .report_support_policy import review_model_sentences
 
-        issues = review_model_sentences(self.support_catalog, packet_map, drafts)
+        issues = _without_ledger_adjudicated(review_model_sentences(self.support_catalog, packet_map, drafts))
         self.support_binding_issues = issues
         if issues:
             from .report_generation_failure import failure_for_output
@@ -2341,7 +2350,7 @@ class ReaderReadyReportPipeline:
             return drafts
         from .report_support_policy import review_model_sentences, bindings_from_production_draft
 
-        issues = review_model_sentences(self.support_catalog, packets, drafts)
+        issues = _without_ledger_adjudicated(review_model_sentences(self.support_catalog, packets, drafts))
         if not issues:
             return drafts
         # A fabricated result or a factual claim disguised as structure is a
