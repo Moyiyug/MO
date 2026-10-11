@@ -1129,3 +1129,10 @@ apps/web/src/
 - 84e878c P1-19：enforce 下若因 `EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED` 拦截，对 insufficient/contradicted 的关键叙述句做一轮付费定点改写（`critical_claim_rewrite`，按句文本/sentence_id 替换，不走 BINDING 修订契约；新句不得引入证据中没有的数字；可改为“现有资料未报告……”），只对改写句重跑 stance（`claim_stance_recheck`），再判定发布。关键规则不放宽。开关 `REPORT_CRITICAL_CLAIM_REWRITE=on`。
 - d88579c P1-19：pedagogy 再生成格式失败时在 enforce 下保留审阅稿（同 grounding 回退）。
 - 真实重跑（hnswlib vs Annoy）3 次均在新逻辑生效前的早期阶段被 DeepSeek 格式失败拦截：t4 pedagogy 再生成 BINDING_INVALID（已修 d88579c）；t5 首次 section_write BINDING_INVALID；t6 outline_repair 格式无效。新改写/归属逻辑尚未得到真实验证；PR #6 未合并。
+
+## 2026-10-11 夜间最后一轮：格式失败有界重试 + enforce 宽松重绑（refactor/p1）
+
+- d12d903：outline_repair 格式/契约失败重试 1 次（计入预算）；enforce 下首次章节写作在既有一次绑定修复后仍 BINDING_INVALID 时，按 P1-09 宽松路径从正文重建 sentence_annotations、丢弃未知位置的锚点，未锚句沿用同段已有锚点（由账本+stance 复核，不放宽关键规则）。修了一处 except 块末尾裸 `raise` 的问题。
+- 真实重跑 t7（hnswlib vs Annoy）成功走完：发布级别 reader_ready_with_gaps；账本 29 条论断，25 supported、4 insufficient（均为非关键），critical_not_supported=0；关键论断定点改写触发 1 轮，改写 4 句后通过。
+- 质量评估：结构连贯、引用真实，但方法对比表四个指标列全为“未报告”（归属校验正确去掉了误归属数字，证据中没有带方法名的同条件数字），有重复句与少量改写生硬句，hnswlib 核心思路为英文。未达到“表格有真实数字”的演示标准，未确认、未合并。草稿保存在 /workspace/demo-report-t7-draft.md。
+- CI：d12d903 的 run 中 frontend `TaskCreateView.test.tsx` 失败（本轮无前端改动，本地 3 次均通过，判断为 CI 偶发）；token 无法 rerun。
