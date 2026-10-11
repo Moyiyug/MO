@@ -4,6 +4,15 @@ from copy import deepcopy
 
 from mo_api.models.enums import ClaimLabel
 from mo_api.models.evidence import ReportClaim
+from mo_api.models.method_comparison import (
+    ComparisonCell,
+    ComparisonRow,
+    ConflictExplanation,
+    MeasurementConditions,
+    MethodComparisonTable,
+    ScenarioRecommendation,
+    comparability,
+)
 from mo_api.models.reader_report import (
     NarrativeClaimAnchor,
     NarrativeParagraph,
@@ -125,9 +134,12 @@ def _render(
     outline: ReaderReportOutline | None = None,
     drafts: dict[str, NarrativeSectionDraft] | None = None,
     conclusion_status: ReportConclusionStatus = ReportConclusionStatus.CONDITIONAL,
+    task_id: str = "task-reader",
+    comparison_table: MethodComparisonTable | None = None,
+    reader_refs: dict[str, str] | None = None,
 ):
     return ReaderReadyReportRenderer().render(
-        task_id="task-reader",
+        task_id=task_id,
         template="method_selection",
         artifacts=artifacts or _artifacts_with_internal_ids(),
         outline=outline or _outline(),
@@ -141,7 +153,53 @@ def _render(
             generation_reason="workflow",
             model_profile_id="report-profile",
         ),
+        comparison_table=comparison_table,
+        reader_refs=reader_refs,
     )
+
+
+def _comparison_table() -> MethodComparisonTable:
+    def metric(dataset: str) -> ComparisonCell:
+        return ComparisonCell(
+            column="metric_accuracy",
+            value="85%",
+            status="filled",
+            source="model",
+            evidence_ids=["e1"],
+            conditions=MeasurementConditions(
+                metric="top-1",
+                unit="%",
+                dataset=dataset,
+                measured_by="original_authors",
+            ),
+        )
+
+    table = MethodComparisonTable(
+        rows=[
+            ComparisonRow(method_id="a", name="方法A", cells=[metric("imagenet")]),
+            ComparisonRow(method_id="b", name="方法B", cells=[metric("cifar10")]),
+        ],
+        conflicts=[
+            ConflictExplanation(
+                topic="精度差异",
+                method_ids=["a", "b"],
+                left_evidence_ids=["e-left"],
+                right_evidence_ids=["e-right"],
+                condition_difference="数据集不同",
+            )
+        ],
+        scenarios=[
+            ScenarioRecommendation(
+                scenario="小样本",
+                method_ids=["a"],
+                basis_columns=["metric_accuracy"],
+                rationale="先验证再扩大",
+                evidence_ids=["e-scene"],
+            )
+        ],
+    )
+    table.comparability = comparability(table)
+    return table
 
 
 def test_reader_renderer_renders_all_structured_draft_content_in_canonical_order():
@@ -605,3 +663,42 @@ def test_reader_renderer_follows_english_outline_without_chinese_report_copy():
     assert "Conclusion status: Conditional" in rendered.markdown
     assert "章节导航" not in rendered.markdown
     assert "结论状态" not in rendered.markdown
+
+
+def test_method_comparison_table_precedes_prose_and_is_saved():
+    table = _comparison_table()
+    without = _render()
+    rendered = _render(
+        comparison_table=table,
+        reader_refs={"e1": "E1", "e-left": "E2", "e-right": "E3", "e-scene": "E4"},
+    )
+
+    for key in CANONICAL_SECTION_KEYS:
+        if key == "method_comparison":
+            continue
+        baseline = next(section for section in without.sections if section.key == key)
+        current = next(section for section in rendered.sections if section.key == key)
+        assert current.markdown == baseline.markdown
+        assert current.comparison_table is None
+
+    section = next(item for item in rendered.sections if item.key == "method_comparison")
+    baseline_section = next(item for item in without.sections if item.key == "method_comparison")
+    assert "| 方法 | 核心思路 |" not in baseline_section.markdown
+    assert baseline_section.comparison_table is None
+    header_at = section.markdown.index("| 方法 | 核心思路 |")
+    prose_at = section.markdown.index("第4章先界定概念")
+    lead_at = section.markdown.index("本章提供面向读者的导语")
+    assert lead_at < header_at < prose_at
+    assert "[E1]" in section.markdown
+    assert "\\[E1\\]" not in section.markdown
+    assert "⚠ 不可直接比较" in section.markdown
+    assert "**可比性说明**" in section.markdown
+    assert "**来源之间的分歧**" in section.markdown
+    assert "**按场景的建议**" in section.markdown
+    assert section.comparison_table is not None
+    assert section.comparison_table.model_dump() == table.model_dump()
+    for evidence_id in ("e1", "e-left", "e-right", "e-scene"):
+        assert evidence_id in section.evidence_ids
+    assert "| 方法 | 核心思路 |" in rendered.markdown
+    assert _EVIDENCE_UUID not in section.markdown
+    assert _ENTITY_ID not in section.markdown

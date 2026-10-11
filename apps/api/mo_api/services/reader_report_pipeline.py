@@ -1876,6 +1876,11 @@ class ReaderReadyReportPipeline:
                     key: len(packets[key].evidence) for key in CANONICAL_SECTION_KEYS
                 },
                 generation_provenance=provenance,
+                comparison_table=self._comparison_table,
+                reader_refs={
+                    item.evidence_id: item.reader_ref
+                    for item in packets["method_comparison"].evidence
+                },
             )
             evaluation = self.quality_gate.evaluate(
                 task_id=task_id,

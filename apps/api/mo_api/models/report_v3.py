@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .enums import OutputLanguage
 from .evidence import ReportClaim
+from .method_comparison import MethodComparisonTable
 from .research_artifact import (
     ArtifactProvenance,
     ArtifactType,
@@ -98,6 +99,7 @@ class ReportSectionV3(BaseModel):
     claims: list[ReportClaim] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    comparison_table: MethodComparisonTable | None = None
 
 
 class ReportSnapshotProvenance(BaseModel):

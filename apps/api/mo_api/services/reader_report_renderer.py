@@ -12,6 +12,7 @@ from typing import Mapping
 from urllib.parse import quote
 
 from ..models.enums import OutputLanguage
+from ..models.method_comparison import MethodComparisonTable
 from ..models.reader_report import NarrativeSectionDraft, ReaderReportOutline
 from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
@@ -24,6 +25,7 @@ from ..models.report_v3 import (
     ReportSnapshotStatus,
 )
 from ..models.research_artifact import ArtifactType, ResearchArtifact
+from .method_comparison_render import render_comparison_markdown
 from .report_context import source_fingerprint
 from .report_v3_renderer import SECTION_ARTIFACT_OWNER
 
@@ -266,6 +268,19 @@ def _collect_internal_ids(
     return identifiers
 
 
+def _comparison_evidence_ids(table: MethodComparisonTable) -> list[str]:
+    identifiers: list[str] = []
+    for row in table.rows:
+        for cell in row.cells:
+            identifiers.extend(cell.evidence_ids)
+    for conflict in table.conflicts:
+        identifiers.extend(conflict.left_evidence_ids)
+        identifiers.extend(conflict.right_evidence_ids)
+    for scenario in table.scenarios:
+        identifiers.extend(scenario.evidence_ids)
+    return identifiers
+
+
 def _redact_internal_ids(
     value: object,
     *,
@@ -299,6 +314,8 @@ class ReaderReadyReportRenderer:
         conclusion_status: ReportConclusionStatus,
         section_evidence_counts: Mapping[CanonicalSectionKey, int],
         generation_provenance: ReportSnapshotProvenance,
+        comparison_table: MethodComparisonTable | None = None,
+        reader_refs: Mapping[str, str] | None = None,
     ) -> ReportSnapshot:
         self._validate_inputs(
             task_id=task_id,
@@ -390,6 +407,15 @@ class ReaderReadyReportRenderer:
                 "",
                 safe(draft.lead),
             ]
+            if key == "method_comparison" and comparison_table is not None:
+                section_parts.extend([
+                    "",
+                    render_comparison_markdown(
+                        comparison_table,
+                        reader_ref=reader_refs or {},
+                        safe=safe,
+                    ),
+                ])
             for paragraph in draft.paragraphs:
                 section_parts.extend(["", safe(paragraph.text)])
             for heading, items in (
@@ -421,6 +447,12 @@ class ReaderReadyReportRenderer:
                     ]
                 )
             )
+            if key == "method_comparison" and comparison_table is not None:
+                evidence_ids = list(
+                    dict.fromkeys(
+                        [*evidence_ids, *_comparison_evidence_ids(comparison_table)]
+                    )
+                )
             sections.append(
                 ReportSectionV3(
                     key=key,
@@ -430,6 +462,9 @@ class ReaderReadyReportRenderer:
                     claims=claims,
                     evidence_ids=evidence_ids,
                     warnings=[plain(warning) for warning in artifact.provenance.warnings],
+                    comparison_table=(
+                        comparison_table if key == "method_comparison" else None
+                    ),
                 )
             )
 
