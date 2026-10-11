@@ -1122,3 +1122,10 @@ apps/web/src/
 - 只改 OpenAPI 声明，没有改运行时返回。`api_errors.py` 新增 `HttpExceptionError`，只有 `detail: str | dict`。直接 `raise HTTPException` 的状态码改用这个模型：报告进度、生成、导出、重生成的 404；生成和重生成的 409；恢复接口的 404、409、422；确认报告的 404；execute、步骤批准、批准计划和 replan 的 404 与 409。422 的请求体校验，以及再生计划、章节重生成这些 `ReportV3Error` 路由，仍声明 `ApiError`。
 - 测试：`test_openapi_error_responses.py` 4 passed。不存在的任务调用 confirm-report 返回 404，响应体有 `detail` 字符串且没有 `error`。全量 `pytest -m "not live_model"` 为 2068 passed、3 deselected、0 failed（1779.83s）。前端 `npm run test:contracts` 为 55 passed。未调用真实外部服务。
 - 偏离：confirm-report 的 409 仍声明 `ApiError`。路由里的 `ValueError` 会转成 HTTPException，但 `confirm_report` 的状态冲突实际抛 `ReportV3Error`，响应是 `error` 加 `detail`。同一路由的快照不存在仍是 `ReportV3Error` 404，声明按用户点名的“任务不存在”路径写成 `HttpExceptionError`。生成和重生成的 409 同时还有 `ReportV3Error` 信封。恢复接口的非法请求体仍由校验处理器返回 `error=validation_error`。再生计划三条路由的任务不存在是 HTTPException，但业务 404 是 `ReportV3Error`，所以整条声明保持 `ApiError`。共享 422 说明不再把恢复预算错误写成 `error=RECOVERY_BUDGET_REQUIRED`。
+
+## 2026-10-11 关键论断定点改写 + 指标归属校验（refactor/p1）
+
+- 79ffca5 P1-22：方法对比表指标单元格的数字必须在所引证据中、且在同一方法名附近出现（窗口 160 字符，别名=行名/仓库名尾段），否则置为 `not_reported`（未报告，M6 下不是缺口），问题码 `METHOD_TABLE_NUMBER_MISATTRIBUTED`；接受无单位小数（如 recall 0.953）。测试含 LuceneHnsw→hnswlib 误归属用例。
+- 84e878c P1-19：enforce 下若因 `EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED` 拦截，对 insufficient/contradicted 的关键叙述句做一轮付费定点改写（`critical_claim_rewrite`，按句文本/sentence_id 替换，不走 BINDING 修订契约；新句不得引入证据中没有的数字；可改为“现有资料未报告……”），只对改写句重跑 stance（`claim_stance_recheck`），再判定发布。关键规则不放宽。开关 `REPORT_CRITICAL_CLAIM_REWRITE=on`。
+- d88579c P1-19：pedagogy 再生成格式失败时在 enforce 下保留审阅稿（同 grounding 回退）。
+- 真实重跑（hnswlib vs Annoy）3 次均在新逻辑生效前的早期阶段被 DeepSeek 格式失败拦截：t4 pedagogy 再生成 BINDING_INVALID（已修 d88579c）；t5 首次 section_write BINDING_INVALID；t6 outline_repair 格式无效。新改写/归属逻辑尚未得到真实验证；PR #6 未合并。
