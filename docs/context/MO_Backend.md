@@ -142,6 +142,8 @@ apps/api/mo_api/
 | POST | `/models/test` | 测试指定模型 profile |
 | POST | `/demo/seed` | 写入离线 demo 任务 |
 
+时间约定：所有 API 时间字段都是 UTC 的 ISO 8601，带 `Z`（例如 `2026-06-01T12:00:00Z`）。SQLite 里仍存无后缀的 UTC，读出时补上 UTC 时区。
+
 错误约定：
 
 - 404：任务/计划/报告等不存在。
