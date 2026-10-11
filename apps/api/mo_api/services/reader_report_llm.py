@@ -22,6 +22,7 @@ from ..adapters.model_gateway.gateway import (
 )
 from ..adapters.model_gateway.profiles import ModelConfigError
 from ..adapters.model_gateway.recipes import get_recipe
+from ..config import get_settings
 from ..models.model import ModelProfile
 from ..models.reader_report import (
     ClaimStanceResponse,
@@ -50,6 +51,7 @@ from ..models.report_v3 import (
 )
 from ..models.research_generation import sanitize_generation_error_summary
 from ..models.research_artifact import ArtifactType
+from .method_comparison_fill import TableFillResponse
 from .reader_report_prompts import (
     INDEXED_GROUNDING_CONTRACT,
     INDEXED_GROUNDING_CONTRACTS,
@@ -59,6 +61,7 @@ from .reader_report_prompts import (
     PromptRequest,
     ReaderReportPromptLoader,
     build_claim_stance_messages,
+    build_method_comparison_table_messages,
     build_editor_messages,
     build_outline_messages,
     build_outline_repair_messages,
@@ -1906,6 +1909,23 @@ class ReaderReportClaimStanceJudge(_ReaderReportStageClient):
         )
         return await self._complete_structured(
             request, ClaimStanceResponse, stage_name="claim_stance_check",
+        )
+
+
+class ReaderReportComparisonTableWriter(_ReaderReportStageClient):
+    """P1-22 table fill. The pipeline calls this only when the setting is on."""
+
+    async def fill(self, payload: dict[str, Any]) -> TableFillResponse:
+        if get_settings().report_method_comparison_table != "on":
+            raise ReaderReportStageError("method comparison table fill is disabled")
+        request = self._build_request(
+            lambda: build_method_comparison_table_messages(payload),
+            prompt_name="method_comparison_table",
+        )
+        return await self._complete_structured(
+            request,
+            TableFillResponse,
+            stage_name="method_comparison_table_fill",
         )
 
 

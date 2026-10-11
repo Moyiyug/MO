@@ -154,6 +154,7 @@ class Settings(BaseSettings):
     report_evidence_gate_mode: Literal["legacy", "shadow"] = "shadow"
     report_claim_stance_judge: Literal["grounding", "llm"] = "grounding"
     report_claim_stance_max_pairs: int = Field(default=64, ge=1, le=64)
+    report_method_comparison_table: Literal["off", "on"] = "off"  # 提交 4 授权真实验证后改为 "on"
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )

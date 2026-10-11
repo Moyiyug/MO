@@ -23,6 +23,7 @@ PROMPT_NAMES = (
     "editor",
     "sentence_correction",
     "claim_stance",
+    "method_comparison_table",
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
@@ -535,3 +536,8 @@ def build_sentence_correction_messages(payload: dict[str, Any]) -> PromptRequest
 def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:
     """P1-18: one bounded batch of (claim, evidence) pairs; ids stay server-side."""
     return _request("claim_stance", "report.claim_stance", payload)
+
+
+def build_method_comparison_table_messages(payload: dict[str, Any]) -> PromptRequest:
+    """P1-22: fill the method-comparison table from reader refs only."""
+    return _request("method_comparison_table", "report.comparison_table", payload)

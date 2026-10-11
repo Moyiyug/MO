@@ -180,6 +180,14 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
+        "report.comparison_table",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=8192,
+        timeout_seconds=_LONG_TIMEOUT_SECONDS,
+    ),
+    _recipe(
         "report.section_repair",
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
