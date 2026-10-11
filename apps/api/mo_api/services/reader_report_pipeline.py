@@ -2185,6 +2185,37 @@ class ReaderReadyReportPipeline:
             )
         return {key: self.v2_packets[key] for key in packets}
 
+    def _packets_with_table_support(self, packets):
+        """Inject table summaries without recomputing the packet fingerprint."""
+        table = self._comparison_table
+        if table is None:
+            return packets
+        from ..models.reader_report import SectionEvidenceRelationship
+        from .method_comparison_fill import table_support_relationships
+
+        method_rels, decision_rels = table_support_relationships(table)
+        if not method_rels and not decision_rels:
+            return packets
+        updated = dict(packets)
+        for key, extra in (
+            ("method_comparison", method_rels),
+            ("decision_path", decision_rels),
+        ):
+            if not extra or key not in updated:
+                continue
+            packet = updated[key]
+            # V2 writing packets are SectionEvidencePacketV2 and have no support_relationships.
+            current = getattr(packet, "support_relationships", None)
+            if current is None:
+                continue
+            updated[key] = packet.model_copy(update={
+                "support_relationships": [
+                    *packet.support_relationships,
+                    *[SectionEvidenceRelationship.model_validate(item) for item in extra],
+                ],
+            })
+        return updated
+
     def _reject_model_sentences(self, drafts, packets=None) -> None:
         if self.reader_mode != "v2" or self.support_catalog is None:
             return
@@ -2855,7 +2886,7 @@ class ReaderReadyReportPipeline:
         self._comparison_table = await self._method_comparison_table(packets)
         if self.reader_mode == "shadow":
             self.support_diff_count = self._support_diff_count(packets)
-        writing_packets = self._packets_for_writing(packets)
+        writing_packets = self._packets_with_table_support(self._packets_for_writing(packets))
         drafts = await self._write_sections(
             outline=outline,
             packets=writing_packets,
@@ -3233,6 +3264,20 @@ class ReaderReadyReportPipeline:
                 validation_issues = await validate_final("deterministic_validation_final_sentences")
             else:
                 break
+        table = self._comparison_table
+        if table is not None and table.scenarios:
+            scenario_ids = {
+                evidence_id
+                for scenario in table.scenarios
+                for evidence_id in scenario.evidence_ids
+            }
+            cited = {
+                evidence_id
+                for anchor in edited["decision_path"].claim_anchors
+                for evidence_id in anchor.evidence_ids
+            }
+            if scenario_ids and not scenario_ids & cited:
+                self._method_table_issues.append("METHOD_TABLE_SCENARIO_UNUSED")
         if self._method_table_issues:
             validation_issues = [
                 *validation_issues,

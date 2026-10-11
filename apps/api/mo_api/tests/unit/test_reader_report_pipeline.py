@@ -2395,3 +2395,45 @@ async def test_method_table_fill_off_is_not_called(engine):
         snapshot = await _pipeline(session, stages).generate("t1")
     assert snapshot.reader_ready is True
     assert stages.fill_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_method_table_feeds_decision_path(engine, monkeypatch):
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+
+    class TableStages(FakeStages):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.decision_relationships = None
+
+        async def fill_method_comparison_table(self, payload):
+            ref = payload["evidence"][0]["ref"]
+            return TableFillResponse.model_validate({
+                "scenarios": [{
+                    "scenario": "需要可复现实现",
+                    "row_indexes": [0],
+                    "basis_columns": ["code_availability"],
+                    "rationale": "这一行有服务器确认的代码。",
+                    "evidence_refs": [ref],
+                }],
+            })
+
+        async def write_section(self, outline, packet, *, revision=None):
+            if packet.section_key == "decision_path":
+                self.decision_relationships = list(packet.support_relationships)
+            return await FakeStages.write_section(self, outline, packet, revision=revision)
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert snapshot.reader_ready is True
+    assert stages.decision_relationships is not None
+    assert any(item.controls_decision is True for item in stages.decision_relationships)
+    assert "METHOD_TABLE_SCENARIO_UNUSED" in {
+        issue.code for issue in evaluation.non_blocking_issues
+    }

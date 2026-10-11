@@ -148,6 +148,22 @@ def materialize_table(
     return table, list(dict.fromkeys(issues))
 
 
+def table_support_relationships(table: MethodComparisonTable) -> tuple[list[dict], list[dict]]:
+    """(method_comparison relationships, decision_path relationships) as SectionEvidenceRelationship kwargs."""
+    names = {r.method_id: r.name for r in table.rows}
+    method = [
+        {"relationship": "support", "topic": f"比较表·{row.name}·{cell.column}：{cell.value}", "evidence_ids": cell.evidence_ids}
+        for row in table.rows for cell in row.cells
+        if cell.status == "filled" and cell.evidence_ids
+    ]
+    decision = [
+        {"relationship": "support", "topic": f"场景建议·{s.scenario}：{'、'.join(names.get(m, m) for m in s.method_ids)}",
+          "evidence_ids": s.evidence_ids, "controls_decision": True}
+        for s in table.scenarios
+    ]
+    return method, decision
+
+
 def table_fill_payload(prefill: MethodComparisonTable, packet) -> dict:
     return {
         "columns": [c for c in prefill.columns if c not in SERVER_COLUMNS],
