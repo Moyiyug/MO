@@ -382,14 +382,14 @@ npm run test:contracts && npm run test:unit && npm run lint && npm run build
 
 ## 7. 验收清单
 
-- [ ] 提交 1：纯函数测试通过，无行为变化。
+- [x] 提交 1：纯函数测试通过，无行为变化。
 - [ ] 提交 2/3：PR 描述引用 D6 确认记录。
-- [ ] 提交 4：默认 `enforce`；`shadow`/`legacy` 可回退；旧门禁用例以 `legacy` 夹具保留且断言未放宽。
-- [ ] 各模板缺口上限可配置，超出范围被钳制到 0.0–0.8。
-- [ ] `shadow` 与 `legacy` 下旧门禁结论与现状一致。
-- [ ] 真实性阻断码在 `enforce` 下仍阻断。
-- [ ] 被放行的问题以 `blocking=False` 保留，可审计。
-- [ ] 缺口比例上限按模板生效。
+- [x] 提交 4：默认 `enforce`；`shadow`/`legacy` 可回退；旧门禁用例以 `legacy` 夹具保留且断言未放宽。
+- [x] 各模板缺口上限可配置，超出范围被钳制到 0.0–0.8。
+- [x] `shadow` 与 `legacy` 下旧门禁结论与现状一致。
+- [x] 真实性阻断码在 `enforce` 下仍阻断。
+- [x] 被放行的问题以 `blocking=False` 保留，可审计。
+- [x] 缺口比例上限按模板生效。
 
 ## 8. 回滚
 
