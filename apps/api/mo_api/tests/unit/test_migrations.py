@@ -5,12 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from sqlalchemy import inspect
 from sqlmodel import Session, SQLModel, create_engine
 
 from mo_api.storage.db import init_db
-from mo_api.storage.migrations import current_revision, head_revision
+from mo_api.storage.migrations import alembic_config, current_revision, head_revision
 from mo_api.storage.migrate import main
 from mo_api.storage.tables import TaskTable
 
@@ -28,7 +30,7 @@ def _engine(tmp_path, monkeypatch):
 def test_empty_database_matches_metadata(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     init_db()
-    assert current_revision(engine) == head_revision(engine) == "0001_baseline"
+    assert current_revision(engine) == head_revision(engine) == "0002_evidence_ledger"
     with engine.connect() as connection:
         diff = compare_metadata(
             MigrationContext.configure(connection, opts={"compare_type": True}),
@@ -44,7 +46,7 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path, monkeypatch):
         session.add(TaskTable(id="t1", goal="keep", status="DRAFT"))
         session.commit()
     init_db()
-    assert current_revision(engine) == "0001_baseline"
+    assert current_revision(engine) == "0002_evidence_ledger"
     with Session(engine) as session:
         row = session.get(TaskTable, "t1")
     assert row is not None
@@ -72,7 +74,7 @@ def test_cli_current_prints_head(tmp_path, monkeypatch, capsys):
     _engine(tmp_path, monkeypatch)
     init_db()
     assert main(["current"]) == 0
-    assert "head=0001_baseline" in capsys.readouterr().out
+    assert "head=0002_evidence_ledger" in capsys.readouterr().out
 
 
 def _assert_matches_metadata(engine):
@@ -97,7 +99,7 @@ def test_cli_upgrade_adopts_legacy_database(tmp_path, monkeypatch, capsys):
     assert main(["upgrade"]) == 0
     out = capsys.readouterr().out
     assert "stamped legacy database at 0001_baseline" in out
-    assert "upgraded to 0001_baseline" in out
+    assert "upgraded to 0002_evidence_ledger" in out
     assert current_revision(engine) == head_revision(engine)
     with Session(engine) as session:
         assert session.get(TaskTable, "t1").goal == "keep"
@@ -115,7 +117,8 @@ def test_empty_version_table_with_business_tables_is_adopted(tmp_path, monkeypat
         "mo_api.storage.db.get_settings",
         lambda: SimpleNamespace(db_auto_upgrade=False),
     )
-    init_db()
+    with pytest.raises(RuntimeError, match="migrate upgrade"):
+        init_db()
     assert current_revision(engine) == "0001_baseline"
     with Session(engine) as session:
         assert session.get(TaskTable, "t1").goal == "keep"
@@ -128,5 +131,22 @@ def test_legacy_database_missing_old_columns_gets_them_added(tmp_path, monkeypat
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE repo_ingest_records DROP COLUMN budget")
     init_db()
-    assert current_revision(engine) == "0001_baseline"
+    assert current_revision(engine) == "0002_evidence_ledger"
+    _assert_matches_metadata(engine)
+
+
+def test_evidence_ledger_migration_round_trips(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, monkeypatch)
+    config = alembic_config(engine)
+    command.upgrade(config, "head")
+    names = set(inspect(engine).get_table_names())
+    assert {"report_ledger_claims", "report_ledger_links"} <= names
+    _assert_matches_metadata(engine)
+    command.downgrade(config, "0001_baseline")
+    names = set(inspect(engine).get_table_names())
+    assert "report_ledger_claims" not in names
+    assert "report_ledger_links" not in names
+    command.upgrade(config, "head")
+    names = set(inspect(engine).get_table_names())
+    assert {"report_ledger_claims", "report_ledger_links"} <= names
     _assert_matches_metadata(engine)
