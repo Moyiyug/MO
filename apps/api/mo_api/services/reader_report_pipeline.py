@@ -276,6 +276,35 @@ def _grounding_revision_directives(
     return directives
 
 
+def _ledger_may_adjudicate(exc: BaseException) -> bool:
+    """True when a failed grounding regeneration can fall back to the reviewed drafts.
+
+    Only in enforce mode, and only for model-output format failures. Budget, authorization,
+    transport, and configuration failures still propagate unchanged.
+    """
+    if get_settings().report_evidence_gate_mode != "enforce":
+        return False
+    from .report_budget import ReportBudgetExceeded
+    from .smoke_authorization import SmokeAuthorizationError
+
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    found_format = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (ReportBudgetExceeded, SmokeAuthorizationError)):
+            return False
+        failure = getattr(current, "failure", None)
+        if failure is not None:
+            if "BUDGET_EXHAUSTED" in getattr(failure, "issue_codes", ()):
+                return False
+            if getattr(failure, "category", None) != "format":
+                return False
+            found_format = True
+        current = current.__cause__
+    return found_format
+
+
 def _grounding_revision_location_keys(
     review: GroundingReview,
     drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
@@ -1382,6 +1411,40 @@ class ReaderReadyReportPipeline:
             prefill, fill, ref_to_id=ref_to_id, numeric=numeric
         )
         return table
+
+    async def _regenerate_with_ledger_fallback(
+        self,
+        *,
+        only: Sequence[CanonicalSectionKey],
+        existing: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+        stage_name: str,
+        **kwargs,
+    ) -> tuple[dict[CanonicalSectionKey, NarrativeSectionDraft], list[CanonicalSectionKey]]:
+        """Grounding regeneration one section at a time.
+
+        In enforce mode a section whose bounded revision comes back malformed keeps its
+        reviewed draft (the evidence ledger turns its unsupported claims into gaps or blocks);
+        the other sections keep their successful revisions. Elsewhere failures propagate.
+        """
+        drafts = dict(existing)
+        skipped: list[CanonicalSectionKey] = []
+        for key in only:
+            try:
+                drafts = await self._write_sections(
+                    only=[key], existing=drafts, stage_name=stage_name, **kwargs
+                )
+            except Exception as exc:  # noqa: BLE001 - see _ledger_may_adjudicate
+                if not _ledger_may_adjudicate(exc):
+                    raise
+                skipped.append(key)
+        if skipped:
+            logger.warning(
+                "GROUNDING_REGENERATION_SKIPPED task=%s stage=%s sections=%s",
+                self.context.task.task_id,
+                stage_name,
+                ",".join(skipped),
+            )
+        return drafts, skipped
 
     async def _write_sections(
         self,
@@ -2972,7 +3035,7 @@ class ReaderReadyReportPipeline:
             )
             for key, locations in semantic_locations.items():
                 grounding_location_keys.setdefault(key, set()).update(locations)
-            drafts = await self._write_sections(
+            drafts, skipped = await self._regenerate_with_ledger_fallback(
                 outline=outline,
                 packets=writing_packets,
                 stage_name="section_grounding_regeneration",
@@ -3120,7 +3183,7 @@ class ReaderReadyReportPipeline:
             post_grounding.status == "needs_revision"
             and post_grounding_targets
         ):
-            edited = await self._write_sections(
+            edited, skipped = await self._regenerate_with_ledger_fallback(
                 outline=outline,
                 packets=writing_packets,
                 stage_name="section_post_edit_grounding_regeneration",
@@ -3140,24 +3203,26 @@ class ReaderReadyReportPipeline:
                 ),
             )
             self._reject_model_sentences(edited, writing_packets)
-            final_grounding = await self._review_grounding(
-                edited,
-                writing_packets,
-                review_stage="post_edit",
-                allowed_resolution_fingerprints=[
-                    canonical_grounding_issue_fingerprint(
-                        issue,
-                        draft_fingerprint=(
-                            pre_grounding_draft_fingerprint
-                        ),
-                    )
-                    for issue in grounding.issues
-                    if issue.severity.value == "critical"
-                ],
-                stage_name="grounding_review_final",
-                only=post_grounding_targets,
-                previous_review=post_grounding,
-            )
+            reviewed_targets = [key for key in post_grounding_targets if key not in skipped]
+            if reviewed_targets:
+                final_grounding = await self._review_grounding(
+                    edited,
+                    writing_packets,
+                    review_stage="post_edit",
+                    allowed_resolution_fingerprints=[
+                        canonical_grounding_issue_fingerprint(
+                            issue,
+                            draft_fingerprint=(
+                                pre_grounding_draft_fingerprint
+                            ),
+                        )
+                        for issue in grounding.issues
+                        if issue.severity.value == "critical"
+                    ],
+                    stage_name="grounding_review_final",
+                    only=reviewed_targets,
+                    previous_review=post_grounding,
+                )
         reviews: list[GroundingReview | PedagogyReview] = [
             grounding,
             pedagogy,
