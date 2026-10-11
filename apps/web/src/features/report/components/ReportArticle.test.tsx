@@ -34,6 +34,32 @@ describe('ReportArticle', () => {
     expect(screen.getByText('推断')).toBeInTheDocument()
   })
 
+  it('lists gap counts before the compatibility notice when publication has gaps', () => {
+    const snapshot = report('conditional')
+    snapshot.reader_ready = false
+    snapshot.publication_level = 'reader_ready_with_gaps'
+    snapshot.gap_summary = {
+      ledger_version: 'ledger-v1',
+      claims: 4,
+      supported: 1,
+      contradicted: 2,
+      insufficient: 1,
+      critical_not_supported: 0,
+      unverified_links: 0,
+      ledger_level: 'reader_ready_with_gaps',
+    }
+    const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    const gaps = container.querySelector('.mo-report-gaps')
+    const compatibility = container.querySelector('.mo-report-compatibility')
+    expect(gaps).toBeInTheDocument()
+    expect(compatibility).toBeInTheDocument()
+    expect(gaps?.compareDocumentPosition(compatibility as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByText('相互冲突的论断：2')).toBeInTheDocument()
+    expect(screen.getByText('证据不足的论断：1')).toBeInTheDocument()
+    expect(screen.getByText('这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。')).toBeInTheDocument()
+  })
+
   it('renders canonical narrative safely and uses reader-friendly exact evidence links', () => {
     const snapshot = report('insufficient')
     const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{

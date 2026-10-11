@@ -26,6 +26,13 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
   const evidenceById = new Map(evidenceIndex.map((item) => [item.evidence_id, item]))
 
   return <article className="mo-report-article" aria-label="研究报告正文">
+    {snapshot.publication_level === 'reader_ready_with_gaps' && <section className="mo-report-gaps" role="status">
+      <p>这份报告可以阅读，其中有尚未闭合的证据缺口。</p>
+      <ul>
+        <li>相互冲突的论断：{snapshot.gap_summary?.contradicted ?? 0}</li>
+        <li>证据不足的论断：{snapshot.gap_summary?.insufficient ?? 0}</li>
+      </ul>
+    </section>}
     {snapshot.reader_ready !== true && <section className="mo-report-compatibility" role="status">
       这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。
     </section>}

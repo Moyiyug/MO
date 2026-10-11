@@ -103,6 +103,19 @@ export interface ReportSectionV3 {
   warnings: string[]
 }
 
+export type PublicationLevel = 'reader_ready' | 'reader_ready_with_gaps' | 'blocked' | 'legacy'
+
+export interface GapSummary {
+  ledger_version: string
+  claims: number
+  supported: number
+  contradicted: number
+  insufficient: number
+  critical_not_supported: number
+  unverified_links: number
+  ledger_level?: PublicationLevel | null
+}
+
 export interface ReportSnapshotProvenance {
   renderer_name: string
   renderer_version: string
@@ -135,6 +148,8 @@ export interface ReportSnapshot {
   reader_contract_version?: string | null
   reader_ready?: boolean
   output_language?: 'zh' | 'en' | null
+  publication_level?: PublicationLevel | null
+  gap_summary?: GapSummary | null
 }
 
 export const QUALITY_DIMENSIONS = [
