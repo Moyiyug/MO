@@ -72,6 +72,13 @@ class PublicationLevel(str, Enum):
     LEGACY = "legacy"
 
 
+class GapItem(BaseModel):
+    claim_key: str
+    section_key: str
+    sentence_id: str
+    verdict: Literal["contradicted", "insufficient"]
+
+
 class GapSummary(BaseModel):
     """Evidence-ledger counts for one snapshot (P1-17). Observation only."""
 
@@ -83,6 +90,7 @@ class GapSummary(BaseModel):
     critical_not_supported: int = Field(default=0, ge=0)
     unverified_links: int = Field(default=0, ge=0)
     ledger_level: PublicationLevel | None = None   # 账本判定档位；P1-19 enforce 后即实际发布档位
+    gaps: list[GapItem] = Field(default_factory=list, max_length=200)
 
 
 class ArtifactReference(BaseModel):

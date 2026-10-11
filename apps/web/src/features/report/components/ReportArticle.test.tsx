@@ -60,6 +60,29 @@ describe('ReportArticle', () => {
     expect(screen.getByText('这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。')).toBeInTheDocument()
   })
 
+  it('lists ledger gaps by section and links to the existing section review', () => {
+    const snapshot = report('conditional')
+    snapshot.publication_level = 'reader_ready_with_gaps'
+    snapshot.gap_summary = {
+      ledger_version: 'ledger-v1',
+      claims: 4,
+      supported: 1,
+      contradicted: 1,
+      insufficient: 1,
+      critical_not_supported: 0,
+      unverified_links: 0,
+      ledger_level: 'reader_ready_with_gaps',
+      gaps: [
+        { claim_key: 'problem_framing:1', section_key: 'problem_framing', sentence_id: '1', verdict: 'insufficient' },
+        { claim_key: 'problem_framing:2', section_key: 'problem_framing', sentence_id: '2', verdict: 'contradicted' },
+      ],
+    }
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    expect(screen.getByText('章节 2：相互冲突 1，证据不足 1')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '补研究' })).toHaveAttribute('href', '/tasks/task-1/report/problem_framing')
+  })
+
   it('renders canonical narrative safely and uses reader-friendly exact evidence links', () => {
     const snapshot = report('insufficient')
     const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{

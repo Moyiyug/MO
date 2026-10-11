@@ -181,6 +181,13 @@ export interface ReportSectionV3 {
 
 export type PublicationLevel = 'reader_ready' | 'reader_ready_with_gaps' | 'blocked' | 'legacy'
 
+export interface GapItem {
+  claim_key: string
+  section_key: string
+  sentence_id: string
+  verdict: 'contradicted' | 'insufficient'
+}
+
 export interface GapSummary {
   ledger_version: string
   claims: number
@@ -190,6 +197,7 @@ export interface GapSummary {
   critical_not_supported: number
   unverified_links: number
   ledger_level?: PublicationLevel | null
+  gaps?: GapItem[]
 }
 
 export interface ReportSnapshotProvenance {

@@ -36,6 +36,7 @@ from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
     CanonicalSectionKey,
     FeedbackCategory,
+    GapItem,
     PublicationLevel,
     ReportSnapshot,
     ReportSnapshotProvenance,
@@ -1932,8 +1933,12 @@ class ReaderReadyReportPipeline:
                 decision is not None
                 and decision.level == "reader_ready_with_gaps"
                 and not evaluation.is_blocked
+                and gap_summary is not None
             ):
                 publication_level = PublicationLevel.READER_READY_WITH_GAPS
+                gap_summary = gap_summary.model_copy(update={
+                    "gaps": [GapItem.model_validate(gap) for gap in decision.gaps],
+                })
             snapshot = snapshot.model_copy(
                 update={
                     "status": publication_status,

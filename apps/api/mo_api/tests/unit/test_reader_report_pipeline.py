@@ -2749,3 +2749,31 @@ async def test_enforce_blocks_when_gap_ratio_exceeds_template_cap(engine, monkey
         with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
             await pipeline.generate("t1")
     assert "EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED" in caught.value.failure.issue_codes
+
+
+@pytest.mark.asyncio
+async def test_enforce_records_gap_items_when_quality_evaluation_is_open(engine, monkeypatch):
+    """The shared seed stays quality-blocked. This test opens only its own evaluation
+    so the publication override can store gap items. Production rules are unchanged."""
+    import mo_api.services.evidence_ledger as ledger
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(ledger, "extract_claims", _gap_claims)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, template="research_landscape")
+        pipeline = _pipeline(session, stages)
+        original = pipeline.quality_gate.evaluate
+
+        def evaluate(*args, **kwargs):
+            evaluation = original(*args, **kwargs)
+            return evaluation.model_copy(update={"blocking_issues": []})
+
+        monkeypatch.setattr(pipeline.quality_gate, "evaluate", evaluate)
+        snapshot = await pipeline.generate("t1")
+    assert snapshot.status != ReportSnapshotStatus.BLOCKED
+    assert snapshot.publication_level == "reader_ready_with_gaps"
+    assert snapshot.gap_summary is not None
+    assert len(snapshot.gap_summary.gaps) == 2
+    assert {item.section_key for item in snapshot.gap_summary.gaps} == {"problem_framing"}
+    assert {item.verdict for item in snapshot.gap_summary.gaps} == {"insufficient"}

@@ -1,7 +1,31 @@
+import { Link } from 'react-router-dom'
+
+import { routePaths } from '@/app/routePaths'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { CANONICAL_REPORT_SECTION_KEYS, type ReportEvidenceIndexItem, type ReportSectionV3, type ReportSnapshot } from '@/types'
 
 import { ReportEvidenceLink } from './ReportEvidenceLink'
+
+const GAP_VERDICT_LABELS: Record<string, string> = {
+  contradicted: '相互冲突',
+  insufficient: '证据不足',
+}
+
+function gapGroups(snapshot: ReportSnapshot) {
+  const titles = new Map(snapshot.sections.map((section) => [section.key, section.title]))
+  const groups = new Map<string, { contradicted: number; insufficient: number }>()
+  for (const gap of snapshot.gap_summary?.gaps ?? []) {
+    const current = groups.get(gap.section_key) ?? { contradicted: 0, insufficient: 0 }
+    if (gap.verdict === 'contradicted') current.contradicted += 1
+    else current.insufficient += 1
+    groups.set(gap.section_key, current)
+  }
+  return [...groups.entries()].map(([sectionKey, counts]) => ({
+    sectionKey,
+    title: titles.get(sectionKey as ReportSectionV3['key']) ?? sectionKey,
+    ...counts,
+  }))
+}
 
 function canonicalSections(sections: ReportSectionV3[]) {
   return [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
@@ -32,6 +56,14 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
         <li>相互冲突的论断：{snapshot.gap_summary?.contradicted ?? 0}</li>
         <li>证据不足的论断：{snapshot.gap_summary?.insufficient ?? 0}</li>
       </ul>
+      {gapGroups(snapshot).map((group) => <p key={group.sectionKey}>
+        {group.title}：{[
+          group.contradicted > 0 ? `${GAP_VERDICT_LABELS.contradicted} ${group.contradicted}` : '',
+          group.insufficient > 0 ? `${GAP_VERDICT_LABELS.insufficient} ${group.insufficient}` : '',
+        ].filter(Boolean).join('，')}
+        {' '}
+        <Link to={routePaths.tasks.reportSection(taskId, group.sectionKey)}>补研究</Link>
+      </p>)}
     </section>}
     {snapshot.reader_ready !== true && <section className="mo-report-compatibility" role="status">
       这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。
