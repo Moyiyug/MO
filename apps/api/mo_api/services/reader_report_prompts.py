@@ -22,6 +22,7 @@ PROMPT_NAMES = (
     "pedagogy",
     "editor",
     "sentence_correction",
+    "claim_stance",
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
@@ -529,3 +530,8 @@ def build_editor_messages(
 
 def build_sentence_correction_messages(payload: dict[str, Any]) -> PromptRequest:
     return _request("sentence_correction", "report.section_repair", payload)
+
+
+def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:
+    """P1-18: one bounded batch of (claim, evidence) pairs; ids stay server-side."""
+    return _request("claim_stance", "report.claim_stance", payload)

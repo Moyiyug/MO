@@ -24,6 +24,7 @@ from ..adapters.model_gateway.profiles import ModelConfigError
 from ..adapters.model_gateway.recipes import get_recipe
 from ..models.model import ModelProfile
 from ..models.reader_report import (
+    ClaimStanceResponse,
     GlobalEditResult,
     GlobalEditGeneration,
     GroundingBindingAssessment,
@@ -57,6 +58,7 @@ from .reader_report_prompts import (
     PreciseRevisionDirective,
     PromptRequest,
     ReaderReportPromptLoader,
+    build_claim_stance_messages,
     build_editor_messages,
     build_outline_messages,
     build_outline_repair_messages,
@@ -1891,6 +1893,19 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                 for annotation in draft.sentence_annotations
             ],
             binding_assessments=binding_assessments,
+        )
+
+
+class ReaderReportClaimStanceJudge(_ReaderReportStageClient):
+    """P1-18 optional paid stance judge (D1-B). Disabled by default."""
+
+    async def judge(self, payload: dict[str, Any]) -> ClaimStanceResponse:
+        request = self._build_request(
+            lambda: build_claim_stance_messages(payload),
+            prompt_name="claim_stance",
+        )
+        return await self._complete_structured(
+            request, ClaimStanceResponse, stage_name="claim_stance_check",
         )
 
 
