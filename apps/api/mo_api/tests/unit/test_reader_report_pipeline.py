@@ -2275,3 +2275,51 @@ async def test_evidence_ledger_legacy_writes_nothing(engine, monkeypatch):
         snapshot = await _pipeline(session, stages).generate("t1")
     with Session(engine) as session:
         assert ReportLedgerRepository(session).list_claims(snapshot.id) == []
+
+
+@pytest.mark.asyncio
+async def test_llm_stance_judge_runs_as_cached_stage(engine, monkeypatch):
+    import mo_api.services.claim_stance as stance
+    from mo_api.config import get_settings
+    from mo_api.models.reader_report import ClaimStanceResponse
+
+    monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
+    # FakeStages drafts carry no anchors, so force one synthetic pair.
+    monkeypatch.setattr(stance, "stance_pairs", lambda *a, **k: [{
+        "pair_index": 0, "claim_key": "conclusion:000000000000", "evidence_id": "e1",
+        "support_claim_id": "c1", "claim": "claim text", "evidence": "evidence text",
+    }])
+    seen: list[dict] = []
+
+    class StanceStages(FakeStages):
+        async def judge_claim_stance(self, payload):
+            seen.append(payload)
+            return ClaimStanceResponse.model_validate(
+                {"judgments": [{"pair_index": 0, "label": "supports", "confidence": 0.9}]}
+            )
+
+    stages = StanceStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert seen == [{"pairs": [{"pair_index": 0, "claim": "claim text", "evidence": "evidence text"}]}]
+    with Session(engine) as session:
+        stage_names = {row.stage_name for row in session.exec(select(ReportGenerationStageTable)).all()}
+    assert "claim_stance_check" in stage_names
+
+
+@pytest.mark.asyncio
+async def test_llm_stance_judge_failure_never_blocks(engine, monkeypatch, caplog):
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
+    import mo_api.services.claim_stance as stance
+
+    monkeypatch.setattr(stance, "stance_pairs", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert any("CLAIM_STANCE_SKIPPED" in r.getMessage() for r in caplog.records)

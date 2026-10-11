@@ -51,6 +51,7 @@ from ..storage.report_v3_repository import (
 )
 from .reader_report_evidence import SectionEvidencePacketBuilder
 from .reader_report_llm import (
+    ReaderReportClaimStanceJudge,
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
     ReaderReportOutlinePlanner,
@@ -119,6 +120,7 @@ class ReaderReportStageIdentity:
 _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
+    "claim_stance_check": ("claim_stance", "report.claim_stance"),
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
     "section_write": ("section", "report.section"),
@@ -472,6 +474,7 @@ class DefaultReaderReportStages:
         self._outline = ReaderReportOutlinePlanner(gateway=gateway)
         self._sections = ReaderReportSectionWriter(gateway=gateway)
         self._grounding = ReaderReportGroundingReviewer(gateway=gateway)
+        self._claim_stance = ReaderReportClaimStanceJudge(gateway=gateway)
         self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
         self._editor = ReaderReportGlobalEditor(gateway=gateway)
 
@@ -586,6 +589,9 @@ class DefaultReaderReportStages:
 
     async def review_pedagogy(self, payload):
         return await self._pedagogy.review(payload)
+
+    async def judge_claim_stance(self, payload):
+        return await self._claim_stance.judge(payload)
 
     async def edit(self, outline, drafts, *, section_output_fingerprints=None):
         return await self._editor.edit(
@@ -1591,6 +1597,61 @@ class ReaderReadyReportPipeline:
             load=PedagogyReview.model_validate,
         )
 
+    async def _judge_claim_stance(
+        self,
+        *,
+        outline: ReaderReportOutline,
+        drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+        packets: Mapping[CanonicalSectionKey, SectionEvidencePacket],
+        reviews: Sequence[GroundingReview | PedagogyReview],
+    ) -> None:
+        """P1-18 optional paid stance check (D1-B). Shadow: failures never block."""
+        self._claim_stance_links = None
+        if get_settings().report_evidence_gate_mode == "legacy":
+            return
+        if get_settings().report_claim_stance_judge != "llm":
+            return
+        try:
+            from ..models.reader_report import ClaimStanceResponse
+            from .claim_stance import apply_stance_judgments, model_payload, stance_pairs
+            from .evidence_ledger import apply_grounding_review, extract_claims
+            from .reader_report_prompts import build_claim_stance_messages, sent_prompt_text
+
+            claims, links = extract_claims(drafts)
+            final_review = next(
+                (item for item in reversed(reviews) if isinstance(item, GroundingReview)),
+                None,
+            )
+            links = apply_grounding_review(claims, links, final_review)
+            evidence_text = {
+                item.evidence_id: item.quote_or_summary
+                for key in CANONICAL_SECTION_KEYS
+                for item in packets[key].evidence
+            }
+            pairs = stance_pairs(
+                claims, links, evidence_text,
+                max_pairs=get_settings().report_claim_stance_max_pairs,
+            )
+            if not pairs:
+                return
+            payload = model_payload(pairs)
+            response = await self._stage(
+                stage_name="claim_stance_check",
+                section_key=None,
+                inputs=sent_prompt_text(build_claim_stance_messages(payload)),
+                call=lambda: self.stages.judge_claim_stance(payload),
+                load=ClaimStanceResponse.model_validate,
+            )
+            identity = self.stages.identity("claim_stance_check")
+            judge = f"llm:{identity.model_profile_id}:{identity.prompt_version}"
+            self._claim_stance_links = {
+                (link.claim_key, link.evidence_id, link.support_claim_id): link
+                for link in apply_stance_judgments(links, pairs, response, judge=judge)
+                if link.judge == judge
+            }
+        except Exception:  # shadow: stance check must never block the report
+            logger.warning("CLAIM_STANCE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
+
     def _build_evidence_ledger(
         self,
         *,
@@ -1624,6 +1685,11 @@ class ReaderReadyReportPipeline:
                 None,
             )
             links = apply_grounding_review(claims, links, final_review)
+            judged = getattr(self, "_claim_stance_links", None) or {}
+            links = [
+                judged.get((link.claim_key, link.evidence_id, link.support_claim_id), link)
+                for link in links
+            ]
             verdicts, summary = summarize(claims, links)
             claim_rows, link_rows = ledger_rows(
                 snapshot_id=snapshot_id,
@@ -3112,6 +3178,9 @@ class ReaderReadyReportPipeline:
                 "Reader-ready deterministic validation is blocked",
                 failure=failure_for_validation([issue.code for issue in validation_issues if issue.blocking]),
             )
+        await self._judge_claim_stance(
+            outline=outline, drafts=edited, packets=packets, reviews=reviews,
+        )
         return await self._append_snapshot(
             task_id=task_id,
             outline=outline,

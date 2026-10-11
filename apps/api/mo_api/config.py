@@ -152,6 +152,8 @@ class Settings(BaseSettings):
     # New report operations only. Resume keeps the persisted manifest version.
     report_reader_contract_mode: Literal["legacy", "shadow", "v2"] = "legacy"
     report_evidence_gate_mode: Literal["legacy", "shadow"] = "shadow"
+    report_claim_stance_judge: Literal["grounding", "llm"] = "grounding"
+    report_claim_stance_max_pairs: int = Field(default=64, ge=1, le=64)
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )
