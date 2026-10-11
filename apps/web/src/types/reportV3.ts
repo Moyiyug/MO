@@ -93,6 +93,81 @@ export interface ActionDescriptor {
   charge_ack_message?: string | null
 }
 
+export type ComparisonColumnKey =
+  | 'core_idea'
+  | 'metric_accuracy'
+  | 'metric_speed'
+  | 'metric_memory'
+  | 'data_requirements'
+  | 'code_availability'
+  | 'maintenance_activity'
+  | 'reproducibility'
+
+export type ComparisonCellStatus = 'filled' | 'not_reported' | 'gap'
+
+export type ComparisonCellSource = 'model' | 'server'
+
+export type ComparisonMeasuredBy = 'original_authors' | 'third_party' | 'mo_static_analysis' | 'unknown'
+
+export interface MeasurementConditions {
+  metric: string | null
+  unit: string | null
+  dataset: string | null
+  hardware: string | null
+  measured_by: ComparisonMeasuredBy
+  setting: string | null
+}
+
+export interface ComparisonCell {
+  column: ComparisonColumnKey
+  value: string
+  status: ComparisonCellStatus
+  source: ComparisonCellSource
+  evidence_ids: string[]
+  conditions: MeasurementConditions | null
+  note: string | null
+}
+
+export interface ComparisonRow {
+  method_id: string
+  name: string
+  repo_url: string | null
+  cells: ComparisonCell[]
+}
+
+export interface ComparabilityNote {
+  column: ComparisonColumnKey
+  groups: string[][]
+  comparable: boolean
+  reason: string
+}
+
+export interface MethodComparisonScenario {
+  scenario: string
+  method_ids: string[]
+  basis_columns: ComparisonColumnKey[]
+  rationale: string
+  evidence_ids: string[]
+  caveat: string | null
+}
+
+export interface ConflictExplanation {
+  topic: string
+  method_ids: string[]
+  left_evidence_ids: string[]
+  right_evidence_ids: string[]
+  condition_difference: string
+}
+
+export interface MethodComparisonTable {
+  schema_version: 'method-comparison-v1'
+  columns: ComparisonColumnKey[]
+  rows: ComparisonRow[]
+  comparability: ComparabilityNote[]
+  scenarios: MethodComparisonScenario[]
+  conflicts: ConflictExplanation[]
+}
+
 export interface ReportSectionV3 {
   key: CanonicalReportSectionKey
   title: string
@@ -101,6 +176,7 @@ export interface ReportSectionV3 {
   claims: ResearchReportClaim[]
   evidence_ids: string[]
   warnings: string[]
+  comparison_table?: MethodComparisonTable | null
 }
 
 export type PublicationLevel = 'reader_ready' | 'reader_ready_with_gaps' | 'blocked' | 'legacy'

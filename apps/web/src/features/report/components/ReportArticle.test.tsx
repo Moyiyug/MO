@@ -80,6 +80,24 @@ describe('ReportArticle', () => {
     expect(styles).toContain('overflow-wrap: anywhere;')
   })
 
+  it('renders a comparison table inside a horizontal scroll container', () => {
+    const snapshot = report('conditional')
+    snapshot.sections[3].markdown = [
+      '导语',
+      '',
+      '| 方法 | 核心思路 |',
+      '| --- | --- |',
+      '| 方法A | 检索后生成 ⚠ 不可直接比较 |',
+    ].join('\n')
+    const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    const table = container.querySelector('table')
+    expect(table).toBeInTheDocument()
+    expect(table?.parentElement).toHaveClass('overflow-x-auto')
+    expect(table?.querySelector('td')).toHaveClass('min-w-[8rem]', 'align-top')
+    expect(screen.getByText(/⚠ 不可直接比较/)).toBeInTheDocument()
+  })
+
   it.each([
     ['supported', '结论有充分支持'],
     ['conditional', '结论需附条件理解'],

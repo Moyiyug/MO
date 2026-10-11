@@ -19,6 +19,11 @@ function headingIdFromChildren(children: ReactNode): string | undefined {
   return undefined
 }
 
+function withoutMarkdownNode<P extends { node?: unknown }>({ node, ...props }: P) {
+  void node
+  return props
+}
+
 /** Markdown 安全渲染 — 必须 rehype-sanitize，禁止原始 HTML。外部链接添加 target=_blank。Mermaid 代码块显示图表标签。 */
 export function SafeMarkdown({ markdown, className }: SafeMarkdownProps) {
   return (
@@ -111,6 +116,19 @@ export function SafeMarkdown({ markdown, className }: SafeMarkdownProps) {
               {children}
             </pre>
           ),
+          table: (props) => (
+            <div className="overflow-x-auto">
+              <table {...withoutMarkdownNode(props)} />
+            </div>
+          ),
+          th: (props) => {
+            const { className, ...rest } = withoutMarkdownNode(props)
+            return <th className={cn('min-w-[8rem] align-top', className)} {...rest} />
+          },
+          td: (props) => {
+            const { className, ...rest } = withoutMarkdownNode(props)
+            return <td className={cn('min-w-[8rem] align-top', className)} {...rest} />
+          },
         }}
       >
         {markdown}
