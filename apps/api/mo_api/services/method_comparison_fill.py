@@ -1,0 +1,148 @@
+"""Server-side validation of the model's table fill (P1-22). Pure."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from pydantic import BaseModel, Field
+
+from ..models.method_comparison import (
+    METRIC_COLUMNS,
+    SERVER_COLUMNS,
+    ColumnKey,
+    ComparisonCell,
+    ComparisonRow,
+    ConflictExplanation,
+    MeasurementConditions,
+    MethodComparisonTable,
+    ScenarioRecommendation,
+    comparability,
+)
+
+from .reader_report_evidence import iter_numeric_mentions
+
+
+class TableFillCell(BaseModel):
+    row_index: int = Field(ge=0)
+    column: str
+    value: str = Field(default="", max_length=200)
+    status: str = "filled"
+    evidence_refs: list[str] = Field(default_factory=list, max_length=4)
+    conditions: MeasurementConditions | None = None
+
+
+class TableFillScenario(BaseModel):
+    scenario: str
+    row_indexes: list[int] = Field(min_length=1)
+    basis_columns: list[str] = Field(min_length=1)
+    rationale: str
+    evidence_refs: list[str] = Field(default_factory=list)
+    caveat: str | None = None
+
+
+class TableFillConflict(BaseModel):
+    topic: str
+    row_indexes: list[int] = Field(default_factory=list)
+    left_refs: list[str] = Field(default_factory=list)
+    right_refs: list[str] = Field(default_factory=list)
+    condition_difference: str
+
+
+class TableFillResponse(BaseModel):
+    cells: list[TableFillCell] = Field(default_factory=list, max_length=96)
+    scenarios: list[TableFillScenario] = Field(default_factory=list, max_length=4)
+    conflicts: list[TableFillConflict] = Field(default_factory=list, max_length=4)
+
+
+NumericIndex = Mapping[tuple[str, str], set[str]]  # (value, unit) -> evidence ids
+
+
+def _numbers_supported(value: str, evidence_ids: Sequence[str], numeric: NumericIndex) -> bool:
+    mentions = [(v, u) for v, u, _ in iter_numeric_mentions(value) if u not in {"year", "version"}]
+    if not mentions:
+        return False
+    return all(numeric.get((v, u), set()) & set(evidence_ids) for v, u in mentions)
+
+
+def materialize_table(
+    prefill: MethodComparisonTable,
+    fill: TableFillResponse,
+    *,
+    ref_to_id: Mapping[str, str],
+    numeric: NumericIndex,
+) -> tuple[MethodComparisonTable, list[str]]:
+    issues: list[str] = []
+    rows = [row.model_copy(deep=True) for row in prefill.rows]
+
+    def ids(refs: Sequence[str]) -> list[str]:
+        out = [ref_to_id[r] for r in refs if r in ref_to_id]
+        if len(out) != len(refs):
+            issues.append("METHOD_TABLE_UNKNOWN_EVIDENCE_REF")
+        return list(dict.fromkeys(out))
+
+    for item in fill.cells:
+        if item.row_index >= len(rows) or item.column not in prefill.columns:
+            issues.append("METHOD_TABLE_CELL_UNKNOWN")
+            continue
+        if item.column in SERVER_COLUMNS:
+            issues.append("METHOD_TABLE_SERVER_CELL_OVERRIDE")
+            continue
+        evidence = ids(item.evidence_refs)
+        status = item.status if item.status in {"filled", "not_reported"} else "gap"
+        conditions = item.conditions
+        if status == "filled":
+            if not evidence or not item.value.strip():
+                status, issues = "gap", [*issues, "METHOD_TABLE_CELL_UNSUPPORTED"]
+            elif item.column in METRIC_COLUMNS and (
+                conditions is None or not _numbers_supported(item.value, evidence, numeric)
+            ):
+                status, issues = "gap", [*issues, "METHOD_TABLE_NUMBER_UNSUPPORTED"]
+        cell = ComparisonCell(
+            column=item.column,  # type: ignore[arg-type]
+            value=item.value if status == "filled" else "",
+            status=status,  # type: ignore[arg-type]
+            source="model",
+            evidence_ids=evidence if status == "filled" else [],
+            conditions=conditions if status == "filled" else None,
+        )
+        row = rows[item.row_index]
+        row.cells = [c for c in row.cells if c.column != cell.column] + [cell]
+
+    for row in rows:  # every column present, in order
+        have = {c.column for c in row.cells}
+        row.cells += [
+            ComparisonCell(column=col, status="gap", source="model") for col in prefill.columns if col not in have
+        ]
+        row.cells.sort(key=lambda c: prefill.columns.index(c.column))
+
+    table = prefill.model_copy(update={"rows": rows})
+    table.comparability = comparability(table)
+    blocked = {n.column for n in table.comparability if not n.comparable}
+
+    scenarios: list[ScenarioRecommendation] = []
+    for s in fill.scenarios:
+        method_ids = [rows[i].method_id for i in s.row_indexes if i < len(rows)]
+        basis = [c for c in s.basis_columns if c in prefill.columns]
+        if any(c in blocked for c in basis if c in METRIC_COLUMNS):
+            issues.append("METHOD_TABLE_SCENARIO_INCOMPARABLE")
+            basis = [c for c in basis if c not in blocked]
+        evidence = ids(s.evidence_refs)
+        if not method_ids or not basis or not evidence:
+            issues.append("METHOD_TABLE_SCENARIO_DROPPED")
+            continue
+        scenarios.append(ScenarioRecommendation(
+            scenario=s.scenario, method_ids=method_ids, basis_columns=basis,  # type: ignore[arg-type]
+            rationale=s.rationale, evidence_ids=evidence, caveat=s.caveat,
+        ))
+    conflicts: list[ConflictExplanation] = []
+    for c in fill.conflicts:
+        left, right = ids(c.left_refs), ids(c.right_refs)
+        if not left or not right:
+            issues.append("METHOD_TABLE_CONFLICT_DROPPED")
+            continue
+        conflicts.append(ConflictExplanation(
+            topic=c.topic, method_ids=[rows[i].method_id for i in c.row_indexes if i < len(rows)],
+            left_evidence_ids=left, right_evidence_ids=right, condition_difference=c.condition_difference,
+        ))
+    table.scenarios, table.conflicts = scenarios, conflicts
+    return table, list(dict.fromkeys(issues))

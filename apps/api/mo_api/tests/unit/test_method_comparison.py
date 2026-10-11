@@ -15,6 +15,7 @@ from mo_api.models.method_comparison import (
 from mo_api.models.repo import RepoCard
 from mo_api.models.repo_discovery import RepoCandidate
 from mo_api.models.reproducibility import ReproducibilityScore
+from mo_api.services.method_comparison_fill import TableFillResponse, materialize_table
 from mo_api.services.method_comparison_prefill import build_prefill
 
 
@@ -78,3 +79,43 @@ def test_prefill_server_cells():
     assert a.cell("reproducibility").value.startswith("中等") and a.cell("reproducibility").evidence_ids == ["ev2"]
     assert b.cell("code_availability").status == "gap" and b.cell("maintenance_activity").status == "not_reported"
     assert b.cell("reproducibility").status == "not_reported"
+
+
+PREFILL = MethodComparisonTable(rows=[
+    ComparisonRow(method_id="a", name="A", cells=[ComparisonCell(column="code_availability", value="有", status="filled", source="server", evidence_ids=["ea"])]),
+    ComparisonRow(method_id="b", name="B", cells=[]),
+])
+REF = {"E1": "e1", "E2": "e2"}
+NUM = {("85.2", "%"): {"e1"}, ("83", "%"): {"e2"}}
+COND = {"metric": "top-1", "unit": "%", "dataset": "ImageNet", "measured_by": "original_authors"}
+
+def _fill(**kw):
+    return TableFillResponse.model_validate(kw)
+
+def test_fill_validates_numbers_and_refs():
+    t, issues = materialize_table(PREFILL, _fill(cells=[
+        {"row_index": 0, "column": "metric_accuracy", "value": "85.2%", "evidence_refs": ["E1"], "conditions": COND},
+        {"row_index": 1, "column": "metric_accuracy", "value": "90%", "evidence_refs": ["E2"], "conditions": COND},
+        {"row_index": 1, "column": "core_idea", "value": "x", "evidence_refs": ["E9"]},
+        {"row_index": 0, "column": "code_availability", "value": "无", "evidence_refs": ["E1"]},
+    ]), ref_to_id=REF, numeric=NUM)
+    a, b = t.rows
+    assert a.cell("metric_accuracy").status == "filled" and a.cell("metric_accuracy").evidence_ids == ["e1"]
+    assert b.cell("metric_accuracy").status == "gap" and b.cell("core_idea").status == "gap"
+    assert a.cell("code_availability").value == "有"  # server cell not overridden
+    assert [c.column for c in a.cells] == list(PREFILL.columns)
+    assert set(issues) == {"METHOD_TABLE_NUMBER_UNSUPPORTED", "METHOD_TABLE_UNKNOWN_EVIDENCE_REF",
+                           "METHOD_TABLE_CELL_UNSUPPORTED", "METHOD_TABLE_SERVER_CELL_OVERRIDE"}
+
+def test_scenario_on_incomparable_metric_is_dropped():
+    cond_b = {**COND, "dataset": "CIFAR-10"}
+    t, issues = materialize_table(PREFILL, _fill(
+        cells=[{"row_index": 0, "column": "metric_accuracy", "value": "85.2%", "evidence_refs": ["E1"], "conditions": COND},
+               {"row_index": 1, "column": "metric_accuracy", "value": "83%", "evidence_refs": ["E2"], "conditions": cond_b}],
+        scenarios=[{"scenario": "追求精度", "row_indexes": [0], "basis_columns": ["metric_accuracy"], "rationale": "A 更准", "evidence_refs": ["E1"]},
+                   {"scenario": "需要开源", "row_indexes": [0], "basis_columns": ["metric_accuracy", "code_availability"], "rationale": "A 有代码", "evidence_refs": ["E1"]}],
+        conflicts=[{"topic": "精度差异", "left_refs": ["E1"], "right_refs": ["E2"], "condition_difference": "数据集不同"}],
+    ), ref_to_id=REF, numeric=NUM)
+    assert [s.scenario for s in t.scenarios] == ["需要开源"] and t.scenarios[0].basis_columns == ["code_availability"]
+    assert "METHOD_TABLE_SCENARIO_INCOMPARABLE" in issues and "METHOD_TABLE_SCENARIO_DROPPED" in issues
+    assert len(t.conflicts) == 1
