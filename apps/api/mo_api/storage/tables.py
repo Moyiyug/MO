@@ -461,3 +461,8 @@ class ReportOperationReconciliationAuditTable(SQLModel, table=True):
     previous_research_status: str | None = None
     applied_status: str
     created_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
+
+_apply_utc_datetime(SQLModel.metadata)

@@ -76,9 +76,10 @@ async def test_task_reads_project_latest_node_event_as_updated_at(
     listed = (await client.get("/api/tasks")).json()
     paged = (await client.get("/api/tasks/page?limit=10&offset=0")).json()
 
-    assert detail["updated_at"] == event_time.isoformat()
-    assert listed[0]["updated_at"] == event_time.isoformat()
-    assert paged["items"][0]["updated_at"] == event_time.isoformat()
+    expected = event_time.isoformat().replace("+00:00", "Z")
+    assert detail["updated_at"] == expected
+    assert listed[0]["updated_at"] == expected
+    assert paged["items"][0]["updated_at"] == expected
 
 
 async def test_get_missing_task_404(client) -> None:
