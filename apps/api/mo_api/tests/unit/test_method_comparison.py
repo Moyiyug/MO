@@ -156,3 +156,34 @@ def test_render_escapes_pipes_once_when_safe_already_escapes_them():
     assert "A\\|x" in md
     assert "A\\\\|x" not in md
     assert "：A\\|x。" in md
+
+
+ANN = MethodComparisonTable(rows=[
+    ComparisonRow(method_id="nmslib/hnswlib", name="hnswlib", cells=[]),
+    ComparisonRow(method_id="spotify/annoy", name="annoy", cells=[]),
+])
+ANN_COND = {"metric": "recall@10", "unit": "", "dataset": "sift-128-euclidean", "measured_by": "third_party"}
+LUCENE = ("ann-benchmarks results for HNSW search [LUCENE-9937] sift-128-euclidean Parameters: M=16 "
+          "LuceneVectorsOnly() 1.000 6.764 LuceneHnsw(n_cands=10) 0.603 7736.968 LuceneHnsw(n_cands=100) 0.953 2237.429")
+BERN = "On glove-100 annoy reaches recall 0.92 at 1000 queries per second; hnswlib is the fastest."
+
+
+def _ann_fill(value, ref, row=0):
+    return _fill(cells=[{"row_index": row, "column": "metric_accuracy", "value": value,
+                         "evidence_refs": [ref], "conditions": ANN_COND}])
+
+
+def test_lucene_hnsw_number_is_not_attributed_to_hnswlib():
+    t, issues = materialize_table(ANN, _ann_fill("0.953", "E1"), ref_to_id={"E1": "lucene"},
+                                  numeric={("0.953", ""): {"lucene"}}, evidence_text={"lucene": LUCENE})
+    cell = t.rows[0].cell("metric_accuracy")
+    assert cell.status == "not_reported" and cell.value == "" and cell.evidence_ids == []
+    assert "METHOD_TABLE_NUMBER_MISATTRIBUTED" in issues
+
+
+def test_number_next_to_the_same_method_is_kept():
+    t, issues = materialize_table(ANN, _ann_fill("0.92", "E2", row=1), ref_to_id={"E2": "bern"},
+                                  numeric={("0.92", ""): {"bern"}}, evidence_text={"bern": BERN})
+    cell = t.rows[1].cell("metric_accuracy")
+    assert cell.status == "filled" and cell.value == "0.92" and cell.evidence_ids == ["bern"]
+    assert "METHOD_TABLE_NUMBER_MISATTRIBUTED" not in issues

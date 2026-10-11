@@ -1417,7 +1417,8 @@ class ReaderReadyReportPipeline:
             self._method_table_issues = ["METHOD_TABLE_FILL_SKIPPED"]
             return prefill.model_copy(update={"comparability": comparability(prefill)})
         table, self._method_table_issues = materialize_table(
-            prefill, fill, ref_to_id=ref_to_id, numeric=numeric
+            prefill, fill, ref_to_id=ref_to_id, numeric=numeric,
+            evidence_text={item.evidence_id: item.quote_or_summary for item in packet.evidence},
         )
         return table
 

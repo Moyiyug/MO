@@ -7,6 +7,7 @@ Use only the evidence in the user message. For every filled cell, list 1–4 `ev
 Metric columns (`metric_accuracy`, `metric_speed`, `metric_memory`):
 
 - `value` may contain only a number and unit that already appear in the cited evidence.
+- A metric number belongs to a row only when the cited evidence states it for that same method (its name appears next to the number). A number measured for another system — for example a `LuceneHnsw` benchmark when the row is `hnswlib` — must not be used; mark that cell `not_reported` instead.
 - You must set `conditions` (`metric`, `unit`, `dataset`, `hardware`, `measured_by`, `setting`).
 - When the evidence does not report the metric, set `status` to `"not_reported"`. Do not estimate and do not convert units.
 

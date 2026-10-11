@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, Field, field_validator
@@ -76,12 +78,70 @@ def _numbers_supported(value: str, evidence_ids: Sequence[str], numeric: Numeric
     return all(numeric.get((v, u), set()) & set(evidence_ids) for v, u in mentions)
 
 
+_ATTRIBUTION_WINDOW = 160
+_BARE_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
+
+
+def _value_numbers(value: str) -> list[str]:
+    """Numbers in a cell: the shared numeric grammar, else bare decimals such as recall 0.953."""
+    grammar = [v for v, u, _ in iter_numeric_mentions(value) if u not in {"year", "version"}]
+    return grammar or _BARE_NUMBER.findall(value)
+
+
+def _bare_numbers_present(value: str, evidence_ids: Sequence[str], evidence_text: Mapping[str, str]) -> bool:
+    numbers = _BARE_NUMBER.findall(value)
+    if not numbers:
+        return False
+    texts = [evidence_text.get(item, "") for item in evidence_ids]
+    return all(any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w.])", t) for t in texts) for n in numbers)
+
+
+def _method_aliases(row) -> set[str]:
+    names = {str(row.name), str(getattr(row, "method_id", "") or "")}
+    out: set[str] = set()
+    for name in names:
+        name = name.strip().lower()
+        if not name:
+            continue
+        out.add(name)
+        tail = name.rstrip("/").split("/")[-1]
+        if len(tail) >= 3:
+            out.add(tail)
+    return {alias for alias in out if len(alias) >= 3}
+
+
+def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str]) -> bool:
+    """Every number in ``value`` appears in a cited evidence text near a name of this row's method.
+
+    Guards against misattribution, e.g. a LuceneHnsw benchmark number filed under hnswlib.
+    """
+    aliases = _method_aliases(row)
+    mentions = _value_numbers(value)
+    if not mentions or not aliases:
+        return False
+    texts = [evidence_text.get(item, "").lower() for item in evidence_ids]
+    for number in mentions:
+        found = False
+        for text in texts:
+            start = text.find(number)
+            while start != -1 and not found:
+                window = text[max(0, start - _ATTRIBUTION_WINDOW): start + len(number) + _ATTRIBUTION_WINDOW]
+                found = any(alias in window for alias in aliases)
+                start = text.find(number, start + 1)
+            if found:
+                break
+        if not found:
+            return False
+    return True
+
+
 def materialize_table(
     prefill: MethodComparisonTable,
     fill: TableFillResponse,
     *,
     ref_to_id: Mapping[str, str],
     numeric: NumericIndex,
+    evidence_text: Mapping[str, str] | None = None,
 ) -> tuple[MethodComparisonTable, list[str]]:
     issues: list[str] = []
     rows = [row.model_copy(deep=True) for row in prefill.rows]
@@ -106,9 +166,20 @@ def materialize_table(
             if not evidence or not item.value.strip():
                 status, issues = "gap", [*issues, "METHOD_TABLE_CELL_UNSUPPORTED"]
             elif item.column in METRIC_COLUMNS and (
-                conditions is None or not _numbers_supported(item.value, evidence, numeric)
+                conditions is None
+                or not (
+                    _numbers_supported(item.value, evidence, numeric)
+                    or (evidence_text is not None and _bare_numbers_present(item.value, evidence, evidence_text))
+                )
             ):
                 status, issues = "gap", [*issues, "METHOD_TABLE_NUMBER_UNSUPPORTED"]
+            elif (
+                item.column in METRIC_COLUMNS
+                and evidence_text is not None
+                and not numbers_attributed(item.value, rows[item.row_index], evidence, evidence_text)
+            ):
+                # the number exists in the evidence but belongs to another method: not reported here
+                status, issues = "not_reported", [*issues, "METHOD_TABLE_NUMBER_MISATTRIBUTED"]
         cell = ComparisonCell(
             column=item.column,  # type: ignore[arg-type]
             value=item.value if status == "filled" else "",
