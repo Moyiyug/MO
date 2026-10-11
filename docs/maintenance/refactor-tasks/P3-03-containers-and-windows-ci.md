@@ -1,6 +1,6 @@
 # P3-03 容器化发布与 Windows CI 矩阵
 
-> 阶段：P3（按需）。对应：主文档 ARCH-012（容器与 Windows 矩阵部分）。前置：P0-08（运行时文件不入库）、P0-09（Linux CI）、P1-06（容器启动时先执行 `python -m mo_api.storage.migrate upgrade`，容器内设 `DB_AUTO_UPGRADE=false`）；与 P3-01 配合时 compose 增加 worker 服务。规模：M（3 个提交）。
+> 阶段：P3（按需）。对应：主文档 ARCH-012（容器与 Windows 矩阵部分）。前置：P0-08（运行时文件不入库）、P0-09（Linux CI）、P1-06（容器启动时先执行 `python -m mo_api.storage.migrate upgrade`，容器内设 `DB_AUTO_UPGRADE=false`；该命令自 P1-06-fix 起会先接管未 stamp 或半 stamp 的旧库——就地补列并 stamp 基线——再升级，因此挂载老数据卷也能启动）；与 P3-01 配合时 compose 增加 worker 服务。规模：M（3 个提交）。
 > 不改任何产品代码；只新增构建与 CI 文件。镜像中**不得**包含 `.env` 或任何密钥。
 
 ## 1. 目标

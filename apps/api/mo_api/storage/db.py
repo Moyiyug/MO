@@ -508,27 +508,36 @@ def _legacy_upgrade(engine: Engine) -> None:
     upgrade_sqlite_stage_attempt_identity(engine)
 
 
-def init_db() -> None:
-    """Bring the database to the Alembic head. Legacy databases are upgraded in place, then stamped."""
+def adopt_legacy_database(engine: Engine) -> bool:
+    """Business tables but no recorded revision (no or empty alembic_version): upgrade in place, stamp.
+
+    Covers databases created before Alembic and half-stamped ones (version table created, row missing).
+    Returns True when the database was adopted.
+    """
     from sqlalchemy import inspect
 
-    from .migrations import current_revision, head_revision, stamp_baseline, upgrade_to_head
+    from .migrations import current_revision, stamp_baseline
+
+    business = set(inspect(engine).get_table_names()) - {"alembic_version"}
+    if not business or current_revision(engine) is not None:
+        return False
+    _legacy_upgrade(engine)   # 旧库：沿用就地升级，带到基线
+    stamp_baseline(engine)
+    return True
+
+
+def init_db() -> None:
+    """Bring the database to the Alembic head. Legacy databases are upgraded in place, then stamped."""
+    from .migrations import current_revision, head_revision, upgrade_to_head
 
     engine = get_engine()
-    existing = set(inspect(engine).get_table_names())
-    if "alembic_version" not in existing:
-        if existing:
-            _legacy_upgrade(engine)   # 旧库：沿用就地升级，带到基线
-            stamp_baseline(engine)
-        else:
-            upgrade_to_head(engine)   # 新库：迁移建表
-            return
+    adopt_legacy_database(engine)
     current = current_revision(engine)
     head = head_revision(engine)
     if current == head:
         return
-    if get_settings().db_auto_upgrade:
-        upgrade_to_head(engine)
+    if current is None or get_settings().db_auto_upgrade:
+        upgrade_to_head(engine)   # 新库（current 为空）总是迁移建表
         return
     raise RuntimeError(
         f"database schema is at {current}, expected {head}; "

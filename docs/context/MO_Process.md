@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-11 P1-06-fix 旧库与半 stamp 库的迁移接管
+
+- 背景：S1 评审发现 `python -m mo_api.storage.migrate upgrade` 对未 stamp 的旧库直接跑基线建表（“table already exists”），`init_db` 对“`alembic_version` 存在但为空 + 有业务表”的库同样误判为新库。负责人批准修复，并于 2026-10-11 记录“P1-06 已评审通过”。
+- 改动：`storage/db.py:511` 新增 `adopt_legacy_database(engine)`（有业务表且当前版本为空 → `_legacy_upgrade` + stamp 基线）；`init_db`（`db.py:529`）先调用它，当前版本为空（新库）总是迁移建表，否则按 `DB_AUTO_UPGRADE` 升级或拒绝启动；`storage/migrate.py:19` 的 `upgrade` 先接管旧库再升级到 head。没有改表结构，没有删 `upgrade_sqlite_*`，没有改测试夹具 `engine`，没有碰 runtime 下真实库。
+- 测试：`test_migrations.py` 新增 3 例——旧库 + `migrate upgrade`、空版本表 + 业务表（`DB_AUTO_UPGRADE=false` 下也能启动）、删掉 `repo_ingest_records.budget` 的旧库（覆盖真实补列路径），三者都断言与模型 `compare_metadata` 差异为 0、数据不丢。前两例在修复前失败、修复后通过；原有 4 例未改。
+- 命令（Linux，`apps/api/.venv/bin/python`）：第 0 级 `test_migrations.py` 7 passed；第 1 级 testmon（`-n 2`）no tests ran（被中断的前一次运行已记录改动后的结果）；第 2 级快速层（`-n 4`，改了建库路径）2132 passed，2 skipped（Windows 专用），1 warning，337 s。没有 live_model，没有付费调用。
+- 文档：P1-06 任务 §7.1、P3-03 前置说明、P1-MASTER-PROMPT 与 refactor-tasks README 进度（S1 已通过，下一个 P1-07）。
+
 ## 2026-10-11 P1-06 Alembic 基线与版本检查
 
 - 前置 P0-09：`refactor/p1` 上已有 Linux CI，P1-21 的 run `38073514334` 四个作业都是 success，之后才改迁移。没有改表结构，没有删 8 个 `upgrade_sqlite_*`，没有改测试夹具 `engine`。没有对 `runtime/mo.db` 执行 SQL。

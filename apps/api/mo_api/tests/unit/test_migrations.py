@@ -73,3 +73,60 @@ def test_cli_current_prints_head(tmp_path, monkeypatch, capsys):
     init_db()
     assert main(["current"]) == 0
     assert "head=0001_baseline" in capsys.readouterr().out
+
+
+def _assert_matches_metadata(engine):
+    with engine.connect() as connection:
+        diff = compare_metadata(
+            MigrationContext.configure(connection, opts={"compare_type": True}),
+            SQLModel.metadata,
+        )
+    assert diff == []
+
+
+def _seed_legacy(engine):
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(TaskTable(id="t1", goal="keep", status="DRAFT"))
+        session.commit()
+
+
+def test_cli_upgrade_adopts_legacy_database(tmp_path, monkeypatch, capsys):
+    engine = _engine(tmp_path, monkeypatch)
+    _seed_legacy(engine)
+    assert main(["upgrade"]) == 0
+    out = capsys.readouterr().out
+    assert "stamped legacy database at 0001_baseline" in out
+    assert "upgraded to 0001_baseline" in out
+    assert current_revision(engine) == head_revision(engine)
+    with Session(engine) as session:
+        assert session.get(TaskTable, "t1").goal == "keep"
+    _assert_matches_metadata(engine)
+
+
+def test_empty_version_table_with_business_tables_is_adopted(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, monkeypatch)
+    _seed_legacy(engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
+        )
+    monkeypatch.setattr(
+        "mo_api.storage.db.get_settings",
+        lambda: SimpleNamespace(db_auto_upgrade=False),
+    )
+    init_db()
+    assert current_revision(engine) == "0001_baseline"
+    with Session(engine) as session:
+        assert session.get(TaskTable, "t1").goal == "keep"
+    _assert_matches_metadata(engine)
+
+
+def test_legacy_database_missing_old_columns_gets_them_added(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, monkeypatch)
+    _seed_legacy(engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE repo_ingest_records DROP COLUMN budget")
+    init_db()
+    assert current_revision(engine) == "0001_baseline"
+    _assert_matches_metadata(engine)

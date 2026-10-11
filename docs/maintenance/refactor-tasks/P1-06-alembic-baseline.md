@@ -261,6 +261,14 @@ DATABASE_URL=sqlite:////tmp/mo-copy.db apps/api/.venv/bin/python -m mo_api.stora
 - [x] 真实库副本演练成功，结果记录在 `MO_Process.md`。
 - [ ] 负责人评审通过。
 
+### 7.1 评审后修复（2026-10-11，`P1-06-fix`）
+
+S1 评审发现两个缺陷，已在 `refactor/p1` 修复：
+1. `python -m mo_api.storage.migrate upgrade` 对未 stamp 的旧库（有业务表、无 `alembic_version`）直接跑基线建表，报 “table already exists”。
+2. `init_db` 遇到 `alembic_version` 表存在但为空（stamp 中途中断）且有业务表时，同样误判为新库。
+
+修复：`storage/db.py` 新增 `adopt_legacy_database(engine)`——有业务表且当前版本为空（无版本表或版本表为空）时执行 `_legacy_upgrade` 再 stamp 基线。`init_db` 与 `migrate upgrade` 都先调用它，再按版本升级到 head。新增 3 个测试：旧库 + `migrate upgrade`、空版本表 + 业务表、缺少旧迁移列的旧库（覆盖真实补列路径）。
+
 ## 8. 回滚
 
 - 代码：回退 4 个提交。
