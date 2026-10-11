@@ -241,11 +241,11 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 
 ## 7. 验收清单
 
-- [ ] 迁移可升可降，回填结果确定。
-- [ ] 所有现有测试结果不变；没有任何快照因本任务改变 `status`。
-- [ ] 新叙事快照有 `publication_level`、`gap_summary`，账本行仍写入。
-- [ ] 账本失败不影响快照创建。
-- [ ] 带缺口发布没有实现（P1-19，需签字）。
+- [x] 迁移可升可降，回填结果确定。
+- [x] 所有现有测试结果不变；没有任何快照因本任务改变 `status`。
+- [x] 新叙事快照有 `publication_level`、`gap_summary`，账本行仍写入。
+- [x] 账本失败不影响快照创建。
+- [x] 带缺口发布没有实现（P1-19，需签字）。
 
 ## 8. 回滚
 
