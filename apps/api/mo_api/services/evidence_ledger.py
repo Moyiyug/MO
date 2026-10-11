@@ -166,3 +166,124 @@ def extract_claims(
                         )
                     )
     return claims, links
+
+
+def apply_grounding_review(
+    claims: Sequence[LedgerClaim],
+    links: Sequence[LedgerLink],
+    review: GroundingReview | None,
+) -> list[LedgerLink]:
+    """Stance source A (zero cost): reuse grounding binding assessments.
+
+    supported -> supports; unsupported -> neutral (the reviewer cannot tell
+    refutes from neutral). Links whose sentence text changed after the review
+    (hash mismatch) stay unverified.
+    """
+    if review is None:
+        return list(links)
+    claim_by_hash = {claim.text_hash: claim.claim_key for claim in claims}
+    judged: dict[tuple[str, str, str], str] = {}
+    for item in review.binding_assessments:
+        claim_key = claim_by_hash.get(item.sentence_hash)
+        if claim_key is None:
+            continue
+        for evidence_id in item.evidence_ids:
+            judged[(claim_key, evidence_id, item.claim_id)] = item.status
+    result: list[LedgerLink] = []
+    for link in links:
+        status = judged.get((link.claim_key, link.evidence_id, link.support_claim_id))
+        if status is None:
+            result.append(link)
+            continue
+        result.append(
+            replace(
+                link,
+                stance="supports" if status == "supported" else "neutral",
+                confidence=None,
+                judge="grounding_review_v1",
+            )
+        )
+    return result
+
+
+def claim_verdict(links: Sequence[LedgerLink]) -> ClaimVerdict:
+    def trusted(link: LedgerLink, floor: float) -> bool:
+        return link.confidence is None or link.confidence >= floor
+
+    if any(l.stance == "refutes" and trusted(l, REFUTES_MIN_CONFIDENCE) for l in links):
+        return "contradicted"
+    if any(l.stance == "supports" and trusted(l, SUPPORTS_MIN_CONFIDENCE) for l in links):
+        return "supported"
+    return "insufficient"
+
+
+def summarize(
+    claims: Sequence[LedgerClaim],
+    links: Sequence[LedgerLink],
+    *,
+    integrity_codes: Sequence[str] = (),
+) -> tuple[dict[str, ClaimVerdict], LedgerSummary]:
+    """Shadow level. Conservative until D5/D6 are signed: any critical claim that
+    is not supported blocks; non-critical gaps give reader_ready_with_gaps."""
+    by_claim: dict[str, list[LedgerLink]] = {}
+    for link in links:
+        by_claim.setdefault(link.claim_key, []).append(link)
+    verdicts = {c.claim_key: claim_verdict(by_claim.get(c.claim_key, [])) for c in claims}
+    total: Counter = Counter(verdicts.values())
+    critical: Counter = Counter(
+        verdicts[c.claim_key] for c in claims if c.criticality == "critical"
+    )
+    if integrity_codes or critical["contradicted"] or critical["insufficient"]:
+        level: LedgerLevel = "blocked"
+    elif total["contradicted"] or total["insufficient"]:
+        level = "reader_ready_with_gaps"
+    else:
+        level = "reader_ready"
+    unverified = sum(1 for link in links if link.stance == "unverified")
+    return verdicts, LedgerSummary(total, critical, level, unverified)
+
+
+def ledger_rows(
+    *,
+    snapshot_id: str,
+    task_id: str,
+    claims: Sequence[LedgerClaim],
+    links: Sequence[LedgerLink],
+    verdicts: Mapping[str, ClaimVerdict],
+) -> tuple[list[ReportLedgerClaimTable], list[ReportLedgerLinkTable]]:
+    claim_rows = [
+        ReportLedgerClaimTable(
+            id=str(uuid4()),
+            snapshot_id=snapshot_id,
+            task_id=task_id,
+            ledger_version=LEDGER_VERSION,
+            section_key=c.section_key,
+            claim_key=c.claim_key,
+            sentence_id=c.sentence_id,
+            block_id=c.block_id,
+            ordinal=c.ordinal,
+            text_hash=c.text_hash,
+            kind=c.kind,
+            criticality=c.criticality,
+            verdict=verdicts[c.claim_key],
+            support_claim_ids=list(c.support_claim_ids),
+        )
+        for c in claims
+    ]
+    link_rows = [
+        ReportLedgerLinkTable(
+            id=str(uuid4()),
+            snapshot_id=snapshot_id,
+            task_id=task_id,
+            claim_key=l.claim_key,
+            evidence_id=l.evidence_id,
+            support_claim_id=l.support_claim_id,
+            relationship=l.relationship,
+            origin=l.origin,
+            stance=l.stance,
+            confidence=l.confidence,
+            judge=l.judge,
+        )
+        for l in links
+    ]
+    return claim_rows, link_rows
