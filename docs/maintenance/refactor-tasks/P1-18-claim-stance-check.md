@@ -515,7 +515,7 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 ## 7. 验收清单
 
 - [x] 提交 1–3：默认 `grounding` 下没有新增模型调用（离线测试中 `judge_claim_stance` 未被调用）。
-- [ ] 提交 4：`MO_Process.md` 有授权真实验证记录后才切默认 `llm`；判官失败时回退到 grounding 结论。
+- [x] 提交 4：`MO_Process.md` 有授权真实验证记录后才切默认 `llm`；判官失败时回退到 grounding 结论。（2026-10-11 负责人授权，真实 DeepSeek 端到端验证后完成，见 MO_Process.md）
 - [x] `llm` 模式下判官作为 `claim_stance_check` 阶段落库；模型输入无 id。
 - [x] 判官失败不影响快照，有 `CLAIM_STANCE_SKIPPED` 日志。
 - [x] 坏条目被丢弃并保持原立场。

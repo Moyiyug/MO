@@ -2393,8 +2393,11 @@ async def test_method_table_fill_failure_never_blocks(engine, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_method_table_fill_off_is_not_called(engine):
+async def test_method_table_fill_off_is_not_called(engine, monkeypatch):
+    from mo_api.config import get_settings
     from mo_api.services.method_comparison_fill import TableFillResponse
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "off")
 
     class TableStages(FakeStages):
         def __init__(self, **kwargs):

@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-10-11 P1 真实端到端验证（DeepSeek）与 P1-18/P1-22 提交 4
+
+- 授权：负责人 2026-10-11 明确授权少量付费 DeepSeek 调用，视为 P1-18 提交 4 与 P1-22 提交 4 的真实验证授权。运行目录全在 `/tmp/mo-live`（库、checkpoint、索引、克隆），没有提交 `.env`、库或 runtime 文件，没有打印密钥。配置：`REPORT_EVIDENCE_GATE_MODE=enforce`、`REPORT_CLAIM_STANCE_JUDGE=llm`、`REPORT_METHOD_COMPARISON_TABLE=on`；本机代理把公网域名解析到 198.18.0.0/15，网页研究需 `WEB_RESEARCH_ALLOW_PRIVATE_URLS=true`（仅本机验证用）。
+- 任务 1（itsdangerous vs PyJWT）：建任务→计划→澄清→选仓→批准→执行→摄取→代码理解→网页研究（当时未开私有地址，抓取 0 页）→复现评估→比较→报告。报告阶段依次暴露两个缺陷：①填表输出 `value: null`/超长文本导致 `SCHEMA_INVALID`（填表被跳过，不阻断）；②`method_comparison` 的 grounding 重写“遗漏授权句位置”、`experiment_plan` 的 post-edit 重写“标注与正文不符”，整份报告进入 `MODEL_OUTPUT_CONTRACT_INVALID` 待决定。修复后账本裁决为阻断：3 条关键结论 insufficient/contradicted（证据仅 1 条且无网页正文）——账本按设计拦下，未发布。
+- 任务 2（hnswlib vs Annoy，CPU 百万级 ANN 选型）：网页研究抓到 15 条 web 证据；报告一次通过（另一次因关键句为“现有证据只支持条件性推荐”这类限定语句被判 neutral 而阻断，修正判官提示后通过）。结果：`publication_level=reader_ready_with_gaps`，账本 21 条：17 supported、3 insufficient、1 contradicted，关键结论 0 条未支持，缺口 4 条（19%，低于 method_selection 上限 30%）。`generate-report`→`REVIEW_REQUIRED`→`confirm-report`→`DONE`、snapshot confirmed，`export` 200（14.7 KB markdown，副本在 `/workspace/demo-report.md`）。方法比较表 hnswlib 行“核心思路”由模型填写并带 [E01]，其余指标列“未报告”，Annoy 核心思路“证据不足”，开源/维护/复现难度列由服务器预填。
+- 修复提交：`cb3879e` P1-22-fix（填表单元格 null/数字/超长值宽松解析）、`783dd1a` P1-19-fix（enforce 下 grounding 重写改为逐章执行，格式失败的章节保留评审前草稿，预算/授权/非格式失败照常抛出）、`793c43a` P1-18-fix（判官提示：限定性/范围性措辞按实质内容判定）；本提交把 `REPORT_CLAIM_STANCE_JUDGE` 默认改为 `llm`、`REPORT_METHOD_COMPARISON_TABLE` 默认改为 `on`，并修正 README/MO_Backend 中“默认 shadow”的过时描述。
+- Agent 对话：创建会话、发消息、拿到中文回答正常；会话内没有联网工具，且回答里给出了错误的仓库地址（`nus-rin/hnswlib`），属既有问题，未在本次修复。
+- 已知局限（未修）：大纲每章 `required_claim_ids` 只有 1 条，证据包每章只有 1 条证据，报告引用偏薄、措辞重复；markdown 导出没有逐句缺口标记（前端阅读页有）；报告中残留一处英文短语。
+- 用量：两份报告的报告阶段共约 130 次逻辑模型调用（`report_generation_stages` 129 行非确定性）、257 次调用预留；另有计划/仓库卡/比较调用与两次 gpt-researcher（自报 $0.04、$0.05）。DeepSeek flash 单价低，估计总花费约 1–3 美元。
+- 测试：新增 `test_method_comparison_fill.py`（4 例）、`test_ledger_regeneration_fallback.py`（7 例）；`test_method_table_fill_off_is_not_called` 改为显式设置 off（原先依赖旧默认）。全量离线 `-n 4`：2258 passed、1 failed（即该用例，已修）、2 skipped；前端 contracts/unit/lint/build 全绿。
+
 ## 2026-10-11 验证修复：比较表管道符、D6 引用、表缺口比例
 
 - `render_comparison_markdown` 在生产路径传入的 `safe` 已经把 `|` 转成 `\|`。`_cell_text` 再转一次会留下原始分隔符，GFM 行被拆开。现在只转义尚未转义的 `|`。场景建议里的方法名同样经过 `safe` 和 `_cell_text`。身份 `safe` 的原用例仍要求单个 `\|`。新增用例用已经转义管道符的 `safe`，断言结果里有 `A\|x`、没有 `A\\|x`，并且建议行是 `：A\|x。`。

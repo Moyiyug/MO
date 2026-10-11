@@ -155,9 +155,9 @@ class Settings(BaseSettings):
     report_gap_publication_enabled: bool = True    # D6 已确认；false = 运维紧急关闭带缺口发布
     report_gap_ratio_default: float = Field(default=0.35, ge=0.0, le=0.8)
     report_gap_ratio_by_template: dict[str, float] = Field(default_factory=dict)  # JSON，覆盖 GAP_RATIO_BY_TEMPLATE
-    report_claim_stance_judge: Literal["grounding", "llm"] = "grounding"
+    report_claim_stance_judge: Literal["grounding", "llm"] = "llm"  # P1-18 c4：2026-10-11 真实验证后默认 DeepSeek
     report_claim_stance_max_pairs: int = Field(default=64, ge=1, le=64)
-    report_method_comparison_table: Literal["off", "on"] = "off"  # 提交 4 授权真实验证后改为 "on"
+    report_method_comparison_table: Literal["off", "on"] = "on"  # P1-22 c4：2026-10-11 真实验证后默认开启
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )
