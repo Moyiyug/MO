@@ -565,3 +565,36 @@ class GlobalEditGeneration(BaseModel):
         if len(keys) != len(set(keys)):
             raise ValueError("global editor sentence locations must be unique")
         return self
+
+
+class ClaimStanceJudgment(BaseModel):
+    """One judged (claim, evidence) pair; the server binds it by pair_index."""
+
+    pair_index: int = Field(ge=0, strict=True)
+    label: Literal["supports", "refutes", "neutral"]
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+class ClaimStanceResponse(BaseModel):
+    judgments: list[ClaimStanceJudgment] = Field(default_factory=list, max_length=64)
+    _rejected: list[str] = PrivateAttr(default_factory=list)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _lenient_judgments(cls, data, handler):
+        """Drop malformed judgments one by one; they simply stay unverified."""
+        rejected: list[str] = []
+        if isinstance(data, dict) and isinstance(data.get("judgments"), list):
+            kept = []
+            for index, item in enumerate(data["judgments"][:64]):
+                try:
+                    ClaimStanceJudgment.model_validate(item)
+                except ValidationError as exc:
+                    errors = exc.errors(include_url=False, include_input=False, include_context=False)
+                    rejected.append(f"{index}:{errors[0]['type'] if errors else 'invalid'}")
+                    continue
+                kept.append(item)
+            data = {**data, "judgments": kept}
+        instance = handler(data)
+        instance._rejected = rejected
+        return instance
