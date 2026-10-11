@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-11 P1-18 立场判官（默认仍为 grounding）
+
+- 前置 P1-17 已在 `refactor/p1`。P1-11 的 CI run `38129942596` 的 backend-fast、backend-full、frontend 都是 success 之后才开始。只做提交 1–3。P1-18 提交 4 待授权。判官默认仍为 `grounding`，没有改成 `llm`。没有跑 `live_model`，没有真实付费调用，没有改 `model_profiles.json`、grounding 提示词或门禁。D4 阈值和 `MAX_PAIRS=64` 没有改。
+- 提交 1 `7f38692`：照抄 `ClaimStanceJudgment`、`ClaimStanceResponse` 和 `claim_stance.py`。`PrivateAttr`、`ValidationError` 已在 `reader_report.py` 的导入里，没有再加。`LedgerClaim` / `LedgerLink` 是冻结 dataclass，字段和测试构造一致。提交 2 `5a18a84`：照抄提示词 `claim_stance.v1.md`、`PROMPT_NAMES`、`build_claim_stance_messages`、配方 `report.claim_stance`（FAST、thinking off、4096、120 秒，放在 `report.grounding_precise` 之前）和 `ReaderReportClaimStanceJudge`。配方表总数从 23 改为 24。`_complete_structured` 已有 `stage_name` 参数。提交 3 `1fba68a`：`report_claim_stance_judge` 默认 `grounding`，`report_claim_stance_max_pairs` 默认 64。`claim_stance_check` 登记进 `_PROMPT_ROUTES`。只在模式为 `llm` 且账本不是 `legacy` 时调用判官；失败记 `CLAIM_STANCE_SKIPPED`，快照照常，立场留在 grounding。
+- 核对：P1-11 已把 `_record_evidence_ledger` 拆成 `_build_evidence_ledger`。判官结果的合并写在 `_build_evidence_ledger` 里 `apply_grounding_review` 之后、`summarize` 之前。`_judge_claim_stance` 放在该方法之前，并在唯一的最终 `return await self._append_snapshot` 之前调用。`FakeStages.identity` 不把 `claim_stance_check` 当成付费阶段，`_stage` 仍会执行 `call` 并落阶段行。模型载荷只有 `pair_index`、`claim`、`evidence`。
+- 与任务文件的偏离：提交 4 没有做。P1-18 提交 4 待授权。D1 在任务里已确认为主路径，但未授权真实验证，所以默认保持 `grounding`。D4、D8 仍是待确认常量，代码没有改它们。任务 §7 第 2 条（切默认 `llm`）不勾。快速层只在提交 1 跑了一次（testmon 选中 509）。提交 2 的 testmon 选中 354，提交 3 改了 `config.py`，都不再跑第二次快速层。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 第 0 级 `test_claim_stance.py` 4 passed。testmon 第一次是 xdist 收集顺序不一致，重跑 509 passed、322.24s。快速层 2169 passed、1 warning（既有 `langchain-community` DeprecationWarning）、1041.19s，退出 0。提交 2 第 0 级 `test_claim_stance.py`、`test_model_recipes.py`、`test_reader_report_prompts.py` 92 passed、84.84s。testmon 354 passed、263.09s。提交 3 先跑 2 个新用例和 3 个原账本用例 5 passed，再跑 `test_reader_report_pipeline.py` 与 `test_reader_report_llm.py`（`-n 2`）退出 0、101.67s。testmon 177 passed、152.76s。本记录提交前的 testmon 为 no tests ran，17.67s，退出 0。没有本地全量。
+
 ## 2026-10-11 P1-11 快照发布分级与缺口统计
 
 - 前置 P1-06、P1-16（`c1ace33`）、P1-17（`b84cc68`，CI run `38125680589` 的 backend-fast、backend-full、frontend 都是 success）已在 `refactor/p1`。只记录和展示 `publication_level` / `gap_summary`。没有改质量门禁、`evaluation.is_blocked`、`reader_ready`、`status` 的计算，没有改 `db.py`，没有改账本判定常量。没有新建 `report_sentence_units`。没有跑 `live_model`，没有付费调用，没有对 `runtime/` 下真实库执行命令。
