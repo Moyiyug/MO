@@ -52,6 +52,7 @@ from ..storage.report_v3_repository import (
 from .reader_report_evidence import SectionEvidencePacketBuilder
 from .reader_report_llm import (
     ReaderReportClaimStanceJudge,
+    ReaderReportComparisonTableWriter,
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
     ReaderReportOutlinePlanner,
@@ -121,6 +122,7 @@ _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "claim_stance_check": ("claim_stance", "report.claim_stance"),
+    "method_comparison_table_fill": ("method_comparison_table", "report.comparison_table"),
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
     "section_write": ("section", "report.section"),
@@ -475,6 +477,7 @@ class DefaultReaderReportStages:
         self._sections = ReaderReportSectionWriter(gateway=gateway)
         self._grounding = ReaderReportGroundingReviewer(gateway=gateway)
         self._claim_stance = ReaderReportClaimStanceJudge(gateway=gateway)
+        self._comparison_table = ReaderReportComparisonTableWriter(gateway=gateway)
         self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
         self._editor = ReaderReportGlobalEditor(gateway=gateway)
 
@@ -593,6 +596,9 @@ class DefaultReaderReportStages:
     async def judge_claim_stance(self, payload):
         return await self._claim_stance.judge(payload)
 
+    async def fill_method_comparison_table(self, payload):
+        return await self._comparison_table.fill(payload)
+
     async def edit(self, outline, drafts, *, section_output_fingerprints=None):
         return await self._editor.edit(
             outline,
@@ -670,6 +676,8 @@ class ReaderReadyReportPipeline:
         self.support_binding_issues: list = []
         self.v2_packets: dict[str, object] = {}
         self.support_diff_count = 0
+        self._comparison_table = None
+        self._method_table_issues: list[str] = []
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
@@ -1318,6 +1326,59 @@ class ReaderReadyReportPipeline:
             )
             packets[chapter.section_key] = packet
         return packets
+
+    async def _method_comparison_table(
+        self, packets: Mapping[CanonicalSectionKey, SectionEvidencePacket]
+    ) -> MethodComparisonTable:
+        from ..models.method_comparison import comparability
+        from .method_comparison_fill import TableFillResponse, materialize_table, table_fill_payload
+        from .method_comparison_prefill import build_prefill
+        from .report_budget import ReportBudgetExceeded
+        from .smoke_authorization import SmokeAuthorizationError
+
+        plan = self.context.plan
+        prefill = build_prefill(
+            self.context.repo_cards,
+            self.context.reproducibility.scores if self.context.reproducibility else [],
+            plan.repo_candidates if plan else [],
+        )
+        if get_settings().report_method_comparison_table == "off" or not prefill.rows:
+            return prefill.model_copy(update={"comparability": comparability(prefill)})
+        packet = packets["method_comparison"]
+        ref_to_id = {item.reader_ref: item.evidence_id for item in packet.evidence}
+        numeric: dict[tuple[str, str], set[str]] = {}
+        for obs in packet.allowed_numeric_observations:
+            numeric.setdefault((obs.value, obs.unit), set()).update(obs.evidence_ids)
+        payload = table_fill_payload(prefill, packet)
+        try:
+            fill = await self._stage(
+                stage_name="method_comparison_table_fill",
+                section_key="method_comparison",
+                inputs={"payload": payload},
+                call=lambda: self.stages.fill_method_comparison_table(payload),
+                load=TableFillResponse.model_validate,
+            )
+        except (ReportBudgetExceeded, SmokeAuthorizationError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - table fill never blocks the report
+            # _stage wraps the original error. Budget and authorization still propagate.
+            current: BaseException | None = exc
+            seen: set[int] = set()
+            while current is not None and id(current) not in seen:
+                seen.add(id(current))
+                if isinstance(current, (ReportBudgetExceeded, SmokeAuthorizationError)):
+                    raise
+                failure = getattr(current, "failure", None)
+                if "BUDGET_EXHAUSTED" in getattr(failure, "issue_codes", ()) or getattr(current, "code", None) == "BUDGET_EXHAUSTED":
+                    raise
+                current = current.__cause__
+            logger.warning("METHOD_TABLE_FILL_SKIPPED task=%s", self.context.task.task_id)
+            self._method_table_issues = ["METHOD_TABLE_FILL_SKIPPED"]
+            return prefill.model_copy(update={"comparability": comparability(prefill)})
+        table, self._method_table_issues = materialize_table(
+            prefill, fill, ref_to_id=ref_to_id, numeric=numeric
+        )
+        return table
 
     async def _write_sections(
         self,
@@ -2791,6 +2852,7 @@ class ReaderReadyReportPipeline:
         outline = await self._outline()
         self._apply_v2_support_gate(outline)
         packets = await self._packets(outline)
+        self._comparison_table = await self._method_comparison_table(packets)
         if self.reader_mode == "shadow":
             self.support_diff_count = self._support_diff_count(packets)
         writing_packets = self._packets_for_writing(packets)
@@ -3171,6 +3233,14 @@ class ReaderReadyReportPipeline:
                 validation_issues = await validate_final("deterministic_validation_final_sentences")
             else:
                 break
+        if self._method_table_issues:
+            validation_issues = [
+                *validation_issues,
+                *[
+                    ValidationIssue(code=code, message=code, blocking=False)
+                    for code in self._method_table_issues
+                ],
+            ]
         if current_publish_blockers(validation_issues):
             from .report_generation_failure import failure_for_validation
 

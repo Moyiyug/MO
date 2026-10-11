@@ -146,3 +146,31 @@ def materialize_table(
         ))
     table.scenarios, table.conflicts = scenarios, conflicts
     return table, list(dict.fromkeys(issues))
+
+
+def table_fill_payload(prefill: MethodComparisonTable, packet) -> dict:
+    return {
+        "columns": [c for c in prefill.columns if c not in SERVER_COLUMNS],
+        "rows": [
+            {
+                "row_index": i,
+                "name": row.name,
+                "server_cells": {c.column: c.value for c in row.cells if c.source == "server" and c.status == "filled"},
+            }
+            for i, row in enumerate(prefill.rows)
+        ],
+        "evidence": [
+            {"ref": item.reader_ref, "source_type": item.source_type.value, "text": item.quote_or_summary[:600]}
+            for item in packet.evidence
+        ],
+        "numeric_observations": [
+            {"value": o.value, "unit": o.unit, "context": o.context if isinstance(o.context, str) else o.context.model_dump(exclude_none=True),
+              "refs": [item.reader_ref for item in packet.evidence if item.evidence_id in o.evidence_ids]}
+            for o in packet.allowed_numeric_observations
+        ],
+        "contradictions": [
+            {"topic": r.topic, "left": r.left_summary, "right": r.right_summary,
+              "refs": [item.reader_ref for item in packet.evidence if item.evidence_id in r.evidence_ids]}
+            for r in packet.contradiction_relationships
+        ],
+    }

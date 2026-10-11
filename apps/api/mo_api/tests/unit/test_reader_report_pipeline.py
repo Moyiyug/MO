@@ -2323,3 +2323,75 @@ async def test_llm_stance_judge_failure_never_blocks(engine, monkeypatch, caplog
         snapshot = await _pipeline(session, stages).generate("t1")
     assert snapshot.reader_ready is True
     assert any("CLAIM_STANCE_SKIPPED" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_method_table_fill_runs_as_cached_stage(engine, monkeypatch):
+    import json
+
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+    seen: list[dict] = []
+
+    class TableStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            seen.append(payload)
+            return TableFillResponse()
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        first = await pipeline.generate("t1")
+        second = await pipeline.generate("t1")
+    assert first.reader_ready is True and second.reader_ready is True
+    assert len(seen) == 1
+    blob = json.dumps(seen[0], ensure_ascii=False)
+    assert "evidence_id" not in blob
+    assert "e1" not in blob and "r1" not in blob
+    with Session(engine) as session:
+        stage_names = {row.stage_name for row in session.exec(select(ReportGenerationStageTable)).all()}
+    assert "method_comparison_table_fill" in stage_names
+
+
+@pytest.mark.asyncio
+async def test_method_table_fill_failure_never_blocks(engine, monkeypatch):
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+
+    class BoomStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            raise RuntimeError("table fill down")
+
+    stages = BoomStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert snapshot.reader_ready is True
+    assert "METHOD_TABLE_FILL_SKIPPED" in {issue.code for issue in evaluation.non_blocking_issues}
+    assert "METHOD_TABLE_FILL_SKIPPED" not in {issue.code for issue in evaluation.blocking_issues}
+
+
+@pytest.mark.asyncio
+async def test_method_table_fill_off_is_not_called(engine):
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    class TableStages(FakeStages):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.fill_calls = 0
+
+        async def fill_method_comparison_table(self, payload):
+            self.fill_calls += 1
+            return TableFillResponse()
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert stages.fill_calls == 0
