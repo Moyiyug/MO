@@ -17,6 +17,7 @@ from mo_api.models.repo_discovery import RepoCandidate
 from mo_api.models.reproducibility import ReproducibilityScore
 from mo_api.services.method_comparison_fill import TableFillResponse, materialize_table
 from mo_api.services.method_comparison_prefill import build_prefill
+from mo_api.services.method_comparison_render import render_comparison_markdown
 
 
 def _metric(col, v, ds="imagenet", hw=None, by="original_authors"):
@@ -119,3 +120,16 @@ def test_scenario_on_incomparable_metric_is_dropped():
     assert [s.scenario for s in t.scenarios] == ["需要开源"] and t.scenarios[0].basis_columns == ["code_availability"]
     assert "METHOD_TABLE_SCENARIO_INCOMPARABLE" in issues and "METHOD_TABLE_SCENARIO_DROPPED" in issues
     assert len(t.conflicts) == 1
+
+
+def test_render_marks_not_comparable_and_escapes():
+    t = _table(ComparisonRow(method_id="a", name="A|x", cells=[_metric("metric_accuracy","85%")]),
+               ComparisonRow(method_id="b", name="B", cells=[_metric("metric_accuracy","83%", ds="cifar10")]))
+    md = render_comparison_markdown(t, reader_ref={"e1": "E1"})
+    assert md.splitlines()[0].startswith("| 方法 | 核心思路 |")
+    assert "A\\|x" in md and "⚠ 不可直接比较" in md and "[E1]" in md
+    assert "证据不足" in md  # missing core_idea cell
+    assert "**可比性说明**" in md
+
+def test_render_empty():
+    assert "暂无" in render_comparison_markdown(MethodComparisonTable(), reader_ref={})

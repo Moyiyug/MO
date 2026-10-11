@@ -1,0 +1,86 @@
+"""Markdown rendering of the method comparison table (P1-24). Pure."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+from ..models.method_comparison import METRIC_COLUMNS, MethodComparisonTable, comparable_pair
+
+COLUMN_TITLES_ZH = {
+    "core_idea": "核心思路",
+    "metric_accuracy": "精度指标",
+    "metric_speed": "速度指标",
+    "metric_memory": "显存/内存",
+    "data_requirements": "数据需求",
+    "code_availability": "开源代码",
+    "maintenance_activity": "维护活跃度",
+    "reproducibility": "复现难度",
+}
+STATUS_ZH = {"not_reported": "未报告", "gap": "证据不足"}
+NOT_COMPARABLE_ZH = "⚠ 不可直接比较"
+
+
+def _cell_text(value: str) -> str:
+    return " ".join(value.replace("|", "\\|").split())
+
+
+def render_comparison_markdown(
+    table: MethodComparisonTable,
+    *,
+    reader_ref: Mapping[str, str],
+    safe: Callable[[str], str] = lambda s: s,
+) -> str:
+    if not table.rows:
+        return "> 方法比较表：暂无可比较的方法（证据不足）。"
+    cols = list(table.columns)
+    lines = [
+        "| 方法 | " + " | ".join(COLUMN_TITLES_ZH[c] for c in cols) + " |",
+        "|" + "---|" * (len(cols) + 1),
+    ]
+    not_comparable = {n.column for n in table.comparability if not n.comparable}
+    for row in table.rows:
+        cells = []
+        for col in cols:
+            cell = row.cell(col)
+            if cell is None or cell.status != "filled":
+                cells.append(STATUS_ZH.get(cell.status if cell else "gap", "证据不足"))
+                continue
+            refs = "".join(f"[{reader_ref[e]}]" for e in cell.evidence_ids if e in reader_ref)
+            text = _cell_text(safe(cell.value))
+            if col in METRIC_COLUMNS and cell.conditions is not None:
+                cond = cell.conditions
+                bits = [b for b in (cond.dataset, cond.hardware) if b]
+                if bits:
+                    text += f"（{_cell_text(safe('，'.join(bits)))}）"
+            if col in not_comparable:
+                text += f" {NOT_COMPARABLE_ZH}"
+            cells.append(f"{text}{refs}" if text else refs)
+        lines.append(f"| {_cell_text(safe(row.name))} | " + " | ".join(cells) + " |")
+    out = ["\n".join(lines)]
+    notes = [n for n in table.comparability if not n.comparable]
+    if notes:
+        out.append(
+            "**可比性说明**\n"
+            + "\n".join(f"- {COLUMN_TITLES_ZH[n.column]}：测量条件不一致（数据集、硬件或测量方不同），只能在同组内比较。" for n in notes)
+        )
+    if table.conflicts:
+        out.append(
+            "**来源之间的分歧**\n"
+            + "\n".join(
+                f"- {_cell_text(safe(c.topic))}：{_cell_text(safe(c.condition_difference))}"
+                + "".join(f"[{reader_ref[e]}]" for e in (*c.left_evidence_ids, *c.right_evidence_ids) if e in reader_ref)
+                for c in table.conflicts
+            )
+        )
+    if table.scenarios:
+        names = {r.method_id: r.name for r in table.rows}
+        out.append(
+            "**按场景的建议**\n"
+            + "\n".join(
+                f"- {_cell_text(safe(s.scenario))}：{'、'.join(names.get(m, m) for m in s.method_ids)}。{_cell_text(safe(s.rationale))}"
+                + "".join(f"[{reader_ref[e]}]" for e in s.evidence_ids if e in reader_ref)
+                + (f"（注意：{_cell_text(safe(s.caveat))}）" if s.caveat else "")
+                for s in table.scenarios
+            )
+        )
+    return "\n\n".join(out)
