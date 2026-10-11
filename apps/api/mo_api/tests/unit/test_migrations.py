@@ -30,7 +30,7 @@ def _engine(tmp_path, monkeypatch):
 def test_empty_database_matches_metadata(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     init_db()
-    assert current_revision(engine) == head_revision(engine) == "0002_evidence_ledger"
+    assert current_revision(engine) == head_revision(engine) == "0003_publication_level"
     with engine.connect() as connection:
         diff = compare_metadata(
             MigrationContext.configure(connection, opts={"compare_type": True}),
@@ -46,7 +46,7 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path, monkeypatch):
         session.add(TaskTable(id="t1", goal="keep", status="DRAFT"))
         session.commit()
     init_db()
-    assert current_revision(engine) == "0002_evidence_ledger"
+    assert current_revision(engine) == "0003_publication_level"
     with Session(engine) as session:
         row = session.get(TaskTable, "t1")
     assert row is not None
@@ -74,7 +74,7 @@ def test_cli_current_prints_head(tmp_path, monkeypatch, capsys):
     _engine(tmp_path, monkeypatch)
     init_db()
     assert main(["current"]) == 0
-    assert "head=0002_evidence_ledger" in capsys.readouterr().out
+    assert "head=0003_publication_level" in capsys.readouterr().out
 
 
 def _assert_matches_metadata(engine):
@@ -99,7 +99,7 @@ def test_cli_upgrade_adopts_legacy_database(tmp_path, monkeypatch, capsys):
     assert main(["upgrade"]) == 0
     out = capsys.readouterr().out
     assert "stamped legacy database at 0001_baseline" in out
-    assert "upgraded to 0002_evidence_ledger" in out
+    assert "upgraded to 0003_publication_level" in out
     assert current_revision(engine) == head_revision(engine)
     with Session(engine) as session:
         assert session.get(TaskTable, "t1").goal == "keep"
@@ -131,7 +131,7 @@ def test_legacy_database_missing_old_columns_gets_them_added(tmp_path, monkeypat
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE repo_ingest_records DROP COLUMN budget")
     init_db()
-    assert current_revision(engine) == "0002_evidence_ledger"
+    assert current_revision(engine) == "0003_publication_level"
     _assert_matches_metadata(engine)
 
 
@@ -150,3 +150,35 @@ def test_evidence_ledger_migration_round_trips(tmp_path, monkeypatch):
     names = set(inspect(engine).get_table_names())
     assert {"report_ledger_claims", "report_ledger_links"} <= names
     _assert_matches_metadata(engine)
+
+
+def test_publication_level_backfill_round_trips(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, monkeypatch)
+    config = alembic_config(engine)
+    command.upgrade(config, "0002_evidence_ledger")
+    with engine.begin() as connection:
+        for snapshot_id, status, reader_ready, version in (
+            ("s-blocked", "blocked", 0, 1),
+            ("s-ready", "draft", 1, 2),
+            ("s-legacy", "draft", 0, 3),
+        ):
+            connection.exec_driver_sql(
+                "INSERT INTO report_snapshots "
+                "(id, task_id, version, schema_version, report_template, markdown, status, created_at, reader_ready) "
+                "VALUES (?, 'task-1', ?, '1', 'method_selection', '', ?, '2026-10-11 00:00:00', ?)",
+                (snapshot_id, version, status, reader_ready),
+            )
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        rows = connection.exec_driver_sql(
+            "SELECT id, publication_level, gap_summary FROM report_snapshots ORDER BY id"
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("s-blocked", "blocked", None),
+        ("s-legacy", "legacy", None),
+        ("s-ready", "reader_ready", None),
+    ]
+    command.downgrade(config, "0002_evidence_ledger")
+    names = {column["name"] for column in inspect(engine).get_columns("report_snapshots")}
+    assert "publication_level" not in names
+    assert "gap_summary" not in names

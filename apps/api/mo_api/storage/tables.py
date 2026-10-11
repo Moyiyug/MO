@@ -210,6 +210,8 @@ class ReportSnapshotTable(SQLModel, table=True):
     output_language: str | None = Field(default=None)
     support_manifest: dict | None = Field(default=None, sa_column=Column(JSON))
     reader_contract_version: str | None = Field(default=None)
+    publication_level: str | None = Field(default=None, index=True)
+    gap_summary: dict | None = Field(default=None, sa_column=Column(JSON))
 
 
 class ReportLedgerClaimTable(SQLModel, table=True):
