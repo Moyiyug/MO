@@ -512,3 +512,25 @@ def test_packet_claim_cap_of_one_keeps_the_old_shape(monkeypatch) -> None:
         artifacts=_thick_artifacts(), evidence_items=[evidence[0], evidence[1], evidence[3]],
     )
     assert [item.claim_id for item in packet.support_relationships] == ["claim-supported"]
+
+
+def _web(item_id: str, text: str, uri: str) -> EvidenceItem:
+    base = _fixture_evidence()[0]
+    from mo_api.models.enums import SourceType
+
+    return base.model_copy(update={"id": item_id, "quote_or_summary": text, "source_uri": uri,
+                                   "source_type": SourceType.WEB})
+
+
+def test_method_comparison_gets_numeric_external_evidence_for_each_method() -> None:
+    items = {
+        "w1": _web("w1", "hnswlib recall 0.98 at 1.2 ms", "https://x/1"),
+        "w2": _web("w2", "annoy uses 20 trees and 3.1 GB", "https://x/2"),
+        "w3": _web("w3", "no numbers about annoy here", "https://x/3"),
+        "w4": _web("w4", "faiss 10 ms", "https://x/4"),
+    }
+    selected: set[str] = set()
+    SectionEvidencePacketBuilder._add_numeric_comparison_evidence(
+        ["https://github.com/nmslib/hnswlib", "https://github.com/spotify/annoy"], items, selected,
+    )
+    assert selected == {"w1", "w2"}

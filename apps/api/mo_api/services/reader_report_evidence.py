@@ -206,6 +206,38 @@ def _numeric_context(
 class SectionEvidencePacketBuilder:
     """Build a provenance-preserving packet without prompts or side effects."""
 
+    @staticmethod
+    def _add_numeric_comparison_evidence(scope, evidence_by_id, selected_ids, limit: int = 8) -> None:
+        """Give the method-comparison chapter (and its table filler) measured numbers.
+
+        Adds up to ``limit`` external evidence items (web, paper, repo files) whose text names a
+        compared method from ``scope`` and contains a numeric mention. Items stay evidence only:
+        they create no support claim, so the writer and the ledger still need explicit anchors.
+        """
+        names = {
+            str(entry).rstrip("/").split("/")[-1].lower()
+            for entry in scope
+            if len(str(entry).rstrip("/").split("/")[-1]) >= 3
+        }
+        if not names:
+            return
+        added = 0
+        per_name: dict[str, int] = {}
+        for item in sorted(evidence_by_id.values(), key=_evidence_sort_key):
+            if added >= limit:
+                break
+            if item.id in selected_ids or item.source_type.value == "model_inference":
+                continue
+            text = f"{item.quote_or_summary} {item.source_uri}".lower()
+            hit = next((name for name in sorted(names) if name in text), None)
+            if hit is None or not iter_numeric_mentions(item.quote_or_summary):
+                continue
+            if per_name.get(hit, 0) >= max(2, limit // max(len(names), 1)):
+                continue  # keep both methods represented
+            per_name[hit] = per_name.get(hit, 0) + 1
+            selected_ids.add(item.id)
+            added += 1
+
     def _add_supplemental_support(
         self, *, chapter_plan, claims, evidence_by_id, selected_ids, support,
     ) -> None:
@@ -335,6 +367,9 @@ class SectionEvidencePacketBuilder:
             selected_ids=selected_ids,
             support=support,
         )
+
+        if chapter_plan.section_key == "method_comparison":
+            self._add_numeric_comparison_evidence(scope, evidence_by_id, selected_ids)
 
         for topic in chapter_plan.required_evidence_topics:
             topic_matches = [
