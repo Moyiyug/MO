@@ -24,6 +24,11 @@ def _sanitize_error(message: str) -> str:
     return text[:500]
 
 
+def _redact(text: str) -> str:
+    text = re.sub(r"ghp_[A-Za-z0-9]+", "[REDACTED]", text)
+    return re.sub(r"(?i)(token|api[_-]?key)\s*[:=]\s*\S+", r"\1=[REDACTED]", text)
+
+
 class _EncodingSafeStream:
     """Keep a research response when the console cannot encode the log."""
 
@@ -332,8 +337,51 @@ def _context_present(researcher: object) -> bool:
     return bool(context)
 
 
-def _web_sources(urls: list[str]) -> list[WebSource]:
-    return [WebSource(url=url, summary=f"Web source: {url}") for url in urls]
+_EXCERPT_CHARS = 1500
+
+
+def _source_excerpts(researcher: object | None) -> dict[str, str]:
+    """Scraped page text keyed by URL, trimmed to a citation-sized excerpt."""
+    getter = getattr(researcher, "get_research_sources", None) if researcher is not None else None
+    if not callable(getter):
+        return {}
+    try:
+        items = list(getter() or [])
+    except Exception:
+        return {}
+    excerpts: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict) or not item.get("url"):
+            continue
+        text = item.get("raw_content") or item.get("content") or item.get("body") or ""
+        if not isinstance(text, str) or not text.strip():
+            continue
+        excerpts.setdefault(str(item["url"]).strip(), _excerpt(text))
+    return excerpts
+
+
+def _excerpt(text: str) -> str:
+    """Keep paragraphs with numbers first (measured facts), then the opening, in page order."""
+    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n|\n", text)]
+    paragraphs = [part for part in paragraphs if len(part) >= 30]
+    ranked = sorted(range(len(paragraphs)), key=lambda i: (not re.search(r"\d", paragraphs[i]), i))
+    chosen: list[int] = []
+    used = 0
+    for index in ranked:
+        size = len(paragraphs[index]) + 1
+        if used + size > _EXCERPT_CHARS:
+            continue
+        chosen.append(index)
+        used += size
+    return "\n".join(paragraphs[i] for i in sorted(chosen))[:_EXCERPT_CHARS]
+
+
+def _web_sources(urls: list[str], researcher: object | None = None) -> list[WebSource]:
+    excerpts = _source_excerpts(researcher)
+    return [
+        WebSource(url=url, summary=_redact(excerpts[url]) if excerpts.get(url) else f"Web source: {url}")
+        for url in urls
+    ]
 
 
 def _encoding_notes(encoding_failed: bool) -> tuple[list[str], list[str]]:
@@ -444,7 +492,7 @@ async def _conduct_research(query: str, report_type: str) -> WebResearchResult:
     codes = ["LOG_ENCODING_FAILED"] if safe_stdout.failed else []
     return WebResearchResult(
         report=_sanitize_error(str(report)[:8000]),
-        sources=_web_sources(urls),
+        sources=_web_sources(urls, researcher),
         fetched_pages=len(urls),
         status="complete",
         diagnostic_codes=codes,
