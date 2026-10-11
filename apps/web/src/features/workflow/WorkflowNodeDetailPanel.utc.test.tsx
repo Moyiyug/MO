@@ -6,8 +6,6 @@ import type { PlanStep } from '@/types/plan'
 
 import { WorkflowNodeDetailPanel } from './WorkflowNodeDetailPanel'
 
-process.env.TZ = 'UTC'
-
 const stamp = '2026-06-01T12:00:00Z'
 
 const step: PlanStep = {

@@ -5,8 +5,6 @@ import type { ResearchArtifact } from '@/types'
 
 import { ArtifactProvenance } from './ArtifactProvenance'
 
-process.env.TZ = 'UTC'
-
 const stamp = '2026-06-01T12:00:00Z'
 
 const artifact = {

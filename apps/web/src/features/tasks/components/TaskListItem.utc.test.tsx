@@ -6,8 +6,6 @@ import type { TaskResponse } from '@/types'
 
 import { TaskListItem } from './TaskListItem'
 
-process.env.TZ = 'UTC'
-
 const stamp = '2026-06-01T12:00:00Z'
 
 const task: TaskResponse = {
