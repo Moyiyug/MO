@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-11 演示阻塞项修复与第二次真实运行（未合并 PR #6）
+
+- 提交：`06be63c` 每章证据包最多 4 条有证据的论断（外部来源、新来源优先；大纲走证据缺口路径的章节不加）；`fd4bc00` 网页证据保存抓取正文摘录（含数字段落优先，≤1500 字），不再只有 URL；`96b3341` 方法对比章额外引入点名被比较方法、含数字的外部证据（每个方法至少 2 条）；导出 markdown 加证据缺口提示与分节标记；Agent 增加 `research_read.search_repositories`（GitHub 搜索）并禁止输出工具未返回的仓库地址；`39d14e3` enforce 下 v2 句子修复跳过账本裁决的问题码；`04bb1e1` 章节提示要求翻译英文证据，不得照抄英文片段。CI（hygiene/backend-fast/backend-full/frontend）在 04bb1e1 全绿；本地全量离线 2269 passed、2 skipped；前端四项全绿。
+- 真实运行 t3（hnswlib vs Annoy）：每章证据包 4 条（方法对比 8 条，6 条网页），网页研究抓到 13 页，表中出现真实数字（如 sift-128 召回率 0.953）。账本裁决阻断：关键论断 6 supported / 3 insufficient / 1 contradicted。被反驳的场景建议把 Lucene 的 HNSW 基准数字（ann-benchmarks LUCENE-9937）当成 hnswlib 的成绩——账本发现了真实的张冠李戴；另有 2 个指标格按 M6 降为 gap（关键，阻断）和 1 条 decision_path 因果句判为 neutral。grounding 重写几乎每章都因 BINDING_INVALID 失败（原有修订合约过严），已按章回退，不再整体失败。
+- 结论：证据厚度、表格数字、导出缺口标记、Agent 地址编造都已改进；但在不放宽负责人 D5/M6 规则的前提下，第二次真实报告被正确阻断，不具备演示条件，未合并 PR #6。曾尝试把 gap 格降为非关键，与 M6 冲突，已撤回（未推送）。
+- 用量：t3 报告阶段 60 次非确定性调用，另有计划/仓库卡/比较和一次 gpt-researcher。
+
 ## 2026-10-11 P1 真实端到端验证（DeepSeek）与 P1-18/P1-22 提交 4
 
 - 授权：负责人 2026-10-11 明确授权少量付费 DeepSeek 调用，视为 P1-18 提交 4 与 P1-22 提交 4 的真实验证授权。运行目录全在 `/tmp/mo-live`（库、checkpoint、索引、克隆），没有提交 `.env`、库或 runtime 文件，没有打印密钥。配置：`REPORT_EVIDENCE_GATE_MODE=enforce`、`REPORT_CLAIM_STANCE_JUDGE=llm`、`REPORT_METHOD_COMPARISON_TABLE=on`；本机代理把公网域名解析到 198.18.0.0/15，网页研究需 `WEB_RESEARCH_ALLOW_PRIVATE_URLS=true`（仅本机验证用）。
