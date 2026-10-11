@@ -66,6 +66,7 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "execution_manage.get_execution_status@1",
         "execution_manage.resolve_step_approval@1",
         "research_read.list_evidence@1",
+        "research_read.search_repositories@1",
         "research_read.get_artifacts@1",
         "research_read.get_artifact_version@1",
         "research_read.compare_artifact_versions@1",
@@ -150,3 +151,18 @@ async def test_real_facade_creates_task_in_planning(engine) -> None:
 
     assert result.ok is True
     assert result.data["status"] == "PLANNING"
+
+
+async def test_search_repositories_returns_only_github_results(monkeypatch):
+    from mo_api.adapters.repo_discovery import github_search_adapter
+    from mo_api.models.repo_discovery import RepoCandidate
+    from mo_api.services.agent_research_facade import AgentDomainServiceFacade as AgentResearchFacade
+
+    async def fake_search(self, queries, *, per_query=5, limit=15):
+        assert queries == ["hnswlib"]
+        return [RepoCandidate(repo_url="https://github.com/nmslib/hnswlib", repo_name="nmslib/hnswlib", stars=5000)]
+
+    monkeypatch.setattr(github_search_adapter.GitHubSearchAdapter, "search", fake_search)
+    facade = AgentResearchFacade.__new__(AgentResearchFacade)
+    result = await facade.invoke("research_read.search_repositories", {"query": "hnswlib", "limit": 3})
+    assert result.data["repositories"][0]["repo_url"] == "https://github.com/nmslib/hnswlib"

@@ -48,6 +48,11 @@ class CreateTaskArgs(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=128)
 
 
+class SearchRepositoriesArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    limit: int = Field(default=5, ge=1, le=10)
+
+
 class ListTasksArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
@@ -126,6 +131,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("execution_manage.get_execution_status", TaskIdArgs, "low", False, "Read execution status"),
         ("execution_manage.resolve_step_approval", ResolveStepApprovalArgs, "high", True, "Resolve a waiting execution step"),
         ("research_read.list_evidence", TaskIdArgs, "low", False, "List task evidence"),
+        ("research_read.search_repositories", SearchRepositoriesArgs, "low", False, "Search GitHub repositories by name or keywords; the only source for repository URLs"),
         ("research_read.get_artifacts", TaskIdArgs, "low", False, "Read latest research artifacts"),
         ("research_read.get_artifact_version", ArtifactArgs, "low", False, "Read one artifact version"),
         ("research_read.compare_artifact_versions", CompareArtifactArgs, "low", False, "Compare artifact versions"),

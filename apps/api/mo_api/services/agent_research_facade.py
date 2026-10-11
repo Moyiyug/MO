@@ -74,6 +74,10 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "The task evidence index was read.",
         "Review the linked evidence before drawing conclusions.",
     ),
+    "research_read.search_repositories": (
+        "GitHub repositories matching the query were listed.",
+        "Use only these repository URLs; say a repository is unknown when it is not listed.",
+    ),
     "research_read.get_artifacts": (
         "The latest research artifacts were read.",
         "Review artifact provenance and evidence links.",
@@ -271,6 +275,17 @@ class AgentDomainServiceFacade:
                     task_id, arguments["step_id"], arguments["approved"]
                 )
                 return _success(action, {"approved": arguments["approved"]}, task_id=task_id)
+            if action == "research_read.search_repositories":
+                from ..adapters.repo_discovery.github_search_adapter import GitHubSearchAdapter
+
+                found = await GitHubSearchAdapter().search(
+                    [arguments["query"]], per_query=arguments.get("limit", 5), limit=arguments.get("limit", 5)
+                )
+                return _success(action, {"repositories": [
+                    {"repo_name": item.repo_name, "repo_url": item.repo_url, "stars": item.stars,
+                     "description": (item.description or "")[:200], "pushed_at": item.pushed_at}
+                    for item in found
+                ]}, task_id=None)
             if action == "research_read.list_evidence":
                 items = EvidenceRepository(self.session).list_by_task(task_id)
                 return _success(action, items, task_id=task_id, evidence_ids=[item.id for item in items])

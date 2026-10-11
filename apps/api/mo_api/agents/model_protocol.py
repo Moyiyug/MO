@@ -122,7 +122,11 @@ class GatewayAgentModelClient:
                         "non-pending research claim must cite task-local evidence_ids; "
                         "use pending when evidence is insufficient. Navigation or action "
                         "receipts may use an empty claims list. Do not hide research "
-                        "assertions in content without matching claim metadata."
+                        "assertions in content without matching claim metadata. "
+                        "Never write a repository URL or owner/name pair that no tool "
+                        "result in this conversation returned; use "
+                        "research_read.search_repositories when available, otherwise say "
+                        "the repository location is unknown."
                     ),
                 },
                 *messages,
