@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-11 P1-23 方法比较表进入证据账本
+
+- 前置 P1-17 与 P1-22 提交 2（`9b67601`、`3b734cb`）已在 `refactor/p1`。P1-24 的 CI run `38139884100`（`fc41c02`）的 backend-fast、backend-full、frontend 都是 success 之后才开始。没有改 `CRITICAL_SECTIONS`、`is_critical`、阈值或门禁规则。没有跑 `live_model`，没有付费调用。判官默认仍是 `grounding`，表格填写默认仍是 `off`。
+- 核对：`LedgerLink` 字段是 `claim_key`、`evidence_id`、`support_claim_id`、`relationship`、`origin`（默认 `model_anchor`）、`stance`（默认 `unverified`）、`confidence`、`judge`。正文链接的 `relationship` 是 `support` 或 `contradiction`。`ReportLedgerLinkTable.support_claim_id` 是非空 `str`，所以表链接用本条 `claim_key`，不用草图里的空串。`kind` 是字符串列，`table_cell` / `table_scenario` / `table_conflict` 不需要迁移。`cell_claim_key` 是 `method_comparison:cell:{sha1(method_id|column|value)[:16]}`。账本计算在 `_build_evidence_ledger`，判官在 `_judge_claim_stance`；两处都是 `extract_claims` 之后、`apply_grounding_review` 之前合并 `table_claims(self._comparison_table)`。`evidence_text` 已经按 `CANONICAL_SECTION_KEYS` 收集，其中包含 `method_comparison`，没有再收一遍。流水线上的 `self._comparison_table` 是物化后的表。
+- 提交 1 `5d2dbac`：纯函数 `table_claims` 和 4 个用例。指标格与场景是 `critical`，核心思路、冲突是 `non_critical`。服务器格和 `not_reported` 不是论断。`gap` 格是论断且没有链接。提交 2 `95a6759`：两处合并。流水线用例 `test_method_table_claims_in_ledger` 打开表格填写，假填一格核心思路和一条场景建议，用真实 `table_claims(pipeline._comparison_table)` 对照落库的 `claim_key`、`kind`、`section_key`、`criticality`，并对照日志 `claims=`。同一用例把判官设为 `llm`（不调用真实模型），断言 `stance_pairs` 的配对包含关键的 `table_scenario`。
+- 与任务文件的偏离：任务 §4 还要求 `enforce` 下关键表论断 `insufficient` 时阻断原因是 `EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED`。当前 `report_evidence_gate_mode` 只有 `legacy` 和 `shadow`，没有 `enforce`，§5 又禁止改门禁。这个断言留到 P1-19 提交 2，那时门禁才存在。因此 §7 第 3 条不勾。非关键表缺口已经进入 `summarize` 的 `insufficient`，并经现有 `gap_summary_from_ledger` 进入 `gap_summary.insufficient`；缺口比例门禁仍是 P1-19 的事。`support_claim_id` 用 `claim_key` 是核对结果，不是空串。任务 §6 写本任务跑快速层；提交 1 的 testmon 只选中 4 例，提交 2 选中 98 例，都没有改共享基础设施，所以没跑快速层。流水线文件约 50 个用例，按第 0 级规则串行，没有加 `-n 2`。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 第 0 级 `test_method_comparison_ledger.py` 与 `test_evidence_ledger.py` 19 个点，退出 0。testmon 第一次是 xdist 收集顺序不一致，重跑 4 passed、28.94s。提交 2 先跑新用例 1 passed，再串行跑 `test_reader_report_pipeline.py` 50 个点、`[100%]`、退出 0。testmon 98 passed、109.33s。本记录提交前的 testmon 为 no tests ran、16.16s，退出 0。没有本地全量。
+
 ## 2026-10-11 P1-24 方法比较表渲染、快照与前端
 
 - 前置 P1-21 与 P1-22 提交 2（`9b67601`、`3b734cb`）已在 `refactor/p1`。P1-22 的 CI run `38137104664`（`bf5c96e`）的 backend-fast、backend-full、frontend 都是 success 之后才开始。表格填写默认仍是 `off`。没有改导出路由、`report_v3_renderer._render_methods`、证据链接或 `SafeMarkdown` 的 `rehype-sanitize`。没有跑 `live_model`，没有付费调用。
