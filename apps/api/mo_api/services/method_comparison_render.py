@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 
 from ..models.method_comparison import METRIC_COLUMNS, MethodComparisonTable, comparable_pair
@@ -21,7 +22,13 @@ NOT_COMPARABLE_ZH = "⚠ 不可直接比较"
 
 
 def _cell_text(value: str) -> str:
-    return " ".join(value.replace("|", "\\|").split())
+    """Collapse whitespace and escape a raw pipe once.
+
+    Production passes ``safe``, which already turns ``|`` into ``\\|``.
+    Escaping every pipe again would leave a raw separator and split the row.
+    """
+    collapsed = " ".join(value.split())
+    return re.sub(r"(?<!\\)\|", r"\\|", collapsed)
 
 
 def render_comparison_markdown(
@@ -77,7 +84,7 @@ def render_comparison_markdown(
         out.append(
             "**按场景的建议**\n"
             + "\n".join(
-                f"- {_cell_text(safe(s.scenario))}：{'、'.join(names.get(m, m) for m in s.method_ids)}。{_cell_text(safe(s.rationale))}"
+                f"- {_cell_text(safe(s.scenario))}：{'、'.join(_cell_text(safe(names.get(m, m))) for m in s.method_ids)}。{_cell_text(safe(s.rationale))}"
                 + "".join(f"[{reader_ref[e]}]" for e in s.evidence_ids if e in reader_ref)
                 + (f"（注意：{_cell_text(safe(s.caveat))}）" if s.caveat else "")
                 for s in table.scenarios

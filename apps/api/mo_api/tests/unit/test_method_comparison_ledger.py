@@ -103,3 +103,19 @@ def test_unsupported_gap_counts_as_non_critical_insufficient():
     assert summary.verdicts["insufficient"] >= 1
     assert summary.critical_verdicts["insufficient"] == 0
     assert summary.level == "reader_ready_with_gaps"
+
+
+def test_non_critical_table_gap_counts_in_the_publication_ratio():
+    from mo_api.services.evidence_gate import decide_publication
+
+    claims, links = table_claims(_two_row_table())
+    gap = next(c for c in claims if not any(link.claim_key == c.claim_key for link in links))
+    assert gap.criticality == "non_critical"
+    verdicts = {claim.claim_key: "supported" for claim in claims}
+    verdicts[gap.claim_key] = "insufficient"
+    blocked = decide_publication([], claims, verdicts, allow_gaps=True, max_gap_ratio=0.30)
+    assert blocked.reasons == ("EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED",)
+    assert [item["claim_key"] for item in blocked.gaps] == [gap.claim_key]
+    published = decide_publication([], claims, verdicts, allow_gaps=True, max_gap_ratio=0.40)
+    assert (published.publish, published.level) == (True, "reader_ready_with_gaps")
+    assert [item["claim_key"] for item in published.gaps] == [gap.claim_key]

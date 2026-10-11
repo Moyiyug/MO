@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-11 验证修复：比较表管道符、D6 引用、表缺口比例
+
+- `render_comparison_markdown` 在生产路径传入的 `safe` 已经把 `|` 转成 `\|`。`_cell_text` 再转一次会留下原始分隔符，GFM 行被拆开。现在只转义尚未转义的 `|`。场景建议里的方法名同样经过 `safe` 和 `_cell_text`。身份 `safe` 的原用例仍要求单个 `\|`。新增用例用已经转义管道符的 `safe`，断言结果里有 `A\|x`、没有 `A\\|x`，并且建议行是 `：A\|x。`。
+- 非关键表缺口：`test_non_critical_table_gap_counts_in_the_publication_ratio` 用真实 `table_claims` 和 `decide_publication`。3 条论断里 1 条非关键缺口，比例 1/3。上限 0.30 时原因是 `EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED`，上限 0.40 时发布 `reader_ready_with_gaps`，缺口清单只有这一条。P1-23 §7 第 3 条勾上。关键表论断阻断仍由 `test_enforce_blocks_critical_table_claim_that_is_insufficient` 覆盖。
+- PR #6 描述引用 D6（2026-10-10 已确认：允许非关键论断带可见缺口标注发布；比例按模板）。P1-19 §7 对应项勾上。
+- 第 0 级 `test_method_comparison.py` 与 `test_method_comparison_ledger.py` 17 个用例，退出 0。testmon 69 passed、73.74s，没有超过 300，没有再跑快速层。没有跑 `live_model`，没有改缺口比例数值、`LEDGER_ADJUDICATED_CODES` 或质量门禁。
+
 ## 2026-10-11 P1-19 以证据账本裁决发布（默认 enforce）
 
 - 前置 P1-11、P1-17、P1-18 提交 1–3、P1-23 已在 `refactor/p1`。P1-23 的 CI run `38141638364`（`0206759`）的 backend-fast、backend-full、frontend 都是 success 之后才开始。D6、D9 已在 2026-10-10 确认。没有改 `LEDGER_ADJUDICATED_CODES`、`CRITICAL_SECTIONS`、`is_critical`、阈值、缺口比例或分档常量。没有改质量门禁规则、审批或付费确认。判官默认仍是 `grounding`，表格填写默认仍是 `off`。没有跑 `live_model`，没有付费调用，没有对 `runtime/` 下真实库执行命令。

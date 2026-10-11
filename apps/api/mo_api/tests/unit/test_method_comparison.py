@@ -7,6 +7,7 @@ from mo_api.models.method_comparison import (
     ComparisonRow,
     MeasurementConditions,
     MethodComparisonTable,
+    ScenarioRecommendation,
     cell_claim_key,
     comparability,
     comparable_pair,
@@ -133,3 +134,25 @@ def test_render_marks_not_comparable_and_escapes():
 
 def test_render_empty():
     assert "暂无" in render_comparison_markdown(MethodComparisonTable(), reader_ref={})
+
+
+def test_render_escapes_pipes_once_when_safe_already_escapes_them():
+    def gfm_safe(value: str) -> str:
+        return value.replace("|", "\\|")
+
+    table = _table(ComparisonRow(
+        method_id="a",
+        name="A|x",
+        cells=[_metric("metric_accuracy", "85%")],
+    ))
+    table.scenarios = [ScenarioRecommendation(
+        scenario="需要开源",
+        method_ids=["a"],
+        basis_columns=["code_availability"],
+        rationale="有代码",
+        evidence_ids=["e1"],
+    )]
+    md = render_comparison_markdown(table, reader_ref={"e1": "E1"}, safe=gfm_safe)
+    assert "A\\|x" in md
+    assert "A\\\\|x" not in md
+    assert "：A\\|x。" in md
