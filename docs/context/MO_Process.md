@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-11 P1-24 方法比较表渲染、快照与前端
+
+- 前置 P1-21 与 P1-22 提交 2（`9b67601`、`3b734cb`）已在 `refactor/p1`。P1-22 的 CI run `38137104664`（`bf5c96e`）的 backend-fast、backend-full、frontend 都是 success 之后才开始。表格填写默认仍是 `off`。没有改导出路由、`report_v3_renderer._render_methods`、证据链接或 `SafeMarkdown` 的 `rehype-sanitize`。没有跑 `live_model`，没有付费调用。
+- 核对：`ReportSnapshotRepository` 用 `model_dump(mode="json")` 存 `sections`，用 `model_validate` 读回，所以没改仓储。`safe()` 会转义 GFM 特殊字符，包括 `[`、`]`、`|`。`render_comparison_markdown` 只对单元格、方法名和说明文字调用 `safe`，`[E1]` 是在这之后拼上的。`_collect_internal_ids` 只从工件和草稿收集内部 id，再经 `reader_text` 打码；它不会因为读者引用 `[E1]` 报错。流水线里变量名是 `packets`，`packets["method_comparison"].evidence` 有 `evidence_id` 和 `reader_ref`。`self._comparison_table` 在 `ReaderReadyReportPipeline` 上是物化后的表，不是阶段对象上的填写器。
+- 提交 1 `421d37e`：照抄 `method_comparison_render.py` 和两个渲染用例。提交 2 `ba705f8`：`ReportSectionV3.comparison_table` 可空。阅读版 `render` 增加可选的 `comparison_table` 和 `reader_refs`。方法比较章在导语之后、散文之前插入表，并把表里的证据 id 并入该章 `evidence_ids`。流水线把 `self._comparison_table` 和该方法比较章的读者引用传进去。导出用例走真实的 `POST /api/tasks/{task_id}/export`，断言返回的 Markdown 含 `| 方法 | 核心思路 |`。提交 3 `d2d92bb`：前端类型用蛇形字段。`SafeMarkdown` 在已有 `components` 上合并 `table` / `th` / `td`：表格外层 `overflow-x-auto`，单元格 `min-w-[8rem] align-top`。`ReportArticle.test.tsx` 断言 `<table>` 在这个容器里，并看得到“⚠ 不可直接比较”。
+- 与任务文件的偏离：导出路径是 `/api/tasks/{task_id}/export`，不是任务示例里的 `/reports/{task_id}/export`。没有改路由。`types/report.ts` 已经导出 `ScenarioRecommendation`，桶文件 `export *` 会撞名，所以比较表场景类型叫 `MethodComparisonScenario`，字段仍与后端一致。没有改 `ReportArticle.tsx`，它本来就用 `SafeMarkdown`。任务 §6 写每个提交都跑快速层；按本次目标的第 2 级规则，提交 2 的 testmon 是 233，没有改 `tables.py`、迁移、`config.py` 或网关，所以没跑快速层。没有打开浏览器：现有报告快照没有这张表，写入 `runtime/` 或重新生成报告会碰到真实库或模型。横向滚动由 `ReportArticle` 组件测试覆盖。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 第 0 级 `test_method_comparison.py` 11 个用例，退出 0。testmon 11 passed、33.17s。提交 2 第 0 级 `test_reader_report_renderer.py` 与 `test_report_router_export.py` 22 个用例，退出 0，命令 34.11s。`test_reader_report_pipeline.py`（`-n 2`）49 个用例，退出 0。testmon 233 passed、205.71s。提交 3：`npm run test:contracts` 55 passed；`npm run test:unit`（`--pool=threads --maxWorkers=2 --no-file-parallelism`）79 files、523 tests passed；`npm run lint` 通过。第一次 `npm run build` 因 `ScenarioRecommendation` 重名失败，改名后 build 通过。提交 3 的 testmon 为 no tests ran、18.87s，退出 0。本记录提交前的 testmon 为 no tests ran、15.83s，退出 0。没有本地全量。
+
 ## 2026-10-11 P1-22 方法比较表填表（默认仍为 off）
 
 - 前置 P1-21 已在 `refactor/p1`。P1-18 提交 1–3 的 CI run `38133363647`（`e54e1fa`）的 backend-fast、backend-full、frontend 都是 success 之后才开始。只做提交 1、2a、2b、3。P1-22 提交 4 待授权。表格填写默认保持 off。没有跑 `live_model`，没有真实付费调用。没有改最终门禁、旧确定性渲染、可比性常量或服务器列规则。
