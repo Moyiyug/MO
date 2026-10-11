@@ -151,6 +151,7 @@ class Settings(BaseSettings):
     report_outline_max_attempts: int = Field(default=3, ge=1, le=3)
     # New report operations only. Resume keeps the persisted manifest version.
     report_reader_contract_mode: Literal["legacy", "shadow", "v2"] = "legacy"
+    report_evidence_gate_mode: Literal["legacy", "shadow"] = "shadow"
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )

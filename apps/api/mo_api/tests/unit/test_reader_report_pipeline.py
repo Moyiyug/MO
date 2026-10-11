@@ -2220,3 +2220,52 @@ async def test_append_snapshot_reuses_completed_winner_across_real_sessions(
 
     assert reused.id == winner.id
     assert reused_evaluation.id == winner_evaluation.id
+
+
+@pytest.mark.asyncio
+async def test_snapshot_writes_shadow_evidence_ledger(engine, caplog):
+    from mo_api.storage.report_ledger_repository import ReportLedgerRepository
+
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    with Session(engine) as session:
+        claims = ReportLedgerRepository(session).list_claims(snapshot.id)
+        links = ReportLedgerRepository(session).list_links(snapshot.id)
+    assert claims, "every narrative snapshot gets ledger claims"
+    assert {row.snapshot_id for row in claims} == {snapshot.id}
+    assert all(link.stance in {"supports", "neutral", "unverified"} for link in links)
+    assert any("REPORT_EVIDENCE_LEDGER " in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_evidence_ledger_failure_never_blocks_snapshot(engine, monkeypatch, caplog):
+    import mo_api.services.evidence_ledger as ledger
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("ledger down")
+
+    monkeypatch.setattr(ledger, "extract_claims", boom)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert any("REPORT_EVIDENCE_LEDGER_SKIPPED" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_evidence_ledger_legacy_writes_nothing(engine, monkeypatch):
+    from mo_api.config import get_settings
+    from mo_api.storage.report_ledger_repository import ReportLedgerRepository
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "legacy")
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    with Session(engine) as session:
+        assert ReportLedgerRepository(session).list_claims(snapshot.id) == []

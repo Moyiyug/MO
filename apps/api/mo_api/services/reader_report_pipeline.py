@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -115,6 +116,7 @@ class ReaderReportStageIdentity:
 
 
 _T = TypeVar("_T")
+logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
@@ -1588,6 +1590,70 @@ class ReaderReadyReportPipeline:
             load=PedagogyReview.model_validate,
         )
 
+    def _record_evidence_ledger(
+        self,
+        *,
+        task_id: str,
+        snapshot_id: str,
+        outline: ReaderReportOutline,
+        drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
+        reviews: Sequence[GroundingReview | PedagogyReview],
+        quality_blocked: bool,
+    ) -> None:
+        """Shadow evidence ledger (P1-17). Observation only: never raises."""
+        if get_settings().report_evidence_gate_mode == "legacy":
+            return
+        try:
+            from ..storage.report_ledger_repository import ReportLedgerRepository
+            from .evidence_ledger import (
+                CRITICAL_SECTIONS,
+                apply_grounding_review,
+                extract_claims,
+                ledger_rows,
+                summarize,
+            )
+
+            critical_ids = [
+                claim_id
+                for plan in outline.chapter_plans
+                if str(getattr(plan.section_key, "value", plan.section_key)) in CRITICAL_SECTIONS
+                for claim_id in plan.required_claim_ids
+            ]
+            claims, links = extract_claims(drafts, critical_claim_ids=critical_ids)
+            final_review = next(
+                (item for item in reversed(reviews) if isinstance(item, GroundingReview)),
+                None,
+            )
+            links = apply_grounding_review(claims, links, final_review)
+            verdicts, summary = summarize(claims, links)
+            claim_rows, link_rows = ledger_rows(
+                snapshot_id=snapshot_id,
+                task_id=task_id,
+                claims=claims,
+                links=links,
+                verdicts=verdicts,
+            )
+            repository = ReportLedgerRepository(self.session)
+            repository.add_claims(claim_rows)
+            repository.add_links(link_rows)
+            logger.info(
+                "REPORT_EVIDENCE_LEDGER task=%s snapshot=%s claims=%d supported=%d "
+                "contradicted=%d insufficient=%d critical_not_supported=%d "
+                "unverified_links=%d level=%s quality_blocked=%s",
+                task_id,
+                snapshot_id,
+                len(claims),
+                summary.verdicts["supported"],
+                summary.verdicts["contradicted"],
+                summary.verdicts["insufficient"],
+                summary.critical_verdicts["contradicted"] + summary.critical_verdicts["insufficient"],
+                summary.unverified_links,
+                summary.level,
+                quality_blocked,
+            )
+        except Exception:  # observation only; must never block a snapshot
+            logger.warning("REPORT_EVIDENCE_LEDGER_SKIPPED task=%s", task_id, exc_info=True)
+
     async def _append_snapshot(
         self,
         *,
@@ -1730,6 +1796,14 @@ class ReaderReadyReportPipeline:
             snapshot = ReportSnapshotRepository(self.session).create_next(
                 snapshot,
                 expected_base_version=self.expected_snapshot_base_version,
+            )
+            self._record_evidence_ledger(
+                task_id=task_id,
+                snapshot_id=snapshot.id,
+                outline=outline,
+                drafts=drafts,
+                reviews=reviews,
+                quality_blocked=evaluation.is_blocked,
             )
             ReportQualityEvaluationRepository(self.session).add(evaluation)
             self.stage_repo.complete(
