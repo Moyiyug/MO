@@ -191,6 +191,7 @@ M16 前端展示契约补充（2026-07-14）：会话列表已经由 `GET /conve
 - `node_events`
 - `research_artifacts`
 - `report_snapshots`
+- `report_ledger_claims` / `report_ledger_links`：证据账本只存论断和链接的哈希与 id，链接带立场和判定来源，不存句子原文或证据原文。
 - `report_quality_evaluations`
 - `report_feedback`
 - `research_generation_operations`
