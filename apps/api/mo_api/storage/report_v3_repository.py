@@ -71,6 +71,10 @@ def _snapshot_to_row(snapshot: ReportSnapshot) -> ReportSnapshotTable:
         output_language=data["output_language"],
         support_manifest=snapshot.support_manifest,
         reader_contract_version=snapshot.reader_contract_version,
+        publication_level=(
+            snapshot.publication_level.value if snapshot.publication_level else None
+        ),
+        gap_summary=data["gap_summary"],
     )
 
 
@@ -92,6 +96,8 @@ def _row_to_snapshot(row: ReportSnapshotTable) -> ReportSnapshot:
             "output_language": row.output_language,
             "support_manifest": row.support_manifest,
             "reader_contract_version": row.reader_contract_version,
+            "publication_level": row.publication_level,
+            "gap_summary": row.gap_summary,
         }
     )
 

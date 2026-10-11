@@ -64,6 +64,26 @@ class ReportConclusionStatus(str, Enum):
     INSUFFICIENT = "insufficient"
 
 
+class PublicationLevel(str, Enum):
+    READER_READY = "reader_ready"
+    READER_READY_WITH_GAPS = "reader_ready_with_gaps"
+    BLOCKED = "blocked"
+    LEGACY = "legacy"
+
+
+class GapSummary(BaseModel):
+    """Evidence-ledger counts for one snapshot (P1-17). Observation only."""
+
+    ledger_version: str = "ledger-v1"
+    claims: int = Field(default=0, ge=0)
+    supported: int = Field(default=0, ge=0)
+    contradicted: int = Field(default=0, ge=0)
+    insufficient: int = Field(default=0, ge=0)
+    critical_not_supported: int = Field(default=0, ge=0)
+    unverified_links: int = Field(default=0, ge=0)
+    ledger_level: PublicationLevel | None = None   # 账本判定档位；P1-19 enforce 后即实际发布档位
+
+
 class ArtifactReference(BaseModel):
     artifact_type: ArtifactType
     artifact_id: str
@@ -112,6 +132,8 @@ class ReportSnapshot(BaseModel):
     output_language: OutputLanguage | None = None
     support_manifest: dict | None = None
     reader_contract_version: str | None = None
+    publication_level: PublicationLevel | None = None
+    gap_summary: GapSummary | None = None
 
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":
