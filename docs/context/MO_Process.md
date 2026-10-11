@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-11 P1-17 论断抽取与证据账本落库
+
+- 前置 P1-10 提交 1（`services/sentence_units.py`）和 P1-16（`c1ace33`，CI run `38122977751` 的 hygiene、backend-fast、backend-full、frontend 都是 success）已在 `refactor/p1`。只在叙事快照写入后记录账本。没有改最终门禁、质量门禁、`status`/`reader_ready`、快照正文、提示词或模型调用。没有跑 `live_model`，没有付费调用。
+- 核对：`SentenceUnit` 有 `sentence_id`、`block_id`、`ordinal`、`location`、`text`。`ReportLedgerClaimTable` / `ReportLedgerLinkTable` 已在 P1-16。`reader_report_pipeline.py` 原来没有 `logger`。`ReaderReportOutline`、`PedagogyReview`、`GroundingReview`、`Mapping`、`Sequence`、`CanonicalSectionKey`、`get_settings` 已导入。`create_next` 在质量评估 `add` 之前。假草稿的 `sentence_annotations` 和 `claim_anchors` 默认空列表，所以句子都按论断处理、没有链接。
+- 提交 1a `6ca3da1`：照抄到 `extract_claims` 为止，含 D3 的 `is_critical`。`CRITICAL_SECTIONS` 仍是 `conclusion`、`decision_path`。提交 1b `98b8f27`：照抄 `apply_grounding_review`、`claim_verdict`、`summarize`、`ledger_rows` 和标记之后的测试。`supported` 映射为 `supports`，`unsupported` 映射为 `neutral`，哈希对不上保持 `unverified`。提交 2 `fe9e8bf`：`report_evidence_gate_mode` 默认 `shadow`。`_append_snapshot` 在 `create_next` 之后、质量评估入库之前写账本，失败只记 `REPORT_EVIDENCE_LEDGER_SKIPPED`。日志只有计数、档位和 id。
+- D2/D3/D4：没有改这些常量。D3 已在 2026-10-10 决定文档确认，代码用的就是该规则。D2 粒度仍是 `sentence`（决定文档仍是建议，不是已确认项）。D4 阈值仍是 `SUPPORTS_MIN_CONFIDENCE=0.5`、`REFUTES_MIN_CONFIDENCE=0.5`，决定文档仍标待确认。
+- 与任务文件的偏离：提交 1a 的测试导入只保留当时已存在的符号，1b 再补上 `apply_grounding_review` 等，否则 1a 无法导入。`.env.example` 的注释写成 `legacy=不写`，任务示例写的是 `off`；开关和测试都是 `legacy`（§8 也是 `legacy`）。README 与 `MO_Backend.md` 用同样的 `legacy` 说法。§6 末尾的离线回放是可选自检，不是上线门槛，没有做。任务 §4 写每个提交都跑快速层；按本次目标的第 2 级规则，只在提交 2 改了 `config.py` 时跑了一次。
+- 代码范围：`c1ace33..fe9e8bf` 只有 §3 的文件。`git diff` 没有新增 `complete_recipe`，也没有新提示词。`_PROMPT_ROUTES` 没改。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1a 第 0 级 `test_evidence_ledger.py` 10 passed；testmon 10 passed、22.36s。提交 1b 第 0 级 15 passed；testmon 15 passed、24.64s。提交 2 先跑 3 个新挂钩用例通过，再跑 `test_evidence_ledger.py`、`test_reader_report_pipeline.py`、`test_report_final_support.py`（`-n 2`，共 87 个用例）退出 0。testmon 175 passed、131.73s。快速层 2160 passed、2 warnings（既有 `langchain-community` DeprecationWarning）、1054.02s，退出 0。没有本地全量。本记录提交前的 testmon 为 no tests ran，17.60s，退出 0。
+
 ## 2026-10-11 P1-16 证据账本表与仓储
 
 - 前置 P1-06 已在 `refactor/p1`（含 `92d32bf`，Alembic 基线 `0001_baseline`）。只建表和仓储，没有写流水线，没有改 `ReportSnapshotTable`、`storage/db.py`、模型、提示词、前端。没有对 `runtime/` 下真实库执行迁移。`granularity` 仍是 `sentence`，`criticality` 注释仍是 `critical | non_critical`。没有跑 `live_model`，没有付费调用。

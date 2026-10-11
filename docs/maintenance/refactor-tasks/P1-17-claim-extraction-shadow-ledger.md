@@ -672,11 +672,11 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 ## 7. 验收清单
 
-- [ ] 新测试通过；原有报告流水线测试结果不变。
-- [ ] 每份叙事快照有账本行；`REPORT_EVIDENCE_LEDGER` 日志一行、无原文。
-- [ ] 账本失败不影响快照；`off` 时不写任何行。
-- [ ] 没有任何模型调用新增（`git diff` 中无 `complete_recipe`、无新提示词）。
-- [ ] `MO_Process.md` 记录；注明 D2/D3/D4 默认值待负责人确认。
+- [x] 新测试通过；原有报告流水线测试结果不变。
+- [x] 每份叙事快照有账本行；`REPORT_EVIDENCE_LEDGER` 日志一行、无原文。
+- [x] 账本失败不影响快照；`off` 时不写任何行。
+- [x] 没有任何模型调用新增（`git diff` 中无 `complete_recipe`、无新提示词）。
+- [x] `MO_Process.md` 记录；注明 D2/D3/D4 默认值待负责人确认。
 
 ## 8. 回滚
 
