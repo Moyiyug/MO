@@ -2797,3 +2797,34 @@ async def test_enforce_records_gap_items_when_quality_evaluation_is_open(engine,
     assert len(snapshot.gap_summary.gaps) == 2
     assert {item.section_key for item in snapshot.gap_summary.gaps} == {"problem_framing"}
     assert {item.verdict for item in snapshot.gap_summary.gaps} == {"insufficient"}
+
+
+@pytest.mark.asyncio
+async def test_enforce_critical_rewrite_runs_once_and_unsupported_rewrite_still_blocks(engine, monkeypatch):
+    from mo_api.services.critical_claim_rewrite import CriticalRewriteResponse
+
+    _enforce(monkeypatch)
+
+    class RewriteStages(FakeStages):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.rewrite_payloads = []
+
+        async def rewrite_critical_claims(self, payload):
+            self.rewrite_payloads.append(payload)
+            return CriticalRewriteResponse.model_validate({"items": [
+                {"index": item["index"], "action": "not_reported", "text": "现有资料未报告该结论"}
+                for item in payload["items"]
+            ]})
+
+    stages = RewriteStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert len(stages.rewrite_payloads) == 1  # bounded: exactly one round
+    assert stages.rewrite_payloads[0]["items"]
+    assert all("sentence" in item and "evidence" in item for item in stages.rewrite_payloads[0]["items"])
+    # without a supporting stance judgment the critical rule still blocks
+    assert "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in caught.value.failure.issue_codes

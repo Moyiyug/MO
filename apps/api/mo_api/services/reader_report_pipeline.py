@@ -54,6 +54,7 @@ from ..storage.report_v3_repository import (
 from .reader_report_evidence import SectionEvidencePacketBuilder
 from .reader_report_llm import (
     ReaderReportClaimStanceJudge,
+    ReaderReportCriticalClaimRewriter,
     ReaderReportComparisonTableWriter,
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
@@ -124,6 +125,8 @@ _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "claim_stance_check": ("claim_stance", "report.claim_stance"),
+    "claim_stance_recheck": ("claim_stance", "report.claim_stance"),
+    "critical_claim_rewrite": ("critical_claim_rewrite", "report.section_repair"),
     "method_comparison_table_fill": ("method_comparison_table", "report.comparison_table"),
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
@@ -517,6 +520,7 @@ class DefaultReaderReportStages:
         self._sections = ReaderReportSectionWriter(gateway=gateway)
         self._grounding = ReaderReportGroundingReviewer(gateway=gateway)
         self._claim_stance = ReaderReportClaimStanceJudge(gateway=gateway)
+        self._critical_rewrite = ReaderReportCriticalClaimRewriter(gateway=gateway)
         self._comparison_table = ReaderReportComparisonTableWriter(gateway=gateway)
         self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
         self._editor = ReaderReportGlobalEditor(gateway=gateway)
@@ -635,6 +639,9 @@ class DefaultReaderReportStages:
 
     async def judge_claim_stance(self, payload):
         return await self._claim_stance.judge(payload)
+
+    async def rewrite_critical_claims(self, payload):
+        return await self._critical_rewrite.rewrite(payload)
 
     async def fill_method_comparison_table(self, payload):
         return await self._comparison_table.fill(payload)
@@ -1793,6 +1800,92 @@ class ReaderReadyReportPipeline:
             }
         except Exception:  # shadow: stance check must never block the report
             logger.warning("CLAIM_STANCE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
+
+    async def _rewrite_critical_claims(self, *, claims, links, verdicts, drafts, packets, reviews):
+        """One bounded paid round: rewrite unsupported critical sentences, re-judge only those."""
+        from .critical_claim_rewrite import (
+            CriticalRewriteResponse,
+            apply_rewrites,
+            claim_evidence,
+            rewrite_payload,
+            rewrite_targets,
+        )
+        from .reader_report_prompts import build_critical_claim_rewrite_messages, sent_prompt_text
+
+        targets = rewrite_targets(claims, verdicts)
+        if not targets or not callable(getattr(self.stages, "rewrite_critical_claims", None)):
+            return drafts, []
+        evidence_text = {
+            item.evidence_id: item.quote_or_summary
+            for key in CANONICAL_SECTION_KEYS
+            for item in packets[key].evidence
+        }
+        evidence = claim_evidence(targets, links, evidence_text)
+        payload = rewrite_payload(targets, evidence, verdicts)
+        try:
+            response = await self._stage(
+                stage_name="critical_claim_rewrite",
+                section_key=None,
+                inputs=sent_prompt_text(build_critical_claim_rewrite_messages(payload)),
+                call=lambda: self.stages.rewrite_critical_claims(payload),
+                load=CriticalRewriteResponse.model_validate,
+            )
+        except Exception as exc:  # noqa: BLE001 - see _ledger_may_adjudicate
+            if not _ledger_may_adjudicate(exc):
+                raise
+            logger.warning("CRITICAL_CLAIM_REWRITE_SKIPPED task=%s", self.context.task.task_id)
+            return drafts, []
+        updated, rewritten = apply_rewrites(drafts, targets, response, evidence)
+        if rewritten:
+            await self._recheck_stance(updated, packets, reviews, set(rewritten))
+        return updated, rewritten
+
+    async def _recheck_stance(self, drafts, packets, reviews, texts):
+        """Judge only the rewritten sentences; earlier judgments are kept."""
+        if get_settings().report_claim_stance_judge != "llm":
+            return
+        try:
+            from ..models.reader_report import ClaimStanceResponse
+            from .claim_stance import apply_stance_judgments, model_payload, stance_pairs
+            from .evidence_ledger import apply_grounding_review, extract_claims
+            from .reader_report_prompts import build_claim_stance_messages, sent_prompt_text
+
+            claims, links = extract_claims(drafts)
+            keys = {claim.claim_key for claim in claims if claim.text in texts}
+            claims = [claim for claim in claims if claim.claim_key in keys]
+            links = [link for link in links if link.claim_key in keys]
+            final_review = next(
+                (item for item in reversed(reviews) if isinstance(item, GroundingReview)), None,
+            )
+            links = apply_grounding_review(claims, links, final_review)
+            evidence_text = {
+                item.evidence_id: item.quote_or_summary
+                for key in CANONICAL_SECTION_KEYS
+                for item in packets[key].evidence
+            }
+            pairs = stance_pairs(claims, links, evidence_text,
+                                 max_pairs=get_settings().report_claim_stance_max_pairs)
+            if not pairs:
+                return
+            payload = model_payload(pairs)
+            response = await self._stage(
+                stage_name="claim_stance_recheck",
+                section_key=None,
+                inputs=sent_prompt_text(build_claim_stance_messages(payload)),
+                call=lambda: self.stages.judge_claim_stance(payload),
+                load=ClaimStanceResponse.model_validate,
+            )
+            identity = self.stages.identity("claim_stance_recheck")
+            judge = f"llm:{identity.model_profile_id}:{identity.prompt_version}"
+            merged = dict(self._claim_stance_links or {})
+            merged.update({
+                (link.claim_key, link.evidence_id, link.support_claim_id): link
+                for link in apply_stance_judgments(links, pairs, response, judge=judge)
+                if link.judge == judge
+            })
+            self._claim_stance_links = merged
+        except Exception:  # noqa: BLE001 - recheck failures keep the rewritten claims unverified
+            logger.warning("CLAIM_STANCE_RECHECK_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
 
     def _compute_ledger(self, *, outline, drafts, reviews):
         from .evidence_ledger import (
@@ -3427,6 +3520,34 @@ class ReaderReadyReportPipeline:
                 ",".join(decision.adjudicated_codes) or "-",
                 len(decision.gaps),
             )
+            if (
+                not decision.publish
+                and "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in decision.reasons
+                and get_settings().report_critical_claim_rewrite == "on"
+            ):
+                edited, rewritten = await self._rewrite_critical_claims(
+                    claims=claims, links=_links, verdicts=verdicts, drafts=edited,
+                    packets=packets, reviews=reviews,
+                )
+                if rewritten:
+                    claims, _links, verdicts, _summary = self._compute_ledger(
+                        outline=outline, drafts=edited, reviews=reviews,
+                    )
+                    decision = decide_publication(
+                        [issue.code for issue in blockers],
+                        claims,
+                        verdicts,
+                        allow_gaps=get_settings().report_gap_publication_enabled,
+                        max_gap_ratio=gap_ratio_for(
+                            self.context.task.template or "research_landscape",
+                            overrides=get_settings().report_gap_ratio_by_template,
+                            default=get_settings().report_gap_ratio_default,
+                        ),
+                    )
+                    logger.warning(
+                        "CRITICAL_CLAIM_REWRITE task=%s rewritten=%d publish=%s level=%s",
+                        task_id, len(rewritten), decision.publish, decision.level,
+                    )
             if not decision.publish:
                 raise ReaderReportPipelineError(
                     "Reader-ready evidence ledger gate is blocked",

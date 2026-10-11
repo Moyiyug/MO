@@ -1912,6 +1912,22 @@ class ReaderReportClaimStanceJudge(_ReaderReportStageClient):
         )
 
 
+class ReaderReportCriticalClaimRewriter(_ReaderReportStageClient):
+    """Enforce mode: rewrite critical sentences the ledger did not support (one round)."""
+
+    async def rewrite(self, payload: dict[str, Any]):
+        from .critical_claim_rewrite import CriticalRewriteResponse
+        from .reader_report_prompts import build_critical_claim_rewrite_messages
+
+        request = self._build_request(
+            lambda: build_critical_claim_rewrite_messages(payload),
+            prompt_name="critical_claim_rewrite",
+        )
+        return await self._complete_structured(
+            request, CriticalRewriteResponse, stage_name="critical_claim_rewrite",
+        )
+
+
 class ReaderReportComparisonTableWriter(_ReaderReportStageClient):
     """P1-22 table fill. The pipeline calls this only when the setting is on."""
 

@@ -17,6 +17,7 @@ PROMPT_NAMES = (
     "outline",
     "outline_repair",
     "section",
+    "critical_claim_rewrite",
     "section_anchor_repair",
     "grounding",
     "pedagogy",
@@ -536,6 +537,11 @@ def build_sentence_correction_messages(payload: dict[str, Any]) -> PromptRequest
 def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:
     """P1-18: one bounded batch of (claim, evidence) pairs; ids stay server-side."""
     return _request("claim_stance", "report.claim_stance", payload)
+
+
+def build_critical_claim_rewrite_messages(payload: dict[str, Any]) -> PromptRequest:
+    """Enforce: one bounded rewrite batch for unsupported critical sentences."""
+    return _request("critical_claim_rewrite", "report.section_repair", payload)
 
 
 def build_method_comparison_table_messages(payload: dict[str, Any]) -> PromptRequest:
