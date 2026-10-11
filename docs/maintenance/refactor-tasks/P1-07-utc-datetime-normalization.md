@@ -129,10 +129,10 @@ cd apps/web && npm run test:unit -- <相关测试文件>
 
 ## 7. 验收清单
 
-- [ ] 所有 ORM 读出的时间带 UTC 时区；`test_utc_datetime.py` 通过。
-- [ ] API 时间统一带 `Z`，文档已写明。
+- [x] 所有 ORM 读出的时间带 UTC 时区；`test_utc_datetime.py` 通过。
+- [x] API 时间统一带 `Z`，文档已写明。
 - [ ] sqlmodel、FastAPI 升级到当时最新稳定版，锁文件更新，本地快速层与 CI `backend-full` 通过。
-- [ ] P1-06 的迁移对比测试仍无差异（`UTCDateTime` 底层仍是 `DateTime`）。
+- [x] P1-06 的迁移对比测试仍无差异（`UTCDateTime` 底层仍是 `DateTime`）。
 
 ## 8. 回滚
 

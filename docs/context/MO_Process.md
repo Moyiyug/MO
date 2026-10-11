@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-10-11 P1-07 时间字段统一为带时区 UTC
+
+- 前置 P1-06 已在 `refactor/p1`（含 `92d32bf`）。没有做数据迁移，没有改 LangGraph checkpoint，没有删 6 处“无时区就当 UTC”补丁。没有跑 `live_model`，没有付费调用，没有对 `runtime/` 下真实库执行命令。
+- 提交 1 `0055ff8`：新增 `storage/types.py` 的 `UTCDateTime`（写入时无时区当 UTC，转 UTC 后去掉 tzinfo；读出时补 UTC）和幂等的 `apply_utc_datetime`。三张表模块末尾调用它。`test_utc_datetime.py` 覆盖东八区写回、幂等、全部时间列已替换、无时区写入当 UTC。`test_tasks_api.py` 只把期望的序列化形式从 `+00:00` 改成 `Z`，时刻没变。
+- 提交 2 `a9ee86f`：`MO_Backend.md` 写明 API 时间是 UTC ISO 8601、带 `Z`。前端三处 `new Date` 各加一个 Vitest，输入 `2026-06-01T12:00:00Z`，`TZ=UTC`，没有改组件。临时库上的 `GET /api/tasks?limit=1` 看到 `created_at` 以 `Z` 结尾；没有启动对默认库的服务。
+- 提交 3 `23a9618`：`fastapi==0.143.0`、`sqlmodel==0.0.48`。被动带动并写入锁的还有 `pydantic==2.14.0`（直接 pin，解析器升上来的）、`pydantic-core==2.50.0`、`sqlalchemy==2.1.4`。`opentelemetry-api` 保持 `1.45.0`：试升级环境里它到了 `1.45.1`，但 `opentelemetry-sdk==1.45.0` 精确依赖 `1.45.0`，和 `chromadb==1.5.9` 的锁一起无法解析。删了 requirements 顶部“升级前需先适配”的注释。
+- 草图核对：sqlmodel 0.0.48 在字段构建时把 `datetime` 列设成 `sqlmodel.sql.sqltypes.UTCDateTime`（`impl` 仍是 `DateTime`，但拒绝无时区值）。原来的 `isinstance(column.type, DateTime)` 匹配不到它，`apply_utc_datetime` 变成空操作。提交 3 让替换也覆盖“impl 是 DateTime”的 TypeDecorator，已是我们自己的类型则跳过。替换后 49 个时间列都是 `mo_api.storage.types.UTCDateTime`，SQLite 里仍是无后缀文本 `2026-10-09 12:00:00.000000`。`test_every_datetime_column_is_utc` 的扫描同样认这种 TypeDecorator，避免 sqlmodel 自己的类型空过断言；原来的“不是我们的 DateTime 就算漏”仍然成立，只是多认一类列。
+- FastAPI 0.143 的 `app.routes` 不再平铺会话 `APIRoute`（惰性 `_IncludedRouter`）。架构测试改为从 `app.openapi()["paths"]` 取 8 个操作，再走 `original_router` 找到同一批路由，`response_model` 和 `EventSourceResponse` 断言保留。没有改生产路由。
+- 与任务文件的偏离：独立虚拟环境放在 `C:\Users\Admin\AppData\Local\Temp\mo-p1-07-upgrade-venv`（Windows，且不能把 venv 放进本目标的临时目录），不用 `/tmp/mo-upgrade-venv`。`constraints.txt` 没有用 Windows 的整文件 freeze 覆盖（那会用 `pywin32` 换掉 Linux 的 `uvloop`），只改了上述版本并更新了文件头。`pydantic` 是直接依赖，任务写明不主动升级 sqlmodel/FastAPI 以外的直接依赖；`-U` 把它带到 2.14.0，requirements 与 constraints 必须一致，所以 pin 跟着动，并写在提交说明里。`types.py` 属于提交 1 的文件，提交 3 改了它，因为不改的话升级会绕过提交 1 的“无时区写入当 UTC”。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 第 0 级 `test_utc_datetime.py` + `test_migrations.py` 11 passed。第一次快速层（`-n 4`）1 failed、2137 passed、673.16s：`test_task_reads_project_latest_node_event_as_updated_at` 期望 `+00:00`、实际 `Z`。改期望后该测试与 `test_utc_datetime.py` 5 passed。testmon 510 passed、439.15s。提交 2 的 Vitest（`apps/web`，`npm.cmd run test:unit` 三个文件）3 passed、37.38s；testmon 为 no tests ran、28.41s。提交 3 在试升级环境第一次快速层 10 failed、2128 passed、715.99s（无时区写入被 sqlmodel 拒绝，含 `test_naive_write_is_treated_as_utc` 和 9 个历史门禁夹具）。改替换逻辑后，这两组加上架构测试在试升级环境和正式环境都是 25 passed。试升级环境第二次快速层 2138 passed、2 warnings、669.19s。正式环境按新锁重装（解析 255 个包；重装前本地环境落后于锁）后快速层 2138 passed、1 warning、692.66s。提交 3 的 testmon 2179 passed、2 warnings、1208.41s（含 slow）。警告都是既有的 `langchain-community` DeprecationWarning。没有本地全量。§7 第 3 条先不勾：本地快速层已过，`CI backend-full` 等本次推送；通过前不开始 P1-16。
+
 ## 2026-10-11 P1-06-fix 旧库与半 stamp 库的迁移接管
 
 - 背景：S1 评审发现 `python -m mo_api.storage.migrate upgrade` 对未 stamp 的旧库直接跑基线建表（“table already exists”），`init_db` 对“`alembic_version` 存在但为空 + 有业务表”的库同样误判为新库。负责人批准修复，并于 2026-10-11 记录“P1-06 已评审通过”。
