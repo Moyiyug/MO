@@ -2437,3 +2437,83 @@ async def test_method_table_feeds_decision_path(engine, monkeypatch):
     assert "METHOD_TABLE_SCENARIO_UNUSED" in {
         issue.code for issue in evaluation.non_blocking_issues
     }
+
+
+@pytest.mark.asyncio
+async def test_method_table_claims_in_ledger(engine, monkeypatch, caplog):
+    import re
+
+    import mo_api.services.claim_stance as claim_stance
+    from mo_api.config import get_settings
+    from mo_api.models.reader_report import ClaimStanceResponse
+    from mo_api.services.method_comparison_fill import TableFillResponse
+    from mo_api.services.method_comparison_ledger import table_claims
+    from mo_api.storage.report_ledger_repository import ReportLedgerRepository
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+    monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
+    seen_pairs: list[list[dict]] = []
+    real_pairs = claim_stance.stance_pairs
+
+    def spy(claims, links, evidence_text, **kwargs):
+        pairs = real_pairs(claims, links, evidence_text, **kwargs)
+        seen_pairs.append(pairs)
+        return pairs
+
+    monkeypatch.setattr(claim_stance, "stance_pairs", spy)
+
+    class TableStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            ref = payload["evidence"][0]["ref"]
+            return TableFillResponse.model_validate({
+                "cells": [{
+                    "row_index": 0,
+                    "column": "core_idea",
+                    "value": "检索后生成",
+                    "status": "filled",
+                    "evidence_refs": [ref],
+                }],
+                "scenarios": [{
+                    "scenario": "需要可复现实现",
+                    "row_indexes": [0],
+                    "basis_columns": ["core_idea"],
+                    "rationale": "核心思路有证据。",
+                    "evidence_refs": [ref],
+                }],
+            })
+
+        async def judge_claim_stance(self, payload):
+            return ClaimStanceResponse(judgments=[])
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await pipeline.generate("t1")
+        expected_claims, _links = table_claims(pipeline._comparison_table)
+    assert expected_claims
+    message = next(
+        record.getMessage()
+        for record in caplog.records
+        if "REPORT_EVIDENCE_LEDGER " in record.getMessage()
+    )
+    logged = int(re.search(r"claims=(\d+)", message).group(1))
+    with Session(engine) as session:
+        stored = ReportLedgerRepository(session).list_claims(snapshot.id)
+    stored_by_key = {row.claim_key: row for row in stored}
+    assert {claim.claim_key for claim in expected_claims} <= set(stored_by_key)
+    assert logged == len(stored)
+    for claim in expected_claims:
+        row = stored_by_key[claim.claim_key]
+        assert row.kind == claim.kind
+        assert row.section_key == "method_comparison"
+        assert row.criticality == claim.criticality
+    critical_table_keys = {
+        claim.claim_key
+        for claim in expected_claims
+        if claim.criticality == "critical" and claim.kind == "table_scenario"
+    }
+    assert critical_table_keys
+    assert seen_pairs
+    assert critical_table_keys <= {pair["claim_key"] for pair in seen_pairs[0]}

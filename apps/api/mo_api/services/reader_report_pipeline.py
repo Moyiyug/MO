@@ -1679,6 +1679,11 @@ class ReaderReadyReportPipeline:
             from .reader_report_prompts import build_claim_stance_messages, sent_prompt_text
 
             claims, links = extract_claims(drafts)
+            from .method_comparison_ledger import table_claims
+
+            table_claims_, table_links = table_claims(getattr(self, "_comparison_table", None))
+            claims = [*claims, *table_claims_]
+            links = [*links, *table_links]
             final_review = next(
                 (item for item in reversed(reviews) if isinstance(item, GroundingReview)),
                 None,
@@ -1741,6 +1746,11 @@ class ReaderReadyReportPipeline:
                 for claim_id in plan.required_claim_ids
             ]
             claims, links = extract_claims(drafts, critical_claim_ids=critical_ids)
+            from .method_comparison_ledger import table_claims
+
+            table_claims_, table_links = table_claims(getattr(self, "_comparison_table", None))
+            claims = [*claims, *table_claims_]
+            links = [*links, *table_links]
             final_review = next(
                 (item for item in reversed(reviews) if isinstance(item, GroundingReview)),
                 None,
