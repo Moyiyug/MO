@@ -251,10 +251,10 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 ## 7. 验收清单
 
-- [ ] 迁移可升、可降、可再升；`compare_metadata` 无差异。
-- [ ] 仓储测试通过；唯一约束生效。
-- [ ] 没有任何流水线或 API 行为变化（`git diff --stat` 只含上表文件）。
-- [ ] `MO_Process.md` 追加记录。
+- [x] 迁移可升、可降、可再升；`compare_metadata` 无差异。
+- [x] 仓储测试通过；唯一约束生效。
+- [x] 没有任何流水线或 API 行为变化（`git diff --stat` 只含上表文件）。
+- [x] `MO_Process.md` 追加记录。
 
 ## 8. 回滚
 

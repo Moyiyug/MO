@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-11 P1-16 证据账本表与仓储
+
+- 前置 P1-06 已在 `refactor/p1`（含 `92d32bf`，Alembic 基线 `0001_baseline`）。只建表和仓储，没有写流水线，没有改 `ReportSnapshotTable`、`storage/db.py`、模型、提示词、前端。没有对 `runtime/` 下真实库执行迁移。`granularity` 仍是 `sentence`，`criticality` 注释仍是 `critical | non_critical`。没有跑 `live_model`，没有付费调用。
+- 提交 1 `e7d007b`：`tables.py` 在 `ReportSnapshotTable` 之后增加 `ReportLedgerClaimTable`、`ReportLedgerLinkTable`。唯一约束是 `uq_report_ledger_claim`（snapshot_id, claim_key）和 `uq_report_ledger_link`（snapshot_id, claim_key, evidence_id, support_claim_id）。空临时库 autogenerate，`revision` 是 `0002_evidence_ledger`，`down_revision` 是 `0001_baseline`。迁移只有这两张表和五个索引。`test_migrations.py` 增加升、降、再升，并断言 `compare_metadata` 无差异。
+- 提交 2 `bf08cd6`：照抄 `ReportLedgerRepository`（add_claims、add_links、list_claims、list_links、stance_counts）。仓储测试覆盖按 section_key、block_id、ordinal 排序，链接按 claim_key、evidence_id 排序，`stance_counts` 为 supports 2、unverified 1，同一 `(snapshot_id, claim_key)` 在 `flush` 时抛 `IntegrityError`，其他快照的行不会被列出。`MO_Backend.md` 存储列表在 `report_snapshots` 后加一句：账本只存哈希和 id，不存句子原文或证据原文。
+- 与任务文件的偏离：自动生成的文件名是 `0002_evidence_ledger_evidence_ledger_claims_and_links.py`，改名为 `0002_evidence_ledger.py`，修订号本来就是 `0002_evidence_ledger`。生成脚本引用 `UTCDateTime` 但没有导入，补了 `import mo_api.storage.types`。旧库接管会 `create_all`（当前模型，已含新表）再 stamp `0001_baseline`，随后升级若再 `create_table` 会报表已存在。`db.py` 在 §5，没有改。升级在表已存在时跳过建表；降级仍是生成的 drop。因此升级到 head 的断言从 `0001_baseline` 改成 `0002_evidence_ledger`；`stamped legacy database at 0001_baseline` 没改。`test_empty_version_table_with_business_tables_is_adopted` 在 `DB_AUTO_UPGRADE=false` 下，`init_db` stamp 到 `0001_baseline` 后因为不等于新 head，抛出含 `migrate upgrade` 的 `RuntimeError`。这是现有 `init_db` 的行为。该用例改为期望这个异常，随后仍断言版本停在 `0001_baseline`、原行还在、`compare_metadata` 为空。数据和对照断言没有放宽。
+- 代码范围：`bce364f..bf08cd6` 只有 §3 的 6 个文件，+311/−7。
+- 解释器为 `apps/api/.venv/Scripts/python.exe`。提交 1 第一次 `test_migrations.py` 6 failed（head 字符串仍是 `0001_baseline`，旧库路径报 `table report_ledger_claims already exists`，自动升级关闭的空版本表用例抛 `RuntimeError`），新的往返用例通过。按上面的偏离改完后 8 passed。testmon（`-n 2`）462 passed、398.71s，超过 300，所以跑了本任务唯一一次快速层：2139 passed、1 warning（既有 `langchain-community` DeprecationWarning）、1111.17s，退出 0。提交 2 第 0 级 `test_report_ledger_repository.py` 与 `test_migrations.py` 11 passed，退出 0。testmon 3 passed、20.56s，退出 0。没有再跑快速层。没有本地全量。本记录提交的 testmon 为 no tests ran，18.77s，退出 0。
+
 ## 2026-10-11 P1-07 时间字段统一为带时区 UTC
 
 - 前置 P1-06 已在 `refactor/p1`（含 `92d32bf`）。没有做数据迁移，没有改 LangGraph checkpoint，没有删 6 处“无时区就当 UTC”补丁。没有跑 `live_model`，没有付费调用，没有对 `runtime/` 下真实库执行命令。
