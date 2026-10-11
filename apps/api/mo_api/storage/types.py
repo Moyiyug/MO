@@ -27,12 +27,29 @@ class UTCDateTime(TypeDecorator):
         return value.astimezone(timezone.utc)
 
 
+def _impl_is_datetime(column_type: object) -> bool:
+    """True for a DateTime column, including sqlmodel's own datetime TypeDecorator."""
+    if isinstance(column_type, DateTime):
+        return True
+    impl = getattr(column_type, "impl", None)
+    if isinstance(impl, DateTime):
+        return True
+    return isinstance(impl, type) and issubclass(impl, DateTime)
+
+
 def apply_utc_datetime(metadata: MetaData) -> int:
-    """Swap plain DateTime columns to UTCDateTime. Idempotent; returns the number changed."""
+    """Swap DateTime columns to UTCDateTime. Idempotent; returns the number changed.
+
+    sqlmodel>=0.0.45 assigns its own UTCDateTime TypeDecorator, which is not a
+    DateTime instance, rejects naive values, and is a different class. Replace
+    that too so storage stays naive UTC and naive writes are still read as UTC.
+    """
     changed = 0
     for table in metadata.tables.values():
         for column in table.columns:
-            if isinstance(column.type, DateTime) and not isinstance(column.type, UTCDateTime):
+            if isinstance(column.type, UTCDateTime):
+                continue
+            if _impl_is_datetime(column.type):
                 column.type = UTCDateTime()
                 changed += 1
     return changed

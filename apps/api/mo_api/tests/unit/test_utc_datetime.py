@@ -49,12 +49,21 @@ def test_apply_utc_datetime_is_idempotent():
     assert apply_utc_datetime(SQLModel.metadata) == 0
 
 
+def _datetime_column(column_type: object) -> bool:
+    if isinstance(column_type, DateTime):
+        return True
+    impl = getattr(column_type, "impl", None)
+    if isinstance(impl, DateTime):
+        return True
+    return isinstance(impl, type) and issubclass(impl, DateTime)
+
+
 def test_every_datetime_column_is_utc():
     plain = [
         f"{table.name}.{column.name}"
         for table in SQLModel.metadata.tables.values()
         for column in table.columns
-        if isinstance(column.type, DateTime) and not isinstance(column.type, UTCDateTime)
+        if _datetime_column(column.type) and not isinstance(column.type, UTCDateTime)
     ]
     assert plain == []
 

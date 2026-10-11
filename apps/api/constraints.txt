@@ -1,6 +1,9 @@
 # MO 后端完整传递依赖锁（pip/uv constraints 格式）。
-# 生成方式：uv pip install --exclude-newer 2026-10-05 -r requirements.txt，
-# 再用 fastapi==0.136.3 / sqlmodel==0.0.44 约束后 uv pip freeze（Linux, Python 3.13）。
+# 基线：uv pip install --exclude-newer 2026-10-05 -r requirements.txt 后 uv pip freeze（Linux, Python 3.13）。
+# 2026-10-11 P1-07：只把 fastapi、sqlmodel 升到当时最新稳定版。uv 被动带动了
+# pydantic、pydantic-core、sqlalchemy。opentelemetry-api 保持 1.45.0，因为
+# opentelemetry-sdk==1.45.0 精确依赖它，升到 1.45.1 无法与 chromadb 的锁同时解析。
+# Windows 上整文件 freeze 会用 pywin32 换掉 Linux 的 uvloop，因此只改上述版本。
 # 仅约束已被安装的包；平台专属包（如 Windows 的 win32-setctime）不在此处则不受约束。
 aiofiles==25.1.0
 aiohappyeyeballs==2.7.1
@@ -50,7 +53,7 @@ duckduckgo-search==8.1.1
 durationpy==0.11
 emoji==2.16.0
 execnet==2.1.2
-fastapi==0.136.3
+fastapi==0.143.0
 fastuuid==0.14.0
 feedparser-sgmllib==2.1.0
 feedparser==6.0.14
@@ -170,9 +173,9 @@ psutil==7.2.2
 pybase64==1.5.1
 pybtex==0.26.1
 pycparser==3.0
-pydantic-core==2.46.5
+pydantic-core==2.50.0
 pydantic-settings==2.15.0
-pydantic==2.13.5
+pydantic==2.14.0
 pydyf==0.12.1
 pygments==2.21.0
 pyjwt==2.15.1
@@ -218,9 +221,9 @@ soupsieve==2.10
 spacy-legacy==3.0.12
 spacy-loggers==1.0.5
 spacy==3.8.16
-sqlalchemy==2.0.54
+sqlalchemy==2.1.4
 sqlite-vec==0.1.9
-sqlmodel==0.0.44
+sqlmodel==0.0.48
 srsly==2.5.4
 sse-starlette==3.5.0
 starlette==1.7.0
