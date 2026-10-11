@@ -216,8 +216,14 @@ async def export_report(
             detail="报告尚未生成。请先生成报告。",
         )
     filename = f"mo-report-{task_id[:8]}.md"
+    from ..services.report_publication import markdown_with_gap_markers
+    from ..storage.report_v3_repository import ReportSnapshotRepository
+
+    content = markdown_with_gap_markers(
+        cached.markdown, ReportSnapshotRepository(session).get_latest(task_id)
+    )
     return PlainTextResponse(
-        content=cached.markdown,
+        content=content,
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
