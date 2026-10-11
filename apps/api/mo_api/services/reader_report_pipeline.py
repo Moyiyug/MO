@@ -74,6 +74,7 @@ from .report_context import (
     source_fingerprint,
     stored_artifacts_describe_current_research,
 )
+from .report_publication import gap_summary_from_ledger, publication_level_for
 from .research_quality import ReportQualityGate
 
 
@@ -1590,7 +1591,7 @@ class ReaderReadyReportPipeline:
             load=PedagogyReview.model_validate,
         )
 
-    def _record_evidence_ledger(
+    def _build_evidence_ledger(
         self,
         *,
         task_id: str,
@@ -1598,13 +1599,11 @@ class ReaderReadyReportPipeline:
         outline: ReaderReportOutline,
         drafts: Mapping[CanonicalSectionKey, NarrativeSectionDraft],
         reviews: Sequence[GroundingReview | PedagogyReview],
-        quality_blocked: bool,
-    ) -> None:
+    ) -> tuple[list, list, object, int] | None:
         """Shadow evidence ledger (P1-17). Observation only: never raises."""
         if get_settings().report_evidence_gate_mode == "legacy":
-            return
+            return None
         try:
-            from ..storage.report_ledger_repository import ReportLedgerRepository
             from .evidence_ledger import (
                 CRITICAL_SECTIONS,
                 apply_grounding_review,
@@ -1633,26 +1632,10 @@ class ReaderReadyReportPipeline:
                 links=links,
                 verdicts=verdicts,
             )
-            repository = ReportLedgerRepository(self.session)
-            repository.add_claims(claim_rows)
-            repository.add_links(link_rows)
-            logger.info(
-                "REPORT_EVIDENCE_LEDGER task=%s snapshot=%s claims=%d supported=%d "
-                "contradicted=%d insufficient=%d critical_not_supported=%d "
-                "unverified_links=%d level=%s quality_blocked=%s",
-                task_id,
-                snapshot_id,
-                len(claims),
-                summary.verdicts["supported"],
-                summary.verdicts["contradicted"],
-                summary.verdicts["insufficient"],
-                summary.critical_verdicts["contradicted"] + summary.critical_verdicts["insufficient"],
-                summary.unverified_links,
-                summary.level,
-                quality_blocked,
-            )
+            return claim_rows, link_rows, summary, len(claims)
         except Exception:  # observation only; must never block a snapshot
             logger.warning("REPORT_EVIDENCE_LEDGER_SKIPPED task=%s", task_id, exc_info=True)
+            return None
 
     async def _append_snapshot(
         self,
@@ -1777,13 +1760,21 @@ class ReaderReadyReportPipeline:
                 reader_validation_issues=list(validation_issues),
             )
             manifest = self._frozen_support_manifest()
+            ledger = self._build_evidence_ledger(
+                task_id=task_id,
+                snapshot_id=snapshot.id,
+                outline=outline,
+                drafts=drafts,
+                reviews=reviews,
+            )
+            publication_status = (
+                ReportSnapshotStatus.BLOCKED
+                if evaluation.is_blocked
+                else ReportSnapshotStatus.DRAFT
+            )
             snapshot = snapshot.model_copy(
                 update={
-                    "status": (
-                        ReportSnapshotStatus.BLOCKED
-                        if evaluation.is_blocked
-                        else ReportSnapshotStatus.DRAFT
-                    ),
+                    "status": publication_status,
                     "quality_evaluation_id": evaluation.id,
                     **reader_snapshot_identity(self.reader_mode),
                     **(
@@ -1791,20 +1782,48 @@ class ReaderReadyReportPipeline:
                         if manifest is not None
                         else {}
                     ),
+                    "publication_level": publication_level_for(
+                        status=publication_status,
+                        reader_ready=snapshot.reader_ready,
+                    ),
+                    "gap_summary": gap_summary_from_ledger(
+                        ledger[2] if ledger else None,
+                        claims=ledger[3] if ledger else 0,
+                    ),
                 }
             )
             snapshot = ReportSnapshotRepository(self.session).create_next(
                 snapshot,
                 expected_base_version=self.expected_snapshot_base_version,
             )
-            self._record_evidence_ledger(
-                task_id=task_id,
-                snapshot_id=snapshot.id,
-                outline=outline,
-                drafts=drafts,
-                reviews=reviews,
-                quality_blocked=evaluation.is_blocked,
-            )
+            if ledger is not None:
+                try:
+                    from ..storage.report_ledger_repository import ReportLedgerRepository
+
+                    repository = ReportLedgerRepository(self.session)
+                    repository.add_claims(ledger[0])
+                    repository.add_links(ledger[1])
+                    summary = ledger[2]
+                    logger.info(
+                        "REPORT_EVIDENCE_LEDGER task=%s snapshot=%s claims=%d supported=%d "
+                        "contradicted=%d insufficient=%d critical_not_supported=%d "
+                        "unverified_links=%d level=%s quality_blocked=%s",
+                        task_id,
+                        snapshot.id,
+                        ledger[3],
+                        summary.verdicts["supported"],
+                        summary.verdicts["contradicted"],
+                        summary.verdicts["insufficient"],
+                        summary.critical_verdicts["contradicted"]
+                        + summary.critical_verdicts["insufficient"],
+                        summary.unverified_links,
+                        summary.level,
+                        evaluation.is_blocked,
+                    )
+                except Exception:  # observation only; must never block a snapshot
+                    logger.warning(
+                        "REPORT_EVIDENCE_LEDGER_SKIPPED task=%s", task_id, exc_info=True
+                    )
             ReportQualityEvaluationRepository(self.session).add(evaluation)
             self.stage_repo.complete(
                 stage.id,

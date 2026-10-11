@@ -47,6 +47,7 @@ from .artifact_builders import (
 )
 from .reader_report_pipeline import ReaderReadyReportPipeline
 from .report_context import ReportContextService, source_fingerprint
+from .report_publication import publication_level_for
 from .report_v3_renderer import ReportNarrativeRenderer, SECTION_ARTIFACT_OWNER
 from .research_quality import ReportQualityGate
 
@@ -840,10 +841,19 @@ class ResearchReportRegenerationService:
                     snapshot=snapshot,
                     output_language=context.task.output_language.value,
                 )
+                publication_status = (
+                    ReportSnapshotStatus.BLOCKED
+                    if evaluation.is_blocked
+                    else ReportSnapshotStatus.DRAFT
+                )
                 snapshot = snapshot.model_copy(
                     update={
-                        "status": ReportSnapshotStatus.BLOCKED if evaluation.is_blocked else ReportSnapshotStatus.DRAFT,
+                        "status": publication_status,
                         "quality_evaluation_id": evaluation.id,
+                        "publication_level": publication_level_for(
+                            status=publication_status,
+                            reader_ready=snapshot.reader_ready,
+                        ),
                     }
                 )
                 snapshot = ReportSnapshotRepository(self.session).create_next(

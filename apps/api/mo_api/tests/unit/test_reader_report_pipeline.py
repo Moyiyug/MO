@@ -2232,6 +2232,11 @@ async def test_snapshot_writes_shadow_evidence_ledger(engine, caplog):
         with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
             snapshot = await _pipeline(session, stages).generate("t1")
     assert snapshot.reader_ready is True
+    # This fixture is already quality-blocked; publication_level records that gate.
+    assert snapshot.status == ReportSnapshotStatus.BLOCKED
+    assert snapshot.publication_level == "blocked"
+    assert snapshot.gap_summary is not None
+    assert snapshot.gap_summary.claims > 0
     with Session(engine) as session:
         claims = ReportLedgerRepository(session).list_claims(snapshot.id)
         links = ReportLedgerRepository(session).list_links(snapshot.id)
@@ -2254,6 +2259,7 @@ async def test_evidence_ledger_failure_never_blocks_snapshot(engine, monkeypatch
         _seed_approved_context(session)
         snapshot = await _pipeline(session, stages).generate("t1")
     assert snapshot.reader_ready is True
+    assert snapshot.gap_summary is None
     assert any("REPORT_EVIDENCE_LEDGER_SKIPPED" in r.getMessage() for r in caplog.records)
 
 
