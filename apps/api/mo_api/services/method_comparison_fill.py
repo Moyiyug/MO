@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..models.method_comparison import (
     METRIC_COLUMNS,
@@ -27,6 +27,18 @@ class TableFillCell(BaseModel):
     column: str
     value: str = Field(default="", max_length=200)
     status: str = "filled"
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _lenient_value(cls, value: object) -> object:
+        # Live DeepSeek output (2026-10-11): null for not_reported cells and long core_idea text.
+        if value is None:
+            return ""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(value)
+        if isinstance(value, str) and len(value) > 200:
+            return value[:199] + "…"
+        return value
     evidence_refs: list[str] = Field(default_factory=list, max_length=4)
     conditions: MeasurementConditions | None = None
 
