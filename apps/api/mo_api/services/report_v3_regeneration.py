@@ -926,4 +926,10 @@ def _same_artifact_content(current, candidate) -> bool:
         if isinstance(value, list):
             return [v.model_dump(mode="json") if hasattr(v, "model_dump") else v for v in value]
         return value
-    return all(dump(current, name) == dump(candidate, name) for name in ("payload", "claims", "evidence_ids"))
+    same_source = (
+        getattr(getattr(current, "provenance", None), "source_fingerprint", None)
+        == getattr(getattr(candidate, "provenance", None), "source_fingerprint", None)
+    )
+    return same_source and all(
+        dump(current, name) == dump(candidate, name) for name in ("payload", "claims", "evidence_ids")
+    )

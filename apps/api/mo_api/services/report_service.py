@@ -414,7 +414,9 @@ class ReportService:
             # 门禁规则可能在生成后更新：先免费复检，通过则推进到待确认。
             self.recheck_quality(task_id)
             task = self.task_repo.get(task_id) or task
-        if task.status is not TaskStatus.REVIEW_REQUIRED:
+        # A finished task can confirm a newer regenerated draft; it stays DONE.
+        reconfirm = task.status is TaskStatus.DONE
+        if task.status is not TaskStatus.REVIEW_REQUIRED and not reconfirm:
             raise ReportV3Error(
                 "REPORT_NOT_READY", f"cannot confirm from status {task.status.value}"
             )
@@ -427,6 +429,10 @@ class ReportService:
         if snapshot is None:
             raise ReportV3Error(
                 "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
+            )
+        if reconfirm and (snapshot.status.value if hasattr(snapshot.status, "value") else snapshot.status) == "confirmed":
+            raise ReportV3Error(
+                "REPORT_NOT_READY", f"cannot confirm from status {task.status.value}"
             )
         from .report_support_policy import SupportUseError, confirm_v2_support
 
@@ -503,6 +509,12 @@ class ReportService:
                 "critical report quality checks failed",
                 issue_codes=evaluation.blocking_issue_codes,
             )
+        if reconfirm:
+            from ..models.report_v3 import ReportSnapshotStatus
+
+            snapshot_repo.confirm(snapshot.id, confirmed_at=datetime.now(timezone.utc))
+            self.session.commit()
+            return task.status
         ensure_transition(task.status, TaskStatus.DONE)
         snapshot_repo.confirm(snapshot.id, confirmed_at=datetime.now(timezone.utc))
         updated = self.task_repo.update_status(task_id, TaskStatus.DONE)

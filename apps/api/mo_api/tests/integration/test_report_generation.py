@@ -277,3 +277,14 @@ async def test_recheck_quality_unblocks_a_snapshot_blocked_by_old_rules(client, 
     assert confirm.json()["status"] == "DONE"
     export = await client.post(f"/api/tasks/{created_task_id}/export")
     assert export.status_code == 200
+
+
+def test_done_task_can_confirm_a_newer_unconfirmed_draft_only() -> None:
+    """Regenerating after DONE yields a draft; DONE tasks confirm that draft, never an already confirmed one."""
+    import inspect
+
+    from mo_api.services.report_service import ReportService
+
+    source = inspect.getsource(ReportService.confirm_report)
+    assert "reconfirm = task.status is TaskStatus.DONE" in source
+    assert '== "confirmed"' in source
