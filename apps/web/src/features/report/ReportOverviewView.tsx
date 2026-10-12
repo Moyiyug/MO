@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
-import { useConfirmReportSnapshot, useReportEvidenceIndex, useReportQuality, useReportVersion, useReportVersions } from '@/api/reportV3'
+import { exportReport } from '@/api/report'
+import { useConfirmReportSnapshot, useRecheckReportQuality, useReportEvidenceIndex, useReportQuality, useReportVersion, useReportVersions } from '@/api/reportV3'
 import { QueryState } from '@/components/common/QueryState'
 import { CANONICAL_REPORT_SECTION_KEYS } from '@/types'
 
@@ -32,6 +34,8 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   const evidenceIndexQuery = useReportEvidenceIndex(taskId, selectedVersion)
   const qualityQuery = useReportQuality(taskId)
   const confirm = useConfirmReportSnapshot()
+  const recheck = useRecheckReportQuality()
+  const [exporting, setExporting] = useState(false)
   const snapshot = snapshotQuery.data
   const evaluation = qualityQuery.data
   const qualityMatches = Boolean(snapshot && evaluation?.snapshot_id === snapshot.id)
@@ -46,6 +50,28 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
       toast.success(`已确认报告版本 ${snapshot.version}`)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '确认报告失败')
+    }
+  }
+
+  const exportMarkdown = async () => {
+    setExporting(true)
+    try {
+      await exportReport(taskId)
+      toast.success('已导出 Markdown')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const recheckQuality = async () => {
+    try {
+      const result = await recheck.mutateAsync(taskId)
+      if (result.blocking_issue_codes.length) toast.error('复检后仍有关键问题')
+      else toast.success('复检通过，可以确认')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '复检失败')
     }
   }
 
@@ -70,7 +96,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
           <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} />
           <section className="mo-report-reader-controls">
             {qualityMatches && evaluation ? <QualityGatePanel taskId={taskId} reportVersion={snapshot.version} evaluation={evaluation} evidenceIndex={evidenceIndexQuery.data?.items} /> : <section className="border-l-2 border-red-500 bg-red-50/60 p-4"><h2 className="font-semibold text-red-950">所选版本没有匹配的质量评估</h2><p className="mt-2 text-sm text-red-900">当前版本不能使用其他快照的质量评估进行确认。</p></section>}
-            <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} />
+            <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} onExport={() => void exportMarkdown()} exportPending={exporting} onRecheck={() => void recheckQuality()} recheckPending={recheck.isPending} />
           </section>
         </div>
       </div>

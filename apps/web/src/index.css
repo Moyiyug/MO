@@ -738,6 +738,42 @@
   .mo-report-evidence-link:hover,
   .mo-report-evidence-link:focus-visible { text-decoration: underline; }
 
+  /* 行内引用：上标小号数字，悬停看来源，点击跳到本节依据 */
+  .mo-cite { font-size: 0.68em; line-height: 0; margin-left: 0.08em; }
+  .mo-cite a {
+    display: inline-block;
+    min-width: 1.15em;
+    padding: 0 0.22em;
+    color: var(--mo-blueprint-blue) !important;
+    background: color-mix(in oklch, var(--mo-blue-faint) 70%, white);
+    border-radius: 0.25rem;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none !important;
+  }
+  .mo-cite a:hover, .mo-cite a:focus-visible { background: var(--mo-blueprint-blue); color: white !important; }
+
+  .mo-report-citations {
+    margin-top: 1.25rem;
+    border-top: 1px dashed var(--mo-line);
+    padding-top: 0.75rem;
+    font-size: 0.85rem;
+    color: var(--mo-ink-muted);
+  }
+  .mo-report-citations > summary { cursor: pointer; width: fit-content; font-weight: 600; color: var(--mo-ink-muted); }
+  .mo-report-citations > summary:hover { color: var(--mo-blueprint-blue); }
+  .mo-report-citations ol { margin: 0.75rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.55rem; }
+  .mo-report-citations li { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: 0.5rem; scroll-margin-top: 7rem; }
+  .mo-report-citations li:target { background: #fff8e8; }
+  .mo-report-citations .mo-report-evidence-link { padding: 0; border: 0; background: none; font-size: 0.85rem; font-weight: 600; }
+  .mo-report-citation-number {
+    color: var(--mo-blueprint-blue);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-weight: 700;
+    text-align: right;
+  }
+  .mo-report-citation-excerpt { display: block; margin-top: 0.15rem; line-height: 1.5; overflow-wrap: anywhere; }
+
   .mo-report-reader-controls { margin-top: 2.5rem; }
   .mo-report-section-mobile { display: none; }
 

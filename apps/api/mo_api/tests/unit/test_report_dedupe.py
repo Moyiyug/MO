@@ -54,3 +54,43 @@ def test_drop_sentences_removes_a_single_sentence_paragraph():
     assert _remove_from_field(data, REPEAT, whole=True)
     assert [p["text"] for p in data["paragraphs"]] == ["甲。"]
     assert not _remove_from_field({"lead": "x", "paragraphs": [{"anchor": "p1", "text": REPEAT}]}, REPEAT)
+
+
+# ---- 2026-10-12 paraphrased boilerplate (owner screenshot v5_3, chapter 6)
+from mo_api.services.report_dedupe import collapse_boilerplate  # noqa: E402
+
+_CH6 = [
+    "既然现有判断都来自静态推断，那要补上哪些实验才能把话说实？",
+    "MO 据此对代码和文档做静态推断，给 hnswlib 的「可复现性」打了 0.70 分（满分一分），这一分数未经实测。",
+    "入口和构建脚本齐全，意味着换一台机器从零装起来的路径是明确的。",
+    "MO 对代码和文档做静态推断后，给 annoy 的「技术路线清晰度」0.75 分（满分一分），同样未经实测。",
+    "MO 对代码和文档做静态推断，给 hnswlib 的「文档完整度」0.60 分（满分一分），这一分数未经实测。",
+]
+
+
+def test_paraphrased_boilerplate_is_said_once_per_chapter():
+    out = collapse_boilerplate(_CH6)
+    assert out[1] == _CH6[1]  # first full statement kept
+    joined = "".join(out[2:])
+    assert "静态推断" not in joined
+    assert "未经实测" not in joined
+    assert "满分一分" not in joined
+    assert out[3] == "annoy 的「技术路线清晰度」得 0.75 分。"
+    assert out[4] == "hnswlib 的「文档完整度」得 0.60 分。"
+
+
+def test_boilerplate_collapse_never_drops_numbers_or_sentences():
+    out = collapse_boilerplate(_CH6)
+    assert len(out) == len(_CH6)
+    for before, after in zip(_CH6, out):
+        assert sorted(c for c in before if c.isdigit()) == sorted(c for c in after if c.isdigit())
+
+
+def test_question_lead_does_not_seed_the_hedge():
+    out = collapse_boilerplate(_CH6[:2])
+    assert out[1] == _CH6[1]
+
+
+def test_distinct_sentences_are_untouched():
+    texts = ["hnswlib 的召回率为 0.991。", "annoy 没有同条件数据，无法判断谁更好。", "需要先补测。"]
+    assert collapse_boilerplate(texts) == texts

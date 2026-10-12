@@ -73,8 +73,13 @@ export function TaskCreateView() {
         template: template.trim() || null,
         permissions,
       })
-      await generatePlan.mutateAsync(created.task_id)
-      toast.success('任务已创建，计划等待审阅')
+      try {
+        await generatePlan.mutateAsync(created.task_id)
+        toast.success('任务已创建，计划等待审阅')
+      } catch {
+        // 任务已创建：跳到计划页继续（计划页会显示生成中或允许重试），不要停在创建页。
+        toast.message('任务已创建，计划仍在生成，可在计划页查看')
+      }
       navigate(routePaths.tasks.section(created.task_id, 'plan'))
     } catch (error) {
       const message = error instanceof Error ? error.message : '创建任务失败'

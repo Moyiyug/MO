@@ -5,6 +5,7 @@ import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { CANONICAL_REPORT_SECTION_KEYS, type ReportEvidenceIndexItem, type ReportSectionV3, type ReportSnapshot } from '@/types'
 
 import { ReportEvidenceLink } from './ReportEvidenceLink'
+import { citationTitles, markdownWithCitations, sectionCitations } from './reportCitations'
 
 const GAP_VERDICT_LABELS: Record<string, string> = {
   contradicted: '相互冲突',
@@ -39,8 +40,10 @@ const CLAIM_LABELS: Record<string, string> = {
 }
 
 function visibleMarkdown(snapshot: ReportSnapshot, markdown: string): string {
-  if (snapshot.reader_contract_version !== 'reader-support-v2') return markdown
-  return markdown.replace(/\bsupport-[A-Za-z0-9_-]+\b/g, '')
+  // 章节标题已由外层 h2 显示，去掉正文开头重复的 “## 1. 标题”。
+  const body = markdown.replace(/^\s*##\s+[^\n]*\n+/, '')
+  if (snapshot.reader_contract_version !== 'reader-support-v2') return body
+  return body.replace(/\bsupport-[A-Za-z0-9_-]+\b/g, '')
 }
 
 export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId: string; snapshot: ReportSnapshot; evidenceIndex?: ReportEvidenceIndexItem[] }) {
@@ -79,6 +82,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
     {sections.map((section, index) => {
       const evidenceClaimIds = new Map<string, string>()
       section.claims.forEach((claim) => claim.evidence_ids.forEach((evidenceId) => evidenceClaimIds.set(evidenceId, claim.id)))
+      const citations = sectionCitations(section, evidenceById)
       return <section key={section.key} id={`report-section-${section.key}`} className="mo-report-article-section">
         <p className="mo-report-chapter-number">第 {String(index + 1).padStart(2, '0')} 章</p>
         <h2>{section.title}</h2>
@@ -88,11 +92,25 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
         {snapshot.reader_contract_version === 'reader-support-v2' && section.claims.length > 0 && (
           <p>{section.claims.map((claim) => CLAIM_LABELS[claim.label] ?? claim.label).join('、')}</p>
         )}
-        <SafeMarkdown markdown={visibleMarkdown(snapshot, section.markdown)} className="mo-report-article-markdown" />
+        <SafeMarkdown markdown={markdownWithCitations(visibleMarkdown(snapshot, section.markdown), citations)} citationTitles={citationTitles(citations)} className="mo-report-article-markdown" />
         {section.warnings.length > 0 && <aside className="mo-report-section-warning"><strong>阅读提示</strong><ul>{section.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></aside>}
-        {section.evidence_ids.length > 0 && <div className="mo-report-evidence-list" aria-label={`${section.title}的章节证据`}>
-          {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={evidenceId} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
-        </div>}
+        {citations.length > 0 ? <details className="mo-report-citations">
+          <summary>本节依据（{citations.length} 条）</summary>
+          <ol>
+            {citations.map((item) => <li key={item.ref} id={item.anchor}>
+              <span className="mo-report-citation-number">{item.number}</span>
+              <span className="min-w-0">
+                <ReportEvidenceLink taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={item.evidenceId} claimId={evidenceClaimIds.get(item.evidenceId)} evidence={item.evidence} ordinal={item.number} text={item.evidence?.source_title} />
+                {item.evidence?.excerpt && <span className="mo-report-citation-excerpt">{item.evidence.excerpt.slice(0, 160)}{item.evidence.excerpt.length > 160 ? '…' : ''}</span>}
+              </span>
+            </li>)}
+          </ol>
+        </details> : !section.cited_evidence && section.evidence_ids.length > 0 && <details className="mo-report-citations">
+          <summary>本节相关证据（{section.evidence_ids.length} 条）</summary>
+          <div className="mo-report-evidence-list" aria-label={`${section.title}的章节证据`}>
+            {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={evidenceId} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
+          </div>
+        </details>}
       </section>
     })}
   </article>

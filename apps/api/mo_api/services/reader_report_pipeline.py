@@ -84,6 +84,34 @@ from .report_publication import gap_summary_from_ledger, publication_level_for
 from .research_quality import ReportQualityGate
 
 
+def frozen_evidence_manifest(evidence_items) -> dict[str, object] | None:
+    rows = [
+        {"id": item.id, "quote_or_summary": item.quote_or_summary}
+        for item in evidence_items
+        if isinstance(getattr(item, "quote_or_summary", None), str)
+    ]
+    return {"evidence": rows} if rows else None
+
+
+def attach_cited_evidence(snapshot, packets):
+    """Record each chapter's local reader refs (E01…) → evidence id from its packet."""
+    from ..models.report_v3 import CitedEvidenceRef
+
+    sections = []
+    for section in snapshot.sections:
+        packet = packets.get(section.key) if hasattr(packets, "get") else None
+        rows = []
+        seen = set()
+        for item in getattr(packet, "evidence", None) or []:
+            ref = getattr(item, "reader_ref", None)
+            evidence_id = getattr(item, "evidence_id", None)
+            if isinstance(ref, str) and isinstance(evidence_id, str) and ref not in seen:
+                seen.add(ref)
+                rows.append(CitedEvidenceRef(ref=ref, evidence_id=evidence_id))
+        sections.append(section.model_copy(update={"cited_evidence": rows}))
+    return snapshot.model_copy(update={"sections": sections})
+
+
 class ReaderReportPipelineError(RuntimeError):
     """A safe orchestration failure that requires an explicit recovery action."""
 
@@ -2171,6 +2199,7 @@ class ReaderReadyReportPipeline:
                     for item in packets["method_comparison"].evidence
                 },
             )
+            snapshot = attach_cited_evidence(snapshot, packets)
             evaluation = self.quality_gate.evaluate(
                 task_id=task_id,
                 snapshot_id=snapshot.id,
@@ -2733,7 +2762,9 @@ class ReaderReadyReportPipeline:
         catalog = self.support_catalog
         preflight = self.support_preflight
         if self.reader_mode != "v2" or catalog is None or preflight is None:
-            return None
+            # 非 v2（slot / write_first）也冻结证据摘录，读者端证据索引才能显示来源，
+            # 而不是全部落入 unresolved。
+            return frozen_evidence_manifest(self.context.evidence_items)
         return {
             "catalog": catalog.model_dump(mode="json"),
             "preflight": preflight.model_dump(mode="json"),
@@ -3450,6 +3481,7 @@ class ReaderReadyReportPipeline:
                 docs[key] = doc
                 traces = [t for t in traces if t.section_key != key] + chapter_traces
         deduped = sr.dedupe_free_text(docs)
+        collapsed = sr.collapse_doc_boilerplate(docs, traces)
 
         def materialize_all():
             return {key: wf.materialize(docs[key], plan.catalogs[key]) for key in CANONICAL_SECTION_KEYS}
@@ -3527,6 +3559,7 @@ class ReaderReadyReportPipeline:
             "fallback_chapters": fallbacks,
             "stance_swapped": swapped,
             "deduped": len(deduped),
+            "boilerplate_collapsed": len(collapsed),
             "sentences": [
                 {"section": t.section_key, "slots": t.slot_ids, "source": t.source, "reason": t.reason}
                 for t in traces

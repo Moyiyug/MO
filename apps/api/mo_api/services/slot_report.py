@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from ..models.reader_report import NarrativeSentenceField
-from .report_dedupe import near_duplicate, normalize as _dedupe_norm
+from .report_dedupe import collapse_boilerplate, near_duplicate, normalize as _dedupe_norm
 from .write_first import Block, SectionDoc, Sentence
 
 SECTION_ORDER = (
@@ -1043,6 +1043,39 @@ def dedupe_free_text(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:
                     continue
                 kept.append(sentence.text)
     return removed
+
+
+def collapse_doc_boilerplate(
+    docs: Mapping[str, SectionDoc], traces: list[SentenceTrace] | None = None
+) -> list[tuple[str, str, str]]:
+    """Per chapter, drop repeated boilerplate clauses (numbers always kept).
+
+    Returns [(section_key, old, new)] and rewrites matching trace texts in place so the
+    stance/swap bookkeeping keyed by sentence text keeps working.
+    """
+    changed: list[tuple[str, str, str]] = []
+    for key in SECTION_ORDER:
+        doc = docs.get(key)
+        if doc is None:
+            continue
+        sentences = [
+            sentence
+            for block in doc.blocks
+            if block.field is not NarrativeSentenceField.TITLE
+            for sentence in block.sentences
+        ]
+        rewritten = collapse_boilerplate([sentence.text for sentence in sentences])
+        for sentence, new in zip(sentences, rewritten):
+            if new != sentence.text:
+                changed.append((key, sentence.text, new))
+                sentence.text = new
+    if traces:
+        mapping = {(key, old): new for key, old, new in changed}
+        for trace in traces:
+            new = mapping.get((trace.section_key, trace.text))
+            if new is not None:
+                trace.text = new
+    return changed
 
 
 def quick_read(plan: SlotPlan, docs: Mapping[str, SectionDoc]) -> dict[str, object]:

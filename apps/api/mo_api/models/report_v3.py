@@ -99,6 +99,11 @@ class ArtifactReference(BaseModel):
     version: int = Field(ge=1)
 
 
+class CitedEvidenceRef(BaseModel):
+    ref: str
+    evidence_id: str
+
+
 class ReportSectionV3(BaseModel):
     key: CanonicalSectionKey
     title: str
@@ -108,6 +113,9 @@ class ReportSectionV3(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     comparison_table: MethodComparisonTable | None = None
+    # 本章正文里的 [E03] 等编号是章节内编号；这里给出 编号 → 证据 id 的映射，
+    # 读者端据此只展示本章真正引用的证据。旧快照为空列表。
+    cited_evidence: list[CitedEvidenceRef] = Field(default_factory=list)
 
 
 class ReportSnapshotProvenance(BaseModel):

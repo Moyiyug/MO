@@ -320,6 +320,22 @@ async def regenerate_report_section(
 
 
 @router.post(
+    "/{task_id}/report/recheck-quality",
+    responses=responses_using_http_exception(404),
+)
+def recheck_report_quality(
+    task_id: str,
+    service: ReportService = Depends(get_report_service),
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    """Re-run the deterministic gate on the latest snapshot. No model calls."""
+    _get_task_or_404(session, task_id)
+    result = service.recheck_quality(task_id)
+    session.commit()
+    return result
+
+
+@router.post(
     "/{task_id}/confirm-report",
     responses=responses_using_http_exception(404),
 )

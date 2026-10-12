@@ -23,9 +23,12 @@ export const usePlanDraftStore = create<PlanDraftState>((set, get) => ({
 
   initFromPlan: (plan: Plan) => {
     if (get().initializedForPlanId === plan.id) return
+    const previous = get().clarificationAnswers
     const answers: Record<string, string> = {}
     for (const q of plan.clarifying_questions) {
+      // 服务端答案优先；新计划沿用同一问题上用户已填但未提交成功的草稿。
       if (q.answer) answers[q.id] = q.answer
+      else if (previous[q.id]) answers[q.id] = previous[q.id]
     }
     set({
       rubricWeights: { ...plan.report_rubric.weights },

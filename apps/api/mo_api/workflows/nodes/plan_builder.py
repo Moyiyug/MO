@@ -203,7 +203,10 @@ def build_plan_from_state(state: MOState) -> Plan:
     )
 
     risk_summary = [
-        f"步骤「{s.title}」需要用户审批" for s in steps if s.requires_approval
+        f"步骤「{s.title}」需要用户审批"
+        for s in steps
+        # 报告生成随计划批准一起放行（费用有硬上限），执行时不会再停下等审批。
+        if s.requires_approval and s.node_id != "report_writer"
     ]
     if not risk_summary:
         risk_summary.append("本计划无高风险步骤，但仍需用户批准后方可执行")

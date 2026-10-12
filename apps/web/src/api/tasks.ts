@@ -40,13 +40,18 @@ export function fetchTaskPage(limit: number, offset: number): Promise<TaskPageRe
   return api<TaskPageResponse>(`/api/tasks/page?limit=${limit}&offset=${offset}`)
 }
 
+/** Model-backed planning calls (plan / clarifications) can take minutes. */
+export const PLANNING_TIMEOUT_MS = 180_000
+
 export function createTask(
   payload: TaskCreateRequest,
 ): Promise<TaskCreateResponse> {
-  return api<TaskCreateResponse>('/api/tasks', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  return api<TaskCreateResponse>(
+    '/api/tasks',
+    { method: 'POST', body: JSON.stringify(payload) },
+    undefined,
+    60_000,
+  )
 }
 
 export function fetchPlan(taskId: string): Promise<Plan> {
@@ -54,17 +59,20 @@ export function fetchPlan(taskId: string): Promise<Plan> {
 }
 
 export function generatePlan(taskId: string): Promise<Plan> {
-  return api<Plan>(`/api/tasks/${taskId}/plan`, { method: 'POST' })
+  // 规划要调用模型，常超过默认 10 秒。
+  return api<Plan>(`/api/tasks/${taskId}/plan`, { method: 'POST' }, undefined, PLANNING_TIMEOUT_MS)
 }
 
 export function submitClarifications(
   taskId: string,
   payload: ClarificationsRequest,
 ): Promise<Plan> {
-  return api<Plan>(`/api/tasks/${taskId}/clarifications`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  return api<Plan>(
+    `/api/tasks/${taskId}/clarifications`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    undefined,
+    PLANNING_TIMEOUT_MS,
+  )
 }
 
 export function approvePlan(

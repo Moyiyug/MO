@@ -226,3 +226,23 @@ def test_no_template_sentence_is_empty_or_unterminated():
     for _key, _block, sentence in _all_sentences(docs):
         assert sentence.text.strip()
     assert not re.search(r"。。|\.。", "".join(s.text for _k, _b, s in _all_sentences(docs)))
+
+
+def test_doc_boilerplate_collapse_rewrites_sentences_and_traces():
+    from mo_api.services.write_first import Block, SectionDoc, Sentence
+    from mo_api.models.reader_report import NarrativeSentenceField
+
+    texts = [
+        "MO 对代码和文档做静态推断，给 hnswlib 的「可复现性」打了 0.70 分（满分一分），这一分数未经实测。",
+        "MO 对代码和文档做静态推断，给 hnswlib 的「文档完整度」0.60 分（满分一分），这一分数未经实测。",
+    ]
+    doc = SectionDoc(
+        section_key="experiment_plan",
+        blocks=[Block(field=NarrativeSentenceField.PARAGRAPH, key="p1", sentences=[Sentence(text=t) for t in texts])],
+    )
+    traces = [sr.SentenceTrace(section_key="experiment_plan", text=texts[1], slot_ids=["s2"], source="llm")]
+    changed = sr.collapse_doc_boilerplate({"experiment_plan": doc}, traces)
+    assert len(changed) == 1
+    assert doc.blocks[0].sentences[1].text == "hnswlib 的「文档完整度」得 0.60 分。"
+    assert traces[0].text == "hnswlib 的「文档完整度」得 0.60 分。"
+    assert doc.blocks[0].sentences[0].text == texts[0]

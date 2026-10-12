@@ -160,12 +160,15 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
     : undefined
   const counts = useMemo(() => {
     const result = { completed: 0, running: 0, waiting_user: 0, failed: 0 }
+    // 执行结束后（报告草稿/待确认/完成）即使漏收了 SSE 事件，也按全部完成计数。
+    const executionFinished = task ? ['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'].includes(task.status) : false
     for (const step of plan?.proposed_steps ?? []) {
-      const status = nodeStatuses[step.node_id] ?? stepStatusToDisplayStatus(step)
+      let status = nodeStatuses[step.node_id] ?? stepStatusToDisplayStatus(step)
+      if (executionFinished && (status === 'pending' || status === 'running')) status = 'completed'
       if (status in result) result[status as keyof typeof result] += 1
     }
     return result
-  }, [nodeStatuses, plan])
+  }, [nodeStatuses, plan, task])
 
   const handleStart = async () => {
     try {
