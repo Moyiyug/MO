@@ -88,7 +88,7 @@ MO 的产品铁律（R-001～R-004）和证据优先的方向是对的，问题�
 - 原计划的 `report_sentence_units` 表取消，改为 `report_ledger_claims` + `report_ledger_links`（P1-16）。
 - 发布裁决（P1-19）：真实性阻断码照旧阻断；坐标/锚点类阻断码改由账本裁决；关键论断未获支持阻断；非关键论断可带可见缺口标注发布（D6 已确认），缺口比例上限按报告类型配置（研究全景 0.40、实验规划 0.35、方法选型 0.30、复现评审 0.25、兜底 0.35，数值已确认）。关键论断（D3 已确认）：结论、决策路径全部需证据句 + 方法比较中的数值指标与比较判断。
 - 坐标契约：P1-19 `enforce` 后坐标/锚点类问题不再阻断发布（D9 已确认，账本直接接管，无影子期）；写作 v3（P1-20）降为可选延后，视上线后锚点修复费用再定。
-- 默认值：P1-19 合入后 `REPORT_EVIDENCE_GATE_MODE=enforce`（`shadow` = 旧门禁裁决 + 记录账本，仅调试/回滚；`legacy` = 完全退回旧门禁）；`REPORT_CLAIM_STANCE_JUDGE` 在授权真实验证后为 `llm`；`REPORT_SECTION_WRITE_CONTRACT=bindings`。真实性阻断（跨任务引用、失效引用、把计划写成已完成）不变。
+- 默认值：P1-19 合入后 `REPORT_EVIDENCE_GATE_MODE=enforce`（`shadow` = 旧门禁裁决 + 记录账本，仅调试/回滚；`legacy` = 完全退回旧门禁）；`REPORT_CLAIM_STANCE_JUDGE` 在授权真实验证后为 `llm`；`REPORT_SECTION_WRITE_CONTRACT=prose_then_ids`（2026-10-12 负责人批准切换，`bindings` 保留为回退）。真实性阻断（跨任务引用、失效引用、把计划写成已完成）不变。
 
 #### 目标架构（设计决定）
 

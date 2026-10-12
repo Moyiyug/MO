@@ -3150,3 +3150,13 @@ async def test_section_writer_prose_then_ids_contract(
     assert len(prompts) == 2 and "sentence_bindings" not in prompts[0].split("Structured output schema")[-1]
     assert len(draft.claim_anchors) == len(units)
     assert all(a.sentence_content_hash for a in draft.claim_anchors)
+
+
+@pytest.fixture(autouse=True)
+def _legacy_bindings_contract(request, monkeypatch):
+    """Most writer tests here exercise the legacy `bindings` contract (still the fallback);
+    the v3 default is covered by test_section_writer_prose_then_ids_contract."""
+    if "prose_then_ids" not in request.node.name:
+        from mo_api.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "report_section_write_contract", "bindings")
