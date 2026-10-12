@@ -135,6 +135,7 @@ _PROMPT_ROUTES = {
     "section_write": ("section", "report.section"),
     "section_write_cited": ("section_cited", "report.section"),
     "section_verbalize": ("section_slots", "report.section"),
+    "section_verbalize_repair": ("section_slots", "report.section"),
     "section_support_regeneration": ("section", "report.section"),
     "section_post_edit_support_regeneration": ("section", "report.section"),
     "section_grounding_regeneration": ("section", "report.section"),
@@ -670,8 +671,8 @@ class DefaultReaderReportStages:
     async def write_section_cited(self, outline, packet, *, catalog):
         return await self._sections.write_cited(outline, packet, catalog=catalog)
 
-    async def verbalize_section(self, payload):
-        return await self._sections.verbalize(payload)
+    async def verbalize_section(self, payload, *, stage_name: str = "section_verbalize"):
+        return await self._sections.verbalize(payload, stage_name=stage_name)
 
     async def edit(self, outline, drafts, *, section_output_fingerprints=None):
         return await self._editor.edit(
@@ -803,7 +804,7 @@ class ReaderReadyReportPipeline:
         }:
             return self._fingerprint_artifacts(self.reusable_artifacts)
         if (
-            stage_name in {"evidence_packet", "section_write", "section_verbalize"}
+            stage_name in {"evidence_packet", "section_write", "section_verbalize", "section_verbalize_repair"}
             and section_key != self.target_section
         ):
             return self._fingerprint_artifacts(self.reusable_artifacts)
@@ -3401,6 +3402,7 @@ class ReaderReadyReportPipeline:
                     else None
                 )
                 payload = sr.verbalize_payload(plan, key, outline, regenerate=regenerate)
+                response = None
                 try:
                     response = await self._stage(
                         stage_name="section_verbalize",
@@ -3411,12 +3413,40 @@ class ReaderReadyReportPipeline:
                     )
                 except Exception as exc:  # noqa: BLE001 - a chapter never fails the report
                     fallbacks[key] = getattr(exc, "failure_code", None) or type(exc).__name__
+                    logger.warning("REPORT_SLOT_VERBALIZE_FAILED task=%s section=%s reason=%s; repairing per slot",
+                                   task_id, key, fallbacks[key])
+                seen_before = list(seen_free_text)
+                failures: list[dict] = []
+                doc, chapter_traces = sr.apply_verbalization(
+                    plan, key, response or SlotVerbalization(), outline,
+                    seen_free_text=seen_free_text, failures=failures,
+                )
+                repair = sr.repair_payload(plan, key, outline, failures) if failures else None
+                if repair is not None:
+                    try:
+                        retry = await self._stage(
+                            stage_name="section_verbalize_repair",
+                            section_key=key,
+                            inputs=sent_prompt_text(build_section_slots_messages(repair)),
+                            call=lambda repair=repair: self.stages.verbalize_section(
+                                repair, stage_name="section_verbalize_repair"
+                            ),
+                            load=SlotVerbalization.model_validate,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - failing sentences keep their templates
+                        logger.warning("REPORT_SLOT_REPAIR_FAILED task=%s section=%s reason=%s", task_id, key,
+                                       getattr(exc, "failure_code", None) or type(exc).__name__)
+                    else:
+                        seen_free_text[:] = seen_before
+                        doc, chapter_traces = sr.apply_verbalization(
+                            plan, key, response or SlotVerbalization(), outline,
+                            seen_free_text=seen_free_text, retry=retry,
+                        )
+                if response is None and not any(t.source == "llm" for t in chapter_traces):
                     logger.warning("REPORT_SLOT_TEMPLATE_FALLBACK task=%s section=%s reason=%s",
                                    task_id, key, fallbacks[key])
-                    continue
-                doc, chapter_traces = sr.apply_verbalization(
-                    plan, key, response, outline, seen_free_text=seen_free_text
-                )
+                else:
+                    fallbacks.pop(key, None)
                 docs[key] = doc
                 traces = [t for t in traces if t.section_key != key] + chapter_traces
         deduped = sr.dedupe_free_text(docs)

@@ -164,7 +164,10 @@ class Settings(BaseSettings):
     report_method_comparison_table: Literal["off", "on"] = "on"  # P1-22 c4：2026-10-11 真实验证后默认开启
     # 2026-10-12 先写后引（write_first）。legacy = 旧的写时绑定 + 多轮复审/重写流程，仅作回退。
     # slot = 2026-10-12 混合方案：服务器定内容骨架，模型只负责措辞（P4 付费验证通过前不设为默认）。
-    report_flow: Literal["slot", "write_first", "legacy"] = "write_first"
+    report_flow: Literal["slot", "write_first", "legacy"] = "slot"  # 2026-10-12 P4 复验通过后切为默认；write_first/legacy 仍可用
+    # DeepSeek beta strict tool calling for report JSON (schema enforced by the provider);
+    # falls back to json_object when the beta endpoint rejects the request.
+    model_strict_tools: bool = True
     report_slot_max_calls: int = Field(default=14, ge=0, le=40)  # slot 流程每份报告付费调用硬上限
     report_slot_verbalize: Literal["llm", "template"] = "llm"  # template = 纯模板，零模型调用（P0）
     report_slot_benchmark_backfill: bool = False  # 外部基准站补数（国内可能无法访问）：默认关闭

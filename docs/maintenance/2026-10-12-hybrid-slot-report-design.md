@@ -182,3 +182,12 @@ Total about 4–5 days (more than the earlier 2–3-day estimate, because regene
 r1→r2 改动：提示词要求改写而不是照抄、合并相关槽位、每段补一句“对读者意味着什么”、英文摘录用中文转述；英文摘录不再原样进模板；选型规则/结论摘要句由规则判定而不送证据核查；JSON 宽松解析。
 r2→r3 之后改动（未再付费验证）：速读要点按测量值去重、推断分排后；未被转述的英文摘录不打印；兼容更多 JSON 外形。
 建议：暂不切默认，先修 JSON 外壳失败率后再做一次付费验证。
+
+## P5 结构化输出加固 + 复验（2026-10-12）
+
+- 第 1 层：章节改写与批量核查改用 DeepSeek beta 严格工具调用（`strict: true`，base_url `/beta`，强制 tool_choice），schema 扁平、全字段 required、`additionalProperties:false`、不用长度/条数约束（改由代码检查）。beta 拒绝（400/404）时自动退回 `json_object`。开关 `MODEL_STRICT_TOOLS`（默认开）。一次探针调用确认两个 schema 均被服务端接受（541/77 tokens）。
+- 第 2 层：统一宽松解析 `json.loads → json_repair → 宽松 pydantic`，逐条保留好句、丢坏句，超量截断。
+- 第 3 层：`finish_reason=length` 时保留完整条目、丢掉最后半句；被服务器打回或漏写的槽位只回炉一次（`section_verbalize_repair`，附带中文原因），仍不合格的逐句退回模板，永不整章退回；首轮整章不可用也按槽位回炉。
+- 第 4 层：章节失败时记录精确校验错误（`REPORT_STRUCTURED_INVALID ... error=<字段路径: 原因>`）。
+- 模型名核对：`deepseek-flash` / `deepseek-v4-pro` 与官方文档一致。
+- 复验 r4（t11）：10 次调用（7 章 + 2 次回炉 + 1 次核查），约 0.10 元；0 个整章兜底，速读无重复。已将 `REPORT_FLOW` 默认切为 `slot`（write_first / legacy 仍可切回）。

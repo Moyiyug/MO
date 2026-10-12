@@ -1013,6 +1013,36 @@ class _ReaderReportStageClient:
             )
         return profile
 
+    def _load_lenient_structured(self, raw, reply, output_type, *, stage_name, section_key):
+        """json.loads -> json_repair -> lenient pydantic; truncated answers keep complete items."""
+        from .lenient_json import load_lenient
+
+        try:
+            payload, repaired = load_lenient(_normalize_json_text(raw))
+        except ValueError as exc:
+            raise _structured_invalid(
+                exc, stage_name=stage_name, section_key=section_key, output_type=output_type,
+                message="Reader-report output is not usable JSON; retry the stage.",
+            ) from None
+        try:
+            result = output_type.model_validate(payload)
+        except ValidationError as exc:
+            raise _structured_invalid(
+                exc, stage_name=stage_name, section_key=section_key, output_type=output_type,
+                message="Reader-report output does not match the required schema; retry the stage.",
+            ) from None
+        truncated = bool(getattr(reply, "truncated", False))
+        if repaired or truncated:
+            logger.info(
+                "REPORT_STRUCTURED_REPAIRED stage=%s section=%s mode=%s repaired=%s truncated=%s",
+                stage_name, section_key or "-", getattr(reply, "mode", "-"), repaired, truncated,
+            )
+        if hasattr(result, "_truncated"):
+            result._truncated = truncated
+        if truncated and hasattr(result, "drop_tail"):
+            result.drop_tail()
+        return result
+
     async def _complete_structured(
         self,
         request: PromptRequest,
@@ -1022,15 +1052,28 @@ class _ReaderReportStageClient:
         empty_response_max_attempts: int = _EMPTY_RESPONSE_MAX_ATTEMPTS,
         stage_name: str = "model_call",
         section_key: CanonicalSectionKey | None = None,
+        strict_schema: dict[str, Any] | None = None,
+        tool_name: str = "answer",
     ) -> _OutputModel:
         if profile is None:
             self._resolve_profile(request.logical_route)
+        structured = strict_schema is not None and hasattr(self._gateway, "complete_recipe_structured")
+        reply = None
         for semantic_attempt in range(empty_response_max_attempts):
             try:
-                raw = await self._gateway.complete_recipe(
-                    request.logical_route,
-                    request.messages,
-                )
+                if structured:
+                    reply = await self._gateway.complete_recipe_structured(
+                        request.logical_route,
+                        request.messages,
+                        tool_name=tool_name,
+                        schema=strict_schema,
+                    )
+                    raw = reply.text
+                else:
+                    raw = await self._gateway.complete_recipe(
+                        request.logical_route,
+                        request.messages,
+                    )
                 break
             except ModelConfigError:
                 raise ModelConfigError(_CONFIG_CALL_ERROR) from None
@@ -1079,6 +1122,10 @@ class _ReaderReportStageClient:
                 "availability."
             )
 
+        if structured:
+            return self._load_lenient_structured(
+                raw, reply, output_type, stage_name=stage_name, section_key=section_key
+            )
         normalized = _normalize_json_text(raw)
         try:
             payload = _load_json_strict(normalized)
@@ -1129,6 +1176,38 @@ class _ReaderReportStageClient:
                 )
             )
             raise stage_error from None
+
+
+def _structured_invalid(exc: Exception | None, *, stage_name, section_key, output_type, message: str):
+    """Log the exact validation problem (field paths + messages, never the payload)."""
+    detail = ""
+    if isinstance(exc, ValidationError):
+        detail = "; ".join(
+            f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg')}" for e in exc.errors()[:6]
+        )
+    elif exc is not None:
+        detail = str(exc)[:300]
+    logger.warning(
+        "REPORT_STRUCTURED_INVALID stage=%s section=%s schema=%s error=%s",
+        stage_name, section_key or "-", output_type.__name__, detail or message,
+    )
+    if isinstance(exc, ValidationError):
+        stage_error = ReaderReportStageError.from_validation_error(
+            message, validation_error=exc, output_type=output_type,
+        )
+        locations = _output_locations(stage_error)
+    else:
+        stage_error = ReaderReportStageError(message)
+        locations = None
+    stage_error.attach(
+        failure_for_output(
+            stage_name=stage_name,
+            section_key=section_key,
+            issue_codes=("SCHEMA_INVALID",),
+            **({"schema_locations": locations} if locations else {}),
+        )
+    )
+    return stage_error
 
 
 class ReaderReportOutlinePlanner(_ReaderReportStageClient):
@@ -1222,8 +1301,9 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             cited = cited.model_copy(update={"section_key": key})
         return cited
 
-    async def verbalize(self, payload):
+    async def verbalize(self, payload, *, stage_name: str = "section_verbalize"):
         """Slot flow: one JSON call per chapter; text only, the slots are server-owned."""
+        from ..adapters.model_gateway.structured import SLOT_VERBALIZATION_SCHEMA
         from ..models.reader_report import SlotVerbalization
         from .reader_report_prompts import build_section_slots_messages
 
@@ -1231,7 +1311,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
         return await self._complete_structured(
             self._build_request(lambda: build_section_slots_messages(payload), prompt_name="section_slots"),
             SlotVerbalization, profile=profile, empty_response_max_attempts=2,
-            stage_name="section_verbalize", section_key=payload.get("section_key"),
+            stage_name=stage_name, section_key=payload.get("section_key"),
+            strict_schema=SLOT_VERBALIZATION_SCHEMA, tool_name="write_chapter",
         )
 
     async def _write_prose_then_ids(self, outline, packet, *, profile, key) -> NarrativeSectionDraft:
@@ -2076,8 +2157,11 @@ class ReaderReportClaimStanceJudge(_ReaderReportStageClient):
             lambda: build_claim_stance_messages(payload),
             prompt_name="claim_stance",
         )
+        from ..adapters.model_gateway.structured import CLAIM_STANCE_SCHEMA
+
         return await self._complete_structured(
             request, ClaimStanceResponse, stage_name="claim_stance_check",
+            strict_schema=CLAIM_STANCE_SCHEMA, tool_name="judge_claims",
         )
 
 

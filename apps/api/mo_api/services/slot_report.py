@@ -816,6 +816,39 @@ def verbalize_payload(plan: SlotPlan, section: str, outline, *, regenerate: dict
     return payload
 
 
+_REASON_ZH = {
+    "length": "句子过长或为空",
+    "uncovered": "这个槽位没有被写到",
+    "repeat": "与前文重复",
+    "missing_number": "漏掉了槽位里的数字，必须逐位保留",
+    "number": "出现了槽位里没有的数字",
+    "entity": "出现了槽位里没有的名称",
+    "overclaim": "用了过强的绝对化措辞",
+}
+
+
+def repair_payload(plan: SlotPlan, section: str, outline, failures: Sequence[Mapping]) -> dict[str, object] | None:
+    """Per-item error feedback: only the failing slots go back to the model (max one round)."""
+    ch = plan.chapters[section]
+    by_id = {s.slot_id: s for s in ch.verbalizable}
+    wanted = list(dict.fromkeys(i for f in failures for i in f.get("slot_ids", []) if i in by_id and by_id[i].refs))
+    if not wanted:
+        return None
+    payload = verbalize_payload(plan, section, outline)
+    payload["lead_slots"] = []
+    payload["body_slots"] = [by_id[i].public() for i in wanted]
+    payload["repair"] = [
+        {
+            "slot_ids": [i for i in f.get("slot_ids", []) if i in wanted],
+            "rejected_sentence": f.get("rejected", ""),
+            "problem": _REASON_ZH.get(str(f.get("reason")).split(":")[0], "未通过服务器核对")
+            + (f"（{str(f.get('reason')).split(':', 1)[1]}）" if ":" in str(f.get("reason")) else ""),
+        }
+        for f in failures if any(i in wanted for i in f.get("slot_ids", []))
+    ]
+    return payload
+
+
 def _allowed_terms(plan: SlotPlan, ch: ChapterPlan, outline) -> set[str]:
     terms: set[str] = set()
     for slot in ch.slots:
@@ -854,6 +887,7 @@ def check_sentence(text: str, slots: Sequence[Slot], *, kind: str, allowed_terms
 
 def apply_verbalization(
     plan: SlotPlan, section: str, response, outline, *, seen_free_text: list[str] | None = None,
+    retry=None, failures: list[dict] | None = None,
 ) -> tuple[SectionDoc, list[SentenceTrace]]:
     """Merge one model answer; every rejected sentence falls back to its slot templates.
 
@@ -866,8 +900,22 @@ def apply_verbalization(
     terms = _allowed_terms(plan, ch, outline)
     covered: set[str] = set()
     traces: list[SentenceTrace] = []
+    # retry answers (one per-item error-feedback round), indexed by the slots they state
+    retry_items = [
+        it for p in (getattr(retry, "paragraphs", None) or []) for it in p.sentences
+    ] + list(getattr(retry, "lead", None) or [])
+    retry_used: set[int] = set()
 
-    def convert(items) -> list[Sentence]:
+    def from_retry(slot_ids) -> list[Sentence] | None:
+        wanted = set(slot_ids)
+        picked = [i for i, it in enumerate(retry_items)
+                  if i not in retry_used and wanted & set(it.slot_ids or [])]
+        if not picked:
+            return None
+        retry_used.update(picked)
+        return convert([retry_items[i] for i in picked], allow_retry=False, record=False) or None
+
+    def convert(items, allow_retry: bool = True, record: bool = True) -> list[Sentence]:
         out: list[Sentence] = []
         for item in items or []:
             ids = [i for i in dict.fromkeys(item.slot_ids or []) if i in by_id]
@@ -884,6 +932,16 @@ def apply_verbalization(
                 reason = "repeat"
             if reason and not slots:
                 traces.append(SentenceTrace(section, text, ids, "dropped", reason))
+            if reason and slots and record and failures is not None:
+                failures.append({"slot_ids": [s.slot_id for s in slots], "rejected": text, "reason": reason})
+            if reason and slots and allow_retry and retry_items:
+                fixed = from_retry([s.slot_id for s in slots if s.slot_id not in covered])
+                if fixed:
+                    traces.append(SentenceTrace(section, text, ids, "rejected", reason))
+                    out.extend(fixed)
+                    continue
+            if reason and not allow_retry:
+                continue  # a failed retry sentence: the caller falls back to templates
             if reason:
                 for slot in slots:
                     if slot.slot_id not in covered:
@@ -904,6 +962,13 @@ def apply_verbalization(
     paragraphs = [convert(p.sentences) for p in (getattr(response, "paragraphs", None) or [])[:4]]
     paragraphs = [p for p in paragraphs if p]
     missing = [s for s in ch.verbalizable if s.refs and s.slot_id not in covered]
+    if missing and retry_items:
+        recovered = from_retry([s.slot_id for s in missing]) or []
+        if recovered:
+            paragraphs.append(recovered) if len(paragraphs) < 4 else paragraphs[-1].extend(recovered)
+        missing = [s for s in missing if s.slot_id not in covered]
+    if missing and failures is not None:
+        failures.extend({"slot_ids": [s.slot_id], "rejected": "", "reason": "uncovered"} for s in missing)
     if missing:
         tail = [x for s in missing for x in _sentences(s)]
         traces.extend(SentenceTrace(section, s.template, [s.slot_id], "template", "uncovered") for s in missing)

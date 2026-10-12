@@ -684,6 +684,24 @@ class SlotSentence(BaseModel):
         return value
 
 
+def _salvage_sentences(items) -> list[dict]:
+    """Keep every well-formed sentence, drop the broken ones (never fail the chapter)."""
+    kept: list[dict] = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        try:
+            kept.append(SlotSentence.model_validate({"text": text, "slot_ids": item.get("slot_ids")}).model_dump())
+        except ValidationError:
+            continue
+    return kept
+
+
 class SlotParagraph(BaseModel):
     sentences: list[SlotSentence] = Field(default_factory=list, max_length=8)
 
@@ -693,6 +711,19 @@ class SlotVerbalization(BaseModel):
 
     lead: list[SlotSentence] = Field(default_factory=list, max_length=3)
     paragraphs: list[SlotParagraph] = Field(default_factory=list, max_length=4)
+    _truncated: bool = PrivateAttr(default=False)  # provider stopped at the token limit
+    _dropped: int = PrivateAttr(default=0)  # malformed items removed during salvage
+
+    def drop_tail(self) -> None:
+        """A truncated answer: its last sentence may be cut mid-way; drop it (slot gets retried)."""
+        for paragraph in reversed(self.paragraphs):
+            if paragraph.sentences:
+                paragraph.sentences.pop()
+                break
+        else:
+            if self.lead:
+                self.lead.pop()
+        self.paragraphs = [p for p in self.paragraphs if p.sentences]
 
     @model_validator(mode="before")
     @classmethod
@@ -709,17 +740,23 @@ class SlotVerbalization(BaseModel):
         if isinstance(data.get("lead"), str):
             data["lead"] = [data["lead"]]
         if isinstance(data.get("lead"), list):
-            data["lead"] = [{"text": x} if isinstance(x, str) else x for x in data["lead"][:3]]
+            data["lead"] = _salvage_sentences(data["lead"])[:3]
+        elif "lead" in data:
+            data["lead"] = []
+        if isinstance(data.get("paragraphs"), dict):
+            data["paragraphs"] = [data["paragraphs"]]
+        if not isinstance(data.get("paragraphs"), list):
+            data["paragraphs"] = []
         if isinstance(data.get("paragraphs"), list):
             paragraphs = []
             for item in data["paragraphs"][:4]:
                 # models sometimes drop the {"sentences": ...} wrapper; accept the obvious shapes
                 if isinstance(item, (str, list)) or (isinstance(item, dict) and "sentences" not in item):
                     item = {"sentences": item if isinstance(item, list) else [item]}
-                if isinstance(item, dict) and isinstance(item.get("sentences"), list):
-                    item = {**item, "sentences": [
-                        {"text": x} if isinstance(x, str) else x for x in item["sentences"][:8]
-                    ]}
-                paragraphs.append(item)
+                if not (isinstance(item, dict) and isinstance(item.get("sentences"), list)):
+                    continue  # unusable paragraph: drop it, keep the rest
+                kept = _salvage_sentences(item["sentences"])[:8]
+                if kept:
+                    paragraphs.append({"sentences": kept})
             data["paragraphs"] = paragraphs
         return data

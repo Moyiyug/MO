@@ -25,7 +25,7 @@ from mo_api.tests.unit.test_reader_report_pipeline import (
 
 pytestmark = pytest.mark.write_first
 
-PAID = {"outline_candidate", "outline_repair", "section_verbalize", "claim_stance_check",
+PAID = {"outline_candidate", "outline_repair", "section_verbalize", "section_verbalize_repair", "claim_stance_check",
         "method_comparison_table_fill", "method_comparison_table_translate"}
 
 
@@ -37,6 +37,9 @@ class SlotStages(FakeStages):
         self.misbehave = misbehave
         self.refute = refute
         self.payloads: dict[str, dict] = {}
+        self.repair_payloads: dict[str, dict] = {}
+        self.fail_chapters: set[str] = set()
+        self.bad_repair = False
         self.stance_payloads: list[dict] = []
 
     def identity(self, stage_name: str) -> ReaderReportStageIdentity:
@@ -48,10 +51,23 @@ class SlotStages(FakeStages):
             paid=paid,
         )
 
-    async def verbalize_section(self, payload):
+    async def verbalize_section(self, payload, *, stage_name="section_verbalize"):
         key = payload["section_key"]
+        if stage_name == "section_verbalize_repair":
+            self._called(f"repair:{key}")
+            self.repair_payloads[key] = payload
+            if self.bad_repair:
+                return SlotVerbalization.model_validate({"lead": [], "paragraphs": [{"sentences": [
+                    {"text": s["statement"].rstrip("。") + "，快 99 倍。", "slot_ids": [s["slot_id"]]}
+                    for s in payload["body_slots"]]}]})
+            return SlotVerbalization.model_validate({"lead": [], "paragraphs": [{"sentences": [
+                {"text": "改写后：" + s["statement"], "slot_ids": [s["slot_id"]]} for s in payload["body_slots"]]}]})
         self._called(f"verbalize:{key}")
         self.payloads[key] = payload
+        if key in self.fail_chapters:
+            from mo_api.services.reader_report_llm import ReaderReportStageError
+
+            raise ReaderReportStageError("unusable JSON")
         sentences = []
         for index, slot in enumerate(payload["body_slots"]):
             if slot["kind"] == "explain":
@@ -204,3 +220,44 @@ async def test_progress_rows_use_registered_step_names(engine, slot_flow):
     assert {"slot_build", "section_verbalize"} <= names
     unknown = {n for n in names if n not in _STAGE_PHASE and n not in {"evidence_packet"}}
     assert not unknown, unknown
+
+
+@pytest.mark.asyncio
+async def test_failing_sentences_get_one_feedback_round_then_template_per_sentence(engine, slot_flow):
+    stages = SlotStages(language="zh", engine=engine)
+    snapshot = await _run(engine, stages)
+    calls = stages.call_counts
+    assert all(v == 1 for k, v in calls.items() if k.startswith("repair:"))  # max one round per chapter
+    assert any(k.startswith("repair:") for k in calls)
+    # only the failing slots go back, with the reason in plain words
+    for key, payload in stages.repair_payloads.items():
+        assert len(payload["body_slots"]) < len(stages.payloads[key]["body_slots"]) or len(stages.payloads[key]["body_slots"]) == 1
+        assert payload["repair"] and all(item["problem"] for item in payload["repair"])
+    md = _body(snapshot.markdown)
+    assert "37" not in md and "改写后" in md
+    trace = snapshot.provenance.slot_trace
+    assert not trace["fallback_chapters"]
+    assert len(_paid_rows(engine)) <= get_settings().report_slot_max_calls
+
+
+@pytest.mark.asyncio
+async def test_bad_repair_falls_back_per_sentence_not_per_chapter(engine, slot_flow):
+    stages = SlotStages(language="zh", engine=engine)
+    stages.bad_repair = True
+    snapshot = await _run(engine, stages)
+    md = _body(snapshot.markdown)
+    assert "99" not in md and "37" not in md
+    trace = snapshot.provenance.slot_trace
+    assert not trace["fallback_chapters"]
+    assert trace["llm_sentences"] > 0  # the good sentences of every chapter survive
+
+
+@pytest.mark.asyncio
+async def test_unusable_chapter_answer_is_rewritten_slot_by_slot(engine, slot_flow, caplog):
+    stages = SlotStages(language="zh", engine=engine, misbehave=False)
+    stages.fail_chapters = {"research_landscape"}
+    with caplog.at_level("WARNING", logger="mo_api.services.reader_report_pipeline"):
+        snapshot = await _run(engine, stages)
+    assert stages.call_counts.get("repair:research_landscape") == 1
+    assert "research_landscape" not in snapshot.provenance.slot_trace["fallback_chapters"]
+    assert "REPORT_SLOT_VERBALIZE_FAILED" in caplog.text
