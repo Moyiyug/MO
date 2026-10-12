@@ -214,8 +214,12 @@ def _count(engine, table, task_id: str) -> int:
 
 @pytest.mark.asyncio
 async def test_offline_chain_covers_templates_chapters_and_dispositions(
-    engine, client
+    engine, client, monkeypatch
 ) -> None:
+    # Legacy writer contract: one bindings call per section (write_first has its own tests).
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_section_write_contract", "bindings")
     assert support_template_names() == _TEMPLATES
     assert _FORBIDDEN_IDS.isdisjoint(set(_TEMPLATES))
     for template in _TEMPLATES:

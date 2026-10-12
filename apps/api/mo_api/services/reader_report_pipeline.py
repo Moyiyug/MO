@@ -8,7 +8,7 @@ import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import replace, dataclass
 from datetime import datetime, timezone
 from typing import Any, TypeVar
 
@@ -132,6 +132,7 @@ _PROMPT_ROUTES = {
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
     "section_write": ("section", "report.section"),
+    "section_write_cited": ("section_cited", "report.section"),
     "section_support_regeneration": ("section", "report.section"),
     "section_post_edit_support_regeneration": ("section", "report.section"),
     "section_grounding_regeneration": ("section", "report.section"),
@@ -650,6 +651,9 @@ class DefaultReaderReportStages:
     async def fill_method_comparison_table(self, payload):
         return await self._comparison_table.fill(payload)
 
+    async def write_section_cited(self, outline, packet, *, catalog):
+        return await self._sections.write_cited(outline, packet, catalog=catalog)
+
     async def edit(self, outline, drafts, *, section_output_fingerprints=None):
         return await self._editor.edit(
             outline,
@@ -730,6 +734,10 @@ class ReaderReadyReportPipeline:
         self._comparison_table = None
         self._method_table_issues: list[str] = []
         self._ledger_decision = None
+        self._usage: list[dict[str, object]] = []
+        self._paid_call_cap: int | None = None
+        self._paid_calls = 0
+        self._quick_read: dict[str, object] | None = None
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
@@ -973,6 +981,17 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(
                 "Reader-ready narrative stage requires review before retry"
             )
+        if identity.paid and self._paid_call_cap is not None:
+            if self._paid_calls >= self._paid_call_cap:
+                logger.warning(
+                    "REPORT_CALL_BUDGET_EXHAUSTED task=%s stage=%s cap=%d",
+                    self.context.task.task_id, stage_name, self._paid_call_cap,
+                )
+                raise ReaderReportPipelineError(
+                    "Reader-ready write-first call budget is exhausted",
+                    failure_code="BUDGET_EXHAUSTED",
+                )
+            self._paid_calls += 1
         if identity.paid:
             from .report_budget import bind_historical_unknown_charges
 
@@ -1033,10 +1052,19 @@ class ReaderReadyReportPipeline:
             )
             from .report_budget import logical_call
 
-            with logical_call(logical_id):
-                value = call()
-                if inspect.isawaitable(value):
-                    value = await value
+            from ..adapters.model_gateway.gateway import push_usage_sink, reset_usage_sink
+
+            usage_sink: list = []
+            usage_token = push_usage_sink(usage_sink)
+            try:
+                with logical_call(logical_id):
+                    value = call()
+                    if inspect.isawaitable(value):
+                        value = await value
+            finally:
+                reset_usage_sink(usage_token)
+                if identity.paid:
+                    self._record_usage(stage_name, section_key, usage_sink)
             if value is None:
                 raise ReaderReportPipelineError(
                     "Reader-ready required section output is missing"
@@ -2101,6 +2129,7 @@ class ReaderReadyReportPipeline:
             source_fingerprint=_fingerprint(inputs),
             generation_reason="workflow",
             model_profile_id=",".join(profile_ids) if profile_ids else None,
+            usage_summary=self.usage_summary() if self._usage or self._paid_call_cap else None,
         )
         try:
             snapshot = self.renderer.render(
@@ -2115,6 +2144,7 @@ class ReaderReadyReportPipeline:
                 },
                 generation_provenance=provenance,
                 comparison_table=self._comparison_table,
+                **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
                     for item in packets["method_comparison"].evidence
@@ -3123,7 +3153,195 @@ class ReaderReadyReportPipeline:
             allowed_resolution_fingerprints=allowed_resolution_fingerprints)
         return revised, checked
 
+    async def _generate_write_first(self, task_id: str) -> ReportSnapshot:
+        """Write first, cite after (2026-10-12).
+
+        outline -> packets -> method table -> one prose call per section ([E#] markers)
+        -> server split/ids/ledger -> dedupe -> ONE batched stance call
+        -> per-sentence remediation (drop / 待核实) -> support-rate decision -> snapshot.
+        No whole-section rewrites, no grounding/pedagogy/editor loops. Every paid stage
+        is cached by input fingerprint, so a retry only pays for what never completed.
+        """
+        from ..models.reader_report import NarrativeSectionCited
+        from . import write_first as wf
+        from .critical_claim_rewrite import demote_table
+        from .evidence_gate import gap_ratio_for
+        from .evidence_ledger import extract_claims
+        from .reader_report_prompts import (
+            _allowed_anchor_catalog,
+            build_section_cited_messages,
+            sent_prompt_text,
+        )
+        from .report_generation_failure import failure_for_validation
+
+        settings = get_settings()
+        self._preconditions(task_id)
+        mode = self._bound_reader_mode()
+        if mode in {"shadow", "v2"}:
+            preflight = self._compile_support_preflight()
+            if mode == "v2" and preflight.disposition in {"invalid", "waiting_user"}:
+                raise ReaderReportPipelineError(
+                    f"reader support preflight {preflight.disposition}",
+                    failure_code="SUPPORT_PLAN_INVALID",
+                )
+            self._ensure_v2_packets()
+        if self.reader_mode == "v2":
+            self.outline_finalizer.allow_multi_object = True
+        self._paid_call_cap = settings.report_write_first_max_calls
+        outline = await self._outline()
+        self._apply_v2_support_gate(outline)
+        packets = await self._packets(outline)
+        self._comparison_table = await self._method_comparison_table(packets)
+        writing_packets = self._packets_with_table_support(self._packets_for_writing(packets))
+        evidence_text = {
+            item.evidence_id: item.quote_or_summary
+            for key in CANONICAL_SECTION_KEYS
+            for item in writing_packets[key].evidence
+        }
+
+        docs: dict[str, wf.SectionDoc] = {}
+        catalogs: dict[str, dict[str, dict[str, object]]] = {}
+        for key in CANONICAL_SECTION_KEYS:
+            self._assert_v2_packets_writable({key: writing_packets[key]})
+            catalog = wf.reference_catalog(_allowed_anchor_catalog(writing_packets[key]))
+            view = wf.prompt_catalog(catalog, evidence_text)
+            packet = writing_packets[key]
+            cited = await self._stage(
+                stage_name="section_write_cited",
+                section_key=key,
+                inputs=sent_prompt_text(build_section_cited_messages(outline, packet, catalog=view)),
+                call=lambda packet=packet, view=view: self.stages.write_section_cited(
+                    outline, packet, catalog=view
+                ),
+                load=NarrativeSectionCited.model_validate,
+            )
+            docs[key] = wf.parse_section(cited, key)
+            catalogs[key] = catalog
+            dependency = self._stage_output_fingerprints.get(("section_write_cited", key))
+            if dependency is not None:
+                self._draft_dependencies[key] = dependency
+
+        deduped = wf.dedupe_docs(docs, CANONICAL_SECTION_KEYS)
+        drafts = {key: wf.materialize(docs[key], catalogs[key]) for key in CANONICAL_SECTION_KEYS}
+        await self._judge_claim_stance(
+            outline=outline, drafts=drafts, packets=writing_packets, reviews=[],
+        )
+        claims, _links, verdicts, _summary = self._compute_ledger(
+            outline=outline, drafts=drafts, reviews=[],
+        )
+        pre_rate = wf.support_rate(claims, verdicts)
+        max_gap = gap_ratio_for(
+            self.context.task.template or "research_landscape",
+            overrides=settings.report_gap_ratio_by_template,
+            default=settings.report_gap_ratio_default,
+        )
+        draft_claims = [c for c in claims if c.section_key in set(CANONICAL_SECTION_KEYS)]
+        actions = wf.remediate(docs, draft_claims, verdicts, max_gap_ratio=max_gap)
+        old_text = {c.claim_key: (c.section_key, c.text) for c in claims}
+        drafts = {key: wf.materialize(docs[key], catalogs[key]) for key in CANONICAL_SECTION_KEYS}
+        self._rekey_stance_links(old_text, drafts, extract_claims)
+        table, demoted = demote_table(self._comparison_table, claims, verdicts)
+        if demoted:
+            from ..models.method_comparison import comparability
+
+            self._comparison_table = table.model_copy(update={"comparability": comparability(table)})
+        claims, _links, verdicts, _summary = self._compute_ledger(
+            outline=outline, drafts=drafts, reviews=[],
+        )
+        decision = wf.decide(
+            claims, verdicts,
+            max_gap_ratio=max_gap,
+            min_support_rate=settings.report_write_first_min_support_rate,
+        )
+        logger.info(
+            "REPORT_WRITE_FIRST task=%s claims=%d support_rate_before=%.2f support_rate_after=%.2f "
+            "deduped=%d dropped=%d marked=%d table_demoted=%d level=%s reasons=%s paid_calls=%d",
+            task_id, len(claims), pre_rate, wf.support_rate(claims, verdicts), len(deduped),
+            sum(1 for a in actions if a.action == "dropped"),
+            sum(1 for a in actions if a.action == "marked"),
+            demoted, decision.level, ",".join(decision.reasons) or "-", len(self._usage),
+        )
+        if not decision.publish:
+            raise ReaderReportPipelineError(
+                "Reader-ready evidence ledger gate is blocked",
+                failure=failure_for_validation(list(decision.reasons)),
+            )
+        self._ledger_decision = decision
+        table = self._comparison_table
+        names = {row.method_id: row.name for row in (table.rows if table else [])}
+        self._quick_read = wf.quick_read(
+            docs,
+            CANONICAL_SECTION_KEYS,
+            scenarios=[
+                {
+                    "scenario": item.scenario,
+                    "choice": "、".join(names.get(m, m) for m in item.method_ids),
+                    "why": item.rationale,
+                }
+                for item in (table.scenarios if table else [])
+            ],
+        )
+        return await self._append_snapshot(
+            task_id=task_id,
+            outline=outline,
+            packets=packets,
+            drafts=drafts,
+            reviews=[],
+            validation_issues=[],
+        )
+
+    def _rekey_stance_links(self, old_text, drafts, extract_claims) -> None:
+        """Remediation renumbers sentence ids; carry judged links to unchanged sentences."""
+        judged = getattr(self, "_claim_stance_links", None)
+        if not judged:
+            return
+        new_claims, _ = extract_claims(drafts)
+        by_text = {(c.section_key, " ".join(c.text.split())): c.claim_key for c in new_claims}
+        rekeyed = {}
+        for (claim_key, evidence_id, support_id), link in judged.items():
+            section, text = old_text.get(claim_key, (None, None))
+            new_key = by_text.get((section, " ".join((text or "").split()))) if section else None
+            new_key = new_key or claim_key
+            rekeyed[(new_key, evidence_id, support_id)] = replace(link, claim_key=new_key)
+        self._claim_stance_links = rekeyed
+
+    def _record_usage(self, stage_name, section_key, sink) -> None:
+        from .write_first import estimate_cost_cny
+
+        prompt = sum(int(item.get("prompt_tokens", 0)) for item in sink)
+        completion = sum(int(item.get("completion_tokens", 0)) for item in sink)
+        entry = {
+            "stage": stage_name,
+            "section": section_key or "",
+            "provider_responses": len(sink),
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "cost_cny_estimate": round(estimate_cost_cny(prompt, completion), 4),
+        }
+        self._usage.append(entry)
+        logger.info(
+            "REPORT_CALL_USAGE task=%s stage=%s section=%s responses=%d prompt=%d completion=%d cost_cny=%.4f",
+            self.context.task.task_id, stage_name, section_key or "-", len(sink), prompt, completion,
+            entry["cost_cny_estimate"],
+        )
+
+    def usage_summary(self) -> dict[str, object]:
+        from .write_first import estimate_cost_cny
+
+        prompt = sum(int(e["prompt_tokens"]) for e in self._usage)
+        completion = sum(int(e["completion_tokens"]) for e in self._usage)
+        return {
+            "paid_calls": len(self._usage),
+            "call_cap": self._paid_call_cap,
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "cost_cny_estimate": round(estimate_cost_cny(prompt, completion), 4),
+            "by_stage": self._usage[-40:],
+        }
+
     async def _generate_for_operation(self, task_id: str) -> ReportSnapshot:
+        if get_settings().report_flow == "write_first" and self.target_section is None:
+            return await self._generate_write_first(task_id)
         self._preconditions(task_id)
         mode = self._bound_reader_mode()
         if mode in {"shadow", "v2"}:

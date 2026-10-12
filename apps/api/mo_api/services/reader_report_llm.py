@@ -1203,6 +1203,25 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
 
 
 class ReaderReportSectionWriter(_ReaderReportStageClient):
+    async def write_cited(self, outline, packet, *, catalog):
+        """write_first: one call per section; prose with inline [E#] markers."""
+        from ..models.reader_report import NarrativeSectionCited
+        from .reader_report_prompts import build_section_cited_messages
+
+        key = packet.section_key
+        profile = self._resolve_profile("report.section")
+        cited = await self._complete_structured(
+            self._build_request(
+                lambda: build_section_cited_messages(outline, packet, catalog=catalog),
+                prompt_name="section_cited",
+            ),
+            NarrativeSectionCited, profile=profile, empty_response_max_attempts=2,
+            stage_name="section_write_cited", section_key=key,
+        )
+        if str(getattr(cited.section_key, "value", cited.section_key)) != str(key):
+            cited = cited.model_copy(update={"section_key": key})
+        return cited
+
     async def _write_prose_then_ids(self, outline, packet, *, profile, key) -> NarrativeSectionDraft:
         """P1-20: prose call, then support-by-sentence_id call; the server materializes bindings."""
         from ..models.reader_report import NarrativeSectionProse

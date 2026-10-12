@@ -338,6 +338,60 @@ class NarrativeSectionProse(BaseModel):
     follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
 
 
+class GlossaryEntry(BaseModel):
+    term: str = Field(min_length=1, max_length=60)
+    definition: str = Field(min_length=1, max_length=200)
+
+
+class NarrativeSectionCited(NarrativeSectionProse):
+    """Write-first output: free prose carrying inline [E#] / [T] markers (2026-10-12)."""
+
+    key_takeaway: str | None = Field(default=None, max_length=200)
+    glossary: list[GlossaryEntry] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _forgiving_shape(cls, data):
+        """Trim over-long lists/strings instead of failing the call (format errors cost money)."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for name, limit in (("title", 160), ("lead", 500), ("key_takeaway", 200)):
+            if isinstance(data.get(name), str):
+                data[name] = data[name][:limit]
+        paragraphs = data.get("paragraphs")
+        if isinstance(paragraphs, list):
+            fixed = []
+            for index, item in enumerate(paragraphs[:4], start=1):
+                if isinstance(item, str):
+                    item = {"anchor": f"p{index}", "text": item}
+                if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                    fixed.append({"anchor": str(item.get("anchor") or f"p{index}")[:80], "text": item["text"][:800]})
+            anchors = [p["anchor"] for p in fixed]
+            if len(set(anchors)) != len(anchors):
+                fixed = [{**p, "anchor": f"p{i}"} for i, p in enumerate(fixed, start=1)]
+            data["paragraphs"] = fixed
+        for name in ("teaching_examples", "misconception_corrections", "project_implications",
+                     "limitations", "follow_up_questions"):
+            value = data.get(name)
+            if isinstance(value, str):
+                value = [value]
+            if isinstance(value, list):
+                data[name] = [str(v)[:800] for v in value if isinstance(v, str) and v.strip()][:2]
+            elif value is None:
+                data[name] = []
+        glossary = data.get("glossary")
+        if isinstance(glossary, list):
+            data["glossary"] = [
+                {"term": str(g.get("term"))[:60], "definition": str(g.get("definition"))[:200]}
+                for g in glossary
+                if isinstance(g, dict) and g.get("term") and g.get("definition")
+            ][:4]
+        elif glossary is not None:
+            data["glossary"] = []
+        return data
+
+
 class NarrativeSectionGeneration(BaseModel):
     """Compact model output materialized into a full server-owned draft."""
 

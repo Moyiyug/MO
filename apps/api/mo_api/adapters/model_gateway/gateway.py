@@ -67,6 +67,9 @@ def note_provider_response(
 ) -> None:
     """Remember safe response metadata for the current task. The body is not kept."""
     finish = finish_reason if isinstance(finish_reason, str) and finish_reason in _SAFE_FINISH_REASONS else None
+    sink = _usage_sink.get()
+    if sink is not None and token_usage:
+        sink.append(dict(token_usage))
     _provider_response_meta.set(
         {
             "response_arrived": response_arrived,
@@ -74,6 +77,18 @@ def note_provider_response(
             "token_usage": dict(token_usage) if token_usage else None,
         }
     )
+
+
+_usage_sink: ContextVar[list | None] = ContextVar("mo_usage_sink", default=None)
+
+
+def push_usage_sink(sink: list) -> object:
+    """Collect token usage of every provider response in this scope (child tasks share the list)."""
+    return _usage_sink.set(sink)
+
+
+def reset_usage_sink(token: object) -> None:
+    _usage_sink.reset(token)  # type: ignore[arg-type]
 
 
 def current_provider_meta() -> dict[str, object] | None:

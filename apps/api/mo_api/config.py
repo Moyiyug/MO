@@ -162,6 +162,11 @@ class Settings(BaseSettings):
     report_packet_max_claims: int = Field(default=4, ge=1, le=8)  # 每章证据包最多结论数（含大纲必选）
     report_packet_max_evidence_per_claim: int = Field(default=4, ge=1, le=8)
     report_method_comparison_table: Literal["off", "on"] = "on"  # P1-22 c4：2026-10-11 真实验证后默认开启
+    # 2026-10-12 先写后引（write_first）。legacy = 旧的写时绑定 + 多轮复审/重写流程，仅作回退。
+    report_flow: Literal["write_first", "legacy"] = "write_first"
+    report_write_first_max_calls: int = Field(default=16, ge=4, le=40)  # 每份报告付费调用硬上限（不含命中缓存）
+    report_write_first_min_support_rate: float = Field(default=0.5, ge=0.0, le=1.0)  # 发布前支持率下限
+    report_benchmark_search_max_queries: int = Field(default=2, ge=0, le=4)  # 定向跑分检索最多查询数
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )

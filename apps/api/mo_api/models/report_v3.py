@@ -116,6 +116,8 @@ class ReportSnapshotProvenance(BaseModel):
     source_fingerprint: str
     generation_reason: str = "workflow"
     model_profile_id: str | None = None
+    # write_first: paid calls, token usage and cost estimate for this snapshot
+    usage_summary: dict | None = None
 
 
 class ReportSnapshot(BaseModel):

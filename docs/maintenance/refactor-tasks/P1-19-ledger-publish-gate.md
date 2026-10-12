@@ -408,3 +408,6 @@ npm run test:contracts && npm run test:unit && npm run lint && npm run build
 每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
 仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
+
+
+> 2026-10-12：默认流程已改为 [P1-26 先写后引](P1-26-write-first-citation.md)；本任务的实现仅在 `REPORT_FLOW=legacy` 下生效。

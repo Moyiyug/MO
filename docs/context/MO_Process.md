@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-12 报告生成改为“先写后引”（write_first，分支 refactor/p1-write-first）
+
+- 背景：t8～t11 真实运行反复在“写时逐句绑定 → 格式不合格 → 整节重写 + 整节复审”的循环里花钱（t11 约 78 次逐节重写中 75 次是格式失败）。负责人批准方案 B。
+- 做了什么：新默认 `REPORT_FLOW=write_first`。每章 1 次写作（自由中文 + `[E#]`/`[T]` 标记，格式宽容）→ 服务器拆句/编号/落账本 → 跨章去重 → 1 次批量立场核对 → 逐句删除或标“（待核实）”→ 支持率决定 reader_ready / with_gaps / blocked → 报告开头“速读”（一句话结论、关键要点、怎么选、术语表）。移除整节重写、grounding/教学复审、全局编辑与精确修复循环；单句不再拦整份报告。
+- 成本控制：`REPORT_WRITE_FIRST_MAX_CALLS=16` 硬上限（建行前检查）；所有付费阶段按输入指纹缓存，重试只补没完成的阶段；token 用量写日志 `REPORT_CALL_USAGE` 与快照 `provenance.usage_summary`（含人民币估算）；跑分定向检索 `REPORT_BENCHMARK_SEARCH_MAX_QUERIES=2`。
+- 预计每份报告报告阶段约 11～14 次调用、约 0.2～0.4 元（高峰价）。
+- 回退：`REPORT_FLOW=legacy` 恢复旧流程；单章重新生成暂仍走 legacy。无数据库迁移。
+- 测试：`test_write_first.py`（8 例）、`test_write_first_pipeline.py`（假网关离线全流程 3 例：调用上限、重试只补缺、硬上限）；修正 3 条假定单次 bindings 写作的旧用例（它们在 392fec2 上就已让 CI 变红）。未跑真实模型。
+- 设计与映射：`docs/maintenance/2026-10-12-write-first-citation-redesign.md`。
+
 ## 2026-10-11 演示阻塞项修复与第二次真实运行（未合并 PR #6）
 
 - 提交：`06be63c` 每章证据包最多 4 条有证据的论断（外部来源、新来源优先；大纲走证据缺口路径的章节不加）；`fd4bc00` 网页证据保存抓取正文摘录（含数字段落优先，≤1500 字），不再只有 URL；`96b3341` 方法对比章额外引入点名被比较方法、含数字的外部证据（每个方法至少 2 条）；导出 markdown 加证据缺口提示与分节标记；Agent 增加 `research_read.search_repositories`（GitHub 搜索）并禁止输出工具未返回的仓库地址；`39d14e3` enforce 下 v2 句子修复跳过账本裁决的问题码；`04bb1e1` 章节提示要求翻译英文证据，不得照抄英文片段。CI（hygiene/backend-fast/backend-full/frontend）在 04bb1e1 全绿；本地全量离线 2269 passed、2 skipped；前端四项全绿。

@@ -1152,6 +1152,10 @@ async def test_repeated_recovery_reuses_chapters_without_minting_a_grant(
     engine, monkeypatch
 ) -> None:
     """Same research input reuses finished chapters and does not mint a cache-hit grant."""
+    from mo_api.config import get_settings
+
+    # Legacy writer contract: one bindings call per section (write_first has its own tests).
+    monkeypatch.setattr(get_settings(), "report_section_write_contract", "bindings")
     from langgraph.errors import GraphInterrupt
 
     from mo_api.adapters.model_gateway.gateway import ModelGateway

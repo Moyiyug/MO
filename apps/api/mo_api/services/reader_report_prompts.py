@@ -19,6 +19,7 @@ PROMPT_NAMES = (
     "section",
     "critical_claim_rewrite",
     "section_prose",
+    "section_cited",
     "method_comparison_translate",
     "section_sentence_support",
     "section_anchor_repair",
@@ -358,6 +359,26 @@ def build_section_prose_messages(outline: Any, packet: Any, *, schema_retry_feed
             "section_evidence_packet": packet,
             "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
             "schema_retry_feedback": schema_retry_feedback or [],
+        },
+    )
+
+
+def build_section_cited_messages(outline: Any, packet: Any, *, catalog: list[dict[str, object]]) -> PromptRequest:
+    """write_first: free prose with inline [E#] markers; ``catalog`` is the E# view
+    (ref, topic, label, excerpts). Internal claim/evidence ids are not sent."""
+    raw = packet.model_dump(mode="json") if hasattr(packet, "model_dump") else dict(packet)
+    numbers = [
+        {k: item.get(k) for k in ("value", "unit", "context", "sample_or_version")}
+        for item in raw.get("allowed_numeric_observations", []) if isinstance(item, dict)
+    ][:12]
+    return _request(
+        "section_cited",
+        "report.section",
+        {
+            "section_key": _section_key_of(packet),
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
+            "references": catalog,
+            "numeric_observations": numbers,
         },
     )
 
