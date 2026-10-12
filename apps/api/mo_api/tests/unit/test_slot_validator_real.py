@@ -57,3 +57,13 @@ def test_adjacent_restatement_detected_but_other_entity_kept():
     b = "查询时调用 searchKnn，从顶层入口点开始贪心下降至底层，在每一层执行带候选队列的贪心近邻搜索，最终返回 top-k 结果。"
     assert _restates(a, b)
     assert not _restates("hnswlib 采用 Apache License。", "annoy 采用 Apache License。")
+
+
+def test_outline_repair_drops_unknown_chapter_keys():
+    from mo_api.models.reader_report import ReaderReportOutlineRepair
+
+    r = ReaderReportOutlineRepair.model_validate({"central_question": None, "chapter_repairs": [
+        {"section_key": "Problem Framing", "required_ideas": None, "covered_learning_objectives": [], "required_claim_ids": None},
+        {"section_key": "chapter_x", "required_ideas": None, "covered_learning_objectives": [], "required_claim_ids": None},
+    ]})
+    assert [c.section_key for c in r.chapter_repairs] == ["problem_framing"]

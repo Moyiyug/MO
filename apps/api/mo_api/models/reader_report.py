@@ -117,6 +117,31 @@ class ReaderReportOutlineRepair(BaseModel):
         max_length=len(CANONICAL_SECTION_KEYS),
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unknown_chapters(cls, data: object) -> object:
+        """A repair entry naming no canonical chapter is unusable, not fatal: drop it
+        (normalizing case/whitespace/ordinal prefixes first) and keep the first per key."""
+        if not isinstance(data, dict) or not isinstance(data.get("chapter_repairs"), list):
+            return data
+        keys = list(CANONICAL_SECTION_KEYS)
+        kept: list[dict] = []
+        seen: set[str] = set()
+        for item in data["chapter_repairs"]:
+            if not isinstance(item, dict):
+                continue
+            raw = str(item.get("section_key") or "").strip().lower().replace("-", "_").replace(" ", "_")
+            raw = raw.lstrip("0123456789._")
+            key = raw if raw in keys else None
+            if key is None and str(item.get("section_key") or "").strip().isdigit():
+                n = int(str(item["section_key"]).strip())
+                key = keys[n - 1] if 1 <= n <= len(keys) else None
+            if key is None or key in seen:
+                continue
+            seen.add(key)
+            kept.append({**item, "section_key": key})
+        return {**data, "chapter_repairs": kept}
+
     @model_validator(mode="after")
     def _unique_chapter_repairs(self) -> "ReaderReportOutlineRepair":
         keys = [repair.section_key for repair in self.chapter_repairs]
