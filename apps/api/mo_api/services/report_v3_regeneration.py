@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import re
 import uuid
 from datetime import datetime, timezone
@@ -892,6 +894,7 @@ class ResearchReportRegenerationService:
             self.session.commit()
             return snapshot
         except Exception as exc:
+            logging.getLogger(__name__).warning("REPORT_REGENERATION_FAILED task=%s", task_id, exc_info=True)
             self.session.rollback()
             try:
                 operation_repo.mark_needs_review(

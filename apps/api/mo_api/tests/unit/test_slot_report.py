@@ -246,3 +246,21 @@ def test_doc_boilerplate_collapse_rewrites_sentences_and_traces():
     assert doc.blocks[0].sentences[1].text == "hnswlib 的「文档完整度」得 0.60 分。"
     assert traces[0].text == "hnswlib 的「文档完整度」得 0.60 分。"
     assert doc.blocks[0].sentences[0].text == texts[0]
+
+
+def test_zh_dimension_keys_replaces_internal_keys():
+    from mo_api.services.slot_report import zh_dimension_keys
+    assert zh_dimension_keys("就「research_value」而言") == "就「研究价值」而言"
+    assert zh_dimension_keys("MIT License") == "MIT License"
+
+
+def test_trim_inner_restatement():
+    from types import SimpleNamespace as N
+    from mo_api.services import slot_report as sr
+    from mo_api.services.slot_report import NarrativeSentenceField
+    a = "查询时走 searchKnn，从顶层入口点贪心下降到底层，每层做带候选队列的贪心近邻搜索，最后返回 top-k 结果。"
+    b = "查询时调用 searchKnn，从顶层入口点开始贪心下降至底层，在每一层执行带候选队列的贪心近邻搜索，最终返回 top-k 结果。"
+    s = N(text=a + b)
+    doc = N(blocks=[N(field=NarrativeSentenceField.PARAGRAPH, sentences=[s])])
+    assert sr.trim_inner_restatements({"research_landscape": doc})
+    assert s.text == a

@@ -325,8 +325,8 @@ def decision_rules(table) -> list[dict[str, object]]:
             rules.append({
                 "scenario": f"最看重{label}",
                 "choice": "暂不下结论",
-                "why": f"目前只有 {row.name} 有 {_metric_label(cell)} 数据（{cell.value}），"
-                       f"{'、'.join(missing)} 没有同条件数据，无法判断谁更好，需要先补测",
+                "why": f"目前只有 {row.name} 有{_metric_label(cell)}数据（{cell.value}），"
+                       f"{'、'.join(missing)} 没有可比数据，无法判断谁更好，需要先补测",
                 "cells": [(row.method_id, column)],
             })
             continue
@@ -962,7 +962,7 @@ def apply_verbalization(
             slots = [by_id[i] for i in ids]
             fact_slots = [s for s in slots if s.refs]
             kind = "fact" if fact_slots else "explain"
-            text = " ".join(str(item.text or "").split())
+            text = zh_dimension_keys(" ".join(str(item.text or "").split()))
             already = bool(fact_slots) and all(s.slot_id in covered for s in fact_slots)
             reason = "missing_number" if already else check_sentence(
                 text, fact_slots or slots, kind=kind, allowed_terms=terms, status=plan.status)
@@ -1038,6 +1038,21 @@ def apply_verbalization(
     return _doc(ch, lead, paragraphs), traces
 
 
+def source_stub_slot_ids(plan: "SlotPlan", section_key: str, slot_ids: Sequence[str]) -> list[str]:
+    ch = plan.chapters.get(section_key)
+    if ch is None:
+        return []
+    return [s.slot_id for s in ch.slots if s.slot_id in set(slot_ids) and s.template.endswith(_EN_STUB)]
+
+
+_DIM_KEY_RE = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(sorted(DIM_ZH, key=len, reverse=True)) + r")(?![A-Za-z0-9_])")
+
+
+def zh_dimension_keys(text: str) -> str:
+    """Model sometimes echoes internal keys like 「research_value」; show the Chinese name."""
+    return _DIM_KEY_RE.sub(lambda m: DIM_ZH[m.group(1)], text)
+
+
 def replace_with_templates(doc: SectionDoc, plan: SlotPlan, text: str, slot_ids: Sequence[str], placed: set[str]) -> bool:
     """Swap one published model sentence for its slot templates (after a failed stance check)."""
     ch = plan.chapters.get(doc.section_key)
@@ -1089,6 +1104,31 @@ def _restates(prev: str, cur: str) -> bool:
         return False
     bi = lambda t: {t[i:i + 2] for i in range(len(t) - 1)}
     return len(bi(b) & bi(a)) / len(bi(b)) >= 0.65
+
+
+def trim_inner_restatements(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:
+    """One sentence object holding "X。X'。" (second part restates the first): keep the first."""
+    trimmed: list[tuple[str, str]] = []
+    for key in SECTION_ORDER:
+        doc = docs.get(key)
+        if doc is None:
+            continue
+        for block in doc.blocks:
+            if block.field is NarrativeSentenceField.TITLE:
+                continue
+            for sentence in block.sentences:
+                parts = [p for p in re.split(r"(?<=[。！？])", sentence.text) if p.strip()]
+                if len(parts) < 2:
+                    continue
+                kept: list[str] = []
+                for part in parts:
+                    if any(_restates(k, part) for k in kept):
+                        trimmed.append((key, part))
+                        continue
+                    kept.append(part)
+                if len(kept) < len(parts):
+                    sentence.text = "".join(kept)
+    return trimmed
 
 
 def dedupe_free_text(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:

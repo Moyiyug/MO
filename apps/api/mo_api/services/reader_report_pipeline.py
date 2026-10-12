@@ -550,7 +550,7 @@ def _close_to_slots(plan, section_key: str, trace) -> bool:
     slots = [s for s in chapter.slots if s.slot_id in set(trace.slot_ids)]
     if not slots or any(s.kind != "fact" for s in slots):
         return False
-    budget = sum(len(s.statement) for s in slots)
+    budget = sum(len(s.template) for s in slots)
     return len(trace.text) <= 1.5 * budget + 20
 
 
@@ -3539,6 +3539,14 @@ class ReaderReadyReportPipeline:
                 # sentence adds little beyond it: "not enough evidence" is the judge's gap, keep it
                 stance_kept += 1
                 continue
+            stub_ids = sr.source_stub_slot_ids(plan, claim.section_key, trace.slot_ids)
+            if stub_ids and set(stub_ids) == set(trace.slot_ids):
+                # a "there is an English source on this" pointer: if the paraphrase is not
+                # backed, drop it rather than publishing an empty stub sentence
+                if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, [], placed):
+                    swapped += 1
+                    trace.source, trace.reason = "replaced", f"stub_drop:{verdicts.get(claim.claim_key)}"
+                continue
             if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, trace.slot_ids, placed):
                 swapped += 1
                 trace.source, trace.reason = "replaced", f"stance:{verdicts.get(claim.claim_key)}"
@@ -3558,6 +3566,10 @@ class ReaderReadyReportPipeline:
             drafts = materialize_all()
         if settings.report_final_polish and settings.report_slot_verbalize == "llm":
             if await self._slot_final_polish(docs, traces, drafts, materialize_all):
+                drafts = materialize_all()
+            # polish rewrites can echo a neighbour clause; run the restatement backstop again
+            redup = sr.dedupe_free_text(docs) + sr.trim_inner_restatements(docs)
+            if redup:
                 drafts = materialize_all()
         self._rule_links(drafts, traces, evidence_text)
         claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
