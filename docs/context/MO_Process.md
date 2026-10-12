@@ -1136,3 +1136,13 @@ apps/web/src/
 - 真实重跑 t7（hnswlib vs Annoy）成功走完：发布级别 reader_ready_with_gaps；账本 29 条论断，25 supported、4 insufficient（均为非关键），critical_not_supported=0；关键论断定点改写触发 1 轮，改写 4 句后通过。
 - 质量评估：结构连贯、引用真实，但方法对比表四个指标列全为“未报告”（归属校验正确去掉了误归属数字，证据中没有带方法名的同条件数字），有重复句与少量改写生硬句，hnswlib 核心思路为英文。未达到“表格有真实数字”的演示标准，未确认、未合并。草稿保存在 /workspace/demo-report-t7-draft.md。
 - CI：d12d903 的 run 中 frontend `TaskCreateView.test.tsx` 失败（本轮无前端改动，本地 3 次均通过，判断为 CI 偶发）；token 无法 rerun。
+
+## 2026-10-12 计划：报告可读性 5 项 + 演示报告（refactor/p1）
+
+0. Token 上限：thinking=HIGH 的报告配方 max_tokens 提到 65536（DeepSeek flash 上限 384K，thinking token 计入上限）；JSON 截断（OUTPUT_LIMIT）时已有“关 thinking 重试”，改为同时把上限翻倍。/tmp/mo-live 日志与库中未发现 finish_reason=length 记录（先前失败均为 BINDING_INVALID 语义错误），所以本项属预防性加固。
+5. P1-20（owner 已批准）：章节写作改为“正文 + 按服务端 sentence_id 选择证据”，服务端物化 bindings；保留 legacy 模式。
+1. 方法对比类题目的网页检索显式定向基准来源（ann-benchmarks、papers-with-code、官方 benchmark、带数字的 README），查询带方法名；摘录喂给填表；归属/可比性规则不变。
+2. 跨章节近重复句确定性去重（规范化 + n-gram 相似度，保留首个/最相关章节），保持账本一致。
+3. 关键论断改写提示词：自然中文的保留表述示例。
+4. 表格单元与全文中文：填表提示要求中文；服务端检测英文为主的单元格，走一次廉价 flash 翻译。
+然后：全量离线 + 前端检查、推送、CI 绿；真实重跑 ≤3 次并如实评估；达标才确认、导出、合并 PR #6。
