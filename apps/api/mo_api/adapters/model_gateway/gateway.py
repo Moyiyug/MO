@@ -59,6 +59,22 @@ _provider_response_meta: ContextVar[dict[str, object] | None] = ContextVar(
 )
 
 
+def _append_usage_ledger(token_usage: dict[str, int], finish: str | None) -> None:
+    """Opt-in local usage ledger (``MO_USAGE_LOG`` = JSONL path): tokens only, never content."""
+    import json
+    import os
+    import time
+
+    path = os.environ.get("MO_USAGE_LOG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ts": time.time(), "finish": finish, **token_usage}) + "\n")
+    except OSError:
+        pass
+
+
 def note_provider_response(
     *,
     response_arrived: bool | None,
@@ -70,6 +86,8 @@ def note_provider_response(
     sink = _usage_sink.get()
     if sink is not None and token_usage:
         sink.append(dict(token_usage))
+    if token_usage:
+        _append_usage_ledger(token_usage, finish)
     _provider_response_meta.set(
         {
             "response_arrived": response_arrived,
