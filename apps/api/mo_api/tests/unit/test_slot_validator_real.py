@@ -81,3 +81,21 @@ def test_uncovered_learning_objective_attached_deterministically():
     fixed, added = F.cover_objectives(outline)
     assert added == 1 and F.cover_objectives(fixed)[1] == 0
     assert len(outline.learning_objectives) == len(fixed.learning_objectives)
+
+
+def test_fill_claim_sources_allows_richest_type_and_picks_claims():
+    import json
+    from pathlib import Path
+    from mo_api.models.reader_report import ReaderReportOutline
+    from mo_api.services.reader_report_llm import fill_claim_sources, _usable_claim_ids_by_artifact_type
+
+    raw = json.loads((Path(__file__).parents[1] / "fixtures" / "outline_uncovered_objective.json").read_text())
+    outline = ReaderReportOutline.model_validate(raw)
+    for ch in outline.chapter_plans:
+        ch.allowed_artifact_types = []
+        ch.required_claim_ids = []
+    summaries = [{"artifact_type": "method_assessment", "claims": [{"id": "c1", "label": "inference", "evidence_ids": ["e1"]}]}]
+    assert _usable_claim_ids_by_artifact_type(summaries)
+    fixed, changed = fill_claim_sources(outline, summaries)
+    assert changed and all("c1" in ch.required_claim_ids for ch in fixed.chapter_plans)
+    assert fill_claim_sources(fixed, summaries)[1] == 0

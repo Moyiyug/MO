@@ -105,3 +105,9 @@ def test_collapse_keeps_parenthetical_measurements_and_respects_parens() -> None
     assert out[1] == "annoy 的「技术路线清晰度」得分 0.75。"
     assert "0.38" in out[2] and "0.41" in out[2]
     assert all(o.count("（") == o.count("）") for o in out)
+
+
+def test_collapse_keeps_clause_when_contrast_would_be_orphaned():
+    from mo_api.services.report_dedupe import collapse_boilerplate
+    t = "把复现难度放在首位时，可以参考 MO 静态推断的评估，但它毕竟不是实测。"
+    assert collapse_boilerplate(["这只是 MO 静态推断的评估。", t])[1] == t
