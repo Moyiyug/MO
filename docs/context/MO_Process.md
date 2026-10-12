@@ -1176,3 +1176,9 @@ apps/web/src/
 - 已停止 API；不再发起 DeepSeek/Qwen/Tavily 调用。最后代码提交 73e0b75（未经真实验证）。
 - 今天 t11（hnswlib vs Annoy，prose_then_ids 默认）共 157 个阶段记录，经 4 次 approve_retry；其中 grounding 复审/再生成循环（grounding_review 14、post_edit 28、两类 regeneration 共 77）占大头。t11 最后仍被 1 条关键 conclusion 句阻断（单句段落无法删除，73e0b75 已修，未验证）。
 - 烧钱主因：每次 approve_retry 会重跑 grounding 复审与逐节再生成循环（缓存未命中）；grounding 每次带全文证据包，输入很大；thinking 配方上限 65536。
+
+## 2026-10-12 slot 流程付费复验（fdfc0e1）与 CI 取消说明
+- CI run 38229614831：backend-fast 在 30 分钟超时被取消，但测试一直匀速推进，没有卡住的测试；同一提交上的 backend-full（覆盖 fast 的全部测试）2348 通过，用时 10 分 14 秒，最慢的测试 30 秒（SSE 连接）。判断是 runner 变慢，不是代码挂起，未改代码，用本次文档提交重新触发 CI。
+- 复验 r4（hnswlib vs annoy，复用大纲和证据）：调用 10 次（上限 14），prompt 31186 / completion 4693 tokens，估算 ¥0.10。其中 strict 输出 7 章各 1 次，单槽修补 2 次（research_landscape、experiment_plan），批量立场核对 1 次。
+- 没有整章退回模板；LLM 句 48，模板句 16（25%，超过 15% 目标）；立场调整 3 句，去重 1 句；结论状态“有条件成立”，速读里没有重复数字。
+- 产物：/workspace/demo-report.md，/workspace/shots/v5_{1_quickread,2_table,3_chapter,4_problems}.png。REPORT_FLOW=slot 保持默认。
