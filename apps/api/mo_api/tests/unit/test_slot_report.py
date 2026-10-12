@@ -186,8 +186,10 @@ def test_uncovered_slots_are_appended_and_repeated_explanations_rejected():
     doc, traces = _verbalize(plan, "research_landscape", [], lead=[{"text": "先说这一章要解决什么问题。", "slot_ids": []}], seen=seen)
     text = "".join(b.text() for b in doc.blocks)
     for slot in plan.chapters["research_landscape"].body:
-        if slot.refs:
+        if slot.refs and not slot.template.endswith(sr._EN_STUB):
             assert slot.template in text
+        if slot.template.endswith(sr._EN_STUB):
+            assert slot.template not in text  # unparaphrased English excerpts are not printed
     assert "先说这一章" not in text
     assert any(t.reason == "repeat" for t in traces)
 

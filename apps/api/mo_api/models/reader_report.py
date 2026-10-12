@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from .enums import ClaimLabel, SourceType
@@ -674,6 +674,15 @@ class SlotSentence(BaseModel):
     text: str = ""
     slot_ids: list[str] = Field(default_factory=list)
 
+    @field_validator("slot_ids", mode="before")
+    @classmethod
+    def _ids(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value] if value else []
+        return value
+
 
 class SlotParagraph(BaseModel):
     sentences: list[SlotSentence] = Field(default_factory=list, max_length=8)
@@ -691,15 +700,26 @@ class SlotVerbalization(BaseModel):
         if not isinstance(data, dict):
             return data
         data = dict(data)
+        if "lead" not in data and "paragraphs" not in data and len(data) == 1:
+            inner = next(iter(data.values()))  # {"chapter": {...}} style wrapper
+            if isinstance(inner, dict):
+                data = dict(inner)
         if isinstance(data.get("lead"), dict):
             data["lead"] = [data["lead"]]
+        if isinstance(data.get("lead"), str):
+            data["lead"] = [data["lead"]]
         if isinstance(data.get("lead"), list):
-            data["lead"] = data["lead"][:3]
+            data["lead"] = [{"text": x} if isinstance(x, str) else x for x in data["lead"][:3]]
         if isinstance(data.get("paragraphs"), list):
             paragraphs = []
             for item in data["paragraphs"][:4]:
+                # models sometimes drop the {"sentences": ...} wrapper; accept the obvious shapes
+                if isinstance(item, (str, list)) or (isinstance(item, dict) and "sentences" not in item):
+                    item = {"sentences": item if isinstance(item, list) else [item]}
                 if isinstance(item, dict) and isinstance(item.get("sentences"), list):
-                    item = {**item, "sentences": item["sentences"][:8]}
+                    item = {**item, "sentences": [
+                        {"text": x} if isinstance(x, str) else x for x in item["sentences"][:8]
+                    ]}
                 paragraphs.append(item)
             data["paragraphs"] = paragraphs
         return data

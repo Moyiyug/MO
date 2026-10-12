@@ -180,7 +180,7 @@ async def test_retry_and_section_regenerate_reuse_cached_chapters(engine, slot_f
     first = SlotStages(language="zh", engine=engine)
     await _run(engine, first)
     written = {k for k in first.call_counts if k.startswith("verbalize:")}
-    assert "verbalize:method_comparison" in written
+    assert "verbalize:research_landscape" in written
 
     again = SlotStages(language="zh", engine=engine)
     await _run(engine, again, seeded=True, operation_key="t1:reader-ready:retry")
@@ -188,9 +188,9 @@ async def test_retry_and_section_regenerate_reuse_cached_chapters(engine, slot_f
 
     regen = SlotStages(language="zh", engine=engine)
     snapshot = await _run(engine, regen, seeded=True, operation_key="t1:reader-ready:regen",
-                          target_section="method_comparison", feedback="更通俗一些")
-    assert {k for k in regen.call_counts if k.startswith("verbalize:")} == {"verbalize:method_comparison"}
-    assert regen.payloads["method_comparison"]["regenerate"]["feedback"] == "更通俗一些"
+                          target_section="research_landscape", feedback="更通俗一些")
+    assert {k for k in regen.call_counts if k.startswith("verbalize:")} == {"verbalize:research_landscape"}
+    assert regen.payloads["research_landscape"]["regenerate"]["feedback"] == "更通俗一些"
     assert snapshot.provenance.slot_trace["flow"] == "slot"
 
 

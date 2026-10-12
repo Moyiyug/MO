@@ -178,6 +178,15 @@ def _sid(*parts: object) -> str:
     return hashlib.sha1("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:10]
 
 
+_EN_STUB = "的一份英文资料也讨论了这一主题（原文见依据链接）。"
+
+
+def _mostly_chinese(text: str) -> bool:
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    latin = sum(1 for ch in text if ch.isascii() and ch.isalpha())
+    return cjk >= latin
+
+
 def _clean(text: str, limit: int = 110) -> str:
     text = _MD_LINK_RE.sub(r"\1", text or "")
     text = re.sub(r"[│├└─#*`>]+", " ", text)
@@ -461,7 +470,7 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         detail = _clean(info.get("rest") or "", 300)
         if info.get("score"):
             return _end(
-                f"MO 根据代码和文档对 {info['method']} 的「{dim}」给出的推断评分是 {info['score']}（满分一分，属于推断，尚未实测）"
+                f"按 MO 对代码和文档的静态推断，{info['method']} 的「{dim}」得分 {info['score']}（满分一分，未经实测）"
             ), detail
         return _end(f"MO 对 {info['method']} 的「{dim}」有一条推断性评估（尚未经过实测）"), detail
     if category == "license":
@@ -478,7 +487,11 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
     quote = _clean(str(item.get("quote_or_summary") or topic), 100).rstrip("。.;；…, ")
     if " " in quote and len(quote) >= 90:
         quote = quote.rsplit(" ", 1)[0] + "…"
-    return _end(f"{_domain(uri)} 的资料原文：“{quote}”"), _clean(str(item.get("quote_or_summary") or ""), 300)
+    detail = _clean(str(item.get("quote_or_summary") or ""), 300)
+    if not _mostly_chinese(quote):
+        # never print an English excerpt; the model may paraphrase the detail in Chinese
+        return _end(f"{_domain(uri)} {_EN_STUB[:-1]}"), detail or quote
+    return _end(f"{_domain(uri)} 的资料原文：“{quote}”"), detail
 
 
 def build_plan(
@@ -543,7 +556,8 @@ def build_plan(
                 continue
             nums = numbers_in(template)
             allowed_numbers.update(nums)
-            entities = sorted(latin_terms(template))
+            # names inside the source excerpt are sourced too (lets the model paraphrase English excerpts)
+            entities = sorted(latin_terms(template) | latin_terms(detail))
             slot = Slot(
                 slot_id=f"S{CHAPTER_NO[section]}-{_sid(cid)}",
                 section_key=section,
@@ -611,7 +625,7 @@ def build_plan(
     published_rules: list[dict[str, object]] = []
     for index, rule in enumerate(rules):
         refs = [cell_ref[c] for c in rule["cells"] if c in cell_ref][:2]
-        text = _end(f"如果你{rule['scenario']}：{rule['choice']}，因为 {rule['why']}")
+        text = _end(f"如果{rule['scenario']}：{rule['choice']}，因为{rule['why']}")
         nums = numbers_in(text)
         if any(n not in allowed_numbers for n in nums):
             continue
@@ -649,7 +663,7 @@ def build_plan(
         ref = next((c_refs[c] for c in rule["cells"] if c in c_refs), None)
         if ref is None:
             continue
-        text = _end(f"选型上，如果你{rule['scenario']}，结论是：{rule['choice']}（详见第{CHAPTER_ZH['decision_path']}章）")
+        text = _end(f"选型上，如果{rule['scenario']}，结论是：{rule['choice']}（详见第{CHAPTER_ZH['decision_path']}章）")
         chapters["conclusion"].body.append(Slot(
             slot_id=f"S1-d{index}{_sid(text)}", section_key="conclusion", kind="decision", template=text, refs=[ref],
             numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:rule:{index}",
@@ -658,7 +672,8 @@ def build_plan(
         # no table summary: the conclusion takes over (moves, not copies) the strongest fact
         ranked = sorted(
             ((sec, slot) for sec in _FACT_CHAPTERS for slot in chapters[sec].body if slot.kind == "fact" and slot.refs),
-            key=lambda item: ((2 if item[1].numbers else 0) + (1 if item[1].critical else 0)),
+            key=lambda item: ((2 if item[1].numbers else 0) + (1 if item[1].critical else 0)
+                              - (4 if item[1].template.endswith(_EN_STUB) else 0)),
             reverse=True,
         )
         if ranked:
@@ -730,6 +745,8 @@ def _pieces(text: str) -> list[str]:
 
 def _sentences(slot: Slot) -> list[Sentence]:
     """A template may hold two sentences; each piece carries the slot's refs."""
+    if slot.template.endswith(_EN_STUB) and slot.section_key != "conclusion":
+        return []  # an English excerpt the model did not paraphrase: nothing worth printing
     return [Sentence(text=p, refs=list(slot.refs), teaching=not slot.refs) for p in _pieces(slot.template)]
 
 
@@ -969,8 +986,14 @@ def quick_read(plan: SlotPlan, docs: Mapping[str, SectionDoc]) -> dict[str, obje
     takeaways: list[str] = []
     for key in SECTION_ORDER:
         ch = plan.chapters.get(key)
-        if ch and ch.key_takeaway and not any(near_duplicate(ch.key_takeaway, t) for t in takeaways):
-            takeaways.append(ch.key_takeaway)
+        if not (ch and ch.key_takeaway) or any(near_duplicate(ch.key_takeaway, t) for t in takeaways):
+            continue
+        nums = {n for n in numbers_in(ch.key_takeaway) if "." in n}
+        if nums and any(nums & set(numbers_in(t)) for t in takeaways):
+            continue  # same measurement already summarized
+        takeaways.append(ch.key_takeaway)
+    # measured / sourced facts first, MO's own inference scores last
+    takeaways.sort(key=lambda t: "静态推断" in t)
     glossary = [g for ch in plan.chapters.values() for g in ch.glossary][:8]
     return {
         "tldr": tldr,

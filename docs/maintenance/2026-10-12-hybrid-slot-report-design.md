@@ -170,3 +170,15 @@ Total about 4–5 days (more than the earlier 2–3-day estimate, because regene
 | Rule engine is too narrow for other templates | Rules are keyed by template; a template without rules gets a generic "evidence status" decision |
 | Entity-check false positives (Chinese/English aliases) | Reuse `_method_aliases`; unknown entities only trigger fallback, never failure |
 | Three flows increase maintenance | After P4 is accepted, plan to delete legacy (separate decision) |
+
+## P4 真实运行记录（2026-10-12，t11 研究复用）
+
+| 运行 | 调用 | tokens（入/出） | 费用 | 结果 |
+|---|---|---|---|---|
+| r1 | 8 | 20265 / 2572 | ≈0.061 元 | 模型多数逐字照抄模板；英文原文直接引用；选型/结论句被核查打回；第五章 JSON 外壳不合规 |
+| r2 | 8 | 22525 / 3182 | ≈0.071 元 | 最佳：自然度明显改善，模板兜底约 13%（不含本来就由代码写的列表/第八章）|
+| r3 | 8 | 19873 / 3287 | ≈0.066 元 | 第七章 JSON 外壳不合规，整章兜底，较 r2 差 |
+
+r1→r2 改动：提示词要求改写而不是照抄、合并相关槽位、每段补一句“对读者意味着什么”、英文摘录用中文转述；英文摘录不再原样进模板；选型规则/结论摘要句由规则判定而不送证据核查；JSON 宽松解析。
+r2→r3 之后改动（未再付费验证）：速读要点按测量值去重、推断分排后；未被转述的英文摘录不打印；兼容更多 JSON 外形。
+建议：暂不切默认，先修 JSON 外壳失败率后再做一次付费验证。

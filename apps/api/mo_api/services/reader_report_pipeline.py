@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -506,6 +507,12 @@ def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
             )
         current = current.__cause__
     return False
+
+
+def _derived_only(slot_ids) -> bool:
+    """Slots the server computes (decision rules S7-r*, conclusion echoes S1-d*/S1-k*)."""
+    ids = list(slot_ids or [])
+    return bool(ids) and all(re.match(r"^S(7-r|1-d|1-k)", sid) for sid in ids)
 
 
 def _norm_text(text: str) -> str:
@@ -3429,6 +3436,8 @@ class ReaderReadyReportPipeline:
             trace = model_written.get((claim.section_key, _norm_text(claim.text)))
             if trace is None or verdicts.get(claim.claim_key) == "supported":
                 continue
+            if _derived_only(trace.slot_ids):
+                continue  # server-computed rule/summary: judged by rule below, not against raw evidence
             if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, trace.slot_ids, placed):
                 swapped += 1
                 trace.source, trace.reason = "template", f"stance:{verdicts.get(claim.claim_key)}"
@@ -3557,7 +3566,9 @@ class ReaderReadyReportPipeline:
 
         templates: dict[str, list[str]] = {}
         for trace in traces:
-            if trace.source == "template":
+            # model wording of a server-computed decision/summary slot already passed check_sentence
+            # (numbers + names); its truth is the server rule, so it is rule-supported like the template
+            if trace.source == "template" or (trace.source == "llm" and _derived_only(trace.slot_ids)):
                 templates.setdefault(trace.section_key, []).append(_norm_text(trace.text))
         judged = dict(getattr(self, "_claim_stance_links", None) or {})
         claims, links = extract_claims(drafts)
