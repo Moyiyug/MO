@@ -31,7 +31,7 @@ function gapGroups(snapshot: ReportSnapshot) {
 /** 内部生成诊断（模型增强失败、截断等）不面向读者；只保留一条温和说明。 */
 const INTERNAL_WARNING = /模型增强失败|generation failed|model response|sanitized|truncated|fallback|template/i
 
-export function readerWarnings(warnings: string[]): string[] {
+function readerWarnings(warnings: string[]): string[] {
   return warnings.filter((warning) => !INTERNAL_WARNING.test(warning))
 }
 
