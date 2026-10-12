@@ -3594,6 +3594,16 @@ class ReaderReadyReportPipeline:
                         task_id, len(rewritten), decision.publish, decision.level,
                     )
             if not decision.publish:
+                logger.warning(
+                    "REPORT_EVIDENCE_GATE_BLOCKED task=%s unsupported_critical=%s",
+                    task_id,
+                    [
+                        (claim.section_key, claim.kind, str(verdicts.get(claim.claim_key)), claim.text[:60])
+                        for claim in claims
+                        if claim.criticality == "critical"
+                        and str(verdicts.get(claim.claim_key)).lower().split(".")[-1] != "supported"
+                    ][:20],
+                )
                 raise ReaderReportPipelineError(
                     "Reader-ready evidence ledger gate is blocked",
                     failure=failure_for_validation(
