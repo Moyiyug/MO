@@ -85,3 +85,11 @@ def test_relative_speed_needs_both_names_to_be_rows():
     table = MethodComparisonTable(columns=cols, rows=[ComparisonRow(method_id="facebookresearch/faiss", name="faiss", cells=[]),
                                                        ComparisonRow(method_id="nmslib/hnswlib", name="hnswlib", cells=[])])
     assert relative_speed_cells(table, [("e", "ScaNN is 2.0× faster than HNSW on GloVe.")])[1] == 0
+
+
+def test_invented_baseline_is_stripped():
+    from mo_api.services.method_comparison_fill import strip_unsupported_baseline
+
+    ev = ["Annoy fails on MNIST while exhibiting a 3.07x speedup on Fashion-MNIST."]
+    assert strip_unsupported_baseline("3.07×（相对 hnswlib）", ev) == ("3.07×（基线未说明）", True)
+    assert strip_unsupported_baseline("2.9×（相对 annoy）", ["HNSW is 2.9x faster than Annoy"])[1] is False

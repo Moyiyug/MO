@@ -47,3 +47,13 @@ def test_real_errors_still_fail_number_and_entity_and_overclaim():
 def test_digit_free_sentence_with_unknown_name_is_not_accepted_as_support():
     traces, failures = _apply(["hnswlib 的「适用场景」得分 0.85（满分一分）。", "它比 faiss 更适合小规模场景。"])
     assert all(t.reason != "support" for t in traces)
+
+
+def test_adjacent_restatement_detected_but_other_entity_kept():
+    from mo_api.services.slot_report import _restates
+
+    a = ("用户通过 C++ 头文件或 Python 绑定构造 HierarchicalNSW 索引对象，搭起多层 HNSW 图结构；查询时走 searchKnn，"
+         "从顶层入口点贪心下降到底层，每层做带候选队列的贪心近邻搜索，最后返回 top-k 结果。")
+    b = "查询时调用 searchKnn，从顶层入口点开始贪心下降至底层，在每一层执行带候选队列的贪心近邻搜索，最终返回 top-k 结果。"
+    assert _restates(a, b)
+    assert not _restates("hnswlib 采用 Apache License。", "annoy 采用 Apache License。")

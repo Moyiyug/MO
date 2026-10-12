@@ -1071,6 +1071,22 @@ def cross_chapter_repeats(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str
     return repeats
 
 
+def _restates(prev: str, cur: str) -> bool:
+    """cur adds nothing to prev: same identifiers/numbers and >=65% of its bigrams already in prev."""
+    from .report_dedupe import normalize
+
+    a, b = normalize(prev), normalize(cur)
+    if len(b) < 15:
+        return False
+    if not set(re.findall(r"\d+(?:\.\d+)?", cur)) <= set(re.findall(r"\d+(?:\.\d+)?", prev)):
+        return False
+    words = lambda t: {w.lower() for w in re.findall(r"[A-Za-z][\w\-+.]*", t)}
+    if not words(cur) <= words(prev):  # a different library/entity is a different fact
+        return False
+    bi = lambda t: {t[i:i + 2] for i in range(len(t) - 1)}
+    return len(bi(b) & bi(a)) / len(bi(b)) >= 0.65
+
+
 def dedupe_free_text(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:
     """Backstop for explanation sentences only. Fact sentences cannot repeat by
     construction (one owner chapter per fact), and short templated facts about
@@ -1084,7 +1100,15 @@ def dedupe_free_text(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:
         for block in list(doc.blocks):
             if block.field is NarrativeSentenceField.TITLE:
                 continue
+            prev = None
             for sentence in list(block.sentences):
+                if prev is not None and _restates(prev.text, sentence.text):
+                    # adjacent restatement (e.g. verbalizer echoed a clause it already wrote)
+                    prev.refs = list(dict.fromkeys([*prev.refs, *sentence.refs]))
+                    block.sentences.remove(sentence)
+                    removed.append((key, sentence.text))
+                    continue
+                prev = sentence
                 if sentence.refs:
                     continue
                 if any(near_duplicate(sentence.text, seen) for seen in kept) and len(block.sentences) > 1:

@@ -235,9 +235,14 @@ def materialize_table(
             ):
                 # the number exists in the evidence but belongs to another method: not reported here
                 status, issues = "not_reported", [*issues, "METHOD_TABLE_NUMBER_MISATTRIBUTED"]
+        value = item.value
+        if status == "filled" and evidence_text is not None:
+            value, dropped = strip_unsupported_baseline(value, [evidence_text.get(e, "") for e in evidence])
+            if dropped:
+                issues.append("METHOD_TABLE_BASELINE_UNSUPPORTED")
         cell = ComparisonCell(
             column=item.column,  # type: ignore[arg-type]
-            value=item.value if status == "filled" else "",
+            value=value if status == "filled" else "",
             status=status,  # type: ignore[arg-type]
             source="model",
             evidence_ids=evidence if status == "filled" else [],
@@ -284,6 +289,31 @@ def materialize_table(
         ))
     table.scenarios, table.conflicts = scenarios, conflicts
     return table, list(dict.fromkeys(issues))
+
+
+_BASELINE = re.compile(r"[（(]\s*(?:相对|相比|对比|relative to|vs\.?)\s*([A-Za-z][\w.\-+]*)\s*[）)]", re.I)
+
+
+def _baseline_named(name: str, texts: Sequence[str]) -> bool:
+    low = " ".join(texts).lower()
+    keys = {name.lower()}
+    if name.lower().endswith("lib"):
+        keys.add(name.lower()[:-3])
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])", low) for k in keys if k)
+
+
+def strip_unsupported_baseline(value: str, texts: Sequence[str]) -> tuple[str, bool]:
+    """Drop a "（相对 X）" comparison clause when X never appears in the cited evidence (invented baseline)."""
+    dropped = False
+
+    def repl(m: re.Match) -> str:
+        nonlocal dropped
+        if _baseline_named(m.group(1), texts):
+            return m.group(0)
+        dropped = True
+        return "（基线未说明）"
+
+    return _BASELINE.sub(repl, value), dropped
 
 
 def table_support_relationships(table: MethodComparisonTable) -> tuple[list[dict], list[dict]]:
