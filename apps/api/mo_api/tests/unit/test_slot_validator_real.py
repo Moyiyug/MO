@@ -67,3 +67,17 @@ def test_outline_repair_drops_unknown_chapter_keys():
         {"section_key": "chapter_x", "required_ideas": None, "covered_learning_objectives": [], "required_claim_ids": None},
     ]})
     assert [c.section_key for c in r.chapter_repairs] == ["problem_framing"]
+
+
+def test_uncovered_learning_objective_attached_deterministically():
+    import json
+    from pathlib import Path
+
+    from mo_api.models.reader_report import ReaderReportOutline
+    from mo_api.services.reader_report_outline import ReaderReportOutlineFinalizer as F
+
+    raw = json.loads((Path(__file__).parents[1] / "fixtures" / "outline_uncovered_objective.json").read_text())
+    outline = ReaderReportOutline.model_validate(raw)
+    fixed, added = F.cover_objectives(outline)
+    assert added == 1 and F.cover_objectives(fixed)[1] == 0
+    assert len(outline.learning_objectives) == len(fixed.learning_objectives)

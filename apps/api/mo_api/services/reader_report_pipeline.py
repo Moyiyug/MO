@@ -1381,6 +1381,9 @@ class ReaderReadyReportPipeline:
                 if contract_feedback not in feedback:
                     feedback = [*feedback, contract_feedback]
                 continue
+            cover = getattr(self.outline_finalizer, "cover_objectives", None)
+            if callable(cover):
+                candidate, _covered = cover(candidate)
             candidates.append(candidate)
             result = await self._stage(
                 stage_name="outline_finalization",

@@ -359,6 +359,29 @@ class ReaderReportOutlineFinalizer:
             residue = residue.replace(filler, "")
         return len(_compact(residue)) >= 2
 
+    @classmethod
+    def cover_objectives(cls, outline: ReaderReportOutline) -> tuple[ReaderReportOutline, int]:
+        """Deterministic repair for LEARNING_OBJECTIVE_UNCOVERED: attach each uncovered
+        objective (verbatim, an approved string) to the concepts of the chapter whose
+        purpose/questions share the most terms with it. No model call, no new content."""
+        chapters = list(outline.chapter_plans)
+        if not chapters:
+            return outline, 0
+        fields = [f for c in chapters for f in (c.purpose, *c.questions, *c.concepts, *c.required_ideas)]
+        terms = _tokens(" ".join(fields))
+        missing = [o for o in outline.learning_objectives if not cls._objective_is_covered(o, fields, terms)]
+        if not missing:
+            return outline, 0
+        fixed = outline.model_copy(deep=True)
+        for objective in missing:
+            want = _tokens(objective)
+            best = max(
+                fixed.chapter_plans,
+                key=lambda c: len(want & _tokens(" ".join([c.purpose, *c.questions, *c.concepts]))),
+            )
+            best.concepts.append(objective)
+        return fixed, len(missing)
+
     @staticmethod
     def _objective_is_covered(
         objective: str,
