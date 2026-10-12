@@ -418,9 +418,8 @@ def test_reproduction_fact_requires_run_log():
         task_id="t1", artifacts=artifacts, evidence_items=evidence
     )
     codes = {issue.code: issue for issue in issues}
-    # 本任务没跑复现：不拦截，记为非阻断的“未复现”
-    assert "REPRODUCTION_RUN_LOG_REQUIRED" not in codes
-    assert codes["REPRODUCTION_NOT_RUN"].blocking is False
+    # MO 自己声称“已复现”但没有运行日志：仍然拦截（不伪造日志）
+    assert codes["REPRODUCTION_RUN_LOG_REQUIRED"].blocking is True
 
 
 def test_third_party_reported_reproduction_is_a_citation_not_a_gate():

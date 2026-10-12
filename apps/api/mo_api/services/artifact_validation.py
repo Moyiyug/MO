@@ -117,10 +117,6 @@ class ClaimEvidenceValidator:
     ) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
         evidence_by_id = {item.id: item for item in evidence_items}
-        task_has_run_log = any(
-            item.task_id == task_id and item.source_type is SourceType.RUN_LOG
-            for item in evidence_items
-        )
         claim_ids = {
             claim.id
             for artifact in artifacts.values()
@@ -226,17 +222,6 @@ class ClaimEvidenceValidator:
                         # 论文/网页自己报告的复现结果（如图注 "Reproduced"）是文献引用，
                         # 不是 MO 的复现事实。
                         pass
-                    elif not task_has_run_log:
-                        # 本任务没跑复现：不伪造日志、不拦截整份报告，记为非阻断缺口。
-                        issues.append(
-                            ValidationIssue(
-                                code="REPRODUCTION_NOT_RUN",
-                                message="Reproduction claim has no run in this task; treat as not reproduced",
-                                blocking=False,
-                                artifact_type=artifact_type,
-                                claim_id=claim.id,
-                            )
-                        )
                     else:
                         issues.append(
                             ValidationIssue(
