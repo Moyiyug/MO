@@ -542,6 +542,18 @@ def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     return False
 
 
+def _close_to_slots(plan, section_key: str, trace) -> bool:
+    """A verbalized fact sentence that is roughly the size of the slot statements it covers."""
+    chapter = plan.chapters.get(section_key)
+    if chapter is None or not trace.slot_ids:
+        return False
+    slots = [s for s in chapter.slots if s.slot_id in set(trace.slot_ids)]
+    if not slots or any(s.kind != "fact" for s in slots):
+        return False
+    budget = sum(len(s.statement) for s in slots)
+    return len(trace.text) <= 1.5 * budget + 20
+
+
 def _derived_only(slot_ids) -> bool:
     """Slots the server computes (decision rules S7-r*, conclusion echoes S1-d*/S1-k*)."""
     ids = list(slot_ids or [])
@@ -3508,6 +3520,7 @@ class ReaderReadyReportPipeline:
             await self._slot_stance(drafts, evidence_text, model_written)
         claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
         swapped = 0
+        stance_kept = 0
         placed: set[str] = set()
         for claim in claims:
             trace = model_written.get((claim.section_key, _norm_text(claim.text)))
@@ -3520,6 +3533,11 @@ class ReaderReadyReportPipeline:
                 if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, [], placed):
                     swapped += 1
                     trace.source, trace.reason = "replaced", f"support_stance:{verdicts.get(claim.claim_key)}"
+                continue
+            if verdicts.get(claim.claim_key) == "insufficient" and _close_to_slots(plan, claim.section_key, trace):
+                # validator already proved numbers/entities/hedge match the slot, and the
+                # sentence adds little beyond it: "not enough evidence" is the judge's gap, keep it
+                stance_kept += 1
                 continue
             if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, trace.slot_ids, placed):
                 swapped += 1
@@ -3589,6 +3607,7 @@ class ReaderReadyReportPipeline:
             "template_reasons": dict(Counter(t.reason or "fixed" for t in traces if t.source == "template")),
             "fallback_chapters": fallbacks,
             "stance_swapped": swapped,
+            "stance_kept_insufficient": stance_kept,
             "deduped": len(deduped),
             "boilerplate_collapsed": len(collapsed),
             "final_polish": getattr(self, "_polish_stats", None),
@@ -3627,7 +3646,7 @@ class ReaderReadyReportPipeline:
             }
             claims = [c for c in [*claims, *t_claims] if c.claim_key in keep]
             links = [link for link in [*links, *t_links] if link.claim_key in keep]
-            pairs = stance_pairs(claims, links, evidence_text,
+            pairs = stance_pairs(claims, links, evidence_text, per_claim=True,
                                  max_pairs=get_settings().report_claim_stance_max_pairs)
             if not pairs:
                 return

@@ -57,6 +57,10 @@ DIM_ZH = {
     "engineering_fit": "工程适配",
     "maintenance": "维护情况",
     "performance": "性能",
+    "research_value": "研究价值",
+    "extensibility": "扩展性",
+    "community": "社区活跃度",
+    "license": "许可证",
 }
 STATUS_ZH = {"supported": "证据支持", "conditional": "有条件成立", "insufficient": "无法下结论"}
 COLUMN_ZH = {
