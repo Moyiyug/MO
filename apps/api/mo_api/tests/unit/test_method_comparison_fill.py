@@ -56,3 +56,32 @@ def test_truncated_slot_answer_keeps_a_complete_last_sentence() -> None:
     v = SlotVerbalization.model_validate({"paragraphs": [{"sentences": [{"text": "A 完整。"}, {"text": "B 被截"}]}]})
     v.drop_tail()
     assert [s.text for s in v.paragraphs[0].sentences] == ["A 完整。"]
+
+
+def test_relative_speed_is_extracted_from_real_arxiv_excerpt():
+    from mo_api.models.method_comparison import ComparisonRow, MethodComparisonTable
+    from mo_api.services.method_comparison_fill import relative_speed_cells
+
+    text = ("cross-algorithm differences can widen or narrow. At T=0.95T=0.95, SymphonyQG is 3.1×3.1\\times faster "
+            "than HNSW on MNIST under Recall but 6.9×6.9\\times faster under 1/Ratio1/\\text{Ratio}; on Fashion-MNIST, "
+            "HNSW is 2.9×2.9\\times faster than Annoy under Recall but only 1.4×1.4\\times faster under 1/Ratio")
+    cols = ["core_idea", "metric_accuracy", "metric_speed", "metric_memory", "data_requirements"]
+    rows = [ComparisonRow(method_id="spotify/annoy", name="annoy", cells=[]),
+            ComparisonRow(method_id="nmslib/hnswlib", name="hnswlib", cells=[])]
+    table = MethodComparisonTable(columns=cols, rows=rows)
+    out, n = relative_speed_cells(table, [("ev1", text)])
+    assert n == 1
+    cell = next(c for c in out.rows[1].cells if c.column == "metric_speed")
+    assert cell.value == "2.9×（相对 annoy）" and cell.evidence_ids == ["ev1"]
+    assert cell.conditions.dataset == "Fashion-MNIST" and cell.conditions.setting == "T=0.95"
+    assert not any(c.column == "metric_speed" for c in out.rows[0].cells)  # SymphonyQG is not a row
+
+
+def test_relative_speed_needs_both_names_to_be_rows():
+    from mo_api.models.method_comparison import ComparisonRow, MethodComparisonTable
+    from mo_api.services.method_comparison_fill import relative_speed_cells
+
+    cols = ["metric_speed"]
+    table = MethodComparisonTable(columns=cols, rows=[ComparisonRow(method_id="facebookresearch/faiss", name="faiss", cells=[]),
+                                                       ComparisonRow(method_id="nmslib/hnswlib", name="hnswlib", cells=[])])
+    assert relative_speed_cells(table, [("e", "ScaNN is 2.0× faster than HNSW on GloVe.")])[1] == 0

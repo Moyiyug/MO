@@ -1521,6 +1521,11 @@ class ReaderReadyReportPipeline:
             prefill, fill, ref_to_id=ref_to_id, numeric=numeric,
             evidence_text={item.evidence_id: item.quote_or_summary for item in packet.evidence},
         )
+        from .method_comparison_fill import relative_speed_cells
+
+        table, extracted = relative_speed_cells(table, [(i.evidence_id, i.quote_or_summary) for i in packet.evidence])
+        if extracted:
+            logger.info("METHOD_TABLE_RELATIVE_SPEED task=%s filled=%d", self.context.task.task_id, extracted)
         return await self._translate_table_cells(table)
 
     async def _translate_table_cells(self, table):

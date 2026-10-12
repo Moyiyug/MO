@@ -328,3 +328,60 @@ def table_fill_payload(prefill: MethodComparisonTable, packet) -> dict:
             for r in packet.contradiction_relationships
         ],
     }
+
+
+# ---------------------------------------------------------------- deterministic relative speed (2026-10-12)
+_TEX_DUP = re.compile(r"(\d+(?:\.\d+)?)×\1\\times")
+_EQ_DUP = re.compile(r"\b([A-Za-z]=\d+(?:\.\d+)?)\1")
+_REL_SPEED = re.compile(
+    r"(?:(?:on|for)\s+(?P<ds>[A-Za-z][\w\-]*),\s*)?(?P<a>[A-Za-z][\w\-]*)\s+is\s+(?P<x>\d+(?:\.\d+)?)\s*(?:×|x\b|times)"
+    r"\s+faster\s+than\s+(?P<b>[A-Za-z][\w\-]*)(?P<tail>[^.;]{0,60})",
+    re.I,
+)
+
+
+def _clean_tex(text: str) -> str:
+    return _EQ_DUP.sub(r"\1", _TEX_DUP.sub(r"\1×", text or ""))
+
+
+def _row_for(name: str, rows) -> object | None:
+    token = name.lower()
+    hits = [row for row in rows if token in _method_aliases(row) or f"={token}" in _method_aliases(row)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def relative_speed_cells(table: MethodComparisonTable, evidence: Sequence[tuple[str, str]]) -> tuple[MethodComparisonTable, int]:
+    """Fill an empty speed cell from an explicit "A is N× faster than B" sentence naming both rows.
+
+    Correct by construction: the number, both method names and the dataset come from one
+    evidence sentence; nothing is filled when a name is ambiguous or the cell already has a value."""
+    rows = [row.model_copy(deep=True) for row in table.rows]
+    filled = 0
+    for evidence_id, raw in evidence:
+        for m in _REL_SPEED.finditer(_clean_tex(raw)):
+            a, b = _row_for(m.group("a"), rows), _row_for(m.group("b"), rows)
+            if a is None or b is None or a is b:
+                continue
+            current = next((c for c in a.cells if c.column == "metric_speed"), None)
+            if current is not None and current.status == "filled":
+                continue
+            tail = m.group("tail")
+            metric = "Recall" if re.search(r"\bunder\s+Recall\b", tail, re.I) else None
+            setting = re.search(r"\b[A-Za-z]=\d+(?:\.\d+)?", raw)
+            cell = ComparisonCell(
+                column="metric_speed", value=f"{m.group('x')}×（相对 {b.name}）", status="filled", source="model",
+                evidence_ids=[evidence_id],
+                conditions=MeasurementConditions(
+                    metric="查询速度" + (f"（同等 {metric}）" if metric else ""), dataset=m.group("ds"),
+                    measured_by="third_party",
+                    setting=_clean_tex(setting.group(0)) if setting and metric else None,
+                ),
+            )
+            a.cells = [c for c in a.cells if c.column != "metric_speed"] + [cell]
+            a.cells.sort(key=lambda c: table.columns.index(c.column) if c.column in table.columns else 99)
+            filled += 1
+    if not filled:
+        return table, 0
+    out = table.model_copy(update={"rows": rows})
+    out.comparability = comparability(out)
+    return out, filled
