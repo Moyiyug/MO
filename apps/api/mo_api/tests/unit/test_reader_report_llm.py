@@ -3110,3 +3110,37 @@ async def test_global_editor_rejects_invalid_input_before_model_call(
         ).edit(outline, input_drafts)
 
     assert gateway.calls == []
+
+
+@pytest.mark.asyncio
+async def test_section_writer_prose_then_ids_contract(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mo_api.config import get_settings
+    from mo_api.services.section_support_v3 import prose_draft
+    from mo_api.services.sentence_units import sentence_units
+    from mo_api.models.reader_report import NarrativeSectionProse
+
+    monkeypatch.setattr(get_settings(), "report_section_write_contract", "prose_then_ids")
+    full = _draft("conclusion")
+    prose = NarrativeSectionProse.model_validate(full.model_dump(mode="json", exclude={"sentence_annotations", "claim_anchors"}))
+    anchor = full.claim_anchors[0].model_dump(mode="json", include={"claim_id", "evidence_ids", "label", "relationship", "requires_user_review"})
+    units = sentence_units(prose_draft(prose))
+    support = {"sentences": [{"sentence_id": u.sentence_id, "kind": "claim", "anchors": [anchor]} for u in units]}
+    prompts = []
+
+    def respond(_profile, messages, index):
+        prompts.append(json.dumps(messages, ensure_ascii=False))
+        return prose.model_dump_json() if index == 0 else json.dumps(support)
+
+    result = await ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(respond), prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+    assert "conclusion" in result.completed, result.failed
+    draft = result.completed["conclusion"]
+    assert len(prompts) == 2 and "sentence_bindings" not in prompts[0].split("Structured output schema")[-1]
+    assert len(draft.claim_anchors) == len(units)
+    assert all(a.sentence_content_hash for a in draft.claim_anchors)

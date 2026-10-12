@@ -324,6 +324,20 @@ class NarrativeSentenceBinding(BaseModel):
     anchors: list[NarrativeAnchorBinding] = Field(default_factory=list, max_length=2)
 
 
+class NarrativeSectionProse(BaseModel):
+    """P1-20 prose-only section output; the server attaches support by sentence_id."""
+
+    section_key: CanonicalSectionKey
+    title: str = Field(min_length=1, max_length=160)
+    lead: str = Field(min_length=1, max_length=500)
+    paragraphs: list[NarrativeParagraph] = Field(max_length=4)
+    teaching_examples: list[str] = Field(default_factory=list, max_length=2)
+    misconception_corrections: list[str] = Field(default_factory=list, max_length=2)
+    project_implications: list[str] = Field(default_factory=list, max_length=2)
+    limitations: list[str] = Field(default_factory=list, max_length=2)
+    follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
+
+
 class NarrativeSectionGeneration(BaseModel):
     """Compact model output materialized into a full server-owned draft."""
 

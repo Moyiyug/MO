@@ -1188,6 +1188,38 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
 
 
 class ReaderReportSectionWriter(_ReaderReportStageClient):
+    async def _write_prose_then_ids(self, outline, packet, *, profile, key) -> NarrativeSectionDraft:
+        """P1-20: prose call, then support-by-sentence_id call; the server materializes bindings."""
+        from ..models.reader_report import NarrativeSectionProse
+        from .reader_report_prompts import (
+            build_section_prose_messages,
+            build_section_sentence_support_messages,
+        )
+        from .section_support_v3 import SectionSentenceSupport, materialize_v3, prose_draft
+        from .sentence_units import sentence_units
+
+        prose = await self._complete_structured(
+            self._build_request(lambda: build_section_prose_messages(outline, packet), prompt_name="section_prose"),
+            NarrativeSectionProse, profile=profile, empty_response_max_attempts=1,
+            stage_name="section_write", section_key=key,
+        )
+        if str(getattr(prose.section_key, "value", prose.section_key)) != str(key):
+            prose = prose.model_copy(update={"section_key": key})
+        bare = prose_draft(prose)
+        sentences = [{"sentence_id": u.sentence_id, "text": u.text} for u in sentence_units(bare)]
+        support = await self._complete_structured(
+            self._build_request(
+                lambda: build_section_sentence_support_messages(outline, packet, sentences=sentences),
+                prompt_name="section_sentence_support",
+            ),
+            SectionSentenceSupport, profile=profile, empty_response_max_attempts=1,
+            stage_name="section_write", section_key=key,
+        )
+        draft, rejected = materialize_v3(bare, support)
+        if rejected:
+            logger.warning("SECTION_SUPPORT_ID_REJECTED section=%s count=%d", key, len(rejected))
+        return draft
+
     def __init__(
         self,
         *,
@@ -1291,6 +1323,17 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     schema_retry_feedback: list[dict[str, object]] = []
                     armed = False
                     effective_contract_feedback = contract_retry_feedback
+                    if (
+                        get_settings().report_section_write_contract == "prose_then_ids"
+                        and section_revision is None
+                        and contract_retry_feedback is None
+                    ):
+                        _reject_unwritable_v2_packet(packet)
+                        try:
+                            return await self._write_prose_then_ids(outline, packet, profile=profile, key=key)
+                        except ReaderReportStageError:
+                            # one bounded fallback to the bindings contract
+                            logger.warning("SECTION_V3_FALLBACK section=%s", key)
                     while True:
                         _reject_unwritable_v2_packet(packet)
                         request = self._build_request(

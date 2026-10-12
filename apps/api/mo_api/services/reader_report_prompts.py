@@ -18,6 +18,8 @@ PROMPT_NAMES = (
     "outline_repair",
     "section",
     "critical_claim_rewrite",
+    "section_prose",
+    "section_sentence_support",
     "section_anchor_repair",
     "grounding",
     "pedagogy",
@@ -343,6 +345,33 @@ def build_section_messages(
             "Faithful Chinese translation and omission of unrelated source clauses are allowed; preserve "
             "entities, numbers, units, negation, scope and relation direction.\n")
     return request
+
+
+def build_section_prose_messages(outline: Any, packet: Any, *, schema_retry_feedback=None) -> PromptRequest:
+    """P1-20: prose only; no bindings or coordinates."""
+    return _request(
+        "section_prose",
+        "report.section",
+        {
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
+            "section_evidence_packet": packet,
+            "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
+            "schema_retry_feedback": schema_retry_feedback or [],
+        },
+    )
+
+
+def build_section_sentence_support_messages(outline: Any, packet: Any, *, sentences) -> PromptRequest:
+    """P1-20: choose kind + anchors per server-owned sentence_id."""
+    return _request(
+        "section_sentence_support",
+        "report.section",
+        {
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
+            "sentences": sentences,
+            "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
+        },
+    )
 
 
 def build_section_anchor_repair_messages(

@@ -884,6 +884,9 @@ class ReaderReadyReportPipeline:
         directive = None
         if isinstance(inputs, dict):
             directive = inputs.get("generation_directive")
+        if stage_name == "section_write" and get_settings().report_section_write_contract != "bindings":
+            # P1-20: never reuse a bindings-contract cache entry for the prose-then-ids contract
+            inputs = {"section_write_contract": get_settings().report_section_write_contract, "inputs": inputs}
         return stage_cache_key(
             task_id=self.context.task.task_id,
             plan_version=self._plan_version,
