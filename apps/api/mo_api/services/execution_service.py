@@ -52,6 +52,7 @@ from ..workflows.execute_context import (
     register_context,
 )
 from ..workflows.execute_graph import ensure_execute_graph
+from ..workflows.graph_controller import GraphController
 from ..workflows.state import MOState
 from .event_bus import EventBus, get_event_bus
 
@@ -372,7 +373,7 @@ class ExecutionService:
                 if not nxt:
                     # Persist a fresh report task so a new interrupt is durable;
                     # a transient goto can retain consumed interrupt writes.
-                    await graph.aupdate_state(config, {}, as_node="comparison_builder")
+                    await GraphController(graph, config).reenter_report_node()
                     command = None
                 await self._stream_graph(
                     task_id,
@@ -1007,23 +1008,10 @@ class ExecutionService:
             refreshed["template"],
         )
         if previous_scope != next_scope:
-            from langgraph.graph import START
-
-            await graph.aupdate_state(config, refreshed, as_node=START)
+            await GraphController(graph, config).restart_from_start(refreshed)
         else:
             update = {"disabled_node_ids": state.get("disabled_node_ids", [])}
-            pending_next = [str(node) for node in (snapshot.next or ())]
-            if pending_next:
-                # update_state 默认按最后写入的节点重算后继，只看静态边；
-                # repo_ingest 用 Command(goto=...) 路由、没有静态出边，
-                # 直接写 dict 会让 next 变空、图直接结束。显式保留原待执行节点。
-                from langgraph.types import Command
-
-                await graph.aupdate_state(
-                    config, Command(update=update, goto=pending_next)
-                )
-            else:
-                await graph.aupdate_state(config, update)
+            await GraphController(graph, config).patch_preserving_route(update)
 
         self._pause_events.pop(task_id, None)
         current_run = self._background_tasks.get(task_id)

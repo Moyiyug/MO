@@ -105,4 +105,33 @@ describe('api client', () => {
     })
     expect((caught as MOError).nextAction).toBeUndefined()
   })
+
+  it('reads code, title, and required inputs from problem+json', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          type: 'https://mo.local/problems/recovery_ack_required',
+          title: '该动作需要确认可能的重复扣费',
+          status: 428,
+          code: 'RECOVERY_ACK_REQUIRED',
+          required_inputs: ['charge_ack'],
+          decision_token: 'must-not-survive',
+        }),
+        { status: 428, headers: { 'content-type': 'application/problem+json' } },
+      ),
+    )
+
+    const caught = await api('/api/tasks/task-1/decisions', { method: 'POST' }).catch(
+      (error: unknown) => error,
+    )
+
+    expect(caught).toBeInstanceOf(MOError)
+    expect(caught).toMatchObject({
+      status: 428,
+      errorCode: 'RECOVERY_ACK_REQUIRED',
+      detail: '该动作需要确认可能的重复扣费',
+      requiredInputs: ['charge_ack'],
+    })
+    expect(caught).not.toHaveProperty('decision_token')
+  })
 })

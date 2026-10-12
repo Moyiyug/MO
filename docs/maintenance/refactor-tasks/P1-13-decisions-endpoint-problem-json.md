@@ -195,15 +195,15 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && npm run build
 ```
 
-再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
+再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责。
 
 ## 7. 验收清单
 
-- [ ] 仅凭 `available_actions` 即可完成恢复（测试 1、8）。
-- [ ] 新接口错误 100% 为 problem+json；422 只出现在格式错误。
-- [ ] 旧接口行为不变且标记 deprecated。
-- [ ] `start_execution` 默认不启动。
-- [ ] 前端切换完成，P0-01 的确认规则仍成立。
+- [x] 仅凭 `available_actions` 即可完成恢复（测试 1、8）。
+- [x] 新接口错误 100% 为 problem+json；422 只出现在格式错误。
+- [x] 旧接口行为不变且标记 deprecated。
+- [x] `start_execution` 默认不启动。
+- [x] 前端切换完成，P0-01 的确认规则仍成立。
 
 ## 8. 回滚
 
@@ -220,5 +220,5 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 第 2 步：新建 models/decision.py、services/decision_service.py、routers/decisions.py 并注册。decide() 先用 decision_token.verify 校验令牌（错误 → 409，code 为令牌错误码），再检查 task_id 与 action 一致（否则 409 TOKEN_ACTION_MISMATCH），用令牌里的中断 id/版本/指纹构造 ReportRecoveryRequest 转调 ReportRecoveryService.decide；ReportRecoveryError 映射：NOT_FOUND→404，BUDGET_REQUIRED/ACK_REQUIRED→428（required_inputs 分别为 ["budget"]/["charge_ack"]），CONFLICT/NOT_AVAILABLE→409。旧接口 /report/recovery 加 deprecated=True，行为不变。写 tests/integration/test_decisions_api.py 覆盖任务文件 §6 的 1–7。
 第 3 步：把 routers/events.py 中 execute_task 的“预检 + executor.start”抽成 start_execution_with_preflight()（行为不变）；/decisions 在 start_execution=true 且决定要求显式执行时调用它。前端 client.ts 解析 problem+json，reportV3.ts 新增 submitDecision 并让恢复面板使用；“批准并立即开始”需二次确认，默认只批准。
 
-约束：不改 ReportRecoveryService 业务规则、旧接口行为、RequestValidationError 处理；start_execution 默认 false；problem 中不回显令牌或内部 id。每步运行相关测试、前端 4 项检查与后端快速层测试（README §3）。
+约束：不改 ReportRecoveryService 业务规则、旧接口行为、RequestValidationError 处理；start_execution 默认 false；problem 中不回显令牌或内部 id。每步运行相关测试、与改动相关的前端脚本（四项由 CI `frontend` 负责）与后端快速层测试（README §3）。
 ```

@@ -232,3 +232,59 @@ async def test_regenerate_report_endpoint(client, created_task_id, engine) -> No
     latest = await client.get(f"/api/tasks/{created_task_id}/report")
     assert latest.status_code == 200
     assert latest.json()["id"] == first_id
+
+
+@pytest.mark.asyncio
+async def test_recheck_quality_unblocks_a_snapshot_blocked_by_old_rules(client, created_task_id, engine) -> None:
+    """2026-10-12: gate rules changed after generation -> free recheck, then confirm works."""
+    from mo_api.models.enums import TaskStatus
+    from mo_api.storage.repositories import TaskRepository
+    from mo_api.storage.tables import ReportQualityEvaluationTable
+    from sqlmodel import select
+
+    await _run_full_execute(client, created_task_id, engine)
+    await client.post(f"/api/tasks/{created_task_id}/generate-report")
+    _mark_latest_snapshot_reader_ready(engine, created_task_id)
+    # simulate a snapshot that an older gate rule blocked
+    with Session(engine) as session:
+        snapshot = ReportSnapshotRepository(session).get_latest(created_task_id)
+        row = session.get(ReportSnapshotTable, snapshot.id)
+        row.status = "blocked"
+        row.publication_level = "blocked"
+        session.add(row)
+        evaluation_row = session.exec(
+            select(ReportQualityEvaluationTable).where(ReportQualityEvaluationTable.snapshot_id == snapshot.id)
+        ).first()
+        data = dict(evaluation_row.evaluation_data)
+        data["deterministic_gate_passed"] = False
+        data["blocking_issues"] = [{"code": "REPRODUCTION_RUN_LOG_REQUIRED", "message": "old rule", "blocking": True}]
+        evaluation_row.evaluation_data = data
+        session.add(evaluation_row)
+        session.commit()
+        task = TaskRepository(session).get(created_task_id)
+        if task.status is not TaskStatus.REPORT_DRAFT:
+            TaskRepository(session).update_status(created_task_id, TaskStatus.REPORT_DRAFT)
+
+    recheck = await client.post(f"/api/tasks/{created_task_id}/report/recheck-quality")
+    assert recheck.status_code == 200, recheck.text
+    body = recheck.json()
+    assert body["blocking_issue_codes"] == []
+    assert body["status"] == "REVIEW_REQUIRED"
+    assert body["publication_level"] != "blocked"
+
+    confirm = await client.post(f"/api/tasks/{created_task_id}/confirm-report")
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["status"] == "DONE"
+    export = await client.post(f"/api/tasks/{created_task_id}/export")
+    assert export.status_code == 200
+
+
+def test_done_task_can_confirm_a_newer_unconfirmed_draft_only() -> None:
+    """Regenerating after DONE yields a draft; DONE tasks confirm that draft, never an already confirmed one."""
+    import inspect
+
+    from mo_api.services.report_service import ReportService
+
+    source = inspect.getsource(ReportService.confirm_report)
+    assert "reconfirm = task.status is TaskStatus.DONE" in source
+    assert '== "confirmed"' in source

@@ -565,17 +565,23 @@ async def test_outline_repair_rejects_claim_from_disallowed_artifact_type(
         }
     ]
 
+    from mo_api.models.reader_report import ReaderReportOutlineRepair
+    from mo_api.services.reader_report_llm import _apply_outline_repair
+
+    # the patch guard still rejects claims outside the chapter's artifacts
     with pytest.raises(ReaderReportStageError, match="allowed artifact"):
-        await ReaderReportOutlinePlanner(
-            gateway=AsyncFakeGateway(lambda *_: json.dumps(patch)),
-            prompt_loader=prompt_loader,
-        ).repair(
-            outline,
-            {},
-            artifact_summaries,
-            blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"],
-            retry_feedback=["Select one exact current claim for conclusion."],
+        _apply_outline_repair(
+            outline, ReaderReportOutlineRepair.model_validate(patch),
+            blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"], artifact_summaries=artifact_summaries,
         )
+    # and repair() now fills this code deterministically without a model call, never with that claim
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(patch))
+    repaired = await ReaderReportOutlinePlanner(gateway=gateway, prompt_loader=prompt_loader).repair(
+        outline, {}, artifact_summaries,
+        blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"],
+        retry_feedback=["Select one exact current claim for conclusion."],
+    )
+    assert "claim-other" not in repaired.chapter_plans[0].required_claim_ids
 
 
 @pytest.mark.asyncio
@@ -965,6 +971,60 @@ async def test_section_writer_materializes_compact_sentence_bindings(
 
 
 @pytest.mark.asyncio
+async def test_section_writer_isolates_one_invalid_binding_location(
+    prompt_loader, outline, packets, caplog,
+) -> None:
+    draft = _draft("conclusion")
+    payload = draft.model_dump(mode="json", exclude={"sentence_annotations", "claim_anchors"})
+    anchors_by_location: dict[str, list[NarrativeClaimAnchor]] = {}
+    for anchor in draft.claim_anchors:
+        assert anchor.location is not None
+        anchors_by_location.setdefault(anchor.location.model_dump_json(), []).append(anchor)
+    bindings = [
+        {
+            "location": annotation.location.model_dump(mode="json"),
+            "kind": annotation.kind.value,
+            "anchors": [
+                {
+                    "claim_id": a.claim_id,
+                    "evidence_ids": a.evidence_ids,
+                    "label": a.label.value,
+                    "relationship": a.relationship.value,
+                    "requires_user_review": a.requires_user_review,
+                }
+                for a in anchors_by_location.get(annotation.location.model_dump_json(), [])
+            ],
+        }
+        for annotation in draft.sentence_annotations
+    ]
+    broken = max(i for i, b in enumerate(bindings) if b["anchors"])
+    broken_key = draft.sentence_annotations[broken].location.model_dump_json()
+    location = dict(bindings[broken]["location"])
+    location["item_index"] = 0          # paragraph + item_index is invalid
+    bindings[broken]["location"] = location
+    payload["sentence_bindings"] = bindings
+
+    def respond(_profile, _messages, index):
+        if index == 0:
+            return json.dumps(payload)
+        return json.dumps(
+            {"claim_anchors": [a.model_dump(mode="json") for a in anchors_by_location[broken_key]]}
+        )
+
+    gateway = AsyncFakeGateway(respond)
+    with caplog.at_level("WARNING"):
+        result = await ReaderReportSectionWriter(
+            gateway=gateway, prompt_loader=prompt_loader
+        ).write_all(outline, {"conclusion": packets["conclusion"]})
+
+    assert "conclusion" in result.completed
+    assert len(gateway.calls) == 2
+    assert "anchor repair" in gateway.calls[1]["messages"][0]["content"].casefold()
+    assert "SENTENCE_BINDING_PARTIAL" in caplog.text
+    assert "This paragraph stays within the supplied evidence packet." not in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("v2", [False, True])
 async def test_section_writer_server_owns_structural_sentence_kinds(
     prompt_loader: ReaderReportPromptLoader,
@@ -1183,7 +1243,12 @@ async def test_section_writer_preserves_server_owned_binding_failure(
     prompt_loader: ReaderReportPromptLoader,
     outline: ReaderReportOutline,
     packets: dict[str, SectionEvidencePacket],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from mo_api.config import get_settings
+
+    # outside enforce the binding failure stays server-owned (enforce: lenient P1-09 rebind)
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
     invalid = _draft("conclusion").model_copy(deep=True)
     invalid.sentence_annotations[0].text = "not the title in the draft"
     gateway = AsyncFakeGateway(lambda *_: invalid.model_dump_json())
@@ -1197,6 +1262,13 @@ async def test_section_writer_preserves_server_owned_binding_failure(
     assert result.failed["conclusion"] == (
         "narrative sentence annotations do not match draft prose"
     )
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "enforce")
+    lenient = await ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(lambda *_: invalid.model_dump_json()),
+        prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packet})
+    assert "conclusion" not in lenient.failed, (lenient.failures, lenient.failure_diagnostics)
 
 
 @pytest.mark.asyncio
@@ -3044,3 +3116,47 @@ async def test_global_editor_rejects_invalid_input_before_model_call(
         ).edit(outline, input_drafts)
 
     assert gateway.calls == []
+
+
+@pytest.mark.asyncio
+async def test_section_writer_prose_then_ids_contract(
+    prompt_loader: ReaderReportPromptLoader,
+    outline: ReaderReportOutline,
+    packets: dict[str, SectionEvidencePacket],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mo_api.config import get_settings
+    from mo_api.services.section_support_v3 import prose_draft
+    from mo_api.services.sentence_units import sentence_units
+    from mo_api.models.reader_report import NarrativeSectionProse
+
+    monkeypatch.setattr(get_settings(), "report_section_write_contract", "prose_then_ids")
+    full = _draft("conclusion")
+    prose = NarrativeSectionProse.model_validate(full.model_dump(mode="json", exclude={"sentence_annotations", "claim_anchors"}))
+    anchor = full.claim_anchors[0].model_dump(mode="json", include={"claim_id", "evidence_ids", "label", "relationship", "requires_user_review"})
+    units = sentence_units(prose_draft(prose))
+    support = {"sentences": [{"sentence_id": u.sentence_id, "kind": "claim", "anchors": [anchor]} for u in units]}
+    prompts = []
+
+    def respond(_profile, messages, index):
+        prompts.append(json.dumps(messages, ensure_ascii=False))
+        return prose.model_dump_json() if index == 0 else json.dumps(support)
+
+    result = await ReaderReportSectionWriter(
+        gateway=AsyncFakeGateway(respond), prompt_loader=prompt_loader,
+    ).write_all(outline, {"conclusion": packets["conclusion"]})
+    assert "conclusion" in result.completed, result.failed
+    draft = result.completed["conclusion"]
+    assert len(prompts) == 2 and "sentence_bindings" not in prompts[0].split("Structured output schema")[-1]
+    assert len(draft.claim_anchors) == len(units)
+    assert all(a.sentence_content_hash for a in draft.claim_anchors)
+
+
+@pytest.fixture(autouse=True)
+def _legacy_bindings_contract(request, monkeypatch):
+    """Most writer tests here exercise the legacy `bindings` contract (still the fallback);
+    the v3 default is covered by test_section_writer_prose_then_ids_contract."""
+    if "prose_then_ids" not in request.node.name:
+        from mo_api.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "report_section_write_contract", "bindings")

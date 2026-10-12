@@ -91,8 +91,10 @@ JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角
 - `API_BASE_URL` 不控制 Uvicorn 监听地址，也不配置前端。监听由启动参数决定。
 - `REPORT_NARRATIVE_CONCURRENCY` 默认 3（1–8）；`REPORT_OUTLINE_MAX_ATTEMPTS` 默认 3（1–3）。全局短调用超时 30 秒，长配方通常独立设置 120 秒。
 - `REPORT_READER_CONTRACT_MODE` 默认 `legacy`，只影响新的报告 operation。`shadow` 编译 V2 预检且不额外调用模型；`v2` 才按新的支持契约生成。进行中的 operation 仍按已保存的 manifest 恢复。
-- `DEFAULT_ALLOW_*` 当前只有 Settings 声明，未接入任务创建默认值；实际使用请求中的 `permissions`、后端 `TaskPermissions` 和前端 `DEFAULT_PERMISSIONS`。
-- `WEB_SEARCH_RETRIEVER` 当前未被 adapter 消费；上游直接读取的 `RETRIEVER` 与 `TAVILY_API_KEY` 按需配置。
+- `REPORT_EVIDENCE_GATE_MODE` 默认 `enforce`：证据账本裁决发布（`reader_ready` / `reader_ready_with_gaps` / 阻断），真实性硬阻断不变；`shadow` 仅作调试/回滚（旧门禁裁决，同时写账本）；`legacy` 完全退回旧门禁、不写账本。enforce 下 grounding 重写若格式不合格，该章保留评审前草稿，由账本判定缺口。
+- `REPORT_CLAIM_STANCE_JUDGE` 默认 `llm`（2026-10-11 真实验证后启用）：每份报告一次 DeepSeek 批量立场判定（`REPORT_CLAIM_STANCE_MAX_PAIRS` 默认 64）；失败回退 grounding 结论。`grounding` 为零新增费用的回退选项。`REPORT_METHOD_COMPARISON_TABLE` 默认 `on`：每份报告一次 FAST 填表调用；`off` 只保留服务器预填列。
+- `DEFAULT_ALLOW_*` 是新建任务且请求未带 `permissions` 时的服务端默认。前端表单初值来自 `GET /api/meta/defaults`，接口失败时回退到 `DEFAULT_PERMISSIONS`。请求体里的 `permissions` 优先；已创建任务不受影响。
+- `WEB_SEARCH_RETRIEVER` 在研究调用期间作为 `RETRIEVER` 传给 gpt-researcher；空值沿用上游默认。`TAVILY_API_KEY` 按需配置。
 - `WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false。本机代理把公网域名解析到 `198.18.0.0/15` 等保留段时，网页研究会跳过页面并只记警告，不阻断执行。仅在可信网络设为 true；开启后会关闭 gpt-researcher 对私有地址的 SSRF 防护。
 - 改 `RUNTIME_DIR` 不会自动重定位数据库、checkpoint 和索引；隔离环境须一起修改各个路径。`./` 路径由 `get_settings()` 相对仓库根解析。
 
@@ -133,20 +135,27 @@ npm run dev
 apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --host 127.0.0.1 --port 8000 --workers 1 --app-dir apps/api
 ```
 
-升级/回滚须使代码、主库、Plan/Execute checkpoint 与索引保持配套。SQLite 仍有 WAL/SHM 时不要只复制 `.db`；按[运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)停止写入后备份完整文件组。不要假设存在通用数据库迁移框架。
+升级/回滚须使代码、主库、Plan/Execute checkpoint 与索引保持配套。SQLite 仍有 WAL/SHM 时不要只复制 `.db`；按[运维手册](docs/operations/MO_RELEASE_REMEDIATION_RUNBOOK.md)停止写入后备份完整文件组。主库由 Alembic 管理：新库启动时自动建表；已有库首次启动沿用就地升级并 stamp 到基线 `0001_baseline`。`DB_AUTO_UPGRADE=false` 且版本落后时进程拒绝启动，需手动执行 `python -m mo_api.storage.migrate upgrade`（工作目录要能导入 `mo_api`，或设置 `PYTHONPATH=apps/api`）。新增或修改表必须新增迁移脚本（`command.revision(..., autogenerate=True)`），不要再往 `db.py` 加 `ALTER TABLE`。
 
 ## 5. 开发与验证
 
-后端测试分三层（仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`）：
+后端测试**本地尽量少跑**（2026-10-10 负责人决定）：本地只跑快且必要的，范围按需逐级扩大；快速层与全量由 CI 负责。仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`。
 
 ```powershell
-# 1) 每一步改动后：testmon 只跑受改动影响的用例（首次运行会全量建库 .testmondata，已 gitignore）
-apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 2) 提交前：快速层（不含 slow 和 live_model）
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
-# 3) 全量（含 slow，不含 live_model）：只在 CI 里跑，或用户/任务明确要求时才在本地跑
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
+# 第 0 级（每一步）：只跑任务点名的测试文件/用例；少于约 50 个用例时串行（不加 -n），避免拉起进程和反复建库
+apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
+# 第 1 级（每次提交前）：testmon 选出受影响用例；从仓库根运行、不带路径；最多 -n 2（或串行）
+apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 2 级（只在触发条件满足时，每个任务最多一次）：快速层，限制 worker
+apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
+# 全量（含 slow）：本地不跑，除非负责人明确要求；由 CI backend-full 负责
 ```
+
+第 2 级触发条件（满足任一）：改了共享基础设施（`tests/conftest.py`、`pytest.ini`、`models/` 中的持久化模型或 `storage/tables.py`、数据库/迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py` 设置）；第 1 级 testmon 选中超过 300 个用例；任务验收清单明确要求。`-n` 最多 4。
+
+推送后由 CI（`backend-fast`、`backend-full`、`frontend`）把关：每个任务完成即推送；CI 失败就在同一分支追加修复提交（不改历史）。注意 `ci.yml` 只在 push 到 master 和 pull_request 时运行，功能分支需要一个指向 master 的（草稿）PR，CI 才会对每次推送运行。
+
+本地慢、磁盘写入多的主要原因：`tests/conftest.py:46-56` 的 `engine` fixture 是函数级的，**每个用例都在 `tmp_path` 新建 SQLite 文件并 `SQLModel.metadata.create_all` 建全部表**；xdist 每个 worker 还各自重复一遍。优化方案（会话级模板库 + 每用例复制文件）见 [P1-25 提议](docs/maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)，尚未实施。
 
 `unit`/`integration` 按目录、`slow` 按 `apps/api/mo_api/tests/slow_tests.txt` 由 conftest 自动标记，不要在测试文件里手写这些标记。新增用例单个 call 超过 1 秒时把节点 id 加进该清单。`live_model` 永远不在上述命令里，需单独授权。
 
@@ -159,9 +168,11 @@ npm.cmd run lint
 npm.cmd run build
 ```
 
+前端本地也只跑与改动相关的那一个脚本：改 `src/types/` 或 API 契约跑 `test:contracts`；改组件/逻辑跑 `test:unit -- <相关测试文件>`；只改样式或文案跑 `lint`；改路由、构建配置或类型导出跑 `build`。四项全跑交给 CI `frontend` 作业。
+
 `.github/workflows/ci.yml` 在 push 到 master 与 pull_request 时于 Linux 运行四个作业：`hygiene`、`backend-fast`（快速层）、`backend-full`（含 slow 的全量，xdist 并行）、`frontend`（contracts、unit、lint、build）。都不跑 `live_model`，不使用 secrets。
 
-`npm.cmd test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。没有已有授权，或 `--authorize-live` 只是普通非空字符串时，它拒绝真实运行，也不发请求。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
+`npm.cmd test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。生成授权：`python scripts/smoke_live_image_framework.py authorize --issued-by <name>`，逐项输入 `yes` 后把签名文件写到 `<root>/authorizations/<nonce>.json`。签名密钥只来自环境变量 `MO_SMOKE_AUTH_KEY`，不写入仓库、授权文件或输出。`run --authorization <file>` 校验签名、过期和一次性 nonce 后才调用 `run_smoke_driver`；失败退出码 2 且不发请求。已用 nonce 记在 `<root>/used-nonces.txt`。`task_scope` 不是 `new` 时拒绝，因为驱动入口不接收指定任务。没有授权文件，或 `--authorize-live` 只是普通非空字符串时，它仍拒绝真实运行，也不发请求。第一次真实运行需要用户另行批准。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
 
 协作前读 [AGENTS.md](AGENTS.md) 和 [docs 索引](docs/README.md)。改配置同步示例与上下文，改 API 同步前端 types/调用；小切片提交，不删除他人的改动。测试冗余的具体候选见[2026-09-21 审计](docs/maintenance/2026-09-21-test-suite-audit.md)，本轮未删除测试。
 

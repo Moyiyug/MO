@@ -81,7 +81,7 @@ _apply_utc_datetime(SQLModel.metadata)
 
    （确认各文件已 `from sqlmodel import SQLModel`；没有就加。）这种写法已在基线上验证：替换 49 列后，写入东八区时间读回为对应 UTC 带时区值，比较查询结果正确。
 
-3. 运行全量后端离线测试。预期会有一些测试失败，原因是断言了无时区值（例如 `== datetime(2026, 6, 1, 12, 0)`）。逐个修正**测试期望**为带 `timezone.utc` 的值；如果失败来自生产代码中“带时区与无时区比较”的 `TypeError`，把那一侧改为带时区，**不要**把 `UTCDateTime` 改回去。把修改清单写进提交说明。
+3. 本地跑一次快速层（`apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4`；本任务属于第 2 级触发条件），推送后再看 CI `backend-full` 补齐 slow 用例的失败。预期会有一些测试失败，原因是断言了无时区值（例如 `== datetime(2026, 6, 1, 12, 0)`）。逐个修正**测试期望**为带 `timezone.utc` 的值；如果失败来自生产代码中“带时区与无时区比较”的 `TypeError`，把那一侧改为带时区，**不要**把 `UTCDateTime` 改回去。把修改清单写进提交说明。
 
 4. 上面列出的 6 处“无时区就当 UTC”补丁暂时保留（它们对带时区值是无操作）；在提交说明中列出，下个任务再清理。
 
@@ -102,12 +102,12 @@ _apply_utc_datetime(SQLModel.metadata)
 uv venv /tmp/mo-upgrade-venv --python 3.13
 uv pip install --python /tmp/mo-upgrade-venv/bin/python -r apps/api/requirements.txt -c apps/api/constraints.txt
 uv pip install --python /tmp/mo-upgrade-venv/bin/python -U sqlmodel fastapi
-/tmp/mo-upgrade-venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
+/tmp/mo-upgrade-venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4
 ```
 
 - 失败若来自 FastAPI 惰性路由（`app.routes` 不再含全部 `APIRoute`），把相应测试改为从 `app.openapi()["paths"]` 取路由，**不要**改生产路由结构。
 - 全部通过后，把 `sqlmodel`、`fastapi` 及其被带动升级的传递依赖写回 `requirements.txt`（`==`）与 `constraints.txt`（用 `uv pip freeze` 重新生成，保留文件头注释并更新说明），删除 `requirements.txt` 顶部“升级这两个包前需先适配”的注释。
-- 用正式 venv 重装并跑全量回归与前端 4 项检查。
+- 用正式 venv 重装，本地跑一次快速层（`-n 4`）与改动相关的前端脚本；全量与前端四项由 CI 负责，推送后检查。
 
 ## 5. 不要改动
 
@@ -118,20 +118,21 @@ uv pip install --python /tmp/mo-upgrade-venv/bin/python -U sqlmodel fastapi
 
 ## 6. 测试
 
-本任务影响所有表的时间列，**本地要跑全量层**：`apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto`；每一步之间可先用 testmon：`apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto`。
+本任务影响所有表的时间列，属于第 2 级触发条件：每个提交结束时本地跑**一次**快速层（`apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4`）；**全量不在本地跑**，由 CI `backend-full` 负责，推送后失败就在分支修复。每一步之间可先用 testmon：`apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2`。
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_utc_datetime.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
-cd apps/web && npm run test:unit && npm run lint && npm run build
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4
+# 提交 2 只改了少量前端组件：只跑相关 Vitest 文件；四项全跑由 CI frontend 负责
+cd apps/web && npm run test:unit -- <相关测试文件>
 ```
 
 ## 7. 验收清单
 
-- [ ] 所有 ORM 读出的时间带 UTC 时区；`test_utc_datetime.py` 通过。
-- [ ] API 时间统一带 `Z`，文档已写明。
-- [ ] sqlmodel、FastAPI 升级到当时最新稳定版，锁文件更新，全量回归通过。
-- [ ] P1-06 的迁移对比测试仍无差异（`UTCDateTime` 底层仍是 `DateTime`）。
+- [x] 所有 ORM 读出的时间带 UTC 时区；`test_utc_datetime.py` 通过。
+- [x] API 时间统一带 `Z`，文档已写明。
+- [x] sqlmodel、FastAPI 升级到当时最新稳定版，锁文件更新，本地快速层与 CI `backend-full` 通过。
+- [x] P1-06 的迁移对比测试仍无差异（`UTCDateTime` 底层仍是 `DateTime`）。
 
 ## 8. 回滚
 
@@ -143,7 +144,7 @@ cd apps/web && npm run test:unit && npm run lint && npm run build
 ```text
 你在仓库 MO。任务 P1-07（分 3 次提交，每次只做一个）：时间字段统一为带时区 UTC。详细说明见 docs/maintenance/refactor-tasks/P1-07-utc-datetime-normalization.md。
 
-提交 1：新建 apps/api/mo_api/storage/types.py，按任务文件 §4 实现 UTCDateTime(TypeDecorator, impl=DateTime, cache_ok=True)：写入时无时区当 UTC、转 UTC 后去掉 tzinfo；读出时补 UTC。实现幂等的 apply_utc_datetime(metadata)。在 storage/tables.py、agent_tables.py、repo_ingest_tables.py 末尾调用它。新建 tests/unit/test_utc_datetime.py（东八区写入读回为 UTC、幂等、全部 DateTime 列已替换、无时区写入当 UTC）。跑全量离线测试，失败的测试把期望值改为带 timezone.utc；生产代码只在出现带/不带时区比较错误时修正。不要做数据迁移。
+提交 1：新建 apps/api/mo_api/storage/types.py，按任务文件 §4 实现 UTCDateTime(TypeDecorator, impl=DateTime, cache_ok=True)：写入时无时区当 UTC、转 UTC 后去掉 tzinfo；读出时补 UTC。实现幂等的 apply_utc_datetime(metadata)。在 storage/tables.py、agent_tables.py、repo_ingest_tables.py 末尾调用它。新建 tests/unit/test_utc_datetime.py（东八区写入读回为 UTC、幂等、全部 DateTime 列已替换、无时区写入当 UTC）。本地跑一次快速层（-n 4），推送后看 CI backend-full；失败的测试把期望值改为带 timezone.utc；生产代码只在出现带/不带时区比较错误时修正。不要做数据迁移。
 提交 2：确认 API 时间输出带 Z，在 docs/context/MO_Backend.md 写明；为前端 3 处 new Date 的组件各补一个 Vitest 用例。
-提交 3：先在 /tmp 独立 venv 中升级 sqlmodel 和 fastapi 跑全量测试；FastAPI 惰性路由导致的测试失败改为从 app.openapi()["paths"] 取路由。全部通过后更新 requirements.txt（==）与 constraints.txt（uv pip freeze 重新生成），删除“升级前需先适配”注释，正式 venv 重装并跑全量回归和前端检查。
+提交 3：先在 /tmp 独立 venv 中升级 sqlmodel 和 fastapi 跑快速层（-n 4）；FastAPI 惰性路由导致的测试失败改为从 app.openapi()["paths"] 取路由。全部通过后更新 requirements.txt（==）与 constraints.txt（uv pip freeze 重新生成），删除“升级前需先适配”注释，正式 venv 重装并跑一次快速层与相关前端脚本；全量与前端四项看推送后的 CI。
 ```

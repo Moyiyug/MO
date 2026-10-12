@@ -395,13 +395,13 @@ def test_prefill_server_cells():
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_method_comparison.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 ## 7. 验收
 
-- [ ] 提交 1：7 个用例通过（含可比性 4 例、模型约束、分档/键）；提交 2：预填用例通过。
-- [ ] 快速层全绿；没有任何现有文件被修改。
+- [x] 提交 1：7 个用例通过（含可比性 4 例、模型约束、分档/键）；提交 2：预填用例通过。
+- [x] 推送后 CI `backend-fast` 全绿；没有任何现有文件被修改。
 
 ## 8. 回滚
 

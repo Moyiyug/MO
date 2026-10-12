@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .enums import OutputLanguage
 from .evidence import ReportClaim
+from .method_comparison import MethodComparisonTable
 from .research_artifact import (
     ArtifactProvenance,
     ArtifactType,
@@ -64,10 +65,43 @@ class ReportConclusionStatus(str, Enum):
     INSUFFICIENT = "insufficient"
 
 
+class PublicationLevel(str, Enum):
+    READER_READY = "reader_ready"
+    READER_READY_WITH_GAPS = "reader_ready_with_gaps"
+    BLOCKED = "blocked"
+    LEGACY = "legacy"
+
+
+class GapItem(BaseModel):
+    claim_key: str
+    section_key: str
+    sentence_id: str
+    verdict: Literal["contradicted", "insufficient"]
+
+
+class GapSummary(BaseModel):
+    """Evidence-ledger counts for one snapshot (P1-17). Observation only."""
+
+    ledger_version: str = "ledger-v1"
+    claims: int = Field(default=0, ge=0)
+    supported: int = Field(default=0, ge=0)
+    contradicted: int = Field(default=0, ge=0)
+    insufficient: int = Field(default=0, ge=0)
+    critical_not_supported: int = Field(default=0, ge=0)
+    unverified_links: int = Field(default=0, ge=0)
+    ledger_level: PublicationLevel | None = None   # 账本判定档位；P1-19 enforce 后即实际发布档位
+    gaps: list[GapItem] = Field(default_factory=list, max_length=200)
+
+
 class ArtifactReference(BaseModel):
     artifact_type: ArtifactType
     artifact_id: str
     version: int = Field(ge=1)
+
+
+class CitedEvidenceRef(BaseModel):
+    ref: str
+    evidence_id: str
 
 
 class ReportSectionV3(BaseModel):
@@ -78,6 +112,10 @@ class ReportSectionV3(BaseModel):
     claims: list[ReportClaim] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    comparison_table: MethodComparisonTable | None = None
+    # 本章正文里的 [E03] 等编号是章节内编号；这里给出 编号 → 证据 id 的映射，
+    # 读者端据此只展示本章真正引用的证据。旧快照为空列表。
+    cited_evidence: list[CitedEvidenceRef] = Field(default_factory=list)
 
 
 class ReportSnapshotProvenance(BaseModel):
@@ -86,6 +124,10 @@ class ReportSnapshotProvenance(BaseModel):
     source_fingerprint: str
     generation_reason: str = "workflow"
     model_profile_id: str | None = None
+    # write_first: paid calls, token usage and cost estimate for this snapshot
+    usage_summary: dict | None = None
+    # slot flow: per-sentence source (template / model), fallback reasons, conclusion status basis
+    slot_trace: dict | None = None
 
 
 class ReportSnapshot(BaseModel):
@@ -112,6 +154,8 @@ class ReportSnapshot(BaseModel):
     output_language: OutputLanguage | None = None
     support_manifest: dict | None = None
     reader_contract_version: str | None = None
+    publication_level: PublicationLevel | None = None
+    gap_summary: GapSummary | None = None
 
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":

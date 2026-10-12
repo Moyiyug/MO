@@ -88,6 +88,15 @@ def legacy_orchestration_reader_mode(monkeypatch):
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _legacy_evidence_gate(monkeypatch, legacy_orchestration_reader_mode):
+    """这些用例验证旧门禁。"""
+    from mo_api.config import get_settings
+
+    del legacy_orchestration_reader_mode
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "legacy")
+
+
 NOW = datetime.now(timezone.utc)
 
 
@@ -2220,3 +2229,602 @@ async def test_append_snapshot_reuses_completed_winner_across_real_sessions(
 
     assert reused.id == winner.id
     assert reused_evaluation.id == winner_evaluation.id
+
+
+@pytest.mark.asyncio
+async def test_snapshot_writes_shadow_evidence_ledger(engine, caplog, monkeypatch):
+    from mo_api.config import get_settings
+    from mo_api.storage.report_ledger_repository import ReportLedgerRepository
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    # This fixture is already quality-blocked; publication_level records that gate.
+    assert snapshot.status == ReportSnapshotStatus.BLOCKED
+    assert snapshot.publication_level == "blocked"
+    assert snapshot.gap_summary is not None
+    assert snapshot.gap_summary.claims > 0
+    with Session(engine) as session:
+        claims = ReportLedgerRepository(session).list_claims(snapshot.id)
+        links = ReportLedgerRepository(session).list_links(snapshot.id)
+    assert claims, "every narrative snapshot gets ledger claims"
+    assert {row.snapshot_id for row in claims} == {snapshot.id}
+    assert all(link.stance in {"supports", "neutral", "unverified"} for link in links)
+    assert any("REPORT_EVIDENCE_LEDGER " in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_evidence_ledger_failure_never_blocks_snapshot(engine, monkeypatch, caplog):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("ledger down")
+
+    monkeypatch.setattr(ledger, "extract_claims", boom)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert snapshot.gap_summary is None
+    assert any("REPORT_EVIDENCE_LEDGER_SKIPPED" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_evidence_ledger_legacy_writes_nothing(engine, monkeypatch):
+    from mo_api.config import get_settings
+    from mo_api.storage.report_ledger_repository import ReportLedgerRepository
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "legacy")
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    with Session(engine) as session:
+        assert ReportLedgerRepository(session).list_claims(snapshot.id) == []
+
+
+@pytest.mark.asyncio
+async def test_llm_stance_judge_runs_as_cached_stage(engine, monkeypatch):
+    import mo_api.services.claim_stance as stance
+    from mo_api.config import get_settings
+    from mo_api.models.reader_report import ClaimStanceResponse
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
+    monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
+    # FakeStages drafts carry no anchors, so force one synthetic pair.
+    monkeypatch.setattr(stance, "stance_pairs", lambda *a, **k: [{
+        "pair_index": 0, "claim_key": "conclusion:000000000000", "evidence_id": "e1",
+        "support_claim_id": "c1", "claim": "claim text", "evidence": "evidence text",
+    }])
+    seen: list[dict] = []
+
+    class StanceStages(FakeStages):
+        async def judge_claim_stance(self, payload):
+            seen.append(payload)
+            return ClaimStanceResponse.model_validate(
+                {"judgments": [{"pair_index": 0, "label": "supports", "confidence": 0.9}]}
+            )
+
+    stages = StanceStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert seen == [{"pairs": [{"pair_index": 0, "claim": "claim text", "evidence": "evidence text"}]}]
+    with Session(engine) as session:
+        stage_names = {row.stage_name for row in session.exec(select(ReportGenerationStageTable)).all()}
+    assert "claim_stance_check" in stage_names
+
+
+@pytest.mark.asyncio
+async def test_llm_stance_judge_failure_never_blocks(engine, monkeypatch, caplog):
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
+    monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
+    import mo_api.services.claim_stance as stance
+
+    monkeypatch.setattr(stance, "stance_pairs", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert any("CLAIM_STANCE_SKIPPED" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_method_table_fill_runs_as_cached_stage(engine, monkeypatch):
+    import json
+
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+    seen: list[dict] = []
+
+    class TableStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            seen.append(payload)
+            return TableFillResponse()
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        first = await pipeline.generate("t1")
+        second = await pipeline.generate("t1")
+    assert first.reader_ready is True and second.reader_ready is True
+    assert len(seen) == 1
+    blob = json.dumps(seen[0], ensure_ascii=False)
+    assert "evidence_id" not in blob
+    assert "e1" not in blob and "r1" not in blob
+    with Session(engine) as session:
+        stage_names = {row.stage_name for row in session.exec(select(ReportGenerationStageTable)).all()}
+    assert "method_comparison_table_fill" in stage_names
+
+
+@pytest.mark.asyncio
+async def test_method_table_fill_failure_never_blocks(engine, monkeypatch):
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+
+    class BoomStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            raise RuntimeError("table fill down")
+
+    stages = BoomStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert snapshot.reader_ready is True
+    assert "METHOD_TABLE_FILL_SKIPPED" in {issue.code for issue in evaluation.non_blocking_issues}
+    assert "METHOD_TABLE_FILL_SKIPPED" not in {issue.code for issue in evaluation.blocking_issues}
+
+
+@pytest.mark.asyncio
+async def test_method_table_fill_off_is_not_called(engine, monkeypatch):
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "off")
+
+    class TableStages(FakeStages):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.fill_calls = 0
+
+        async def fill_method_comparison_table(self, payload):
+            self.fill_calls += 1
+            return TableFillResponse()
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+    assert snapshot.reader_ready is True
+    assert stages.fill_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_method_table_feeds_decision_path(engine, monkeypatch):
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+
+    class TableStages(FakeStages):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.decision_relationships = None
+
+        async def fill_method_comparison_table(self, payload):
+            ref = payload["evidence"][0]["ref"]
+            return TableFillResponse.model_validate({
+                "scenarios": [{
+                    "scenario": "需要可复现实现",
+                    "row_indexes": [0],
+                    "basis_columns": ["code_availability"],
+                    "rationale": "这一行有服务器确认的代码。",
+                    "evidence_refs": [ref],
+                }],
+            })
+
+        async def write_section(self, outline, packet, *, revision=None):
+            if packet.section_key == "decision_path":
+                self.decision_relationships = list(packet.support_relationships)
+            return await FakeStages.write_section(self, outline, packet, revision=revision)
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        snapshot = await _pipeline(session, stages).generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert snapshot.reader_ready is True
+    assert stages.decision_relationships is not None
+    assert any(item.controls_decision is True for item in stages.decision_relationships)
+    assert "METHOD_TABLE_SCENARIO_UNUSED" in {
+        issue.code for issue in evaluation.non_blocking_issues
+    }
+
+
+@pytest.mark.asyncio
+async def test_method_table_claims_in_ledger(engine, monkeypatch, caplog):
+    import re
+
+    import mo_api.services.claim_stance as claim_stance
+    from mo_api.config import get_settings
+    from mo_api.models.reader_report import ClaimStanceResponse
+    from mo_api.services.method_comparison_fill import TableFillResponse
+    from mo_api.services.method_comparison_ledger import table_claims
+    from mo_api.storage.report_ledger_repository import ReportLedgerRepository
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "shadow")
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+    monkeypatch.setattr(get_settings(), "report_claim_stance_judge", "llm")
+    seen_pairs: list[list[dict]] = []
+    real_pairs = claim_stance.stance_pairs
+
+    def spy(claims, links, evidence_text, **kwargs):
+        pairs = real_pairs(claims, links, evidence_text, **kwargs)
+        seen_pairs.append(pairs)
+        return pairs
+
+    monkeypatch.setattr(claim_stance, "stance_pairs", spy)
+
+    class TableStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            ref = payload["evidence"][0]["ref"]
+            return TableFillResponse.model_validate({
+                "cells": [{
+                    "row_index": 0,
+                    "column": "core_idea",
+                    "value": "检索后生成",
+                    "status": "filled",
+                    "evidence_refs": [ref],
+                }],
+                "scenarios": [{
+                    "scenario": "需要可复现实现",
+                    "row_indexes": [0],
+                    "basis_columns": ["core_idea"],
+                    "rationale": "核心思路有证据。",
+                    "evidence_refs": [ref],
+                }],
+            })
+
+        async def judge_claim_stance(self, payload):
+            return ClaimStanceResponse(judgments=[])
+
+    stages = TableStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await pipeline.generate("t1")
+        expected_claims, _links = table_claims(pipeline._comparison_table)
+    assert expected_claims
+    message = next(
+        record.getMessage()
+        for record in caplog.records
+        if "REPORT_EVIDENCE_LEDGER " in record.getMessage()
+    )
+    logged = int(re.search(r"claims=(\d+)", message).group(1))
+    with Session(engine) as session:
+        stored = ReportLedgerRepository(session).list_claims(snapshot.id)
+    stored_by_key = {row.claim_key: row for row in stored}
+    assert {claim.claim_key for claim in expected_claims} <= set(stored_by_key)
+    assert logged == len(stored)
+    for claim in expected_claims:
+        row = stored_by_key[claim.claim_key]
+        assert row.kind == claim.kind
+        assert row.section_key == "method_comparison"
+        assert row.criticality == claim.criticality
+    critical_table_keys = {
+        claim.claim_key
+        for claim in expected_claims
+        if claim.criticality == "critical" and claim.kind == "table_scenario"
+    }
+    assert critical_table_keys
+    assert seen_pairs
+    assert critical_table_keys <= {pair["claim_key"] for pair in seen_pairs[0]}
+
+
+class _AnchorValidator(_PassValidator):
+    def validate(self, **kwargs):
+        return [
+            ValidationIssue(
+                code="NARRATIVE_CLAIM_ANCHOR_INVALID",
+                message="Narrative claim anchor does not match the current claim.",
+                blocking=True,
+                section_key="conclusion",
+            )
+        ]
+
+
+def _enforce(monkeypatch) -> None:
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "enforce")
+
+
+def _gap_claims(drafts, critical_claim_ids=()):
+    """Two non-critical gaps among ten claims. Critical claims are supported."""
+    from mo_api.services.evidence_ledger import LedgerClaim, LedgerLink
+
+    claims: list[LedgerClaim] = []
+    links: list[LedgerLink] = []
+    critical = LedgerClaim(
+        claim_key="conclusion:000000000001",
+        section_key="conclusion",
+        sentence_id="000000000001",
+        block_id="lead",
+        ordinal=0,
+        text="critical supported",
+        text_hash="sha256:" + "1" * 64,
+        kind="claim",
+        criticality="critical",
+        support_claim_ids=(),
+    )
+    claims.append(critical)
+    links.append(LedgerLink(
+        claim_key=critical.claim_key,
+        evidence_id="e1",
+        support_claim_id=critical.claim_key,
+        relationship="support",
+        stance="supports",
+    ))
+    for index in range(1, 10):
+        claim = LedgerClaim(
+            claim_key=f"problem_framing:{index:012d}",
+            section_key="problem_framing",
+            sentence_id=f"{index:012d}",
+            block_id="lead",
+            ordinal=index,
+            text=f"gap {index}",
+            text_hash="sha256:" + f"{index % 10}" * 64,
+            kind="claim",
+            criticality="non_critical",
+            support_claim_ids=(),
+        )
+        claims.append(claim)
+        if index > 2:
+            links.append(LedgerLink(
+                claim_key=claim.claim_key,
+                evidence_id="e1",
+                support_claim_id=claim.claim_key,
+                relationship="support",
+                stance="supports",
+            ))
+    return claims, links
+
+
+@pytest.mark.asyncio
+async def test_shadow_gate_still_blocks_location_codes(engine):
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages, validator=_AnchorValidator())
+        with pytest.raises(ReaderReportPipelineError, match="Reader-ready deterministic validation is blocked"):
+            await pipeline.generate("t1")
+
+
+@pytest.mark.asyncio
+async def test_enforce_publishes_when_ledger_supports_location_codes(engine, monkeypatch, caplog):
+    import mo_api.services.evidence_ledger as ledger
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(ledger, "claim_verdict", lambda _links: "supported")
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages, validator=_AnchorValidator())
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await pipeline.generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert any(
+        "REPORT_EVIDENCE_GATE " in record.getMessage() and "publish=True" in record.getMessage() and "level=reader_ready" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" not in set(evaluation.blocking_issue_codes)
+    assert "NARRATIVE_CLAIM_ANCHOR_INVALID" in {issue.code for issue in evaluation.non_blocking_issues}
+    # This seed's quality gate still blocks on artifact rules outside the ledger.
+    # The publication override applies only when the evaluation is not blocked.
+    assert {"REPRODUCTION_RUN_LOG_REQUIRED", "DECISION_FIELD_REQUIRED"} <= set(evaluation.blocking_issue_codes)
+    assert snapshot.status == ReportSnapshotStatus.BLOCKED
+    assert snapshot.publication_level == "blocked"
+    assert snapshot.gap_summary is not None
+    assert snapshot.gap_summary.ledger_level == "reader_ready"
+
+
+@pytest.mark.asyncio
+async def test_enforce_blocks_critical_claim_that_is_insufficient(engine, monkeypatch):
+    _enforce(monkeypatch)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in caught.value.failure.issue_codes
+
+
+@pytest.mark.asyncio
+async def test_enforce_blocks_critical_table_claim_that_is_insufficient(engine, monkeypatch):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+    from mo_api.services.method_comparison_fill import TableFillResponse
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(get_settings(), "report_method_comparison_table", "on")
+    monkeypatch.setattr(ledger, "extract_claims", lambda *args, **kwargs: ([], []))
+
+    class TableStages(FakeStages):
+        async def fill_method_comparison_table(self, payload):
+            return TableFillResponse.model_validate({
+                "cells": [{
+                    "row_index": 0,
+                    "column": "metric_accuracy",
+                    "value": "",
+                    "status": "gap",
+                }],
+            })
+
+    stages = TableStages(engine=engine)
+    seen: list[list] = []
+    import mo_api.services.evidence_gate as gate
+
+    real = gate.decide_publication
+
+    def spy(blocking_codes, claims, verdicts, **kwargs):
+        seen.append(list(claims))
+        return real(blocking_codes, claims, verdicts, **kwargs)
+
+    monkeypatch.setattr(gate, "decide_publication", spy)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in caught.value.failure.issue_codes
+    assert seen
+    assert any(
+        claim.kind == "table_cell" and claim.criticality == "critical" and claim.section_key == "method_comparison"
+        for claim in seen[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_enforce_still_blocks_integrity_codes(engine, monkeypatch):
+    _enforce(monkeypatch)
+
+    class IntegrityValidator(_PassValidator):
+        def validate(self, **kwargs):
+            return [
+                ValidationIssue(
+                    code="EVIDENCE_TASK_MISMATCH",
+                    message="Referenced evidence belongs to another task.",
+                    blocking=True,
+                )
+            ]
+
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages, validator=IntegrityValidator())
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_TASK_MISMATCH" in caught.value.failure.issue_codes
+
+
+@pytest.mark.asyncio
+async def test_enforce_publishes_noncritical_gaps_under_template_cap(engine, monkeypatch, caplog):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(ledger, "extract_claims", _gap_claims)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, template="research_landscape")
+        pipeline = _pipeline(session, stages)
+        with caplog.at_level("INFO", logger="mo_api.services.reader_report_pipeline"):
+            snapshot = await pipeline.generate("t1")
+        evaluation = ReportQualityEvaluationRepository(session).get_for_snapshot(snapshot.id)
+    assert any("level=reader_ready_with_gaps" in record.getMessage() for record in caplog.records)
+    monkeypatch.setattr(get_settings(), "report_gap_publication_enabled", False)
+    with Session(engine) as session:
+        _seed_approved_context(session, task_id="t2", template="research_landscape")
+        pipeline = _pipeline(session, stages, task_id="t2", operation_key="t2:reader-ready:test")
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t2")
+    assert "EVIDENCE_LEDGER_GAPS_NOT_ALLOWED" in caught.value.failure.issue_codes
+    assert {"REPRODUCTION_RUN_LOG_REQUIRED", "DECISION_FIELD_REQUIRED"} <= set(evaluation.blocking_issue_codes)
+    assert snapshot.publication_level == "blocked"
+    assert snapshot.gap_summary is not None
+    assert snapshot.gap_summary.ledger_level == "reader_ready_with_gaps"
+
+
+@pytest.mark.asyncio
+async def test_enforce_blocks_when_gap_ratio_exceeds_template_cap(engine, monkeypatch):
+    import mo_api.services.evidence_ledger as ledger
+    from mo_api.config import get_settings
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(get_settings(), "report_gap_ratio_by_template", {"research_landscape": 0.0})
+    monkeypatch.setattr(ledger, "extract_claims", _gap_claims)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, template="research_landscape")
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert "EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED" in caught.value.failure.issue_codes
+
+
+@pytest.mark.asyncio
+async def test_enforce_records_gap_items_when_quality_evaluation_is_open(engine, monkeypatch):
+    """The shared seed stays quality-blocked. This test opens only its own evaluation
+    so the publication override can store gap items. Production rules are unchanged."""
+    import mo_api.services.evidence_ledger as ledger
+
+    _enforce(monkeypatch)
+    monkeypatch.setattr(ledger, "extract_claims", _gap_claims)
+    stages = FakeStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session, template="research_landscape")
+        pipeline = _pipeline(session, stages)
+        original = pipeline.quality_gate.evaluate
+
+        def evaluate(*args, **kwargs):
+            evaluation = original(*args, **kwargs)
+            return evaluation.model_copy(update={"blocking_issues": []})
+
+        monkeypatch.setattr(pipeline.quality_gate, "evaluate", evaluate)
+        snapshot = await pipeline.generate("t1")
+    assert snapshot.status != ReportSnapshotStatus.BLOCKED
+    assert snapshot.publication_level == "reader_ready_with_gaps"
+    assert snapshot.gap_summary is not None
+    assert len(snapshot.gap_summary.gaps) == 2
+    assert {item.section_key for item in snapshot.gap_summary.gaps} == {"problem_framing"}
+    assert {item.verdict for item in snapshot.gap_summary.gaps} == {"insufficient"}
+
+
+@pytest.mark.asyncio
+async def test_enforce_critical_rewrite_runs_once_and_unsupported_rewrite_still_blocks(engine, monkeypatch):
+    from mo_api.services.critical_claim_rewrite import CriticalRewriteResponse
+
+    _enforce(monkeypatch)
+
+    class RewriteStages(FakeStages):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.rewrite_payloads = []
+
+        async def rewrite_critical_claims(self, payload):
+            self.rewrite_payloads.append(payload)
+            return CriticalRewriteResponse.model_validate({"items": [
+                {"index": item["index"], "action": "not_reported", "text": "现有资料未报告该结论"}
+                for item in payload["items"]
+            ]})
+
+    stages = RewriteStages(engine=engine)
+    with Session(engine) as session:
+        _seed_approved_context(session)
+        pipeline = _pipeline(session, stages)
+        with pytest.raises(ReaderReportPipelineError, match="evidence ledger gate is blocked") as caught:
+            await pipeline.generate("t1")
+    assert len(stages.rewrite_payloads) == 1  # bounded: exactly one round
+    assert stages.rewrite_payloads[0]["items"]
+    assert all("sentence" in item and "evidence" in item for item in stages.rewrite_payloads[0]["items"])
+    # without a supporting stance judgment the critical rule still blocks
+    assert "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in caught.value.failure.issue_codes

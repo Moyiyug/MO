@@ -29,7 +29,9 @@ CARD_RECIPE_ID = "repo.card_infer"
 CARD_PROMPT_VERSION = "repo.card_infer.v1"
 _PROMPT_PREFIX = (
     "Analyze this repository digest and respond with JSON only:\n"
-    '{"project_type": "...", "entrypoints": ["..."], "risks": ["..."]}\n\n'
+    '{"project_type": "...", "entrypoints": ["..."], "risks": ["..."]}\n'
+    "project_type 和 risks 用简体中文书写（每条风险不超过 40 个汉字），"
+    "库名、文件名、命令保留原文；entrypoints 保留原始路径。\n\n"
 )
 
 _EXT_LANG: dict[str, str] = {

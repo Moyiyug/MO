@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useMetaDefaults } from '@/api/meta'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
 import { DEFAULT_PERMISSIONS } from '@/types/task'
 
@@ -17,6 +18,10 @@ vi.mock('@/api/tasks', async (importOriginal) => {
     useGeneratePlan: vi.fn(),
   }
 })
+
+vi.mock('@/api/meta', () => ({
+  useMetaDefaults: vi.fn(() => ({ data: undefined })),
+}))
 
 const create = vi.fn()
 const generatePlan = vi.fn()
@@ -45,6 +50,7 @@ describe('TaskCreateView', () => {
     generatePlan.mockReset()
     vi.mocked(useCreateTask).mockReturnValue({ mutateAsync: create, isPending: false } as never)
     vi.mocked(useGeneratePlan).mockReturnValue({ mutateAsync: generatePlan, isPending: false } as never)
+    vi.mocked(useMetaDefaults).mockReturnValue({ data: undefined } as never)
   })
 
   it('keeps advanced conservative permissions collapsed by default', () => {
@@ -73,5 +79,20 @@ describe('TaskCreateView', () => {
     )
     expect(generatePlan).toHaveBeenCalledWith('task/new')
     expect(screen.getByTestId('location')).toHaveTextContent('/tasks/task%2Fnew/plan')
+  })
+
+  it('starts from server permission defaults and lets the user clear web search', async () => {
+    vi.mocked(useMetaDefaults).mockReturnValue({
+      data: {
+        permissions: { ...DEFAULT_PERMISSIONS, allow_web_search: true },
+      },
+    } as never)
+    renderView()
+
+    await userEvent.click(screen.getByRole('button', { name: '高级设置' }))
+    const webSearch = screen.getByRole('checkbox', { name: '允许联网调研' })
+    expect(webSearch).toBeChecked()
+    await userEvent.click(webSearch)
+    expect(webSearch).not.toBeChecked()
   })
 })

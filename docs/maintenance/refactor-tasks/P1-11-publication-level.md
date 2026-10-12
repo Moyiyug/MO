@@ -229,10 +229,10 @@ export interface GapSummary {
 5. 前端：`ReportArticle.test.tsx` 加 `reader_ready_with_gaps` 渲染用例。
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 # 前端（apps/web；Windows 用 npm.cmd）
 cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && npm run build
 ```
@@ -241,11 +241,11 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 
 ## 7. 验收清单
 
-- [ ] 迁移可升可降，回填结果确定。
-- [ ] 所有现有测试结果不变；没有任何快照因本任务改变 `status`。
-- [ ] 新叙事快照有 `publication_level`、`gap_summary`，账本行仍写入。
-- [ ] 账本失败不影响快照创建。
-- [ ] 带缺口发布没有实现（P1-19，需签字）。
+- [x] 迁移可升可降，回填结果确定。
+- [x] 所有现有测试结果不变；没有任何快照因本任务改变 `status`。
+- [x] 新叙事快照有 `publication_level`、`gap_summary`，账本行仍写入。
+- [x] 账本失败不影响快照创建。
+- [x] 带缺口发布没有实现（P1-19，需签字）。
 
 ## 8. 回滚
 
@@ -263,6 +263,6 @@ cd apps/web && npm run test:contracts && npm run test:unit && npm run lint && np
 第 4 步：前端类型加字段，ReportArticle 支持 reader_ready_with_gaps 提示，不改 reader_ready 现有判断。提交。
 
 约束：不实现带缺口发布；不改门禁；迁移只在临时库或副本上演练；不跑 live_model。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto；第 4 步再跑前端四条命令。
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2；第 4 步再跑前端四条命令。
 ```

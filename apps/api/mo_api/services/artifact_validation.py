@@ -20,6 +20,9 @@ from ..models.research_artifact import (
 )
 
 
+_EXTERNAL_SOURCE_TYPES = frozenset({SourceType.PAPER, SourceType.WEB})
+
+
 class ValidationIssue(BaseModel):
     code: str
     message: str
@@ -211,14 +214,23 @@ class ClaimEvidenceValidator:
                         for item in linked
                     )
                 ):
-                    issues.append(
-                        ValidationIssue(
-                            code="REPRODUCTION_RUN_LOG_REQUIRED",
-                            message="A reproduction fact requires run-log evidence",
-                            artifact_type=artifact_type,
-                            claim_id=claim.id,
-                        )
+                    present = [item for item in linked if item is not None]
+                    third_party = bool(present) and all(
+                        item.source_type in _EXTERNAL_SOURCE_TYPES for item in present
                     )
+                    if third_party:
+                        # 论文/网页自己报告的复现结果（如图注 "Reproduced"）是文献引用，
+                        # 不是 MO 的复现事实。
+                        pass
+                    else:
+                        issues.append(
+                            ValidationIssue(
+                                code="REPRODUCTION_RUN_LOG_REQUIRED",
+                                message="A reproduction fact requires run-log evidence",
+                                artifact_type=artifact_type,
+                                claim_id=claim.id,
+                            )
+                        )
             for evidence_id in dict.fromkeys(referenced_ids):
                 item = evidence_by_id.get(evidence_id)
                 if item is None:

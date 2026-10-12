@@ -394,16 +394,16 @@ def table_support_relationships(table: MethodComparisonTable) -> tuple[list[dict
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_method_comparison.py apps/api/mo_api/tests/unit/test_model_recipes.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 ## 7. 验收
 
-- [ ] 提交 1：纯函数用例通过。
-- [ ] 提交 2：`off` 下无新增调用；`on` 下阶段走缓存；失败不阻断。
-- [ ] 提交 3：两章写作包含表摘要；决策路径收到场景建议。
-- [ ] 提交 4：`MO_Process.md` 有授权真实验证记录后才改默认。
+- [x] 提交 1：纯函数用例通过。
+- [x] 提交 2：`off` 下无新增调用；`on` 下阶段走缓存；失败不阻断。
+- [x] 提交 3：两章写作包含表摘要；决策路径收到场景建议。
+- [x] 提交 4：`MO_Process.md` 有授权真实验证记录后才改默认。（2026-10-11 负责人授权，真实 DeepSeek 端到端验证后完成，见 MO_Process.md）
 
 ## 8. 回滚
 

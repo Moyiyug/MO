@@ -657,13 +657,13 @@ REPORT_EVIDENCE_GATE_MODE=shadow
 ## 6. 测试
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_evidence_ledger.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_report_final_support.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_report_final_support.py
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 参考：在假流水线（`FakeStages`）上影子日志为 `claims=32 ... insufficient=32 critical_not_supported=8 level=blocked`——假草稿没有句子标注和锚点，所以全部按论断处理且无链接，这是预期的保守结果，不代表真实报告。
@@ -672,11 +672,11 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 ## 7. 验收清单
 
-- [ ] 新测试通过；原有报告流水线测试结果不变。
-- [ ] 每份叙事快照有账本行；`REPORT_EVIDENCE_LEDGER` 日志一行、无原文。
-- [ ] 账本失败不影响快照；`off` 时不写任何行。
-- [ ] 没有任何模型调用新增（`git diff` 中无 `complete_recipe`、无新提示词）。
-- [ ] `MO_Process.md` 记录；注明 D2/D3/D4 默认值待负责人确认。
+- [x] 新测试通过；原有报告流水线测试结果不变。
+- [x] 每份叙事快照有账本行；`REPORT_EVIDENCE_LEDGER` 日志一行、无原文。
+- [x] 账本失败不影响快照；`off` 时不写任何行。
+- [x] 没有任何模型调用新增（`git diff` 中无 `complete_recipe`、无新提示词）。
+- [x] `MO_Process.md` 记录；注明 D2/D3/D4 默认值待负责人确认。
 
 ## 8. 回滚
 
@@ -691,6 +691,6 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 第 2 步：config.py 加 report_evidence_gate_mode: Literal["legacy","shadow"] = "shadow"；reader_report_pipeline.py 如无 logger 则加；在 _append_snapshot 之前加 _record_evidence_ledger 方法；在 _append_snapshot 中 create_next(...) 之后、ReportQualityEvaluationRepository(...).add(evaluation) 之前调用它。test_reader_report_pipeline.py 末尾加 3 个测试。同步 .env.example、README.md、docs/context/MO_Backend.md。提交。
 
 约束：不改最终门禁、质量门禁、快照内容、提示词、grounding 判定；日志不含原文；不改 CRITICAL_SECTIONS 与阈值；不跑 live_model 测试。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```

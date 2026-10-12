@@ -34,6 +34,55 @@ describe('ReportArticle', () => {
     expect(screen.getByText('推断')).toBeInTheDocument()
   })
 
+  it('lists gap counts before the compatibility notice when publication has gaps', () => {
+    const snapshot = report('conditional')
+    snapshot.reader_ready = false
+    snapshot.publication_level = 'reader_ready_with_gaps'
+    snapshot.gap_summary = {
+      ledger_version: 'ledger-v1',
+      claims: 4,
+      supported: 1,
+      contradicted: 2,
+      insufficient: 1,
+      critical_not_supported: 0,
+      unverified_links: 0,
+      ledger_level: 'reader_ready_with_gaps',
+    }
+    const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    const gaps = container.querySelector('.mo-report-gaps')
+    const compatibility = container.querySelector('.mo-report-compatibility')
+    expect(gaps).toBeInTheDocument()
+    expect(compatibility).toBeInTheDocument()
+    expect(gaps?.compareDocumentPosition(compatibility as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByText('相互冲突的论断：2')).toBeInTheDocument()
+    expect(screen.getByText('证据不足的论断：1')).toBeInTheDocument()
+    expect(screen.getByText('这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。')).toBeInTheDocument()
+  })
+
+  it('lists ledger gaps by section and links to the existing section review', () => {
+    const snapshot = report('conditional')
+    snapshot.publication_level = 'reader_ready_with_gaps'
+    snapshot.gap_summary = {
+      ledger_version: 'ledger-v1',
+      claims: 4,
+      supported: 1,
+      contradicted: 1,
+      insufficient: 1,
+      critical_not_supported: 0,
+      unverified_links: 0,
+      ledger_level: 'reader_ready_with_gaps',
+      gaps: [
+        { claim_key: 'problem_framing:1', section_key: 'problem_framing', sentence_id: '1', verdict: 'insufficient' },
+        { claim_key: 'problem_framing:2', section_key: 'problem_framing', sentence_id: '2', verdict: 'contradicted' },
+      ],
+    }
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    expect(screen.getByText('章节 2：相互冲突 1，证据不足 1')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '补研究' })).toHaveAttribute('href', '/tasks/task-1/report/problem_framing')
+  })
+
   it('renders canonical narrative safely and uses reader-friendly exact evidence links', () => {
     const snapshot = report('insufficient')
     const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{
@@ -52,6 +101,24 @@ describe('ReportArticle', () => {
     expect(styles).toContain('.mo-report-article {')
     expect(styles).toContain('max-width: 46rem;')
     expect(styles).toContain('overflow-wrap: anywhere;')
+  })
+
+  it('renders a comparison table inside a horizontal scroll container', () => {
+    const snapshot = report('conditional')
+    snapshot.sections[3].markdown = [
+      '导语',
+      '',
+      '| 方法 | 核心思路 |',
+      '| --- | --- |',
+      '| 方法A | 检索后生成 ⚠ 不可直接比较 |',
+    ].join('\n')
+    const { container } = render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+
+    const table = container.querySelector('table')
+    expect(table).toBeInTheDocument()
+    expect(table?.parentElement).toHaveClass('overflow-x-auto')
+    expect(table?.querySelector('td')).toHaveClass('min-w-[8rem]', 'align-top')
+    expect(screen.getByText(/⚠ 不可直接比较/)).toBeInTheDocument()
   })
 
   it.each([

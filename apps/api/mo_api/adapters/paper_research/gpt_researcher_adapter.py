@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import sys
@@ -13,12 +14,19 @@ from ...adapters.model_gateway.gateway import ModelGateway, get_model_gateway
 from ...models.model import ModelProfile, ModelRole
 from .base import PaperResearchError, WebResearchAdapter, WebResearchResult, WebSource
 
+logger = logging.getLogger(__name__)
+
 
 def _sanitize_error(message: str) -> str:
     text = message or "web research failed"
     text = re.sub(r"ghp_[A-Za-z0-9]+", "[REDACTED]", text)
     text = re.sub(r"(?i)(token|api[_-]?key)\s*[:=]\s*\S+", r"\1=[REDACTED]", text)
     return text[:500]
+
+
+def _redact(text: str) -> str:
+    text = re.sub(r"ghp_[A-Za-z0-9]+", "[REDACTED]", text)
+    return re.sub(r"(?i)(token|api[_-]?key)\s*[:=]\s*\S+", r"\1=[REDACTED]", text)
 
 
 class _EncodingSafeStream:
@@ -329,8 +337,51 @@ def _context_present(researcher: object) -> bool:
     return bool(context)
 
 
-def _web_sources(urls: list[str]) -> list[WebSource]:
-    return [WebSource(url=url, summary=f"Web source: {url}") for url in urls]
+_EXCERPT_CHARS = 1500
+
+
+def _source_excerpts(researcher: object | None) -> dict[str, str]:
+    """Scraped page text keyed by URL, trimmed to a citation-sized excerpt."""
+    getter = getattr(researcher, "get_research_sources", None) if researcher is not None else None
+    if not callable(getter):
+        return {}
+    try:
+        items = list(getter() or [])
+    except Exception:
+        return {}
+    excerpts: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict) or not item.get("url"):
+            continue
+        text = item.get("raw_content") or item.get("content") or item.get("body") or ""
+        if not isinstance(text, str) or not text.strip():
+            continue
+        excerpts.setdefault(str(item["url"]).strip(), _excerpt(text))
+    return excerpts
+
+
+def _excerpt(text: str) -> str:
+    """Keep paragraphs with numbers first (measured facts), then the opening, in page order."""
+    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n|\n", text)]
+    paragraphs = [part for part in paragraphs if len(part) >= 30]
+    ranked = sorted(range(len(paragraphs)), key=lambda i: (not re.search(r"\d", paragraphs[i]), i))
+    chosen: list[int] = []
+    used = 0
+    for index in ranked:
+        size = len(paragraphs[index]) + 1
+        if used + size > _EXCERPT_CHARS:
+            continue
+        chosen.append(index)
+        used += size
+    return "\n".join(paragraphs[i] for i in sorted(chosen))[:_EXCERPT_CHARS]
+
+
+def _web_sources(urls: list[str], researcher: object | None = None) -> list[WebSource]:
+    excerpts = _source_excerpts(researcher)
+    return [
+        WebSource(url=url, summary=_redact(excerpts[url]) if excerpts.get(url) else f"Web source: {url}")
+        for url in urls
+    ]
 
 
 def _encoding_notes(encoding_failed: bool) -> tuple[list[str], list[str]]:
@@ -396,6 +447,63 @@ def _failed_gap_result(*, encoding_failed: bool) -> WebResearchResult:
     )
 
 
+async def _conduct_research(query: str, report_type: str) -> WebResearchResult:
+    """Run gpt-researcher with the current process environment. Never edits os.environ."""
+    from gpt_researcher import GPTResearcher
+
+    dashscope_api_key = _remember_dashscope_api_key()
+    previous_stdout = sys.stdout
+    safe_stdout = _EncodingSafeStream(previous_stdout)
+    sys.stdout = safe_stdout
+    researcher = None
+    observer: _EmbeddingCallObserver | None = None
+    try:
+        try:
+            researcher = GPTResearcher(query=query, report_type=report_type)
+            observer = _attach_embedding_observer(researcher)
+            await researcher.conduct_research()
+            urls = _source_urls(researcher)
+            if observer is not None and observer.failed:
+                return _embedding_failure_result(
+                    urls, encoding_failed=safe_stdout.failed
+                )
+            if not urls or not _context_present(researcher):
+                if urls and not _context_present(researcher):
+                    return _unverified_context_result(
+                        urls, encoding_failed=safe_stdout.failed
+                    )
+                return _failed_gap_result(encoding_failed=safe_stdout.failed)
+            report = await researcher.write_report()
+            if safe_stdout.failed:
+                safe_stdout.write("research log encoding failed; response kept\n")
+        except PaperResearchError:
+            raise
+        except Exception as exc:
+            urls = _source_urls(researcher)
+            if observer is not None and observer.failed:
+                return _embedding_failure_result(
+                    urls, encoding_failed=safe_stdout.failed
+                )
+            raise PaperResearchError(_sanitize_error(str(exc))) from exc
+        finally:
+            sys.stdout = previous_stdout
+    finally:
+        _restore_dashscope_api_key(dashscope_api_key)
+    codes = ["LOG_ENCODING_FAILED"] if safe_stdout.failed else []
+    return WebResearchResult(
+        report=_sanitize_error(str(report)[:8000]),
+        sources=_web_sources(urls, researcher),
+        fetched_pages=len(urls),
+        status="complete",
+        diagnostic_codes=codes,
+        diagnostics=(
+            ["Research log encoding failed; the returned research was kept."]
+            if safe_stdout.failed
+            else []
+        ),
+    )
+
+
 class GPTResearcherAdapter(WebResearchAdapter):
     def __init__(self, model_gateway: ModelGateway | None = None) -> None:
         self._gateway = model_gateway
@@ -427,12 +535,31 @@ class GPTResearcherAdapter(WebResearchAdapter):
         report_type: str = "research_report",
     ) -> WebResearchResult:
         try:
-            from gpt_researcher import GPTResearcher
+            import gpt_researcher  # noqa: F401
         except ImportError as exc:
             raise PaperResearchError(
                 "gpt-researcher is not installed; add gpt-researcher to requirements"
             ) from exc
+        from ...config import get_settings
 
+        updates = self._env_updates()
+        if bool(getattr(get_settings(), "web_research_isolated_worker", False)):
+            from .research_worker_client import ResearchWorkerClient
+
+            client = ResearchWorkerClient(
+                timeout_seconds=float(
+                    getattr(get_settings(), "web_research_worker_timeout_seconds", 900)
+                )
+            )
+            return await client.run(query, report_type, updates)
+        async with _env_swap_lock():
+            previous_env = _swap_env(updates)
+            try:
+                return await _conduct_research(query, report_type)
+            finally:
+                _restore_env(previous_env)
+
+    def _env_updates(self) -> dict[str, str]:
         # Role slots override the package defaults. The embedding provider has
         # to be one this install can construct; otherwise do not call.
         fast_llm, thinking_llm = self._role_llm_env()
@@ -440,70 +567,18 @@ class GPTResearcherAdapter(WebResearchAdapter):
         embedding_updates = _embedding_env_updates(self._embedding_profile(), supported)
         from ...config import get_settings
 
+        settings = get_settings()
         extra_env: dict[str, str] = {}
-        if getattr(get_settings(), "web_research_allow_private_urls", False):
+        retriever = getattr(settings, "web_search_retriever", "")
+        if retriever:
+            extra_env["RETRIEVER"] = retriever
+        if getattr(settings, "web_research_allow_private_urls", False):
             extra_env["ALLOW_PRIVATE_URLS"] = "true"
-        async with _env_swap_lock():
-            previous_env = _swap_env(
-                {
-                    "FAST_LLM": fast_llm,
-                    "SMART_LLM": thinking_llm,
-                    "STRATEGIC_LLM": thinking_llm,
-                    **embedding_updates,
-                    **extra_env,
-                }
-            )
-            dashscope_api_key = _remember_dashscope_api_key()
-
-            previous_stdout = sys.stdout
-            safe_stdout = _EncodingSafeStream(previous_stdout)
-            sys.stdout = safe_stdout
-            researcher = None
-            observer: _EmbeddingCallObserver | None = None
-            try:
-                try:
-                    researcher = GPTResearcher(query=query, report_type=report_type)
-                    observer = _attach_embedding_observer(researcher)
-                    await researcher.conduct_research()
-                    urls = _source_urls(researcher)
-                    if observer is not None and observer.failed:
-                        return _embedding_failure_result(
-                            urls, encoding_failed=safe_stdout.failed
-                        )
-                    if not urls or not _context_present(researcher):
-                        if urls and not _context_present(researcher):
-                            return _unverified_context_result(
-                                urls, encoding_failed=safe_stdout.failed
-                            )
-                        return _failed_gap_result(encoding_failed=safe_stdout.failed)
-                    report = await researcher.write_report()
-                    if safe_stdout.failed:
-                        safe_stdout.write("research log encoding failed; response kept\n")
-                except PaperResearchError:
-                    raise
-                except Exception as exc:
-                    urls = _source_urls(researcher)
-                    if observer is not None and observer.failed:
-                        return _embedding_failure_result(
-                            urls, encoding_failed=safe_stdout.failed
-                        )
-                    raise PaperResearchError(_sanitize_error(str(exc))) from exc
-                finally:
-                    sys.stdout = previous_stdout
-            finally:
-                _restore_dashscope_api_key(dashscope_api_key)
-                _restore_env(previous_env)
-
-        codes = ["LOG_ENCODING_FAILED"] if safe_stdout.failed else []
-        return WebResearchResult(
-            report=_sanitize_error(str(report)[:8000]),
-            sources=_web_sources(urls),
-            fetched_pages=len(urls),
-            status="complete",
-            diagnostic_codes=codes,
-            diagnostics=(
-                ["Research log encoding failed; the returned research was kept."]
-                if safe_stdout.failed
-                else []
-            ),
-        )
+        logger.info("web research retriever: %s", retriever or "upstream-default")
+        return {
+            "FAST_LLM": fast_llm,
+            "SMART_LLM": thinking_llm,
+            "STRATEGIC_LLM": thinking_llm,
+            **embedding_updates,
+            **extra_env,
+        }

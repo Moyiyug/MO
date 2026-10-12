@@ -38,6 +38,7 @@ from .report_operation_close import (
     reconcile_report_operation_projections,
 )
 from .report_recovery_service import RecoveryWindowHalt
+from .report_publication import publication_level_for
 from .report_v3_renderer import ReportNarrativeRenderer
 from .research_quality import ReportQualityGate
 from ..workflows.execute_context import get_context
@@ -113,14 +114,19 @@ class ResearchReportOrchestrationService:
             snapshot=snapshot,
             output_language=context.task.output_language.value,
         )
+        publication_status = (
+            ReportSnapshotStatus.BLOCKED
+            if evaluation.is_blocked
+            else ReportSnapshotStatus.DRAFT
+        )
         snapshot = snapshot.model_copy(
             update={
-                "status": (
-                    ReportSnapshotStatus.BLOCKED
-                    if evaluation.is_blocked
-                    else ReportSnapshotStatus.DRAFT
-                ),
+                "status": publication_status,
                 "quality_evaluation_id": evaluation.id,
+                "publication_level": publication_level_for(
+                    status=publication_status,
+                    reader_ready=snapshot.reader_ready,
+                ),
             }
         )
         snapshot = ReportSnapshotRepository(self.session).create_next(snapshot)

@@ -499,13 +499,13 @@ REPORT_CLAIM_STANCE_MAX_PAIRS=64
 ## 6. 测试
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_claim_stance.py apps/api/mo_api/tests/unit/test_model_recipes.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_reader_report_llm.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_pipeline.py apps/api/mo_api/tests/unit/test_reader_report_llm.py
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 真实验证（**需负责人另行授权，任务内不执行**）：在副本数据库上设 `REPORT_CLAIM_STANCE_JUDGE=llm` 跑一次已授权的报告生成，记录该阶段 token 用量、耗时、各立场计数，写入 `MO_Process.md`。
@@ -514,12 +514,12 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 ## 7. 验收清单
 
-- [ ] 提交 1–3：默认 `grounding` 下没有新增模型调用（离线测试中 `judge_claim_stance` 未被调用）。
-- [ ] 提交 4：`MO_Process.md` 有授权真实验证记录后才切默认 `llm`；判官失败时回退到 grounding 结论。
-- [ ] `llm` 模式下判官作为 `claim_stance_check` 阶段落库；模型输入无 id。
-- [ ] 判官失败不影响快照，有 `CLAIM_STANCE_SKIPPED` 日志。
-- [ ] 坏条目被丢弃并保持原立场。
-- [ ] `MO_Process.md` 记录；注明 D1/D4/D8 待确认，真实调用未执行。
+- [x] 提交 1–3：默认 `grounding` 下没有新增模型调用（离线测试中 `judge_claim_stance` 未被调用）。
+- [x] 提交 4：`MO_Process.md` 有授权真实验证记录后才切默认 `llm`；判官失败时回退到 grounding 结论。（2026-10-11 负责人授权，真实 DeepSeek 端到端验证后完成，见 MO_Process.md）
+- [x] `llm` 模式下判官作为 `claim_stance_check` 阶段落库；模型输入无 id。
+- [x] 判官失败不影响快照，有 `CLAIM_STANCE_SKIPPED` 日志。
+- [x] 坏条目被丢弃并保持原立场。
+- [x] `MO_Process.md` 记录；注明 D1/D4/D8 待确认，真实调用未执行。
 
 ## 8. 回滚
 
@@ -536,6 +536,6 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 
 第 4 步：只有用户明确告诉你“授权真实验证已完成并写入 MO_Process.md”时才做：把 report_claim_stance_judge 默认改为 llm，同步 .env.example，加默认值与回退测试。否则停止。
 约束：第 1–3 步默认值必须是 grounding；模型输入不得含任何 id；不改 grounding 提示词、门禁、model_profiles.json；不跑 live_model，不做任何真实模型调用。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```

@@ -206,6 +206,97 @@ def _numeric_context(
 class SectionEvidencePacketBuilder:
     """Build a provenance-preserving packet without prompts or side effects."""
 
+    @staticmethod
+    def _add_numeric_comparison_evidence(scope, evidence_by_id, selected_ids, limit: int = 8) -> None:
+        """Give the method-comparison chapter (and its table filler) measured numbers.
+
+        Adds up to ``limit`` external evidence items (web, paper, repo files) whose text names a
+        compared method from ``scope`` and contains a numeric mention. Items stay evidence only:
+        they create no support claim, so the writer and the ledger still need explicit anchors.
+        """
+        names = {
+            str(entry).rstrip("/").split("/")[-1].lower()
+            for entry in scope
+            if len(str(entry).rstrip("/").split("/")[-1]) >= 3
+        }
+        if not names:
+            return
+        added = 0
+        per_name: dict[str, int] = {}
+        for item in sorted(evidence_by_id.values(), key=_evidence_sort_key):
+            if added >= limit:
+                break
+            if item.id in selected_ids or item.source_type.value == "model_inference":
+                continue
+            text = f"{item.quote_or_summary} {item.source_uri}".lower()
+            hit = next((name for name in sorted(names) if name in text), None)
+            if hit is None or not iter_numeric_mentions(item.quote_or_summary):
+                continue
+            if per_name.get(hit, 0) >= max(2, limit // max(len(names), 1)):
+                continue  # keep both methods represented
+            per_name[hit] = per_name.get(hit, 0) + 1
+            selected_ids.add(item.id)
+            added += 1
+
+    def _add_supplemental_support(
+        self, *, chapter_plan, claims, evidence_by_id, selected_ids, support,
+    ) -> None:
+        """Thicken a chapter with optional evidence-backed claims from its allowed artifacts.
+
+        The outline usually names one required claim per chapter. Up to
+        REPORT_PACKET_MAX_CLAIMS claims (required first) and REPORT_PACKET_MAX_EVIDENCE_PER_CLAIM
+        evidence items each are offered to the writer. Supplemental claims are not added to
+        required_claim_ids, so the writer may leave them out. Claims backed by external
+        sources (web, paper, repo files) rank before model-inference-only claims.
+        """
+        from ..config import get_settings
+
+        settings = get_settings()
+        max_claims = settings.report_packet_max_claims
+        per_claim = settings.report_packet_max_evidence_per_claim
+        chosen = {item.claim_id for item in support}
+        if not chapter_plan.required_claim_ids:
+            return  # the outline chose the explicit evidence-gap path for this chapter
+        if len(support) >= max_claims:
+            return
+        ranked = []
+        for order, claim in enumerate(claims):
+            if claim.id in chosen or claim.id in chapter_plan.required_claim_ids:
+                continue
+            if claim.label is ClaimLabel.PENDING:
+                continue
+            valid_ids, invalid_ids = self._resolve_claim_evidence(claim, evidence_by_id)
+            if invalid_ids or not valid_ids:
+                continue
+            external = sum(
+                1 for item_id in valid_ids
+                if evidence_by_id[item_id].source_type.value != "model_inference"
+            )
+            ranked.append((-min(external, 1), order, claim, valid_ids))
+        seen_sources = {
+            evidence_by_id[item_id].source_uri for item_id in selected_ids if item_id in evidence_by_id
+        }
+        while ranked and len(support) < max_claims:
+            # external sources first, then sources (repos, pages) not yet in the chapter
+            ranked.sort(key=lambda row: (
+                row[0],
+                all(evidence_by_id[i].source_uri in seen_sources for i in row[3]),
+                row[1],
+            ))
+            _rank, _order, claim, valid_ids = ranked.pop(0)
+            ids = list(valid_ids)[:per_claim]
+            seen_sources.update(evidence_by_id[i].source_uri for i in ids)
+            chosen.add(claim.id)
+            selected_ids.update(ids)
+            support.append(SectionEvidenceRelationship(
+                relationship=NarrativeSupportRelationship.SUPPORT,
+                topic=claim.claim,
+                claim_id=claim.id,
+                claim_label=claim.label,
+                claim_requires_user_review=claim.requires_user_review,
+                evidence_ids=ids,
+            ))
+
     def build(
         self,
         *,
@@ -268,6 +359,17 @@ class SectionEvidencePacketBuilder:
                 claim_requires_user_review=claim.requires_user_review,
                 evidence_ids=valid_ids,
             ))
+
+        self._add_supplemental_support(
+            chapter_plan=chapter_plan,
+            claims=[claim for artifact in allowed_artifacts for claim in artifact.claims],
+            evidence_by_id=evidence_by_id,
+            selected_ids=selected_ids,
+            support=support,
+        )
+
+        if chapter_plan.section_key == "method_comparison":
+            self._add_numeric_comparison_evidence(scope, evidence_by_id, selected_ids)
 
         for topic in chapter_plan.required_evidence_topics:
             topic_matches = [

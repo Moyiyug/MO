@@ -12,6 +12,7 @@ from typing import Mapping
 from urllib.parse import quote
 
 from ..models.enums import OutputLanguage
+from ..models.method_comparison import MethodComparisonTable
 from ..models.reader_report import NarrativeSectionDraft, ReaderReportOutline
 from ..models.report_v3 import (
     CANONICAL_SECTION_KEYS,
@@ -24,6 +25,7 @@ from ..models.report_v3 import (
     ReportSnapshotStatus,
 )
 from ..models.research_artifact import ArtifactType, ResearchArtifact
+from .method_comparison_render import render_comparison_markdown
 from .report_context import source_fingerprint
 from .report_v3_renderer import SECTION_ARTIFACT_OWNER
 
@@ -266,6 +268,19 @@ def _collect_internal_ids(
     return identifiers
 
 
+def _comparison_evidence_ids(table: MethodComparisonTable) -> list[str]:
+    identifiers: list[str] = []
+    for row in table.rows:
+        for cell in row.cells:
+            identifiers.extend(cell.evidence_ids)
+    for conflict in table.conflicts:
+        identifiers.extend(conflict.left_evidence_ids)
+        identifiers.extend(conflict.right_evidence_ids)
+    for scenario in table.scenarios:
+        identifiers.extend(scenario.evidence_ids)
+    return identifiers
+
+
 def _redact_internal_ids(
     value: object,
     *,
@@ -284,6 +299,42 @@ def _redact_internal_ids(
     return _BARE_SHA256_RE.sub(replacement, text)
 
 
+def _quick_read_lines(quick_read, *, language: str, safe) -> list[str]:
+    """write_first "速读" block: TL;DR, key takeaways, decision guide, glossary."""
+    if not quick_read:
+        return []
+    zh = language == "zh"
+    lines: list[str] = ["", f"## {'速读' if zh else 'Quick read'}"]
+    tldr = str(quick_read.get("tldr") or "").strip()
+    if tldr:
+        lines += ["", f"**{'一句话结论' if zh else 'TL;DR'}：** {safe(tldr)}"]
+    takeaways = [str(t) for t in quick_read.get("key_takeaways") or [] if str(t).strip()]
+    if takeaways:
+        lines += ["", f"**{'关键要点' if zh else 'Key takeaways'}**", ""]
+        lines += [f"- {safe(t)}" for t in takeaways]
+    guide = [g for g in quick_read.get("decision_guide") or [] if isinstance(g, Mapping)]
+    if guide:
+        head = ("如果你的情况是", "建议选择", "理由") if zh else ("If your situation is", "Choose", "Why")
+        lines += ["", f"**{'怎么选' if zh else 'Decision guide'}**", "",
+                  f"| {head[0]} | {head[1]} | {head[2]} |", "|---|---|---|"]
+        lines += [
+            f"| {safe(g.get('scenario', ''))} | {safe(g.get('choice', ''))} | {safe(g.get('why', ''))} |"
+            for g in guide
+        ]
+    glossary = [g for g in quick_read.get("glossary") or [] if isinstance(g, Mapping)]
+    if glossary:
+        lines += ["", f"**{'术语表' if zh else 'Glossary'}**", ""]
+        lines += [f"- **{safe(g.get('term', ''))}**：{safe(g.get('definition', ''))}" for g in glossary]
+    external = [g for g in quick_read.get("external_benchmarks") or [] if isinstance(g, Mapping)]
+    if external:  # slot flow, optional backfill: never part of the evidence ledger
+        lines += ["", f"**{'外部基准参考（自动抓取，未经 MO 核验）' if zh else 'External benchmarks (auto-fetched, not verified by MO)'}**", ""]
+        lines += [
+            f"- {safe(g.get('setting', ''))}：Recall {safe(g.get('recall', ''))}，QPS {safe(g.get('qps', ''))}（{safe(g.get('source_url', ''))}）"
+            for g in external
+        ]
+    return lines if len(lines) > 2 else []
+
+
 class ReaderReadyReportRenderer:
     renderer_name = "reader-ready-report"
     renderer_version = "1.0"
@@ -299,6 +350,9 @@ class ReaderReadyReportRenderer:
         conclusion_status: ReportConclusionStatus,
         section_evidence_counts: Mapping[CanonicalSectionKey, int],
         generation_provenance: ReportSnapshotProvenance,
+        comparison_table: MethodComparisonTable | None = None,
+        reader_refs: Mapping[str, str] | None = None,
+        quick_read: Mapping[str, object] | None = None,
     ) -> ReportSnapshot:
         self._validate_inputs(
             task_id=task_id,
@@ -366,6 +420,7 @@ class ReaderReadyReportRenderer:
                 else f"{copy['status'][conclusion_status]}: {item}"
                 for item in evidence_needs
             )
+        introduction.extend(_quick_read_lines(quick_read, language=language, safe=safe))
         introduction.extend(
             ["", f"## {copy['navigation']}", "", *navigation_lines]
         )
@@ -390,6 +445,15 @@ class ReaderReadyReportRenderer:
                 "",
                 safe(draft.lead),
             ]
+            if key == "method_comparison" and comparison_table is not None:
+                section_parts.extend([
+                    "",
+                    render_comparison_markdown(
+                        comparison_table,
+                        reader_ref=reader_refs or {},
+                        safe=safe,
+                    ),
+                ])
             for paragraph in draft.paragraphs:
                 section_parts.extend(["", safe(paragraph.text)])
             for heading, items in (
@@ -421,6 +485,12 @@ class ReaderReadyReportRenderer:
                     ]
                 )
             )
+            if key == "method_comparison" and comparison_table is not None:
+                evidence_ids = list(
+                    dict.fromkeys(
+                        [*evidence_ids, *_comparison_evidence_ids(comparison_table)]
+                    )
+                )
             sections.append(
                 ReportSectionV3(
                     key=key,
@@ -430,6 +500,9 @@ class ReaderReadyReportRenderer:
                     claims=claims,
                     evidence_ids=evidence_ids,
                     warnings=[plain(warning) for warning in artifact.provenance.warnings],
+                    comparison_table=(
+                        comparison_table if key == "method_comparison" else None
+                    ),
                 )
             )
 

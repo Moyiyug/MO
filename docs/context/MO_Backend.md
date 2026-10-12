@@ -39,6 +39,8 @@ I will not bypass PlanMode or approval gates.
 
 `main.py` 启动时加载根 `.env`，已设置的进程变量优先；`get_settings()` 将 `./` 开头的路径和 `sqlite:///./` 解析到仓库根。直接实例化 Settings 的 `env_file` 相对 CWD，脚本应从根运行或显式注入。各路径独立，改 `RUNTIME_DIR` 不会连带修改 DB/checkpoint/index。配置缓存需重启进程生效。
 
+主库 schema 由 Alembic 管理（`storage/alembic`，基线 `0001_baseline`）。空库启动时迁移建表。没有 `alembic_version` 的旧库先走 `storage/db.py` 里保留的就地升级，再 stamp 到基线。`DB_AUTO_UPGRADE` 默认 true。设为 false 且版本落后时启动失败，并提示 `python -m mo_api.storage.migrate upgrade`。新增或修改表用 `command.revision(..., autogenerate=True)` 增加迁移，不要再往 `db.py` 加 `ALTER TABLE`。
+
 ## 2. 代码边界
 
 ```text
@@ -73,10 +75,10 @@ apps/api/mo_api/
 - RepoDiscovery：`REPO_DISCOVERY_ENABLED`, `GITHUB_API_BASE_URL`, `GITHUB_TOKEN`, `REPO_DISCOVERY_*`（含 `REPO_DISCOVERY_MIN_STARS`，自动发现硬门槛，用户 seed URL 豁免）
 - RepoIngest：`REPO_INGEST_MAX_BYTES`, `REPO_INGEST_EXCLUDE_PATTERNS`, `REPO_INGEST_INCLUDE_PATTERNS`
 - 论文元数据：`PAPERQA_USE_DOC_DETAILS`（默认 false）。为 true 时 paper-qa 才联网查询 Semantic Scholar/Crossref。
-- 历史预留权限字段：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`（当前无业务消费者；创建任务使用 `TaskPermissions` / 请求 payload，前端另有 `DEFAULT_PERMISSIONS`）
+- 新建任务权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`。请求未带 `permissions` 时使用这些值；请求带了则以请求为准。`GET /api/meta/defaults` 只读返回同一组默认。前端表单初值来自该接口，失败时回退 `DEFAULT_PERMISSIONS`。已创建任务不改写。
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
 
-配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 尚未被 adapter 消费，上游可读取 `RETRIEVER`。`WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false；为 true 时只在研究调用期间设置 `ALLOW_PRIVATE_URLS`，并关闭 gpt-researcher 的私有地址防护，仅用于可信网络。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
+配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 在研究调用期间作为 `RETRIEVER` 传给 gpt-researcher，空值沿用上游默认或进程已有的 `RETRIEVER`。`WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false；为 true 时只在研究调用期间设置 `ALLOW_PRIVATE_URLS`，并关闭 gpt-researcher 的私有地址防护，仅用于可信网络。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
 
 模型调用边界（F-012）：
 
@@ -135,9 +137,12 @@ apps/api/mo_api/
 | POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
 | POST | `/tasks/{task_id}/confirm-report` | 确认报告并推进状态 |
 | POST | `/tasks/{task_id}/export` | 导出 Markdown |
+| GET | `/meta/defaults` | 新建任务的服务端默认权限，只读 |
 | GET | `/models/capabilities` | 模型能力与 key 配置状态 |
 | POST | `/models/test` | 测试指定模型 profile |
 | POST | `/demo/seed` | 写入离线 demo 任务 |
+
+时间约定：所有 API 时间字段都是 UTC 的 ISO 8601，带 `Z`（例如 `2026-06-01T12:00:00Z`）。SQLite 里仍存无后缀的 UTC，读出时补上 UTC 时区。
 
 错误约定：
 
@@ -186,6 +191,7 @@ M16 前端展示契约补充（2026-07-14）：会话列表已经由 `GET /conve
 - `node_events`
 - `research_artifacts`
 - `report_snapshots`
+- `report_ledger_claims` / `report_ledger_links`：证据账本只存论断和链接的哈希与 id，链接带立场和判定来源，不存句子原文或证据原文。
 - `report_quality_evaluations`
 - `report_feedback`
 - `research_generation_operations`
@@ -272,7 +278,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
 - report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
 - M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
-- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode，注册 `unit`/`integration`/`slow`/`live_model` 标记（前三者由 conftest 按目录和 `tests/slow_tests.txt` 自动标记）。分层命令：每步 `--testmon --testmon-forceselect -m "not live_model" -n auto`；提交前 `-m "not slow and not live_model" -n auto`；全量 `-m "not live_model" -n auto` 由 CI 负责，详见 [测试上下文](MO_Backend_Testing.md)。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode，注册 `unit`/`integration`/`slow`/`live_model` 标记（前三者由 conftest 按目录和 `tests/slow_tests.txt` 自动标记）。本地测试尽量少跑：第 0 级每步只跑点名测试文件；第 1 级提交前 testmon（`-n 2`）；第 2 级快速层仅在改共享基础设施、testmon 选中 >300 例或任务要求时每任务一次；全量本地不跑，由 CI 负责，详见 [测试上下文](MO_Backend_Testing.md) §1。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
 
 ### 6.2 P2 Agent runtime 边界
 
@@ -368,10 +374,12 @@ ReportV3CompatibilityMapper
 - 2026-10-03 烟测补丁：恢复执行成功后重新读状态。独立读取 `/artifacts` 的六类 type/id/version，与 snapshot 引用集合规范化比较；恢复审批指纹、叙事内容指纹不是相同口径，不能直接比较，也不能用快照指纹与自己比较代替版本核对。生成通过且有授权时，草稿先显式 POST `generate-report` 进入审阅，再按 snapshot version POST `confirm-report`，最后 POST `export` 保存会话目录的 `report.md`。确认/导出失败非零退出。一个会话成功恢复后再遇新中断停止，后续须调查并核定剩余额度；重启不会自动发放另一份完整预算。离线通过不代表 live 整链通过，见 `docs/maintenance/2026-10-03-report-smoke-repair.md`。
 
 - `ResearchArtifact`/`ReportSnapshot` 仍是唯一持久化真相源；读者文章、Markdown 与 schema 1.0 兼容报告是单向投影。渲染或编辑不得反向改写 artifact、claim、evidence 或任务状态。
-- 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。最新质量评估仍有阻断问题，或最新快照 `reader_ready` 为假时，完成态百分比最高为 99，并写入 `blocker_reason`。本次 operation 没有引用已提交 snapshot，或仍有未解决的报告恢复时，进度不是完成，百分比低于 100。`needs_review` 与 `failed` 同样低于 100。这次 GET 不修两张操作表，也不补事件。实验计划的再生成阶段显示“正在修复实验计划”。恢复等待返回 `next_action`：证据类失败是补研究或有限报告，`OPERATOR_REVIEW` 要求新输入，未知费用要求确认后批准，且批准本身不开始执行。重复的证据或人工复核问题带上 `required_input`。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。GET 不写快照、评估或任务状态。烟测会话不是任务真相：`SmokeSession` 把事件追加到调用方指定的 `output/smoke-remediation/<smoke_session_id>/events.jsonl`，再原子替换 `session.json`；中部损坏、任务不一致或未知付费结果停止自动续记，不把恢复额度清零。脚本 `scripts/smoke_live_image_framework.py` 在没有已有授权时拒绝真实运行。`--authorize-live` 的普通字符串也不发请求、不自动同意未知费用。`run_smoke_driver` 只在结构化 `SmokeAuthorization` 下走任务 API。已有 `task_id` 的续跑不重新生成计划，不重复创建，也不再 POST `/plan`、`/approve-plan` 或第一次空 JSON execute。第一次 `task_id` 为空时仍创建、计划、批准并 execute 一次。计划批准不是 200 时不调用第一次 execute；该次 execute 仍可以是空 JSON。随后在 `PLANNING`、`PLAN_APPROVED` 或 `EXECUTING` 且报告未通过、限额未触发时继续跟随。同一观察在时钟不动时最多两次，不睡眠。一次断线不立刻退出码 3；API 连续失败满 60 分钟或任务预算用尽才是退出码 3。本轮计时从这次调用的起点累计，不从 `last_substantive_at` 补记空闲。授权字段和已批准仓库写入 `SmokeSessionState`，旧文件缺字段时保持默认。`report_recovery` 只在已授权且中断未见过时 POST；非 200 不记恢复，422 非 0 退出。200 且带 `execution_context` 时再 POST execute，正文包含 `idempotency_key`、`interrupt_id`、`expected_plan_version` 和 `expected_input_fingerprint`。只有这次 execute 返回 200 才 `record_recovery`。缺上下文、execute 不是 200 或调用返回 None 时不记录，该中断可以再试，并以非 0 退出。同一组澄清不重复提交。含 `unknown` 的错误指纹对账后退出码 4，不降低计数。完成判据来自任务、卡片、比较、快照、证据、进度和质量，不读业务库。节点事件游标是 `task_event_seq`，请求 `GET /api/tasks/{id}/events?since=<task_event_seq>`，超时 1 秒；它和烟测日志 `last_seq` 分开。只有 JSON `events` 里更高的 `seq` 推进 `task_event_seq`，SSE、超时或没有 `json()` 不改游标并继续。不读 SQLite。本地 ledger ref 仍指向 issues 账本。CLI 本身仍不启动真实运行。RPT-016 仍是 open。
+- 长耗时报告通过 `GET /api/tasks/{task_id}/report/progress` 暴露安全进度投影。阶段、当前章节和百分比只能来自已持久化的 `ResearchGenerationOperation` / `ReportGenerationStage`；动态剩余时间必须返回区间，样本不足时返回空，不得伪造精确倒计时。最新质量评估仍有阻断问题，或最新快照 `reader_ready` 为假时，完成态百分比最高为 99，并写入 `blocker_reason`。本次 operation 没有引用已提交 snapshot，或仍有未解决的报告恢复时，进度不是完成，百分比低于 100。`needs_review` 与 `failed` 同样低于 100。这次 GET 不修两张操作表，也不补事件。实验计划的再生成阶段显示“正在修复实验计划”。恢复等待返回 `next_action`：证据类失败是补研究或有限报告，`OPERATOR_REVIEW` 要求新输入，未知费用要求确认后批准，且批准本身不开始执行。重复的证据或人工复核问题带上 `required_input`。响应不得暴露 operation key、profile ID、提示词、绝对路径或密钥。GET 不写快照、评估或任务状态。烟测会话不是任务真相：`SmokeSession` 把事件追加到调用方指定的 `output/smoke-remediation/<smoke_session_id>/events.jsonl`，再原子替换 `session.json`；中部损坏、任务不一致或未知付费结果停止自动续记，不把恢复额度清零。脚本 `scripts/smoke_live_image_framework.py` 在没有已有授权时拒绝真实运行。`--authorize-live` 的普通字符串也不发请求、不自动同意未知费用。`run_smoke_driver` 只在结构化 `SmokeAuthorization` 下走任务 API。已有 `task_id` 的续跑不重新生成计划，不重复创建，也不再 POST `/plan`、`/approve-plan` 或第一次空 JSON execute。第一次 `task_id` 为空时仍创建、计划、批准并 execute 一次。计划批准不是 200 时不调用第一次 execute；该次 execute 仍可以是空 JSON。随后在 `PLANNING`、`PLAN_APPROVED` 或 `EXECUTING` 且报告未通过、限额未触发时继续跟随。同一观察在时钟不动时最多两次，不睡眠。一次断线不立刻退出码 3；API 连续失败满 60 分钟或任务预算用尽才是退出码 3。本轮计时从这次调用的起点累计，不从 `last_substantive_at` 补记空闲。授权字段和已批准仓库写入 `SmokeSessionState`，旧文件缺字段时保持默认。`report_recovery` 只在已授权且中断未见过时 POST；非 200 不记恢复，422 非 0 退出。200 且带 `execution_context` 时再 POST execute，正文包含 `idempotency_key`、`interrupt_id`、`expected_plan_version` 和 `expected_input_fingerprint`。只有这次 execute 返回 200 才 `record_recovery`。缺上下文、execute 不是 200 或调用返回 None 时不记录，该中断可以再试，并以非 0 退出。同一组澄清不重复提交。含 `unknown` 的错误指纹对账后退出码 4，不降低计数。完成判据来自任务、卡片、比较、快照、证据、进度和质量，不读业务库。节点事件游标是 `task_event_seq`，请求 `GET /api/tasks/{id}/events?since=<task_event_seq>`，超时 1 秒；它和烟测日志 `last_seq` 分开。只有 JSON `events` 里更高的 `seq` 推进 `task_event_seq`，SSE、超时或没有 `json()` 不改游标并继续。不读 SQLite。本地 ledger ref 仍指向 issues 账本。CLI 用 `authorize --issued-by <name>` 逐项确认后，以环境变量 `MO_SMOKE_AUTH_KEY` 签名写入 `<root>/authorizations/<nonce>.json`（密钥不入库、不进文件、不打印）。`run --authorization <file>` 先校验签名、时限和一次性 nonce，失败打印错误码并退出 2，且不发请求；通过后先把 nonce 写入 `<root>/used-nonces.txt`，再用 `httpx.AsyncClient` 调用 `run_smoke_driver`。驱动入口不接收指定任务，所以 `task_scope` 不是 `new` 时退出 2 且不消费 nonce。`--authorize-live` 的普通字符串仍拒绝。第一次真实运行需要用户另行批准。RPT-016 仍是 open。
 - durable 流程按“研究包准备 → 大纲 → 章节证据包 → 章节叙事 → grounding 复审 → pedagogy 复审 → editor 定稿 → deterministic gate → snapshot 持久化”推进。大纲、章节和复审结果按输入指纹记录完成状态；重启、resume 和定向再生成复用已完成付费阶段，只有变更的依赖边界重新运行。跨来源 factual 句按同一 typed location 的 evidence group 逐子句核验；有界修复只合并服务器授权的句子坐标，最终 grounding 只重审变更章节并复用未变章节的精确判断。
 - 七条读者报告配方为 `report.outline`、`report.section`、`report.grounding`、`report.pedagogy`、`report.editor`，以及最终精确纠正专用的 `report.section_repair`、`report.grounding_precise`。业务只报配方 ID；角色槽决定实际 profile id（provenance 仍记 profile id，不记角色名）。长配方 timeout 120s、`max_tokens` 16k～32k。
 - `REPORT_NARRATIVE_CONCURRENCY` 控制章节叙事最大并发，默认 `3`（1–8）；`REPORT_OUTLINE_MAX_ATTEMPTS` 控制大纲候选总尝试数（含第一次），默认 `3`（1–3）。短调用超时仍用 `MODEL_CALL_TIMEOUT_SECONDS`（默认 30s）；长配方自带 120s。
+- `REPORT_EVIDENCE_GATE_MODE` 默认 `enforce`（P1-19）：账本裁决发布档位，坐标类问题不再阻断，真实性硬阻断不变；enforce 下 grounding 重写格式不合格时逐章回退到评审前草稿（`GROUNDING_REGENERATION_SKIPPED`）。`shadow` 为调试/回滚：旧门禁裁决，叙事快照写入后在同一事务记录证据账本，并记一行 `REPORT_EVIDENCE_LEDGER` 日志（只有计数、档位和 id）；`legacy` 不写。失败只记 `REPORT_EVIDENCE_LEDGER_SKIPPED`，快照照常。
+- `REPORT_CLAIM_STANCE_JUDGE` 默认 `llm`（P1-18 提交 4，2026-10-11 真实验证后启用；`grounding` 为零费用回退）：在快照写入前多跑一次付费阶段 `claim_stance_check`（配方 `report.claim_stance`，最多 `REPORT_CLAIM_STANCE_MAX_PAIRS` 对，默认 64）；失败只记 `CLAIM_STANCE_SKIPPED` 并保留 grounding 结论。`REPORT_METHOD_COMPARISON_TABLE` 默认 `on`（P1-22 提交 4）。
 - `GET /api/tasks/{task_id}/report/versions/{version}/evidence-index` 只读取指定 snapshot 的精确 artifact/evidence 引用，返回稳定读者编号、来源摘要、claim/section、`support | contradiction | gap` 关系和后续版本提示。它和指定版本 report GET 都不得创建 artifact、snapshot、quality evaluation、operation、feedback 或修改 task。
 - reader validation/quality gate 的稳定关键 code 包括 `RESEARCH_OBJECT_MISMATCH`、`NARRATIVE_SECTION_MISSING`、`NARRATIVE_CLAIM_ANCHOR_INVALID`、`NUMERIC_SOURCE_CONTEXT_MISSING`、`STATIC_EVIDENCE_PRESENTED_AS_RUNTIME`、`PROPOSED_EXPERIMENT_PRESENTED_AS_COMPLETED`、`CONCLUSION_STATUS_MISMATCH`、`INTERNAL_ID_LEAKED`、`REPORT_LANGUAGE_MISMATCH`、`GROUNDING_CRITICAL_UNRESOLVED`、`NARRATIVE_GENERATION_INCOMPLETE`、`EDITOR_UNAPPROVED_CLAIM`；教学复审另使用 `CORE_TERM_UNEXPLAINED`、`MECHANISM_EXPLANATION_SHALLOW`、`REPEATED_BOILERPLATE` 等非阻塞 code。
 - V2 有已授权句子坐标时，章节修订只调用一次 `apply_v2_production_revision`，再进入 `apply_section_revision`，返回前重新绑定 `sentence_content_hash` 与 `section_draft_fingerprint`。legacy 与 shadow 仍用 `_apply_bounded_section_revision`。V2 没有支持目录时拒绝为 `UNIT_NOT_AUTHORIZED`，不改走旧合并。教学示例和后续问题是可选单位，删除后用 `split_narrative_sentence_spans` 重排下一句的位置；导语、段落和局限不能删，拒绝时草稿保持原样。示例、局限和问题句可以改写。正文、绑定和注释一起提交。教学修订只授权点名的段落；缺少段落锚点时保留上一稿，空坐标集合不打开付费阶段。未判断或 `unsupported` 的中文主体置换仍阻断；匹配的 `supported` 判断仍可放行没有数字、拉丁专名、否定或完成冲突的跨语言词面未覆盖。

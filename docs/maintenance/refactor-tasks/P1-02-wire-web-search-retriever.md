@@ -115,14 +115,14 @@ def test_retriever_unknown_rejected():
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_config_web_search_retriever.py apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py apps/api/mo_api/tests/unit/test_settings_consumption.py
 ```
 
-再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
+再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责。
 
 ## 7. 验收清单
 
-- [ ] 配置非空时研究调用期间 `RETRIEVER` 等于配置值，结束后恢复。
-- [ ] 非白名单值启动失败，错误信息不含其他配置。
-- [ ] P1-01 豁免表已删除该项，测试通过。
-- [ ] `.env.example`/README 不再写“未被消费”。
+- [x] 配置非空时研究调用期间 `RETRIEVER` 等于配置值，结束后恢复。
+- [x] 非白名单值启动失败，错误信息不含其他配置。
+- [x] P1-01 豁免表已删除该项，测试通过。
+- [x] `.env.example`/README 不再写“未被消费”。
 - [ ] （可选，需人工决定）真实运行一次网页研究，日志显示 `web research retriever: duckduckgo`。
 
 ## 8. 回滚
@@ -139,5 +139,5 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 3. 从 apps/api/mo_api/tests/unit/test_settings_consumption.py 的 _EXEMPT 删除 web_search_retriever。
 4. 新建 apps/api/mo_api/tests/unit/test_config_web_search_retriever.py：规范化、空值、非法值三个测试（必要时 Settings(_env_file=None, ...)）。在 test_gpt_researcher_adapter.py 用已有假 GPTResearcher 验证 RETRIEVER 只在调用期间设置并恢复，空值不改写。
 5. 更新 .env.example（WEB_SEARCH_RETRIEVER 说明）和 README.md 第 95 行附近的说明。
-6. 运行这三个测试文件，再跑后端快速层测试（README §3）。
+6. 运行这三个测试文件，再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责。
 ```

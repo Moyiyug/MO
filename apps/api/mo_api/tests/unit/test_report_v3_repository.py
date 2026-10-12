@@ -9,6 +9,8 @@ from sqlmodel import SQLModel, Session, create_engine
 from mo_api.models.enums import OutputLanguage
 from mo_api.models.report_v3 import (
     ArtifactReference,
+    GapSummary,
+    PublicationLevel,
     QualityDimension,
     QualityDimensionResult,
     ReportFeedback,
@@ -128,6 +130,37 @@ def test_snapshot_reader_metadata_round_trips_with_legacy_rows(engine):
     assert restored_reader_ready.narrative_workflow_version == "reader-v1"
     assert restored_reader_ready.reader_ready is True
     assert restored_reader_ready.output_language.value == "en"
+
+
+def test_snapshot_publication_fields_round_trip_and_legacy_rows_stay_empty(engine):
+    source = _snapshot("pub-task").model_copy(
+        update={
+            "publication_level": PublicationLevel.READER_READY_WITH_GAPS,
+            "gap_summary": GapSummary(
+                claims=4,
+                supported=2,
+                contradicted=1,
+                insufficient=1,
+                critical_not_supported=1,
+                unverified_links=0,
+                ledger_level=PublicationLevel.READER_READY_WITH_GAPS,
+            ),
+        }
+    )
+    with Session(engine) as session:
+        created = ReportSnapshotRepository(session).create_next(source)
+        session.commit()
+        restored = ReportSnapshotRepository(session).get_by_id(created.id)
+        bare = ReportSnapshotRepository(session).create_next(_snapshot("bare-task"))
+        session.commit()
+        restored_bare = ReportSnapshotRepository(session).get_by_id(bare.id)
+
+    assert restored is not None
+    assert restored.publication_level is PublicationLevel.READER_READY_WITH_GAPS
+    assert restored.gap_summary == source.gap_summary
+    assert restored_bare is not None
+    assert restored_bare.publication_level is None
+    assert restored_bare.gap_summary is None
 
 
 def test_snapshot_column_upgrade_adds_only_missing_nullable_columns(tmp_path):

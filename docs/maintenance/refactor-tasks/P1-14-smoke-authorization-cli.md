@@ -191,14 +191,14 @@ python scripts/smoke_live_image_framework.py run --authorization <file> [--api-b
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_smoke_authorization.py apps/api/mo_api/tests/unit/test_smoke_live_image_framework.py
 ```
 
-再跑后端快速层回归（README §3：`-m "not slow and not live_model" -n auto`；全量由 CI `backend-full` 负责）。
+再按 README §3 第 1 级运行 testmon（`--testmon --testmon-forceselect -m "not live_model" -n 2`）；仅当满足第 2 级触发条件（共享基础设施、testmon 选中 >300 例或验收明确要求）时，每个任务跑一次快速层（`-n 2`）；全量由 CI 负责。
 
 ## 7. 验收清单
 
-- [ ] 迁移后的 22 个旧测试在默认测试集中运行并通过。
-- [ ] 四类拒绝路径（签名、过期、重放、缺密钥）零网络请求。
-- [ ] 有效授权可驱动 `run_smoke_driver`（离线假驱动验证）。
-- [ ] `MO_Backend.md:370` 与 README 更新：如何生成授权、密钥只放环境变量、首次真实运行需要用户批准。
+- [x] 迁移后的 22 个旧测试在默认测试集中运行并通过。
+- [x] 四类拒绝路径（签名、过期、重放、缺密钥）零网络请求。
+- [x] 有效授权可驱动 `run_smoke_driver`（离线假驱动验证）。
+- [x] `MO_Backend.md:370` 与 README 更新：如何生成授权、密钥只放环境变量、首次真实运行需要用户批准。
 
 ## 8. 回滚
 

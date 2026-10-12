@@ -1396,6 +1396,16 @@ def test_recovery_actions_stay_distinct(engine) -> None:
         assert progress.recovery is not None
         assert progress.recovery.allowed_actions == actions
         assert progress.recovery.requires_unknown_charge_ack is ack
+        from mo_api.services.decision_token import verify
+
+        assert progress.recovery.available_actions
+        assert [item.action for item in progress.recovery.available_actions] == actions
+        for item in progress.recovery.available_actions:
+            claims = verify(item.decision_token)
+            assert claims.task_id == task_id
+            assert claims.interrupt_id == f"int-{name}"
+            assert claims.action == item.action
+            assert claims.plan_version == 1
 
 
 def test_running_projection_without_evidence_is_left_alone(engine) -> None:

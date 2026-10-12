@@ -87,8 +87,10 @@ def build_recommendation(
 
     for ds in scores:
         if ds.score < 0.4:
+            from .slot_report import DIM_ZH, _repo_name
+
             limitations.append(
-                f"{ds.repo_url} 在 {ds.dimension} 维度得分较低（{ds.score:.2f}）"
+                f"{_repo_name(ds.repo_url) or ds.repo_url} 在「{DIM_ZH.get(ds.dimension, ds.dimension)}」维度得分较低（{ds.score:.2f}）"
             )
 
     if runner_up:
@@ -98,7 +100,7 @@ def build_recommendation(
                 f"前两名仓库得分接近（差距 {gap:.2f}），推荐置信度有限，建议结合场景细评"
             )
 
-    limitations.append("对比基于 RepoCard 与代码理解推断，未包含复现实测（M9）")
+    limitations.append("对比基于仓库信息与代码阅读的推断，没有包含复现实测")
 
     return recommendation, limitations[:8], list(dict.fromkeys(evidence_ids))
 

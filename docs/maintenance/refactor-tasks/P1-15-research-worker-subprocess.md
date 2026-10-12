@@ -295,17 +295,19 @@ class ResearchWorkerClient:
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_research_worker.py apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
 ```
+
+（第一条是第 0 级，每一步都跑；第二条是第 1 级，每次提交前跑。本任务不满足第 2 级触发条件，快速层与全量由 CI 负责。）
 
 ## 7. 验收清单
 
-- [ ] 提交 1 后现有测试零改动全部通过。
-- [ ] 开关关闭：行为与改动前一致。
-- [ ] 开关开启：父进程 `os.environ` 在研究期间与之后都不变（并发测试证明）；不再获取全局锁。
-- [ ] 无关环境变量不会传给子进程。
-- [ ] 超时与取消会结束子进程。
-- [ ] 真实联网验证（需用户授权付费调用）列为后续事项，不在本任务执行。
+- [x] 提交 1 后现有测试零改动全部通过。
+- [x] 开关关闭：行为与改动前一致。
+- [x] 开关开启：父进程 `os.environ` 在研究期间与之后都不变（并发测试证明）；不再获取全局锁。
+- [x] 无关环境变量不会传给子进程。
+- [x] 超时与取消会结束子进程。
+- [x] 真实联网验证（需用户授权付费调用）列为后续事项，不在本任务执行。
 
 ## 8. 回滚
 
@@ -322,5 +324,5 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovid
 第 3 步：config.py 加 web_research_isolated_worker=False 与 web_research_worker_timeout_seconds=900；research() 在开关为 True 时调用 ResearchWorkerClient.run 并直接返回。补用例 8，更新 .env.example。提交。
 
 约束：不修改 _swap_env/_restore_env/_env_swap_lock、_embedding_env_updates、repo_ingest/worker_client.py；不调用真实 gpt-researcher 或网络；错误信息必须经过 _sanitize_error，不得输出密钥。
-每步运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
+每一步只运行 test_research_worker.py 与 test_gpt_researcher_adapter.py；每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
 ```

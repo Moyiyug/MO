@@ -124,10 +124,10 @@ apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests
 
 ## 7. 验收清单
 
-- [ ] 两个测试通过；临时字段能让第一个测试失败。
-- [ ] 豁免表每项都有理由，与 §2 表一致。
-- [ ] 生产代码无改动。
-- [ ] `MO_Process.md` 记录豁免表，并标注 `report_narrative_concurrency`、`api_base_url` 需要后续决定。
+- [x] 两个测试通过；临时字段能让第一个测试失败。
+- [x] 豁免表每项都有理由，与 §2 表一致。
+- [x] 生产代码无改动。
+- [x] `MO_Process.md` 记录豁免表，并标注 `report_narrative_concurrency`、`api_base_url` 需要后续决定。
 
 ## 8. 回滚
 

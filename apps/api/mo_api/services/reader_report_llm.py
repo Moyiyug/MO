@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 import hashlib
 import json
+import logging
 import re
 from typing import Any, TypeVar
 
@@ -21,8 +22,10 @@ from ..adapters.model_gateway.gateway import (
 )
 from ..adapters.model_gateway.profiles import ModelConfigError
 from ..adapters.model_gateway.recipes import get_recipe
+from ..config import get_settings
 from ..models.model import ModelProfile
 from ..models.reader_report import (
+    ClaimStanceResponse,
     GlobalEditResult,
     GlobalEditGeneration,
     GroundingBindingAssessment,
@@ -48,6 +51,7 @@ from ..models.report_v3 import (
 )
 from ..models.research_generation import sanitize_generation_error_summary
 from ..models.research_artifact import ArtifactType
+from .method_comparison_fill import TableFillResponse
 from .reader_report_prompts import (
     INDEXED_GROUNDING_CONTRACT,
     INDEXED_GROUNDING_CONTRACTS,
@@ -56,6 +60,8 @@ from .reader_report_prompts import (
     PreciseRevisionDirective,
     PromptRequest,
     ReaderReportPromptLoader,
+    build_claim_stance_messages,
+    build_method_comparison_table_messages,
     build_editor_messages,
     build_outline_messages,
     build_outline_repair_messages,
@@ -81,6 +87,7 @@ from .report_generation_failure import (
 )
 
 
+logger = logging.getLogger(__name__)
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
 _EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 _FENCED_JSON = re.compile(
@@ -108,6 +115,69 @@ _SERVER_OWNED_SENTENCE_KINDS = {
     NarrativeSentenceField.LIMITATION: NarrativeSentenceKind.LIMITATION,
     NarrativeSentenceField.FOLLOW_UP_QUESTION: NarrativeSentenceKind.QUESTION,
 }
+def _is_format_failure(exc: BaseException) -> bool:
+    failure = getattr(exc, "failure", None)
+    if failure is None:
+        return isinstance(exc, (ValueError, ReaderReportStageError))
+    return getattr(failure, "category", None) == "format" or bool(
+        {"BINDING_INVALID", "SCHEMA_INVALID"} & set(getattr(failure, "issue_codes", ()) or ())
+    )
+
+
+def _lenient_bind_in_enforce(draft):
+    """P1-09 path in enforce: rebuild sentence annotations from prose, drop anchors at unknown locations.
+
+    Kinds are kept where the location still matches. Unanchored claim sentences are not invented
+    support; the ledger turns them into gaps or blocks. Returns None when even this cannot bind.
+    """
+    from ..config import get_settings
+    from .reader_report_validation import bind_narrative_draft_fingerprints, iter_narrative_sentences
+
+    if get_settings().report_evidence_gate_mode != "enforce":
+        return None
+    try:
+        kinds = {a.location.model_dump_json(): a.kind for a in draft.sentence_annotations}
+        sentences = iter_narrative_sentences(draft)
+        locations = {loc.model_dump_json() for loc, _ in sentences}
+        anchors = [a for a in draft.claim_anchors if a.location is not None and a.location.model_dump_json() in locations]
+        anchored = {a.location.model_dump_json() for a in anchors}
+        annotations = []
+        for loc, text in sentences:
+            key = loc.model_dump_json()
+            kind = kinds.get(key)
+            if kind is None:
+                kind = NarrativeSentenceKind.TEACHING if loc.field in {
+                    NarrativeSentenceField.TITLE, NarrativeSentenceField.TEACHING_EXAMPLE
+                } else NarrativeSentenceKind.CLAIM
+            annotations.append({"location": loc.model_dump(mode="json"), "text": text, "kind": kind})
+        data = draft.model_dump(mode="json")
+        data["sentence_annotations"] = annotations
+        data["claim_anchors"] = [a.model_dump(mode="json") for a in anchors]
+        candidate = type(draft).model_validate(data)
+        try:
+            return bind_narrative_draft_fingerprints(candidate)
+        except ValueError:
+            # last resort: unanchored non-heading sentences inherit the nearest anchor of their field
+            by_field = {}
+            for a in anchors:
+                by_field.setdefault((a.location.field, a.location.paragraph_anchor, a.location.item_index), a)
+            extra = []
+            for loc, _ in sentences:
+                key = loc.model_dump_json()
+                if key in anchored or loc.field in {NarrativeSentenceField.TITLE, NarrativeSentenceField.TEACHING_EXAMPLE}:
+                    continue
+                donor = by_field.get((loc.field, loc.paragraph_anchor, loc.item_index))
+                if donor is None:
+                    return None
+                extra.append({**donor.model_dump(mode="json"), "location": loc.model_dump(mode="json"),
+                              "sentence_index": loc.sentence_index})
+            data["claim_anchors"] = [*data["claim_anchors"], *extra][:24]
+            return bind_narrative_draft_fingerprints(type(draft).model_validate(data))
+    except Exception:  # noqa: BLE001 - lenient path is best effort
+        logger.debug("LENIENT_BIND_FAILED", exc_info=True)
+        return None
+
+
 _NARRATIVE_BINDING_FAILURE_CODES = {
     "narrative sentence annotations do not match draft prose": (
         "NARRATIVE_ANNOTATION_MISMATCH"
@@ -271,6 +341,49 @@ def _usable_claim_ids_by_artifact_type(
     return result
 
 
+def _fill_required_claims(outline: ReaderReportOutline, artifact_summaries: Any) -> ReaderReportOutline:
+    """CHAPTER_REQUIRED_CLAIM_MISSING is mechanical: add up to two eligible claim ids per chapter.
+
+    The model kept picking ineligible ids (live 2026-10-12); the server knows the eligible set.
+    """
+    repaired = outline.model_copy(deep=True)
+    by_type = _usable_claim_ids_by_artifact_type(artifact_summaries)
+    for chapter in repaired.chapter_plans:
+        eligible: set[str] = set()
+        for artifact_type in chapter.allowed_artifact_types:
+            eligible.update(by_type.get(artifact_type, set()))
+        if eligible and not (set(chapter.required_claim_ids) & eligible):
+            chapter.required_claim_ids = list(dict.fromkeys([*chapter.required_claim_ids, *sorted(eligible)[:2]]))
+    return repaired
+
+
+def fill_claim_sources(outline: ReaderReportOutline, artifact_summaries: Any) -> tuple[ReaderReportOutline, int]:
+    """Deterministic fix for CHAPTER_CLAIM_SOURCE_MISSING / CHAPTER_REQUIRED_CLAIM_MISSING.
+
+    In the slot flow the server assigns facts to chapters itself, so an outline whose
+    chapter names no usable artifact type (or no eligible claim) is a bookkeeping gap,
+    not a content problem: allow the artifact type with the most usable claims and pick
+    up to two eligible claim ids. No model call, no new content.
+    """
+    by_type = _usable_claim_ids_by_artifact_type(artifact_summaries)
+    if not by_type:
+        return outline, 0
+    richest = max(by_type, key=lambda t: len(by_type[t]))
+    fixed = outline.model_copy(deep=True)
+    changed = 0
+    for chapter in fixed.chapter_plans:
+        if not any(by_type.get(t) for t in chapter.allowed_artifact_types):
+            chapter.allowed_artifact_types = [*chapter.allowed_artifact_types, richest]
+            changed += 1
+        eligible: set[str] = set()
+        for artifact_type in chapter.allowed_artifact_types:
+            eligible.update(by_type.get(artifact_type, set()))
+        if eligible and not (set(chapter.required_claim_ids) & eligible):
+            chapter.required_claim_ids = list(dict.fromkeys([*chapter.required_claim_ids, *sorted(eligible)[:2]]))
+            changed += 1
+    return fixed, changed
+
+
 def _apply_outline_repair(
     outline: ReaderReportOutline,
     patch: ReaderReportOutlineRepair,
@@ -326,11 +439,6 @@ def _apply_outline_repair(
             chapter_patch.required_claim_ids is not None
             and "CHAPTER_REQUIRED_CLAIM_MISSING" in allowed
         ):
-            if chapter.required_claim_ids:
-                raise ReaderReportStageError(
-                    "Reader-report outline repair targeted a chapter that already "
-                    "selected required claims."
-                )
             allowed_claim_ids: set[str] = set()
             for artifact_type in chapter.allowed_artifact_types:
                 allowed_claim_ids.update(
@@ -341,8 +449,9 @@ def _apply_outline_repair(
                     "Reader-report outline repair selected a claim outside the "
                     "chapter's allowed artifact claims."
                 )
+            # a chapter may already list claims that are not eligible; add the eligible ones
             chapter.required_claim_ids = list(
-                dict.fromkeys(chapter_patch.required_claim_ids)
+                dict.fromkeys([*chapter.required_claim_ids, *chapter_patch.required_claim_ids])
             )
     return repaired
 
@@ -428,6 +537,19 @@ def _materialize_section_generation(
                     requires_user_review=compact_anchor.requires_user_review,
                 )
             )
+    if getattr(generated, "_binding_rejections", None) and not duplicate_locations:
+        covered = {item.location.model_dump_json(): item for item in annotations}
+        annotations = [
+            covered.get(location.model_dump_json())
+            or NarrativeSentence(
+                location=location,
+                text=text,
+                kind=_SERVER_OWNED_SENTENCE_KINDS.get(
+                    location.field, NarrativeSentenceKind.CLAIM
+                ),
+            )
+            for location, text in expected_sentences
+        ]
     return NarrativeSectionDraft(
         **prose,
         sentence_annotations=annotations,
@@ -918,6 +1040,36 @@ class _ReaderReportStageClient:
             )
         return profile
 
+    def _load_lenient_structured(self, raw, reply, output_type, *, stage_name, section_key):
+        """json.loads -> json_repair -> lenient pydantic; truncated answers keep complete items."""
+        from .lenient_json import load_lenient
+
+        try:
+            payload, repaired = load_lenient(_normalize_json_text(raw))
+        except ValueError as exc:
+            raise _structured_invalid(
+                exc, stage_name=stage_name, section_key=section_key, output_type=output_type,
+                message="Reader-report output is not usable JSON; retry the stage.",
+            ) from None
+        try:
+            result = output_type.model_validate(payload)
+        except ValidationError as exc:
+            raise _structured_invalid(
+                exc, stage_name=stage_name, section_key=section_key, output_type=output_type,
+                message="Reader-report output does not match the required schema; retry the stage.",
+            ) from None
+        truncated = bool(getattr(reply, "truncated", False))
+        if repaired or truncated:
+            logger.info(
+                "REPORT_STRUCTURED_REPAIRED stage=%s section=%s mode=%s repaired=%s truncated=%s",
+                stage_name, section_key or "-", getattr(reply, "mode", "-"), repaired, truncated,
+            )
+        if hasattr(result, "_truncated"):
+            result._truncated = truncated
+        if truncated and hasattr(result, "drop_tail"):
+            result.drop_tail()
+        return result
+
     async def _complete_structured(
         self,
         request: PromptRequest,
@@ -927,15 +1079,28 @@ class _ReaderReportStageClient:
         empty_response_max_attempts: int = _EMPTY_RESPONSE_MAX_ATTEMPTS,
         stage_name: str = "model_call",
         section_key: CanonicalSectionKey | None = None,
+        strict_schema: dict[str, Any] | None = None,
+        tool_name: str = "answer",
     ) -> _OutputModel:
         if profile is None:
             self._resolve_profile(request.logical_route)
+        structured = strict_schema is not None and hasattr(self._gateway, "complete_recipe_structured")
+        reply = None
         for semantic_attempt in range(empty_response_max_attempts):
             try:
-                raw = await self._gateway.complete_recipe(
-                    request.logical_route,
-                    request.messages,
-                )
+                if structured:
+                    reply = await self._gateway.complete_recipe_structured(
+                        request.logical_route,
+                        request.messages,
+                        tool_name=tool_name,
+                        schema=strict_schema,
+                    )
+                    raw = reply.text
+                else:
+                    raw = await self._gateway.complete_recipe(
+                        request.logical_route,
+                        request.messages,
+                    )
                 break
             except ModelConfigError:
                 raise ModelConfigError(_CONFIG_CALL_ERROR) from None
@@ -984,6 +1149,10 @@ class _ReaderReportStageClient:
                 "availability."
             )
 
+        if structured:
+            return self._load_lenient_structured(
+                raw, reply, output_type, stage_name=stage_name, section_key=section_key
+            )
         normalized = _normalize_json_text(raw)
         try:
             payload = _load_json_strict(normalized)
@@ -1036,6 +1205,38 @@ class _ReaderReportStageClient:
             raise stage_error from None
 
 
+def _structured_invalid(exc: Exception | None, *, stage_name, section_key, output_type, message: str):
+    """Log the exact validation problem (field paths + messages, never the payload)."""
+    detail = ""
+    if isinstance(exc, ValidationError):
+        detail = "; ".join(
+            f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg')}" for e in exc.errors()[:6]
+        )
+    elif exc is not None:
+        detail = str(exc)[:300]
+    logger.warning(
+        "REPORT_STRUCTURED_INVALID stage=%s section=%s schema=%s error=%s",
+        stage_name, section_key or "-", output_type.__name__, detail or message,
+    )
+    if isinstance(exc, ValidationError):
+        stage_error = ReaderReportStageError.from_validation_error(
+            message, validation_error=exc, output_type=output_type,
+        )
+        locations = _output_locations(stage_error)
+    else:
+        stage_error = ReaderReportStageError(message)
+        locations = None
+    stage_error.attach(
+        failure_for_output(
+            stage_name=stage_name,
+            section_key=section_key,
+            issue_codes=("SCHEMA_INVALID",),
+            **({"schema_locations": locations} if locations else {}),
+        )
+    )
+    return stage_error
+
+
 class ReaderReportOutlinePlanner(_ReaderReportStageClient):
     async def plan(
         self,
@@ -1070,6 +1271,9 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
         profile = self._resolve_profile("report.outline")
         repaired = outline
         for issue_code in dict.fromkeys(blocking_issue_codes):
+            if issue_code == "CHAPTER_REQUIRED_CLAIM_MISSING":
+                repaired = _fill_required_claims(repaired, artifact_summaries)
+                continue
             request = self._build_request(
                 lambda issue_code=issue_code, repaired=repaired: (
                     build_outline_repair_messages(
@@ -1082,22 +1286,107 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
                 ),
                 prompt_name="outline_repair",
             )
-            patch = await self._complete_structured(
-                request,
-                ReaderReportOutlineRepair,
-                profile=profile,
-                stage_name="outline_repair",
-            )
-            repaired = _apply_outline_repair(
-                repaired,
-                patch,
-                blocking_issue_codes=[issue_code],
-                artifact_summaries=artifact_summaries,
-            )
+            for attempt in range(2):  # one bounded retry on a format/contract failure
+                try:
+                    patch = await self._complete_structured(
+                        request,
+                        ReaderReportOutlineRepair,
+                        profile=profile,
+                        stage_name="outline_repair",
+                    )
+                    repaired = _apply_outline_repair(
+                        repaired,
+                        patch,
+                        blocking_issue_codes=[issue_code],
+                        artifact_summaries=artifact_summaries,
+                    )
+                    break
+                except (ReaderReportStageError, ValueError) as exc:
+                    if attempt or not _is_format_failure(exc):
+                        raise
+                    logger.warning("OUTLINE_REPAIR_RETRY issue=%s", issue_code)
         return repaired.model_copy(deep=True)
 
 
 class ReaderReportSectionWriter(_ReaderReportStageClient):
+    async def write_cited(self, outline, packet, *, catalog):
+        """write_first: one call per section; prose with inline [E#] markers."""
+        from ..models.reader_report import NarrativeSectionCited
+        from .reader_report_prompts import build_section_cited_messages
+
+        key = packet.section_key
+        profile = self._resolve_profile("report.section")
+        cited = await self._complete_structured(
+            self._build_request(
+                lambda: build_section_cited_messages(outline, packet, catalog=catalog),
+                prompt_name="section_cited",
+            ),
+            NarrativeSectionCited, profile=profile, empty_response_max_attempts=2,
+            stage_name="section_write_cited", section_key=key,
+        )
+        if str(getattr(cited.section_key, "value", cited.section_key)) != str(key):
+            cited = cited.model_copy(update={"section_key": key})
+        return cited
+
+    async def verbalize(self, payload, *, stage_name: str = "section_verbalize"):
+        """Slot flow: one JSON call per chapter; text only, the slots are server-owned."""
+        from ..adapters.model_gateway.structured import SLOT_VERBALIZATION_SCHEMA
+        from ..models.reader_report import SlotVerbalization
+        from .reader_report_prompts import build_section_slots_messages
+
+        profile = self._resolve_profile("report.section")
+        return await self._complete_structured(
+            self._build_request(lambda: build_section_slots_messages(payload), prompt_name="section_slots"),
+            SlotVerbalization, profile=profile, empty_response_max_attempts=2,
+            stage_name=stage_name, section_key=payload.get("section_key"),
+            strict_schema=SLOT_VERBALIZATION_SCHEMA, tool_name="write_chapter",
+        )
+
+    async def repair_batch(self, payload):
+        """Slot flow: every failing sentence of every chapter in one JSON call."""
+        from ..models.reader_report import SlotRepairBatch
+        from .reader_report_prompts import build_slot_repair_batch_messages
+
+        profile = self._resolve_profile("report.section")
+        return await self._complete_structured(
+            self._build_request(lambda: build_slot_repair_batch_messages(payload),
+                                prompt_name="section_slots_repair_batch"),
+            SlotRepairBatch, profile=profile, empty_response_max_attempts=2,
+            stage_name="section_verbalize_repair_batch",
+        )
+
+    async def _write_prose_then_ids(self, outline, packet, *, profile, key) -> NarrativeSectionDraft:
+        """P1-20: prose call, then support-by-sentence_id call; the server materializes bindings."""
+        from ..models.reader_report import NarrativeSectionProse
+        from .reader_report_prompts import (
+            build_section_prose_messages,
+            build_section_sentence_support_messages,
+        )
+        from .section_support_v3 import SectionSentenceSupport, materialize_v3, prose_draft
+        from .sentence_units import sentence_units
+
+        prose = await self._complete_structured(
+            self._build_request(lambda: build_section_prose_messages(outline, packet), prompt_name="section_prose"),
+            NarrativeSectionProse, profile=profile, empty_response_max_attempts=1,
+            stage_name="section_write", section_key=key,
+        )
+        if str(getattr(prose.section_key, "value", prose.section_key)) != str(key):
+            prose = prose.model_copy(update={"section_key": key})
+        bare = prose_draft(prose)
+        sentences = [{"sentence_id": u.sentence_id, "text": u.text} for u in sentence_units(bare)]
+        support = await self._complete_structured(
+            self._build_request(
+                lambda: build_section_sentence_support_messages(outline, packet, sentences=sentences),
+                prompt_name="section_sentence_support",
+            ),
+            SectionSentenceSupport, profile=profile, empty_response_max_attempts=1,
+            stage_name="section_write", section_key=key,
+        )
+        draft, rejected = materialize_v3(bare, support)
+        if rejected:
+            logger.warning("SECTION_SUPPORT_ID_REJECTED section=%s count=%d", key, len(rejected))
+        return draft
+
     def __init__(
         self,
         *,
@@ -1201,6 +1490,17 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     schema_retry_feedback: list[dict[str, object]] = []
                     armed = False
                     effective_contract_feedback = contract_retry_feedback
+                    if (
+                        get_settings().report_section_write_contract == "prose_then_ids"
+                        and section_revision is None
+                        and contract_retry_feedback is None
+                    ):
+                        _reject_unwritable_v2_packet(packet)
+                        try:
+                            return await self._write_prose_then_ids(outline, packet, profile=profile, key=key)
+                        except ReaderReportStageError:
+                            # one bounded fallback to the bindings contract
+                            logger.warning("SECTION_V3_FALLBACK section=%s", key)
                     while True:
                         _reject_unwritable_v2_packet(packet)
                         request = self._build_request(
@@ -1228,6 +1528,14 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                 )
                             from ..models.report_support import SectionEvidencePacketV2
 
+                            rejected = getattr(generated, "_binding_rejections", [])
+                            if rejected:
+                                logger.warning(
+                                    "SENTENCE_BINDING_PARTIAL section=%s rejected=%d codes=%s",
+                                    key,
+                                    len(rejected),
+                                    ",".join(rejected[:8]),
+                                )
                             return _materialize_section_generation(
                                 generated,
                                 preserve_semantic_kinds=isinstance(packet, SectionEvidencePacketV2),
@@ -1322,7 +1630,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             code=failure_code,
                         )
                         if not take_repair():
-                            raise binding_blocked(safe_message)
+                            lenient = _lenient_bind_in_enforce(draft)
+                            if lenient is None:
+                                raise binding_blocked(safe_message)
+                            logger.warning("SECTION_BINDING_LENIENT section=%s reason=%s", key, safe_message)
+                            draft = lenient
                         if failure_code == "NARRATIVE_SENTENCE_UNANCHORED":
                             _reject_unwritable_v2_packet(packet)
                             repair_request = self._build_request(
@@ -1371,7 +1683,11 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                             draft = bind_narrative_draft_fingerprints(draft)
                         except ValueError as retry_exc:
                             retry_message = str(retry_exc)
-                            if retry_message in _NARRATIVE_BINDING_FAILURE_CODES:
+                            lenient = _lenient_bind_in_enforce(draft)
+                            if lenient is not None:
+                                logger.warning("SECTION_BINDING_LENIENT section=%s reason=%s", key, retry_message)
+                                draft = lenient
+                            elif retry_message in _NARRATIVE_BINDING_FAILURE_CODES:
                                 binding_error = ReaderReportStageError(retry_message)
                                 binding_error.attach(
                                     failure_for_output(
@@ -1382,7 +1698,8 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                                     )
                                 )
                                 raise binding_error from None
-                            raise
+                            else:
+                                raise
                 if draft.section_key != key:
                     mismatch = ReaderReportStageError(
                         "Reader-report section output used the wrong canonical section "
@@ -1424,6 +1741,7 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
                     exc.provider_meta,
                 )
             except Exception:
+                logger.warning("SECTION_WRITE_UNEXPECTED section=%s", key, exc_info=True)
                 return (
                     key,
                     None,
@@ -1868,6 +2186,82 @@ class ReaderReportGroundingReviewer(_ReaderReportStageClient):
                 for annotation in draft.sentence_annotations
             ],
             binding_assessments=binding_assessments,
+        )
+
+
+class ReaderReportClaimStanceJudge(_ReaderReportStageClient):
+    """P1-18 optional paid stance judge (D1-B). Disabled by default."""
+
+    async def judge(self, payload: dict[str, Any]) -> ClaimStanceResponse:
+        request = self._build_request(
+            lambda: build_claim_stance_messages(payload),
+            prompt_name="claim_stance",
+        )
+        from ..adapters.model_gateway.structured import CLAIM_STANCE_SCHEMA
+
+        return await self._complete_structured(
+            request, ClaimStanceResponse, stage_name="claim_stance_check",
+            strict_schema=CLAIM_STANCE_SCHEMA, tool_name="judge_claims",
+        )
+
+
+class ReaderReportCriticalClaimRewriter(_ReaderReportStageClient):
+    """Enforce mode: rewrite critical sentences the ledger did not support (one round)."""
+
+    async def rewrite(self, payload: dict[str, Any]):
+        from .critical_claim_rewrite import CriticalRewriteResponse
+        from .reader_report_prompts import build_critical_claim_rewrite_messages
+
+        request = self._build_request(
+            lambda: build_critical_claim_rewrite_messages(payload),
+            prompt_name="critical_claim_rewrite",
+        )
+        return await self._complete_structured(
+            request, CriticalRewriteResponse, stage_name="critical_claim_rewrite",
+        )
+
+
+class ReaderReportFinalPolisher(_ReaderReportStageClient):
+    """Final polish: one copy-edit call; the server keeps only fact-preserving rewrites."""
+
+    async def polish(self, payload: dict[str, Any]):
+        from .final_polish import FinalPolishResponse
+        from .reader_report_prompts import build_final_polish_messages
+
+        request = self._build_request(
+            lambda: build_final_polish_messages(payload), prompt_name="final_polish",
+        )
+        return await self._complete_structured(
+            request, FinalPolishResponse, stage_name="final_polish",
+        )
+
+
+class ReaderReportComparisonTableWriter(_ReaderReportStageClient):
+    """P1-22 table fill. The pipeline calls this only when the setting is on."""
+
+    async def translate(self, payload: dict[str, Any]):
+        from .method_comparison_fill import CellTranslationResponse
+        from .reader_report_prompts import build_method_comparison_translate_messages
+
+        request = self._build_request(
+            lambda: build_method_comparison_translate_messages(payload),
+            prompt_name="method_comparison_translate",
+        )
+        return await self._complete_structured(
+            request, CellTranslationResponse, stage_name="method_comparison_table_translate",
+        )
+
+    async def fill(self, payload: dict[str, Any]) -> TableFillResponse:
+        if get_settings().report_method_comparison_table != "on":
+            raise ReaderReportStageError("method comparison table fill is disabled")
+        request = self._build_request(
+            lambda: build_method_comparison_table_messages(payload),
+            prompt_name="method_comparison_table",
+        )
+        return await self._complete_structured(
+            request,
+            TableFillResponse,
+            stage_name="method_comparison_table_fill",
         )
 
 

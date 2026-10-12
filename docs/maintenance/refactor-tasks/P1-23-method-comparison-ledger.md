@@ -119,15 +119,15 @@ def table_claims(table: MethodComparisonTable | None) -> tuple[list[LedgerClaim]
 
 ```bash
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_method_comparison_ledger.py apps/api/mo_api/tests/unit/test_evidence_ledger.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 ## 7. 验收
 
-- [ ] 关键性符合 D3；服务器格、`not_reported` 不成论断。
-- [ ] 账本计数包含表论断；判官配对包含关键表论断。
-- [ ] `enforce` 下关键表论断不受支持即阻断；非关键表缺口计入缺口比例。
+- [x] 关键性符合 D3；服务器格、`not_reported` 不成论断。
+- [x] 账本计数包含表论断；判官配对包含关键表论断。
+- [x] `enforce` 下关键表论断不受支持即阻断；非关键表缺口计入缺口比例。
 
 ## 8. 回滚
 

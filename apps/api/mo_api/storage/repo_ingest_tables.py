@@ -53,3 +53,8 @@ class RepoIngestRecordTable(SQLModel, table=True):
     budget: dict | None = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
+
+
+from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
+
+_apply_utc_datetime(SQLModel.metadata)

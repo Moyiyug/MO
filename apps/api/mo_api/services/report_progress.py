@@ -67,6 +67,17 @@ _STAGE_PHASE = {
     "outline_finalization": "outline",
     "evidence_packet": "evidence_packets",
     "section_write": "section_writing",
+    # write_first (P1-26) and slot (P1-27) flows
+    "method_comparison_table_fill": "evidence_packets",
+    "method_comparison_table_translate": "evidence_packets",
+    "section_write_cited": "section_writing",
+    "slot_build": "section_writing",
+    "section_verbalize": "section_writing",
+    "section_verbalize_repair": "section_writing",
+    "claim_stance_check": "grounding",
+    "final_polish": "editing",
+    "section_verbalize_repair_batch": "section_writing",
+    "claim_stance_recheck": "grounding",
     "section_support_regeneration": "grounding",
     "section_post_edit_support_regeneration": "editing",
     "grounding_review": "grounding",
@@ -95,6 +106,9 @@ _STAGE_PHASE = {
 _SECTION_STAGE_RANGES = {
     "evidence_packet": (15, 25),
     "section_write": (25, 55),
+    "section_write_cited": (25, 70),
+    "section_verbalize": (30, 75),
+    "section_verbalize_repair": (75, 78),
     "section_support_regeneration": (55, 58),
     "section_post_edit_support_regeneration": (82, 84),
     "section_grounding_regeneration": (58, 68),
@@ -136,6 +150,11 @@ _FIXED_STAGE_PROGRESS = {
     "outline_candidate": 8,
     "outline_repair": 10,
     "outline_finalization": 12,
+    "slot_build": 28,
+    "claim_stance_check": 82,
+    "final_polish": 86,
+    "section_verbalize_repair_batch": 72,
+    "claim_stance_recheck": 86,
     "grounding_review": 58,
     "pedagogy_review": 70,
     "constrained_editor": 80,
@@ -249,7 +268,7 @@ class ReportProgressService:
                 0,
                 int((_as_utc(frozen_end) - _as_utc(started)).total_seconds()),
             )
-        from .report_operation_close import recovery_allowed_actions
+        from .report_operation_close import recovery_action_descriptors, recovery_allowed_actions
 
         failure_data = boundary.failure_data if isinstance(boundary.failure_data, dict) else None
         actions, ack = recovery_allowed_actions(
@@ -265,6 +284,14 @@ class ReportProgressService:
                     failure_code=boundary.failure_code,
                     allowed_actions=actions,
                     requires_unknown_charge_ack=ack,
+                    available_actions=recovery_action_descriptors(
+                        task_id=progress.task_id,
+                        interrupt_id=pending.id,
+                        plan_version=boundary.plan_version,
+                        input_fingerprint=boundary.input_fingerprint,
+                        actions=actions,
+                        requires_ack=ack,
+                    ),
                 ),
                 "elapsed_seconds": elapsed,
                 "stage_elapsed_seconds": 0,

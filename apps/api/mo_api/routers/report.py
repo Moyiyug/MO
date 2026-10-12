@@ -17,6 +17,7 @@ from ..models.report_evidence_index import ReportEvidenceIndexResponse
 from ..models.report_progress import ReportGenerationProgress
 from ..models.report_v3 import (
     ConfirmReportRequest,
+    RegenerateArtifactRequest,
     RegenerationResult,
     RegenerateSectionRequest,
     ReportQualityEvaluation,
@@ -202,22 +203,44 @@ async def generate_report(
 @router.post("/{task_id}/export", responses=responses_using_http_exception(404))
 async def export_report(
     task_id: str,
+    version: int | None = None,
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> PlainTextResponse:
     _get_task_or_404(session, task_id)
-    try:
-        cached = service.get_cached_report(task_id)
-    except ReportNotReadyError:
-        cached = None
-    if cached is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="报告尚未生成。请先生成报告。",
-        )
-    filename = f"mo-report-{task_id[:8]}.md"
+    from ..services.report_publication import (
+        markdown_with_citation_footnotes,
+        markdown_with_gap_markers,
+    )
+    from ..storage.repositories import EvidenceRepository
+    from ..storage.report_v3_repository import ReportSnapshotRepository
+
+    snapshots = ReportSnapshotRepository(session)
+    if version is not None:
+        snapshot = snapshots.get_version(task_id, version)
+        if snapshot is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"报告版本 {version} 不存在。")
+        markdown = snapshot.markdown
+    else:
+        try:
+            cached = service.get_cached_report(task_id)
+        except ReportNotReadyError:
+            cached = None
+        if cached is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="报告尚未生成。请先生成报告。",
+            )
+        snapshot = snapshots.get_latest(task_id)
+        markdown = cached.markdown
+    evidence = {item.id: item for item in EvidenceRepository(session).list_by_task(task_id)}
+    content = markdown_with_gap_markers(
+        markdown_with_citation_footnotes(markdown, snapshot, evidence), snapshot
+    )
+    suffix = f"-v{version}" if version is not None else ""
+    filename = f"mo-report-{task_id[:8]}{suffix}.md"
     return PlainTextResponse(
-        content=cached.markdown,
+        content=content,
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
@@ -230,12 +253,14 @@ async def export_report(
 )
 async def regenerate_report(
     task_id: str,
+    payload: RegenerateArtifactRequest | None = None,
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
 ) -> Report:
+    """Full regeneration; pass the approved regeneration plan (budget) in the body."""
     _get_task_or_404(session, task_id)
     try:
-        return await service.regenerate_async(task_id)
+        return await service.regenerate_async(task_id, payload)
     except ReportNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -246,6 +271,7 @@ async def regenerate_report(
 @router.post(
     "/{task_id}/report/recovery",
     response_model=ReportRecoveryDecision,
+    deprecated=True,
     responses={
         **responses_using_http_exception(404, 409),
         422: {
@@ -310,6 +336,22 @@ async def regenerate_report_section(
     return await ResearchReportRegenerationService(session).regenerate_section(
         task_id, section_key, payload
     )
+
+
+@router.post(
+    "/{task_id}/report/recheck-quality",
+    responses=responses_using_http_exception(404),
+)
+def recheck_report_quality(
+    task_id: str,
+    service: ReportService = Depends(get_report_service),
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    """Re-run the deterministic gate on the latest snapshot. No model calls."""
+    _get_task_or_404(session, task_id)
+    result = service.recheck_quality(task_id)
+    session.commit()
+    return result
 
 
 @router.post(

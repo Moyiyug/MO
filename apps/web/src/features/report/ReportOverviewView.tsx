@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
-import { useConfirmReportSnapshot, useReportEvidenceIndex, useReportQuality, useReportVersion, useReportVersions } from '@/api/reportV3'
+import { exportReport } from '@/api/report'
+import { useConfirmReportSnapshot, useRecheckReportQuality, useReportEvidenceIndex, useReportQuality, useReportVersion, useReportVersions } from '@/api/reportV3'
 import { QueryState } from '@/components/common/QueryState'
 import { CANONICAL_REPORT_SECTION_KEYS } from '@/types'
 
@@ -32,6 +34,8 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   const evidenceIndexQuery = useReportEvidenceIndex(taskId, selectedVersion)
   const qualityQuery = useReportQuality(taskId)
   const confirm = useConfirmReportSnapshot()
+  const recheck = useRecheckReportQuality()
+  const [exporting, setExporting] = useState(false)
   const snapshot = snapshotQuery.data
   const evaluation = qualityQuery.data
   const qualityMatches = Boolean(snapshot && evaluation?.snapshot_id === snapshot.id)
@@ -49,6 +53,28 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
     }
   }
 
+  const exportMarkdown = async () => {
+    setExporting(true)
+    try {
+      await exportReport(taskId, snapshot?.version)
+      toast.success('已导出 Markdown')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const recheckQuality = async () => {
+    try {
+      const result = await recheck.mutateAsync(taskId)
+      if (result.blocking_issue_codes.length) toast.error('复检后仍有关键问题')
+      else toast.success('复检通过，可以确认')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '复检失败')
+    }
+  }
+
   return <QueryState
     isLoading={versionsQuery.isLoading || snapshotQuery.isLoading}
     isError={versionsQuery.isError || snapshotQuery.isError}
@@ -62,7 +88,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
       <div className="mo-report-reader-layout">
         <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article /></aside>
         <div className="min-w-0">
-          <div className="mo-report-reader-version"><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
+          <div className="mo-report-reader-version"><button type="button" className="mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? '导出中…' : '导出 Markdown'}</button><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
           <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} />
           {evidenceIndexQuery.isLoading && <p className="mt-4 text-sm text-[var(--mo-ink-muted)]">正在加载本版证据索引。</p>}
           {evidenceIndexQuery.isError && <section className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><p className="text-sm text-amber-950">本版证据索引暂不可用；证据关系尚未标示。</p><button type="button" className="mt-2 text-sm text-blue-800 hover:underline" onClick={() => void evidenceIndexQuery.refetch()}>重试证据索引</button></section>}
@@ -70,7 +96,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
           <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} />
           <section className="mo-report-reader-controls">
             {qualityMatches && evaluation ? <QualityGatePanel taskId={taskId} reportVersion={snapshot.version} evaluation={evaluation} evidenceIndex={evidenceIndexQuery.data?.items} /> : <section className="border-l-2 border-red-500 bg-red-50/60 p-4"><h2 className="font-semibold text-red-950">所选版本没有匹配的质量评估</h2><p className="mt-2 text-sm text-red-900">当前版本不能使用其他快照的质量评估进行确认。</p></section>}
-            <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} />
+            <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} onExport={() => void exportMarkdown()} exportPending={exporting} onRecheck={() => void recheckQuality()} recheckPending={recheck.isPending} />
           </section>
         </div>
       </div>

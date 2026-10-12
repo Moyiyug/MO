@@ -242,7 +242,7 @@ assert diff == []
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_migrations.py
 ```
 
-再跑全量后端离线回归（本任务改动建库路径，本地要跑全量层：`apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto`；每一步之间可先用 `--testmon --testmon-forceselect -m "not live_model" -n auto`）；最后在真实库**副本**上演练：
+本任务改动建库路径，属于第 2 级触发条件：每一步只跑 `test_migrations.py` 等点名文件，提交前跑第 1 级 testmon（`-n 2`），整个任务结束时本地跑**一次**快速层（`apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4`）；**全量不在本地跑**，推送后看 CI `backend-full`，失败就在分支上修复；最后在真实库**副本**上演练：
 
 ```bash
 cp runtime/mo.db /tmp/mo-copy.db
@@ -254,12 +254,20 @@ DATABASE_URL=sqlite:////tmp/mo-copy.db apps/api/.venv/bin/python -m mo_api.stora
 
 ## 7. 验收清单
 
-- [ ] 依赖以 `==` 锁定，`constraints.txt` 同步。
-- [ ] 新库经迁移建表，与模型无差异。
-- [ ] 旧库启动后被 stamp，数据不丢。
-- [ ] `DB_AUTO_UPGRADE=false` 且落后时拒绝启动并给出命令。
-- [ ] 真实库副本演练成功，结果记录在 `MO_Process.md`。
+- [x] 依赖以 `==` 锁定，`constraints.txt` 同步。
+- [x] 新库经迁移建表，与模型无差异。
+- [x] 旧库启动后被 stamp，数据不丢。
+- [x] `DB_AUTO_UPGRADE=false` 且落后时拒绝启动并给出命令。
+- [x] 真实库副本演练成功，结果记录在 `MO_Process.md`。
 - [ ] 负责人评审通过。
+
+### 7.1 评审后修复（2026-10-11，`P1-06-fix`）
+
+S1 评审发现两个缺陷，已在 `refactor/p1` 修复：
+1. `python -m mo_api.storage.migrate upgrade` 对未 stamp 的旧库（有业务表、无 `alembic_version`）直接跑基线建表，报 “table already exists”。
+2. `init_db` 遇到 `alembic_version` 表存在但为空（stamp 中途中断）且有业务表时，同样误判为新库。
+
+修复：`storage/db.py` 新增 `adopt_legacy_database(engine)`——有业务表且当前版本为空（无版本表或版本表为空）时执行 `_legacy_upgrade` 再 stamp 基线。`init_db` 与 `migrate upgrade` 都先调用它，再按版本升级到 head。新增 3 个测试：旧库 + `migrate upgrade`、空版本表 + 业务表、缺少旧迁移列的旧库（覆盖真实补列路径）。
 
 ## 8. 回滚
 
@@ -278,5 +286,5 @@ DATABASE_URL=sqlite:////tmp/mo-copy.db apps/api/.venv/bin/python -m mo_api.stora
 第 3 步：config.py 增加 db_auto_upgrade: bool = True；db.py 把原 init_db 内容移到 _legacy_upgrade(engine)，新 init_db：无 alembic_version 表时，有旧表则 _legacy_upgrade + stamp 基线，空库则 upgrade head；有版本表时，落后则按 db_auto_upgrade 升级或抛 RuntimeError（提示 python -m mo_api.storage.migrate upgrade）。新建 storage/migrate.py CLI（upgrade/current/stamp-baseline）。新建 tests/unit/test_migrations.py 覆盖空库、旧库、落后拒绝、CLI 四种情况。
 第 4 步：更新 README、.env.example（DB_AUTO_UPGRADE=true）、MO_Backend.md、MO_Tech.md。
 
-约束：不改表结构，不删 upgrade_sqlite_* 函数，不改测试 fixture engine，不对 runtime/ 下真实库执行命令（只在 /tmp 副本上演练）。每步运行 test_migrations.py 和全量后端离线测试。
+约束：不改表结构，不删 upgrade_sqlite_* 函数，不改测试 fixture engine，不对 runtime/ 下真实库执行命令（只在 /tmp 副本上演练）。每步只运行 test_migrations.py 与点名测试；提交前第 1 级 testmon（-n 2）；任务结束时本地快速层一次（-n 4）；全量交给 CI backend-full，推送后检查。
 ```

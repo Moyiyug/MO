@@ -41,6 +41,7 @@ def test_initial_skill_versions_and_allowlists() -> None:
     assert catalog.get("evidence-qa", "1").allowed_tools == frozenset(
         {
             "research_read.list_evidence@1",
+            "research_read.search_repositories@1",
             "research_read.get_artifacts@1",
             "research_read.get_artifact_version@1",
             "research_read.compare_artifact_versions@1",

@@ -26,6 +26,20 @@ ReportProgressWaitState = Literal[
 ]
 
 
+class SuggestedBudget(BaseModel):
+    max_logical_calls: int = Field(ge=0)
+    max_transport_attempts: int = Field(ge=0)
+    max_wall_seconds: int = Field(ge=0)
+
+
+class ActionDescriptor(BaseModel):
+    action: Literal["approve_retry", "choose_bounded_report", "request_replan", "reject"]
+    decision_token: str
+    requires: list[Literal["budget", "charge_ack"]] = Field(default_factory=list)
+    suggested_budget: SuggestedBudget | None = None
+    charge_ack_message: str | None = None
+
+
 class ReportRecoverySummary(BaseModel):
     interrupt_id: str
     expected_plan_version: int
@@ -40,6 +54,7 @@ class ReportRecoverySummary(BaseModel):
         ]
     )
     requires_unknown_charge_ack: bool = False
+    available_actions: list[ActionDescriptor] = Field(default_factory=list)
 
 
 class ReportGenerationProgress(BaseModel):

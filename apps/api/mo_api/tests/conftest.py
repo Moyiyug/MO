@@ -584,3 +584,15 @@ def pytest_collection_modifyitems(config, items):
         base = f"{rel}::{item.originalname}" if getattr(item, "originalname", None) else node
         if node in slow_ids or base in slow_ids:
             item.add_marker(pytest.mark.slow)
+
+
+@pytest.fixture(autouse=True)
+def _report_flow_for_test(request, monkeypatch):
+    """Existing report tests exercise the legacy flow; ``@pytest.mark.write_first`` opts in
+    to the 2026-10-12 default (write first, cite after)."""
+    from mo_api.config import get_settings
+
+    flow = "write_first" if request.node.get_closest_marker("write_first") else "legacy"
+    monkeypatch.setenv("REPORT_FLOW", flow)
+    monkeypatch.setattr(get_settings(), "report_flow", flow)
+    yield

@@ -221,7 +221,7 @@ async def test_approve_step_resumes_to_completed(
     _seed_task(engine, task_id, allow_repo_clone=False)
 
     await executor.start(task_id)
-    await asyncio.sleep(0.3)
+    await _wait_for_waiting_event(engine, task_id)
     await executor.approve_step(task_id, "repo_ingest", True)
     await _wait_for_task_status(engine, task_id, TaskStatus.REPORT_DRAFT)
 
@@ -244,7 +244,7 @@ async def test_reject_step_fails_task(
     _seed_task(engine, task_id, allow_repo_clone=False)
 
     await executor.start(task_id)
-    await asyncio.sleep(0.3)
+    await _wait_for_waiting_event(engine, task_id)
     await executor.approve_step(task_id, "repo_ingest", False)
     await asyncio.sleep(0.2)
 

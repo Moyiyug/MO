@@ -993,3 +993,64 @@ async def test_private_urls_flag_is_not_written_when_disabled(monkeypatch) -> No
     await _research_while_recording_private_urls(monkeypatch, seen)
     assert seen["during"] == "keep-me"
     assert os.environ.get("ALLOW_PRIVATE_URLS") == "keep-me"
+
+
+def _retriever_settings(value: str):
+    return types.SimpleNamespace(
+        web_search_retriever=value,
+        web_research_allow_private_urls=False,
+    )
+
+
+async def _research_while_recording_retriever(monkeypatch, seen: dict) -> None:
+    class _Researcher:
+        def __init__(self, query, report_type="research_report"):
+            del query, report_type
+
+        async def conduct_research(self):
+            seen["during"] = os.environ.get("RETRIEVER")
+            return "context"
+
+        async def write_report(self):
+            return "web report"
+
+        def get_source_urls(self):
+            return ["https://example.com/ref"]
+
+        def get_research_context(self):
+            return "context"
+
+    _install_fake_researcher(monkeypatch, captured={})
+    fake_mod = sys.modules["gpt_researcher"]
+    fake_mod.GPTResearcher = _Researcher
+    adapter = GPTResearcherAdapter(
+        model_gateway=_RoleGateway(
+            fast=_RoleProfile("deepseek", "deepseek-flash"),
+            thinking=_RoleProfile("deepseek", "deepseek-v4-pro"),
+        )
+    )
+    await adapter.research("compare rag frameworks")
+
+
+@pytest.mark.asyncio
+async def test_configured_retriever_is_set_only_during_research(monkeypatch) -> None:
+    monkeypatch.delenv("RETRIEVER", raising=False)
+    monkeypatch.setattr(
+        "mo_api.config.get_settings", lambda: _retriever_settings("duckduckgo")
+    )
+    seen: dict = {}
+    await _research_while_recording_retriever(monkeypatch, seen)
+    assert seen["during"] == "duckduckgo"
+    assert os.environ.get("RETRIEVER") is None
+
+
+@pytest.mark.asyncio
+async def test_empty_retriever_does_not_overwrite_process_env(monkeypatch) -> None:
+    monkeypatch.setenv("RETRIEVER", "keep-me")
+    monkeypatch.setattr(
+        "mo_api.config.get_settings", lambda: _retriever_settings("")
+    )
+    seen: dict = {}
+    await _research_while_recording_retriever(monkeypatch, seen)
+    assert seen["during"] == "keep-me"
+    assert os.environ.get("RETRIEVER") == "keep-me"

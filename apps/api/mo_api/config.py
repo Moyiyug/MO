@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录：本文件位于 apps/api/mo_api/config.py，向上 4 层即为仓库根
@@ -20,6 +20,24 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 REPO_INGEST_CLONE_TIMEOUT_DEFAULT = 150
 REPO_INGEST_CLONE_TIMEOUT_MIN = 30
 REPO_INGEST_CLONE_TIMEOUT_MAX = 600
+
+# Names present in gpt-researcher 0.16.1 get_retriever. Empty means upstream default.
+_WEB_SEARCH_RETRIEVERS = frozenset(
+    {
+        "tavily",
+        "duckduckgo",
+        "searx",
+        "arxiv",
+        "semantic_scholar",
+        "bing",
+        "google",
+        "serper",
+        "serpapi",
+        "searchapi",
+        "brave",
+        "exa",
+    }
+)
 
 
 def _root(rel: str) -> str:
@@ -44,6 +62,9 @@ class Settings(BaseSettings):
 
     # 存储（默认值经 _root() 基于项目根解析）
     database_url: str = "sqlite:///./runtime/mo.db"
+    # 生产建议设为 false，并在发布流程中显式执行
+    # python -m mo_api.storage.migrate upgrade
+    db_auto_upgrade: bool = True
     checkpoint_db_path: str = "./runtime/mo_checkpoints.db"
     execute_checkpoint_db_path: str = "./runtime/mo_execute_checkpoints.db"
     chroma_index_dir: str = "./runtime/indexes"
@@ -51,9 +72,24 @@ class Settings(BaseSettings):
     # paper-qa 是否联网查询论文元数据（Semantic Scholar/Crossref）。默认关闭，避免 429 限流。
     paperqa_use_doc_details: bool = False
     web_search_retriever: str = ""
+
+    @field_validator("web_search_retriever", mode="before")
+    @classmethod
+    def _normalize_retriever(cls, value: object) -> str:
+        text = str(value or "").strip().lower()
+        if not text:
+            return ""
+        names = [part.strip() for part in text.split(",") if part.strip()]
+        unknown = [name for name in names if name not in _WEB_SEARCH_RETRIEVERS]
+        if unknown:
+            raise ValueError(f"unsupported WEB_SEARCH_RETRIEVER: {','.join(unknown)}")
+        return ",".join(names)
+
     # 仅在本机代理把公网域名解析到保留段（如 198.18.0.0/15）时开启。
     # 开启后 gpt-researcher 不再拒绝私有/保留地址，存在 SSRF 风险，只在可信网络使用。
     web_research_allow_private_urls: bool = False
+    web_research_isolated_worker: bool = False
+    web_research_worker_timeout_seconds: int = Field(default=900, ge=30, le=3600)
     runtime_dir: str = "./runtime"
 
     # RepoDiscovery（F-015：GitHub Search API 自动发现热门相关仓库）
@@ -115,6 +151,32 @@ class Settings(BaseSettings):
     report_outline_max_attempts: int = Field(default=3, ge=1, le=3)
     # New report operations only. Resume keeps the persisted manifest version.
     report_reader_contract_mode: Literal["legacy", "shadow", "v2"] = "legacy"
+    report_evidence_gate_mode: Literal["legacy", "shadow", "enforce"] = "enforce"
+    report_gap_publication_enabled: bool = True    # D6 已确认；false = 运维紧急关闭带缺口发布
+    report_gap_ratio_default: float = Field(default=0.35, ge=0.0, le=0.8)
+    report_gap_ratio_by_template: dict[str, float] = Field(default_factory=dict)  # JSON，覆盖 GAP_RATIO_BY_TEMPLATE
+    report_claim_stance_judge: Literal["grounding", "llm"] = "llm"  # P1-18 c4：2026-10-11 真实验证后默认 DeepSeek
+    report_claim_stance_max_pairs: int = Field(default=64, ge=1, le=64)
+    report_section_write_contract: Literal["bindings", "prose_then_ids"] = "prose_then_ids"  # P1-20
+    report_critical_claim_rewrite: Literal["off", "on"] = "on"  # enforce：关键论断未支持时一轮付费定点改写
+    report_packet_max_claims: int = Field(default=4, ge=1, le=8)  # 每章证据包最多结论数（含大纲必选）
+    report_packet_max_evidence_per_claim: int = Field(default=4, ge=1, le=8)
+    report_method_comparison_table: Literal["off", "on"] = "on"  # P1-22 c4：2026-10-11 真实验证后默认开启
+    # 2026-10-12 先写后引（write_first）。legacy = 旧的写时绑定 + 多轮复审/重写流程，仅作回退。
+    # slot = 2026-10-12 混合方案：服务器定内容骨架，模型只负责措辞（P4 付费验证通过前不设为默认）。
+    report_flow: Literal["slot", "write_first", "legacy"] = "slot"  # 2026-10-12 P4 复验通过后切为默认；write_first/legacy 仍可用
+    # DeepSeek beta strict tool calling for report JSON (schema enforced by the provider);
+    # falls back to json_object when the beta endpoint rejects the request.
+    model_strict_tools: bool = True
+    report_slot_max_calls: int = Field(default=18, ge=0, le=40)  # slot 流程每份报告付费调用硬上限
+    report_final_polish: bool = True  # 终稿润色：一次调用，服务端核对数字/名词，不过关保留原句
+    report_slot_verbalize: Literal["llm", "template"] = "llm"  # template = 纯模板，零模型调用（P0）
+    report_slot_benchmark_backfill: bool = False  # 外部基准站补数（国内可能无法访问）：默认关闭
+    report_slot_benchmark_timeout_s: float = Field(default=3.0, gt=0, le=15)
+    report_slot_benchmark_urls: list[str] = Field(default_factory=list)
+    report_write_first_max_calls: int = Field(default=16, ge=4, le=40)  # 每份报告付费调用硬上限（不含命中缓存）
+    report_write_first_min_support_rate: float = Field(default=0.5, ge=0.0, le=1.0)  # 发布前支持率下限
+    report_benchmark_search_max_queries: int = Field(default=2, ge=0, le=4)  # 定向跑分检索最多查询数
     run_agent_live_model_tests: bool = Field(
         default=False, validation_alias="MO_RUN_AGENT_LIVE_MODEL_TESTS"
     )
@@ -136,6 +198,9 @@ class Settings(BaseSettings):
     )
     sandbox_timeout_seconds: int = 120
     sandbox_workdir_base: str = "./runtime/repos"
+
+    # 报告恢复决策令牌的 HMAC 密钥。空则进程内随机生成，重启后旧令牌失效；多进程部署必须显式设置。
+    decision_token_secret: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:

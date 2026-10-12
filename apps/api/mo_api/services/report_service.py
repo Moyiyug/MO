@@ -390,11 +390,11 @@ class ReportService:
             raise ReportGenerationConflict("report snapshot has no quality evaluation")
         return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
 
-    async def regenerate_async(self, task_id: str) -> Report:
-        """显式重建报告并保留现有状态机语义。"""
+    async def regenerate_async(self, task_id: str, request=None) -> Report:
+        """显式重建报告并保留现有状态机语义。request 携带已批准的再生成计划（预算）。"""
         snapshot = await ResearchReportRegenerationService(
             self.session
-        ).regenerate_full(task_id)
+        ).regenerate_full(task_id, request)
         evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
             snapshot.id
         )
@@ -410,7 +410,13 @@ class ReportService:
         task = self.task_repo.get(task_id)
         if task is None:
             raise ReportV3Error("REPORT_NOT_READY", "task not found", status_code=404)
-        if task.status is not TaskStatus.REVIEW_REQUIRED:
+        if task.status is TaskStatus.REPORT_DRAFT:
+            # 门禁规则可能在生成后更新：先免费复检，通过则推进到待确认。
+            self.recheck_quality(task_id)
+            task = self.task_repo.get(task_id) or task
+        # A finished task can confirm a newer regenerated draft; it stays DONE.
+        reconfirm = task.status is TaskStatus.DONE
+        if task.status is not TaskStatus.REVIEW_REQUIRED and not reconfirm:
             raise ReportV3Error(
                 "REPORT_NOT_READY", f"cannot confirm from status {task.status.value}"
             )
@@ -423,6 +429,10 @@ class ReportService:
         if snapshot is None:
             raise ReportV3Error(
                 "REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404
+            )
+        if reconfirm and (snapshot.status.value if hasattr(snapshot.status, "value") else snapshot.status) == "confirmed":
+            raise ReportV3Error(
+                "REPORT_NOT_READY", f"cannot confirm from status {task.status.value}"
             )
         from .report_support_policy import SupportUseError, confirm_v2_support
 
@@ -499,11 +509,78 @@ class ReportService:
                 "critical report quality checks failed",
                 issue_codes=evaluation.blocking_issue_codes,
             )
+        if reconfirm:
+            from ..models.report_v3 import ReportSnapshotStatus
+
+            snapshot_repo.confirm(snapshot.id, confirmed_at=datetime.now(timezone.utc))
+            self.session.commit()
+            return task.status
         ensure_transition(task.status, TaskStatus.DONE)
         snapshot_repo.confirm(snapshot.id, confirmed_at=datetime.now(timezone.utc))
         updated = self.task_repo.update_status(task_id, TaskStatus.DONE)
         assert updated is not None
         return updated.status
+
+    def recheck_quality(self, task_id: str) -> dict[str, object]:
+        """Re-run the deterministic gate on the latest unconfirmed snapshot (no model calls).
+
+        Used when gate rules changed after generation. Content is untouched; only the
+        evaluation, snapshot status/publication level and task status are refreshed.
+        """
+        from ..models.report_v3 import PublicationLevel, ReportSnapshotStatus
+
+        task = self.task_repo.get(task_id)
+        if task is None:
+            raise ReportV3Error("REPORT_NOT_READY", "task not found", status_code=404)
+        snapshot_repo = ReportSnapshotRepository(self.session)
+        snapshot = snapshot_repo.get_latest(task_id)
+        if snapshot is None:
+            raise ReportV3Error("REPORT_SNAPSHOT_NOT_FOUND", "report snapshot not found", status_code=404)
+        if snapshot.status is ReportSnapshotStatus.CONFIRMED:
+            return {"task_id": task_id, "status": task.status.value, "publication_level": snapshot.publication_level}
+        artifact_repo = ResearchArtifactRepository(self.session)
+        artifacts = {}
+        for reference in snapshot.artifact_references:
+            artifact = artifact_repo.get_version(task_id, reference.artifact_type, reference.version)
+            if artifact is not None and artifact.id == reference.artifact_id:
+                artifacts[reference.artifact_type] = artifact
+        evaluation = ReportQualityGate("deterministic-v1").evaluate(
+            task_id=task_id,
+            snapshot_id=snapshot.id,
+            artifacts=artifacts,
+            evidence_items=self.evidence_repo.list_by_task(task_id),
+            snapshot=snapshot,
+            output_language=task.output_language.value,
+        )
+        evaluation = ReportQualityEvaluationRepository(self.session).replace_for_snapshot(evaluation)
+        if evaluation.is_blocked:
+            level = PublicationLevel.BLOCKED
+            status = ReportSnapshotStatus.BLOCKED
+        else:
+            status = ReportSnapshotStatus.DRAFT
+            gaps = snapshot.gap_summary
+            ledger_level = gaps.ledger_level if gaps is not None else None
+            if ledger_level in (PublicationLevel.READER_READY, PublicationLevel.READER_READY_WITH_GAPS):
+                level = ledger_level
+            elif snapshot.reader_ready:
+                level = PublicationLevel.READER_READY
+            else:
+                level = PublicationLevel.LEGACY
+        snapshot_repo.requalify(
+            snapshot.id,
+            status=status.value,
+            quality_evaluation_id=evaluation.id,
+            publication_level=level.value,
+        )
+        if not evaluation.is_blocked:
+            self._advance_to_review(task_id, task.status)
+        current = self.task_repo.get(task_id)
+        return {
+            "task_id": task_id,
+            "status": current.status.value if current else task.status.value,
+            "publication_level": level.value,
+            "blocking_issue_codes": list(evaluation.blocking_issue_codes),
+        }
 
     def _advance_to_review(self, task_id: str, current: TaskStatus) -> None:
         if current is TaskStatus.REPORT_DRAFT:

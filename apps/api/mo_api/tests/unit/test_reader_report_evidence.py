@@ -471,3 +471,66 @@ def test_packet_projects_current_task_controlling_gap_for_non_chapter_claim() ->
 
     assert packet.gap_relationships[0].controls_decision is True
     assert packet.gap_relationships[0].affected_claim_ids == ["source-run1"]
+
+
+def _thick_artifacts() -> dict[ArtifactType, ResearchArtifact]:
+    artifacts = _artifacts()
+    brief = artifacts[ArtifactType.RESEARCH_BRIEF]
+    brief.claims.extend([
+        ReportClaim(id="claim-extra-paper", claim="Paper reports the mechanism.", label=ClaimLabel.FACT,
+                    evidence_ids=["e-paper"]),
+        ReportClaim(id="claim-extra-pending", claim="Not yet checked.", label=ClaimLabel.PENDING,
+                    evidence_ids=["e-repo"]),
+    ])
+    return artifacts
+
+
+def test_supplemental_claims_thicken_a_chapter_with_required_claims() -> None:
+    evidence = _fixture_evidence()
+    chapter = _chapter()
+    chapter.required_claim_ids = ["claim-supported"]
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a", chapter_plan=chapter, research_question="Q", scope=["repo-a"],
+        artifacts=_thick_artifacts(), evidence_items=[evidence[0], evidence[1], evidence[3]],
+    )
+    ids = [item.claim_id for item in packet.support_relationships]
+    assert ids[0] == "claim-supported"
+    assert "claim-extra-paper" in ids
+    assert "claim-extra-pending" not in ids and "claim-cross-task" not in ids
+    assert chapter.required_claim_ids == ["claim-supported"]
+
+
+def test_packet_claim_cap_of_one_keeps_the_old_shape(monkeypatch) -> None:
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_packet_max_claims", 1)
+    evidence = _fixture_evidence()
+    chapter = _chapter()
+    chapter.required_claim_ids = ["claim-supported"]
+    packet = SectionEvidencePacketBuilder().build(
+        task_id="task-a", chapter_plan=chapter, research_question="Q", scope=["repo-a"],
+        artifacts=_thick_artifacts(), evidence_items=[evidence[0], evidence[1], evidence[3]],
+    )
+    assert [item.claim_id for item in packet.support_relationships] == ["claim-supported"]
+
+
+def _web(item_id: str, text: str, uri: str) -> EvidenceItem:
+    base = _fixture_evidence()[0]
+    from mo_api.models.enums import SourceType
+
+    return base.model_copy(update={"id": item_id, "quote_or_summary": text, "source_uri": uri,
+                                   "source_type": SourceType.WEB})
+
+
+def test_method_comparison_gets_numeric_external_evidence_for_each_method() -> None:
+    items = {
+        "w1": _web("w1", "hnswlib recall 0.98 at 1.2 ms", "https://x/1"),
+        "w2": _web("w2", "annoy uses 20 trees and 3.1 GB", "https://x/2"),
+        "w3": _web("w3", "no numbers about annoy here", "https://x/3"),
+        "w4": _web("w4", "faiss 10 ms", "https://x/4"),
+    }
+    selected: set[str] = set()
+    SectionEvidencePacketBuilder._add_numeric_comparison_evidence(
+        ["https://github.com/nmslib/hnswlib", "https://github.com/spotify/annoy"], items, selected,
+    )
+    assert selected == {"w1", "w2"}

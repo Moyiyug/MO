@@ -1,8 +1,9 @@
 # P1-20 退役 `sentence_bindings` 坐标契约：章节写作 v3（正文与“按 sentence_id 选支撑”分离）
 
-> **⏸ 2026-10-10 降级为可选、延后（D9：账本直接接管）**：P1-19 默认 `enforce` 后，`sentence_bindings` 坐标问题已不再阻断发布，本任务的主要收益（消除坐标阻断）已由 P1-19 取得；剩余收益只是减少无效的锚点修复调用与简化提示词，且需付费 A/B。**P1 阶段不做**；若上线后数据显示锚点修复费用仍高，再由负责人决定是否启动（D7）。提交 1（纯函数 `materialize_v3`）可保留为备用设计，不必提前合入。
+> **▶ 2026-10-12 负责人批准立即实施（提交 1–3 已落地，开关 `REPORT_SECTION_WRITE_CONTRACT`，真实重跑即 A/B）。** 原注：**⏸ 2026-10-10 降级为可选、延后（D9：账本直接接管）**：P1-19 默认 `enforce` 后，`sentence_bindings` 坐标问题已不再阻断发布，本任务的主要收益（消除坐标阻断）已由 P1-19 取得；剩余收益只是减少无效的锚点修复调用与简化提示词，且需付费 A/B。**P1 阶段不做**；若上线后数据显示锚点修复费用仍高，再由负责人决定是否启动（D7）。提交 1（纯函数 `materialize_v3`）可保留为备用设计，不必提前合入。
 > 阶段：P2 或以后（可选）。对应：主文档 ARCH-001 P1-c/P1-e；决定清单 D7：[2026-10-10 证据账本调研](../2026-10-10-evidence-ledger-research-and-decisions.md)。
 > 前置：P1-09、P1-10（3 个提交全部）、P1-17。建议在 P1-19 `enforce` 上线并观察修复费用之后。规模：L（4 个提交）。基线：`master` `0d74c8c`。
+> **2026-10-12 负责人批准：默认已切为 `prose_then_ids`；`bindings` 保留为回退，且新方式失败时自动回退。**
 > **默认关闭**：新开关 `REPORT_SECTION_WRITE_CONTRACT=bindings`（现行为）。切到 `prose_then_ids` 作为默认，需要负责人确认 D7 **并**完成一次经授权的真实 A/B（付费），本任务不执行任何真实调用。
 
 ## 1. 目标
@@ -205,13 +206,13 @@ if rejected:
 ## 6. 测试
 
 ```bash
-# 每一步（仓库根）
-apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-# 针对性
+# 第 1 级（每次提交前，仓库根、不带路径）
+apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
+# 第 0 级（每一步）：针对性
 apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_section_support_v3.py apps/api/mo_api/tests/unit/test_reader_report_prompts.py
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n auto apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
-# 提交前快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider -n 2 apps/api/mo_api/tests/unit/test_reader_report_llm.py apps/api/mo_api/tests/unit/test_reader_report_pipeline.py
+# 第 2 级（仅在触发条件满足时，每个任务一次；见 README §3）：快速层
+apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
 
 ## 7. 验收清单
@@ -237,6 +238,9 @@ apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p n
 第 4 步：只写 A/B 与退役方案文档，不做真实调用。提交。
 
 约束：默认 bindings；不改 NarrativeSectionDraft、Location、下游阶段、section.v1.md；不跑 live_model。
-每步运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto
-提交前运行：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+每次提交前运行：apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2；每一步只跑本任务点名的测试文件
+仅在触发第 2 级时运行一次：apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
 ```
+
+
+> 2026-10-12：默认流程已改为 [P1-26 先写后引](P1-26-write-first-citation.md)；本任务的实现仅在 `REPORT_FLOW=legacy` 下生效。

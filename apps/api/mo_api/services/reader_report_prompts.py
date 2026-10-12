@@ -17,11 +17,21 @@ PROMPT_NAMES = (
     "outline",
     "outline_repair",
     "section",
+    "critical_claim_rewrite",
+    "section_prose",
+    "section_cited",
+    "section_slots",
+    "method_comparison_translate",
+    "section_sentence_support",
     "section_anchor_repair",
     "grounding",
     "pedagogy",
     "editor",
     "sentence_correction",
+    "claim_stance",
+    "method_comparison_table",
+    "final_polish",
+    "section_slots_repair_batch",
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
@@ -342,6 +352,58 @@ def build_section_messages(
     return request
 
 
+def build_section_prose_messages(outline: Any, packet: Any, *, schema_retry_feedback=None) -> PromptRequest:
+    """P1-20: prose only; no bindings or coordinates."""
+    return _request(
+        "section_prose",
+        "report.section",
+        {
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
+            "section_evidence_packet": packet,
+            "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
+            "schema_retry_feedback": schema_retry_feedback or [],
+        },
+    )
+
+
+def build_section_cited_messages(outline: Any, packet: Any, *, catalog: list[dict[str, object]]) -> PromptRequest:
+    """write_first: free prose with inline [E#] markers; ``catalog`` is the E# view
+    (ref, topic, label, excerpts). Internal claim/evidence ids are not sent."""
+    raw = packet.model_dump(mode="json") if hasattr(packet, "model_dump") else dict(packet)
+    numbers = [
+        {k: item.get(k) for k in ("value", "unit", "context", "sample_or_version")}
+        for item in raw.get("allowed_numeric_observations", []) if isinstance(item, dict)
+    ][:12]
+    return _request(
+        "section_cited",
+        "report.section",
+        {
+            "section_key": _section_key_of(packet),
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
+            "references": catalog,
+            "numeric_observations": numbers,
+        },
+    )
+
+
+def build_section_slots_messages(payload: dict[str, Any]) -> PromptRequest:
+    """Slot flow: verbalize server-owned slots; the model may not add facts."""
+    return _request("section_slots", "report.section", payload)
+
+
+def build_section_sentence_support_messages(outline: Any, packet: Any, *, sentences) -> PromptRequest:
+    """P1-20: choose kind + anchors per server-owned sentence_id."""
+    return _request(
+        "section_sentence_support",
+        "report.section",
+        {
+            "outline": chapter_outline_fragment(outline, _section_key_of(packet)),
+            "sentences": sentences,
+            "allowed_anchor_catalog": _allowed_anchor_catalog(packet),
+        },
+    )
+
+
 def build_section_anchor_repair_messages(
     outline: Any,
     packet: Any,
@@ -529,3 +591,33 @@ def build_editor_messages(
 
 def build_sentence_correction_messages(payload: dict[str, Any]) -> PromptRequest:
     return _request("sentence_correction", "report.section_repair", payload)
+
+
+def build_slot_repair_batch_messages(payload: dict[str, Any]) -> PromptRequest:
+    """One batched repair over every failing slot sentence of the report."""
+    return _request("section_slots_repair_batch", "report.section", payload)
+
+
+def build_final_polish_messages(payload: dict[str, Any]) -> PromptRequest:
+    """One bounded copy-edit batch over the finished report; facts are server-checked."""
+    return _request("final_polish", "report.section", payload)
+
+
+def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:
+    """P1-18: one bounded batch of (claim, evidence) pairs; ids stay server-side."""
+    return _request("claim_stance", "report.claim_stance", payload)
+
+
+def build_critical_claim_rewrite_messages(payload: dict[str, Any]) -> PromptRequest:
+    """Enforce: one bounded rewrite batch for unsupported critical sentences."""
+    return _request("critical_claim_rewrite", "report.section_repair", payload)
+
+
+def build_method_comparison_translate_messages(payload: dict[str, Any]) -> PromptRequest:
+    """Cheap flash pass: translate mostly-English table cells."""
+    return _request("method_comparison_translate", "report.comparison_table", payload)
+
+
+def build_method_comparison_table_messages(payload: dict[str, Any]) -> PromptRequest:
+    """P1-22: fill the method-comparison table from reader refs only."""
+    return _request("method_comparison_table", "report.comparison_table", payload)

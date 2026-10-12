@@ -7,25 +7,38 @@
 
 - 本机已按 `AGENTS.md` 建好后端虚拟环境与前端依赖；`gh`/git 能推送到 `origin`（只推 `refactor/p1`）。
 - 若要放行付费步骤，在启动或续跑时**在对话里明确写出**：“授权 P1-18 提交 4 真实验证”或“授权 P1-22 提交 4 真实验证”（可附预算上限）。没有这句话就视为未授权。
-- P1-06 完成后会停下等负责人评审；评审通过后用同一提示词续跑，并写明“P1-06 已评审通过”。
+- **S1 已通过**：负责人于 2026-10-11 记录“P1-06 已评审通过”（评审发现的两个迁移缺陷已由 `P1-06-fix` 提交修复）。续跑时不再因 S1 停止。
+- CI 只在 push 到 master 与 pull_request 时运行：请为 `refactor/p1` 建一个指向 master 的**草稿 PR**（不合并），之后每次推送都会触发 CI。没有 PR 时代理无法看到 CI 结果。
+- 续跑：Grok 对话记录丢失不影响，提示词里的“准备与续跑”会按 git log 与 `MO_Process.md` 定位。
+- 当前进度（2026-10-11）：已完成 P1-01、P1-02、P1-03、P1-04、P1-05、P1-09、P1-10 提交 1、P1-12、P1-13、P1-14、P1-15、P1-21、P1-06（含 `P1-06-fix`）。**下一个是 P1-07**，然后第三段：P1-16 → P1-17 → P1-11 → P1-18 → P1-22 → P1-24 → P1-23 → P1-19。
 
 ## 2. 总目标提示词
 
 ```text
 你在仓库 MO（Windows 本地，后端解释器 apps/api/.venv/Scripts/python.exe；Linux 用 apps/api/.venv/bin/python）。目标：按顺序实施 docs/maintenance/refactor-tasks/ 中的 P1 任务，全部提交到分支 refactor/p1 并推送 origin/refactor/p1。
 
-准备：git checkout master && git pull --ff-only；若 refactor/p1 不存在则 git checkout -b refactor/p1，否则 git checkout refactor/p1 && git pull --ff-only（续跑时从上次停下的位置继续：读 docs/context/MO_Process.md 中最后一条 “P1-xx” 记录与 git log 判断）。
+准备与续跑（聊天记录可能已丢失，一律以仓库为准）：
+  a. git fetch origin；若 refactor/p1 不存在则 git checkout master && git pull --ff-only && git checkout -b refactor/p1；否则 git checkout refactor/p1 && git pull --ff-only。
+  b. git status 必须干净；有未提交改动就停下报告（不要丢弃，也不要直接提交）。
+  c. 找最后完成的任务：看 `git log --oneline master..HEAD` 的提交前缀（P1-xx / P1-xx (1a)）和 docs/context/MO_Process.md 顶部最新的“## 日期 P1-xx”记录。代码提交和 MO_Process 记录提交都在，才算该任务完成；只做了部分提交的任务，先核对已提交部分与任务文件一致，再从下一个未完成的提交继续。
+  d. 查看最近一次推送的 CI 结果（gh pr checks <PR号> 或 gh run list --branch refactor/p1）；失败先在本分支修复。
+  e. 按下面顺序继续下一个任务。
 
 执行顺序（严格按此；已完成的跳过）：
   第一段（不依赖迁移）：P1-01 → P1-02 → P1-03 → P1-04 → P1-05 → P1-09 → P1-10 提交 1 → P1-12 → P1-13 → P1-14 → P1-15 → P1-21
-  第二段：P1-06 → 【停止点 S1：P1-06 完成后停下，等负责人评审；只有用户明确说“P1-06 已评审通过”才继续】 → P1-07
+  第二段：P1-06 【停止点 S1：已于 2026-10-11 通过，负责人已记录“P1-06 已评审通过”，不再停止】 → P1-07
   第三段（证据账本与方法比较表）：P1-16 → P1-17 → P1-11 → P1-18 提交 1–3 → P1-18 提交 4【付费停止点 S2】 → P1-22 提交 1、2a、2b、3 → P1-22 提交 4【付费停止点 S3】 → P1-24 → P1-23 → P1-19 提交 1–4
   不做：P1-08（已取消）、P1-20（可选延后）、P1-10 提交 2/3（可选）。
 
 每个任务的循环：
   1. 完整阅读任务文件（§1–§9）与它引用的设计/决定文档。检查“前置”是否都已在 refactor/p1 上完成；缺任何一个就停止并报告。
   2. 按任务文件 §4 的提交划分，一次做一个提交（1a/1b/2a… 各算一个）。代码标“已验证/照抄”的照抄；标“草图/核对”的，先用 rg 按函数名定位当前代码，逐条完成“核对”项，再实现。行号以 rg 结果为准（行号可能因前面任务而移动）。
-  3. 每个提交后：跑任务 §6 的针对性测试 + `pytest -q --testmon --testmon-forceselect -m "not live_model" -n auto`；提交前跑快速层 `pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto`。P1-06、P1-07 按任务要求本地跑全量层。改了 apps/web 时跑 npm run test:contracts、test:unit、lint、build。
+  3. 本地测试尽量少（README §3 / AGENTS.md §4）：
+     第 0 级（每一步）：只跑任务 §6 点名的测试文件/用例；少于约 50 个用例时串行（不加 -n）。
+     第 1 级（每次提交前）：仓库根、不带路径运行 `pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2`（或串行）。
+     第 2 级（每个任务最多一次）：只在改了共享基础设施（tests/conftest.py、pytest.ini、持久化模型或 storage/tables.py、数据库/迁移、adapters/model_gateway/、services/execution_service.py、services/state_machine.py、config.py）、testmon 选中超过 300 例、或验收清单明确要求时，跑 `pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2`（最多 -n 4）。
+     全量：本地不跑（除非负责人在对话中要求）。前端只跑与改动文件相关的那一个 npm 脚本。
+     CI 是关卡：每个任务完成就推送；查看 backend-fast/backend-full/frontend 结果，失败就在 refactor/p1 追加修复提交（不改历史），通过后再开始下一个任务。
   4. 提交信息：`P1-xx: <一句话>`（多提交写 `P1-xx (1a): ...`）。不 amend 已推送的提交，不 force push。
   5. 任务全部提交完成后：逐条勾选 §7 验收清单；在 docs/context/MO_Process.md 追加一条带日期的记录（做了什么、跑了哪些命令与结果、与任务文件的偏离及原因、标“草图”的部分如何核对）；提交并 `git push origin refactor/p1`。
 
@@ -38,10 +51,10 @@
   - 不改负责人已确认或待确认的常量与默认值（CRITICAL_SECTIONS、is_critical 规则、阈值、缺口比例、分档常量、LEDGER_ADJUDICATED_CODES），除非任务步骤明确要求。
 
 停止条件（停下并用中文报告：做到哪一步、原因、需要谁做什么）：
-  S1 P1-06 完成后（等待负责人评审）。
+  S1 P1-06 评审——已于 2026-10-11 通过，不再触发。
   S2 到达 P1-18 提交 4 时，若用户在本次对话中没有明确写“授权 P1-18 提交 4 真实验证”：跳过提交 4，在 MO_Process.md 记 “P1-18 提交 4 待授权”，继续后续任务（P1-19 提交 4 照常做；判官默认仍为 grounding）。若已授权：由用户本人或在用户监督下完成一次真实验证并记录用量，然后才改默认。
   S3 同理处理 P1-22 提交 4（“授权 P1-22 提交 4 真实验证”）；未授权则跳过并记录，表格填写默认保持 off。
-  另外遇到以下情况立即停止：前置缺失；同一测试失败修两次仍不过；“核对”项与代码现状不符且无法按文档意图安全适配；需要修改“不要改动”的文件；任务文件要求负责人决定而对话中没有答复。
+  另外遇到以下情况立即停止：前置缺失；工作区不干净；CI 失败修两次仍不过；同一测试失败修两次仍不过；“核对”项与代码现状不符且无法按文档意图安全适配；需要修改“不要改动”的文件；任务文件要求负责人决定而对话中没有答复。
   全部完成后：汇总每个任务的提交哈希、测试结果、跳过的步骤与原因、所有偏离。
 ```
 

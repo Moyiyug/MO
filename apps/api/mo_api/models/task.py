@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from .enums import OutputLanguage, TaskStatus
+from .report_progress import ActionDescriptor
 from .validators import RepoUrlError, validate_repo_urls
 
 
@@ -26,6 +27,21 @@ class TaskPermissions(BaseModel):
     max_runtime_minutes: int = Field(default=30, ge=1, le=24 * 60)
 
 
+def default_task_permissions() -> TaskPermissions:
+    """Server defaults for new tasks when the request omits permissions."""
+    from ..config import get_settings
+
+    settings = get_settings()
+    return TaskPermissions(
+        allow_web_search=bool(getattr(settings, "default_allow_web_search", False)),
+        allow_repo_clone=bool(getattr(settings, "default_allow_repo_clone", True)),
+        allow_smoke_test=bool(getattr(settings, "default_allow_smoke_test", False)),
+        allow_dependency_install=bool(
+            getattr(settings, "default_allow_dependency_install", False)
+        ),
+    )
+
+
 class TaskCreateRequest(BaseModel):
     """创建任务请求体（PRD F-001）。
 
@@ -38,7 +54,7 @@ class TaskCreateRequest(BaseModel):
     paper_urls: list[str] = Field(default_factory=list)
     output_language: OutputLanguage = OutputLanguage.ZH
     template: str | None = None
-    permissions: TaskPermissions = Field(default_factory=TaskPermissions)
+    permissions: TaskPermissions = Field(default_factory=default_task_permissions)
 
     @field_validator("repo_urls")
     @classmethod
@@ -58,6 +74,7 @@ class TaskBlocking(BaseModel):
     node: str | None = None
     since: datetime | None = None
     required_action: str | None = None
+    available_actions: list[ActionDescriptor] = Field(default_factory=list)
 
 
 class TaskResponse(BaseModel):

@@ -71,6 +71,10 @@ def _snapshot_to_row(snapshot: ReportSnapshot) -> ReportSnapshotTable:
         output_language=data["output_language"],
         support_manifest=snapshot.support_manifest,
         reader_contract_version=snapshot.reader_contract_version,
+        publication_level=(
+            snapshot.publication_level.value if snapshot.publication_level else None
+        ),
+        gap_summary=data["gap_summary"],
     )
 
 
@@ -92,6 +96,8 @@ def _row_to_snapshot(row: ReportSnapshotTable) -> ReportSnapshot:
             "output_language": row.output_language,
             "support_manifest": row.support_manifest,
             "reader_contract_version": row.reader_contract_version,
+            "publication_level": row.publication_level,
+            "gap_summary": row.gap_summary,
         }
     )
 
@@ -159,6 +165,20 @@ class ReportSnapshotRepository:
         self.session.flush()
         return _row_to_snapshot(row)
 
+    def requalify(
+        self, snapshot_id: str, *, status: str, quality_evaluation_id: str, publication_level: str
+    ) -> ReportSnapshot:
+        """Re-point an unconfirmed snapshot at a fresh quality evaluation (no content change)."""
+        row = self.session.get(ReportSnapshotTable, snapshot_id)
+        if row is None or row.status == "confirmed":
+            raise SnapshotVersionConflict(snapshot_id)
+        row.status = status
+        row.quality_evaluation_id = quality_evaluation_id
+        row.publication_level = publication_level
+        self.session.add(row)
+        self.session.flush()
+        return _row_to_snapshot(row)
+
 
 class ReportQualityEvaluationRepository:
     def __init__(self, session: Session) -> None:
@@ -178,6 +198,22 @@ class ReportQualityEvaluationRepository:
         except IntegrityError as exc:
             self.session.rollback()
             raise QualityEvaluationConflict(evaluation.snapshot_id) from exc
+        return evaluation
+
+    def replace_for_snapshot(self, evaluation: ReportQualityEvaluation) -> ReportQualityEvaluation:
+        """Overwrite the snapshot's single evaluation row (re-check after rule changes)."""
+        row = self.session.exec(
+            select(ReportQualityEvaluationTable)
+            .where(ReportQualityEvaluationTable.snapshot_id == evaluation.snapshot_id)
+        ).first()
+        if row is None:
+            return self.add(evaluation)
+        evaluation = evaluation.model_copy(update={"id": row.id})
+        row.evaluator_version = evaluation.evaluator_version
+        row.evaluation_data = evaluation.model_dump(mode="json")
+        row.created_at = evaluation.created_at
+        self.session.add(row)
+        self.session.flush()
         return evaluation
 
     def get(self, evaluation_id: str) -> ReportQualityEvaluation | None:

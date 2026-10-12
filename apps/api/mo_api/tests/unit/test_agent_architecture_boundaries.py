@@ -19,8 +19,8 @@ def test_agent_registry_is_complete_and_mutations_are_idempotent() -> None:
             raise AssertionError("architecture audit must not execute handlers")
 
     tools = build_agent_tool_registry(_Facade()).all()
-    assert len(tools) == 18
-    assert len({tool.qualified_name for tool in tools}) == 18
+    assert len(tools) == 19
+    assert len({tool.qualified_name for tool in tools}) == 19
     assert all(
         "idempotency_key" in tool.args_model.model_fields
         for tool in tools
@@ -60,20 +60,39 @@ def test_public_agent_errors_are_actionable() -> None:
     assert isinstance(error.retryable, bool)
 
 
+def _iter_routes(routes):
+    """Yield routes, including those wrapped by FastAPI >=0.137 included routers."""
+    for route in routes:
+        yield route
+        original = getattr(route, "original_router", None)
+        if original is not None:
+            yield from _iter_routes(original.routes)
+
+
 def test_conversation_api_has_exactly_eight_typed_operations() -> None:
+    # FastAPI >=0.137 lazy-includes routers, so app.routes no longer flattens
+    # every APIRoute. The public operation list is the OpenAPI document.
+    http_methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"}
+    operations = {
+        (method.upper(), path)
+        for path, item in app.openapi()["paths"].items()
+        if path.startswith("/api/conversations")
+        for method in item
+        if method.upper() in http_methods
+    }
+    assert len(operations) == 8
     routes = [
         route
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        and route.path.startswith("/api/conversations")
+        for route in _iter_routes(app.routes)
+        if isinstance(route, APIRoute) and route.path.startswith("/api/conversations")
     ]
-    operations = {
+    route_operations = {
         (method, route.path)
         for route in routes
         for method in route.methods
         if method != "HEAD"
     }
-    assert len(operations) == 8
+    assert route_operations == operations
     json_routes = [
         route
         for route in routes

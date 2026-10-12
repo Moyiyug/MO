@@ -24,6 +24,7 @@ vi.mock('@/api/reportV3', async (importOriginal) => {
   return {
     ...actual,
     useConfirmReportSnapshot: vi.fn(),
+    useRecheckReportQuality: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useReportEvidenceIndex: vi.fn(),
     useReportQuality: vi.fn(),
     useReportVersion: vi.fn(),

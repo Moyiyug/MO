@@ -210,6 +210,59 @@ class ReportSnapshotTable(SQLModel, table=True):
     output_language: str | None = Field(default=None)
     support_manifest: dict | None = Field(default=None, sa_column=Column(JSON))
     reader_contract_version: str | None = Field(default=None)
+    publication_level: str | None = Field(default=None, index=True)
+    gap_summary: dict | None = Field(default=None, sa_column=Column(JSON))
+
+
+class ReportLedgerClaimTable(SQLModel, table=True):
+    """One evidence-required report sentence (a claim) of a narrative snapshot."""
+
+    __tablename__ = "report_ledger_claims"
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "claim_key", name="uq_report_ledger_claim"),
+    )
+
+    id: str = Field(primary_key=True)
+    snapshot_id: str = Field(index=True)
+    task_id: str = Field(index=True)
+    ledger_version: str = "ledger-v1"
+    section_key: str
+    claim_key: str                  # f"{section_key}:{sentence_id}"
+    sentence_id: str                # P1-10 sentence_units()
+    block_id: str
+    ordinal: int
+    text_hash: str                  # narrative_sentence_hash(text)
+    kind: str                       # NarrativeSentenceKind value
+    granularity: str = "sentence"   # D2：固定 sentence【待负责人确认 D2】
+    criticality: str                # critical | non_critical【待负责人确认 D3】
+    verdict: str                    # supported | contradicted | insufficient
+    support_claim_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class ReportLedgerLinkTable(SQLModel, table=True):
+    """Claim -> evidence fragment link with a stance judgment."""
+
+    __tablename__ = "report_ledger_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "snapshot_id", "claim_key", "evidence_id", "support_claim_id",
+            name="uq_report_ledger_link",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    snapshot_id: str = Field(index=True)
+    task_id: str = Field(index=True)
+    claim_key: str
+    evidence_id: str = Field(index=True)
+    support_claim_id: str
+    relationship: str               # support | contradiction（锚点原样）
+    origin: str                     # model_anchor（P1-17）| server_retrieval（预留）
+    stance: str                     # supports | refutes | neutral | unverified
+    confidence: float | None = None
+    judge: str | None = None        # grounding_review_v1 | llm:<profile_id>:<prompt_version> | nli:<model>
+    created_at: datetime = Field(default_factory=_utcnow)
 
 
 class ReportCallReservationTable(SQLModel, table=True):
@@ -461,3 +514,8 @@ class ReportOperationReconciliationAuditTable(SQLModel, table=True):
     previous_research_status: str | None = None
     applied_status: str
     created_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
+
+_apply_utc_datetime(SQLModel.metadata)

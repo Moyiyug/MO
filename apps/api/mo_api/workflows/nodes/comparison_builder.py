@@ -227,21 +227,9 @@ def _fallback_dimension_score(card: RepoCard, dimension: str) -> tuple[float, st
         score = 0.5
 
     rationale = (
-        "LLM 未返回可用评分理由，已改用 RepoCard 信号做保守估算："
-        f"docs={docs_count}, deps={deps_count}, entrypoints={entry_count}, "
-        f"test_commands={tests_count}, risks={risks_count}, "
-        f"license_present={1 if has_license else 0}, "
-        f"project_type={'yes' if has_type else 'no'}。"
-    )
-    rationale = (
-        rationale.replace("project_type=yes", "project_type_present=1")
-        .replace("project_type=no", "project_type_present=0")
-        .replace("ĄŁ", ".")
-    )
-    rationale = (
-        f"RepoCard保守估算：docs={docs_count}, deps={deps_count}, "
-        f"entries={entry_count}, tests={tests_count}, risks={risks_count}, "
-        f"license={1 if has_license else 0}, type={1 if has_type else 0}."
+        f"未拿到模型给出的评分理由，按仓库信号保守估算：文档 {docs_count} 份、依赖 {deps_count} 个、"
+        f"入口 {entry_count} 个、测试命令 {tests_count} 条、风险 {risks_count} 条，"
+        f"{'有' if has_license else '没有'}许可证声明。"
     )
     return _clamp(score), rationale
 
@@ -260,6 +248,16 @@ def _needs_score_fallback(score: float, rationale: str) -> bool:
     if len(text) < 16:
         return True
     return any(marker.lower() in text.lower() for marker in weak_markers)
+
+
+def _rationale_style(output_language: str) -> str:
+    """Reader-facing rationale: short, in the report language (2026-10-12 UI audit)."""
+    if output_language.startswith("en"):
+        return "rationale: at most 2 short sentences (<= 45 words), plain English, no file lists."
+    return (
+        "rationale 必须用简体中文，最多两句、不超过 80 个汉字，说清给分理由；"
+        "不要罗列文件名，库名、指标名可以保留英文。"
+    )
 
 
 async def comparison_builder(state: MOState) -> MOState:
@@ -316,6 +314,7 @@ async def comparison_builder(state: MOState) -> MOState:
         else default_weights()
     )
 
+    output_language = str(state.get("output_language") or "zh")
     scores: list[DimensionScore] = []
     all_evidence_ids: list[str] = []
 
@@ -326,7 +325,8 @@ async def comparison_builder(state: MOState) -> MOState:
                 prompt = (
                     f'Score repo on dimension "{dimension}" from 0.0 to 1.0 '
                     "based ONLY on the data below. "
-                    'Respond JSON: {"score": 0.0-1.0, "rationale": "..."}\n\n'
+                    'Respond JSON: {"score": 0.0-1.0, "rationale": "..."}\n'
+                    f"{_rationale_style(output_language)}\n\n"
                     f"{context}"
                 )
                 raw = await ctx.model_gateway.complete_recipe(

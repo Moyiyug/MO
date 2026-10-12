@@ -122,3 +122,8 @@ class ConversationEventTable(SQLModel, table=True):
     event_type: str = Field(index=True)
     payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
+
+_apply_utc_datetime(SQLModel.metadata)

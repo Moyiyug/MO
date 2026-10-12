@@ -11,10 +11,12 @@ import type {
   RegenerationResult,
   ReportQualityEvaluation,
   ReportEvidenceIndexResponse,
+  ActionDescriptor,
   ReportGenerationProgress,
   ReportRecoveryAction,
   ReportSnapshot,
   ReportSnapshotSummary,
+  SuggestedBudget,
 } from '@/types'
 
 import { artifactKeys } from './artifacts'
@@ -94,15 +96,36 @@ export function regenerateReportSection(
   )
 }
 
+export const FALLBACK_RECOVERY_BUDGET = {
+  max_logical_calls: 2,
+  max_transport_attempts: 2,
+  max_wall_seconds: 240,
+}
+
+function paidRecovery(action: ReportRecoveryAction): boolean {
+  return action === 'approve_retry' || action === 'choose_bounded_report'
+}
+
+function needsChargeAck(
+  recovery: NonNullable<ReportGenerationProgress['recovery']>,
+  action: ReportRecoveryAction,
+  descriptor?: ActionDescriptor,
+): boolean {
+  if (descriptor) return descriptor.requires.includes('charge_ack')
+  return paidRecovery(action) && recovery.requires_unknown_charge_ack === true
+}
+
+/** @deprecated Prefer submitDecision. The old recovery endpoint stays for callers without a descriptor. */
 export function decideReportRecovery(
   taskId: string,
   recovery: NonNullable<ReportGenerationProgress['recovery']>,
   action: ReportRecoveryAction,
   chargeAcknowledged = false,
+  descriptor?: ActionDescriptor,
 ): Promise<{ task_status: string; requires_explicit_execute: boolean }> {
-  const paid = action === 'approve_retry' || action === 'choose_bounded_report'
+  const sendBudget = descriptor ? descriptor.requires.includes('budget') : paidRecovery(action)
   const acknowledgePossibleDuplicateCharge =
-    paid && recovery.requires_unknown_charge_ack === true && chargeAcknowledged === true
+    needsChargeAck(recovery, action, descriptor) && chargeAcknowledged === true
   return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recovery`, {
     method: 'POST',
     body: JSON.stringify({
@@ -112,19 +135,38 @@ export function decideReportRecovery(
       expected_manifest_fingerprint: recovery.expected_manifest_fingerprint,
       action,
       acknowledge_possible_duplicate_charge: acknowledgePossibleDuplicateCharge,
-      ...(paid
-        ? {
-            approved_budget: {
-              max_logical_calls: 2,
-              max_transport_attempts: 2,
-              max_wall_seconds: 240,
-            },
-          }
+      ...(sendBudget
+        ? { approved_budget: descriptor?.suggested_budget ?? FALLBACK_RECOVERY_BUDGET }
         : {}),
     }),
   })
 }
 
+export function submitDecision(
+  taskId: string,
+  descriptor: ActionDescriptor,
+  input: {
+    budget?: SuggestedBudget | null
+    chargeAck?: boolean
+    startExecution?: boolean
+  } = {},
+): Promise<{ execution_started: boolean }> {
+  const sendBudget = descriptor.requires.includes('budget')
+  return api(`/api/tasks/${encodeURIComponent(taskId)}/decisions`, {
+    method: 'POST',
+    body: JSON.stringify({
+      decision_token: descriptor.decision_token,
+      action: descriptor.action,
+      charge_ack: descriptor.requires.includes('charge_ack') && input.chargeAck === true,
+      start_execution: input.startExecution === true,
+      ...(sendBudget
+        ? { budget: input.budget ?? descriptor.suggested_budget ?? FALLBACK_RECOVERY_BUDGET }
+        : {}),
+    }),
+  })
+}
+
+/** @deprecated Prefer submitDecision. */
 export function approveReportRecovery(
   taskId: string,
   recovery: NonNullable<ReportGenerationProgress['recovery']>,
@@ -138,11 +180,7 @@ export function approveReportRecovery(
       expected_plan_version: recovery.expected_plan_version,
       expected_manifest_fingerprint: recovery.expected_manifest_fingerprint,
       action: 'approve_retry',
-      approved_budget: {
-        max_logical_calls: 2,
-        max_transport_attempts: 2,
-        max_wall_seconds: 240,
-      },
+      approved_budget: FALLBACK_RECOVERY_BUDGET,
       acknowledge_possible_duplicate_charge:
         recovery.requires_unknown_charge_ack === true && chargeAcknowledged === true,
     }),
@@ -266,6 +304,23 @@ export function useRegenerateReportSection() {
         queryKey: reportV3Keys.quality(taskId),
         exact: true,
       })
+    },
+  })
+}
+
+export function recheckReportQuality(
+  taskId: string,
+): Promise<{ task_id: string; status: string; publication_level: string; blocking_issue_codes: string[] }> {
+  return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recheck-quality`, { method: 'POST' })
+}
+
+export function useRecheckReportQuality() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (taskId: string) => recheckReportQuality(taskId),
+    onSuccess: (_data, taskId) => {
+      void queryClient.invalidateQueries({ queryKey: reportV3Keys.all(taskId) })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.detail(taskId), exact: true })
     },
   })
 }

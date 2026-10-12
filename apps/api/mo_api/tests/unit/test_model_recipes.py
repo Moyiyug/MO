@@ -135,25 +135,27 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("reproducibility.score_dimension", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("agent.select_skill", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("agent.turn_fast", ModelRole.FAST, ThinkingLevel.OFF, False, 2048, None, True),
-    ("agent.turn_thinking", ModelRole.THINKING, ThinkingLevel.HIGH, False, 16384, 120.0, True),
-    ("artifact.enhance", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, None, False),
+    ("agent.turn_thinking", ModelRole.THINKING, ThinkingLevel.HIGH, False, 65536, 120.0, True),
+    ("artifact.enhance", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, None, False),
     ("report.execution_summary", ModelRole.FAST, ThinkingLevel.OFF, False, 1024, None, False),
-    ("report.section_polish", ModelRole.THINKING, ThinkingLevel.HIGH, True, 16384, 120.0, False),
-    ("report.final_polish", ModelRole.THINKING, ThinkingLevel.HIGH, False, 32768, 120.0, False),
-    ("report.research_synthesis", ModelRole.THINKING, ThinkingLevel.HIGH, True, 16384, 120.0, False),
+    ("report.section_polish", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
+    ("report.final_polish", ModelRole.THINKING, ThinkingLevel.HIGH, False, 65536, 120.0, False),
+    ("report.research_synthesis", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
     ("report.outline", ModelRole.FAST, ThinkingLevel.OFF, True, 32768, 120.0, False),
     ("report.section", ModelRole.FAST, ThinkingLevel.OFF, True, 32768, 120.0, False),
     ("report.grounding", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, 120.0, False),
-    ("report.section_repair", ModelRole.THINKING, ThinkingLevel.HIGH, True, 16384, 120.0, False),
-    ("report.grounding_precise", ModelRole.THINKING, ThinkingLevel.HIGH, True, 16384, 120.0, False),
+    ("report.comparison_table", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, 120.0, False),
+    ("report.section_repair", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
+    ("report.claim_stance", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, 120.0, False),
+    ("report.grounding_precise", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
     ("report.pedagogy", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, 120.0, False),
-    ("report.editor", ModelRole.THINKING, ThinkingLevel.HIGH, True, 32768, 120.0, False),
+    ("report.editor", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
 ]
 
 
 def test_catalog_ids_match_spec() -> None:
     assert set(RECIPES) == {row[0] for row in _CATALOG_SPEC}
-    assert len(RECIPES) == 23
+    assert len(RECIPES) == 25
 
 
 @pytest.mark.parametrize(
@@ -359,7 +361,7 @@ async def test_json_high_empty_length_retries_once_with_thinking_off(
         messages=messages,
         thinking=ThinkingLevel.HIGH,
         json_mode=True,
-        max_tokens=16384,
+        max_tokens=65536,
         timeout=120.0,
         api_key="test-key",
         base_url=store.resolve_base_url(profile),
@@ -370,7 +372,7 @@ async def test_json_high_empty_length_retries_once_with_thinking_off(
         messages=messages,
         thinking=ThinkingLevel.OFF,
         json_mode=True,
-        max_tokens=16384,
+        max_tokens=131072,  # retry doubles the limit
         timeout=120.0,
         api_key="test-key",
         base_url=store.resolve_base_url(profile),

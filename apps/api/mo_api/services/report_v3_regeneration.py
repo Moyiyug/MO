@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import re
 import uuid
 from datetime import datetime, timezone
@@ -47,6 +49,7 @@ from .artifact_builders import (
 )
 from .reader_report_pipeline import ReaderReadyReportPipeline
 from .report_context import ReportContextService, source_fingerprint
+from .report_publication import publication_level_for
 from .report_v3_renderer import ReportNarrativeRenderer, SECTION_ARTIFACT_OWNER
 from .research_quality import ReportQualityGate
 
@@ -773,6 +776,12 @@ class ResearchReportRegenerationService:
             )
             if not target_types:
                 candidates = {}
+            elif set(target_types) == set(ArtifactType) and target_kind == "report":
+                # Full report regeneration rewrites the report from unchanged research inputs.
+                # Model enhancement of the six artifacts is a research-stage step: re-running it
+                # here costs ~6 large calls, changes nothing the report reads (payload/claims are
+                # deterministic), and new artifact versions defeat report stage reuse.
+                candidates = self.builder_registry.build_all(build_request)
             elif set(target_types) == set(ArtifactType):
                 candidates = await self.builder_registry.build_all_enhanced(build_request)
             else:
@@ -785,6 +794,9 @@ class ResearchReportRegenerationService:
             regenerated = {}
             for artifact_type in target_types:
                 candidate = candidates[artifact_type]
+                current = reusable_artifacts.get(artifact_type) if reusable_artifacts else None
+                if target_kind == "report" and current is not None and _same_artifact_content(current, candidate):
+                    continue  # unchanged: keep the version so cached report stages stay valid
                 candidate.provenance = candidate.provenance.model_copy(
                     update={
                         "authoring_source": AuthoringSource.TARGETED_REGENERATION,
@@ -840,10 +852,19 @@ class ResearchReportRegenerationService:
                     snapshot=snapshot,
                     output_language=context.task.output_language.value,
                 )
+                publication_status = (
+                    ReportSnapshotStatus.BLOCKED
+                    if evaluation.is_blocked
+                    else ReportSnapshotStatus.DRAFT
+                )
                 snapshot = snapshot.model_copy(
                     update={
-                        "status": ReportSnapshotStatus.BLOCKED if evaluation.is_blocked else ReportSnapshotStatus.DRAFT,
+                        "status": publication_status,
                         "quality_evaluation_id": evaluation.id,
+                        "publication_level": publication_level_for(
+                            status=publication_status,
+                            reader_ready=snapshot.reader_ready,
+                        ),
                     }
                 )
                 snapshot = ReportSnapshotRepository(self.session).create_next(
@@ -873,6 +894,7 @@ class ResearchReportRegenerationService:
             self.session.commit()
             return snapshot
         except Exception as exc:
+            logging.getLogger(__name__).warning("REPORT_REGENERATION_FAILED task=%s", task_id, exc_info=True)
             self.session.rollback()
             try:
                 operation_repo.mark_needs_review(
@@ -896,3 +918,21 @@ class ResearchReportRegenerationService:
             raise ReportV3Error(
                 "GENERATION_NEEDS_REVIEW", "generation failed and requires review"
             ) from exc
+
+
+def _same_artifact_content(current, candidate) -> bool:
+    """Same payload, claims and evidence: a rebuild that would only bump the version."""
+    def dump(obj, name):
+        value = getattr(obj, name, None)
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        if isinstance(value, list):
+            return [v.model_dump(mode="json") if hasattr(v, "model_dump") else v for v in value]
+        return value
+    same_source = (
+        getattr(getattr(current, "provenance", None), "source_fingerprint", None)
+        == getattr(getattr(candidate, "provenance", None), "source_fingerprint", None)
+    )
+    return same_source and all(
+        dump(current, name) == dump(candidate, name) for name in ("payload", "claims", "evidence_ids")
+    )

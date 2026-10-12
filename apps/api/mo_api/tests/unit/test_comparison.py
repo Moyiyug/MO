@@ -321,7 +321,7 @@ def test_comparison_fallback_scores_from_repo_card_signals() -> None:
     card = _make_repo_card("t1", "https://github.com/o/a", "repo-a")
     score, rationale = _fallback_dimension_score(card, "reproducibility")
     assert 0.0 < score <= 1.0
-    assert "RepoCard" in rationale
+    assert "保守估算" in rationale and "docs=" not in rationale
     assert "project_type=" not in rationale
     assert _needs_score_fallback(0.5, "评分依据不足") is True
     assert _needs_score_fallback(0.2, '{"score": 0.2,') is True

@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { ActionDescriptor } from '@/types'
+
 import { ReportRecoveryPanel } from './ReportRecoveryPanel'
 
 describe('ReportRecoveryPanel', () => {
@@ -135,5 +137,95 @@ describe('ReportRecoveryPanel', () => {
     expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: '批准本次重试' }))
     expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-charge', true)
+  })
+
+  it('hides the charge checkbox when descriptors do not require charge_ack', () => {
+    const descriptors: ActionDescriptor[] = [
+      {
+        action: 'approve_retry',
+        decision_token: 'token-retry',
+        requires: ['budget'],
+        suggested_budget: { max_logical_calls: 2, max_transport_attempts: 2, max_wall_seconds: 240 },
+      },
+    ]
+    render(
+      <ReportRecoveryPanel
+        onDecide={vi.fn()}
+        unknownCharge
+        descriptors={descriptors}
+        allowedActions={['approve_retry', 'reject']}
+      />,
+    )
+
+    expect(screen.queryByRole('checkbox', { name: '我已知晓可能产生重复费用' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/可能的重复费用/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
+  })
+
+  it('shows the descriptor charge message and keeps paid actions disabled until the user checks', async () => {
+    const user = userEvent.setup()
+    const decide = vi.fn()
+    const descriptors: ActionDescriptor[] = [
+      {
+        action: 'approve_retry',
+        decision_token: 'token-retry',
+        requires: ['budget', 'charge_ack'],
+        charge_ack_message: '上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。',
+      },
+      {
+        action: 'reject',
+        decision_token: 'token-reject',
+        requires: [],
+      },
+    ]
+    render(
+      <ReportRecoveryPanel
+        onDecide={decide}
+        descriptors={descriptors}
+        allowedActions={['approve_retry', 'reject']}
+        idempotencyKey="recovery-descriptor"
+      />,
+    )
+
+    expect(screen.getByText('上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
+
+    await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '批准本次重试' }))
+    expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-descriptor', true)
+  })
+
+  it('asks for a second confirmation before starting execution', async () => {
+    const user = userEvent.setup()
+    const decide = vi.fn()
+    render(
+      <ReportRecoveryPanel
+        onDecide={decide}
+        allowedActions={['approve_retry', 'reject']}
+        idempotencyKey="recovery-start"
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '批准并立即开始' }))
+    expect(decide).not.toHaveBeenCalled()
+    expect(screen.getByText('批准后会立即开始执行。请再确认一次。')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '确认开始执行' }))
+    expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-start', false, true)
+  })
+
+  it('keeps immediate start disabled until a required charge acknowledgement is checked', () => {
+    render(
+      <ReportRecoveryPanel
+        onDecide={vi.fn()}
+        unknownCharge
+        allowedActions={['approve_retry']}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '批准并立即开始' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
   })
 })

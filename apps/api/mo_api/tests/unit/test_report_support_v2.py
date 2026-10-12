@@ -64,6 +64,14 @@ from mo_api.tests.unit.test_reader_report_pipeline import FakeStages, _pipeline,
 NOW = datetime(2026, 9, 24, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _legacy_evidence_gate(monkeypatch):
+    """这些用例验证旧门禁。"""
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_evidence_gate_mode", "legacy")
+
+
 def _artifacts(session: Session, task_id: str = "t1"):
     context = ReportContextService(session).build(task_id)
     built = ArtifactBuilderRegistry.deterministic().build_all(
