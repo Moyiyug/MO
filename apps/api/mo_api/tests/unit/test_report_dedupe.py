@@ -34,3 +34,14 @@ def test_later_repeat_is_removed_and_anchors_follow():
     assert REPEAT not in kept.paragraphs[0].text
     assert len(kept.claim_anchors) == len(kept.sentence_annotations) == 3
     assert all(a.sentence_content_hash for a in kept.claim_anchors)
+
+
+
+def test_drop_sentences_removes_exact_sentence():
+    from mo_api.services.report_dedupe import drop_sentences
+
+    draft = _draft("conclusion", f"{REPEAT}hnswlib 使用分层图组织候选点集合。")
+    out, removed = drop_sentences({"conclusion": draft}, {"conclusion": [REPEAT]})
+    assert removed == [("conclusion", REPEAT)]
+    assert REPEAT not in out["conclusion"].paragraphs[0].text
+    assert len(out["conclusion"].claim_anchors) == len(out["conclusion"].sentence_annotations)

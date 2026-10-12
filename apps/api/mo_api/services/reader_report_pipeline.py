@@ -1880,6 +1880,20 @@ class ReaderReadyReportPipeline:
         updated, rewritten = apply_rewrites(drafts, targets, response, evidence)
         if rewritten:
             await self._recheck_stance(updated, packets, reviews, set(rewritten))
+        # Still unsupported after the single round: drop the sentence (never publish it unsupported).
+        from .report_dedupe import drop_sentences
+
+        outline = getattr(self, "_ledger_outline", None)
+        still = {}
+        if outline is not None:
+            claims2, _l, verdicts2, _s = self._compute_ledger(outline=outline, drafts=updated, reviews=reviews)
+            for claim in rewrite_targets(claims2, verdicts2):
+                still.setdefault(claim.section_key, []).append(claim.text)
+        if still:
+            updated, dropped = drop_sentences(updated, still)
+            if dropped:
+                logger.warning("CRITICAL_CLAIM_DROPPED task=%s count=%d", self.context.task.task_id, len(dropped))
+                rewritten = [*rewritten, *(t for _k, t in dropped)]
         return updated, [*rewritten, *demoted]
 
     async def _recheck_stance(self, drafts, packets, reviews, texts):
@@ -3570,6 +3584,7 @@ class ReaderReadyReportPipeline:
                 and "EVIDENCE_LEDGER_CRITICAL_UNSUPPORTED" in decision.reasons
                 and get_settings().report_critical_claim_rewrite == "on"
             ):
+                self._ledger_outline = outline
                 edited, rewritten = await self._rewrite_critical_claims(
                     claims=claims, links=_links, verdicts=verdicts, drafts=edited,
                     packets=packets, reviews=reviews,

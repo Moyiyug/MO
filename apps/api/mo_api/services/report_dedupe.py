@@ -126,3 +126,25 @@ def dedupe_drafts(drafts: Mapping, order: Sequence) -> tuple[dict, list[tuple[st
     if removed:
         logger.info("REPORT_DEDUPE removed=%d", len(removed))
     return out, removed
+
+
+def drop_sentences(drafts: Mapping, targets: Mapping[str, Sequence[str]]) -> tuple[dict, list[tuple[str, str]]]:
+    """Remove exact sentences per section (used for critical sentences that stayed unsupported)."""
+    out = dict(drafts)
+    removed: list[tuple[str, str]] = []
+    for key, draft in drafts.items():
+        texts = targets.get(str(getattr(key, "value", key))) or []
+        if not texts:
+            continue
+        data = draft.model_dump(mode="json")
+        actually = [t for t in texts if _remove_from_field(data, t)]
+        if not actually:
+            continue
+        try:
+            rebuilt = _rebuild(draft, data)
+        except Exception:  # noqa: BLE001
+            rebuilt = None
+        if rebuilt is not None:
+            out[key] = rebuilt
+            removed.extend((str(getattr(key, "value", key)), t) for t in actually)
+    return out, removed
