@@ -565,17 +565,23 @@ async def test_outline_repair_rejects_claim_from_disallowed_artifact_type(
         }
     ]
 
+    from mo_api.models.reader_report import ReaderReportOutlineRepair
+    from mo_api.services.reader_report_llm import _apply_outline_repair
+
+    # the patch guard still rejects claims outside the chapter's artifacts
     with pytest.raises(ReaderReportStageError, match="allowed artifact"):
-        await ReaderReportOutlinePlanner(
-            gateway=AsyncFakeGateway(lambda *_: json.dumps(patch)),
-            prompt_loader=prompt_loader,
-        ).repair(
-            outline,
-            {},
-            artifact_summaries,
-            blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"],
-            retry_feedback=["Select one exact current claim for conclusion."],
+        _apply_outline_repair(
+            outline, ReaderReportOutlineRepair.model_validate(patch),
+            blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"], artifact_summaries=artifact_summaries,
         )
+    # and repair() now fills this code deterministically without a model call, never with that claim
+    gateway = AsyncFakeGateway(lambda *_: json.dumps(patch))
+    repaired = await ReaderReportOutlinePlanner(gateway=gateway, prompt_loader=prompt_loader).repair(
+        outline, {}, artifact_summaries,
+        blocking_issue_codes=["CHAPTER_REQUIRED_CLAIM_MISSING"],
+        retry_feedback=["Select one exact current claim for conclusion."],
+    )
+    assert "claim-other" not in repaired.chapter_plans[0].required_claim_ids
 
 
 @pytest.mark.asyncio

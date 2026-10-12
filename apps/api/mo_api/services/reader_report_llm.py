@@ -341,6 +341,22 @@ def _usable_claim_ids_by_artifact_type(
     return result
 
 
+def _fill_required_claims(outline: ReaderReportOutline, artifact_summaries: Any) -> ReaderReportOutline:
+    """CHAPTER_REQUIRED_CLAIM_MISSING is mechanical: add up to two eligible claim ids per chapter.
+
+    The model kept picking ineligible ids (live 2026-10-12); the server knows the eligible set.
+    """
+    repaired = outline.model_copy(deep=True)
+    by_type = _usable_claim_ids_by_artifact_type(artifact_summaries)
+    for chapter in repaired.chapter_plans:
+        eligible: set[str] = set()
+        for artifact_type in chapter.allowed_artifact_types:
+            eligible.update(by_type.get(artifact_type, set()))
+        if eligible and not (set(chapter.required_claim_ids) & eligible):
+            chapter.required_claim_ids = list(dict.fromkeys([*chapter.required_claim_ids, *sorted(eligible)[:2]]))
+    return repaired
+
+
 def _apply_outline_repair(
     outline: ReaderReportOutline,
     patch: ReaderReportOutlineRepair,
@@ -1149,6 +1165,9 @@ class ReaderReportOutlinePlanner(_ReaderReportStageClient):
         profile = self._resolve_profile("report.outline")
         repaired = outline
         for issue_code in dict.fromkeys(blocking_issue_codes):
+            if issue_code == "CHAPTER_REQUIRED_CLAIM_MISSING":
+                repaired = _fill_required_claims(repaired, artifact_summaries)
+                continue
             request = self._build_request(
                 lambda issue_code=issue_code, repaired=repaired: (
                     build_outline_repair_messages(
