@@ -20,6 +20,9 @@ from ..models.research_artifact import (
 )
 
 
+_EXTERNAL_SOURCE_TYPES = frozenset({SourceType.PAPER, SourceType.WEB})
+
+
 class ValidationIssue(BaseModel):
     code: str
     message: str
@@ -114,6 +117,10 @@ class ClaimEvidenceValidator:
     ) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
         evidence_by_id = {item.id: item for item in evidence_items}
+        task_has_run_log = any(
+            item.task_id == task_id and item.source_type is SourceType.RUN_LOG
+            for item in evidence_items
+        )
         claim_ids = {
             claim.id
             for artifact in artifacts.values()
@@ -211,14 +218,34 @@ class ClaimEvidenceValidator:
                         for item in linked
                     )
                 ):
-                    issues.append(
-                        ValidationIssue(
-                            code="REPRODUCTION_RUN_LOG_REQUIRED",
-                            message="A reproduction fact requires run-log evidence",
-                            artifact_type=artifact_type,
-                            claim_id=claim.id,
-                        )
+                    present = [item for item in linked if item is not None]
+                    third_party = bool(present) and all(
+                        item.source_type in _EXTERNAL_SOURCE_TYPES for item in present
                     )
+                    if third_party:
+                        # 论文/网页自己报告的复现结果（如图注 "Reproduced"）是文献引用，
+                        # 不是 MO 的复现事实。
+                        pass
+                    elif not task_has_run_log:
+                        # 本任务没跑复现：不伪造日志、不拦截整份报告，记为非阻断缺口。
+                        issues.append(
+                            ValidationIssue(
+                                code="REPRODUCTION_NOT_RUN",
+                                message="Reproduction claim has no run in this task; treat as not reproduced",
+                                blocking=False,
+                                artifact_type=artifact_type,
+                                claim_id=claim.id,
+                            )
+                        )
+                    else:
+                        issues.append(
+                            ValidationIssue(
+                                code="REPRODUCTION_RUN_LOG_REQUIRED",
+                                message="A reproduction fact requires run-log evidence",
+                                artifact_type=artifact_type,
+                                claim_id=claim.id,
+                            )
+                        )
             for evidence_id in dict.fromkeys(referenced_ids):
                 item = evidence_by_id.get(evidence_id)
                 if item is None:

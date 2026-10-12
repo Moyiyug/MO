@@ -39,6 +39,7 @@ _ZH_ISSUE_MESSAGES = {
     "CLAIM_EVIDENCE_REQUIRED": "非待确认论断必须关联证据",
     "MODEL_INFERENCE_LABELED_FACT": "模型推断不能标记为事实",
     "REPRODUCTION_RUN_LOG_REQUIRED": "复现事实必须有关联运行日志",
+    "REPRODUCTION_NOT_RUN": "本任务未实际复现，相关论断按“未复现”处理",
     "EVIDENCE_REFERENCE_MISSING": "引用的证据不存在",
     "EVIDENCE_TASK_MISMATCH": "引用的证据属于其他任务",
     "FALSIFICATION_CRITERIA_REQUIRED": "实验及每条假设都必须包含证伪标准",
