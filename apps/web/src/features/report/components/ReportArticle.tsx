@@ -28,6 +28,17 @@ function gapGroups(snapshot: ReportSnapshot) {
   }))
 }
 
+/** 内部生成诊断（模型增强失败、截断等）不面向读者；只保留一条温和说明。 */
+const INTERNAL_WARNING = /模型增强失败|generation failed|model response|sanitized|truncated|fallback|template/i
+
+export function readerWarnings(warnings: string[]): string[] {
+  return warnings.filter((warning) => !INTERNAL_WARNING.test(warning))
+}
+
+function templatedChapterCount(sections: ReportSectionV3[]): number {
+  return sections.filter((section) => section.warnings.some((warning) => INTERNAL_WARNING.test(warning))).length
+}
+
 function canonicalSections(sections: ReportSectionV3[]) {
   return [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
 }
@@ -54,7 +65,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
 
   return <article className="mo-report-article" aria-label="研究报告正文">
     {snapshot.publication_level === 'reader_ready_with_gaps' && <section className="mo-report-gaps" role="status">
-      <p>这份报告可以阅读，其中有尚未闭合的证据缺口。</p>
+      <p className="mo-report-gaps-title">可阅读 · 有待补的证据缺口</p>
       <ul>
         <li>相互冲突的论断：{snapshot.gap_summary?.contradicted ?? 0}</li>
         <li>证据不足的论断：{snapshot.gap_summary?.insufficient ?? 0}</li>
@@ -68,6 +79,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
         <Link to={routePaths.tasks.reportSection(taskId, group.sectionKey)}>补研究</Link>
       </p>)}
     </section>}
+    {templatedChapterCount(sections) > 0 && <p className="mo-report-section-note">ⓘ 有 {templatedChapterCount(sections)} 章的部分句子采用程序生成的标准表述：内容与证据逐字核对过，但读起来可能略生硬。</p>}
     {snapshot.reader_ready !== true && <section className="mo-report-compatibility" role="status">
       这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。
     </section>}
@@ -93,7 +105,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
           <p>{section.claims.map((claim) => CLAIM_LABELS[claim.label] ?? claim.label).join('、')}</p>
         )}
         <SafeMarkdown markdown={markdownWithCitations(visibleMarkdown(snapshot, section.markdown), citations)} citationTitles={citationTitles(citations)} className="mo-report-article-markdown" />
-        {section.warnings.length > 0 && <aside className="mo-report-section-warning"><strong>阅读提示</strong><ul>{section.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></aside>}
+        {readerWarnings(section.warnings).length > 0 && <aside className="mo-report-section-note mo-report-section-note--list"><ul>{readerWarnings(section.warnings).map((warning) => <li key={warning}>{warning}</li>)}</ul></aside>}
         {citations.length > 0 ? <details className="mo-report-citations">
           <summary>本节依据（{citations.length} 条）</summary>
           <ol>
