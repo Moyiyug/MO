@@ -45,3 +45,12 @@ def test_drop_sentences_removes_exact_sentence():
     assert removed == [("conclusion", REPEAT)]
     assert REPEAT not in out["conclusion"].paragraphs[0].text
     assert len(out["conclusion"].claim_anchors) == len(out["conclusion"].sentence_annotations)
+
+
+def test_drop_sentences_removes_a_single_sentence_paragraph():
+    from mo_api.services.report_dedupe import _remove_from_field
+
+    data = {"lead": "导语。", "paragraphs": [{"anchor": "p1", "text": "甲。"}, {"anchor": "p2", "text": REPEAT}]}
+    assert _remove_from_field(data, REPEAT, whole=True)
+    assert [p["text"] for p in data["paragraphs"]] == ["甲。"]
+    assert not _remove_from_field({"lead": "x", "paragraphs": [{"anchor": "p1", "text": REPEAT}]}, REPEAT)

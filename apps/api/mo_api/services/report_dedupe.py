@@ -39,7 +39,13 @@ def near_duplicate(a: str, b: str) -> bool:
     return len(ga & gb) / len(ga | gb) >= _THRESHOLD
 
 
-def _remove_from_field(data: dict, text: str) -> bool:
+def _remove_from_field(data: dict, text: str, *, whole: bool = False) -> bool:
+    if whole:
+        paragraphs = data.get("paragraphs", [])
+        for index, paragraph in enumerate(paragraphs):
+            if paragraph["text"].strip() == text.strip() and len(paragraphs) > 1:
+                del paragraphs[index]
+                return True
     for field in ("lead", "title"):
         value = data.get(field) or ""
         if text in value and value.strip() != text.strip():
@@ -137,7 +143,7 @@ def drop_sentences(drafts: Mapping, targets: Mapping[str, Sequence[str]]) -> tup
         if not texts:
             continue
         data = draft.model_dump(mode="json")
-        actually = [t for t in texts if _remove_from_field(data, t)]
+        actually = [t for t in texts if _remove_from_field(data, t, whole=True)]
         if not actually:
             continue
         try:
