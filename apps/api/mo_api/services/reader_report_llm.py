@@ -2054,6 +2054,18 @@ class ReaderReportCriticalClaimRewriter(_ReaderReportStageClient):
 class ReaderReportComparisonTableWriter(_ReaderReportStageClient):
     """P1-22 table fill. The pipeline calls this only when the setting is on."""
 
+    async def translate(self, payload: dict[str, Any]):
+        from .method_comparison_fill import CellTranslationResponse
+        from .reader_report_prompts import build_method_comparison_translate_messages
+
+        request = self._build_request(
+            lambda: build_method_comparison_translate_messages(payload),
+            prompt_name="method_comparison_translate",
+        )
+        return await self._complete_structured(
+            request, CellTranslationResponse, stage_name="method_comparison_table_translate",
+        )
+
     async def fill(self, payload: dict[str, Any]) -> TableFillResponse:
         if get_settings().report_method_comparison_table != "on":
             raise ReaderReportStageError("method comparison table fill is disabled")

@@ -135,6 +135,48 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
     return True
 
 
+class CellTranslation(BaseModel):
+    index: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=200)
+
+
+class CellTranslationResponse(BaseModel):
+    items: list[CellTranslation] = Field(default_factory=list, max_length=32)
+
+
+def mostly_english(text: str) -> bool:
+    letters = re.findall(r"[A-Za-z]", text)
+    cjk = re.findall(r"[\u4e00-\u9fff]", text)
+    return len(letters) >= 12 and len(letters) > 2 * len(cjk)
+
+
+def english_cells(table: MethodComparisonTable) -> list[tuple[int, str]]:
+    """(row_index, column) of filled non-metric model cells whose text is mostly English."""
+    return [
+        (r, cell.column)
+        for r, row in enumerate(table.rows)
+        for cell in row.cells
+        if cell.status == "filled" and cell.source == "model" and cell.column not in METRIC_COLUMNS
+        and mostly_english(cell.value)
+    ][:32]
+
+
+def apply_translations(table: MethodComparisonTable, targets, response: CellTranslationResponse) -> MethodComparisonTable:
+    """Accept a translation only when it is Chinese and keeps the same numbers."""
+    rows = [row.model_copy(deep=True) for row in table.rows]
+    for item in response.items:
+        if item.index >= len(targets):
+            continue
+        r, column = targets[item.index]
+        cell = rows[r].cell(column)
+        if cell is None or mostly_english(item.text) or not re.search(r"[\u4e00-\u9fff]", item.text):
+            continue
+        if sorted(re.findall(r"\d+(?:\.\d+)?", item.text)) != sorted(re.findall(r"\d+(?:\.\d+)?", cell.value)):
+            continue
+        rows[r].cells = [c.model_copy(update={"value": item.text}) if c.column == column else c for c in rows[r].cells]
+    return table.model_copy(update={"rows": rows})
+
+
 def materialize_table(
     prefill: MethodComparisonTable,
     fill: TableFillResponse,

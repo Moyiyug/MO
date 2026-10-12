@@ -128,6 +128,7 @@ _PROMPT_ROUTES = {
     "claim_stance_recheck": ("claim_stance", "report.claim_stance"),
     "critical_claim_rewrite": ("critical_claim_rewrite", "report.section_repair"),
     "method_comparison_table_fill": ("method_comparison_table", "report.comparison_table"),
+    "method_comparison_table_translate": ("method_comparison_translate", "report.comparison_table"),
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
     "section_write": ("section", "report.section"),
@@ -639,6 +640,9 @@ class DefaultReaderReportStages:
 
     async def judge_claim_stance(self, payload):
         return await self._claim_stance.judge(payload)
+
+    async def translate_table_cells(self, payload):
+        return await self._comparison_table.translate(payload)
 
     async def rewrite_critical_claims(self, payload):
         return await self._critical_rewrite.rewrite(payload)
@@ -1430,7 +1434,33 @@ class ReaderReadyReportPipeline:
             prefill, fill, ref_to_id=ref_to_id, numeric=numeric,
             evidence_text={item.evidence_id: item.quote_or_summary for item in packet.evidence},
         )
-        return table
+        return await self._translate_table_cells(table)
+
+    async def _translate_table_cells(self, table):
+        """One cheap flash pass for mostly-English text cells; failures keep the original text."""
+        from .method_comparison_fill import CellTranslationResponse, apply_translations, english_cells
+
+        targets = english_cells(table)
+        if not targets or not callable(getattr(self.stages, "translate_table_cells", None)):
+            return table
+        payload = {"items": [{"index": i, "text": table.rows[r].cell(c).value} for i, (r, c) in enumerate(targets)]}
+        try:
+            response = await self._stage(
+                stage_name="method_comparison_table_translate",
+                section_key="method_comparison",
+                inputs={"payload": payload},
+                call=lambda: self.stages.translate_table_cells(payload),
+                load=CellTranslationResponse.model_validate,
+            )
+        except Exception as exc:  # noqa: BLE001 - translation never blocks the report
+            from .report_budget import ReportBudgetExceeded
+            from .smoke_authorization import SmokeAuthorizationError
+
+            if isinstance(exc, (ReportBudgetExceeded, SmokeAuthorizationError)) or "BUDGET_EXHAUSTED" in str(exc):
+                raise
+            logger.warning("METHOD_TABLE_TRANSLATE_SKIPPED task=%s", self.context.task.task_id)
+            return table
+        return apply_translations(table, targets, response)
 
     async def _regenerate_with_ledger_fallback(
         self,

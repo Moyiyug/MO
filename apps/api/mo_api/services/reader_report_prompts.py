@@ -19,6 +19,7 @@ PROMPT_NAMES = (
     "section",
     "critical_claim_rewrite",
     "section_prose",
+    "method_comparison_translate",
     "section_sentence_support",
     "section_anchor_repair",
     "grounding",
@@ -571,6 +572,11 @@ def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:
 def build_critical_claim_rewrite_messages(payload: dict[str, Any]) -> PromptRequest:
     """Enforce: one bounded rewrite batch for unsupported critical sentences."""
     return _request("critical_claim_rewrite", "report.section_repair", payload)
+
+
+def build_method_comparison_translate_messages(payload: dict[str, Any]) -> PromptRequest:
+    """Cheap flash pass: translate mostly-English table cells."""
+    return _request("method_comparison_translate", "report.comparison_table", payload)
 
 
 def build_method_comparison_table_messages(payload: dict[str, Any]) -> PromptRequest:

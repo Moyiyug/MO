@@ -187,3 +187,31 @@ def test_number_next_to_the_same_method_is_kept():
     cell = t.rows[1].cell("metric_accuracy")
     assert cell.status == "filled" and cell.value == "0.92" and cell.evidence_ids == ["bern"]
     assert "METHOD_TABLE_NUMBER_MISATTRIBUTED" not in issues
+
+
+def test_english_cells_are_detected_and_translations_validated():
+    from mo_api.services.method_comparison_fill import (
+        CellTranslationResponse, apply_translations, english_cells, mostly_english,
+    )
+
+    eng = "C++ header-only HNSW implementation with Python bindings via pybind11"
+    assert mostly_english(eng) and not mostly_english("基于 HNSW 图的 C++ 头文件库")
+    table = MethodComparisonTable(rows=[ComparisonRow(method_id="nmslib/hnswlib", name="hnswlib", cells=[
+        ComparisonCell(column="core_idea", value=eng, status="filled", source="model", evidence_ids=["e1"]),
+        ComparisonCell(column="data_requirements", value="dims under 100 work best for 2 trees", status="filled", source="model", evidence_ids=["e1"]),
+    ])])
+    targets = english_cells(table)
+    assert targets == [(0, "core_idea"), (0, "data_requirements")]
+    out = apply_translations(table, targets, CellTranslationResponse.model_validate({"items": [
+        {"index": 0, "text": "仅头文件的 C++ HNSW 实现，通过 pybind11 提供 Python 绑定"},
+        {"index": 1, "text": "维度低于 50 时效果最好"},  # number changed -> rejected
+    ]}))
+    assert out.rows[0].cell("core_idea").value.startswith("仅头文件")
+    assert out.rows[0].cell("data_requirements").value.startswith("dims")
+
+
+def test_critical_rewrite_prompt_has_natural_hedge_examples():
+    from pathlib import Path
+
+    text = (Path(__file__).parents[2] / "prompts/reader_report/critical_claim_rewrite.v1.md").read_text(encoding="utf-8")
+    assert "现有公开资料未给出" in text and "never talk about the report" in text
