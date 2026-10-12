@@ -26,9 +26,10 @@ export function generateReport(taskId: string): Promise<ReportResponse> {
   })
 }
 
-export async function exportReport(taskId: string): Promise<void> {
+export async function exportReport(taskId: string, version?: number): Promise<void> {
   const base = getApiBaseUrl()
-  const res = await fetch(`${base}/api/tasks/${taskId}/export`, {
+  const query = version ? `?version=${version}` : ''
+  const res = await fetch(`${base}/api/tasks/${taskId}/export${query}`, {
     method: 'POST',
   })
   if (!res.ok) {
@@ -45,7 +46,7 @@ export async function exportReport(taskId: string): Promise<void> {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `mo-report-${taskId.slice(0, 8)}.md`
+  a.download = `mo-report-${taskId.slice(0, 8)}${version ? `-v${version}` : ''}.md`
   document.body.appendChild(a)
   a.click()
   a.remove()
@@ -117,7 +118,7 @@ export function useRegenerateReport() {
 
 export function useExportReport() {
   return useMutation({
-    mutationFn: exportReport,
+    mutationFn: (taskId: string) => exportReport(taskId),
   })
 }
 

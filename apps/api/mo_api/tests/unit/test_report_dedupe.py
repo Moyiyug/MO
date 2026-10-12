@@ -94,3 +94,14 @@ def test_question_lead_does_not_seed_the_hedge():
 def test_distinct_sentences_are_untouched():
     texts = ["hnswlib 的召回率为 0.991。", "annoy 没有同条件数据，无法判断谁更好。", "需要先补测。"]
     assert collapse_boilerplate(texts) == texts
+
+
+def test_collapse_keeps_parenthetical_measurements_and_respects_parens() -> None:
+    out = collapse_boilerplate([
+        "按 MO 对代码和文档的静态推断，hnswlib 的「技术路线清晰度」得分 0.85（满分一分，未经实测）。",
+        "按 MO 对代码和文档的静态推断，annoy 的「技术路线清晰度」得分 0.75（满分一分，未经实测）。",
+        "annoy：较难（MO 静态评估 0.38）；hnswlib：中等（MO 静态评估 0.41）（MO 静态分析，未经实测）。",
+    ])
+    assert out[1] == "annoy 的「技术路线清晰度」得分 0.75。"
+    assert "0.38" in out[2] and "0.41" in out[2]
+    assert all(o.count("（") == o.count("）") for o in out)

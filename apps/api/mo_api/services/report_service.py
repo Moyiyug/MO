@@ -390,11 +390,11 @@ class ReportService:
             raise ReportGenerationConflict("report snapshot has no quality evaluation")
         return ReportV3CompatibilityMapper().to_legacy(snapshot, evaluation)
 
-    async def regenerate_async(self, task_id: str) -> Report:
-        """显式重建报告并保留现有状态机语义。"""
+    async def regenerate_async(self, task_id: str, request=None) -> Report:
+        """显式重建报告并保留现有状态机语义。request 携带已批准的再生成计划（预算）。"""
         snapshot = await ResearchReportRegenerationService(
             self.session
-        ).regenerate_full(task_id)
+        ).regenerate_full(task_id, request)
         evaluation = ReportQualityEvaluationRepository(self.session).get_for_snapshot(
             snapshot.id
         )

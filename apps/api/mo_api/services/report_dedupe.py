@@ -168,7 +168,31 @@ _CLAUSE_SPLIT = re.compile(r"(?<=[，；,;])")
 _QUOTED = re.compile(r"「[^」]*」|“[^”]*”")
 _ASCII_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_./+-]*")
 _DIGITS = re.compile(r"\d")
-_PAREN_HEDGE = re.compile(r"[（(]\s*满分\s*(?:一|1)\s*分\s*[）)]")
+_PAREN_HEDGE = re.compile(r"[（(][^（）()]*(?:满分|未经实测|未经过实测|静态推断|静态评估|静态分析)[^（）()]*[）)]")
+
+
+def _drop_hedge_paren(match: re.Match[str]) -> str:
+    """Drop a repeated hedge parenthetical unless it carries a measurement."""
+    inner = re.sub(r"满分\s*(?:一|1)\s*分", "", match.group(0))
+    return match.group(0) if re.search(r"\d", inner) else ""
+
+
+def _split_clauses(text: str) -> list[str]:
+    """Split after ，；,; that sit outside parentheses/quotes."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for index, char in enumerate(text):
+        if char in "（(「“":
+            depth += 1
+        elif char in "）)」”" and depth:
+            depth -= 1
+        elif char in "，；,;" and depth == 0:
+            parts.append(text[start:index + 1])
+            start = index + 1
+    if start < len(text):
+        parts.append(text[start:])
+    return parts
 
 
 def clause_skeleton(text: str) -> str:
@@ -203,9 +227,9 @@ def collapse_boilerplate(sentences: Sequence[str]) -> list[str]:
         text = sentence
         if _PAREN_HEDGE.search(text):
             if paren_seen:
-                text = _PAREN_HEDGE.sub("", text)
+                text = _PAREN_HEDGE.sub(_drop_hedge_paren, text)
             paren_seen = True
-        clauses = [c for c in _CLAUSE_SPLIT.split(text) if c]
+        clauses = [c for c in _split_clauses(text) if c]
         # questions / rhetorical leads mention a hedge without stating it; they never seed
         seeds = not text.rstrip().endswith(("？", "?"))
         kept: list[str] = []

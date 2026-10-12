@@ -56,7 +56,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   const exportMarkdown = async () => {
     setExporting(true)
     try {
-      await exportReport(taskId)
+      await exportReport(taskId, snapshot?.version)
       toast.success('已导出 Markdown')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '导出失败')

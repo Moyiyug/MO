@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ..models.report_v3 import GapSummary, PublicationLevel, ReportSnapshotStatus
 from .evidence_ledger import LEDGER_VERSION, LedgerSummary
 
@@ -76,3 +78,45 @@ def markdown_with_gap_markers(markdown: str, snapshot) -> str:
     if not inserted:
         out = [*notice, "", *out]
     return "\n".join(out)
+
+
+_LOCAL_REF = re.compile(r"\s?\[(E\d{1,3})\]")
+_SEE_LINE = re.compile(r"^.*查看\s*\d+\s*条(?:依据|证据).*$\n?", re.MULTILINE)
+
+
+def markdown_with_citation_footnotes(markdown: str, snapshot, evidence: dict) -> str:
+    """Turn per-section local refs ([E03] means a different source in each section)
+    into report-wide Markdown footnotes with one numbered source list at the end."""
+    if snapshot is None:
+        return markdown
+    numbers: dict[str, int] = {}
+    out = markdown
+    for section in getattr(snapshot, "sections", None) or []:
+        refs = {c.ref: c.evidence_id for c in getattr(section, "cited_evidence", None) or []}
+        body = section.markdown
+        if not refs or not body or body not in out:
+            continue
+
+        def repl(match: re.Match[str], refs: dict = refs) -> str:
+            evidence_id = refs.get(match.group(1))
+            if evidence_id is None:
+                return ""
+            number = numbers.setdefault(evidence_id, len(numbers) + 1)
+            return f"[^{number}]"
+
+        out = out.replace(body, _LOCAL_REF.sub(repl, body), 1)
+    out = _SEE_LINE.sub("", out)
+    if not numbers:
+        return out
+    lines = ["", "## 参考来源", ""]
+    for evidence_id, number in numbers.items():
+        item = evidence.get(evidence_id)
+        if item is None:
+            lines.append(f"[^{number}]: 证据 {evidence_id}")
+            continue
+        excerpt = " ".join(str(item.quote_or_summary or "").split())
+        if len(excerpt) > 140:
+            excerpt = excerpt[:140].rstrip() + "…"
+        uri = str(item.source_uri or "")
+        lines.append(f"[^{number}]: {excerpt}" + (f" — <{uri}>" if uri.startswith("http") else (f" — {uri}" if uri else "")))
+    return out.rstrip() + "\n" + "\n".join(lines) + "\n"

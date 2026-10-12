@@ -262,6 +262,16 @@ def _needs_score_fallback(score: float, rationale: str) -> bool:
     return any(marker.lower() in text.lower() for marker in weak_markers)
 
 
+def _rationale_style(output_language: str) -> str:
+    """Reader-facing rationale: short, in the report language (2026-10-12 UI audit)."""
+    if output_language.startswith("en"):
+        return "rationale: at most 2 short sentences (<= 45 words), plain English, no file lists."
+    return (
+        "rationale 必须用简体中文，最多两句、不超过 80 个汉字，说清给分理由；"
+        "不要罗列文件名，库名、指标名可以保留英文。"
+    )
+
+
 async def comparison_builder(state: MOState) -> MOState:
     task_id = state.get("task_id", "")
     ctx = get_context(task_id)
@@ -316,6 +326,7 @@ async def comparison_builder(state: MOState) -> MOState:
         else default_weights()
     )
 
+    output_language = str(state.get("output_language") or "zh")
     scores: list[DimensionScore] = []
     all_evidence_ids: list[str] = []
 
@@ -326,7 +337,8 @@ async def comparison_builder(state: MOState) -> MOState:
                 prompt = (
                     f'Score repo on dimension "{dimension}" from 0.0 to 1.0 '
                     "based ONLY on the data below. "
-                    'Respond JSON: {"score": 0.0-1.0, "rationale": "..."}\n\n'
+                    'Respond JSON: {"score": 0.0-1.0, "rationale": "..."}\n'
+                    f"{_rationale_style(output_language)}\n\n"
                     f"{context}"
                 )
                 raw = await ctx.model_gateway.complete_recipe(

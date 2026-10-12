@@ -239,9 +239,9 @@ class ReportQualityGate:
             score=round(score, 2),
             reasons=[
                 (
-                    f"已检查 {total} 条论断/证据关联；{invalid} 条无效"
+                    f"已检查全部研究产物的论断/证据关联共 {total} 项（{len(claims)} 条论断、{links} 条证据关联）；{invalid} 项无效"
                     if language == "zh"
-                    else f"{total} claim/evidence associations checked; {invalid} invalid"
+                    else f"{len(claims)} claims and {links} evidence links checked across all artifacts; {invalid} invalid"
                 )
             ],
             issue_codes=sorted({issue.code for issue in issues if issue.code in invalid_codes}),

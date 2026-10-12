@@ -1092,6 +1092,13 @@ def quick_read(plan: SlotPlan, docs: Mapping[str, SectionDoc]) -> dict[str, obje
         takeaways.append(ch.key_takeaway)
     # measured / sourced facts first, MO's own inference scores last
     takeaways.sort(key=lambda t: "静态推断" in t)
+    # a takeaway that only restates a decision-guide row adds nothing (the table is right below)
+    whys = [_dedupe_norm(str(d.get("why") or "")) for d in plan.decisions]
+    takeaways = [t for t in takeaways
+                 if not any(len(w) >= 10 and w in _dedupe_norm(t) for w in whys)
+                 and not any(near_duplicate(t, f"{d.get('scenario', '')}：{d.get('why', '')}") for d in plan.decisions)]
+    # say "MO 静态推断 / 满分一分 / 未经实测" once, not on every bullet
+    takeaways = collapse_boilerplate(takeaways)
     glossary = [g for ch in plan.chapters.values() for g in ch.glossary][:8]
     return {
         "tldr": tldr,

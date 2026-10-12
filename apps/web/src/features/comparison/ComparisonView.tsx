@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -19,15 +18,41 @@ function evidencePath(taskId: string, evidenceId: string): string {
   return `${routePaths.tasks.section(taskId, 'evidence')}?${new URLSearchParams({ evidence: evidenceId }).toString()}`
 }
 
+const STRENGTH_COPY: Record<string, string> = { strong: '强', medium: '中', weak: '弱' }
+
+function evidenceTitle(item: EvidenceItem | undefined): string {
+  if (!item) return '证据'
+  const uri = item.source_uri.replace(/^https?:\/\/(www\.)?/, '').replace(/^repo:/, '')
+  const strength = STRENGTH_COPY[item.strength] ?? item.strength
+  return `${uri}${item.locator ? ` · ${item.locator}` : ''} · 证据强度${strength}`
+}
+
+/** 证据只显示「来源 n」小链接，悬停看出处；不暴露内部 hash id。 */
 function EvidenceLinks({ taskId, ids, evidence }: { taskId: string; ids: string[]; evidence: EvidenceItem[] }) {
   const byId = new Map(evidence.map((item) => [item.id, item]))
   if (ids.length === 0) return <span className="text-xs text-amber-800">暂无证据</span>
-  return <div className="flex flex-wrap gap-2">{ids.map((id) => {
+  return <span className="mo-source-links">{ids.map((id, index) => {
     const item = byId.get(id)
-    return <Link key={id} to={evidencePath(taskId, id)} className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs text-blue-800 hover:border-blue-400">
-      {id}{item ? ` · ${item.strength}` : ''}<ExternalLink className="h-3 w-3" aria-hidden />
+    return <Link key={id} to={evidencePath(taskId, id)} title={evidenceTitle(item)} aria-label={`来源 ${index + 1}：${evidenceTitle(item)}`} className="mo-source-link">
+      来源 {index + 1}
     </Link>
-  })}</div>
+  })}</span>
+}
+
+function mostlyChinese(text: string): boolean {
+  const han = text.match(/[\u4e00-\u9fff]/g)?.length ?? 0
+  const latin = text.match(/[A-Za-z]/g)?.length ?? 0
+  return han >= latin / 3
+}
+
+/** 中文理由直接显示（最多三行）；英文长段落折叠为「评分理由（英文原文）」。 */
+function Rationale({ text }: { text: string }) {
+  if (mostlyChinese(text)) return <p className="mo-rationale">{text}</p>
+  return <details className="mo-rationale-details"><summary>评分理由（英文原文）</summary><p>{text}</p></details>
+}
+
+function plainRecommendation(text: string): string {
+  return text.replace(/\*\*/g, '').replace(/[（(]\s*https?:\/\/[^)）]+[)）]/g, '')
 }
 
 export function ComparisonView({ taskId }: { taskId: string }) {
@@ -80,7 +105,7 @@ export function ComparisonView({ taskId }: { taskId: string }) {
       {matrix && (
         <div className="mo-page-shell min-w-0 py-6">
           <header className="border-t-2 border-blue-700 pt-5">
-            <p className="font-mono text-xs uppercase text-blue-700">COMPARISON / WEIGHTED DECISION</p>
+            <p className="mo-eyebrow">研究对比 · 加权决策</p>
             <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
               <div><h1 className="text-2xl font-semibold">研究对比</h1><p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">排名是当前权重下的结果；场景取舍、局限与证据比单一总分更重要。</p></div>
               <Button asChild><Link to={routePaths.tasks.section(taskId, 'report')}>查看报告</Link></Button>
@@ -94,14 +119,27 @@ export function ComparisonView({ taskId }: { taskId: string }) {
 
           <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
             <div className="min-w-0 space-y-7">
-              <section className="border-l-2 border-blue-700 pl-5"><p className="font-mono text-xs uppercase text-blue-700">SCENARIO / TRADE-OFF</p><h2 className="mt-2 text-lg font-semibold">场景与取舍</h2><p className="mt-3 text-sm leading-6">{matrix.recommendation}</p><div className="mt-3"><EvidenceLinks taskId={taskId} ids={matrix.recommendation_evidence_ids} evidence={evidenceQuery.data ?? []} /></div></section>
+              <section className="border-l-2 border-blue-700 pl-5"><h2 className="text-lg font-semibold">场景与取舍</h2><p className="mt-3 max-w-[46rem] text-[0.95rem] leading-7">{plainRecommendation(matrix.recommendation)}</p><div className="mt-2"><EvidenceLinks taskId={taskId} ids={matrix.recommendation_evidence_ids} evidence={evidenceQuery.data ?? []} /></div></section>
 
-              <section className="border-t border-[var(--mo-line)] pt-5"><h2 className="text-lg font-semibold">维度对比</h2><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[42rem] border-collapse text-sm"><thead><tr className="border-b border-[var(--mo-line)]"><th className="p-3 text-left">维度</th>{matrix.repo_urls.map((url) => <th key={url} className="p-3 text-left">{url.split('/').pop()}</th>)}</tr></thead><tbody>{matrix.dimensions.map((dimension) => <tr key={dimension} className="border-b border-[var(--mo-line)]"><th className="p-3 text-left align-top">{COMPARISON_DIMENSION_COPY[dimension]?.label ?? dimension}</th>{matrix.repo_urls.map((url) => { const score = scoresByRepo.get(url)?.find((item) => item.dimension === dimension); return <td key={url} className="p-3 align-top">{score ? <div><div className="flex items-center gap-2"><strong>{score.score.toFixed(2)}</strong><ClaimLabel label={score.label} /></div><p className="mt-2 text-[var(--mo-ink-muted)]">{score.rationale}</p><div className="mt-2"><EvidenceLinks taskId={taskId} ids={score.evidence_ids} evidence={evidenceQuery.data ?? []} /></div></div> : <span className="text-amber-800">待补充</span>}</td>})}</tr>)}</tbody></table></div></section>
+              <section className="border-t border-[var(--mo-line)] pt-5"><h2 className="text-lg font-semibold">维度对比</h2>
+                <div className="mo-dim-table-wrap"><table className="mo-dim-table">
+                  <thead><tr><th scope="col" className="mo-dim-col">维度</th>{matrix.repo_urls.map((url) => <th key={url} scope="col">{url.split('/').pop()}</th>)}</tr></thead>
+                  <tbody>{matrix.dimensions.map((dimension) => <tr key={dimension}>
+                    <th scope="row" className="mo-dim-col" title={COMPARISON_DIMENSION_COPY[dimension]?.description}>{COMPARISON_DIMENSION_COPY[dimension]?.label ?? dimension}</th>
+                    {matrix.repo_urls.map((url) => {
+                      const score = scoresByRepo.get(url)?.find((item) => item.dimension === dimension)
+                      return <td key={url}>{score ? <div>
+                        <div className="flex flex-wrap items-center gap-2"><strong className="mo-score">{score.score.toFixed(2)}</strong><ClaimLabel label={score.label} /><EvidenceLinks taskId={taskId} ids={score.evidence_ids} evidence={evidenceQuery.data ?? []} /></div>
+                        <Rationale text={score.rationale} />
+                      </div> : <span className="text-amber-800">待补充</span>}</td>
+                    })}
+                  </tr>)}</tbody>
+                </table></div></section>
 
               <section className="border-l-2 border-amber-500 pl-5"><h2 className="text-lg font-semibold">局限与不确定性</h2>{matrix.limitations.length === 0 ? <p className="mt-2 text-sm text-amber-800">局限尚未明确记录。</p> : <ul className="mt-3 list-inside list-disc space-y-2 text-sm">{matrix.limitations.map((item) => <li key={item}>{item}</li>)}</ul>}</section>
             </div>
 
-            <aside className="border-l border-blue-200 pl-5"><p className="font-mono text-xs uppercase text-blue-700">WEIGHT CONTROL</p><h2 className="mt-2 font-semibold">权重编辑</h2><p className={weightIsValid ? 'mt-2 text-sm text-emerald-800' : 'mt-2 text-sm text-red-800'}>权重总和 {weightSum.toFixed(2)}</p><div className="mt-4 space-y-3">{Object.entries(matrix.weights).map(([key, original]) => <label key={key} className="block text-sm"><span>{COMPARISON_DIMENSION_COPY[key]?.label ?? key}</span><Input className="mt-1" type="number" min="0" max="1" step="0.05" aria-label={`权重 ${key}`} value={Object.hasOwn(weightDrafts, key) ? weightDrafts[key] : String(original)} onChange={(event) => setWeightDrafts((current) => ({ ...current, [key]: event.target.value }))} /></label>)}</div><Button type="button" className="mt-4 w-full" disabled={!weightIsValid || recompute.isPending} onClick={() => void applyWeights()}>应用权重</Button><p className="mt-2 text-xs text-[var(--mo-ink-muted)]">总和必须等于 1.00，才会向服务端提交重算。</p></aside>
+            <aside className="border-l border-blue-200 pl-5"><h2 className="font-semibold">权重编辑</h2><p className="mt-1 text-xs text-[var(--mo-ink-muted)]">调整各维度占比后重算排名。</p><p className={weightIsValid ? 'mt-2 text-sm text-emerald-800' : 'mt-2 text-sm text-red-800'}>权重总和 {weightSum.toFixed(2)}</p><div className="mt-4 space-y-3">{Object.entries(matrix.weights).map(([key, original]) => <label key={key} className="block text-sm"><span>{COMPARISON_DIMENSION_COPY[key]?.label ?? key}</span><Input className="mt-1" type="number" min="0" max="1" step="0.05" aria-label={`权重 ${key}`} value={Object.hasOwn(weightDrafts, key) ? weightDrafts[key] : String(original)} onChange={(event) => setWeightDrafts((current) => ({ ...current, [key]: event.target.value }))} /></label>)}</div><Button type="button" className="mt-4 w-full" disabled={!weightIsValid || recompute.isPending} onClick={() => void applyWeights()}>应用权重</Button><p className="mt-2 text-xs text-[var(--mo-ink-muted)]">总和必须等于 1.00，才会向服务端提交重算。</p></aside>
           </div>
         </div>
       )}
