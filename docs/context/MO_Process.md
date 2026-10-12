@@ -1151,3 +1151,8 @@ apps/web/src/
 - 提交：5e78ef2（thinking 配方 65536 / 截断重试关 thinking 并翻倍上限）、ff80458（P1-20 正文+按 sentence_id 选证据，开关 REPORT_SECTION_WRITE_CONTRACT，默认仍 bindings）、3e53252（多仓库对比的基准定向 Tavily 检索）、9b2ac3c（跨章节近重复句确定性去重）、4430c04（表格中文：提示 + flash 翻译回合；关键改写自然中文示例）、09f09cb/1a11644（关键表格单元未获支持→未报告，场景删除；gap 单元仍按 M6 阻断）、df41d07/3e057ee（大纲修复：CHAPTER_REQUIRED_CLAIM_MISSING 改为服务端确定性补全，不再调用模型）。
 - 真实重跑 3 次（上限）：t8 走完写作但被关键论断拦截（当时尚无表格降级；基准检索拿到 8 条证据，表中 Annoy recall@100 81.7% 有引用）；t9、t10 均在 outline_repair 失败（模型为已有错误 claim 的章节选 id，被守卫拒绝）——已由 3e057ee 确定性修复，但次数用尽，未再验证。
 - 未合并 PR #6。
+
+### 2026-10-12 负责人叫停付费调用（06:09 UTC）
+- 已停止 API；不再发起 DeepSeek/Qwen/Tavily 调用。最后代码提交 73e0b75（未经真实验证）。
+- 今天 t11（hnswlib vs Annoy，prose_then_ids 默认）共 157 个阶段记录，经 4 次 approve_retry；其中 grounding 复审/再生成循环（grounding_review 14、post_edit 28、两类 regeneration 共 77）占大头。t11 最后仍被 1 条关键 conclusion 句阻断（单句段落无法删除，73e0b75 已修，未验证）。
+- 烧钱主因：每次 approve_retry 会重跑 grounding 复审与逐节再生成循环（缓存未命中）；grounding 每次带全文证据包，输入很大；thinking 配方上限 65536。
