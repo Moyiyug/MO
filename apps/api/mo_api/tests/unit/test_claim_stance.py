@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from mo_api.models.reader_report import ClaimStanceResponse
 from mo_api.services.claim_stance import apply_stance_judgments, model_payload, stance_pairs
 from mo_api.services.evidence_ledger import LedgerClaim, LedgerLink, summarize
@@ -65,3 +67,16 @@ def test_apply_judgments_and_summary():
         "conclusion:bbbbbbbbbbbb": "supported",
     }
     assert summary.level == "reader_ready_with_gaps"
+
+
+def test_per_claim_pairs_join_evidence_and_apply_to_every_link():
+    from mo_api.services.evidence_ledger import LedgerLink
+    claim = CLAIMS[0]
+    links = [replace(LINKS[0], claim_key=claim.claim_key, evidence_id="E1"),
+             replace(LINKS[0], claim_key=claim.claim_key, evidence_id="E2")]
+    pairs = stance_pairs([claim], links, {"E1": "annoy 采用 Apache License。", "E2": "hnswlib 采用 Apache License。"}, per_claim=True)
+    assert len(pairs) == 1 and "[来源1]" in pairs[0]["evidence"] and "[来源2]" in pairs[0]["evidence"]
+    response = ClaimStanceResponse.model_validate({"judgments": [{"pair_index": 0, "label": "supports", "confidence": 0.9}]})
+    judged = apply_stance_judgments(links, pairs, response, judge="llm:t:v1")
+    assert [l.stance for l in judged] == ["supports", "supports"]
+    assert LedgerLink

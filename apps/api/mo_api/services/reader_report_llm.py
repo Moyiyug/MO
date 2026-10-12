@@ -1315,6 +1315,19 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             strict_schema=SLOT_VERBALIZATION_SCHEMA, tool_name="write_chapter",
         )
 
+    async def repair_batch(self, payload):
+        """Slot flow: every failing sentence of every chapter in one JSON call."""
+        from ..models.reader_report import SlotRepairBatch
+        from .reader_report_prompts import build_slot_repair_batch_messages
+
+        profile = self._resolve_profile("report.section")
+        return await self._complete_structured(
+            self._build_request(lambda: build_slot_repair_batch_messages(payload),
+                                prompt_name="section_slots_repair_batch"),
+            SlotRepairBatch, profile=profile, empty_response_max_attempts=2,
+            stage_name="section_verbalize_repair_batch",
+        )
+
     async def _write_prose_then_ids(self, outline, packet, *, profile, key) -> NarrativeSectionDraft:
         """P1-20: prose call, then support-by-sentence_id call; the server materializes bindings."""
         from ..models.reader_report import NarrativeSectionProse

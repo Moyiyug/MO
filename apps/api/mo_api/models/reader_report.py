@@ -709,6 +709,24 @@ class SlotParagraph(BaseModel):
     sentences: list[SlotSentence] = Field(default_factory=list, max_length=8)
 
 
+class SlotRepairChapter(BaseModel):
+    section_key: str = ""
+    sentences: list[SlotSentence] = Field(default_factory=list)
+
+
+class SlotRepairBatch(BaseModel):
+    """Answer of the batched slot repair: new sentences per chapter (forgiving)."""
+
+    chapters: list[SlotRepairChapter] = Field(default_factory=list)
+
+    def for_section(self, key: str):
+        sentences = [s for ch in self.chapters if ch.section_key == key for s in ch.sentences][:8]
+        if not sentences:
+            return None
+        return SlotVerbalization.model_validate(
+            {"paragraphs": [{"sentences": [s.model_dump() for s in sentences]}]})
+
+
 class SlotVerbalization(BaseModel):
     """JSON answer of the ``section_verbalize`` stage. Forgiving: trims instead of failing."""
 

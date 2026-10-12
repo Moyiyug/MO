@@ -86,9 +86,19 @@ _STIFF = re.compile(r"^(本章|这一章|MO 据此|MO 依据|按 MO|常见误区
 _TEMPLATE = re.compile(r"的核心思路：|^\S+ 采用 .+ License。$")
 
 
-def edit_requests(targets: Sequence[tuple[str, object]]) -> dict[int, str]:
-    """Concrete, server-detected feedback per sentence (OpenScholar-style feedback items)."""
+_TEMPLATE_ASK = "这句是程序按模板拼出来的，读起来生硬：请改写成自然、通顺的中文叙述，可以调整语序、加连接词，但事实和数字一个都不能变。"
+
+
+def edit_requests(targets: Sequence[tuple[str, object]], template_texts: set[str] | None = None) -> dict[int, str]:
+    """Concrete, server-detected feedback per sentence (OpenScholar-style feedback items).
+
+    Template sentences come first: every remaining one gets an explicit rewrite request."""
     asks: dict[int, str] = {}
+    norm = lambda t: " ".join(str(t).split())  # noqa: E731
+    templated = {norm(t) for t in (template_texts or set())}
+    for i, (_key, sentence) in enumerate(targets):
+        if norm(sentence.text) in templated:
+            asks[i] = _TEMPLATE_ASK
     prev_key, caveat_seen, prev_opener = None, False, None
     for i, (key, sentence) in enumerate(targets):
         text = sentence.text.strip()
@@ -110,8 +120,9 @@ def edit_requests(targets: Sequence[tuple[str, object]]) -> dict[int, str]:
     return asks
 
 
-def polish_payload(targets: Sequence[tuple[str, object]], titles: Mapping[str, str], language: str) -> dict:
-    asks = edit_requests(targets)
+def polish_payload(targets: Sequence[tuple[str, object]], titles: Mapping[str, str], language: str,
+                   template_texts: set[str] | None = None) -> dict:
+    asks = edit_requests(targets, template_texts)
     return {
         "language": language,
         "sentences": [

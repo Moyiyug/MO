@@ -8,6 +8,7 @@ import json
 import re
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace, dataclass
 from datetime import datetime, timezone
@@ -156,6 +157,7 @@ logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "claim_stance_check": ("claim_stance", "report.claim_stance"),
     "final_polish": ("final_polish", "report.section"),
+    "section_verbalize_repair_batch": ("section_slots_repair_batch", "report.section"),
     "claim_stance_recheck": ("claim_stance", "report.claim_stance"),
     "critical_claim_rewrite": ("critical_claim_rewrite", "report.section_repair"),
     "method_comparison_table_fill": ("method_comparison_table", "report.comparison_table"),
@@ -689,6 +691,9 @@ class DefaultReaderReportStages:
 
     async def judge_claim_stance(self, payload):
         return await self._claim_stance.judge(payload)
+
+    async def repair_slots_batch(self, payload):
+        return await self._sections.repair_batch(payload)
 
     async def polish_report(self, payload):
         return await self._final_polish.polish(payload)
@@ -2001,7 +2006,7 @@ class ReaderReadyReportPipeline:
                 for key in CANONICAL_SECTION_KEYS
                 for item in packets[key].evidence
             }
-            pairs = stance_pairs(claims, links, evidence_text,
+            pairs = stance_pairs(claims, links, evidence_text, per_claim=True,
                                  max_pairs=get_settings().report_claim_stance_max_pairs)
             if not pairs:
                 return
@@ -3428,6 +3433,8 @@ class ReaderReadyReportPipeline:
         docs, traces = sr.template_docs(plan)
         fallbacks: dict[str, str] = {}
         seen_free_text: list[str] = []
+        verbalized: dict[str, object] = {}
+        repairs: dict[str, dict] = {}
         if settings.report_slot_verbalize == "llm":
             for key in CANONICAL_SECTION_KEYS:
                 chapter = plan.chapters[key]
@@ -3452,33 +3459,15 @@ class ReaderReadyReportPipeline:
                     fallbacks[key] = getattr(exc, "failure_code", None) or type(exc).__name__
                     logger.warning("REPORT_SLOT_VERBALIZE_FAILED task=%s section=%s reason=%s; repairing per slot",
                                    task_id, key, fallbacks[key])
-                seen_before = list(seen_free_text)
                 failures: list[dict] = []
                 doc, chapter_traces = sr.apply_verbalization(
                     plan, key, response or SlotVerbalization(), outline,
                     seen_free_text=seen_free_text, failures=failures,
                 )
+                verbalized[key] = response
                 repair = sr.repair_payload(plan, key, outline, failures) if failures else None
                 if repair is not None:
-                    try:
-                        retry = await self._stage(
-                            stage_name="section_verbalize_repair",
-                            section_key=key,
-                            inputs=sent_prompt_text(build_section_slots_messages(repair)),
-                            call=lambda repair=repair: self.stages.verbalize_section(
-                                repair, stage_name="section_verbalize_repair"
-                            ),
-                            load=SlotVerbalization.model_validate,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - failing sentences keep their templates
-                        logger.warning("REPORT_SLOT_REPAIR_FAILED task=%s section=%s reason=%s", task_id, key,
-                                       getattr(exc, "failure_code", None) or type(exc).__name__)
-                    else:
-                        seen_free_text[:] = seen_before
-                        doc, chapter_traces = sr.apply_verbalization(
-                            plan, key, response or SlotVerbalization(), outline,
-                            seen_free_text=seen_free_text, retry=retry,
-                        )
+                    repairs[key] = repair
                 if response is None and not any(t.source == "llm" for t in chapter_traces):
                     logger.warning("REPORT_SLOT_TEMPLATE_FALLBACK task=%s section=%s reason=%s",
                                    task_id, key, fallbacks[key])
@@ -3486,6 +3475,19 @@ class ReaderReadyReportPipeline:
                     fallbacks.pop(key, None)
                 docs[key] = doc
                 traces = [t for t in traces if t.section_key != key] + chapter_traces
+            # one batched, targeted repair call for every failing sentence of every chapter
+            retry_by = await self._slot_batch_repair(plan, repairs) if repairs else {}
+            if retry_by:
+                seen_free_text.clear()
+                for key, response in verbalized.items():
+                    doc, chapter_traces = sr.apply_verbalization(
+                        plan, key, response or SlotVerbalization(), outline,
+                        seen_free_text=seen_free_text, retry=retry_by.get(key),
+                    )
+                    if any(t.source == "llm" for t in chapter_traces):
+                        fallbacks.pop(key, None)
+                    docs[key] = doc
+                    traces = [t for t in traces if t.section_key != key] + chapter_traces
         deduped = sr.dedupe_free_text(docs)
 
         def materialize_all():
@@ -3505,9 +3507,15 @@ class ReaderReadyReportPipeline:
                 continue
             if _derived_only(trace.slot_ids):
                 continue  # server-computed rule/summary: judged by rule below, not against raw evidence
+            if trace.reason == "support":
+                # an unsupported explanation sentence is simply dropped (its fact is stated elsewhere)
+                if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, [], placed):
+                    swapped += 1
+                    trace.source, trace.reason = "replaced", f"support_stance:{verdicts.get(claim.claim_key)}"
+                continue
             if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, trace.slot_ids, placed):
                 swapped += 1
-                trace.source, trace.reason = "template", f"stance:{verdicts.get(claim.claim_key)}"
+                trace.source, trace.reason = "replaced", f"stance:{verdicts.get(claim.claim_key)}"
                 for slot in plan.chapters[claim.section_key].slots:
                     if slot.slot_id in trace.slot_ids and slot.refs:
                         traces.append(sr.SentenceTrace(claim.section_key, slot.template, [slot.slot_id], "template", "stance_fallback"))
@@ -3567,15 +3575,18 @@ class ReaderReadyReportPipeline:
             "verbalize": settings.report_slot_verbalize,
             "conclusion_status": plan.status,
             "status_reasons": plan.status_reasons,
-            "llm_sentences": sources.count("llm"),
+            "llm_sentences": sources.count("llm") + sources.count("polished"),
             "template_sentences": sources.count("template"),
+            "polished_templates": sources.count("polished"),
+            "template_reasons": dict(Counter(t.reason or "fixed" for t in traces if t.source == "template")),
             "fallback_chapters": fallbacks,
             "stance_swapped": swapped,
             "deduped": len(deduped),
             "boilerplate_collapsed": len(collapsed),
             "final_polish": getattr(self, "_polish_stats", None),
             "sentences": [
-                {"section": t.section_key, "slots": t.slot_ids, "source": t.source, "reason": t.reason}
+                {"section": t.section_key, "slots": t.slot_ids, "source": t.source, "reason": t.reason,
+                 **({"text": t.text[:160]} if t.source != "llm" else {})}
                 for t in traces
             ][:200],
         }
@@ -3677,6 +3688,35 @@ class ReaderReadyReportPipeline:
                     )
         self._claim_stance_links = judged
 
+    async def _slot_batch_repair(self, plan, repairs):
+        """All failing slot sentences of all chapters, with the server's error per sentence, in one call."""
+        from .reader_report_prompts import build_slot_repair_batch_messages, sent_prompt_text
+        from ..models.reader_report import SlotRepairBatch
+
+        first = next(iter(repairs.values()))
+        payload = {
+            "conclusion_status": first.get("conclusion_status"),
+            "core_terms": first.get("core_terms"),
+            "chapters": [
+                {k: v for k, v in rep.items() if k in {"section_key", "title", "chapter_purpose", "body_slots", "repair"}}
+                for rep in repairs.values()
+            ],
+        }
+        try:
+            batch = await self._stage(
+                stage_name="section_verbalize_repair_batch",
+                section_key=None,
+                inputs=sent_prompt_text(build_slot_repair_batch_messages(payload)),
+                call=lambda: self.stages.repair_slots_batch(payload),
+                load=SlotRepairBatch.model_validate,
+            )
+        except Exception as exc:  # noqa: BLE001 - failing sentences keep their templates
+            logger.warning("REPORT_SLOT_REPAIR_FAILED task=%s reason=%s", self.context.task.task_id,
+                           getattr(exc, "failure_code", None) or type(exc).__name__)
+            return {}
+        out = {key: batch.for_section(key) for key in repairs if batch.for_section(key) is not None}
+        return out
+
     async def _slot_final_polish(self, docs, traces, drafts, materialize_all):
         """Bounded copy-edit pass (STORM polish / OpenScholar feedback, server fact-checked)."""
         from . import final_polish as fp
@@ -3685,7 +3725,8 @@ class ReaderReadyReportPipeline:
         targets = fp.polish_targets(docs, list(CANONICAL_SECTION_KEYS), {}, set())
         if not targets:
             return []
-        payload = fp.polish_payload(targets, {}, "zh")
+        template_texts = {t.text for t in traces if t.source == "template"}
+        payload = fp.polish_payload(targets, {}, "zh", template_texts)
         try:
             response = await self._stage(
                 stage_name="final_polish",
@@ -3712,6 +3753,8 @@ class ReaderReadyReportPipeline:
             new = lookup.get((trace.section_key, norm(trace.text)))
             if new is not None:
                 trace.text = new
+                if trace.source == "template":
+                    trace.source = "polished"  # model-written now, same strict number/entity check
         self._remap_stance_after_edits(before_docs, changed, materialize_all)
         return changed
 

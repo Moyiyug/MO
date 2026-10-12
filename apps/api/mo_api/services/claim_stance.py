@@ -20,9 +20,16 @@ def stance_pairs(
     evidence_text: Mapping[str, str],
     *,
     max_pairs: int = MAX_PAIRS,
+    per_claim: bool = False,
 ) -> list[dict[str, object]]:
-    """Critical claims first, then unverified links; skip links without evidence text."""
+    """Critical claims first, then unverified links; skip links without evidence text.
+
+    ``per_claim``: one pair per sentence with all its evidence joined. A sentence that
+    merges two facts is judged against both sources together (judging it against each
+    source alone always yields "neutral", which wrongly demoted merged sentences)."""
     by_key = {claim.claim_key: claim for claim in claims}
+    if per_claim:
+        return _claim_pairs(by_key, links, evidence_text, max_pairs)
 
     def priority(link: LedgerLink) -> tuple[int, int]:
         claim = by_key[link.claim_key]
@@ -46,6 +53,32 @@ def stance_pairs(
         )
         if len(pairs) >= max_pairs:
             break
+    return pairs
+
+
+def _claim_pairs(by_key, links, evidence_text, max_pairs) -> list[dict[str, object]]:
+    grouped: dict[str, list] = {}
+    for link in links:
+        if link.claim_key in by_key and evidence_text.get(link.evidence_id):
+            grouped.setdefault(link.claim_key, []).append(link)
+    order = sorted(grouped, key=lambda k: (0 if by_key[k].criticality == "critical" else 1,
+                                           0 if any(l.stance == "unverified" for l in grouped[k]) else 1))
+    pairs: list[dict[str, object]] = []
+    for key in order[:max_pairs]:
+        group = grouped[key]
+        texts = list(dict.fromkeys(evidence_text[l.evidence_id] for l in group))[:3]
+        budget = MAX_EVIDENCE_CHARS // max(len(texts), 1) + 200
+        evidence = texts[0][:MAX_EVIDENCE_CHARS] if len(texts) == 1 else "\n".join(
+            f"[来源{i + 1}] {t[:budget]}" for i, t in enumerate(texts))
+        pairs.append({
+            "pair_index": len(pairs),
+            "claim_key": key,
+            "evidence_id": group[0].evidence_id,
+            "support_claim_id": group[0].support_claim_id,
+            "links": [(l.claim_key, l.evidence_id, l.support_claim_id) for l in group],
+            "claim": by_key[key].text,
+            "evidence": evidence,
+        })
     return pairs
 
 
@@ -74,8 +107,9 @@ def apply_stance_judgments(
         pair = by_index.get(item.pair_index)
         if pair is None:
             continue
-        key = (str(pair["claim_key"]), str(pair["evidence_id"]), str(pair["support_claim_id"]))
-        decided.setdefault(key, (item.label, item.confidence))
+        keys = pair.get("links") or [(pair["claim_key"], pair["evidence_id"], pair["support_claim_id"])]
+        for claim_key, evidence_id, support_id in keys:
+            decided.setdefault((str(claim_key), str(evidence_id), str(support_id)), (item.label, item.confidence))
     result: list[LedgerLink] = []
     for link in links:
         hit = decided.get((link.claim_key, link.evidence_id, link.support_claim_id))

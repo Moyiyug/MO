@@ -469,9 +469,13 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         dim = DIM_ZH.get(info["dim"], info["dim"])
         detail = _clean(info.get("rest") or "", 300)
         if info.get("score"):
-            return _end(
-                f"按 MO 对代码和文档的静态推断，{info['method']} 的「{dim}」得分 {info['score']}（满分一分，未经实测）"
-            ), detail
+            m, sc = info["method"], info["score"]
+            variants = (
+                f"从代码和文档推断，{m} 的「{dim}」可以打 {sc} 分（满分一分，还没有实测验证）",
+                f"MO 读了 {m} 的代码和文档，给它的「{dim}」打了 {sc} 分（满分一分），这是推断值而非实测",
+                f"就「{dim}」而言，{m} 的推断得分是 {sc}（满分一分，未经实测）",
+            )
+            return _end(variants[int(_sid(m, dim), 16) % len(variants)]), detail
         return _end(f"MO 对 {info['method']} 的「{dim}」有一条推断性评估（尚未经过实测）"), detail
     if category == "license":
         return _end(f"{_repo_name(uri)} 采用 {info['license']}"), ""
@@ -492,6 +496,37 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         # never print an English excerpt; the model may paraphrase the detail in Chinese
         return _end(f"{_domain(uri)} {_EN_STUB[:-1]}"), detail or quote
     return _end(f"{_domain(uri)} 的资料原文：“{quote}”"), detail
+
+
+_LICENSE_TPL = re.compile(r"^(\S+) 采用 (.+)。$")
+
+
+def _merge_same_facts(body: list[Slot]) -> list[Slot]:
+    """Adjacent-fact merge: "A 采用 L。B 采用 L。" becomes one sentence citing both sources."""
+    groups: dict[str, list[Slot]] = {}
+    for slot in body:
+        m = _LICENSE_TPL.match(slot.template)
+        if m and slot.kind == "fact":
+            groups.setdefault(m.group(2), []).append(slot)
+    out: list[Slot] = []
+    for slot in body:
+        m = _LICENSE_TPL.match(slot.template)
+        group = groups.get(m.group(2)) if m and slot.kind == "fact" else None
+        if not group or len(group) < 2:
+            out.append(slot)
+            continue
+        if slot is not group[0]:
+            continue
+        names = [_LICENSE_TPL.match(g.template).group(1) for g in group]
+        out.append(Slot(
+            slot_id=slot.slot_id, section_key=slot.section_key, kind="fact",
+            template=f"{'、'.join(names[:-1])} 和 {names[-1]} 都采用 {m.group(2)}。",
+            refs=list(dict.fromkeys(r for g in group for r in g.refs))[:2],
+            numbers=sorted({n for g in group for n in g.numbers}),
+            entities=sorted({e for g in group for e in g.entities}),
+            detail=slot.detail, owner_key=slot.owner_key, critical=any(g.critical for g in group), field=slot.field,
+        ))
+    return out
 
 
 def build_plan(
@@ -572,6 +607,7 @@ def build_plan(
                 field="limitations" if category == "gap" else "paragraph",
             )
             (lists if slot.field != "paragraph" else body).append(slot)
+        body = _merge_same_facts(body)
         chapters[section] = ChapterPlan(section_key=section, title=TITLES_ZH[section], lead=[], body=body, lists=lists)
         all_facts.extend(s for s in body if s.kind == "fact")
 
@@ -606,18 +642,18 @@ def build_plan(
     if prereq:
         add("research_landscape", explain("research_landscape", "阅读本章前，最好先了解：" + "、".join(prereq)))
     for index, item in enumerate(list(getattr(outline, "common_misconceptions", []) or [])[:2]):
-        add("problem_framing", explain("problem_framing", f"常见误区：{item.rstrip('。')}。这类说法超出了现有证据能支撑的范围", "misconception_corrections", f"m{index}"), "lists")
+        add("problem_framing", explain("problem_framing", f"容易产生的误解是“{item.rstrip('。')}”，但现有证据撑不起这种说法", "misconception_corrections", f"m{index}"), "lists")
     # landscape / comparison / gaps / experiment leads come from the outline chapter purpose
     for section in ("research_landscape", "method_comparison", "gaps_and_contradictions", "experiment_plan", "decision_path"):
         purpose = getattr(plan_of(section), "purpose", "") if plan_of(section) else ""
         if purpose and not chapters[section].lead:
-            add(section, explain(section, f"本章{purpose.rstrip('。')}"))
+            add(section, explain(section, f"这一部分{purpose.rstrip('。')}"))
     # gaps chapter: outline-level evidence gaps (deterministic limitations, never 待核实)
     for index, gap in enumerate(gap_items[:2]):
         add("gaps_and_contradictions", explain("gaps_and_contradictions", gap, "limitations", f"g{index}"), "lists")
     # experiment plan: one check per gap, as project implications
     for index, gap in enumerate(gap_items[:2]):
-        add("experiment_plan", explain("experiment_plan", f"建议补做的验证：针对“{gap.rstrip('。')}”设计一次可复现的对照测试", "project_implications", f"x{index}"), "lists")
+        add("experiment_plan", explain("experiment_plan", f"为了补上“{gap.rstrip('。')}”这个缺口，可以设计一次可复现的对照测试", "project_implications", f"x{index}"), "lists")
     for index, q in enumerate(list(getattr(plan_of("experiment_plan"), "questions", []) or [])[:2] if plan_of("experiment_plan") else []):
         add("experiment_plan", explain("experiment_plan", q, "follow_up_questions", f"q{index}"), "lists")
     # decision path: code-owned rules, anchored on table cells
@@ -691,7 +727,7 @@ def build_plan(
     # limitations chapter: fully deterministic
     lim = chapters["limitations_and_references"]
     lim.lead.append(Slot(slot_id="S8-lead", section_key="limitations_and_references", kind="explain",
-                         template="本章列出这份报告没能覆盖的地方，以及主要资料来源。", field="lead"))
+                         template="最后，汇总这份报告没能覆盖的地方和主要资料来源。", field="lead"))
     for index, gap in enumerate(gap_items[2:4] or gap_items[:2]):
         s = explain("limitations_and_references", gap, "limitations", f"l{index}")
         if s:
@@ -922,10 +958,24 @@ def apply_verbalization(
             slots = [by_id[i] for i in ids]
             fact_slots = [s for s in slots if s.refs]
             kind = "fact" if fact_slots else "explain"
-            if fact_slots and all(s.slot_id in covered for s in fact_slots):
-                continue  # a fact is stated once
             text = " ".join(str(item.text or "").split())
-            reason = check_sentence(text, fact_slots or slots, kind=kind, allowed_terms=terms, status=plan.status)
+            already = bool(fact_slots) and all(s.slot_id in covered for s in fact_slots)
+            reason = "missing_number" if already else check_sentence(
+                text, fact_slots or slots, kind=kind, allowed_terms=terms, status=plan.status)
+            if already and numbers_in(text):
+                continue  # a fact is stated once
+            if reason == "missing_number" and not numbers_in(text) and not any(
+                near_duplicate(text, other) or _dedupe_norm(text) == _dedupe_norm(other) for other in seen
+            ) and not check_sentence(text, fact_slots, kind="explain", allowed_terms=terms, status=plan.status):
+                # a digit-free sentence that explains a fact stated elsewhere (or still to be
+                # stated): publish it as a cited support sentence; it does not cover the slot
+                refs = list(dict.fromkeys(r for s in fact_slots for r in s.refs))[:2]
+                for piece in _pieces(_end(text)):
+                    out.append(Sentence(text=piece, refs=refs))
+                    traces.append(SentenceTrace(section, piece, ids, "llm", "support"))
+                continue
+            if already:
+                continue  # an extra sentence about a covered fact that did not pass: drop it
             if not reason and kind != "fact" and any(
                 near_duplicate(text, other) or _dedupe_norm(text) == _dedupe_norm(other) for other in seen
             ):

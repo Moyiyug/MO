@@ -1,0 +1,49 @@
+"""Real rejections from task fcbff7ae35de4358bb77d70c4fcff50f (slot_trace, 2026-10-12)."""
+from types import SimpleNamespace
+
+from mo_api.models.reader_report import SlotVerbalization
+from mo_api.services import slot_report as sr
+
+STMT = "按 MO 对代码和文档的静态推断，hnswlib 的「适用场景」得分 0.85（满分一分，未经实测）。"
+
+
+def _plan():
+    slot = sr.Slot(slot_id="S7-15e42f4d83", section_key="decision_path", kind="fact", template=STMT,
+                   refs=["E1"], numbers=["0.85"], entities=sorted(sr.latin_terms(STMT) | {"pytest", "python", "apache"}))
+    ch = sr.ChapterPlan(section_key="decision_path", title="选型路径", lead=[], body=[slot], lists=[])
+    chapters = {k: sr.ChapterPlan(section_key=k, title=k, lead=[], body=[], lists=[]) for k in sr.SECTION_ORDER}
+    chapters["decision_path"] = ch
+    return sr.SlotPlan(chapters=chapters, catalogs={}, status="conditional", status_reasons=[], decisions=[],
+                       allowed_numbers={"0.85"})
+
+
+def _apply(sentences):
+    response = SlotVerbalization.model_validate({"paragraphs": [{"sentences": [
+        {"text": t, "slot_ids": ["S7-15e42f4d83"]} for t in sentences]}]})
+    failures = []
+    _doc, traces = sr.apply_verbalization(_plan(), "decision_path", response, SimpleNamespace(core_terms=[], chapter_plans=[]),
+                                          failures=failures)
+    return traces, failures
+
+
+def test_digit_free_explanation_of_a_fact_is_a_support_sentence_not_a_template():
+    traces, failures = _apply([
+        "MO 推断 hnswlib 的「适用场景」得分为 0.85（满分一分，尚未实测）。",
+        "入口、示例和测试都齐全，意味着照着文档就能把流程搭起来，这也是它在复现难度上被评得相对友好的原因。",
+    ])
+    assert [t.source for t in traces] == ["llm", "llm"]
+    assert traces[1].reason == "support"
+    assert not failures
+
+
+def test_real_errors_still_fail_number_and_entity_and_overclaim():
+    for bad in ("hnswlib 的「适用场景」得分 0.9（满分一分，未经实测）。",
+                "hnswlib 和 faiss 的「适用场景」得分 0.85（满分一分，未经实测）。",
+                "hnswlib 的「适用场景」得分 0.85，证明了它在所有场景都更好。"):
+        traces, failures = _apply([bad])
+        assert failures and traces[-1].source == "template", bad
+
+
+def test_digit_free_sentence_with_unknown_name_is_not_accepted_as_support():
+    traces, failures = _apply(["hnswlib 的「适用场景」得分 0.85（满分一分）。", "它比 faiss 更适合小规模场景。"])
+    assert all(t.reason != "support" for t in traces)

@@ -25,7 +25,7 @@ from mo_api.tests.unit.test_reader_report_pipeline import (
 
 pytestmark = pytest.mark.write_first
 
-PAID = {"outline_candidate", "outline_repair", "section_verbalize", "section_verbalize_repair", "claim_stance_check",
+PAID = {"outline_candidate", "outline_repair", "section_verbalize", "section_verbalize_repair", "section_verbalize_repair_batch", "final_polish", "claim_stance_check",
         "method_comparison_table_fill", "method_comparison_table_translate"}
 
 
@@ -50,6 +50,24 @@ class SlotStages(FakeStages):
             model_profile_id="fake-profile" if paid else "deterministic",
             paid=paid,
         )
+
+    async def repair_slots_batch(self, payload):
+        from mo_api.models.reader_report import SlotRepairBatch
+
+        self._called("repair_batch")
+        chapters = []
+        for chapter in payload["chapters"]:
+            key = chapter["section_key"]
+            self._called(f"repair:{key}")
+            self.repair_payloads[key] = chapter
+            if self.bad_repair:
+                sentences = [{"text": s["statement"].rstrip("。") + "，快 99 倍。", "slot_ids": [s["slot_id"]]}
+                             for s in chapter["body_slots"]]
+            else:
+                sentences = [{"text": "改写后：" + s["statement"], "slot_ids": [s["slot_id"]]}
+                             for s in chapter["body_slots"]]
+            chapters.append({"section_key": key, "sentences": sentences})
+        return SlotRepairBatch.model_validate({"chapters": chapters})
 
     async def verbalize_section(self, payload, *, stage_name="section_verbalize"):
         key = payload["section_key"]
@@ -228,6 +246,7 @@ async def test_failing_sentences_get_one_feedback_round_then_template_per_senten
     snapshot = await _run(engine, stages)
     calls = stages.call_counts
     assert all(v == 1 for k, v in calls.items() if k.startswith("repair:"))  # max one round per chapter
+    assert calls.get("repair_batch") == 1  # one batched call for all chapters
     assert any(k.startswith("repair:") for k in calls)
     # only the failing slots go back, with the reason in plain words
     for key, payload in stages.repair_payloads.items():
