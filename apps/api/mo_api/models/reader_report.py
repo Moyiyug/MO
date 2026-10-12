@@ -668,6 +668,9 @@ class ClaimStanceResponse(BaseModel):
         return instance
 
 
+_SENTENCE_END = ("。", "！", "？", ".", "!", "?", "」", "”", "）", ")")
+
+
 class SlotSentence(BaseModel):
     """Slot flow (2026-10-12): one model sentence and the server slots it verbalizes."""
 
@@ -715,14 +718,20 @@ class SlotVerbalization(BaseModel):
     _dropped: int = PrivateAttr(default=0)  # malformed items removed during salvage
 
     def drop_tail(self) -> None:
-        """A truncated answer: its last sentence may be cut mid-way; drop it (slot gets retried)."""
+        """A truncated answer: drop the last sentence only when it was cut mid-way.
+
+        A sentence that ends in terminal punctuation is complete and is kept.
+        """
+        last: list[SlotSentence] | None = None
         for paragraph in reversed(self.paragraphs):
             if paragraph.sentences:
-                paragraph.sentences.pop()
+                last = paragraph.sentences
                 break
         else:
             if self.lead:
-                self.lead.pop()
+                last = self.lead
+        if last and not last[-1].text.rstrip().endswith(_SENTENCE_END):
+            last.pop()
         self.paragraphs = [p for p in self.paragraphs if p.sentences]
 
     @model_validator(mode="before")

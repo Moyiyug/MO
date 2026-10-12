@@ -88,7 +88,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
       <div className="mo-report-reader-layout">
         <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article /></aside>
         <div className="min-w-0">
-          <div className="mo-report-reader-version"><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
+          <div className="mo-report-reader-version"><button type="button" className="mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? '导出中…' : '导出 Markdown'}</button><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
           <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} />
           {evidenceIndexQuery.isLoading && <p className="mt-4 text-sm text-[var(--mo-ink-muted)]">正在加载本版证据索引。</p>}
           {evidenceIndexQuery.isError && <section className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><p className="text-sm text-amber-950">本版证据索引暂不可用；证据关系尚未标示。</p><button type="button" className="mt-2 text-sm text-blue-800 hover:underline" onClick={() => void evidenceIndexQuery.refetch()}>重试证据索引</button></section>}

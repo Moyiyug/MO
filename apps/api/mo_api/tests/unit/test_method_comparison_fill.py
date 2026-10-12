@@ -33,3 +33,26 @@ def test_live_shaped_response_parses():
     )
     response = TableFillResponse.model_validate_json(raw)
     assert [cell.value == "" for cell in response.cells] == [False, True]
+
+
+def test_reference_library_is_attributed_by_algorithm_word() -> None:
+    from types import SimpleNamespace
+
+    from mo_api.services.method_comparison_fill import numbers_attributed
+
+    row = SimpleNamespace(name="hnswlib", method_id="nmslib/hnswlib")
+    text = {"e": "on Fashion-MNIST, HNSW is 2.9× faster than Annoy under Recall"}
+    assert numbers_attributed("2.9×（相对 annoy）", row, ["e"], text)
+    lucene = {"e": "LuceneHnsw reaches recall 0.953"}
+    assert not numbers_attributed("0.953", row, ["e"], lucene)
+
+
+def test_truncated_slot_answer_keeps_a_complete_last_sentence() -> None:
+    from mo_api.models.reader_report import SlotVerbalization
+
+    v = SlotVerbalization.model_validate({"paragraphs": [{"sentences": [{"text": "A 完整。"}, {"text": "B 也完整。"}]}]})
+    v.drop_tail()
+    assert [s.text for s in v.paragraphs[0].sentences] == ["A 完整。", "B 也完整。"]
+    v = SlotVerbalization.model_validate({"paragraphs": [{"sentences": [{"text": "A 完整。"}, {"text": "B 被截"}]}]})
+    v.drop_tail()
+    assert [s.text for s in v.paragraphs[0].sentences] == ["A 完整。"]

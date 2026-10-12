@@ -35,8 +35,12 @@ function readerWarnings(warnings: string[]): string[] {
   return warnings.filter((warning) => !INTERNAL_WARNING.test(warning))
 }
 
-function templatedChapterCount(sections: ReportSectionV3[]): number {
-  return sections.filter((section) => section.warnings.some((warning) => INTERNAL_WARNING.test(warning))).length
+/** 槽位流程实际用了多少标准句（provenance.slot_trace）；研究阶段的内部警告与报告正文无关。 */
+function templateShare(snapshot: ReportSnapshot): number | null {
+  const trace = snapshot.provenance?.slot_trace
+  const llm = trace?.llm_sentences ?? 0
+  const template = trace?.template_sentences ?? 0
+  return llm + template > 0 ? Math.round((template / (llm + template)) * 100) : null
 }
 
 function canonicalSections(sections: ReportSectionV3[]) {
@@ -79,7 +83,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
         <Link to={routePaths.tasks.reportSection(taskId, group.sectionKey)}>补研究</Link>
       </p>)}
     </section>}
-    {templatedChapterCount(sections) > 0 && <p className="mo-report-section-note">ⓘ 有 {templatedChapterCount(sections)} 章的部分句子采用程序生成的标准表述：内容与证据逐字核对过，但读起来可能略生硬。</p>}
+    {(templateShare(snapshot) ?? 0) >= 15 && <p className="mo-report-section-note">ⓘ 约 {templateShare(snapshot)}% 的句子采用程序生成的标准表述（如清单、局限说明）：内容与证据逐字核对过，读起来可能略生硬。</p>}
     {snapshot.reader_ready !== true && <section className="mo-report-compatibility" role="status">
       这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。
     </section>}

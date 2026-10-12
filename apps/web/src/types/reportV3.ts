@@ -208,6 +208,7 @@ export interface ReportSnapshotProvenance {
   source_fingerprint: string
   generation_reason: string
   model_profile_id: string | null
+  slot_trace?: { llm_sentences?: number; template_sentences?: number } | null
 }
 
 export interface ReportSnapshot {

@@ -3481,7 +3481,6 @@ class ReaderReadyReportPipeline:
                 docs[key] = doc
                 traces = [t for t in traces if t.section_key != key] + chapter_traces
         deduped = sr.dedupe_free_text(docs)
-        collapsed = sr.collapse_doc_boilerplate(docs, traces)
 
         def materialize_all():
             return {key: wf.materialize(docs[key], plan.catalogs[key]) for key in CANONICAL_SECTION_KEYS}
@@ -3512,6 +3511,11 @@ class ReaderReadyReportPipeline:
 
             drafts = materialize_all()
             self._rekey_stance_links(old_text, drafts, extract_claims)
+        # Collapse repeated hedges ("按 MO…静态推断", "（未经实测）") only AFTER the stance check:
+        # a stripped sentence loses the context the judge needs and comes back "neutral".
+        collapsed = self._collapse_after_stance(docs, traces, drafts, materialize_all)
+        if collapsed:
+            drafts = materialize_all()
         self._rule_links(drafts, traces, evidence_text)
         claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
         table2, demoted = demote_table(self._comparison_table, claims, verdicts)
@@ -3662,6 +3666,27 @@ class ReaderReadyReportPipeline:
                         link, stance="supports", confidence=1.0, judge="rule:table-numbers"
                     )
         self._claim_stance_links = judged
+
+    def _collapse_after_stance(self, docs, traces, drafts, materialize_all):
+        from . import slot_report as sr
+        from .evidence_ledger import extract_claims
+
+        before, _ = extract_claims(drafts)
+        collapsed = sr.collapse_doc_boilerplate(docs, traces)
+        if not collapsed:
+            return collapsed
+        norm = lambda text: " ".join(str(text).split())  # noqa: E731
+        remap = {(key, norm(old)): new for key, old, new in collapsed}
+        old_text = {}
+        for claim in before:
+            text = claim.text
+            for (key, old), new in remap.items():
+                if key == claim.section_key and old and old in norm(text):
+                    text = norm(text).replace(old, norm(new))
+                    break
+            old_text[claim.claim_key] = (claim.section_key, text)
+        self._rekey_stance_links(old_text, materialize_all(), extract_claims)
+        return collapsed
 
     def _rekey_stance_links(self, old_text, drafts, extract_claims) -> None:
         """Remediation renumbers sentence ids; carry judged links to unchanged sentences."""

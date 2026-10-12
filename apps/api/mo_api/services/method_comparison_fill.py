@@ -107,7 +107,16 @@ def _method_aliases(row) -> set[str]:
         tail = name.rstrip("/").split("/")[-1]
         if len(tail) >= 3:
             out.add(tail)
-    return {alias for alias in out if len(alias) >= 3}
+        # a reference library is cited by its algorithm name: hnswlib -> HNSW
+        if tail.endswith("lib") and len(tail) - 3 >= 3:
+            out.add("=" + tail[:-3])  # "=": whole word only (HNSW yes, LuceneHnsw no)
+    return {alias for alias in out if len(alias.lstrip("=")) >= 3}
+
+
+def _alias_in(alias: str, window: str) -> bool:
+    if alias.startswith("="):
+        return re.search(rf"(?<![a-z0-9]){re.escape(alias[1:])}(?![a-z0-9])", window) is not None
+    return alias in window
 
 
 def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str]) -> bool:
@@ -116,6 +125,10 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
     Guards against misattribution, e.g. a LuceneHnsw benchmark number filed under hnswlib.
     """
     aliases = _method_aliases(row)
+    if not any(mark in value for mark in ("×", "倍")):
+        # algorithm-name aliases (HNSW for hnswlib) only for relative "X× faster than Y" results;
+        # an absolute number next to "HNSW" may belong to another implementation (LuceneHnsw)
+        aliases = {alias for alias in aliases if not alias.startswith("=")}
     mentions = _value_numbers(value)
     if not mentions or not aliases:
         return False
@@ -126,7 +139,7 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
             start = text.find(number)
             while start != -1 and not found:
                 window = text[max(0, start - _ATTRIBUTION_WINDOW): start + len(number) + _ATTRIBUTION_WINDOW]
-                found = any(alias in window for alias in aliases)
+                found = any(_alias_in(alias, window) for alias in aliases)
                 start = text.find(number, start + 1)
             if found:
                 break
