@@ -81,7 +81,7 @@ def polish_targets(docs: Mapping[str, object], order: Sequence[str], titles: Map
     return out[:MAX_ITEMS]
 
 
-_CAVEAT = re.compile(r"静态推断|未经实测|尚未经过实测|满分一分|并未经过实测")
+_CAVEAT = re.compile(r"静态推断|未经实测|尚未经过实测|满分一分|并未经过实测|推断值|还没有(?:经过)?实测|没有实测验证|不是跑出来")
 _STIFF = re.compile(r"^(本章|这一章|MO 据此|MO 依据|按 MO|常见误区：|建议补做的验证：)")
 _TEMPLATE = re.compile(r"的核心思路：|^\S+ 采用 .+ License。$")
 
@@ -109,7 +109,7 @@ def edit_requests(targets: Sequence[tuple[str, object]], template_texts: set[str
         prev_key = key
         if _CAVEAT.search(text):
             if caveat_seen:
-                asks.setdefault(i, "本章前文已说明过『静态推断/未经实测』，此处改为更轻的说法（如『同样是推断值』），避免重复。")
+                asks.setdefault(i, "本章前文已说明过这些分数是推断、未经实测；这句直接陈述数字和依据即可，删掉『推断值/未经实测/同样是推断值/还没有实测验证』这类重复说明。")
             caveat_seen = True
         opener = (_STIFF.match(text) or [None])[0]
         if opener and (opener == prev_opener or opener in {"本章", "这一章"}):

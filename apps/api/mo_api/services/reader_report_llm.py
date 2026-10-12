@@ -357,6 +357,33 @@ def _fill_required_claims(outline: ReaderReportOutline, artifact_summaries: Any)
     return repaired
 
 
+def fill_claim_sources(outline: ReaderReportOutline, artifact_summaries: Any) -> tuple[ReaderReportOutline, int]:
+    """Deterministic fix for CHAPTER_CLAIM_SOURCE_MISSING / CHAPTER_REQUIRED_CLAIM_MISSING.
+
+    In the slot flow the server assigns facts to chapters itself, so an outline whose
+    chapter names no usable artifact type (or no eligible claim) is a bookkeeping gap,
+    not a content problem: allow the artifact type with the most usable claims and pick
+    up to two eligible claim ids. No model call, no new content.
+    """
+    by_type = _usable_claim_ids_by_artifact_type(artifact_summaries)
+    if not by_type:
+        return outline, 0
+    richest = max(by_type, key=lambda t: len(by_type[t]))
+    fixed = outline.model_copy(deep=True)
+    changed = 0
+    for chapter in fixed.chapter_plans:
+        if not any(by_type.get(t) for t in chapter.allowed_artifact_types):
+            chapter.allowed_artifact_types = [*chapter.allowed_artifact_types, richest]
+            changed += 1
+        eligible: set[str] = set()
+        for artifact_type in chapter.allowed_artifact_types:
+            eligible.update(by_type.get(artifact_type, set()))
+        if eligible and not (set(chapter.required_claim_ids) & eligible):
+            chapter.required_claim_ids = list(dict.fromkeys([*chapter.required_claim_ids, *sorted(eligible)[:2]]))
+            changed += 1
+    return fixed, changed
+
+
 def _apply_outline_repair(
     outline: ReaderReportOutline,
     patch: ReaderReportOutlineRepair,

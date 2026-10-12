@@ -1396,6 +1396,10 @@ class ReaderReadyReportPipeline:
             cover = getattr(self.outline_finalizer, "cover_objectives", None)
             if callable(cover):
                 candidate, _covered = cover(candidate)
+            if get_settings().report_flow == "slot":
+                from .reader_report_llm import fill_claim_sources
+
+                candidate, _filled = fill_claim_sources(candidate, artifact_summaries)
             candidates.append(candidate)
             result = await self._stage(
                 stage_name="outline_finalization",
