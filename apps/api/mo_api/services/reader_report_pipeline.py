@@ -3491,6 +3491,9 @@ class ReaderReadyReportPipeline:
                     for code in self._method_table_issues
                 ],
             ]
+        from .report_dedupe import dedupe_drafts
+
+        edited, _deduped = dedupe_drafts(edited, CANONICAL_SECTION_KEYS)
         await self._judge_claim_stance(
             outline=outline, drafts=edited, packets=packets, reviews=reviews,
         )
