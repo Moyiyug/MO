@@ -664,7 +664,7 @@ class ModelGateway:
                     messages,
                     recipe=recipe,
                     thinking=ThinkingLevel.OFF,
-                    max_tokens=tokens,
+                    max_tokens=min(max(tokens * 2, 32768), 131072),  # thinking tokens counted against the limit
                     call_timeout=call_timeout,
                     retry_ambiguous=retry_ambiguous,
                 )

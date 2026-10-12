@@ -115,7 +115,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         "agent.turn_thinking",
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
-        max_tokens=16384,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
         tool_calling=True,
     ),
@@ -137,14 +137,14 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
         json_mode=True,
-        max_tokens=16384,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
         "report.final_polish",
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
-        max_tokens=32768,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
@@ -152,7 +152,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
         json_mode=True,
-        max_tokens=16384,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
@@ -184,7 +184,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.FAST,
         thinking=ThinkingLevel.OFF,
         json_mode=True,
-        max_tokens=8192,
+        max_tokens=16384,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
@@ -192,7 +192,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
         json_mode=True,
-        max_tokens=16384,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
@@ -208,7 +208,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
         json_mode=True,
-        max_tokens=16384,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
     _recipe(
@@ -224,7 +224,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.THINKING,
         thinking=ThinkingLevel.HIGH,
         json_mode=True,
-        max_tokens=32768,
+        max_tokens=65536,
         timeout_seconds=_LONG_TIMEOUT_SECONDS,
     ),
 )
