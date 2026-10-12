@@ -118,6 +118,8 @@ class ReportSnapshotProvenance(BaseModel):
     model_profile_id: str | None = None
     # write_first: paid calls, token usage and cost estimate for this snapshot
     usage_summary: dict | None = None
+    # slot flow: per-sentence source (template / model), fallback reasons, conclusion status basis
+    slot_trace: dict | None = None
 
 
 class ReportSnapshot(BaseModel):

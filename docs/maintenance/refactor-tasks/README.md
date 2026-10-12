@@ -67,6 +67,7 @@
 | [P1-24](P1-24-method-comparison-render-export.md) | 方法比较表渲染（章首 GFM 表、可比性说明、分歧、场景建议）、前端、导出 | ARCH-001 | M | P1-21、P1-22 |
 | [P1-25](P1-25-test-db-template-proposal.md) | **提议，未排期**：测试库模板化（会话级建一次表，每用例复制文件），降低本地磁盘与耗时 | 测试基础设施 | S | 无；需负责人决定是否排期，不在 P1 总提示词顺序内 |
 | [P1-26](P1-26-write-first-citation.md) | **已实施（2026-10-12）**：报告改为“先写后引”（write_first），取代 P1-19/P1-20 的写时绑定与整节重写循环；旧流程以 `REPORT_FLOW=legacy` 保留 | 报告生成 | L | P1-16～P1-24 |
+| [P1-27](P1-27-hybrid-slot-report.md) | **P0–P3 已实施（2026-10-12），P4 付费验证待批准**：混合“槽位”报告（服务器定内容、模型只措辞），`REPORT_FLOW=slot` 开启，默认仍为 write_first | 报告生成 | L | P1-26 |
 | [P2-01](P2-01-execution-policy-table.md) | 抽取执行策略表（1508 组合等价） | ARCH-002 | S | P1-12 |
 | [P2-02](P2-02-invariant-tests.md) | 不变量组合测试 + 旧接口拒绝未提供的动作 | ARCH-002 | M | P2-01；第 4 步需负责人确认 |
 | [P2-03](P2-03-run-aggregates-shadow-projection.md) | 7 张聚合表与影子投影（“双写”） | ARCH-002 | L | P1-06、P1-07、P2-02 |

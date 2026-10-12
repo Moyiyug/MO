@@ -666,3 +666,40 @@ class ClaimStanceResponse(BaseModel):
         instance = handler(data)
         instance._rejected = rejected
         return instance
+
+
+class SlotSentence(BaseModel):
+    """Slot flow (2026-10-12): one model sentence and the server slots it verbalizes."""
+
+    text: str = ""
+    slot_ids: list[str] = Field(default_factory=list)
+
+
+class SlotParagraph(BaseModel):
+    sentences: list[SlotSentence] = Field(default_factory=list, max_length=8)
+
+
+class SlotVerbalization(BaseModel):
+    """JSON answer of the ``section_verbalize`` stage. Forgiving: trims instead of failing."""
+
+    lead: list[SlotSentence] = Field(default_factory=list, max_length=3)
+    paragraphs: list[SlotParagraph] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _forgiving(cls, data):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if isinstance(data.get("lead"), dict):
+            data["lead"] = [data["lead"]]
+        if isinstance(data.get("lead"), list):
+            data["lead"] = data["lead"][:3]
+        if isinstance(data.get("paragraphs"), list):
+            paragraphs = []
+            for item in data["paragraphs"][:4]:
+                if isinstance(item, dict) and isinstance(item.get("sentences"), list):
+                    item = {**item, "sentences": item["sentences"][:8]}
+                paragraphs.append(item)
+            data["paragraphs"] = paragraphs
+        return data

@@ -20,6 +20,7 @@ PROMPT_NAMES = (
     "critical_claim_rewrite",
     "section_prose",
     "section_cited",
+    "section_slots",
     "method_comparison_translate",
     "section_sentence_support",
     "section_anchor_repair",
@@ -381,6 +382,11 @@ def build_section_cited_messages(outline: Any, packet: Any, *, catalog: list[dic
             "numeric_observations": numbers,
         },
     )
+
+
+def build_section_slots_messages(payload: dict[str, Any]) -> PromptRequest:
+    """Slot flow: verbalize server-owned slots; the model may not add facts."""
+    return _request("section_slots", "report.section", payload)
 
 
 def build_section_sentence_support_messages(outline: Any, packet: Any, *, sentences) -> PromptRequest:

@@ -1,6 +1,6 @@
 # Hybrid "slot report" design: the server decides the content skeleton, the LLM only verbalizes slots (2026-10-12)
 
-Status: design only. No code changes and no paid calls are involved. Base: `refactor/p1` + PR #7 (`refactor/p1-write-first`, cce8504).
+Status: P0–P3 implemented on 2026-10-12 (task doc `refactor-tasks/P1-27-hybrid-slot-report.md`); P4 paid validation awaits approval. Default flow is still write_first. Base: `refactor/p1` + PR #7 (`refactor/p1-write-first`, cce8504).
 Owner priorities: (1) final report quality (readable, fast to learn from, no boilerplate or repetition, no hallucination, real numbers in the table); (2) most product features keep working.
 
 ## 0. Core idea

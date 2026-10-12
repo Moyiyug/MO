@@ -1222,6 +1222,18 @@ class ReaderReportSectionWriter(_ReaderReportStageClient):
             cited = cited.model_copy(update={"section_key": key})
         return cited
 
+    async def verbalize(self, payload):
+        """Slot flow: one JSON call per chapter; text only, the slots are server-owned."""
+        from ..models.reader_report import SlotVerbalization
+        from .reader_report_prompts import build_section_slots_messages
+
+        profile = self._resolve_profile("report.section")
+        return await self._complete_structured(
+            self._build_request(lambda: build_section_slots_messages(payload), prompt_name="section_slots"),
+            SlotVerbalization, profile=profile, empty_response_max_attempts=2,
+            stage_name="section_verbalize", section_key=payload.get("section_key"),
+        )
+
     async def _write_prose_then_ids(self, outline, packet, *, profile, key) -> NarrativeSectionDraft:
         """P1-20: prose call, then support-by-sentence_id call; the server materializes bindings."""
         from ..models.reader_report import NarrativeSectionProse

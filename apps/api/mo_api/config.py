@@ -163,7 +163,13 @@ class Settings(BaseSettings):
     report_packet_max_evidence_per_claim: int = Field(default=4, ge=1, le=8)
     report_method_comparison_table: Literal["off", "on"] = "on"  # P1-22 c4：2026-10-11 真实验证后默认开启
     # 2026-10-12 先写后引（write_first）。legacy = 旧的写时绑定 + 多轮复审/重写流程，仅作回退。
-    report_flow: Literal["write_first", "legacy"] = "write_first"
+    # slot = 2026-10-12 混合方案：服务器定内容骨架，模型只负责措辞（P4 付费验证通过前不设为默认）。
+    report_flow: Literal["slot", "write_first", "legacy"] = "write_first"
+    report_slot_max_calls: int = Field(default=14, ge=0, le=40)  # slot 流程每份报告付费调用硬上限
+    report_slot_verbalize: Literal["llm", "template"] = "llm"  # template = 纯模板，零模型调用（P0）
+    report_slot_benchmark_backfill: bool = False  # 外部基准站补数（国内可能无法访问）：默认关闭
+    report_slot_benchmark_timeout_s: float = Field(default=3.0, gt=0, le=15)
+    report_slot_benchmark_urls: list[str] = Field(default_factory=list)
     report_write_first_max_calls: int = Field(default=16, ge=4, le=40)  # 每份报告付费调用硬上限（不含命中缓存）
     report_write_first_min_support_rate: float = Field(default=0.5, ge=0.0, le=1.0)  # 发布前支持率下限
     report_benchmark_search_max_queries: int = Field(default=2, ge=0, le=4)  # 定向跑分检索最多查询数

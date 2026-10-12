@@ -1,0 +1,980 @@
+"""Hybrid "slot" report flow (2026-10-12, design: docs/maintenance/2026-10-12-hybrid-slot-report-design.md).
+
+The server decides WHAT the report says; the model may only decide HOW to say it.
+
+* ``build_plan``        evidence packets + comparison table + outline -> per-chapter slots
+                        (every fact slot has exactly one owner chapter, a fixed source,
+                        fixed numbers and a deterministic template sentence)
+* ``template_docs``     P0: a complete report from templates only (zero model calls)
+* ``apply_verbalization`` P1: merge one JSON verbalization per chapter; every sentence is
+                        validated (numbers, Latin entities, overclaim words, coverage) and a
+                        failing sentence is replaced by its slots' template sentences
+* ``decision_rules`` / ``conclusion_status`` / ``quick_read``  pure code
+
+No function here calls a model or touches the network.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
+
+from ..models.reader_report import NarrativeSentenceField
+from .report_dedupe import near_duplicate, normalize as _dedupe_norm
+from .write_first import Block, SectionDoc, Sentence
+
+SECTION_ORDER = (
+    "conclusion",
+    "problem_framing",
+    "research_landscape",
+    "method_comparison",
+    "gaps_and_contradictions",
+    "experiment_plan",
+    "decision_path",
+    "limitations_and_references",
+)
+TITLES_ZH = {
+    "conclusion": "结论：先给判断，再说边界",
+    "problem_framing": "问题界定：我们到底要选什么",
+    "research_landscape": "研究现状：资料里有什么",
+    "method_comparison": "方法对比：数字和条件",
+    "gaps_and_contradictions": "缺口与分歧：哪里还不确定",
+    "experiment_plan": "验证计划：怎样补齐证据",
+    "decision_path": "选型路径：什么情况选什么",
+    "limitations_and_references": "局限与参考",
+}
+CHAPTER_NO = {key: index for index, key in enumerate(SECTION_ORDER, start=1)}
+CHAPTER_ZH = dict(zip(SECTION_ORDER, "一二三四五六七八"))
+DIM_ZH = {
+    "technical_route": "技术路线清晰度",
+    "reproducibility": "可复现性",
+    "documentation": "文档完整度",
+    "risks": "风险",
+    "recommended_use_case": "适用场景",
+    "engineering_fit": "工程适配",
+    "maintenance": "维护情况",
+    "performance": "性能",
+}
+STATUS_ZH = {"supported": "证据支持", "conditional": "有条件成立", "insufficient": "无法下结论"}
+COLUMN_ZH = {
+    "core_idea": "核心思路",
+    "metric_accuracy": "精度指标",
+    "metric_speed": "速度指标",
+    "metric_memory": "内存占用",
+    "data_requirements": "数据需求",
+    "code_availability": "开源代码",
+    "maintenance_activity": "维护活跃度",
+    "reproducibility": "复现难度",
+}
+METRIC_COLUMNS = ("metric_accuracy", "metric_speed", "metric_memory")
+UNKNOWN_CONDITION = {"未说明", "未知", "不详", "unknown", "n/a", "na", "none", "-", ""}
+MAX_FACT_SLOTS = 6
+MAX_SENTENCE_CHARS = 220
+NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
+LATIN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]*[A-Za-z0-9+]|[A-Za-z]{2,}")
+OVERCLAIM_RE = re.compile(r"(证明了|毫无疑问|一定会|必然|全面优于|所有场景|绝对|显著优于)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_DIM_TOPIC_RE = re.compile(r"^([\w.\-]+)\s*/\s*([a-z_]+)\s*:\s*(.*)$", re.S)
+_SCORE_RE = re.compile(r"^\[([a-z_]+)\]\s*score=([0-9.]+)\s*:?\s*(.*)$", re.S)
+
+
+# ---------------------------------------------------------------- model
+@dataclass
+class Slot:
+    slot_id: str
+    section_key: str
+    kind: str  # fact | explain | gap | decision
+    template: str
+    refs: list[str] = field(default_factory=list)  # catalog refs (E#) for ledger anchors
+    numbers: list[str] = field(default_factory=list)
+    entities: list[str] = field(default_factory=list)
+    detail: str = ""  # short source excerpt the model may use to explain (never shown verbatim)
+    owner_key: str = ""
+    critical: bool = False
+    field: str = "paragraph"  # paragraph | lead | limitations | misconception_corrections | project_implications | follow_up_questions | teaching_examples
+
+    def public(self) -> dict[str, object]:
+        return {
+            "slot_id": self.slot_id,
+            "kind": self.kind,
+            "statement": self.template,
+            "numbers": self.numbers,
+            "entities": self.entities,
+            "detail": self.detail[:300],
+        }
+
+
+@dataclass
+class ChapterPlan:
+    section_key: str
+    title: str
+    lead: list[Slot]
+    body: list[Slot]
+    lists: list[Slot]
+    key_takeaway: str | None = None
+    glossary: list[dict[str, str]] = field(default_factory=list)
+
+    @property
+    def slots(self) -> list[Slot]:
+        return [*self.lead, *self.body, *self.lists]
+
+    @property
+    def verbalizable(self) -> list[Slot]:
+        return [*self.lead, *self.body]
+
+
+@dataclass
+class SlotPlan:
+    chapters: dict[str, ChapterPlan]
+    catalogs: dict[str, dict[str, dict[str, object]]]
+    status: str
+    status_reasons: list[str]
+    decisions: list[dict[str, str]]
+    allowed_numbers: set[str]
+
+    def dump(self) -> dict[str, object]:
+        return {
+            "status": self.status,
+            "status_reasons": self.status_reasons,
+            "decisions": self.decisions,
+            "chapters": {
+                key: {
+                    "title": ch.title,
+                    "slots": [{**s.public(), "refs": s.refs, "field": s.field, "owner_key": s.owner_key} for s in ch.slots],
+                }
+                for key, ch in self.chapters.items()
+            },
+        }
+
+
+@dataclass
+class SentenceTrace:
+    section_key: str
+    text: str
+    slot_ids: list[str]
+    source: str  # "template" | "llm"
+    reason: str = ""
+
+
+# ---------------------------------------------------------------- helpers
+def numbers_in(text: str) -> list[str]:
+    return [_norm_number(n) for n in NUMBER_RE.findall(text or "")]
+
+
+def _norm_number(value: str) -> str:
+    if "." in value:
+        value = value.rstrip("0").rstrip(".") or "0"
+    return value
+
+
+def latin_terms(text: str) -> set[str]:
+    return {t.lower() for t in LATIN_RE.findall(text or "") if len(t) >= 2}
+
+
+def _sid(*parts: object) -> str:
+    return hashlib.sha1("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:10]
+
+
+def _clean(text: str, limit: int = 110) -> str:
+    text = _MD_LINK_RE.sub(r"\1", text or "")
+    text = re.sub(r"[│├└─#*`>]+", " ", text)
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    for mark in ("。", ". ", "；", "; "):
+        pos = cut.rfind(mark)
+        if pos >= limit * 0.5:
+            return cut[: pos + 1].strip()
+    return cut.rstrip() + "…"
+
+
+def _repo_name(uri: str) -> str:
+    parsed = urlparse(uri or "")
+    if parsed.netloc.endswith("github.com"):
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2:
+            return parts[1]
+    return parsed.netloc or (uri or "该来源")
+
+
+def _domain(uri: str) -> str:
+    return urlparse(uri or "").netloc or "外部资料"
+
+
+def _end(text: str) -> str:
+    text = text.strip()
+    if text.endswith(".") and not text.endswith(".."):
+        text = text[:-1]
+    return text if text.endswith(("。", "！", "？")) else text + "。"
+
+
+def _cond_bits(cond) -> list[str]:
+    if cond is None:
+        return []
+    bits = []
+    for name, label in (("dataset", "数据集"), ("hardware", "硬件"), ("setting", "设置")):
+        value = getattr(cond, name, None)
+        if value and str(value).strip().lower() not in UNKNOWN_CONDITION:
+            bits.append(f"{label} {value}")
+    if getattr(cond, "measured_by", None) == "third_party":
+        bits.append("第三方测量")
+    return bits
+
+
+# ---------------------------------------------------------------- table
+def normalize_table(table):
+    """No '未说明' in the published table: unknown conditions are removed (the
+    renderer then shows only what the source actually states)."""
+    if table is None:
+        return None
+    rows = []
+    for row in table.rows:
+        cells = []
+        for cell in row.cells:
+            cond = cell.conditions
+            if cond is not None:
+                update = {
+                    name: None
+                    for name in ("metric", "unit", "dataset", "hardware", "setting")
+                    if getattr(cond, name) is not None and str(getattr(cond, name)).strip().lower() in UNKNOWN_CONDITION
+                }
+                if update:
+                    cell = cell.model_copy(update={"conditions": cond.model_copy(update=update)})
+            if cell.value and cell.value.strip().lower() in UNKNOWN_CONDITION:
+                cell = cell.model_copy(update={"status": "not_reported", "value": "", "evidence_ids": [], "conditions": None})
+            cells.append(cell)
+        rows.append(row.model_copy(update={"cells": cells}))
+    return table.model_copy(update={"rows": rows})
+
+
+def _metric_label(cell) -> str:
+    cond = cell.conditions
+    metric = getattr(cond, "metric", None) if cond else None
+    return metric or COLUMN_ZH.get(cell.column, cell.column)
+
+
+def _filled(row, column):
+    cell = row.cell(column)
+    return cell if cell is not None and cell.status == "filled" and cell.value else None
+
+
+def table_catalog_rows(table) -> list[dict[str, object]]:
+    """Table cells as ledger-anchorable catalog rows (rule-checked, not model-judged)."""
+    if table is None:
+        return []
+    from ..models.method_comparison import cell_claim_key
+
+    out = []
+    for row in table.rows:
+        for cell in row.cells:
+            if cell.status != "filled" or not cell.evidence_ids:
+                continue
+            out.append({
+                "claim_id": f"table:{cell_claim_key(row, cell)}",
+                "evidence_ids": list(cell.evidence_ids),
+                "label": "fact",
+                "relationship": "support",
+                "requires_user_review": False,
+                "topic": f"比较表·{row.name}·{cell.column}：{cell.value}",
+                "_table": (row.method_id, cell.column),
+            })
+    return out
+
+
+def _comparable(column: str, cells) -> bool:
+    """Same rule as the table's comparability notes (models.method_comparison.condition_key)."""
+    from ..models.method_comparison import condition_key
+
+    keys = [condition_key(column, c.conditions) if c.conditions is not None else None for c in cells]
+    return len(keys) >= 2 and None not in keys and len(set(keys)) == 1
+
+
+# ---------------------------------------------------------------- decision rules
+def decision_rules(table) -> list[dict[str, object]]:
+    """Code-owned decision guide: (scenario, choice, why, refs-by-cell)."""
+    if table is None or not table.rows:
+        return []
+    rules: list[dict[str, object]] = []
+    names = [r.name for r in table.rows]
+    for column in METRIC_COLUMNS:
+        filled = [(row, _filled(row, column)) for row in table.rows]
+        have = [(row, cell) for row, cell in filled if cell is not None]
+        missing = [row.name for row, cell in filled if cell is None]
+        if not have:
+            continue
+        label = COLUMN_ZH[column]
+        if len(have) == 1:
+            row, cell = have[0]
+            rules.append({
+                "scenario": f"最看重{label}",
+                "choice": "暂不下结论",
+                "why": f"目前只有 {row.name} 有 {_metric_label(cell)} 数据（{cell.value}），"
+                       f"{'、'.join(missing)} 没有同条件数据，无法判断谁更好，需要先补测",
+                "cells": [(row.method_id, column)],
+            })
+            continue
+        values = []
+        for row, cell in have:
+            nums = numbers_in(cell.value)
+            values.append((row, cell, float(nums[0]) if nums else None))
+        if _comparable(column, [cell for _row, cell in have]) and all(v is not None for _r, _c, v in values):
+            lower_better = column == "metric_memory"
+            best = sorted(values, key=lambda item: item[2], reverse=not lower_better)[0]
+            rules.append({
+                "scenario": f"最看重{label}",
+                "choice": best[0].name,
+                "why": "相同条件下 " + "，".join(f"{r.name} 为 {c.value}" for r, c, _v in values),
+                "cells": [(r.method_id, column) for r, _c, _v in values],
+            })
+        else:
+            rules.append({
+                "scenario": f"最看重{label}",
+                "choice": "需先统一测试条件",
+                "why": "各方法的测量条件不同（" + "；".join(f"{r.name}：{c.value}" for r, c, _v in values) + "），不能直接比大小",
+                "cells": [(r.method_id, column) for r, _c, _v in values],
+            })
+    for column in ("reproducibility", "maintenance_activity"):
+        have = [(row, _filled(row, column)) for row in table.rows]
+        have = [(row, cell) for row, cell in have if cell is not None]
+        if len(have) >= 2:
+            rules.append({
+                "scenario": f"更看重{COLUMN_ZH[column]}",
+                "choice": "参考静态评估",
+                "why": "；".join(f"{row.name}：{cell.value}" for row, cell in have) + "（MO 静态分析，未经实测）",
+                "cells": [(row.method_id, column) for row, _c in have],
+            })
+    for row in table.rows:
+        cell = _filled(row, "data_requirements")
+        if cell is not None:
+            rules.append({
+                "scenario": f"数据满足 {row.name} 的前提",
+                "choice": f"可以考虑 {row.name}",
+                "why": f"它的前提是：{cell.value}",
+                "cells": [(row.method_id, "data_requirements")],
+            })
+    del names
+    return rules[:6]
+
+
+# ---------------------------------------------------------------- conclusion status
+def conclusion_status(table, plan_facts: Sequence[Slot], gap_count: int, contradiction_count: int) -> tuple[str, list[str]]:
+    """supported / conditional / insufficient, computed from the evidence only."""
+    reasons: list[str] = []
+    comparable_metric = False
+    any_metric = False
+    if table is not None:
+        for column in METRIC_COLUMNS:
+            have = [r for r in table.rows if _filled(r, column)]
+            any_metric = any_metric or bool(have)
+            if len(have) >= 2 and _comparable(column, [_filled(r, column) for r in have]):
+                comparable_metric = True
+    if not plan_facts:
+        return "insufficient", ["没有可用的事实证据"]
+    if comparable_metric and not contradiction_count and gap_count == 0:
+        return "supported", ["关键指标在相同条件下可比"]
+    if not comparable_metric:
+        reasons.append("缺少同条件、可直接比较的实测指标")
+    if contradiction_count:
+        reasons.append("资料之间存在分歧")
+    if gap_count:
+        reasons.append("仍有证据缺口")
+    if not any_metric and len(plan_facts) < 3:
+        return "insufficient", reasons
+    return "conditional", reasons
+
+
+# ---------------------------------------------------------------- slot building
+def _row_category(row: Mapping[str, object], evidence: Mapping[str, Mapping[str, object]]) -> tuple[str, dict]:
+    topic = str(row.get("topic") or "")
+    if row.get("_table"):
+        return "table", {}
+    if row.get("relationship") == "gap":
+        return "gap", {}
+    if row.get("relationship") == "contradiction":
+        return "contradiction", {}
+    match = _DIM_TOPIC_RE.match(topic)
+    if match:
+        method, dim, rest = match.groups()
+        score = None
+        for eid in row.get("evidence_ids") or []:
+            quote = str((evidence.get(eid) or {}).get("quote_or_summary") or "")
+            sm = _SCORE_RE.match(quote)
+            if sm:
+                score = sm.group(2)
+        return "dimension", {"method": method, "dim": dim, "score": score, "rest": rest}
+    sm = _SCORE_RE.match(topic)
+    if sm:
+        dim, score, rest = sm.groups()
+        eid = next(iter(row.get("evidence_ids") or []), None)
+        method = _repo_name(str((evidence.get(eid) or {}).get("source_uri") or ""))
+        return "dimension", {"method": method, "dim": dim, "score": score, "rest": rest}
+    if topic.lower().startswith("license header:"):
+        return "license", {"license": topic.split(":", 1)[1].strip()}
+    eid = next(iter(row.get("evidence_ids") or []), None)
+    item = evidence.get(eid) or {}
+    if str(item.get("source_type")) in {"repo_file", "SourceType.REPO_FILE"} and ":" in topic:
+        return "file", {}
+    return "web", {}
+
+
+_PREFERRED = {
+    "table": ("method_comparison",),
+    "license": ("research_landscape", "problem_framing"),
+    "file": ("research_landscape", "problem_framing"),
+    "web": ("research_landscape", "method_comparison", "problem_framing"),
+    "contradiction": ("gaps_and_contradictions",),
+    "gap": ("gaps_and_contradictions", "limitations_and_references"),
+}
+_DIM_PREFERRED = {
+    "technical_route": ("method_comparison", "research_landscape"),
+    "risks": ("gaps_and_contradictions",),
+    "reproducibility": ("experiment_plan",),
+    "documentation": ("experiment_plan",),
+    "recommended_use_case": ("decision_path",),
+}
+_FACT_CHAPTERS = (
+    "problem_framing", "research_landscape", "method_comparison",
+    "gaps_and_contradictions", "experiment_plan", "decision_path",
+)
+
+
+def _fact_template(category: str, info: dict, row: Mapping[str, object], evidence, table) -> tuple[str, str]:
+    topic = str(row.get("topic") or "")
+    eid = next(iter(row.get("evidence_ids") or []), None)
+    item = evidence.get(eid) or {}
+    uri = str(item.get("source_uri") or "")
+    if category == "table":
+        method_id, column = row["_table"]
+        trow = next(r for r in table.rows if r.method_id == method_id)
+        cell = trow.cell(column)
+        bits = _cond_bits(cell.conditions)
+        where = f"（{'，'.join(bits)}）" if bits else ""
+        if column in METRIC_COLUMNS:
+            return _end(f"{trow.name} 的 {_metric_label(cell)} 为 {cell.value}{where}"), ""
+        return _end(f"{trow.name} 的{COLUMN_ZH.get(column, column)}：{cell.value}{where}"), ""
+    if category == "dimension":
+        dim = DIM_ZH.get(info["dim"], info["dim"])
+        detail = _clean(info.get("rest") or "", 300)
+        if info.get("score"):
+            return _end(
+                f"MO 根据代码和文档对 {info['method']} 的「{dim}」给出的推断评分是 {info['score']}（满分一分，属于推断，尚未实测）"
+            ), detail
+        return _end(f"MO 对 {info['method']} 的「{dim}」有一条推断性评估（尚未经过实测）"), detail
+    if category == "license":
+        return _end(f"{_repo_name(uri)} 采用 {info['license']}"), ""
+    if category == "file":
+        name, _, rest = topic.partition(":")
+        rest = rest.strip()
+        dep = re.match(r"^(\d+) dependencies$", rest)
+        if dep:
+            return _end(f"{_repo_name(uri)} 的 {name.strip()} 声明了 {dep.group(1)} 个运行时依赖"), ""
+        return _end(f"{_repo_name(uri)} 的 {name.strip()} 记载：“{_clean(rest, 80)}”"), ""
+    if category == "contradiction":
+        return _end(f"资料之间存在分歧：{_clean(topic, 100)}"), ""
+    quote = _clean(str(item.get("quote_or_summary") or topic), 100).rstrip("。.;；…, ")
+    if " " in quote and len(quote) >= 90:
+        quote = quote.rsplit(" ", 1)[0] + "…"
+    return _end(f"{_domain(uri)} 的资料原文：“{quote}”"), _clean(str(item.get("quote_or_summary") or ""), 300)
+
+
+def build_plan(
+    *,
+    outline,
+    catalogs: Mapping[str, Mapping[str, Mapping[str, object]]],
+    packets: Mapping[str, object],
+    table,
+) -> SlotPlan:
+    evidence: dict[str, dict] = {}
+    for packet in packets.values():
+        for item in getattr(packet, "evidence", []) or []:
+            evidence[item.evidence_id] = item.model_dump(mode="json")
+    catalogs = {key: dict(catalogs.get(key) or {}) for key in SECTION_ORDER}
+    # table cells are anchorable in the chapters that talk about them
+    t_rows = table_catalog_rows(table)
+    for key in ("conclusion", "method_comparison", "decision_path"):
+        start = len(catalogs[key]) + 1
+        for offset, row in enumerate(t_rows):
+            catalogs[key][f"E{start + offset}"] = row
+
+    def refs_for(section: str, claim_id: str) -> list[str]:
+        return [ref for ref, row in catalogs[section].items() if row.get("claim_id") == claim_id][:1]
+
+    # ---- ownership: one owner chapter per fact (by claim id)
+    candidates: dict[str, dict] = {}
+    for section in SECTION_ORDER:
+        for ref, row in catalogs[section].items():
+            cid = str(row.get("claim_id"))
+            entry = candidates.setdefault(cid, {"row": row, "sections": []})
+            entry["sections"].append(section)
+    owned: dict[str, list[tuple[str, dict, str, dict]]] = {key: [] for key in SECTION_ORDER}
+    for cid, entry in candidates.items():
+        row = entry["row"]
+        category, info = _row_category(row, evidence)
+        prefs = _DIM_PREFERRED.get(info.get("dim", ""), ()) if category == "dimension" else _PREFERRED.get(category, ())
+        available = [s for s in entry["sections"] if s in _FACT_CHAPTERS or (category == "gap")]
+        order = [s for s in prefs if s in available] + [s for s in _FACT_CHAPTERS if s in available]
+        if category == "table":
+            if row["_table"][1] not in (*METRIC_COLUMNS, "core_idea"):
+                continue  # visible in the table and the decision guide; no prose copy
+            order = ["method_comparison"]
+        for section in dict.fromkeys(order):
+            limit = MAX_FACT_SLOTS + (4 if section == "method_comparison" else 0)
+            if len(owned[section]) < limit:
+                owned[section].append((cid, row, category, info))
+                break
+
+    allowed_numbers: set[str] = set()
+    for row in t_rows:  # table cells are evidence-attributed (or server-computed) values
+        allowed_numbers.update(numbers_in(str(row.get("topic") or "")))
+    chapters: dict[str, ChapterPlan] = {}
+    plans = {str(getattr(p.section_key, "value", p.section_key)): p for p in outline.chapter_plans}
+    all_facts: list[Slot] = []
+    for section in SECTION_ORDER:
+        body: list[Slot] = []
+        lists: list[Slot] = []
+        for cid, row, category, info in owned[section]:
+            template, detail = _fact_template(category, info, row, evidence, table)
+            refs = refs_for(section, cid)
+            if not refs:
+                continue
+            nums = numbers_in(template)
+            allowed_numbers.update(nums)
+            entities = sorted(latin_terms(template))
+            slot = Slot(
+                slot_id=f"S{CHAPTER_NO[section]}-{_sid(cid)}",
+                section_key=section,
+                kind="gap" if category == "gap" else "fact",
+                template=template,
+                refs=refs,
+                numbers=nums,
+                entities=entities,
+                detail=detail,
+                owner_key=cid,
+                critical=section in {"conclusion", "decision_path"} or (category == "table" and row["_table"][1] in METRIC_COLUMNS),
+                field="limitations" if category == "gap" else "paragraph",
+            )
+            (lists if slot.field != "paragraph" else body).append(slot)
+        chapters[section] = ChapterPlan(section_key=section, title=TITLES_ZH[section], lead=[], body=body, lists=lists)
+        all_facts.extend(s for s in body if s.kind == "fact")
+
+    # ---- status (needs facts), then the chapters that summarize
+    gap_items = list(getattr(outline, "evidence_gap_summary", []) or [])
+    contradictions = sum(1 for ch in chapters.values() for s in ch.body if s.template.startswith("资料之间存在分歧"))
+    status, reasons = conclusion_status(table, all_facts, len(gap_items), contradictions)
+    rules = decision_rules(table)
+
+    def explain(section: str, text: str, field_name: str = "lead", tag: str = "e") -> Slot | None:
+        text = _end(_clean(text, 160))
+        # explain text may never introduce a number the evidence does not contain
+        if any(n not in allowed_numbers for n in numbers_in(text)):
+            return None
+        return Slot(slot_id=f"S{CHAPTER_NO[section]}-{tag}{_sid(text)}", section_key=section, kind="explain",
+                    template=text, entities=sorted(latin_terms(text)), field=field_name)
+
+    def add(section: str, slot: Slot | None, where: str = "lead") -> None:
+        if slot is None:
+            return
+        ch = chapters[section]
+        {"lead": ch.lead, "body": ch.body, "lists": ch.lists}[where].append(slot)
+
+    plan_of = lambda key: plans.get(key)  # noqa: E731
+    # problem framing: the question and what the reader will learn
+    question = getattr(outline, "central_question", "") or ""
+    add("problem_framing", explain("problem_framing", f"这份报告要回答的问题是：{question}"))
+    objectives = list(getattr(outline, "learning_objectives", []) or [])[:2]
+    if objectives:
+        add("problem_framing", explain("problem_framing", "读完后你应该能够：" + "；".join(re.sub(r"^能够", "", o.rstrip("。")) for o in objectives)), "body")
+    prereq = list(getattr(outline, "prerequisite_concepts", []) or [])[:3]
+    if prereq:
+        add("research_landscape", explain("research_landscape", "阅读本章前，最好先了解：" + "、".join(prereq)))
+    for index, item in enumerate(list(getattr(outline, "common_misconceptions", []) or [])[:2]):
+        add("problem_framing", explain("problem_framing", f"常见误区：{item.rstrip('。')}。这类说法超出了现有证据能支撑的范围", "misconception_corrections", f"m{index}"), "lists")
+    # landscape / comparison / gaps / experiment leads come from the outline chapter purpose
+    for section in ("research_landscape", "method_comparison", "gaps_and_contradictions", "experiment_plan", "decision_path"):
+        purpose = getattr(plan_of(section), "purpose", "") if plan_of(section) else ""
+        if purpose and not chapters[section].lead:
+            add(section, explain(section, f"本章{purpose.rstrip('。')}"))
+    # gaps chapter: outline-level evidence gaps (deterministic limitations, never 待核实)
+    for index, gap in enumerate(gap_items[:2]):
+        add("gaps_and_contradictions", explain("gaps_and_contradictions", gap, "limitations", f"g{index}"), "lists")
+    # experiment plan: one check per gap, as project implications
+    for index, gap in enumerate(gap_items[:2]):
+        add("experiment_plan", explain("experiment_plan", f"建议补做的验证：针对“{gap.rstrip('。')}”设计一次可复现的对照测试", "project_implications", f"x{index}"), "lists")
+    for index, q in enumerate(list(getattr(plan_of("experiment_plan"), "questions", []) or [])[:2] if plan_of("experiment_plan") else []):
+        add("experiment_plan", explain("experiment_plan", q, "follow_up_questions", f"q{index}"), "lists")
+    # decision path: code-owned rules, anchored on table cells
+    cell_ref = {row["_table"]: ref for ref, row in catalogs["decision_path"].items() if row.get("_table")}
+    published_rules: list[dict[str, object]] = []
+    for index, rule in enumerate(rules):
+        refs = [cell_ref[c] for c in rule["cells"] if c in cell_ref][:2]
+        text = _end(f"如果你{rule['scenario']}：{rule['choice']}，因为 {rule['why']}")
+        nums = numbers_in(text)
+        if any(n not in allowed_numbers for n in nums):
+            continue
+        published_rules.append(rule)
+        slot = Slot(slot_id=f"S7-r{index}{_sid(text)}", section_key="decision_path", kind="decision" if refs else "explain",
+                    template=text, refs=refs, numbers=nums, entities=sorted(latin_terms(text)), critical=True,
+                    owner_key=f"rule:{index}")
+        chapters["decision_path"].body.insert(index, slot)
+    # conclusion: status + the strongest findings (summary wording, references the owner chapter)
+    conclusion_lead = explain("conclusion", f"整体判断：{STATUS_ZH[status]}。原因是" + "，".join(reasons or ["关键证据齐全"]))
+    add("conclusion", conclusion_lead)
+    thesis_ref = None
+    metric_facts = [s for s in chapters["method_comparison"].body if s.numbers and s.critical]
+    c_refs = {row["_table"]: ref for ref, row in catalogs["conclusion"].items() if row.get("_table")}
+    if table is not None:
+        for column in METRIC_COLUMNS:
+            have = [r for r in table.rows if _filled(r, column)]
+            if not have:
+                continue
+            missing = [r.name for r in table.rows if not _filled(r, column)]
+            row = have[0]
+            cell = _filled(row, column)
+            ref = c_refs.get((row.method_id, column))
+            if ref is None:
+                continue
+            tail = f"，而 {'、'.join(missing)} 没有可比数据" if missing else ""
+            text = _end(f"能核对的实测数字目前很少：{row.name} 的 {_metric_label(cell)} 是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
+            chapters["conclusion"].body.append(Slot(
+                slot_id=f"S1-k{_sid(text)}", section_key="conclusion", kind="fact", template=text, refs=[ref],
+                numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:{column}",
+            ))
+            thesis_ref = ref
+            break
+    for index, rule in enumerate(rules[:2]):
+        ref = next((c_refs[c] for c in rule["cells"] if c in c_refs), None)
+        if ref is None:
+            continue
+        text = _end(f"选型上，如果你{rule['scenario']}，结论是：{rule['choice']}（详见第{CHAPTER_ZH['decision_path']}章）")
+        chapters["conclusion"].body.append(Slot(
+            slot_id=f"S1-d{index}{_sid(text)}", section_key="conclusion", kind="decision", template=text, refs=[ref],
+            numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:rule:{index}",
+        ))
+    if not any(slot.refs for slot in chapters["conclusion"].body):
+        # no table summary: the conclusion takes over (moves, not copies) the strongest fact
+        ranked = sorted(
+            ((sec, slot) for sec in _FACT_CHAPTERS for slot in chapters[sec].body if slot.kind == "fact" and slot.refs),
+            key=lambda item: ((2 if item[1].numbers else 0) + (1 if item[1].critical else 0)),
+            reverse=True,
+        )
+        if ranked:
+            sec, slot = ranked[0]
+            chapters[sec].body.remove(slot)
+            row = dict(catalogs[sec][slot.refs[0]])
+            ref = f"E{len(catalogs['conclusion']) + 1}"
+            catalogs["conclusion"][ref] = row
+            slot.section_key, slot.refs, slot.critical = "conclusion", [ref], True
+            slot.slot_id = f"S1-{slot.slot_id.split('-', 1)[1]}"
+            chapters["conclusion"].body.append(slot)
+    if status != "supported":
+        add("conclusion", explain("conclusion", "因此，下面的建议都是有条件的：换了数据规模、硬件或参数，结论可能改变", "body", "c"), "body")
+    del thesis_ref, metric_facts
+    # limitations chapter: fully deterministic
+    lim = chapters["limitations_and_references"]
+    lim.lead.append(Slot(slot_id="S8-lead", section_key="limitations_and_references", kind="explain",
+                         template="本章列出这份报告没能覆盖的地方，以及主要资料来源。", field="lead"))
+    for index, gap in enumerate(gap_items[2:4] or gap_items[:2]):
+        s = explain("limitations_and_references", gap, "limitations", f"l{index}")
+        if s:
+            lim.lists.append(s)
+    sources = []
+    for item in evidence.values():
+        uri = str(item.get("source_uri") or "")
+        name = _repo_name(uri) if "github.com" in uri else _domain(uri)
+        if name and name not in sources:
+            sources.append(name)
+    if sources:
+        lim.body.append(Slot(slot_id="S8-src", section_key="limitations_and_references", kind="explain",
+                             template=_end("主要资料来源包括：" + "、".join(sources[:8])), entities=sorted(latin_terms(" ".join(sources[:8])))))
+
+    # ---- takeaways and glossary (deterministic)
+    def weight(slot: Slot) -> int:
+        return (3 if slot.critical else 0) + (2 if slot.numbers else 0) + (1 if slot.kind == "decision" else 0)
+
+    for section, ch in chapters.items():
+        ranked = sorted((s for s in ch.body if s.kind in {"fact", "decision"}), key=weight, reverse=True)
+        ch.key_takeaway = ranked[0].template if ranked and weight(ranked[0]) >= 2 else None
+    if table is not None:
+        chapters["research_landscape"].glossary = [
+            {"term": row.name, "definition": _filled(row, "core_idea").value}
+            for row in table.rows if _filled(row, "core_idea")
+        ][:4]
+    # bound chapter size (model limits: <=4 paragraphs, <=16 annotated sentences)
+    for ch in chapters.values():
+        ch.body = ch.body[:10]
+        ch.lead = ch.lead[:2]
+    decisions = [{"scenario": r["scenario"], "choice": r["choice"], "why": r["why"]} for r in published_rules]
+    return SlotPlan(chapters=chapters, catalogs=catalogs, status=status, status_reasons=reasons,
+                    decisions=decisions, allowed_numbers=allowed_numbers)
+
+
+# ---------------------------------------------------------------- docs
+_LIST_FIELD = {
+    "limitations": NarrativeSentenceField.LIMITATION,
+    "misconception_corrections": NarrativeSentenceField.MISCONCEPTION_CORRECTION,
+    "project_implications": NarrativeSentenceField.PROJECT_IMPLICATION,
+    "follow_up_questions": NarrativeSentenceField.FOLLOW_UP_QUESTION,
+    "teaching_examples": NarrativeSentenceField.TEACHING_EXAMPLE,
+}
+
+
+def _pieces(text: str) -> list[str]:
+    from .reader_report_validation import split_narrative_sentences
+
+    return [p.strip() for p in split_narrative_sentences(text) if p.strip()] or [text]
+
+
+def _sentences(slot: Slot) -> list[Sentence]:
+    """A template may hold two sentences; each piece carries the slot's refs."""
+    return [Sentence(text=p, refs=list(slot.refs), teaching=not slot.refs) for p in _pieces(slot.template)]
+
+
+def _paragraphs_grouped(groups: list[list[Sentence]]) -> list[list[Sentence]]:
+    """Up to four paragraphs; a slot's sentences are never split across paragraphs."""
+    if not groups:
+        return []
+    size = max(2, -(-len(groups) // 4))
+    return [[x for g in groups[i:i + size] for x in g] for i in range(0, len(groups), size)][:4]
+
+
+def _paragraphs(sentences: list[Sentence]) -> list[list[Sentence]]:
+    if not sentences:
+        return []
+    size = max(2, -(-len(sentences) // 4))
+    return [sentences[i:i + size] for i in range(0, len(sentences), size)][:4]
+
+
+def _doc(ch: ChapterPlan, lead: list[Sentence], paragraphs: list[list[Sentence]]) -> SectionDoc:
+    blocks = [Block(NarrativeSentenceField.TITLE, None, [Sentence(ch.title)])]
+    if lead:
+        blocks.append(Block(NarrativeSentenceField.LEAD, None, lead))
+    for index, sentences in enumerate(paragraphs, start=1):
+        if sentences:
+            blocks.append(Block(NarrativeSentenceField.PARAGRAPH, f"p{index}", sentences))
+    counters: dict[str, int] = {}
+    for slot in ch.lists:
+        fld = _LIST_FIELD.get(slot.field)
+        if fld is None:
+            continue
+        index = counters.get(slot.field, 0)
+        if index >= 2:
+            continue
+        counters[slot.field] = index + 1
+        blocks.append(Block(fld, str(index), [Sentence(p) for p in _pieces(slot.template)]))
+    if not any(b.field is NarrativeSentenceField.PARAGRAPH for b in blocks):
+        blocks.append(Block(NarrativeSentenceField.PARAGRAPH, "p1", [Sentence("现有资料没有为本章提供可引用的事实，相关内容见缺口说明。", teaching=True)]))
+    return SectionDoc(section_key=ch.section_key, blocks=blocks, glossary=list(ch.glossary), key_takeaway=ch.key_takeaway)
+
+
+def template_docs(plan: SlotPlan) -> tuple[dict[str, SectionDoc], list[SentenceTrace]]:
+    docs: dict[str, SectionDoc] = {}
+    traces: list[SentenceTrace] = []
+    for key, ch in plan.chapters.items():
+        lead = [x for s in ch.lead for x in _sentences(s)]
+        body = [_sentences(s) for s in ch.body]
+        docs[key] = _doc(ch, lead, _paragraphs_grouped(body))
+        traces.extend(SentenceTrace(key, s.template, [s.slot_id], "template") for s in ch.slots)
+    return docs, traces
+
+
+# ---------------------------------------------------------------- verbalization
+def verbalize_payload(plan: SlotPlan, section: str, outline, *, regenerate: dict | None = None) -> dict[str, object]:
+    ch = plan.chapters[section]
+    chapter_plan = next((p for p in outline.chapter_plans if str(getattr(p.section_key, "value", p.section_key)) == section), None)
+    payload: dict[str, object] = {
+        "section_key": section,
+        "title": ch.title,
+        "conclusion_status": STATUS_ZH[plan.status],
+        "chapter_purpose": getattr(chapter_plan, "purpose", "") if chapter_plan else "",
+        "core_terms": list(getattr(outline, "core_terms", []) or [])[:6],
+        "lead_slots": [s.public() for s in ch.lead],
+        "body_slots": [s.public() for s in ch.body],
+    }
+    if regenerate:
+        payload["regenerate"] = regenerate
+    return payload
+
+
+def _allowed_terms(plan: SlotPlan, ch: ChapterPlan, outline) -> set[str]:
+    terms: set[str] = set()
+    for slot in ch.slots:
+        terms |= latin_terms(slot.template) | latin_terms(slot.detail)
+    for term in list(getattr(outline, "core_terms", []) or []):
+        terms |= latin_terms(term)
+    for other in plan.chapters.values():  # method names are always allowed
+        for slot in other.body:
+            terms |= set(slot.entities)
+    terms |= {"mo", "ann", "anns", "knn", "qps", "recall", "python", "c", "api"}
+    return terms
+
+
+def check_sentence(text: str, slots: Sequence[Slot], *, kind: str, allowed_terms: set[str], status: str) -> str:
+    """'' when the sentence may be published; otherwise the reason it is replaced."""
+    if not text or len(text) > MAX_SENTENCE_CHARS:
+        return "length"
+    allowed_numbers = {n for s in slots for n in s.numbers}
+    if kind != "fact":
+        allowed_numbers = set()
+    extra = [n for n in numbers_in(text) if n not in allowed_numbers]
+    if extra:
+        return "number:" + ",".join(extra[:3])
+    unknown = sorted(t for t in latin_terms(text) if t not in allowed_terms)
+    if unknown:
+        return "entity:" + ",".join(unknown[:3])
+    if status != "supported" and OVERCLAIM_RE.search(text):
+        return "overclaim"
+    if kind == "fact":
+        need = {n for s in slots for n in s.numbers}
+        have = set(numbers_in(text))
+        if not need <= have:
+            return "missing_number"
+    return ""
+
+
+def apply_verbalization(
+    plan: SlotPlan, section: str, response, outline, *, seen_free_text: list[str] | None = None,
+) -> tuple[SectionDoc, list[SentenceTrace]]:
+    """Merge one model answer; every rejected sentence falls back to its slot templates.
+
+    ``seen_free_text`` carries explanation sentences already published in earlier
+    chapters: a near-duplicate explanation (boilerplate) is rejected here.
+    """
+    seen = seen_free_text if seen_free_text is not None else []
+    ch = plan.chapters[section]
+    by_id = {s.slot_id: s for s in ch.verbalizable}
+    terms = _allowed_terms(plan, ch, outline)
+    covered: set[str] = set()
+    traces: list[SentenceTrace] = []
+
+    def convert(items) -> list[Sentence]:
+        out: list[Sentence] = []
+        for item in items or []:
+            ids = [i for i in dict.fromkeys(item.slot_ids or []) if i in by_id]
+            slots = [by_id[i] for i in ids]
+            fact_slots = [s for s in slots if s.refs]
+            kind = "fact" if fact_slots else "explain"
+            if fact_slots and all(s.slot_id in covered for s in fact_slots):
+                continue  # a fact is stated once
+            text = " ".join(str(item.text or "").split())
+            reason = check_sentence(text, fact_slots or slots, kind=kind, allowed_terms=terms, status=plan.status)
+            if not reason and kind != "fact" and any(
+                near_duplicate(text, other) or _dedupe_norm(text) == _dedupe_norm(other) for other in seen
+            ):
+                reason = "repeat"
+            if reason and not slots:
+                traces.append(SentenceTrace(section, text, ids, "dropped", reason))
+            if reason:
+                for slot in slots:
+                    if slot.slot_id not in covered:
+                        covered.add(slot.slot_id)
+                        out.extend(_sentences(slot))
+                        traces.append(SentenceTrace(section, slot.template, [slot.slot_id], "template", reason))
+                continue
+            covered.update(s.slot_id for s in slots)
+            refs = list(dict.fromkeys(r for s in fact_slots for r in s.refs))[:2]
+            for piece in _pieces(_end(text)):
+                out.append(Sentence(text=piece, refs=refs, teaching=not refs))
+                traces.append(SentenceTrace(section, piece, ids, "llm"))
+                if not refs:
+                    seen.append(piece)
+        return out
+
+    lead = convert(getattr(response, "lead", None) or [])
+    paragraphs = [convert(p.sentences) for p in (getattr(response, "paragraphs", None) or [])[:4]]
+    paragraphs = [p for p in paragraphs if p]
+    missing = [s for s in ch.verbalizable if s.refs and s.slot_id not in covered]
+    if missing:
+        tail = [x for s in missing for x in _sentences(s)]
+        traces.extend(SentenceTrace(section, s.template, [s.slot_id], "template", "uncovered") for s in missing)
+        if paragraphs and len(paragraphs) >= 4:
+            paragraphs[-1].extend(tail)
+        else:
+            paragraphs.append(tail)
+    if not lead:
+        lead = [x for s in ch.lead for x in _sentences(s)]
+        traces.extend(SentenceTrace(section, s.template, [s.slot_id], "template", "no_lead") for s in ch.lead)
+    for slot in ch.lists:
+        traces.append(SentenceTrace(section, slot.template, [slot.slot_id], "template", "list"))
+    return _doc(ch, lead, paragraphs), traces
+
+
+def replace_with_templates(doc: SectionDoc, plan: SlotPlan, text: str, slot_ids: Sequence[str], placed: set[str]) -> bool:
+    """Swap one published model sentence for its slot templates (after a failed stance check)."""
+    ch = plan.chapters.get(doc.section_key)
+    if ch is None:
+        return False
+    slots = [s for s in ch.slots if s.slot_id in set(slot_ids) and s.refs and s.slot_id not in placed]
+    placed.update(s.slot_id for s in slots)
+    target = " ".join(text.split())
+    for block in doc.blocks:
+        for index, sentence in enumerate(block.sentences):
+            if " ".join(sentence.text.split()) == target:
+                block.sentences[index:index + 1] = [x for s in slots for x in _sentences(s)]
+                doc.blocks = [b for b in doc.blocks if b.sentences]
+                return True
+    return False
+
+
+# ---------------------------------------------------------------- report-level checks
+def cross_chapter_repeats(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str, str]]:
+    """Pairs of near-duplicate sentences in different chapters (should be empty)."""
+    seen: list[tuple[str, str]] = []
+    repeats = []
+    for key in SECTION_ORDER:
+        doc = docs.get(key)
+        if doc is None:
+            continue
+        for block in doc.blocks:
+            if block.field is NarrativeSentenceField.TITLE:
+                continue
+            for s in block.sentences:
+                for other_key, other in seen:
+                    if other_key != key and near_duplicate(s.text, other):
+                        repeats.append((other_key, key, s.text))
+                seen.append((key, s.text))
+    return repeats
+
+
+def dedupe_free_text(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:
+    """Backstop for explanation sentences only. Fact sentences cannot repeat by
+    construction (one owner chapter per fact), and short templated facts about
+    different objects ("A 采用 X" / "B 采用 X") must never be merged."""
+    kept: list[str] = []
+    removed: list[tuple[str, str]] = []
+    for key in SECTION_ORDER:
+        doc = docs.get(key)
+        if doc is None:
+            continue
+        for block in list(doc.blocks):
+            if block.field is NarrativeSentenceField.TITLE:
+                continue
+            for sentence in list(block.sentences):
+                if sentence.refs:
+                    continue
+                if any(near_duplicate(sentence.text, seen) for seen in kept) and len(block.sentences) > 1:
+                    block.sentences.remove(sentence)
+                    removed.append((key, sentence.text))
+                    continue
+                kept.append(sentence.text)
+    return removed
+
+
+def quick_read(plan: SlotPlan, docs: Mapping[str, SectionDoc]) -> dict[str, object]:
+    del docs
+    tldr = " ".join(s.template for s in plan.chapters["conclusion"].lead)
+    takeaways: list[str] = []
+    for key in SECTION_ORDER:
+        ch = plan.chapters.get(key)
+        if ch and ch.key_takeaway and not any(near_duplicate(ch.key_takeaway, t) for t in takeaways):
+            takeaways.append(ch.key_takeaway)
+    glossary = [g for ch in plan.chapters.values() for g in ch.glossary][:8]
+    return {
+        "tldr": tldr,
+        "key_takeaways": takeaways[:5],
+        "decision_guide": [dict(d) for d in plan.decisions][:4],
+        "glossary": glossary,
+    }

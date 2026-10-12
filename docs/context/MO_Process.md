@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-12 混合“槽位”报告 P0–P3（分支 refactor/p1-write-first，未合并，默认流程不变）
+
+- 背景：负责人担心 write_first 让模型掌控太多（套话、复述、编造）。按 `docs/maintenance/2026-10-12-hybrid-slot-report-design.md` 实施：服务器决定每章讲哪些事实（槽位，每条事实只归一个章节），模型只负责把槽位写成通顺的话。
+- 开关：`REPORT_FLOW=slot`（默认仍为 write_first，legacy 保留）；`REPORT_SLOT_VERBALIZE=template` 为零调用纯模板；`REPORT_SLOT_MAX_CALLS=14`；外部基准补数 `REPORT_SLOT_BENCHMARK_BACKFILL` 默认关闭、短超时、失败静默跳过。
+- P0：t11 真实数据（数据库副本）离线生成纯模板报告，0 次模型调用，`reader_ready_with_gaps`；样例 `/workspace/hybrid-p0-report.md`、截图 `/workspace/shots/v3_p0.png`（本地产物，不入库）。表格无“未说明”、无（待核实）、结论状态全文一致（有条件成立）。
+- P1–P3：每章 1 次 JSON 措辞调用 + 1 次批量立场核对；逐句代码校验（数字/英文名称/绝对化用词/覆盖/重复讲解），不合格只替换该句为模板句；代码生成选型规则、结论状态、速读；单章重新生成走新流程（只重写该章）；进度步骤名补齐；`provenance.slot_trace` 记录每句来源。
+- 测试：`test_slot_report.py`（12 例）、`test_slot_pipeline.py`（5 例，假网关离线全流程）。未调用任何真实模型。
+- 待办：P4 一次付费真实验证（需负责人批准），通过后再决定是否切默认。
+
 ## 2026-10-12 报告生成改为“先写后引”（write_first，分支 refactor/p1-write-first）
 
 - 背景：t8～t11 真实运行反复在“写时逐句绑定 → 格式不合格 → 整节重写 + 整节复审”的循环里花钱（t11 约 78 次逐节重写中 75 次是格式失败）。负责人批准方案 B。

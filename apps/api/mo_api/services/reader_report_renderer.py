@@ -325,6 +325,13 @@ def _quick_read_lines(quick_read, *, language: str, safe) -> list[str]:
     if glossary:
         lines += ["", f"**{'术语表' if zh else 'Glossary'}**", ""]
         lines += [f"- **{safe(g.get('term', ''))}**：{safe(g.get('definition', ''))}" for g in glossary]
+    external = [g for g in quick_read.get("external_benchmarks") or [] if isinstance(g, Mapping)]
+    if external:  # slot flow, optional backfill: never part of the evidence ledger
+        lines += ["", f"**{'外部基准参考（自动抓取，未经 MO 核验）' if zh else 'External benchmarks (auto-fetched, not verified by MO)'}**", ""]
+        lines += [
+            f"- {safe(g.get('setting', ''))}：Recall {safe(g.get('recall', ''))}，QPS {safe(g.get('qps', ''))}（{safe(g.get('source_url', ''))}）"
+            for g in external
+        ]
     return lines if len(lines) > 2 else []
 
 
