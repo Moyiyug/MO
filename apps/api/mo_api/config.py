@@ -169,6 +169,7 @@ class Settings(BaseSettings):
     # falls back to json_object when the beta endpoint rejects the request.
     model_strict_tools: bool = True
     report_slot_max_calls: int = Field(default=14, ge=0, le=40)  # slot 流程每份报告付费调用硬上限
+    report_final_polish: bool = True  # 终稿润色：一次调用，服务端核对数字/名词，不过关保留原句
     report_slot_verbalize: Literal["llm", "template"] = "llm"  # template = 纯模板，零模型调用（P0）
     report_slot_benchmark_backfill: bool = False  # 外部基准站补数（国内可能无法访问）：默认关闭
     report_slot_benchmark_timeout_s: float = Field(default=3.0, gt=0, le=15)

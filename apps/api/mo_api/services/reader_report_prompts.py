@@ -30,6 +30,7 @@ PROMPT_NAMES = (
     "sentence_correction",
     "claim_stance",
     "method_comparison_table",
+    "final_polish",
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
@@ -589,6 +590,11 @@ def build_editor_messages(
 
 def build_sentence_correction_messages(payload: dict[str, Any]) -> PromptRequest:
     return _request("sentence_correction", "report.section_repair", payload)
+
+
+def build_final_polish_messages(payload: dict[str, Any]) -> PromptRequest:
+    """One bounded copy-edit batch over the finished report; facts are server-checked."""
+    return _request("final_polish", "report.section", payload)
 
 
 def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:

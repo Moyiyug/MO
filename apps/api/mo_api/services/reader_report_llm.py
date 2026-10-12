@@ -2181,6 +2181,21 @@ class ReaderReportCriticalClaimRewriter(_ReaderReportStageClient):
         )
 
 
+class ReaderReportFinalPolisher(_ReaderReportStageClient):
+    """Final polish: one copy-edit call; the server keeps only fact-preserving rewrites."""
+
+    async def polish(self, payload: dict[str, Any]):
+        from .final_polish import FinalPolishResponse
+        from .reader_report_prompts import build_final_polish_messages
+
+        request = self._build_request(
+            lambda: build_final_polish_messages(payload), prompt_name="final_polish",
+        )
+        return await self._complete_structured(
+            request, FinalPolishResponse, stage_name="final_polish",
+        )
+
+
 class ReaderReportComparisonTableWriter(_ReaderReportStageClient):
     """P1-22 table fill. The pipeline calls this only when the setting is on."""
 

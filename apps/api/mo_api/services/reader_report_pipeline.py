@@ -56,6 +56,7 @@ from .reader_report_evidence import SectionEvidencePacketBuilder
 from .reader_report_llm import (
     ReaderReportClaimStanceJudge,
     ReaderReportCriticalClaimRewriter,
+    ReaderReportFinalPolisher,
     ReaderReportComparisonTableWriter,
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
@@ -154,6 +155,7 @@ _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "claim_stance_check": ("claim_stance", "report.claim_stance"),
+    "final_polish": ("final_polish", "report.section"),
     "claim_stance_recheck": ("claim_stance", "report.claim_stance"),
     "critical_claim_rewrite": ("critical_claim_rewrite", "report.section_repair"),
     "method_comparison_table_fill": ("method_comparison_table", "report.comparison_table"),
@@ -568,6 +570,7 @@ class DefaultReaderReportStages:
         self._grounding = ReaderReportGroundingReviewer(gateway=gateway)
         self._claim_stance = ReaderReportClaimStanceJudge(gateway=gateway)
         self._critical_rewrite = ReaderReportCriticalClaimRewriter(gateway=gateway)
+        self._final_polish = ReaderReportFinalPolisher(gateway=gateway)
         self._comparison_table = ReaderReportComparisonTableWriter(gateway=gateway)
         self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
         self._editor = ReaderReportGlobalEditor(gateway=gateway)
@@ -686,6 +689,9 @@ class DefaultReaderReportStages:
 
     async def judge_claim_stance(self, payload):
         return await self._claim_stance.judge(payload)
+
+    async def polish_report(self, payload):
+        return await self._final_polish.polish(payload)
 
     async def translate_table_cells(self, payload):
         return await self._comparison_table.translate(payload)
@@ -3516,6 +3522,9 @@ class ReaderReadyReportPipeline:
         collapsed = self._collapse_after_stance(docs, traces, drafts, materialize_all)
         if collapsed:
             drafts = materialize_all()
+        if settings.report_final_polish and settings.report_slot_verbalize == "llm":
+            if await self._slot_final_polish(docs, traces, drafts, materialize_all):
+                drafts = materialize_all()
         self._rule_links(drafts, traces, evidence_text)
         claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
         table2, demoted = demote_table(self._comparison_table, claims, verdicts)
@@ -3564,6 +3573,7 @@ class ReaderReadyReportPipeline:
             "stance_swapped": swapped,
             "deduped": len(deduped),
             "boilerplate_collapsed": len(collapsed),
+            "final_polish": getattr(self, "_polish_stats", None),
             "sentences": [
                 {"section": t.section_key, "slots": t.slot_ids, "source": t.source, "reason": t.reason}
                 for t in traces
@@ -3666,6 +3676,60 @@ class ReaderReadyReportPipeline:
                         link, stance="supports", confidence=1.0, judge="rule:table-numbers"
                     )
         self._claim_stance_links = judged
+
+    async def _slot_final_polish(self, docs, traces, drafts, materialize_all):
+        """Bounded copy-edit pass (STORM polish / OpenScholar feedback, server fact-checked)."""
+        from . import final_polish as fp
+        from .reader_report_prompts import build_final_polish_messages, sent_prompt_text
+
+        targets = fp.polish_targets(docs, list(CANONICAL_SECTION_KEYS), {}, set())
+        if not targets:
+            return []
+        payload = fp.polish_payload(targets, {}, "zh")
+        try:
+            response = await self._stage(
+                stage_name="final_polish",
+                section_key=None,
+                inputs=sent_prompt_text(build_final_polish_messages(payload)),
+                call=lambda: self.stages.polish_report(payload),
+                load=fp.FinalPolishResponse.model_validate,
+            )
+        except Exception:  # noqa: BLE001 - polish is optional; the unpolished report stands
+            logger.warning("REPORT_FINAL_POLISH_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
+            return []
+        before_docs = drafts
+        changed, rejected = fp.apply_polish(targets, response)
+        self._polish_stats = {"candidates": len(targets), "accepted": len(changed), "rejected": rejected}
+        logger.info(
+            "REPORT_FINAL_POLISH task=%s candidates=%d accepted=%d rejected=%d",
+            self.context.task.task_id, len(targets), len(changed), rejected,
+        )
+        if not changed:
+            return []
+        norm = lambda text: " ".join(str(text).split())  # noqa: E731
+        lookup = {(key, norm(old)): new for key, old, new in changed}
+        for trace in traces:
+            new = lookup.get((trace.section_key, norm(trace.text)))
+            if new is not None:
+                trace.text = new
+        self._remap_stance_after_edits(before_docs, changed, materialize_all)
+        return changed
+
+    def _remap_stance_after_edits(self, drafts, edits, materialize_all):
+        from .evidence_ledger import extract_claims
+
+        before, _ = extract_claims(drafts)
+        norm = lambda text: " ".join(str(text).split())  # noqa: E731
+        remap = {(key, norm(old)): new for key, old, new in edits}
+        old_text = {}
+        for claim in before:
+            text = claim.text
+            for (key, old), new in remap.items():
+                if key == claim.section_key and old and old in norm(text):
+                    text = norm(text).replace(old, norm(new))
+                    break
+            old_text[claim.claim_key] = (claim.section_key, text)
+        self._rekey_stance_links(old_text, materialize_all(), extract_claims)
 
     def _collapse_after_stance(self, docs, traces, drafts, materialize_all):
         from . import slot_report as sr

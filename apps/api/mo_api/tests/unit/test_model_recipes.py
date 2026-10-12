@@ -136,7 +136,7 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("agent.select_skill", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("agent.turn_fast", ModelRole.FAST, ThinkingLevel.OFF, False, 2048, None, True),
     ("agent.turn_thinking", ModelRole.THINKING, ThinkingLevel.HIGH, False, 65536, 120.0, True),
-    ("artifact.enhance", ModelRole.FAST, ThinkingLevel.OFF, True, 8192, None, False),
+    ("artifact.enhance", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, None, False),
     ("report.execution_summary", ModelRole.FAST, ThinkingLevel.OFF, False, 1024, None, False),
     ("report.section_polish", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
     ("report.final_polish", ModelRole.THINKING, ThinkingLevel.HIGH, False, 65536, 120.0, False),
