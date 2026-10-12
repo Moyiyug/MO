@@ -55,3 +55,12 @@ def test_unsupported_critical_table_claims_are_demoted_not_loosened():
     assert cell.status == "not_reported" and cell.value == "" and cell.evidence_ids == []
     assert out.scenarios == []
     assert table_claims(out)[0] == []  # nothing critical left unsupported
+
+
+def test_source_attributed_critical_sentences_are_targets_too():
+    from mo_api.services.critical_claim_rewrite import rewrite_targets
+    from types import SimpleNamespace as N
+
+    claims = [N(claim_key="a", criticality="critical", kind="source_attributed_claim", text="x"),
+              N(claim_key="b", criticality="critical", kind="table_cell", text="y")]
+    assert [c.claim_key for c in rewrite_targets(claims, {"a": "insufficient", "b": "insufficient"})] == ["a"]

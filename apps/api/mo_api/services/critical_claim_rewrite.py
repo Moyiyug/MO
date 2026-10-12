@@ -37,7 +37,7 @@ def rewrite_targets(claims: Sequence, verdicts: Mapping[str, str]) -> list:
     return [
         claim for claim in claims
         if claim.criticality == "critical"
-        and claim.kind == "claim"
+        and not str(claim.kind).startswith("table_")  # source_attributed_claim etc. are narrative too
         and verdicts.get(claim.claim_key) in {"insufficient", "contradicted"}
     ][:MAX_ITEMS]
 
