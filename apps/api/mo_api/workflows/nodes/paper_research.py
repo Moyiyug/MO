@@ -300,6 +300,41 @@ async def paper_research(state: MOState) -> MOState:
                 )
             )
 
+    from ...adapters.paper_research.gpt_researcher_adapter import GPTResearcherAdapter
+
+    if allow_web and goal and len(repo_urls) >= 2 and isinstance(ctx.web_adapter, GPTResearcherAdapter):
+        # only with the real web adapter (tests inject fakes and must stay offline)
+        from ...adapters.paper_research.benchmark_search import benchmark_sources, method_names_from_repos
+
+        try:
+            bench = await benchmark_sources(method_names_from_repos(repo_urls))
+        except Exception:  # noqa: BLE001 - best effort
+            bench = []
+        for src in bench:
+            item = EvidenceItem(
+                id=uuid.uuid4().hex,
+                task_id=task_id,
+                source_type=SourceType.WEB,
+                source_uri=src.url,
+                locator="benchmark_search",
+                quote_or_summary=src.summary[:2000],
+                strength=EvidenceStrength.MEDIUM,
+                material_type=MaterialType.BACKGROUND_REFERENCE,
+                created_at=datetime.now(timezone.utc),
+            )
+            eid = ctx.evidence_service.add(item)
+            evidence_ids.append(eid)
+            materials.append(
+                PaperMaterial(
+                    source_uri=src.url,
+                    material_type=MaterialType.BACKGROUND_REFERENCE,
+                    evidence_id=eid,
+                    relationship_clear=False,
+                    summary=src.summary[:300],
+                )
+            )
+            web_sources.append({"url": src.url, "summary": src.summary})
+
     if allow_web and goal:
         try:
             web_result = await ctx.web_adapter.research(goal)
