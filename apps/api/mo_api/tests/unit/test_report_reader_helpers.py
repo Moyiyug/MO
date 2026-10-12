@@ -52,4 +52,4 @@ def test_citation_footnotes_number_sources_report_wide() -> None:
     assert "A 很快[^1]，B 慢[^2]。" in out
     assert "同一来源[^2]。" in out  # local E01 in section 2 is global source 2
     assert "查看 2 条依据" not in out
-    assert "[^1]: quote a — <https://a.example>" in out and "[^2]: 证据 ev-b" in out
+    assert "[^1]: 英文原文摘录：quote a — <https://a.example>" in out and "[^2]: 证据 ev-b" in out
