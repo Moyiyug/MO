@@ -264,3 +264,33 @@ def test_trim_inner_restatement():
     doc = N(blocks=[N(field=NarrativeSentenceField.PARAGRAPH, sentences=[s])])
     assert sr.trim_inner_restatements({"research_landscape": doc})
     assert s.text == a
+
+
+def test_drop_empty_source_mentions_removes_stub_sentences() -> None:
+    from types import SimpleNamespace
+
+    from mo_api.services import slot_report as sr
+
+    s1 = SimpleNamespace(text="zilliz.com 的一份英文资料也讨论了这一主题，原文见依据链接。medium.com 的一份英文资料同样讨论了这一主题。这两处线索指向的是同一类讨论，但都只是外部资料。")
+    s2 = SimpleNamespace(text="hnswlib 的召回率为 0.991。")
+    block = SimpleNamespace(field=None, sentences=[s1, s2])
+    doc = SimpleNamespace(blocks=[block])
+    dropped = sr.drop_empty_source_mentions({"research_landscape": doc})
+    assert len(dropped) == 3
+    assert [s.text for s in block.sentences] == ["hnswlib 的召回率为 0.991。"]
+
+
+def test_normalize_table_carries_unit_for_bare_number() -> None:
+    from mo_api.models.method_comparison import ComparisonCell, MeasurementConditions
+    from mo_api.services import slot_report as sr
+
+    cell = ComparisonCell(column="metric_speed", value="881.752", status="filled", source="model", evidence_ids=["e"],
+                          conditions=MeasurementConditions(metric="QPS", unit="QPS", dataset="未在证据中说明", hardware="未在证据中说明"))
+    table = SimpleTable = None
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(cells=[cell], model_copy=lambda update: SimpleNamespace(cells=update["cells"]))
+    table = SimpleNamespace(rows=[row], model_copy=lambda update: SimpleNamespace(rows=update["rows"]))
+    out = sr.normalize_table(table).rows[0].cells[0]
+    assert out.value == "881.752 QPS"
+    assert out.conditions.dataset is None and out.conditions.hardware is None

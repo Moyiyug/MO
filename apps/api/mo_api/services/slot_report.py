@@ -75,6 +75,14 @@ COLUMN_ZH = {
 }
 METRIC_COLUMNS = ("metric_accuracy", "metric_speed", "metric_memory")
 UNKNOWN_CONDITION = {"未说明", "未知", "不详", "unknown", "n/a", "na", "none", "-", ""}
+
+
+def _unknown(value: object) -> bool:
+    text = str(value).strip().lower()
+    return text in UNKNOWN_CONDITION or bool(re.fullmatch(r"(证据|原文|来源)?(中)?(未|没有)(在)?(证据|原文|来源)?(中)?(说明|给出|提及|报告)", text))
+
+
+_BARE_NUMBER_RE = re.compile(r"\s*[-+]?\d+(?:\.\d+)?\s*")
 MAX_FACT_SLOTS = 6
 MAX_SENTENCE_CHARS = 220
 NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
@@ -253,11 +261,19 @@ def normalize_table(table):
                 update = {
                     name: None
                     for name in ("metric", "unit", "dataset", "hardware", "setting")
-                    if getattr(cond, name) is not None and str(getattr(cond, name)).strip().lower() in UNKNOWN_CONDITION
+                    if getattr(cond, name) is not None and _unknown(getattr(cond, name))
                 }
                 if update:
-                    cell = cell.model_copy(update={"conditions": cond.model_copy(update=update)})
-            if cell.value and cell.value.strip().lower() in UNKNOWN_CONDITION:
+                    cond = cond.model_copy(update=update)
+                    cell = cell.model_copy(update={"conditions": cond})
+                if cell.value and _BARE_NUMBER_RE.fullmatch(cell.value):
+                    # a bare number means nothing to a reader: carry the unit/metric from the source
+                    unit = (cond.unit or cond.metric or "").strip()
+                    if unit and not _unknown(unit):
+                        cell = cell.model_copy(update={"value": f"{cell.value.strip()} {unit}"})
+                    elif cell.column == "metric_speed":
+                        cell = cell.model_copy(update={"status": "not_reported", "value": "", "evidence_ids": [], "conditions": None})
+            if cell.value and _unknown(cell.value):
                 cell = cell.model_copy(update={"status": "not_reported", "value": "", "evidence_ids": [], "conditions": None})
             cells.append(cell)
         rows.append(row.model_copy(update={"cells": cells}))
@@ -1124,6 +1140,37 @@ def cross_chapter_repeats(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str
                         repeats.append((other_key, key, s.text))
                 seen.append((key, s.text))
     return repeats
+
+
+_EMPTY_SOURCE_RE = re.compile(
+    r"(资料|文章|来源|文档|页面|博客|帖子)[^。！？]{0,8}(也|同样|还)?(讨论|提到|涉及|谈到)了?(这一|该|相关|同一|此)(主题|话题|问题|方向)"
+)
+_SOURCE_META_RE = re.compile(r"^[^0-9。！？]{0,12}(这两处|这些|上述|这几处|两份|几份)(线索|资料|来源)[^0-9]*$")
+
+
+def drop_empty_source_mentions(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str]]:
+    """Code-level backstop: never publish 'X 的一份英文资料也讨论了这一主题' (says nothing)."""
+    dropped: list[tuple[str, str]] = []
+    for key in SECTION_ORDER:
+        doc = docs.get(key)
+        if doc is None:
+            continue
+        for block in doc.blocks:
+            if block.field is NarrativeSentenceField.TITLE:
+                continue
+            keep = []
+            for sentence in block.sentences:
+                parts = [p for p in re.split(r"(?<=[。！？])", sentence.text) if p.strip()]
+                good = [p for p in parts if not _EMPTY_SOURCE_RE.search(p)]
+                if len(good) < len(parts):
+                    good = [p for p in good if not _SOURCE_META_RE.match(p.strip())]
+                    dropped.extend((key, p) for p in parts if p not in good)
+                    sentence.text = "".join(good).strip()
+                if sentence.text:
+                    keep.append(sentence)
+            block.sentences[:] = keep
+        doc.blocks = [b for b in doc.blocks if b.sentences or b.field is NarrativeSentenceField.TITLE]
+    return dropped
 
 
 def _restates(prev: str, cur: str) -> bool:

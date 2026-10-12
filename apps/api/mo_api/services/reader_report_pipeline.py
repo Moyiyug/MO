@@ -3575,6 +3575,8 @@ class ReaderReadyReportPipeline:
             redup = sr.dedupe_free_text(docs) + sr.trim_inner_restatements(docs)
             if redup:
                 drafts = materialize_all()
+        if sr.drop_empty_source_mentions(docs):
+            drafts = materialize_all()
         self._rule_links(drafts, traces, evidence_text)
         claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
         table2, demoted = demote_table(self._comparison_table, claims, verdicts)

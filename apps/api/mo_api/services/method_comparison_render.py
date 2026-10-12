@@ -40,6 +40,15 @@ def render_comparison_markdown(
     if not table.rows:
         return "> 方法比较表：暂无可比较的方法（证据不足）。"
     cols = list(table.columns)
+    # a metric column nobody reported only adds noise: hide it and say so in one line
+    empty_metrics = [
+        c for c in cols
+        if c in METRIC_COLUMNS and not any((cell := r.cell(c)) is not None and cell.status == "filled" for r in table.rows)
+    ]
+    if len(empty_metrics) < len(cols):
+        cols = [c for c in cols if c not in empty_metrics]
+    else:
+        empty_metrics = []
     lines = [
         "| 方法 | " + " | ".join(COLUMN_TITLES_ZH[c] for c in cols) + " |",
         "|" + "---|" * (len(cols) + 1),
@@ -64,6 +73,12 @@ def render_comparison_markdown(
             cells.append(f"{text}{refs}" if text else refs)
         lines.append(f"| {_cell_text(safe(row.name))} | " + " | ".join(cells) + " |")
     out = ["\n".join(lines)]
+    if empty_metrics:
+        out.append(
+            "> 现有资料没有给出可核对的"
+            + "、".join(COLUMN_TITLES_ZH[c] for c in empty_metrics)
+            + "数字，表中暂不列出这些列；需要时可按验证计划自行补测。"
+        )
     notes = [n for n in table.comparability if not n.comparable]
     if notes:
         out.append(
