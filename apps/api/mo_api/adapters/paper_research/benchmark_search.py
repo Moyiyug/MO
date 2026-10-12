@@ -20,7 +20,7 @@ from .base import WebSource
 
 logger = logging.getLogger(__name__)
 _TAVILY_URL = "https://api.tavily.com/search"
-_MAX_EXCERPT = 1800
+_MAX_EXCERPT = 1950
 
 
 def method_names_from_repos(repo_urls: Sequence[str]) -> list[str]:
@@ -54,7 +54,7 @@ def method_number_excerpt(text: str, names: Sequence[str]) -> str:
         if len(part) < 12 or not re.search(r"\d", part) or not any(n in low for n in lowered):
             continue
         if used + len(part) + 1 > _MAX_EXCERPT:
-            break
+            continue
         keep.append(part)
         used += len(part) + 1
     return "\n".join(keep)

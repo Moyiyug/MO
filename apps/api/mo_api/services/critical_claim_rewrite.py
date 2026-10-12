@@ -155,3 +155,43 @@ def _replace_sentence(draft, old: str, new: str):
         return type(draft).model_validate(data)
     except Exception:  # noqa: BLE001
         return None
+
+
+def demote_table(table, claims: Sequence, verdicts: Mapping[str, str]):
+    """Unsupported critical table claims: the metric becomes '未报告', the scenario is dropped.
+
+    Removing an unsupported number is legitimate under D5/M6 (a not_reported cell is not a gap).
+    Returns (table, changes).
+    """
+    from ..models.method_comparison import cell_claim_key
+    from .method_comparison_ledger import table_claims
+
+    if table is None:
+        return table, 0
+    bad = {
+        c.claim_key for c in claims
+        if c.criticality == "critical" and c.kind in {"table_cell", "table_scenario"}
+        and verdicts.get(c.claim_key) in {"insufficient", "contradicted"}
+    }
+    if not bad:
+        return table, 0
+    changes = 0
+    rows = []
+    for row in table.rows:
+        row = row.model_copy(deep=True)
+        cells = []
+        for cell in row.cells:
+            if cell.source == "model" and cell_claim_key(row, cell) in bad:
+                cell = cell.model_copy(update={"status": "not_reported", "value": "", "evidence_ids": [], "conditions": None})
+                changes += 1
+            cells.append(cell)
+        row.cells = cells
+        rows.append(row)
+    scenario_claims = [c for c in table_claims(table)[0] if c.kind == "table_scenario"]
+    keep = []
+    for scenario, claim in zip(table.scenarios, scenario_claims):
+        if claim.claim_key in bad:
+            changes += 1
+        else:
+            keep.append(scenario)
+    return table.model_copy(update={"rows": rows, "scenarios": keep}), changes

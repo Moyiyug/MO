@@ -1845,9 +1845,18 @@ class ReaderReadyReportPipeline:
         )
         from .reader_report_prompts import build_critical_claim_rewrite_messages, sent_prompt_text
 
+        from .critical_claim_rewrite import demote_table
+        from ..models.method_comparison import comparability
+
+        demoted: list[str] = []
+        table, changes = demote_table(getattr(self, "_comparison_table", None), claims, verdicts)
+        if changes:
+            self._comparison_table = table.model_copy(update={"comparability": comparability(table)})
+            demoted = [f"table:{changes}"]
+            logger.warning("CRITICAL_TABLE_DEMOTED task=%s changes=%d", self.context.task.task_id, changes)
         targets = rewrite_targets(claims, verdicts)
         if not targets or not callable(getattr(self.stages, "rewrite_critical_claims", None)):
-            return drafts, []
+            return drafts, demoted
         evidence_text = {
             item.evidence_id: item.quote_or_summary
             for key in CANONICAL_SECTION_KEYS
@@ -1867,11 +1876,11 @@ class ReaderReadyReportPipeline:
             if not _ledger_may_adjudicate(exc):
                 raise
             logger.warning("CRITICAL_CLAIM_REWRITE_SKIPPED task=%s", self.context.task.task_id)
-            return drafts, []
+            return drafts, demoted
         updated, rewritten = apply_rewrites(drafts, targets, response, evidence)
         if rewritten:
             await self._recheck_stance(updated, packets, reviews, set(rewritten))
-        return updated, rewritten
+        return updated, [*rewritten, *demoted]
 
     async def _recheck_stance(self, drafts, packets, reviews, texts):
         """Judge only the rewritten sentences; earlier judgments are kept."""
