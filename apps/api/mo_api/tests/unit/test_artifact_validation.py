@@ -414,7 +414,27 @@ def test_reproduction_fact_requires_run_log():
         ReportClaim(id="c1", claim="Method A is reproducible", label=ClaimLabel.FACT, evidence_ids=["e1"])
     ]
     evidence = [item for item in _context().evidence_items if item.source_type is not SourceType.RUN_LOG]
-    assert "REPRODUCTION_RUN_LOG_REQUIRED" in _codes(artifacts, evidence)
+    issues = ClaimEvidenceValidator().validate(
+        task_id="t1", artifacts=artifacts, evidence_items=evidence
+    )
+    codes = {issue.code: issue for issue in issues}
+    # MO 自己声称“已复现”但没有运行日志：仍然拦截（不伪造日志）
+    assert codes["REPRODUCTION_RUN_LOG_REQUIRED"].blocking is True
+
+
+def test_third_party_reported_reproduction_is_a_citation_not_a_gate():
+    artifacts = _artifacts()
+    paper = EvidenceItem(
+        id="p1", task_id="t1", source_type=SourceType.PAPER, source_uri="arxiv",
+        quote_or_summary="Figure 7: Reproduced Recall-QPS tradeoff",
+        strength=EvidenceStrength.STRONG, created_at=NOW,
+    )
+    artifacts[ArtifactType.EVIDENCE_MAP].claims = [
+        ReportClaim(id="source-p1", claim="Figure 7: Reproduced Recall-QPS", label=ClaimLabel.FACT, evidence_ids=["p1"])
+    ]
+    codes = _codes(artifacts, [*_context().evidence_items, paper])
+    assert "REPRODUCTION_RUN_LOG_REQUIRED" not in codes
+    assert "REPRODUCTION_NOT_RUN" not in codes
 
 
 def test_reproduction_fact_must_link_the_run_log_evidence():

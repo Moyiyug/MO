@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-10-12 混合“槽位”报告 P0–P3（分支 refactor/p1-write-first，未合并，默认流程不变）
+
+- 背景：负责人担心 write_first 让模型掌控太多（套话、复述、编造）。按 `docs/maintenance/2026-10-12-hybrid-slot-report-design.md` 实施：服务器决定每章讲哪些事实（槽位，每条事实只归一个章节），模型只负责把槽位写成通顺的话。
+- 开关：`REPORT_FLOW=slot`（默认仍为 write_first，legacy 保留）；`REPORT_SLOT_VERBALIZE=template` 为零调用纯模板；`REPORT_SLOT_MAX_CALLS=14`；外部基准补数 `REPORT_SLOT_BENCHMARK_BACKFILL` 默认关闭、短超时、失败静默跳过。
+- P0：t11 真实数据（数据库副本）离线生成纯模板报告，0 次模型调用，`reader_ready_with_gaps`；样例 `/workspace/hybrid-p0-report.md`、截图 `/workspace/shots/v3_p0.png`（本地产物，不入库）。表格无“未说明”、无（待核实）、结论状态全文一致（有条件成立）。
+- P1–P3：每章 1 次 JSON 措辞调用 + 1 次批量立场核对；逐句代码校验（数字/英文名称/绝对化用词/覆盖/重复讲解），不合格只替换该句为模板句；代码生成选型规则、结论状态、速读；单章重新生成走新流程（只重写该章）；进度步骤名补齐；`provenance.slot_trace` 记录每句来源。
+- 测试：`test_slot_report.py`（12 例）、`test_slot_pipeline.py`（5 例，假网关离线全流程）。未调用任何真实模型。
+- P4（2026-10-12）：3 次真实运行（t11 复用），每次 8 次调用，合计约 0.20 元；最佳为 r2（模板兜底约 13%）。r3 出现整章 JSON 外壳不合规，暂不切默认；详见 hybrid-slot 设计文档 P4 节。
+- P5（2026-10-12）：严格工具调用 + json_repair + 逐槽回炉；复验 r4 约 0.10 元、0 整章兜底，`REPORT_FLOW` 默认改为 slot。
+
+## 2026-10-12 报告生成改为“先写后引”（write_first，分支 refactor/p1-write-first）
+
+- 背景：t8～t11 真实运行反复在“写时逐句绑定 → 格式不合格 → 整节重写 + 整节复审”的循环里花钱（t11 约 78 次逐节重写中 75 次是格式失败）。负责人批准方案 B。
+- 做了什么：新默认 `REPORT_FLOW=write_first`。每章 1 次写作（自由中文 + `[E#]`/`[T]` 标记，格式宽容）→ 服务器拆句/编号/落账本 → 跨章去重 → 1 次批量立场核对 → 逐句删除或标“（待核实）”→ 支持率决定 reader_ready / with_gaps / blocked → 报告开头“速读”（一句话结论、关键要点、怎么选、术语表）。移除整节重写、grounding/教学复审、全局编辑与精确修复循环；单句不再拦整份报告。
+- 成本控制：`REPORT_WRITE_FIRST_MAX_CALLS=16` 硬上限（建行前检查）；所有付费阶段按输入指纹缓存，重试只补没完成的阶段；token 用量写日志 `REPORT_CALL_USAGE` 与快照 `provenance.usage_summary`（含人民币估算）；跑分定向检索 `REPORT_BENCHMARK_SEARCH_MAX_QUERIES=2`。
+- 预计每份报告报告阶段约 11～14 次调用、约 0.2～0.4 元（高峰价）。
+- 回退：`REPORT_FLOW=legacy` 恢复旧流程；单章重新生成暂仍走 legacy。无数据库迁移。
+- 测试：`test_write_first.py`（8 例）、`test_write_first_pipeline.py`（假网关离线全流程 3 例：调用上限、重试只补缺、硬上限）；修正 3 条假定单次 bindings 写作的旧用例（它们在 392fec2 上就已让 CI 变红）。未跑真实模型。
+- 设计与映射：`docs/maintenance/2026-10-12-write-first-citation-redesign.md`。
+
 ## 2026-10-11 演示阻塞项修复与第二次真实运行（未合并 PR #6）
 
 - 提交：`06be63c` 每章证据包最多 4 条有证据的论断（外部来源、新来源优先；大纲走证据缺口路径的章节不加）；`fd4bc00` 网页证据保存抓取正文摘录（含数字段落优先，≤1500 字），不再只有 URL；`96b3341` 方法对比章额外引入点名被比较方法、含数字的外部证据（每个方法至少 2 条）；导出 markdown 加证据缺口提示与分节标记；Agent 增加 `research_read.search_repositories`（GitHub 搜索）并禁止输出工具未返回的仓库地址；`39d14e3` enforce 下 v2 句子修复跳过账本裁决的问题码；`04bb1e1` 章节提示要求翻译英文证据，不得照抄英文片段。CI（hygiene/backend-fast/backend-full/frontend）在 04bb1e1 全绿；本地全量离线 2269 passed、2 skipped；前端四项全绿。
@@ -1156,3 +1176,9 @@ apps/web/src/
 - 已停止 API；不再发起 DeepSeek/Qwen/Tavily 调用。最后代码提交 73e0b75（未经真实验证）。
 - 今天 t11（hnswlib vs Annoy，prose_then_ids 默认）共 157 个阶段记录，经 4 次 approve_retry；其中 grounding 复审/再生成循环（grounding_review 14、post_edit 28、两类 regeneration 共 77）占大头。t11 最后仍被 1 条关键 conclusion 句阻断（单句段落无法删除，73e0b75 已修，未验证）。
 - 烧钱主因：每次 approve_retry 会重跑 grounding 复审与逐节再生成循环（缓存未命中）；grounding 每次带全文证据包，输入很大；thinking 配方上限 65536。
+
+## 2026-10-12 slot 流程付费复验（fdfc0e1）与 CI 取消说明
+- CI run 38229614831：backend-fast 在 30 分钟超时被取消，但测试一直匀速推进，没有卡住的测试；同一提交上的 backend-full（覆盖 fast 的全部测试）2348 通过，用时 10 分 14 秒，最慢的测试 30 秒（SSE 连接）。判断是 runner 变慢，不是代码挂起，未改代码，用本次文档提交重新触发 CI。
+- 复验 r4（hnswlib vs annoy，复用大纲和证据）：调用 10 次（上限 14），prompt 31186 / completion 4693 tokens，估算 ¥0.10。其中 strict 输出 7 章各 1 次，单槽修补 2 次（research_landscape、experiment_plan），批量立场核对 1 次。
+- 没有整章退回模板；LLM 句 48，模板句 16（25%，超过 15% 目标）；立场调整 3 句，去重 1 句；结论状态“有条件成立”，速读里没有重复数字。
+- 产物：/workspace/demo-report.md，/workspace/shots/v5_{1_quickread,2_table,3_chapter,4_problems}.png。REPORT_FLOW=slot 保持默认。

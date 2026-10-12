@@ -215,3 +215,15 @@ def test_critical_rewrite_prompt_has_natural_hedge_examples():
 
     text = (Path(__file__).parents[2] / "prompts/reader_report/critical_claim_rewrite.v1.md").read_text(encoding="utf-8")
     assert "现有公开资料未给出" in text and "never talk about the report" in text
+
+
+def test_relative_speed_from_algorithm_name_is_filled_for_hnswlib():
+    text = "on Fashion-MNIST, HNSW is 2.9× faster than Annoy under Recall at T=0.95."
+    fill = _fill(cells=[{"row_index": 0, "column": "metric_speed", "value": "2.9×（相对 annoy）",
+                         "status": "filled", "evidence_refs": ["E1"],
+                         "conditions": {"metric": "speedup", "unit": "×", "dataset": "Fashion-MNIST",
+                                        "measured_by": "third_party", "setting": "T=0.95, same recall"}}])
+    t, _issues = materialize_table(ANN, fill, ref_to_id={"E1": "paper"},
+                                   numeric={("2.9", "×"): {"paper"}}, evidence_text={"paper": text})
+    cell = t.rows[0].cell("metric_speed")
+    assert cell.status == "filled" and "2.9" in cell.value

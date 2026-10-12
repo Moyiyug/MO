@@ -177,6 +177,8 @@ export interface ReportSectionV3 {
   evidence_ids: string[]
   warnings: string[]
   comparison_table?: MethodComparisonTable | null
+  /** 章节内引用编号（E01…）→ 证据 id；旧快照没有该字段。 */
+  cited_evidence?: { ref: string; evidence_id: string }[]
 }
 
 export type PublicationLevel = 'reader_ready' | 'reader_ready_with_gaps' | 'blocked' | 'legacy'
@@ -206,6 +208,7 @@ export interface ReportSnapshotProvenance {
   source_fingerprint: string
   generation_reason: string
   model_profile_id: string | null
+  slot_trace?: { llm_sentences?: number; template_sentences?: number } | null
 }
 
 export interface ReportSnapshot {

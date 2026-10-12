@@ -308,6 +308,23 @@ export function useRegenerateReportSection() {
   })
 }
 
+export function recheckReportQuality(
+  taskId: string,
+): Promise<{ task_id: string; status: string; publication_level: string; blocking_issue_codes: string[] }> {
+  return api(`/api/tasks/${encodeURIComponent(taskId)}/report/recheck-quality`, { method: 'POST' })
+}
+
+export function useRecheckReportQuality() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (taskId: string) => recheckReportQuality(taskId),
+    onSuccess: (_data, taskId) => {
+      void queryClient.invalidateQueries({ queryKey: reportV3Keys.all(taskId) })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.detail(taskId), exact: true })
+    },
+  })
+}
+
 export function useConfirmReportSnapshot() {
   const queryClient = useQueryClient()
   return useMutation({

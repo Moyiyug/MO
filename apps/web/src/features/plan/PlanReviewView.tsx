@@ -158,7 +158,11 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       })
       toast.success('澄清已提交')
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '提交澄清失败')
+      // 答案保存在草稿里不会丢；409 多半是计划还在后台生成。
+      const message = error instanceof Error ? error.message : '提交澄清失败'
+      toast.error(/planning|409/i.test(message) ? '计划仍在生成，答案已保留，请稍候再提交' : message)
+      void planQuery.refetch()
+      void taskQuery.refetch()
     }
   }
 

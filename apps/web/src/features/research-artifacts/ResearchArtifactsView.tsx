@@ -140,8 +140,8 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <MetricChip label="证据引用" value={artifact.evidence_ids.length} tone="blue" />
-                    <MetricChip label="论断" value={artifact.claims.length} tone="slate" />
+                    <MetricChip label="本产物证据引用" value={artifact.evidence_ids.length} tone="blue" />
+                    <MetricChip label="本产物论断" value={artifact.claims.length} tone="slate" />
                     <MetricChip label="缺失证据" value={summary?.evidence_coverage.missing_count ?? 0} tone={(summary?.evidence_coverage.missing_count ?? 0) > 0 ? 'red' : 'green'} />
                     <MetricChip label="阻断项" value={summary?.blocker_count ?? 0} tone={(summary?.blocker_count ?? 0) > 0 ? 'amber' : 'green'} />
                   </div>

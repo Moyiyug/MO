@@ -107,7 +107,16 @@ def _method_aliases(row) -> set[str]:
         tail = name.rstrip("/").split("/")[-1]
         if len(tail) >= 3:
             out.add(tail)
-    return {alias for alias in out if len(alias) >= 3}
+        # a reference library is cited by its algorithm name: hnswlib -> HNSW
+        if tail.endswith("lib") and len(tail) - 3 >= 3:
+            out.add("=" + tail[:-3])  # "=": whole word only (HNSW yes, LuceneHnsw no)
+    return {alias for alias in out if len(alias.lstrip("=")) >= 3}
+
+
+def _alias_in(alias: str, window: str) -> bool:
+    if alias.startswith("="):
+        return re.search(rf"(?<![a-z0-9]){re.escape(alias[1:])}(?![a-z0-9])", window) is not None
+    return alias in window
 
 
 def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str]) -> bool:
@@ -116,6 +125,10 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
     Guards against misattribution, e.g. a LuceneHnsw benchmark number filed under hnswlib.
     """
     aliases = _method_aliases(row)
+    if not any(mark in value for mark in ("×", "倍")):
+        # algorithm-name aliases (HNSW for hnswlib) only for relative "X× faster than Y" results;
+        # an absolute number next to "HNSW" may belong to another implementation (LuceneHnsw)
+        aliases = {alias for alias in aliases if not alias.startswith("=")}
     mentions = _value_numbers(value)
     if not mentions or not aliases:
         return False
@@ -126,7 +139,7 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
             start = text.find(number)
             while start != -1 and not found:
                 window = text[max(0, start - _ATTRIBUTION_WINDOW): start + len(number) + _ATTRIBUTION_WINDOW]
-                found = any(alias in window for alias in aliases)
+                found = any(_alias_in(alias, window) for alias in aliases)
                 start = text.find(number, start + 1)
             if found:
                 break
@@ -222,9 +235,14 @@ def materialize_table(
             ):
                 # the number exists in the evidence but belongs to another method: not reported here
                 status, issues = "not_reported", [*issues, "METHOD_TABLE_NUMBER_MISATTRIBUTED"]
+        value = item.value
+        if status == "filled" and evidence_text is not None:
+            value, dropped = strip_unsupported_baseline(value, [evidence_text.get(e, "") for e in evidence])
+            if dropped:
+                issues.append("METHOD_TABLE_BASELINE_UNSUPPORTED")
         cell = ComparisonCell(
             column=item.column,  # type: ignore[arg-type]
-            value=item.value if status == "filled" else "",
+            value=value if status == "filled" else "",
             status=status,  # type: ignore[arg-type]
             source="model",
             evidence_ids=evidence if status == "filled" else [],
@@ -273,6 +291,31 @@ def materialize_table(
     return table, list(dict.fromkeys(issues))
 
 
+_BASELINE = re.compile(r"[（(]\s*(?:相对|相比|对比|relative to|vs\.?)\s*([A-Za-z][\w.\-+]*)\s*[）)]", re.I)
+
+
+def _baseline_named(name: str, texts: Sequence[str]) -> bool:
+    low = " ".join(texts).lower()
+    keys = {name.lower()}
+    if name.lower().endswith("lib"):
+        keys.add(name.lower()[:-3])
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])", low) for k in keys if k)
+
+
+def strip_unsupported_baseline(value: str, texts: Sequence[str]) -> tuple[str, bool]:
+    """Drop a "（相对 X）" comparison clause when X never appears in the cited evidence (invented baseline)."""
+    dropped = False
+
+    def repl(m: re.Match) -> str:
+        nonlocal dropped
+        if _baseline_named(m.group(1), texts):
+            return m.group(0)
+        dropped = True
+        return "（基线未说明）"
+
+    return _BASELINE.sub(repl, value), dropped
+
+
 def table_support_relationships(table: MethodComparisonTable) -> tuple[list[dict], list[dict]]:
     """(method_comparison relationships, decision_path relationships) as SectionEvidenceRelationship kwargs."""
     names = {r.method_id: r.name for r in table.rows}
@@ -315,3 +358,60 @@ def table_fill_payload(prefill: MethodComparisonTable, packet) -> dict:
             for r in packet.contradiction_relationships
         ],
     }
+
+
+# ---------------------------------------------------------------- deterministic relative speed (2026-10-12)
+_TEX_DUP = re.compile(r"(\d+(?:\.\d+)?)×\1\\times")
+_EQ_DUP = re.compile(r"\b([A-Za-z]=\d+(?:\.\d+)?)\1")
+_REL_SPEED = re.compile(
+    r"(?:(?:on|for)\s+(?P<ds>[A-Za-z][\w\-]*),\s*)?(?P<a>[A-Za-z][\w\-]*)\s+is\s+(?P<x>\d+(?:\.\d+)?)\s*(?:×|x\b|times)"
+    r"\s+faster\s+than\s+(?P<b>[A-Za-z][\w\-]*)(?P<tail>[^.;]{0,60})",
+    re.I,
+)
+
+
+def _clean_tex(text: str) -> str:
+    return _EQ_DUP.sub(r"\1", _TEX_DUP.sub(r"\1×", text or ""))
+
+
+def _row_for(name: str, rows) -> object | None:
+    token = name.lower()
+    hits = [row for row in rows if token in _method_aliases(row) or f"={token}" in _method_aliases(row)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def relative_speed_cells(table: MethodComparisonTable, evidence: Sequence[tuple[str, str]]) -> tuple[MethodComparisonTable, int]:
+    """Fill an empty speed cell from an explicit "A is N× faster than B" sentence naming both rows.
+
+    Correct by construction: the number, both method names and the dataset come from one
+    evidence sentence; nothing is filled when a name is ambiguous or the cell already has a value."""
+    rows = [row.model_copy(deep=True) for row in table.rows]
+    filled = 0
+    for evidence_id, raw in evidence:
+        for m in _REL_SPEED.finditer(_clean_tex(raw)):
+            a, b = _row_for(m.group("a"), rows), _row_for(m.group("b"), rows)
+            if a is None or b is None or a is b:
+                continue
+            current = next((c for c in a.cells if c.column == "metric_speed"), None)
+            if current is not None and current.status == "filled":
+                continue
+            tail = m.group("tail")
+            metric = "Recall" if re.search(r"\bunder\s+Recall\b", tail, re.I) else None
+            setting = re.search(r"\b[A-Za-z]=\d+(?:\.\d+)?", raw)
+            cell = ComparisonCell(
+                column="metric_speed", value=f"{m.group('x')}×（相对 {b.name}）", status="filled", source="model",
+                evidence_ids=[evidence_id],
+                conditions=MeasurementConditions(
+                    metric="查询速度" + (f"（同等 {metric}）" if metric else ""), dataset=m.group("ds"),
+                    measured_by="third_party",
+                    setting=_clean_tex(setting.group(0)) if setting and metric else None,
+                ),
+            )
+            a.cells = [c for c in a.cells if c.column != "metric_speed"] + [cell]
+            a.cells.sort(key=lambda c: table.columns.index(c.column) if c.column in table.columns else 99)
+            filled += 1
+    if not filled:
+        return table, 0
+    out = table.model_copy(update={"rows": rows})
+    out.comparability = comparability(out)
+    return out, filled

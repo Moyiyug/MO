@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from .enums import ClaimLabel, SourceType
@@ -116,6 +116,31 @@ class ReaderReportOutlineRepair(BaseModel):
         default_factory=list,
         max_length=len(CANONICAL_SECTION_KEYS),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unknown_chapters(cls, data: object) -> object:
+        """A repair entry naming no canonical chapter is unusable, not fatal: drop it
+        (normalizing case/whitespace/ordinal prefixes first) and keep the first per key."""
+        if not isinstance(data, dict) or not isinstance(data.get("chapter_repairs"), list):
+            return data
+        keys = list(CANONICAL_SECTION_KEYS)
+        kept: list[dict] = []
+        seen: set[str] = set()
+        for item in data["chapter_repairs"]:
+            if not isinstance(item, dict):
+                continue
+            raw = str(item.get("section_key") or "").strip().lower().replace("-", "_").replace(" ", "_")
+            raw = raw.lstrip("0123456789._")
+            key = raw if raw in keys else None
+            if key is None and str(item.get("section_key") or "").strip().isdigit():
+                n = int(str(item["section_key"]).strip())
+                key = keys[n - 1] if 1 <= n <= len(keys) else None
+            if key is None or key in seen:
+                continue
+            seen.add(key)
+            kept.append({**item, "section_key": key})
+        return {**data, "chapter_repairs": kept}
 
     @model_validator(mode="after")
     def _unique_chapter_repairs(self) -> "ReaderReportOutlineRepair":
@@ -336,6 +361,60 @@ class NarrativeSectionProse(BaseModel):
     project_implications: list[str] = Field(default_factory=list, max_length=2)
     limitations: list[str] = Field(default_factory=list, max_length=2)
     follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
+
+
+class GlossaryEntry(BaseModel):
+    term: str = Field(min_length=1, max_length=60)
+    definition: str = Field(min_length=1, max_length=200)
+
+
+class NarrativeSectionCited(NarrativeSectionProse):
+    """Write-first output: free prose carrying inline [E#] / [T] markers (2026-10-12)."""
+
+    key_takeaway: str | None = Field(default=None, max_length=200)
+    glossary: list[GlossaryEntry] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _forgiving_shape(cls, data):
+        """Trim over-long lists/strings instead of failing the call (format errors cost money)."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for name, limit in (("title", 160), ("lead", 500), ("key_takeaway", 200)):
+            if isinstance(data.get(name), str):
+                data[name] = data[name][:limit]
+        paragraphs = data.get("paragraphs")
+        if isinstance(paragraphs, list):
+            fixed = []
+            for index, item in enumerate(paragraphs[:4], start=1):
+                if isinstance(item, str):
+                    item = {"anchor": f"p{index}", "text": item}
+                if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                    fixed.append({"anchor": str(item.get("anchor") or f"p{index}")[:80], "text": item["text"][:800]})
+            anchors = [p["anchor"] for p in fixed]
+            if len(set(anchors)) != len(anchors):
+                fixed = [{**p, "anchor": f"p{i}"} for i, p in enumerate(fixed, start=1)]
+            data["paragraphs"] = fixed
+        for name in ("teaching_examples", "misconception_corrections", "project_implications",
+                     "limitations", "follow_up_questions"):
+            value = data.get(name)
+            if isinstance(value, str):
+                value = [value]
+            if isinstance(value, list):
+                data[name] = [str(v)[:800] for v in value if isinstance(v, str) and v.strip()][:2]
+            elif value is None:
+                data[name] = []
+        glossary = data.get("glossary")
+        if isinstance(glossary, list):
+            data["glossary"] = [
+                {"term": str(g.get("term"))[:60], "definition": str(g.get("definition"))[:200]}
+                for g in glossary
+                if isinstance(g, dict) and g.get("term") and g.get("definition")
+            ][:4]
+        elif glossary is not None:
+            data["glossary"] = []
+        return data
 
 
 class NarrativeSectionGeneration(BaseModel):
@@ -612,3 +691,124 @@ class ClaimStanceResponse(BaseModel):
         instance = handler(data)
         instance._rejected = rejected
         return instance
+
+
+_SENTENCE_END = ("。", "！", "？", ".", "!", "?", "」", "”", "）", ")")
+
+
+class SlotSentence(BaseModel):
+    """Slot flow (2026-10-12): one model sentence and the server slots it verbalizes."""
+
+    text: str = ""
+    slot_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("slot_ids", mode="before")
+    @classmethod
+    def _ids(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value] if value else []
+        return value
+
+
+def _salvage_sentences(items) -> list[dict]:
+    """Keep every well-formed sentence, drop the broken ones (never fail the chapter)."""
+    kept: list[dict] = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        try:
+            kept.append(SlotSentence.model_validate({"text": text, "slot_ids": item.get("slot_ids")}).model_dump())
+        except ValidationError:
+            continue
+    return kept
+
+
+class SlotParagraph(BaseModel):
+    sentences: list[SlotSentence] = Field(default_factory=list, max_length=8)
+
+
+class SlotRepairChapter(BaseModel):
+    section_key: str = ""
+    sentences: list[SlotSentence] = Field(default_factory=list)
+
+
+class SlotRepairBatch(BaseModel):
+    """Answer of the batched slot repair: new sentences per chapter (forgiving)."""
+
+    chapters: list[SlotRepairChapter] = Field(default_factory=list)
+
+    def for_section(self, key: str):
+        sentences = [s for ch in self.chapters if ch.section_key == key for s in ch.sentences][:8]
+        if not sentences:
+            return None
+        return SlotVerbalization.model_validate(
+            {"paragraphs": [{"sentences": [s.model_dump() for s in sentences]}]})
+
+
+class SlotVerbalization(BaseModel):
+    """JSON answer of the ``section_verbalize`` stage. Forgiving: trims instead of failing."""
+
+    lead: list[SlotSentence] = Field(default_factory=list, max_length=3)
+    paragraphs: list[SlotParagraph] = Field(default_factory=list, max_length=4)
+    _truncated: bool = PrivateAttr(default=False)  # provider stopped at the token limit
+    _dropped: int = PrivateAttr(default=0)  # malformed items removed during salvage
+
+    def drop_tail(self) -> None:
+        """A truncated answer: drop the last sentence only when it was cut mid-way.
+
+        A sentence that ends in terminal punctuation is complete and is kept.
+        """
+        last: list[SlotSentence] | None = None
+        for paragraph in reversed(self.paragraphs):
+            if paragraph.sentences:
+                last = paragraph.sentences
+                break
+        else:
+            if self.lead:
+                last = self.lead
+        if last and not last[-1].text.rstrip().endswith(_SENTENCE_END):
+            last.pop()
+        self.paragraphs = [p for p in self.paragraphs if p.sentences]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _forgiving(cls, data):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if "lead" not in data and "paragraphs" not in data and len(data) == 1:
+            inner = next(iter(data.values()))  # {"chapter": {...}} style wrapper
+            if isinstance(inner, dict):
+                data = dict(inner)
+        if isinstance(data.get("lead"), dict):
+            data["lead"] = [data["lead"]]
+        if isinstance(data.get("lead"), str):
+            data["lead"] = [data["lead"]]
+        if isinstance(data.get("lead"), list):
+            data["lead"] = _salvage_sentences(data["lead"])[:3]
+        elif "lead" in data:
+            data["lead"] = []
+        if isinstance(data.get("paragraphs"), dict):
+            data["paragraphs"] = [data["paragraphs"]]
+        if not isinstance(data.get("paragraphs"), list):
+            data["paragraphs"] = []
+        if isinstance(data.get("paragraphs"), list):
+            paragraphs = []
+            for item in data["paragraphs"][:4]:
+                # models sometimes drop the {"sentences": ...} wrapper; accept the obvious shapes
+                if isinstance(item, (str, list)) or (isinstance(item, dict) and "sentences" not in item):
+                    item = {"sentences": item if isinstance(item, list) else [item]}
+                if not (isinstance(item, dict) and isinstance(item.get("sentences"), list)):
+                    continue  # unusable paragraph: drop it, keep the rest
+                kept = _salvage_sentences(item["sentences"])[:8]
+                if kept:
+                    paragraphs.append({"sentences": kept})
+            data["paragraphs"] = paragraphs
+        return data

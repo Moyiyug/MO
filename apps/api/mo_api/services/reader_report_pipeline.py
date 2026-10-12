@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import replace, dataclass
 from datetime import datetime, timezone
 from typing import Any, TypeVar
 
@@ -55,6 +57,7 @@ from .reader_report_evidence import SectionEvidencePacketBuilder
 from .reader_report_llm import (
     ReaderReportClaimStanceJudge,
     ReaderReportCriticalClaimRewriter,
+    ReaderReportFinalPolisher,
     ReaderReportComparisonTableWriter,
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
@@ -81,6 +84,34 @@ from .report_context import (
 )
 from .report_publication import gap_summary_from_ledger, publication_level_for
 from .research_quality import ReportQualityGate
+
+
+def frozen_evidence_manifest(evidence_items) -> dict[str, object] | None:
+    rows = [
+        {"id": item.id, "quote_or_summary": item.quote_or_summary}
+        for item in evidence_items
+        if isinstance(getattr(item, "quote_or_summary", None), str)
+    ]
+    return {"evidence": rows} if rows else None
+
+
+def attach_cited_evidence(snapshot, packets):
+    """Record each chapter's local reader refs (E01…) → evidence id from its packet."""
+    from ..models.report_v3 import CitedEvidenceRef
+
+    sections = []
+    for section in snapshot.sections:
+        packet = packets.get(section.key) if hasattr(packets, "get") else None
+        rows = []
+        seen = set()
+        for item in getattr(packet, "evidence", None) or []:
+            ref = getattr(item, "reader_ref", None)
+            evidence_id = getattr(item, "evidence_id", None)
+            if isinstance(ref, str) and isinstance(evidence_id, str) and ref not in seen:
+                seen.add(ref)
+                rows.append(CitedEvidenceRef(ref=ref, evidence_id=evidence_id))
+        sections.append(section.model_copy(update={"cited_evidence": rows}))
+    return snapshot.model_copy(update={"sections": sections})
 
 
 class ReaderReportPipelineError(RuntimeError):
@@ -125,6 +156,8 @@ _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "claim_stance_check": ("claim_stance", "report.claim_stance"),
+    "final_polish": ("final_polish", "report.section"),
+    "section_verbalize_repair_batch": ("section_slots_repair_batch", "report.section"),
     "claim_stance_recheck": ("claim_stance", "report.claim_stance"),
     "critical_claim_rewrite": ("critical_claim_rewrite", "report.section_repair"),
     "method_comparison_table_fill": ("method_comparison_table", "report.comparison_table"),
@@ -132,6 +165,9 @@ _PROMPT_ROUTES = {
     "outline_candidate": ("outline", "report.outline"),
     "outline_repair": ("outline_repair", "report.outline"),
     "section_write": ("section", "report.section"),
+    "section_write_cited": ("section_cited", "report.section"),
+    "section_verbalize": ("section_slots", "report.section"),
+    "section_verbalize_repair": ("section_slots", "report.section"),
     "section_support_regeneration": ("section", "report.section"),
     "section_post_edit_support_regeneration": ("section", "report.section"),
     "section_grounding_regeneration": ("section", "report.section"),
@@ -506,6 +542,32 @@ def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     return False
 
 
+def _close_to_slots(plan, section_key: str, trace) -> bool:
+    """A verbalized fact sentence that is roughly the size of the slot statements it covers."""
+    chapter = plan.chapters.get(section_key)
+    if chapter is None or not trace.slot_ids:
+        return False
+    slots = [s for s in chapter.slots if s.slot_id in set(trace.slot_ids)]
+    if not slots or any(s.kind != "fact" for s in slots):
+        return False
+    budget = sum(len(s.template) for s in slots)
+    return len(trace.text) <= 1.5 * budget + 20
+
+
+def _derived_only(slot_ids) -> bool:
+    """Slots the server computes (decision rules S7-r*, conclusion echoes S1-d*/S1-k*)."""
+    ids = list(slot_ids or [])
+    return bool(ids) and all(re.match(r"^S(7-r|1-d|1-k)", sid) for sid in ids)
+
+
+def _norm_text(text: str) -> str:
+    return "".join(str(text or "").split())
+
+
+def numbers_in_value(value: str) -> bool:
+    return any(ch.isdigit() for ch in str(value or ""))
+
+
 class DefaultReaderReportStages:
     """Configured ModelGateway clients behind a small orchestration protocol."""
 
@@ -522,6 +584,7 @@ class DefaultReaderReportStages:
         self._grounding = ReaderReportGroundingReviewer(gateway=gateway)
         self._claim_stance = ReaderReportClaimStanceJudge(gateway=gateway)
         self._critical_rewrite = ReaderReportCriticalClaimRewriter(gateway=gateway)
+        self._final_polish = ReaderReportFinalPolisher(gateway=gateway)
         self._comparison_table = ReaderReportComparisonTableWriter(gateway=gateway)
         self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
         self._editor = ReaderReportGlobalEditor(gateway=gateway)
@@ -641,6 +704,12 @@ class DefaultReaderReportStages:
     async def judge_claim_stance(self, payload):
         return await self._claim_stance.judge(payload)
 
+    async def repair_slots_batch(self, payload):
+        return await self._sections.repair_batch(payload)
+
+    async def polish_report(self, payload):
+        return await self._final_polish.polish(payload)
+
     async def translate_table_cells(self, payload):
         return await self._comparison_table.translate(payload)
 
@@ -649,6 +718,12 @@ class DefaultReaderReportStages:
 
     async def fill_method_comparison_table(self, payload):
         return await self._comparison_table.fill(payload)
+
+    async def write_section_cited(self, outline, packet, *, catalog):
+        return await self._sections.write_cited(outline, packet, catalog=catalog)
+
+    async def verbalize_section(self, payload, *, stage_name: str = "section_verbalize"):
+        return await self._sections.verbalize(payload, stage_name=stage_name)
 
     async def edit(self, outline, drafts, *, section_output_fingerprints=None):
         return await self._editor.edit(
@@ -730,6 +805,10 @@ class ReaderReadyReportPipeline:
         self._comparison_table = None
         self._method_table_issues: list[str] = []
         self._ledger_decision = None
+        self._usage: list[dict[str, object]] = []
+        self._paid_call_cap: int | None = None
+        self._paid_calls = 0
+        self._quick_read: dict[str, object] | None = None
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
@@ -776,7 +855,7 @@ class ReaderReadyReportPipeline:
         }:
             return self._fingerprint_artifacts(self.reusable_artifacts)
         if (
-            stage_name in {"evidence_packet", "section_write"}
+            stage_name in {"evidence_packet", "section_write", "section_verbalize", "section_verbalize_repair"}
             and section_key != self.target_section
         ):
             return self._fingerprint_artifacts(self.reusable_artifacts)
@@ -973,6 +1052,17 @@ class ReaderReadyReportPipeline:
             raise ReaderReportPipelineError(
                 "Reader-ready narrative stage requires review before retry"
             )
+        if identity.paid and self._paid_call_cap is not None:
+            if self._paid_calls >= self._paid_call_cap:
+                logger.warning(
+                    "REPORT_CALL_BUDGET_EXHAUSTED task=%s stage=%s cap=%d",
+                    self.context.task.task_id, stage_name, self._paid_call_cap,
+                )
+                raise ReaderReportPipelineError(
+                    "Reader-ready write-first call budget is exhausted",
+                    failure_code="BUDGET_EXHAUSTED",
+                )
+            self._paid_calls += 1
         if identity.paid:
             from .report_budget import bind_historical_unknown_charges
 
@@ -1033,10 +1123,19 @@ class ReaderReadyReportPipeline:
             )
             from .report_budget import logical_call
 
-            with logical_call(logical_id):
-                value = call()
-                if inspect.isawaitable(value):
-                    value = await value
+            from ..adapters.model_gateway.gateway import push_usage_sink, reset_usage_sink
+
+            usage_sink: list = []
+            usage_token = push_usage_sink(usage_sink)
+            try:
+                with logical_call(logical_id):
+                    value = call()
+                    if inspect.isawaitable(value):
+                        value = await value
+            finally:
+                reset_usage_sink(usage_token)
+                if identity.paid:
+                    self._record_usage(stage_name, section_key, usage_sink)
             if value is None:
                 raise ReaderReportPipelineError(
                     "Reader-ready required section output is missing"
@@ -1294,6 +1393,13 @@ class ReaderReadyReportPipeline:
                 if contract_feedback not in feedback:
                     feedback = [*feedback, contract_feedback]
                 continue
+            cover = getattr(self.outline_finalizer, "cover_objectives", None)
+            if callable(cover):
+                candidate, _covered = cover(candidate)
+            if get_settings().report_flow == "slot":
+                from .reader_report_llm import fill_claim_sources
+
+                candidate, _filled = fill_claim_sources(candidate, artifact_summaries)
             candidates.append(candidate)
             result = await self._stage(
                 stage_name="outline_finalization",
@@ -1434,6 +1540,11 @@ class ReaderReadyReportPipeline:
             prefill, fill, ref_to_id=ref_to_id, numeric=numeric,
             evidence_text={item.evidence_id: item.quote_or_summary for item in packet.evidence},
         )
+        from .method_comparison_fill import relative_speed_cells
+
+        table, extracted = relative_speed_cells(table, [(i.evidence_id, i.quote_or_summary) for i in packet.evidence])
+        if extracted:
+            logger.info("METHOD_TABLE_RELATIVE_SPEED task=%s filled=%d", self.context.task.task_id, extracted)
         return await self._translate_table_cells(table)
 
     async def _translate_table_cells(self, table):
@@ -1919,7 +2030,7 @@ class ReaderReadyReportPipeline:
                 for key in CANONICAL_SECTION_KEYS
                 for item in packets[key].evidence
             }
-            pairs = stance_pairs(claims, links, evidence_text,
+            pairs = stance_pairs(claims, links, evidence_text, per_claim=True,
                                  max_pairs=get_settings().report_claim_stance_max_pairs)
             if not pairs:
                 return
@@ -2083,7 +2194,7 @@ class ReaderReadyReportPipeline:
                 "Reader-ready snapshot append requires review"
             ) from exc
 
-        conclusion_status = self.validator.derive_conclusion_status(
+        conclusion_status = getattr(self, "_conclusion_status_override", None) or self.validator.derive_conclusion_status(
             edited_drafts=list(drafts.values()),
             artifacts=self.artifacts,
             evidence_items=self.context.evidence_items,
@@ -2101,6 +2212,8 @@ class ReaderReadyReportPipeline:
             source_fingerprint=_fingerprint(inputs),
             generation_reason="workflow",
             model_profile_id=",".join(profile_ids) if profile_ids else None,
+            usage_summary=self.usage_summary() if self._usage or self._paid_call_cap is not None else None,
+            slot_trace=getattr(self, "_slot_trace", None),
         )
         try:
             snapshot = self.renderer.render(
@@ -2115,11 +2228,13 @@ class ReaderReadyReportPipeline:
                 },
                 generation_provenance=provenance,
                 comparison_table=self._comparison_table,
+                **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
                     for item in packets["method_comparison"].evidence
                 },
             )
+            snapshot = attach_cited_evidence(snapshot, packets)
             evaluation = self.quality_gate.evaluate(
                 task_id=task_id,
                 snapshot_id=snapshot.id,
@@ -2682,7 +2797,9 @@ class ReaderReadyReportPipeline:
         catalog = self.support_catalog
         preflight = self.support_preflight
         if self.reader_mode != "v2" or catalog is None or preflight is None:
-            return None
+            # 非 v2（slot / write_first）也冻结证据摘录，读者端证据索引才能显示来源，
+            # 而不是全部落入 unresolved。
+            return frozen_evidence_manifest(self.context.evidence_items)
         return {
             "catalog": catalog.model_dump(mode="json"),
             "preflight": preflight.model_dump(mode="json"),
@@ -3123,7 +3240,660 @@ class ReaderReadyReportPipeline:
             allowed_resolution_fingerprints=allowed_resolution_fingerprints)
         return revised, checked
 
+    async def _generate_write_first(self, task_id: str) -> ReportSnapshot:
+        """Write first, cite after (2026-10-12).
+
+        outline -> packets -> method table -> one prose call per section ([E#] markers)
+        -> server split/ids/ledger -> dedupe -> ONE batched stance call
+        -> per-sentence remediation (drop / 待核实) -> support-rate decision -> snapshot.
+        No whole-section rewrites, no grounding/pedagogy/editor loops. Every paid stage
+        is cached by input fingerprint, so a retry only pays for what never completed.
+        """
+        from ..models.reader_report import NarrativeSectionCited
+        from . import write_first as wf
+        from .critical_claim_rewrite import demote_table
+        from .evidence_gate import gap_ratio_for
+        from .evidence_ledger import extract_claims
+        from .reader_report_prompts import (
+            _allowed_anchor_catalog,
+            build_section_cited_messages,
+            sent_prompt_text,
+        )
+        from .report_generation_failure import failure_for_validation
+
+        settings = get_settings()
+        self._preconditions(task_id)
+        mode = self._bound_reader_mode()
+        if mode in {"shadow", "v2"}:
+            preflight = self._compile_support_preflight()
+            if mode == "v2" and preflight.disposition in {"invalid", "waiting_user"}:
+                raise ReaderReportPipelineError(
+                    f"reader support preflight {preflight.disposition}",
+                    failure_code="SUPPORT_PLAN_INVALID",
+                )
+            self._ensure_v2_packets()
+        if self.reader_mode == "v2":
+            self.outline_finalizer.allow_multi_object = True
+        self._paid_call_cap = settings.report_write_first_max_calls
+        outline = await self._outline()
+        self._apply_v2_support_gate(outline)
+        packets = await self._packets(outline)
+        self._comparison_table = await self._method_comparison_table(packets)
+        writing_packets = self._packets_with_table_support(self._packets_for_writing(packets))
+        evidence_text = {
+            item.evidence_id: item.quote_or_summary
+            for key in CANONICAL_SECTION_KEYS
+            for item in writing_packets[key].evidence
+        }
+
+        docs: dict[str, wf.SectionDoc] = {}
+        catalogs: dict[str, dict[str, dict[str, object]]] = {}
+        for key in CANONICAL_SECTION_KEYS:
+            self._assert_v2_packets_writable({key: writing_packets[key]})
+            catalog = wf.reference_catalog(_allowed_anchor_catalog(writing_packets[key]))
+            view = wf.prompt_catalog(catalog, evidence_text)
+            packet = writing_packets[key]
+            cited = await self._stage(
+                stage_name="section_write_cited",
+                section_key=key,
+                inputs=sent_prompt_text(build_section_cited_messages(outline, packet, catalog=view)),
+                call=lambda packet=packet, view=view: self.stages.write_section_cited(
+                    outline, packet, catalog=view
+                ),
+                load=NarrativeSectionCited.model_validate,
+            )
+            docs[key] = wf.parse_section(cited, key)
+            catalogs[key] = catalog
+            dependency = self._stage_output_fingerprints.get(("section_write_cited", key))
+            if dependency is not None:
+                self._draft_dependencies[key] = dependency
+
+        deduped = wf.dedupe_docs(docs, CANONICAL_SECTION_KEYS)
+        drafts = {key: wf.materialize(docs[key], catalogs[key]) for key in CANONICAL_SECTION_KEYS}
+        await self._judge_claim_stance(
+            outline=outline, drafts=drafts, packets=writing_packets, reviews=[],
+        )
+        claims, _links, verdicts, _summary = self._compute_ledger(
+            outline=outline, drafts=drafts, reviews=[],
+        )
+        pre_rate = wf.support_rate(claims, verdicts)
+        max_gap = gap_ratio_for(
+            self.context.task.template or "research_landscape",
+            overrides=settings.report_gap_ratio_by_template,
+            default=settings.report_gap_ratio_default,
+        )
+        draft_claims = [c for c in claims if c.section_key in set(CANONICAL_SECTION_KEYS)]
+        actions = wf.remediate(docs, draft_claims, verdicts, max_gap_ratio=max_gap)
+        old_text = {c.claim_key: (c.section_key, c.text) for c in claims}
+        drafts = {key: wf.materialize(docs[key], catalogs[key]) for key in CANONICAL_SECTION_KEYS}
+        self._rekey_stance_links(old_text, drafts, extract_claims)
+        table, demoted = demote_table(self._comparison_table, claims, verdicts)
+        if demoted:
+            from ..models.method_comparison import comparability
+
+            self._comparison_table = table.model_copy(update={"comparability": comparability(table)})
+        claims, _links, verdicts, _summary = self._compute_ledger(
+            outline=outline, drafts=drafts, reviews=[],
+        )
+        decision = wf.decide(
+            claims, verdicts,
+            max_gap_ratio=max_gap,
+            min_support_rate=settings.report_write_first_min_support_rate,
+        )
+        logger.info(
+            "REPORT_WRITE_FIRST task=%s claims=%d support_rate_before=%.2f support_rate_after=%.2f "
+            "deduped=%d dropped=%d marked=%d table_demoted=%d level=%s reasons=%s paid_calls=%d",
+            task_id, len(claims), pre_rate, wf.support_rate(claims, verdicts), len(deduped),
+            sum(1 for a in actions if a.action == "dropped"),
+            sum(1 for a in actions if a.action == "marked"),
+            demoted, decision.level, ",".join(decision.reasons) or "-", len(self._usage),
+        )
+        if not decision.publish:
+            raise ReaderReportPipelineError(
+                "Reader-ready evidence ledger gate is blocked",
+                failure=failure_for_validation(list(decision.reasons)),
+            )
+        self._ledger_decision = decision
+        table = self._comparison_table
+        names = {row.method_id: row.name for row in (table.rows if table else [])}
+        self._quick_read = wf.quick_read(
+            docs,
+            CANONICAL_SECTION_KEYS,
+            scenarios=[
+                {
+                    "scenario": item.scenario,
+                    "choice": "、".join(names.get(m, m) for m in item.method_ids),
+                    "why": item.rationale,
+                }
+                for item in (table.scenarios if table else [])
+            ],
+        )
+        return await self._append_snapshot(
+            task_id=task_id,
+            outline=outline,
+            packets=packets,
+            drafts=drafts,
+            reviews=[],
+            validation_issues=[],
+        )
+
+    async def _generate_slot(self, task_id: str) -> ReportSnapshot:
+        """Hybrid slot flow (P1-27, 2026-10-12).
+
+        outline -> packets -> method table (cached fill; numbers code-checked)
+        -> slot plan (server-owned facts, one owner chapter each, templates)
+        -> per chapter ONE JSON verbalization (or none in template mode)
+        -> per-sentence code checks (numbers / names / overclaim / coverage)
+        -> ONE batched stance call for model-written sentences only
+        -> failing sentences fall back to their template; never a rewrite loop.
+        """
+        from ..models.reader_report import SlotVerbalization
+        from ..models.report_v3 import ReportConclusionStatus
+        from . import slot_report as sr
+        from . import write_first as wf
+        from .critical_claim_rewrite import demote_table
+        from .evidence_gate import gap_ratio_for
+        from .reader_report_prompts import (
+            _allowed_anchor_catalog,
+            build_section_slots_messages,
+            sent_prompt_text,
+        )
+        from .report_generation_failure import failure_for_validation
+
+        settings = get_settings()
+        self._preconditions(task_id)
+        mode = self._bound_reader_mode()
+        if mode in {"shadow", "v2"}:
+            preflight = self._compile_support_preflight()
+            if mode == "v2" and preflight.disposition in {"invalid", "waiting_user"}:
+                raise ReaderReportPipelineError(
+                    f"reader support preflight {preflight.disposition}",
+                    failure_code="SUPPORT_PLAN_INVALID",
+                )
+            self._ensure_v2_packets()
+        if self.reader_mode == "v2":
+            self.outline_finalizer.allow_multi_object = True
+        self._paid_call_cap = settings.report_slot_max_calls
+        outline = await self._outline()
+        self._apply_v2_support_gate(outline)
+        packets = await self._packets(outline)
+        try:
+            table = await self._method_comparison_table(packets)
+        except ReaderReportPipelineError as exc:
+            if getattr(exc, "failure_code", None) != "BUDGET_EXHAUSTED":
+                raise
+            table = None
+        table = sr.normalize_table(table)
+        self._comparison_table = table
+        writing_packets = self._packets_for_writing(packets)
+        evidence_text = {
+            item.evidence_id: item.quote_or_summary
+            for key in CANONICAL_SECTION_KEYS
+            for item in getattr(writing_packets[key], "evidence", []) or []
+        }
+        catalogs = {
+            key: wf.reference_catalog(_allowed_anchor_catalog(writing_packets[key]))
+            for key in CANONICAL_SECTION_KEYS
+        }
+        plan = sr.build_plan(outline=outline, catalogs=catalogs, packets=writing_packets, table=table)
+        await self._stage(
+            stage_name="slot_build",
+            section_key=None,
+            inputs=plan.dump(),
+            call=lambda: plan.dump(),
+            load=lambda data: data,
+            dump=lambda data: data,
+        )
+        backfill: list[dict[str, object]] = []
+        if settings.report_slot_benchmark_backfill and table is not None:
+            from .benchmark_backfill import fetch_notes
+
+            backfill = await fetch_notes(
+                [row.name for row in table.rows],
+                urls=settings.report_slot_benchmark_urls,
+                timeout_s=settings.report_slot_benchmark_timeout_s,
+            )
+
+        docs, traces = sr.template_docs(plan)
+        fallbacks: dict[str, str] = {}
+        seen_free_text: list[str] = []
+        verbalized: dict[str, object] = {}
+        repairs: dict[str, dict] = {}
+        if settings.report_slot_verbalize == "llm":
+            for key in CANONICAL_SECTION_KEYS:
+                chapter = plan.chapters[key]
+                if key == "limitations_and_references" or not any(s.refs for s in chapter.verbalizable):
+                    continue  # nothing to verbalize: the chapter stays deterministic
+                regenerate = (
+                    {"operation": self.operation_key, "feedback": self.feedback or ""}
+                    if self.target_section == key
+                    else None
+                )
+                payload = sr.verbalize_payload(plan, key, outline, regenerate=regenerate)
+                response = None
+                try:
+                    response = await self._stage(
+                        stage_name="section_verbalize",
+                        section_key=key,
+                        inputs=sent_prompt_text(build_section_slots_messages(payload)),
+                        call=lambda payload=payload: self.stages.verbalize_section(payload),
+                        load=SlotVerbalization.model_validate,
+                    )
+                except Exception as exc:  # noqa: BLE001 - a chapter never fails the report
+                    fallbacks[key] = getattr(exc, "failure_code", None) or type(exc).__name__
+                    logger.warning("REPORT_SLOT_VERBALIZE_FAILED task=%s section=%s reason=%s; repairing per slot",
+                                   task_id, key, fallbacks[key])
+                failures: list[dict] = []
+                doc, chapter_traces = sr.apply_verbalization(
+                    plan, key, response or SlotVerbalization(), outline,
+                    seen_free_text=seen_free_text, failures=failures,
+                )
+                verbalized[key] = response
+                repair = sr.repair_payload(plan, key, outline, failures) if failures else None
+                if repair is not None:
+                    repairs[key] = repair
+                if response is None and not any(t.source == "llm" for t in chapter_traces):
+                    logger.warning("REPORT_SLOT_TEMPLATE_FALLBACK task=%s section=%s reason=%s",
+                                   task_id, key, fallbacks[key])
+                else:
+                    fallbacks.pop(key, None)
+                docs[key] = doc
+                traces = [t for t in traces if t.section_key != key] + chapter_traces
+            # one batched, targeted repair call for every failing sentence of every chapter
+            retry_by = await self._slot_batch_repair(plan, repairs) if repairs else {}
+            if retry_by:
+                seen_free_text.clear()
+                for key, response in verbalized.items():
+                    doc, chapter_traces = sr.apply_verbalization(
+                        plan, key, response or SlotVerbalization(), outline,
+                        seen_free_text=seen_free_text, retry=retry_by.get(key),
+                    )
+                    if any(t.source == "llm" for t in chapter_traces):
+                        fallbacks.pop(key, None)
+                    docs[key] = doc
+                    traces = [t for t in traces if t.section_key != key] + chapter_traces
+        deduped = sr.dedupe_free_text(docs)
+
+        def materialize_all():
+            return {key: wf.materialize(docs[key], plan.catalogs[key]) for key in CANONICAL_SECTION_KEYS}
+
+        drafts = materialize_all()
+        model_written = {(t.section_key, _norm_text(t.text)): t for t in traces if t.source == "llm"}
+        self._claim_stance_links = None
+        if model_written or settings.report_slot_verbalize == "llm":
+            await self._slot_stance(drafts, evidence_text, model_written)
+        claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
+        swapped = 0
+        stance_kept = 0
+        placed: set[str] = set()
+        for claim in claims:
+            trace = model_written.get((claim.section_key, _norm_text(claim.text)))
+            if trace is None or verdicts.get(claim.claim_key) == "supported":
+                continue
+            if _derived_only(trace.slot_ids):
+                continue  # server-computed rule/summary: judged by rule below, not against raw evidence
+            if trace.reason == "support":
+                # an unsupported explanation sentence is simply dropped (its fact is stated elsewhere)
+                if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, [], placed):
+                    swapped += 1
+                    trace.source, trace.reason = "replaced", f"support_stance:{verdicts.get(claim.claim_key)}"
+                continue
+            if verdicts.get(claim.claim_key) == "insufficient" and _close_to_slots(plan, claim.section_key, trace):
+                # validator already proved numbers/entities/hedge match the slot, and the
+                # sentence adds little beyond it: "not enough evidence" is the judge's gap, keep it
+                stance_kept += 1
+                continue
+            stub_ids = sr.source_stub_slot_ids(plan, claim.section_key, trace.slot_ids)
+            if stub_ids and set(stub_ids) == set(trace.slot_ids):
+                # a "there is an English source on this" pointer: if the paraphrase is not
+                # backed, drop it rather than publishing an empty stub sentence
+                if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, [], placed):
+                    swapped += 1
+                    trace.source, trace.reason = "replaced", f"stub_drop:{verdicts.get(claim.claim_key)}"
+                continue
+            if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, trace.slot_ids, placed):
+                swapped += 1
+                trace.source, trace.reason = "replaced", f"stance:{verdicts.get(claim.claim_key)}"
+                for slot in plan.chapters[claim.section_key].slots:
+                    if slot.slot_id in trace.slot_ids and slot.refs:
+                        traces.append(sr.SentenceTrace(claim.section_key, slot.template, [slot.slot_id], "template", "stance_fallback"))
+        if swapped:
+            old_text = {c.claim_key: (c.section_key, c.text) for c in claims}
+            from .evidence_ledger import extract_claims
+
+            drafts = materialize_all()
+            self._rekey_stance_links(old_text, drafts, extract_claims)
+        # Collapse repeated hedges ("按 MO…静态推断", "（未经实测）") only AFTER the stance check:
+        # a stripped sentence loses the context the judge needs and comes back "neutral".
+        collapsed = self._collapse_after_stance(docs, traces, drafts, materialize_all)
+        if collapsed:
+            drafts = materialize_all()
+        if settings.report_final_polish and settings.report_slot_verbalize == "llm":
+            if await self._slot_final_polish(docs, traces, drafts, materialize_all):
+                drafts = materialize_all()
+            # polish rewrites can echo a neighbour clause; run the restatement backstop again
+            redup = sr.dedupe_free_text(docs) + sr.trim_inner_restatements(docs)
+            if redup:
+                drafts = materialize_all()
+        if sr.drop_empty_source_mentions(docs):
+            drafts = materialize_all()
+        self._rule_links(drafts, traces, evidence_text)
+        claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
+        table2, demoted = demote_table(self._comparison_table, claims, verdicts)
+        if demoted:
+            from ..models.method_comparison import comparability
+
+            self._comparison_table = table2.model_copy(update={"comparability": comparability(table2)})
+            claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
+        max_gap = gap_ratio_for(
+            self.context.task.template or "research_landscape",
+            overrides=settings.report_gap_ratio_by_template,
+            default=settings.report_gap_ratio_default,
+        )
+        decision = wf.decide(
+            claims, verdicts,
+            max_gap_ratio=max_gap,
+            min_support_rate=settings.report_write_first_min_support_rate,
+        )
+        sources = [t.source for t in traces]
+        logger.info(
+            "REPORT_SLOT task=%s claims=%d support_rate=%.2f slots=%d llm_sentences=%d template_sentences=%d "
+            "stance_swapped=%d deduped=%d fallback_chapters=%d table_demoted=%d status=%s level=%s reasons=%s paid_calls=%d",
+            task_id, len(claims), wf.support_rate(claims, verdicts),
+            sum(len(ch.slots) for ch in plan.chapters.values()), sources.count("llm"), sources.count("template"),
+            swapped, len(deduped), len(fallbacks), demoted, plan.status, decision.level,
+            ",".join(decision.reasons) or "-", len(self._usage),
+        )
+        if not decision.publish:
+            raise ReaderReportPipelineError(
+                "Reader-ready evidence ledger gate is blocked",
+                failure=failure_for_validation(list(decision.reasons)),
+            )
+        self._ledger_decision = decision
+        self._conclusion_status_override = ReportConclusionStatus(plan.status)
+        self._quick_read = sr.quick_read(plan, docs)
+        if backfill:
+            self._quick_read["external_benchmarks"] = backfill
+        self._slot_trace = {
+            "flow": "slot",
+            "verbalize": settings.report_slot_verbalize,
+            "conclusion_status": plan.status,
+            "status_reasons": plan.status_reasons,
+            "llm_sentences": sources.count("llm") + sources.count("polished"),
+            "template_sentences": sources.count("template"),
+            "polished_templates": sources.count("polished"),
+            "template_reasons": dict(Counter(t.reason or "fixed" for t in traces if t.source == "template")),
+            "fallback_chapters": fallbacks,
+            "stance_swapped": swapped,
+            "stance_kept_insufficient": stance_kept,
+            "deduped": len(deduped),
+            "boilerplate_collapsed": len(collapsed),
+            "final_polish": getattr(self, "_polish_stats", None),
+            "sentences": [
+                {"section": t.section_key, "slots": t.slot_ids, "source": t.source, "reason": t.reason,
+                 **({"text": t.text[:160]} if t.source != "llm" else {})}
+                for t in traces
+            ][:200],
+        }
+        return await self._append_snapshot(
+            task_id=task_id,
+            outline=outline,
+            packets=packets,
+            drafts=drafts,
+            reviews=[],
+            validation_issues=[],
+        )
+
+    async def _slot_stance(self, drafts, evidence_text, model_written) -> None:
+        """ONE batched stance call: model-written sentences + non-numeric table claims only."""
+        if get_settings().report_claim_stance_judge != "llm":
+            return
+        try:
+            from ..models.reader_report import ClaimStanceResponse
+            from .claim_stance import apply_stance_judgments, model_payload, stance_pairs
+            from .evidence_ledger import extract_claims
+            from .method_comparison_ledger import table_claims
+            from .reader_report_prompts import build_claim_stance_messages, sent_prompt_text
+
+            claims, links = extract_claims(drafts)
+            t_claims, t_links = table_claims(getattr(self, "_comparison_table", None))
+            keep = {
+                c.claim_key for c in claims if (c.section_key, _norm_text(c.text)) in model_written
+            } | {
+                c.claim_key for c in t_claims if c.kind != "table_cell" or c.criticality != "critical"
+            }
+            claims = [c for c in [*claims, *t_claims] if c.claim_key in keep]
+            links = [link for link in [*links, *t_links] if link.claim_key in keep]
+            pairs = stance_pairs(claims, links, evidence_text, per_claim=True,
+                                 max_pairs=get_settings().report_claim_stance_max_pairs)
+            if not pairs:
+                return
+            payload = model_payload(pairs)
+            response = await self._stage(
+                stage_name="claim_stance_check",
+                section_key=None,
+                inputs=sent_prompt_text(build_claim_stance_messages(payload)),
+                call=lambda: self.stages.judge_claim_stance(payload),
+                load=ClaimStanceResponse.model_validate,
+            )
+            identity = self.stages.identity("claim_stance_check")
+            judge = f"llm:{identity.model_profile_id}:{identity.prompt_version}"
+            self._claim_stance_links = {
+                (link.claim_key, link.evidence_id, link.support_claim_id): link
+                for link in apply_stance_judgments(links, pairs, response, judge=judge)
+                if link.judge == judge
+            }
+        except Exception:  # noqa: BLE001 - unjudged model sentences fall back to templates
+            logger.warning("SLOT_STANCE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
+
+    def _rule_links(self, drafts, traces, evidence_text) -> None:
+        """Deterministic support for server-owned sentences.
+
+        * template sentences restate a support row verbatim -> supports (judge rule:slot-template)
+        * numeric table cells whose numbers are attributed in their evidence -> supports
+        """
+        from .evidence_ledger import extract_claims
+        from .method_comparison_fill import numbers_attributed
+        from .method_comparison_ledger import table_claims
+        from ..models.method_comparison import cell_claim_key
+
+        templates: dict[str, list[str]] = {}
+        for trace in traces:
+            # model wording of a server-computed decision/summary slot already passed check_sentence
+            # (numbers + names); its truth is the server rule, so it is rule-supported like the template
+            if trace.source == "template" or (trace.source == "llm" and _derived_only(trace.slot_ids)):
+                templates.setdefault(trace.section_key, []).append(_norm_text(trace.text))
+        judged = dict(getattr(self, "_claim_stance_links", None) or {})
+        claims, links = extract_claims(drafts)
+        by_claim: dict[str, list] = {}
+        for link in links:
+            by_claim.setdefault(link.claim_key, []).append(link)
+        for claim in claims:
+            text = _norm_text(claim.text)
+            if not any(text == t or (len(text) >= 8 and text in t) for t in templates.get(claim.section_key, [])):
+                continue
+            for link in by_claim.get(claim.claim_key, []):
+                judged[(link.claim_key, link.evidence_id, link.support_claim_id)] = replace(
+                    link, stance="supports", confidence=1.0, judge="rule:slot-template"
+                )
+        table = getattr(self, "_comparison_table", None)
+        if table is not None:
+            ok_keys = {
+                cell_claim_key(row, cell)
+                for row in table.rows for cell in row.cells
+                if cell.status == "filled" and cell.evidence_ids
+                and numbers_in_value(cell.value)
+                and numbers_attributed(cell.value, row, cell.evidence_ids, evidence_text)
+            }
+            _claims, t_links = table_claims(table)
+            for link in t_links:
+                if link.claim_key in ok_keys:
+                    judged[(link.claim_key, link.evidence_id, link.support_claim_id)] = replace(
+                        link, stance="supports", confidence=1.0, judge="rule:table-numbers"
+                    )
+        self._claim_stance_links = judged
+
+    async def _slot_batch_repair(self, plan, repairs):
+        """All failing slot sentences of all chapters, with the server's error per sentence, in one call."""
+        from .reader_report_prompts import build_slot_repair_batch_messages, sent_prompt_text
+        from ..models.reader_report import SlotRepairBatch
+
+        first = next(iter(repairs.values()))
+        payload = {
+            "conclusion_status": first.get("conclusion_status"),
+            "core_terms": first.get("core_terms"),
+            "chapters": [
+                {k: v for k, v in rep.items() if k in {"section_key", "title", "chapter_purpose", "body_slots", "repair"}}
+                for rep in repairs.values()
+            ],
+        }
+        try:
+            batch = await self._stage(
+                stage_name="section_verbalize_repair_batch",
+                section_key=None,
+                inputs=sent_prompt_text(build_slot_repair_batch_messages(payload)),
+                call=lambda: self.stages.repair_slots_batch(payload),
+                load=SlotRepairBatch.model_validate,
+            )
+        except Exception as exc:  # noqa: BLE001 - failing sentences keep their templates
+            logger.warning("REPORT_SLOT_REPAIR_FAILED task=%s reason=%s", self.context.task.task_id,
+                           getattr(exc, "failure_code", None) or type(exc).__name__)
+            return {}
+        out = {key: batch.for_section(key) for key in repairs if batch.for_section(key) is not None}
+        return out
+
+    async def _slot_final_polish(self, docs, traces, drafts, materialize_all):
+        """Bounded copy-edit pass (STORM polish / OpenScholar feedback, server fact-checked)."""
+        from . import final_polish as fp
+        from .reader_report_prompts import build_final_polish_messages, sent_prompt_text
+
+        targets = fp.polish_targets(docs, list(CANONICAL_SECTION_KEYS), {}, set())
+        if not targets:
+            return []
+        template_texts = {t.text for t in traces if t.source == "template"}
+        payload = fp.polish_payload(targets, {}, "zh", template_texts)
+        try:
+            response = await self._stage(
+                stage_name="final_polish",
+                section_key=None,
+                inputs=sent_prompt_text(build_final_polish_messages(payload)),
+                call=lambda: self.stages.polish_report(payload),
+                load=fp.FinalPolishResponse.model_validate,
+            )
+        except Exception:  # noqa: BLE001 - polish is optional; the unpolished report stands
+            logger.warning("REPORT_FINAL_POLISH_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
+            return []
+        before_docs = drafts
+        changed, rejected = fp.apply_polish(targets, response)
+        self._polish_stats = {"candidates": len(targets), "accepted": len(changed), "rejected": rejected}
+        logger.info(
+            "REPORT_FINAL_POLISH task=%s candidates=%d accepted=%d rejected=%d",
+            self.context.task.task_id, len(targets), len(changed), rejected,
+        )
+        if not changed:
+            return []
+        norm = lambda text: " ".join(str(text).split())  # noqa: E731
+        lookup = {(key, norm(old)): new for key, old, new in changed}
+        for trace in traces:
+            new = lookup.get((trace.section_key, norm(trace.text)))
+            if new is not None:
+                trace.text = new
+                if trace.source == "template":
+                    trace.source = "polished"  # model-written now, same strict number/entity check
+        self._remap_stance_after_edits(before_docs, changed, materialize_all)
+        return changed
+
+    def _remap_stance_after_edits(self, drafts, edits, materialize_all):
+        from .evidence_ledger import extract_claims
+
+        before, _ = extract_claims(drafts)
+        norm = lambda text: " ".join(str(text).split())  # noqa: E731
+        remap = {(key, norm(old)): new for key, old, new in edits}
+        old_text = {}
+        for claim in before:
+            text = claim.text
+            for (key, old), new in remap.items():
+                if key == claim.section_key and old and old in norm(text):
+                    text = norm(text).replace(old, norm(new))
+                    break
+            old_text[claim.claim_key] = (claim.section_key, text)
+        self._rekey_stance_links(old_text, materialize_all(), extract_claims)
+
+    def _collapse_after_stance(self, docs, traces, drafts, materialize_all):
+        from . import slot_report as sr
+        from .evidence_ledger import extract_claims
+
+        before, _ = extract_claims(drafts)
+        collapsed = sr.collapse_doc_boilerplate(docs, traces)
+        if not collapsed:
+            return collapsed
+        norm = lambda text: " ".join(str(text).split())  # noqa: E731
+        remap = {(key, norm(old)): new for key, old, new in collapsed}
+        old_text = {}
+        for claim in before:
+            text = claim.text
+            for (key, old), new in remap.items():
+                if key == claim.section_key and old and old in norm(text):
+                    text = norm(text).replace(old, norm(new))
+                    break
+            old_text[claim.claim_key] = (claim.section_key, text)
+        self._rekey_stance_links(old_text, materialize_all(), extract_claims)
+        return collapsed
+
+    def _rekey_stance_links(self, old_text, drafts, extract_claims) -> None:
+        """Remediation renumbers sentence ids; carry judged links to unchanged sentences."""
+        judged = getattr(self, "_claim_stance_links", None)
+        if not judged:
+            return
+        new_claims, _ = extract_claims(drafts)
+        by_text = {(c.section_key, " ".join(c.text.split())): c.claim_key for c in new_claims}
+        rekeyed = {}
+        for (claim_key, evidence_id, support_id), link in judged.items():
+            section, text = old_text.get(claim_key, (None, None))
+            new_key = by_text.get((section, " ".join((text or "").split()))) if section else None
+            new_key = new_key or claim_key
+            rekeyed[(new_key, evidence_id, support_id)] = replace(link, claim_key=new_key)
+        self._claim_stance_links = rekeyed
+
+    def _record_usage(self, stage_name, section_key, sink) -> None:
+        from .write_first import estimate_cost_cny
+
+        prompt = sum(int(item.get("prompt_tokens", 0)) for item in sink)
+        completion = sum(int(item.get("completion_tokens", 0)) for item in sink)
+        entry = {
+            "stage": stage_name,
+            "section": section_key or "",
+            "provider_responses": len(sink),
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "cost_cny_estimate": round(estimate_cost_cny(prompt, completion), 4),
+        }
+        self._usage.append(entry)
+        logger.info(
+            "REPORT_CALL_USAGE task=%s stage=%s section=%s responses=%d prompt=%d completion=%d cost_cny=%.4f",
+            self.context.task.task_id, stage_name, section_key or "-", len(sink), prompt, completion,
+            entry["cost_cny_estimate"],
+        )
+
+    def usage_summary(self) -> dict[str, object]:
+        from .write_first import estimate_cost_cny
+
+        prompt = sum(int(e["prompt_tokens"]) for e in self._usage)
+        completion = sum(int(e["completion_tokens"]) for e in self._usage)
+        return {
+            "paid_calls": len(self._usage),
+            "call_cap": self._paid_call_cap,
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "cost_cny_estimate": round(estimate_cost_cny(prompt, completion), 4),
+            "by_stage": self._usage[-40:],
+        }
+
     async def _generate_for_operation(self, task_id: str) -> ReportSnapshot:
+        if get_settings().report_flow == "slot":
+            return await self._generate_slot(task_id)
+        if get_settings().report_flow == "write_first" and self.target_section is None:
+            return await self._generate_write_first(task_id)
         self._preconditions(task_id)
         mode = self._bound_reader_mode()
         if mode in {"shadow", "v2"}:

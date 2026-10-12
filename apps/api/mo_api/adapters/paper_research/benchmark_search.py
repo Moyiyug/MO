@@ -62,7 +62,9 @@ def method_number_excerpt(text: str, names: Sequence[str]) -> str:
 
 async def benchmark_sources(names: Sequence[str], *, max_results: int = 5) -> list[WebSource]:
     key = os.environ.get("TAVILY_API_KEY")
-    queries = benchmark_queries(names)
+    from ...config import get_settings
+
+    queries = benchmark_queries(names)[: get_settings().report_benchmark_search_max_queries]
     if not key or not queries:
         return []
     seen: set[str] = set()

@@ -59,6 +59,22 @@ _provider_response_meta: ContextVar[dict[str, object] | None] = ContextVar(
 )
 
 
+def _append_usage_ledger(token_usage: dict[str, int], finish: str | None) -> None:
+    """Opt-in local usage ledger (``MO_USAGE_LOG`` = JSONL path): tokens only, never content."""
+    import json
+    import os
+    import time
+
+    path = os.environ.get("MO_USAGE_LOG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ts": time.time(), "finish": finish, **token_usage}) + "\n")
+    except OSError:
+        pass
+
+
 def note_provider_response(
     *,
     response_arrived: bool | None,
@@ -67,6 +83,11 @@ def note_provider_response(
 ) -> None:
     """Remember safe response metadata for the current task. The body is not kept."""
     finish = finish_reason if isinstance(finish_reason, str) and finish_reason in _SAFE_FINISH_REASONS else None
+    sink = _usage_sink.get()
+    if sink is not None and token_usage:
+        sink.append(dict(token_usage))
+    if token_usage:
+        _append_usage_ledger(token_usage, finish)
     _provider_response_meta.set(
         {
             "response_arrived": response_arrived,
@@ -74,6 +95,18 @@ def note_provider_response(
             "token_usage": dict(token_usage) if token_usage else None,
         }
     )
+
+
+_usage_sink: ContextVar[list | None] = ContextVar("mo_usage_sink", default=None)
+
+
+def push_usage_sink(sink: list) -> object:
+    """Collect token usage of every provider response in this scope (child tasks share the list)."""
+    return _usage_sink.set(sink)
+
+
+def reset_usage_sink(token: object) -> None:
+    _usage_sink.reset(token)  # type: ignore[arg-type]
 
 
 def current_provider_meta() -> dict[str, object] | None:
@@ -670,6 +703,77 @@ class ModelGateway:
                 )
             raise
 
+    async def complete_recipe_structured(
+        self,
+        recipe_id: str,
+        messages: list[dict[str, Any]],
+        *,
+        tool_name: str,
+        schema: dict[str, Any],
+        description: str = "Return the structured answer.",
+        retry_ambiguous: bool = True,
+    ):
+        """Strict tool-call structured output; json_object fallback if the beta rejects it.
+
+        Unlike ``complete_recipe`` a truncated answer is returned (``finish_reason``)
+        so the caller can salvage complete items instead of failing a whole chapter.
+        """
+        from .structured import StructuredReply, beta_base_url, strict_tool
+
+        recipe = get_recipe(recipe_id)
+        profile = self._profile_for_completion(recipe.role)
+        api_key = self.store.resolve_api_key(profile)
+        base_url = self.store.resolve_base_url(profile)
+        call_timeout = self._recipe_timeout(recipe)
+        if (
+            _strict_tools_enabled()
+            and profile.provider == "deepseek"
+            and profile.capabilities.tool_calling
+        ):
+            kwargs = build_completion_kwargs(
+                profile,
+                messages=messages,
+                thinking=recipe.thinking,
+                json_mode=False,
+                max_tokens=recipe.max_tokens,
+                timeout=call_timeout,
+                api_key=api_key,
+                base_url=beta_base_url(base_url),
+                temperature=None,
+                tools=[strict_tool(tool_name, description, schema)],
+            )
+            kwargs["tool_choice"] = {"type": "function", "function": {"name": tool_name}}
+            try:
+                response = await self._invoke_provider(
+                    profile, kwargs, call_timeout=call_timeout, retry_ambiguous=retry_ambiguous
+                )
+            except ModelCallError as exc:
+                if exc.code not in {"MODEL_REQUEST_INVALID", "MODEL_NOT_FOUND"}:
+                    raise
+                logger.warning(
+                    "STRICT_TOOL_REJECTED recipe=%s code=%s; falling back to json_object",
+                    recipe_id, exc.code,
+                )
+            else:
+                text, finish = _strict_tool_arguments(response, tool_name)
+                return StructuredReply(text=text, finish_reason=finish, mode="strict_tool")
+        kwargs = build_completion_kwargs(
+            profile,
+            messages=messages,
+            thinking=recipe.thinking,
+            json_mode=True,
+            max_tokens=recipe.max_tokens,
+            timeout=call_timeout,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=None,
+        )
+        response = await self._invoke_provider(
+            profile, kwargs, call_timeout=call_timeout, retry_ambiguous=retry_ambiguous
+        )
+        text, finish = _message_text(response)
+        return StructuredReply(text=text, finish_reason=finish, mode="json_object")
+
     async def complete_recipe_with_tools(
         self,
         recipe_id: str,
@@ -1015,3 +1119,61 @@ def get_model_gateway() -> ModelGateway:
 def reset_model_gateway_cache() -> None:
     if hasattr(get_model_gateway, "cache_clear"):
         get_model_gateway.cache_clear()
+
+
+def _strict_tools_enabled() -> bool:
+    try:
+        from ...config import get_settings
+
+        return bool(get_settings().model_strict_tools)
+    except Exception:  # noqa: BLE001 - settings unavailable in some unit contexts
+        return False
+
+
+def _field(value: Any, name: str, default: Any = None) -> Any:
+    return value.get(name, default) if isinstance(value, dict) else getattr(value, name, default)
+
+
+def _first_choice(response: Any) -> Any:
+    try:
+        return response.choices[0]
+    except (AttributeError, IndexError, KeyError, TypeError):
+        raise ModelCallError("model returned an invalid response", code="MODEL_RESPONSE_INVALID") from None
+
+
+def _message_text(response: Any) -> tuple[str, str | None]:
+    """Content + finish_reason; a truncated answer is returned, not raised."""
+    choice = _first_choice(response)
+    finish = _field(choice, "finish_reason")
+    note_provider_response(response_arrived=True, finish_reason=finish, token_usage=_safe_token_usage(response))
+    content = _field(_field(choice, "message"), "content")
+    if not content or not isinstance(content, str):
+        raise ModelCallError(
+            "model returned an empty response",
+            kind=ModelCallFailureKind.OUTPUT_LIMIT if finish in {"length", "max_tokens"} else ModelCallFailureKind.EMPTY_RESPONSE,
+            code="MODEL_RESPONSE_INVALID",
+        )
+    return content, finish
+
+
+def _strict_tool_arguments(response: Any, tool_name: str) -> tuple[str, str | None]:
+    choice = _first_choice(response)
+    finish = _field(choice, "finish_reason")
+    note_provider_response(response_arrived=True, finish_reason=finish, token_usage=_safe_token_usage(response))
+    message = _field(choice, "message")
+    for call in _field(message, "tool_calls", []) or []:
+        function = _field(call, "function")
+        if _field(function, "name") in (tool_name, None):
+            arguments = _field(function, "arguments", "")
+            if isinstance(arguments, dict):
+                arguments = json.dumps(arguments, ensure_ascii=False)
+            if arguments:
+                return str(arguments), finish
+    content = _field(message, "content")
+    if isinstance(content, str) and content.strip():
+        return content, finish  # model answered in content instead of the tool
+    raise ModelCallError(
+        "model returned no tool call",
+        kind=ModelCallFailureKind.OUTPUT_LIMIT if finish in {"length", "max_tokens"} else ModelCallFailureKind.EMPTY_RESPONSE,
+        code="MODEL_RESPONSE_INVALID",
+    )

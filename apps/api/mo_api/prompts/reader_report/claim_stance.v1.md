@@ -10,7 +10,7 @@ Labels:
 
 Rules:
 
-1. Judge each pair independently, using only that pair's `evidence`. Do not use outside knowledge.
+1. Judge each pair independently, using only that pair's `evidence`. Do not use outside knowledge. The `evidence` of one pair may contain several sources marked [来源1], [来源2]; judge whether they support the claim taken together (a sentence that combines two facts is `supports` when each fact is stated by one of the sources).
 2. A claim that adds any entity, number, condition or conclusion not present in the evidence is `neutral`, not `supports`.
 3. A claim that faithfully reports a disagreement or limitation stated in the evidence is `supports`.
 4. Hedging and scope-limiting wording is not an extra assertion. For claims such as "现有证据只支持条件性推荐", "现有证据仅支持……", "尚不能确定……" or "证据并未说明……", judge the substantive content: label `supports` when the evidence establishes that content and the claim does not assert more than the evidence shows; a statement that the evidence does not mention something is `supports` when the pair's evidence indeed does not mention it.

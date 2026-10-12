@@ -486,6 +486,10 @@ def test_two_threads_cannot_both_take_the_last_slot(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_production_writer_reads_the_sqlite_grant(engine, monkeypatch) -> None:
     """The production writer uses a fake provider and the durable grant."""
+    # Legacy writer contract: one bindings call per section (write_first has its own tests).
+    from mo_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "report_section_write_contract", "bindings")
     from mo_api.adapters.model_gateway.gateway import ModelGateway
     from mo_api.models.model import ModelCapability, ModelProfile
     from mo_api.services.reader_report_llm import ReaderReportOutlinePlanner
@@ -1253,6 +1257,10 @@ async def test_regeneration_uses_the_plan_grant_not_the_newest(engine) -> None:
             self.seen: str | None = None
 
         async def build_all_enhanced(self, request):
+            self.seen = lookup_active_grant_id(engine, task_id)
+            raise RuntimeError("stop after bind")
+
+        def build_all(self, request):  # full report regeneration builds deterministically
             self.seen = lookup_active_grant_id(engine, task_id)
             raise RuntimeError("stop after bind")
 

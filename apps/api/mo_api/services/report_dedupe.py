@@ -154,3 +154,112 @@ def drop_sentences(drafts: Mapping, targets: Mapping[str, Sequence[str]]) -> tup
             out[key] = rebuilt
             removed.extend((str(getattr(key, "value", key)), t) for t in actually)
     return out, removed
+
+
+# ---------------------------------------------------------------- boilerplate clauses
+# 2026-10-12: paraphrased boilerplate ("MO 对代码和文档做静态推断，给 X 的「Y」打了 0.7 分
+# （满分一分），这一分数未经实测") repeats with different values, so whole-sentence
+# near-duplicate checks miss it. Within one chapter we keep the first occurrence of each
+# boilerplate clause and drop later ones. A clause that carries a digit is never dropped,
+# so no number or fact disappears.
+
+_HEDGE_KEYS = ("未经实测", "未经过实测", "尚未实测", "静态推断", "静态评估", "满分一分", "满分 1 分", "仅供参考")
+_CLAUSE_SPLIT = re.compile(r"(?<=[，；,;])")
+_QUOTED = re.compile(r"「[^」]*」|“[^”]*”")
+_ASCII_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_./+-]*")
+_DIGITS = re.compile(r"\d")
+_PAREN_HEDGE = re.compile(r"[（(][^（）()]*(?:满分|未经实测|未经过实测|静态推断|静态评估|静态分析)[^（）()]*[）)]")
+
+
+def _drop_hedge_paren(match: re.Match[str]) -> str:
+    """Drop a repeated hedge parenthetical unless it carries a measurement."""
+    inner = re.sub(r"满分\s*(?:一|1)\s*分", "", match.group(0))
+    return match.group(0) if re.search(r"\d", inner) else ""
+
+
+def _split_clauses(text: str) -> list[str]:
+    """Split after ，；,; that sit outside parentheses/quotes."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for index, char in enumerate(text):
+        if char in "（(「“":
+            depth += 1
+        elif char in "）)」”" and depth:
+            depth -= 1
+        elif char in "，；,;" and depth == 0:
+            parts.append(text[start:index + 1])
+            start = index + 1
+    if start < len(text):
+        parts.append(text[start:])
+    return parts
+
+
+def clause_skeleton(text: str) -> str:
+    masked = _QUOTED.sub("Q", text)
+    masked = _ASCII_WORD.sub("W", masked)
+    masked = _DIGITS.sub("0", masked)
+    return normalize(masked)
+
+
+def _hedge_key(clause: str) -> str | None:
+    return next((key for key in _HEDGE_KEYS if key in clause), None)
+
+
+def _tidy(text: str) -> str:
+    text = re.sub(r"^[，；,;\s]+", "", text)
+    text = re.sub(r"[，；,;]\s*([。！？.!?])", r"\1", text)
+    text = re.sub(r"[，；,;]\s*$", "。", text)
+    # dropping the leading subject clause leaves "给 X 的「Y」打了 0.7 分" -> "X 的「Y」得 0.7 分"
+    match = re.match(r"^给\s*(.+?)\s*(?:打了\s*)?(\d[\d.]*\s*分.*)$", text)
+    if match:
+        text = f"{match.group(1)}得 {match.group(2)}"
+    return text.strip()
+
+
+_CONTRAST_LEAD = re.compile(r"^(但|但是|不过|然而|可是|却|而且|并且|所以|因此)")
+
+
+def collapse_boilerplate(sentences: Sequence[str]) -> list[str]:
+    """One chapter's sentences in reading order -> same-length list with repeats collapsed."""
+    seen_skeletons: set[str] = set()
+    seen_hedges: set[str] = set()
+    paren_seen = False
+    out: list[str] = []
+    for sentence in sentences:
+        text = sentence
+        if _PAREN_HEDGE.search(text):
+            if paren_seen:
+                text = _PAREN_HEDGE.sub(_drop_hedge_paren, text)
+            paren_seen = True
+        clauses = [c for c in _split_clauses(text) if c]
+        # questions / rhetorical leads mention a hedge without stating it; they never seed
+        seeds = not text.rstrip().endswith(("？", "?"))
+        kept: list[str] = []
+        dropped_prev = False
+        orphaned = False
+        for clause in clauses:
+            skeleton = clause_skeleton(clause)
+            hedge = _hedge_key(clause)
+            repeat = (len(skeleton) >= 6 and skeleton in seen_skeletons) or (
+                hedge is not None and hedge in seen_hedges
+            )
+            carries_number = bool(_DIGITS.search(_QUOTED.sub("", clause)))
+            if repeat and not carries_number and len(clauses) > 1:
+                dropped_prev = True
+                continue
+            if dropped_prev and kept and _CONTRAST_LEAD.match(clause.lstrip("，,；; ")):
+                orphaned = True  # "X 时，[dropped]，但 Y" would read as broken grammar
+            dropped_prev = False
+            kept.append(clause)
+            if not seeds:
+                continue
+            if len(skeleton) >= 6:
+                seen_skeletons.add(skeleton)
+            if hedge is not None:
+                seen_hedges.add(hedge)
+        candidate = _tidy("".join(kept))
+        if orphaned or not candidate or sorted(_DIGITS.findall(candidate)) != sorted(_DIGITS.findall(text)):
+            candidate = text  # never lose a number; fall back to the (paren-trimmed) text
+        out.append(candidate)
+    return out

@@ -68,10 +68,11 @@ describe('ComparisonView', () => {
     expect(screen.getByText('Use Repository A for quality-sensitive prototypes.')).toBeInTheDocument()
     expect(screen.getByText('No bounded runtime benchmark')).toBeInTheDocument()
     expect(screen.getByText('Strong evidence')).toBeInTheDocument()
-    const evidenceLinks = screen.getAllByRole('link', { name: 'ev-1' })
+    const evidenceLinks = screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/tasks/task-1/evidence?evidence=ev-1')
     expect(evidenceLinks).not.toHaveLength(0)
     for (const link of evidenceLinks) {
-      expect(link).toHaveAttribute('href', '/tasks/task-1/evidence?evidence=ev-1')
+      expect(link).toHaveTextContent(/^来源 \d+$/)
+      expect(link.textContent).not.toContain('ev-1') // no internal ids shown
     }
   })
 

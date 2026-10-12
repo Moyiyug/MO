@@ -124,7 +124,7 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         role=ModelRole.FAST,
         thinking=ThinkingLevel.OFF,
         json_mode=True,
-        max_tokens=4096,
+        max_tokens=16384,
     ),
     _recipe(
         "report.execution_summary",
