@@ -1260,6 +1260,10 @@ async def test_regeneration_uses_the_plan_grant_not_the_newest(engine) -> None:
             self.seen = lookup_active_grant_id(engine, task_id)
             raise RuntimeError("stop after bind")
 
+        def build_all(self, request):  # full report regeneration builds deterministically
+            self.seen = lookup_active_grant_id(engine, task_id)
+            raise RuntimeError("stop after bind")
+
         async def build_one_enhanced(self, *args, **kwargs):
             raise AssertionError("single artifact rebuild")
 
