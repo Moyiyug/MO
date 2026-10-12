@@ -18,7 +18,7 @@
 | W3 | **大仓库。**按业界做法设上限（§6）。超出上限的部分标"未覆盖"。具体数值负责人还可以再调。 |
 | W4 | **跨语言。**按"Python 接口 → 绑定层 → C++/C 实现"的顺序往下追。认不出来的标"未确认"。 |
 | W5 | **报告位置。**单独成一章。内容按模块拆成流程图、步骤卡、参数卡、突破点、误区，前端负责渲染。 |
-| W6 | **前端。**允许新增前端组件和依赖。现在 `mermaid` 只显示占位块，`@xyflow/react` 已经安装可用。 |
+| W6 | **前端。**允许新增前端组件和依赖。现在 `mermaid` 只显示占位块。**流程图（2026-10-12 负责人决定）：做成论文插图式静态 SVG，不用 `@xyflow/react` 的可拖动画布**（不适合论文式报告，也没法导出打印）。见 §9.1。 |
 | W7 | **验收。**用 hnswlib、FAISS、LightGBM 三个仓库先跑通，最终由负责人判定。 |
 | W8 | **复用向量化。**现有的 Chroma 仓库索引用来定位入口、补间接调用、检索每一步的证据。 |
 | W9 | **由程序决定读什么。**模型不能自由翻代码，只解释程序已经选好的代码片段（MO 的老原则）。 |
@@ -39,8 +39,8 @@
 | recipe | `adapters/model_gateway/recipes.py` 的 `_recipe(id, role, thinking, json_mode, max_tokens)`。 | 新增 `mechanism.explain_path` 和 `mechanism.summarize`。 |
 | 报告流程 | `services/reader_report_pipeline.py` 的 `_generate_slot`（P1-27，默认 `REPORT_FLOW=slot`）。固定 8 章 `CANONICAL_SECTION_KEYS`（`models/report_v3.py:22`）。 | **不新增 canonical 章。**机制解读作为快照上的独立字段，渲染在第 3 章"研究现状"之后（理由见 §8）。 |
 | 快照 | `ReportSnapshot`（`models/report_v3.py:133`），章节 `ReportSectionV3.comparison_table` 是"结构化数据挂在快照上，由前端渲染"的先例。 | 新增 `ReportSnapshot.mechanism: MechanismExplainer | None`。 |
-| 渲染 | `services/reader_report_renderer.py`：拼 markdown，对比表由 `method_comparison_render.render_comparison_markdown` 插入。 | 新增 `mechanism_render.render_mechanism_markdown`，导出时附带 mermaid 代码块。 |
-| 前端 | `apps/web`：React 19、Tailwind 4、`@xyflow/react` 12（工作流图已经在用：`features/workflow/buildGraph.ts`、`StepNode.tsx`）、`mermaid`（已安装，`SafeMarkdown.tsx:93` 只渲染成占位）。报告页面是 `features/report/components/ReportArticle.tsx`，类型在 `types/reportV3.ts`。 | 流程图用 `@xyflow/react` 画（复用现有经验，交互好）。导出的 markdown 里用 mermaid。 |
+| 渲染 | `services/reader_report_renderer.py`：拼 markdown，对比表由 `method_comparison_render.render_comparison_markdown` 插入。 | 新增 `mechanism_render.render_mechanism_markdown`；流程图由后端生成确定性 SVG，导出时以 data URI 图片 + 图注嵌入（P4-12A）。mermaid 只作可选兜底，默认关闭。 |
+| 前端 | `apps/web`：React 19、Tailwind 4、`@xyflow/react` 12（工作流图已经在用：`features/workflow/buildGraph.ts`、`StepNode.tsx`）、`mermaid`（已安装，`SafeMarkdown.tsx:93` 只渲染成占位）。报告页面是 `features/report/components/ReportArticle.tsx`，类型在 `types/reportV3.ts`。 | 流程图：后端算布局并出 SVG；前端用纯 React `<svg>` 按同一份布局 JSON 渲染并加点击展开。不用 `@xyflow/react`，工作流页面不受影响。 |
 | 迁移 | Alembic，`storage/alembic/versions/0001～0003`。 | 新增 `0004_mechanism_explainers`。 |
 | CI | `.github/workflows/ci.yml`：hygiene、backend-fast（`not slow and not live_model`）、backend-full、frontend（contracts、unit、lint、build）。 | 所有新测试都离线，不加 `live_model` 标记。 |
 
@@ -80,8 +80,9 @@ code_understanding 节点（已有逻辑之后）
       10. persist + evidence                       P4-10  表 mechanism_explainers；EvidenceItem(REPO_FILE)
 报告生成（slot 流程）
   └─ load_mechanism(task_id, plan_version) → align_phases(两个仓库) → ReportSnapshot.mechanism   P4-12
-     renderer：第 3 章后插入"它内部怎么运作"的 markdown 和 mermaid                              P4-12
-前端：MechanismChapter（流程图、步骤卡、参数卡、并排对比、未覆盖清单）                          P4-13/P4-14
+     renderer：第 3 章后插入"它内部怎么运作"的 markdown                                         P4-12
+     figure：layout_figure → render_svg → ReportSnapshot.mechanism_figures；导出嵌 SVG 图 + 图注   P4-12A
+前端：MechanismChapter（论文插图式 SVG 流程图、点击在图下展开步骤卡、参数卡、未覆盖清单）      P4-13/P4-14
 ```
 
 ## 5. 数据结构（`models/mechanism.py`，P4-01）
@@ -248,7 +249,7 @@ MechanismExplainer { schema_version, repos: list[RepoMechanism] (≤2), alignmen
   2. 用 `align_phases` 对齐两个仓库的步骤；
   3. 写入快照。
 - markdown 和导出：在第 3 章与第 4 章之间插入一章"它内部怎么运作"，不编号，用 `## 它内部怎么运作`。内容依次为：
-  - 每条路径一个 ```mermaid``` 流程图，节点使用 `step.title`；
+  - 每个阶段一张 SVG 流程图（两仓合图，`![图 4-n …](data:image/svg+xml;base64,…)` + 斜体图注），由 P4-12A 生成；
   - 步骤表；
   - 参数卡列表；
   - 突破点；
@@ -265,11 +266,7 @@ MechanismExplainer { schema_version, repos: list[RepoMechanism] (≤2), alignmen
 - **章节头**：标题"它内部怎么运作"，下面一行写"由程序沿代码追踪，每一步都标了代码位置"。右侧放图例：确认（实心）、未确认（虚线框加"未确认"徽标）、模板（灰色）。
 - **阶段切换**：Tab 列出 build / query（或 train / predict），每个 Tab 对应一个 `Phase`。
 - **并排对比**（两个仓库时）：两栏布局，每栏顶部是仓库名和 `binding_kind` 徽标（例如"pybind11 → C++"）。同一行放 `PhaseAlignment.step_pairs` 里配对的两张步骤卡；一边没有对应步骤时显示一个"—"占位块。屏幕宽度小于 1024px 时改成上下堆叠。
-- **流程图**：`@xyflow/react`，从上到下排布。
-  - 节点：步骤序号圆点、标题，加一个 phase 色条。
-  - 边：`loop` 用回环虚线；`call` 用实线并带"调用"标签。
-  - 点击节点会滚动到对应的步骤卡并高亮。
-  - 节点总数不超过 16，不需要额外引入布局库，按 `order` 简单纵向排布即可。
+- **流程图**：论文插图式静态 SVG，详见 §9.1。点击某一步，在**图下方**展开这一行的步骤卡（两仓并排），图本身保持干净。
 - **步骤卡**，结构如下：
   ```
   ┌▌3  在每一层贪心找最近邻                       [确认]
@@ -284,8 +281,34 @@ MechanismExplainer { schema_version, repos: list[RepoMechanism] (≤2), alignmen
 - **突破点**：带 💡 图标的强调卡片，最多 3 张。每张都注明"见第 n 步"。
 - **常见误区**：两列卡片，左边"❌ 误解"，右边"✅ 实际"。
 - **未覆盖**：折叠面板，列出每一项的原因和入口位置。
-- **mermaid**：保留 `SafeMarkdown` 的占位，不在页面上渲染 mermaid。页面统一用组件渲染；mermaid 只用于导出的 markdown，以免 `mermaid` 引入 XSS 风险和约 600KB 的包体积。
+- **mermaid**：保留 `SafeMarkdown` 的占位，页面不渲染 mermaid。导出默认也不含 mermaid，只在 `mechanism_export_mermaid=True` 时以 `<details>` 附在图注后作兜底。
 - **可访问性**：卡片用语义化的 `<section>/<h4>`，状态不能只靠颜色区分，必须同时有文字徽标。
+
+### 9.1 流程图：论文插图式 SVG（P4-12A / P4-13）
+
+负责人决定（2026-10-12）：工作流页面那种可拖动画布（`@xyflow/react`）太像操作界面，放进论文式报告不合适，也没法导出和打印。改为论文 Figure 风格。
+
+**单一来源**：后端 `layout_figure()` 算出带坐标的 `FigureLayout`，`render_svg()` 把它序列化成确定性 SVG。两者都存进 `ReportSnapshot.mechanism_figures`。导出用 SVG 字符串；页面用 React 按 layout JSON 逐元素画 `<svg>`（不用 `dangerouslySetInnerHTML`），前端不算坐标，所以两边是同一张图。
+
+**版式**
+- 每个阶段（建索引 / 查询 / 训练 / 预测）一张图，两仓合在同一张图里：左栏仓库 A、右栏仓库 B，顶部是仓库名。
+- 竖向排列，一行一步。两仓时行来自 `PhaseAlignment.step_pairs`，同一步在同一行、等高、顶对齐；一侧没有对应时画虚线占位框“无对应步骤”。
+- 左侧行号栏显示 1、2、3…；步骤框内是序号圆点 + 标题（最多 2 行，超出用“…”），不放正文，图保持简洁。
+- 箭头：栏内相邻步骤竖直箭头；`loop` 边走框右侧的回环道，虚线，标“循环”；`call` 不单独画。
+- 差异高亮（三条确定性规则）：一侧缺步骤 / 两侧确认状态不同 / 两侧实现语言不同。差异行整行浅底色，并在行号旁标“≠”，灰度打印也能分辨。
+- 编号与图注：按阶段顺序编号“图 4-1、图 4-2…”，图注在图下方，如“图 4-1　hnswlib 与 Annoy：查询流程”。图例一行画在图内底部。
+
+**布局算法**：固定网格，不引入布局库。常量：字号 13px、行高 18、四周留白 24、行号栏 28、栏宽 260（单栏 360）、栏间距 48、回环道 24、框内边距 12×10、行间距 20、最多 16 行。字宽用确定性估算（CJK 13px、ASCII 字母数字 8px、空格 4px），英文标识符整词不拆。行高 = 本行最多行数 × 18 + 20。
+
+**样式令牌**（内联在 SVG 属性里，页面复用同一组值）：正文/框线 `#1f2933`，次要文字 `#6b7280`，箭头 `#9aa5b1`，框填充 `#ffffff`，差异底色 `#fbf3e0`、差异标记 `#9a6b16`，唯一彩色是序号圆点 `#2f5d8a`；线宽 1.25，虚线 `4 3`；字体 Noto Sans SC / PingFang SC / 微软雅黑。已确认＝实线框，未确认＝虚线框且标题带“（未确认）”，仅定位＝灰框灰字。
+
+**SVG 结构**：`<svg role="img" aria-labelledby>` → `<title>`（图号 + 图注）→ `<desc>`（程序生成的逐步文字描述）→ `<defs>`（箭头 marker）→ 栏标题 → `g.mo-fig-row`（含 `g.mo-fig-step[data-step-id][data-status]` / `g.mo-fig-empty`）→ `g.mo-fig-edges` → `g.mo-fig-legend`。属性按字母序、坐标为整数、无随机 id，同输入字节级相同。
+
+**交互（仅页面）**：每一步可点击、可 Tab 聚焦、Enter/Space 选中；选中只加一圈细框，讲解卡和代码位置在图**下方**展开（P4-14），图本身不变。不缩放、不拖动；窄屏等比缩小，两栏时允许横向滚动。
+
+**导出**：导出的 `.md` 在每个阶段处嵌 `![图 4-1 …](data:image/svg+xml;base64,…)` 加斜体图注，Typora / VS Code / pandoc 转 PDF 都显示同一张图。默认不输出 mermaid；`mechanism_export_mermaid=True` 时在 `<details>` 中附 mermaid 文本兜底。
+
+**测试**：布局纯函数单测；3 份手写夹具（两仓 query、单仓 build、含循环与未确认）的 SVG 金样逐字节比较（P4-12A），端到端夹具 SVG 金样（P4-15）；前端用同一输入断言步骤数、差异行数、图注、键盘交互（P4-13）。
 
 ## 10. 风险与对策
 
@@ -306,7 +329,8 @@ MechanismExplainer { schema_version, repos: list[RepoMechanism] (≤2), alignmen
 2. 这一章放在第 3 章之后，还是第 4 章"方法对比"之前？两处其实是同一个位置。还需要确认第 4 章要不要引用"突破点"。
 3. 是否要独立的"单仓源码导读"模式（只输入一个仓库，就输出这一章）？本期只预留，不实现。
 4. 上限数值（18 文件、10 函数、每仓 6 次调用）是否合适？
-5. 页面上是否需要 mermaid（目前只用于导出）？
+5. ~~页面上是否需要 mermaid~~（已定：页面和导出都用 SVG 图，mermaid 只作可选兜底，默认关）。
 6. grok 写的 P4 代码是像这几份文档一样直接提交到 master，还是沿用 P1 的方式：先放在分支 `feature/p4-mechanism`，开草稿 PR，由负责人合并？任务文档目前按后者写。
+7. 流程图编号前缀暂定“图 4-n”（负责人示例）。机制章插在第 3 章之后、不占编号，如需与第 4 章“方法对比”区分，可改为“图 M-n”，只改 `FIGURE_CHAPTER` 常量。
 
 补充：前端报告页渲染的是 `snapshot.sections[*].markdown`，**不是** `snapshot.markdown`。所以页面上的这一章由 `MechanismChapter` 组件根据 `snapshot.mechanism` 渲染（P4-13），渲染器插入的 markdown 只用于导出和纯文本视图。

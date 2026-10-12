@@ -1,11 +1,11 @@
-# P4-12 机制解读：报告集成（快照字段、两仓对齐、markdown/mermaid 导出、账本规则）
+# P4-12 机制解读：报告集成（快照字段、两仓对齐、markdown 导出；流程图见 P4-12A、账本规则）
 
 > 对应：设计 §8。前置：P4-11。规模：M（3 个提交：1 快照与对齐，2 渲染，3 流水线接入）。**不调用模型。**
 
 ## 1. 目标
 1. `ReportSnapshot.mechanism: MechanismExplainer | None = None`（只新增字段）。
 2. `services/mechanism/align.py`：`align_phases(repos) -> list[PhaseAlignment]`。
-3. `services/mechanism_render.py`：`render_mechanism_markdown(...)`。章节放在第 3 章之后，带 mermaid。
+3. `services/mechanism_render.py`：`render_mechanism_markdown(...)`。章节放在第 3 章之后。**本任务不画流程图**：在章节引言之后、各仓库小节之前，按 phase 顺序逐个调用一个 `figure_md: Callable[[Phase], str] | None = None` 钩子，P4-12A 用它插入 SVG 图和图注。mermaid 生成函数 `_mermaid_for_path` 照写但只在 `settings.mechanism_export_mermaid=True` 时调用（P4-12A 加开关，本任务先按 False 处理）。
 4. `_generate_slot` 读取已落库的机制解读，写进快照和 markdown。
 
 ## 2. 背景
@@ -40,13 +40,9 @@ def render_mechanism_markdown(m: MechanismExplainer, *, safe: Callable[[str], st
     """无 repos 或全部 skipped/failed → None。结构：
     ## 它内部怎么运作
     > 由程序沿代码追踪核心路径，每一步都标出代码位置。标“未确认”的步骤是按名称推断的。
+    {figure_md(phase) for phase in phases}   ← P4-12A 插入图片 + 图注（两仓同一阶段一张）；钩子为 None 时不插
     ### <repo_name>：<one_line>
     #### <path.title>
-    ```mermaid
-    flowchart TD
-      s1["1 随机决定层数"] --> s2["2 ..."]
-      s3 -. 循环 .-> s2
-    ```
     | 步骤 | 做什么 | 为什么这样设计 | 代码位置 |
     （status=unconfirmed 的标题后加“（未确认）”；template 的 why 列为“—”）
     **关键参数**：- `M`：含义；调大…；调小…
@@ -54,7 +50,7 @@ def render_mechanism_markdown(m: MechanismExplainer, *, safe: Callable[[str], st
     <details><summary>未覆盖（n 项）</summary> - what（原因中文）：path:Ls </details>
     """
 ```
-- mermaid 节点的文本要转义：去掉 `"[]{}<>|`，长度不超过 20 字。节点 id 用 `s{order}`，每个仓库、每条路径各自独立编号。
+- （仅兜底用）`_mermaid_for_path` 的节点文本要转义：去掉 `"[]{}<>|`，长度不超过 20 字。节点 id 用 `s{order}`，每个仓库、每条路径各自独立编号。
 - 原因码的中文对照：`cap_files` 为"超出文件上限"，`cap_functions` 为"超出函数上限"，`side_branch` 为"旁支，暂不展开"，`parse_failed` 为"解析失败"，`binding_unresolved` 为"未能从 Python 追到实现"。
 - 渲染器：在 `key == "research_landscape"` 那一章的 `section_parts` 拼好之后，**单独**生成一段 markdown，插进总 markdown 里。**不新增 `ReportSectionV3`，也不改 `CANONICAL_SECTION_KEYS`。**
 
@@ -83,8 +79,9 @@ def render_mechanism_markdown(m: MechanismExplainer, *, safe: Callable[[str], st
 - `test_align_pairs_by_relative_position`
 - `test_align_single_repo`
 - `test_render_none_when_all_skipped`
-- `test_render_contains_mermaid_and_locations`：输出包含 ```mermaid、`flowchart TD`、`hnswlib/hnswalg.h:L`，以及"（未确认）"。
-- `test_mermaid_labels_escaped`
+- `test_render_contains_locations`：输出包含 `hnswlib/hnswalg.h:L` 和"（未确认）"，且**不含** ```mermaid（默认）。
+- `test_render_calls_figure_hook`：传入假钩子，返回文本按 phase 顺序出现在引言之后、第一个仓库小节之前。
+- `test_mermaid_labels_escaped`（直接测 `_mermaid_for_path`）
 - `test_snapshot_old_payload_still_loads`：没有 mechanism 字段的旧 JSON 也能 `model_validate`。
 - `test_slot_pipeline_includes_mechanism_when_enabled`：在 `tests/unit/test_slot_pipeline.py` 现有的假网关夹具上，把开关打开，并 monkeypatch `MechanismRepository.list_for_task` 返回夹具结果。断言 `snapshot.mechanism` 不为空，markdown 里"它内部怎么运作"出现在第 3 章和第 4 章标题之间，而且**报告的模型调用次数和不开开关时相同**。
 - `test_slot_pipeline_unchanged_when_disabled`
@@ -95,7 +92,7 @@ cd apps/web && npm run test:contracts
 ```
 
 ## 7. 验收
-- [ ] 8 个用例通过；现有 slot 测试全绿；contracts 测试通过。
+- [ ] 9 个用例通过；现有 slot 测试全绿；contracts 测试通过。
 
 ## 8. 回滚
 撤回 3 个提交即可。快照字段是可选的，旧数据不受影响。
@@ -104,7 +101,7 @@ cd apps/web && npm run test:contracts
 ```text
 你在仓库 MO 的 feature/p4-mechanism 分支。任务 P4-12：机制解读接入报告。读 docs/maintenance/refactor-tasks/P4-12-report-integration.md。
 第 1 步：ReportSnapshot.mechanism 字段 + services/mechanism/align.py + 测试，提交 "P4-12 (1): ..."。
-第 2 步：services/mechanism_render.py（mermaid 转义）+ 渲染器在第 3 章后插入 + 测试，提交 "P4-12 (2): ..."。
+第 2 步：services/mechanism_render.py（figure_md 钩子；mermaid 仅兜底函数）+ 渲染器在第 3 章后插入 + 测试，提交 "P4-12 (2): ..."。
 第 3 步：_generate_slot 读取已落库结果写入快照（只读，不调用模型），加 slot 流水线测试，跑 contracts，提交 "P4-12 (3): ..."。
 不改 CANONICAL_SECTION_KEYS、大纲、立场检查与发布档位。
 ```
