@@ -181,7 +181,8 @@ def demote_table(table, claims: Sequence, verdicts: Mapping[str, str]):
         row = row.model_copy(deep=True)
         cells = []
         for cell in row.cells:
-            if cell.source == "model" and cell_claim_key(row, cell) in bad:
+            # only filled cells whose number the judge did not accept; a gap cell keeps blocking (M6)
+            if cell.source == "model" and cell.status == "filled" and cell_claim_key(row, cell) in bad:
                 cell = cell.model_copy(update={"status": "not_reported", "value": "", "evidence_ids": [], "conditions": None})
                 changes += 1
             cells.append(cell)
