@@ -75,17 +75,48 @@ def polish_targets(docs: Mapping[str, object], order: Sequence[str], titles: Map
                 continue
             for sentence in block.sentences:
                 text = sentence.text.strip()
-                if len(text) < 8 or "|" in text:
+                if len(text) < 8 or "|" in text or not text.endswith(_END):  # titles, table rows
                     continue
                 out.append((key, sentence))
     return out[:MAX_ITEMS]
 
 
+_CAVEAT = re.compile(r"静态推断|未经实测|尚未经过实测|满分一分|并未经过实测")
+_STIFF = re.compile(r"^(本章|这一章|MO 据此|MO 依据|按 MO|常见误区：|建议补做的验证：)")
+_TEMPLATE = re.compile(r"的核心思路：|^\S+ 采用 .+ License。$")
+
+
+def edit_requests(targets: Sequence[tuple[str, object]]) -> dict[int, str]:
+    """Concrete, server-detected feedback per sentence (OpenScholar-style feedback items)."""
+    asks: dict[int, str] = {}
+    prev_key, caveat_seen, prev_opener = None, False, None
+    for i, (key, sentence) in enumerate(targets):
+        text = sentence.text.strip()
+        if key != prev_key:
+            caveat_seen, prev_opener = False, None
+            if prev_key is not None:
+                asks[i] = "本章首句：加一个承接上一章的过渡，使两章衔接自然。"
+        prev_key = key
+        if _CAVEAT.search(text):
+            if caveat_seen:
+                asks.setdefault(i, "本章前文已说明过『静态推断/未经实测』，此处改为更轻的说法（如『同样是推断值』），避免重复。")
+            caveat_seen = True
+        opener = (_STIFF.match(text) or [None])[0]
+        if opener and (opener == prev_opener or opener in {"本章", "这一章"}):
+            asks.setdefault(i, f"开头『{opener}』生硬或与上一句重复，换一种自然的开头。")
+        prev_opener = opener
+        if _TEMPLATE.search(text):
+            asks.setdefault(i, "句子像模板填空，改成通顺的叙述句。")
+    return asks
+
+
 def polish_payload(targets: Sequence[tuple[str, object]], titles: Mapping[str, str], language: str) -> dict:
+    asks = edit_requests(targets)
     return {
         "language": language,
         "sentences": [
-            {"index": i, "chapter": titles.get(key, key), "text": sentence.text}
+            {"index": i, "chapter": titles.get(key, key), "text": sentence.text,
+             **({"edit_request": asks[i]} if i in asks else {})}
             for i, (key, sentence) in enumerate(targets)
         ],
     }
