@@ -118,7 +118,7 @@ _SERVER_OWNED_SENTENCE_KINDS = {
 def _is_format_failure(exc: BaseException) -> bool:
     failure = getattr(exc, "failure", None)
     if failure is None:
-        return isinstance(exc, ValueError)
+        return isinstance(exc, (ValueError, ReaderReportStageError))
     return getattr(failure, "category", None) == "format" or bool(
         {"BINDING_INVALID", "SCHEMA_INVALID"} & set(getattr(failure, "issue_codes", ()) or ())
     )
@@ -396,11 +396,6 @@ def _apply_outline_repair(
             chapter_patch.required_claim_ids is not None
             and "CHAPTER_REQUIRED_CLAIM_MISSING" in allowed
         ):
-            if chapter.required_claim_ids:
-                raise ReaderReportStageError(
-                    "Reader-report outline repair targeted a chapter that already "
-                    "selected required claims."
-                )
             allowed_claim_ids: set[str] = set()
             for artifact_type in chapter.allowed_artifact_types:
                 allowed_claim_ids.update(
@@ -411,8 +406,9 @@ def _apply_outline_repair(
                     "Reader-report outline repair selected a claim outside the "
                     "chapter's allowed artifact claims."
                 )
+            # a chapter may already list claims that are not eligible; add the eligible ones
             chapter.required_claim_ids = list(
-                dict.fromkeys(chapter_patch.required_claim_ids)
+                dict.fromkeys([*chapter.required_claim_ids, *chapter_patch.required_claim_ids])
             )
     return repaired
 

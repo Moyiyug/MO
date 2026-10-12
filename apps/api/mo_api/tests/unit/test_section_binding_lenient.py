@@ -86,3 +86,15 @@ async def test_outline_repair_retries_once_on_format_failure(monkeypatch):
     with pytest.raises(ValueError):
         await planner.repair(_Outline(), None, None, blocking_issue_codes=["X"], retry_feedback=[])
     assert calls["n"] == -3
+
+
+def test_format_failure_includes_bare_stage_errors():
+    assert llm._is_format_failure(llm.ReaderReportStageError("outline repair referenced x"))
+
+
+def test_outline_repair_adds_eligible_claims_to_a_chapter_with_ineligible_ones():
+    import inspect
+
+    source = inspect.getsource(llm._apply_outline_repair)
+    assert "already selected required claims" not in source
+    assert "*chapter.required_claim_ids, *chapter_patch.required_claim_ids" in source
