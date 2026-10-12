@@ -264,10 +264,32 @@ def normalize_table(table):
     return table.model_copy(update={"rows": rows})
 
 
+def _pad(label: str) -> str:
+    """Spaces around a label only where it meets CJK with Latin (「的 Recall@10 为」 vs 「的准确率为」)."""
+    label = str(label)
+    if not label:
+        return label
+    return (" " if label[0].isascii() else "") + label + (" " if label[-1].isascii() else "")
+
+
 def _metric_label(cell) -> str:
     cond = cell.conditions
     metric = getattr(cond, "metric", None) if cond else None
-    return metric or COLUMN_ZH.get(cell.column, cell.column)
+    if metric:
+        key = " ".join(str(metric).split()).lower()
+        return METRIC_ZH.get(key, metric)
+    return COLUMN_ZH.get(cell.column, cell.column)
+
+
+# common English metric names shown to Chinese readers (anything unknown stays verbatim)
+METRIC_ZH = {
+    "accuracy": "准确率", "acc": "准确率", "precision": "精确率", "recall": "召回率",
+    "f1": "F1 值", "f1 score": "F1 值", "auc": "AUC", "roc auc": "ROC AUC", "logloss": "对数损失",
+    "log loss": "对数损失", "rmse": "RMSE", "memory": "内存占用", "memory usage": "内存占用",
+    "peak memory": "峰值内存", "training time": "训练时间", "train time": "训练时间",
+    "build time": "构建时间", "index build time": "索引构建时间", "query time": "查询时间",
+    "latency": "延迟", "throughput": "吞吐量", "qps": "QPS", "speedup": "加速比",
+}
 
 
 def _filled(row, column):
@@ -360,8 +382,18 @@ def decision_rules(table) -> list[dict[str, object]]:
                 "why": "；".join(f"{row.name}：{cell.value}" for row, cell in have) + "（MO 静态分析，未经实测）",
                 "cells": [(row.method_id, column) for row, _c in have],
             })
-    for row in table.rows:
-        cell = _filled(row, "data_requirements")
+    reqs = [(row, _filled(row, "data_requirements")) for row in table.rows]
+    reqs = [(row, cell) for row, cell in reqs if cell is not None]
+    if len(reqs) >= 2 and len({" ".join(str(c.value).split()) for _r, c in reqs}) == 1:
+        # identical prerequisites do not separate the options; one shared row instead
+        rules.append({
+            "scenario": "数据规模与类型",
+            "choice": "都可以考虑",
+            "why": f"{'、'.join(r.name for r, _c in reqs)} 的前提相同：{reqs[0][1].value}，这一条不能用来区分",
+            "cells": [(r.method_id, "data_requirements") for r, _c in reqs],
+        })
+        reqs = []
+    for row, cell in reqs:
         if cell is not None:
             rules.append({
                 "scenario": f"数据满足 {row.name} 的前提",
@@ -467,7 +499,7 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         bits = _cond_bits(cell.conditions)
         where = f"（{'，'.join(bits)}）" if bits else ""
         if column in METRIC_COLUMNS:
-            return _end(f"{trow.name} 的 {_metric_label(cell)} 为 {cell.value}{where}"), ""
+            return _end(f"{trow.name} 的{_pad(_metric_label(cell))}为 {cell.value}{where}"), ""
         return _end(f"{trow.name} 的{COLUMN_ZH.get(column, column)}：{cell.value}{where}"), ""
     if category == "dimension":
         dim = DIM_ZH.get(info["dim"], info["dim"])
@@ -692,7 +724,7 @@ def build_plan(
             if ref is None:
                 continue
             tail = f"，而 {'、'.join(missing)} 没有可比数据" if missing else ""
-            text = _end(f"能核对的实测数字目前很少：{row.name} 的 {_metric_label(cell)} 是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
+            text = _end(f"能核对的实测数字目前很少：{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
             chapters["conclusion"].body.append(Slot(
                 slot_id=f"S1-k{_sid(text)}", section_key="conclusion", kind="fact", template=text, refs=[ref],
                 numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:{column}",
@@ -909,6 +941,10 @@ def check_sentence(text: str, slots: Sequence[Slot], *, kind: str, allowed_terms
     allowed_numbers = {n for s in slots for n in s.numbers}
     if kind != "fact":
         allowed_numbers = set()
+    else:
+        # numbers printed in the slot's own source excerpt are sourced too (the stance
+        # check still verifies the sentence against that evidence afterwards)
+        allowed_numbers |= {n for s in slots for n in numbers_in(s.detail or "")}
     extra = [n for n in numbers_in(text) if n not in allowed_numbers]
     if extra:
         return "number:" + ",".join(extra[:3])

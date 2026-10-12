@@ -217,6 +217,9 @@ def _tidy(text: str) -> str:
     return text.strip()
 
 
+_CONTRAST_LEAD = re.compile(r"^(但|但是|不过|然而|可是|却|而且|并且|所以|因此)")
+
+
 def collapse_boilerplate(sentences: Sequence[str]) -> list[str]:
     """One chapter's sentences in reading order -> same-length list with repeats collapsed."""
     seen_skeletons: set[str] = set()
@@ -233,6 +236,8 @@ def collapse_boilerplate(sentences: Sequence[str]) -> list[str]:
         # questions / rhetorical leads mention a hedge without stating it; they never seed
         seeds = not text.rstrip().endswith(("？", "?"))
         kept: list[str] = []
+        dropped_prev = False
+        orphaned = False
         for clause in clauses:
             skeleton = clause_skeleton(clause)
             hedge = _hedge_key(clause)
@@ -241,7 +246,11 @@ def collapse_boilerplate(sentences: Sequence[str]) -> list[str]:
             )
             carries_number = bool(_DIGITS.search(_QUOTED.sub("", clause)))
             if repeat and not carries_number and len(clauses) > 1:
+                dropped_prev = True
                 continue
+            if dropped_prev and kept and _CONTRAST_LEAD.match(clause.lstrip("，,；; ")):
+                orphaned = True  # "X 时，[dropped]，但 Y" would read as broken grammar
+            dropped_prev = False
             kept.append(clause)
             if not seeds:
                 continue
@@ -250,7 +259,7 @@ def collapse_boilerplate(sentences: Sequence[str]) -> list[str]:
             if hedge is not None:
                 seen_hedges.add(hedge)
         candidate = _tidy("".join(kept))
-        if not candidate or sorted(_DIGITS.findall(candidate)) != sorted(_DIGITS.findall(text)):
+        if orphaned or not candidate or sorted(_DIGITS.findall(candidate)) != sorted(_DIGITS.findall(text)):
             candidate = text  # never lose a number; fall back to the (paren-trimmed) text
         out.append(candidate)
     return out
