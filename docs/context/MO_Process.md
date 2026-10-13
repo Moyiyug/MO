@@ -1206,3 +1206,9 @@ apps/web/src/
 - 做了什么：新增 `services/mechanism/repo_map.py`。文件引用图忽略常见名、短于 3 个字符的名字，以及定义出现在 8 个以上文件里的名字。PageRank 用幂迭代实现，悬挂节点按个性化向量分摊质量，不引入 networkx。`build_repo_map` 可把指定文件的权重乘 10，并按分数从高到低输出签名，每个文件最多 12 个定义，超过 token 预算就停止，不截断半行。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_repo_map.py`（4 passed）。
 - CI：草稿 PR #8，提交 `1a26bfa`，run 38351534202 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`，没有调用模型。
+
+## 2026-10-13 P4-05 机制解读路径与入口
+
+- 做了什么：新增 `services/mechanism/entries.py` 和可复用夹具 `tests/unit/fixtures_mechanism.py`（hnswlib、faiss、lightgbm 三套迷你仓库）。`choose_phases` 按主题关键词选 build/query 或 train/predict，主题看不出来时读 README 代码块，再不行退回 build+query。`public_api` 收集 `__init__` 导出、pybind `.def` 和文档示例调用。`pick_entry` 先看 `path::qualname` 覆盖，再按 PHASE_VERBS 与公开名的交集选定义（同名优先 `.py` 和更高的仓库地图分数），然后是 README 示例。`vector_candidates` 调用 `TaskVectorStore.query_repo`，用 `hit_to_location` 和 `enclosing_def` 映射；`RepoVectorError` 返回空列表。测试用假 store，没有连接 Chroma，没有调用模型。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_entries.py`（6 passed）。
+- CI：草稿 PR #8。提交 `ec61fa5`（规则）run 38354725086 四项 success。提交 `14aa5b2`（向量兜底）run 38356790223：第一次 backend-fast 在 30 分钟超时被取消，backend-full 已通过；重跑失败任务后 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
