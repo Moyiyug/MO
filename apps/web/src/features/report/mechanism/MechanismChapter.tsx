@@ -8,6 +8,7 @@ import { ParamCards } from './ParamCards'
 import { StepDetailPanel } from './StepDetailPanel'
 import { UncoveredList } from './UncoveredList'
 import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
+import { inlineCode } from './inlineCode'
 
 export function MechanismChapter({ mechanism, figures, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
   mechanism?: MechanismExplainer | null
@@ -34,7 +35,7 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
       <li>未确认 ◌（虚线）</li>
       <li>仅定位 ○（灰）</li>
     </ul>
-    {phases.length > 0 && <div role="tablist" aria-label="机制阶段">
+    {phases.length > 0 && <div role="tablist" aria-label="机制阶段" className="mo-mech-tabs">
       {phases.map((item) => <button key={item} type="button" role="tab" aria-selected={item === phase} className={item === phase ? `mo-mech-phase-${item}` : undefined} onClick={() => { setPicked(item); setSelectedStepId(null) }}>{PHASE_LABEL[item]}</button>)}
     </div>}
     {figure
@@ -51,7 +52,7 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
         return <div key={repo.source_uri}>
           <h3>{repo.repo_name}</h3>
           <span className="mo-mech-badge">{repo.binding_kind}</span>
-          {repo.one_line && <p>{repo.one_line}</p>}
+          {repo.one_line && <p>{inlineCode(repo.one_line)}</p>}
           {path && <p className="mo-mech-path">{path.title}</p>}
         </div>
       })}
