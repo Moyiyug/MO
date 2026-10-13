@@ -30,10 +30,8 @@ export function StepDetailPanel({ m, figure, selectedStepId, onClose, evidenceBy
     setShowAll(false)
     onClose()
     if (!current) return
-    window.requestAnimationFrame(() => {
-      const node = document.querySelector(`[data-step-id="${current.replace(/"/g, '')}"]`)
-      if (node instanceof HTMLElement || node instanceof SVGElement) node.focus({ preventScroll: true })
-    })
+    const node = document.querySelector(`[data-step-id="${current.replace(/"/g, '')}"]`)
+    if (node instanceof HTMLElement || node instanceof SVGElement) node.focus({ preventScroll: true })
   }
 
   return <div key={selectedStepId ?? (showAll ? 'all' : 'hint')} className="mo-mech-detail-shell">
