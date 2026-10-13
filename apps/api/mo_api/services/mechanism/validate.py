@@ -28,6 +28,9 @@ def _ident_tail(token: str) -> str:
     return head.replace("::", ".").split(".")[-1].strip()
 
 
+_CODE_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def _blob(raw: dict) -> str:
     parts = [str(raw.get("title") or ""), str(raw.get("what") or ""), str(raw.get("why") or "")]
     for key in ("inputs", "outputs"):
@@ -54,12 +57,23 @@ def step_problems(raw: dict | None, draft: StepDraft, index: SymbolIndex) -> lis
         problems.append("empty_why")
     for key in ("inputs", "outputs"):
         items = raw.get(key) or []
-        if not isinstance(items, list) or len(items) > LIMITS["io_items"]:
+        if not isinstance(items, list):
             problems.append(f"too_long:{key}")
             continue
+        if len(items) > LIMITS["io_items"]:
+            # One extra input is not worth a template step; keep the first ones.
+            items = items[: LIMITS["io_items"]]
+            raw[key] = items
         if any(len(str(item)) > LIMITS["io_item"] for item in items):
             problems.append(f"too_long:{key}")
-    known = set(index.by_name) | set(draft.params_candidates)
+    # Names in the code excerpt the model was shown (members such as ef_, locals such
+    # as top_candidates) are real code, as is the bound Python name of the entry.
+    known = (
+        set(index.by_name)
+        | set(draft.params_candidates)
+        | set(_CODE_IDENT.findall(draft.excerpt or ""))
+        | {draft.qualname.replace("::", ".").split(".")[-1]}
+    )
     for token in BACKTICK.findall(_blob(raw)):
         tail = _ident_tail(token)
         if tail and tail not in known:

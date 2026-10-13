@@ -12,6 +12,16 @@ from .repo_map import RepoMap
 from .source import RepoSource, excerpt, language_of
 from .symbols import Definition, Reference, SymbolIndex, is_trace_candidate
 
+import re as _re
+
+# Status and error plumbing (Status::ok, set_error_from_errno) is never the mechanism.
+_NOISE_NAME = _re.compile(
+    r"^(ok|okstatus|status|message|what|code|set_error\w*|\w*_error|\w*Error\w*|check\w*|__\w+"
+    r"|mmap|munmap|ftruncate|madvise|open|close|fsync|lseek|remap_memory\w*"
+    r"|min|max|abs|swap|getmillisecs|omp_\w*|simd\w*|get_\w*_enabled|Log::\w*|Log|Fatal|Warning|Info|Debug)$",
+    _re.I,
+)
+
 NOISE_CALLS = frozenset(
     {
         "assert",
@@ -88,11 +98,20 @@ class TraceBudget:
     caps: TraceCaps
     files_read: set[str] = field(default_factory=set)
     functions_traced: int = 0
+    # Per-path share, so the first path cannot spend the whole repo budget.
+    path_limit: int | None = None
+    path_start: int = 0
+
+    def start_path(self, limit: int | None) -> None:
+        self.path_limit = limit
+        self.path_start = self.functions_traced
 
     def file_room(self, path: str) -> bool:
         return path in self.files_read or len(self.files_read) < self.caps.max_files
 
     def function_room(self) -> bool:
+        if self.path_limit is not None and self.functions_traced - self.path_start >= self.path_limit:
+            return False
         return self.functions_traced < self.caps.max_functions
 
 
@@ -123,6 +142,16 @@ def _params(item: Definition) -> list[str]:
     return found
 
 
+def _is_binding_file(src: RepoSource, path: str) -> bool:
+    text = src.files.get(path, "")
+    return "PYBIND11_" in text or "PyMethodDef" in text
+
+
+def _core_native(path: str) -> bool:
+    lowered = "/" + path.replace("\\", "/").lower()
+    return not any(part in lowered for part in ("/demo", "/test", "/bench", "/example", "/tutorial", "/contrib/"))
+
+
 def resolve_call(
     ref: Reference,
     caller: Definition,
@@ -130,24 +159,34 @@ def resolve_call(
     ranks: dict[str, float],
 ) -> list[Definition]:
     """Rank callees: same file, then same directory, then global rank. At most three."""
-    if ref.name in NOISE_CALLS or len(ref.name) < 2:
+    if ref.name in NOISE_CALLS or len(ref.name) < 2 or _NOISE_NAME.match(ref.name):
         return []
     found = [
         item
         for item in index.by_name.get(ref.name, [])
         if is_trace_candidate(item.path) and item.qualname != caller.qualname
     ]
+    if caller.language in {"c", "cpp"}:
+        # Native code never calls into Python demos; SIMD template instantiations are noise.
+        found = [
+            item
+            for item in found
+            if item.language in {"c", "cpp"} and "<" not in item.qualname and _core_native(item.path)
+        ]
     if not found:
         return []
 
-    def sort_key(item: Definition) -> tuple[int, float, str]:
+    def sort_key(item: Definition) -> tuple[int, int, float, int, str]:
+        # A bodiless interface declaration (virtual addPoint(...) = 0;) loses to a real override.
+        stub = 1 if item.end_line - item.start_line < 2 and len(found) > 1 else 0
         if item.path == caller.path:
             bucket = 0
         elif item.path.rsplit("/", 1)[0] == caller.path.rsplit("/", 1)[0]:
             bucket = 1
         else:
             bucket = 2
-        return (bucket, -ranks.get(item.path, 0.0), item.qualname)
+        size = item.end_line - item.start_line
+        return (stub, bucket, -ranks.get(item.path, 0.0), -size, item.qualname)
 
     return sorted(found, key=sort_key)[:3]
 
@@ -208,7 +247,13 @@ def trace_path(
         budget.files_read.add(path)
         return True
 
-    def enqueue(item: Definition, depth: int, extra: list[str] | None = None, loop: bool = False) -> bool:
+    def enqueue(
+        item: Definition,
+        depth: int,
+        extra: list[str] | None = None,
+        loop: bool = False,
+        front: bool = False,
+    ) -> bool:
         if item.qualname in seen:
             return False
         if depth > caps.max_depth:
@@ -228,10 +273,21 @@ def trace_path(
             return False
         seen.add(item.qualname)
         budget.functions_traced += 1
-        queue.append((item, depth, list(extra or []), loop))
+        entry_row = (item, depth, list(extra or []), loop)
+        if front:
+            queue.appendleft(entry_row)
+        else:
+            queue.append(entry_row)
         return True
 
-    hit = bridge(entry.definition, src, index, binding_kind)
+    # An entry that is already a native method (AnnoyIndex::build) needs no bridge.
+    # SWIG still bridges: a virtual Index::add must list its overrides as candidates.
+    native_entry = (
+        binding_kind == "cpython"
+        and "::" in entry.definition.qualname
+        and entry.definition.language in {"c", "cpp"}
+    )
+    hit = None if native_entry else bridge(entry.definition, src, index, binding_kind)
     enqueue(entry.definition, 1, list(hit.py_args) if hit is not None else None)
     if hit is not None and hit.native:
         status_names = [item.qualname for item in hit.native[:3]]
@@ -260,13 +316,31 @@ def trace_path(
             extra_params=extra,
             loop=in_loop,
         )
+        pairs = []
         for ref in index.calls_from(item.qualname):
             resolved = resolve_call(ref, item, index, repo_map.ranks)
-            if not resolved:
-                continue
-            callee = resolved[0]
-            if enqueue(callee, depth + 1, loop=ref.in_loop):
-                step.callees.append(callee.qualname)
+            if resolved:
+                pairs.append((ref, resolved[0]))
+        # Larger bodies first: the core algorithm outranks short shape/argument helpers.
+        pairs.sort(
+            key=lambda pair: (
+                _is_binding_file(src, pair[1].path),
+                -repo_map.ranks.get(pair[1].path, 0.0),
+                -(pair[1].end_line - pair[1].start_line),
+            )
+        )
+        kept = [
+            (ref, callee)
+            for ref, callee in pairs
+            # Glue in the binding file (shape checks, ParallelFor) is not the mechanism.
+            if not (depth >= 2 and _is_binding_file(src, callee.path))
+        ]
+        # Depth first along the best three callees: the reader follows one call chain
+        # down to the algorithm instead of a breadth of helpers.
+        added: list[str] = []
+        for ref, callee in reversed(kept[:3]):
+            if enqueue(callee, depth + 1, loop=ref.in_loop, front=True):
+                added.append(callee.qualname)
             elif depth + 1 > caps.max_depth:
                 uncovered.append(
                     UncoveredItem(
@@ -280,12 +354,12 @@ def trace_path(
                         ),
                     )
                 )
+        step.callees.extend(reversed(added))
         steps.append(step)
-        if not budget.function_room():
-            for pending, _depth, _extra, _loop in queue:
-                uncovered.append(UncoveredItem(what=pending.qualname, reason="cap_functions"))
-            queue.clear()
-            break
+    # Functions already counted against the cap still get explained; only those
+    # left in the queue after max_steps are reported as uncovered.
+    for pending, _depth, _extra, _loop in queue:
+        uncovered.append(UncoveredItem(what=pending.qualname, reason="cap_functions"))
 
     return TracePlan(
         repo_slug=repo_slug,

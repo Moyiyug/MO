@@ -233,7 +233,9 @@ async def _explain_repo(
     missing: list[MechanismPath] = []
     for phase in phases:
         hits = await vector_candidates(store, src.source_uri, src, index, phase)
-        entry = pick_entry(phase, src, index, mapped, overrides=overrides, vector_hits=hits)
+        entry = pick_entry(
+            phase, src, index, mapped, overrides=overrides, vector_hits=hits, topic=topic
+        )
         if entry is None:
             missing.append(
                 MechanismPath(
@@ -245,6 +247,7 @@ async def _explain_repo(
                 )
             )
             continue
+        budget.start_path(max(2, settings.mechanism_max_functions // max(1, len(phases))))
         plan = trace_path(
             entry,
             src,
@@ -435,7 +438,6 @@ async def run_mechanism_explainer(
                 settings=settings,
             )
             results.append(repo)
-        session.commit()
     return results
 
 
@@ -461,6 +463,9 @@ async def _run_one(repository, *, task_id, plan_version, url, topic, ctx, store,
                     settings=settings,
                 )
                 repository.save(task_id, plan_version, repo, fingerprint)
+                # Release the SQLite write lock before the progress event and the
+                # next repo's evidence writes, which use other sessions.
+                repository.session.commit()
     except Exception as exc:
         logger.exception("MECHANISM_FAILED task=%s repo=%s", task_id, url)
         repo = _blank(url, status="failed", reason=type(exc).__name__)

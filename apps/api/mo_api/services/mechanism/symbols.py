@@ -318,10 +318,20 @@ def _cpp_call(node, source: bytes) -> tuple[str | None, str | None]:
         return None, None
     if func.type == "identifier":
         return _bytes_text(func, source), None
+    if func.type == "template_function":
+        # searchBaseLayerST<true>(...): the call target is the name before the template args.
+        name_node = func.child_by_field_name("name")
+        if name_node is not None:
+            text = _bytes_text(name_node, source)
+            return text.split("::")[-1], None
+        return None, None
     if func.type == "field_expression":
         field = func.child_by_field_name("field")
         argument = func.child_by_field_name("argument")
         name = _bytes_text(field, source) if field is not None else None
+        if field is not None and field.type == "template_method":
+            inner = field.child_by_field_name("name")
+            name = _bytes_text(inner, source) if inner is not None else name
         receiver = _bytes_text(argument, source) if argument is not None else None
         if receiver is not None and len(receiver) > 40:
             receiver = receiver[:40]
