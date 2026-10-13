@@ -169,11 +169,16 @@ def layout_figure(
 
 def build_figures(explainer: MechanismExplainer) -> list[MechanismFigure]:
     """One figure per aligned phase, numbered in that phase order."""
+    from .align import align_phases
     from .figure_svg import render_svg
 
+    # Snapshots stored before the order fix can hold out-of-order pairs; re-pair those.
+    alignments = explainer.alignments
+    if explainer.repos and not all(_ordered(item, explainer) for item in alignments):
+        alignments = align_phases(explainer.repos)
     figures: list[MechanismFigure] = []
     number = 1
-    for alignment in explainer.alignments:
+    for alignment in alignments:
         paths: list[MechanismPath] = []
         names: list[str] = []
         for repo in explainer.repos[:2]:
@@ -190,6 +195,23 @@ def build_figures(explainer: MechanismExplainer) -> list[MechanismFigure]:
         )
         number += 1
     return figures
+
+
+def _ordered(alignment: PhaseAlignment, explainer: MechanismExplainer) -> bool:
+    for column in (0, 1):
+        if column >= len(explainer.repos):
+            continue
+        orders = {
+            step.step_id: step.order
+            for path in explainer.repos[column].paths
+            if path.phase == alignment.phase
+            for step in path.steps
+        }
+        seq = [orders.get(pair[column]) for pair in alignment.step_pairs if pair[column]]
+        seq = [value for value in seq if value is not None]
+        if seq != sorted(seq):
+            return False
+    return True
 
 
 def _tokens(title: str) -> list[str]:

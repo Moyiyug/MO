@@ -50,27 +50,27 @@ def _pair(
         return [(None, step.step_id) for step in right]
     if not right:
         return [(step.step_id, None) for step in left]
-    used: set[int] = set()
+    # Order-preserving: a right step is never placed above an earlier right step.
     pairs: list[tuple[str | None, str | None]] = []
     left_count = len(left)
     right_count = len(right)
+    next_right = 0
     for step in left:
         position = step.order / left_count
         best: int | None = None
         best_distance: float | None = None
-        for index, other in enumerate(right):
-            if index in used:
-                continue
-            distance = abs(position - (other.order / right_count))
+        for index in range(next_right, right_count):
+            distance = abs(position - (right[index].order / right_count))
             if distance <= _MAX_DISTANCE and (best_distance is None or distance < best_distance):
                 best = index
                 best_distance = distance
         if best is None:
             pairs.append((step.step_id, None))
-        else:
-            used.add(best)
-            pairs.append((step.step_id, right[best].step_id))
-    for index, other in enumerate(right):
-        if index not in used:
-            pairs.append((None, other.step_id))
+            continue
+        for index in range(next_right, best):
+            pairs.append((None, right[index].step_id))
+        pairs.append((step.step_id, right[best].step_id))
+        next_right = best + 1
+    for index in range(next_right, right_count):
+        pairs.append((None, right[index].step_id))
     return pairs

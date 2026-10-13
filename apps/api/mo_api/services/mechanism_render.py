@@ -175,13 +175,26 @@ def _repo_notes(repo: RepoMechanism, safe: Callable[[str], str]) -> list[str]:
         lines.extend(["", "**常见误区**", ""])
         for item in repo.misconceptions:
             lines.append(f"- ❌ {safe(item.wrong)} → ✅ {safe(item.right)}")
-    uncovered = [item for path in repo.paths for item in path.uncovered]
+    uncovered = _dedupe_uncovered([item for path in repo.paths for item in path.uncovered])
     if uncovered:
         lines.extend(["", f"<details><summary>未覆盖（{len(uncovered)} 项）</summary>", ""])
         for item in uncovered:
             lines.append(f"- {safe(item.what)}（{_REASON.get(item.reason, item.reason)}）{_hint(item, safe)}")
         lines.extend(["", "</details>"])
     return lines
+
+
+def _dedupe_uncovered(items: list[UncoveredItem]) -> list[UncoveredItem]:
+    """Same function reached from several call sites is listed once."""
+    seen: set[tuple[str, str]] = set()
+    kept: list[UncoveredItem] = []
+    for item in items:
+        key = (item.what.split("::")[-1].strip(), item.reason)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(item)
+    return kept
 
 
 def _locations(step: MechanismStep) -> str:

@@ -510,3 +510,15 @@ def _path(
         steps=steps,
         edges=edges or [],
     )
+
+
+def test_align_keeps_right_column_in_order():
+    from mo_api.services.mechanism.align import align_phases
+
+    left = _repo("a", [_path("a", [_step(f"a{i}", i) for i in range(1, 5)])])
+    right = _repo("b", [_path("b", [_step(f"b{i}", i) for i in range(1, 7)])])
+    pairs = align_phases([left, right])[0].step_pairs
+    right_ids = [r for _, r in pairs if r]
+    assert right_ids == [f"b{i}" for i in range(1, 7)]
+    left_ids = [lft for lft, _ in pairs if lft]
+    assert left_ids == [f"a{i}" for i in range(1, 5)]
