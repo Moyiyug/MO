@@ -1,15 +1,21 @@
 import { useState } from 'react'
 
-import type { MechanismExplainer, MechanismPhase } from '@/types'
+import type { MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, ReportSnapshot } from '@/types'
 
-import { PHASE_LABEL, pathFor, phasesOf } from './mechanismModel'
+import { MechanismFigure } from './MechanismFigure'
+import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
 
-export function MechanismChapter({ mechanism }: { mechanism?: MechanismExplainer | null }) {
+export function MechanismChapter({ mechanism, figures }: {
+  mechanism?: MechanismExplainer | null
+  figures?: MechanismFigureModel[]
+}) {
   const repos = mechanism?.repos ?? []
   const phases = mechanism ? phasesOf(mechanism) : []
   const [picked, setPicked] = useState<MechanismPhase | null>(phases[0] ?? null)
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
   if (repos.length === 0) return null
   const phase = picked && phases.includes(picked) ? picked : phases[0] ?? null
+  const figure = phase ? figureFor({ mechanism_figures: figures } as ReportSnapshot, phase) : undefined
 
   return <section id="report-section-mechanism" className={`mo-report-article-section mo-mech${phase ? ` mo-mech-phase-${phase}` : ''}`}>
     <p className="mo-report-chapter-number">专题</p>
@@ -21,8 +27,14 @@ export function MechanismChapter({ mechanism }: { mechanism?: MechanismExplainer
       <li>仅定位 ○（灰）</li>
     </ul>
     {phases.length > 0 && <div role="tablist" aria-label="机制阶段">
-      {phases.map((item) => <button key={item} type="button" role="tab" aria-selected={item === phase} className={item === phase ? `mo-mech-phase-${item}` : undefined} onClick={() => setPicked(item)}>{PHASE_LABEL[item]}</button>)}
+      {phases.map((item) => <button key={item} type="button" role="tab" aria-selected={item === phase} className={item === phase ? `mo-mech-phase-${item}` : undefined} onClick={() => { setPicked(item); setSelectedStepId(null) }}>{PHASE_LABEL[item]}</button>)}
     </div>}
+    {figure
+      ? <>
+        <MechanismFigure figure={figure} selectedStepId={selectedStepId} onSelect={setSelectedStepId} />
+        <div id={`mech-detail-${figure.layout.figure_id}`} />
+      </>
+      : <p className="mo-mech-missing">此版本报告没有流程图</p>}
     <div className="mo-mech-columns" data-cols={repos.length}>
       {repos.map((repo) => {
         const path = phase ? pathFor(repo, phase) : undefined

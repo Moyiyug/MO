@@ -12,7 +12,7 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
   article?: boolean
 }) {
   const orderedSections = [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
-  const items = orderedSections.map((section, index) => ({
+  const items: Array<{ key: string; title: string; number: string; href: string; current: boolean; hash: boolean }> = orderedSections.map((section, index) => ({
     key: section.key,
     title: section.title,
     number: String(index + 1).padStart(2, '0'),

@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 
 import { CANONICAL_REPORT_SECTION_KEYS, type MechanismExplainer, type MechanismPath, type ReportSnapshot } from '@/types'
 
+import { hnswLikeFigure } from '@/test/fixtures/mechanismFigure'
+
 import { ReportArticle } from '../components/ReportArticle'
 import { ReportSectionNav } from '../components/ReportSectionNav'
 import { MechanismChapter } from './MechanismChapter'
@@ -105,6 +107,15 @@ describe('MechanismChapter', () => {
     expect(screen.getByText('pybind11')).toHaveClass('mo-mech-badge')
     expect(screen.getByText('pure_python')).toHaveClass('mo-mech-badge')
     expect(screen.getByRole('heading', { name: '它内部怎么运作' })).toBeInTheDocument()
+    expect(screen.getByText('此版本报告没有流程图')).toBeInTheDocument()
+  })
+
+  it('shows the phase figure and leaves an empty detail region under it', () => {
+    const { container } = render(<MechanismChapter mechanism={mechanism()} figures={[hnswLikeFigure]} />)
+
+    expect(container.querySelector('figcaption')).toHaveTextContent('图 4-1')
+    expect(container.querySelector('#mech-detail-fig-4-1')).toBeEmptyDOMElement()
+    expect(screen.queryByText('此版本报告没有流程图')).not.toBeInTheDocument()
   })
 
   it('changes the visible path when the phase tab changes', async () => {

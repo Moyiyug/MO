@@ -2232,4 +2232,9 @@
   }
   .mo-mech-phase-build, .mo-mech-phase-train { --mech-phase: var(--color-primary); }
   .mo-mech-phase-query, .mo-mech-phase-predict { --mech-phase: var(--color-accent-foreground); }
+  .mo-mech-missing { margin: 0.5rem 0 0; color: var(--color-muted-foreground); font-size: 13px; }
+  .mo-fig { margin: 1rem 0 0; }
+  @media (max-width: 639px) {
+    .mo-fig[data-cols="2"] { overflow-x: auto; }
+  }
 }

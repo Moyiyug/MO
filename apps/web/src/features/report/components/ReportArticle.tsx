@@ -130,7 +130,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
           </div>
         </details>}
       </section>,
-      showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} /> : null,
+      showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} figures={snapshot.mechanism_figures} /> : null,
     ]
     })}
   </article>
