@@ -809,10 +809,53 @@ class ReaderReadyReportPipeline:
         self._paid_call_cap: int | None = None
         self._paid_calls = 0
         self._quick_read: dict[str, object] | None = None
+        self._mechanism = None
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
         return self.revision_request
+
+    def _plan_version_for_mechanism(self) -> int | None:
+        """Plan version stored with a mechanism row. Missing stays missing, not zero."""
+        return self.context.plan_version
+
+    def _mechanism_for_snapshot(self, task_id: str):
+        """Read a saved explanation. One-section regeneration keeps the previous copy."""
+        if self.target_section is not None:
+            return self._stored_mechanism(task_id)
+        if not get_settings().mechanism_explainer:
+            return None
+        from ..models.mechanism import MechanismExplainer
+        from ..storage.mechanism_repository import MechanismRepository
+        from .mechanism.align import align_phases
+
+        repos = [
+            repo
+            for repo in MechanismRepository(self.session).list_for_task(
+                task_id, self._plan_version_for_mechanism()
+            )
+            if repo.status in {"ok", "partial"}
+        ][:2]
+        if not repos:
+            return None
+        return MechanismExplainer(
+            repos=repos,
+            alignments=align_phases(repos),
+            generated_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+    def _stored_mechanism(self, task_id: str):
+        from ..models.mechanism import MechanismExplainer
+
+        latest = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if latest is None:
+            return None
+        if latest.mechanism is not None:
+            return latest.mechanism
+        raw = (latest.provenance.usage_summary or {}).get("mechanism")
+        if not isinstance(raw, dict):
+            return None
+        return MechanismExplainer.model_validate(raw)
 
     @property
     def _plan_version(self) -> int:
@@ -2206,13 +2249,21 @@ class ReaderReadyReportPipeline:
                 if row.model_profile_id != "deterministic"
             }
         )
+        mechanism = getattr(self, "_mechanism", None)
+        usage = self.usage_summary() if self._usage or self._paid_call_cap is not None else None
+        if mechanism is not None:
+            usage = dict(usage or {})
+            usage["mechanism_calls"] = sum(repo.coverage.llm_calls for repo in mechanism.repos)
+            # The snapshot table has no mechanism column. Keep a copy in provenance
+            # so a later one-section regenerate can restore it without a new table.
+            usage["mechanism"] = mechanism.model_dump(mode="json")
         provenance = ReportSnapshotProvenance(
             renderer_name="reader-ready-pipeline",
             renderer_version="1.0",
             source_fingerprint=_fingerprint(inputs),
             generation_reason="workflow",
             model_profile_id=",".join(profile_ids) if profile_ids else None,
-            usage_summary=self.usage_summary() if self._usage or self._paid_call_cap is not None else None,
+            usage_summary=usage,
             slot_trace=getattr(self, "_slot_trace", None),
         )
         try:
@@ -2228,6 +2279,7 @@ class ReaderReadyReportPipeline:
                 },
                 generation_provenance=provenance,
                 comparison_table=self._comparison_table,
+                mechanism=mechanism,
                 **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
@@ -3614,6 +3666,7 @@ class ReaderReadyReportPipeline:
         self._quick_read = sr.quick_read(plan, docs)
         if backfill:
             self._quick_read["external_benchmarks"] = backfill
+        self._mechanism = self._mechanism_for_snapshot(task_id)
         self._slot_trace = {
             "flow": "slot",
             "verbalize": settings.report_slot_verbalize,

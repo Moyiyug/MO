@@ -2,8 +2,13 @@
 
 from datetime import datetime, timezone
 
+import pytest
+from sqlmodel import SQLModel, create_engine
+
+from mo_api.config import get_settings
 from mo_api.models.mechanism import (
     CodeLocation,
+    Coverage,
     MechanismEdge,
     MechanismExplainer,
     MechanismPath,
@@ -20,6 +25,7 @@ from mo_api.models.report_v3 import (
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.mechanism.align import align_phases
 from mo_api.services.mechanism_render import _mermaid_for_path, render_mechanism_markdown
+from mo_api.tests.unit.test_slot_pipeline import SlotStages, _run
 
 
 def _step(step_id: str, order: int, phase: str = "build") -> MechanismStep:
@@ -191,3 +197,84 @@ def test_mermaid_labels_escaped():
     assert len(label) <= 20
     assert not any(char in label for char in '"[]{}<>|')
     assert "s1 --> s1" in text
+
+
+def _pin_slot(monkeypatch, *, enabled: bool):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "report_flow", "slot")
+    monkeypatch.setattr(settings, "report_slot_verbalize", "llm")
+    monkeypatch.setattr(settings, "report_slot_max_calls", 14)
+    monkeypatch.setattr(settings, "report_reader_contract_mode", "legacy")
+    monkeypatch.setattr(settings, "mechanism_explainer", enabled)
+    return settings
+
+
+def _shown_repo() -> RepoMechanism:
+    return _repo("hnswlib", "pybind11", [_step("build-1", 1)]).model_copy(
+        update={"one_line": "先建索引再查询近邻", "coverage": Coverage(llm_calls=3)}
+    )
+
+
+def _engine(path):
+    eng = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
+    SQLModel.metadata.create_all(eng)
+    return eng
+
+
+@pytest.mark.asyncio
+async def test_slot_pipeline_unchanged_when_disabled(engine, monkeypatch):
+    _pin_slot(monkeypatch, enabled=False)
+    seen: list[tuple] = []
+
+    def _list(self, task_id, plan_version):
+        seen.append((task_id, plan_version))
+        return [_shown_repo()]
+
+    monkeypatch.setattr(
+        "mo_api.storage.mechanism_repository.MechanismRepository.list_for_task",
+        _list,
+    )
+    stages = SlotStages(misbehave=False, language="zh", engine=engine)
+    snapshot = await _run(engine, stages)
+    assert seen == []
+    assert snapshot.mechanism is None
+    assert "它内部怎么运作" not in snapshot.markdown
+    assert "mechanism_calls" not in (snapshot.provenance.usage_summary or {})
+
+
+@pytest.mark.asyncio
+async def test_slot_pipeline_includes_mechanism_when_enabled(engine, tmp_path, monkeypatch):
+    _pin_slot(monkeypatch, enabled=True)
+    seen: list[tuple] = []
+
+    def _list(self, task_id, plan_version):
+        seen.append((task_id, plan_version))
+        return [_shown_repo()]
+
+    monkeypatch.setattr(
+        "mo_api.storage.mechanism_repository.MechanismRepository.list_for_task",
+        _list,
+    )
+    stages = SlotStages(misbehave=False, language="zh", engine=engine)
+    snapshot = await _run(engine, stages)
+    assert seen
+    assert snapshot.mechanism is not None
+    assert snapshot.mechanism.repos[0].repo_name == "hnswlib"
+    assert snapshot.provenance.usage_summary["mechanism_calls"] == 3
+    chapter_3 = snapshot.markdown.index("## 3.")
+    chapter_4 = snapshot.markdown.index("## 4.")
+    heading = snapshot.markdown.index("它内部怎么运作")
+    assert chapter_3 < heading < chapter_4
+
+    other = _engine(tmp_path / "slot-off.db")
+    try:
+        monkeypatch.setattr(get_settings(), "mechanism_explainer", False)
+        before = len(seen)
+        stages_off = SlotStages(misbehave=False, language="zh", engine=other)
+        off = await _run(other, stages_off)
+    finally:
+        other.dispose()
+    assert len(seen) == before
+    assert off.mechanism is None
+    assert stages.call_counts == stages_off.call_counts
+    assert snapshot.provenance.usage_summary["paid_calls"] == off.provenance.usage_summary["paid_calls"]
