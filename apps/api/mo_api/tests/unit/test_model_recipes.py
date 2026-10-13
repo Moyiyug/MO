@@ -150,12 +150,14 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("report.grounding_precise", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
     ("report.pedagogy", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, 120.0, False),
     ("report.editor", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
+    ("mechanism.explain_path", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, None, False),
+    ("mechanism.summarize", ModelRole.FAST, ThinkingLevel.OFF, True, 3072, None, False),
 ]
 
 
 def test_catalog_ids_match_spec() -> None:
     assert set(RECIPES) == {row[0] for row in _CATALOG_SPEC}
-    assert len(RECIPES) == 25
+    assert len(RECIPES) == 27
 
 
 @pytest.mark.parametrize(
