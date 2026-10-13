@@ -1,0 +1,192 @@
+"""Choose mechanism paths and a public entry for each path. No model calls."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from ...models.mechanism import Phase
+from .repo_map import RepoMap
+from .source import RepoSource, language_of
+from .symbols import Definition, SymbolIndex
+
+PHASE_VERBS: dict[Phase, tuple[str, ...]] = {
+    "build": ("add_items", "add_with_ids", "add", "build", "index", "insert", "addPoint"),
+    "query": ("knn_query", "search", "query", "range_search", "searchKnn"),
+    "train": ("train", "fit", "update", "TrainOneIter"),
+    "predict": ("predict", "inference", "transform", "Predict"),
+}
+TOPIC_PHASES = (
+    (("检索", "索引", "近邻", "ann", "向量", "embedding", "hnsw", "faiss", "annoy"), ("build", "query")),
+    (("训练", "boost", "gbdt", "模型", "分类", "回归", "xgboost", "lightgbm"), ("train", "predict")),
+)
+PHASE_TITLES = {"build": "建索引", "query": "查询", "train": "训练", "predict": "预测"}
+
+_FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
+_CALL_RE = re.compile(r"\.(\w+)\(")
+_DEF_BIND_RE = re.compile(r"""\.def\(\s*["'](\w+)["']""")
+_ALL_RE = re.compile(r"__all__\s*=\s*\[([^\]]*)\]", re.S)
+_IMPORT_RE = re.compile(r"^\s*from\s+\S+\s+import\s+\(?(.+?)\)?\s*$", re.M)
+_NAME_RE = re.compile(r"""["'](\w+)["']""")
+
+
+@dataclass(frozen=True)
+class EntryPoint:
+    phase: Phase
+    definition: Definition
+    reason: Literal["override", "public_api", "readme_example", "vector", "fallback_rank"]
+
+
+def _fenced_calls(text: str) -> list[str]:
+    names: list[str] = []
+    for block in _FENCE_RE.findall(text):
+        names.extend(_CALL_RE.findall(block))
+    return names
+
+
+def _doc_text(src: RepoSource) -> str:
+    parts: list[str] = []
+    for path, text in src.files.items():
+        normalized = path.replace("\\", "/").lower()
+        name = normalized.rsplit("/", 1)[-1]
+        if name == "readme.md" or normalized.startswith("docs/") or "/docs/" in normalized:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def choose_phases(topic: str, readme: str, max_paths: int) -> list[Phase]:
+    """Pick one or two phases from the topic, then from README examples."""
+    lowered = topic.lower()
+    for keywords, phases in TOPIC_PHASES:
+        if any(word.lower() in lowered for word in keywords):
+            return list(phases)[:max_paths]
+    found: list[Phase] = []
+    for name in _fenced_calls(readme):
+        for phase, verbs in PHASE_VERBS.items():
+            if name in verbs and phase not in found:
+                found.append(phase)
+                break
+        if len(found) >= max_paths:
+            break
+    if found:
+        return found[:max_paths]
+    return ["build", "query"][:max_paths]
+
+
+def _init_names(text: str) -> set[str]:
+    names: set[str] = set()
+    for block in _ALL_RE.findall(text):
+        names.update(_NAME_RE.findall(block))
+    for clause in _IMPORT_RE.findall(text):
+        for piece in clause.split(","):
+            token = piece.strip().split(" as ")[0].strip()
+            if token and token != "(" and token.isidentifier():
+                names.add(token)
+    return names
+
+
+def public_api(src: RepoSource, index: SymbolIndex) -> set[str]:
+    """Names a reader can call: package exports, pybind ``.def``, and doc examples."""
+    names: set[str] = set()
+    for path, text in src.files.items():
+        normalized = path.replace("\\", "/")
+        if normalized.endswith("__init__.py"):
+            exported = _init_names(text)
+            names.update(exported)
+            for item in index.defs_in(path):
+                if item.kind == "class" and item.name in exported:
+                    prefix = item.qualname + "."
+                    for method in index.definitions:
+                        if method.kind == "method" and method.qualname.startswith(prefix):
+                            names.add(method.name)
+        names.update(_DEF_BIND_RE.findall(text))
+    names.update(_fenced_calls(_doc_text(src)))
+    return names
+
+
+def _best_definition(name: str, index: SymbolIndex, repo_map: RepoMap) -> Definition | None:
+    found = list(index.by_name.get(name, []))
+    if not found:
+        return None
+
+    def sort_key(item: Definition) -> tuple[int, float, str]:
+        python_first = 0 if item.path.endswith(".py") else 1
+        return (python_first, -repo_map.ranks.get(item.path, 0.0), item.path)
+
+    return sorted(found, key=sort_key)[0]
+
+
+def _synthetic_binding(name: str, src: RepoSource) -> Definition | None:
+    needle = re.compile(rf"""\.def\(\s*["']{re.escape(name)}["']""")
+    for path, text in src.files.items():
+        match = needle.search(text)
+        if match is None:
+            continue
+        line = text.count("\n", 0, match.start()) + 1
+        rows = text.splitlines()
+        signature = rows[line - 1].strip()[:160] if rows else name
+        return Definition(
+            name=name,
+            qualname=name,
+            kind="function",
+            path=path,
+            start_line=line,
+            end_line=line,
+            signature=signature,
+            language=language_of(path),
+        )
+    return None
+
+
+def _readme_definition(name: str, src: RepoSource) -> Definition | None:
+    for path, text in src.files.items():
+        normalized = path.replace("\\", "/").lower()
+        if not (normalized.endswith("readme.md") or "/docs/" in f"/{normalized}"):
+            continue
+        for block in _FENCE_RE.findall(text):
+            match = re.search(rf"\.{re.escape(name)}\(", block)
+            if match is None:
+                continue
+            line = text.count("\n", 0, text.find(block) + match.start()) + 1
+            return Definition(
+                name=name,
+                qualname=name,
+                kind="function",
+                path=path,
+                start_line=line,
+                end_line=line,
+                signature=f"{name}()",
+                language="python",
+            )
+    return None
+
+
+def pick_entry(
+    phase: Phase,
+    src: RepoSource,
+    index: SymbolIndex,
+    repo_map: RepoMap,
+    *,
+    overrides: dict[str, str] | None = None,
+) -> EntryPoint | None:
+    """Override, then a public verb, then a README example."""
+    pinned = (overrides or {}).get(phase)
+    if pinned and "::" in pinned:
+        path, qualname = pinned.split("::", 1)
+        for item in index.definitions:
+            if item.path == path and (item.qualname == qualname or item.name == qualname):
+                return EntryPoint(phase=phase, definition=item, reason="override")
+    public = public_api(src, index)
+    for verb in PHASE_VERBS.get(phase, ()):
+        if verb not in public:
+            continue
+        found = _best_definition(verb, index, repo_map) or _synthetic_binding(verb, src)
+        if found is not None:
+            return EntryPoint(phase=phase, definition=found, reason="public_api")
+    for verb in PHASE_VERBS.get(phase, ()):
+        if verb not in set(_fenced_calls(_doc_text(src))):
+            continue
+        found = _best_definition(verb, index, repo_map) or _readme_definition(verb, src)
+        if found is not None:
+            return EntryPoint(phase=phase, definition=found, reason="readme_example")
+    return None
