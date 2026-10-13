@@ -1448,6 +1448,9 @@ class ReaderReadyReportPipeline:
             cover = getattr(self.outline_finalizer, "cover_objectives", None)
             if callable(cover):
                 candidate, _covered = cover(candidate)
+            fill_ideas = getattr(self.outline_finalizer, "fill_required_ideas", None)
+            if callable(fill_ideas):
+                candidate, _ideas = fill_ideas(candidate)
             if get_settings().report_flow == "slot":
                 from .reader_report_llm import fill_claim_sources
 
