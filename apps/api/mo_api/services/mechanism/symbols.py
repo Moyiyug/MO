@@ -1,11 +1,13 @@
 """Symbol index for the mechanism explainer.
 
-Python files are indexed with the standard-library ``ast`` module. C and C++
-indexing is added in the following commit.
+Python files use the standard-library ``ast`` module. C and C++ use tree-sitter
+when its wheel imports, and a regex fallback when it does not. Nothing here
+downloads a grammar.
 """
 from __future__ import annotations
 
 import ast
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -237,6 +239,250 @@ def _call_name(node: ast.Call) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _load_cpp_parser(language: Language):
+    """Return a tree-sitter parser, or None when the wheel cannot be imported."""
+    try:
+        import tree_sitter as ts
+
+        if language == "c":
+            import tree_sitter_c as grammar
+        else:
+            import tree_sitter_cpp as grammar
+        return ts.Parser(ts.Language(grammar.language()))
+    except Exception:
+        return None
+
+
+def _bytes_text(node, source: bytes) -> str:
+    return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _declarator_name(node, source: bytes) -> tuple[str, str] | None:
+    current = node
+    while current is not None and current.type not in {
+        "identifier",
+        "field_identifier",
+        "qualified_identifier",
+        "destructor_name",
+    }:
+        current = current.child_by_field_name("declarator")
+    if current is None:
+        return None
+    if current.type == "qualified_identifier":
+        full = _bytes_text(current, source).replace(" ", "")
+        name_node = current.child_by_field_name("name")
+        short = _bytes_text(name_node, source) if name_node is not None else full.split("::")[-1]
+        return short, full
+    text = _bytes_text(current, source)
+    return text, text
+
+
+def _cpp_signature(node, source: bytes) -> str:
+    body = node.child_by_field_name("body")
+    raw = (
+        source[node.start_byte : body.start_byte].decode("utf-8", errors="replace")
+        if body is not None
+        else _bytes_text(node, source)
+    )
+    text = " ".join(raw.split())
+    if text.endswith("{"):
+        text = text[:-1].rstrip()
+    return text[:160]
+
+
+def _cpp_call(node, source: bytes) -> tuple[str | None, str | None]:
+    func = node.child_by_field_name("function")
+    if func is None:
+        return None, None
+    if func.type == "identifier":
+        return _bytes_text(func, source), None
+    if func.type == "field_expression":
+        field = func.child_by_field_name("field")
+        argument = func.child_by_field_name("argument")
+        name = _bytes_text(field, source) if field is not None else None
+        receiver = _bytes_text(argument, source) if argument is not None else None
+        if receiver is not None and len(receiver) > 40:
+            receiver = receiver[:40]
+        return name, receiver
+    if func.type == "qualified_identifier":
+        name_node = func.child_by_field_name("name")
+        if name_node is not None:
+            return _bytes_text(name_node, source), None
+        return _bytes_text(func, source).split("::")[-1], None
+    return None, None
+
+
+def _error_ratio(root, total: int) -> float:
+    if total <= 0:
+        return 0.0
+    covered = 0
+
+    def walk(node, inside: bool) -> None:
+        nonlocal covered
+        next_inside = inside
+        if node.type == "ERROR":
+            if not inside:
+                covered += max(0, node.end_byte - node.start_byte)
+            next_inside = True
+        for child in node.children:
+            walk(child, next_inside)
+
+    walk(root, False)
+    return covered / total
+
+
+def _index_tree_sitter(path: str, text: str, language: Language, parser):
+    source = text.encode("utf-8")
+    tree = parser.parse(source)
+    if tree.root_node.has_error and _error_ratio(tree.root_node, len(source)) > 0.30:
+        return [], [], "parse_failed"
+    definitions: list[Definition] = []
+    references: list[Reference] = []
+    stack: list[str] = []
+
+    def visit(node) -> None:
+        if node.type == "template_declaration":
+            for child in node.children:
+                visit(child)
+            return
+        if node.type in {"class_specifier", "struct_specifier"}:
+            name_node = node.child_by_field_name("name")
+            if name_node is not None:
+                name = _bytes_text(name_node, source)
+                qualname = f"{stack[-1]}::{name}" if stack else name
+                definitions.append(
+                    Definition(
+                        name=name,
+                        qualname=qualname,
+                        kind="class",
+                        path=path,
+                        start_line=node.start_point[0] + 1,
+                        end_line=node.end_point[0] + 1,
+                        signature=_cpp_signature(node, source),
+                        language=language,
+                    )
+                )
+                stack.append(qualname)
+                body = node.child_by_field_name("body")
+                if body is not None:
+                    for child in body.children:
+                        visit(child)
+                stack.pop()
+            return
+        if node.type == "function_definition":
+            declarator = node.child_by_field_name("declarator")
+            named = _declarator_name(declarator, source) if declarator is not None else None
+            if named is not None:
+                short, qual_tail = named
+                if "::" in qual_tail:
+                    qualname = qual_tail
+                    kind = "method"
+                elif stack:
+                    qualname = f"{stack[-1]}::{short}"
+                    kind = "method"
+                else:
+                    qualname = short
+                    kind = "function"
+                definitions.append(
+                    Definition(
+                        name=short,
+                        qualname=qualname,
+                        kind=kind,
+                        path=path,
+                        start_line=node.start_point[0] + 1,
+                        end_line=node.end_point[0] + 1,
+                        signature=_cpp_signature(node, source),
+                        language=language,
+                    )
+                )
+                stack.append(qualname)
+                body = node.child_by_field_name("body")
+                if body is not None:
+                    for child in body.children:
+                        visit(child)
+                stack.pop()
+            return
+        if node.type == "call_expression":
+            name, receiver = _cpp_call(node, source)
+            if name:
+                references.append(
+                    Reference(
+                        name=name,
+                        path=path,
+                        line=node.start_point[0] + 1,
+                        enclosing=stack[-1] if stack else None,
+                        receiver=receiver,
+                    )
+                )
+        for child in node.children:
+            visit(child)
+
+    visit(tree.root_node)
+    return definitions, references, None
+
+
+_DEF_RE = re.compile(
+    r"^[\t ]*(?:[\w:~*&<> ]+?)?\b([\w:~]+)\s*\([^;{}]*\)\s*(?:const)?\s*\{",
+    re.M,
+)
+_CALL_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+_NOT_CALLS = frozenset({"if", "for", "while", "switch", "return", "sizeof"})
+
+
+def _brace_end(lines: list[str], start: int) -> int:
+    depth = 0
+    seen = False
+    for number in range(start, len(lines) + 1):
+        for char in lines[number - 1]:
+            if char == "{":
+                depth += 1
+                seen = True
+            elif char == "}":
+                depth -= 1
+                if seen and depth <= 0:
+                    return number
+    return len(lines) or start
+
+
+def _index_regex(path: str, text: str, language: Language):
+    definitions: list[Definition] = []
+    references: list[Reference] = []
+    lines = text.splitlines()
+    defined_on: dict[int, set[str]] = {}
+    for match in _DEF_RE.finditer(text):
+        raw = match.group(1)
+        short = raw.split("::")[-1]
+        start = text.count("\n", 0, match.start()) + 1
+        signature = " ".join(match.group(0).replace("{", " ").split())[:160]
+        definitions.append(
+            Definition(
+                name=short,
+                qualname=raw,
+                kind="method" if "::" in raw else "function",
+                path=path,
+                start_line=start,
+                end_line=_brace_end(lines, start),
+                signature=signature,
+                language=language,
+            )
+        )
+        defined_on.setdefault(start, set()).add(short)
+    for number, line in enumerate(lines, start=1):
+        for call in _CALL_RE.finditer(line):
+            name = call.group(1)
+            if name in _NOT_CALLS or name in defined_on.get(number, ()):
+                continue
+            references.append(Reference(name, path, number, None, None))
+    return definitions, references, "regex_fallback"
+
+
+def _index_c_family(path: str, text: str, language: Language):
+    parser = _load_cpp_parser(language)
+    if parser is None:
+        return _index_regex(path, text, language)
+    return _index_tree_sitter(path, text, language, parser)
+
+
 def build_symbol_index(
     src: RepoSource, *, paths: Iterable[str] | None = None
 ) -> SymbolIndex:
@@ -256,13 +502,18 @@ def build_symbol_index(
             skipped[path] = "too_large"
             continue
         language = language_of(path)
-        if language != "python":
+        if language == "python":
+            found_definitions, found_references, reason = _index_python(path, text)
+        elif language in {"c", "cpp"}:
+            found_definitions, found_references, reason = _index_c_family(path, text, language)
+        else:
             skipped[path] = "filtered"
             continue
-        found_definitions, found_references, reason = _index_python(path, text)
-        if reason:
+        if reason == "parse_failed":
             skipped[path] = reason
             continue
+        if reason:
+            skipped[path] = reason
         definitions.extend(found_definitions)
         references.extend(found_references)
     by_name: dict[str, list[Definition]] = defaultdict(list)

@@ -1,5 +1,6 @@
 from mo_api.models.repo import RepoDigest
 from mo_api.services.mechanism.source import from_digest
+from mo_api.services.mechanism import symbols
 from mo_api.services.mechanism.symbols import build_symbol_index
 
 
@@ -70,3 +71,51 @@ def test_enclosing_def_innermost():
     outer = index.enclosing_def("mod.py", outer_line)
     assert outer is not None
     assert outer.qualname == "mod.outer"
+
+
+def test_cpp_class_method_and_template():
+    text = "\n".join(
+        [
+            "template<typename T>",
+            "class HierarchicalNSW {",
+            "    void addPoint(const void* data_point, labeltype label, int level = -1) {",
+            "        searchBaseLayer(data_point, level);",
+            "    }",
+            "};",
+        ]
+    )
+    index = build_symbol_index(_source({"hnswlib/hnswalg.h": text}))
+    found = next(item for item in index.definitions if item.qualname == "HierarchicalNSW::addPoint")
+    assert found.kind == "method"
+    assert found.language == "cpp"
+    calls = index.calls_from("HierarchicalNSW::addPoint")
+    assert [item.name for item in calls] == ["searchBaseLayer"]
+
+
+def test_cpp_out_of_class_definition():
+    text = "\n".join(
+        [
+            "void GBDT::TrainOneIter(int x) {",
+            "    UpdateOneIter();",
+            "}",
+        ]
+    )
+    index = build_symbol_index(_source({"src/boosting/gbdt.cpp": text}))
+    found = next(item for item in index.definitions if item.name == "TrainOneIter")
+    assert found.qualname == "GBDT::TrainOneIter"
+
+
+def test_regex_fallback_when_tree_sitter_missing(monkeypatch):
+    monkeypatch.setattr(symbols, "_load_cpp_parser", lambda language: None)
+    text = "\n".join(
+        [
+            "void GBDT::TrainOneIter(int x) {",
+            "    UpdateOneIter();",
+            "}",
+        ]
+    )
+    index = build_symbol_index(_source({"src/boosting/gbdt.cpp": text}))
+    assert index.skipped["src/boosting/gbdt.cpp"] == "regex_fallback"
+    found = next(item for item in index.definitions if item.name == "TrainOneIter")
+    assert found.qualname == "GBDT::TrainOneIter"
+    assert any(item.name == "UpdateOneIter" for item in index.references)
