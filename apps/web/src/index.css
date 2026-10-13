@@ -2237,4 +2237,27 @@
   @media (max-width: 639px) {
     .mo-fig[data-cols="2"] { overflow-x: auto; }
   }
+  .mo-mech-phase-persist, .mo-mech-phase-other { --mech-phase: var(--color-muted-foreground); }
+  .mo-mech-card {
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--color-border);
+    border-left: 4px solid var(--mech-phase, var(--color-primary));
+    border-radius: 0.5rem;
+    background: var(--color-background);
+  }
+  .mo-mech-card--unconfirmed { border-style: dashed; }
+  .mo-mech-card--template { color: var(--color-muted-foreground); }
+  .mo-mech-card-head { display: flex; justify-content: space-between; gap: 0.75rem; }
+  .mo-mech-card-head h3 { margin: 0; font-size: 1rem; }
+  .mo-mech-status { font-size: 12px; white-space: nowrap; }
+  .mo-mech-why { font-style: italic; border-left: 2px solid var(--color-border); padding-left: 0.5rem; }
+  .mo-mech-param-jump, .mo-mech-loc code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .mo-mech-excerpt { overflow: auto; max-height: 24rem; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+  .mo-mech-note { color: var(--color-muted-foreground); font-size: 12px; }
+  .mo-mech-params { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .mo-mech-param h3 { margin: 0; font-family: ui-monospace, monospace; font-weight: 700; }
+  .mo-mech-highlight { margin-top: 0.75rem; padding: 0.75rem 1rem; background: var(--color-accent); }
+  .mo-mech-highlight h3, .mo-mech-misconception h3 { display: flex; align-items: center; gap: 0.35rem; margin: 0; font-size: 0.95rem; }
+  .mo-mech-misconception { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.75rem; }
 }
