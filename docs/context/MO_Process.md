@@ -1182,3 +1182,9 @@ apps/web/src/
 - 复验 r4（hnswlib vs annoy，复用大纲和证据）：调用 10 次（上限 14），prompt 31186 / completion 4693 tokens，估算 ¥0.10。其中 strict 输出 7 章各 1 次，单槽修补 2 次（research_landscape、experiment_plan），批量立场核对 1 次。
 - 没有整章退回模板；LLM 句 48，模板句 16（25%，超过 15% 目标）；立场调整 3 句，去重 1 句；结论状态“有条件成立”，速读里没有重复数字。
 - 产物：/workspace/demo-report.md，/workspace/shots/v5_{1_quickread,2_table,3_chapter,4_problems}.png。REPORT_FLOW=slot 保持默认。
+
+## 2026-10-13 P4-01 机制解读数据模型与开关
+
+- 做了什么：新增 `models/mechanism.py`（设计 §5 的 Pydantic 模型，含行号顺序与边必须指向已有步骤）。`config.py` 在 `report_slot_benchmark_urls` 之后增加 11 个 `mechanism_*` 字段，默认关闭（`mechanism_explainer=false`，`mechanism_max_calls=6`，`mechanism_max_files=18`）。`test_settings_consumption.py` 的 `_EXEMPT` 登记这 11 个字段，理由是 `P4 mechanism explainer; wired in P4-11`。没有接入流水线，没有调用模型。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_models.py`（4 passed）；`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_settings_consumption.py`（2 passed）。
+- CI：草稿 PR #8，提交 `31b6120`，run 38340664720 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
