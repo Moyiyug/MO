@@ -18,17 +18,6 @@ _EXEMPT: dict[str, str] = {
     "api_base_url": "unused; decide keep or delete",
     "report_narrative_concurrency": "documented but not read; verify and wire or delete",
     "run_agent_live_model_tests": "tests read MO_RUN_AGENT_LIVE_MODEL_TESTS directly",
-    "mechanism_explainer": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_max_repos": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_max_paths": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_max_files": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_max_functions": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_max_steps_per_path": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_trace_depth": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_max_calls": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_signature_map_tokens": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_snippet_chars": "P4 mechanism explainer; wired in P4-11",
-    "mechanism_entry_overrides": "P4 mechanism explainer; wired in P4-11",
 }
 
 
