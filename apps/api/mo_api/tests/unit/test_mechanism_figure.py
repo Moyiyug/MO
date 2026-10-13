@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -9,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+
+from mo_api.config import Settings, get_settings
 
 from mo_api.models.mechanism import (
     CodeLocation,
@@ -43,6 +46,7 @@ from mo_api.services.mechanism.figure_layout import (
     wrap,
 )
 from mo_api.services.mechanism.figure_svg import render_svg
+from mo_api.services.mechanism_render import figure_markdown, render_mechanism_markdown
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "mechanism" / "figures"
 _SVG = {"svg": "http://www.w3.org/2000/svg"}
@@ -302,6 +306,57 @@ def test_build_figures_numbers_phases_in_order():
     assert [item.layout.number for item in figures] == ["图 4-1", "图 4-2"]
     assert figures[0].svg == render_svg(figures[0].layout)
     assert figures[1].layout.figure_id == "fig-4-2"
+
+
+def test_export_embeds_data_uri_and_caption():
+    explainer = _hnsw_like()
+    figure = build_figures(explainer)[0]
+    text = render_mechanism_markdown(explainer, safe=lambda value: value)
+    assert text is not None
+    alt = f"{figure.layout.number} {figure.layout.caption}"
+    assert f"![{alt}](data:image/svg+xml;base64," in text
+    encoded = text.split("data:image/svg+xml;base64,", 1)[1].split(")", 1)[0]
+    assert "\n" not in encoded
+    assert base64.b64decode(encoded).decode("utf-8") == figure.svg
+    note = (
+        f"*{figure.layout.number}　{figure.layout.caption}。"
+        "实线框为已确认步骤，虚线框为未确认，底色行表示两者在这一步不同。*"
+    )
+    assert note in text
+    assert text.index(f"![{alt}]") < text.index(note) < text.index("### hnswlib")
+
+
+def test_export_no_mermaid_by_default(monkeypatch):
+    assert Settings(_env_file=None).mechanism_export_mermaid is False
+    monkeypatch.setattr(get_settings(), "mechanism_export_mermaid", False)
+    text = render_mechanism_markdown(_hnsw_like(), safe=lambda value: value)
+    assert text is not None
+    assert "data:image/svg+xml;base64," in text
+    assert "```mermaid" not in text
+    assert "流程图文本（mermaid）" not in text
+
+
+def test_export_mermaid_when_flag_on(monkeypatch):
+    monkeypatch.setattr(get_settings(), "mechanism_export_mermaid", True)
+    explainer = _hnsw_like()
+    text = render_mechanism_markdown(explainer, safe=lambda value: value)
+    assert text is not None
+    caption = text.index("底色行表示两者在这一步不同")
+    details = text.index("<details><summary>流程图文本（mermaid）</summary>")
+    diagram = text.index("```mermaid")
+    repo = text.index("### hnswlib")
+    assert caption < details < diagram < repo
+    assert "flowchart TD" in text
+    assert "</details>" in text
+
+
+def test_export_oversized_svg_omits_data_uri():
+    figure = build_figures(_faiss_like())[0]
+    huge = figure.model_copy(update={"svg": "x" * (200 * 1024 + 1)})
+    text = figure_markdown(huge)
+    assert "data:image" not in text
+    assert "图过大，见网页版。" in text
+    assert figure.layout.number in text
 
 
 def test_snapshot_old_payload_still_loads():

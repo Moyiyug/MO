@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 
 from ..models.mechanism import (
@@ -12,8 +13,12 @@ from ..models.mechanism import (
     RepoMechanism,
     UncoveredItem,
 )
+from ..models.mechanism_figure import MechanismFigure
+from .mechanism.figure_layout import build_figures
 
 _SHOWN = {"ok", "partial"}
+_SVG_LIMIT = 200 * 1024
+_CAPTION_TAIL = "实线框为已确认步骤，虚线框为未确认，底色行表示两者在这一步不同。"
 _MERMAID_DROP = str.maketrans("", "", "\"[]{}<>|")
 _REASON = {
     "cap_files": "超出文件上限",
@@ -39,20 +44,60 @@ def render_mechanism_markdown(
         "",
         "> 由程序沿代码追踪核心路径，每一步都标出代码位置。标“未确认”的步骤是按名称推断的。",
     ]
-    if figure_md is not None:
-        for phase in _phases(explainer, repos):
+    drawn_by_phase = {} if figure_md is not None else _figures_by_phase(explainer)
+    for phase in _phases(explainer, repos):
+        if figure_md is not None:
             figure = figure_md(phase)
             if figure and figure.strip():
                 blocks.extend(["", figure.strip()])
-    include_mermaid = _mermaid_enabled()
+            continue
+        drawn = drawn_by_phase.get(phase)
+        if drawn is None:
+            continue
+        piece = figure_markdown(drawn)
+        if _mermaid_enabled():
+            details = _mermaid_details(explainer, phase)
+            if details:
+                piece = f"{piece}\n\n{details}"
+        blocks.extend(["", piece])
     for repo in repos:
         blocks.extend(["", _repo_heading(repo, safe)])
         for path in repo.paths:
             blocks.extend(["", f"#### {safe(path.title)}", "", _step_table(path, safe)])
-            if include_mermaid and path.steps:
-                blocks.extend(["", "```mermaid", _mermaid_for_path(path), "```"])
         blocks.extend(_repo_notes(repo, safe))
     return "\n".join(blocks).strip()
+
+
+def figure_markdown(fig: MechanismFigure) -> str:
+    """Embed one figure as a data URI, then the caption that sits under it."""
+    number = fig.layout.number
+    caption = fig.layout.caption
+    note = f"*{number}　{caption}。{_CAPTION_TAIL}*"
+    raw = fig.svg.encode("utf-8")
+    if len(raw) > _SVG_LIMIT:
+        return f"{note}\n\n图过大，见网页版。"
+    payload = base64.b64encode(raw).decode("ascii")
+    alt = f"{number} {caption}"
+    return f"![{alt}](data:image/svg+xml;base64,{payload})\n\n{note}"
+
+
+def _figures_by_phase(explainer: MechanismExplainer) -> dict[str, MechanismFigure]:
+    return {figure.phase: figure for figure in build_figures(explainer)}
+
+
+def _mermaid_details(explainer: MechanismExplainer, phase: str) -> str:
+    chunks: list[str] = []
+    for repo in explainer.repos:
+        if repo.status not in _SHOWN:
+            continue
+        for path in repo.paths:
+            if path.phase != phase or not path.steps:
+                continue
+            chunks.append(f"```mermaid\n{_mermaid_for_path(path)}\n```")
+    if not chunks:
+        return ""
+    body = "\n\n".join(chunks)
+    return f"<details><summary>流程图文本（mermaid）</summary>\n\n{body}\n\n</details>"
 
 
 def _mermaid_for_path(path: MechanismPath) -> str:
@@ -162,4 +207,4 @@ def _cell(value: str, safe: Callable[[str], str]) -> str:
 def _mermaid_enabled() -> bool:
     from ..config import get_settings
 
-    return bool(getattr(get_settings(), "mechanism_export_mermaid", False))
+    return bool(get_settings().mechanism_export_mermaid)

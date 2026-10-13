@@ -186,6 +186,7 @@ class Settings(BaseSettings):
     mechanism_signature_map_tokens: int = Field(default=2000, ge=200, le=4000)
     mechanism_snippet_chars: int = Field(default=2400, ge=400, le=6000)
     mechanism_entry_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
+    mechanism_export_mermaid: bool = False  # 导出图注后附 mermaid 文本；默认关闭
     report_write_first_max_calls: int = Field(default=16, ge=4, le=40)  # 每份报告付费调用硬上限（不含命中缓存）
     report_write_first_min_support_rate: float = Field(default=0.5, ge=0.0, le=1.0)  # 发布前支持率下限
     report_benchmark_search_max_queries: int = Field(default=2, ge=0, le=4)  # 定向跑分检索最多查询数
