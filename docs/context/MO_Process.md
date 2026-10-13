@@ -1230,3 +1230,9 @@ apps/web/src/
 - 做了什么：新增 recipe `mechanism.explain_path`（FAST、thinking 关闭、json_mode、max_tokens 4096）和 `mechanism.summarize`（同样设置，max_tokens 3072）。新增提示词 `prompts/mechanism/explain_path.v1.md` 与 `summarize.v1.md`。新增 `services/mechanism/llm.py`：两份 strict schema、`build_explain_messages`（修复轮只带失败步骤，地图摘录按 800 token 截断）、`explain_path` 与 `summarize` 调用 `complete_recipe_structured`。整段解析失败或 `finish_reason` 为 length 时，保留已经完整的 JSON 对象。`StructuredReply` 没有 usage 字段，用量记 0，并留有 TODO。recipe 清单测试从 25 条改为 27 条。测试使用假网关。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_llm.py apps/api/mo_api/tests/unit/test_model_recipes.py`（45 passed）；`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_llm.py`（6 passed）。
 - CI：草稿 PR #8。提交 `295efcc`（schema 与提示词）run 38377380530，提交 `763ee90`（调用器）run 38379468876。两次的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
+
+## 2026-10-13 P4-09 机制解读校验与模板回退
+
+- 做了什么：新增 `services/mechanism/validate.py`。`assemble_path` 把 `TracePlan` 和 `ExplainResult` 合成 `MechanismPath`。每一步检查缺字段、长度、反引号标识符、摘录外的数字、绝对化用语和英文长句；没通过的那一步换成模板，其他步骤保持原样。修复轮能救回的步骤沿用草稿状态。`chosen_candidate` 落在候选里时，把对应定义放到位置列表首位，备注「按名称推断」，状态保持 unconfirmed。参数只保留候选名。摘要里指向非 confirmed 步骤的突破点和误区会被丢掉。`template_share` 是模板步数除以总步数。没有调用模型。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_validate.py`（9 passed）。
+- CI：草稿 PR #8，提交 `87f30d6`，run 38382901092 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
