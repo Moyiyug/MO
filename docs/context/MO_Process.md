@@ -1287,3 +1287,8 @@ apps/web/src/
 ## 2026-10-14 按负责人要求推送，不合并
 
 - 做了什么：负责人确认全套已在本地跑过，并要求把开发结果推上去、不合并；Actions 和合并由负责人之后处理。推送 `1f62476`（关闭详情时同步归还焦点）、`eaa768b`（本地检查记录）和本条记录到 `feature/p4-mechanism`。没有合并草稿 PR #8，没有推 `master`，没有开始 P4-16。
+
+## 2026-10-14 坏回放两步模板与报告页证据
+
+- 做了什么：`GBDT::TrainOneIter` 写成超过 15 行，`explain_repo` 不再把它并进上一步。LightGBM 好回答和坏回答都是两步。坏回放把不存在的标识符放在 `lightgbm:train:1`，把摘录里没有的数字放在 `lightgbm:train:2`。回归测试对三套夹具都要求恰好 2 个 template 步骤，删掉了 LightGBM 的例外。`e2e_lgbm_like.svg` 按这次好回答更新。`ReportArticle` 把已经建好的 `evidenceById`、`taskId`、`reportVersion` 和当前章节传给 `MechanismChapter`，页面上展开步骤能看到代码摘录和证据链接。没有合并，没有开始 P4-16。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_regression.py apps/api/mo_api/tests/unit/test_mechanism_trace.py`（通过；`REPORT_READER_CONTRACT_MODE=legacy`，`MECHANISM_EXPLAINER=false`。金样更新时只对 `test_svg_golden` 设置过 `MO_UPDATE_FIGURE_SNAPSHOTS=1`，随后关掉再跑，退出码 0）。`npm.cmd exec -- vitest run src/features/report/components/ReportArticle.test.tsx`（9 passed）、`src/features/report/mechanism/MechanismChapter.test.tsx`（7 passed）。这两个前端文件的 eslint 通过。未跑 `live_model`。
