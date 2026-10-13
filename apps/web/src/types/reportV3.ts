@@ -205,7 +205,7 @@ export interface GapSummary {
 export type MechanismPhase = 'build' | 'query' | 'train' | 'predict' | 'persist' | 'other'
 export type MechanismStepStatus = 'confirmed' | 'unconfirmed' | 'template'
 export type MechanismLanguage = 'python' | 'cpp' | 'c' | 'other'
-export type MechanismBindingKind = 'pybind11' | 'swig' | 'ctypes' | 'cython' | 'pure_python' | 'unknown'
+export type MechanismBindingKind = 'pybind11' | 'swig' | 'ctypes' | 'cpython' | 'cython' | 'pure_python' | 'unknown'
 export type MechanismUncoveredReason = 'cap_files' | 'cap_functions' | 'side_branch' | 'parse_failed' | 'binding_unresolved'
 export type MechanismEdgeKind = 'call' | 'next' | 'loop' | 'branch'
 export type MechanismRepoStatus = 'ok' | 'partial' | 'skipped' | 'failed'
