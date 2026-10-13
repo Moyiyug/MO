@@ -1283,3 +1283,7 @@ apps/web/src/
 
 - 做了什么：Actions 额度用尽后，按负责人要求在本地跑与 CI 对应的检查。hygiene 通过（跟踪文件里没有数据库、`runtime/` 或 `.testmondata`，只保留 `runtime/.gitkeep`）。后端 `pytest -m "not live_model" -n 2` 为 2495 passed，退出码 0。前端第一次 `test:unit` 是 556 passed、1 failed：`welcomeBundleBoundary` 禁止工作台调用 `requestAnimationFrame`，命中 `StepDetailPanel` 关闭后归还焦点。已改成同步 `focus({ preventScroll: true })`，没有放宽该测试。重跑后 contracts 55 passed，unit 89 files / 557 passed，lint 与 build 退出码 0。修复提交 `1f62476` 只改了这个组件。没有推送，避免再触发只有空步骤的 Actions。没有开始 P4-16。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n 2 --durations=30`（2495 passed，1397s；`REPORT_READER_CONTRACT_MODE=legacy`，`MECHANISM_EXPLAINER=false`，`PYTHONUTF8=1`，未设置 `MO_UPDATE_FIGURE_SNAPSHOTS`）。在 `apps/web`：`npm.cmd run test:contracts`（55 passed）、`npm.cmd run test:unit`（557 passed）、`npm.cmd run lint`、`npm.cmd run build`。未跑 `live_model`。
+
+## 2026-10-14 按负责人要求推送，不合并
+
+- 做了什么：负责人确认全套已在本地跑过，并要求把开发结果推上去、不合并；Actions 和合并由负责人之后处理。推送 `1f62476`（关闭详情时同步归还焦点）、`eaa768b`（本地检查记录）和本条记录到 `feature/p4-mechanism`。没有合并草稿 PR #8，没有推 `master`，没有开始 P4-16。
