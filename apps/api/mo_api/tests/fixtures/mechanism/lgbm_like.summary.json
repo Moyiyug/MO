@@ -1,0 +1,11 @@
+{
+  "paths": ["predict", "train"],
+  "min_steps": 1,
+  "max_calls": 2,
+  "template_share_max": 0.34,
+  "must_locate": ["src/boosting/gbdt.cpp"],
+  "unconfirmed_min": 0,
+  "status": "partial",
+  "bad_template_steps": 1,
+  "poisoned_step_ids": ["lightgbm:train:1"]
+}

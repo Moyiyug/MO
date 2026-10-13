@@ -1,0 +1,64 @@
+{
+  "good": {
+    "analogy": "像整理书架再取书",
+    "summarize": {
+      "one_line": "先完成入口再进入下一步",
+      "params": [],
+      "highlights": [],
+      "misconceptions": []
+    },
+    "steps": {
+      "hnswlib:build:1": {
+        "step_id": "hnswlib:build:1",
+        "title": "完成当前调用",
+        "what": "这一步完成当前函数的工作。",
+        "inputs": ["输入数据"],
+        "outputs": ["处理结果"],
+        "why": "因为要先完成这一步才能继续",
+        "params": [],
+        "chosen_candidate": ""
+      },
+      "hnswlib:query:1": {
+        "step_id": "hnswlib:query:1",
+        "title": "完成当前调用",
+        "what": "这一步完成当前函数的工作。",
+        "inputs": ["输入数据"],
+        "outputs": ["处理结果"],
+        "why": "因为要先完成这一步才能继续",
+        "params": [],
+        "chosen_candidate": ""
+      }
+    }
+  },
+  "bad": {
+    "analogy": "像整理书架再取书",
+    "summarize": {
+      "one_line": "先完成入口再进入下一步",
+      "params": [],
+      "highlights": [],
+      "misconceptions": []
+    },
+    "steps": {
+      "hnswlib:build:1": {
+        "step_id": "hnswlib:build:1",
+        "title": "完成当前调用",
+        "what": "这一步提到了不存在的 `NotARealSymbol`。",
+        "inputs": ["输入数据"],
+        "outputs": ["处理结果"],
+        "why": "因为要先完成这一步才能继续",
+        "params": [],
+        "chosen_candidate": ""
+      },
+      "hnswlib:query:1": {
+        "step_id": "hnswlib:query:1",
+        "title": "完成当前调用",
+        "what": "这一步写出了摘录里没有的 99999。",
+        "inputs": ["输入数据"],
+        "outputs": ["处理结果"],
+        "why": "因为要先完成这一步才能继续",
+        "params": [],
+        "chosen_candidate": ""
+      }
+    }
+  }
+}

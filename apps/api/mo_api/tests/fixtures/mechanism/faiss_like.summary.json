@@ -1,0 +1,11 @@
+{
+  "paths": ["build", "query"],
+  "min_steps": 2,
+  "max_calls": 3,
+  "template_share_max": 0.34,
+  "must_locate": ["faiss/IndexFlat.cpp", "faiss/IndexIVF.cpp"],
+  "unconfirmed_min": 1,
+  "status": "ok",
+  "bad_template_steps": 2,
+  "poisoned_step_ids": ["faiss:build:1", "faiss:query:1"]
+}

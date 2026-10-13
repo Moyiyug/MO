@@ -1,0 +1,29 @@
+<svg aria-labelledby="fig-4-1-title fig-4-1-desc" font-family="&apos;Noto Sans SC&apos;,&apos;PingFang SC&apos;,&apos;Microsoft YaHei&apos;,sans-serif" font-size="13" height="146" role="img" viewBox="0 0 460 146" width="460" xmlns="http://www.w3.org/2000/svg">
+  <title id="fig-4-1-title">图 4-1 lightgbm：训练流程</title>
+  <desc id="fig-4-1-desc">lightgbm 共 1 步：1 完成当前调用。</desc>
+  <defs>
+    <marker id="fig-4-1-arrow" markerHeight="6" markerWidth="6" orient="auto" refX="6" refY="3" viewBox="0 0 6 6">
+      <path d="M0,0 L6,3 L0,6 Z" fill="#9aa5b1"/>
+    </marker>
+  </defs>
+  <g class="mo-fig-header">
+    <text fill="#1f2933" font-size="13" font-weight="700" x="64" y="46">lightgbm</text>
+  </g>
+  <g class="mo-fig-rows">
+    <g class="mo-fig-row" data-diff="false" data-row="0">
+      <text class="mo-fig-rowno" fill="#6b7280" font-size="13" x="26" y="79">1</text>
+      <g class="mo-fig-step" data-status="confirmed" data-step-id="lightgbm:train:1">
+        <rect fill="#ffffff" height="38" rx="4" stroke="#1f2933" stroke-width="1.25" width="360" x="52" y="56"/>
+        <circle cx="72" cy="75" fill="#2f5d8a" r="8"/>
+        <text fill="#ffffff" font-size="11" text-anchor="middle" x="72" y="79">1</text>
+        <text fill="#1f2933" font-size="13" x="88" y="79">
+          <tspan dy="0" x="88">完成当前调用</tspan>
+        </text>
+      </g>
+    </g>
+  </g>
+  <g class="mo-fig-edges"/>
+  <g class="mo-fig-legend">
+    <text fill="#6b7280" font-size="12" x="24" y="114">── 实线框 已确认　┄ 虚线框 未确认　灰框 仅定位　▒ 差异行</text>
+  </g>
+</svg>

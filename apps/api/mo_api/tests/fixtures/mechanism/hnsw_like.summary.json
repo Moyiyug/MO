@@ -1,0 +1,11 @@
+{
+  "paths": ["build", "query"],
+  "min_steps": 2,
+  "max_calls": 3,
+  "template_share_max": 0.34,
+  "must_locate": ["hnswlib/hnswalg.h"],
+  "unconfirmed_min": 0,
+  "status": "ok",
+  "bad_template_steps": 2,
+  "poisoned_step_ids": ["hnswlib:build:1", "hnswlib:query:1"]
+}
