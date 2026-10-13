@@ -1224,3 +1224,9 @@ apps/web/src/
 - 做了什么：新增 `services/mechanism/trace.py`。`trace_path` 从公开入口出发，经绑定桥进入原生实现，再按调用做有界 BFS。文件数和函数数记在共享的 `TraceBudget` 上，两条路径合计不超过上限；超限的剩余调用写入 `uncovered`。`resolve_call` 按同文件、同目录、仓库地图分数排序，排除噪声调用，最多 3 个。`merge_small_steps` 把不超过 15 行且不在循环里的步骤并入前一步并重新编号。`build_edges` 连接相邻步骤，循环步骤再指回调用方。`Reference` 增加 `in_loop`，Python 看 `for`/`while`，C/C++ 看 `for_statement`、`while_statement`、`for_range_loop`。没有调用模型。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_trace.py apps/api/mo_api/tests/unit/test_mechanism_symbols.py`（14 passed）。
 - CI：草稿 PR #8。提交 `cd17dd9`（BFS 与上限）run 38372205249，提交 `5fb4e40`（合并、循环边、`in_loop`）run 38373863230。两次的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
+
+## 2026-10-13 P4-08 机制解读模型输出
+
+- 做了什么：新增 recipe `mechanism.explain_path`（FAST、thinking 关闭、json_mode、max_tokens 4096）和 `mechanism.summarize`（同样设置，max_tokens 3072）。新增提示词 `prompts/mechanism/explain_path.v1.md` 与 `summarize.v1.md`。新增 `services/mechanism/llm.py`：两份 strict schema、`build_explain_messages`（修复轮只带失败步骤，地图摘录按 800 token 截断）、`explain_path` 与 `summarize` 调用 `complete_recipe_structured`。整段解析失败或 `finish_reason` 为 length 时，保留已经完整的 JSON 对象。`StructuredReply` 没有 usage 字段，用量记 0，并留有 TODO。recipe 清单测试从 25 条改为 27 条。测试使用假网关。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_llm.py apps/api/mo_api/tests/unit/test_model_recipes.py`（45 passed）；`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_llm.py`（6 passed）。
+- CI：草稿 PR #8。提交 `295efcc`（schema 与提示词）run 38377380530，提交 `763ee90`（调用器）run 38379468876。两次的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
