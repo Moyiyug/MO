@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Callable
 
 from ..models.mechanism import (
@@ -221,3 +222,24 @@ def _mermaid_enabled() -> bool:
     from ..config import get_settings
 
     return bool(get_settings().mechanism_export_mermaid)
+
+
+_EMBEDDED_FIGURE_RE = re.compile(
+    r"!\[[^\]\n]*\]\(data:image/svg\+xml;base64,[A-Za-z0-9+/=]*\)\n\n\*[^\n]*\*"
+)
+
+
+def refresh_figures(markdown: str, figures: list[MechanismFigure]) -> str:
+    """Swap stored figure images for ones redrawn from the mechanism data, in order.
+
+    Snapshots keep the SVG they were rendered with; layout fixes after that would not
+    reach an export. Extra stored figures are kept; missing ones are not invented."""
+    if not markdown or not figures:
+        return markdown
+    fresh = iter(figures)
+
+    def swap(match: re.Match) -> str:
+        figure = next(fresh, None)
+        return figure_markdown(figure) if figure is not None else match.group(0)
+
+    return _EMBEDDED_FIGURE_RE.sub(swap, markdown)

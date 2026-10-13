@@ -1,6 +1,8 @@
 """Bounded call trace from a public entry into native code. No model calls."""
 from __future__ import annotations
 
+import re
+
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Literal
@@ -157,8 +159,9 @@ def resolve_call(
     caller: Definition,
     index: SymbolIndex,
     ranks: dict[str, float],
+    src: RepoSource | None = None,
 ) -> list[Definition]:
-    """Rank callees: same file, then same directory, then global rank. At most three."""
+    """Rank callees: same class, same file, included header, same directory, then rank. At most three."""
     if ref.name in NOISE_CALLS or len(ref.name) < 2 or _NOISE_NAME.match(ref.name):
         return []
     found = [
@@ -176,19 +179,95 @@ def resolve_call(
     if not found:
         return []
 
-    def sort_key(item: Definition) -> tuple[int, int, float, int, str]:
+    includes = _included_stems(src, caller.path) if src is not None else set()
+
+    def sort_key(item: Definition) -> tuple[int, int, int, float, int, str]:
         # A bodiless interface declaration (virtual addPoint(...) = 0;) loses to a real override.
         stub = 1 if item.end_line - item.start_line < 2 and len(found) > 1 else 0
-        if item.path == caller.path:
-            bucket = 0
-        elif item.path.rsplit("/", 1)[0] == caller.path.rsplit("/", 1)[0]:
-            bucket = 1
-        else:
-            bucket = 2
         size = item.end_line - item.start_line
-        return (stub, bucket, -ranks.get(item.path, 0.0), -size, item.qualname)
+        return (stub, call_affinity(ref, caller, item, includes), 0, -ranks.get(item.path, 0.0), -size, item.qualname)
 
     return sorted(found, key=sort_key)[:3]
+
+
+_INCLUDE_RE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
+
+
+def _stem(path: str) -> str:
+    return path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+
+
+def _included_stems(src: RepoSource, path: str) -> set[str]:
+    return {_stem(name) for name in _INCLUDE_RE.findall(src.files.get(path, ""))}
+
+
+def _owner(qualname: str) -> str:
+    for sep in ("::", "."):
+        if sep in qualname:
+            return qualname.rsplit(sep, 1)[0]
+    return ""
+
+
+def call_affinity(ref: Reference, caller: Definition, item: Definition, includes: set[str]) -> int:
+    """0 same class (implicit/this receiver), 1 same file, 2 included header/same stem,
+    3 same directory, 4 nothing ties the callee to the caller."""
+    owner = _owner(item.qualname)
+    receiver = (ref.receiver or "").strip()
+    implicit = receiver in {"", "this", "self", "this->", "cls"}
+    if owner and owner == _owner(caller.qualname) and implicit:
+        return 0
+    if owner and receiver and not implicit and owner.rsplit("::", 1)[-1].lower() == receiver.lower():
+        return 0
+    if item.path == caller.path:
+        return 1
+    if _stem(item.path) in includes or _stem(item.path) == _stem(caller.path):
+        return 2
+    if item.path.rsplit("/", 1)[0] == caller.path.rsplit("/", 1)[0]:
+        return 3
+    return 4
+
+
+_MEMBER_POINTER_RE = re.compile(r"&\s*(?:\w+(?:<[^<>;(){}]*>)?::)+(\w+)\b")
+
+
+def _pointer_refs(item: Definition, src: RepoSource) -> list[Reference]:
+    text = src.files.get(item.path, "")
+    if not text or item.language not in {"c", "cpp"}:
+        return []
+    lines = text.splitlines()[item.start_line - 1 : item.end_line]
+    found: list[Reference] = []
+    for offset, line in enumerate(lines):
+        for name in _MEMBER_POINTER_RE.findall(line):
+            found.append(Reference(name=name, path=item.path, line=item.start_line + offset,
+                                   enclosing=item.qualname, receiver=None))
+    return found
+
+
+def ambiguous_resolution(ref: Reference, caller: Definition, ranked: list[Definition], src: RepoSource | None) -> bool:
+    """Same-name callee with nothing tying it to the caller while other owners exist
+    (FAISS invlists->clear resolving to OperatingPoints::clear)."""
+    if not ranked:
+        return False
+    includes = _included_stems(src, caller.path) if src is not None else set()
+    affinity = call_affinity(ref, caller, ranked[0], includes)
+    owners = {_owner(item.qualname) for item in ranked}
+    if affinity == 0:
+        return False
+    if len(owners) > 1:
+        # Several classes define it (template/virtual dispatch): name-located only.
+        return True
+    if affinity < 3:
+        return False
+    # A lone project definition of a container-style name is usually std::/stdlib.
+    receiver = (ref.receiver or "").strip()
+    return ref.name in _GENERIC_METHODS and receiver not in {"", "this", "self"}
+
+
+_GENERIC_METHODS = {
+    "clear", "size", "reset", "resize", "reserve", "push_back", "emplace_back", "insert",
+    "erase", "find", "begin", "end", "get", "set", "count", "empty", "data", "swap",
+    "append", "update", "pop", "add", "copy",
+}
 
 
 def _step(
@@ -239,6 +318,8 @@ def trace_path(
     steps: list[StepDraft] = []
     uncovered: list[UncoveredItem] = []
     seen: set[str] = set()
+    weak: dict[str, list[str]] = {}
+    descend_ok: set[str] = set()
     queue: deque[tuple[Definition, int, list[str], bool]] = deque()
 
     def remember(path: str) -> bool:
@@ -304,6 +385,9 @@ def trace_path(
         if hit is not None and len(hit.native) > 1 and item.qualname in {native.qualname for native in hit.native}:
             status = "unconfirmed"
             candidate_names = [native.qualname for native in hit.native[:3]]
+        if item.qualname in weak:
+            status = "unconfirmed"
+            candidate_names = weak[item.qualname]
         step = _step(
             len(steps) + 1,
             entry.phase,
@@ -316,14 +400,33 @@ def trace_path(
             extra_params=extra,
             loop=in_loop,
         )
+        if item.qualname in weak and item.qualname not in descend_ok:
+            # Located by name only: do not explain its callees as if they were on the path.
+            steps.append(step)
+            continue
         pairs = []
         for ref in index.calls_from(item.qualname):
-            resolved = resolve_call(ref, item, index, repo_map.ranks)
+            resolved = resolve_call(ref, item, index, repo_map.ranks, src)
             if resolved:
+                if ambiguous_resolution(ref, item, resolved, src):
+                    weak[resolved[0].qualname] = [r.qualname for r in resolved]
+                    includes = _included_stems(src, item.path)
+                    if call_affinity(ref, item, resolved[0], includes) <= 2:
+                        # Same file/header family: plausible enough to keep walking down.
+                        descend_ok.add(resolved[0].qualname)
                 pairs.append((ref, resolved[0]))
+        # Work handed to threads/callbacks as a member pointer (&Cls::thread_build) is a call
+        # the reference index cannot see; it is usually where the real work happens.
+        dispatched: set[str] = set()
+        for ref in _pointer_refs(item, src):
+            resolved = resolve_call(ref, item, index, repo_map.ranks, src)
+            if resolved and all(resolved[0].qualname != p[1].qualname for p in pairs):
+                pairs.append((ref, resolved[0]))
+                dispatched.add(resolved[0].qualname)
         # Larger bodies first: the core algorithm outranks short shape/argument helpers.
         pairs.sort(
             key=lambda pair: (
+                pair[1].qualname not in dispatched,
                 _is_binding_file(src, pair[1].path),
                 -repo_map.ranks.get(pair[1].path, 0.0),
                 -(pair[1].end_line - pair[1].start_line),
@@ -337,9 +440,15 @@ def trace_path(
         ]
         # Depth first along the best three callees: the reader follows one call chain
         # down to the algorithm instead of a breadth of helpers.
+        # One-line accessors/locks teach nothing and would eat the function budget.
+        substantive = [pair for pair in kept if pair[1].end_line - pair[1].start_line > 3]
+        if substantive:
+            kept = substantive
         added: list[str] = []
-        for ref, callee in reversed(kept[:3]):
-            if enqueue(callee, depth + 1, loop=ref.in_loop, front=True):
+        # Claim budget in priority order, then put the batch at the queue front in that order.
+        batch_start = len(queue)
+        for ref, callee in kept[:3]:
+            if enqueue(callee, depth + 1, loop=ref.in_loop, front=False):
                 added.append(callee.qualname)
             elif depth + 1 > caps.max_depth:
                 uncovered.append(
@@ -354,7 +463,11 @@ def trace_path(
                         ),
                     )
                 )
-        step.callees.extend(reversed(added))
+        if len(queue) > batch_start:
+            fresh = [queue.pop() for _ in range(len(queue) - batch_start)]
+            for row in fresh:
+                queue.appendleft(row)
+        step.callees.extend(added)
         steps.append(step)
     # Functions already counted against the cap still get explained; only those
     # left in the queue after max_steps are reported as uncovered.

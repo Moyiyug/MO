@@ -35,7 +35,7 @@ from .trace import (
     merge_small_steps,
     trace_path,
 )
-from .validate import assemble_path, template_share, validate_summary
+from .validate import assemble_path, prune_low_value_steps, template_share, validate_summary
 
 logger = logging.getLogger(__name__)
 
@@ -375,6 +375,22 @@ async def _explain_repo(
     cards, highlights, misconceptions, one_line = validate_summary(
         summary, [step for path in paths for step in path.steps], set(param_names)
     )
+    # Steps that only say "X is called" fold into a neighbouring explained step;
+    # summary items pointing at a folded step are retargeted to where it went.
+    folded: dict[str, str] = {}
+    for position, path in enumerate(paths):
+        before = {step.step_id: step for step in path.steps}
+        kept, edges = prune_low_value_steps(list(path.steps), list(path.edges))
+        kept_ids = [step.step_id for step in kept]
+        for step_id, step in before.items():
+            if step_id not in kept_ids:
+                target = next((k.step_id for k in kept if any(loc in k.locations for loc in step.locations)), None)
+                if target:
+                    folded[step_id] = target
+        paths[position] = path.model_copy(update={"steps": kept, "edges": edges})
+    if folded:
+        for item in [*highlights, *misconceptions]:
+            item.step_ids = list(dict.fromkeys(folded.get(i, i) for i in item.step_ids))
     languages = sorted({language_of(path) for path in _index_paths(src)})
     repo = RepoMechanism(
         source_uri=url,

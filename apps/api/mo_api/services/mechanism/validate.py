@@ -6,6 +6,7 @@ import re
 from ...models.mechanism import (
     CodeLocation,
     Highlight,
+    MechanismEdge,
     MechanismPath,
     MechanismStep,
     Misconception,
@@ -301,3 +302,64 @@ def template_share(paths: list[MechanismPath]) -> float:
         return 0.0
     templated = sum(1 for path in paths for step in path.steps if step.status == "template")
     return templated / total
+
+
+_CALL_ONLY = re.compile(r"^(?:调用|执行|进入)?\s*`?[\w:.~<>]+`?\s*(?:（[^）]*）)?\s*(?:在这一步)?(?:被)?调用[。.]?$")
+
+
+def is_low_value_step(step: MechanismStep) -> bool:
+    """A step that only says 'X is called' teaches nothing: a template step, or one whose
+    what has no content beyond the identifier and whose why is empty."""
+    if step.status == "template":
+        return True
+    what = re.sub(r"`[^`]*`", "", step.what or "").strip()
+    if step.why.strip():
+        return False
+    return len(re.sub(r"[\s，。、,.：:（）()]", "", what)) < 10 or bool(_CALL_ONLY.match((step.what or "").strip()))
+
+
+def prune_low_value_steps(
+    steps: list[MechanismStep], edges: list[MechanismEdge]
+) -> tuple[list[MechanismStep], list[MechanismEdge]]:
+    """Fold low-value steps into the neighbouring substantive step (previous, else next).
+    Deterministic; keeps code locations; a path made only of low-value steps is kept as is."""
+    if not steps or all(is_low_value_step(step) for step in steps):
+        return steps, edges
+    kept: list[MechanismStep] = []
+    target_of: dict[str, str] = {}
+    pending: list[MechanismStep] = []
+    for step in steps:
+        if is_low_value_step(step):
+            if kept:
+                _absorb(kept[-1], step)
+                target_of[step.step_id] = kept[-1].step_id
+            else:
+                pending.append(step)
+            continue
+        for early in pending:
+            _absorb(step, early)
+            target_of[early.step_id] = step.step_id
+        pending = []
+        kept.append(step)
+    for order, step in enumerate(kept, start=1):
+        step.order = order
+    new_edges: list[MechanismEdge] = []
+    seen: set[tuple[str, str, str]] = set()
+    for edge in edges:
+        source = target_of.get(edge.source, edge.source)
+        target = target_of.get(edge.target, edge.target)
+        key = (source, target, edge.kind)
+        if source == target or key in seen:
+            continue
+        seen.add(key)
+        new_edges.append(edge.model_copy(update={"source": source, "target": target}))
+    return kept, new_edges
+
+
+def _absorb(into: MechanismStep, low: MechanismStep) -> None:
+    for location in low.locations:
+        if location not in into.locations and len(into.locations) < 6:
+            into.locations.append(location)
+    for name in low.params:
+        if name not in into.params and len(into.params) < 6:
+            into.params.append(name)
