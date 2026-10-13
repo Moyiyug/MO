@@ -736,6 +736,15 @@ class DefaultReaderReportStages:
         return await self._editor.correct_sentences(payload, drafts)
 
 
+def _figures_for_snapshot(mechanism):
+    """Draw one static figure per phase. No mechanism means no figures."""
+    if mechanism is None:
+        return []
+    from .mechanism.figure_layout import build_figures
+
+    return build_figures(mechanism)
+
+
 class ReaderReadyReportPipeline:
     def __init__(
         self,
@@ -2340,6 +2349,7 @@ class ReaderReadyReportPipeline:
                     ),
                     "publication_level": publication_level,
                     "gap_summary": gap_summary,
+                    "mechanism_figures": _figures_for_snapshot(mechanism),
                 }
             )
             snapshot = ReportSnapshotRepository(self.session).create_next(

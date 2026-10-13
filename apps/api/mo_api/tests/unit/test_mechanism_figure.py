@@ -1,16 +1,26 @@
-"""Fixed-grid mechanism figures. SVG serialization is a later commit."""
+"""Fixed-grid mechanism figures and their deterministic SVG."""
 
 from __future__ import annotations
 
+import os
 import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
 
 from mo_api.models.mechanism import (
     CodeLocation,
     MechanismEdge,
+    MechanismExplainer,
     MechanismPath,
     MechanismStep,
     PhaseAlignment,
+    RepoMechanism,
 )
+from mo_api.models.report_v3 import ReportSnapshot, ReportSnapshotProvenance, ReportSnapshotStatus
+from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.mechanism.figure_layout import (
     ASCII_PX,
     BOX_PAD_Y,
@@ -26,11 +36,16 @@ from mo_api.services.mechanism.figure_layout import (
     PAD,
     ROW_GAP,
     SPACE_PX,
+    build_figures,
     content_max_width,
     layout_figure,
     text_width,
     wrap,
 )
+from mo_api.services.mechanism.figure_svg import render_svg
+
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "mechanism" / "figures"
+_SVG = {"svg": "http://www.w3.org/2000/svg"}
 
 
 def test_text_width_cjk_ascii():
@@ -222,6 +237,179 @@ def test_loop_edge_on_right_lane():
     assert min(xs) >= right
     assert all(edge.kind != "call" for edge in layout.edges)
     assert any(edge.kind == "next" and edge.source == "s1" and edge.target == "s2" for edge in layout.edges)
+
+
+def test_svg_deterministic():
+    layout = build_figures(_named_explainer("hnsw_like"))[0].layout
+    assert render_svg(layout) == render_svg(layout)
+    assert "\r" not in render_svg(layout)
+
+
+def test_svg_escapes_text():
+    step = _step("s", 1, title="a<b>&\"c'")
+    layout = layout_figure([_path("hnswlib", [step])], ["hnswlib"])
+    svg = render_svg(layout)
+    assert "a&lt;b&gt;&amp;&quot;c&apos;" in svg
+    assert "a<b>" not in svg
+    assert "<style" not in svg
+
+
+def test_svg_has_title_desc_role():
+    figure = build_figures(_named_explainer("hnsw_like"))[0]
+    root = ET.fromstring(figure.svg)
+    assert root.attrib["role"] == "img"
+    assert root.attrib["aria-labelledby"] == "fig-4-1-title fig-4-1-desc"
+    title = root.find("svg:title", _SVG)
+    desc = root.find("svg:desc", _SVG)
+    assert title is not None and desc is not None
+    assert title.attrib["id"] == "fig-4-1-title"
+    assert desc.attrib["id"] == "fig-4-1-desc"
+    assert title.text == f"{figure.layout.number} {figure.layout.caption}"
+    assert desc.text == figure.layout.desc
+    assert "Noto Sans SC" in root.attrib["font-family"]
+
+
+def test_svg_parses():
+    for name in ("hnsw_like", "faiss_like", "lgbm_like"):
+        svg = build_figures(_named_explainer(name))[0].svg
+        root = ET.fromstring(svg)
+        assert root.tag == "{http://www.w3.org/2000/svg}svg"
+        assert "<style" not in svg
+
+
+@pytest.mark.parametrize("name", ["hnsw_like", "faiss_like", "lgbm_like"])
+def test_svg_snapshot(name: str):
+    figure = build_figures(_named_explainer(name))[0]
+    path = _FIXTURES / f"{name}.svg"
+    if os.environ.get("MO_UPDATE_FIGURE_SNAPSHOTS") == "1":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(figure.svg.encode("utf-8"))
+    assert path.read_bytes().replace(b"\r\n", b"\n").decode("utf-8") == figure.svg
+
+
+def test_build_figures_numbers_phases_in_order():
+    build = _path("faiss", [_step("b", 1, title="训练中心", phase="build")], phase="build")
+    query = _path("faiss", [_step("q", 1, title="查找近邻", phase="query")], phase="query")
+    explainer = MechanismExplainer(
+        repos=[_repo("faiss", [build, query])],
+        alignments=[
+            PhaseAlignment(phase="build", step_pairs=[("b", None)]),
+            PhaseAlignment(phase="query", step_pairs=[("q", None)]),
+        ],
+    )
+    figures = build_figures(explainer)
+    assert [item.phase for item in figures] == ["build", "query"]
+    assert [item.layout.number for item in figures] == ["图 4-1", "图 4-2"]
+    assert figures[0].svg == render_svg(figures[0].layout)
+    assert figures[1].layout.figure_id == "fig-4-2"
+
+
+def test_snapshot_old_payload_still_loads():
+    payload = {
+        "id": "s",
+        "task_id": "t",
+        "version": 1,
+        "report_template": "method_selection",
+        "artifact_references": [
+            {"artifact_type": ArtifactType.RESEARCH_BRIEF.value, "artifact_id": "a1", "version": 1}
+        ],
+        "sections": [],
+        "markdown": "# Report",
+        "status": ReportSnapshotStatus.DRAFT.value,
+        "provenance": {
+            "renderer_name": "v3",
+            "renderer_version": "1",
+            "source_fingerprint": "sha256:x",
+        },
+        "created_at": datetime(2026, 10, 13, tzinfo=timezone.utc).isoformat(),
+    }
+    snapshot = ReportSnapshot.model_validate(payload)
+    assert snapshot.mechanism is None
+    assert snapshot.mechanism_figures == []
+    round_trip = ReportSnapshot.model_validate(snapshot.model_dump(mode="json"))
+    assert round_trip.mechanism_figures == []
+    assert round_trip.provenance == ReportSnapshotProvenance(
+        renderer_name="v3", renderer_version="1", source_fingerprint="sha256:x"
+    )
+
+
+def _named_explainer(name: str) -> MechanismExplainer:
+    return {
+        "hnsw_like": _hnsw_like,
+        "faiss_like": _faiss_like,
+        "lgbm_like": _lgbm_like,
+    }[name]()
+
+
+def _hnsw_like() -> MechanismExplainer:
+    left = _path(
+        "hnswlib",
+        [
+            _step("h1", 1, title="选择入口层"),
+            _step("h2", 2, title="沿图向下走"),
+            _step("h3", 3, title="收集近邻"),
+        ],
+    )
+    right = _path(
+        "Annoy",
+        [
+            _step("a1", 1, title="进入随机树"),
+            _step("a3", 3, title="返回近邻"),
+        ],
+    )
+    return MechanismExplainer(
+        repos=[_repo("hnswlib", [left]), _repo("Annoy", [right])],
+        alignments=[
+            PhaseAlignment(
+                phase="query",
+                step_pairs=[("h1", "a1"), ("h2", None), ("h3", "a3")],
+            )
+        ],
+    )
+
+
+def _faiss_like() -> MechanismExplainer:
+    path = _path(
+        "faiss",
+        [
+            _step("f1", 1, title="训练中心", phase="build"),
+            _step("f2", 2, title="分配列表", phase="build"),
+            _step("f3", 3, title="写入倒排", phase="build"),
+        ],
+        phase="build",
+    )
+    return MechanismExplainer(
+        repos=[_repo("faiss", [path], kind="swig")],
+        alignments=[PhaseAlignment(phase="build", step_pairs=[("f1", None), ("f2", None), ("f3", None)])],
+    )
+
+
+def _lgbm_like() -> MechanismExplainer:
+    path = _path(
+        "lightgbm",
+        [
+            _step("g1", 1, title="按特征分桶", phase="train"),
+            _step("g2", 2, title="寻找最佳分裂", status="unconfirmed", phase="train"),
+            _step("g3", 3, title="生成叶子", phase="train"),
+        ],
+        phase="train",
+        edges=[MechanismEdge(source="g3", target="g1", kind="loop")],
+    )
+    return MechanismExplainer(
+        repos=[_repo("lightgbm", [path])],
+        alignments=[
+            PhaseAlignment(phase="train", step_pairs=[("g1", None), ("g2", None), ("g3", None)])
+        ],
+    )
+
+
+def _repo(name: str, paths: list[MechanismPath], *, kind: str = "pybind11") -> RepoMechanism:
+    return RepoMechanism(
+        source_uri=f"https://example.com/{name}",
+        repo_name=name,
+        binding_kind=kind,  # type: ignore[arg-type]
+        paths=paths,
+    )
 
 
 def _step(

@@ -4,8 +4,20 @@ from __future__ import annotations
 
 import re
 
-from ...models.mechanism import MechanismPath, MechanismStep, Phase, PhaseAlignment
-from ...models.mechanism_figure import FigureCell, FigureEdge, FigureLayout, FigureRow
+from ...models.mechanism import (
+    MechanismExplainer,
+    MechanismPath,
+    MechanismStep,
+    Phase,
+    PhaseAlignment,
+)
+from ...models.mechanism_figure import (
+    FigureCell,
+    FigureEdge,
+    FigureLayout,
+    FigureRow,
+    MechanismFigure,
+)
 
 FONT_PX = 13
 LINE_H = 18
@@ -153,6 +165,31 @@ def layout_figure(
         edges=edges,
         desc=_describe(names, visible, [row.diff for row in rows[: len(visible)]]),
     )
+
+
+def build_figures(explainer: MechanismExplainer) -> list[MechanismFigure]:
+    """One figure per aligned phase, numbered in that phase order."""
+    from .figure_svg import render_svg
+
+    figures: list[MechanismFigure] = []
+    number = 1
+    for alignment in explainer.alignments:
+        paths: list[MechanismPath] = []
+        names: list[str] = []
+        for repo in explainer.repos[:2]:
+            path = next((item for item in repo.paths if item.phase == alignment.phase), None)
+            if path is None or not path.steps:
+                continue
+            paths.append(path)
+            names.append(repo.repo_name)
+        if not paths:
+            continue
+        layout = layout_figure(paths, names, alignment=alignment, number=number)
+        figures.append(
+            MechanismFigure(phase=alignment.phase, layout=layout, svg=render_svg(layout))
+        )
+        number += 1
+    return figures
 
 
 def _tokens(title: str) -> list[str]:
