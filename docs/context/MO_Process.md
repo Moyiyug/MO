@@ -1200,3 +1200,9 @@ apps/web/src/
 - 做了什么：`requirements.txt` 和 `constraints.txt` 追加 `tree-sitter==0.26.0`、`tree-sitter-python==0.25.0`、`tree-sitter-cpp==0.23.4`、`tree-sitter-c==0.24.2`。新增 `services/mechanism/symbols.py`。Python 用标准库 `ast` 抽定义、调用和嵌套函数。C/C++ 用 tree-sitter 抽类方法、类外 `GBDT::TrainOneIter` 这类限定名，以及调用。语法错误字节超过 30% 记 `parse_failed`。`_load_cpp_parser` 返回 None 时走正则回退，并在 `skipped` 里记 `regex_fallback`，不丢定义。测试、基准、gpu、`.cu` 和 `test_` 前缀文件记 `filtered`。没有使用 `tree-sitter-language-pack`，没有调用模型。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pip install -r apps/api/requirements.txt -c apps/api/constraints.txt`（只新增上述 4 个 wheel）；`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_symbols.py`（6 passed，含 Python、C++ 和正则回退）。
 - CI：草稿 PR #8。提交 `4f6ce9c`（依赖与 Python）run 38347238873，提交 `2fa7702`（C/C++ 与回退）run 38349214300。两次的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
+
+## 2026-10-13 P4-04 机制解读仓库地图
+
+- 做了什么：新增 `services/mechanism/repo_map.py`。文件引用图忽略常见名、短于 3 个字符的名字，以及定义出现在 8 个以上文件里的名字。PageRank 用幂迭代实现，悬挂节点按个性化向量分摊质量，不引入 networkx。`build_repo_map` 可把指定文件的权重乘 10，并按分数从高到低输出签名，每个文件最多 12 个定义，超过 token 预算就停止，不截断半行。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_repo_map.py`（4 passed）。
+- CI：草稿 PR #8，提交 `1a26bfa`，run 38351534202 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`，没有调用模型。
