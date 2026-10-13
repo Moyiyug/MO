@@ -161,6 +161,40 @@ def _readme_definition(name: str, src: RepoSource) -> Definition | None:
     return None
 
 
+async def vector_candidates(
+    store,
+    source_uri: str,
+    src: RepoSource,
+    index: SymbolIndex,
+    text: str,
+    n: int = 8,
+) -> list[Definition]:
+    """Map vector hits onto enclosing definitions. A store error yields no candidates."""
+    from ...storage.vector_store import RepoVectorError
+    from .source import hit_to_location
+    from .symbols import is_trace_candidate
+
+    try:
+        hits = await store.query_repo(source_uri, text, n)
+    except RepoVectorError:
+        return []
+    found: list[Definition] = []
+    seen: set[tuple[str, str, int]] = set()
+    for hit in hits:
+        location = hit_to_location(src, hit)
+        if location is None:
+            continue
+        definition = index.enclosing_def(location.path, location.start_line)
+        if definition is None or not is_trace_candidate(definition.path):
+            continue
+        key = (definition.path, definition.qualname, definition.start_line)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(definition)
+    return found
+
+
 def pick_entry(
     phase: Phase,
     src: RepoSource,
@@ -168,6 +202,7 @@ def pick_entry(
     repo_map: RepoMap,
     *,
     overrides: dict[str, str] | None = None,
+    vector_hits: list[Definition] | None = None,
 ) -> EntryPoint | None:
     """Override, then a public verb, then a README example."""
     pinned = (overrides or {}).get(phase)
@@ -189,4 +224,10 @@ def pick_entry(
         found = _best_definition(verb, index, repo_map) or _readme_definition(verb, src)
         if found is not None:
             return EntryPoint(phase=phase, definition=found, reason="readme_example")
+    if vector_hits:
+        best = max(
+            vector_hits,
+            key=lambda item: (repo_map.ranks.get(item.path, 0.0), item.start_line),
+        )
+        return EntryPoint(phase=phase, definition=best, reason="vector")
     return None

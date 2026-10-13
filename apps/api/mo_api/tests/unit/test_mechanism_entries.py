@@ -1,4 +1,13 @@
-from mo_api.services.mechanism.entries import choose_phases, pick_entry, public_api
+import asyncio
+
+from mo_api.models.repo_ingest import RepoHit
+from mo_api.services.mechanism.entries import (
+    choose_phases,
+    pick_entry,
+    public_api,
+    vector_candidates,
+)
+from mo_api.storage.vector_store import RepoVectorError
 from mo_api.services.mechanism.repo_map import build_repo_map
 from mo_api.services.mechanism.symbols import build_symbol_index
 from mo_api.tests.unit.fixtures_mechanism import HNSW_LIKE, source_for
@@ -44,3 +53,43 @@ def test_pick_entry_override():
     assert chosen is not None
     assert chosen.reason == "override"
     assert chosen.definition.qualname == "HierarchicalNSW::addPoint"
+
+
+class _Store:
+    def __init__(self, hits: list[RepoHit] | None = None, error: bool = False) -> None:
+        self.hits = hits or []
+        self.error = error
+
+    async def query_repo(self, source_uri: str, text: str, n: int = 8) -> list[RepoHit]:
+        if self.error:
+            raise RepoVectorError("unavailable")
+        return self.hits[:n]
+
+
+def test_vector_candidates_maps_hits():
+    src, index, mapped = _indexed(HNSW_LIKE)
+    document = "searchBaseLayer(data_point, 0);"
+    store = _Store(
+        [
+            RepoHit(
+                document=document,
+                locator="hnswlib/hnswalg.h",
+                source_uri=src.source_uri,
+                distance=0.2,
+            )
+        ]
+    )
+    found = asyncio.run(vector_candidates(store, src.source_uri, src, index, "add a point"))
+    assert [item.name for item in found] == ["addPoint"]
+    chosen = pick_entry("persist", src, index, mapped, overrides=None, vector_hits=found)
+    assert chosen is not None
+    assert chosen.reason == "vector"
+    assert chosen.definition.name == "addPoint"
+
+
+def test_vector_candidates_error_returns_empty():
+    src, index, _mapped = _indexed(HNSW_LIKE)
+    found = asyncio.run(
+        vector_candidates(_Store(error=True), src.source_uri, src, index, "add a point")
+    )
+    assert found == []
