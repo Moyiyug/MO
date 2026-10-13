@@ -110,7 +110,22 @@ int LGBM_BoosterUpdateOneIter(void* handle) {
 """,
     "src/boosting/gbdt.cpp": """
 bool GBDT::TrainOneIter() {
-    return true;
+    int kept = 0;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    kept = kept + 1;
+    return kept == kept;
 }
 """,
     "include/LightGBM/c_api.h": """

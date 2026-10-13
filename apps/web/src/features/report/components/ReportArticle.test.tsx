@@ -1,12 +1,63 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 
-import { CANONICAL_REPORT_SECTION_KEYS, type ReportConclusionStatus, type ReportSnapshot } from '@/types'
+import { hnswLikeFigure } from '@/test/fixtures/mechanismFigure'
+import { CANONICAL_REPORT_SECTION_KEYS, type MechanismExplainer, type ReportConclusionStatus, type ReportSnapshot } from '@/types'
 import styles from '@/index.css?raw'
 
 import { ReportArticle } from './ReportArticle'
 import { ReportArticleHeader } from './ReportArticleHeader'
+
+function mechanismWithStep(): MechanismExplainer {
+  return {
+    schema_version: 'mechanism-v1',
+    generated_at: null,
+    alignments: [],
+    repos: [
+      {
+        source_uri: 'https://example.com/hnswlib',
+        repo_name: 'hnswlib',
+        snapshot_ref: null,
+        languages: ['cpp'],
+        binding_kind: 'pybind11',
+        one_line: '分层可导航小世界图',
+        signature_map: '',
+        paths: [{
+          path_id: 'query-search',
+          phase: 'query',
+          title: '沿图向下走',
+          entry: { path: 'hnswlib/hnswalg.h', start_line: 1, end_line: 2, symbol: null, language: 'cpp' },
+          steps: [{
+            step_id: 'h1',
+            order: 1,
+            phase: 'query',
+            title: '选择入口层',
+            what: '从入口层开始。',
+            inputs: ['查询向量'],
+            outputs: ['入口点'],
+            why: '先缩小搜索范围。',
+            params: [],
+            locations: [{ path: 'hnswlib/hnswalg.h', start_line: 245, end_line: 301, symbol: 'search', language: 'cpp' }],
+            evidence_ids: ['ev-mech'],
+            status: 'confirmed',
+            note: null,
+          }],
+          edges: [],
+          analogy: null,
+          uncovered: [],
+        }],
+        params: [],
+        highlights: [],
+        misconceptions: [],
+        coverage: { files_read: 1, functions_traced: 1, llm_calls: 0, cost_tokens: { prompt: 0, completion: 0 }, capped: false },
+        status: 'ok',
+        skip_reason: null,
+      },
+    ],
+  }
+}
 
 function report(status: ReportConclusionStatus): ReportSnapshot {
   return {
@@ -119,6 +170,22 @@ describe('ReportArticle', () => {
     expect(table?.parentElement).toHaveClass('overflow-x-auto')
     expect(table?.querySelector('td')).toHaveClass('min-w-[8rem]', 'align-top')
     expect(screen.getByText(/⚠ 不可直接比较/)).toBeInTheDocument()
+  })
+
+  it('shows the code excerpt from the loaded evidence map when a mechanism step expands', async () => {
+    const snapshot = report('conditional')
+    const value = mechanismWithStep()
+    snapshot.mechanism = value
+    snapshot.mechanism_figures = [hnswLikeFigure]
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{
+      reader_ref: 'E12', evidence_id: 'ev-mech', source_title: '训练实现', source_type: 'code', source_uri: 'https://example.com/hnswlib', locator: null, strength: 'strong', relationship: 'supports', excerpt: 'void searchBaseLayer() {\n  return nearest;\n}', captured_at: '', affected_section_keys: ['research_landscape'], affected_claim_ids: [], artifact_references: [], artifact_provenance: [], also_used_in_report_versions: [],
+    }]} /></MemoryRouter>)
+
+    await userEvent.click(screen.getByRole('button', { name: '第 1 步：选择入口层（已确认）' }))
+    await userEvent.click(screen.getByRole('button', { name: '展开' }))
+
+    expect(screen.getByText(/searchBaseLayer/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '[E12]' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=research_landscape&evidence=ev-mech&relationship=supports')
   })
 
   it.each([

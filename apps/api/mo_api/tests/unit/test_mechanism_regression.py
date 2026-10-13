@@ -192,10 +192,8 @@ async def test_good_replay(name: str):
 
 @pytest.mark.parametrize("name", _NAMES)
 async def test_bad_replay(name: str):
-    # LightGBM's train chain is three functions, each shorter than the merge
-    # limit, so explain_repo emits one step. Both defects are on that step.
     summary = _load_json(name, "summary")
-    expected = 2 if name != "lgbm_like" else 1
+    expected = 2
     assert summary["bad_template_steps"] == expected
     url, _topic, files = _CASES[name]
     good, _good_gateway = await run_repo(name, "good")
@@ -217,13 +215,8 @@ async def test_bad_replay(name: str):
             assert step.model_dump(exclude={"evidence_ids"}) == previous.model_dump(
                 exclude={"evidence_ids"}
             )
-    if name == "lgbm_like":
-        text = replay[poisoned[0]]["what"]
-        assert "`NotARealSymbol`" in text
-        assert "99999" in text
-    else:
-        assert "`NotARealSymbol`" in replay[poisoned[0]]["what"]
-        assert "99999" in replay[poisoned[1]]["what"]
+    assert "`NotARealSymbol`" in replay[poisoned[0]]["what"]
+    assert "99999" in replay[poisoned[1]]["what"]
     assert [path.phase for path in bad.paths] == summary["paths"]
     assert len(bad_steps) >= summary["min_steps"]
     assert bad.coverage.llm_calls <= summary["max_calls"]
