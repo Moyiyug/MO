@@ -94,8 +94,8 @@ def public_api(src: RepoSource, index: SymbolIndex) -> set[str]:
         if normalized.endswith("__init__.py"):
             exported = _init_names(text)
             names.update(exported)
-            for item in index.defs_in(path):
-                if item.kind == "class" and item.name in exported:
+            for item in index.definitions:
+                if item.kind == "class" and item.name in exported and item.path.endswith(".py"):
                     prefix = item.qualname + "."
                     for method in index.definitions:
                         if method.kind == "method" and method.qualname.startswith(prefix):
@@ -107,14 +107,49 @@ def public_api(src: RepoSource, index: SymbolIndex) -> set[str]:
     return names
 
 
-def _best_definition(name: str, index: SymbolIndex, repo_map: RepoMap) -> Definition | None:
-    found = list(index.by_name.get(name, []))
+_SIDE_PACKAGES = {
+    "dask", "spark", "pyspark", "distributed", "plotting", "plot", "callback", "compat",
+    "testing", "_typing", "typing", "utils", "demo", "docker", "examples", "example",
+    "contrib", "benchmarks", "benchmark", "tests", "test", "docs", "doc", "federated", "collective",
+}
+_LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
+
+
+def _body_text(src: RepoSource | None, item: Definition) -> str:
+    if src is None:
+        return ""
+    rows = src.files.get(item.path, "").splitlines()
+    return "\n".join(rows[item.start_line - 1 : item.end_line])
+
+
+def _native_reach(item: Definition, src: RepoSource | None, index: SymbolIndex) -> int:
+    """0 the body calls the native library (ctypes _LIB.X), 1 one call away, 2 neither."""
+    body = _body_text(src, item)
+    if not body:
+        return 2
+    if _LIB_CALL.search(body):
+        return 0
+    for name in set(re.findall(r"\.?(\w+)\(", body)):
+        for callee in index.by_name.get(name, [])[:6]:
+            if callee.path.endswith(".py") and _LIB_CALL.search(_body_text(src, callee)):
+                return 1
+    return 2
+
+
+def _best_definition(
+    name: str, index: SymbolIndex, repo_map: RepoMap, src: RepoSource | None = None
+) -> Definition | None:
+    found = [item for item in index.by_name.get(name, []) if _core_path(item.path)]
     if not found:
         return None
 
-    def sort_key(item: Definition) -> tuple[int, float, str]:
+    def sort_key(item: Definition) -> tuple:
         python_first = 0 if item.path.endswith(".py") else 1
-        return (python_first, -repo_map.ranks.get(item.path, 0.0), item.path)
+        parts = [part.lower().removesuffix(".py") for part in item.path.replace("\\", "/").split("/")]
+        side = 1 if any(part in _SIDE_PACKAGES for part in parts[:-1] + [parts[-1]]) else 0
+        reach = _native_reach(item, src, index) if python_first == 0 else 2
+        private = 1 if any(piece.startswith("_") and not piece.startswith("__") for piece in item.qualname.split(".")[-2:]) else 0
+        return (python_first, side, private, reach, len(parts), -repo_map.ranks.get(item.path, 0.0), item.path)
 
     return sorted(found, key=sort_key)[0]
 
@@ -213,7 +248,7 @@ def _topic_words(topic: str) -> list[str]:
 
 def _core_path(path: str) -> bool:
     lowered = "/" + path.replace("\\", "/").lower()
-    return not any(part in lowered for part in ("/test", "/tests/", "/bench", "/demo", "/example", "/tutorial", "/contrib/", "/gpu"))
+    return not any(part in lowered for part in ("/test", "/tests/", "/bench", "/demo", "/example", "/tutorial", "/contrib/", "/gpu", "/docs/", "/doc/", "/docker", "readme"))
 
 
 def pick_entry(
@@ -237,13 +272,13 @@ def pick_entry(
     for verb in PHASE_VERBS.get(phase, ()):
         if verb not in public:
             continue
-        found = _best_definition(verb, index, repo_map) or _synthetic_binding(verb, src)
+        found = _best_definition(verb, index, repo_map, src) or _synthetic_binding(verb, src)
         if found is not None:
             return EntryPoint(phase=phase, definition=found, reason="public_api")
     for verb in PHASE_VERBS.get(phase, ()):
         if verb not in set(_fenced_calls(_doc_text(src))):
             continue
-        found = _best_definition(verb, index, repo_map) or _readme_definition(verb, src)
+        found = _best_definition(verb, index, repo_map, src) or _readme_definition(verb, src)
         if found is not None:
             return EntryPoint(phase=phase, definition=found, reason="readme_example")
     # SWIG-style repos (FAISS) export the C++ classes wholesale, so nothing above names

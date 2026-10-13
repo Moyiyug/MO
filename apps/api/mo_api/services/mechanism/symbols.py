@@ -367,7 +367,10 @@ def _index_tree_sitter(path: str, text: str, language: Language, parser):
     source = text.encode("utf-8")
     tree = parser.parse(source)
     if tree.root_node.has_error and _error_ratio(tree.root_node, len(source)) > 0.30:
-        return [], [], "parse_failed"
+        # Macro-heavy files (LightGBM gbdt.cpp) confuse tree-sitter; the brace-matching
+        # regex index still finds the definitions and the calls inside them.
+        definitions, references, _reason = _index_regex(path, text, language)
+        return definitions, references, "regex_fallback"
     definitions: list[Definition] = []
     references: list[Reference] = []
     stack: list[str] = []
@@ -505,7 +508,13 @@ def _index_regex(path: str, text: str, language: Language):
             name = call.group(1)
             if name in _NOT_CALLS or name in defined_on.get(number, ()):
                 continue
-            references.append(Reference(name, path, number, None, None))
+            owner = None
+            for item in definitions:
+                if item.start_line <= number <= item.end_line and (
+                    owner is None or item.start_line >= owner.start_line
+                ):
+                    owner = item
+            references.append(Reference(name, path, number, owner.qualname if owner else None, None))
     return definitions, references, "regex_fallback"
 
 

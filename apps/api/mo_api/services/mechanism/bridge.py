@@ -32,6 +32,14 @@ def detect_binding(src: RepoSource) -> BindingKind:
     texts = list(src.files.items())
     if any("PYBIND11_MODULE" in text or "PYBIND11_PLUGIN" in text for _path, text in texts):
         return "pybind11"
+    names = set()
+    for path, text in texts:
+        if path.endswith(".py"):
+            names.update(CTYPES_CALL.findall(text))
+    ctypes_ok = bool(names) and any(
+        name in {item.name for item in _c_definitions(src, names)} for name in names
+    )
+    swig_any = False
     for path, text in texts:
         lowered = path.replace("\\", "/").lower()
         if (lowered.endswith(".swig") or lowered.endswith(".i")) and "%module" in text:
@@ -39,16 +47,17 @@ def detect_binding(src: RepoSource) -> BindingKind:
             stem = lowered.rsplit("/", 1)[-1]
             if any(tag in stem for tag in _NON_PY_SWIG) and "python" not in stem:
                 continue
-            return "swig"
+            if "python" in text.lower() or not ctypes_ok:
+                return "swig"
+            # LightGBM ships a Java SWIG module next to its ctypes Python package.
+            swig_any = True
     for path, text in texts:
         if language_of(path) in {"c", "cpp"} and "PyMethodDef" in text and CPY_METHOD.search(text):
             return "cpython"
-    names = set()
-    for path, text in texts:
-        if path.endswith(".py"):
-            names.update(CTYPES_CALL.findall(text))
-    if names and any(name in {item.name for item in _c_definitions(src, names)} for name in names):
+    if ctypes_ok:
         return "ctypes"
+    if swig_any:
+        return "swig"
     if any(path.endswith(".pyx") for path, _text in texts):
         return "cython"
     if any(path.endswith(".py") for path, _text in texts) and not any(

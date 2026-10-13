@@ -53,6 +53,12 @@ NOISE_CALLS = frozenset(
         "Log",
         "FAISS_THROW_IF_NOT",
         "FAISS_THROW_MSG",
+        "_safe_call",
+        "_check_call",
+        "c_str",
+        "c_array",
+        "byref",
+        "data",
     }
 )
 
@@ -181,13 +187,35 @@ def resolve_call(
 
     includes = _included_stems(src, caller.path) if src is not None else set()
 
-    def sort_key(item: Definition) -> tuple[int, int, int, float, int, str]:
+    bases = _base_owners(src, found) if src is not None and len(found) > 1 else set()
+
+    def sort_key(item: Definition) -> tuple:
         # A bodiless interface declaration (virtual addPoint(...) = 0;) loses to a real override.
         stub = 1 if item.end_line - item.start_line < 2 and len(found) > 1 else 0
         size = item.end_line - item.start_line
-        return (stub, call_affinity(ref, caller, item, includes), 0, -ranks.get(item.path, 0.0), -size, item.qualname)
+        affinity = call_affinity(ref, caller, item, includes)
+        native = _native_priority(caller, item, src) if src is not None else 0
+        # Virtual dispatch: the base implementation (GBDT) explains more than a subclass (RF).
+        derived = 0 if not bases or _owner(item.qualname).rsplit("::", 1)[-1] in bases else 1
+        return (stub, 0 if affinity == 0 else 1, native, derived, affinity, -ranks.get(item.path, 0.0), -size, item.qualname)
 
     return sorted(found, key=sort_key)[:3]
+
+
+_BASE_RE = re.compile(r"\b(?:class|struct)\s+(\w+)\s*(?:final\s*)?:\s*(?:public|protected|private)?\s*(\w+)")
+
+
+def _base_owners(src: RepoSource, found: list[Definition]) -> set[str]:
+    """Owners among the candidates that another candidate owner derives from."""
+    owners = {_owner(item.qualname).rsplit("::", 1)[-1] for item in found if "::" in item.qualname}
+    if len(owners) < 2:
+        return set()
+    bases: set[str] = set()
+    for item in found:
+        for child, parent in _BASE_RE.findall(src.files.get(item.path, "")):
+            if child in owners and parent in owners:
+                bases.add(parent)
+    return bases
 
 
 _INCLUDE_RE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
@@ -216,7 +244,7 @@ def call_affinity(ref: Reference, caller: Definition, item: Definition, includes
     implicit = receiver in {"", "this", "self", "this->", "cls"}
     if owner and owner == _owner(caller.qualname) and implicit:
         return 0
-    if owner and receiver and not implicit and owner.rsplit("::", 1)[-1].lower() == receiver.lower():
+    if owner and receiver and not implicit and re.split(r"::|\.", owner)[-1].lower() == receiver.lower():
         return 0
     if item.path == caller.path:
         return 1
@@ -243,6 +271,22 @@ def _pointer_refs(item: Definition, src: RepoSource) -> list[Reference]:
     return found
 
 
+_LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
+
+
+def _native_priority(caller: Definition, callee: Definition, src: RepoSource) -> int:
+    """From Python, the call that crosses into C/C++ (or wraps a ctypes _LIB call) leads
+    to the algorithm; argument/config helpers do not."""
+    if caller.language != "python":
+        return 0
+    if callee.language in {"c", "cpp"}:
+        return 0
+    if callee.kind == "class":
+        return 1
+    rows = src.files.get(callee.path, "").splitlines()[callee.start_line - 1 : callee.end_line]
+    return 0 if _LIB_CALL.search("\n".join(rows)) else 1
+
+
 def ambiguous_resolution(ref: Reference, caller: Definition, ranked: list[Definition], src: RepoSource | None) -> bool:
     """Same-name callee with nothing tying it to the caller while other owners exist
     (FAISS invlists->clear resolving to OperatingPoints::clear)."""
@@ -253,6 +297,12 @@ def ambiguous_resolution(ref: Reference, caller: Definition, ranked: list[Defini
     owners = {_owner(item.qualname) for item in ranked}
     if affinity == 0:
         return False
+    if caller.language == "python" and src is not None and len(ranked) > 1:
+        # bst.update(...) from Python: the only same-name method that reaches the native
+        # library is the one on the path (the others are callbacks/wrappers).
+        reaching = [item for item in ranked if item.kind != "class" and _native_priority(caller, item, src) == 0]
+        if len(reaching) == 1 and reaching[0] is ranked[0]:
+            return False
     if len(owners) > 1:
         # Several classes define it (template/virtual dispatch): name-located only.
         return True
@@ -411,7 +461,10 @@ def trace_path(
                 if ambiguous_resolution(ref, item, resolved, src):
                     weak[resolved[0].qualname] = [r.qualname for r in resolved]
                     includes = _included_stems(src, item.path)
-                    if call_affinity(ref, item, resolved[0], includes) <= 2:
+                    base_pick = _owner(resolved[0].qualname).rsplit("::", 1)[-1] in _base_owners(
+                        src, list(index.by_name.get(ref.name, []))
+                    )
+                    if base_pick or call_affinity(ref, item, resolved[0], includes) <= 2:
                         # Same file/header family: plausible enough to keep walking down.
                         descend_ok.add(resolved[0].qualname)
                 pairs.append((ref, resolved[0]))
@@ -427,6 +480,7 @@ def trace_path(
         pairs.sort(
             key=lambda pair: (
                 pair[1].qualname not in dispatched,
+                _native_priority(item, pair[1], src),
                 _is_binding_file(src, pair[1].path),
                 -repo_map.ranks.get(pair[1].path, 0.0),
                 -(pair[1].end_line - pair[1].start_line),
@@ -444,6 +498,13 @@ def trace_path(
         substantive = [pair for pair in kept if pair[1].end_line - pair[1].start_line > 3]
         if substantive:
             kept = substantive
+        if item.language == "python":
+            # From Python, follow the calls that reach native code (the per-iteration
+            # update inside the training loop first); config/shape helpers wait.
+            native_bound = [pair for pair in kept if _native_priority(item, pair[1], src) == 0]
+            if native_bound:
+                native_bound.sort(key=lambda pair: (not pair[0].in_loop, pair[1].language == "python"))
+                kept = native_bound[:2]
         added: list[str] = []
         # Claim budget in priority order, then put the batch at the queue front in that order.
         batch_start = len(queue)
