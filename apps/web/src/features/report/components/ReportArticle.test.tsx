@@ -178,14 +178,14 @@ describe('ReportArticle', () => {
     snapshot.mechanism = value
     snapshot.mechanism_figures = [hnswLikeFigure]
     render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} evidenceIndex={[{
-      reader_ref: 'E12', evidence_id: 'ev-mech', source_title: '训练实现', source_type: 'code', source_uri: 'https://example.com/hnswlib', locator: null, strength: 'strong', relationship: 'supports', excerpt: 'void searchBaseLayer() {\n  return nearest;\n}', captured_at: '', affected_section_keys: ['research_landscape'], affected_claim_ids: [], artifact_references: [], artifact_provenance: [], also_used_in_report_versions: [],
+      reader_ref: 'E12', evidence_id: 'ev-mech', source_title: '训练实现', source_type: 'repo_file', source_uri: 'https://example.com/hnswlib', locator: null, strength: 'strong', relationship: 'support', excerpt: 'void searchBaseLayer() {\n  return nearest;\n}', captured_at: '', affected_section_keys: ['research_landscape'], affected_claim_ids: [], artifact_references: [], artifact_provenance: [], also_used_in_report_versions: [],
     }]} /></MemoryRouter>)
 
     await userEvent.click(screen.getByRole('button', { name: '第 1 步：选择入口层（已确认）' }))
     await userEvent.click(screen.getByRole('button', { name: '展开' }))
 
     expect(screen.getByText(/searchBaseLayer/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '[E12]' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=research_landscape&evidence=ev-mech&relationship=supports')
+    expect(screen.getByRole('link', { name: '[E12]' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=research_landscape&evidence=ev-mech&relationship=support')
   })
 
   it.each([
