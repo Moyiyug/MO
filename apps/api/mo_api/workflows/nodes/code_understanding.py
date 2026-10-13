@@ -659,6 +659,20 @@ async def _v2_code_understanding(
         for item in ctx.evidence_service.list_by_task(task_id)
     ]
     _write_v2_seed(task_id, urls, analyzed_by_url, gap_by_url, code_insights, evidence_ids)
+    if blocked_reason is None:
+        from ...services.mechanism.run import run_mechanism_explainer
+
+        try:
+            await run_mechanism_explainer(
+                task_id=task_id,
+                plan_version=getattr(vector_store, "plan_version", None) or ctx.plan_version,
+                urls=urls,
+                topic=goal,
+                ctx=ctx,
+                store=vector_store,
+            )
+        except Exception:  # noqa: BLE001 — 机制解读永不拖垮节点
+            logger.exception("MECHANISM_HOOK_FAILED task=%s", task_id)
     return {"code_insights": code_insights, "evidence_items": evidence_items}
 
 

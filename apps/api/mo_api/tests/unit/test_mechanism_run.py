@@ -260,3 +260,82 @@ async def test_exception_returns_failed_not_raise(monkeypatch):
     )
     assert repo.status == "failed"
     assert repo.skip_reason == "RuntimeError"
+
+
+class _NodeEvidence:
+    def add(self, item):
+        return item.id
+
+    def list_by_task(self, task_id):
+        return []
+
+
+@pytest.mark.asyncio
+async def test_hook_failure_does_not_break_node(monkeypatch):
+    seen: list[dict] = []
+
+    async def _boom(**kwargs):
+        seen.append(kwargs)
+        raise RuntimeError("explainer down")
+
+    monkeypatch.setattr("mo_api.services.mechanism.run.run_mechanism_explainer", _boom)
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.code_understanding._write_v2_seed",
+        lambda *args, **kwargs: None,
+    )
+    from mo_api.workflows.nodes.code_understanding import _v2_code_understanding
+
+    ctx = SimpleNamespace(
+        task_id="task",
+        plan_version=2,
+        evidence_service=_NodeEvidence(),
+        event_bus=_Bus(),
+    )
+    result = await _v2_code_understanding(
+        {"code_insights": [{"type": "kept"}]},
+        ctx,
+        SimpleNamespace(plan_version=4),
+        "task",
+        "hnsw",
+        [],
+    )
+    assert result["code_insights"] == [{"type": "kept"}]
+    assert result["evidence_items"] == []
+    assert seen[0]["plan_version"] == 4
+    assert seen[0]["topic"] == "hnsw"
+    assert seen[0]["urls"] == []
+
+
+@pytest.mark.asyncio
+async def test_blocked_reason_skips_explainer(monkeypatch):
+    seen: list[dict] = []
+
+    async def _boom(**kwargs):
+        seen.append(kwargs)
+        raise RuntimeError("should not run")
+
+    monkeypatch.setattr("mo_api.services.mechanism.run.run_mechanism_explainer", _boom)
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.code_understanding._write_v2_seed",
+        lambda *args, **kwargs: None,
+    )
+    from mo_api.workflows.nodes.code_understanding import _v2_code_understanding
+
+    ctx = SimpleNamespace(
+        task_id="task",
+        plan_version=2,
+        evidence_service=_NodeEvidence(),
+        event_bus=_Bus(),
+    )
+    result = await _v2_code_understanding(
+        {"code_insights": []},
+        ctx,
+        SimpleNamespace(plan_version=4),
+        "task",
+        "hnsw",
+        ["https://example.com/hnswlib"],
+        blocked_reason="ambiguous_plan_version",
+    )
+    assert seen == []
+    assert result["code_insights"][0]["reason"] == "ambiguous_plan_version"
+    assert "evidence_items" in result
