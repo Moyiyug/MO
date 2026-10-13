@@ -69,6 +69,7 @@ class Reference:
     line: int
     enclosing: str | None
     receiver: str | None
+    in_loop: bool = False
 
 
 @dataclass
@@ -154,6 +155,7 @@ def _index_python(path: str, source: str) -> tuple[list[Definition], list[Refere
     class _Visitor(ast.NodeVisitor):
         def __init__(self) -> None:
             self._stack: list[tuple[str, str]] = []
+            self._loops = 0
 
         def _qualname(self, name: str) -> str:
             if self._stack:
@@ -205,6 +207,16 @@ def _index_python(path: str, source: str) -> tuple[list[Definition], list[Refere
             self.generic_visit(node)
             self._stack.pop()
 
+        def visit_For(self, node: ast.For) -> None:
+            self._loops += 1
+            self.generic_visit(node)
+            self._loops -= 1
+
+        def visit_While(self, node: ast.While) -> None:
+            self._loops += 1
+            self.generic_visit(node)
+            self._loops -= 1
+
         def visit_Call(self, node: ast.Call) -> None:
             name, receiver = _call_name(node)
             if name:
@@ -216,6 +228,7 @@ def _index_python(path: str, source: str) -> tuple[list[Definition], list[Refere
                         line=node.lineno,
                         enclosing=enclosing,
                         receiver=receiver,
+                        in_loop=self._loops > 0,
                     )
                 )
             self.generic_visit(node)
@@ -288,6 +301,15 @@ def _cpp_signature(node, source: bytes) -> str:
     if text.endswith("{"):
         text = text[:-1].rstrip()
     return text[:160]
+
+
+def _cpp_in_loop(node) -> bool:
+    current = getattr(node, "parent", None)
+    while current is not None:
+        if current.type in {"for_statement", "while_statement", "for_range_loop"}:
+            return True
+        current = getattr(current, "parent", None)
+    return False
 
 
 def _cpp_call(node, source: bytes) -> tuple[str | None, str | None]:
@@ -412,6 +434,7 @@ def _index_tree_sitter(path: str, text: str, language: Language, parser):
                         line=node.start_point[0] + 1,
                         enclosing=stack[-1] if stack else None,
                         receiver=receiver,
+                        in_loop=_cpp_in_loop(node),
                     )
                 )
         for child in node.children:

@@ -73,6 +73,23 @@ def test_enclosing_def_innermost():
     assert outer.qualname == "mod.outer"
 
 
+def test_reference_in_loop():
+    text = "\n".join(
+        [
+            "def outer():",
+            "    for item in items:",
+            "        helper(item)",
+            "    helper(0)",
+        ]
+    )
+    index = build_symbol_index(_source({"mod.py": text}))
+    calls = index.calls_from("mod.outer")
+    looped = next(item for item in calls if item.line == 3)
+    plain = next(item for item in calls if item.line == 4)
+    assert looped.in_loop is True
+    assert plain.in_loop is False
+
+
 def test_cpp_class_method_and_template():
     text = "\n".join(
         [

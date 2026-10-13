@@ -163,6 +163,7 @@ def _step(
     status: Literal["confirmed", "unconfirmed"] = "confirmed",
     candidates: list[str] | None = None,
     extra_params: list[str] | None = None,
+    loop: bool = False,
 ) -> StepDraft:
     location = _location(item)
     params = _params(item)
@@ -180,7 +181,7 @@ def _step(
         params_candidates=params,
         status=status,
         candidates=list(candidates or []),
-        loop=False,
+        loop=loop,
     )
 
 
@@ -199,7 +200,7 @@ def trace_path(
     steps: list[StepDraft] = []
     uncovered: list[UncoveredItem] = []
     seen: set[str] = set()
-    queue: deque[tuple[Definition, int, list[str]]] = deque()
+    queue: deque[tuple[Definition, int, list[str], bool]] = deque()
 
     def remember(path: str) -> bool:
         if not budget.file_room(path):
@@ -207,7 +208,7 @@ def trace_path(
         budget.files_read.add(path)
         return True
 
-    def enqueue(item: Definition, depth: int, extra: list[str] | None = None) -> bool:
+    def enqueue(item: Definition, depth: int, extra: list[str] | None = None, loop: bool = False) -> bool:
         if item.qualname in seen:
             return False
         if depth > caps.max_depth:
@@ -227,7 +228,7 @@ def trace_path(
             return False
         seen.add(item.qualname)
         budget.functions_traced += 1
-        queue.append((item, depth, list(extra or [])))
+        queue.append((item, depth, list(extra or []), loop))
         return True
 
     hit = bridge(entry.definition, src, index, binding_kind)
@@ -241,7 +242,7 @@ def trace_path(
             pass
 
     while queue and len(steps) < caps.max_steps:
-        item, depth, extra = queue.popleft()
+        item, depth, extra, in_loop = queue.popleft()
         status: Literal["confirmed", "unconfirmed"] = "confirmed"
         candidate_names: list[str] = []
         if hit is not None and len(hit.native) > 1 and item.qualname in {native.qualname for native in hit.native}:
@@ -257,13 +258,14 @@ def trace_path(
             status=status,
             candidates=candidate_names,
             extra_params=extra,
+            loop=in_loop,
         )
         for ref in index.calls_from(item.qualname):
             resolved = resolve_call(ref, item, index, repo_map.ranks)
             if not resolved:
                 continue
             callee = resolved[0]
-            if enqueue(callee, depth + 1):
+            if enqueue(callee, depth + 1, loop=ref.in_loop):
                 step.callees.append(callee.qualname)
             elif depth + 1 > caps.max_depth:
                 uncovered.append(
@@ -280,7 +282,7 @@ def trace_path(
                 )
         steps.append(step)
         if not budget.function_room():
-            for pending, _depth, _extra in queue:
+            for pending, _depth, _extra, _loop in queue:
                 uncovered.append(UncoveredItem(what=pending.qualname, reason="cap_functions"))
             queue.clear()
             break
@@ -290,8 +292,80 @@ def trace_path(
         phase=entry.phase,
         entry=_location(entry.definition),
         steps=steps,
-        edges=[],
+        edges=build_edges(steps),
         uncovered=uncovered,
         files_read=set(budget.files_read),
         functions_traced=budget.functions_traced,
     )
+
+
+def merge_small_steps(
+    steps: list[StepDraft], max_steps: int, *, snippet_chars: int = 2400
+) -> list[StepDraft]:
+    """Fold short, non-loop steps into the previous one, then renumber."""
+    if not steps:
+        return []
+    merged: list[StepDraft] = [steps[0]]
+    for step in steps[1:]:
+        span = max((loc.end_line - loc.start_line + 1) for loc in step.locations) if step.locations else 1
+        if span <= 15 and not step.loop and merged:
+            previous = merged[-1]
+            previous.locations = [*previous.locations, *step.locations]
+            joined = previous.excerpt
+            if step.excerpt:
+                joined = f"{joined}\n{step.excerpt}" if joined else step.excerpt
+            previous.excerpt = joined[:snippet_chars]
+            for name in [*step.callees, step.qualname]:
+                if name not in previous.callees:
+                    previous.callees.append(name)
+            continue
+        merged.append(step)
+    if len(merged) > max_steps:
+        merged = merged[:max_steps]
+    prefix = steps[0].step_id.rsplit(":", 1)[0]
+    phase = steps[0].phase
+    for order, step in enumerate(merged, start=1):
+        step.order = order
+        step.phase = phase
+        step.step_id = f"{prefix}:{order}"
+    return merged
+
+
+def build_edges(steps: list[StepDraft]) -> list[MechanismEdge]:
+    """Connect successive steps, and point a loop step back at its caller."""
+    edges: list[MechanismEdge] = []
+    by_order = {step.order: step for step in steps}
+    for step in steps:
+        nxt = by_order.get(step.order + 1)
+        if nxt is not None:
+            edges.append(MechanismEdge(source=step.step_id, target=nxt.step_id, kind="next"))
+        if not step.loop:
+            continue
+        caller = next((other for other in steps if step.qualname in other.callees), None)
+        if caller is None:
+            caller = by_order.get(step.order - 1)
+        if caller is not None:
+            edges.append(MechanismEdge(source=step.step_id, target=caller.step_id, kind="loop"))
+    return edges
+
+
+async def indirect_candidates(store, src: RepoSource, index: SymbolIndex, name: str, cls: str | None):
+    """Overrides of a virtual name, plus vector hits, capped at three."""
+    from .entries import vector_candidates
+
+    ordered: list[Definition] = []
+    seen: set[tuple[str, str, int]] = set()
+
+    def add(item: Definition) -> None:
+        key = (item.path, item.qualname, item.start_line)
+        if key in seen or len(ordered) >= 3:
+            return
+        seen.add(key)
+        ordered.append(item)
+
+    for item in index.by_name.get(name, []):
+        add(item)
+    query = f"{cls or ''} {name}".strip()
+    for item in await vector_candidates(store, src.source_uri, src, index, query):
+        add(item)
+    return ordered

@@ -1,8 +1,16 @@
+from mo_api.models.mechanism import CodeLocation
 from mo_api.services.mechanism.bridge import detect_binding
 from mo_api.services.mechanism.entries import pick_entry
 from mo_api.services.mechanism.repo_map import build_repo_map
 from mo_api.services.mechanism.symbols import build_symbol_index
-from mo_api.services.mechanism.trace import TraceBudget, TraceCaps, trace_path
+from mo_api.services.mechanism.trace import (
+    StepDraft,
+    TraceBudget,
+    TraceCaps,
+    build_edges,
+    merge_small_steps,
+    trace_path,
+)
 from mo_api.tests.unit.fixtures_mechanism import FAISS_LIKE, HNSW_LIKE, LGBM_LIKE, source_for
 
 
@@ -63,3 +71,72 @@ def test_lgbm_train_trace_ctypes():
     update_at = next(i for i, name in enumerate(names) if name.endswith("update"))
     assert names[update_at + 1] == "LGBM_BoosterUpdateOneIter"
     assert names[update_at + 2] == "GBDT::TrainOneIter"
+
+
+def _draft(order: int, qualname: str, *, lines: int = 3, loop: bool = False, callees: list[str] | None = None):
+    return StepDraft(
+        step_id=f"repo:build:{order}",
+        order=order,
+        phase="build",
+        qualname=qualname,
+        locations=[CodeLocation(path="a.py", start_line=1, end_line=lines, language="python")],
+        excerpt=qualname,
+        callees=list(callees or []),
+        params_candidates=[],
+        status="confirmed",
+        candidates=[],
+        loop=loop,
+    )
+
+
+def test_merge_small_steps_and_renumber():
+    steps = [
+        _draft(1, "open", lines=30),
+        _draft(2, "tiny", lines=4),
+        _draft(3, "close", lines=20),
+    ]
+    merged = merge_small_steps(steps, 8)
+    assert [step.qualname for step in merged] == ["open", "close"]
+    assert [step.order for step in merged] == [1, 2]
+    assert [step.step_id for step in merged] == ["repo:build:1", "repo:build:2"]
+    assert any(loc.end_line == 4 for loc in merged[0].locations)
+
+
+def test_loop_edge_created():
+    steps = [
+        _draft(1, "caller", lines=20, callees=["inner"]),
+        _draft(2, "inner", lines=6, loop=True),
+    ]
+    edges = build_edges(steps)
+    assert any(edge.kind == "next" and edge.target == "repo:build:2" for edge in edges)
+    assert any(
+        edge.kind == "loop" and edge.source == "repo:build:2" and edge.target == "repo:build:1"
+        for edge in edges
+    )
+
+
+def test_shared_budget_across_paths():
+    src = source_for(HNSW_LIKE)
+    index = build_symbol_index(src)
+    mapped = build_repo_map(index)
+    kind = detect_binding(src)
+    caps = _caps(max_files=1, max_functions=6)
+    budget = TraceBudget(caps)
+    plans = []
+    for phase in ("build", "query"):
+        entry = pick_entry(phase, src, index, mapped, overrides=None)
+        assert entry is not None
+        plans.append(
+            trace_path(
+                entry,
+                src,
+                index,
+                mapped,
+                kind,
+                caps,
+                repo_slug="repo",
+                budget=budget,
+            )
+        )
+    assert len(budget.files_read) <= caps.max_files
+    assert budget.files_read == plans[0].files_read | plans[1].files_read
