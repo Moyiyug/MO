@@ -1,0 +1,289 @@
+"""Turn a trace plus model text into a MechanismPath. Pure checks, no model calls."""
+from __future__ import annotations
+
+import re
+
+from ...models.mechanism import (
+    CodeLocation,
+    Highlight,
+    MechanismPath,
+    MechanismStep,
+    Misconception,
+    ParamCard,
+)
+from ...services.slot_report import OVERCLAIM_RE, numbers_in
+from .llm import ExplainResult
+from .symbols import SymbolIndex
+from .trace import StepDraft, TracePlan
+
+LIMITS = {"title": 24, "what": 120, "why": 160, "io_item": 40, "io_items": 3}
+EXTRA_ABSOLUTE = re.compile(r"(总是|永远|一定|最快|最好|完全|彻底|任何情况)")
+BACKTICK = re.compile(r"`([^`]{1,80})`")
+ENGLISH_RUN = re.compile(r"(?:\b[A-Za-z]{2,}\b[\s,]+){3,}")
+_FIELDS = ("step_id", "title", "what", "inputs", "outputs", "why", "params", "chosen_candidate")
+
+
+def _ident_tail(token: str) -> str:
+    head = token.split("(", 1)[0].strip()
+    return head.replace("::", ".").split(".")[-1].strip()
+
+
+def _blob(raw: dict) -> str:
+    parts = [str(raw.get("title") or ""), str(raw.get("what") or ""), str(raw.get("why") or "")]
+    for key in ("inputs", "outputs"):
+        for item in raw.get(key) or []:
+            parts.append(str(item))
+    return "\n".join(parts)
+
+
+def step_problems(raw: dict | None, draft: StepDraft, index: SymbolIndex) -> list[str]:
+    """Reason codes. An empty list means the model step can be kept."""
+    if not raw or any(key not in raw for key in _FIELDS):
+        return ["missing"]
+    problems: list[str] = []
+    title = str(raw.get("title") or "")
+    what = str(raw.get("what") or "")
+    why = str(raw.get("why") or "")
+    if len(title) > LIMITS["title"]:
+        problems.append("too_long:title")
+    if len(what) > LIMITS["what"]:
+        problems.append("too_long:what")
+    if len(why) > LIMITS["why"]:
+        problems.append("too_long:why")
+    if len(why) < 8:
+        problems.append("empty_why")
+    for key in ("inputs", "outputs"):
+        items = raw.get(key) or []
+        if not isinstance(items, list) or len(items) > LIMITS["io_items"]:
+            problems.append(f"too_long:{key}")
+            continue
+        if any(len(str(item)) > LIMITS["io_item"] for item in items):
+            problems.append(f"too_long:{key}")
+    known = set(index.by_name) | set(draft.params_candidates)
+    for token in BACKTICK.findall(_blob(raw)):
+        tail = _ident_tail(token)
+        if tail and tail not in known:
+            problems.append(f"unknown_ident:{tail}")
+    excerpt_numbers = set(numbers_in(draft.excerpt))
+    prose = "\n".join(
+        [
+            what,
+            why,
+            "\n".join(str(item) for item in raw.get("inputs") or []),
+            "\n".join(str(item) for item in raw.get("outputs") or []),
+        ]
+    )
+    if any(number not in excerpt_numbers for number in numbers_in(prose)):
+        problems.append("number")
+    if OVERCLAIM_RE.search(_blob(raw)) or EXTRA_ABSOLUTE.search(_blob(raw)):
+        problems.append("absolute")
+    without_code = BACKTICK.sub(" ", _blob(raw))
+    if ENGLISH_RUN.search(without_code):
+        problems.append("english")
+    return problems
+
+
+def clean_params(raw_params: list[str], draft: StepDraft) -> list[str]:
+    allowed = set(draft.params_candidates)
+    kept: list[str] = []
+    for name in raw_params:
+        if name in allowed and name not in kept:
+            kept.append(name)
+        if len(kept) == 4:
+            break
+    return kept
+
+
+def template_step(draft: StepDraft) -> dict:
+    tail = draft.qualname.replace("::", ".").split(".")[-1]
+    location = draft.locations[0]
+    return {
+        "step_id": draft.step_id,
+        "title": f"调用 {tail}",
+        "what": f"`{draft.qualname}`（{location.path} 第 {location.start_line}–{location.end_line} 行）在这一步被调用。",
+        "inputs": [],
+        "outputs": [],
+        "why": "",
+        "params": list(draft.params_candidates[:3]),
+        "chosen_candidate": "",
+    }
+
+
+def _text_problems(text: str, excerpts: str) -> list[str]:
+    problems: list[str] = []
+    if any(number not in set(numbers_in(excerpts)) for number in numbers_in(text)):
+        problems.append("number")
+    if OVERCLAIM_RE.search(text) or EXTRA_ABSOLUTE.search(text):
+        problems.append("absolute")
+    if ENGLISH_RUN.search(BACKTICK.sub(" ", text)):
+        problems.append("english")
+    return problems
+
+
+def _definition_location(index: SymbolIndex, qualname: str) -> CodeLocation | None:
+    tail = _ident_tail(qualname)
+    for item in index.by_name.get(tail, []):
+        if item.qualname == qualname:
+            return CodeLocation(
+                path=item.path,
+                start_line=item.start_line,
+                end_line=item.end_line,
+                symbol=item.qualname,
+                language=item.language,
+            )
+    return None
+
+
+def _to_step(draft: StepDraft, raw: dict, index: SymbolIndex, *, status: str, note: str | None) -> MechanismStep:
+    locations = list(draft.locations)
+    chosen = str(raw.get("chosen_candidate") or "")
+    if chosen and chosen in draft.candidates:
+        located = _definition_location(index, chosen)
+        if located is not None:
+            locations = [located, *[item for item in locations if item.locator != located.locator]]
+        note = "按名称推断"
+        status = "unconfirmed"
+    return MechanismStep(
+        step_id=draft.step_id,
+        order=draft.order,
+        phase=draft.phase,
+        title=str(raw.get("title") or "")[:40],
+        what=str(raw.get("what") or "")[:240],
+        inputs=[str(item) for item in (raw.get("inputs") or [])][:3],
+        outputs=[str(item) for item in (raw.get("outputs") or [])][:3],
+        why=str(raw.get("why") or "")[:320],
+        params=clean_params([str(item) for item in (raw.get("params") or [])], draft),
+        locations=locations,
+        status=status,  # type: ignore[arg-type]
+        note=note,
+    )
+
+
+def assemble_path(
+    plan: TracePlan,
+    result: ExplainResult | None,
+    repair: ExplainResult | None,
+    index: SymbolIndex,
+    *,
+    title: str,
+) -> tuple[MechanismPath, dict[str, list[str]]]:
+    """Keep each model step that passes. A failed step falls back to the template alone."""
+    failures: dict[str, list[str]] = {}
+    steps: list[MechanismStep] = []
+    excerpts = "\n".join(step.excerpt for step in plan.steps)
+    for draft in plan.steps:
+        first = None if result is None else result.by_step.get(draft.step_id)
+        problems = step_problems(first, draft, index)
+        chosen = first
+        status = draft.status
+        if problems:
+            failures[draft.step_id] = problems
+            second = None if repair is None else repair.by_step.get(draft.step_id)
+            if second is not None and not step_problems(second, draft, index):
+                chosen = second
+                status = draft.status
+            else:
+                chosen = template_step(draft)
+                status = "template"
+        steps.append(_to_step(draft, chosen or template_step(draft), index, status=status, note=None))
+    analogy = None
+    if result is not None and result.analogy and not _text_problems(result.analogy, excerpts):
+        analogy = result.analogy[:160]
+    path = MechanismPath(
+        path_id=plan.phase,
+        phase=plan.phase,
+        title=title[:60],
+        entry=plan.entry,
+        steps=steps,
+        edges=list(plan.edges),
+        analogy=analogy,
+        uncovered=list(plan.uncovered),
+    )
+    return path, failures
+
+
+def validate_summary(
+    raw: dict,
+    path_steps: list[MechanismStep],
+    params_candidates: set[str],
+) -> tuple[list[ParamCard], list[Highlight], list[Misconception], str | None]:
+    """Drop cards and claims that point outside the confirmed steps or the candidate names."""
+    confirmed = {step.step_id for step in path_steps if step.status == "confirmed"}
+    excerpts = "\n".join(
+        "\n".join(f"{location.path}" for location in step.locations) for step in path_steps
+    )
+    # Number checks for typical use the step text the model was allowed to see: the what/why.
+    prose = "\n".join(f"{step.what}\n{step.why}" for step in path_steps)
+    cards: list[ParamCard] = []
+    for item in raw.get("params") or []:
+        if not isinstance(item, dict) or item.get("name") not in params_candidates:
+            continue
+        text = " ".join(str(item.get(key) or "") for key in ("meaning", "effect_up", "effect_down"))
+        if _text_problems(text, prose):
+            continue
+        typical = item.get("typical")
+        if typical in ("", None):
+            typical_value = None
+        elif _text_problems(str(typical), prose):
+            typical_value = None
+        else:
+            typical_value = str(typical)[:60]
+        cards.append(
+            ParamCard(
+                name=str(item["name"]),
+                meaning=str(item.get("meaning") or "")[:160],
+                effect_up=str(item.get("effect_up") or "")[:120],
+                effect_down=str(item.get("effect_down") or "")[:120],
+                typical=typical_value,
+            )
+        )
+        if len(cards) == 5:
+            break
+    highlights: list[Highlight] = []
+    for item in (raw.get("highlights") or [])[:3]:
+        if not isinstance(item, dict):
+            continue
+        ids = [str(value) for value in item.get("step_ids") or []]
+        if not ids or any(step_id not in confirmed for step_id in ids):
+            continue
+        text = f"{item.get('title') or ''}\n{item.get('explanation') or ''}"
+        if _text_problems(text, prose):
+            continue
+        highlights.append(
+            Highlight(
+                title=str(item.get("title") or "")[:40],
+                explanation=str(item.get("explanation") or "")[:300],
+                step_ids=ids,
+            )
+        )
+    misconceptions: list[Misconception] = []
+    for item in (raw.get("misconceptions") or [])[:4]:
+        if not isinstance(item, dict):
+            continue
+        ids = [str(value) for value in item.get("step_ids") or []]
+        if not ids or any(step_id not in confirmed for step_id in ids):
+            continue
+        text = f"{item.get('wrong') or ''}\n{item.get('right') or ''}"
+        if _text_problems(text, prose):
+            continue
+        misconceptions.append(
+            Misconception(
+                wrong=str(item.get("wrong") or "")[:120],
+                right=str(item.get("right") or "")[:200],
+                step_ids=ids,
+            )
+        )
+    one_line = raw.get("one_line")
+    if not isinstance(one_line, str) or _text_problems(one_line, prose):
+        one_line = None
+    else:
+        one_line = one_line[:160]
+    return cards, highlights, misconceptions, one_line
+
+
+def template_share(paths: list[MechanismPath]) -> float:
+    total = sum(len(path.steps) for path in paths)
+    if total == 0:
+        return 0.0
+    templated = sum(1 for path in paths for step in path.steps if step.status == "template")
+    return templated / total
