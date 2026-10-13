@@ -1188,3 +1188,9 @@ apps/web/src/
 - 做了什么：新增 `models/mechanism.py`（设计 §5 的 Pydantic 模型，含行号顺序与边必须指向已有步骤）。`config.py` 在 `report_slot_benchmark_urls` 之后增加 11 个 `mechanism_*` 字段，默认关闭（`mechanism_explainer=false`，`mechanism_max_calls=6`，`mechanism_max_files=18`）。`test_settings_consumption.py` 的 `_EXEMPT` 登记这 11 个字段，理由是 `P4 mechanism explainer; wired in P4-11`。没有接入流水线，没有调用模型。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_models.py`（4 passed）；`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_settings_consumption.py`（2 passed）。
 - CI：草稿 PR #8，提交 `31b6120`，run 38340664720 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
+
+## 2026-10-13 P4-02 机制解读源码快照与行号
+
+- 做了什么：新增 `services/mechanism/source.py` 和空的包 `__init__.py`。`RepoSource` 在内存中保存文件全文和每行起始偏移。`line_of` / `lines` 把字符偏移换成行号并截断越界。`hit_to_location` 用 `chunk_text` 窗口在快照里找回 `CodeLocation`，找不到返回 None。`verify_location` 要求文件和行区间真实存在；`symbol_required` 时符号最后一个 `::` 或 `.` 段必须出现在该区间。`excerpt` 给每行加 `L{n}: `，超过 `max_chars` 时保留开头 70% 和结尾 30%，中间写省略行数。`load_source` 只选 `plan_version` 相同、`canonical_source_uri` 匹配且 `snapshot_ref` 非空的记录；`plan_version` 为空时取最大版本。快照读取抛 `RepoSnapshotError` 时返回 None，并记 `MECHANISM_SNAPSHOT_MISSING`，不打印文件内容。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_source.py`（6 passed）。
+- CI：草稿 PR #8，提交 `3704d92`，run 38343111383 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`，没有读取 `.env`，没有打开 `runtime/` 下的数据库。
