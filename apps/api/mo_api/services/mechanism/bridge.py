@@ -11,6 +11,8 @@ from .symbols import Definition, SymbolIndex
 PYBIND_DEF = re.compile(r'\.def\(\s*"(\w+)"\s*,\s*&([\w:<>, ]+?)::(\w+)')
 PYBIND_ARG = re.compile(r'py::arg\(\s*"(\w+)"\s*\)')
 CTYPES_CALL = re.compile(r"\b_?LIB\.(\w+)\s*\(")
+CPY_METHOD = re.compile(r'\{\s*"(\w+)"\s*,\s*(?:\(\s*PyCFunction\s*\)\s*)?(\w+)\s*,\s*METH_')
+_NON_PY_SWIG = ("go", "lua", "java", "csharp", "ruby", "r_")
 SWIG_INCLUDE = re.compile(r'^%include\s+"([^"]+)"', re.M)
 _FORWARD_CALL = re.compile(r"(?:->|\.)(\w+)\s*\(")
 
@@ -28,12 +30,19 @@ class BridgeHit:
 def detect_binding(src: RepoSource) -> BindingKind:
     """Classify the repo from binding markers. Order follows the design table."""
     texts = list(src.files.items())
-    if any("PYBIND11_MODULE" in text for _path, text in texts):
+    if any("PYBIND11_MODULE" in text or "PYBIND11_PLUGIN" in text for _path, text in texts):
         return "pybind11"
     for path, text in texts:
         lowered = path.replace("\\", "/").lower()
         if (lowered.endswith(".swig") or lowered.endswith(".i")) and "%module" in text:
+            # A SWIG file for another language (annoygomodule.i) is not the Python binding.
+            stem = lowered.rsplit("/", 1)[-1]
+            if any(tag in stem for tag in _NON_PY_SWIG) and "python" not in stem:
+                continue
             return "swig"
+    for path, text in texts:
+        if language_of(path) in {"c", "cpp"} and "PyMethodDef" in text and CPY_METHOD.search(text):
+            return "cpython"
     names = set()
     for path, text in texts:
         if path.endswith(".py"):
@@ -104,6 +113,30 @@ def bridge(
         return _bridge_swig(py_def, src, index)
     if kind == "ctypes":
         return _bridge_ctypes(py_def, src, index)
+    if kind == "cpython":
+        return _bridge_cpython(py_def, src, index)
+    return None
+
+
+def _bridge_cpython(py_def: Definition, src: RepoSource, index: SymbolIndex) -> BridgeHit | None:
+    """CPython C-API method table: {"add_item", (PyCFunction)py_an_add_item, METH_...}.
+
+    Only the C wrapper is returned; the call walk then reaches the C++ method it calls."""
+    for path, text in src.files.items():
+        if language_of(path) not in {"c", "cpp"} or "PyMethodDef" not in text:
+            continue
+        for match in CPY_METHOD.finditer(text):
+            if match.group(1) != py_def.name:
+                continue
+            wrappers = [item for item in index.by_name.get(match.group(2), []) if item.path == path]
+            wrappers = wrappers or list(index.by_name.get(match.group(2), []))
+            return BridgeHit(
+                py_name=py_def.name,
+                native=wrappers[:1],
+                kind="cpython",
+                confirmed=bool(wrappers),
+                binding_location=_location(path, text, match.start()),
+            )
     return None
 
 
@@ -114,10 +147,11 @@ def _bridge_pybind(py_def: Definition, src: RepoSource, index: SymbolIndex) -> B
                 continue
             cpp_name = match.group(3)
             owner = match.group(2).split("<", 1)[0].strip()
-            native = [
-                item
-                for item in index.by_name.get(cpp_name, [])
-                if item.qualname == f"{owner}::{cpp_name}" or item.qualname.endswith(f"::{cpp_name}")
+            named = index.by_name.get(cpp_name, [])
+            # The owner class in the .def line decides; the suffix match is only a fallback
+            # (hnswlib binds Index::addItems and BFIndex::addItems under one name).
+            native = [item for item in named if item.qualname == f"{owner}::{cpp_name}"] or [
+                item for item in named if item.qualname.endswith(f"::{cpp_name}")
             ]
             forwarded = _forwarded(native, src, index)
             ordered = native + [item for item in forwarded if item not in native]

@@ -11,8 +11,8 @@ from .source import RepoSource, language_of
 from .symbols import Definition, SymbolIndex
 
 PHASE_VERBS: dict[Phase, tuple[str, ...]] = {
-    "build": ("add_items", "add_with_ids", "add", "build", "index", "insert", "addPoint"),
-    "query": ("knn_query", "search", "query", "range_search", "searchKnn"),
+    "build": ("add_items", "add", "add_with_ids", "build", "index", "insert", "addPoint"),
+    "query": ("knn_query", "search", "query", "range_search", "searchKnn", "get_nns_by_vector", "get_nns_by_item"),
     "train": ("train", "fit", "update", "TrainOneIter"),
     "predict": ("predict", "inference", "transform", "Predict"),
 }
@@ -20,6 +20,7 @@ TOPIC_PHASES = (
     (("检索", "索引", "近邻", "ann", "向量", "embedding", "hnsw", "faiss", "annoy"), ("build", "query")),
     (("训练", "boost", "gbdt", "模型", "分类", "回归", "xgboost", "lightgbm"), ("train", "predict")),
 )
+_CPY_METHOD_RE = re.compile(r'\{\s*"(\w+)"\s*,\s*(?:\(\s*PyCFunction\s*\)\s*)?\w+\s*,\s*METH_')
 PHASE_TITLES = {"build": "建索引", "query": "查询", "train": "训练", "predict": "预测"}
 
 _FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
@@ -100,6 +101,8 @@ def public_api(src: RepoSource, index: SymbolIndex) -> set[str]:
                         if method.kind == "method" and method.qualname.startswith(prefix):
                             names.add(method.name)
         names.update(_DEF_BIND_RE.findall(text))
+        if "PyMethodDef" in text:
+            names.update(match.group(1) for match in _CPY_METHOD_RE.finditer(text))
     names.update(_fenced_calls(_doc_text(src)))
     return names
 
@@ -117,7 +120,9 @@ def _best_definition(name: str, index: SymbolIndex, repo_map: RepoMap) -> Defini
 
 
 def _synthetic_binding(name: str, src: RepoSource) -> Definition | None:
-    needle = re.compile(rf"""\.def\(\s*["']{re.escape(name)}["']""")
+    needle = re.compile(
+        rf"""\.def\(\s*["']{re.escape(name)}["']|\{{\s*"{re.escape(name)}"\s*,\s*(?:\(\s*PyCFunction\s*\)\s*)?\w+\s*,\s*METH_"""
+    )
     for path, text in src.files.items():
         match = needle.search(text)
         if match is None:
@@ -195,6 +200,22 @@ async def vector_candidates(
     return found
 
 
+def _topic_words(topic: str) -> list[str]:
+    """ASCII names in the topic, with a trailing 'lib' dropped (hnswlib -> hnsw)."""
+    words = []
+    for word in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", topic or ""):
+        word = word.lower()
+        if word.endswith("lib") and len(word) > 5:
+            word = word[:-3]
+        words.append(word)
+    return words
+
+
+def _core_path(path: str) -> bool:
+    lowered = "/" + path.replace("\\", "/").lower()
+    return not any(part in lowered for part in ("/test", "/tests/", "/bench", "/demo", "/example", "/tutorial", "/contrib/", "/gpu"))
+
+
 def pick_entry(
     phase: Phase,
     src: RepoSource,
@@ -203,6 +224,7 @@ def pick_entry(
     *,
     overrides: dict[str, str] | None = None,
     vector_hits: list[Definition] | None = None,
+    topic: str = "",
 ) -> EntryPoint | None:
     """Override, then a public verb, then a README example."""
     pinned = (overrides or {}).get(phase)
@@ -224,6 +246,29 @@ def pick_entry(
         found = _best_definition(verb, index, repo_map) or _readme_definition(verb, src)
         if found is not None:
             return EntryPoint(phase=phase, definition=found, reason="readme_example")
+    # SWIG-style repos (FAISS) export the C++ classes wholesale, so nothing above names
+    # the verb. Fall back to the base-class method (Index::add); the bridge then lists
+    # the overrides as candidates because the real class is chosen at run time.
+    words = _topic_words(topic)
+    for verb in PHASE_VERBS.get(phase, ()):
+        native = [
+            item
+            for item in index.by_name.get(verb, [])
+            if "::" in item.qualname
+            and item.language in {"c", "cpp"}
+            and _core_path(item.path)
+            and item.end_line - item.start_line >= 2
+        ]
+        if not native:
+            continue
+
+        def score(item: Definition) -> tuple[int, int, float, int, str]:
+            owner = item.qualname.split("::")[-2].lower()
+            on_topic = 0 if any(word in owner for word in words) else 1
+            family = 0 if owner.startswith("index") else 1
+            return (on_topic, family, -repo_map.ranks.get(item.path, 0.0), len(owner), item.path)
+
+        return EntryPoint(phase=phase, definition=min(native, key=score), reason="base_class")
     if vector_hits:
         best = max(
             vector_hits,

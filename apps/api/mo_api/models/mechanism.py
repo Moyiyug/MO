@@ -7,7 +7,7 @@ SCHEMA_VERSION = "mechanism-v1"
 Language = Literal["python", "cpp", "c", "other"]
 Phase = Literal["build", "query", "train", "predict", "persist", "other"]
 StepStatus = Literal["confirmed", "unconfirmed", "template"]
-BindingKind = Literal["pybind11", "swig", "ctypes", "cython", "pure_python", "unknown"]
+BindingKind = Literal["pybind11", "swig", "ctypes", "cpython", "cython", "pure_python", "unknown"]
 UncoveredReason = Literal["cap_files", "cap_functions", "side_branch", "parse_failed", "binding_unresolved"]
 EdgeKind = Literal["call", "next", "loop", "branch"]
 
