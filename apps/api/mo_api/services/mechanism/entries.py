@@ -181,7 +181,7 @@ def _synthetic_binding(name: str, src: RepoSource) -> Definition | None:
 def _readme_definition(name: str, src: RepoSource) -> Definition | None:
     for path, text in src.files.items():
         normalized = path.replace("\\", "/").lower()
-        if not (normalized.endswith("readme.md") or "/docs/" in f"/{normalized}"):
+        if not (normalized == "readme.md" or normalized.startswith("docs/")):
             continue
         for block in _FENCE_RE.findall(text):
             match = re.search(rf"\.{re.escape(name)}\(", block)
@@ -304,6 +304,7 @@ def pick_entry(
             return (on_topic, family, -repo_map.ranks.get(item.path, 0.0), len(owner), item.path)
 
         return EntryPoint(phase=phase, definition=min(native, key=score), reason="base_class")
+    vector_hits = [item for item in (vector_hits or []) if _core_path(item.path)]
     if vector_hits:
         best = max(
             vector_hits,

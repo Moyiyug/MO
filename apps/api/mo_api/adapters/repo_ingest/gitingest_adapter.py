@@ -534,6 +534,16 @@ class GitingestAdapter(RepoIngestAdapter):
             kwargs["include_patterns"] = set(include_patterns)
         if token:
             kwargs["token"] = token
+        # A fresh clone holds only tracked files, so .gitignore filtering removes nothing
+        # useful; gitingest's matcher also mis-applies anchored rules (LightGBM's
+        # "/lightgbm" + "!/python-package/lightgbm/") and drops the whole Python package.
+        try:
+            import inspect
+
+            if "include_gitignored" in inspect.signature(ingest_async).parameters:
+                kwargs["include_gitignored"] = True
+        except (TypeError, ValueError):
+            pass
         timeout = getattr(self, "_clone_timeout_seconds", None)
         if isinstance(timeout, int) and not isinstance(timeout, bool) and getattr(
             ingest_async, "__module__", ""
