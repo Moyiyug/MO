@@ -1212,3 +1212,9 @@ apps/web/src/
 - 做了什么：新增 `services/mechanism/entries.py` 和可复用夹具 `tests/unit/fixtures_mechanism.py`（hnswlib、faiss、lightgbm 三套迷你仓库）。`choose_phases` 按主题关键词选 build/query 或 train/predict，主题看不出来时读 README 代码块，再不行退回 build+query。`public_api` 收集 `__init__` 导出、pybind `.def` 和文档示例调用。`pick_entry` 先看 `path::qualname` 覆盖，再按 PHASE_VERBS 与公开名的交集选定义（同名优先 `.py` 和更高的仓库地图分数），然后是 README 示例。`vector_candidates` 调用 `TaskVectorStore.query_repo`，用 `hit_to_location` 和 `enclosing_def` 映射；`RepoVectorError` 返回空列表。测试用假 store，没有连接 Chroma，没有调用模型。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_entries.py`（6 passed）。
 - CI：草稿 PR #8。提交 `ec61fa5`（规则）run 38354725086 四项 success。提交 `14aa5b2`（向量兜底）run 38356790223：第一次 backend-fast 在 30 分钟超时被取消，backend-full 已通过；重跑失败任务后 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
+
+## 2026-10-13 P4-06 机制解读跨语言绑定桥
+
+- 做了什么：新增 `services/mechanism/bridge.py`。`detect_binding` 按 PYBIND11_MODULE、SWIG `%module`、ctypes `_LIB` 调用、`.pyx`、纯 Python 的顺序判断绑定种类。`bridge` 把 Python 名字映到原生定义：pybind `.def` 再跟一层唯一转发（`addItems` → `addPoint`），并收集 `py::arg`；SWIG 同名虚函数全部列为候选且 `confirmed=False`；ctypes 先到 C API 再取方法体里的第一个 `->` 调用。纯 Python 和 Cython 返回 None。测试只用 P4-05 夹具，没有调用模型。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_bridge.py`（4 passed）。
+- CI：草稿 PR #8，提交 `5cca67f`，run 38364641427。第一次 backend-full 失败在无关用例 `test_cancel_removes_token_from_attempt_dir`，backend-fast 达到 30 分钟超时；重跑失败任务后 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
