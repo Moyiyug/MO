@@ -4,9 +4,13 @@ from datetime import datetime, timezone
 
 from mo_api.models.mechanism import (
     CodeLocation,
+    MechanismEdge,
+    MechanismExplainer,
     MechanismPath,
     MechanismStep,
+    PhaseAlignment,
     RepoMechanism,
+    UncoveredItem,
 )
 from mo_api.models.report_v3 import (
     ReportSnapshot,
@@ -15,6 +19,7 @@ from mo_api.models.report_v3 import (
 )
 from mo_api.models.research_artifact import ArtifactType
 from mo_api.services.mechanism.align import align_phases
+from mo_api.services.mechanism_render import _mermaid_for_path, render_mechanism_markdown
 
 
 def _step(step_id: str, order: int, phase: str = "build") -> MechanismStep:
@@ -97,3 +102,92 @@ def test_snapshot_old_payload_still_loads():
     )
     round_trip = ReportSnapshot.model_validate(snapshot.model_dump(mode="json"))
     assert round_trip.mechanism is None
+
+
+def _explainer(*repos: RepoMechanism, alignments: list[PhaseAlignment] | None = None) -> MechanismExplainer:
+    return MechanismExplainer(repos=list(repos), alignments=alignments or [])
+
+
+def test_render_none_when_all_skipped():
+    text = render_mechanism_markdown(
+        _explainer(
+            _repo("hnswlib", "pybind11", [],).model_copy(update={"status": "skipped"}),
+            _repo("faiss", "swig", []).model_copy(update={"status": "failed", "skip_reason": "RuntimeError"}),
+        ),
+        safe=lambda value: value,
+    )
+    assert text is None
+
+
+def test_render_contains_locations():
+    confirmed = _step("build-1", 1)
+    guessed = _step("build-2", 2).model_copy(update={"status": "unconfirmed", "title": "按名称推断"})
+    templated = _step("build-3", 3).model_copy(update={"status": "template", "why": "英文原因不应该出现"})
+    repo = _repo("hnswlib", "pybind11", [confirmed, guessed, templated])
+    repo.paths[0].uncovered.append(UncoveredItem(what="保存索引", reason="cap_files", hint=None))
+    repo = repo.model_copy(update={"one_line": "先建索引再查询近邻"})
+    text = render_mechanism_markdown(_explainer(repo), safe=lambda value: value)
+    assert text is not None
+    assert "hnswlib/hnswalg.h:L" in text
+    assert "（未确认）" in text
+    assert "英文原因不应该出现" not in text
+    assert "| — |" in text
+    assert "未覆盖（1 项）" in text
+    assert "超出文件上限" in text
+    assert "```mermaid" not in text
+    assert "## 它内部怎么运作" in text
+
+
+def test_render_calls_figure_hook():
+    build = _repo("hnswlib", "pybind11", [_step("b", 1, "build")])
+    query_step = _step("q", 1, "query")
+    query = build.model_copy(
+        update={
+            "paths": [
+                *build.paths,
+                MechanismPath(
+                    path_id="query",
+                    phase="query",
+                    title="查询",
+                    entry=CodeLocation(path="hnswlib/hnswalg.h", start_line=1, end_line=1, language="cpp"),
+                    steps=[query_step],
+                ),
+            ]
+        }
+    )
+    seen: list[str] = []
+
+    def hook(phase: str) -> str:
+        seen.append(phase)
+        return f"FIG:{phase}"
+
+    text = render_mechanism_markdown(
+        _explainer(query, alignments=[PhaseAlignment(phase="query", step_pairs=[]), PhaseAlignment(phase="build", step_pairs=[])]),
+        safe=lambda value: value,
+        figure_md=hook,
+    )
+    assert text is not None
+    assert seen == ["query", "build"]
+    intro = text.index("标出代码位置")
+    first_fig = text.index("FIG:query")
+    second_fig = text.index("FIG:build")
+    repo = text.index("### hnswlib")
+    assert intro < first_fig < second_fig < repo
+
+
+def test_mermaid_labels_escaped():
+    step = _step("s", 1).model_copy(update={"title": 'say "hi" [a] {b} <c> | and then more words'})
+    path = MechanismPath(
+        path_id="build",
+        phase="build",
+        title="建索引",
+        entry=CodeLocation(path="hnswlib/hnswalg.h", start_line=1, end_line=1, language="cpp"),
+        steps=[step],
+        edges=[MechanismEdge(source="s", target="s", kind="loop")],
+    )
+    text = _mermaid_for_path(path)
+    assert 's1["' in text
+    label = text.split('["', 1)[1].split('"]', 1)[0]
+    assert len(label) <= 20
+    assert not any(char in label for char in '"[]{}<>|')
+    assert "s1 --> s1" in text

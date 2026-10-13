@@ -1,0 +1,165 @@
+"""Markdown for a mechanism explainer. Figures and mermaid are optional."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from ..models.mechanism import (
+    CodeLocation,
+    MechanismExplainer,
+    MechanismPath,
+    MechanismStep,
+    RepoMechanism,
+    UncoveredItem,
+)
+
+_SHOWN = {"ok", "partial"}
+_MERMAID_DROP = str.maketrans("", "", "\"[]{}<>|")
+_REASON = {
+    "cap_files": "超出文件上限",
+    "cap_functions": "超出函数上限",
+    "side_branch": "旁支，暂不展开",
+    "parse_failed": "解析失败",
+    "binding_unresolved": "未能从 Python 追到实现",
+}
+
+
+def render_mechanism_markdown(
+    explainer: MechanismExplainer,
+    *,
+    safe: Callable[[str], str],
+    figure_md: Callable[[str], str] | None = None,
+) -> str | None:
+    """Render the chapter that sits after research landscape. None when there is nothing to show."""
+    repos = [repo for repo in explainer.repos if repo.status in _SHOWN]
+    if not repos:
+        return None
+    blocks = [
+        "## 它内部怎么运作",
+        "",
+        "> 由程序沿代码追踪核心路径，每一步都标出代码位置。标“未确认”的步骤是按名称推断的。",
+    ]
+    if figure_md is not None:
+        for phase in _phases(explainer, repos):
+            figure = figure_md(phase)
+            if figure and figure.strip():
+                blocks.extend(["", figure.strip()])
+    include_mermaid = _mermaid_enabled()
+    for repo in repos:
+        blocks.extend(["", _repo_heading(repo, safe)])
+        for path in repo.paths:
+            blocks.extend(["", f"#### {safe(path.title)}", "", _step_table(path, safe)])
+            if include_mermaid and path.steps:
+                blocks.extend(["", "```mermaid", _mermaid_for_path(path), "```"])
+        blocks.extend(_repo_notes(repo, safe))
+    return "\n".join(blocks).strip()
+
+
+def _mermaid_for_path(path: MechanismPath) -> str:
+    """Fallback diagram. Labels drop quotes and box characters and stay within 20 characters."""
+    ids = {step.step_id: f"s{step.order}" for step in path.steps}
+    lines = ["flowchart TD"]
+    for step in path.steps:
+        lines.append(f'    {ids[step.step_id]}["{_mermaid_label(step.title)}"]')
+    for edge in path.edges:
+        source = ids.get(edge.source)
+        target = ids.get(edge.target)
+        if source and target:
+            lines.append(f"    {source} --> {target}")
+    return "\n".join(lines)
+
+
+def _mermaid_label(text: str) -> str:
+    cleaned = " ".join(text.translate(_MERMAID_DROP).split())
+    return (cleaned[:20] or "step")
+
+
+def _phases(explainer: MechanismExplainer, repos: list[RepoMechanism]) -> list[str]:
+    present: list[str] = []
+    for repo in repos:
+        for path in repo.paths:
+            if path.phase not in present:
+                present.append(path.phase)
+    ordered: list[str] = []
+    for row in explainer.alignments:
+        if row.phase in present and row.phase not in ordered:
+            ordered.append(row.phase)
+    for phase in present:
+        if phase not in ordered:
+            ordered.append(phase)
+    return ordered
+
+
+def _repo_heading(repo: RepoMechanism, safe: Callable[[str], str]) -> str:
+    name = safe(repo.repo_name)
+    if repo.one_line:
+        return f"### {name}：{safe(repo.one_line)}"
+    return f"### {name}"
+
+
+def _step_table(path: MechanismPath, safe: Callable[[str], str]) -> str:
+    rows = [
+        "| 步骤 | 做什么 | 为什么这样设计 | 代码位置 |",
+        "| --- | --- | --- | --- |",
+    ]
+    for step in path.steps:
+        title = safe(step.title)
+        if step.status == "unconfirmed":
+            title = f"{title}（未确认）"
+        why = "—" if step.status == "template" else _cell(step.why, safe)
+        rows.append(
+            f"| {_cell(title, lambda value: value)} | {_cell(step.what, safe)} | {why} | {_cell(_locations(step), safe)} |"
+        )
+    return "\n".join(rows)
+
+
+def _repo_notes(repo: RepoMechanism, safe: Callable[[str], str]) -> list[str]:
+    lines: list[str] = []
+    if repo.params:
+        lines.extend(["", "**关键参数**", ""])
+        for card in repo.params:
+            typical = f"；典型值 {safe(card.typical)}" if card.typical else ""
+            lines.append(
+                f"- `{safe(card.name)}`：{safe(card.meaning)}；调大{safe(card.effect_up)}；调小{safe(card.effect_down)}{typical}"
+            )
+    if repo.highlights:
+        lines.extend(["", "**突破点**", ""])
+        for item in repo.highlights:
+            lines.append(f"- {safe(item.title)}：{safe(item.explanation)}")
+    if repo.misconceptions:
+        lines.extend(["", "**常见误区**", ""])
+        for item in repo.misconceptions:
+            lines.append(f"- ❌ {safe(item.wrong)} → ✅ {safe(item.right)}")
+    uncovered = [item for path in repo.paths for item in path.uncovered]
+    if uncovered:
+        lines.extend(["", f"<details><summary>未覆盖（{len(uncovered)} 项）</summary>", ""])
+        for item in uncovered:
+            lines.append(f"- {safe(item.what)}（{_REASON.get(item.reason, item.reason)}）{_hint(item, safe)}")
+        lines.extend(["", "</details>"])
+    return lines
+
+
+def _locations(step: MechanismStep) -> str:
+    return "、".join(_place(item) for item in step.locations)
+
+
+def _hint(item: UncoveredItem, safe: Callable[[str], str]) -> str:
+    if item.hint is None:
+        return ""
+    return f"：{safe(_place(item.hint))}"
+
+
+def _place(location: CodeLocation) -> str:
+    if location.end_line == location.start_line:
+        return f"{location.path}:L{location.start_line}"
+    return f"{location.path}:L{location.start_line}-L{location.end_line}"
+
+
+def _cell(value: str, safe: Callable[[str], str]) -> str:
+    return " ".join(safe(value).split())
+
+
+def _mermaid_enabled() -> bool:
+    from ..config import get_settings
+
+    return bool(getattr(get_settings(), "mechanism_export_mermaid", False))
