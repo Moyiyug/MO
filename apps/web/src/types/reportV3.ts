@@ -202,6 +202,175 @@ export interface GapSummary {
   gaps?: GapItem[]
 }
 
+export type MechanismPhase = 'build' | 'query' | 'train' | 'predict' | 'persist' | 'other'
+export type MechanismStepStatus = 'confirmed' | 'unconfirmed' | 'template'
+export type MechanismLanguage = 'python' | 'cpp' | 'c' | 'other'
+export type MechanismBindingKind = 'pybind11' | 'swig' | 'ctypes' | 'cython' | 'pure_python' | 'unknown'
+export type MechanismUncoveredReason = 'cap_files' | 'cap_functions' | 'side_branch' | 'parse_failed' | 'binding_unresolved'
+export type MechanismEdgeKind = 'call' | 'next' | 'loop' | 'branch'
+export type MechanismRepoStatus = 'ok' | 'partial' | 'skipped' | 'failed'
+
+export interface CodeLocation {
+  path: string
+  start_line: number
+  end_line: number
+  symbol: string | null
+  language: MechanismLanguage
+}
+
+export interface MechanismStep {
+  step_id: string
+  order: number
+  phase: MechanismPhase
+  title: string
+  what: string
+  inputs: string[]
+  outputs: string[]
+  why: string
+  params: string[]
+  locations: CodeLocation[]
+  evidence_ids: string[]
+  status: MechanismStepStatus
+  note: string | null
+}
+
+export interface MechanismEdge {
+  source: string
+  target: string
+  kind: MechanismEdgeKind
+  label: string | null
+}
+
+export interface UncoveredItem {
+  what: string
+  reason: MechanismUncoveredReason
+  hint: CodeLocation | null
+}
+
+export interface MechanismPath {
+  path_id: string
+  phase: MechanismPhase
+  title: string
+  entry: CodeLocation
+  steps: MechanismStep[]
+  edges: MechanismEdge[]
+  analogy: string | null
+  uncovered: UncoveredItem[]
+}
+
+export interface ParamCard {
+  name: string
+  meaning: string
+  effect_up: string
+  effect_down: string
+  typical: string | null
+  locations: CodeLocation[]
+  status: MechanismStepStatus
+}
+
+export interface Highlight {
+  title: string
+  explanation: string
+  step_ids: string[]
+  evidence_ids: string[]
+}
+
+export interface Misconception {
+  wrong: string
+  right: string
+  step_ids: string[]
+}
+
+export interface TokenUsage {
+  prompt: number
+  completion: number
+}
+
+export interface Coverage {
+  files_read: number
+  functions_traced: number
+  llm_calls: number
+  cost_tokens: TokenUsage
+  capped: boolean
+}
+
+export interface RepoMechanism {
+  source_uri: string
+  repo_name: string
+  snapshot_ref: string | null
+  languages: string[]
+  binding_kind: MechanismBindingKind
+  one_line: string | null
+  signature_map: string
+  paths: MechanismPath[]
+  params: ParamCard[]
+  highlights: Highlight[]
+  misconceptions: Misconception[]
+  coverage: Coverage
+  status: MechanismRepoStatus
+  skip_reason: string | null
+}
+
+export interface PhaseAlignment {
+  phase: MechanismPhase
+  step_pairs: Array<[string | null, string | null]>
+  note: string | null
+}
+
+export interface MechanismExplainer {
+  schema_version: 'mechanism-v1'
+  repos: RepoMechanism[]
+  alignments: PhaseAlignment[]
+  generated_at: string | null
+}
+
+export interface FigureCell {
+  step_id: string
+  repo_index: number
+  order: number
+  lines: string[]
+  status: MechanismStepStatus
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface FigureRow {
+  index: number
+  y: number
+  h: number
+  cells: Array<FigureCell | null>
+  diff: boolean
+}
+
+export interface FigureEdge {
+  kind: 'next' | 'loop'
+  repo_index: number
+  source: string
+  target: string
+  d: string
+  label: string | null
+}
+
+export interface FigureLayout {
+  figure_id: string
+  number: string
+  caption: string
+  columns: string[]
+  width: number
+  height: number
+  rows: FigureRow[]
+  edges: FigureEdge[]
+  desc: string
+}
+
+export interface MechanismFigure {
+  phase: MechanismPhase
+  layout: FigureLayout
+  svg: string
+}
+
 export interface ReportSnapshotProvenance {
   renderer_name: string
   renderer_version: string
@@ -237,6 +406,10 @@ export interface ReportSnapshot {
   output_language?: 'zh' | 'en' | null
   publication_level?: PublicationLevel | null
   gap_summary?: GapSummary | null
+  /** 机制解读。旧快照没有该字段。 */
+  mechanism?: MechanismExplainer | null
+  /** 论文插图布局与静态 SVG。旧快照没有该字段。 */
+  mechanism_figures?: MechanismFigure[]
 }
 
 export const QUALITY_DIMENSIONS = [

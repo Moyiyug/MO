@@ -2218,4 +2218,18 @@
   }
   .mo-report-export-top:hover:not(:disabled) { background: var(--mo-blueprint-blue); color: white; }
   .mo-report-export-top:disabled { opacity: 0.6; cursor: progress; }
+
+  .mo-mech-columns { display: grid; gap: 1.5rem; grid-template-columns: 1fr; }
+  @media (min-width: 1024px) {
+    .mo-mech-columns[data-cols="2"] { grid-template-columns: 1fr 1fr; }
+  }
+  .mo-mech-badge {
+    font: 500 12px/1.4 ui-monospace, monospace;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--color-muted);
+    color: var(--color-muted-foreground);
+  }
+  .mo-mech-phase-build, .mo-mech-phase-train { --mech-phase: var(--color-primary); }
+  .mo-mech-phase-query, .mo-mech-phase-predict { --mech-phase: var(--color-accent-foreground); }
 }
