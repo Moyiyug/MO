@@ -1272,3 +1272,9 @@ apps/web/src/
 - 做了什么：新增 `StepCard`（三种状态都有文字徽标；未确认虚线边并提示按名称推断；仅定位不显示“为什么”）、`ParamCards`、`InsightCards`（突破点最多 3 张，误区左右对照）。`StepDetailPanel` 在未选中时提示点击图中步骤，选中后在图下方展开同一行的卡片，缺一侧时用占位块，差异说明为“只有一边有这一步 / 确认程度不同 / 实现语言不同”。关闭后焦点回到图中该步，且 `preventScroll`。`AlignedSteps` 按 `step_pairs` 并排，单仓退回单栏。`UncoveredList` 的原因中文与 `mechanism_render.py` 一致。章节底部汇总 coverage。`ReportArticle.tsx` 不在本任务允许改的文件里，章节已接收 `evidenceById`、`taskId`、`reportVersion`，但正文页面还没有把已加载的证据 Map 传进来，所以页面上的“展开代码”暂时没有摘录；组件测试在传入 Map 时能显示 excerpt。没有新依赖，没有调用模型。验收里的四张截图留给 P4-15 的夹具，本次没有截。
 - 命令：`npm.cmd exec -- vitest run src/features/report/mechanism`（提交 1：23 passed；提交 2：31 passed）。`npm.cmd run lint`（通过；第一次因 effect 里 setState 和导出常量失败，已改）。`npm.cmd run build`（通过）。没有跑全套。
 - CI：未等待，也没有推送，避免再次触发 Actions。未跑 `live_model`。
+
+## 2026-10-13 P4-15 机制解读离线回归
+
+- 做了什么：新增录制回放假网关，对 HNSW_LIKE、FAISS_LIKE、LGBM_LIKE 各跑真实 `explain_repo`。好回答 `template_share == 0`。坏回答把不存在的标识符和编造数字退回 template：hnsw 与 faiss 各 2 步，恰好 2 步是 template。LightGBM 的训练链在并入短函数后只剩 1 步（`update`、`LGBM_BoosterUpdateOneIter`、`GBDT::TrainOneIter` 都短于 15 行），两个缺陷都落在这一步上，所以坏回答是 1 步 template，位置仍包含 `src/boosting/gbdt.cpp`。FAISS 好回答的两步都是 unconfirmed。全部 location 通过 `verify_location`。好回答的 SVG 与 `figures/e2e_<name>.svg` 逐字节比较，能被 ElementTree 解析，`.mo-fig-step` 数量等于步骤数，不含 mermaid；坏回答的 template 步在 SVG 中为 `data-status="template"`。前端 `apps/web/src/test/fixtures/mechanism.ts` 导出 hnswlib 与 faiss 的两仓夹具及 `mechanism_figures`，与同一次好回答输入一致。没有调用模型，没有联网。没有开始 P4-16。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_regression.py`（10 passed，退出码 0；`REPORT_READER_CONTRACT_MODE=legacy`，`MECHANISM_EXPLAINER=false`，未设置 `MO_UPDATE_FIGURE_SNAPSHOTS`）。`npm.cmd exec -- vitest run src/features/report/mechanism`（31 passed）。另跑 `npm.cmd run build`（tsc 与 vite 通过），确认新夹具能通过类型检查。没有跑全套。
+- CI：未等待，也没有推送，避免再次触发 Actions。未跑 `live_model`。
