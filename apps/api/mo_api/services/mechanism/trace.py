@@ -1,0 +1,297 @@
+"""Bounded call trace from a public entry into native code. No model calls."""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Literal
+
+from ...models.mechanism import CodeLocation, MechanismEdge, Phase, UncoveredItem
+from .bridge import bridge
+from .entries import EntryPoint
+from .repo_map import RepoMap
+from .source import RepoSource, excerpt, language_of
+from .symbols import Definition, Reference, SymbolIndex, is_trace_candidate
+
+NOISE_CALLS = frozenset(
+    {
+        "assert",
+        "printf",
+        "fprintf",
+        "throw",
+        "malloc",
+        "free",
+        "memcpy",
+        "memset",
+        "lock",
+        "unlock",
+        "lock_guard",
+        "unique_lock",
+        "emplace_back",
+        "push_back",
+        "size",
+        "resize",
+        "reserve",
+        "len",
+        "isinstance",
+        "print",
+        "logging",
+        "warn",
+        "LOG",
+        "CHECK",
+        "Log",
+        "FAISS_THROW_IF_NOT",
+        "FAISS_THROW_MSG",
+    }
+)
+
+
+@dataclass
+class StepDraft:
+    step_id: str
+    order: int
+    phase: Phase
+    qualname: str
+    locations: list[CodeLocation]
+    excerpt: str
+    callees: list[str]
+    params_candidates: list[str]
+    status: Literal["confirmed", "unconfirmed"]
+    candidates: list[str]
+    loop: bool
+
+
+@dataclass
+class TracePlan:
+    repo_slug: str
+    phase: Phase
+    entry: CodeLocation
+    steps: list[StepDraft]
+    edges: list[MechanismEdge]
+    uncovered: list[UncoveredItem]
+    files_read: set[str]
+    functions_traced: int
+
+
+@dataclass(frozen=True)
+class TraceCaps:
+    max_files: int
+    max_functions: int
+    max_depth: int
+    max_steps: int
+    snippet_chars: int
+
+
+@dataclass
+class TraceBudget:
+    """Shared file and function counters across paths in one repository."""
+
+    caps: TraceCaps
+    files_read: set[str] = field(default_factory=set)
+    functions_traced: int = 0
+
+    def file_room(self, path: str) -> bool:
+        return path in self.files_read or len(self.files_read) < self.caps.max_files
+
+    def function_room(self) -> bool:
+        return self.functions_traced < self.caps.max_functions
+
+
+def _location(item: Definition) -> CodeLocation:
+    return CodeLocation(
+        path=item.path,
+        start_line=item.start_line,
+        end_line=item.end_line,
+        symbol=item.qualname,
+        language=language_of(item.path),
+    )
+
+
+def _params(item: Definition) -> list[str]:
+    text = item.signature
+    start = text.find("(")
+    end = text.rfind(")")
+    if start < 0 or end <= start:
+        return []
+    found: list[str] = []
+    for piece in text[start + 1 : end].split(","):
+        token = piece.strip().split("=")[0].strip().split()
+        if not token:
+            continue
+        name = token[-1].lstrip("*&")
+        if name and name.isidentifier() and name not in found:
+            found.append(name)
+    return found
+
+
+def resolve_call(
+    ref: Reference,
+    caller: Definition,
+    index: SymbolIndex,
+    ranks: dict[str, float],
+) -> list[Definition]:
+    """Rank callees: same file, then same directory, then global rank. At most three."""
+    if ref.name in NOISE_CALLS or len(ref.name) < 2:
+        return []
+    found = [
+        item
+        for item in index.by_name.get(ref.name, [])
+        if is_trace_candidate(item.path) and item.qualname != caller.qualname
+    ]
+    if not found:
+        return []
+
+    def sort_key(item: Definition) -> tuple[int, float, str]:
+        if item.path == caller.path:
+            bucket = 0
+        elif item.path.rsplit("/", 1)[0] == caller.path.rsplit("/", 1)[0]:
+            bucket = 1
+        else:
+            bucket = 2
+        return (bucket, -ranks.get(item.path, 0.0), item.qualname)
+
+    return sorted(found, key=sort_key)[:3]
+
+
+def _step(
+    order: int,
+    phase: Phase,
+    repo_slug: str,
+    item: Definition,
+    src: RepoSource,
+    caps: TraceCaps,
+    *,
+    status: Literal["confirmed", "unconfirmed"] = "confirmed",
+    candidates: list[str] | None = None,
+    extra_params: list[str] | None = None,
+) -> StepDraft:
+    location = _location(item)
+    params = _params(item)
+    for name in extra_params or []:
+        if name not in params:
+            params.append(name)
+    return StepDraft(
+        step_id=f"{repo_slug}:{phase}:{order}",
+        order=order,
+        phase=phase,
+        qualname=item.qualname,
+        locations=[location],
+        excerpt=excerpt(src, location, caps.snippet_chars),
+        callees=[],
+        params_candidates=params,
+        status=status,
+        candidates=list(candidates or []),
+        loop=False,
+    )
+
+
+def trace_path(
+    entry: EntryPoint,
+    src: RepoSource,
+    index: SymbolIndex,
+    repo_map: RepoMap,
+    binding_kind,
+    caps: TraceCaps,
+    *,
+    repo_slug: str,
+    budget: TraceBudget,
+) -> TracePlan:
+    """Walk from the public entry through the binding bridge, then BFS the calls."""
+    steps: list[StepDraft] = []
+    uncovered: list[UncoveredItem] = []
+    seen: set[str] = set()
+    queue: deque[tuple[Definition, int, list[str]]] = deque()
+
+    def remember(path: str) -> bool:
+        if not budget.file_room(path):
+            return False
+        budget.files_read.add(path)
+        return True
+
+    def enqueue(item: Definition, depth: int, extra: list[str] | None = None) -> bool:
+        if item.qualname in seen:
+            return False
+        if depth > caps.max_depth:
+            uncovered.append(
+                UncoveredItem(
+                    what=item.qualname,
+                    reason="side_branch",
+                    hint=_location(item),
+                )
+            )
+            return False
+        if not budget.function_room():
+            uncovered.append(UncoveredItem(what=item.qualname, reason="cap_functions"))
+            return False
+        if not remember(item.path):
+            uncovered.append(UncoveredItem(what=item.qualname, reason="cap_files"))
+            return False
+        seen.add(item.qualname)
+        budget.functions_traced += 1
+        queue.append((item, depth, list(extra or [])))
+        return True
+
+    hit = bridge(entry.definition, src, index, binding_kind)
+    enqueue(entry.definition, 1, list(hit.py_args) if hit is not None else None)
+    if hit is not None and hit.native:
+        status_names = [item.qualname for item in hit.native[:3]]
+        for offset, native in enumerate(hit.native):
+            extra = list(hit.py_args) if offset == 0 else None
+            enqueue(native, 2, extra)
+        if len(hit.native) > 1 and steps:
+            pass
+
+    while queue and len(steps) < caps.max_steps:
+        item, depth, extra = queue.popleft()
+        status: Literal["confirmed", "unconfirmed"] = "confirmed"
+        candidate_names: list[str] = []
+        if hit is not None and len(hit.native) > 1 and item.qualname in {native.qualname for native in hit.native}:
+            status = "unconfirmed"
+            candidate_names = [native.qualname for native in hit.native[:3]]
+        step = _step(
+            len(steps) + 1,
+            entry.phase,
+            repo_slug,
+            item,
+            src,
+            caps,
+            status=status,
+            candidates=candidate_names,
+            extra_params=extra,
+        )
+        for ref in index.calls_from(item.qualname):
+            resolved = resolve_call(ref, item, index, repo_map.ranks)
+            if not resolved:
+                continue
+            callee = resolved[0]
+            if enqueue(callee, depth + 1):
+                step.callees.append(callee.qualname)
+            elif depth + 1 > caps.max_depth:
+                uncovered.append(
+                    UncoveredItem(
+                        what=ref.name,
+                        reason="side_branch",
+                        hint=CodeLocation(
+                            path=ref.path,
+                            start_line=ref.line,
+                            end_line=ref.line,
+                            language=language_of(ref.path),
+                        ),
+                    )
+                )
+        steps.append(step)
+        if not budget.function_room():
+            for pending, _depth, _extra in queue:
+                uncovered.append(UncoveredItem(what=pending.qualname, reason="cap_functions"))
+            queue.clear()
+            break
+
+    return TracePlan(
+        repo_slug=repo_slug,
+        phase=entry.phase,
+        entry=_location(entry.definition),
+        steps=steps,
+        edges=[],
+        uncovered=uncovered,
+        files_read=set(budget.files_read),
+        functions_traced=budget.functions_traced,
+    )
