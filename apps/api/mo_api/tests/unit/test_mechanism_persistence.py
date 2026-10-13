@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 
 from alembic import command
@@ -10,10 +11,22 @@ from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect
 from sqlmodel import Session, SQLModel
 
-from mo_api.models.mechanism import RepoMechanism
+from mo_api.models.enums import EvidenceStrength, SourceType
+from mo_api.models.mechanism import (
+    CodeLocation,
+    Highlight,
+    MechanismPath,
+    MechanismStep,
+    ParamCard,
+    RepoMechanism,
+)
+from mo_api.models.repo_ingest import RepoHit
+from mo_api.services.mechanism.evidence import doc_evidence, record_evidence
+from mo_api.services.mechanism.source import RepoSource
 from mo_api.storage.db import init_db
 from mo_api.storage.mechanism_repository import MechanismRepository
 from mo_api.storage.migrations import alembic_config, current_revision
+from mo_api.storage.vector_store import RepoVectorError
 
 
 def _engine(tmp_path, monkeypatch):
@@ -94,3 +107,149 @@ def test_repository_save_idempotent_and_latest(engine, monkeypatch):
         }
         assert repository.latest("task", 1, "https://example.com/missing") is None
         assert repository.list_for_task("task", None) == []
+
+
+def _location(path: str, start: int, end: int, symbol: str) -> CodeLocation:
+    return CodeLocation(
+        path=path, start_line=start, end_line=end, symbol=symbol, language="cpp"
+    )
+
+
+def _step(step_id: str, status: str, location: CodeLocation) -> MechanismStep:
+    return MechanismStep(
+        step_id=step_id,
+        order=1 if step_id.endswith("1") else 2,
+        phase="build",
+        title="决定层数",
+        what="写入一个点。",
+        why="因为要先决定层数",
+        locations=[location],
+        status=status,  # type: ignore[arg-type]
+    )
+
+
+class _Evidence:
+    def __init__(self) -> None:
+        self.items = []
+
+    def add(self, item):
+        self.items.append(item)
+        return item.id
+
+
+def test_record_evidence_locators_and_strength():
+    confirmed_loc = _location("hnswalg.h", 1, 2, "addPoint")
+    uncertain_loc = _location("bindings.cpp", 1, 2, "addItems")
+    param_loc = _location("hnswalg.h", 3, 3, "M")
+    confirmed = _step("repo:build:1", "confirmed", confirmed_loc)
+    uncertain = _step("repo:build:2", "unconfirmed", uncertain_loc)
+    repo = RepoMechanism(
+        source_uri="https://example.com/hnsw",
+        repo_name="hnsw",
+        paths=[
+            MechanismPath(
+                path_id="build",
+                phase="build",
+                title="建索引",
+                entry=confirmed_loc,
+                steps=[confirmed, uncertain],
+            )
+        ],
+        params=[
+            ParamCard(
+                name="M",
+                meaning="邻居数量",
+                effect_up="更准",
+                effect_down="更慢",
+                locations=[param_loc],
+                status="confirmed",
+            )
+        ],
+        highlights=[
+            Highlight(title="层选择", explanation="先选层再连边", step_ids=["repo:build:1", "repo:build:2"])
+        ],
+    )
+    src = RepoSource(
+        source_uri=repo.source_uri,
+        snapshot_ref="snap",
+        files={
+            "hnswalg.h": "void addPoint() {\n  return;\n}\n",
+            "bindings.cpp": "void addItems() {\n  addPoint();\n}\n",
+        },
+    )
+    service = _Evidence()
+    recorded = record_evidence(service, "task", repo, src)
+    assert repo.paths[0].steps[0].evidence_ids == []
+    assert [item.locator for item in service.items] == [
+        "hnswalg.h#L1-L2",
+        "bindings.cpp#L1-L2",
+        "hnswalg.h#L3-L3",
+    ]
+    assert service.items[0].strength is EvidenceStrength.STRONG
+    assert service.items[1].strength is EvidenceStrength.MEDIUM
+    assert service.items[0].source_type is SourceType.REPO_FILE
+    assert recorded.paths[0].steps[0].evidence_ids == [service.items[0].id]
+    assert recorded.paths[0].steps[1].evidence_ids == [service.items[1].id]
+    assert recorded.highlights[0].evidence_ids == [service.items[0].id, service.items[1].id]
+    assert recorded.params[0].locations == repo.params[0].locations
+
+
+class _Store:
+    def __init__(self, hits: list[RepoHit] | None = None, error: bool = False) -> None:
+        self.hits = hits or []
+        self.error = error
+        self.queries: list[tuple[str, str, int]] = []
+
+    async def query_repo(self, source_uri: str, text: str, n: int = 5) -> list[RepoHit]:
+        self.queries.append((source_uri, text, n))
+        if self.error:
+            raise RepoVectorError("unavailable")
+        return self.hits[:n]
+
+
+def test_doc_evidence_only_docs_and_tolerates_vector_error():
+    location = _location("hnswalg.h", 1, 2, "addPoint")
+    repo = RepoMechanism(
+        source_uri="https://example.com/hnsw",
+        repo_name="hnsw",
+        paths=[
+            MechanismPath(
+                path_id="build",
+                phase="build",
+                title="建索引",
+                entry=location,
+                steps=[
+                    _step("repo:build:1", "confirmed", location),
+                    _step("repo:build:2", "unconfirmed", location),
+                ],
+            )
+        ],
+    )
+    src = RepoSource(
+        source_uri=repo.source_uri,
+        snapshot_ref="snap",
+        files={
+            "hnswalg.h": "void addPoint() {\n  return;\n}\n",
+            "docs/guide.md": "layer selection happens here\n",
+            "src/a.cpp": "int unused;\n",
+        },
+    )
+    service = _Evidence()
+    store = _Store(
+        [
+            RepoHit("int unused", "src/a.cpp", repo.source_uri, 0.1),
+            RepoHit("layer selection", "docs/guide.md", repo.source_uri, 0.2),
+        ]
+    )
+    asyncio.run(doc_evidence(store, service, "task", repo, src))
+    assert store.queries == [(repo.source_uri, "决定层数 addPoint", 3)]
+    assert [item.locator for item in service.items] == ["docs/guide.md#L1-L1"]
+    assert service.items[0].strength is EvidenceStrength.MEDIUM
+    assert repo.paths[0].steps[0].evidence_ids == [service.items[0].id]
+    assert repo.paths[0].steps[1].evidence_ids == []
+
+    broken = _Store(error=True)
+    before = list(repo.paths[0].steps[0].evidence_ids)
+    asyncio.run(doc_evidence(broken, service, "task", repo, src))
+    assert repo.paths[0].steps[0].evidence_ids == before
+    assert len(service.items) == 1
