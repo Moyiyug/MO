@@ -1194,3 +1194,9 @@ apps/web/src/
 - 做了什么：新增 `services/mechanism/source.py` 和空的包 `__init__.py`。`RepoSource` 在内存中保存文件全文和每行起始偏移。`line_of` / `lines` 把字符偏移换成行号并截断越界。`hit_to_location` 用 `chunk_text` 窗口在快照里找回 `CodeLocation`，找不到返回 None。`verify_location` 要求文件和行区间真实存在；`symbol_required` 时符号最后一个 `::` 或 `.` 段必须出现在该区间。`excerpt` 给每行加 `L{n}: `，超过 `max_chars` 时保留开头 70% 和结尾 30%，中间写省略行数。`load_source` 只选 `plan_version` 相同、`canonical_source_uri` 匹配且 `snapshot_ref` 非空的记录；`plan_version` 为空时取最大版本。快照读取抛 `RepoSnapshotError` 时返回 None，并记 `MECHANISM_SNAPSHOT_MISSING`，不打印文件内容。
 - 命令：`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_source.py`（6 passed）。
 - CI：草稿 PR #8，提交 `3704d92`，run 38343111383 的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`，没有读取 `.env`，没有打开 `runtime/` 下的数据库。
+
+## 2026-10-13 P4-03 机制解读符号索引
+
+- 做了什么：`requirements.txt` 和 `constraints.txt` 追加 `tree-sitter==0.26.0`、`tree-sitter-python==0.25.0`、`tree-sitter-cpp==0.23.4`、`tree-sitter-c==0.24.2`。新增 `services/mechanism/symbols.py`。Python 用标准库 `ast` 抽定义、调用和嵌套函数。C/C++ 用 tree-sitter 抽类方法、类外 `GBDT::TrainOneIter` 这类限定名，以及调用。语法错误字节超过 30% 记 `parse_failed`。`_load_cpp_parser` 返回 None 时走正则回退，并在 `skipped` 里记 `regex_fallback`，不丢定义。测试、基准、gpu、`.cu` 和 `test_` 前缀文件记 `filtered`。没有使用 `tree-sitter-language-pack`，没有调用模型。
+- 命令：`apps/api/.venv/Scripts/python.exe -m pip install -r apps/api/requirements.txt -c apps/api/constraints.txt`（只新增上述 4 个 wheel）；`apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_mechanism_symbols.py`（6 passed，含 Python、C++ 和正则回退）。
+- CI：草稿 PR #8。提交 `4f6ce9c`（依赖与 Python）run 38347238873，提交 `2fa7702`（C/C++ 与回退）run 38349214300。两次的 hygiene、backend-fast、backend-full、frontend 均为 success。未跑 `live_model`。
