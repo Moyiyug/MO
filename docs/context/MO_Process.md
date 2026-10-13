@@ -1266,3 +1266,9 @@ apps/web/src/
 - 做了什么：`types/reportV3.ts` 补上与 `models/mechanism.py`、`models/mechanism_figure.py` 同名字段的类型，`ReportSnapshot` 增加可选的 `mechanism` 和 `mechanism_figures`。`mechanismModel.ts` 提供阶段顺序、位置文案和按阶段取图。`MechanismChapter` 插在报告第 3 章之后，导航在第 3 项后增加「它内部怎么运作」（锚点 `report-section-mechanism`）。`MechanismFigure` 按后端 layout JSON 画静态 SVG，图注在图下方；点击、Enter、Space 选中步骤，再点一次取消。没有 `mechanism_figures` 时显示「此版本报告没有流程图」。不计算布局，不注入后端 SVG 字符串，不引用 `@xyflow/react`，不渲染 mermaid。导航项的 key 显式标成 `string`，否则插不进 mechanism。没有新依赖，没有调用模型。
 - 命令：`npm.cmd exec -- vitest run src/features/report/mechanism`（提交 1：10 passed；提交 2：17 passed）。`npm.cmd run lint`（通过）。`npm.cmd run test:contracts`（55 passed）。`npm.cmd run build`（通过；第一次 tsc 因导航 key 类型失败，修正后通过）。另跑了 `ReportOverviewView.test.tsx` 与 `ReportSectionReviewView.test.tsx`（11 passed）。没有跑全套。
 - CI：未等待，也没有推送，避免再次触发 Actions。未跑 `live_model`。
+
+## 2026-10-13 P4-14 机制解读卡片与图下展开
+
+- 做了什么：新增 `StepCard`（三种状态都有文字徽标；未确认虚线边并提示按名称推断；仅定位不显示“为什么”）、`ParamCards`、`InsightCards`（突破点最多 3 张，误区左右对照）。`StepDetailPanel` 在未选中时提示点击图中步骤，选中后在图下方展开同一行的卡片，缺一侧时用占位块，差异说明为“只有一边有这一步 / 确认程度不同 / 实现语言不同”。关闭后焦点回到图中该步，且 `preventScroll`。`AlignedSteps` 按 `step_pairs` 并排，单仓退回单栏。`UncoveredList` 的原因中文与 `mechanism_render.py` 一致。章节底部汇总 coverage。`ReportArticle.tsx` 不在本任务允许改的文件里，章节已接收 `evidenceById`、`taskId`、`reportVersion`，但正文页面还没有把已加载的证据 Map 传进来，所以页面上的“展开代码”暂时没有摘录；组件测试在传入 Map 时能显示 excerpt。没有新依赖，没有调用模型。验收里的四张截图留给 P4-15 的夹具，本次没有截。
+- 命令：`npm.cmd exec -- vitest run src/features/report/mechanism`（提交 1：23 passed；提交 2：31 passed）。`npm.cmd run lint`（通过；第一次因 effect 里 setState 和导出常量失败，已改）。`npm.cmd run build`（通过）。没有跑全套。
+- CI：未等待，也没有推送，避免再次触发 Actions。未跑 `live_model`。
