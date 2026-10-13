@@ -2260,4 +2260,20 @@
   .mo-mech-highlight { margin-top: 0.75rem; padding: 0.75rem 1rem; background: var(--color-accent); }
   .mo-mech-highlight h3, .mo-mech-misconception h3 { display: flex; align-items: center; gap: 0.35rem; margin: 0; font-size: 0.95rem; }
   .mo-mech-misconception { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.75rem; }
+  .mo-mech-detail-shell { display: grid; grid-template-rows: 1fr; animation: mo-mech-detail-in 150ms ease; }
+  .mo-mech-detail-shell > div { overflow: hidden; }
+  @keyframes mo-mech-detail-in { from { grid-template-rows: 0fr; } to { grid-template-rows: 1fr; } }
+  .mo-mech-detail-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; }
+  .mo-mech-pair, .mo-mech-align { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.75rem; }
+  .mo-mech-pair[data-cols="1"], .mo-mech-align[data-cols="1"] { grid-template-columns: 1fr; }
+  .mo-mech-placeholder { padding: 0.75rem 1rem; border: 1px dashed var(--color-border); color: var(--color-muted-foreground); }
+  .mo-mech-repo-tag { display: none; font-size: 12px; color: var(--color-muted-foreground); }
+  .mo-mech-coverage, .mo-mech-align-note { color: var(--color-muted-foreground); font-size: 13px; }
+  @media (max-width: 1023px) {
+    .mo-mech-pair, .mo-mech-align { grid-template-columns: 1fr; }
+    .mo-mech-repo-tag { display: block; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mo-mech-detail-shell { animation: none; }
+  }
 }

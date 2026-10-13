@@ -1,19 +1,27 @@
 import { useState } from 'react'
 
-import type { MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, ReportSnapshot } from '@/types'
+import type { CanonicalReportSectionKey, MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, ReportEvidenceIndexItem, ReportSnapshot } from '@/types'
 
+import { InsightCards } from './InsightCards'
 import { MechanismFigure } from './MechanismFigure'
+import { ParamCards } from './ParamCards'
+import { StepDetailPanel } from './StepDetailPanel'
+import { UncoveredList } from './UncoveredList'
 import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
 
-export function MechanismChapter({ mechanism, figures }: {
+export function MechanismChapter({ mechanism, figures, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
   mechanism?: MechanismExplainer | null
   figures?: MechanismFigureModel[]
+  evidenceById?: Map<string, ReportEvidenceIndexItem>
+  taskId?: string
+  reportVersion?: number
+  section?: CanonicalReportSectionKey
 }) {
   const repos = mechanism?.repos ?? []
   const phases = mechanism ? phasesOf(mechanism) : []
   const [picked, setPicked] = useState<MechanismPhase | null>(phases[0] ?? null)
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
-  if (repos.length === 0) return null
+  if (!mechanism || repos.length === 0) return null
   const phase = picked && phases.includes(picked) ? picked : phases[0] ?? null
   const figure = phase ? figureFor({ mechanism_figures: figures } as ReportSnapshot, phase) : undefined
 
@@ -32,7 +40,9 @@ export function MechanismChapter({ mechanism, figures }: {
     {figure
       ? <>
         <MechanismFigure figure={figure} selectedStepId={selectedStepId} onSelect={setSelectedStepId} />
-        <div id={`mech-detail-${figure.layout.figure_id}`} />
+        <div id={`mech-detail-${figure.layout.figure_id}`}>
+          <StepDetailPanel m={mechanism} figure={figure} selectedStepId={selectedStepId} onClose={() => setSelectedStepId(null)} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
+        </div>
       </>
       : <p className="mo-mech-missing">此版本报告没有流程图</p>}
     <div className="mo-mech-columns" data-cols={repos.length}>
@@ -46,5 +56,9 @@ export function MechanismChapter({ mechanism, figures }: {
         </div>
       })}
     </div>
+    <ParamCards params={repos.flatMap((repo) => repo.params)} />
+    {repos.map((repo) => <InsightCards key={repo.source_uri} repo={repo} />)}
+    <UncoveredList items={repos.flatMap((repo) => (phase ? pathFor(repo, phase)?.uncovered ?? [] : []))} />
+    <p className="mo-mech-coverage">本章读取 {repos.reduce((sum, repo) => sum + repo.coverage.files_read, 0)} 个文件、追踪 {repos.reduce((sum, repo) => sum + repo.coverage.functions_traced, 0)} 个函数、调用模型 {repos.reduce((sum, repo) => sum + repo.coverage.llm_calls, 0)} 次</p>
   </section>
 }

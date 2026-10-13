@@ -114,7 +114,7 @@ describe('MechanismChapter', () => {
     const { container } = render(<MechanismChapter mechanism={mechanism()} figures={[hnswLikeFigure]} />)
 
     expect(container.querySelector('figcaption')).toHaveTextContent('图 4-1')
-    expect(container.querySelector('#mech-detail-fig-4-1')).toBeEmptyDOMElement()
+    expect(container.querySelector('#mech-detail-fig-4-1')).toHaveTextContent('点击图中任一步，查看讲解和代码位置')
     expect(screen.queryByText('此版本报告没有流程图')).not.toBeInTheDocument()
   })
 
