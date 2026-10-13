@@ -99,3 +99,19 @@ def test_fill_claim_sources_allows_richest_type_and_picks_claims():
     fixed, changed = fill_claim_sources(outline, summaries)
     assert changed and all("c1" in ch.required_claim_ids for ch in fixed.chapter_plans)
     assert fill_claim_sources(fixed, summaries)[1] == 0
+
+
+def test_missing_required_ideas_filled_deterministically():
+    import json
+    from pathlib import Path
+
+    from mo_api.models.reader_report import ReaderReportOutline
+    from mo_api.services.reader_report_outline import ReaderReportOutlineFinalizer as F
+
+    raw = json.loads((Path(__file__).parents[1] / "fixtures" / "outline_uncovered_objective.json").read_text())
+    for ch in raw["chapter_plans"]:
+        ch["required_ideas"] = []
+    outline = ReaderReportOutline.model_validate(raw)
+    fixed, added = F.fill_required_ideas(outline)
+    assert added > 0 and F.fill_required_ideas(fixed)[1] == 0
+    assert all(F._has_required_ideas(c.required_ideas) for c in fixed.chapter_plans if c.required_ideas)

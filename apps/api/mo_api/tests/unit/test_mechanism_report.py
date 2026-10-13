@@ -278,3 +278,21 @@ async def test_slot_pipeline_includes_mechanism_when_enabled(engine, tmp_path, m
     assert off.mechanism is None
     assert stages.call_counts == stages_off.call_counts
     assert snapshot.provenance.usage_summary["paid_calls"] == off.provenance.usage_summary["paid_calls"]
+
+
+def test_refresh_figures_swaps_stale_svg_in_order():
+    import base64
+
+    from mo_api.services import mechanism_render as mr
+
+    class Fig:
+        def __init__(self, svg):
+            self.svg = svg
+            self.layout = type("L", (), {"number": "图 4-1", "caption": "新图"})()
+
+    stale = base64.b64encode(b"<svg>old</svg>").decode()
+    md = f"intro\n\n![图 4-1 旧](data:image/svg+xml;base64,{stale})\n\n*图 4-1　旧。x*\n\ntail"
+    out = mr.refresh_figures(md, [Fig("<svg>new</svg>")])
+    assert base64.b64encode(b"<svg>new</svg>").decode() in out and stale not in out
+    assert out.startswith("intro") and out.endswith("tail")
+    assert mr.refresh_figures(md, []) == md

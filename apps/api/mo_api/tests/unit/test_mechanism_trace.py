@@ -140,3 +140,26 @@ def test_shared_budget_across_paths():
         )
     assert len(budget.files_read) <= caps.max_files
     assert budget.files_read == plans[0].files_read | plans[1].files_read
+
+
+def test_same_name_resolution_prefers_owner_and_flags_unrelated():
+    from mo_api.services.mechanism.symbols import Definition, Reference, SymbolIndex
+    from mo_api.services.mechanism.trace import ambiguous_resolution, resolve_call
+
+    def d(q, path, a=1, b=30):
+        return Definition(name=q.rsplit("::", 1)[-1], qualname=q, kind="method", path=path,
+                          start_line=a, end_line=b, signature="", language="cpp")
+
+    caller = d("faiss::IndexIVF::reset", "faiss/IndexIVF.cpp")
+    own = d("faiss::IndexIVF::clear", "faiss/IndexIVF.cpp", 40, 60)
+    other = d("faiss::OperatingPoints::clear", "faiss/AutoTune.cpp", 1, 80)
+    idx = SymbolIndex(definitions=[caller, own, other], references=[], by_name={"clear": [own, other]})
+    src = source_for({"faiss/IndexIVF.cpp": "#include <faiss/IndexIVF.h>\n"})
+    ref = Reference(name="clear", path=caller.path, line=5, enclosing=caller.qualname, receiver=None)
+    ranked = resolve_call(ref, caller, idx, {"faiss/AutoTune.cpp": 9.0}, src)
+    assert ranked[0] is own and not ambiguous_resolution(ref, caller, ranked, src)
+
+    idx2 = SymbolIndex(definitions=[caller, other], references=[], by_name={"clear": [other]})
+    ref2 = Reference(name="clear", path=caller.path, line=5, enclosing=caller.qualname, receiver="invlists")
+    ranked2 = resolve_call(ref2, caller, idx2, {}, src)
+    assert ranked2[0] is other and ambiguous_resolution(ref2, caller, ranked2, src)

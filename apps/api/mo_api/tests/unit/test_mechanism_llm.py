@@ -119,3 +119,27 @@ def test_truncated_reply_salvages_complete_steps():
     assert result.analogy == "像书架"
     assert result.finish_reason == "length"
     assert result.usage.prompt == 0 and result.usage.completion == 0
+
+
+def test_low_value_call_only_steps_are_folded():
+    from mo_api.models.mechanism import CodeLocation, MechanismEdge, MechanismStep
+    from mo_api.services.mechanism.validate import prune_low_value_steps
+
+    def st(i, what, why="", status="confirmed"):
+        return MechanismStep(step_id=f"r:build:{i}", order=i, phase="build", title=f"t{i}", what=what, why=why,
+                             locations=[CodeLocation(path=f"a{i}.cpp", start_line=1, end_line=2, language="cpp")],
+                             status=status)
+
+    steps = [
+        st(1, "调用 `foo` 被调用。", status="template"),
+        st(2, "把每个新向量随机分配到若干层，并在每层连接最近邻。", "分层让查询从粗到细，减少比较次数。"),
+        st(3, "`bar` 在这一步被调用。"),
+        st(4, "从顶层入口贪心下降，到底层用 ef 宽度做精细搜索。", "ef 控制召回与速度的取舍。"),
+    ]
+    edges = [MechanismEdge(source=f"r:build:{i}", target=f"r:build:{i+1}") for i in range(1, 4)]
+    kept, new_edges = prune_low_value_steps(steps, edges)
+    assert [s.step_id for s in kept] == ["r:build:2", "r:build:4"]
+    assert [s.order for s in kept] == [1, 2]
+    assert any(loc.path == "a1.cpp" for loc in kept[0].locations)
+    assert any(loc.path == "a3.cpp" for loc in kept[0].locations)
+    assert [(e.source, e.target) for e in new_edges] == [("r:build:2", "r:build:4")]
