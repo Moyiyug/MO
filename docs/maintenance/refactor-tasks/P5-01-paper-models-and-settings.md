@@ -8,7 +8,8 @@
 ## 1. 目标
 1. 新建 `models/paper.py`，内容按设计 §5 原样实现（字段名、类型、长度上限一字不改）。
 2. 在 `config.py` 的 `Settings` 里，紧跟 `mechanism_export_mermaid` 之后，加入设计 §6 的全部 `paper_scout_*` 字段和 `semantic_scholar_api_key`。
-3. `ReportSnapshot`（`models/report_v3.py`，`mechanism_figures` 那一行之后）加 `papers: PaperScoutResult | None = None`。
+3. 在仓库根目录的 `.env.example`（没有就找 `apps/api/.env.example`，用 `rg --files -g '*.env.example'`）末尾加设计 §6.1 的四个变量，值留空，每个一行中文注释写明“可选，不填用匿名额度”。
+4. `ReportSnapshot`（`models/report_v3.py`，`mechanism_figures` 那一行之后）加 `papers: PaperScoutResult | None = None`。
 
 ## 2. 背景
 - 写法照 `models/mechanism.py`（P4-01）：`from __future__ import annotations`、pydantic v2、`Field(max_length=...)`、`Literal`。
@@ -21,6 +22,7 @@
 | `models/paper.py` | 新建 |
 | `config.py` | 加字段 |
 | `models/report_v3.py` | 加 `papers` 字段 |
+| `.env.example` | 加 §6.1 的可选变量（值留空） |
 | `tests/unit/test_paper_models.py` | 新建 |
 
 ## 4. 步骤（提交 1）
@@ -60,7 +62,7 @@ class PaperIds(BaseModel):
 - `test_normalize_doi`：`"https://doi.org/10.1109/TPAMI.2018.2889473."` → `10.1109/tpami.2018.2889473`。
 - `test_paper_ids_key_priority` 和 `test_paper_ids_all_empty_rejected`。
 - `test_card_field_lengths`：超长 `text` 抛 ValidationError。
-- `test_settings_defaults`：`Settings().paper_scout is False`，`paper_scout_max_calls == 9`。
+- `test_settings_defaults`：`Settings().paper_scout is False`，`paper_scout_max_calls == 9`，`semantic_scholar_api_key == ""` 且 `openalex_api_key == ""`（不填 key 是正常默认）。
 - `test_snapshot_papers_optional`：旧快照 JSON（没有 papers 字段）能正常 `model_validate`。
 
 ```bash

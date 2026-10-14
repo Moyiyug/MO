@@ -2,7 +2,8 @@
 
 > 日期：2026-10-14。性质：设计文档。**这份文档只写设计，还没有实现。**它不授权任何付费调用。
 > 来源：负责人与凯撒在 2026-10-12 的讨论（"要不要专门加一个搜索相关论文和解读相关论文的功能""搜索优先做国外直连，没问题再做镜像……一定要是强相关的，有解释性的，并且论文本身不是很差劲的"），以及 2026-10-14 负责人的要求（写成分步文档交给 grok build）。
-> 任务拆分：[refactor-tasks/P5-MASTER-PROMPT.md](refactor-tasks/P5-MASTER-PROMPT.md)，以及 P5-01～P5-17（P5-18 国内镜像源为后续步骤）。
+> 任务拆分：[refactor-tasks/P5-MASTER-PROMPT.md](refactor-tasks/P5-MASTER-PROMPT.md)，以及 P5-01～P5-17（P5-18 国内镜像源、P5-19 用户自己的论文库为后续步骤）。
+> 2026-10-14 负责人补充决定：MO 将开源。所有 API key 都是**用户自行填写的可选配置**，不填也能用免费/匿名额度；不做任何“申请 key”的功能。预留“用户自己的论文库”（§13，P5-19）。
 > 基线：**P5 建立在 P4（`feature/p4-mechanism`，PR #8）之上。**P4 合进 master 之前不要开工。文中提到的 `services/mechanism/*`、`models/mechanism.py`、迁移 `0004` 都来自 P4。行号会漂移，动手前用 `rg` 按函数名重新定位。
 > 路径约定：后端代码根目录 `apps/api/mo_api/`，下文省略这个前缀。
 
@@ -199,6 +200,20 @@ class PaperScoutResult(BaseModel):  # 每任务一份，挂到 ReportSnapshot.pa
 | `paper_scout_min_score` | 0.45 | 非受保护候选的入选门槛。 |
 | `paper_scout_contact_email` | `""` | OpenAlex polite pool / Crossref `mailto`；空着也能用，只是限速更严。 |
 | `semantic_scholar_api_key` | `""` | 可选，环境变量 `SEMANTIC_SCHOLAR_API_KEY`；**只从环境读，不打印、不入库。** |
+| `openalex_api_key` | `""` | 可选，环境变量 `OPENALEX_API_KEY`（OpenAlex 的付费/高额度用户才有）；有就加 `api_key` 参数，没有就匿名。 |
+
+### 6.1 可选环境变量（开源用户自行配置，2026-10-14 负责人决定）
+
+MO 是开源项目，**不内置、不申请、不分发任何 key**。下列变量全部可选，**不填也必须能跑**（用各来源的免费/匿名额度，被限速就按 §7.1 降级为"论文来源暂不可用"）。在 `.env.example` 和 README 的配置说明里列出（P5-01 负责写进 `.env.example`，值留空并加注释）：
+
+| 变量 | 作用 | 不填时 |
+|---|---|---|
+| `PAPER_SCOUT` | 总开关 | 关闭 |
+| `PAPER_SCOUT_CONTACT_EMAIL` | OpenAlex polite pool、Crossref `mailto`，限速更宽 | 匿名，限速更严 |
+| `SEMANTIC_SCHOLAR_API_KEY` | S2 的个人 key | 匿名额度，常被 429，只作补充来源 |
+| `OPENALEX_API_KEY` | OpenAlex 高额度 | 匿名 |
+
+规则：key 只从环境读；只放请求 header/参数；不进日志、数据库、快照、前端、错误信息；测试里用假值并断言不出现在日志里。
 
 ## 7. 关键算法
 
@@ -337,14 +352,14 @@ class PaperScoutResult(BaseModel):  # 每任务一份，挂到 ReportSnapshot.pa
 | 费用 | 每任务 ≤9 次 FAST 模型调用；缓存命中不调用；P5-17 前不发起任何付费调用。 |
 | 新依赖 pypdf | 纯 Python；导入失败时 PDF 路径直接退化为 `abstract_only`。 |
 
-## 11. 未决问题（需要负责人决定）
+## 11. 未决问题（2026-10-14 负责人已答复）
 
-1. 打分权重（0.40/0.20/0.20/0.10/0.10）和门槛 0.45、S1 门槛 0.35 是初始值，P5-17 验收后按人工核对结果再调。可以吗？
-2. 论文章放在机制章**之前**（先原理后代码），还是之后？文档按"之前"写。
-3. Semantic Scholar 要不要申请免费 API key（限速宽很多）？不申请也能跑，只是常被 429。
-4. 镜像源（P5-18）优先做哪个？候选：arXiv 国内镜像、OpenAlex 的自建快照、学术代理。需要负责人提供或确认可用地址。
-5. 用户自己上传/填写的论文（`paper_urls`）要不要也做成卡片？本期只预留 `SeedOrigin="user_paper"`，旧的 PaperQA 流程不动。
-6. P5 代码分支：和 P4 一样放在 `feature/p5-papers`，开草稿 PR，由负责人合并（任务文档按这个写）。
+1. ~~打分权重和门槛~~ → **按默认**（0.40/0.20/0.20/0.10/0.10，门槛 0.45，S1 门槛 0.35），P5-17 验收后按人工核对结果再调。
+2. ~~论文章位置~~ → **按默认**：放在机制章之前。
+3. ~~Semantic Scholar key~~ → **不申请，不做申请功能。**MO 开源，key 是用户自填的可选配置（§6.1），不填用匿名额度。
+4. 镜像源（P5-18）→ 仍为后续步骤，等负责人给出可用地址再做。
+5. ~~用户自己的论文~~ → **预留“用户自己的论文库”**（§13，P5-19，后续步骤）：用户用 arXiv 号 / DOI / PDF / bibtex 加论文，做成卡片，并优先参与选篇。本期只在模型里保留 `SeedOrigin="user_paper"` 和可靠度 1.0，不实现。旧的 PaperQA 流程不动。
+6. ~~代码分支~~ → **按默认**：`feature/p5-papers`，开草稿 PR，由负责人合并。
 
 ## 12. 测试规则（所有 P5 任务通用）
 
@@ -355,3 +370,16 @@ class PaperScoutResult(BaseModel):  # 每任务一份，挂到 ReportSnapshot.pa
 - 测试一律离线：HTTP 用 `respx` 模拟，模型用假网关（照 P4 测试的写法），嵌入用假函数。
 - 不发起真实网络或付费调用；P5-17 需负责人授权。
 - **少推送**：每次 push 都会触发一封 CI 失败邮件。本地攒几个提交，一个阶段结束再 push 一次（见 P5-MASTER-PROMPT §2）。
+
+## 13. 预留：用户自己的论文库（P5-19，后续步骤）
+
+目标：用户可以把自己的论文加入一个**本地论文库**（每个 MO 实例一份，不是全局论文库，符合 R1），这些论文会做成卡片，并在选篇时**优先**。
+
+- **加入方式**：arXiv 号、DOI、上传 PDF、粘贴 bibtex（可多条）。arXiv/DOI 通过来源层补元数据；PDF 存到 `runtime/papers/library/<sha256>.pdf`（`runtime/` 不入库、不提交），用 P5-09 的解析；bibtex 用 P5-06 的解析函数。
+- **数据模型**：新表 `paper_library_entries`（id、paper_key、added_via: `arxiv|doi|pdf|bibtex`、title、file_sha256|null、tags: list[str]、note、created_at；唯一 `paper_key`）。没有 arXiv/DOI 的 PDF 用 `PaperIds` 新增的 `local_id = "local:<sha256 前 16 位>"` 作 key（P5-19 再加这个字段）。
+- **API**：`GET/POST/DELETE /api/paper-library`，`POST /api/paper-library/upload`（multipart，限 PDF、≤30MB），错误用现有 problem+json 写法。
+- **来源接口**：`LocalLibrarySource(PaperSource)`，注册名 `"user_library"`，`probe()` 恒为 True，`search()` 在库内按标题/摘要/tags 做词法 + 本地嵌入检索，`fulltext()` 读本地 PDF。默认排在 `paper_scout_sources` 第一位。
+- **参与选篇**：库内论文作为 `origin="user_paper"` 的候选，`S5=1.0`；**通过相关性门槛（S1 ≥ 0.35）的才算受保护**——用户的论文优先，但与本次仓库无关的不会硬塞进报告（R7）。理由文案："你的论文库：…"。
+- **卡片**：同 P5-10/P5-11 流程，同样缓存；每张卡片仍计入每任务模型调用上限。
+- **前端**：设置页一个“我的论文库”列表 + 添加表单；论文章里库内论文显示“来自你的论文库”徽标。
+- 本期（P5-01～P5-17）不实现上述任何东西，只保证不挡路：`SeedOrigin` 已含 `user_paper`，`SOURCE_RELIABILITY` 已含 `user_paper: 1.0`，`source_status` 的 key 是字符串。
