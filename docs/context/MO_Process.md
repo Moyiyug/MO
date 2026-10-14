@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-09 论文全文切节（分支 feature/p5-papers）
+
+- 依赖加上 `pypdf==5.1.0`（requirements 与 constraints）。`services/papers/fulltext.py` 用标准库解析 arXiv HTML（按 h2/h3 切节，保留公式 alttext 和表格单元格，参考文献及之后丢掉），PDF 懒加载 pypdf，解析失败退回摘要。全文按论文键缓存为 JSON，命中缓存不再下载。`select_excerpts` 按摘要、引言、方法、实验、局限配额拼片段，实验段优先保留含数字的段落。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_fulltext.py`，10 passed。没有真实联网。安装 pypdf 时提示 gpt-researcher / unstructured-client 希望更高版本，本次仍按任务锁定 5.1.0。
+
 ## 2026-10-15 P5-08 论文质量关与选篇（分支 feature/p5-papers）
 
 - 新增 `services/papers/quality.py`：H1–H8 硬淘汰（受保护候选只查撤稿和缺标题/摘要）、S1–S5 打分，权重和门槛集中在文件顶部。重复的预印本并入正式版，保留 arXiv 号和更可靠的来源。`this_year` 由调用方传入。嵌入函数缺失或抛错时只用词法相关性。
