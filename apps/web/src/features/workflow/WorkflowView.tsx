@@ -17,6 +17,7 @@ import { routePaths } from '@/app/routePaths'
 import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events'
 import { useReportProgress } from '@/api/reportV3'
 import { usePlan, useTask } from '@/api/tasks'
+import { ingestFailureText } from '@/lib/ingestFailure'
 import { QueryState } from '@/components/common/QueryState'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { NodeStatusBadge } from '@/components/common/StatusBadge'
@@ -225,6 +226,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
             reportPath={reportPath}
             waitingStepTitle={waitingStep?.title}
             failedStepTitle={failedStep?.title}
+            failedReason={task?.blocking?.kind === 'failure' ? ingestFailureText(task.blocking.reason_code ?? task.blocking.reason) : null}
             onOpenWaiting={() => waitingStep && openDrawer(waitingStep)}
             onStart={() => void handleStart()}
             startPending={startExecution.isPending}

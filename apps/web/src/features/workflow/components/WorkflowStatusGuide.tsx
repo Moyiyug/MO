@@ -9,6 +9,8 @@ interface WorkflowStatusGuideProps {
   reportPath: string
   waitingStepTitle?: string
   failedStepTitle?: string
+  /** Plain-language failure cause (e.g. ingest code mapped by ingestFailureText). */
+  failedReason?: string | null
   onOpenWaiting: () => void
   onStart: () => void
   startPending: boolean
@@ -20,6 +22,7 @@ export function WorkflowStatusGuide({
   reportPath,
   waitingStepTitle,
   failedStepTitle,
+  failedReason,
   onOpenWaiting,
   onStart,
   startPending,
@@ -37,7 +40,9 @@ export function WorkflowStatusGuide({
     : waitingStepTitle
       ? `节点「${waitingStepTitle}」需要你的审批才能继续。`
       : taskStatus === 'FAILED'
-        ? failedStepTitle
+        ? failedReason
+          ? `${failedStepTitle ? `节点「${failedStepTitle}」执行失败：` : ''}${failedReason}`
+          : failedStepTitle
           ? `节点「${failedStepTitle}」执行失败，请查看详情或重规划。`
           : '任务执行失败，请查看节点详情或返回计划页重规划。'
         : undefined
