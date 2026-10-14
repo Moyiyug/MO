@@ -2276,7 +2276,17 @@
   .mo-mech-highlight h3, .mo-mech-misconception h3 { display: flex; align-items: center; gap: 0.35rem; margin: 0; font-size: 0.95rem; }
   .mo-mech-misconception { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.75rem; }
   .mo-mech-detail-shell { display: grid; grid-template-rows: 1fr; animation: mo-mech-detail-in 150ms ease; }
-  .mo-mech-detail-shell > div { overflow: hidden; }
+  .mo-mech-detail-shell > div { min-height: 0; }
+  .mo-mech-detail-shell { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--color-border); }
+  .mo-mech-detail-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+  .mo-mech-detail-bar .mo-mech-missing { margin: 0; }
+  .mo-mech-btn { padding: 0.25rem 0.8rem; border: 1px solid var(--color-border); border-radius: 4px; background: transparent; font-size: 13px; cursor: pointer; color: var(--color-foreground); }
+  .mo-mech-btn:hover { background: var(--color-muted, rgba(0,0,0,0.05)); }
+  .mo-mech-detail-head h3 { margin: 0; font-size: 0.95rem; }
+  .mo-mech-aligned { display: grid; gap: 0.25rem; margin-top: 0.5rem; }
+  .mo-mech-align > div, .mo-mech-pair > div { min-width: 0; }
+  .mo-mech-param p { margin: 0.35rem 0; line-height: 1.6; overflow-wrap: anywhere; }
+  .mo-mech-param code, .mo-mech-detail-shell code, .mo-mech-chapter code { font-family: ui-monospace, monospace; font-size: 0.85em; padding: 0 0.25em; background: var(--color-muted, rgba(0,0,0,0.05)); border-radius: 3px; overflow-wrap: anywhere; }
   @keyframes mo-mech-detail-in { from { grid-template-rows: 0fr; } to { grid-template-rows: 1fr; } }
   .mo-mech-detail-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; }
   .mo-mech-pair, .mo-mech-align { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.75rem; }
