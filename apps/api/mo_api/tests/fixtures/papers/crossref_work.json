@@ -1,0 +1,12 @@
+{
+  "status": "ok",
+  "message": {
+    "DOI": "10.1109/TPAMI.2018.2889473",
+    "title": ["Efficient and robust approximate nearest neighbor search"],
+    "container-title": ["IEEE Transactions on Pattern Analysis and Machine Intelligence"],
+    "type": "journal-article",
+    "published": {"date-parts": [[2018, 12, 1]]},
+    "is-referenced-by-count": 2500,
+    "author": [{"given": "Yu. A.", "family": "Malkov"}]
+  }
+}

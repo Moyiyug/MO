@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-04 OpenAlex / Semantic Scholar / Crossref 与记录合并（分支 feature/p5-papers）
+
+- 新增三个来源和 `merge_records` / `same_paper`。OpenAlex 还原倒排摘要、arXiv 查不到时再试 DataCite DOI、引用按 50 条分批。Semantic Scholar 的 key 只放 `x-api-key`，429 经注册表标成 rate_limited。Crossref 只按 DOI 取题名、venue、年份，并识别撤稿。全部用 respx 和手写 JSON，没有真实联网。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_source_openalex.py`、`test_paper_source_s2.py`、`test_paper_source_crossref.py`、`test_paper_merge.py`、`test_paper_models.py`，23 passed。
+
 ## 2026-10-15 P5-03 arXiv 来源（分支 feature/p5-papers）
 
 - 新增 `adapters/paper_sources/arxiv.py`：Atom 解析、按号批量查询、关键词搜索、探测，以及 HTML 优先、PDF 兜底的全文下载（只下载，不解析）。请求仍走 `SourceHttp`，测试用 respx 和手写 XML。
