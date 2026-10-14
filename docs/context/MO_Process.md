@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-15 P5-01 论文调研数据模型与开关（分支 feature/p5-papers）
+
+- 新增 `models/paper.py`（标识规范化、论文记录/候选/卡片/调研结果），`ReportSnapshot.papers` 可选，`Settings` 增加 `paper_scout_*` 与可选的 Semantic Scholar / OpenAlex key（默认关、key 为空，不进路径白名单）。`.env.example` 末尾列出四个可选变量，值留空。
+- 未接入流水线，未联网，未调用模型。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_models.py apps/api/mo_api/tests/unit/test_mechanism_models.py`，13 passed。
+
 ## 2026-10-12 混合“槽位”报告 P0–P3（分支 refactor/p1-write-first，未合并，默认流程不变）
 
 - 背景：负责人担心 write_first 让模型掌控太多（套话、复述、编造）。按 `docs/maintenance/2026-10-12-hybrid-slot-report-design.md` 实施：服务器决定每章讲哪些事实（槽位，每条事实只归一个章节），模型只负责把槽位写成通顺的话。
