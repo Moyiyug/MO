@@ -5,7 +5,9 @@ from pydantic import BaseModel, Field, model_validator
 
 SCHEMA_VERSION = "mechanism-v1"
 Language = Literal["python", "cpp", "c", "other"]
-Phase = Literal["build", "query", "train", "predict", "persist", "other"]
+Phase = Literal[
+    "build", "query", "train", "predict", "forward", "load", "generate", "persist", "other"
+]
 StepStatus = Literal["confirmed", "unconfirmed", "template"]
 BindingKind = Literal["pybind11", "swig", "ctypes", "cpython", "cython", "pure_python", "unknown"]
 UncoveredReason = Literal["cap_files", "cap_functions", "side_branch", "parse_failed", "binding_unresolved"]
@@ -129,6 +131,8 @@ class RepoMechanism(BaseModel):
     coverage: Coverage = Field(default_factory=Coverage)
     status: Literal["ok", "partial", "skipped", "failed"] = "ok"
     skip_reason: str | None = None
+    # Shown on the repo card: the repo was over the ingest budget and only core code was read.
+    size_note: str | None = Field(default=None, max_length=120)
 
     def step(self, step_id: str) -> MechanismStep | None:
         return next((s for p in self.paths for s in p.steps if s.step_id == step_id), None)

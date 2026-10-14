@@ -239,6 +239,95 @@ def _sanitize_error(message: str, token: str | None = None) -> str:
     return text[:500]
 
 
+# Large repos (llama.cpp: ~89 MB, 40 MB of it docs/ops/*.csv) exceed the byte budget.
+# Instead of failing the whole repo, drop low-value material first so the core source
+# paths stay indexed. Over budget, all tier-3 files (docs/vendor/data) are dropped. Tier 0 is kept last; returns None only when tier 0 alone overflows.
+_LOW_VALUE_DIRS = frozenset({
+    "docs", "doc", "documentation", "vendor", "third_party", "thirdparty", "3rdparty",
+    "external", "extern", "deps", "datasets", "data", "assets", "media", "models",
+    "site", "website", "dist", "build", ".github",
+})
+_AUX_DIRS = frozenset({
+    "tests", "test", "testing", "benches", "bench", "benchmark", "benchmarks",
+    "examples", "example", "demo", "demos", "samples", "scripts", "tools", "ci",
+})
+_DATA_EXT = (
+    ".csv", ".tsv", ".json", ".jsonl", ".txt", ".svg", ".ipynb", ".lock", ".gguf",
+    ".bin", ".dat", ".log", ".html", ".xml", ".yaml", ".yml", ".pdf",
+)
+_KEEP_ROOT = ("readme", "license", "setup.py", "pyproject.toml", "cmakelists.txt")
+_SINGLE_FILE_SOFT_CAP = 1_000_000
+# First line of RepoDigest.summary when the budget fit dropped files; read by the explainer.
+TRIM_MARKER = "MO_TRIMMED:"
+
+
+def _content_tier(path: str, size: int) -> int:
+    lower = path.replace("\\", "/").lower()
+    parts = lower.split("/")
+    name = parts[-1]
+    if len(parts) == 1 and name.startswith(_KEEP_ROOT):
+        return 0
+    if (len(parts) > 1 and parts[0] in _LOW_VALUE_DIRS) or name.endswith(_DATA_EXT):
+        return 3
+    if size > _SINGLE_FILE_SOFT_CAP:
+        return 3
+    if len(parts) > 1 and parts[0].startswith("."):
+        return 3
+    if (
+        (len(parts) > 1 and parts[0] in _AUX_DIRS)
+        or any(p in _AUX_DIRS or p in _LOW_VALUE_DIRS for p in parts[1:-1])
+        or name.startswith("test_")
+    ):
+        return 2
+    if name.endswith((".md", ".rst", ".cfg", ".toml", ".ini", ".cmake")):
+        return 1
+    return 0
+
+
+def fit_content_to_budget(
+    content: dict[str, str], max_bytes: int
+) -> tuple[dict[str, str], int] | None:
+    sizes = {k: len(v.encode("utf-8", errors="ignore")) for k, v in content.items()}
+    total = sum(sizes.values())
+    if total <= max_bytes:
+        return dict(content), 0
+    # Drop highest tier first; inside a tier, largest files first.
+    order = sorted(content, key=lambda k: (-_content_tier(k, sizes[k]), -sizes[k], k))
+    dropped: set[str] = set()
+    for path in order:
+        # Once over budget, all tier-3 material goes, not just enough to squeeze under.
+        if total <= max_bytes and _content_tier(path, sizes[path]) < 3:
+            break
+        if _content_tier(path, sizes[path]) == 0:
+            break
+        dropped.add(path)
+        total -= sizes[path]
+    if total > max_bytes:
+        # Last resort: core files of minority top-level dirs (vLLM: rust/, csrc/)
+        # go before the main package; the largest top-level dir is never cut.
+        by_top: dict[str, int] = {}
+        for k in content:
+            if k not in dropped:
+                top = k.split("/")[0] if "/" in k else ""
+                by_top[top] = by_top.get(top, 0) + sizes[k]
+        main_top = max(by_top, key=lambda t: by_top[t])
+        for top in sorted(by_top, key=lambda t: by_top[t]):
+            if total <= max_bytes:
+                break
+            if top in ("", main_top):
+                continue
+            for k in content:
+                if k not in dropped and k.startswith(top + "/"):
+                    dropped.add(k)
+                    total -= sizes[k]
+    if total > max_bytes:
+        return None
+    kept = {k: v for k, v in content.items() if k not in dropped}
+    if not any(_content_tier(k, sizes[k]) <= 1 for k in kept):
+        return None
+    return kept, len(dropped)
+
+
 def _deadline_open(deadline: float | None) -> bool:
     if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
         return False
@@ -697,7 +786,16 @@ class GitingestAdapter(RepoIngestAdapter):
             len(v.encode("utf-8", errors="ignore")) for v in content.values()
         )
         if total_size > self._max_bytes:
-            _raise_coded("INGEST_CONTENT_LIMIT", 1)
+            fitted = fit_content_to_budget(content, self._max_bytes)
+            if fitted is None:
+                _raise_coded("INGEST_CONTENT_LIMIT", 1)
+            content, dropped = fitted
+            summary = f"{TRIM_MARKER} kept={len(content)} dropped={dropped}\n" + (summary or "")
+            logger.warning(
+                "repo ingest over budget: kept %d files, dropped %d low-priority files",
+                len(content),
+                dropped,
+            )
 
         return RepoDigest(
             summary=summary or "",

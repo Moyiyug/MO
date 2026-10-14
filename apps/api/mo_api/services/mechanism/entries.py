@@ -14,14 +14,33 @@ PHASE_VERBS: dict[Phase, tuple[str, ...]] = {
     "build": ("add_items", "add", "add_with_ids", "build", "index", "insert", "addPoint"),
     "query": ("knn_query", "search", "query", "range_search", "searchKnn", "get_nns_by_vector", "get_nns_by_item"),
     "train": ("train", "fit", "update", "TrainOneIter"),
-    "predict": ("predict", "inference", "transform", "Predict"),
+    "predict": ("predict", "inference", "transform", "Predict", "detect"),
+    "forward": (
+        "selective_scan_fn", "mamba_chunk_scan_combined", "mamba_inner_fn",
+        "flash_attn_func", "flash_attn_varlen_func", "forward",
+    ),
+    "load": ("llama_model_load_from_file", "llama_model_load", "load_model", "from_pretrained"),
+    "generate": ("generate", "llama_decode", "decode", "step", "completion"),
 }
+# Top-level scripts that are the real entry for a phase (yolov5 train.py / detect.py).
+PHASE_SCRIPTS: dict[Phase, tuple[str, ...]] = {
+    "train": ("train",),
+    "predict": ("predict", "detect", "infer", "inference", "val"),
+    "generate": ("generate", "main", "cli"),
+}
+from .entries_util import is_backward  # noqa: E402
 TOPIC_PHASES = (
+    (("llm", "大模型", "serving", "llama", "vllm", "生成", "decode", "推理引擎"), ("load", "generate")),
+    (("前向", "forward", "attention", "注意力", "mamba", "ssm", "算子", "kernel"), ("forward",)),
+    (("yolo", "检测", "detection"), ("train", "predict")),
     (("检索", "索引", "近邻", "ann", "向量", "embedding", "hnsw", "faiss", "annoy"), ("build", "query")),
     (("训练", "boost", "gbdt", "模型", "分类", "回归", "xgboost", "lightgbm"), ("train", "predict")),
 )
 _CPY_METHOD_RE = re.compile(r'\{\s*"(\w+)"\s*,\s*(?:\(\s*PyCFunction\s*\)\s*)?\w+\s*,\s*METH_')
-PHASE_TITLES = {"build": "建索引", "query": "查询", "train": "训练", "predict": "预测"}
+PHASE_TITLES = {
+    "build": "建索引", "query": "查询", "train": "训练", "predict": "预测",
+    "forward": "前向计算", "load": "加载模型", "generate": "生成推理",
+}
 
 _FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 _CALL_RE = re.compile(r"\.(\w+)\(")
@@ -71,7 +90,7 @@ def choose_phases(topic: str, readme: str, max_paths: int) -> list[Phase]:
             break
     if found:
         return found[:max_paths]
-    return ["build", "query"][:max_paths]
+    return ["other"][:max_paths]
 
 
 def _init_names(text: str) -> set[str]:
@@ -111,6 +130,8 @@ _SIDE_PACKAGES = {
     "dask", "spark", "pyspark", "distributed", "plotting", "plot", "callback", "compat",
     "testing", "_typing", "typing", "utils", "demo", "docker", "examples", "example",
     "contrib", "benchmarks", "benchmark", "tests", "test", "docs", "doc", "federated", "collective",
+    "spec_decode", "lora", "eagle", "medusa", "draft", "proposer",
+    "export", "tf", "tflite", "onnx", "coreml", "hubconf", "openvino", "triton_server",
 }
 _LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
 
@@ -136,6 +157,19 @@ def _native_reach(item: Definition, src: RepoSource | None, index: SymbolIndex) 
     return 2
 
 
+_PLATFORM = re.compile(r"(?:^|[_.])(?:cpu|tpu|xpu|hpu|rocm|neuron|mps|ipex)(?:[_.]|$)")
+_DOC_START = ("#", chr(34) * 3, chr(39) * 3, "@")
+
+
+def _abstract_body(body: str) -> bool:
+    """Interface stubs: a body of only `...`, `pass` or `raise NotImplementedError`."""
+    lines = [row.strip() for row in body.splitlines()[1:] if row.strip() and not row.strip().startswith(_DOC_START)]
+    if not lines:
+        return False
+    last = lines[-1]
+    return last in ("...", "pass") or last.startswith("raise NotImplementedError")
+
+
 def _best_definition(
     name: str, index: SymbolIndex, repo_map: RepoMap, src: RepoSource | None = None
 ) -> Definition | None:
@@ -149,7 +183,14 @@ def _best_definition(
         side = 1 if any(part in _SIDE_PACKAGES for part in parts[:-1] + [parts[-1]]) else 0
         reach = _native_reach(item, src, index) if python_first == 0 else 2
         private = 1 if any(piece.startswith("_") and not piece.startswith("__") for piece in item.qualname.split(".")[-2:]) else 0
-        return (python_first, side, private, reach, len(parts), -repo_map.ranks.get(item.path, 0.0), item.path)
+        backward = 1 if is_backward(item.qualname) or is_backward(parts[-1]) else 0
+        # EngineClient.generate is an interface; CPUModelRunner is a platform variant.
+        abstract = 1 if _abstract_body(_body_text(src, item)) else 0
+        platform = 1 if any(_PLATFORM.search(part) for part in parts) or _PLATFORM.search(item.qualname.lower()) else 0
+        owner = item.qualname.split(".")[-2] if "." in item.qualname else ""
+        # BaseModelLoader.load_model is the default path; Tensorizer/GGUF loaders are variants.
+        base = 0 if owner.startswith(("Base", "Default")) or parts[-1].startswith(("base", "default")) else 1
+        return (backward, abstract, python_first, platform, side, private, base, reach, len(parts), -repo_map.ranks.get(item.path, 0.0), item.path)
 
     return sorted(found, key=sort_key)[0]
 
@@ -253,6 +294,25 @@ def _core_path(path: str) -> bool:
     return not any(part in lowered for part in ("/test", "/tests/", "/bench", "/demo", "/example", "/tutorial", "/contrib/", "/gpu", "/docs/", "/doc/", "/docker", "readme"))
 
 
+def _side_file(path: str) -> bool:
+    parts = [part.lower().removesuffix(".py") for part in path.replace("\\", "/").split("/")]
+    return any(part in _SIDE_PACKAGES for part in parts)
+
+
+def _script_entry(phase: Phase, index: SymbolIndex) -> Definition | None:
+    """A top-level ``train.py`` / ``detect.py`` script: its same-named function, else run/main."""
+    for stem in PHASE_SCRIPTS.get(phase, ()):
+        defs = [
+            item for item in index.definitions
+            if item.path.replace("\\", "/") in (f"{stem}.py",) and item.kind == "function"
+        ]
+        for wanted in (stem, "run", "main"):
+            for item in defs:
+                if item.name == wanted:
+                    return item
+    return None
+
+
 def pick_entry(
     phase: Phase,
     src: RepoSource,
@@ -283,6 +343,13 @@ def pick_entry(
         found = _best_definition(verb, index, repo_map, src) or _readme_definition(verb, src)
         if found is not None:
             return EntryPoint(phase=phase, definition=found, reason="readme_example")
+    script = _script_entry(phase, index)
+    if script is not None:
+        return EntryPoint(phase=phase, definition=script, reason="fallback_rank")
+    for verb in PHASE_VERBS.get(phase, ()):
+        found = _best_definition(verb, index, repo_map, src)
+        if found is not None and not is_backward(found.qualname) and found.end_line - found.start_line >= 2:
+            return EntryPoint(phase=phase, definition=found, reason="fallback_rank")
     # SWIG-style repos (FAISS) export the C++ classes wholesale, so nothing above names
     # the verb. Fall back to the base-class method (Index::add); the bridge then lists
     # the overrides as candidates because the real class is chosen at run time.
@@ -306,7 +373,12 @@ def pick_entry(
             return (on_topic, family, -repo_map.ranks.get(item.path, 0.0), len(owner), item.path)
 
         return EntryPoint(phase=phase, definition=min(native, key=score), reason="base_class")
-    vector_hits = [item for item in (vector_hits or []) if _core_path(item.path)]
+    vector_hits = [
+        item
+        for item in (vector_hits or [])
+        if _core_path(item.path) and not is_backward(item.qualname)
+        and not _side_file(item.path)
+    ]
     if vector_hits:
         best = max(
             vector_hits,
