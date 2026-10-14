@@ -202,7 +202,7 @@ export interface GapSummary {
   gaps?: GapItem[]
 }
 
-export type MechanismPhase = 'build' | 'query' | 'train' | 'predict' | 'persist' | 'other'
+export type MechanismPhase = 'build' | 'query' | 'train' | 'predict' | 'forward' | 'load' | 'generate' | 'persist' | 'other'
 export type MechanismStepStatus = 'confirmed' | 'unconfirmed' | 'template'
 export type MechanismLanguage = 'python' | 'cpp' | 'c' | 'other'
 export type MechanismBindingKind = 'pybind11' | 'swig' | 'ctypes' | 'cpython' | 'cython' | 'pure_python' | 'unknown'
@@ -309,6 +309,7 @@ export interface RepoMechanism {
   coverage: Coverage
   status: MechanismRepoStatus
   skip_reason: string | null
+  size_note?: string | null
 }
 
 export interface PhaseAlignment {

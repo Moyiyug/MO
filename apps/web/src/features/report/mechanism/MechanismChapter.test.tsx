@@ -110,6 +110,20 @@ describe('MechanismChapter', () => {
     expect(screen.getByText('此版本报告没有流程图')).toBeInTheDocument()
   })
 
+  it('shows a size note when the repo was trimmed to core code', () => {
+    const m = mechanism()
+    m.repos[0] = { ...m.repos[0], size_note: '仓库过大，仅分析核心代码（已略过 3 个文档、测试或第三方文件）' }
+    render(<MechanismChapter mechanism={m} />)
+    expect(screen.getByRole('note')).toHaveTextContent('仓库过大，仅分析核心代码')
+  })
+
+  it('says when a repo was not imported instead of dropping it silently', () => {
+    const m = mechanism()
+    m.repos[1] = { ...m.repos[1], status: 'skipped', skip_reason: 'snapshot_missing', paths: [] }
+    render(<MechanismChapter mechanism={m} />)
+    expect(screen.getByRole('note')).toHaveTextContent('这个仓库没有成功导入')
+  })
+
   it('shows the phase figure and leaves an empty detail region under it', () => {
     const { container } = render(<MechanismChapter mechanism={mechanism()} figures={[hnswLikeFigure]} />)
 
