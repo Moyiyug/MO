@@ -91,3 +91,28 @@ def test_minority_top_dir_dropped_but_main_package_kept() -> None:
 
 def test_main_package_alone_over_budget_returns_none() -> None:
     assert fit_content_to_budget({"vllm/a.py": "a" * 60, "rust/x.rs": "r"}, 50) is None
+
+
+def test_envelope_fit_leaves_room_for_json_escaping():
+    from mo_api.adapters.repo_ingest.gitingest_adapter import (
+        ENVELOPE_SLACK_BYTES,
+        _serialized_size,
+        fit_digest_to_envelope,
+    )
+    import mo_api.adapters.repo_ingest.gitingest_adapter as ga
+
+    # Code full of quotes/newlines: raw text fits max_bytes, escaped JSON does not.
+    line = 'print("x")\n' * 400
+    content = {f"pkg/m{i}.py": line for i in range(40)}
+    content.update({f"tools/t{i}.py": line for i in range(40)})
+    raw = sum(len(v) for v in content.values())
+    old = ga.ENVELOPE_SLACK_BYTES
+    ga.ENVELOPE_SLACK_BYTES = 0
+    try:
+        kept, dropped = fit_digest_to_envelope(content, raw)
+        assert dropped > 0
+        assert _serialized_size(kept, "", "") <= raw
+        assert any(k.startswith("pkg/") for k in kept)
+    finally:
+        ga.ENVELOPE_SLACK_BYTES = old
+    assert ENVELOPE_SLACK_BYTES == 2_097_152
