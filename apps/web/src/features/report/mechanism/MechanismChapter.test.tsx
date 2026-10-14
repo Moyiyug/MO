@@ -169,8 +169,13 @@ describe('MechanismChapter', () => {
     expect(container.querySelector('#report-section-mechanism')).toBeNull()
   })
 
+  it('hides 它内部怎么运作 in the nav when the report has no mechanism chapter', () => {
+    render(<MemoryRouter><ReportSectionNav taskId="task-1" sections={snapshot(null).sections} version={1} article /></MemoryRouter>)
+    expect(screen.queryAllByText(/它内部怎么运作/)).toHaveLength(0)
+  })
+
   it('lists 它内部怎么运作 in the section nav after the third item', () => {
-    const { container } = render(<MemoryRouter><ReportSectionNav taskId="task-1" sections={snapshot(null).sections} version={1} article /></MemoryRouter>)
+    const { container } = render(<MemoryRouter><ReportSectionNav taskId="task-1" sections={snapshot(null).sections} version={1} article hasMechanism /></MemoryRouter>)
 
     const desktop = container.querySelector('.mo-report-section-desktop')
     expect(desktop).toBeTruthy()

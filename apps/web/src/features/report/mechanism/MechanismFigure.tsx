@@ -1,6 +1,6 @@
 import type { FigureCell, FigureLayout, FigureRow, MechanismFigure as MechanismFigureModel } from '@/types'
 
-import { STATUS_LABEL } from './mechanismModel'
+import { STATUS_LABEL, stepNumbers } from './mechanismModel'
 import {
   ACCENT,
   BOX_PAD_X,
@@ -37,6 +37,7 @@ export function MechanismFigure({ figure, selectedStepId, onSelect }: {
   const titleId = `${layout.figure_id}-title`
   const descId = `${layout.figure_id}-desc`
   const choose = (stepId: string) => onSelect(selectedStepId === stepId ? null : stepId)
+  const numbers = stepNumbers(layout)
 
   return <figure className="mo-fig" data-cols={layout.columns.length}>
     <svg viewBox={`0 0 ${layout.width} ${layout.height}`} width="100%" style={{ maxWidth: layout.width }} role="group" aria-labelledby={`${titleId} ${descId}`} fontFamily={FONT} fontSize={FONT_PX}>
@@ -54,7 +55,7 @@ export function MechanismFigure({ figure, selectedStepId, onSelect }: {
         })}
       </g>
       <g className="mo-fig-rows">
-        {layout.rows.map((row) => <Row key={row.index} layout={layout} row={row} selectedStepId={selectedStepId} figureId={layout.figure_id} onChoose={choose} />)}
+        {layout.rows.map((row) => <Row key={row.index} layout={layout} row={row} numbers={numbers} selectedStepId={selectedStepId} figureId={layout.figure_id} onChoose={choose} />)}
       </g>
       <g className="mo-fig-edges" pointerEvents="none">
         {layout.edges.map((edge) => {
@@ -75,9 +76,10 @@ export function MechanismFigure({ figure, selectedStepId, onSelect }: {
   </figure>
 }
 
-function Row({ layout, row, selectedStepId, figureId, onChoose }: {
+function Row({ layout, row, numbers, selectedStepId, figureId, onChoose }: {
   layout: FigureLayout
   row: FigureRow
+  numbers: Map<string, number>
   selectedStepId: string | null
   figureId: string
   onChoose: (stepId: string) => void
@@ -90,14 +92,14 @@ function Row({ layout, row, selectedStepId, figureId, onChoose }: {
     </>}
     <text className="mo-fig-rowno" fill={MUTED} fontSize={FONT_PX} x={PAD + 2} y={textBaseline(row.y, row.h)}>{row.index + 1}</text>
     {row.cells.map((cell, index) => cell
-      ? <Step key={cell.step_id} cell={cell} row={row} selected={cell.step_id === selectedStepId} paired={cell.step_id === pairedId} figureId={figureId} onChoose={onChoose} />
+      ? <Step key={cell.step_id} cell={cell} number={numbers.get(cell.step_id) ?? row.index + 1} selected={cell.step_id === selectedStepId} paired={cell.step_id === pairedId} figureId={figureId} onChoose={onChoose} />
       : <EmptyCell key={`empty-${row.index}-${index}`} layout={layout} row={row} index={index} />)}
   </g>
 }
 
-function Step({ cell, row, selected, paired, figureId, onChoose }: {
+function Step({ cell, number, selected, paired, figureId, onChoose }: {
   cell: FigureCell
-  row: FigureRow
+  number: number
   selected: boolean
   paired: boolean
   figureId: string
@@ -120,7 +122,7 @@ function Step({ cell, row, selected, paired, figureId, onChoose }: {
     tabIndex={0}
     aria-expanded={selected}
     aria-controls={`mech-detail-${figureId}`}
-    aria-label={`第 ${row.index + 1} 步：${title}（${STATUS_LABEL[cell.status]}）`}
+    aria-label={`第 ${number} 步：${title}（${STATUS_LABEL[cell.status]}）`}
     style={{ cursor: 'pointer' }}
     onClick={() => onChoose(cell.step_id)}
     onKeyDown={(event) => {
@@ -134,7 +136,7 @@ function Step({ cell, row, selected, paired, figureId, onChoose }: {
     {paired && !selected && <rect fill="none" height={cell.h + 4} rx={5} stroke={ACCENT} strokeWidth={1} width={cell.w + 4} x={cell.x - 2} y={cell.y - 2} />}
     {showNumber && <>
       <circle cx={cx} cy={cy} fill={ACCENT} r={DOT_R} />
-      <text fill={PAPER} fontSize={11} textAnchor="middle" x={cx} y={cy + 4}>{row.index + 1}</text>
+      <text fill={PAPER} fontSize={11} textAnchor="middle" x={cx} y={cy + 4}>{number}</text>
     </>}
     <text fill={textFill} fontSize={FONT_PX} x={textX} y={textY}>
       {cell.lines.map((line, index) => <tspan key={line} dy={index === 0 ? 0 : LINE_H} x={textX}>{line}</tspan>)}

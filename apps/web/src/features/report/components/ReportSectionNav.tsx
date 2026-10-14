@@ -4,12 +4,14 @@ import { routePaths } from '@/app/routePaths'
 import { cn } from '@/lib/utils'
 import { CANONICAL_REPORT_SECTION_KEYS, type CanonicalReportSectionKey, type ReportSectionV3 } from '@/types'
 
-export function ReportSectionNav({ taskId, sections, version, selectedKey, article }: {
+export function ReportSectionNav({ taskId, sections, version, selectedKey, article, hasMechanism = false }: {
   taskId: string
   sections: ReportSectionV3[]
   version: number
   selectedKey?: CanonicalReportSectionKey
   article?: boolean
+  /** Only list the mechanism chapter when the report actually has one. */
+  hasMechanism?: boolean
 }) {
   const orderedSections = [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
   const items: Array<{ key: string; title: string; number: string; href: string; current: boolean; hash: boolean }> = orderedSections.map((section, index) => ({
@@ -20,7 +22,7 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
     current: selectedKey === section.key,
     hash: false,
   }))
-  items.splice(Math.min(3, items.length), 0, {
+  if (hasMechanism) items.splice(Math.min(3, items.length), 0, {
     key: 'mechanism',
     title: '它内部怎么运作',
     number: '专题',

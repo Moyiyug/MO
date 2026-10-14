@@ -9,6 +9,7 @@ import { StepDetailPanel } from './StepDetailPanel'
 import { UncoveredList } from './UncoveredList'
 import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
 import { inlineCode } from './inlineCode'
+import { repoSkipText } from '@/lib/ingestFailure'
 
 export function MechanismChapter({ mechanism, figures, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
   mechanism?: MechanismExplainer | null
@@ -54,7 +55,7 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
           <div className="mo-mech-repo-head"><h3>{repo.repo_name}</h3>
           <span className="mo-mech-badge">{repo.binding_kind}</span></div>
           {repo.size_note && <p className="mo-mech-size-note" role="note">{repo.size_note}</p>}
-          {(repo.status === 'skipped' || repo.status === 'failed') && <p className="mo-mech-size-note" role="note">{repo.skip_reason === 'snapshot_missing' ? '这个仓库没有成功导入，本章未分析它。' : '这个仓库的流程分析失败，本章未包含它。'}</p>}
+          {(repo.status === 'skipped' || repo.status === 'failed') && <p className="mo-mech-size-note" role="note">{repoSkipText(repo.skip_reason)}</p>}
           {repo.one_line && <p>{inlineCode(repo.one_line)}</p>}
           {path && <p className="mo-mech-path">{path.title}</p>}
         </div>
