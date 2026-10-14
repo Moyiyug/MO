@@ -94,3 +94,18 @@ describe('mechanismModel', () => {
     expect(stepAnchor('query:search base')).toBe('mech-step-query-search-base')
   })
 })
+
+import { stepNumbers as numbersPerColumn } from './mechanismModel'
+describe('stepNumbers', () => {
+  it('numbers each repo column consecutively across empty rows', () => {
+    const layout = { rows: [
+      { cells: [{ step_id: 'a1' }, { step_id: 'b1' }] },
+      { cells: [{ step_id: 'a2' }, null] },
+      { cells: [{ step_id: 'a3' }, { step_id: 'b2' }] },
+      { cells: [null, { step_id: 'b3' }] },
+    ] }
+    const n = numbersPerColumn(layout)
+    expect([n.get('a1'), n.get('a2'), n.get('a3')]).toEqual([1, 2, 3])
+    expect([n.get('b1'), n.get('b2'), n.get('b3')]).toEqual([1, 2, 3])
+  })
+})

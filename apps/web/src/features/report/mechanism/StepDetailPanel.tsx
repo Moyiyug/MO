@@ -4,6 +4,7 @@ import type { CanonicalReportSectionKey, FigureRow, MechanismExplainer, Mechanis
 
 import { AlignedSteps } from './AlignedSteps'
 import { StepCard } from './StepCard'
+import { stepNumbers } from './mechanismModel'
 
 const PLACEHOLDER = '该仓库在这一步没有对应的实现，或没有追踪到'
 
@@ -41,7 +42,7 @@ export function StepDetailPanel({ m, figure, selectedStepId, onClose, evidenceBy
           <p className="mo-mech-missing">点击图中任一步，查看讲解和代码位置</p>
           <button type="button" className="mo-mech-btn" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>{showAll ? '收起全部步骤' : '展开全部步骤'}</button>
         </div>
-        {showAll && <AlignedSteps m={m} phase={figure.phase} rowNumberOf={(stepId) => { const found = rowFor(figure, stepId); return found ? found.index + 1 : undefined }} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />}
+        {showAll && <AlignedSteps m={m} phase={figure.phase} rowNumberOf={(stepId) => stepNumbers(figure.layout).get(stepId)} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />}
       </>}
       {selectedStepId && row && <SelectedRow
         m={m}
@@ -83,7 +84,7 @@ function SelectedRow({ m, figure, row, titleRef, onClose, evidenceById, taskId, 
         if (!step) return <div key={`gap-${row.index}-${index}`} className="mo-mech-placeholder">{PLACEHOLDER}</div>
         return <div key={step.step_id}>
           <span className="mo-mech-repo-tag">{figure.layout.columns[index]}</span>
-          <StepCard step={step} number={row.index + 1} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
+          <StepCard step={step} number={stepNumbers(figure.layout).get(step.step_id) ?? row.index + 1} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
         </div>
       })}
     </div>

@@ -57,3 +57,17 @@ export function stepAnchor(stepId: string): string {
 export function figureFor(snapshot: ReportSnapshot, phase: MechanismPhase): MechanismFigure | undefined {
   return snapshot.mechanism_figures?.find((figure) => figure.phase === phase)
 }
+
+/** Badge number per step, counted per repo column (1, 2, 3 even where the other repo has extra rows). */
+export function stepNumbers(layout: { rows: { cells: ({ step_id: string } | null)[] }[] }): Map<string, number> {
+  const numbers = new Map<string, number>()
+  const counts: number[] = []
+  for (const row of layout.rows) {
+    row.cells.forEach((cell, index) => {
+      if (!cell || cell.step_id === 'overflow') return
+      counts[index] = (counts[index] ?? 0) + 1
+      numbers.set(cell.step_id, counts[index])
+    })
+  }
+  return numbers
+}
