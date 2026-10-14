@@ -3591,6 +3591,13 @@ class ReaderReadyReportPipeline:
         swapped = 0
         stance_kept = 0
         placed: set[str] = set()
+        # kept "insufficient" sentences still count as ledger gaps: never keep so many that the
+        # gap gate blocks the whole report -- past the cap they fall back to their templates
+        keep_cap = int(gap_ratio_for(
+            self.context.task.template or "research_landscape",
+            overrides=settings.report_gap_ratio_by_template,
+            default=settings.report_gap_ratio_default,
+        ) * len(claims) * 0.5)
         for claim in claims:
             trace = model_written.get((claim.section_key, _norm_text(claim.text)))
             if trace is None or verdicts.get(claim.claim_key) == "supported":
@@ -3603,7 +3610,8 @@ class ReaderReadyReportPipeline:
                     swapped += 1
                     trace.source, trace.reason = "replaced", f"support_stance:{verdicts.get(claim.claim_key)}"
                 continue
-            if verdicts.get(claim.claim_key) == "insufficient" and _close_to_slots(plan, claim.section_key, trace):
+            if (verdicts.get(claim.claim_key) == "insufficient" and stance_kept < keep_cap
+                    and _close_to_slots(plan, claim.section_key, trace)):
                 # validator already proved numbers/entities/hedge match the slot, and the
                 # sentence adds little beyond it: "not enough evidence" is the judge's gap, keep it
                 stance_kept += 1
