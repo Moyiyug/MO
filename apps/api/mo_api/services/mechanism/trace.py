@@ -20,7 +20,9 @@ import re as _re
 _NOISE_NAME = _re.compile(
     r"^(ok|okstatus|status|message|what|code|set_error\w*|\w*_error|\w*Error\w*|check\w*|__\w+"
     r"|mmap|munmap|ftruncate|madvise|open|close|fsync|lseek|remap_memory\w*"
-    r"|min|max|abs|swap|getmillisecs|omp_\w*|simd\w*|get_\w*_enabled|Log::\w*|Log|Fatal|Warning|Info|Debug)$",
+    r"|min|max|abs|swap|getmillisecs|omp_\w*|simd\w*|get_\w*_enabled|Log::\w*|Log|Fatal|Warning|Info|Debug"
+    # iterator / result-collector / interrupt / timer plumbing (FAISS ResultHandler, InterruptCallback)
+    r"|begin|end|neutral|get|reset|call|\w*to_string|atomic_\w*|combine_atomic|get_period_hint|is_interrupted|check_period\w*|\w*timer\w*)$",
     _re.I,
 )
 
