@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-02 论文来源层（分支 feature/p5-papers）
+
+- 新增 `adapters/paper_sources/`：统一 `PaperSource` 接口、带请求预算 / arXiv 3 秒节流 / 一次 Retry-After 重试的 `SourceHttp`，以及按配置构造、并发探测、失败降级的 `SourceRegistry`。日志只记来源、状态和 URL 路径。本任务没有具体来源，也没有真实联网。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_source_layer.py`，11 passed（含 §6 的 8 个用例）。
+
 ## 2026-10-15 P5-01 论文调研数据模型与开关（分支 feature/p5-papers）
 
 - 新增 `models/paper.py`（标识规范化、论文记录/候选/卡片/调研结果），`ReportSnapshot.papers` 可选，`Settings` 增加 `paper_scout_*` 与可选的 Semantic Scholar / OpenAlex key（默认关、key 为空，不进路径白名单）。`.env.example` 末尾列出四个可选变量，值留空。

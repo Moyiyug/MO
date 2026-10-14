@@ -1,5 +1,6 @@
-"""P5-02 paper source HTTP client. Offline mocks only."""
+"""P5-02 paper source HTTP client and registry. Offline mocks only."""
 
+import asyncio
 import logging
 
 import httpx
@@ -7,11 +8,15 @@ import pytest
 import respx
 
 from mo_api.adapters.paper_sources.base import (
+    PaperSource,
     SourceBudgetExceeded,
     SourceRateLimited,
     SourceUnavailable,
 )
 from mo_api.adapters.paper_sources.http import SourceHttp
+from mo_api.adapters.paper_sources.registry import SOURCE_FACTORIES, SourceRegistry, register_source
+from mo_api.config import Settings
+from mo_api.models.paper import PaperIds, PaperRecord
 
 
 def _http(*, max_requests: int = 10, contact_email: str = "", transport=None, clock=None):
@@ -152,3 +157,99 @@ async def test_server_error_does_not_retry():
     assert not isinstance(raised.value, SourceRateLimited)
     assert calls["n"] == 1
     assert sleeps == []
+
+
+def _record(title: str = "HNSW") -> PaperRecord:
+    return PaperRecord(ids=PaperIds(arxiv_id="1603.09320"), title=title, sources=["arxiv"])
+
+
+class _OkSource(PaperSource):
+    name = "ok"
+
+    async def probe(self) -> bool:
+        return True
+
+
+class _RateLimitedSource(PaperSource):
+    name = "limited"
+
+    async def probe(self) -> bool:
+        raise SourceRateLimited("limited")
+
+
+class _HangingSource(PaperSource):
+    name = "hang"
+
+    async def probe(self) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+
+class _FailingLookup(PaperSource):
+    name = "bad"
+
+    async def probe(self) -> bool:
+        return True
+
+    async def get_by_ids(self, ids: PaperIds) -> PaperRecord | None:
+        raise SourceUnavailable("down")
+
+
+class _GoodLookup(PaperSource):
+    name = "good"
+
+    async def probe(self) -> bool:
+        return True
+
+    async def get_by_ids(self, ids: PaperIds) -> PaperRecord | None:
+        return _record("found")
+
+
+@pytest.mark.asyncio
+async def test_probe_all_mixed():
+    client, _sleeps = _http(max_requests=1)
+    registry = SourceRegistry(
+        [_OkSource(client), _RateLimitedSource(client), _HangingSource(client)]
+    )
+    status = await registry.probe_all(0.05)
+    await client.aclose()
+    assert status == {"ok": "ok", "limited": "rate_limited", "hang": "unavailable"}
+    assert [source.name for source in registry.available()] == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_first_skips_failing_source():
+    client, _sleeps = _http(max_requests=1)
+    bad = _FailingLookup(client)
+    good = _GoodLookup(client)
+    registry = SourceRegistry([bad, good])
+    await registry.probe_all(1)
+    found = await registry.first("get_by_ids", PaperIds(arxiv_id="1603.09320"))
+    await client.aclose()
+    assert found is not None
+    assert found.title == "found"
+    assert registry.status["bad"] == "unavailable"
+    assert registry.status["good"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_from_settings_skips_unknown_name(caplog, monkeypatch):
+    monkeypatch.delenv("PAPER_SCOUT_SOURCES", raising=False)
+
+    @register_source("demo_source")
+    class _Demo(PaperSource):
+        async def probe(self) -> bool:
+            return True
+
+    client, _sleeps = _http(max_requests=1)
+    settings = Settings(_env_file=None)
+    settings.paper_scout_sources = ["demo_source", "not-a-source"]
+    caplog.set_level(logging.WARNING, logger="mo_api.adapters.paper_sources.registry")
+    try:
+        registry = SourceRegistry.from_settings(settings, client)
+    finally:
+        SOURCE_FACTORIES.pop("demo_source", None)
+        await client.aclose()
+    assert [source.name for source in registry._sources] == ["demo_source"]
+    assert "not-a-source" in caplog.text
+    assert "api_key" not in caplog.text

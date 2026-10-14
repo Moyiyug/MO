@@ -1,4 +1,4 @@
-"""Paper source layer. Registry joins this package in the next commit."""
+"""Paper source layer: interface, shared HTTP client, and registry."""
 
 from mo_api.adapters.paper_sources.base import (
     PaperSource,
@@ -7,11 +7,13 @@ from mo_api.adapters.paper_sources.base import (
     SourceUnavailable,
 )
 from mo_api.adapters.paper_sources.http import SourceHttp
+from mo_api.adapters.paper_sources.registry import SourceRegistry
 
 __all__ = [
     "PaperSource",
     "SourceBudgetExceeded",
     "SourceHttp",
     "SourceRateLimited",
+    "SourceRegistry",
     "SourceUnavailable",
 ]
