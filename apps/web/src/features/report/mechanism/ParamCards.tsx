@@ -16,9 +16,9 @@ export function ParamCards({ params }: { params: ParamCard[] }) {
     {shown.map((param) => <article key={param.name} id={`mech-param-${param.name}`} className="mo-mech-param">
       <h3>{param.name.replace(/`/g, '')}</h3>
       <p>{inlineCode(param.meaning)}</p>
-      <p>↑ 调大：{inlineCode(param.effect_up)}</p>
-      <p>↓ 调小：{inlineCode(param.effect_down)}</p>
-      {param.typical && <p>典型值：{inlineCode(param.typical)}</p>}
+      <p className="mo-mech-param-effect"><strong className="mo-mech-label">↑ 调大</strong>{inlineCode(param.effect_up)}</p>
+      <p className="mo-mech-param-effect"><strong className="mo-mech-label">↓ 调小</strong>{inlineCode(param.effect_down)}</p>
+      {param.typical && <p className="mo-mech-param-effect"><strong className="mo-mech-label">典型值</strong>{inlineCode(param.typical)}</p>}
     </article>)}
   </div>
 }

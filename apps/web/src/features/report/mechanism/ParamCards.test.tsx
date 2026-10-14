@@ -16,9 +16,9 @@ describe('ParamCards', () => {
 
     expect(document.getElementById('mech-param-ef')).toHaveClass('mo-mech-param')
     expect(document.getElementById('mech-param-ef')).toHaveTextContent('搜索时保留的候选数')
-    expect(screen.getByText('↑ 调大：更准，更慢')).toBeInTheDocument()
-    expect(screen.getByText('↓ 调小：更快，可能漏掉近邻')).toBeInTheDocument()
-    expect(screen.getByText('典型值：64')).toBeInTheDocument()
+    expect(screen.getByText('更准，更慢').closest('p')).toHaveTextContent('↑ 调大更准，更慢')
+    expect(screen.getByText('更快，可能漏掉近邻').closest('p')).toHaveTextContent('↓ 调小')
+    expect(screen.getByText('64').closest('p')).toHaveTextContent('典型值64')
     expect(screen.getByText('每层最多连几条边')).toBeInTheDocument()
     expect(document.getElementById('mech-param-M')).not.toHaveTextContent('典型值')
   })

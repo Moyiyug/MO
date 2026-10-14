@@ -46,17 +46,19 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
         </div>
       </>
       : <p className="mo-mech-missing">此版本报告没有流程图</p>}
+    <h3 className="mo-mech-subhead">仓库概览</h3>
     <div className="mo-mech-columns" data-cols={repos.length}>
       {repos.map((repo) => {
         const path = phase ? pathFor(repo, phase) : undefined
-        return <div key={repo.source_uri}>
-          <h3>{repo.repo_name}</h3>
-          <span className="mo-mech-badge">{repo.binding_kind}</span>
+        return <div key={repo.source_uri} className="mo-mech-repo">
+          <div className="mo-mech-repo-head"><h3>{repo.repo_name}</h3>
+          <span className="mo-mech-badge">{repo.binding_kind}</span></div>
           {repo.one_line && <p>{inlineCode(repo.one_line)}</p>}
           {path && <p className="mo-mech-path">{path.title}</p>}
         </div>
       })}
     </div>
+    {repos.some((repo) => repo.params.length > 0) && <h3 className="mo-mech-subhead">关键参数</h3>}
     <ParamCards params={repos.flatMap((repo) => repo.params)} />
     {repos.map((repo) => <InsightCards key={repo.source_uri} repo={repo} />)}
     <UncoveredList items={repos.flatMap((repo) => (phase ? pathFor(repo, phase)?.uncovered ?? [] : []))} />
