@@ -135,6 +135,9 @@ def _location(item: Definition) -> CodeLocation:
     )
 
 
+_MEANINGLESS_PARAMS = frozenset({"self", "cls", "this", "args", "kwargs"})
+
+
 def _params(item: Definition) -> list[str]:
     text = item.signature
     start = text.find("(")
@@ -147,7 +150,7 @@ def _params(item: Definition) -> list[str]:
         if not token:
             continue
         name = token[-1].lstrip("*&")
-        if name and name.isidentifier() and name not in found:
+        if name and name.isidentifier() and name not in found and name not in _MEANINGLESS_PARAMS:
             found.append(name)
     return found
 
@@ -273,6 +276,9 @@ def _pointer_refs(item: Definition, src: RepoSource) -> list[Reference]:
     return found
 
 
+_PLUMBING_OWNER = re.compile(r"(Monitor|Timer|Profiler|Logger|Log|Tracker|Mutex|Lock|Stats)$")
+_MACRO_NAME = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
+_PLUMBING_NAME = re.compile(r"^_?(re)?(alloc|allocate|resize|reserve|free|lock|unlock|grow)", re.I)
 _LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
 
 
@@ -305,6 +311,12 @@ def ambiguous_resolution(ref: Reference, caller: Definition, ranked: list[Defini
         reaching = [item for item in ranked if item.kind != "class" and _native_priority(caller, item, src) == 0]
         if len(reaching) == 1 and reaching[0] is ranked[0]:
             return False
+    if len(owners) > 1 and src is not None and _typed_receiver_pick(ref, caller, ranked, src) is ranked[0]:
+        # appr_alg is declared HierarchicalNSW<...>*: the static type picks the owner.
+        return False
+    if len(owners) > 1 and src is not None and _base_default(ref, ranked, src):
+        # GBDT::TrainOneIter is the base implementation DART/RF build on: the default path.
+        return False
     if len(owners) > 1:
         # Several classes define it (template/virtual dispatch): name-located only.
         return True
@@ -313,6 +325,100 @@ def ambiguous_resolution(ref: Reference, caller: Definition, ranked: list[Defini
     # A lone project definition of a container-style name is usually std::/stdlib.
     receiver = (ref.receiver or "").strip()
     return ref.name in _GENERIC_METHODS and receiver not in {"", "this", "self"}
+
+
+def _class_bases(src: RepoSource) -> dict[str, set[str]]:
+    cached = getattr(src, "_mo_class_bases", None)
+    if cached is not None:
+        return cached
+    bases: dict[str, set[str]] = {}
+    for text in src.files.values():
+        if "class" not in text and "struct" not in text:
+            continue
+        for child, parent in _BASE_RE.findall(text):
+            bases.setdefault(child, set()).add(parent)
+    try:
+        object.__setattr__(src, "_mo_class_bases", bases)
+    except Exception:
+        pass
+    return bases
+
+
+def _is_or_derives(cls: str, owner: str, src: RepoSource) -> bool:
+    bases = _class_bases(src)
+    todo, seen = [cls], set()
+    while todo:
+        cur = todo.pop()
+        if cur == owner:
+            return True
+        if cur in seen:
+            continue
+        seen.add(cur)
+        todo.extend(bases.get(cur, ()))
+    return False
+
+
+def _receiver_type(ref: Reference, caller: Definition, src: RepoSource) -> str | None:
+    receiver = re.sub(r"(->|\.)$", "", (ref.receiver or "").strip())
+    if not receiver.isidentifier() or receiver in {"this", "self", "cls"}:
+        return None
+    text = src.files.get(caller.path, "")
+    stem = caller.path.rsplit(".", 1)[0]
+    for ext in (".h", ".hpp", ".hh"):
+        # Members are declared in the class header (gbdt.h for gbdt.cpp).
+        text += "\n" + src.files.get(stem + ext, "")
+    smart = re.search(
+        r"(?:unique_ptr|shared_ptr)\s*<\s*(?:const\s+)?(?:\w+::)*(\w+)[^;]*?>\s*" + re.escape(receiver) + r"\s*[;=,)]", text
+    )
+    if smart:
+        return smart.group(1)
+    for found in re.finditer(
+        r"\b(\w+)\s*(?:<[^;{}()]*?>)?\s*[*&]?\s*\b" + re.escape(receiver) + r"\s*[;=,)]", text
+    ):
+        if found.group(1) not in {"return", "auto", "const", "delete", "new", "if", "else", "unique_ptr", "shared_ptr"}:
+            return found.group(1)
+    return None
+
+
+def _typed_receiver_pick(ref: Reference, caller: Definition, ranked: list[Definition], src: RepoSource):
+    """The candidate whose owner is the receiver's declared type (or a base of it)."""
+    if caller.language not in {"c", "cpp"}:
+        return None
+    rtype = _receiver_type(ref, caller, src)
+    if not rtype:
+        return None
+    hits = [item for item in ranked
+            if "::" in item.qualname and _is_or_derives(rtype, _owner(item.qualname).rsplit("::", 1)[-1], src)]
+    exact = [item for item in hits if _owner(item.qualname).rsplit("::", 1)[-1] == rtype]
+    if exact and exact[0].end_line - exact[0].start_line >= 2:
+        return exact[0]
+    if not hits:
+        # Declared as an interface (unique_ptr<TreeLearner>): the one override among the
+        # candidates is the implementation (SerialTreeLearner::Train).
+        overrides = [item for item in ranked if "::" in item.qualname
+                     and _is_or_derives(_owner(item.qualname).rsplit("::", 1)[-1], rtype, src)
+                     and not _ACCEL_PATH.search(item.path)]
+        if len({_owner(item.qualname) for item in overrides}) == 1:
+            return overrides[0]
+        return None
+    owners = {_owner(item.qualname) for item in hits}
+    return hits[0] if len(owners) == 1 else None
+
+
+def _base_default(ref: Reference, ranked: list[Definition], src: RepoSource) -> bool:
+    """The pick is a real (non-stub) implementation every other candidate owner derives from."""
+    top = ranked[0]
+    if top.end_line - top.start_line < 2 or "::" not in top.qualname:
+        return False
+    base = _owner(top.qualname).rsplit("::", 1)[-1]
+    others = {_owner(item.qualname).rsplit("::", 1)[-1] for item in ranked[1:]} - {base}
+    accel = {_owner(item.qualname).rsplit("::", 1)[-1] for item in ranked[1:] if _ACCEL_PATH.search(item.path)}
+    others -= accel
+    return bool(others) and all(_is_or_derives(other, base, src) for other in others)
+
+
+# Device-specific overrides (CUDA/NCCL/GPU) are not the default CPU path.
+_ACCEL_PATH = re.compile(r"(^|/)(cuda|gpu|nccl|metal|rocm|hip)(/|_)", re.I)
 
 
 _GENERIC_METHODS = {
@@ -338,7 +444,7 @@ def _step(
     location = _location(item)
     params = _params(item)
     for name in extra_params or []:
-        if name not in params:
+        if name not in params and name not in _MEANINGLESS_PARAMS:
             params.append(name)
     return StepDraft(
         step_id=f"{repo_slug}:{phase}:{order}",
@@ -372,6 +478,7 @@ def trace_path(
     seen: set[str] = set()
     weak: dict[str, list[str]] = {}
     descend_ok: set[str] = set()
+    ctx_type: dict[str, str] = {}
     queue: deque[tuple[Definition, int, list[str], bool]] = deque()
 
     def remember(path: str) -> bool:
@@ -457,9 +564,28 @@ def trace_path(
             steps.append(step)
             continue
         pairs = []
+        typed_names: set[str] = set()
         for ref in index.calls_from(item.qualname):
             resolved = resolve_call(ref, item, index, repo_map.ranks, src)
             if resolved:
+                rtype = ctx_type.get(item.qualname)
+                implicit = (ref.receiver or "").strip() in {"", "this", "this->", "self"}
+                if item.language in {"c", "cpp"}:
+                    typed = _typed_receiver_pick(ref, item, resolved, src)
+                    if typed is not None:
+                        typed_names.add(typed.qualname)
+                    if typed is not None and typed is not resolved[0]:
+                        resolved = [typed] + [r for r in resolved if r is not typed]
+                    if typed is resolved[0]:
+                        ctx_type[resolved[0].qualname] = _receiver_type(ref, item, src) or ""
+                    elif rtype and implicit and _owner(resolved[0].qualname).rsplit("::", 1)[-1] == rtype:
+                        # this->addPointNoExceptions() inside a base method reached through a
+                        # HierarchicalNSW* receiver dispatches to HierarchicalNSW's override.
+                        ctx_type[resolved[0].qualname] = rtype
+                        pairs.append((ref, resolved[0]))
+                        continue
+                    elif rtype and implicit:
+                        ctx_type.setdefault(resolved[0].qualname, rtype)
                 if ambiguous_resolution(ref, item, resolved, src):
                     weak[resolved[0].qualname] = [r.qualname for r in resolved]
                     includes = _included_stems(src, item.path)
@@ -482,12 +608,25 @@ def trace_path(
         pairs.sort(
             key=lambda pair: (
                 pair[1].qualname not in dispatched,
+                # A call on a typed member (tree_learner_->Train) hands off to the next subsystem.
+                pair[1].qualname not in typed_names or pair[1].qualname.startswith(_owner(item.qualname) + "::"),
                 _native_priority(item, pair[1], src),
                 _is_binding_file(src, pair[1].path),
                 -repo_map.ranks.get(pair[1].path, 0.0),
                 -(pair[1].end_line - pair[1].start_line),
             )
         )
+        if item.language in {"c", "cpp"}:
+            # new Tree(...) is a constructor call and FAISS_THROW_IF_NOT is a macro the
+            # regex fallback can mistake for a definition: neither is an algorithm step.
+            pairs = [pair for pair in pairs
+                     if pair[1].kind != "class" and not _MACRO_NAME.match(pair[1].qualname.rsplit("::", 1)[-1])
+                     # monitor_.Start("UpdateOneIter") is profiling, not the algorithm.
+                     and not _PLUMBING_OWNER.search(_owner(pair[1].qualname))]
+        # Allocation/resize helpers go last so the algorithm (two_means) gets the budget.
+        algo = [pair for pair in pairs if not _PLUMBING_NAME.search(pair[1].qualname.rsplit("::", 1)[-1])]
+        if algo:
+            pairs = algo
         kept = [
             (ref, callee)
             for ref, callee in pairs
@@ -506,6 +645,12 @@ def trace_path(
             native_bound = [pair for pair in kept if _native_priority(item, pair[1], src) == 0]
             if native_bound:
                 native_bound.sort(key=lambda pair: (not pair[0].in_loop, pair[1].language == "python"))
+                # Booster.update -> LGBM_BoosterUpdateOneIter: the namesake call is the path;
+                # ResetTrainingData-style side calls would spend the budget first.
+                verb = item.qualname.rsplit(".", 1)[-1].lower().strip("_")
+                namesake = [pair for pair in native_bound if len(verb) > 3 and verb in pair[1].qualname.lower()]
+                if namesake and native_bound[0] in namesake:
+                    native_bound = namesake
                 kept = native_bound[:2]
         added: list[str] = []
         # Claim budget in priority order, then put the batch at the queue front in that order.

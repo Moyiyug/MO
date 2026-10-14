@@ -10,7 +10,7 @@ import ast
 import re
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from ...models.mechanism import Language
@@ -457,7 +457,42 @@ def _index_tree_sitter(path: str, text: str, language: Language, parser):
             visit(child)
 
     visit(tree.root_node)
+    if tree.root_node.has_error:
+        definitions, references = _patch_error_bodies(text, definitions, references)
     return definitions, references, None
+
+
+_RECV_CALL_RE = re.compile(r"(?:\b(\w+)\s*(?:->|\.)\s*)?\b([A-Za-z_]\w*)\s*\(")
+
+
+def _patch_error_bodies(text: str, definitions: list[Definition], references: list[Reference]):
+    """Small parse errors (LightGBM's FunctionTimer macros) cut a function body short and
+    drop the calls after the error (tree_learner_->Train). Re-close bodies by brace matching
+    and add the calls tree-sitter missed, with their receiver."""
+    lines = text.splitlines()
+    seen = {(ref.name, ref.line) for ref in references}
+    fixed: list[Definition] = []
+    for item in definitions:
+        if item.kind != "class":
+            end = _brace_end(lines, item.start_line)
+            if end > item.end_line and end - item.start_line < 600:
+                item = replace(item, end_line=end)
+        fixed.append(item)
+    funcs = [item for item in fixed if item.kind != "class"]
+    for item in funcs:
+        inner = [other for other in funcs if other is not item
+                 and item.start_line < other.start_line <= item.end_line]
+        for number in range(item.start_line + 1, item.end_line + 1):
+            if any(other.start_line <= number <= other.end_line for other in inner):
+                continue
+            for match in _RECV_CALL_RE.finditer(lines[number - 1]):
+                receiver, name = match.group(1), match.group(2)
+                if name in _NOT_CALLS or (name, number) in seen:
+                    continue
+                seen.add((name, number))
+                references.append(Reference(name=name, path=item.path, line=number,
+                                            enclosing=item.qualname, receiver=receiver))
+    return fixed, references
 
 
 _DEF_RE = re.compile(
@@ -466,6 +501,7 @@ _DEF_RE = re.compile(
 )
 _CALL_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 _NOT_CALLS = frozenset({"if", "for", "while", "switch", "return", "sizeof"})
+_CONTROL_WORDS = frozenset({"if", "for", "while", "switch", "catch", "else", "do", "return", "sizeof", "defined", "elif"})
 
 
 def _brace_end(lines: list[str], start: int) -> int:
@@ -491,6 +527,9 @@ def _index_regex(path: str, text: str, language: Language):
     for match in _DEF_RE.finditer(text):
         raw = match.group(1)
         short = raw.split("::")[-1]
+        if short in _CONTROL_WORDS:
+            # `if (...) {` / `for (...) {` look like definitions to the regex.
+            continue
         start = text.count("\n", 0, match.start()) + 1
         signature = " ".join(match.group(0).replace("{", " ").split())[:160]
         definitions.append(
@@ -507,8 +546,8 @@ def _index_regex(path: str, text: str, language: Language):
         )
         defined_on.setdefault(start, set()).add(short)
     for number, line in enumerate(lines, start=1):
-        for call in _CALL_RE.finditer(line):
-            name = call.group(1)
+        for call in _RECV_CALL_RE.finditer(line):
+            receiver, name = call.group(1), call.group(2)
             if name in _NOT_CALLS or name in defined_on.get(number, ()):
                 continue
             owner = None
@@ -517,7 +556,7 @@ def _index_regex(path: str, text: str, language: Language):
                     owner is None or item.start_line >= owner.start_line
                 ):
                     owner = item
-            references.append(Reference(name, path, number, owner.qualname if owner else None, None))
+            references.append(Reference(name, path, number, owner.qualname if owner else None, receiver))
     return definitions, references, "regex_fallback"
 
 

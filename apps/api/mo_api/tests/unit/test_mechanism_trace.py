@@ -163,3 +163,56 @@ def test_same_name_resolution_prefers_owner_and_flags_unrelated():
     ref2 = Reference(name="clear", path=caller.path, line=5, enclosing=caller.qualname, receiver="invlists")
     ranked2 = resolve_call(ref2, caller, idx2, {}, src)
     assert ranked2[0] is other and ambiguous_resolution(ref2, caller, ranked2, src)
+
+
+def test_params_drop_self_and_cls():
+    from types import SimpleNamespace
+
+    from mo_api.services.mechanism.trace import _params
+
+    item = SimpleNamespace(signature="def train(self, params, *args, fobj=None, **kwargs)")
+    assert _params(item) == ["params", "fobj"]
+    assert _params(SimpleNamespace(signature="def make(cls, dim)")) == ["dim"]
+
+
+def test_typed_receiver_and_base_default_confirm():
+    from mo_api.services.mechanism.symbols import Definition, Reference
+    from mo_api.services.mechanism.trace import _base_default, _typed_receiver_pick, ambiguous_resolution
+
+    files = {
+        "src/algo.h": (
+            "class Iface { virtual void run() = 0; };\n"
+            "class Impl : public Iface { void run(); };\n"
+            "class Other : public Iface { void run(); };\n"
+            "class Base { };\nclass Kid : public Base { };\n"
+        ),
+        "src/driver.h": "class Driver { std::unique_ptr<Iface> eng_; Impl* impl_; };\n",
+        "src/driver.cpp": "void Driver::go() { impl_->run(); eng_->run(); }\n",
+    }
+    src = source_for(files)
+
+    def d(q, path="src/algo.cpp", lines=(1, 20)):
+        return Definition(name=q.split("::")[-1], qualname=q, kind="method", path=path,
+                          start_line=lines[0], end_line=lines[1], signature=q + "()", language="cpp")
+
+    caller = d("Driver::go", "src/driver.cpp")
+    ranked = [d("Other::run"), d("Impl::run")]
+    ref = Reference(name="run", path="src/driver.cpp", line=1, enclosing="Driver::go", receiver="impl_")
+    assert _typed_receiver_pick(ref, caller, ranked, src).qualname == "Impl::run"
+    # Declared as the interface with two overrides: still undecided.
+    ref2 = Reference(name="run", path="src/driver.cpp", line=1, enclosing="Driver::go", receiver="eng_")
+    assert _typed_receiver_pick(ref2, caller, ranked, src) is None
+    assert ambiguous_resolution(ref2, caller, ranked, src)
+    # Base implementation every other candidate derives from = default path.
+    assert _base_default(ref, [d("Base::fit"), d("Kid::fit")], src)
+    assert not _base_default(ref, [d("Impl::run"), d("Other::run")], src)
+
+
+def test_regex_fallback_skips_control_blocks_and_keeps_receivers():
+    from mo_api.services.mechanism.symbols import _index_regex
+
+    text = "bool G::Step() {\n  if (x) {\n    learner_->Train(a);\n  }\n  return true;\n}\n"
+    defs, refs, _ = _index_regex("src/g.cpp", text, "cpp")
+    assert [item.qualname for item in defs] == ["G::Step"]
+    train = [ref for ref in refs if ref.name == "Train"][0]
+    assert train.enclosing == "G::Step" and train.receiver == "learner_"
