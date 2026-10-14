@@ -82,4 +82,9 @@ describe('StepCard', () => {
     expect(screen.getByRole('link', { name: '[E12]' })).toBeInTheDocument()
     expect(screen.getByText('hnswlib/hnswalg.h:L245-L301')).toBeInTheDocument()
   })
+
+  it('numbers the card by its figure row when given', () => {
+    const { container } = render(<MemoryRouter><StepCard step={step('confirmed')} number={2} /></MemoryRouter>)
+    expect(container.querySelector('.mo-mech-card-order')).toHaveTextContent('2')
+  })
 })

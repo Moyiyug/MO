@@ -64,6 +64,10 @@ describe('mechanismModel', () => {
     })).toBe('hnswlib/hnswalg.h:L245-L301')
   })
 
+  it('shows a single line without a fake range', () => {
+    expect(locationLabel({ path: 'a.h', start_line: 956, end_line: 956, symbol: 'f', language: 'cpp' })).toBe('a.h:L956')
+  })
+
   it('picks the figure for a phase and ignores a missing list', () => {
     const figure: MechanismFigure = {
       phase: 'query',

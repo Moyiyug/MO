@@ -11,8 +11,10 @@ const STATUS_MARK = { confirmed: '●', unconfirmed: '◌', template: '○' } as
 const STATUS_TEXT = { confirmed: '已确认', unconfirmed: '未确认', template: '仅定位' } as const
 const UNCONFIRMED_HINT = '按名称推断：虚函数/工厂，运行时可能走其它实现'
 
-export function StepCard({ step, evidenceById, taskId, reportVersion, section }: {
+export function StepCard({ step, number, evidenceById, taskId, reportVersion, section }: {
   step: MechanismStep
+  /** The figure row this card belongs to, so the badge matches the figure (row 2 → 2). */
+  number?: number
   evidenceById?: Map<string, ReportEvidenceIndexItem>
   taskId?: string
   reportVersion?: number
@@ -31,7 +33,7 @@ export function StepCard({ step, evidenceById, taskId, reportVersion, section }:
     title={step.status === 'unconfirmed' ? UNCONFIRMED_HINT : undefined}
   >
     <header className="mo-mech-card-head">
-      <h3><span className="mo-mech-card-order">{step.order}</span> {step.title}</h3>
+      <h3><span className="mo-mech-card-order">{number ?? step.order}</span> {step.title}</h3>
       <span className="mo-mech-status">{STATUS_MARK[step.status]} {STATUS_TEXT[step.status]}</span>
     </header>
     <p><strong className="mo-mech-label">做什么</strong>{inlineCode(step.what)}</p>
