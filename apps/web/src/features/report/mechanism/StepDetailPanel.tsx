@@ -37,8 +37,10 @@ export function StepDetailPanel({ m, figure, selectedStepId, onClose, evidenceBy
   return <div key={selectedStepId ?? (showAll ? 'all' : 'hint')} className="mo-mech-detail-shell">
     <div>
       {!selectedStepId && <>
-        <p className="mo-mech-missing">点击图中任一步，查看讲解和代码位置</p>
-        <button type="button" onClick={() => setShowAll((value) => !value)}>{showAll ? '收起全部步骤' : '展开全部步骤'}</button>
+        <div className="mo-mech-detail-bar">
+          <p className="mo-mech-missing">点击图中任一步，查看讲解和代码位置</p>
+          <button type="button" className="mo-mech-btn" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>{showAll ? '收起全部步骤' : '展开全部步骤'}</button>
+        </div>
         {showAll && <AlignedSteps m={m} phase={figure.phase} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />}
       </>}
       {selectedStepId && row && <SelectedRow
@@ -72,9 +74,9 @@ function SelectedRow({ m, figure, row, titleRef, onClose, evidenceById, taskId, 
   return <>
     <header className="mo-mech-detail-head">
       <h3 tabIndex={-1} ref={titleRef}>第 {row.index + 1} 行 · {figure.layout.number}</h3>
-      <button type="button" onClick={onClose}>关闭</button>
+      <button type="button" className="mo-mech-btn" onClick={onClose}>关闭</button>
     </header>
-    {notes.length > 0 && <p>{notes.join('，')}</p>}
+    {notes.length > 0 && <p className="mo-mech-align-note">{notes.join('，')}</p>}
     <div className="mo-mech-pair" data-cols={row.cells.length === 1 ? 1 : 2}>
       {row.cells.map((cell, index) => {
         const step = cell ? findStep(m, cell.step_id) : undefined

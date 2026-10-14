@@ -23,3 +23,20 @@ describe('ParamCards', () => {
     expect(document.getElementById('mech-param-M')).not.toHaveTextContent('典型值')
   })
 })
+
+describe('ParamCards polish', () => {
+  it('drops self/cls and renders backticks as code', async () => {
+    const { render, screen } = await import('@testing-library/react')
+    const { ParamCards } = await import('./ParamCards')
+    const base = { effect_up: '更慢', effect_down: '更快', typical: '' }
+    const { container } = render(<ParamCards params={[
+      { name: 'self', meaning: 'x', ...base },
+      { name: 'cls', meaning: 'x', ...base },
+      { name: 'fobj', meaning: '自定义目标 `fobj` 返回梯度', ...base },
+    ] as never} />)
+    expect(screen.queryByText('self')).toBeNull()
+    expect(screen.queryByText('cls')).toBeNull()
+    expect(container.querySelector('p code')?.textContent).toBe('fobj')
+    expect(container.textContent).not.toContain('`')
+  })
+})

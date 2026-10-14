@@ -1,14 +1,24 @@
 import type { ParamCard } from '@/types'
 
+import { inlineCode } from './inlineCode'
+
+/** Receiver / plumbing names carry no tuning meaning for a reader. */
+const MEANINGLESS = new Set(['self', 'cls', 'this', 'args', 'kwargs', '*args', '**kwargs'])
+
+export function isMeaningfulParam(name: string): boolean {
+  return !MEANINGLESS.has(name.trim().replace(/^`|`$/g, ''))
+}
+
 export function ParamCards({ params }: { params: ParamCard[] }) {
-  if (params.length === 0) return null
+  const shown = params.filter((param) => isMeaningfulParam(param.name))
+  if (shown.length === 0) return null
   return <div className="mo-mech-params">
-    {params.map((param) => <article key={param.name} id={`mech-param-${param.name}`} className="mo-mech-param">
-      <h3>{param.name}</h3>
-      <p>{param.meaning}</p>
-      <p>↑ 调大：{param.effect_up}</p>
-      <p>↓ 调小：{param.effect_down}</p>
-      {param.typical && <p>典型值：{param.typical}</p>}
+    {shown.map((param) => <article key={param.name} id={`mech-param-${param.name}`} className="mo-mech-param">
+      <h3>{param.name.replace(/`/g, '')}</h3>
+      <p>{inlineCode(param.meaning)}</p>
+      <p>↑ 调大：{inlineCode(param.effect_up)}</p>
+      <p>↓ 调小：{inlineCode(param.effect_down)}</p>
+      {param.typical && <p>典型值：{inlineCode(param.typical)}</p>}
     </article>)}
   </div>
 }

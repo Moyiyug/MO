@@ -5,6 +5,7 @@ import type { CanonicalReportSectionKey, MechanismStep, ReportEvidenceIndexItem 
 import { ReportEvidenceLink } from '../components/ReportEvidenceLink'
 import { locationLabel, stepAnchor } from './mechanismModel'
 import { inlineCode } from './inlineCode'
+import { isMeaningfulParam } from './ParamCards'
 
 const STATUS_MARK = { confirmed: '●', unconfirmed: '◌', template: '○' } as const
 const STATUS_TEXT = { confirmed: '已确认', unconfirmed: '未确认', template: '仅定位' } as const
@@ -36,8 +37,8 @@ export function StepCard({ step, evidenceById, taskId, reportVersion, section }:
     <p><strong className="mo-mech-label">做什么</strong>{inlineCode(step.what)}</p>
     {showFlow && <p><strong className="mo-mech-label">输入 → 输出</strong>{inlineCode(step.inputs.join('、'))} → {inlineCode(step.outputs.join('、'))}</p>}
     {showWhy && <p className="mo-mech-why"><strong className="mo-mech-label">为什么这样设计</strong>{inlineCode(step.why)}</p>}
-    {step.params.length > 0 && <p className="mo-mech-card-params">
-      <strong className="mo-mech-label">相关参数</strong>{step.params.map((name) => <button key={name} type="button" className="mo-mech-param-jump" onClick={() => document.getElementById(`mech-param-${name}`)?.scrollIntoView()}>{name}</button>)}
+    {step.params.filter(isMeaningfulParam).length > 0 && <p className="mo-mech-card-params">
+      <strong className="mo-mech-label">相关参数</strong>{step.params.filter(isMeaningfulParam).map((name) => <button key={name} type="button" className="mo-mech-param-jump" onClick={() => document.getElementById(`mech-param-${name}`)?.scrollIntoView()}>{name}</button>)}
     </p>}
     {step.locations[0] && <p className="mo-mech-loc">
       <strong className="mo-mech-label">代码位置</strong><code>{locationLabel(step.locations[0])}</code>
