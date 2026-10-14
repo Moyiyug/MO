@@ -42,6 +42,7 @@ export function pathFor(repo: RepoMechanism, phase: MechanismPhase): MechanismPa
 }
 
 export function locationLabel(location: CodeLocation): string {
+  if (location.end_line <= location.start_line) return `${location.path}:L${location.start_line}`
   return `${location.path}:L${location.start_line}-L${location.end_line}`
 }
 
