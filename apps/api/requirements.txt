@@ -41,6 +41,9 @@ gpt-researcher==0.16.1
 # gpt-researcher 的 DashScope embedding（langchain_community.DashScopeEmbeddings）运行时需要。
 dashscope==1.27.7
 
+# P5 论文全文兜底
+pypdf==5.1.0
+
 # 测试
 pytest==9.1.1
 pytest-asyncio==1.4.0
