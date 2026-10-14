@@ -412,6 +412,11 @@ async def _explain_repo(
             capped=capped,
         ),
         status="ok",
+        size_note=(
+            f"仓库过大，仅分析核心代码（已略过 {src.trimmed_files} 个文档、测试或第三方文件）"
+            if src.trimmed_files
+            else None
+        ),
     )
     repo = record_evidence(evidence_service, task_id, repo, src)
     await doc_evidence(store, evidence_service, task_id, repo, src)

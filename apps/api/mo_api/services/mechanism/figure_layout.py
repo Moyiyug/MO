@@ -44,6 +44,9 @@ PHASE_LABEL: dict[Phase, str] = {
     "query": "查询",
     "train": "训练",
     "predict": "预测",
+    "forward": "前向计算",
+    "load": "加载模型",
+    "generate": "生成推理",
     "persist": "持久化",
     "other": "其他",
 }

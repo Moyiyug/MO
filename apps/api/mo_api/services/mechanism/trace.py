@@ -7,6 +7,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from .entries_util import is_backward
 from ...models.mechanism import CodeLocation, MechanismEdge, Phase, UncoveredItem
 from .bridge import bridge
 from .entries import EntryPoint
@@ -186,6 +187,65 @@ def resolve_call(
         for item in index.by_name.get(ref.name, [])
         if is_trace_candidate(item.path) and item.qualname != caller.qualname
     ]
+    if caller.language == "python" and src is not None:
+        receiver = (ref.receiver or "").strip().rstrip(".")
+        root = receiver.split(".")[0]
+        if root and root in _external_modules(src, caller.path):
+            # selective_scan_cuda.fwd(...) is this repo's own pybind11 extension:
+            # m.def("fwd", &selective_scan_fwd) names the C++ function.
+            module = _module_of(src, caller.path, root)
+            target = _pybind_target(src, ref.name, module)
+            if target:
+                func, def_path = target
+                native = [d for d in index.by_name.get(func, []) if d.language in {"c", "cpp"}
+                          and d.end_line - d.start_line >= 2]
+                if native:
+                    return sorted(
+                        native,
+                        key=lambda d: (d.path != def_path, -(d.end_line - d.start_line), d.path),
+                    )[:3]
+            # torch.save(...) is not Detections.save: the receiver is a third-party module.
+            return []
+        if not receiver and not found:
+            # _wrapped_flash_attn_forward = _flash_attn_forward (module-level alias).
+            alias = re.search(
+                rf"^\s*{re.escape(ref.name)}\s*=\s*([A-Za-z_]\w*)\s*$",
+                src.files.get(caller.path, ""),
+                re.M,
+            )
+            if alias:
+                target = [d for d in index.by_name.get(alias.group(1), []) if d.path == caller.path]
+                if target:
+                    return target[:1]
+        if receiver and any(d.language in {"c", "cpp"} and "::" in d.qualname for d in found):
+            # self.llm_engine.update() is not AttentionScratchPad::update: Python reaches C++
+            # methods only through a binding that names them.
+            bound = _bound_names(src)
+            if ref.name not in bound:
+                found = [d for d in found if not (d.language in {"c", "cpp"} and "::" in d.qualname)]
+        if root[:1].isupper() or (not receiver and ref.name[:1].islower()):
+            inst = _instance_class(src, caller, ref.name) if not receiver else None
+            if inst is not None:
+                owners = [d for d in index.by_name.get(inst, []) if d.kind == "class" and d.path.endswith(".py")]
+                for owner in owners[:1]:
+                    prefix = owner.qualname + "."
+                    call = [d for d in index.definitions if d.qualname in (prefix + "forward", prefix + "__call__")]
+                    if call:
+                        # model = DetectMultiBackend(...); model(im) runs forward().
+                        return call[:1]
+        if root[:1].isupper():
+            owners = sorted(
+                [d for d in index.by_name.get(root, []) if d.kind == "class" and d.path.endswith(".py")],
+                key=lambda d: (d.path != caller.path, d.path.count("/"), d.path),
+            )
+            if owners and ref.name == "apply":
+                # torch.autograd.Function: Cls.apply(...) runs Cls.forward.
+                prefix = owners[0].qualname + "."
+                fwd = [d for d in index.by_name.get("forward", []) if d.qualname.startswith(prefix)]
+                if fwd:
+                    return fwd[:1]
+            if owners:
+                found = [d for d in found if d.path.endswith(".py")]
     if caller.language in {"c", "cpp"}:
         # Native code never calls into Python demos; SIMD template instantiations are noise.
         found = [
@@ -211,6 +271,108 @@ def resolve_call(
         return (stub, 0 if affinity == 0 else 1, native, derived, affinity, -ranks.get(item.path, 0.0), -size, item.qualname)
 
     return sorted(found, key=sort_key)[:3]
+
+
+_IMPORT_LINE = re.compile(r"^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?|^\s*from\s+([\w.]+)\s+import\s+(\w+)(?:\s+as\s+(\w+))?", re.M)
+_EXT_CACHE: dict[tuple[int, str], set[str]] = {}
+
+
+def _external_modules(src: RepoSource, path: str) -> set[str]:
+    """Local names bound to third-party modules in one Python file (torch, np, cv2)."""
+    key = (id(src), path)
+    if key in _EXT_CACHE:
+        return _EXT_CACHE[key]
+    tops = {p.replace("\\", "/").split("/")[0].removesuffix(".py") for p in src.files}
+    names: set[str] = set()
+    for m in _IMPORT_LINE.finditer(src.files.get(path, "")):
+        module = m.group(1) or m.group(3)
+        top = module.split(".")[0]
+        if not top or top in tops or module.startswith("."):
+            continue
+        if m.group(1):
+            names.add(m.group(2) or top)
+        elif m.group(4) and m.group(4)[:1].islower():
+            names.add(m.group(5) or m.group(4))
+    _EXT_CACHE[key] = names
+    return names
+
+
+_PYBIND_FREE = re.compile(r'\.def\(\s*"(\w+)"\s*,\s*&(?:\w+::)*(\w+)\s*[,)]')
+_FREE_CACHE: dict[int, dict[str, str]] = {}
+
+
+def _pybind_free_defs(src: RepoSource) -> dict[str, str]:
+    key = id(src)
+    if key not in _FREE_CACHE:
+        found: dict[str, str] = {}
+        for path, text in src.files.items():
+            if "PYBIND11_MODULE" not in text:
+                continue
+            for py, func in _PYBIND_FREE.findall(text):
+                found.setdefault(py, func)
+        _FREE_CACHE[key] = found
+    return _FREE_CACHE[key]
+
+
+_SIDE_PY = {"tf", "tflite", "export", "onnx", "coreml", "openvino", "hubconf", "logger", "logging", "log"}
+
+
+def _side_py(path: str) -> bool:
+    stem = path.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".py")
+    return path.endswith(".py") and stem in _SIDE_PY
+
+
+_BOUND_CACHE: dict[int, set[str]] = {}
+
+
+def _bound_names(src: RepoSource) -> set[str]:
+    key = id(src)
+    if key not in _BOUND_CACHE:
+        names: set[str] = set()
+        for text in src.files.values():
+            if "PYBIND11_MODULE" in text or "%module" in text or "PyMethodDef" in text:
+                names.update(re.findall(r'\.def\w*\(\s*"(\w+)"', text))
+                names.update(re.findall(r'\{\s*"(\w+)"\s*,', text))
+        _BOUND_CACHE[key] = names
+    return _BOUND_CACHE[key]
+
+
+def _module_of(src: RepoSource, path: str, local: str) -> str:
+    m = re.search(rf"^\s*import\s+([\w.]+)\s+as\s+{re.escape(local)}\b", src.files.get(path, ""), re.M)
+    return m.group(1) if m else local
+
+
+def _pybind_target(src: RepoSource, py_name: str, module: str) -> tuple[str, str] | None:
+    """Which C++ function m.def("py_name", &f) binds, preferring the extension that
+    setup.py builds under ``module`` (flash_attn_2_cuda -> csrc/flash_attn/flash_api.cpp)."""
+    hits: list[tuple[str, str]] = []
+    for path, text in src.files.items():
+        if "PYBIND11_MODULE" not in text:
+            continue
+        for py, func in _PYBIND_FREE.findall(text):
+            if py == py_name:
+                hits.append((func, path))
+    if not hits:
+        return None
+    setup = "\n".join(t for p, t in src.files.items() if p.replace("\\", "/").rsplit("/", 1)[-1] == "setup.py")
+    for quote in ('"', "'"):
+        at = setup.find(f"{quote}{module}{quote}")
+        if at >= 0:
+            window = setup[at : at + 4000]
+            for func, path in hits:
+                if path.replace("\\", "/") in window:
+                    return func, path
+    return hits[0]
+
+
+def _instance_class(src: RepoSource, caller: Definition, var: str) -> str | None:
+    rows = src.files.get(caller.path, "").splitlines()[caller.start_line - 1 : caller.end_line]
+    pat = re.compile(rf"^\s*{re.escape(var)}\s*=\s*([A-Z]\w+)\s*\(")
+    for row in rows:
+        m = pat.match(row)
+        if m:
+            return m.group(1)
+    return None
 
 
 _BASE_RE = re.compile(r"\b(?:class|struct)\s+(\w+)\s*(?:final\s*)?:\s*(?:public|protected|private)?\s*(\w+)")
@@ -752,6 +914,9 @@ def trace_path(
         typed_names: set[str] = set()
         for ref in _own_calls(index, item):
             resolved = resolve_call(ref, item, index, repo_map.ranks, src)
+            if resolved and entry.phase != "train" and is_backward(resolved[0].name) and not is_backward(item.name):
+                # A forward path that also registers its gradient kernel: not the path.
+                continue
             if resolved:
                 rtype = ctx_type.get(item.qualname)
                 implicit = (ref.receiver or "").strip() in {"", "this", "this->", "self"}
@@ -824,6 +989,11 @@ def trace_path(
         # Work handed to threads/callbacks as a member pointer (&Cls::thread_build) is a call
         # the reference index cannot see; it is usually where the real work happens.
         dispatched: set[str] = set()
+        if item.language == "python":
+            for ref, callee in pairs:
+                # model(im) on `model = DetectMultiBackend(...)`: the forward pass is the path.
+                if not ref.receiver and callee.name in ("forward", "__call__"):
+                    dispatched.add(callee.qualname)
         for ref in _pointer_refs(item, src):
             resolved = resolve_call(ref, item, index, repo_map.ranks, src)
             if resolved and all(resolved[0].qualname != p[1].qualname for p in pairs):
@@ -848,6 +1018,9 @@ def trace_path(
                      if pair[1].kind != "class" and not _MACRO_NAME.match(pair[1].qualname.rsplit("::", 1)[-1])
                      # monitor_.Start("UpdateOneIter") is profiling, not the algorithm.
                      and not _PLUMBING_OWNER.search(_owner(pair[1].qualname))]
+        if item.language == "python" and not _side_py(item.path):
+            # DetectMultiBackend.forward also dispatches to TF/ONNX export backends: not the path.
+            pairs = [pair for pair in pairs if not _side_py(pair[1].path)]
         # Allocation/resize helpers go last so the algorithm (two_means) gets the budget.
         algo = [pair for pair in pairs if not _PLUMBING_NAME.search(pair[1].qualname.rsplit("::", 1)[-1])]
         if algo:
@@ -856,7 +1029,13 @@ def trace_path(
             (ref, callee)
             for ref, callee in pairs
             # Glue in the binding file (shape checks, ParallelFor) is not the mechanism.
-            if not (depth >= 2 and _is_binding_file(src, callee.path))
+            if not (
+                depth >= 2
+                and _is_binding_file(src, callee.path)
+                # Python -> pybind11 target (selective_scan_cuda.fwd -> selective_scan_fwd)
+                # is the crossing itself, not glue.
+                and not (item.language == "python" and callee.language in {"c", "cpp"})
+            )
         ]
         # Depth first along the best three callees: the reader follows one call chain
         # down to the algorithm instead of a breadth of helpers.

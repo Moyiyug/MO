@@ -47,6 +47,7 @@ class RepoSource:
     snapshot_ref: str | None
     files: dict[str, str]
     tree: str = ""
+    trimmed_files: int = 0
     _line_starts: dict[str, list[int]] = field(default_factory=dict, repr=False)
 
     def line_starts(self, path: str) -> list[int]:
@@ -90,7 +91,15 @@ def from_digest(digest: RepoDigest, snapshot_ref: str | None) -> RepoSource:
         snapshot_ref=snapshot_ref,
         files=dict(digest.content),
         tree=digest.tree,
+        trimmed_files=_trimmed(digest.summary),
     )
+
+
+def _trimmed(summary: str) -> int:
+    import re
+
+    match = re.match(r"MO_TRIMMED: kept=\d+ dropped=(\d+)", summary or "")
+    return int(match.group(1)) if match else 0
 
 
 def _has_snapshot(record: object) -> bool:
