@@ -542,6 +542,47 @@ def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     return False
 
 
+def _recovery_retry_active(engine, task_id: str) -> bool:
+    """True when this run executes under an approved report-recovery grant."""
+    from .report_budget import lookup_active_grant_id
+
+    grant_id = lookup_active_grant_id(engine, task_id)
+    if not grant_id:
+        return False
+    try:
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT mode FROM report_budget_grants WHERE id = ?", (grant_id,)
+            ).first()
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(row) and str(row[0]) == "recovery"
+
+
+def strict_gap_fallback(claims, verdicts, traces, docs, plan) -> int:
+    """Swap every unsupported model sentence for its templates. Returns swaps."""
+    from . import slot_report as sr
+
+    placed: set[str] = set()
+    by_text = {
+        (t.section_key, _norm_text(t.text)): t
+        for t in traces
+        if t.source in ("llm", "polished")
+    }
+    swapped = 0
+    for claim in claims:
+        if verdicts.get(claim.claim_key) == "supported":
+            continue
+        trace = by_text.get((claim.section_key, _norm_text(claim.text)))
+        if trace is None or claim.section_key not in docs:
+            continue
+        slot_ids = [] if trace.reason == "support" else list(trace.slot_ids)
+        if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, slot_ids, placed):
+            swapped += 1
+            trace.source, trace.reason = "replaced", f"recovery:{verdicts.get(claim.claim_key)}"
+    return swapped
+
+
 def _close_to_slots(plan, section_key: str, trace) -> bool:
     """A verbalized fact sentence that is roughly the size of the slot statements it covers."""
     chapter = plan.chapters.get(section_key)
@@ -3677,6 +3718,31 @@ class ReaderReadyReportPipeline:
             swapped, len(deduped), len(fallbacks), demoted, plan.status, decision.level,
             ",".join(decision.reasons) or "-", len(self._usage),
         )
+        if (
+            not decision.publish
+            and "EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED" in decision.reasons
+            and _recovery_retry_active(self.session.get_bind(), task_id)
+        ):
+            # An approved retry must change something: every remaining model-written
+            # sentence the judge did not support falls back to its evidence template
+            # (no keep_cap), then the gate is evaluated again. Before this the retry
+            # replayed the cached stages and re-blocked in 0.2s (YOLO 07c3788f).
+            strict = strict_gap_fallback(claims, verdicts, traces, docs, plan)
+            if strict:
+                drafts = materialize_all()
+                self._rule_links(drafts, traces, evidence_text)
+                claims, _links, verdicts, _summary = self._compute_ledger(
+                    outline=outline, drafts=drafts, reviews=[]
+                )
+                decision = wf.decide(
+                    claims, verdicts,
+                    max_gap_ratio=max_gap,
+                    min_support_rate=settings.report_write_first_min_support_rate,
+                )
+            logger.info(
+                "REPORT_SLOT_RECOVERY task=%s strict_swapped=%d level=%s reasons=%s",
+                task_id, strict, decision.level, ",".join(decision.reasons) or "-",
+            )
         if not decision.publish:
             raise ReaderReportPipelineError(
                 "Reader-ready evidence ledger gate is blocked",

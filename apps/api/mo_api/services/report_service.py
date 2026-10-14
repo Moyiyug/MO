@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.services.repo_summary_text import readable_summary
+
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -1293,7 +1295,7 @@ class ReportService:
             name = card.repo_name or card.repo_url
             lines.append(f"### {name}")
             # 一句话定位
-            lines.append(f"**仓库定位：** {card.summary[:200] if card.summary else '待分析'}")
+            lines.append(f"**仓库定位：** {readable_summary(card.summary)[:200] or '待分析'}")
             lines.append("")
             # 技术栈与入口
             lines.append(f"- **主要语言：** {card.primary_language or 'unknown'}")
