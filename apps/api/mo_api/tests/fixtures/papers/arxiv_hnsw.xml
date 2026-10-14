@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <title>ArXiv Query</title>
+  <entry>
+    <id>http://arxiv.org/abs/1603.09320v4</id>
+    <title>
+      Efficient and robust
+      approximate nearest neighbor search
+    </title>
+    <summary>
+      A hierarchical
+      navigable small world graph.
+    </summary>
+    <published>2016-03-30T17:59:59Z</published>
+    <author><name>Yu. A. Malkov</name></author>
+    <author><name>D. A. Yashunin</name></author>
+    <arxiv:doi>10.1109/TPAMI.2018.2889473</arxiv:doi>
+    <arxiv:journal_ref>IEEE TPAMI 2020</arxiv:journal_ref>
+    <category term="cs.DS" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1706.03762v5</id>
+    <title>Attention Is All You Need</title>
+    <summary>The Transformer follows.</summary>
+    <published>2017-06-12T17:00:00Z</published>
+    <author><name>Ashish Vaswani</name></author>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+</feed>

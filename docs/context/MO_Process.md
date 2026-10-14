@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-03 arXiv 来源（分支 feature/p5-papers）
+
+- 新增 `adapters/paper_sources/arxiv.py`：Atom 解析、按号批量查询、关键词搜索、探测，以及 HTML 优先、PDF 兜底的全文下载（只下载，不解析）。请求仍走 `SourceHttp`，测试用 respx 和手写 XML。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_source_arxiv.py apps/api/mo_api/tests/unit/test_paper_source_layer.py`，18 passed。
+
 ## 2026-10-15 P5-02 论文来源层（分支 feature/p5-papers）
 
 - 新增 `adapters/paper_sources/`：统一 `PaperSource` 接口、带请求预算 / arXiv 3 秒节流 / 一次 Retry-After 重试的 `SourceHttp`，以及按配置构造、并发探测、失败降级的 `SourceRegistry`。日志只记来源、状态和 URL 路径。本任务没有具体来源，也没有真实联网。
