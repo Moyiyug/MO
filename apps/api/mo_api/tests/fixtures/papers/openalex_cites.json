@@ -1,0 +1,25 @@
+{
+  "results": [
+    {
+      "id": "https://openalex.org/W2",
+      "display_name": "Low cited follow-up",
+      "publication_year": 2020,
+      "cited_by_count": 2,
+      "type": "article"
+    },
+    {
+      "id": "https://openalex.org/W3",
+      "display_name": "Highly cited survey of graph search",
+      "publication_year": 2021,
+      "cited_by_count": 90,
+      "type": "review"
+    },
+    {
+      "id": "https://openalex.org/W4",
+      "display_name": "Mid cited benchmark",
+      "publication_year": 2019,
+      "cited_by_count": 15,
+      "type": "article"
+    }
+  ]
+}
