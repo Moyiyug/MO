@@ -40,6 +40,29 @@ def _blob(raw: dict) -> str:
     return "\n".join(parts)
 
 
+def _display_len(text: str) -> int:
+    return len(BACKTICK.sub(lambda m: _ident_tail(m.group(1)) or m.group(1), text or ""))
+
+
+_PAREN = re.compile(r"\s*[（(][^（）()]{0,80}[）)]")
+
+
+def _shorten_io(item: str) -> str:
+    limit = LIMITS["io_item"]
+    if _display_len(item) <= limit:
+        return item
+    shorter = _PAREN.sub("", item).strip()
+    if shorter and _display_len(shorter) <= limit:
+        return shorter
+    shorter = shorter or item
+    if shorter.count("`") % 2 == 0 and _display_len(shorter) > limit:
+        cut = shorter[: limit - 1]
+        if cut.count("`") % 2:
+            cut = cut[: cut.rfind("`")].rstrip()
+        return cut.rstrip("，,、；; ") + "…"
+    return shorter
+
+
 def step_problems(raw: dict | None, draft: StepDraft, index: SymbolIndex) -> list[str]:
     """Reason codes. An empty list means the model step can be kept."""
     if not raw or any(key not in raw for key in _FIELDS):
@@ -48,11 +71,14 @@ def step_problems(raw: dict | None, draft: StepDraft, index: SymbolIndex) -> lis
     title = str(raw.get("title") or "")
     what = str(raw.get("what") or "")
     why = str(raw.get("why") or "")
-    if len(title) > LIMITS["title"]:
+    # Length is what the reader sees: a dotted qualname in backticks counts as its tail
+    # (FlashAttention: `flash_attn.flash_attn_interface._flash_attn_forward` alone used
+    # up 50 of the 120 characters and every step fell back to the template).
+    if _display_len(title) > LIMITS["title"]:
         problems.append("too_long:title")
-    if len(what) > LIMITS["what"]:
+    if _display_len(what) > LIMITS["what"]:
         problems.append("too_long:what")
-    if len(why) > LIMITS["why"]:
+    if _display_len(why) > LIMITS["why"]:
         problems.append("too_long:why")
     if len(why) < 8:
         problems.append("empty_why")
@@ -65,8 +91,10 @@ def step_problems(raw: dict | None, draft: StepDraft, index: SymbolIndex) -> lis
             # One extra input is not worth a template step; keep the first ones.
             items = items[: LIMITS["io_items"]]
             raw[key] = items
-        if any(len(str(item)) > LIMITS["io_item"] for item in items):
-            problems.append(f"too_long:{key}")
+        # A long io item (tensor shape annotations from a docstring) is shortened,
+        # not a reason to throw away the whole explanation.
+        items = [_shorten_io(str(item)) for item in items]
+        raw[key] = items
     # Names in the code excerpt the model was shown (members such as ef_, locals such
     # as top_candidates) are real code, as is the bound Python name of the entry.
     known = (

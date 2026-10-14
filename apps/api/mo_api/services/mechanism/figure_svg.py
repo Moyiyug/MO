@@ -140,14 +140,29 @@ def _header(layout: FigureLayout) -> list[str]:
     return _wrap("g", {"class": "mo-fig-header"}, children, 1)
 
 
+def step_numbers(layout: FigureLayout) -> dict[str, int]:
+    """Badge number per step, counted per repo column, so a side with fewer steps
+    reads 1, 2, 3 instead of skipping the rows the other repo filled."""
+    numbers: dict[str, int] = {}
+    counts: dict[int, int] = {}
+    for row in layout.rows:
+        for index, cell in enumerate(row.cells):
+            if cell is None or cell.step_id == "overflow":
+                continue
+            counts[index] = counts.get(index, 0) + 1
+            numbers[cell.step_id] = counts[index]
+    return numbers
+
+
 def _rows(layout: FigureLayout) -> list[str]:
     children: list[str] = []
+    numbers = step_numbers(layout)
     for row in layout.rows:
-        children.extend(_row(layout, row))
+        children.extend(_row(layout, row, numbers))
     return _wrap("g", {"class": "mo-fig-rows"}, children, 1)
 
 
-def _row(layout: FigureLayout, row: FigureRow) -> list[str]:
+def _row(layout: FigureLayout, row: FigureRow, numbers: dict[str, int] | None = None) -> list[str]:
     children: list[str] = []
     if row.diff:
         children.append(
@@ -196,7 +211,7 @@ def _row(layout: FigureLayout, row: FigureRow) -> list[str]:
         if cell is None:
             children.extend(_empty(layout, row, index))
         else:
-            children.extend(_step(cell, row))
+            children.extend(_step(cell, row, (numbers or {}).get(cell.step_id, row.index + 1)))
     return _wrap(
         "g",
         {"class": "mo-fig-row", "data-diff": row.diff, "data-row": row.index},
@@ -205,7 +220,7 @@ def _row(layout: FigureLayout, row: FigureRow) -> list[str]:
     )
 
 
-def _step(cell: FigureCell, row: FigureRow) -> list[str]:
+def _step(cell: FigureCell, row: FigureRow, number: int | None = None) -> list[str]:
     stroke = MUTED if cell.status == "template" else INK
     text_fill = MUTED if cell.status == "template" else INK
     dashed = cell.status == "unconfirmed"
@@ -230,7 +245,7 @@ def _step(cell: FigureCell, row: FigureRow) -> list[str]:
                     "x": cx,
                     "y": cy + 4,
                 },
-                str(row.index + 1),
+                str(number if number is not None else row.index + 1),
                 4,
             )
         )

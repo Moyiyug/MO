@@ -294,6 +294,7 @@ async def _explain_repo(
         except Exception as exc:
             if not _is_network(exc):
                 raise
+            logger.warning("MECHANISM_LLM_NETWORK repo=%s err=%s", repo_name, type(exc).__name__)
             result = None
         else:
             calls.add(result.usage)
@@ -314,6 +315,7 @@ async def _explain_repo(
 
     repair = None
     if failed:
+        logger.info("MECHANISM_STEP_REJECT repo=%s round=1 problems=%s", repo_name, failed)
         if calls.take():
             combined = TracePlan(
                 repo_slug=repo_name,
@@ -337,6 +339,7 @@ async def _explain_repo(
             except Exception as exc:
                 if not _is_network(exc):
                     raise
+                logger.warning("MECHANISM_LLM_NETWORK repo=%s err=%s", repo_name, type(exc).__name__)
                 repair = None
             else:
                 calls.add(repair.usage)
@@ -358,6 +361,8 @@ async def _explain_repo(
             index,
             title=PHASE_TITLES.get(plan.phase, plan.phase),
         )
+        if _again and repair is not None:
+            logger.info("MECHANISM_STEP_REJECT repo=%s round=2 problems=%s", repo_name, _again)
         paths.append(path)
 
     confirmed = [step for path in paths for step in path.steps if step.status == "confirmed"]
@@ -435,6 +440,7 @@ async def run_mechanism_explainer(
     topic: str,
     ctx,
     store,
+    ingest_failures: dict[str, str] | None = None,
 ) -> list[RepoMechanism]:
     """Explain the first repositories when the switch is on. The switch skips snapshots."""
     from ...config import get_settings
@@ -447,7 +453,25 @@ async def run_mechanism_explainer(
         from ...storage.mechanism_repository import MechanismRepository
 
         repository = MechanismRepository(session)
+        failures = ingest_failures or {}
         for url in list(urls)[: settings.mechanism_max_repos]:
+            if url in failures:
+                code = str(failures[url])[:60]
+                repo = _blank(url, status="failed", reason=f"ingest:{code}")
+                repository.save(task_id, plan_version, repo, f"ingest-failed:{code}")
+                repository.session.commit()
+                logger.warning("MECHANISM_INGEST_FAILED task=%s repo=%s code=%s", task_id, url, code)
+                try:
+                    await publish_node_event(
+                        ctx,
+                        _NODE_ID,
+                        NodeStatus.RUNNING,
+                        logs=[f"mechanism: {repo.repo_name} not ingested ({code})"],
+                    )
+                except Exception:
+                    logger.exception("MECHANISM_PROGRESS_FAILED task=%s", task_id)
+                results.append(repo)
+                continue
             repo = await _run_one(
                 repository,
                 task_id=task_id,
