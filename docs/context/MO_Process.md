@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-11 论文卡片核对与模板回退（分支 feature/p5-papers）
+
+- 新增 `services/papers/validate.py`：引文规范化后必须是原文子串，否则用滑窗和 SequenceMatcher（阈值 0.85）对回原句；短于 20 字的引文一律不通过。正文里的数字必须出现在引文里，否则改成「见原文」。关键数字对不上就丢掉，最多留 5 条。问题和方法都没核对上、模型报错或草稿为空时，退回摘要句子做成的模板卡；已核对的关键数字在非模型错误的回退里保留。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_card_validate.py`，12 passed。纯函数，没有联网，没有调用模型。
+
 ## 2026-10-15 P5-10 论文卡片抽取（分支 feature/p5-papers）
 
 - 新增 recipe `paper.extract_card`（FAST、thinking 关闭、json_mode、max_tokens 2048）和提示词 `prompts/papers/extract_card.md`。`services/papers/card_llm.py` 每篇一次 strict 调用，缺字段补空字符串，截断的 JSON 仍宽松解析并标 `TRUNCATED`，网关异常返回 `MODEL_ERROR` 且不重试。本任务不核对引文。
