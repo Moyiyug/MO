@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-15 P5-08 论文质量关与选篇（分支 feature/p5-papers）
+
+- 新增 `services/papers/quality.py`：H1–H8 硬淘汰（受保护候选只查撤稿和缺标题/摘要）、S1–S5 打分，权重和门槛集中在文件顶部。重复的预印本并入正式版，保留 arXiv 号和更可靠的来源。`this_year` 由调用方传入。嵌入函数缺失或抛错时只用词法相关性。
+- 新增 `services/papers/select.py`：每仓按原始论文、综述、基准、相关工作选篇，受保护的原始论文优先，跨仓同一篇只占一个卡片名额。理由由程序拼中文，不调模型。凑不够篇数不降门槛。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_quality.py` 与 `test_paper_select.py`，22 passed。没有联网，没有调用模型。
+
 ## 2026-10-15 P5-07 收集论文候选（分支 feature/p5-papers）
 
 - 新增 `services/papers/queries.py`：程序按固定顺序生成检索词（方法名、survey、benchmark、对手对比、步骤词），并可用 recipe `paper.query_fill` 最多补 1 次。预算用尽、开关关闭或 JSON 不合格时不调用或返回空。新增 `services/papers/collect.py`：仓库引用先查缓存，再按来源合并；对前 3 个已解析种子做引用图一跳；锚点粗筛不足 3 篇才走关键词。同一篇保留更可靠的来源（仓库引用高于引用图，高于关键词）。请求预算耗尽时返回已收集的候选和 `REQUEST_BUDGET_EXCEEDED`。假来源、假网关、临时 SQLite，没有真实联网。
