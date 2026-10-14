@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-10 论文卡片抽取（分支 feature/p5-papers）
+
+- 新增 recipe `paper.extract_card`（FAST、thinking 关闭、json_mode、max_tokens 2048）和提示词 `prompts/papers/extract_card.md`。`services/papers/card_llm.py` 每篇一次 strict 调用，缺字段补空字符串，截断的 JSON 仍宽松解析并标 `TRUNCATED`，网关异常返回 `MODEL_ERROR` 且不重试。本任务不核对引文。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_card_llm.py` 与 `test_mechanism_llm.py`，15 passed。假网关，没有真实模型调用。
+
 ## 2026-10-15 P5-09 论文全文切节（分支 feature/p5-papers）
 
 - 依赖加上 `pypdf==5.1.0`（requirements 与 constraints）。`services/papers/fulltext.py` 用标准库解析 arXiv HTML（按 h2/h3 切节，保留公式 alttext 和表格单元格，参考文献及之后丢掉），PDF 懒加载 pypdf，解析失败退回摘要。全文按论文键缓存为 JSON，命中缓存不再下载。`select_excerpts` 按摘要、引言、方法、实验、局限配额拼片段，实验段优先保留含数字的段落。

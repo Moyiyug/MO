@@ -248,6 +248,13 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         json_mode=True,
         max_tokens=512,
     ),
+    _recipe(
+        "paper.extract_card",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+    ),
 )
 
 RECIPES: dict[str, CallRecipe] = {recipe.id: recipe for recipe in _RECIPE_LIST}
