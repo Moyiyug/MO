@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from ...models.mechanism import CodeLocation, MechanismEdge, Phase, UncoveredItem
@@ -118,6 +118,12 @@ class TraceBudget:
 
     def file_room(self, path: str) -> bool:
         return path in self.files_read or len(self.files_read) < self.caps.max_files
+
+    def room(self) -> int:
+        left = self.caps.max_functions - self.functions_traced
+        if self.path_limit is not None:
+            left = min(left, self.path_limit - (self.functions_traced - self.path_start))
+        return max(0, left)
 
     def function_room(self) -> bool:
         if self.path_limit is not None and self.functions_traced - self.path_start >= self.path_limit:
@@ -278,7 +284,12 @@ def _pointer_refs(item: Definition, src: RepoSource) -> list[Reference]:
 
 _PLUMBING_OWNER = re.compile(r"(Monitor|Timer|Profiler|Logger|Log|Tracker|Mutex|Lock|Stats)$")
 _MACRO_NAME = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
-_PLUMBING_NAME = re.compile(r"^_?(re)?(alloc|allocate|resize|reserve|free|lock|unlock|grow)", re.I)
+_PLUMBING_NAME = re.compile(
+    r"^_?(re)?(alloc|allocate|resize|reserve|free|lock|unlock|grow)|(?-i:^\w*?(Validate|validate|Check|check)(?:[A-Z]|_[a-z]))"
+    # Re-reading the configuration each iteration (this->Configure()) is setup, not the algorithm.
+    r"|(?-i:^(Configure|LoadConfig|SaveConfig|Initialize[A-Z]\w*)$)", re.I
+)
+_PY_SETUP_NAME = re.compile(r"^_?(add_valid|add_data|set_|reset_|free_|init_|update_params)")
 _LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
 
 
@@ -367,6 +378,12 @@ def _receiver_type(ref: Reference, caller: Definition, src: RepoSource) -> str |
     for ext in (".h", ".hpp", ".hh"):
         # Members are declared in the class header (gbdt.h for gbdt.cpp).
         text += "\n" + src.files.get(stem + ext, "")
+    if not re.search(r"\b" + re.escape(receiver) + r"\s*;", text):
+        # Inherited members live in an included project header (gbm_ in xgboost/learner.h).
+        for header in _included_headers(src, caller.path):
+            body = src.files.get(header, "")
+            if re.search(r"\b" + re.escape(receiver) + r"\s*;", body):
+                text += "\n" + body
     smart = re.search(
         r"(?:unique_ptr|shared_ptr)\s*<\s*(?:const\s+)?(?:\w+::)*(\w+)[^;]*?>\s*" + re.escape(receiver) + r"\s*[;=,)]", text
     )
@@ -378,6 +395,171 @@ def _receiver_type(ref: Reference, caller: Definition, src: RepoSource) -> str |
         if found.group(1) not in {"return", "auto", "const", "delete", "new", "if", "else", "unique_ptr", "shared_ptr"}:
             return found.group(1)
     return None
+
+
+def _included_headers(src: RepoSource, path: str) -> list[str]:
+    """Project headers named by the #include lines of path (matched on the path suffix)."""
+    names = _INCLUDE_RE.findall(src.files.get(path, ""))
+    out: list[str] = []
+    for name in names:
+        name = name.replace("\\", "/")
+        for candidate in src.files:
+            if candidate == name or candidate.endswith("/" + name):
+                out.append(candidate)
+    return out
+
+
+_REGISTER_RE = re.compile(r"\b\w*REGISTER\w*\(\s*(\w+)\s*,\s*\"(\w+)\"")
+_DEFAULT_RE = re.compile(r"set_default\(\s*\"(\w+)\"\s*\)")
+
+
+def _registry_default(owners: set[str], src: RepoSource) -> str | None:
+    """Factory dispatch (GradientBooster::Create(booster)): the class registered under the
+    parameter's declared default name (XGBOOST_REGISTER_GBM(GBTree, "gbtree") + set_default("gbtree"))."""
+    cached = getattr(src, "_mo_registry", None)
+    if cached is None:
+        registered: dict[str, str] = {}
+        found_defaults: set[str] = set()
+        for text in src.files.values():
+            if "REGISTER" in text:
+                registered.update(dict(_REGISTER_RE.findall(text)))
+            if "set_default" in text:
+                found_defaults.update(_DEFAULT_RE.findall(text))
+        cached = (registered, found_defaults)
+        try:
+            object.__setattr__(src, "_mo_registry", cached)
+        except Exception:
+            pass
+    names = {cls: name for cls, name in cached[0].items() if cls in owners}
+    defaults = cached[1]
+    picks = [cls for cls, name in names.items() if name in defaults]
+    return picks[0] if len(picks) == 1 else None
+
+
+def _split_args(text: str) -> list[str]:
+    out, depth, cur = [], 0, ""
+    for ch in text:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return out
+
+
+_IFDEF_TYPEDEF_RE = re.compile(r"#\s*if(n?)def\s+(\w+)(.*?)#\s*else(.*?)#\s*endif", re.S)
+
+
+def _macro_defined(name: str, src: RepoSource) -> bool:
+    """Defined by the build config (setup.py -DNAME, CMake add_definitions/-DNAME)."""
+    for path, text in src.files.items():
+        base = path.rsplit("/", 1)[-1].lower()
+        if (base in {"setup.py", "cmakelists.txt", "meson.build", "pyproject.toml"} or base.endswith(".cmake")) \
+                and re.search(r"-D" + re.escape(name) + r"\b", text):
+            return True
+    return False
+
+
+def _resolve_typedef(name: str, text: str, src: RepoSource) -> str:
+    """typedef A Alias; under #ifdef M / #else picks the branch the build config enables."""
+    pattern = re.compile(r"typedef\s+(?:typename\s+)?(\w+)\s+" + re.escape(name) + r"\s*;")
+    for neg, macro, yes, no in _IFDEF_TYPEDEF_RE.findall(text):
+        a, b = pattern.search(yes), pattern.search(no)
+        if a and b:
+            on = _macro_defined(macro, src) != bool(neg)
+            return (a if on else b).group(1)
+    found = pattern.findall(text)
+    return found[0] if len(set(found)) == 1 else name
+
+
+def template_dispatch(ref: Reference, caller: Definition, src: RepoSource) -> list[str] | None:
+    """D::create_split() inside AnnoyIndex<S, T, Distance, ...> (typedef Distance D): the
+    concrete owners the template parameter takes at the instantiation sites, in source
+    order. None when the call is not qualified by a template parameter of the caller's class."""
+    if caller.language not in {"c", "cpp"} or "::" not in caller.qualname:
+        return None
+    text = src.files.get(caller.path, "")
+    lines = text.splitlines()
+    if not 0 < ref.line <= len(lines):
+        return None
+    qual = re.search(r"\b(\w+)\s*::\s*(?:template\s+)?" + re.escape(ref.name) + r"\b", lines[ref.line - 1])
+    if not qual:
+        return None
+    cls = _owner(caller.qualname).rsplit("::", 1)[-1]
+    decl = re.search(r"template\s*<([^{};]*?)>\s*class\s+" + re.escape(cls) + r"\b", text)
+    if not decl:
+        return None
+    params = [re.sub(r"\s*=.*$", "", item).split()[-1] for item in _split_args(decl.group(1)) if item.split()]
+    alias = qual.group(1)
+    param = alias
+    if alias not in params:
+        typedef = re.search(r"typedef\s+(\w+)\s+" + re.escape(alias) + r"\s*;", text[decl.end():])
+        param = typedef.group(1) if typedef else alias
+    if param not in params:
+        return None
+    pos = params.index(param)
+    sites: dict[str, list[str]] = {}
+    inst = re.compile(r"\b" + re.escape(cls) + r"\s*<([^;{}()]*?)>\s*(?:\(|\*|;|\w)")
+    for path, body in src.files.items():
+        if cls + "<" not in body.replace(" <", "<") or not _core_native(path):
+            continue
+        for found in inst.finditer(body):
+            args = _split_args(found.group(1))
+            if len(args) != len(params) or any(arg in params for arg in args):
+                continue  # the template's own declarations (AnnoyIndex<S, T, D, ...>)
+            sites.setdefault(path, []).append(_resolve_typedef(args[pos].split("::")[-1], body, src))
+    # The Python extension's own instantiations are the ones Python reaches (annoymodule.cc,
+    # not the Go/Lua bindings that pick the single-threaded policy).
+    python_sites = [path for path in sites if _is_binding_file(src, path)]
+    chosen = [name for path in (python_sites or list(sites)) for name in sites[path]]
+    types: list[str] = []
+    counts: dict[str, int] = {}
+    for concrete in chosen:
+        if concrete not in types:
+            types.append(concrete)
+        counts[concrete] = counts.get(concrete, 0) + 1
+    # The type instantiated most often (Angular: the no-metric default and metric="angular")
+    # leads; ties keep source order.
+    types.sort(key=lambda name: -counts[name])
+    return types or None
+
+
+_TEMPLATE_CALL = re.compile(r"^template\s+(\w+)\s*(?:<.*>)?$")
+
+
+def _own_calls(index: SymbolIndex, item: Definition) -> list[Reference]:
+    """Calls inside this definition's body. Same-qualname definitions in other bindings
+    (AnnoyIndex::build in annoygomodule.h) must not leak their calls in; and
+    `Policy::template build<S, T>(...)` is a call to build."""
+    out: list[Reference] = []
+    for ref in index.calls_from(item.qualname):
+        if ref.path != item.path or not item.start_line <= ref.line <= item.end_line:
+            continue
+        found = _TEMPLATE_CALL.match(ref.name)
+        if found:
+            ref = replace(ref, name=found.group(1))
+        out.append(ref)
+    return out
+
+
+def _size(item: Definition) -> int:
+    return item.end_line - item.start_line
+
+
+def _heaviest_callee(item: Definition, index: SymbolIndex, ranks: dict[str, float], src: RepoSource,
+                     seen: set[str]) -> Definition | None:
+    """One-level lookahead: the largest project function item would hand off to."""
+    best: Definition | None = None
+    for ref in _own_calls(index, item):
+        resolved = resolve_call(ref, item, index, ranks, src)
+        if resolved and resolved[0].qualname not in seen and (best is None or _size(resolved[0]) > _size(best)):
+            best = resolved[0]
+    return best
 
 
 def _typed_receiver_pick(ref: Reference, caller: Definition, ranked: list[Definition], src: RepoSource):
@@ -400,6 +582,9 @@ def _typed_receiver_pick(ref: Reference, caller: Definition, ranked: list[Defini
                      and not _ACCEL_PATH.search(item.path)]
         if len({_owner(item.qualname) for item in overrides}) == 1:
             return overrides[0]
+        default = _registry_default({_owner(item.qualname).rsplit("::", 1)[-1] for item in overrides}, src)
+        if default:
+            return next(item for item in overrides if _owner(item.qualname).rsplit("::", 1)[-1] == default)
         return None
     owners = {_owner(item.qualname) for item in hits}
     return hits[0] if len(owners) == 1 else None
@@ -565,7 +750,7 @@ def trace_path(
             continue
         pairs = []
         typed_names: set[str] = set()
-        for ref in index.calls_from(item.qualname):
+        for ref in _own_calls(index, item):
             resolved = resolve_call(ref, item, index, repo_map.ranks, src)
             if resolved:
                 rtype = ctx_type.get(item.qualname)
@@ -586,7 +771,47 @@ def trace_path(
                         continue
                     elif rtype and implicit:
                         ctx_type.setdefault(resolved[0].qualname, rtype)
+                if item.language in {"c", "cpp"}:
+                    tpl = template_dispatch(ref, item, src)
+                    if tpl:
+                        everyone = [d for d in index.by_name.get(ref.name, []) if "::" in d.qualname]
+                        ordered: list[Definition] = []
+                        for concrete in tpl:
+                            # Euclidean inherits side() from Minkowski: walk to the defining base.
+                            own = [d for d in everyone if _owner(d.qualname).rsplit("::", 1)[-1] == concrete] or [
+                                d for d in everyone if _is_or_derives(concrete, _owner(d.qualname).rsplit("::", 1)[-1], src)]
+                            for d in own[:1]:
+                                if d not in ordered:
+                                    ordered.append(d)
+                        if ordered:
+                            resolved = ordered
+                            if len(ordered) == 1:
+                                # One instantiation site: the template argument is known.
+                                typed_names.add(ordered[0].qualname)
+                                weak.pop(ordered[0].qualname, None)
+                            else:
+                                # Several instantiations (one per metric): honest 未确认, but the
+                                # candidates are the instantiated types and the walk continues
+                                # down the first (default) one.
+                                weak[ordered[0].qualname] = [d.qualname for d in ordered[:3]]
+                                descend_ok.add(ordered[0].qualname)
+                            pairs.append((ref, ordered[0]))
+                            continue
                 if ambiguous_resolution(ref, item, resolved, src):
+                    receiver = (ref.receiver or "").strip()
+                    if (
+                        item.language in {"c", "cpp"}
+                        and receiver not in {"", "this", "this->"}
+                        and (
+                            # A call result (gpair_.Grad()->Data()) has a type the index
+                            # cannot see, so a same-name match elsewhere proves nothing.
+                            "(" in receiver
+                            or call_affinity(ref, item, resolved[0], _included_stems(src, item.path)) == 4
+                        )
+                    ):
+                        # gpair_.Grad()->Data() matched to MMAPFile::Data in an unrelated file:
+                        # nothing ties it to the caller, so it is not shown as a step at all.
+                        continue
                     weak[resolved[0].qualname] = [r.qualname for r in resolved]
                     includes = _included_stems(src, item.path)
                     base_pick = _owner(resolved[0].qualname).rsplit("::", 1)[-1] in _base_owners(
@@ -645,6 +870,15 @@ def trace_path(
             native_bound = [pair for pair in kept if _native_priority(item, pair[1], src) == 0]
             if native_bound:
                 native_bound.sort(key=lambda pair: (not pair[0].in_loop, pair[1].language == "python"))
+                # train(): the per-iteration call (Booster.update inside the boosting loop) is
+                # the mechanism; setup calls before the loop (add_valid) are not training steps.
+                # Data registration (add_valid / set_* / reset_*) is setup, not the mechanism.
+                core = [pair for pair in native_bound if not _PY_SETUP_NAME.match(pair[1].qualname.rsplit(".", 1)[-1])]
+                if core:
+                    native_bound = core
+                looped = [pair for pair in native_bound if pair[0].in_loop]
+                if looped and any(not pair[0].in_loop for pair in native_bound):
+                    native_bound = looped
                 # Booster.update -> LGBM_BoosterUpdateOneIter: the namesake call is the path;
                 # ResetTrainingData-style side calls would spend the budget first.
                 verb = item.qualname.rsplit(".", 1)[-1].lower().strip("_")
@@ -652,10 +886,23 @@ def trace_path(
                 if namesake and native_bound[0] in namesake:
                     native_bound = namesake
                 kept = native_bound[:2]
+        # Name-only matches that cannot be walked (MMAPFile::Data for gpair_.Grad()->Data())
+        # go after the confirmed hand-offs (gbm_->DoBoost).
+        kept.sort(key=lambda pair: pair[1].qualname in weak and pair[1].qualname not in descend_ok)
+        # With little budget left, follow the core callee down (create_split -> two_means)
+        # instead of spending the last slot on light siblings (side, _split_imbalance) - but
+        # only when the next level down outweighs every sibling it would cost.
+        width = 3
+        room = budget.room()
+        if 1 < room <= 3 and len(kept) >= room:
+            child = _heaviest_callee(kept[0][1], index, repo_map.ranks, src, seen)
+            siblings = [callee for _ref, callee in kept[1:3]]
+            if child is not None and all(_size(child) > _size(other) for other in siblings[room - 2:]):
+                width = room - 1
         added: list[str] = []
         # Claim budget in priority order, then put the batch at the queue front in that order.
         batch_start = len(queue)
-        for ref, callee in kept[:3]:
+        for ref, callee in kept[:width]:
             if enqueue(callee, depth + 1, loop=ref.in_loop, front=False):
                 added.append(callee.qualname)
             elif depth + 1 > caps.max_depth:

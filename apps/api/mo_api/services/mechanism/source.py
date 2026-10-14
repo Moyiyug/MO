@@ -215,3 +215,25 @@ def excerpt(src: RepoSource, loc: CodeLocation, max_chars: int) -> str:
         cursor = line_end + 1
     marker = f"  …（中间省略 {omitted} 行）…"
     return head + marker + tail
+
+
+def statement_end_line(text: str, offset: int, *, max_lines: int = 40) -> int:
+    """Last line of the call/registration that starts at offset: `.def("add_items",
+    &Index::addItems, py::arg(...), ...)` spans several lines, not just the first."""
+    start = text.count("\n", 0, offset) + 1
+    depth = 0
+    seen_open = False
+    line = start
+    for ch in text[offset:]:
+        if ch == "\n":
+            line += 1
+            if line - start > max_lines:
+                return start
+        elif ch in "({":
+            depth += 1
+            seen_open = True
+        elif ch in ")}":
+            depth -= 1
+            if seen_open and depth <= 0:
+                return line
+    return start

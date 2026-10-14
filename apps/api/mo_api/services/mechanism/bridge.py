@@ -92,8 +92,11 @@ def _c_definitions(src: RepoSource, names: set[str]) -> list[Definition]:
 
 
 def _location(path: str, text: str, offset: int) -> CodeLocation:
+    from .source import statement_end_line
+
     line = text.count("\n", 0, offset) + 1
-    return CodeLocation(path=path, start_line=line, end_line=line, language=language_of(path))
+    end = max(line, statement_end_line(text, offset))
+    return CodeLocation(path=path, start_line=line, end_line=end, language=language_of(path))
 
 
 def _defs_named(index: SymbolIndex, name: str, *, qual_suffix: str | None = None) -> list[Definition]:

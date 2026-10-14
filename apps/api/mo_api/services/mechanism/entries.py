@@ -165,13 +165,15 @@ def _synthetic_binding(name: str, src: RepoSource) -> Definition | None:
         line = text.count("\n", 0, match.start()) + 1
         rows = text.splitlines()
         signature = rows[line - 1].strip()[:160] if rows else name
+        from .source import statement_end_line
+
         return Definition(
             name=name,
             qualname=name,
             kind="function",
             path=path,
             start_line=line,
-            end_line=line,
+            end_line=max(line, statement_end_line(text, match.start())),
             signature=signature,
             language=language_of(path),
         )
