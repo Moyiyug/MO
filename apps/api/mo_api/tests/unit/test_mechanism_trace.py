@@ -392,3 +392,9 @@ def test_untyped_call_result_receiver_is_not_attached_as_step():
     plan = trace_path(EntryPoint(phase="train", definition=entry_def, reason="override"), src, index, mapped,
                       "cpython", caps, repo_slug="r", budget=TraceBudget(caps))
     assert [s.qualname for s in plan.steps] == ["Learner::Step"]
+
+
+def _indexed_trace(files):
+    src = source_for(files)
+    index = build_symbol_index(src)
+    return src, index, build_repo_map(index)
