@@ -542,6 +542,47 @@ def _is_retryable_outline_contract_failure(exc: BaseException) -> bool:
     return False
 
 
+def _recovery_retry_active(engine, task_id: str) -> bool:
+    """True when this run executes under an approved report-recovery grant."""
+    from .report_budget import lookup_active_grant_id
+
+    grant_id = lookup_active_grant_id(engine, task_id)
+    if not grant_id:
+        return False
+    try:
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT mode FROM report_budget_grants WHERE id = ?", (grant_id,)
+            ).first()
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(row) and str(row[0]) == "recovery"
+
+
+def strict_gap_fallback(claims, verdicts, traces, docs, plan) -> int:
+    """Swap every unsupported model sentence for its templates. Returns swaps."""
+    from . import slot_report as sr
+
+    placed: set[str] = set()
+    by_text = {
+        (t.section_key, _norm_text(t.text)): t
+        for t in traces
+        if t.source in ("llm", "polished")
+    }
+    swapped = 0
+    for claim in claims:
+        if verdicts.get(claim.claim_key) == "supported":
+            continue
+        trace = by_text.get((claim.section_key, _norm_text(claim.text)))
+        if trace is None or claim.section_key not in docs:
+            continue
+        slot_ids = [] if trace.reason == "support" else list(trace.slot_ids)
+        if sr.replace_with_templates(docs[claim.section_key], plan, trace.text, slot_ids, placed):
+            swapped += 1
+            trace.source, trace.reason = "replaced", f"recovery:{verdicts.get(claim.claim_key)}"
+    return swapped
+
+
 def _close_to_slots(plan, section_key: str, trace) -> bool:
     """A verbalized fact sentence that is roughly the size of the slot statements it covers."""
     chapter = plan.chapters.get(section_key)
@@ -736,6 +777,15 @@ class DefaultReaderReportStages:
         return await self._editor.correct_sentences(payload, drafts)
 
 
+def _figures_for_snapshot(mechanism):
+    """Draw one static figure per phase. No mechanism means no figures."""
+    if mechanism is None:
+        return []
+    from .mechanism.figure_layout import build_figures
+
+    return build_figures(mechanism)
+
+
 class ReaderReadyReportPipeline:
     def __init__(
         self,
@@ -809,10 +859,53 @@ class ReaderReadyReportPipeline:
         self._paid_call_cap: int | None = None
         self._paid_calls = 0
         self._quick_read: dict[str, object] | None = None
+        self._mechanism = None
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
         return self.revision_request
+
+    def _plan_version_for_mechanism(self) -> int | None:
+        """Plan version stored with a mechanism row. Missing stays missing, not zero."""
+        return self.context.plan_version
+
+    def _mechanism_for_snapshot(self, task_id: str):
+        """Read a saved explanation. One-section regeneration keeps the previous copy."""
+        if self.target_section is not None:
+            return self._stored_mechanism(task_id)
+        if not get_settings().mechanism_explainer:
+            return None
+        from ..models.mechanism import MechanismExplainer
+        from ..storage.mechanism_repository import MechanismRepository
+        from .mechanism.align import align_phases
+
+        repos = [
+            repo
+            for repo in MechanismRepository(self.session).list_for_task(
+                task_id, self._plan_version_for_mechanism()
+            )
+            if repo.status in {"ok", "partial"}
+        ][:2]
+        if not repos:
+            return None
+        return MechanismExplainer(
+            repos=repos,
+            alignments=align_phases(repos),
+            generated_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+    def _stored_mechanism(self, task_id: str):
+        from ..models.mechanism import MechanismExplainer
+
+        latest = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if latest is None:
+            return None
+        if latest.mechanism is not None:
+            return latest.mechanism
+        raw = (latest.provenance.usage_summary or {}).get("mechanism")
+        if not isinstance(raw, dict):
+            return None
+        return MechanismExplainer.model_validate(raw)
 
     @property
     def _plan_version(self) -> int:
@@ -1396,6 +1489,9 @@ class ReaderReadyReportPipeline:
             cover = getattr(self.outline_finalizer, "cover_objectives", None)
             if callable(cover):
                 candidate, _covered = cover(candidate)
+            fill_ideas = getattr(self.outline_finalizer, "fill_required_ideas", None)
+            if callable(fill_ideas):
+                candidate, _ideas = fill_ideas(candidate)
             if get_settings().report_flow == "slot":
                 from .reader_report_llm import fill_claim_sources
 
@@ -2206,13 +2302,21 @@ class ReaderReadyReportPipeline:
                 if row.model_profile_id != "deterministic"
             }
         )
+        mechanism = getattr(self, "_mechanism", None)
+        usage = self.usage_summary() if self._usage or self._paid_call_cap is not None else None
+        if mechanism is not None:
+            usage = dict(usage or {})
+            usage["mechanism_calls"] = sum(repo.coverage.llm_calls for repo in mechanism.repos)
+            # The snapshot table has no mechanism column. Keep a copy in provenance
+            # so a later one-section regenerate can restore it without a new table.
+            usage["mechanism"] = mechanism.model_dump(mode="json")
         provenance = ReportSnapshotProvenance(
             renderer_name="reader-ready-pipeline",
             renderer_version="1.0",
             source_fingerprint=_fingerprint(inputs),
             generation_reason="workflow",
             model_profile_id=",".join(profile_ids) if profile_ids else None,
-            usage_summary=self.usage_summary() if self._usage or self._paid_call_cap is not None else None,
+            usage_summary=usage,
             slot_trace=getattr(self, "_slot_trace", None),
         )
         try:
@@ -2228,6 +2332,7 @@ class ReaderReadyReportPipeline:
                 },
                 generation_provenance=provenance,
                 comparison_table=self._comparison_table,
+                mechanism=mechanism,
                 **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
@@ -2288,6 +2393,7 @@ class ReaderReadyReportPipeline:
                     ),
                     "publication_level": publication_level,
                     "gap_summary": gap_summary,
+                    "mechanism_figures": _figures_for_snapshot(mechanism),
                 }
             )
             snapshot = ReportSnapshotRepository(self.session).create_next(
@@ -3526,6 +3632,13 @@ class ReaderReadyReportPipeline:
         swapped = 0
         stance_kept = 0
         placed: set[str] = set()
+        # kept "insufficient" sentences still count as ledger gaps: never keep so many that the
+        # gap gate blocks the whole report -- past the cap they fall back to their templates
+        keep_cap = int(gap_ratio_for(
+            self.context.task.template or "research_landscape",
+            overrides=settings.report_gap_ratio_by_template,
+            default=settings.report_gap_ratio_default,
+        ) * len(claims) * 0.5)
         for claim in claims:
             trace = model_written.get((claim.section_key, _norm_text(claim.text)))
             if trace is None or verdicts.get(claim.claim_key) == "supported":
@@ -3538,7 +3651,8 @@ class ReaderReadyReportPipeline:
                     swapped += 1
                     trace.source, trace.reason = "replaced", f"support_stance:{verdicts.get(claim.claim_key)}"
                 continue
-            if verdicts.get(claim.claim_key) == "insufficient" and _close_to_slots(plan, claim.section_key, trace):
+            if (verdicts.get(claim.claim_key) == "insufficient" and stance_kept < keep_cap
+                    and _close_to_slots(plan, claim.section_key, trace)):
                 # validator already proved numbers/entities/hedge match the slot, and the
                 # sentence adds little beyond it: "not enough evidence" is the judge's gap, keep it
                 stance_kept += 1
@@ -3604,6 +3718,31 @@ class ReaderReadyReportPipeline:
             swapped, len(deduped), len(fallbacks), demoted, plan.status, decision.level,
             ",".join(decision.reasons) or "-", len(self._usage),
         )
+        if (
+            not decision.publish
+            and "EVIDENCE_LEDGER_GAP_RATIO_EXCEEDED" in decision.reasons
+            and _recovery_retry_active(self.session.get_bind(), task_id)
+        ):
+            # An approved retry must change something: every remaining model-written
+            # sentence the judge did not support falls back to its evidence template
+            # (no keep_cap), then the gate is evaluated again. Before this the retry
+            # replayed the cached stages and re-blocked in 0.2s (YOLO 07c3788f).
+            strict = strict_gap_fallback(claims, verdicts, traces, docs, plan)
+            if strict:
+                drafts = materialize_all()
+                self._rule_links(drafts, traces, evidence_text)
+                claims, _links, verdicts, _summary = self._compute_ledger(
+                    outline=outline, drafts=drafts, reviews=[]
+                )
+                decision = wf.decide(
+                    claims, verdicts,
+                    max_gap_ratio=max_gap,
+                    min_support_rate=settings.report_write_first_min_support_rate,
+                )
+            logger.info(
+                "REPORT_SLOT_RECOVERY task=%s strict_swapped=%d level=%s reasons=%s",
+                task_id, strict, decision.level, ",".join(decision.reasons) or "-",
+            )
         if not decision.publish:
             raise ReaderReportPipelineError(
                 "Reader-ready evidence ledger gate is blocked",
@@ -3614,6 +3753,7 @@ class ReaderReadyReportPipeline:
         self._quick_read = sr.quick_read(plan, docs)
         if backfill:
             self._quick_read["external_benchmarks"] = backfill
+        self._mechanism = self._mechanism_for_snapshot(task_id)
         self._slot_trace = {
             "flow": "slot",
             "verbalize": settings.report_slot_verbalize,

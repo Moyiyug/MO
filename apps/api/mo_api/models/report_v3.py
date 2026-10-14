@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from .enums import OutputLanguage
 from .evidence import ReportClaim
+from .mechanism import MechanismExplainer
+from .mechanism_figure import MechanismFigure
 from .method_comparison import MethodComparisonTable
 from .research_artifact import (
     ArtifactProvenance,
@@ -156,6 +158,8 @@ class ReportSnapshot(BaseModel):
     reader_contract_version: str | None = None
     publication_level: PublicationLevel | None = None
     gap_summary: GapSummary | None = None
+    mechanism: MechanismExplainer | None = None
+    mechanism_figures: list[MechanismFigure] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_references_and_sections(self) -> "ReportSnapshot":

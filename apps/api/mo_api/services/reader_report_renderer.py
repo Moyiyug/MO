@@ -12,6 +12,7 @@ from typing import Mapping
 from urllib.parse import quote
 
 from ..models.enums import OutputLanguage
+from ..models.mechanism import MechanismExplainer
 from ..models.method_comparison import MethodComparisonTable
 from ..models.reader_report import NarrativeSectionDraft, ReaderReportOutline
 from ..models.report_v3 import (
@@ -25,6 +26,7 @@ from ..models.report_v3 import (
     ReportSnapshotStatus,
 )
 from ..models.research_artifact import ArtifactType, ResearchArtifact
+from .mechanism_render import render_mechanism_markdown
 from .method_comparison_render import render_comparison_markdown
 from .report_context import source_fingerprint
 from .report_v3_renderer import SECTION_ARTIFACT_OWNER
@@ -353,6 +355,7 @@ class ReaderReadyReportRenderer:
         comparison_table: MethodComparisonTable | None = None,
         reader_refs: Mapping[str, str] | None = None,
         quick_read: Mapping[str, object] | None = None,
+        mechanism: MechanismExplainer | None = None,
     ) -> ReportSnapshot:
         self._validate_inputs(
             task_id=task_id,
@@ -426,6 +429,7 @@ class ReaderReadyReportRenderer:
         )
 
         sections: list[ReportSectionV3] = []
+        mechanism_markdown: str | None = None
         for index, key in enumerate(CANONICAL_SECTION_KEYS, start=1):
             draft = drafts[key]
             owner = SECTION_ARTIFACT_OWNER[key]
@@ -468,6 +472,8 @@ class ReaderReadyReportRenderer:
                     section_parts.extend(["", rendered_items])
             section_parts.extend(["", evidence_link])
             section_markdown = "\n".join(section_parts).strip()
+            if key == "research_landscape" and mechanism is not None:
+                mechanism_markdown = render_mechanism_markdown(mechanism, safe=safe)
             claims = [
                 claim.model_copy(update={"claim": plain(claim.claim)})
                 for claim in artifact.claims
@@ -531,9 +537,12 @@ class ReaderReadyReportRenderer:
                 "source_fingerprint": source_fingerprint(fingerprint_payload),
             }
         )
-        markdown = "\n\n".join(
-            ["\n".join(introduction).strip(), *(section.markdown for section in sections)]
-        )
+        markdown_blocks = ["\n".join(introduction).strip()]
+        for section in sections:
+            markdown_blocks.append(section.markdown)
+            if section.key == "research_landscape" and mechanism_markdown:
+                markdown_blocks.append(mechanism_markdown)
+        markdown = "\n\n".join(markdown_blocks)
         dependency_warnings = [
             warning
             for artifact in artifacts.values()
@@ -568,6 +577,7 @@ class ReaderReadyReportRenderer:
             narrative_workflow_version=generation_provenance.renderer_version,
             reader_ready=True,
             output_language=OutputLanguage(language),
+            mechanism=mechanism,
         )
 
     @staticmethod

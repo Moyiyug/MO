@@ -4,6 +4,7 @@ import { routePaths } from '@/app/routePaths'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { CANONICAL_REPORT_SECTION_KEYS, type ReportEvidenceIndexItem, type ReportSectionV3, type ReportSnapshot } from '@/types'
 
+import { MechanismChapter } from '../mechanism/MechanismChapter'
 import { ReportEvidenceLink } from './ReportEvidenceLink'
 import { citationTitles, markdownWithCitations, sectionCitations } from './reportCitations'
 
@@ -99,7 +100,8 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
       const evidenceClaimIds = new Map<string, string>()
       section.claims.forEach((claim) => claim.evidence_ids.forEach((evidenceId) => evidenceClaimIds.set(evidenceId, claim.id)))
       const citations = sectionCitations(section, evidenceById)
-      return <section key={section.key} id={`report-section-${section.key}`} className="mo-report-article-section">
+      const showMechanism = index === 2 && (snapshot.mechanism?.repos.length ?? 0) > 0
+      return [<section key={section.key} id={`report-section-${section.key}`} className="mo-report-article-section">
         <p className="mo-report-chapter-number">第 {String(index + 1).padStart(2, '0')} 章</p>
         <h2>{section.title}</h2>
         {snapshot.reader_contract_version === 'reader-support-v2' && section.claims.length === 0 && (
@@ -127,7 +129,9 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
             {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={evidenceId} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
           </div>
         </details>}
-      </section>
+      </section>,
+      showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} figures={snapshot.mechanism_figures} evidenceById={evidenceById} taskId={taskId} reportVersion={snapshot.version} section={section.key} /> : null,
+    ]
     })}
   </article>
 }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.services.repo_summary_text import readable_summary
+
 import inspect
 import json
 from collections import defaultdict
@@ -382,7 +384,7 @@ def _build_landscape(request: ArtifactBuildRequest) -> ArtifactCandidate:
         entities.append(
             LandscapeEntity(
                 id=card.id, entity_type=LandscapeEntityType.REPOSITORY,
-                name=card.repo_name, summary=card.summary, evidence_ids=card.evidence_ids,
+                name=card.repo_name, summary=readable_summary(card.summary), evidence_ids=card.evidence_ids,
             )
         )
         relationships.append(
@@ -762,7 +764,7 @@ def _build_method_assessment(request: ArtifactBuildRequest) -> ArtifactCandidate
                 method_id=card.id,
                 repo_url=canonical or None,
                 name=card.repo_name,
-                conceptual_contribution=card.summary,
+                conceptual_contribution=readable_summary(card.summary) or card.repo_name,
                 empirical_support=(
                     copy["evidence_collected"]
                     if card.evidence_ids

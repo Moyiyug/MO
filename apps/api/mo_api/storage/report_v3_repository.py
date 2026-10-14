@@ -78,9 +78,29 @@ def _snapshot_to_row(snapshot: ReportSnapshot) -> ReportSnapshotTable:
     )
 
 
+def _stored_mechanism(provenance) -> dict:
+    """The table has no mechanism column; the snapshot keeps it in usage_summary.
+
+    Restore it on read and redraw the deterministic figures, so the page gets the
+    interactive chapter and not only the Markdown copy."""
+    usage = (provenance or {}).get("usage_summary") if isinstance(provenance, dict) else None
+    raw = usage.get("mechanism") if isinstance(usage, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    try:
+        from ..models.mechanism import MechanismExplainer
+        from ..services.mechanism.figure_layout import build_figures
+
+        mechanism = MechanismExplainer.model_validate(raw)
+        return {"mechanism": mechanism, "mechanism_figures": build_figures(mechanism)}
+    except Exception:  # an old or damaged payload must not break the report read
+        return {}
+
+
 def _row_to_snapshot(row: ReportSnapshotTable) -> ReportSnapshot:
     return ReportSnapshot.model_validate(
         {
+            **_stored_mechanism(row.provenance),
             "id": row.id, "task_id": row.task_id, "version": row.version,
             "schema_version": row.schema_version, "report_template": row.report_template,
             "artifact_references": row.artifact_references or [], "sections": row.sections or [],

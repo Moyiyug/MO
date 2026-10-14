@@ -382,6 +382,43 @@ class ReaderReportOutlineFinalizer:
             best.concepts.append(objective)
         return fixed, len(missing)
 
+    _IDEA_TEMPLATES_ZH = {
+        "mechanism": "{c}的工作原理与处理流程",
+        "distinction": "{c}在不同方案间的差异与取舍",
+        "uncertainty": "{c}相关结论的适用边界与证据缺口",
+    }
+    _IDEA_TEMPLATES_EN = {
+        "mechanism": "how {c} works: mechanism and process",
+        "distinction": "comparison and trade-offs of {c}",
+        "uncertainty": "limitations and evidence gaps around {c}",
+    }
+
+    @classmethod
+    def fill_required_ideas(cls, outline: ReaderReportOutline) -> tuple[ReaderReportOutline, int]:
+        """Deterministic repair for CHAPTER_REQUIRED_IDEA_MISSING: add one phrase per
+        missing idea group, derived from the chapter's own concepts. No model call."""
+        fixed = outline.model_copy(deep=True)
+        added = 0
+        for chapter in fixed.chapter_plans:
+            if chapter.section_key in _NON_SUBSTANTIVE_SECTIONS:
+                continue
+            missing = cls._missing_idea_groups(chapter.required_ideas)
+            if not missing:
+                continue
+            seed = next((c.strip() for c in chapter.concepts if c and c.strip()), "") or (
+                chapter.purpose or chapter.section_key
+            ).strip()[:24]
+            lang = str(getattr(outline.language, "value", outline.language))
+            zh = bool(_CJK_CHAR_RE.search(seed)) or lang.startswith("zh")
+            templates = cls._IDEA_TEMPLATES_ZH if zh else cls._IDEA_TEMPLATES_EN
+            for group in missing:
+                idea = templates[group].format(c=seed)
+                if not (cls._idea_matches_group(idea, _IDEA_GROUPS[group]) and cls._idea_has_chapter_semantics(idea)):
+                    idea = templates[group].format(c=f"{chapter.section_key} {seed}")
+                chapter.required_ideas.append(idea)
+                added += 1
+        return fixed, added
+
     @staticmethod
     def _objective_is_covered(
         objective: str,

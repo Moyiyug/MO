@@ -233,6 +233,12 @@ async def export_report(
             )
         snapshot = snapshots.get_latest(task_id)
         markdown = cached.markdown
+    figures = getattr(snapshot, "mechanism_figures", None) if snapshot is not None else None
+    if figures:
+        from ..services.mechanism_render import refresh_figures
+
+        # Figures are redrawn from the stored mechanism data on read; export those.
+        markdown = refresh_figures(markdown, list(figures))
     evidence = {item.id: item for item in EvidenceRepository(session).list_by_task(task_id)}
     content = markdown_with_gap_markers(
         markdown_with_citation_footnotes(markdown, snapshot, evidence), snapshot

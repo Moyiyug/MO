@@ -659,7 +659,57 @@ async def _v2_code_understanding(
         for item in ctx.evidence_service.list_by_task(task_id)
     ]
     _write_v2_seed(task_id, urls, analyzed_by_url, gap_by_url, code_insights, evidence_ids)
+    if blocked_reason is None:
+        from ...services.mechanism.run import run_mechanism_explainer
+
+        try:
+            mech_urls, ingest_failures = _with_failed_approved(state, urls)
+            await run_mechanism_explainer(
+                task_id=task_id,
+                plan_version=getattr(vector_store, "plan_version", None) or ctx.plan_version,
+                urls=mech_urls,
+                ingest_failures=ingest_failures,
+                topic=goal,
+                ctx=ctx,
+                store=vector_store,
+            )
+        except Exception:  # noqa: BLE001 — 机制解读永不拖垮节点
+            logger.exception("MECHANISM_HOOK_FAILED task=%s", task_id)
     return {"code_insights": code_insights, "evidence_items": evidence_items}
+
+
+def _with_failed_approved(state, urls: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Keep approved repos that failed ingest in plan order, with their error code.
+
+    vLLM failed ingest (WORKER_RESULT_INVALID) and then vanished from the chapter with
+    no trace. An approved repo is either explained or shown with its failure reason.
+    """
+    published = set(urls)
+    codes: dict[str, str] = {}
+    for item in state.get("errors") or []:
+        if not isinstance(item, dict) or not item.get("repo"):
+            continue
+        try:
+            key = canonical_source_uri(str(item["repo"]))
+        except ValueError:
+            continue
+        codes.setdefault(key, str(item.get("msg") or "INGEST_FAILED"))
+    ordered: list[str] = []
+    failures: dict[str, str] = {}
+    for raw in state.get("repo_urls") or []:
+        try:
+            url = canonical_source_uri(str(raw))
+        except ValueError:
+            continue
+        if url in ordered:
+            continue
+        if url in published:
+            ordered.append(url)
+        else:
+            ordered.append(url)
+            failures[url] = codes.get(url, "INGEST_FAILED")
+    ordered.extend(u for u in urls if u not in ordered)
+    return ordered, failures
 
 
 def _write_v2_seed(

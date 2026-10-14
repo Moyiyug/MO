@@ -153,15 +153,17 @@ class RepoIngestPipeline:
             asyncio.create_task(_one(index, url))
             for index, url in enumerate(repo_urls)
         ]
-        try:
-            done = await asyncio.gather(*tasks)
-        except BaseException:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-        return sorted(done, key=lambda item: item.input_position)
+        # An expansion/approval stop in one repo must not cancel a sibling mid-clone: the
+        # others see _stopped at their next checkpoint and return PIPELINE_STOPPED, so the
+        # resumed run re-ingests them cleanly. Other errors still cancel everything.
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for item in results:
+            if isinstance(item, BaseException) and not isinstance(item, IndexExpansionApprovalRequired):
+                raise item
+        for item in results:
+            if isinstance(item, BaseException):
+                raise item
+        return sorted(results, key=lambda item: item.input_position)
 
     def _hold(self, sem: asyncio.Semaphore, name: str):
         pipeline = self

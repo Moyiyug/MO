@@ -174,6 +174,19 @@ class Settings(BaseSettings):
     report_slot_benchmark_backfill: bool = False  # 外部基准站补数（国内可能无法访问）：默认关闭
     report_slot_benchmark_timeout_s: float = Field(default=3.0, gt=0, le=15)
     report_slot_benchmark_urls: list[str] = Field(default_factory=list)
+    # P4 仓库机制解读（默认关闭；见 docs/maintenance/2026-10-12-repo-workflow-explainer-design.md §6）
+    mechanism_explainer: bool = False
+    mechanism_max_repos: int = Field(default=2, ge=1, le=2)
+    mechanism_max_paths: int = Field(default=2, ge=1, le=3)
+    mechanism_max_files: int = Field(default=18, ge=1, le=40)
+    mechanism_max_functions: int = Field(default=14, ge=1, le=24)
+    mechanism_max_steps_per_path: int = Field(default=8, ge=2, le=12)
+    mechanism_trace_depth: int = Field(default=6, ge=1, le=8)
+    mechanism_max_calls: int = Field(default=6, ge=0, le=12)
+    mechanism_signature_map_tokens: int = Field(default=2000, ge=200, le=4000)
+    mechanism_snippet_chars: int = Field(default=2400, ge=400, le=6000)
+    mechanism_entry_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
+    mechanism_export_mermaid: bool = False  # 导出图注后附 mermaid 文本；默认关闭
     report_write_first_max_calls: int = Field(default=16, ge=4, le=40)  # 每份报告付费调用硬上限（不含命中缓存）
     report_write_first_min_support_rate: float = Field(default=0.5, ge=0.0, le=1.0)  # 发布前支持率下限
     report_benchmark_search_max_queries: int = Field(default=2, ge=0, le=4)  # 定向跑分检索最多查询数
