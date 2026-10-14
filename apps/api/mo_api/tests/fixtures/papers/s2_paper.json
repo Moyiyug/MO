@@ -1,0 +1,14 @@
+{
+  "paperId": "abc123",
+  "title": "Efficient and robust approximate nearest neighbor search",
+  "abstract": "We present HNSW.",
+  "year": 2016,
+  "venue": "IEEE TPAMI",
+  "citationCount": 2500,
+  "influentialCitationCount": 320,
+  "publicationTypes": ["JournalArticle"],
+  "externalIds": {"ArXiv": "1603.09320", "DOI": "10.1109/TPAMI.2018.2889473"},
+  "isOpenAccess": true,
+  "openAccessPdf": {"url": "https://arxiv.org/pdf/1603.09320"},
+  "authors": [{"name": "Yu. A. Malkov"}]
+}
