@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-07 收集论文候选（分支 feature/p5-papers）
+
+- 新增 `services/papers/queries.py`：程序按固定顺序生成检索词（方法名、survey、benchmark、对手对比、步骤词），并可用 recipe `paper.query_fill` 最多补 1 次。预算用尽、开关关闭或 JSON 不合格时不调用或返回空。新增 `services/papers/collect.py`：仓库引用先查缓存，再按来源合并；对前 3 个已解析种子做引用图一跳；锚点粗筛不足 3 篇才走关键词。同一篇保留更可靠的来源（仓库引用高于引用图，高于关键词）。请求预算耗尽时返回已收集的候选和 `REQUEST_BUDGET_EXCEEDED`。假来源、假网关、临时 SQLite，没有真实联网。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_queries.py` 与 `test_paper_collect.py`，13 passed。
+
 ## 2026-10-15 P5-06 从仓库文件抽取论文引用（分支 feature/p5-papers）
 
 - 新增 `services/papers/repo_citations.py`：从 README、CITATION.cff、bibtex、paper*.md 和 docs 文本里抽取 arXiv / DOI 种子，标出引用小节、preferred-citation 和 bibtex 块里的主引用，跳过 Zenodo 软件 DOI，按主键去重并截断。纯函数，输入是内存里的 `RepoSource`，不联网、不调模型，不改 `services/mechanism/`。
