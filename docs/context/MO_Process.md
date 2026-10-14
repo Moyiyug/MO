@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-15 P5-12 论文调研编排与节点接入（分支 feature/p5-papers）
+
+- 新增 `services/papers/run.py`：开关关闭时直接跳过且不创建 HTTP 客户端；来源都不可用时 skip_reason 为「论文来源暂不可用」；同一任务、计划和指纹已有结果则直接返回。串起探测、仓库引用、收集、打分、选篇、全文、卡片缓存、抽取、核对、证据登记和结果入库。模型预算用尽的论文做成模板卡。未预期异常记为 failed，skip_reason 固定为「论文调研内部错误」，不包含异常原文，也不向外抛出。
+- 新增 `services/papers/evidence.py`：只为已核对字段登记证据，locator 为 `card#字段` 或 `card#number-序号`。
+- `paper_research` 节点在 `paper_scout` 打开时，于 paper_supplement seed 之后调用调研；证据列表改到调用之后收集。开关关闭时不调用。PaperQA / Tavily 与 seed 格式未改。
+- 测试：`test_paper_run.py` 与 `test_paper_evidence.py` 8 passed；`-k paper_research` 21 passed。假来源、假网关、临时 SQLite，没有真实联网。
+- 后端全套 `pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4`：12 failed，2689 passed，约 937 秒。`test_catalog_ids_match_spec` 失败：目录多了 `paper.query_fill` 和 `paper.extract_card`，`test_model_recipes.py` 仍断言 27 条。该文件不在本任务 §3，没有改。另 11 个 slot / write_first 失败是本机 `report_reader_contract_mode=v2`（代码默认 legacy）下 v2 证据包没有 `evidence_id`；将该变量设为 legacy 后重跑这两个文件 11 passed。未推送。
+
 ## 2026-10-15 P5-11 论文卡片核对与模板回退（分支 feature/p5-papers）
 
 - 新增 `services/papers/validate.py`：引文规范化后必须是原文子串，否则用滑窗和 SequenceMatcher（阈值 0.85）对回原句；短于 20 字的引文一律不通过。正文里的数字必须出现在引文里，否则改成「见原文」。关键数字对不上就丢掉，最多留 5 条。问题和方法都没核对上、模型报错或草稿为空时，退回摘要句子做成的模板卡；已核对的关键数字在非模型错误的回退里保留。
