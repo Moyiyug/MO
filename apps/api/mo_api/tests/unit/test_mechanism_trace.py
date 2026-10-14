@@ -216,3 +216,179 @@ def test_regex_fallback_skips_control_blocks_and_keeps_receivers():
     assert [item.qualname for item in defs] == ["G::Step"]
     train = [ref for ref in refs if ref.name == "Train"][0]
     assert train.enclosing == "G::Step" and train.receiver == "learner_"
+
+
+def _cdef(q, path, lines=(1, 20)):
+    from mo_api.services.mechanism.symbols import Definition
+
+    return Definition(name=q.split("::")[-1], qualname=q, kind="method", path=path,
+                      start_line=lines[0], end_line=lines[1], signature=q + "()", language="cpp")
+
+
+def test_inherited_smart_ptr_member_resolves_via_registry_default():
+    from mo_api.services.mechanism.symbols import Reference
+    from mo_api.services.mechanism.trace import _typed_receiver_pick, ambiguous_resolution
+
+    files = {
+        "include/lib/learner.h": "class Learner { protected:\n  std::unique_ptr<Booster> gbm_;\n};\n",
+        "include/lib/gbm.h": "class Booster { virtual void DoBoost() = 0; };\n",
+        "src/gbm/tree.cc": "class GBTree : public Booster { void DoBoost(); };\nREGISTER_GBM(GBTree, \"gbtree\")\n",
+        "src/gbm/linear.cc": "class GBLinear : public Booster { void DoBoost(); };\nREGISTER_GBM(GBLinear, \"gblinear\")\n",
+        "src/learner.cc": (
+            '#include "lib/learner.h"\n'
+            'struct P { void decl() { DECLARE_FIELD(booster).set_default("gbtree"); } };\n'
+            "void LearnerImpl::UpdateOneIter() { gbm_->DoBoost(); }\n"
+        ),
+    }
+    src = source_for(files)
+    caller = _cdef("LearnerImpl::UpdateOneIter", "src/learner.cc", (3, 3))
+    ranked = [_cdef("GBLinear::DoBoost", "src/gbm/linear.cc"), _cdef("GBTree::DoBoost", "src/gbm/tree.cc")]
+    ref = Reference(name="DoBoost", path="src/learner.cc", line=3, enclosing=caller.qualname, receiver="gbm_")
+    assert _typed_receiver_pick(ref, caller, ranked, src).qualname == "GBTree::DoBoost"
+    # Without a declared default the factory dispatch stays undecided.
+    files["src/learner.cc"] = files["src/learner.cc"].replace('set_default("gbtree")', 'describe("x")')
+    src2 = source_for(files)
+    assert _typed_receiver_pick(ref, caller, ranked, src2) is None
+    assert ambiguous_resolution(ref, caller, ranked, src2)
+
+
+_TPL_LIB = (
+    "template<typename S, typename Distance, class Policy>\n"
+    "class Index {\n"
+    "public:\n"
+    "  typedef Distance D;\n"
+    "  void build() {\n"
+    "    Policy::template build<S>(this);\n"
+    "    D::create_split(this);\n"
+    "  }\n"
+    "};\n"
+)
+
+
+def _tpl_files(module: str) -> dict[str, str]:
+    return {
+        "src/lib.h": _TPL_LIB,
+        "setup.py": "args += ['-DMULTI_BUILD']\n",
+        "src/module.cc": "static PyMethodDef methods[] = {};\n" + module,
+        "src/gomodule.h": "x = new Index<int, Euclid, SinglePolicy>(f);\n",
+    }
+
+
+def test_template_dispatch_from_instantiation_sites():
+    from mo_api.services.mechanism.symbols import Reference
+    from mo_api.services.mechanism.trace import template_dispatch
+
+    module = (
+        "#ifdef MULTI_BUILD\n  typedef MultiPolicy BuildPolicy;\n#else\n  typedef SinglePolicy BuildPolicy;\n#endif\n"
+        "a = new Index<int, Angular, BuildPolicy>(f);\n"
+        "b = new Index<int, Angular, BuildPolicy>(f);\n"
+        "c = new Index<int, Euclid, BuildPolicy>(f);\n"
+    )
+    src = source_for(_tpl_files(module))
+    caller = _cdef("Index::build", "src/lib.h", (5, 8))
+    policy = Reference(name="build", path="src/lib.h", line=6, enclosing=caller.qualname, receiver=None)
+    split = Reference(name="create_split", path="src/lib.h", line=7, enclosing=caller.qualname, receiver=None)
+    # Only the Python extension's sites count, and the build config enables MULTI_BUILD.
+    assert template_dispatch(policy, caller, src) == ["MultiPolicy"]
+    # Two metrics instantiated: both stay candidates, the more common one first.
+    assert template_dispatch(split, caller, src) == ["Angular", "Euclid"]
+    # A call not qualified by a template parameter is not template dispatch.
+    plain = Reference(name="build", path="src/lib.h", line=5, enclosing=caller.qualname, receiver=None)
+    assert template_dispatch(plain, caller, src) is None
+    # Macro not defined by the build: the #else branch.
+    files = _tpl_files(module)
+    files["setup.py"] = "args = []\n"
+    assert template_dispatch(policy, caller, source_for(files)) == ["SinglePolicy"]
+
+
+import pytest
+
+
+@pytest.mark.parametrize("max_functions", [10, 4])
+def test_template_dispatch_in_trace_confirms_single_and_flags_multi(max_functions):
+    files = _tpl_files(
+        "#ifdef MULTI_BUILD\n  typedef MultiPolicy BuildPolicy;\n#else\n  typedef SinglePolicy BuildPolicy;\n#endif\n"
+        "a = new Index<int, Angular, BuildPolicy>(f);\n"
+        "c = new Index<int, Euclid, BuildPolicy>(f);\n"
+    )
+    files["src/lib.h"] += (
+        "class MultiPolicy {\npublic:\n  static void build(void* p) {\n    int a = 1;\n    int b = 2;\n    run(p);\n  }\n};\n"
+        "class SinglePolicy {\npublic:\n  static void build(void* p) {\n    int a = 1;\n    int b = 2;\n    run(p);\n  }\n};\n"
+        "class Angular {\npublic:\n  static void create_split(void* n) {\n    int a = 1;\n    int b = 2;\n    two_means(n);\n  }\n};\n"
+        "class Euclid {\npublic:\n  static void create_split(void* n) {\n    int a = 1;\n    int b = 2;\n    two_means(n);\n  }\n};\n"
+        "void two_means(void* n) {\n  int a = 1;\n  int b = 2;\n  int c = 3;\n  int d = 4;\n}\n"
+    )
+    from mo_api.services.mechanism.symbols import build_symbol_index
+    from mo_api.services.mechanism.repo_map import build_repo_map
+    from mo_api.services.mechanism.entries import EntryPoint
+
+    src = source_for(files)
+    index = build_symbol_index(src)
+    mapped = build_repo_map(index)
+    entry_def = next(d for d in index.by_name["build"] if d.qualname == "Index::build")
+    # 4 functions: the policy hand-off and the split chain must still reach two_means.
+    caps = _caps(max_functions=max_functions)
+    entry = EntryPoint(phase="build", definition=entry_def, reason="override")
+    plan = trace_path(entry, src, index, mapped, "cpython", caps, repo_slug="r", budget=TraceBudget(caps))
+    by = {s.qualname: s for s in plan.steps}
+    assert by["MultiPolicy::build"].status == "confirmed"
+    assert "SinglePolicy::build" not in by
+    assert by["Angular::create_split"].status == "unconfirmed"
+    assert by["Angular::create_split"].candidates[:2] == ["Angular::create_split", "Euclid::create_split"]
+    assert "two_means" in by
+
+
+def test_tight_budget_follows_core_callee_down():
+    from mo_api.services.mechanism.trace import TraceBudget as TB
+
+    caps = _caps(max_functions=4)
+    b = TB(caps)
+    b.functions_traced = 1
+    assert b.room() == 3
+    b.start_path(2)
+    assert b.room() == 2
+
+
+def test_statement_end_line_spans_binding_registration():
+    from mo_api.services.mechanism.source import statement_end_line
+
+    text = 'm.def("x", &f);\n    .def("add_items",\n        &Index::addItems,\n        py::arg("data"),\n        py::arg("k") = 1)\n    .def("y", &g);\n'
+    offset = text.index('.def("add_items"')
+    assert statement_end_line(text, offset) == 5
+    assert statement_end_line("no parens here", 0) == 1
+
+
+def test_setup_and_config_calls_are_not_mechanism_steps():
+    from mo_api.services.mechanism.trace import _PLUMBING_NAME, _PY_SETUP_NAME
+
+    for name in ("Configure", "InitializeModel", "LGBM_BoosterValidateFeatureNames", "ValidateDMatrix"):
+        assert _PLUMBING_NAME.search(name), name
+    for name in ("Train", "DoBoost", "checkpoint", "validate", "two_means"):
+        assert not _PLUMBING_NAME.search(name), name
+    assert _PY_SETUP_NAME.match("add_valid") and _PY_SETUP_NAME.match("_update_params")
+    assert not _PY_SETUP_NAME.match("update")
+
+
+def test_untyped_call_result_receiver_is_not_attached_as_step():
+    files = {
+        "src/io.h": "class MMAPFile { char* Data(); };\nclass Other { char* Data(); };\n",
+        "src/io.cc": (
+            '#include "io.h"\n'
+            "char* MMAPFile::Data() {\n  int a = 1;\n  int b = 2;\n  int c = 3;\n  return 0;\n}\n"
+            "char* Other::Data() {\n  int a = 1;\n  int b = 2;\n  int c = 3;\n  return 0;\n}\n"
+        ),
+        "src/learner.cc": (
+            '#include "io.h"\n'
+            "void Learner::Step() {\n  auto g = gpair_.Grad()->Data();\n  int a = 1;\n  int b = 2;\n}\n"
+        ),
+    }
+    from mo_api.services.mechanism.entries import EntryPoint
+
+    src = source_for(files)
+    index = build_symbol_index(src)
+    mapped = build_repo_map(index)
+    entry_def = next(d for d in index.by_name["Step"] if d.qualname == "Learner::Step")
+    caps = _caps()
+    plan = trace_path(EntryPoint(phase="train", definition=entry_def, reason="override"), src, index, mapped,
+                      "cpython", caps, repo_slug="r", budget=TraceBudget(caps))
+    assert [s.qualname for s in plan.steps] == ["Learner::Step"]

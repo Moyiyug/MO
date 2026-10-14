@@ -246,6 +246,12 @@ def _published_urls(task_id: str, plan_version: int) -> set[str]:
     return urls
 
 
+# Clone failures worth one more attempt; INGEST_FORBIDDEN/INVALID/CONTENT_LIMIT are final.
+_RETRYABLE_INGEST_CODES = frozenset(
+    {"INGEST_NOT_FOUND", "INGEST_TRANSIENT", "INGEST_TIMEOUT", "INGEST_RESULT_UNKNOWN", "REPO_STAGE_FAILED"}
+)
+
+
 def _pattern_list(raw: object) -> list[str]:
     if not isinstance(raw, str) or not raw.strip():
         return []
@@ -1426,6 +1432,7 @@ async def repo_ingest(state: MOState) -> MOState:
             sink.close_wall()
 
     consumed_expansion = False
+    retried_once: set[str] = set()
     remaining = list(pending)
     try:
         while remaining:
@@ -1484,10 +1491,28 @@ async def repo_ingest(state: MOState) -> MOState:
                     item.evidence_ids = list(card.evidence_ids)
                     item.needs_review = False
                     item.safe_error_code = None
-            _absorb(batch)
+            # A user-approved repo must not vanish on one clone failure (hnswlib dropped
+            # with INGEST_NOT_FOUND while the remote was reachable): retry it once in a
+            # fresh pipeline after the others finished, then report it by name.
+            retry = [
+                item.repo_url
+                for item in batch
+                if item.safe_error_code in _RETRYABLE_INGEST_CODES
+                and not item.card
+                and item.repo_url not in retried_once
+            ]
+            retried_once.update(retry)
+            if retry:
+                await publish_node_event(
+                    ctx,
+                    NODE_ID,
+                    NodeStatus.RUNNING,
+                    logs=[f"repo ingest retry: {len(retry)} repo(s) after clone failure"],
+                )
+            _absorb([item for item in batch if item.repo_url not in retry])
             remaining = [
                 item.repo_url for item in batch if item.safe_error_code == "PIPELINE_STOPPED"
-            ]
+            ] + retry
             if not remaining:
                 break
 

@@ -274,6 +274,189 @@ def _success_content(repo_url: str) -> dict[str, str]:
     }
 
 
+async def test_approved_repo_survives_one_clone_failure_by_retry(
+    engine, tmp_path, monkeypatch
+) -> None:
+    from mo_api.storage.repo_chunking import chunk_text, content_hash
+    from mo_api.storage.repo_embedding_cache import make_cache_key
+    from mo_api.storage.repo_ingest_repository import RepoIngestRepository
+    from mo_api.storage.vector_store import TaskVectorStore
+
+    urls = [f"https://github.com/example/repo-{index}" for index in range(1, 3)]
+    third = urls[1]
+    attempts: dict[str, int] = {}
+
+    async def _missing(repo_url):
+        del repo_url
+        return False
+
+    monkeypatch.setattr(
+        "mo_api.adapters.repo_ingest.gitingest_adapter._ls_remote_exists", _missing
+    )
+    timeout_body = "TIMEOUT_REPO_BODY must not be embedded"
+
+    async def handler(repo_url, patterns):
+        del patterns
+        attempts[repo_url] = attempts.get(repo_url, 0) + 1
+        if repo_url == third and attempts[repo_url] == 1:
+            # The hnswlib case: one spurious "not found" while the repo exists.
+            raise RuntimeError("404 repository does not exist")
+        content = _success_content(repo_url)
+        return ("summary", "\n".join(sorted(content)), content)
+
+    _install_fake_run_ingest(monkeypatch, handler)
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.get_settings",
+        lambda: _node_settings(tmp_path),
+    )
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.onnx_minilm_cache_present",
+        lambda: True,
+    )
+
+    recorded: list[tuple[str, str, str]] = []
+    import contextvars
+
+    source_var = contextvars.ContextVar("ingest_cache_source", default="")
+    real_embed = TaskVectorStore._embed_compute_group
+    real_append = TaskVectorStore._append_cache_event
+
+    def _embed(self, group, *args, **kwargs):
+        token = source_var.set(str(kwargs.get("canonical") or ""))
+        try:
+            return real_embed(self, group, *args, **kwargs)
+        finally:
+            source_var.reset(token)
+
+    def _append(self, key, status, *, cache_read_ok=False):
+        recorded.append((source_var.get(), str(key), str(status)))
+        return real_append(self, key, status, cache_read_ok=cache_read_ok)
+
+    monkeypatch.setattr(TaskVectorStore, "_embed_compute_group", _embed)
+    monkeypatch.setattr(TaskVectorStore, "_append_cache_event", _append)
+
+    holder: dict[str, TaskVectorStore] = {}
+
+    def _factory(task_id: str) -> TaskVectorStore:
+        store = holder.get("store")
+        if store is None:
+            store = TaskVectorStore(
+                task_id,
+                persist_dir=str(tmp_path / "chroma"),
+                plan_version=1,
+            )
+            holder["store"] = store
+        return store
+
+    class _Gateway:
+        allow_legacy_reader_fallback = True
+
+        def resolve_role(self, role):
+            del role
+            return type("Profile", (), {"id": "fake"})()
+
+        async def complete_recipe(self, recipe_id, messages, **kwargs):
+            del recipe_id, messages, kwargs
+            return '{"project_type":"library","entrypoints":["src/main.py"],"risks":[]}'
+
+        async def complete(self, profile, messages, **kwargs):
+            return await self.complete_recipe("complete", messages)
+
+    class _Adapter:
+        def __init__(self) -> None:
+            self._inner = GitingestAdapter()
+
+        async def ingest(self, repo_url: str, *, token: str | None = None):
+            return await self._inner._ingest_in_process(repo_url, token=token)
+
+    task_id = "ingest-retry-not-found"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="检查入口与安装方式",
+                repo_urls=urls,
+                paper_urls=[],
+                output_language="zh",
+                permissions={"allow_repo_clone": True},
+                status="EXECUTING",
+            )
+        )
+        session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, "owner-1", ttl_seconds=120)
+
+    bus = EventBus()
+    register_context(
+        task_id,
+        ExecuteContext(
+            task_id=task_id,
+            event_bus=bus,
+            evidence_service=EvidenceService(Session(engine)),
+            repo_adapter=_Adapter(),
+            paper_adapter=None,  # type: ignore[arg-type]
+            web_adapter=None,  # type: ignore[arg-type]
+            model_gateway=_Gateway(),
+            vector_store_factory=_factory,
+            sandbox_runner=None,  # type: ignore[arg-type]
+            owner_id="owner-1",
+            plan_version=1,
+        ),
+    )
+    state: MOState = {
+        "task_id": task_id,
+        "goal": "检查入口与安装方式",
+        "repo_urls": urls,
+        "permissions": {"allow_repo_clone": True},
+        "repo_cards": [],
+        "evidence_items": [],
+        "ingested_repos": [],
+        "errors": [],
+    }
+    try:
+        result = await repo_ingest(state)
+    finally:
+        clear_context(task_id)
+
+    card_urls = {card["repo_url"] for card in result["repo_cards"]}
+    assert card_urls == set(urls)
+    assert attempts[third] == 2
+    assert not [item for item in result.get("errors", []) if isinstance(item, dict) and item.get("repo") == third]
+
+
+async def test_pipeline_expansion_stop_does_not_cancel_sibling_clone():
+    import asyncio
+
+    from mo_api.services.repo_index_policy import IndexExpansionApprovalRequired
+    from mo_api.services.repo_ingest_control import RepoSnapshotHandle
+    from mo_api.services.repo_ingest_pipeline import PipelineHooks, RepoIngestPipeline, RepoOutcome
+
+    finished: list[str] = []
+    b_cloning = asyncio.Event()
+
+    async def clone(_position, url):
+        if url.endswith("/b"):
+            b_cloning.set()
+            await asyncio.sleep(0.05)  # still cloning when /a raises
+            finished.append(url)
+        return RepoSnapshotHandle(snapshot_ref="0" * 64, utf8_bytes=1, file_count=1)
+
+    async def embed(_position, url, payload):
+        if url.endswith("/a"):
+            await b_cloning.wait()
+            raise IndexExpansionApprovalRequired(estimated_chunks=10)
+        return payload
+
+    async def passthrough(_position, url, payload):
+        return payload
+
+    async def card(_position, url, payload):
+        return RepoOutcome(0, url, card={"repo_url": url})
+
+    pipeline = RepoIngestPipeline(PipelineHooks(clone=clone, embed=embed, write=passthrough, card=card), max_inflight=2)
+    with pytest.raises(IndexExpansionApprovalRequired):
+        await pipeline.run(["https://x/a", "https://x/b"])
+    assert finished == ["https://x/b"]
+
 async def test_five_repo_pipeline_keeps_cards_when_one_times_out(
     engine, tmp_path, monkeypatch
 ) -> None:
