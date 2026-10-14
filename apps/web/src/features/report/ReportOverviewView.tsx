@@ -86,7 +86,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   >
     {snapshot && versionsQuery.data && selectedVersion && <div className="mo-page-shell mo-report-workspace min-w-0 py-6">
       <div className="mo-report-reader-layout">
-        <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article /></aside>
+        <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article hasMechanism={Boolean(snapshot.mechanism?.repos?.length)} /></aside>
         <div className="min-w-0">
           <div className="mo-report-reader-version"><button type="button" className="mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? '导出中…' : '导出 Markdown'}</button><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
           <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} />
