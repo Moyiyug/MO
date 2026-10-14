@@ -328,6 +328,41 @@ def fit_content_to_budget(
     return kept, len(dropped)
 
 
+# The worker publishes the digest as canonical JSON and the client rejects a
+# candidate above max_bytes + 2 MiB (WORKER_RESULT_INVALID). JSON escaping of code
+# (newlines, quotes, backslashes) adds ~5-10%, so a digest fitted to exactly
+# max_bytes of raw text (vLLM: 50MB) was rejected after ingest. Fit to the envelope.
+ENVELOPE_SLACK_BYTES = 2_097_152
+
+
+def _serialized_size(content: dict[str, str], summary: str, tree: str) -> int:
+    import json as _json
+
+    body = _json.dumps(
+        {"content": content, "summary": summary, "tree": tree},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return len(body.encode("utf-8", errors="ignore")) + 1024
+
+
+def fit_digest_to_envelope(
+    content: dict[str, str], max_bytes: int, summary: str = "", tree: str = ""
+) -> tuple[dict[str, str], int] | None:
+    limit = max_bytes + ENVELOPE_SLACK_BYTES
+    target = max_bytes
+    for _ in range(6):
+        fitted = fit_content_to_budget(content, target)
+        if fitted is None:
+            return None
+        kept, _dropped = fitted
+        marker = f"{TRIM_MARKER} kept={len(kept)} dropped={len(content) - len(kept)}\n"
+        if _serialized_size(kept, marker + summary, tree) <= limit:
+            return kept, len(content) - len(kept)
+        target = int(target * 0.9)
+    return None
+
+
 def _deadline_open(deadline: float | None) -> bool:
     if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
         return False
@@ -786,7 +821,9 @@ class GitingestAdapter(RepoIngestAdapter):
             len(v.encode("utf-8", errors="ignore")) for v in content.values()
         )
         if total_size > self._max_bytes:
-            fitted = fit_content_to_budget(content, self._max_bytes)
+            fitted = fit_digest_to_envelope(
+                content, self._max_bytes, summary or "", tree or ""
+            )
             if fitted is None:
                 _raise_coded("INGEST_CONTENT_LIMIT", 1)
             content, dropped = fitted

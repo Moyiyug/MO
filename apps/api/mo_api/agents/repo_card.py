@@ -7,6 +7,8 @@ A paid failure is not turned into pending labels unless ``static_fallback`` is s
 
 from __future__ import annotations
 
+from mo_api.services.repo_summary_text import readable_summary
+
 import hashlib
 import json
 import logging
@@ -79,6 +81,7 @@ class RepoCardDraft:
     field_labels: dict[str, str]
     candidate_evidence: tuple[EvidenceItem, ...]
     card_output: dict | None = None
+
 
 
 def _repo_name(repo_url: str) -> str:
@@ -521,7 +524,7 @@ def prepare_repo_card(task_id: str, digest: RepoDigest) -> RepoCardDraft:
         task_id=task_id,
         repo_url=digest.source_uri,
         repo_name=_repo_name(digest.source_uri),
-        summary=digest.summary[:4000],
+        summary=readable_summary(digest.summary)[:4000],
         primary_language=primary_language,
         project_type=None,
         dependencies=tuple(sorted(set(dependencies))[:100]),

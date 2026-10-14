@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.services.repo_summary_text import readable_summary
+
 import logging
 
 from langgraph.errors import GraphInterrupt
@@ -1537,6 +1539,24 @@ async def repo_ingest(state: MOState) -> MOState:
             )
             raise RuntimeError(summary)
 
+        failed_repos = [
+            item for item in errors
+            if isinstance(item, dict) and item.get("repo") and item.get("repo") not in ingested_repos
+        ]
+        if failed_repos:
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.RUNNING,
+                error_message=(
+                    "未能导入："
+                    + "、".join(f"{item['repo']}（{item.get('msg')}）" for item in failed_repos)
+                )[:200],
+                logs=[
+                    f"repo ingest failed: {item['repo']} {item.get('msg')}" for item in failed_repos
+                ],
+            )
+
         result: MOState = {
             "repo_cards": repo_cards,
             "evidence_items": evidence_items,
@@ -1553,7 +1573,7 @@ async def repo_ingest(state: MOState) -> MOState:
                     for card in cards_for_seed:
                         narrative_lines.append(
                             f"- {card.repo_name}: "
-                            f"{card.summary[:180] if card.summary else '暂无摘要'}；"
+                            f"{readable_summary(card.summary)[:180] or '暂无摘要'}；"
                             f"主要语言 {card.primary_language or '未知'}；"
                             f"入口 {', '.join(card.entrypoints[:3]) or '未识别'}。"
                         )
