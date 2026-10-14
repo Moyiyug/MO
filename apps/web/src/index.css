@@ -2245,8 +2245,16 @@
     background: var(--color-muted);
     color: var(--color-muted-foreground);
   }
-  .mo-mech-phase-build, .mo-mech-phase-train { --mech-phase: var(--color-primary); }
-  .mo-mech-phase-query, .mo-mech-phase-predict { --mech-phase: var(--color-accent-foreground); }
+  .mo-mech-phase-build, .mo-mech-phase-train, .mo-mech-phase-forward, .mo-mech-phase-load { --mech-phase: var(--color-primary); }
+  .mo-mech-phase-query, .mo-mech-phase-predict, .mo-mech-phase-generate { --mech-phase: var(--color-accent-foreground); }
+  .mo-mech-size-note {
+    margin: 0.25rem 0 0.5rem;
+    padding: 4px 8px;
+    font-size: 12px;
+    border-left: 2px solid var(--color-warning, #d97706);
+    background: var(--color-muted);
+    color: var(--color-muted-foreground);
+  }
   .mo-mech-missing { margin: 0.5rem 0 0; color: var(--color-muted-foreground); font-size: 13px; }
   .mo-fig { margin: 1rem 0 0; }
   @media (max-width: 639px) {

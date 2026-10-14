@@ -171,7 +171,8 @@ export const mechanismFixture = {
           "capped": false
         },
         "status": "ok",
-        "skip_reason": null
+        "skip_reason": null,
+        "size_note": null
       },
       {
         "source_uri": "https://example.com/faiss",
@@ -308,7 +309,8 @@ export const mechanismFixture = {
           "capped": false
         },
         "status": "ok",
-        "skip_reason": null
+        "skip_reason": null,
+        "size_note": null
       }
     ],
     "alignments": [
