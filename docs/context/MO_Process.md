@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-15 P5-05 论文缓存表与仓储（分支 feature/p5-papers）
+
+- 新增 `paper_records`、`paper_cards`、`paper_scout_results` 和迁移 `0005_paper_cache`（已有表则跳过）。仓储按论文键复用元数据和全文（全文为空不覆盖），模板卡不入库，同一指纹的卡片和结果重复保存被忽略。测试库都是临时 SQLite，没有打开 `runtime/`。
+- Alembic 只有一个头：`0005_paper_cache`。
+- 测试：`test_paper_repository.py` 与 `test_mechanism_persistence.py` 8 passed；`-k "alembic or migration"` 12 passed。
+
 ## 2026-10-15 P5-04 OpenAlex / Semantic Scholar / Crossref 与记录合并（分支 feature/p5-papers）
 
 - 新增三个来源和 `merge_records` / `same_paper`。OpenAlex 还原倒排摘要、arXiv 查不到时再试 DataCite DOI、引用按 50 条分批。Semantic Scholar 的 key 只放 `x-api-key`，429 经注册表标成 rate_limited。Crossref 只按 DOI 取题名、venue、年份，并识别撤稿。全部用 respx 和手写 JSON，没有真实联网。
