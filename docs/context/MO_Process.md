@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-06 从仓库文件抽取论文引用（分支 feature/p5-papers）
+
+- 新增 `services/papers/repo_citations.py`：从 README、CITATION.cff、bibtex、paper*.md 和 docs 文本里抽取 arXiv / DOI 种子，标出引用小节、preferred-citation 和 bibtex 块里的主引用，跳过 Zenodo 软件 DOI，按主键去重并截断。纯函数，输入是内存里的 `RepoSource`，不联网、不调模型，不改 `services/mechanism/`。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_repo_citations.py`，10 passed。
+
 ## 2026-10-15 P5-05 论文缓存表与仓储（分支 feature/p5-papers）
 
 - 新增 `paper_records`、`paper_cards`、`paper_scout_results` 和迁移 `0005_paper_cache`（已有表则跳过）。仓储按论文键复用元数据和全文（全文为空不覆盖），模板卡不入库，同一指纹的卡片和结果重复保存被忽略。测试库都是临时 SQLite，没有打开 `runtime/`。
