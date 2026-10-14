@@ -27,6 +27,43 @@ _NOISE_NAME = _re.compile(
     _re.I,
 )
 
+# Generic off-topic helpers: logging/printing, debug dumps, colour/emoji console output,
+# profiling timers, precision toggles, checkpoint cleanup, tokenizer tries. Matched on the
+# word tokens of the function (and its class), never on a repo name.
+_UTILITY_TOKENS = frozenset(
+    {
+        "print", "log", "logger", "logging", "debug", "dump", "colorstr", "emoji",
+        "profile", "timer", "tqdm", "verbose", "plot", "plotting", "visualize", "warn",
+        "warning", "autocast", "deterministic", "trie", "seed", "seeds", "cleanup", "unwrap",
+        # distributed-launch / shell plumbing and EMA weight bookkeeping
+        "ddp", "command", "ema", "reset",
+    }
+)
+_UTILITY_EXACT = frozenset({
+    # container/attribute housekeeping: clearing buffers, copying attributes
+    "clear", "reset", "free", "release", "update_attr", "copy_attr", "set_epoch",
+   "strip_optimizer", "time_sync", "time_synchronized", "colorstr"})
+_WORD_SPLIT = _re.compile(r"[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+")
+
+
+def _name_tokens(name: str) -> set[str]:
+    return {part.lower() for chunk in _re.split(r"[_\W]+", name) for part in _WORD_SPLIT.findall(chunk)}
+
+
+def is_utility_symbol(qualname: str) -> bool:
+    """True for logging/debug/profiling style helpers that are never the mechanism."""
+    parts = [p for p in _re.split(r"::|\.", qualname or "") if p]
+    if not parts:
+        return False
+    tail = parts[-1]
+    if tail.lower() in _UTILITY_EXACT:
+        return True
+    tokens = _name_tokens(tail)
+    if len(parts) > 1:
+        tokens |= _name_tokens(parts[-2]) & {"trie", "logger", "timer", "profiler", "tqdm", "ema"}
+    return bool(tokens & _UTILITY_TOKENS)
+
+
 NOISE_CALLS = frozenset(
     {
         "assert",
@@ -43,6 +80,8 @@ NOISE_CALLS = frozenset(
         "unique_lock",
         "emplace_back",
         "push_back",
+        "append",
+        "extend",
         "size",
         "resize",
         "reserve",
@@ -182,10 +221,14 @@ def resolve_call(
     """Rank callees: same class, same file, included header, same directory, then rank. At most three."""
     if ref.name in NOISE_CALLS or len(ref.name) < 2 or _NOISE_NAME.match(ref.name):
         return []
+    if is_utility_symbol(ref.name):
+        return []
     found = [
         item
         for item in index.by_name.get(ref.name, [])
-        if is_trace_candidate(item.path) and item.qualname != caller.qualname
+        if is_trace_candidate(item.path)
+        and item.qualname != caller.qualname
+        and not is_utility_symbol(item.qualname)
     ]
     if caller.language == "python" and src is not None:
         receiver = (ref.receiver or "").strip().rstrip(".")

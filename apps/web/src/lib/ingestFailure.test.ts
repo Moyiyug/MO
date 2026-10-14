@@ -10,3 +10,12 @@ describe('ingestFailureText', () => {
     expect(ingestFailureText(null)).toBeNull()
   })
 })
+
+import { repoSkipText } from './ingestFailure'
+describe('repoSkipText', () => {
+  it('explains an approved repo that failed ingest', () => {
+    expect(repoSkipText('ingest:WORKER_RESULT_INVALID')).toContain('没有成功导入')
+    expect(repoSkipText('ingest:WORKER_RESULT_INVALID')).toContain('原因')
+    expect(repoSkipText('snapshot_missing')).toContain('没有成功导入')
+  })
+})
