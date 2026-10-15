@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-15 P5-16 论文来源在调研入口注册（分支 feature/p5-papers）
+
+- `services/papers/run.py` 在导入时加载 arxiv、openalex、semantic_scholar、crossref。研究节点只导入这个模块；之前新进程的注册表是空的，开关打开也会得到「论文来源暂不可用」，并且不会探测。
+- 新增新鲜解释器测试：子进程只导入 `mo_api.services.papers.run`，不导入来源适配器，断言 `from_settings` 建出这四个来源。假传输，不发请求。该用例约 13 秒，已写入 `slow_tests.txt`。
+- 测试：`test_paper_regression.py` 4 passed（三个金样场景加这条注册测试）。`test_paper_run.py` 与 `test_paper_research_node.py` 24 passed。没有真实联网，没有真实模型。
+
 ## 2026-10-15 P5-16 离线论文调研金样（分支 feature/p5-papers）
 
 - 三个手写场景离线跑 `run_paper_scout`。hnswlib 选中原始论文 arxiv:1603.09320、综述 doi:10.1145/survey、基准评测 arxiv:1807.05614；拒稿原因是 low_quality_venue、retracted、off_topic。FAISS 与 hnswlib 共享 ann-benchmarks，一张卡、两条 pick。两边的引用图都带上综述和基准，粗筛不少于 3 篇，因此不进入关键词检索。四个来源探测失败时 status=skipped，skip_reason 为「论文来源暂不可用」，正文只有这一行。

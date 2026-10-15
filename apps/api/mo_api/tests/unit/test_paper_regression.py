@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -334,3 +336,70 @@ async def test_offline_sources_skip_with_one_line(monkeypatch, engine) -> None:
     assert gateway.calls == []
     assert len(seen) == 4
     _match_golden("offline", result)
+
+
+def test_fresh_interpreter_registers_sources_by_importing_the_scout() -> None:
+    """A new interpreter imports only the scout module, never the source adapters."""
+    script = """
+import asyncio
+import json
+
+import httpx
+
+import mo_api.services.papers.run
+from mo_api.adapters.paper_sources.http import SourceHttp
+from mo_api.adapters.paper_sources.registry import SourceRegistry
+from mo_api.config import Settings
+
+def _refuse(request):
+    raise AssertionError("live http")
+
+settings = Settings(
+    _env_file=None,
+    paper_scout_sources=["arxiv", "openalex", "semantic_scholar", "crossref"],
+    semantic_scholar_api_key="",
+    openalex_api_key="",
+    paper_scout_contact_email="",
+)
+http = SourceHttp(
+    timeout_s=1.0,
+    max_requests=1,
+    contact_email="",
+    transport=httpx.MockTransport(_refuse),
+)
+try:
+    registry = SourceRegistry.from_settings(settings, http)
+    payload = {
+        "names": [source.name for source in registry._sources],
+        "types": [type(source).__name__ for source in registry._sources],
+    }
+finally:
+    asyncio.run(http._client.aclose())
+print(json.dumps(payload))
+"""
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP")
+        if key in os.environ
+    }
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[3])
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "paper source unknown" not in completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["names"] == ["arxiv", "openalex", "semantic_scholar", "crossref"]
+    assert payload["types"] == [
+        "ArxivSource",
+        "OpenAlexSource",
+        "SemanticScholarSource",
+        "CrossrefSource",
+    ]

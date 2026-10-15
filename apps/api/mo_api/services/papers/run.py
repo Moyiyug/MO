@@ -10,6 +10,13 @@ from sqlmodel import Session, select
 
 from mo_api.adapters.paper_sources.http import SourceHttp
 from mo_api.adapters.paper_sources.registry import SourceRegistry
+
+# The research node imports this module and nothing under adapters.paper_sources.
+# Each source module registers itself on import, so the imports have to live here.
+import mo_api.adapters.paper_sources.arxiv  # noqa: F401
+import mo_api.adapters.paper_sources.crossref  # noqa: F401
+import mo_api.adapters.paper_sources.openalex  # noqa: F401
+import mo_api.adapters.paper_sources.semantic_scholar  # noqa: F401
 from mo_api.models.mechanism import TokenUsage
 from mo_api.models.paper import (
     CARD_VERSION,
