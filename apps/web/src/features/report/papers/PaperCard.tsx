@@ -1,0 +1,51 @@
+import { useState } from 'react'
+
+import type { CardField, PaperCard as PaperCardModel, PaperScoutResult } from '@/types'
+
+import { FIELD_LABELS, ROLE_LABEL, fieldOf, paperAnchorId, primaryRole, whySelected } from './paperLabels'
+
+export function PaperCard({ card, result }: { card: PaperCardModel; result: PaperScoutResult }) {
+  const role = primaryRole(result, card.paper_key)
+  const why = whySelected(result, card.paper_key)
+  const abstractOnly = card.fulltext_kind === 'abstract_only' || card.status === 'template'
+  const meta = [card.year != null ? String(card.year) : '', card.venue ?? ''].filter(Boolean).join(' · ')
+  const numbers = card.key_numbers.filter((item) => item.verified)
+
+  return <article id={paperAnchorId(card.paper_key)} className="mo-mech-card">
+    <header className="mo-mech-card-head">
+      <h3>
+        <span className="mo-mech-badge">{ROLE_LABEL[role]}</span>
+        {' '}
+        <a href={card.url} target="_blank" rel="noreferrer">{card.title}</a>
+      </h3>
+      {abstractOnly && <span className="mo-mech-badge">只读到摘要</span>}
+    </header>
+    {meta && <p>{meta}</p>}
+    {why && <p className="mo-mech-size-note">为什么选它：{why}</p>}
+    {FIELD_LABELS.map(([name, label]) => <FieldLine key={name} label={label} field={fieldOf(card, name)} />)}
+    {numbers.length > 0 && <table>
+      <caption className="mo-mech-label">关键数字</caption>
+      <thead><tr><th>指标</th><th>数值</th><th>条件</th></tr></thead>
+      <tbody>
+        {numbers.map((item) => <tr key={`${item.metric}-${item.setting}`}>
+          <td>{item.metric}</td>
+          <td>{item.value}</td>
+          <td>{item.setting}</td>
+        </tr>)}
+      </tbody>
+    </table>}
+  </article>
+}
+
+function FieldLine({ label, field }: { label: string; field: CardField | null }) {
+  const [open, setOpen] = useState(false)
+  if (!field?.verified) {
+    return <p><strong className="mo-mech-label">{label}</strong><span className="mo-mech-note">未核对</span></p>
+  }
+  return <p>
+    <strong className="mo-mech-label">{label}</strong>
+    {field.text}
+    <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>原文</button>
+    {open && <span className="mo-mech-excerpt">{field.quote}{field.section ? `（${field.section}）` : ''}</span>}
+  </p>
+}

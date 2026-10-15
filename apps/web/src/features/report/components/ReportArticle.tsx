@@ -5,6 +5,7 @@ import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { CANONICAL_REPORT_SECTION_KEYS, type ReportEvidenceIndexItem, type ReportSectionV3, type ReportSnapshot } from '@/types'
 
 import { MechanismChapter } from '../mechanism/MechanismChapter'
+import { PaperChapter } from '../papers/PaperChapter'
 import { ReportEvidenceLink } from './ReportEvidenceLink'
 import { citationTitles, markdownWithCitations, sectionCitations } from './reportCitations'
 
@@ -130,6 +131,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
           </div>
         </details>}
       </section>,
+      index === 2 ? <PaperChapter key="papers" papers={snapshot.papers} /> : null,
       showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} figures={snapshot.mechanism_figures} evidenceById={evidenceById} taskId={taskId} reportVersion={snapshot.version} section={section.key} /> : null,
     ]
     })}

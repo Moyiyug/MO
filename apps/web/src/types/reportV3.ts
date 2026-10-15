@@ -372,6 +372,88 @@ export interface MechanismFigure {
   svg: string
 }
 
+export type PaperRole = 'original' | 'survey' | 'benchmark' | 'related'
+
+export type SeedOrigin = 'repo_citation' | 'citation_graph' | 'keyword_search' | 'user_paper'
+
+export type FulltextKind = 'arxiv_html' | 'pdf' | 'abstract_only'
+
+export type CardStatus = 'extracted' | 'partial' | 'template'
+
+export type SourceStatus = 'ok' | 'unavailable' | 'rate_limited' | 'skipped'
+
+export type ScoutStatus = 'ok' | 'partial' | 'skipped' | 'failed'
+
+export interface PaperPick {
+  paper_key: string
+  role: PaperRole
+  repo_url: string
+  score: number
+  reason: string
+  origin: SeedOrigin
+}
+
+export interface CardField {
+  text: string
+  quote: string
+  section: string
+  verified: boolean
+}
+
+export interface KeyNumber {
+  metric: string
+  value: string
+  setting: string
+  quote: string
+  verified: boolean
+}
+
+export interface PaperCard {
+  paper_key: string
+  card_version: string
+  title: string
+  year: number | null
+  venue: string | null
+  url: string
+  fulltext_kind: FulltextKind
+  problem: CardField | null
+  method: CardField | null
+  rationale: CardField | null
+  setup: CardField | null
+  key_numbers: KeyNumber[]
+  limitations: CardField | null
+  status: CardStatus
+  cost_tokens: number
+}
+
+export interface StepPaperLink {
+  repo_url: string
+  step_id: string
+  paper_key: string
+  matched_terms: string[]
+  quote: string
+}
+
+/** 淘汰预览。后端是松散字典，读者侧用到标题和中文原因。 */
+export interface RejectedPaperPreview {
+  title?: string
+  reason_code?: string
+  reason_zh?: string
+}
+
+export interface PaperScoutResult {
+  schema_version: string
+  picks: PaperPick[]
+  cards: PaperCard[]
+  step_links: StepPaperLink[]
+  rejected_preview: RejectedPaperPreview[]
+  source_status: Record<string, SourceStatus>
+  status: ScoutStatus
+  skip_reason: string | null
+  calls_used: number
+  evidence_index: Record<string, string>
+}
+
 export interface ReportSnapshotProvenance {
   renderer_name: string
   renderer_version: string
@@ -411,6 +493,8 @@ export interface ReportSnapshot {
   mechanism?: MechanismExplainer | null
   /** 论文插图布局与静态 SVG。旧快照没有该字段。 */
   mechanism_figures?: MechanismFigure[]
+  /** 论文调研。旧快照没有该字段。 */
+  papers?: PaperScoutResult | null
 }
 
 export const QUALITY_DIMENSIONS = [
