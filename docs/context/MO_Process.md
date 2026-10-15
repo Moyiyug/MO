@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-15 P5-15 论文章与步骤角标（分支 feature/p5-papers）
+
+- `types/reportV3.ts` 增加与后端对齐的 `PaperScoutResult`、`PaperPick`、`PaperCard`、`CardField`、`KeyNumber`、`StepPaperLink`。`ReportSnapshot.papers` 可空。快照表没有论文列，生成时写在 `provenance.usage_summary.papers`；正文优先读字段，没有则读这份副本。
+- 新增 `features/report/papers`。报告在机制章之前渲染「论文怎么说」：角色徽标、外链标题、为什么选它、五个字段、已核对的关键数字、原文开关、只读到摘要、没选的论文。来源不是 ok 时写「暂不可用」。`skipped` 只显示一行。没有结果时不渲染，目录也不出现。
+- 目录项加在 `ReportSectionNav`，位于第 3 章之后、机制项之前。总览和章节页传入 `hasPapers`。任务表把目录写在 `ReportArticle`，页面上的目录是侧栏组件。
+- 机制步骤卡在 `step_links` 能对上 `(repo_url, step_id)` 时显示「论文依据：短标题 — 引文」，点击滚到论文卡。标题最多 30 字，引文最多 80 字。
+- 为让 eslint 通过，把 `isMeaningfulParam` 从 `ParamCards.tsx` 挪到 `mechanismModel.ts`。这条 `react-refresh/only-export-components` 报错在本任务之前就有，判断没变。
+- 测试：`vitest run src/features/report/papers src/features/report/mechanism` 47 passed（论文章 9 项，含角标滚动）。前端全套：`test:contracts` 55 passed；`test:unit` 577 passed；lint 通过；build 通过。没有新依赖，没有联网。
+
 ## 2026-10-15 P5-14 论文章进入报告快照（分支 feature/p5-papers）
 
 - 生成快照时，开关打开就读该任务最新的论文调研结果，放进 `ReportSnapshot.papers`。单章重新生成沿用上一份快照里的结果。开关关闭，或结果是「未开启论文调研」时，字段留空。快照表没有论文列，结果同时写进 `provenance.usage_summary.papers`，重新生成从那里读回。

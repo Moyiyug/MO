@@ -1,14 +1,17 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { CANONICAL_REPORT_SECTION_KEYS, type MechanismExplainer, type ReportSnapshot } from '@/types'
+import { CANONICAL_REPORT_SECTION_KEYS, type MechanismExplainer, type MechanismStep, type ReportSnapshot } from '@/types'
+import { hnswLikeFigure } from '@/test/fixtures/mechanismFigure'
 
 import { ReportArticle } from '../components/ReportArticle'
 import { ReportSectionNav } from '../components/ReportSectionNav'
+import { MechanismChapter } from '../mechanism/MechanismChapter'
 import { PaperChapter } from './PaperChapter'
 import { HIDDEN_METHOD, HIDDEN_NUMBER, samplePapers, skippedPapers } from './fixtures'
+import { paperAnchorId } from './paperLabels'
 
 function mechanism(): MechanismExplainer {
   return {
@@ -162,4 +165,70 @@ describe('PaperChapter', () => {
     expect(details).toHaveTextContent('Predatory ANN Journal')
     expect(details).toHaveTextContent('掠夺性期刊')
   })
+
+  it('reads papers copied onto provenance when the snapshot field is empty', () => {
+    const value = snapshot(null)
+    value.provenance = { ...value.provenance, usage_summary: { papers: samplePapers() } }
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={value} /></MemoryRouter>)
+    expect(screen.getByRole('heading', { name: '论文怎么说' })).toBeInTheDocument()
+    expect(screen.getByText('HNSW 原始论文')).toBeInTheDocument()
+  })
+
+  it('step card shows paper link and scrolls', async () => {
+    const title = 'Efficient and robust approximate nearest neighbor search'
+    const quote = 'a navigable small world graph keeps long-range links beyond the local neighborhood of the entry'
+    const papers = samplePapers()
+    papers.cards = papers.cards.map((card) => card.paper_key === 'arxiv:1603.09320' ? { ...card, title } : card)
+    papers.step_links = [{
+      repo_url: 'https://github.com/nmslib/hnswlib',
+      step_id: 'search',
+      paper_key: 'arxiv:1603.09320',
+      matched_terms: ['searchBaseLayer'],
+      quote,
+    }]
+    const target = document.createElement('div')
+    target.id = paperAnchorId('arxiv:1603.09320')
+    target.scrollIntoView = vi.fn()
+    document.body.appendChild(target)
+
+    render(<MechanismChapter mechanism={mechanismWithStep()} figures={[hnswLikeFigure]} papers={papers} />)
+    await userEvent.click(screen.getByRole('button', { name: '展开全部步骤' }))
+    await userEvent.click(screen.getByRole('button', { name: `论文依据：${title.slice(0, 30)} — ${quote.slice(0, 80)}` }))
+
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' })
+    target.remove()
+  })
 })
+
+function mechanismWithStep(): MechanismExplainer {
+  const step: MechanismStep = {
+    step_id: 'search',
+    order: 1,
+    phase: 'query',
+    title: '沿图搜索',
+    what: '向下走到更近的点',
+    inputs: [],
+    outputs: [],
+    why: '',
+    params: [],
+    locations: [],
+    evidence_ids: [],
+    status: 'confirmed',
+    note: null,
+  }
+  const base = mechanism()
+  base.repos[0] = {
+    ...base.repos[0],
+    paths: [{
+      path_id: 'query-search',
+      phase: 'query',
+      title: '查询',
+      entry: { path: 'hnswalg.h', start_line: 1, end_line: 2, symbol: null, language: 'cpp' },
+      steps: [step],
+      edges: [],
+      analogy: null,
+      uncovered: [],
+    }],
+  }
+  return base
+}

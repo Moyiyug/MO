@@ -6,6 +6,7 @@ import { CANONICAL_REPORT_SECTION_KEYS, type ReportEvidenceIndexItem, type Repor
 
 import { MechanismChapter } from '../mechanism/MechanismChapter'
 import { PaperChapter } from '../papers/PaperChapter'
+import { papersFromSnapshot } from '../papers/paperLabels'
 import { ReportEvidenceLink } from './ReportEvidenceLink'
 import { citationTitles, markdownWithCitations, sectionCitations } from './reportCitations'
 
@@ -64,6 +65,7 @@ function visibleMarkdown(snapshot: ReportSnapshot, markdown: string): string {
 }
 
 export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId: string; snapshot: ReportSnapshot; evidenceIndex?: ReportEvidenceIndexItem[] }) {
+  const papers = papersFromSnapshot(snapshot)
   const sections = canonicalSections(snapshot.sections)
   const reasons = [...snapshot.pending_warnings, ...snapshot.dependency_warnings]
   const insufficient = snapshot.conclusion_status === 'insufficient'
@@ -131,8 +133,8 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
           </div>
         </details>}
       </section>,
-      index === 2 ? <PaperChapter key="papers" papers={snapshot.papers} /> : null,
-      showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} figures={snapshot.mechanism_figures} evidenceById={evidenceById} taskId={taskId} reportVersion={snapshot.version} section={section.key} /> : null,
+      index === 2 ? <PaperChapter key="papers" papers={papers} /> : null,
+      showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} figures={snapshot.mechanism_figures} papers={papers} evidenceById={evidenceById} taskId={taskId} reportVersion={snapshot.version} section={section.key} /> : null,
     ]
     })}
   </article>

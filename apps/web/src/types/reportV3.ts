@@ -461,6 +461,8 @@ export interface ReportSnapshotProvenance {
   generation_reason: string
   model_profile_id: string | null
   slot_trace?: { llm_sentences?: number; template_sentences?: number } | null
+  /** 快照表没有论文列时，结果留在这里。 */
+  usage_summary?: { papers?: PaperScoutResult | null } | null
 }
 
 export interface ReportSnapshot {

@@ -1,4 +1,10 @@
-import type { CardField, PaperCard, PaperRole, PaperScoutResult, SourceStatus } from '@/types'
+import type { CardField, PaperCard, PaperRole, PaperScoutResult, ReportSnapshot, SourceStatus } from '@/types'
+
+export interface PaperLinkBadge {
+  title: string
+  quote: string
+  anchorId: string
+}
 
 const ROLE_ORDER: Record<PaperRole, number> = {
   original: 0,
@@ -80,4 +86,19 @@ export function unavailableSourceNames(sourceStatus: Record<string, SourceStatus
 
 export function fieldOf(card: PaperCard, name: PaperFieldName): CardField | null {
   return card[name]
+}
+
+export function papersFromSnapshot(snapshot: Pick<ReportSnapshot, 'papers' | 'provenance'>): PaperScoutResult | null | undefined {
+  return snapshot.papers ?? snapshot.provenance?.usage_summary?.papers
+}
+
+export function paperLinkFor(papers: PaperScoutResult | null | undefined, repoUrl: string, stepId: string): PaperLinkBadge | undefined {
+  const link = papers?.step_links.find((item) => item.repo_url === repoUrl && item.step_id === stepId)
+  if (!link) return undefined
+  const title = papers?.cards.find((card) => card.paper_key === link.paper_key)?.title || link.paper_key
+  return {
+    title: title.slice(0, 30),
+    quote: link.quote.slice(0, 80),
+    anchorId: paperAnchorId(link.paper_key),
+  }
 }

@@ -5,16 +5,17 @@ import type { CanonicalReportSectionKey, MechanismStep, ReportEvidenceIndexItem 
 import { ReportEvidenceLink } from '../components/ReportEvidenceLink'
 import { locationLabel, stepAnchor } from './mechanismModel'
 import { inlineCode } from './inlineCode'
-import { isMeaningfulParam } from './ParamCards'
+import { isMeaningfulParam } from './mechanismModel'
 
 const STATUS_MARK = { confirmed: '●', unconfirmed: '◌', template: '○' } as const
 const STATUS_TEXT = { confirmed: '已确认', unconfirmed: '未确认', template: '仅定位' } as const
 const UNCONFIRMED_HINT = '按名称推断：虚函数/工厂，运行时可能走其它实现'
 
-export function StepCard({ step, number, evidenceById, taskId, reportVersion, section }: {
+export function StepCard({ step, number, paperLink, evidenceById, taskId, reportVersion, section }: {
   step: MechanismStep
   /** The figure row this card belongs to, so the badge matches the figure (row 2 → 2). */
   number?: number
+  paperLink?: { title: string; quote: string; anchorId: string }
   evidenceById?: Map<string, ReportEvidenceIndexItem>
   taskId?: string
   reportVersion?: number
@@ -48,6 +49,7 @@ export function StepCard({ step, number, evidenceById, taskId, reportVersion, se
     </p>}
     {open && <pre className="mo-mech-excerpt">{excerpt}</pre>}
     {taskId && reportVersion && section && evidenceId && <ReportEvidenceLink taskId={taskId} reportVersion={reportVersion} section={section} evidenceId={evidenceId} evidence={evidence} ordinal={1} text={evidence ? `[${evidence.reader_ref}]` : `[${evidenceId}]`} />}
+    {paperLink && <p><button type="button" onClick={() => document.getElementById(paperLink.anchorId)?.scrollIntoView({ behavior: 'smooth' })}>论文依据：{paperLink.title} — {paperLink.quote}</button></p>}
     {step.note && <p className="mo-mech-note">{step.note}</p>}
   </article>
 }

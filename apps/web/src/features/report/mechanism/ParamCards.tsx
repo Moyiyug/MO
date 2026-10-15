@@ -1,13 +1,7 @@
 import type { ParamCard } from '@/types'
 
 import { inlineCode } from './inlineCode'
-
-/** Receiver / plumbing names carry no tuning meaning for a reader. */
-const MEANINGLESS = new Set(['self', 'cls', 'this', 'args', 'kwargs', '*args', '**kwargs'])
-
-export function isMeaningfulParam(name: string): boolean {
-  return !MEANINGLESS.has(name.trim().replace(/^`|`$/g, ''))
-}
+import { isMeaningfulParam } from './mechanismModel'
 
 export function ParamCards({ params }: { params: ParamCard[] }) {
   const shown = params.filter((param) => isMeaningfulParam(param.name))
