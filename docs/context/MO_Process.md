@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-10-15 P5-16 离线论文调研金样（分支 feature/p5-papers）
+
+- 三个手写场景离线跑 `run_paper_scout`。hnswlib 选中原始论文 arxiv:1603.09320、综述 doi:10.1145/survey、基准评测 arxiv:1807.05614；拒稿原因是 low_quality_venue、retracted、off_topic。FAISS 与 hnswlib 共享 ann-benchmarks，一张卡、两条 pick。两边的引用图都带上综述和基准，粗筛不少于 3 篇，因此不进入关键词检索。四个来源探测失败时 status=skipped，skip_reason 为「论文来源暂不可用」，正文只有这一行。
+- 金样用 UPDATE_GOLDEN=1 写出后，去掉该变量再对照。模型调用不超过 9 次，HTTP 不超过 60 次。已核对引文都在夹具全文里。没有改质量门槛常量。
+- 回归测试导入 arxiv、openalex、semantic_scholar、crossref。生产 `services/papers/run.py` 不导入这些适配器，来源不会注册；该文件不在本任务 §3，没有改。
+- 前端 `fixtures.ts` 复制 hnswlib 与 offline 金样。章节测试改用金样标题、入选理由和三条拒稿说明，行为断言保留。
+- 测试：`test_paper_regression.py` 3 passed。后端全套 `REPORT_READER_CONTRACT_MODE=legacy`，`pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4`：2722 passed，2 warnings，约 909 秒。前端：`test:contracts` 55 passed；`test:unit` 577 passed；lint 通过；build 通过。没有真实联网，没有真实模型。
+
 ## 2026-10-15 P5-15 论文章与步骤角标（分支 feature/p5-papers）
 
 - `types/reportV3.ts` 增加与后端对齐的 `PaperScoutResult`、`PaperPick`、`PaperCard`、`CardField`、`KeyNumber`、`StepPaperLink`。`ReportSnapshot.papers` 可空。快照表没有论文列，生成时写在 `provenance.usage_summary.papers`；正文优先读字段，没有则读这份副本。

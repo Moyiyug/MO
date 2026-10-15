@@ -1,0 +1,349 @@
+{
+  "results": [
+    {
+      "id": "https://openalex.org/W180705614",
+      "display_name": "ANN-Benchmarks a benchmark of approximate nearest neighbor search",
+      "publication_year": 2018,
+      "cited_by_count": 3000,
+      "is_retracted": false,
+      "type": "article",
+      "ids": {
+        "arxiv": "1807.05614"
+      },
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "SISAP",
+          "type": "conference"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "We": [
+          0
+        ],
+        "evaluate": [
+          1
+        ],
+        "approximate": [
+          2
+        ],
+        "nearest": [
+          3
+        ],
+        "neighbor": [
+          4
+        ],
+        "search": [
+          5
+        ],
+        "indexes": [
+          6
+        ],
+        "on": [
+          7
+        ],
+        "recall": [
+          8
+        ],
+        "and": [
+          9
+        ],
+        "speed.": [
+          10
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ]
+    },
+    {
+      "id": "https://openalex.org/W190700001",
+      "display_name": "A survey of approximate nearest neighbor algorithms",
+      "publication_year": 2019,
+      "cited_by_count": 4000,
+      "is_retracted": false,
+      "type": "review",
+      "ids": {},
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "ACM Computing Surveys",
+          "type": "journal"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "This": [
+          0
+        ],
+        "survey": [
+          1
+        ],
+        "reviews": [
+          2
+        ],
+        "approximate": [
+          3
+        ],
+        "nearest": [
+          4
+        ],
+        "neighbor": [
+          5
+        ],
+        "search": [
+          6
+        ],
+        "for": [
+          7
+        ],
+        "large": [
+          8
+        ],
+        "collections.": [
+          9
+        ],
+        "The": [
+          10
+        ],
+        "review": [
+          11
+        ],
+        "groups": [
+          12
+        ],
+        "graph": [
+          13
+        ],
+        "indexes": [
+          14
+        ],
+        "by": [
+          15
+        ],
+        "how": [
+          16
+        ],
+        "they": [
+          17
+        ],
+        "keep": [
+          18
+        ],
+        "long": [
+          19
+        ],
+        "range": [
+          20
+        ],
+        "links.": [
+          21
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ],
+      "doi": "https://doi.org/10.1145/survey"
+    },
+    {
+      "id": "https://openalex.org/W900000001",
+      "display_name": "Predatory ANN Journal",
+      "publication_year": 2020,
+      "cited_by_count": 100,
+      "is_retracted": false,
+      "type": "article",
+      "ids": {},
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "International Journal of Advanced Research in Computer Science",
+          "type": "journal"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "This": [
+          0
+        ],
+        "article": [
+          1
+        ],
+        "studies": [
+          2
+        ],
+        "approximate": [
+          3
+        ],
+        "nearest": [
+          4
+        ],
+        "lookup": [
+          5
+        ],
+        "in": [
+          6
+        ],
+        "a": [
+          7
+        ],
+        "small": [
+          8
+        ],
+        "vector": [
+          9
+        ],
+        "collection.": [
+          10
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ],
+      "doi": "https://doi.org/10.9999/predatory"
+    },
+    {
+      "id": "https://openalex.org/W900000002",
+      "display_name": "Withdrawn photo labeling note",
+      "publication_year": 2019,
+      "cited_by_count": 50,
+      "is_retracted": true,
+      "type": "article",
+      "ids": {},
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "Journal of Vision",
+          "type": "journal"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "A": [
+          0
+        ],
+        "withdrawn": [
+          1
+        ],
+        "note": [
+          2
+        ],
+        "about": [
+          3
+        ],
+        "labeling": [
+          4
+        ],
+        "photographs": [
+          5
+        ],
+        "of": [
+          6
+        ],
+        "animals.": [
+          7
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ],
+      "doi": "https://doi.org/10.9999/retracted"
+    },
+    {
+      "id": "https://openalex.org/W900000003",
+      "display_name": "Image classification with convolutional nets",
+      "publication_year": 2021,
+      "cited_by_count": 10,
+      "is_retracted": false,
+      "type": "article",
+      "ids": {},
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "Journal of Vision",
+          "type": "journal"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "Photographs": [
+          0
+        ],
+        "of": [
+          1
+        ],
+        "animals": [
+          2
+        ],
+        "are": [
+          3
+        ],
+        "labeled": [
+          4
+        ],
+        "by": [
+          5
+        ],
+        "a": [
+          6,
+          11
+        ],
+        "convolutional": [
+          7
+        ],
+        "network": [
+          8
+        ],
+        "trained": [
+          9
+        ],
+        "on": [
+          10
+        ],
+        "large": [
+          12
+        ],
+        "photo": [
+          13
+        ],
+        "collection.": [
+          14
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ],
+      "doi": "https://doi.org/10.9999/offtopic"
+    }
+  ]
+}

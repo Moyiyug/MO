@@ -84,11 +84,13 @@ describe('PaperChapter', () => {
     expect(chapter).toBeTruthy()
     const ids = [...chapter!.querySelectorAll('article')].map((node) => node.id)
     expect(ids).toEqual(['paper-arxiv-1603-09320', 'paper-doi-10-1145-survey', 'paper-arxiv-1807-05614'])
-    const title = within(chapter as HTMLElement).getByRole('link', { name: 'HNSW 原始论文' })
+    const original = samplePapers().cards.find((card) => card.paper_key === 'arxiv:1603.09320')
+    const reason = samplePapers().picks.find((pick) => pick.paper_key === 'arxiv:1603.09320')
+    const title = within(chapter as HTMLElement).getByRole('link', { name: original?.title })
     expect(title).toHaveAttribute('href', 'https://arxiv.org/abs/1603.09320')
     expect(title).toHaveAttribute('target', '_blank')
     expect(title).toHaveAttribute('rel', 'noreferrer')
-    expect(within(chapter as HTMLElement).getByText('为什么选它：仓库引用的原始论文')).toBeInTheDocument()
+    expect(within(chapter as HTMLElement).getByText(`为什么选它：${reason?.reason}`)).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: 'recall@10' })).toBeInTheDocument()
 
     const third = container.querySelector('#report-section-research_landscape')
@@ -163,7 +165,11 @@ describe('PaperChapter', () => {
     const details = screen.getByText('没选的论文和原因').closest('details')
     expect(details).toBeTruthy()
     expect(details).toHaveTextContent('Predatory ANN Journal')
-    expect(details).toHaveTextContent('掠夺性期刊')
+    expect(details).toHaveTextContent('发表渠道质量存疑')
+    expect(details).toHaveTextContent('Withdrawn photo labeling note')
+    expect(details).toHaveTextContent('已撤稿')
+    expect(details).toHaveTextContent('Image classification with convolutional nets')
+    expect(details).toHaveTextContent('和仓库主题无关')
   })
 
   it('reads papers copied onto provenance when the snapshot field is empty', () => {
@@ -171,7 +177,8 @@ describe('PaperChapter', () => {
     value.provenance = { ...value.provenance, usage_summary: { papers: samplePapers() } }
     render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={value} /></MemoryRouter>)
     expect(screen.getByRole('heading', { name: '论文怎么说' })).toBeInTheDocument()
-    expect(screen.getByText('HNSW 原始论文')).toBeInTheDocument()
+    const original = samplePapers().cards.find((card) => card.paper_key === 'arxiv:1603.09320')
+    expect(screen.getByText(original?.title ?? '')).toBeInTheDocument()
   })
 
   it('step card shows paper link and scrolls', async () => {
