@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-15 P5-14 论文章进入报告快照（分支 feature/p5-papers）
+
+- 生成快照时，开关打开就读该任务最新的论文调研结果，放进 `ReportSnapshot.papers`。单章重新生成沿用上一份快照里的结果。开关关闭，或结果是「未开启论文调研」时，字段留空。快照表没有论文列，结果同时写进 `provenance.usage_summary.papers`，重新生成从那里读回。
+- 新增 `services/paper_render.py`。章节标题是「论文怎么说」，插在研究现状之后、机制章之前。未核对字段只显示「未核对，未写入正文」。模板卡和只读到摘要会标明。来源不可用、篇数不足、跳过，都由程序写句子，不调模型。用户文本走渲染器的 `safe`。
+- 测试：`test_paper_report.py` 与 `test_mechanism_report.py` 18 passed；`-k "reader_report_renderer or report_v3"` 通过（1 skipped，无失败）。`REPORT_READER_CONTRACT_MODE=legacy`。没有联网，没有真实模型。
+
 ## 2026-10-15 P5-13 论文与机制步骤联动（分支 feature/p5-papers）
 
 - 新增 `services/papers/mechanism_links.py`：只用已核对的 method / rationale 引文，按标题、符号和参数名挂到同一仓库的机制步骤。通用词忽略；至少两个词，或一个长度不少于 8 的原样标识符，才建立链接。每步最多 1 篇，每篇最多 3 步。没有机制结果时返回空。

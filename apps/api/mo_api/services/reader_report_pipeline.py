@@ -2370,6 +2370,7 @@ class ReaderReadyReportPipeline:
                 generation_provenance=provenance,
                 comparison_table=self._comparison_table,
                 mechanism=mechanism,
+                papers=papers,
                 **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
