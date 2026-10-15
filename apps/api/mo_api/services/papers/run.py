@@ -169,6 +169,7 @@ async def run_paper_scout(
             cards=cards,
             preview=preview,
             calls=budget.used,
+            links=_mechanism_links(task_id, plan_version, picks, cards),
         )
         result = record_paper_evidence(evidence_service, task_id, result)
         _save(task_id, plan_version, fingerprint, result)
@@ -189,10 +190,12 @@ def _result(
     cards=None,
     preview=None,
     calls: int = 0,
+    links=None,
 ) -> PaperScoutResult:
     return PaperScoutResult(
         picks=list(picks or []),
         cards=list(cards or []),
+        step_links=list(links or []),
         rejected_preview=list(preview or []),
         source_status=dict(source_status or {}),
         status=status,  # type: ignore[arg-type]
@@ -292,6 +295,19 @@ def _resolve_embed(embed):
     except Exception:
         logger.info("paper scout embedder unavailable")
         return None
+
+
+def _mechanism_links(task_id: str, plan_version: int | None, picks, cards):
+    try:
+        from mo_api.services.papers.mechanism_links import link_steps
+        from mo_api.storage.mechanism_repository import MechanismRepository
+
+        with Session(_engine()) as session:
+            repos = MechanismRepository(session).list_for_task(task_id, plan_version)
+    except Exception:
+        logger.info("paper scout step links unavailable")
+        return []
+    return link_steps(repos, picks, cards)
 
 
 def _step_terms(task_id: str, plan_version: int | None) -> list[str]:

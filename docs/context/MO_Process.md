@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-15 P5-13 论文与机制步骤联动（分支 feature/p5-papers）
+
+- 新增 `services/papers/mechanism_links.py`：只用已核对的 method / rationale 引文，按标题、符号和参数名挂到同一仓库的机制步骤。通用词忽略；至少两个词，或一个长度不少于 8 的原样标识符，才建立链接。每步最多 1 篇，每篇最多 3 步。没有机制结果时返回空。
+- `run_paper_scout` 在登记证据前读取该任务已保存的机制结果并写入 `step_links`。读不到时链接为空，不让调研失败。没有改 `models/mechanism.py` 或 `services/mechanism/`。
+- 测试：`test_paper_mechanism_links.py` 与 `test_paper_run.py` 14 passed。hnswlib 夹具里的 `searchBaseLayer` 和 `addPoint` 能挂上。没有联网，没有调用模型。
+
 ## 2026-10-15 P5-12 配方目录与后端全套（分支 feature/p5-papers）
 
 - 获准只把 `paper.query_fill` 和 `paper.extract_card` 写进 `test_model_recipes.py` 的目录规格，条数改为 29。角色、思考级别、json_mode、max_tokens 与配方定义一致。其余断言没有放宽。`test_model_recipes.py` 44 passed。
