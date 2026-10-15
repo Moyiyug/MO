@@ -5,6 +5,11 @@
 
 ---
 
+## 2026-10-15 P5-12 配方目录与后端全套（分支 feature/p5-papers）
+
+- 获准只把 `paper.query_fill` 和 `paper.extract_card` 写进 `test_model_recipes.py` 的目录规格，条数改为 29。角色、思考级别、json_mode、max_tokens 与配方定义一致。其余断言没有放宽。`test_model_recipes.py` 44 passed。
+- 后端全套在 `REPORT_READER_CONTRACT_MODE=legacy` 下重跑：`pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4`，2703 passed，2 warnings，约 943 秒。没有 `live_model`，没有真实联网。
+
 ## 2026-10-15 P5-12 论文调研编排与节点接入（分支 feature/p5-papers）
 
 - 新增 `services/papers/run.py`：开关关闭时直接跳过且不创建 HTTP 客户端；来源都不可用时 skip_reason 为「论文来源暂不可用」；同一任务、计划和指纹已有结果则直接返回。串起探测、仓库引用、收集、打分、选篇、全文、卡片缓存、抽取、核对、证据登记和结果入库。模型预算用尽的论文做成模板卡。未预期异常记为 failed，skip_reason 固定为「论文调研内部错误」，不包含异常原文，也不向外抛出。
