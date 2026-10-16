@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { CanonicalReportSectionKey, MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, ReportEvidenceIndexItem, ReportSnapshot } from '@/types'
+import type { CanonicalReportSectionKey, MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, PaperScoutResult, ReportEvidenceIndexItem, ReportSnapshot } from '@/types'
 
 import { InsightCards } from './InsightCards'
 import { MechanismFigure } from './MechanismFigure'
@@ -11,9 +11,10 @@ import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
 import { inlineCode } from './inlineCode'
 import { repoSkipText } from '@/lib/ingestFailure'
 
-export function MechanismChapter({ mechanism, figures, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
+export function MechanismChapter({ mechanism, figures, papers, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
   mechanism?: MechanismExplainer | null
   figures?: MechanismFigureModel[]
+  papers?: PaperScoutResult | null
   evidenceById?: Map<string, ReportEvidenceIndexItem>
   taskId?: string
   reportVersion?: number
@@ -43,7 +44,7 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
       ? <>
         <MechanismFigure figure={figure} selectedStepId={selectedStepId} onSelect={setSelectedStepId} />
         <div id={`mech-detail-${figure.layout.figure_id}`}>
-          <StepDetailPanel m={mechanism} figure={figure} selectedStepId={selectedStepId} onClose={() => setSelectedStepId(null)} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
+          <StepDetailPanel m={mechanism} figure={figure} papers={papers} selectedStepId={selectedStepId} onClose={() => setSelectedStepId(null)} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
         </div>
       </>
       : <p className="mo-mech-missing">此版本报告没有流程图</p>}

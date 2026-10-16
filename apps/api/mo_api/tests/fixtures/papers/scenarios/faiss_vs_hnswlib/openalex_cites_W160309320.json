@@ -1,0 +1,162 @@
+{
+  "results": [
+    {
+      "id": "https://openalex.org/W180705614",
+      "display_name": "ANN-Benchmarks a benchmark of approximate nearest neighbor search",
+      "publication_year": 2018,
+      "cited_by_count": 3000,
+      "is_retracted": false,
+      "type": "article",
+      "ids": {
+        "arxiv": "1807.05614"
+      },
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "SISAP",
+          "type": "conference"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "We": [
+          0
+        ],
+        "evaluate": [
+          1
+        ],
+        "approximate": [
+          2
+        ],
+        "nearest": [
+          3
+        ],
+        "neighbor": [
+          4
+        ],
+        "search": [
+          5
+        ],
+        "indexes": [
+          6
+        ],
+        "on": [
+          7
+        ],
+        "recall": [
+          8
+        ],
+        "and": [
+          9
+        ],
+        "speed.": [
+          10
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ]
+    },
+    {
+      "id": "https://openalex.org/W190700001",
+      "display_name": "A survey of approximate nearest neighbor algorithms",
+      "publication_year": 2019,
+      "cited_by_count": 4000,
+      "is_retracted": false,
+      "type": "review",
+      "ids": {},
+      "open_access": {
+        "is_oa": true
+      },
+      "primary_location": {
+        "source": {
+          "display_name": "ACM Computing Surveys",
+          "type": "journal"
+        }
+      },
+      "referenced_works": [],
+      "abstract_inverted_index": {
+        "This": [
+          0
+        ],
+        "survey": [
+          1
+        ],
+        "reviews": [
+          2
+        ],
+        "approximate": [
+          3
+        ],
+        "nearest": [
+          4
+        ],
+        "neighbor": [
+          5
+        ],
+        "search": [
+          6
+        ],
+        "for": [
+          7
+        ],
+        "large": [
+          8
+        ],
+        "collections.": [
+          9
+        ],
+        "The": [
+          10
+        ],
+        "review": [
+          11
+        ],
+        "groups": [
+          12
+        ],
+        "graph": [
+          13
+        ],
+        "indexes": [
+          14
+        ],
+        "by": [
+          15
+        ],
+        "how": [
+          16
+        ],
+        "they": [
+          17
+        ],
+        "keep": [
+          18
+        ],
+        "long": [
+          19
+        ],
+        "range": [
+          20
+        ],
+        "links.": [
+          21
+        ]
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "A. Author"
+          }
+        }
+      ],
+      "doi": "https://doi.org/10.1145/survey"
+    }
+  ]
+}

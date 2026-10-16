@@ -875,6 +875,7 @@ class ReaderReadyReportPipeline:
         self._paid_calls = 0
         self._quick_read: dict[str, object] | None = None
         self._mechanism = None
+        self._papers = None
 
     @property
     def _generation_directive(self) -> RevisionDirective | None:
@@ -921,6 +922,36 @@ class ReaderReadyReportPipeline:
         if not isinstance(raw, dict):
             return None
         return MechanismExplainer.model_validate(raw)
+
+    def _papers_for_snapshot(self, task_id: str):
+        """Read the saved scout result. One-section regeneration keeps the previous copy."""
+        if self.target_section is not None:
+            return self._stored_papers(task_id)
+        if not get_settings().paper_scout:
+            return None
+        from ..storage.paper_repository import PaperRepository
+
+        result = PaperRepository(self.session.get_bind()).latest_result(
+            task_id, self._plan_version_for_mechanism()
+        )
+        if result is None:
+            return None
+        if result.status == "skipped" and result.skip_reason == "未开启论文调研":
+            return None
+        return result
+
+    def _stored_papers(self, task_id: str):
+        from ..models.paper import PaperScoutResult
+
+        latest = ReportSnapshotRepository(self.session).get_latest(task_id)
+        if latest is None:
+            return None
+        if latest.papers is not None:
+            return latest.papers
+        raw = (latest.provenance.usage_summary or {}).get("papers")
+        if not isinstance(raw, dict):
+            return None
+        return PaperScoutResult.model_validate(raw)
 
     @property
     def _plan_version(self) -> int:
@@ -2306,6 +2337,8 @@ class ReaderReadyReportPipeline:
             }
         )
         mechanism = getattr(self, "_mechanism", None)
+        papers = self._papers_for_snapshot(task_id)
+        self._papers = papers
         usage = self.usage_summary() if self._usage or self._paid_call_cap is not None else None
         if mechanism is not None:
             usage = dict(usage or {})
@@ -2313,6 +2346,10 @@ class ReaderReadyReportPipeline:
             # The snapshot table has no mechanism column. Keep a copy in provenance
             # so a later one-section regenerate can restore it without a new table.
             usage["mechanism"] = mechanism.model_dump(mode="json")
+        if papers is not None:
+            usage = dict(usage or {})
+            # The snapshot table has no papers column. Regen reads this copy back.
+            usage["papers"] = papers.model_dump(mode="json")
         provenance = ReportSnapshotProvenance(
             renderer_name="reader-ready-pipeline",
             renderer_version="1.0",
@@ -2336,12 +2373,15 @@ class ReaderReadyReportPipeline:
                 generation_provenance=provenance,
                 comparison_table=self._comparison_table,
                 mechanism=mechanism,
+                papers=papers,
                 **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
                     for item in packets["method_comparison"].evidence
                 },
             )
+            if papers is not None:
+                snapshot = snapshot.model_copy(update={"papers": papers})
             snapshot = attach_cited_evidence(snapshot, packets)
             evaluation = self.quality_gate.evaluate(
                 task_id=task_id,
@@ -3749,6 +3789,7 @@ class ReaderReadyReportPipeline:
         if backfill:
             self._quick_read["external_benchmarks"] = backfill
         self._mechanism = self._mechanism_for_snapshot(task_id)
+        self._papers = self._papers_for_snapshot(task_id)
         self._slot_trace = {
             "flow": "slot",
             "verbalize": settings.report_slot_verbalize,

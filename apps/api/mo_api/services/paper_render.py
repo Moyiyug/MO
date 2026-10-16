@@ -1,0 +1,163 @@
+"""Markdown for the paper-scout chapter. The program writes every sentence."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from mo_api.models.paper import PaperCard, PaperScoutResult
+
+_ROLE = {
+    "original": "原始论文",
+    "survey": "综述",
+    "benchmark": "基准评测",
+    "related": "相关工作",
+}
+_SOURCE = {
+    "arxiv": "arXiv",
+    "openalex": "OpenAlex",
+    "semantic_scholar": "Semantic Scholar",
+    "crossref": "Crossref",
+}
+_FIELDS = (
+    ("problem", "解决什么问题"),
+    ("method", "方法"),
+    ("rationale", "为什么这样设计"),
+    ("setup", "实验条件"),
+    ("limitations", "局限"),
+)
+_UNVERIFIED = "（未核对，未写入正文）"
+
+
+def render_papers_markdown(result: PaperScoutResult | None, safe: Callable[[str], str]) -> str | None:
+    """Chapter inserted after the research landscape. None when the switch is off."""
+    if result is None:
+        return None
+    if result.status == "skipped" and result.skip_reason == "未开启论文调研":
+        return None
+    if result.status == "skipped":
+        return "论文来源暂不可用，本次未做论文调研。"
+    lines = ["## 论文怎么说", "", _summary(result, safe)]
+    for card in result.cards:
+        lines.extend(["", _card_block(result, card, safe)])
+    links = _links(result, safe)
+    if links:
+        lines.extend(["", "#### 论文和代码对得上的地方", "", links])
+    rejected = _rejected(result, safe)
+    if rejected:
+        lines.extend(["", rejected])
+    return "\n".join(lines).strip()
+
+
+def _summary(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
+    counts = {role: 0 for role in ("original", "survey", "benchmark")}
+    for pick in result.picks:
+        if pick.role in counts:
+            counts[pick.role] += 1
+    found = len(result.cards)
+    text = (
+        f"本次找到 {found} 篇达标论文（原始论文 {counts['original']} 篇、"
+        f"综述 {counts['survey']} 篇、基准评测 {counts['benchmark']} 篇）。"
+    )
+    down = [
+        _SOURCE.get(name, safe(str(name)))
+        for name, status in result.source_status.items()
+        if status != "ok"
+    ]
+    if down:
+        text += "论文来源暂不可用：" + "、".join(down) + "。"
+    if found < 3:
+        text += f"只找到 {found} 篇达标论文，没有为了凑数放宽标准。"
+    return text
+
+
+def _card_block(result: PaperScoutResult, card: PaperCard, safe: Callable[[str], str]) -> str:
+    pick = next((item for item in result.picks if item.paper_key == card.paper_key), None)
+    role = _ROLE.get(pick.role, "相关工作") if pick is not None else "相关工作"
+    title = safe(card.title or "")
+    if card.url:
+        title = f"[{title}]({card.url.replace(')', '%29')})"
+    marks = []
+    if card.status == "template":
+        marks.append("（只提取到摘要原文）")
+    if card.fulltext_kind == "abstract_only":
+        marks.append("（只读到摘要）")
+    when = []
+    if card.year:
+        when.append(str(card.year))
+    if card.venue:
+        when.append(safe(card.venue))
+    suffix = f"（{'，'.join(when)}）" if when else ""
+    lines = [f"#### [{role}] {title}{''.join(marks)}{suffix}"]
+    if pick is not None and pick.reason:
+        lines.append(f"- 为什么选它：{safe(pick.reason)}")
+    for name, label in _FIELDS:
+        lines.append(_field_line(result, card, name, label, safe))
+    numbers = _numbers(card, safe)
+    if numbers:
+        lines.extend(["", numbers])
+    for name, _label in _FIELDS:
+        field = getattr(card, name)
+        if field is None or not field.verified or not field.quote:
+            continue
+        section = f"（{safe(field.section)}）" if field.section else ""
+        lines.extend(["", f"> 原文：\"{safe(field.quote)}\"{section}"])
+    return "\n".join(lines)
+
+
+def _field_line(result, card, name, label, safe: Callable[[str], str]) -> str:
+    field = getattr(card, name)
+    if field is None or not field.verified:
+        return f"- {label}：{_UNVERIFIED}"
+    return f"- {label}：{safe(field.text)}{_badge(result, card.paper_key, f'card#{name}', safe)}"
+
+
+def _numbers(card: PaperCard, safe: Callable[[str], str]) -> str:
+    rows = [number for number in card.key_numbers if number.verified]
+    if not rows:
+        return ""
+    lines = ["| 指标 | 数值 | 条件 |", "|---|---|---|"]
+    for number in rows:
+        cells = [_cell(safe, number.metric), _cell(safe, number.value), _cell(safe, number.setting)]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _links(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
+    rows = []
+    for link in result.step_links:
+        name = _repo_name(link.repo_url)
+        rows.append(
+            f"- {safe(name)} · {safe(link.step_id)} ← 论文：“{safe(link.quote)}”"
+        )
+    return "\n".join(rows)
+
+
+def _rejected(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
+    rows = list(result.rejected_preview or [])
+    if not rows:
+        return ""
+    lines = [f"<details><summary>没选的论文和原因（{len(rows)}）</summary>"]
+    for row in rows:
+        title = safe(str(row.get("title") or ""))
+        reason = safe(str(row.get("reason_zh") or row.get("reason_code") or ""))
+        lines.append(f"- {title} — {reason}")
+    lines.append("</details>")
+    return "\n".join(lines)
+
+
+def _badge(result: PaperScoutResult, paper_key: str, locator: str, safe: Callable[[str], str]) -> str:
+    evidence_id = (result.evidence_index or {}).get(f"{paper_key}#{locator}")
+    if not evidence_id:
+        return ""
+    return f" [{safe(str(evidence_id))}]"
+
+
+def _cell(safe: Callable[[str], str], value: str) -> str:
+    return safe(value or "").replace("|", "\\|")
+
+
+def _repo_name(url: str) -> str:
+    tail = (url or "").rstrip("/").rsplit("/", 1)[-1]
+    if tail.lower().endswith(".git"):
+        tail = tail[:-4]
+    return tail or url

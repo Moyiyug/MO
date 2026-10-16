@@ -1,0 +1,93 @@
+{
+  "Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs": {
+    "problem": {
+      "text": "沿图保持长程连接",
+      "quote": "A navigable small world graph keeps long-range links beyond the local neighborhood.",
+      "section": "sec-4.2"
+    },
+    "method": {
+      "text": "分层小世界图",
+      "quote": "We build a navigable small world for nearest neighbor search over stored vectors.",
+      "section": "method"
+    },
+    "rationale": {
+      "text": "HIDDEN_METHOD_PROSE",
+      "quote": "this sentence is not in the fixture text at all",
+      "section": "method"
+    },
+    "setup": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "limitations": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "key_numbers": [
+      {
+        "metric": "recall@10",
+        "value": "0.95",
+        "setting": "SIFT1M",
+        "quote": "Recall at 10 is 0.95 on the SIFT1M set."
+      }
+    ]
+  },
+  "A survey of approximate nearest neighbor algorithms": {
+    "problem": {
+      "text": "回顾近似近邻算法",
+      "quote": "This survey reviews approximate nearest neighbor search for large collections.",
+      "section": "abstract"
+    },
+    "method": {
+      "text": "按图索引分组",
+      "quote": "The review groups graph indexes by how they keep long range links.",
+      "section": "abstract"
+    },
+    "rationale": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "setup": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "limitations": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "key_numbers": []
+  },
+  "ANN-Benchmarks a benchmark of approximate nearest neighbor search": {
+    "problem": {
+      "text": "统一协议比较近邻检索",
+      "quote": "ANN benchmarks compare approximate nearest neighbor search under one protocol.",
+      "section": "intro"
+    },
+    "method": {
+      "text": "评测召回和速度",
+      "quote": "We evaluate approximate nearest neighbor search indexes on recall and speed.",
+      "section": "experiments"
+    },
+    "rationale": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "setup": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "limitations": {
+      "text": "",
+      "quote": "",
+      "section": ""
+    },
+    "key_numbers": []
+  }
+}

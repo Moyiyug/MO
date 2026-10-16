@@ -1,0 +1,1 @@
+"""Paper scout services."""

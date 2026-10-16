@@ -1,0 +1,48 @@
+{
+  "id": "https://openalex.org/W170208734",
+  "display_name": "Billion-scale similarity search with GPUs",
+  "publication_year": 2017,
+  "cited_by_count": 5000,
+  "is_retracted": false,
+  "type": "article",
+  "ids": {
+    "arxiv": "1702.08734"
+  },
+  "open_access": {
+    "is_oa": true
+  },
+  "primary_location": {
+    "source": {
+      "display_name": "IEEE Transactions on Big Data",
+      "type": "journal"
+    }
+  },
+  "referenced_works": [],
+  "abstract_inverted_index": {
+    "GPU": [
+      0
+    ],
+    "similarity": [
+      1
+    ],
+    "search": [
+      2
+    ],
+    "at": [
+      3
+    ],
+    "billion": [
+      4
+    ],
+    "scale.": [
+      5
+    ]
+  },
+  "authorships": [
+    {
+      "author": {
+        "display_name": "A. Author"
+      }
+    }
+  ]
+}

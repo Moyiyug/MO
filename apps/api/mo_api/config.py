@@ -187,6 +187,26 @@ class Settings(BaseSettings):
     mechanism_snippet_chars: int = Field(default=2400, ge=400, le=6000)
     mechanism_entry_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
     mechanism_export_mermaid: bool = False  # 导出图注后附 mermaid 文本；默认关闭
+    # P5 论文调研（默认关闭；见 docs/maintenance/2026-10-14-paper-research-design.md §6）
+    paper_scout: bool = False
+    paper_scout_sources: list[str] = Field(
+        default_factory=lambda: ["arxiv", "openalex", "semantic_scholar", "crossref"]
+    )
+    paper_scout_max_repos: int = Field(default=2, ge=1, le=4)
+    paper_scout_max_papers_per_repo: int = Field(default=4, ge=1, le=8)
+    paper_scout_max_papers_total: int = Field(default=8, ge=1, le=16)
+    paper_scout_max_calls: int = Field(default=9, ge=0, le=30)
+    paper_scout_http_timeout_s: float = Field(default=12, gt=0, le=120)
+    paper_scout_probe_timeout_s: float = Field(default=5, gt=0, le=60)
+    paper_scout_max_requests: int = Field(default=60, ge=1, le=500)
+    paper_scout_citation_fanout: int = Field(default=50, ge=1, le=200)
+    paper_scout_fulltext_chars: int = Field(default=24000, ge=1000, le=200_000)
+    paper_scout_card_input_chars: int = Field(default=9000, ge=500, le=50_000)
+    paper_scout_min_score: float = Field(default=0.45, ge=0.0, le=1.0)
+    paper_scout_contact_email: str = ""
+    # 可选 key：只从环境读取，不进入路径白名单、日志或前端序列化。
+    semantic_scholar_api_key: str = ""
+    openalex_api_key: str = ""
     report_write_first_max_calls: int = Field(default=16, ge=4, le=40)  # 每份报告付费调用硬上限（不含命中缓存）
     report_write_first_min_support_rate: float = Field(default=0.5, ge=0.0, le=1.0)  # 发布前支持率下限
     report_benchmark_search_max_queries: int = Field(default=2, ge=0, le=4)  # 定向跑分检索最多查询数

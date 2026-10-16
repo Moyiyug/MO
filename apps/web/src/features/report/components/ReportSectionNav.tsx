@@ -4,7 +4,7 @@ import { routePaths } from '@/app/routePaths'
 import { cn } from '@/lib/utils'
 import { CANONICAL_REPORT_SECTION_KEYS, type CanonicalReportSectionKey, type ReportSectionV3 } from '@/types'
 
-export function ReportSectionNav({ taskId, sections, version, selectedKey, article, hasMechanism = false }: {
+export function ReportSectionNav({ taskId, sections, version, selectedKey, article, hasMechanism = false, hasPapers = false }: {
   taskId: string
   sections: ReportSectionV3[]
   version: number
@@ -12,6 +12,8 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
   article?: boolean
   /** Only list the mechanism chapter when the report actually has one. */
   hasMechanism?: boolean
+  /** Only list the paper chapter when the report actually has one. */
+  hasPapers?: boolean
 }) {
   const orderedSections = [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
   const items: Array<{ key: string; title: string; number: string; href: string; current: boolean; hash: boolean }> = orderedSections.map((section, index) => ({
@@ -22,7 +24,16 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
     current: selectedKey === section.key,
     hash: false,
   }))
-  if (hasMechanism) items.splice(Math.min(3, items.length), 0, {
+  const insertAt = Math.min(3, items.length)
+  if (hasPapers) items.splice(insertAt, 0, {
+    key: 'papers',
+    title: '论文怎么说',
+    number: '专题',
+    href: '#report-section-papers',
+    current: false,
+    hash: true,
+  })
+  if (hasMechanism) items.splice(Math.min(insertAt + (hasPapers ? 1 : 0), items.length), 0, {
     key: 'mechanism',
     title: '它内部怎么运作',
     number: '专题',

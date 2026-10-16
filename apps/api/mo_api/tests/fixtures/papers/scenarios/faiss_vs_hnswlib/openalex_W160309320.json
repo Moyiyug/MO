@@ -1,0 +1,51 @@
+{
+  "id": "https://openalex.org/W160309320",
+  "display_name": "Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs",
+  "publication_year": 2016,
+  "cited_by_count": 8000,
+  "is_retracted": false,
+  "type": "article",
+  "ids": {
+    "arxiv": "1603.09320"
+  },
+  "open_access": {
+    "is_oa": true
+  },
+  "primary_location": {
+    "source": {
+      "display_name": "IEEE TPAMI",
+      "type": "journal"
+    }
+  },
+  "referenced_works": [],
+  "abstract_inverted_index": {
+    "Hierarchical": [
+      0
+    ],
+    "graphs": [
+      1
+    ],
+    "speed": [
+      2
+    ],
+    "up": [
+      3
+    ],
+    "nearest": [
+      4
+    ],
+    "neighbor": [
+      5
+    ],
+    "search.": [
+      6
+    ]
+  },
+  "authorships": [
+    {
+      "author": {
+        "display_name": "A. Author"
+      }
+    }
+  ]
+}

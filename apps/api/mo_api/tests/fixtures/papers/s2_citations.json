@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "citingPaper": {
+        "paperId": "rev1",
+        "title": "A survey of nearest neighbor search",
+        "year": 2021,
+        "venue": "ACM Computing Surveys",
+        "citationCount": 80,
+        "influentialCitationCount": 12,
+        "publicationTypes": ["Review", "JournalArticle"],
+        "externalIds": {"DOI": "10.1145/999999"},
+        "isOpenAccess": false
+      }
+    }
+  ]
+}

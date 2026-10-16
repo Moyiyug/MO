@@ -44,3 +44,4 @@ unit/test_report_stage_identity.py::test_repeat_guard_allows_one_new_repair_per_
 unit/test_report_support_v2.py::test_four_templates_reach_snapshot_confirm_or_history  # 2.3s
 unit/test_report_support_v2.py::test_generate_accepts_teaching_heading_without_claim_anchor  # 1.6s
 unit/test_report_support_v2.py::test_snapshot_stays_unconfirmed_until_operation_commits  # 1.8s
+unit/test_paper_regression.py::test_fresh_interpreter_registers_sources_by_importing_the_scout  # 13.0s

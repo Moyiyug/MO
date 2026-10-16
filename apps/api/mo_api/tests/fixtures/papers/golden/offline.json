@@ -1,0 +1,17 @@
+{
+  "calls_used": 0,
+  "cards": [],
+  "evidence_index": {},
+  "picks": [],
+  "rejected_preview": [],
+  "schema_version": "paper-scout-v1",
+  "skip_reason": "论文来源暂不可用",
+  "source_status": {
+    "arxiv": "unavailable",
+    "crossref": "unavailable",
+    "openalex": "unavailable",
+    "semantic_scholar": "unavailable"
+  },
+  "status": "skipped",
+  "step_links": []
+}

@@ -1,0 +1,12 @@
+{
+  "status": "ok",
+  "message": {
+    "DOI": "10.1000/retracted",
+    "title": ["A retracted result"],
+    "container-title": ["Some Journal"],
+    "type": "journal-article",
+    "published": {"date-parts": [[2020]]},
+    "is-referenced-by-count": 3,
+    "update-to": [{"type": "retraction", "DOI": "10.1000/notice"}]
+  }
+}

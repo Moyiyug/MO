@@ -462,11 +462,6 @@ async def paper_research(state: MOState) -> MOState:
                 logs=["web research skipped: adapter unavailable"],
             )
 
-    evidence_items = [
-        item.model_dump(mode="json")
-        for item in ctx.evidence_service.list_by_task(task_id)
-    ]
-
     try:
         official = [
             material
@@ -543,6 +538,29 @@ async def paper_research(state: MOState) -> MOState:
     except Exception as exc:
         logger.warning("paper_supplement seed write failed: %s", exc)
 
+    from ...config import get_settings
+
+    if get_settings().paper_scout:
+        try:
+            from ...services.papers.run import run_paper_scout
+
+            await publish_node_event(ctx, NODE_ID, NodeStatus.RUNNING, logs=["paper scout started"])
+            result = await run_paper_scout(
+                task_id=task_id,
+                plan_version=ctx.plan_version,
+                repo_urls=repo_urls,
+                goal=goal,
+                gateway=ctx.model_gateway,
+                evidence_service=ctx.evidence_service,
+            )
+            await publish_node_event(ctx, NODE_ID, NodeStatus.RUNNING, logs=[f"paper scout {result.status}"])
+        except Exception:  # noqa: BLE001
+            logger.warning("PAPER_SCOUT_FAILED task=%s", task_id)
+
+    evidence_items = [
+        item.model_dump(mode="json")
+        for item in ctx.evidence_service.list_by_task(task_id)
+    ]
     return {
         "paper_materials": [m.model_dump(mode="json") for m in materials],
         "evidence_items": evidence_items,

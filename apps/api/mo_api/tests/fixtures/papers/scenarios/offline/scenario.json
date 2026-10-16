@@ -1,0 +1,15 @@
+{
+  "goal": "hnswlib nearest neighbor search",
+  "repos": [
+    {
+      "url": "https://github.com/nmslib/hnswlib",
+      "readme": "README.md"
+    }
+  ],
+  "down": [
+    "arxiv",
+    "openalex",
+    "semantic_scholar",
+    "crossref"
+  ]
+}
