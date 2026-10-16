@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mo_api.models.paper import PaperIds, normalize_arxiv_id, normalize_doi
 from mo_api.services.mechanism.source import RepoSource
@@ -43,7 +43,12 @@ def extract_repo_citations(src: RepoSource, max_seeds: int = 12) -> list[RepoCit
         text = src.files.get(path) or ""
         if not text:
             continue
-        found.extend(_hits_in_file(src, path, text))
+        hits = _hits_in_file(src, path, text)
+        if "/" in path.replace("\\", "/"):
+            # A "Citation" heading deep in docs/ (e.g. a dataset page) cites that dataset's
+            # paper, not the repo's own. Only top-level files can name the repo's paper.
+            hits = [replace(item, primary=False) if item.primary else item for item in hits]
+        found.extend(hits)
     unique = _dedupe(found)
     unique.sort(key=_sort_key)
     if max_seeds < 0:

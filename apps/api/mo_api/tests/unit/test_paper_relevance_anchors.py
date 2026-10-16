@@ -35,3 +35,16 @@ def test_non_primary_repo_citation_gets_no_free_relevance():
     assert score < 0.35
     own = unrelated.model_copy(update={"protected": True})
     assert relevance(own, ["ultralytics", "yolo"], None, None)[0] == 1.0
+
+
+def test_nested_docs_citation_heading_is_not_primary():
+    from mo_api.services.mechanism.source import RepoSource
+    from mo_api.services.papers.repo_citations import extract_repo_citations
+
+    src = RepoSource(
+        source_uri="https://github.com/ultralytics/ultralytics",
+        snapshot_ref="s",
+        files={"docs/en/datasets/depth/make3d.md": "## Citation\n\nIf you use this, cite arXiv:2001.10773 (arxiv).\n"},
+    )
+    found = extract_repo_citations(src)
+    assert found and not any(item.primary for item in found)

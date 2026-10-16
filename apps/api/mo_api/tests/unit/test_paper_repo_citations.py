@@ -104,7 +104,7 @@ references:
 def test_cite_heading_section_marks_primary():
     src = _src(
         {
-            "docs/guide.md": """
+            "README.md": """
 # About
 Background uses https://doi.org/10.1000/1111.
 
@@ -144,7 +144,7 @@ def test_zenodo_doi_skipped():
 def test_dedupe_and_cap():
     files = {
         "README.md": "The arxiv preprint 1603.09320 is ours.\n",
-        "docs/cite.md": "## Citation\nhttps://arxiv.org/abs/1603.09320\n",
+        "paper.md": "## Citation\nhttps://arxiv.org/abs/1603.09320\n",
     }
     for index in range(14):
         files[f"docs/p{index:02d}.md"] = f"see https://doi.org/10.1000/{index:04d}\n"

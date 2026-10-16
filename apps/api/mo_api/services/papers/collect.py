@@ -101,19 +101,16 @@ async def _repo_layer(reg, repo_cache, repo_url: str, citations: list[RepoCitati
     """Only the repo's own paper (primary citation) is protected and seeds the citation graph.
 
     Other cited papers (datasets docs, backbones in the README) compete on relevance like any
-    candidate: a citation in a docs page does not make a paper about this repo's topic. When no
-    citation is marked primary, the first one (ranked README/primary first) stands in.
+    candidate: a citation in a docs page does not make a paper about this repo's topic. With no primary
+    citation nothing is protected and every candidate must earn its place.
     """
     seeds: list[PaperCandidate] = []
-    has_primary = any(item.primary for item in citations)
-    resolved_any = False
     for citation in citations:
         record = await resolve_citation(reg, repo_cache, citation)
         if record is None:
             continue
         repo_cache.upsert_record(record)
-        protected = citation.primary or (not has_primary and not resolved_any)
-        resolved_any = True
+        protected = bool(citation.primary)
         candidate = _candidate(
             record,
             "repo_citation",
