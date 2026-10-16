@@ -7,6 +7,8 @@ import type { PlanStep } from '@/types/plan'
 import type { NodeEvent } from '@/types/events'
 import type { NodeStatus } from '@/types/enums'
 
+import { formatElapsed, useElapsed } from './useElapsed'
+
 export interface WorkflowNodeDetailPanelProps {
   step: PlanStep | null
   event?: NodeEvent
@@ -25,6 +27,8 @@ export function WorkflowNodeDetailPanel({
   approving,
   allowStepApproval = false,
 }: WorkflowNodeDetailPanelProps) {
+  const elapsed = useElapsed(status === 'running')
+
   if (!step) {
     return (
       <VisualGuideCard
@@ -51,6 +55,12 @@ export function WorkflowNodeDetailPanel({
       <section className="space-y-2 rounded-md border p-3">
         <p className="text-xs font-medium">当前状态</p>
         <NodeStatusBadge status={currentStatus} />
+        {elapsed !== null && (
+          <p className="text-xs text-blue-700" data-testid="drawer-elapsed">
+            已运行 {formatElapsed(elapsed)}
+            {step.node_id === 'repo_ingest' && '（大仓库克隆和建索引需要几分钟，日志会定时刷新进度）'}
+          </p>
+        )}
         {event?.created_at && (
           <p className="text-xs text-muted-foreground">
             最近更新：{new Date(event.created_at).toLocaleString()}

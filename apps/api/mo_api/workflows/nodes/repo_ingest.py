@@ -812,7 +812,7 @@ def _load_published_card(task_id: str, plan_version: int, repo_url: str) -> dict
     return None
 
 
-async def repo_ingest(state: MOState) -> MOState:
+async def _repo_ingest_impl(state: MOState) -> MOState:
     task_id = state.get("task_id", "")
     ctx = get_context(task_id)
     permissions = state.get("permissions") or {}
@@ -955,6 +955,7 @@ async def repo_ingest(state: MOState) -> MOState:
                 _pause_for_window(ctx, "after_snapshot")
                 return existing
         started = time.perf_counter()
+        _mark_progress(task_id, _position + 1, repo_count, repo_url, "克隆并读取仓库")
         digest = await _ingest_repo(ctx, task_id, repo_url)
         ingest_ms = (time.perf_counter() - started) * 1000.0
         if plan_version is not None:
@@ -1016,6 +1017,7 @@ async def repo_ingest(state: MOState) -> MOState:
         return handle
 
     async def _write(position: int, repo_url: str, handle):
+        _mark_progress(task_id, position + 1, repo_count, repo_url, "建立索引与生成仓库卡片")
         from ...services.repo_index_policy import IndexExpansionApprovalRequired
         from ...storage.repo_ingest_repository import BudgetLedger, RepoIngestRepository
         from ...storage.vector_store import RepoVectorError
@@ -1607,3 +1609,65 @@ async def repo_ingest(state: MOState) -> MOState:
     finally:
         _close_open_walls()
     return result
+
+
+HEARTBEAT_SECONDS = 20.0
+_PROGRESS: dict[str, dict] = {}
+
+
+def _mark_progress(task_id: str, position: int, count: int, repo_url: str, stage: str) -> None:
+    import time
+
+    _PROGRESS[task_id] = {
+        "position": position,
+        "count": count,
+        "repo": repo_url.rstrip("/").rsplit("/", 1)[-1] or repo_url,
+        "stage": stage,
+        "stage_started": time.monotonic(),
+    }
+
+
+def heartbeat_line(info: dict, node_elapsed: float) -> str:
+    stage_elapsed = int(max(0.0, __import__("time").monotonic() - info["stage_started"]))
+    total = int(node_elapsed)
+    return (
+        f"仓库调研进行中：第 {info['position']}/{info['count']} 个仓库 {info['repo']} · "
+        f"{info['stage']} · 本阶段已 {stage_elapsed // 60}分{stage_elapsed % 60:02d}秒"
+        f"（调研累计 {total // 60}分{total % 60:02d}秒）。大仓库需要几分钟，请耐心等待"
+    )
+
+
+async def _heartbeat(task_id: str, ctx, started: float) -> None:
+    import asyncio
+    import time
+
+    while True:
+        await asyncio.sleep(HEARTBEAT_SECONDS)
+        info = _PROGRESS.get(task_id)
+        if info is None:
+            continue
+        try:
+            await publish_node_event(
+                ctx,
+                NODE_ID,
+                NodeStatus.RUNNING,
+                logs=[heartbeat_line(info, time.monotonic() - started)],
+            )
+        except Exception:  # a failed progress event must never break the ingest
+            logger.debug("repo_ingest heartbeat publish failed", exc_info=True)
+
+
+async def repo_ingest(state: MOState) -> MOState:
+    """Run the ingest and emit a heartbeat so long clone/index stages do not look frozen."""
+    import asyncio
+    import time
+
+    task_id = state.get("task_id", "")
+    ctx = get_context(task_id)
+    _PROGRESS.pop(task_id, None)
+    beat = asyncio.create_task(_heartbeat(task_id, ctx, time.monotonic()))
+    try:
+        return await _repo_ingest_impl(state)
+    finally:
+        beat.cancel()
+        _PROGRESS.pop(task_id, None)
