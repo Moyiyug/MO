@@ -54,7 +54,7 @@ export function MechanismChapter({ mechanism, figures, papers, evidenceById, tas
         const path = phase ? pathFor(repo, phase) : undefined
         return <div key={repo.source_uri} className="mo-mech-repo">
           <div className="mo-mech-repo-head"><h3>{repo.repo_name}</h3>
-          <span className="mo-mech-badge">{repo.binding_kind}</span></div>
+          {bindingLabel(repo.binding_kind) && <span className="mo-mech-badge">{bindingLabel(repo.binding_kind)}</span>}</div>
           {repo.size_note && <p className="mo-mech-size-note" role="note">{repo.size_note}</p>}
           {(repo.status === 'skipped' || repo.status === 'failed') && <p className="mo-mech-size-note" role="note">{repoSkipText(repo.skip_reason)}</p>}
           {repo.one_line && <p>{inlineCode(repo.one_line)}</p>}
@@ -68,4 +68,18 @@ export function MechanismChapter({ mechanism, figures, papers, evidenceById, tas
     <UncoveredList items={repos.flatMap((repo) => (phase ? pathFor(repo, phase)?.uncovered ?? [] : []))} />
     <p className="mo-mech-coverage">本章读取 {repos.reduce((sum, repo) => sum + repo.coverage.files_read, 0)} 个文件、追踪 {repos.reduce((sum, repo) => sum + repo.coverage.functions_traced, 0)} 个函数、调用模型 {repos.reduce((sum, repo) => sum + repo.coverage.llm_calls, 0)} 次</p>
   </section>
+}
+
+const BINDING_LABEL: Record<string, string> = {
+  pure_python: '纯 Python',
+  cpython: 'C 扩展',
+  ctypes: 'ctypes 调用',
+  cython: 'Cython',
+  swig: 'SWIG',
+}
+
+/** Raw binding kinds are internal; hide the ones we could not determine. */
+export function bindingLabel(kind: string | null | undefined): string | null {
+  if (!kind || kind === 'unknown') return null
+  return BINDING_LABEL[kind] ?? kind
 }

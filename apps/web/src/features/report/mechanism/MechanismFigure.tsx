@@ -28,6 +28,8 @@ import {
   STROKE,
 } from './figureTokens'
 
+const FIG_SCALE = 1.4
+
 export function MechanismFigure({ figure, selectedStepId, onSelect }: {
   figure: MechanismFigureModel
   selectedStepId: string | null
@@ -40,7 +42,7 @@ export function MechanismFigure({ figure, selectedStepId, onSelect }: {
   const numbers = stepNumbers(layout)
 
   return <figure className="mo-fig" data-cols={layout.columns.length}>
-    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} width="100%" style={{ maxWidth: layout.width }} role="group" aria-labelledby={`${titleId} ${descId}`} fontFamily={FONT} fontSize={FONT_PX}>
+    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} width="100%" style={{ maxWidth: Math.round(layout.width * FIG_SCALE) }} role="group" aria-labelledby={`${titleId} ${descId}`} fontFamily={FONT} fontSize={FONT_PX}>
       <title id={titleId}>{layout.number} {layout.caption}</title>
       <desc id={descId}>{layout.desc}</desc>
       <defs>
@@ -147,8 +149,8 @@ function Step({ cell, number, selected, paired, figureId, onChoose }: {
 function EmptyCell({ layout, row, index }: { layout: FigureLayout; row: FigureRow; index: number }) {
   const box = columnBox(layout, index)
   return <g className="mo-fig-empty">
-    <rect fill={PAPER} height={row.h} rx={4} stroke={MUTED} strokeDasharray={DASH} strokeWidth={STROKE} width={box.w} x={box.x} y={row.y} />
-    <text fill={MUTED} fontSize={FONT_PX} textAnchor="middle" x={box.x + Math.floor(box.w / 2)} y={textBaseline(row.y, row.h)}>{EMPTY_LABEL}</text>
+    <line className="mo-fig-empty-line" stroke={MUTED} strokeDasharray={DASH} strokeWidth={1} x1={box.x + 12} x2={box.x + box.w - 12} y1={row.y + Math.floor(row.h / 2)} y2={row.y + Math.floor(row.h / 2)} />
+    <text fill={MUTED} fontSize={12} textAnchor="middle" x={box.x + Math.floor(box.w / 2)} y={row.y + Math.floor(row.h / 2) - 4}>{EMPTY_LABEL}</text>
   </g>
 }
 

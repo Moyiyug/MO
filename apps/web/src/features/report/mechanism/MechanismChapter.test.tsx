@@ -105,7 +105,7 @@ describe('MechanismChapter', () => {
     expect(columns).toHaveAttribute('data-cols', '2')
     expect(columns?.children).toHaveLength(2)
     expect(screen.getByText('pybind11')).toHaveClass('mo-mech-badge')
-    expect(screen.getByText('pure_python')).toHaveClass('mo-mech-badge')
+    expect(screen.getByText('纯 Python')).toHaveClass('mo-mech-badge')
     expect(screen.getByRole('heading', { name: '它内部怎么运作' })).toBeInTheDocument()
     expect(screen.getByText('此版本报告没有流程图')).toBeInTheDocument()
   })

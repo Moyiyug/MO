@@ -109,3 +109,11 @@ describe('stepNumbers', () => {
     expect([n.get('b1'), n.get('b2'), n.get('b3')]).toEqual([1, 2, 3])
   })
 })
+
+import { bindingLabel } from './MechanismChapter'
+describe('bindingLabel', () => {
+  it('hides unknown and translates known kinds', () => {
+    expect(bindingLabel('unknown')).toBeNull()
+    expect(bindingLabel('pure_python')).toBe('纯 Python')
+  })
+})
