@@ -79,7 +79,8 @@ def _choose_repo(candidates: list[PaperCandidate], per_repo: int) -> list[PaperC
     chosen: list[PaperCandidate] = []
     protected = [item for item in grouped.get("original", []) if item.protected]
     if protected:
-        chosen.append(max(protected, key=lambda item: item.score))
+        # every protected (the repo's own) paper stays, best first, within the per-repo cap
+        chosen.extend(sorted(protected, key=lambda item: item.score, reverse=True))
     elif grouped.get("original"):
         chosen.append(grouped["original"][0])
     for role in ("survey", "benchmark"):

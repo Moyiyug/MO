@@ -98,21 +98,33 @@ async def collect_candidates(
 
 
 async def _repo_layer(reg, repo_cache, repo_url: str, citations: list[RepoCitation], found: list[PaperCandidate]):
+    """Only the repo's own paper (primary citation) is protected and seeds the citation graph.
+
+    Other cited papers (datasets docs, backbones in the README) compete on relevance like any
+    candidate: a citation in a docs page does not make a paper about this repo's topic. When no
+    citation is marked primary, the first one (ranked README/primary first) stands in.
+    """
     seeds: list[PaperCandidate] = []
+    has_primary = any(item.primary for item in citations)
+    resolved_any = False
     for citation in citations:
         record = await resolve_citation(reg, repo_cache, citation)
         if record is None:
             continue
         repo_cache.upsert_record(record)
+        protected = citation.primary or (not has_primary and not resolved_any)
+        resolved_any = True
         candidate = _candidate(
             record,
             "repo_citation",
             f"{citation.path}#L{citation.line}",
             repo_url,
-            protected=True,
+            protected=protected,
+            signals={"primary": bool(protected)},
         )
         found.append(candidate)
-        seeds.append(candidate)
+        if protected:
+            seeds.append(candidate)
     return seeds
 
 
@@ -175,8 +187,9 @@ async def _invoke_all(reg, method: str, *args):
     return collected
 
 
-def _candidate(record, origin, detail, repo_url, *, protected: bool) -> PaperCandidate:
+def _candidate(record, origin, detail, repo_url, *, protected: bool, signals: dict | None = None) -> PaperCandidate:
     return PaperCandidate(
+        signals=dict(signals or {}),
         record=record,
         origin=origin,
         origin_detail=detail,

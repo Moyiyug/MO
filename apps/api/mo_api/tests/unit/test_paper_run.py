@@ -234,8 +234,8 @@ async def test_call_budget_respected(monkeypatch, engine) -> None:
     abstract = f"{_ABSTRACT} The hnswlib index stores the vectors for this experiment."
     records = [
         _record("1603.09320", "Graph index alpha", abstract, 300),
-        _record("1703.09321", "Graph index beta", abstract, 200),
-        _record("1803.09322", "Graph index gamma", abstract, 100),
+        _record("1703.09321", "Hnswlib graph index beta", abstract, 200),
+        _record("1803.09322", "Hnswlib graph index gamma", abstract, 100),
     ]
     source = RepoSource(
         source_uri=_REPO,

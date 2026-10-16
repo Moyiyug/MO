@@ -477,7 +477,7 @@ class ReaderReadyReportRenderer:
             section_parts.extend(["", evidence_link])
             section_markdown = "\n".join(section_parts).strip()
             if key == "research_landscape" and papers is not None:
-                papers_markdown = render_papers_markdown(papers, safe)
+                papers_markdown = render_papers_markdown(papers, safe, reader_refs or {})
             if key == "research_landscape" and mechanism is not None:
                 mechanism_markdown = render_mechanism_markdown(mechanism, safe=safe)
             claims = [

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from mo_api.models.paper import PaperCard, PaperScoutResult
 
@@ -28,7 +28,11 @@ _FIELDS = (
 _UNVERIFIED = "（未核对，未写入正文）"
 
 
-def render_papers_markdown(result: PaperScoutResult | None, safe: Callable[[str], str]) -> str | None:
+def render_papers_markdown(
+    result: PaperScoutResult | None,
+    safe: Callable[[str], str],
+    ref_labels: Mapping[str, str] | None = None,
+) -> str | None:
     """Chapter inserted after the research landscape. None when the switch is off."""
     if result is None:
         return None
@@ -38,7 +42,7 @@ def render_papers_markdown(result: PaperScoutResult | None, safe: Callable[[str]
         return "论文来源暂不可用，本次未做论文调研。"
     lines = ["## 论文怎么说", "", _summary(result, safe)]
     for card in result.cards:
-        lines.extend(["", _card_block(result, card, safe)])
+        lines.extend(["", _card_block(result, card, safe, ref_labels)])
     links = _links(result, safe)
     if links:
         lines.extend(["", "#### 论文和代码对得上的地方", "", links])
@@ -70,7 +74,12 @@ def _summary(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
     return text
 
 
-def _card_block(result: PaperScoutResult, card: PaperCard, safe: Callable[[str], str]) -> str:
+def _card_block(
+    result: PaperScoutResult,
+    card: PaperCard,
+    safe: Callable[[str], str],
+    ref_labels: Mapping[str, str] | None = None,
+) -> str:
     pick = next((item for item in result.picks if item.paper_key == card.paper_key), None)
     role = _ROLE.get(pick.role, "相关工作") if pick is not None else "相关工作"
     title = safe(card.title or "")
@@ -91,7 +100,7 @@ def _card_block(result: PaperScoutResult, card: PaperCard, safe: Callable[[str],
     if pick is not None and pick.reason:
         lines.append(f"- 为什么选它：{safe(pick.reason)}")
     for name, label in _FIELDS:
-        lines.append(_field_line(result, card, name, label, safe))
+        lines.append(_field_line(result, card, name, label, safe, ref_labels))
     numbers = _numbers(card, safe)
     if numbers:
         lines.extend(["", numbers])
@@ -104,11 +113,11 @@ def _card_block(result: PaperScoutResult, card: PaperCard, safe: Callable[[str],
     return "\n".join(lines)
 
 
-def _field_line(result, card, name, label, safe: Callable[[str], str]) -> str:
+def _field_line(result, card, name, label, safe: Callable[[str], str], ref_labels=None) -> str:
     field = getattr(card, name)
     if field is None or not field.verified:
         return f"- {label}：{_UNVERIFIED}"
-    return f"- {label}：{safe(field.text)}{_badge(result, card.paper_key, f'card#{name}', safe)}"
+    return f"- {label}：{safe(field.text)}{_badge(result, card.paper_key, f'card#{name}', safe, ref_labels)}"
 
 
 def _numbers(card: PaperCard, safe: Callable[[str], str]) -> str:
@@ -145,10 +154,21 @@ def _rejected(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
     return "\n".join(lines)
 
 
-def _badge(result: PaperScoutResult, paper_key: str, locator: str, safe: Callable[[str], str]) -> str:
+def _badge(
+    result: PaperScoutResult,
+    paper_key: str,
+    locator: str,
+    safe: Callable[[str], str],
+    ref_labels: Mapping[str, str] | None = None,
+) -> str:
+    """A reader-facing label. Raw evidence ids are internal and the report renderer hides them,
+    so with ``ref_labels`` an id that has no label shows nothing."""
     evidence_id = (result.evidence_index or {}).get(f"{paper_key}#{locator}")
     if not evidence_id:
         return ""
+    if ref_labels is not None:
+        label = ref_labels.get(str(evidence_id))
+        return f" [{safe(label)}]" if label else ""
     return f" [{safe(str(evidence_id))}]"
 
 

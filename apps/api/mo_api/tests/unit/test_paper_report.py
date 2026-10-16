@@ -222,3 +222,11 @@ def _shown_result() -> PaperScoutResult:
         rejected_preview=[{"title": "Predatory venue", "reason_code": "low_quality_venue", "reason_zh": "刊物质量不够"}],
         evidence_index={"hnsw#card#problem": "ev-problem", "hnsw#card#rationale": "ev-rationale"},
     )
+
+
+def test_reader_labels_replace_raw_evidence_ids():
+    result = _shown_result()
+    raw = render_papers_markdown(result, lambda value: str(value), {})
+    assert "[ev-problem]" not in raw
+    labeled = render_papers_markdown(result, lambda value: str(value), {"ev-problem": "E07"})
+    assert "近邻搜索需要同时保住召回和速度 [E07]" in labeled

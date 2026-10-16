@@ -125,7 +125,7 @@ def relevance(
         "abstract_hits": abstract_hits,
         "anchors_hit": title_hits or abstract_hits,
     }
-    if candidate.origin == "repo_citation":
+    if candidate.origin == "repo_citation" and candidate.protected:
         info["s1"] = 1.0
         return 1.0, info
     if repo_text_vec is not None and cand_vec is not None:

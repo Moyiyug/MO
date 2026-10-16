@@ -162,10 +162,8 @@ def anchor_terms(ctx: QueryContext) -> list[str]:
         for part in split_identifier(token):
             if len(part) >= 4:
                 add(part)
-    for term in ctx.step_terms:
-        for part in split_identifier(term) or [term]:
-            if len(part) >= 4:
-                add(part)
+    # step_terms are code identifiers (train, build, class); they steer search queries but are
+    # far too generic to prove a paper is about this repo, so they are not anchors.
     for token in _ENGLISH.findall(ctx.goal or ""):
         add(token)
     return found
