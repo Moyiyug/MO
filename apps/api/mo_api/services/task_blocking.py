@@ -28,7 +28,15 @@ def public_task_blocking(
     session: Session, task_id: str, status: TaskStatus
 ) -> TaskBlocking | None:
     pending = PendingInterruptRepository(session).get_active(task_id)
-    if pending is not None and pending.status in _OPEN:
+    # An approved step stays RESUME_PENDING until the resumed node finishes, which can
+    # take minutes (repo indexing). The user has already decided, so do not ask again:
+    # a second approve would only 409.
+    approved_and_running = (
+        pending is not None
+        and pending.kind.value == "step_approval"
+        and pending.status is InterruptStatus.RESUME_PENDING
+    )
+    if pending is not None and pending.status in _OPEN and not approved_and_running:
         boundary = session.get(ExecutionBoundaryTable, pending.id)
         available_actions = []
         if pending.kind.value == "report_recovery" and boundary is not None:
