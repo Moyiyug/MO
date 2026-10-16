@@ -126,6 +126,9 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   }
 
   const confirmRepositories = async () => {
+    // Backend only accepts a selection while the plan waits for the user; a stale
+    // click during PLANNING would only produce a false error toast.
+    if (!waitingForUser) return
     if (selectedRepoUrls.length < 1 || selectedRepoUrls.length > 5) {
       setActiveSection('repositories')
       return
@@ -214,7 +217,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
             selectedRepoUrls.length > 0
               ? () => void confirmRepositories()
               : () => setActiveSection('repositories'),
-          disabled: selectCandidates.isPending,
+          disabled: selectCandidates.isPending || !waitingForUser,
         }
       case 'answer_clarifications':
         return {
