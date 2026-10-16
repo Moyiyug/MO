@@ -120,7 +120,11 @@ async def load_paper_text(reg, repo_cache, record: PaperRecord, settings) -> Pap
         if loaded is not None:
             return loaded
     max_chars = int(settings.paper_scout_fulltext_chars)
-    text = await _download_text(reg, record, max_chars)
+    try:
+        text = await _download_text(reg, record, max_chars)
+    except SourceBudgetExceeded:
+        # The request cap is spent: keep the paper on its abstract instead of losing the whole scout.
+        return abstract_only(record)
     repo_cache.upsert_record(record, fulltext_kind=text.kind, fulltext=_dump(text))
     return text
 
