@@ -97,7 +97,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
     {insufficient && <section className="mo-report-insufficient" aria-label="证据不足说明">
       <h2>为什么目前不能下最终结论</h2>
       <p>当前结论缺少足以支撑最终判断的证据。请优先补充直接实验、权威原始来源，或处理相互冲突的材料。</p>
-      {reasons.length > 0 && <ul>{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+      {reasons.length > 0 && <ul>{reasons.map((reason, reasonIndex) => <li key={`${reasonIndex}-${reason}`}>{reason}</li>)}</ul>}
     </section>}
     {sections.map((section, index) => {
       const evidenceClaimIds = new Map<string, string>()
@@ -114,11 +114,11 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
           <p>{section.claims.map((claim) => CLAIM_LABELS[claim.label] ?? claim.label).join('、')}</p>
         )}
         <SafeMarkdown markdown={markdownWithCitations(visibleMarkdown(snapshot, section.markdown), citations)} citationTitles={citationTitles(citations)} className="mo-report-article-markdown" />
-        {readerWarnings(section.warnings).length > 0 && <aside className="mo-report-section-note mo-report-section-note--list"><ul>{readerWarnings(section.warnings).map((warning) => <li key={warning}>{warning}</li>)}</ul></aside>}
+        {readerWarnings(section.warnings).length > 0 && <aside className="mo-report-section-note mo-report-section-note--list"><ul>{readerWarnings(section.warnings).map((warning, warningIndex) => <li key={`${warningIndex}-${warning}`}>{warning}</li>)}</ul></aside>}
         {citations.length > 0 ? <details className="mo-report-citations">
           <summary>本节依据（{citations.length} 条）</summary>
           <ol>
-            {citations.map((item) => <li key={item.ref} id={item.anchor}>
+            {citations.map((item, citationIndex) => <li key={`${citationIndex}-${item.ref}`} id={item.anchor}>
               <span className="mo-report-citation-number">{item.number}</span>
               <span className="min-w-0">
                 <ReportEvidenceLink taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={item.evidenceId} claimId={evidenceClaimIds.get(item.evidenceId)} evidence={item.evidence} ordinal={item.number} text={item.evidence?.source_title} />
@@ -129,7 +129,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
         </details> : !section.cited_evidence && section.evidence_ids.length > 0 && <details className="mo-report-citations">
           <summary>本节相关证据（{section.evidence_ids.length} 条）</summary>
           <div className="mo-report-evidence-list" aria-label={`${section.title}的章节证据`}>
-            {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={evidenceId} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
+            {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={`${evidenceIndex}-${evidenceId}`} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
           </div>
         </details>}
       </section>,
