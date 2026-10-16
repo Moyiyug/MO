@@ -46,6 +46,15 @@ describe('getTaskPrimaryRoute', () => {
   ] as const)('%s maps to %s', (status, expected) => {
     expect(getTaskPrimaryRoute(task(status))).toBe(expected)
   })
+
+  it('keeps a paused report on the workflow page', () => {
+    expect(
+      getTaskPrimaryRoute({
+        ...task('WAITING_USER_APPROVAL'),
+        blocking: { kind: 'report_recovery', node: 'report_writer' },
+      }),
+    ).toBe('/tasks/t1/workflow')
+  })
 })
 
 describe('taskCanonicalLoader', () => {

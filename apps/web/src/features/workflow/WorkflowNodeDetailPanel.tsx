@@ -13,6 +13,8 @@ export interface WorkflowNodeDetailPanelProps {
   status?: NodeStatus
   onApprove?: (approved: boolean) => void
   approving?: boolean
+  /** True only when this node has a step-approval interrupt. Report recovery uses another panel. */
+  allowStepApproval?: boolean
 }
 
 export function WorkflowNodeDetailPanel({
@@ -21,6 +23,7 @@ export function WorkflowNodeDetailPanel({
   status,
   onApprove,
   approving,
+  allowStepApproval = false,
 }: WorkflowNodeDetailPanelProps) {
   if (!step) {
     return (
@@ -118,7 +121,13 @@ export function WorkflowNodeDetailPanel({
         </section>
       )}
 
-      {currentStatus === 'waiting_user' && onApprove && (
+      {currentStatus === 'waiting_user' && !allowStepApproval && step.tool === 'report_writer' && (
+        <p className="border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          报告恢复请用页面上的恢复面板。这里的步骤批准不会通过。
+        </p>
+      )}
+
+      {currentStatus === 'waiting_user' && allowStepApproval && onApprove && (
         <div className="flex gap-2 pt-2 border-t">
           <Button
             size="sm"

@@ -61,8 +61,9 @@ export function getTaskStageState(
     ({ id }) => routePaths.tasks.section(task.task_id, id) === activeRoute,
   )
   const planBlocked =
-    task.status === 'WAITING_USER_CLARIFICATION' ||
-    task.status === 'WAITING_USER_APPROVAL'
+    task.blocking?.kind !== 'report_recovery' &&
+    (task.status === 'WAITING_USER_CLARIFICATION' ||
+      task.status === 'WAITING_USER_APPROVAL')
   // 导航高亮跟随当前 URL（含 report/:sectionKey 这类子路由），未命中时回落到
   // 任务当前阶段，保证阶段栏始终有一个"你在哪"的落点。
   const viewedIndex = currentPathname

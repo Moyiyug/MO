@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from mo_api.models.enums import EvidenceStrength, SourceType
+from mo_api.models.evidence import EvidenceItem
 from mo_api.models.method_comparison import (
     ComparisonCell,
     ComparisonRow,
@@ -15,7 +18,6 @@ from mo_api.models.method_comparison import (
     MethodComparisonTable,
 )
 from mo_api.models.reader_report import SectionEvidenceItem, SlotVerbalization
-from mo_api.models.enums import SourceType
 from mo_api.services import slot_report as sr
 from mo_api.services.benchmark_backfill import fetch_notes, parse_rows
 from mo_api.services.method_comparison_render import render_comparison_markdown
@@ -92,6 +94,28 @@ def _all_sentences(docs):
         for block in doc.blocks:
             for s in block.sentences:
                 yield key, block, s
+
+
+def test_v2_evidence_items_are_keyed_by_id():
+    """SectionEvidencePacketV2 stores EvidenceItem, which has id and no evidence_id."""
+    stored = []
+    for eid in EVIDENCE:
+        kind, uri, text = EVIDENCE[eid]
+        stored.append(EvidenceItem(
+            id=eid,
+            task_id="t-v2",
+            source_type=SourceType(kind),
+            source_uri=uri,
+            quote_or_summary=text,
+            strength=EvidenceStrength.MEDIUM,
+            created_at=datetime(2026, 10, 15, tzinfo=timezone.utc),
+        ))
+    inputs = _inputs(_table())
+    inputs["packets"] = {key: SimpleNamespace(evidence=tuple(stored)) for key in sr.SECTION_ORDER}
+    plan = sr.build_plan(**inputs)
+    templates = [slot.template for chapter in plan.chapters.values() for slot in chapter.slots]
+    assert any("alpha 采用 Apache License" in text for text in templates)
+    assert sr.evidence_record_id(stored[0]) == stored[0].id
 
 
 def test_each_fact_has_one_owner_and_table_numbers_stay_in_comparison():

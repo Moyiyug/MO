@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-10-15 报告生成 EvidenceItem.evidence_id 崩溃（master，未提交）
+
+- 现象：slot + reader v2 在方法对比表填完后，用 `evidence_id` 读取 `EvidenceItem`（实际主键是 `id`），`AttributeError` 把报告操作收成 `needs_review`，但没有 `REPORT_RECOVERY`。工作流仍显示「批准步骤」，接口返回 409。
+- 修复：证据引用改为 `id` / `evidence_id` 兼容；启动时只为这条错误补报告恢复（`MODEL_RETRYABLE_FAILURE`，不自动开跑）；没有步骤批准时隐藏「批准步骤」；报告恢复从任务入口进入工作流，计划页不再提供「批准执行」。
+- 离线：`test_slot_report.py` 与 `test_stuck_evidence_id_failure_opens_recovery_without_starting` 通过；前端 `taskPrimaryRoute`、`taskStageState`、`PlanReadiness` 共 37 例通过。未跑全量，未调用真实模型。
+- 现场：两个卡住的任务已出现报告恢复面板。其中 LangChain / LlamaIndex 那条重试决定已记下、执行未开始。真实报告是否生成成功尚未验收。
+
 ## 2026-10-12 混合“槽位”报告 P0–P3（分支 refactor/p1-write-first，未合并，默认流程不变）
 
 - 背景：负责人担心 write_first 让模型掌控太多（套话、复述、编造）。按 `docs/maintenance/2026-10-12-hybrid-slot-report-design.md` 实施：服务器决定每章讲哪些事实（槽位，每条事实只归一个章节），模型只负责把槽位写成通顺的话。

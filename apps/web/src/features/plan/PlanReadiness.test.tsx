@@ -33,6 +33,22 @@ describe('derivePlanReadiness', () => {
     })
   })
 
+  it('sends a paused report back to the workflow instead of plan approval', () => {
+    expect(
+      derivePlanReadiness({
+        status: 'WAITING_USER_APPROVAL',
+        persistedRepoCount: 1,
+        locallySelectedRepoCount: 1,
+        missingRequiredClarifications: 0,
+        rubricValid: true,
+        blockingKind: 'report_recovery',
+      }),
+    ).toEqual({
+      blocker: '报告生成已暂停。请回到工作流，在恢复面板里决定是否重试。',
+      primaryAction: 'open_workflow',
+    })
+  })
+
   it('offers approval only when the waiting plan is ready', () => {
     expect(
       derivePlanReadiness({

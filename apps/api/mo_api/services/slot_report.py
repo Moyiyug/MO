@@ -581,6 +581,17 @@ def _merge_same_facts(body: list[Slot]) -> list[Slot]:
     return out
 
 
+def evidence_record_id(item: object) -> str:
+    """V1 section rows cite evidence_id. A V2 packet stores EvidenceItem, whose key is id."""
+    evidence_id = getattr(item, "evidence_id", None)
+    if isinstance(evidence_id, str) and evidence_id:
+        return evidence_id
+    item_id = getattr(item, "id", None)
+    if isinstance(item_id, str) and item_id:
+        return item_id
+    raise AttributeError("evidence item has no evidence_id or id")
+
+
 def build_plan(
     *,
     outline,
@@ -591,7 +602,7 @@ def build_plan(
     evidence: dict[str, dict] = {}
     for packet in packets.values():
         for item in getattr(packet, "evidence", []) or []:
-            evidence[item.evidence_id] = item.model_dump(mode="json")
+            evidence[evidence_record_id(item)] = item.model_dump(mode="json")
     catalogs = {key: dict(catalogs.get(key) or {}) for key in SECTION_ORDER}
     # table cells are anchorable in the chapters that talk about them
     t_rows = table_catalog_rows(table)

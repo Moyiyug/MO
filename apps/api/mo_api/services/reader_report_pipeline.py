@@ -601,6 +601,21 @@ def _derived_only(slot_ids) -> bool:
     return bool(ids) and all(re.match(r"^S(7-r|1-d|1-k)", sid) for sid in ids)
 
 
+def _evidence_quotes(packets) -> dict[str, str]:
+    """Quote text keyed by the stored evidence id.
+
+    SectionEvidenceItem uses evidence_id. SectionEvidencePacketV2.evidence is
+    tuple[EvidenceItem, ...], and EvidenceItem's key is id.
+    """
+    from .slot_report import evidence_record_id
+
+    quotes: dict[str, str] = {}
+    for key in CANONICAL_SECTION_KEYS:
+        for item in getattr(packets[key], "evidence", []) or []:
+            quotes[evidence_record_id(item)] = item.quote_or_summary
+    return quotes
+
+
 def _norm_text(text: str) -> str:
     return "".join(str(text or "").split())
 
@@ -2012,11 +2027,7 @@ class ReaderReadyReportPipeline:
                 None,
             )
             links = apply_grounding_review(claims, links, final_review)
-            evidence_text = {
-                item.evidence_id: item.quote_or_summary
-                for key in CANONICAL_SECTION_KEYS
-                for item in packets[key].evidence
-            }
+            evidence_text = _evidence_quotes(packets)
             pairs = stance_pairs(
                 claims, links, evidence_text,
                 max_pairs=get_settings().report_claim_stance_max_pairs,
@@ -2064,11 +2075,7 @@ class ReaderReadyReportPipeline:
         targets = rewrite_targets(claims, verdicts)
         if not targets or not callable(getattr(self.stages, "rewrite_critical_claims", None)):
             return drafts, demoted
-        evidence_text = {
-            item.evidence_id: item.quote_or_summary
-            for key in CANONICAL_SECTION_KEYS
-            for item in packets[key].evidence
-        }
+        evidence_text = _evidence_quotes(packets)
         evidence = claim_evidence(targets, links, evidence_text)
         payload = rewrite_payload(targets, evidence, verdicts)
         try:
@@ -2121,11 +2128,7 @@ class ReaderReadyReportPipeline:
                 (item for item in reversed(reviews) if isinstance(item, GroundingReview)), None,
             )
             links = apply_grounding_review(claims, links, final_review)
-            evidence_text = {
-                item.evidence_id: item.quote_or_summary
-                for key in CANONICAL_SECTION_KEYS
-                for item in packets[key].evidence
-            }
+            evidence_text = _evidence_quotes(packets)
             pairs = stance_pairs(claims, links, evidence_text, per_claim=True,
                                  max_pairs=get_settings().report_claim_stance_max_pairs)
             if not pairs:
@@ -3386,11 +3389,7 @@ class ReaderReadyReportPipeline:
         packets = await self._packets(outline)
         self._comparison_table = await self._method_comparison_table(packets)
         writing_packets = self._packets_with_table_support(self._packets_for_writing(packets))
-        evidence_text = {
-            item.evidence_id: item.quote_or_summary
-            for key in CANONICAL_SECTION_KEYS
-            for item in writing_packets[key].evidence
-        }
+        evidence_text = _evidence_quotes(writing_packets)
 
         docs: dict[str, wf.SectionDoc] = {}
         catalogs: dict[str, dict[str, dict[str, object]]] = {}
@@ -3532,11 +3531,7 @@ class ReaderReadyReportPipeline:
         table = sr.normalize_table(table)
         self._comparison_table = table
         writing_packets = self._packets_for_writing(packets)
-        evidence_text = {
-            item.evidence_id: item.quote_or_summary
-            for key in CANONICAL_SECTION_KEYS
-            for item in getattr(writing_packets[key], "evidence", []) or []
-        }
+        evidence_text = _evidence_quotes(writing_packets)
         catalogs = {
             key: wf.reference_catalog(_allowed_anchor_catalog(writing_packets[key]))
             for key in CANONICAL_SECTION_KEYS

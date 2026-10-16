@@ -3,6 +3,11 @@ import type { TaskResponse } from '@/types/task'
 import { routePaths } from './routePaths'
 
 export function getTaskPrimaryRoute(task: TaskResponse): string {
+  // Report recovery is decided on the workflow page. This status otherwise
+  // means the plan is waiting, and the task list would hide that page.
+  if (task.blocking?.kind === 'report_recovery') {
+    return routePaths.tasks.section(task.task_id, 'workflow')
+  }
   switch (task.status) {
     case 'CREATED':
     case 'PLANNING':

@@ -63,6 +63,12 @@ const task: TaskResponse = {
   },
   created_at: '2026-07-14T00:00:00Z',
   updated_at: '2026-07-14T01:00:00Z',
+  blocking: {
+    kind: 'step_approval',
+    node: 'repo_ingest',
+    reason: 'Repository metadata',
+    required_action: 'Approve repository access',
+  },
 }
 
 const plan: Plan = {
@@ -204,6 +210,90 @@ describe('WorkflowView', () => {
       }),
     )
     expect(within(drawer).getByLabelText('节点状态：等待你确认')).toBeInTheDocument()
+  })
+
+  it('does not treat a paused report as a step approval', async () => {
+    vi.mocked(usePlan).mockReturnValue({
+      data: {
+        ...plan,
+        proposed_steps: [
+          ...plan.proposed_steps,
+          {
+            id: 'step-report',
+            node_id: 'report_writer',
+            title: '报告生成',
+            description: 'Write the report',
+            tool: 'report_writer',
+            risk_level: 'medium',
+            requires_approval: true,
+            expected_outputs: [],
+            depends_on: [],
+            user_editable: false,
+            status: 'approved',
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never)
+    vi.mocked(useReportProgress).mockReturnValue({
+      data: {
+        task_id: task.task_id,
+        status: 'needs_review',
+        phase: 'writing',
+        phase_label: '撰写',
+        message: '报告生成已暂停，等待决定后才能继续。',
+        progress_percent: 40,
+        phase_index: 3,
+        phase_count: 8,
+        phase_completed_items: null,
+        phase_total_items: null,
+        current_section_key: null,
+        current_section_label: null,
+        started_at: null,
+        updated_at: null,
+        observed_at: '2026-08-10T12:00:00Z',
+        elapsed_seconds: 10,
+        stage_elapsed_seconds: 0,
+        estimated_remaining_seconds_low: null,
+        estimated_remaining_seconds_high: null,
+        wait_state: 'needs_review',
+        can_leave_page: false,
+        recovery: {
+          interrupt_id: 'interrupt-1',
+          expected_plan_version: 1,
+          expected_manifest_fingerprint: 'sha256:abc',
+          failure_code: 'MODEL_RETRYABLE_FAILURE',
+          allowed_actions: ['approve_retry', 'reject'],
+          requires_unknown_charge_ack: false,
+          available_actions: [],
+        },
+      },
+      dataUpdatedAt: Date.now(),
+      isError: false,
+      isLoading: false,
+    } as never)
+
+    renderView({
+      ...task,
+      status: 'EXECUTING',
+      blocking: {
+        kind: 'report_recovery',
+        node: 'report_writer',
+        reason: 'report generation needs an approved retry',
+        required_action: 'approve a bounded retry or return to the plan',
+      },
+    })
+    await waitFor(() => expect(eventHandler).toBeDefined())
+    act(() => eventHandler?.({ ...waitingEvent, node: 'report_writer', seq: 4 }))
+
+    const drawer = await screen.findByRole('dialog', { name: '报告生成' })
+    expect(within(drawer).queryByRole('button', { name: '批准步骤' })).not.toBeInTheDocument()
+    expect(within(drawer).getByText(/恢复面板/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '返回计划审阅' })).not.toBeInTheDocument()
+    expect(screen.getByText(/请在下方恢复面板里决定是否重试/)).toBeInTheDocument()
   })
 
   it('keeps canonical replan and report links driven by task state', () => {

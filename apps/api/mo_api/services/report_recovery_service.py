@@ -150,6 +150,57 @@ class ReportRecoveryService:
             stage_id=stage_id,
         )
 
+    def open_stuck_evidence_recovery(self, task_id: str) -> str | None:
+        """Open a recovery decision for the EvidenceItem.evidence_id crash.
+
+        That exception closed the operation as needs_review and never created
+        an interrupt, so the workflow showed a step approval the API rejects.
+        This does not start another model call.
+        """
+        from ..storage.repositories import PlanRepository
+        from ..storage.tables import ResearchGenerationOperationTable
+        from .report_generation_failure import recovery_manifest_fingerprint
+
+        active = PendingInterruptRepository(self.session).get_active(task_id)
+        if active is not None:
+            return None
+        operation = self.session.exec(
+            select(ResearchGenerationOperationTable)
+            .where(ResearchGenerationOperationTable.task_id == task_id)
+            .where(ResearchGenerationOperationTable.target_kind.in_(["report", "section"]))
+            .order_by(ResearchGenerationOperationTable.started_at.desc())
+        ).first()
+        summary = "" if operation is None else (operation.error_summary or "")
+        if (
+            operation is None
+            or operation.status != "needs_review"
+            or "EvidenceItem" not in summary
+            or "evidence_id" not in summary
+        ):
+            return None
+        task = TaskRepository(self.session).get(task_id)
+        if task is None or task.status is not TaskStatus.EXECUTING:
+            return None
+        plan_row = PlanRepository(self.session).get_latest_row(task_id)
+        plan_version = int(plan_row.version) if plan_row is not None else 1
+        fingerprint = recovery_manifest_fingerprint(
+            task_id=task_id,
+            plan_version=plan_version,
+            stage_name="report_writer",
+            section_key=None,
+            input_fingerprint=operation.input_fingerprint or "",
+            issue_fingerprint="evidence-item-id",
+            strategy="approved_retry",
+            request_state="not_sent",
+        )
+        return self.open_wait(
+            task_id,
+            plan_version=plan_version,
+            manifest_fingerprint=fingerprint,
+            failure_code="MODEL_RETRYABLE_FAILURE",
+            failure_data={"code": "MODEL_RETRYABLE_FAILURE", "request_state": "not_sent"},
+        )
+
     def _replace_consumed_retry(
         self,
         task_id: str,

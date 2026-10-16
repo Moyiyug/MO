@@ -227,6 +227,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
             waitingStepTitle={waitingStep?.title}
             failedStepTitle={failedStep?.title}
             failedReason={task?.blocking?.kind === 'failure' ? ingestFailureText(task.blocking.reason_code ?? task.blocking.reason) : null}
+            reportRecovery={Boolean(reportProgress?.recovery)}
             onOpenWaiting={() => waitingStep && openDrawer(waitingStep)}
             onStart={() => void handleStart()}
             startPending={startExecution.isPending}
@@ -317,6 +318,10 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
               status={selectedStatus}
               onApprove={(approved) => void handleApproval(approved)}
               approving={approveStep.isPending}
+              allowStepApproval={
+                task.blocking?.kind === 'step_approval' &&
+                (task.blocking.node == null || task.blocking.node === selectedStep?.node_id)
+              }
             />
           </SupportingDrawer>
         </div>

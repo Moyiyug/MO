@@ -1,5 +1,6 @@
 import { PAGE_GUIDE_COPY } from '@/lib/uiCopy'
 import type { TaskStatus } from '@/types'
+import type { TaskBlocking } from '@/types/task'
 
 export type PlanPrimaryAction =
   | 'confirm_repositories'
@@ -15,6 +16,7 @@ export interface PlanReadinessInput {
   locallySelectedRepoCount: number
   missingRequiredClarifications: number
   rubricValid: boolean
+  blockingKind?: TaskBlocking['kind'] | null
 }
 
 export interface PlanReadinessResult {
@@ -28,7 +30,14 @@ export function derivePlanReadiness({
   locallySelectedRepoCount,
   missingRequiredClarifications,
   rubricValid,
+  blockingKind,
 }: PlanReadinessInput): PlanReadinessResult {
+  if (blockingKind === 'report_recovery') {
+    return {
+      blocker: '报告生成已暂停。请回到工作流，在恢复面板里决定是否重试。',
+      primaryAction: 'open_workflow',
+    }
+  }
   if (persistedRepoCount === 0) {
     return {
       blocker:

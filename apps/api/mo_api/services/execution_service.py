@@ -635,6 +635,9 @@ class ExecutionService:
                     }:
                         waiting_interrupts.append(task.task_id)
                     continue
+                if self._open_stuck_report_recovery(session, task.task_id):
+                    waiting_interrupts.append(task.task_id)
+                    continue
                 if self._report_attempt_closed(session, task.task_id):
                     closed_reports.append(task.task_id)
                     continue
@@ -691,6 +694,17 @@ class ExecutionService:
         from .report_operation_close import report_attempt_closed
 
         return report_attempt_closed(session, task_id)
+
+    def _open_stuck_report_recovery(self, session: Session, task_id: str) -> bool:
+        """Give the evidence-id crash a real recovery decision. Does not rerun it."""
+        from .report_recovery_service import ReportRecoveryError, ReportRecoveryService
+
+        try:
+            opened = ReportRecoveryService(session).open_stuck_evidence_recovery(task_id)
+        except ReportRecoveryError:
+            logger.warning("stuck report recovery could not open for task %s", task_id)
+            return False
+        return opened is not None
 
     def _park_closed_report(self, task_id: str) -> None:
         """Leave a finished report attempt waiting. Another execute needs approval."""

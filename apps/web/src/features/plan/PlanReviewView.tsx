@@ -107,6 +107,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
         locallySelectedRepoCount: selectedRepoUrls.length,
         missingRequiredClarifications: missingClarifications.length,
         rubricValid: isRubricValid(rubricWeights),
+        blockingKind: task.blocking?.kind,
       })
     : null
   const workflowPath = routePaths.tasks.section(taskId, 'workflow')

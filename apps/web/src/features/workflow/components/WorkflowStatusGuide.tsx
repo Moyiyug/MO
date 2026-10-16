@@ -11,6 +11,8 @@ interface WorkflowStatusGuideProps {
   failedStepTitle?: string
   /** Plain-language failure cause (e.g. ingest code mapped by ingestFailureText). */
   failedReason?: string | null
+  /** Report recovery is a decision on this page, not a return to plan review. */
+  reportRecovery?: boolean
   onOpenWaiting: () => void
   onStart: () => void
   startPending: boolean
@@ -23,19 +25,23 @@ export function WorkflowStatusGuide({
   waitingStepTitle,
   failedStepTitle,
   failedReason,
+  reportRecovery = false,
   onOpenWaiting,
   onStart,
   startPending,
 }: WorkflowStatusGuideProps) {
   const planWaiting =
-    taskStatus === 'WAITING_USER_CLARIFICATION' ||
+    !reportRecovery &&
+    (taskStatus === 'WAITING_USER_CLARIFICATION' ||
     taskStatus === 'WAITING_USER_APPROVAL' ||
-    taskStatus === 'REPLANNING'
+    taskStatus === 'REPLANNING')
   const reportReady =
     taskStatus === 'REPORT_DRAFT' ||
     taskStatus === 'REVIEW_REQUIRED' ||
     taskStatus === 'DONE'
-  const blockReason = planWaiting
+  const blockReason = reportRecovery
+    ? '报告生成已暂停。请在下方恢复面板里决定是否重试；步骤批准不能继续这一步。'
+    : planWaiting
     ? '计划阶段尚未完成，请返回计划审阅页。'
     : waitingStepTitle
       ? `节点「${waitingStepTitle}」需要你的审批才能继续。`
@@ -47,7 +53,9 @@ export function WorkflowStatusGuide({
           : '任务执行失败，请查看节点详情或返回计划页重规划。'
         : undefined
 
-  const primaryAction = planWaiting
+  const primaryAction = reportRecovery
+    ? undefined
+    : planWaiting
     ? { label: '返回计划审阅', href: planPath }
     : waitingStepTitle
       ? { label: PAGE_GUIDE_COPY.workflow.primaryAction, onClick: onOpenWaiting }

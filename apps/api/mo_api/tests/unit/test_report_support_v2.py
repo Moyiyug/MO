@@ -915,6 +915,56 @@ async def test_step_approval_cannot_approve_report_recovery(engine, monkeypatch)
         await executor.approve_step(task_id, "report_writer", True)
 
 
+def test_stuck_evidence_id_failure_opens_recovery_without_starting(engine):
+    from datetime import timedelta
+
+    from mo_api.storage.tables import ExecutionBoundaryTable, ResearchGenerationOperationTable
+
+    task_id = "evidence-id-stuck"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="compare",
+                repo_urls=[],
+                paper_urls=[],
+                output_language="zh",
+                template="method_selection",
+                permissions={},
+                status=TaskStatus.EXECUTING.value,
+                created_at=NOW,
+            )
+        )
+        session.add(
+            ResearchGenerationOperationTable(
+                operation_key=f"{task_id}:report",
+                task_id=task_id,
+                owner="reader-pipeline",
+                target_kind="report",
+                target_key="full",
+                input_fingerprint="sha256:stuck",
+                status="needs_review",
+                started_at=NOW - timedelta(minutes=5),
+                completed_at=NOW,
+                error_summary="AttributeError: 'EvidenceItem' object has no attribute 'evidence_id'",
+            )
+        )
+        session.commit()
+        interrupt_id = ReportRecoveryService(session).open_stuck_evidence_recovery(task_id)
+        pending = PendingInterruptRepository(session).get_active(task_id)
+        boundary = session.get(ExecutionBoundaryTable, interrupt_id)
+        task = TaskRepository(session).get(task_id)
+    assert interrupt_id
+    assert pending is not None and pending.kind is InterruptKind.REPORT_RECOVERY
+    assert pending.status is InterruptStatus.WAITING_USER
+    assert boundary is not None and boundary.failure_code == "MODEL_RETRYABLE_FAILURE"
+    assert boundary.failure_data["request_state"] == "not_sent"
+    assert task is not None and task.status is TaskStatus.WAITING_USER_APPROVAL
+    with Session(engine) as session:
+        again = ReportRecoveryService(session).open_stuck_evidence_recovery(task_id)
+    assert again is None
+
+
 def test_failed_task_without_interrupt_is_not_revived(engine):
     task_id = "failed-old"
     with Session(engine) as session:

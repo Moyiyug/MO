@@ -87,6 +87,27 @@ describe('getTaskStageState', () => {
     expect(currentTask).toEqual(snapshot)
   })
 
+  it('keeps Workflow open while a report recovery is waiting', () => {
+    const stages = getTaskStageState(
+      {
+        ...task('WAITING_USER_APPROVAL'),
+        blocking: { kind: 'report_recovery', node: 'report_writer' },
+      },
+      AVAILABLE,
+    )
+
+    expect(stages.find(({ id }) => id === 'workflow')).toMatchObject({
+      active: true,
+      available: true,
+      progress: 'current',
+    })
+    expect(stages.find(({ id }) => id === 'plan')).toMatchObject({
+      available: true,
+      blocked: false,
+      progress: 'completed',
+    })
+  })
+
   it('marks Plan blocked while backend approval is waiting', () => {
     const stages = getTaskStageState(task('WAITING_USER_APPROVAL'), AVAILABLE)
 
