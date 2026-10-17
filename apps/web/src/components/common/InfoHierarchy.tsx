@@ -258,7 +258,7 @@ export function SupportingPanel({
         </h4>
       )}
       {technical && (
-        <span className="rounded border border-dashed border-blue-300/70 bg-blue-50/60 px-1.5 py-0.5 text-[10px] text-blue-800/70">
+        <span className="rounded border border-dashed border-blue-300/70 bg-blue-50/60 px-1.5 py-0.5 text-xs text-blue-800/70">
           技术详情
         </span>
       )}

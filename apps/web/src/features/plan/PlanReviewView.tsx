@@ -370,7 +370,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
             </div>
 
             <aside className="border-l border-blue-200 pl-5">
-              <p className="font-mono text-xs uppercase text-blue-700">PLAN CONTEXT</p>
+              <p className="text-xs font-medium text-[var(--mo-ink-muted)]">计划背景</p>
               <h2 className="mt-2 font-semibold">已确认上下文</h2>
               <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
                 {plan.confirmed_context.map((item) => <li key={item}>{item}</li>)}

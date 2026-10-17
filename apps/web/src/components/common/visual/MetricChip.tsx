@@ -41,7 +41,7 @@ export function MetricChip({
     >
       {icon && <span className="shrink-0">{icon}</span>}
       {value !== undefined && (
-        <span className="shrink-0 font-mono text-[11px] tabular-nums">{value}</span>
+        <span className="shrink-0 font-mono text-xs tabular-nums">{value}</span>
       )}
       <span className="min-w-0 truncate">{label}</span>
     </span>

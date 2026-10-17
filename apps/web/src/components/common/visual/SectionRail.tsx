@@ -48,7 +48,7 @@ export function SectionRail({ items, className }: SectionRailProps) {
           <>
             <span
               className={cn(
-                'relative z-10 mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[10px] shadow-sm',
+                'relative z-10 mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs shadow-sm',
                 STATUS_CLASS[status],
               )}
             >

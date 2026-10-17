@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-03 安静纸面、中文小标题、最小 12px（分支 feature/p6-frontend）
+
+- 做了什么：章节目录不再用黑色块，当前项改为蓝字和左侧细线。任务顶栏去掉黑色横条，底边改为细线，左侧蓝条改成 0.25rem。任务工作区内的蓝图面板、目录链接和阶段链接取消切角。英文装饰标签改为中文，质量门禁那一行删掉。应用页 `text-[10px]` / `text-[11px]` 改为 `text-xs`。装饰用的 `StatusGuide` 和 `BlueprintPanel` 只改字号。文件超过 15 个，拆成两个提交：css，然后 tsx 与 `surfaces.test.ts`。测试用 `fileURLToPath` 读源文件，因为 vitest jsdom 下 `new URL` 不能交给 `readFileSync`。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/surfaces.test.ts src/app/layouts/TaskLayout.test.tsx src/features/report/QualityGatePanel.test.tsx src/features/report/ReportOverviewView.test.tsx src/features/report/ReportSectionReviewView.test.tsx src/features/plan/PlanReadiness.test.tsx src/features/workflow/WorkflowView.test.tsx src/features/tasks/components/TaskListItem.utc.test.tsx`（8 files, 55 passed）；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass, 0 fail）；`npx tsc -p tsconfig.app.json --noEmit`；§6 列出的 eslint。其余改过的 tsx 也跑了 eslint，退出码 0。`text-[9|10|11]px` 在 `src/features` 与 `src/components` 中没有剩余。
+- 手动：本机 API 未开，`/tasks/demo/plan` 停在加载失败，章节评审页和任务顶栏没有挂上，浅色目录和顶栏细线没有在真实任务页上目视。欢迎页和 agent 页的切角规则没有改。
+
 ## 2026-10-17 P6-02 去掉背景网格并加入纸面令牌（分支 feature/p6-frontend）
 
 - 做了什么：`body` 背景改为 `var(--mo-paper)`，去掉 3.5rem 网格线。`.mo-task-workspace` 改为纯纸色，去掉 13rem 处的竖线。`:root` 增加字号（`--mo-text-xs` 0.75rem 起）、间距、卡片边框/圆角/阴影和琥珀色令牌。`--mo-grid`、`--mo-grid-dot` 和 `.mo-ornament-*` 都保留。`src/features` 与 `src/components` 没有引用 `--mo-grid`。新建 `src/lib/tokens.test.ts`，用 Vite `?raw` 读 css，并多断言任务工作区背景不再是 `linear-gradient`。

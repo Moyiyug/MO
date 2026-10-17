@@ -55,7 +55,7 @@ export function BlueprintPanel({
         <div
           aria-hidden={decorativeLabel ? true : undefined}
           className={cn(
-            'pointer-events-none absolute right-3 top-2 z-0 flex items-center gap-2 text-[10px] uppercase tracking-[0.24em]',
+            'pointer-events-none absolute right-3 top-2 z-0 flex items-center gap-2 text-xs uppercase tracking-[0.24em]',
             decorativeLabel
               ? 'text-muted-foreground/45'
               : 'text-muted-foreground/70',

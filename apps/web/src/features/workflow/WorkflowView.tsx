@@ -293,7 +293,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
             </section>
 
             <aside className="border-l border-blue-200 pl-4">
-              <p className="font-mono text-xs uppercase text-blue-700">W / NODE INDEX</p>
+              <p className="text-xs font-medium text-[var(--mo-ink-muted)]">步骤列表</p>
               <SectionRail
                 items={plan.proposed_steps.map((step) => {
                   const status = nodeStatuses[step.node_id] ?? stepStatusToDisplayStatus(step)

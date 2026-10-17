@@ -152,7 +152,7 @@ export function SupportingDrawer({
               {title}
             </h3>
             {technical && (
-              <span className="flex-shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.16em] text-blue-700">
+              <span className="flex-shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-xs text-blue-700">
                 技术详情
               </span>
             )}

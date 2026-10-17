@@ -33,7 +33,6 @@ export function QualityGatePanel({ taskId, reportVersion = 0, evaluation, eviden
   const deterministicPassed = evaluation.deterministic_gate_passed === true
   return (
     <section className="border-t-2 border-blue-700 pt-5" aria-labelledby="quality-gate-title">
-      <p className="font-mono text-xs uppercase text-blue-700">QUALITY GATE</p>
       <h2 id="quality-gate-title" className="mt-2 text-lg font-semibold">报告质量门禁</h2>
 
       {evaluation.blocking_issues.length > 0 && (

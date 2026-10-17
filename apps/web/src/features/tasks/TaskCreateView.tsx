@@ -131,7 +131,7 @@ export function TaskCreateView() {
                   variant="outline"
                   onClick={() => setGoal(example)}
                 >
-                  <span className="font-mono text-[10px] text-blue-700">0{index + 1}</span>
+                  <span className="font-mono text-xs text-blue-700">0{index + 1}</span>
                   {example}
                 </Button>
               ))}

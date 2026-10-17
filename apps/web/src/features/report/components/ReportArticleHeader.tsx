@@ -20,7 +20,7 @@ export function ReportArticleHeader({ snapshot, sectionCount }: { snapshot: Repo
   const status = conclusion ? conclusionCopy[conclusion] : null
 
   return <header className="mo-report-article-header" data-atlas-code="R-06">
-    <p className="mo-workbench-kicker font-mono text-xs uppercase">RESEARCH REPORT / READER EDITION</p>
+    <p className="mo-workbench-kicker text-xs font-medium text-[var(--mo-ink-muted)]">研究报告</p>
     <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0">
         <h1 className="text-2xl font-semibold">研究报告</h1>

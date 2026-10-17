@@ -37,7 +37,7 @@ export function VisualGuideCard({
       />
       <div className="mo-ornament-content space-y-3">
         {eyebrow && (
-          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+          <p className="text-xs font-semibold text-muted-foreground">
             {eyebrow}
           </p>
         )}
@@ -53,7 +53,7 @@ export function VisualGuideCard({
           <ol className="space-y-2 text-xs text-muted-foreground">
             {steps.map((step, index) => (
               <li key={step} className="flex gap-2">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-background/70 font-mono text-[10px]">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-background/70 font-mono text-xs">
                   {index + 1}
                 </span>
                 <span className="min-w-0 break-words">{step}</span>
