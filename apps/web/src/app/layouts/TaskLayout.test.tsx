@@ -150,28 +150,28 @@ describe('TaskLayout', () => {
     const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
     expect(stageRail).toHaveClass('overflow-x-auto')
     expect(stageRail).toHaveClass('mo-task-stage-rail')
-    expect(within(stageRail).getAllByRole('listitem')).toHaveLength(6)
+    expect(within(stageRail).getAllByRole('listitem')).toHaveLength(4)
     expect(
       within(stageRail).getByRole('link', { name: '计划，已完成' }),
     ).toHaveAttribute('data-stage-progress', 'completed')
     expect(
-      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+      within(stageRail).getByRole('link', { name: '进度，当前阶段' }),
     ).toHaveAttribute('data-stage-progress', 'current')
     expect(
-      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+      within(stageRail).getByRole('link', { name: '进度，当前阶段' }),
     ).toHaveAttribute('aria-current', 'step')
     expect(scrollIntoView).toHaveBeenCalledWith({
       block: 'nearest',
       inline: 'center',
     })
     expect(
-      within(stageRail).getByRole('link', { name: '证据，后续阶段' }),
+      within(stageRail).getByRole('link', { name: '依据，后续阶段' }),
     ).toHaveAttribute('data-stage-progress', 'upcoming')
     expect(
-      within(stageRail).getByRole('link', { name: '证据，后续阶段' }),
-    ).toHaveAttribute('href', '/tasks/task%2F1/evidence')
+      within(stageRail).getByRole('link', { name: '依据，后续阶段' }),
+    ).toHaveAttribute('href', '/tasks/task%2F1/basis')
     expect(
-      within(stageRail).getByText('科研产物').closest('[aria-disabled="true"]'),
+      within(stageRail).getByText('报告').closest('[aria-disabled="true"]'),
     ).toBeInTheDocument()
     expect(screen.getByText('Workflow route content')).toBeInTheDocument()
     expect(screen.getByText('Outlet task: task/1 / EXECUTING')).toBeInTheDocument()
@@ -215,12 +215,12 @@ describe('TaskLayout', () => {
     expect(
       within(stageRail).getByRole('link', { name: '计划，已完成' }),
     ).toHaveAttribute('data-stage-progress', 'completed')
-    // 任务的当前阶段仍是「工作流」，只是不再是导航高亮位。
+    // 任务的当前阶段仍是「进度」，只是不再是导航高亮位。
     expect(
-      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+      within(stageRail).getByRole('link', { name: '进度，当前阶段' }),
     ).not.toHaveAttribute('aria-current')
     expect(
-      within(stageRail).getByRole('link', { name: '工作流，当前阶段' }),
+      within(stageRail).getByRole('link', { name: '进度，当前阶段' }),
     ).toHaveAttribute('data-stage-progress', 'current')
   })
 
@@ -241,11 +241,14 @@ describe('TaskLayout', () => {
 
     const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
     expect(
-      within(stageRail).queryByRole('link', { name: /工作流/ }),
+      within(stageRail).queryByRole('link', { name: /进度/ }),
     ).not.toBeInTheDocument()
     expect(
-      within(stageRail).getByText('工作流').closest('[aria-disabled="true"]'),
+      within(stageRail).getByText('进度').closest('[aria-disabled="true"]'),
     ).toHaveAttribute('data-stage-progress', 'upcoming')
+    expect(
+      within(stageRail).getByText('依据').closest('[aria-disabled="true"]'),
+    ).toBeInTheDocument()
   })
 
   it.each(['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'] as const)(
@@ -261,7 +264,7 @@ describe('TaskLayout', () => {
 
       renderTaskLayoutWithDefaultAvailability()
 
-      for (const path of ['artifacts', 'evidence', 'comparison', 'report']) {
+      for (const path of ['report', 'basis']) {
         expect(
           document.querySelector(`a[href="/tasks/task%2F1/${path}"]`),
           `${path} should be available for ${status}`,

@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-16 阶段栏改为四步（分支 feature/p6-frontend）
+
+- 做了什么：左侧阶段栏从六项收成计划、进度、报告、依据。进度仍指向 `/workflow`。依据指向 `/basis`；当前地址是 `/basis`、`/artifacts`、`/evidence`、`/comparison` 时高亮依据。依据是否可点，看证据、对比、产物三项里有没有一项可用；计划阶段仍会把后面的项拦住。已完成项用绿色对勾替换编号。阶段链接字号改为 `--mo-text-base`，状态字号改为 `--mo-text-xs`，并去掉组件上会盖住这两条的 `text-sm` / `text-xs`。`taskPrimaryRoute`、`TaskLayout.tsx` 和旧路由没改。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/tasks src/app src/features/basis`（14 files，109 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/tasks src/app/layouts`。`index.css` 有改动，ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开任务页看四项、对勾和灰色不可点。测试覆盖了四项顺序和 `routePaths` 链接、四条旧地址都让依据 `active`、计划中报告和依据不可用、完成后四项都可用、布局里执行中且已有证据时「依据」链到 `/basis`、「报告」禁用，以及澄清/批准/重规划时「进度」和「依据」是 `aria-disabled`。总览测试里阶段数从 6 改为 4，「工作流，当前阶段」改为「进度，当前阶段」。`src/features/tasks` 和 `src/app/layouts` 里不再出现「科研产物」。
+
 ## 2026-10-17 P6-15 依据页与 basis 路由（分支 feature/p6-frontend）
 
 - 做了什么：新增 `/tasks/:taskId/basis`。页面标题是「依据」，三个标签是证据、对比、科研产物，用 `?tab=evidence|comparison|artifacts` 记住，默认证据。标签切换用 `replace` 写回查询串，其它参数保留。三个标签直接渲染现有的 `EvidenceView`、`ComparisonView`、`ResearchArtifactsView`。外层不用 `mo-page-shell`，避免和内部页面套两层。旧的 `/evidence`、`/comparison`、`/artifacts` 路由和重定向没改。`BASIS_TABS` 和 `parseBasisTab` 写在 `BasisView.tsx` 里但不导出：和组件一起导出时 react-refresh 报错，第一次 eslint 失败后改成文件内函数，没有新文件，也没有关掉这条规则。

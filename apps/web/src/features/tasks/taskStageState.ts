@@ -2,13 +2,9 @@ import { routePaths } from '@/app/routePaths'
 import { getTaskPrimaryRoute } from '@/app/taskPrimaryRoute'
 import type { TaskResponse } from '@/types/task'
 
-export type TaskStageId =
-  | 'plan'
-  | 'workflow'
-  | 'artifacts'
-  | 'evidence'
-  | 'comparison'
-  | 'report'
+export type TaskStageId = 'plan' | 'workflow' | 'report' | 'basis'
+
+export const BASIS_PATHS = ['basis', 'artifacts', 'evidence', 'comparison'] as const
 
 export interface TaskStageAvailability {
   artifacts: boolean
@@ -36,19 +32,22 @@ export interface TaskStageView {
 
 export const TASK_STAGES = [
   { id: 'plan', label: '计划' },
-  { id: 'workflow', label: '工作流' },
-  { id: 'artifacts', label: '科研产物' },
-  { id: 'evidence', label: '证据' },
-  { id: 'comparison', label: '对比' },
+  { id: 'workflow', label: '进度' },
   { id: 'report', label: '报告' },
+  { id: 'basis', label: '依据' },
 ] as const satisfies ReadonlyArray<{ id: TaskStageId; label: string }>
+
+function matchesStagePath(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(`${href}/`)
+}
 
 function isResourceAvailable(
   id: TaskStageId,
   availability: TaskStageAvailability,
 ): boolean {
   if (id === 'plan' || id === 'workflow') return true
-  return availability[id]
+  if (id === 'report') return availability.report
+  return availability.evidence || availability.comparison || availability.artifacts
 }
 
 export function getTaskStageState(
@@ -68,8 +67,12 @@ export function getTaskStageState(
   // 任务当前阶段，保证阶段栏始终有一个"你在哪"的落点。
   const viewedIndex = currentPathname
     ? TASK_STAGES.findIndex(({ id }) => {
-        const href = routePaths.tasks.section(task.task_id, id)
-        return currentPathname === href || currentPathname.startsWith(`${href}/`)
+        if (id === 'basis') {
+          return BASIS_PATHS.some((segment) =>
+            matchesStagePath(currentPathname, routePaths.tasks.section(task.task_id, segment)),
+          )
+        }
+        return matchesStagePath(currentPathname, routePaths.tasks.section(task.task_id, id))
       })
     : -1
   const highlightedIndex = viewedIndex >= 0 ? viewedIndex : activeIndex

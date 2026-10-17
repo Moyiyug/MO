@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { routePaths } from '@/app/routePaths'
 import type { TaskResponse } from '@/types/task'
 
 import {
@@ -42,19 +43,14 @@ describe('getTaskStageState', () => {
     expect(TASK_STAGES.map(({ id }) => id)).toEqual([
       'plan',
       'workflow',
-      'artifacts',
-      'evidence',
-      'comparison',
       'report',
+      'basis',
     ])
-    expect(stages.map(({ href }) => href)).toEqual([
-      '/tasks/task%2F1/plan',
-      '/tasks/task%2F1/workflow',
-      '/tasks/task%2F1/artifacts',
-      '/tasks/task%2F1/evidence',
-      '/tasks/task%2F1/comparison',
-      '/tasks/task%2F1/report',
-    ])
+    expect(stages.map(({ href }) => href)).toEqual(
+      (['plan', 'workflow', 'report', 'basis'] as const).map((id) =>
+        routePaths.tasks.section('task/1', id),
+      ),
+    )
   })
 
   it.each([
@@ -83,7 +79,7 @@ describe('getTaskStageState', () => {
       stages
         .filter(({ available }) => !available)
         .map(({ id }) => id),
-    ).toEqual(['artifacts', 'comparison', 'report'])
+    ).toEqual(['report'])
     expect(currentTask).toEqual(snapshot)
   })
 
@@ -151,7 +147,7 @@ describe('getTaskStageState', () => {
       progress: 'current',
       available: true,
     })
-    expect(stages.find(({ id }) => id === 'artifacts')).toMatchObject({
+    expect(stages.find(({ id }) => id === 'report')).toMatchObject({
       progress: 'upcoming',
       available: true,
     })
@@ -159,11 +155,13 @@ describe('getTaskStageState', () => {
 
   it('does not call an unavailable resource completed after reaching Report', () => {
     const stages = getTaskStageState(task('REPORT_DRAFT'), {
-      ...AVAILABLE,
+      artifacts: false,
+      evidence: false,
       comparison: false,
+      report: true,
     })
 
-    expect(stages.find(({ id }) => id === 'comparison')).toMatchObject({
+    expect(stages.find(({ id }) => id === 'basis')).toMatchObject({
       progress: 'unavailable',
       available: false,
     })
@@ -212,5 +210,33 @@ describe('getTaskStageState', () => {
     expect(stages.filter(({ active }) => active).map(({ id }) => id)).toEqual([
       'workflow',
     ])
+  })
+
+  it.each(['evidence', 'comparison', 'artifacts', 'basis'] as const)(
+    'highlights basis while the URL is on /%s',
+    (segment) => {
+      const stages = getTaskStageState(
+        task('DONE'),
+        AVAILABLE,
+        routePaths.tasks.section('task/1', segment),
+      )
+
+      expect(stages.find(({ id }) => id === 'basis')).toMatchObject({ active: true })
+      expect(stages.filter(({ id }) => id !== 'basis').every(({ active }) => !active)).toBe(true)
+    },
+  )
+
+  it('keeps report and basis closed while the task is still planning', () => {
+    const stages = getTaskStageState(task('PLANNING'), AVAILABLE)
+
+    expect(stages.find(({ id }) => id === 'report')).toMatchObject({ available: false })
+    expect(stages.find(({ id }) => id === 'basis')).toMatchObject({ available: false })
+  })
+
+  it('opens all four stages when the task is done and every resource exists', () => {
+    const stages = getTaskStageState(task('DONE'), AVAILABLE)
+
+    expect(stages.map(({ id }) => id)).toEqual(['plan', 'workflow', 'report', 'basis'])
+    expect(stages.every(({ available }) => available)).toBe(true)
   })
 })
