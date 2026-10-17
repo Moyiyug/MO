@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-17 骨架屏、完成提示与报告要点（分支 feature/p6-frontend）
+
+- 做了什么：报告页和进度页加载时改用同形骨架（报告三栏、进度五行），`QueryState` 只在传入 `loadingSkeleton` 时走骨架，默认仍是「正在准备页面」。报告头在结论状态前显示结论章抽出的最多三条要点，和「导出 Markdown」按钮（读屏名称是「导出本报告（Markdown）」）。进度页在状态从执行中变成报告草稿时 toast「报告草稿已生成」，已授权时再发系统通知；不会在加载时请求通知权限。执行中且权限仍是 default 时，指标行旁有「完成时通知我」。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/components/common src/features/report src/features/tasks src/features/workflow`（44 files，205 passed）；随后 `reportHighlights.test.ts` 补了完整章节字段，再跑该文件 4 passed。`npx tsc -p tsconfig.app.json --noEmit`（补字段后退出码 0）；`npx eslint src/components/common src/features/report src/features/tasks src/features/workflow`。`index.css` 有改动，ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有刷新报告页看骨架，没有在执行中点通知按钮，也没有用真实任务核对三条要点是否通顺。测试覆盖了两个骨架都有「正在加载」、报告骨架三个区块、列表去掉 `[E01]` 和标记、段落按句切开、超长截到 80 字、没有结论章返回空、执行中变草稿只 toast 一次、一打开就是草稿不提示、权限不是 granted 时不 `new Notification`。报告页原「正在准备页面」断言改成「正在加载」。要点和正文会重复同一句话，总览测试在「三条要点」区域内查找。进度页测试里原来没有「正在准备页面」。
+
 ## 2026-10-17 P6-16 阶段栏改为四步（分支 feature/p6-frontend）
 
 - 做了什么：左侧阶段栏从六项收成计划、进度、报告、依据。进度仍指向 `/workflow`。依据指向 `/basis`；当前地址是 `/basis`、`/artifacts`、`/evidence`、`/comparison` 时高亮依据。依据是否可点，看证据、对比、产物三项里有没有一项可用；计划阶段仍会把后面的项拦住。已完成项用绿色对勾替换编号。阶段链接字号改为 `--mo-text-base`，状态字号改为 `--mo-text-xs`，并去掉组件上会盖住这两条的 `text-sm` / `text-xs`。`taskPrimaryRoute`、`TaskLayout.tsx` 和旧路由没改。

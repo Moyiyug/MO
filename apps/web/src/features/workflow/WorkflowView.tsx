@@ -7,10 +7,12 @@ import { subscribeEvents, useApproveStep, useStartExecution } from '@/api/events
 import { useReportProgress } from '@/api/reportV3'
 import { usePlan, useTask } from '@/api/tasks'
 import { ingestFailureText } from '@/lib/ingestFailure'
+import { PageSkeleton } from '@/components/common/PageSkeleton'
 import { QueryState } from '@/components/common/QueryState'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { MetricChip } from '@/components/common/visual'
 import { Button } from '@/components/ui/button'
+import { requestReportNotifyPermission, useReportReadyNotice } from '@/features/tasks/useReportReadyNotice'
 import { useWorkflowStore } from '@/stores/workflowStore'
 
 import { approvalCopyFor } from './approvalCopy'
@@ -163,6 +165,8 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
 
   const planPath = routePaths.tasks.section(taskId, 'plan')
   const reportPath = routePaths.tasks.section(taskId, 'report')
+  useReportReadyNotice(taskId, task?.status, reportPath)
+  const canAskForReportNotice = task?.status === 'EXECUTING' && typeof Notification !== 'undefined' && Notification.permission === 'default'
   const reportReady =
     task?.status === 'REPORT_DRAFT' || task?.status === 'REVIEW_REQUIRED' || task?.status === 'DONE'
   const reportProgress = reportProgressQuery.data
@@ -184,6 +188,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
         void taskQuery.refetch()
       }}
       isEmpty={!plan || plan.proposed_steps.length === 0}
+      loadingSkeleton={<PageSkeleton variant="timeline" />}
       emptyTitle="暂无工作流步骤"
       emptyDescription="请先完成计划审阅并批准计划。"
       emptyAction={{ label: '返回计划审阅', href: planPath }}
@@ -232,6 +237,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
             )}
             <MetricChip label="等待确认" value={counts.waiting_user} tone="amber" />
             <MetricChip label="失败" value={counts.failed} tone="red" />
+            {canAskForReportNotice && <button type="button" className="text-sm text-[var(--mo-blue)]" onClick={() => void requestReportNotifyPermission()}>完成时通知我</button>}
             <Button
               type="button"
               variant="outline"

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -240,7 +240,7 @@ describe('ReportOverviewView', () => {
   it('renders loading, error, and empty report states without falling back to a stale article', async () => {
     vi.mocked(useReportVersions).mockReturnValue({ data: undefined, isLoading: true, isError: false, error: null, refetch: vi.fn() } as never)
     const loading = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
-    expect(screen.getByText('正在准备页面')).toBeInTheDocument()
+    expect(screen.getByText('正在加载')).toBeInTheDocument()
     loading.unmount()
 
     const refetch = vi.fn()
@@ -254,6 +254,20 @@ describe('ReportOverviewView', () => {
     vi.mocked(useReportVersions).mockReturnValue({ data: [], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
     render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     expect(screen.getByText('报告尚未生成')).toBeInTheDocument()
+  })
+
+  it('shows three highlights taken from the conclusion list', () => {
+    const reader = snapshot(2)
+    reader.sections[0] = { ...reader.sections[0], markdown: '- 要点一\n- 要点二\n- 要点三' }
+    vi.mocked(useReportVersion).mockReturnValue({ data: reader, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+
+    const highlights = screen.getByRole('region', { name: '三条要点' })
+    expect(within(highlights).getByText('先看三条')).toBeInTheDocument()
+    expect(within(highlights).getByText('要点一')).toBeInTheDocument()
+    expect(within(highlights).getByText('要点二')).toBeInTheDocument()
+    expect(within(highlights).getByText('要点三')).toBeInTheDocument()
   })
 
   it('collapses the section nav and keeps an evidence rail placeholder', async () => {
