@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-13 质量代码人话表（分支 feature/p6-frontend）
+
+- 做了什么：新增 `lib/statusCopy.ts`。质量门禁代码映射成标题、影响、下一步和动作类型。表覆盖 `research_quality.py` 与 `artifact_validation.py` 里当前能看到的代码，包括对比类多出来的 7 条。未知代码走兜底「有一项质量检查未通过」，不显示全大写代码。`readableIssueMessage` 在原文为空或本身是代码时改用人话影响。没有改任何组件。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/statusCopy.test.ts src/lib/ingestFailure.test.ts`（2 files，6 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/lib/statusCopy.ts`。
+- 手动：这张表还没接到页面，没有浏览器检查。测试覆盖了表内每条不含长代码、长度不超过 60、下一步类型合法，未知代码走兜底，以及原文是代码时改用人话、原文是句子时原样返回。
+
 ## 2026-10-17 P6-12 统一表格与对比页结论（分支 feature/p6-frontend）
 
 - 做了什么：新增 `DataTable` 和 `comparisonModel`。分数按区间写成「表现好 / 表现一般 / 偏弱」，最高分格子用淡蓝底；全部分数一样时不标领先。对比页排名前加结论条。场景与取舍改由 `SafeMarkdown` 渲染，去掉括号里的 URL，保留 `**` 让它变成粗体。维度表换成 `DataTable`，评分原文收在「评分理由」或「评分理由（英文原文）」里。`.mo-dim-table*` 还留着，留给 P6-19。没有改后端，也没有把推导句写成 AI 结论。
