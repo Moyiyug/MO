@@ -2402,4 +2402,11 @@
   .mo-data-table-empty { color: oklch(0.5 0.1 70); font-size: var(--mo-text-xs); }
   .mo-data-table details { margin-top: var(--mo-space-2); font-size: var(--mo-text-xs); color: var(--mo-ink-muted); }
   .mo-verdict { margin: var(--mo-space-4) 0 0; padding: var(--mo-space-3) var(--mo-space-4); border-left: 3px solid var(--mo-blue); background: var(--mo-blue-faint); font-size: var(--mo-text-base); }
+
+  .mo-gate-verdict { margin: var(--mo-space-4) 0 0; padding: var(--mo-space-3) var(--mo-space-4); border-left: 3px solid var(--mo-line); font-size: var(--mo-text-base); font-weight: 600; }
+  .mo-gate-verdict[data-tone='red'] { border-color: var(--mo-danger); background: oklch(0.97 0.025 26); }
+  .mo-gate-verdict[data-tone='amber'] { border-color: var(--mo-amber-line); background: var(--mo-amber-bg); }
+  .mo-gate-verdict[data-tone='green'] { border-color: var(--mo-success); background: oklch(0.97 0.03 162); }
+  .mo-gate-tech, .mo-gate-detail { margin-top: var(--mo-space-3); font-size: var(--mo-text-xs); color: var(--mo-ink-muted); }
+  .mo-gate-tech > summary, .mo-gate-detail > summary { cursor: pointer; width: fit-content; }
 }

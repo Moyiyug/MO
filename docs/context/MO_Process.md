@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-14 质量门禁先给结论（分支 feature/p6-frontend）
+
+- 做了什么：质量门禁区在标题下先给一句话结论。每条问题显示人话标题、影响和下一步；全大写代码和英文原文收进「技术详情」。综合分和六个维度收进「质量详情（六个维度）」，里面仍保留「综合分 N」。右侧「确定性门禁未通过 / 未通过门禁 / 通过门禁」原文保留，未通过时旁边加「自动检查未全部通过」。快照状态改为「草稿，待确认 / 有关键问题，暂不能确认 / 已确认」。`gateVerdict` 放在 `uiCopy.ts`，面板只渲染，避免 react-refresh 报「文件只能导出组件」。总览把已有的 `recheckQuality` 传给面板。`ReportConfirmBar` 文案没改。总览测试里「受阻」同步成「有关键问题，暂不能确认」；「章节草稿」不是这条文案，没动。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/report/QualityGatePanel.test.tsx src/features/report/ReportOverviewView.test.tsx src/features/report/components/ReportArticle.test.tsx src/lib/statusCopy.test.ts`（4 files，30 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/report src/lib/uiCopy.ts`。`index.css` 有改动，ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开报告页，没有用带关键问题的任务点「技术详情」和「按最新规则复检」。测试覆盖了一条复现缺失结论含「缺少复现运行记录」且不含 `REPRODUCTION`、通过时是「通过质量检查，可以确认」、代码只在 `mo-gate-tech` 里、未知代码用兜底标题、缺章节时按钮可点。原有四个门禁用例和重复 code 用例没有改断言。
+
 ## 2026-10-17 P6-13 质量代码人话表（分支 feature/p6-frontend）
 
 - 做了什么：新增 `lib/statusCopy.ts`。质量门禁代码映射成标题、影响、下一步和动作类型。表覆盖 `research_quality.py` 与 `artifact_validation.py` 里当前能看到的代码，包括对比类多出来的 7 条。未知代码走兜底「有一项质量检查未通过」，不显示全大写代码。`readableIssueMessage` 在原文为空或本身是代码时改用人话影响。没有改任何组件。

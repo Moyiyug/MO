@@ -108,9 +108,9 @@ describe('ReportOverviewView', () => {
       'mo-report-section-index',
     )
     expect(screen.getByRole('combobox', { name: '选择报告版本' })).toHaveDisplayValue(
-      '版本 2 · 受阻',
+      '版本 2 · 有关键问题，暂不能确认',
     )
-    expect(screen.getByText('受阻')).toBeInTheDocument()
+    expect(screen.getByText('有关键问题，暂不能确认')).toBeInTheDocument()
     expect(screen.getByText('Evidence-backed conclusion.')).toBeInTheDocument()
     expect(document.querySelector('script')).toBeNull()
     expect(screen.getByRole('link', { name: '01结论' })).toHaveAttribute('href', '#report-section-conclusion')

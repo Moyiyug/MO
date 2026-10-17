@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +7,8 @@ import {
   QUALITY_DIMENSIONS,
   type ReportQualityEvaluation,
 } from '@/types'
+
+import { gateVerdict } from '@/lib/uiCopy'
 
 import { QualityGatePanel } from './components/QualityGatePanel'
 import { ReportConfirmBar } from './components/ReportConfirmBar'
@@ -83,5 +86,58 @@ describe('QualityGatePanel keys', () => {
     const keyWarnings = error.mock.calls.filter((call) => String(call[0]).includes('same key'))
     error.mockRestore()
     expect(keyWarnings).toHaveLength(0)
+  })
+})
+
+describe('plain language', () => {
+  it('summarizes a blocker in plain language and a clear pass', () => {
+    const blocked = gateVerdict({
+      ...evaluation,
+      blocking_issues: [{ code: 'REPRODUCTION_RUN_LOG_REQUIRED', message: 'RAW', blocking: true, artifact_type: null, claim_id: null, evidence_id: null }],
+    })
+    expect(blocked).toContain('缺少复现运行记录')
+    expect(blocked).not.toContain('REPRODUCTION')
+    expect(gateVerdict({
+      ...evaluation,
+      blocking_issues: [],
+      non_blocking_issues: [],
+      evaluator_warnings: [],
+      deterministic_gate_passed: true,
+    })).toBe('通过质量检查，可以确认')
+  })
+
+  it('keeps the raw code inside technical details', () => {
+    render(<MemoryRouter><QualityGatePanel taskId="task-1" evaluation={{
+      ...evaluation,
+      blocking_issues: [{ code: 'REPRODUCTION_RUN_LOG_REQUIRED', message: 'Need a run log.', blocking: true, artifact_type: null, claim_id: null, evidence_id: null }],
+    }} /></MemoryRouter>)
+
+    expect(screen.getByText('缺少复现运行记录')).toBeInTheDocument()
+    const details = screen.getByText('REPRODUCTION_RUN_LOG_REQUIRED').closest('details')
+    expect(details).toHaveClass('mo-gate-tech')
+    expect(within(details as HTMLElement).getByText('Need a run log.')).toBeInTheDocument()
+  })
+
+  it('uses the fallback title for an unknown code', () => {
+    render(<MemoryRouter><QualityGatePanel taskId="task-1" evaluation={{
+      ...evaluation,
+      blocking_issues: [{ code: 'FOO_BAR_BAZ', message: 'Unknown gate.', blocking: true, artifact_type: null, claim_id: null, evidence_id: null }],
+      non_blocking_issues: [],
+      evaluator_warnings: [],
+    }} /></MemoryRouter>)
+
+    expect(screen.getByText('有一项质量检查未通过')).toBeInTheDocument()
+    expect(screen.getByText('FOO_BAR_BAZ').closest('details')).toHaveClass('mo-gate-tech')
+  })
+
+  it('runs a recheck from a narrative gap', async () => {
+    const onRecheck = vi.fn()
+    render(<MemoryRouter><QualityGatePanel taskId="task-1" onRecheck={onRecheck} evaluation={{
+      ...evaluation,
+      blocking_issues: [{ code: 'NARRATIVE_SECTION_MISSING', message: 'A section is missing.', blocking: true, artifact_type: null, claim_id: null, evidence_id: null }],
+    }} /></MemoryRouter>)
+
+    await userEvent.click(screen.getByRole('button', { name: '按最新规则复检' }))
+    expect(onRecheck).toHaveBeenCalled()
   })
 })
