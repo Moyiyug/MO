@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     repo_index_policy: Literal["full", "tiered"] = "full"
     # 默认不向量化 tests/docs/examples/benchmarks/vendor/生成物/大数据文件。
     repo_index_skip_low_value: bool = True
+    # 嵌入缓存：global 跨任务共享（runtime/cache/embeddings.sqlite3），task 为每任务独立。
+    embedding_cache_scope: Literal["global", "task"] = "global"
+    embedding_cache_max_mb: int = Field(default=512, ge=16)
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
     # 每仓 BudgetGrant 的基础批准秒数。full、tiered 和完整回退都读本仓额度。
