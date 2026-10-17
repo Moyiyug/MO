@@ -2386,4 +2386,9 @@
   .mo-evidence-dots { display: inline-flex; gap: 3px; vertical-align: middle; }
   .mo-evidence-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--mo-line); }
   .mo-evidence-dots i[data-on] { background: var(--mo-blue); }
+  .mo-cite a { cursor: pointer; }
+  .mo-report-evidence-row { margin: var(--mo-space-4) 0 0; font-size: var(--mo-text-sm); }
+  .mo-report-evidence-row button { color: var(--mo-blue); font-weight: 600; }
+  .mo-report-evidence-row button:hover { text-decoration: underline; }
+  .mo-report-evidence-rail .mo-evidence-card + .mo-evidence-card { margin-top: var(--mo-space-3); }
 }

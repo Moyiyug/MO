@@ -6,17 +6,20 @@ import { toast } from 'sonner'
 import { exportReport } from '@/api/report'
 import { useConfirmReportSnapshot, useRecheckReportQuality, useReportEvidenceIndex, useReportQuality, useReportVersion, useReportVersions } from '@/api/reportV3'
 import { QueryState } from '@/components/common/QueryState'
+import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { CANONICAL_REPORT_SECTION_KEYS } from '@/types'
 
 import { QualityGatePanel } from './components/QualityGatePanel'
 import { readerContractSupported } from './readerContract'
 import { ReportArticle } from './components/ReportArticle'
+import { ReportEvidencePanel, type PanelSelection } from './components/ReportEvidencePanel'
 import { ReportArticleHeader } from './components/ReportArticleHeader'
 import { ReportConfirmBar } from './components/ReportConfirmBar'
 import { ReportSectionNav } from './components/ReportSectionNav'
 import { paperChapterVisible, papersFromSnapshot } from './papers/paperLabels'
 import { ReportVersionPicker } from './components/ReportVersionPicker'
 import { useActiveSection } from './useActiveSection'
+import { useMediaQuery } from './useMediaQuery'
 
 // ReportArticle owns SafeMarkdown rendering so the overview remains a reader-layout coordinator.
 
@@ -40,6 +43,9 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   const recheck = useRecheckReportQuality()
   const [exporting, setExporting] = useState(false)
   const [navCollapsed, setNavCollapsed] = useState(false)
+  const [heldSelection, setHeldSelection] = useState<{ version: number; value: PanelSelection } | null>(null)
+  const wide = useMediaQuery('(min-width: 1360px)')
+  const selection = heldSelection && heldSelection.version === selectedVersion ? heldSelection.value : null
   const snapshot = snapshotQuery.data
   const hasMechanism = Boolean(snapshot?.mechanism?.repos?.length)
   const hasPapers = Boolean(snapshot && paperChapterVisible(papersFromSnapshot(snapshot)))
@@ -110,16 +116,19 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
           {evidenceIndexQuery.isLoading && <p className="mt-4 text-sm text-[var(--mo-ink-muted)]">正在加载本版证据索引。</p>}
           {evidenceIndexQuery.isError && <section className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><p className="text-sm text-amber-950">本版证据索引暂不可用；证据关系尚未标示。</p><button type="button" className="mt-2 text-sm text-blue-800 hover:underline" onClick={() => void evidenceIndexQuery.refetch()}>重试证据索引</button></section>}
           {!contractKnown && <p role="status">版本暂不支持</p>}
-          <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} />
+          <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} onOpenEvidence={(value) => setHeldSelection({ version: snapshot.version, value })} />
           <section className="mo-report-reader-controls">
             {qualityMatches && evaluation ? <QualityGatePanel taskId={taskId} reportVersion={snapshot.version} evaluation={evaluation} evidenceIndex={evidenceIndexQuery.data?.items} /> : <section className="border-l-2 border-red-500 bg-red-50/60 p-4"><h2 className="font-semibold text-red-950">所选版本没有匹配的质量评估</h2><p className="mt-2 text-sm text-red-900">当前版本不能使用其他快照的质量评估进行确认。</p></section>}
             <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} onExport={() => void exportMarkdown()} exportPending={exporting} onRecheck={() => void recheckQuality()} recheckPending={recheck.isPending} />
           </section>
         </div>
         <aside className="mo-report-evidence-rail" aria-label="依据">
-          <p className="mo-report-evidence-empty">点击正文里的 [n]，在这里查看依据。</p>
+          <ReportEvidencePanel taskId={taskId} reportVersion={snapshot.version} selection={selection} onClose={() => setHeldSelection(null)} />
         </aside>
       </div>
+      {!wide && selection && <SupportingDrawer open onClose={() => setHeldSelection(null)} title="本节依据">
+        <ReportEvidencePanel taskId={taskId} reportVersion={snapshot.version} selection={selection} onClose={() => setHeldSelection(null)} />
+      </SupportingDrawer>}
     </div>}
   </QueryState>
 }

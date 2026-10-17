@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-11 角标打开依据面板（分支 feature/p6-frontend）
+
+- 做了什么：正文 `[n]` 不再跳锚点。传入 `onCitationClick` 时阻止默认跳转，并在右侧依据栏打开本章证据。有详情时用 `EvidenceCard`，没有详情时仍用 `ReportEvidenceLink`（文案仍是「查看本节证据 N」）。章末两处 `<details>` 换成一行「本节 N 条依据 ›」。窄于 1360px 时，同一份面板再放进 `SupportingDrawer`；`useMediaQuery` 在没有 `matchMedia` 时为 false。选中状态按当前报告版本保存，换版本后面板为空。章节评审页和 `StepCard` 没改。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/report src/components/common/EvidenceCard.test.tsx`（20 files，105 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/report src/components/common/SafeMarkdown.tsx`。`index.css` 有改动，另跑 ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有带报告数据的页面，没有在 1500 / 1200 宽度下点角标。测试覆盖了空面板提示、两张卡里被点中的那张带 `data-active`、缺详情时退回「查看本节证据 1」、关闭按钮、正文没有「查看本节证据」、点 `[1]` 时 `activeAnchor` 以 `cite-` 开头且 `rows` 长度为 1、章末只有一个「本节 1 条依据 ›」。总览测试先点这一行，再核对原来的证据页 href。窄屏下栏和抽屉各有一条链接，两条 href 都断言过。没有在浏览器里核对复制按钮和换版本清空。
+
 ## 2026-10-17 P6-10 统一证据卡（分支 feature/p6-frontend）
 
 - 做了什么：新增 `confidenceOf` / `confidenceDots`（strong 为高、3 点；medium 为中、2 点；weak、missing 和其他值为低、1 点）和 `EvidenceCard`。卡片按来源名、类型、摘录、置信度排列；摘录超长可以展开。哈希只通过「复制引用 ID」写入剪贴板，卡片正文不出现 `evidence_id`。`StepCard` 在索引里找不到证据时，链接文字改为「查看证据」。产物页、仓库抽屉和证据摘要里原有的 id 展示不在本任务 §3，证据摘要按 §5 保持不变。

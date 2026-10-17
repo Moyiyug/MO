@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { hnswLikeFigure } from '@/test/fixtures/mechanismFigure'
 import { CANONICAL_REPORT_SECTION_KEYS, type MechanismExplainer, type ReportConclusionStatus, type ReportSnapshot } from '@/types'
@@ -146,12 +146,31 @@ describe('ReportArticle', () => {
     expect(screen.queryByText('结构化论断不应重复到正文。')).not.toBeInTheDocument()
     expect(screen.queryByText('evidence-secret-id')).not.toBeInTheDocument()
     expect(screen.queryByText('claim-secret-id')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '证据 E01 · 原始实验论文' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=conclusion&evidence=evidence-secret-id&claim=claim-secret-id&relationship=gap')
+    expect(screen.queryByRole('link', { name: /查看本节证据/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '证据 E01 · 原始实验论文' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '本节 1 条依据 ›' })).toBeInTheDocument()
     expect(screen.getByText('为什么目前不能下最终结论')).toBeInTheDocument()
     expect(screen.getByText('缺少直接实验。')).toBeInTheDocument()
     expect(styles).toContain('.mo-report-article {')
     expect(styles).toContain('max-width: 46rem;')
     expect(styles).toContain('overflow-wrap: anywhere;')
+  })
+
+  it('opens cited evidence from the marker and keeps a single section row', async () => {
+    const snapshot = report('conditional')
+    snapshot.sections[0].markdown = '结论见 [E01]。'
+    snapshot.sections[0].cited_evidence = [{ ref: 'E01', evidence_id: 'evidence-secret-id' }]
+    const onOpenEvidence = vi.fn()
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} onOpenEvidence={onOpenEvidence} /></MemoryRouter>)
+
+    expect(screen.queryByRole('link', { name: /查看本节证据/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '本节 1 条依据 ›' })).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('link', { name: /引用 1/ }))
+    expect(onOpenEvidence).toHaveBeenCalledTimes(1)
+    const opened = onOpenEvidence.mock.calls[0][0] as { activeAnchor: string; rows: unknown[] }
+    expect(opened.activeAnchor.startsWith('cite-')).toBe(true)
+    expect(opened.rows).toHaveLength(1)
   })
 
   it('renders a comparison table inside a horizontal scroll container', () => {

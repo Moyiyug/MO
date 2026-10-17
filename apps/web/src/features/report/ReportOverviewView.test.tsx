@@ -154,7 +154,7 @@ describe('ReportOverviewView', () => {
     }))
   })
 
-  it('renders every canonical section as a reader-ready article with versioned evidence links', () => {
+  it('renders every canonical section as a reader-ready article with versioned evidence links', async () => {
     const readerSnapshot: ReportSnapshot = {
       ...snapshot(2),
       reader_ready: true,
@@ -191,6 +191,7 @@ describe('ReportOverviewView', () => {
     for (let index = 1; index <= 8; index += 1) {
       expect(screen.getByRole('heading', { name: `Section ${index}` })).toBeInTheDocument()
     }
+    await userEvent.click(screen.getAllByRole('button', { name: /本节 1 条依据/ })[0])
     expect(screen.getAllByRole('link', { name: '查看本节证据 1' }).some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-1&claim=claim-1')).toBe(true)
     expect(screen.queryByText('ev-1')).not.toBeInTheDocument()
     expect(screen.queryByText('Claim 1')).not.toBeInTheDocument()
@@ -225,9 +226,13 @@ describe('ReportOverviewView', () => {
     vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('index unavailable'), refetch } as never)
     render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     expect(screen.getByText('本版证据索引暂不可用；证据关系尚未标示。')).toBeInTheDocument()
-    const fallback = screen.getByRole('link', { name: '查看本节证据 1' })
-    expect(fallback).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-private')
-    expect(fallback.getAttribute('href')).not.toContain('relationship=')
+    await userEvent.click(screen.getByRole('button', { name: /本节 1 条依据/ }))
+    const fallbacks = screen.getAllByRole('link', { name: '查看本节证据 1' })
+    expect(fallbacks.length).toBeGreaterThan(0)
+    for (const fallback of fallbacks) {
+      expect(fallback).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-private')
+      expect(fallback.getAttribute('href')).not.toContain('relationship=')
+    }
     await userEvent.click(screen.getByRole('button', { name: '重试证据索引' }))
     expect(refetch).toHaveBeenCalled()
   })
