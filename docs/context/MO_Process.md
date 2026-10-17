@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-06 流程图状态更新保留已测量节点（分支 feature/p6-frontend）
+
+- 做了什么：`buildGraph.ts` 新增 `mergeGraphNodes` 和 `mergeGraphEdges`。状态没变的节点和边返回原来的对象；变了的节点只换 `data`，留下 `measured`、宽高、位置和选中状态。`WorkflowView` 的 effect 改成函数式 `setNodes` / `setEdges`。布局函数和 `StepNode` 没改。`fitView` 仍按节点数量只适配一次。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/workflow/buildGraph.test.ts src/features/workflow/WorkflowView.test.tsx src/features/workflow/WorkflowProgress.test.tsx`（3 files，17 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/workflow`。
+- 手动：没有真实后端，没有在浏览器里看执行中的流程图。测试证明状态变成 running 时 `measured` 和拖动后的位置还在，未变化节点是同一引用，新节点原样加入，动画没变的边是同一引用。消失问题仍未在真实环境复现。
+
 ## 2026-10-17 P6-05 计划页改成一张卡（分支 feature/p6-frontend）
 
 - 做了什么：计划页去掉 `SectionTabs`、`PlanReadiness` 四宫格和 `StatusGuide`。新增 `PlanCard`：标题、目标、待办行、默认折叠的步骤、底部一个大按钮。待办就地展开。右侧栏改成底部「背景、未知项与风险」。`derivePlanReadiness` 仍决定主按钮。计划页不再挂 `StatusGuide`，所以 `visual-ornament-contract.test.mjs` 不再要求 `PlanReviewView` 上的 `ornamentLabel={false}` 和 `ornament="research-flow"`；任务创建、任务列表和工作流引导的断言还在。阶段全套 lint 原先失败在 `MechanismChapter.tsx` 导出 `bindingLabel`（`e2ccdba`，不在本任务 §3）。获准后把它挪到 `mechanismModel.ts`，单独提交 `e8e7961`，判断没变。

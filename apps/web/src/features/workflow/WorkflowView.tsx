@@ -25,7 +25,7 @@ import { MetricChip, SectionRail } from '@/components/common/visual'
 import { Button } from '@/components/ui/button'
 import { useWorkflowStore } from '@/stores/workflowStore'
 
-import { buildStepGraph, stepStatusToDisplayStatus } from './buildGraph'
+import { buildStepGraph, mergeGraphEdges, mergeGraphNodes, stepStatusToDisplayStatus } from './buildGraph'
 import { StepNode } from './StepNode'
 import { WorkflowNodeDetailPanel } from './WorkflowNodeDetailPanel'
 import { ReportGenerationProgressCard } from './components/ReportGenerationProgressCard'
@@ -77,8 +77,8 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
 
   useEffect(() => {
-    setNodes(graph.nodes)
-    setEdges(graph.edges)
+    setNodes((prev) => mergeGraphNodes(prev, graph.nodes))
+    setEdges((prev) => mergeGraphEdges(prev, graph.edges))
   }, [graph, setEdges, setNodes])
 
   useEffect(() => {
