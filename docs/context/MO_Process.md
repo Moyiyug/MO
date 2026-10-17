@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-10 统一证据卡（分支 feature/p6-frontend）
+
+- 做了什么：新增 `confidenceOf` / `confidenceDots`（strong 为高、3 点；medium 为中、2 点；weak、missing 和其他值为低、1 点）和 `EvidenceCard`。卡片按来源名、类型、摘录、置信度排列；摘录超长可以展开。哈希只通过「复制引用 ID」写入剪贴板，卡片正文不出现 `evidence_id`。`StepCard` 在索引里找不到证据时，链接文字改为「查看证据」。产物页、仓库抽屉和证据摘要里原有的 id 展示不在本任务 §3，证据摘要按 §5 保持不变。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/confidence.test.ts src/components/common/EvidenceCard.test.tsx src/features/report/mechanism/StepCard.test.tsx src/features/evidence/EvidenceView.test.tsx`（4 files，23 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/lib/confidence.ts src/components/common/EvidenceCard.tsx src/features/report/mechanism/StepCard.tsx`。`index.css` 有改动，另跑 ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：卡片要到 P6-11 才接到报告页。没有临时改 `ReportArticle`，也没有开 dev server。测试确认正文没有 `evidence_id`，复制按钮以该 id 调用 `clipboard.writeText`，medium 显示「置信度：中」，角色和覆盖标记只在传入时出现，超长摘录点「展开」后全文可见，「contradiction」显示「与结论冲突」，缺失证据的步骤卡不含该 id。
+
 ## 2026-10-17 P6-09 报告页三栏与目录高亮（分支 feature/p6-frontend）
 
 - 做了什么：报告总览改成目录、正文、依据三栏。正文限宽 40rem。1360px 以上显示右栏占位「点击正文里的 [n]，在这里查看依据」；更窄时右栏隐藏，1023px 以下仍是单栏加「章节目录」。目录可以收起，只留编号。`useActiveSection` 用 IntersectionObserver 标出当前章节，链接用 `aria-current="location"`。没有改引用机制。
