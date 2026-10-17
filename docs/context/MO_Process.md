@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-08 进度页以时间线为主（分支 feature/p6-frontend）
+
+- 做了什么：进度页主区域改为 `StepTimeline`，去掉右侧「步骤列表」。审批卡 `InlineApprovalCard` 出现在等待确认的步骤里，文案来自 `approvalCopyFor`（已知代码是索引扩容的人话，未知代码才用原始原因）。进入 `waiting_user` 不再自动打开抽屉，改为滚到 `timeline-{nodeId}`。流程图抽到 `WorkflowFlowchart`，默认关闭，点「查看依赖关系」才 `React.lazy` 加载。抽屉仍由「详情」打开，里面的批准逻辑还在。§4 还要求两处表外改动：时间线 `<li>` 的 id，以及 `index.css` 的 `.mo-flowchart`。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/workflow src/stores src/app/router.test.tsx`（13 files，69 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/workflow`。`index.css` 有改动，另跑 ornament 契约 43 pass、0 fail。
+- 手动：没有真实后端，没有在浏览器里走进度页。测试覆盖了内嵌审批卡和「继续建立索引」、默认不渲染流程图、点开后出现、页面没有「步骤列表」、测量后只 fitView 一次。暂停报告那条用例改为先点「详情」再看抽屉，因为抽屉不再自动弹出；抽屉里的断言没有放宽。
+
 ## 2026-10-17 P6-07 步骤时间线模型与组件（分支 feature/p6-frontend）
 
 - 做了什么：新增 `features/workflow/timeline/`。`buildTimelineItems` 用刚导出的 `orderedStepsByDependency` 排序，执行结束后把残留的 pending/running 记成 completed。`friendlyLogs` 丢掉 JSON、DEBUG/TRACE 和至少三个 `key=value` 的行，只留最后 5 行，超长截到 160 字。`StepTimeline` 竖向列出状态点、工具名和计时（`useElapsed` 的 key 是 `step.id`）。当前行展开日志，等待确认的行可以插入审批槽。没有改 `WorkflowView`，页面上还看不到。

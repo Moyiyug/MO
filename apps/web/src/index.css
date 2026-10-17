@@ -2373,4 +2373,5 @@
   .mo-timeline > li[data-current] { background: color-mix(in oklch, var(--mo-blue-faint) 55%, transparent); }
   .mo-timeline > li[data-status='waiting_user'] { background: var(--mo-amber-bg); }
   .mo-timeline-approval { margin-top: var(--mo-space-3); padding: var(--mo-space-4); border: 1px solid var(--mo-amber-line); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); }
+  .mo-flowchart { height: 34rem; border: var(--mo-card-border); border-radius: var(--mo-card-radius); margin-top: var(--mo-space-4); }
 }

@@ -44,7 +44,7 @@ function TimelineRow({
   }, [current])
 
   return (
-    <li ref={ref} data-status={item.status} data-current={current ? 'true' : undefined}>
+    <li id={`timeline-${item.nodeId}`} ref={ref} data-status={item.status} data-current={current ? 'true' : undefined}>
       <span className="mt-1">{statusIcon(item.status)}</span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">

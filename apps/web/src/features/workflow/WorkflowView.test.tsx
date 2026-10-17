@@ -194,14 +194,21 @@ describe('WorkflowView', () => {
   })
 
   it('opens the matching approval detail from authoritative waiting-user SSE', async () => {
-    renderView()
+    renderView({
+      ...task,
+      blocking: {
+        kind: 'step_approval',
+        node: 'repo_ingest',
+        reason: 'INDEX_EXPANSION_APPROVAL_REQUIRED',
+      },
+    })
     await waitFor(() => expect(eventHandler).toBeDefined())
 
     act(() => eventHandler?.(waitingEvent))
 
-    const drawer = await screen.findByRole('dialog', { name: '读取仓库资料' })
-    expect(within(drawer).getByLabelText('节点状态：等待你确认')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '批准步骤' }))
+    const card = await screen.findByRole('group', { name: '这个仓库比较大，需要你确认' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(within(card).getByRole('button', { name: '继续建立索引' }))
     await waitFor(() =>
       expect(approve).toHaveBeenCalledWith({
         taskId: task.task_id,
@@ -209,7 +216,14 @@ describe('WorkflowView', () => {
         approved: true,
       }),
     )
-    expect(within(drawer).getByLabelText('节点状态：等待你确认')).toBeInTheDocument()
+  })
+
+  it('keeps the dependency graph closed until requested and drops the side step list', async () => {
+    renderView()
+    expect(screen.queryByTestId('workflow-graph')).not.toBeInTheDocument()
+    expect(screen.queryByText('步骤列表')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '查看依赖关系' }))
+    expect(await screen.findByTestId('workflow-graph')).toBeInTheDocument()
   })
 
   it('refetches the task when a node starts waiting so the blocking info (approve control) arrives', async () => {
@@ -300,6 +314,9 @@ describe('WorkflowView', () => {
     await waitFor(() => expect(eventHandler).toBeDefined())
     act(() => eventHandler?.({ ...waitingEvent, node: 'report_writer', seq: 4 }))
 
+    const timeline = screen.getByRole('list', { name: '执行步骤' })
+    const reportRow = within(timeline).getByText(/报告生成/).closest('li')
+    await userEvent.click(within(reportRow as HTMLElement).getByRole('button', { name: '详情' }))
     const drawer = await screen.findByRole('dialog', { name: '报告生成' })
     expect(within(drawer).queryByRole('button', { name: '批准步骤' })).not.toBeInTheDocument()
     expect(within(drawer).getByText(/恢复面板/)).toBeInTheDocument()
@@ -399,20 +416,6 @@ describe('WorkflowView', () => {
     expect(
       screen.getByText('报告生成已暂停，需要检查当前阶段后再继续。'),
     ).toBeInTheDocument()
-  })
-
-  it('refits the workflow canvas once after the nodes are measured', async () => {
-    renderView()
-
-    await waitFor(() => expect(fitView).toHaveBeenCalledWith({ padding: 0.24 }))
-    expect(fitView).toHaveBeenCalledTimes(1)
-
-    act(() => eventHandler?.({ ...waitingEvent, status: 'running' }))
-
-    await waitFor(() =>
-      expect(useWorkflowStore.getState().nodeStatuses.repo_ingest).toBe('running'),
-    )
-    expect(fitView).toHaveBeenCalledTimes(1)
   })
 
   it('keeps one event subscription when the task query object changes', async () => {
