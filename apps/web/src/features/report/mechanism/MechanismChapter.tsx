@@ -7,7 +7,7 @@ import { MechanismFigure } from './MechanismFigure'
 import { ParamCards } from './ParamCards'
 import { StepDetailPanel } from './StepDetailPanel'
 import { UncoveredList } from './UncoveredList'
-import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
+import { PHASE_LABEL, bindingLabel, figureFor, pathFor, phasesOf } from './mechanismModel'
 import { inlineCode } from './inlineCode'
 import { repoSkipText } from '@/lib/ingestFailure'
 
@@ -70,16 +70,3 @@ export function MechanismChapter({ mechanism, figures, papers, evidenceById, tas
   </section>
 }
 
-const BINDING_LABEL: Record<string, string> = {
-  pure_python: '纯 Python',
-  cpython: 'C 扩展',
-  ctypes: 'ctypes 调用',
-  cython: 'Cython',
-  swig: 'SWIG',
-}
-
-/** Raw binding kinds are internal; hide the ones we could not determine. */
-export function bindingLabel(kind: string | null | undefined): string | null {
-  if (!kind || kind === 'unknown') return null
-  return BINDING_LABEL[kind] ?? kind
-}
