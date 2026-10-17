@@ -67,6 +67,10 @@ const lazyTaskComparisonRoute = async () => ({
   Component: (await import('./routes/TaskComparisonRoute')).TaskComparisonRoute,
 })
 
+const lazyTaskBasisRoute = async () => ({
+  Component: (await import('./routes/TaskBasisRoute')).TaskBasisRoute,
+})
+
 const lazyTaskReportRoute = async () => ({
   Component: (await import('./routes/TaskReportRoute')).TaskReportRoute,
 })
@@ -145,6 +149,10 @@ export const appRoutes: RouteObject[] = [
               {
                 path: 'comparison',
                 lazy: lazyTaskComparisonRoute,
+              },
+              {
+                path: 'basis',
+                lazy: lazyTaskBasisRoute,
               },
               {
                 path: 'report',

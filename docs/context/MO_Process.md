@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-15 依据页与 basis 路由（分支 feature/p6-frontend）
+
+- 做了什么：新增 `/tasks/:taskId/basis`。页面标题是「依据」，三个标签是证据、对比、科研产物，用 `?tab=evidence|comparison|artifacts` 记住，默认证据。标签切换用 `replace` 写回查询串，其它参数保留。三个标签直接渲染现有的 `EvidenceView`、`ComparisonView`、`ResearchArtifactsView`。外层不用 `mo-page-shell`，避免和内部页面套两层。旧的 `/evidence`、`/comparison`、`/artifacts` 路由和重定向没改。`BASIS_TABS` 和 `parseBasisTab` 写在 `BasisView.tsx` 里但不导出：和组件一起导出时 react-refresh 报错，第一次 eslint 失败后改成文件内函数，没有新文件，也没有关掉这条规则。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/basis src/app/routePaths.test.ts src/app/router.test.tsx src/app/taskPrimaryRoute.test.ts`（4 files，46 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/basis src/app`。没有改 `index.css`。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开浏览器访问 `/tasks/<id>/basis`，也没有核对旧地址 `/evidence?evidence=...`。测试覆盖了默认证据、`?tab=comparison`、非法 `tab` 回退证据、点「科研产物」后查询串同时有 `tab=artifacts` 和原来的 `claim=c1`，以及路由表里 `basis` 是 lazy、路径 `/tasks/t%2F1/basis`。旧重定向用例没有改断言。
+
 ## 2026-10-17 P6-14 质量门禁先给结论（分支 feature/p6-frontend）
 
 - 做了什么：质量门禁区在标题下先给一句话结论。每条问题显示人话标题、影响和下一步；全大写代码和英文原文收进「技术详情」。综合分和六个维度收进「质量详情（六个维度）」，里面仍保留「综合分 N」。右侧「确定性门禁未通过 / 未通过门禁 / 通过门禁」原文保留，未通过时旁边加「自动检查未全部通过」。快照状态改为「草稿，待确认 / 有关键问题，暂不能确认 / 已确认」。`gateVerdict` 放在 `uiCopy.ts`，面板只渲染，避免 react-refresh 报「文件只能导出组件」。总览把已有的 `recheckQuality` 传给面板。`ReportConfirmBar` 文案没改。总览测试里「受阻」同步成「有关键问题，暂不能确认」；「章节草稿」不是这条文案，没动。

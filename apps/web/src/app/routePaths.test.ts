@@ -10,4 +10,8 @@ describe('routePaths', () => {
       '/tasks/t1/report/decision_path',
     )
   })
+
+  it('builds the basis section URL', () => {
+    expect(routePaths.tasks.section('t/1', 'basis')).toBe('/tasks/t%2F1/basis')
+  })
 })

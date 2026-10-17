@@ -88,6 +88,7 @@ describe('workspace route boundaries', () => {
     ['task-detail', 'artifacts'],
     ['task-detail', 'evidence'],
     ['task-detail', 'comparison'],
+    ['task-detail', 'basis'],
     ['task-detail', 'report'],
     ['task-detail', 'report/:sectionKey'],
     ['global-shell', 'settings'],
