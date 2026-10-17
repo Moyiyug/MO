@@ -78,6 +78,12 @@ class _CardIdentity:
     prompt_version: str
 
 
+def _skip_low_value() -> bool:
+    from ..config import get_settings
+
+    return bool(getattr(get_settings(), "repo_index_skip_low_value", False))
+
+
 def default_input_config(settings: object | None = None) -> dict[str, object]:
     """Code default is full. Settings may select tiered explicitly."""
     resolved = dict(DEFAULT_INPUT_CONFIG)
@@ -229,7 +235,7 @@ class RepoIngestService:
             chosen,
             int(self.config["max_chunks"]),
             str(self.config["policy"]),
-            **kwargs,
+            **{"skip_low_value": _skip_low_value(), **kwargs},
         )
         self.index_selection = selection
         return selection
@@ -621,6 +627,7 @@ class RepoIngestService:
             self.goal,
             int(self.config["max_chunks"]),
             str(self.config["policy"]),
+            skip_low_value=_skip_low_value(),
         )
 
     def _record(self) -> RepoIngestRecord:

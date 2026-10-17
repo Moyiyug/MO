@@ -220,12 +220,68 @@ def _require_time(
         )
 
 
+_LOW_VALUE_SEGMENTS = frozenset(
+    {
+        "test", "tests", "spec", "specs", "__tests__", "testing",
+        "example", "examples", "sample", "samples", "demo", "demos",
+        "doc", "docs", "documentation", "benchmark", "benchmarks", "bench",
+        "vendor", "vendors", "third_party", "third-party", "thirdparty",
+        "node_modules", "dist", "build", "generated", "fixtures", "assets",
+    }
+)
+_LOW_VALUE_EXTS = frozenset(
+    {
+        ".lock", ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet",
+        ".svg", ".ipynb", ".map", ".sql", ".xml", ".yaml", ".yml", ".txt",
+    }
+)
+_LOW_VALUE_MAX_CHARS = 200_000
+
+
+def is_low_value_path(path: str, text: str = "") -> bool:
+    """True for files that add vector cost but little mechanism signal.
+
+    Top-level README, license and dependency manifests are always kept.
+    """
+    lower_base = _base(path).lower()
+    if lower_base.endswith((".lock", "-lock.json", "-lock.yaml", "go.sum")):
+        return True
+    if _is_readme(path) or _is_license(path) or _is_dependency(path):
+        return False
+    parts = [part.lower() for part in _parts(path)]
+    if any(part in _LOW_VALUE_SEGMENTS for part in parts[:-1]):
+        return True
+    base = parts[-1] if parts else ""
+    if base.startswith(("test_", "conftest")) or base.endswith(
+        ("_test.py", "_test.go", ".test.ts", ".test.js", ".spec.ts", ".spec.js")
+    ):
+        return True
+    if _is_generated(path) or _is_minified(path, text):
+        return True
+    ext = _ext(path)
+    if ext in _LOW_VALUE_EXTS and "/" in _normal(path) and not _is_readme(path):
+        return True
+    if ext in {".lock", ".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".map"}:
+        return True
+    if len(text) > _LOW_VALUE_MAX_CHARS and not _has_source_ext(path):
+        return True
+    return False
+
+
+def _drop_low_value(content: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    kept = {k: v for k, v in content.items() if not is_low_value_path(k, v)}
+    if not kept:  # never index nothing
+        return content, {}
+    return kept, {k: "low_value" for k in content if k not in kept}
+
+
 def select_index_content(
     digest: RepoDigest,
     goal: str,
     max_chunks: int,
     policy: str,
     *,
+    skip_low_value: bool = False,
     approved_seconds: float | None = None,
     seconds_per_chunk: float | None = None,
     elapsed_seconds: float = 0.0,
@@ -234,6 +290,16 @@ def select_index_content(
     content = dict(digest.content)
     if policy == "full":
         selection = _full_selection(content, requires_full=False)
+        if skip_low_value:
+            kept, reasons = _drop_low_value(content)
+            paths = tuple(sorted(kept))
+            selection = IndexSelection(
+                paths,
+                tuple(sorted(reasons)),
+                reasons,
+                _chunk_sum(content, paths),
+                False,
+            )
         _require_time(
             selection.estimated_chunks,
             approved_seconds,

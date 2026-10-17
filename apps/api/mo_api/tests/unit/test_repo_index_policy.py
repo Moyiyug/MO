@@ -418,7 +418,12 @@ async def test_card_prepare_receives_every_digest_path(ingest_harness, monkeypat
     assert record.input_config["max_chunks"] == 5000
     assert harness.service.index_selection is not None
     assert harness.service.index_selection.requires_full is False
-    assert set(harness.service.index_selection.selected_paths) == set(harness.digest.content)
+    from mo_api.services.repo_index_policy import is_low_value_path
+
+    expected = {
+        p for p, t in harness.digest.content.items() if not is_low_value_path(p, t)
+    }
+    assert set(harness.service.index_selection.selected_paths) == expected
     assert harness.gateway.call_count == 0
 
 

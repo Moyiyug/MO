@@ -424,6 +424,7 @@ def _select_index(digest, goal: str, grant):
         goal or "",
         int(config["max_chunks"]),
         str(config["policy"]),
+        skip_low_value=bool(getattr(settings, "repo_index_skip_low_value", False)),
         approved_seconds=grant.second_limit(),
         seconds_per_chunk=float(grant.seconds_per_chunk),
         elapsed_seconds=float(grant.elapsed_seconds),

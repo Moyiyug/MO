@@ -114,6 +114,8 @@ class Settings(BaseSettings):
     repo_ingest_include_patterns: str = ""
     # 索引策略。默认 full；tiered 只作为显式试验，不截断必需材料。
     repo_index_policy: Literal["full", "tiered"] = "full"
+    # 默认不向量化 tests/docs/examples/benchmarks/vendor/生成物/大数据文件。
+    repo_index_skip_low_value: bool = True
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
     # 每仓 BudgetGrant 的基础批准秒数。full、tiered 和完整回退都读本仓额度。
