@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-04 计划待办模型与待办行（分支 feature/p6-frontend）
+
+- 做了什么：新增 `buildPlanTodos`，固定返回澄清、仓库、权重三项。新增 `PlanTodoRow`，可展开，状态写在 `data-state` 上。`index.css` 增加 `.mo-plan-todo` 样式。没有改 `PlanReviewView.tsx`，页面上还接不进去，留给 P6-05。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/plan/planTodos.test.ts src/features/plan/components/PlanTodoRow.test.tsx src/features/plan/PlanReadiness.test.tsx`；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/plan`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`。
+- 手动：待办行还没有挂到计划页，没有在浏览器里点开。组件测试覆盖了 `hidden`、`aria-expanded`、点击 `onToggle` 和 `data-state`。
+
 ## 2026-10-17 P6-03 安静纸面、中文小标题、最小 12px（分支 feature/p6-frontend）
 
 - 做了什么：章节目录不再用黑色块，当前项改为蓝字和左侧细线。任务顶栏去掉黑色横条，底边改为细线，左侧蓝条改成 0.25rem。任务工作区内的蓝图面板、目录链接和阶段链接取消切角。英文装饰标签改为中文，质量门禁那一行删掉。应用页 `text-[10px]` / `text-[11px]` 改为 `text-xs`。装饰用的 `StatusGuide` 和 `BlueprintPanel` 只改字号。文件超过 15 个，拆成两个提交：css，然后 tsx 与 `surfaces.test.ts`。测试用 `fileURLToPath` 读源文件，因为 vitest jsdom 下 `new URL` 不能交给 `readFileSync`。

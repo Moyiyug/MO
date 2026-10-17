@@ -2357,4 +2357,10 @@
   .mo-task-workspace .mo-task-stage-link {
     clip-path: none;
   }
+
+  .mo-plan-todo { border: var(--mo-card-border); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); }
+  .mo-plan-todo + .mo-plan-todo { margin-top: var(--mo-space-3); }
+  .mo-plan-todo[data-state='todo'] { border-color: var(--mo-amber-line); background: var(--mo-amber-bg); }
+  .mo-plan-todo > button { display: flex; width: 100%; align-items: center; gap: var(--mo-space-3); padding: var(--mo-space-4); text-align: left; }
+  .mo-plan-todo-body { padding: 0 var(--mo-space-4) var(--mo-space-4); }
 }
