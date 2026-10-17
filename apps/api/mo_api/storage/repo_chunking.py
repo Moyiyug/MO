@@ -14,10 +14,10 @@ from collections.abc import Iterator, Mapping
 from ..models.repo_ingest import RepoChunk, RepoIdentity, canonical_source_uri
 
 CHUNKER_VERSION = "chunker-v2"
-# MiniLM sees at most 256 tokens (~3.5 chars/token for code). Keep every chunk
+# MiniLM sees at most 256 tokens (~2.7 chars/token for code; 600 chars keeps ~99% of chunks inside it). Keep every chunk
 # inside that window so nothing is silently truncated by the embedder.
-CHUNK_SIZE = 1000
-CHUNK_OVERLAP = 120
+CHUNK_SIZE = 600
+CHUNK_OVERLAP = 80
 
 
 def chunk_text(
