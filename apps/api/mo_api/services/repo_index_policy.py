@@ -13,7 +13,7 @@ import re
 
 from ..models.repo import RepoDigest
 from ..models.repo_ingest import IndexSelection
-from ..storage.repo_chunking import chunk_text
+from ..storage.repo_chunking import chunk_file
 
 INDEX_POLICY_VERSION = "index-policy-v1"
 INDEX_POLICY_VERSION_TIERED = "index-policy-v2"
@@ -376,7 +376,7 @@ def _select_tiered(
     if _source_root_without_representative(content):
         return _expand(content, approved_seconds, seconds_per_chunk, elapsed_seconds)
 
-    lengths = {path: len(chunk_text(text)) for path, text in content.items()}
+    lengths = {path: len(chunk_file(path, text)) for path, text in content.items()}
     refs = _path_refs(content)
     selected = _quota_mandatory(content, goal)
     used = sum(lengths[path] for path in selected)
@@ -524,7 +524,7 @@ def _selection(
 
 
 def _chunk_sum(content: dict[str, str], paths) -> int:
-    return sum(len(chunk_text(content[path])) for path in paths)
+    return sum(len(chunk_file(path, content[path])) for path in paths)
 
 
 def _normal(path: str) -> str:
@@ -1036,7 +1036,7 @@ def _fill_remaining(
         return (penalty, -_goal_hits(tokens, path, text), uncovered, path)
 
     for path in sorted((path for path in content if path not in selected), key=sort_key):
-        need = len(chunk_text(content[path]))
+        need = len(chunk_file(path, content[path]))
         if need > remaining:
             continue
         selected.add(path)

@@ -212,7 +212,7 @@ def _manifest_hash_of(record) -> str:
     assert isinstance(manifest, dict)
     assert manifest.get("schema_version") == 1
     assert manifest.get("goal_hash") == hashlib.sha256(_GOAL.encode("utf-8")).hexdigest()
-    assert manifest.get("chunker_version") == "chunker-v1"
+    assert manifest.get("chunker_version") == "chunker-v2"
     assert manifest.get("policy_version") == "index-policy-v1"
     assert manifest.get("snapshot_ref")
     assert manifest.get("canonical_source_uri") == canonical_source_uri(_URL)
@@ -406,7 +406,7 @@ async def test_tiered_does_not_reuse_v1_manifest(engine, tmp_path, monkeypatch):
         "goal_hash": hashlib.sha256(_GOAL.encode("utf-8")).hexdigest(),
         "config_hash": claimed.config_hash,
         "policy_version": "index-policy-v1",
-        "chunker_version": "chunker-v1",
+        "chunker_version": "chunker-v2",
         "selected_paths": ["README.md"],
         "deferred_paths": ["docs/guide.md", "examples/quickstart.py"],
         "reasons": {

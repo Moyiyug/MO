@@ -53,7 +53,9 @@ def _case(case_id: str) -> dict:
 def _text_with_chunks(count: int) -> str:
     if count < 1:
         raise ValueError("chunk count must be positive")
-    length = 1500 + (count - 1) * 1300
+    from mo_api.storage.repo_chunking import CHUNK_OVERLAP, CHUNK_SIZE
+
+    length = CHUNK_SIZE + (count - 1) * (CHUNK_SIZE - CHUNK_OVERLAP)
     unit = b"a" * 39 + b"\n"
     raw = unit * ((length // len(unit)) + 1)
     return raw[:length].decode("ascii")
@@ -112,9 +114,9 @@ def _assert_partition(selection, digest: RepoDigest) -> None:
     assert list(selection.selected_paths) == sorted(selection.selected_paths)
     assert list(selection.deferred_paths) == sorted(selection.deferred_paths)
     assert set(selection.reasons) == deferred
-    from mo_api.storage.repo_chunking import chunk_text
+    from mo_api.storage.repo_chunking import chunk_file
 
-    expected = sum(len(chunk_text(digest.content[path])) for path in selection.selected_paths)
+    expected = sum(len(chunk_file(path, digest.content[path])) for path in selection.selected_paths)
     assert selection.estimated_chunks == expected
 
 
@@ -481,7 +483,7 @@ def _doc_file(path: str) -> bool:
 
 def test_tiered_large_fixture_keeps_examples_tests_and_caps_docs(large_synthetic) -> None:
     from mo_api.services.repo_index_policy import select_index_content, summarize_selection
-    from mo_api.storage.repo_chunking import chunk_text
+    from mo_api.storage.repo_chunking import chunk_file
 
     digest = _digest_from_synthetic(large_synthetic)
     selection = select_index_content(digest, _LARGE_GOAL, 5000, "tiered")
@@ -497,7 +499,7 @@ def test_tiered_large_fixture_keeps_examples_tests_and_caps_docs(large_synthetic
         base = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
         if not _doc_file(path) or _mandatory_shape(base):
             continue
-        doc_chunks += len(chunk_text(digest.content[path]))
+        doc_chunks += len(chunk_file(path, digest.content[path]))
     assert doc_chunks <= 0.4 * 5000
     assert selection.requires_full is False
 
