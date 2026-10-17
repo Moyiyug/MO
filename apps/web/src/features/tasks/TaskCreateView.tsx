@@ -43,7 +43,7 @@ export function TaskCreateView() {
     setPermissionsOverride((current) => update(current ?? basePermissions))
   }
   const [formError, setFormError] = useState<string | null>(null)
-  const isSubmitting = createTask.isPending || generatePlan.isPending
+  const isSubmitting = createTask.isPending
   const guide = PAGE_GUIDE_COPY.taskCreate
 
   const togglePermission = (key: keyof Omit<TaskPermissions, 'max_runtime_minutes'>) => {
@@ -73,13 +73,11 @@ export function TaskCreateView() {
         template: template.trim() || null,
         permissions,
       })
-      try {
-        await generatePlan.mutateAsync(created.task_id)
-        toast.success('任务已创建，计划等待审阅')
-      } catch {
-        // 任务已创建：跳到计划页继续（计划页会显示生成中或允许重试），不要停在创建页。
-        toast.message('任务已创建，计划仍在生成，可在计划页查看')
-      }
+      // 规划要调用模型，可能要二三十秒：不等它，先跳到计划页，那里会轮询到计划出现。
+      generatePlan
+        .mutateAsync(created.task_id)
+        .then(() => toast.success('计划已生成，等待审阅'))
+        .catch(() => toast.message('计划生成未成功，可在计划页重试'))
       navigate(routePaths.tasks.section(created.task_id, 'plan'))
     } catch (error) {
       const message = error instanceof Error ? error.message : '创建任务失败'

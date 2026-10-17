@@ -47,7 +47,11 @@ type PlanSection = 'clarifications' | 'repositories' | 'steps' | 'weights'
 export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const navigate = useNavigate()
   const taskQuery = useTask(taskId)
-  const planQuery = usePlan(taskId)
+  // 计划还在后台生成时接口返回 404：每 3 秒轮询，直到计划出现。
+  const planQuery = usePlan(taskId, {
+    retry: false,
+    refetchInterval: (query) => (query.state.data ? false : 3000),
+  })
   const candidatesQuery = useRepoCandidates(taskId)
   const selectCandidates = useSelectRepoCandidates()
   const submitClarifications = useSubmitClarifications()
@@ -74,6 +78,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
 
   const task = taskQuery.data
   const plan = planQuery.data
+  const planGenerating =
+    !plan && planQuery.isError && (planQuery.error as { status?: number } | null)?.status === 404
   const candidates = candidatesQuery.data?.candidates ?? plan?.repo_candidates ?? []
 
   useEffect(() => {
@@ -241,8 +247,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
 
   return (
     <QueryState
-      isLoading={taskQuery.isLoading || planQuery.isLoading}
-      isError={taskQuery.isError || planQuery.isError}
+      isLoading={taskQuery.isLoading || planQuery.isLoading || planGenerating}
+      isError={taskQuery.isError || (planQuery.isError && !planGenerating)}
       error={taskQuery.error ?? planQuery.error}
       onRetry={() => {
         void taskQuery.refetch()
