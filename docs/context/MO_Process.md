@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-05 计划页改成一张卡（分支 feature/p6-frontend）
+
+- 做了什么：计划页去掉 `SectionTabs`、`PlanReadiness` 四宫格和 `StatusGuide`。新增 `PlanCard`：标题、目标、待办行、默认折叠的步骤、底部一个大按钮。待办就地展开。右侧栏改成底部「背景、未知项与风险」。`derivePlanReadiness` 仍决定主按钮。计划页不再挂 `StatusGuide`，所以 `visual-ornament-contract.test.mjs` 不再要求 `PlanReviewView` 上的 `ornamentLabel={false}` 和 `ornament="research-flow"`；任务创建、任务列表和工作流引导的断言还在。阶段全套 lint 原先失败在 `MechanismChapter.tsx` 导出 `bindingLabel`（`e2ccdba`，不在本任务 §3）。获准后把它挪到 `mechanismModel.ts`，单独提交 `e8e7961`，判断没变。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/plan src/components/common/StatusGuide.test.tsx src/app/router.test.tsx`；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/plan`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`。阶段全套：`test:unit` 100 files / 631 passed；`test:contracts` 55 passed；`npm run lint` 通过；`npm run build` 通过（vite 约 4.61s）。
+- 手动：本机 API 未开，没有在浏览器里点计划页。组件测试覆盖了步骤默认折叠、主按钮禁用、链接主按钮、blocker 文案，以及「回答澄清问题」展开下拉框、生成中澄清框可用且有 `clarification-wait-note`、批准打开对话框、页面没有 `tablist`。
+
 ## 2026-10-17 P6-04 计划待办模型与待办行（分支 feature/p6-frontend）
 
 - 做了什么：新增 `buildPlanTodos`，固定返回澄清、仓库、权重三项。新增 `PlanTodoRow`，可展开，状态写在 `data-state` 上。`index.css` 增加 `.mo-plan-todo` 样式。没有改 `PlanReviewView.tsx`，页面上还接不进去，留给 P6-05。

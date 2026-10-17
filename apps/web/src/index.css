@@ -2363,4 +2363,7 @@
   .mo-plan-todo[data-state='todo'] { border-color: var(--mo-amber-line); background: var(--mo-amber-bg); }
   .mo-plan-todo > button { display: flex; width: 100%; align-items: center; gap: var(--mo-space-3); padding: var(--mo-space-4); text-align: left; }
   .mo-plan-todo-body { padding: 0 var(--mo-space-4) var(--mo-space-4); }
+  .mo-plan-card { max-width: 46rem; margin: 0 auto; }
+  .mo-plan-card h1 { font-size: var(--mo-text-xl); font-weight: 650; }
+  .mo-plan-primary { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--mo-space-3); margin-top: var(--mo-space-6); padding: var(--mo-space-4); border-top: var(--mo-card-border); background: var(--mo-paper-strong); }
 }

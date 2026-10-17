@@ -226,7 +226,6 @@ describe('Page-level ornament integration', () => {
     const views = [
       ['features', 'tasks', 'TaskCreateView.tsx'],
       ['features', 'tasks', 'TaskListView.tsx'],
-      ['features', 'plan', 'PlanReviewView.tsx'],
       ['features', 'workflow', 'components', 'WorkflowStatusGuide.tsx'],
     ]
 
@@ -243,9 +242,6 @@ describe('Page-level ornament integration', () => {
   it('canonical task guides retain restrained semantic ornaments', () => {
     const create = readSource('features', 'tasks', 'TaskCreateView.tsx')
     assert.match(create, /ornament="hand-left"/)
-
-    const plan = readSource('features', 'plan', 'PlanReviewView.tsx')
-    assert.match(plan, /ornament="research-flow"/)
 
     const workflow = readSource('features', 'workflow', 'components', 'WorkflowStatusGuide.tsx')
     assert.match(workflow, /ornament="research-flow"/)
