@@ -187,6 +187,9 @@ def _compute_in_thread(embedder: Any, texts: list[str]) -> list[list[float]]:
 
     def _run() -> None:
         try:
+            from ..adapters.embeddings.local_repo_embedding import lower_thread_priority
+
+            lower_thread_priority()
             box["value"] = embedder.embed_documents(texts)
         except BaseException as exc:
             box["error"] = exc

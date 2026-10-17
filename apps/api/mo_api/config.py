@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     repo_index_skip_low_value: bool = True
     # 嵌入缓存：global 跨任务共享（runtime/cache/embeddings.sqlite3），task 为每任务独立。
     embedding_cache_scope: Literal["global", "task"] = "global"
+    # 本地嵌入线程数。0 = 自动（核数的一半，至少 1）。
+    embedding_threads: int = Field(default=0, ge=0, le=64)
+    # 文档嵌入线程的 nice 值（0 = 不调整）。
+    embedding_nice: int = Field(default=10, ge=0, le=19)
     embedding_cache_max_mb: int = Field(default=512, ge=16)
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
