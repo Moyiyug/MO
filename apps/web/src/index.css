@@ -2391,4 +2391,15 @@
   .mo-report-evidence-row button { color: var(--mo-blue); font-weight: 600; }
   .mo-report-evidence-row button:hover { text-decoration: underline; }
   .mo-report-evidence-rail .mo-evidence-card + .mo-evidence-card { margin-top: var(--mo-space-3); }
+
+  .mo-data-table-wrap { overflow-x: auto; border: var(--mo-card-border); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); }
+  .mo-data-table { width: 100%; min-width: 36rem; border-collapse: separate; border-spacing: 0; font-size: var(--mo-text-sm); }
+  .mo-data-table th, .mo-data-table td { padding: 0.7rem 0.9rem; vertical-align: top; text-align: left; border-bottom: 1px solid var(--mo-line); }
+  .mo-data-table thead th { position: sticky; top: 0; background: color-mix(in oklch, var(--mo-blue-faint) 55%, white); font-weight: 650; white-space: normal; }
+  .mo-data-table tbody th { position: sticky; left: 0; z-index: 1; min-width: 7rem; background: var(--mo-paper-strong); font-weight: 600; }
+  .mo-data-table td[data-highlight] { background: color-mix(in oklch, var(--mo-blue-faint) 70%, white); }
+  .mo-data-table-cell { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--mo-space-2); }
+  .mo-data-table-empty { color: oklch(0.5 0.1 70); font-size: var(--mo-text-xs); }
+  .mo-data-table details { margin-top: var(--mo-space-2); font-size: var(--mo-text-xs); color: var(--mo-ink-muted); }
+  .mo-verdict { margin: var(--mo-space-4) 0 0; padding: var(--mo-space-3) var(--mo-space-4); border-left: 3px solid var(--mo-blue); background: var(--mo-blue-faint); font-size: var(--mo-text-base); }
 }

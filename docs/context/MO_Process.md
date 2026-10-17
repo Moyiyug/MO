@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-12 统一表格与对比页结论（分支 feature/p6-frontend）
+
+- 做了什么：新增 `DataTable` 和 `comparisonModel`。分数按区间写成「表现好 / 表现一般 / 偏弱」，最高分格子用淡蓝底；全部分数一样时不标领先。对比页排名前加结论条。场景与取舍改由 `SafeMarkdown` 渲染，去掉括号里的 URL，保留 `**` 让它变成粗体。维度表换成 `DataTable`，评分原文收在「评分理由」或「评分理由（英文原文）」里。`.mo-dim-table*` 还留着，留给 P6-19。没有改后端，也没有把推导句写成 AI 结论。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/components/common/DataTable.test.tsx src/features/comparison`（3 files，8 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/components/common/DataTable.tsx src/features/comparison`。`index.css` 有改动，ornament 契约 43 pass、0 fail。阶段全套：`test:unit` 112 files / 668 passed；`test:contracts` 55 pass、0 fail；`npm run lint` 无输出；`npm run build` 通过（vite 约 4.61s）。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开对比页，没有在 1400 / 800 宽度下看固定列和数字对齐。测试覆盖了结论条「当前权重下 Repository A 得分最高（0.80）」、质量行第一格和质量较低的一格的 `data-highlight`、成熟度行反过来、`**Repository A**` 变成 `strong`、原文「Strong evidence」仍在 DOM 里。
+
 ## 2026-10-17 P6-11 角标打开依据面板（分支 feature/p6-frontend）
 
 - 做了什么：正文 `[n]` 不再跳锚点。传入 `onCitationClick` 时阻止默认跳转，并在右侧依据栏打开本章证据。有详情时用 `EvidenceCard`，没有详情时仍用 `ReportEvidenceLink`（文案仍是「查看本节证据 N」）。章末两处 `<details>` 换成一行「本节 N 条依据 ›」。窄于 1360px 时，同一份面板再放进 `SupportingDrawer`；`useMediaQuery` 在没有 `matchMedia` 时为 false。选中状态按当前报告版本保存，换版本后面板为空。章节评审页和 `StepCard` 没改。
