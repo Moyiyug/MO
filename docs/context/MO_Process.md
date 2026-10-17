@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-01 中文排版字体栈（分支 feature/p6-frontend）
+
+- 做了什么：`index.html` 的 `lang` 改为 `zh-CN`。`src/index.css` 增加 `--mo-font-sans`、`--mo-font-mono`、`--mo-leading-ui`（1.5）、`--mo-leading-reading`（1.8）；`body` 使用该无衬线栈、界面行高和零字距；报告正文 `.mo-report-article-markdown` 的行高改为 `--mo-leading-reading`；新增 `.mo-num`、`.mo-reading`；`.mo-score` 增加 `tabular-nums`。负字距扫描里属于应用内页面的没有命中，`.mo-agent-title-lockup` 未改。新建 `src/lib/typography.test.ts`。该测试用 Vite `?raw` 读取 `index.css` 和 `index.html`：任务稿里的 `readFileSync(new URL(...))` 在 vitest 的 jsdom 里会因全局 `URL` 抛出 “scheme file”，而 `node:` 导入又不在 `tsconfig.app.json` 的 `types` 里，不能为了类型去加依赖或改 tsconfig。
+- 命令（均在 `apps/web`，退出码 0）：`npx vitest run src/lib/typography.test.ts`（4 passed）；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass, 0 fail）；`npx vitest run src/features/report/components/ReportArticle.test.tsx`。另跑 `npx tsc -p tsconfig.app.json --noEmit` 与 `npx eslint src/lib/typography.test.ts`，退出码 0。
+- 手动：`npm run dev` 在 `http://127.0.0.1:5173`。`/welcome` 的 `document.documentElement.lang` 为 `zh-CN`，`body` 的 computed `font-family` 以 `system-ui` 开头，行高 24px（16px × 1.5）。欢迎章描述行高仍是 29.6px（16px × 1.85，这条规则未改）。`/agent/new` 的标题字距约为 -0.065em，`strong` 仍是 `ui-serif, Georgia` 斜体。没有带真实任务的报告页和计划页，数字列是否对齐没有在页面上核对。
+
 ## 2026-10-15 报告生成 EvidenceItem.evidence_id 崩溃（master，未提交）
 
 - 现象：slot + reader v2 在方法对比表填完后，用 `evidence_id` 读取 `EvidenceItem`（实际主键是 `id`），`AttributeError` 把报告操作收成 `needs_review`，但没有 `REPORT_RECOVERY`。工作流仍显示「批准步骤」，接口返回 409。
