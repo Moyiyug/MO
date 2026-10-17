@@ -615,6 +615,7 @@
     background: var(--mo-blue-faint);
   }
 
+  .mo-report-section-index a[aria-current='location'],
   .mo-report-section-index a[aria-current='page'] {
     color: var(--mo-blue);
     background: transparent;
@@ -639,13 +640,11 @@
     color: var(--mo-blueprint-blue);
   }
 
-  .mo-report-reader-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 15rem) minmax(0, 46rem);
-    justify-content: center;
-    gap: clamp(1.5rem, 4vw, 4rem);
-    min-width: 0;
-  }
+  .mo-report-reader-layout { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 40rem); justify-content: center; gap: var(--mo-space-6) clamp(1.5rem, 3vw, 3rem); min-width: 0; }
+  .mo-report-reader-layout[data-nav='collapsed'] { grid-template-columns: 3rem minmax(0, 40rem); }
+  .mo-report-evidence-rail { display: none; }
+  .mo-report-evidence-empty { color: var(--mo-ink-muted); font-size: var(--mo-text-sm); }
+  .mo-report-reader-nav[data-collapsed='true'] .mo-report-section-index a span:last-child { display: none; }
 
   .mo-report-reader-nav {
     min-width: 0;
@@ -695,7 +694,7 @@
 
   .mo-report-article {
     min-width: 0;
-    max-width: 46rem;
+    max-width: 40rem;
     margin-top: 1.5rem;
   }
 
@@ -829,6 +828,12 @@
 
   @media (min-width: 1024px) {
     .mo-report-reader-nav { position: sticky; top: 6rem; align-self: start; }
+  }
+
+  @media (min-width: 1360px) {
+    .mo-report-reader-layout { grid-template-columns: minmax(0, 12rem) minmax(0, 40rem) minmax(0, 18rem); }
+    .mo-report-reader-layout[data-nav='collapsed'] { grid-template-columns: 3rem minmax(0, 40rem) minmax(0, 18rem); }
+    .mo-report-evidence-rail { display: block; position: sticky; top: 6rem; align-self: start; max-height: calc(100vh - 7rem); overflow-y: auto; }
   }
 
   @media (min-width: 1024px) {
@@ -2178,6 +2183,7 @@
   .mo-report-reader-nav .mo-report-section-index a { font-size: 0.85rem; line-height: 1.45; }
   .mo-report-reader-nav .mo-report-section-index a:hover,
   .mo-report-reader-nav .mo-report-section-index a:focus-visible { color: var(--mo-blueprint-blue); background: color-mix(in oklch, var(--mo-blue-faint) 60%, white); }
+  .mo-report-reader-nav .mo-report-section-index a[aria-current='location'],
   .mo-report-reader-nav .mo-report-section-index a[aria-current='page'] { color: var(--mo-blueprint-blue); background: transparent; clip-path: none; font-weight: 650; box-shadow: inset 2px 0 0 var(--mo-blueprint-blue); }
   .mo-report-reader-nav .mo-report-section-number { color: color-mix(in oklch, var(--mo-ink-muted) 70%, white); }
 

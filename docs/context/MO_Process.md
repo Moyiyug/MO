@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-09 报告页三栏与目录高亮（分支 feature/p6-frontend）
+
+- 做了什么：报告总览改成目录、正文、依据三栏。正文限宽 40rem。1360px 以上显示右栏占位「点击正文里的 [n]，在这里查看依据」；更窄时右栏隐藏，1023px 以下仍是单栏加「章节目录」。目录可以收起，只留编号。`useActiveSection` 用 IntersectionObserver 标出当前章节，链接用 `aria-current="location"`。没有改引用机制。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/report/useActiveSection.test.ts src/features/report/ReportOverviewView.test.tsx src/features/report/components/ReportArticle.test.tsx`（3 files，19 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/report`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass，0 fail）。
+- 手动：没有带报告数据的页面，没有在 1500 / 1200 / 800 宽度下目视三栏。测试覆盖了收起后再展开（`data-nav`）、依据栏存在，以及观察器回调把当前 id 换成进入视口的章节。没有 IntersectionObserver 时仍返回第一个 id。
+
 ## 2026-10-17 P6-08 进度页以时间线为主（分支 feature/p6-frontend）
 
 - 做了什么：进度页主区域改为 `StepTimeline`，去掉右侧「步骤列表」。审批卡 `InlineApprovalCard` 出现在等待确认的步骤里，文案来自 `approvalCopyFor`（已知代码是索引扩容的人话，未知代码才用原始原因）。进入 `waiting_user` 不再自动打开抽屉，改为滚到 `timeline-{nodeId}`。流程图抽到 `WorkflowFlowchart`，默认关闭，点「查看依赖关系」才 `React.lazy` 加载。抽屉仍由「详情」打开，里面的批准逻辑还在。§4 还要求两处表外改动：时间线 `<li>` 的 id，以及 `index.css` 的 `.mo-flowchart`。

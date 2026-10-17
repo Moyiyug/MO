@@ -4,7 +4,7 @@ import { routePaths } from '@/app/routePaths'
 import { cn } from '@/lib/utils'
 import { CANONICAL_REPORT_SECTION_KEYS, type CanonicalReportSectionKey, type ReportSectionV3 } from '@/types'
 
-export function ReportSectionNav({ taskId, sections, version, selectedKey, article, hasMechanism = false, hasPapers = false }: {
+export function ReportSectionNav({ taskId, sections, version, selectedKey, article, hasMechanism = false, hasPapers = false, activeKey, collapsed = false }: {
   taskId: string
   sections: ReportSectionV3[]
   version: number
@@ -14,6 +14,8 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
   hasMechanism?: boolean
   /** Only list the paper chapter when the report actually has one. */
   hasPapers?: boolean
+  activeKey?: string
+  collapsed?: boolean
 }) {
   const orderedSections = [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
   const items: Array<{ key: string; title: string; number: string; href: string; current: boolean; hash: boolean }> = orderedSections.map((section, index) => ({
@@ -21,7 +23,7 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
     title: section.title,
     number: String(index + 1).padStart(2, '0'),
     href: article ? `#report-section-${section.key}` : `${routePaths.tasks.reportSection(taskId, section.key)}?${new URLSearchParams({ version: String(version) })}`,
-    current: selectedKey === section.key,
+    current: article ? section.key === activeKey : selectedKey === section.key,
     hash: false,
   }))
   const insertAt = Math.min(3, items.length)
@@ -30,7 +32,7 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
     title: '论文怎么说',
     number: '专题',
     href: '#report-section-papers',
-    current: false,
+    current: article ? 'papers' === activeKey : false,
     hash: true,
   })
   if (hasMechanism) items.splice(Math.min(insertAt + (hasPapers ? 1 : 0), items.length), 0, {
@@ -38,9 +40,37 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
     title: '它内部怎么运作',
     number: '专题',
     href: '#report-section-mechanism',
-    current: false,
+    current: article ? 'mechanism' === activeKey : false,
     hash: true,
   })
   const anchorLink = (item: { hash: boolean }) => Boolean(article) || item.hash
-  return <nav aria-label="报告章节" className={cn('mo-report-section-index border-y border-[var(--mo-line)]', article && 'mo-report-section-index--article')}><details className="mo-report-section-mobile"><summary>章节目录</summary><ol>{items.map((item) => <li key={item.key}>{anchorLink(item) ? <a href={item.href}>{item.number} · {item.title}</a> : <Link to={item.href}>{item.number} · {item.title}</Link>}</li>)}</ol></details><ol className="mo-report-section-desktop">{items.map((item) => <li key={item.key} className="border-b border-[var(--mo-line)] last:border-b-0">{anchorLink(item) ? <a href={item.href} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 px-3 py-3 text-sm transition-colors"><span className="mo-report-section-number font-mono text-xs">{item.number}</span><span>{item.title}</span></a> : <Link to={item.href} aria-current={item.current ? 'page' : undefined} className={cn('grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 px-3 py-3 text-sm transition-colors', item.current && 'font-semibold')}><span className="mo-report-section-number font-mono text-xs">{item.number}</span><span>{item.title}</span></Link>}</li>)}</ol></nav>
+  const label = (item: { number: string; title: string }) => (
+    <>
+      <span className="mo-report-section-number font-mono text-xs">{item.number}</span>
+      <span hidden={collapsed ? true : undefined}>{item.title}</span>
+    </>
+  )
+  return (
+    <nav aria-label="报告章节" className={cn('mo-report-section-index border-y border-[var(--mo-line)]', article && 'mo-report-section-index--article')}>
+      <details className="mo-report-section-mobile">
+        <summary>章节目录</summary>
+        <ol>{items.map((item) => <li key={item.key}>{anchorLink(item) ? <a href={item.href}>{item.number} · {item.title}</a> : <Link to={item.href}>{item.number} · {item.title}</Link>}</li>)}</ol>
+      </details>
+      <ol className="mo-report-section-desktop">
+        {items.map((item) => (
+          <li key={item.key} className="border-b border-[var(--mo-line)] last:border-b-0">
+            {anchorLink(item) ? (
+              <a href={item.href} title={item.title} aria-current={item.current ? 'location' : undefined} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 px-3 py-3 text-sm transition-colors">
+                {label(item)}
+              </a>
+            ) : (
+              <Link to={item.href} title={item.title} aria-current={item.current ? 'page' : undefined} className={cn('grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 px-3 py-3 text-sm transition-colors', item.current && 'font-semibold')}>
+                {label(item)}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  )
 }

@@ -250,4 +250,18 @@ describe('ReportOverviewView', () => {
     render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     expect(screen.getByText('报告尚未生成')).toBeInTheDocument()
   })
+
+  it('collapses the section nav and keeps an evidence rail placeholder', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    const layout = container.querySelector('.mo-report-reader-layout')
+    expect(screen.getByRole('complementary', { name: '依据' })).toBeInTheDocument()
+    expect(layout).toHaveAttribute('data-nav', 'open')
+
+    await user.click(screen.getByRole('button', { name: '收起目录' }))
+    expect(layout).toHaveAttribute('data-nav', 'collapsed')
+
+    await user.click(screen.getByRole('button', { name: '展开目录' }))
+    expect(layout).toHaveAttribute('data-nav', 'open')
+  })
 })
