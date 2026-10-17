@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from mo_api.services.mechanism.run import CallBudget
@@ -75,6 +75,7 @@ _STOPWORDS = frozenset(
     }
 )
 
+_REPO_SUFFIXES = ("lib", "py", "js", "-python", "-pytorch", "-torch", "-rs", "-go")
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _ENGLISH = re.compile(r"[A-Za-z]{4,}")
 
@@ -96,6 +97,9 @@ class QueryContext:
     goal: str
     step_terms: list[str]
     other_repo_name: str | None
+    org: str = ""
+    topics: list[str] = field(default_factory=list)
+    repo_created_year: int | None = None
 
 
 def split_identifier(name: str) -> list[str]:
@@ -130,16 +134,64 @@ def strip_readme_title(title: str | None) -> str:
     return text
 
 
+_EMOJI = re.compile(
+    "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U00002B00-\U00002BFF\U0000FE0F\U0000200D\U00002190-\U000021FF]"
+)
+_BADGE = re.compile(r"\[?!\[[^\]]*\]\([^)]*\)\]?(\([^)]*\))?")
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_HTML_TAG = re.compile(r"<[^>]+>")
+_URL = re.compile(r"https?://\S+")
+_FLUFF_PREFIX = re.compile(
+    r"^(?:explore|discover|introducing|welcome to|meet|check out|try|get started with)(?:\s+the)?\s+", re.IGNORECASE
+)
+
+
+def clean_title(title: str | None) -> str:
+    """Strip emoji, badges, links, tags and marketing lead-ins from a README heading."""
+    text = strip_readme_title(title)
+    text = _BADGE.sub(" ", text)
+    text = _MD_LINK.sub(r"\1", text)
+    text = _HTML_TAG.sub(" ", text)
+    text = _URL.sub(" ", text)
+    text = _EMOJI.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip(" :-|·•*_")
+    changed = True
+    while changed:
+        changed = False
+        stripped = _FLUFF_PREFIX.sub("", text)
+        if stripped != text:
+            text, changed = stripped.strip(), True
+    return text
+
+
+def _short_title_for_repo(ctx: QueryContext) -> str:
+    """A cleaned README title counts only when it is short and names the repo (e.g. 'HNSW' for hnswlib)."""
+    title = clean_title(ctx.readme_title)
+    words = title.split()
+    repo = (ctx.repo_name or "").casefold()
+    if not words or len(words) > 2 or not repo:
+        return ""
+    for word in words:
+        low = word.casefold()
+        if len(low) >= 3 and (low in repo or repo in low or repo.startswith(low[:4])):
+            return " ".join(words)
+    return ""
+
+
 def method_name(ctx: QueryContext) -> str:
-    """Up to five words from the README title, otherwise the repo name."""
-    words = strip_readme_title(ctx.readme_title).split()
-    if words:
-        return " ".join(words[:5])
+    """Repo name, or a short cleaned README title that clearly names the repo."""
+    short = _short_title_for_repo(ctx)
+    if short:
+        return short
     return (ctx.repo_name or "").strip()
 
 
 def anchor_terms(ctx: QueryContext) -> list[str]:
-    """Lowercased unique anchors for the coarse relevance check."""
+    """Lowercased unique anchors for the coarse relevance check.
+
+    Only the repo name, its word parts, a short README title that names the repo, and structured
+    metadata (org, topics). Never README prose, step identifiers or goal words.
+    """
     found: list[str] = []
     seen: set[str] = set()
 
@@ -156,33 +208,50 @@ def anchor_terms(ctx: QueryContext) -> list[str]:
         for part in split_identifier(repo):
             if len(part) >= 4:
                 add(part)
-    for token in re.findall(r"[A-Za-z][A-Za-z0-9.+#-]{1,}", strip_readme_title(ctx.readme_title)):
-        if len(token) >= 4:
+        lowered = repo.casefold()
+        for suffix in _REPO_SUFFIXES:  # hnswlib -> hnsw: the algorithm name hides inside the repo name
+            if lowered.endswith(suffix) and len(lowered) - len(suffix) >= 4:
+                add(lowered[: -len(suffix)])
+    short = _short_title_for_repo(ctx)
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9.+#-]{1,}", short):
+        if len(token) >= 3:
             add(token)
-        for part in split_identifier(token):
-            if len(part) >= 4:
-                add(part)
-    # step_terms are code identifiers (train, build, class); they steer search queries but are
-    # far too generic to prove a paper is about this repo, so they are not anchors.
-    for token in _ENGLISH.findall(ctx.goal or ""):
-        add(token)
+    org = (ctx.org or "").strip()
+    if len(org) >= 4:
+        add(org)
+    for topic in ctx.topics or []:
+        if len(topic.strip()) >= 4:
+            add(topic)
     return found
 
 
+def domain_terms(ctx: QueryContext) -> list[str]:
+    """English words of the task goal (the user's own topic), used only to place a survey or
+    benchmark in the repo's field. They never count as proof that a paper is about the repo."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for token in _ENGLISH.findall(ctx.goal or ""):
+        word = token.casefold()
+        if word not in seen and word not in _STOPWORDS:
+            seen.add(word)
+            out.append(word)
+    return out
+
+
 def build_queries(ctx: QueryContext, max_queries: int = 6) -> list[str]:
-    """Deterministic queries, in the documented order, capped."""
+    """Deterministic queries from clean repo/org terms, capped."""
     method = method_name(ctx)
     queries: list[str] = []
     if method:
         queries.append(f'"{method}"')
+        org = (ctx.org or "").strip()
+        if org and org.casefold() not in method.casefold():
+            queries.append(f'"{org} {method}"')
         queries.append(f"{method} survey")
         queries.append(f"{method} benchmark")
     other = (ctx.other_repo_name or "").strip()
     if method and other:
         queries.append(f"{method} {other} comparison")
-    steps = [term.strip() for term in ctx.step_terms if term and term.strip()][:3]
-    if steps:
-        queries.append(" ".join(steps))
     unique: list[str] = []
     seen: set[str] = set()
     for query in queries:
@@ -229,7 +298,7 @@ async def fill_queries(gateway, ctx: QueryContext, budget: CallBudget, *, settin
         return []
     payload = {
         "repo": ctx.repo_name,
-        "readme_title": strip_readme_title(ctx.readme_title),
+        "readme_title": clean_title(ctx.readme_title),
         "goal": ctx.goal,
         "step_terms": list(ctx.step_terms[:8]),
         "other_repo": ctx.other_repo_name,

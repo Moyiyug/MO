@@ -23,6 +23,7 @@ from mo_api.models.paper import (
     SCHEMA_VERSION,
     PaperCandidate,
     PaperRecord,
+    NO_GOOD_PAPERS,
     PaperScoutResult,
 )
 from mo_api.services.mechanism.run import CallBudget
@@ -32,9 +33,9 @@ from mo_api.services.papers.collect import collect_candidates
 from mo_api.services.papers.evidence import record_paper_evidence
 from mo_api.services.papers.fulltext import load_paper_text, select_excerpts
 from mo_api.services.papers.quality import score_candidates
-from mo_api.services.papers.queries import QueryContext, anchor_terms, method_name
+from mo_api.services.papers.queries import QueryContext, anchor_terms, domain_terms, method_name
 from mo_api.services.papers.repo_citations import extract_repo_citations
-from mo_api.services.papers.select import select_papers
+from mo_api.services.papers.select import enough_papers, select_papers
 from mo_api.services.papers.validate import build_card
 from mo_api.storage.paper_repository import PaperRepository
 from mo_api.storage.tables import PaperScoutResultTable
@@ -113,6 +114,7 @@ async def run_paper_scout(
                 goal=goal,
                 step_terms=list(step_terms),
                 other_repo_name=_other_name(urls, index),
+                org=_repo_org(url),
             )
             citations = extract_repo_citations(source)
             found, diagnostics = await collect_candidates(
@@ -137,6 +139,9 @@ async def run_paper_scout(
                 repo_text=readme,
                 this_year=year,
                 min_score=float(settings.paper_scout_min_score),
+                embed_keep_ratio=float(getattr(settings, "paper_scout_embed_keep_ratio", 0.6)),
+                repo_year=ctx.repo_created_year,
+                domain_terms=domain_terms(ctx),
             )
             for candidate in scored:
                 records.setdefault(candidate.record.ids.key, candidate.record)
@@ -145,7 +150,7 @@ async def run_paper_scout(
         picks, preview = select_papers(
             scored_by_repo,
             per_repo=int(settings.paper_scout_max_papers_per_repo),
-            total=int(settings.paper_scout_max_papers_total),
+            total=min(int(settings.paper_scout_max_papers_total), int(settings.paper_scout_read_top_n)),
             this_year=year,
         )
         cards, cached_cards = await _cards(
@@ -157,6 +162,11 @@ async def run_paper_scout(
             budget,
             settings,
         )
+        logger.info("paper cards: %s", [(c.paper_key, c.status, c.fulltext_kind) for c in cards])
+        logger.info(
+            "papers rejected: %s",
+            [(str(row.get("title"))[:40], row.get("reason_code")) for row in preview],
+        )
         ok_sources = sum(1 for status in source_status.values() if status == "ok")
         logger.info(
             "papers: sources ok=%s/%s, candidates=%s, picked=%s, cards=%s (cached %s)",
@@ -167,6 +177,20 @@ async def run_paper_scout(
             len(cards),
             cached_cards,
         )
+        if not enough_papers(cards, min_good=int(getattr(settings, "paper_scout_min_good_papers", 2))) and not _has_own_paper(
+            picks, cards
+        ):
+            result = _result(
+                status="skipped",
+                skip_reason=NO_GOOD_PAPERS,
+                source_status=source_status,
+                picks=picks,
+                cards=[],
+                preview=preview,
+                calls=budget.used,
+            )
+            _save(task_id, plan_version, fingerprint, result)
+            return result
         status, skip_reason = _outcome(cards, source_status)
         result = _result(
             status=status,
@@ -296,12 +320,15 @@ def _resolve_embed(embed):
     if embed is not _AUTO_EMBED:
         return embed
     try:
-        from mo_api.adapters.embeddings.local_repo_embedding import LocalRepoEmbedder
+        from mo_api.adapters.embeddings.paper_embedder import load_paper_embedder
+        from mo_api.config import get_settings
 
-        return LocalRepoEmbedder().embed_documents
+        embedder = load_paper_embedder(str(get_settings().runtime_dir))
+        if embedder is not None:
+            return embedder.embed_documents
     except Exception:
         logger.info("paper scout embedder unavailable")
-        return None
+    return None
 
 
 def _mechanism_links(task_id: str, plan_version: int | None, picks, cards):
@@ -363,6 +390,17 @@ def _repo_name(url: str) -> str:
     if tail.endswith(".git"):
         tail = tail[:-4]
     return tail or url
+
+
+def _has_own_paper(picks, cards) -> bool:
+    """A verified card for a repo-cited original paper is a good reference on its own."""
+    own = {pick.paper_key for pick in picks if pick.role == "original" and pick.origin == "repo_citation"}
+    return any(card.paper_key in own and card.status != "template" for card in cards)
+
+
+def _repo_org(url: str) -> str:
+    parts = [p for p in (url or "").rstrip("/").split("/") if p]
+    return parts[-2] if len(parts) >= 2 and "github.com" in (url or "") else ""
 
 
 def _other_name(urls: list[str], index: int) -> str | None:

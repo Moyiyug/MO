@@ -58,6 +58,7 @@ REJECT_REASON_ZH = {
     "stale_preprint": "多年未正式发表且几乎无人引用",
     "non_paper": "不是研究论文",
     "too_short": "篇幅过短（摘要/海报）",
+    "predates_repo": "发表时间早于仓库创建",
     "duplicate": "与已选论文重复",
     "weak_relevance": "相关性不够强",
     "low_score": "综合得分不够",
@@ -68,7 +69,14 @@ _STALE_YEARS = 3
 _STALE_CITATIONS = 5
 
 
-def hard_reject(candidate: PaperCandidate, anchors: list[str], *, this_year: int) -> str | None:
+def hard_reject(
+    candidate: PaperCandidate,
+    anchors: list[str],
+    *,
+    this_year: int,
+    repo_year: int | None = None,
+    domain_terms: list[str] | None = None,
+) -> str | None:
     """Return a reason code, or None. Protected candidates are only checked for H1 and H2."""
     record = candidate.record
     if record.is_retracted:
@@ -78,11 +86,13 @@ def hard_reject(candidate: PaperCandidate, anchors: list[str], *, this_year: int
     if candidate.protected:
         return None
     blob = f"{record.title}\n{record.abstract}"
-    if not _anchor_hits(blob, anchors):
-        return "off_topic"
     venue = record.venue or ""
     if any(re.search(pattern, venue, re.IGNORECASE) for pattern in PREDATORY_VENUE_PATTERNS):
         return "low_quality_venue"
+    if not _anchor_hits(blob, anchors) and not _field_survey_or_benchmark(candidate, domain_terms):
+        return "off_topic"
+    if repo_year is not None and record.year is not None and record.year < repo_year - 1:
+        return "predates_repo"
     if not venue.strip() and not record.ids.arxiv_id:
         return "low_quality_venue"
     age = this_year - record.year if record.year is not None else 0
@@ -101,6 +111,18 @@ def hard_reject(candidate: PaperCandidate, anchors: list[str], *, this_year: int
     if isinstance(pages, (int, float)) and not isinstance(pages, bool) and pages < _SHORT_PAGES:
         return "too_short"
     return None
+
+
+def _field_survey_or_benchmark(candidate: PaperCandidate, domain_terms: list[str] | None) -> bool:
+    """A survey/benchmark of the repo's field may skip the name anchor if it shares >=2 domain terms.
+
+    Domain terms come from the task goal, never from README prose; the embedding cut still applies.
+    """
+    title = candidate.record.title or ""
+    if not any(re.search(p, title, re.IGNORECASE) for p in (*SURVEY_PATTERNS, *BENCH_PATTERNS)):
+        return False
+    blob = f"{title}\n{candidate.record.abstract}"
+    return len(_anchor_hits(blob, list(domain_terms or []))) >= 2
 
 
 def relevance(
@@ -129,8 +151,10 @@ def relevance(
         info["s1"] = 1.0
         return 1.0, info
     if repo_text_vec is not None and cand_vec is not None:
-        semantic = _clip((_cosine(repo_text_vec, cand_vec) - 0.2) / 0.4, 0.0, 1.0)
+        cos = _cosine(repo_text_vec, cand_vec)
+        semantic = _clip((cos - 0.2) / 0.4, 0.0, 1.0)
         info["emb"] = semantic
+        info["cos"] = cos
         score = 0.6 * lexical + 0.4 * semantic
     else:
         score = lexical
@@ -163,21 +187,38 @@ def explanatory(candidate: PaperCandidate, role: str) -> float:
     return min(1.0, matched / 3)
 
 
-def classify_role(candidate: PaperCandidate, method_names: list[str]) -> str:
-    """original, then survey, then benchmark, otherwise related."""
+APPLICATION_CUES = (
+    r"\bappl(?:y|ied|ication|ications)\b",
+    r"\bcase study\b",
+    r"\bdetect(?:ion|ing)?\b",
+    r"\bdiagnos",
+    r"\bmonitor",
+    r"\brecogni[sz]",
+    r"\bbased on\b",
+    r"\busing\b",
+    r"\bsystem for\b",
+)
+
+
+def classify_role(candidate: PaperCandidate, method_names: list[str], anchors: list[str] | None = None) -> str:
+    """original, survey, benchmark, application, otherwise related.
+
+    'original' needs the repo's own primary citation; the model name in a title is not enough.
+    """
     title = candidate.record.title or ""
-    title_norm = normalize_title(title)
     if candidate.protected and candidate.signals.get("primary"):
         return "original"
-    for name in method_names:
-        token = normalize_title(name)
-        if token and token in title_norm:
-            return "original"
-    type_blob = " ".join(candidate.record.publication_types).casefold()
+    types = {item.casefold() for item in candidate.record.publication_types}
+    type_blob = " ".join(types)
     if any(re.search(pattern, title, re.IGNORECASE) for pattern in SURVEY_PATTERNS) or "review" in type_blob:
         return "survey"
     if _is_benchmark(candidate, method_names):
         return "benchmark"
+    blob = f"{title}\n{candidate.record.abstract}"
+    if anchors and _anchor_hits(blob, anchors) and any(
+        re.search(pattern, blob, re.IGNORECASE) for pattern in APPLICATION_CUES
+    ):
+        return "application"
     return "related"
 
 
@@ -190,24 +231,38 @@ def score_candidates(
     repo_text: str = "",
     this_year: int,
     min_score: float,
+    embed_keep_ratio: float = 0.6,
+    repo_year: int | None = None,
+    domain_terms: list[str] | None = None,
 ) -> list[PaperCandidate]:
     """Drop duplicate preprints into the formal record, then reject or score each candidate."""
     unique, duplicates = _dedupe(candidates)
     repo_vec, vectors = _embed_all(embed, repo_text, unique)
+    eligible = {
+        index
+        for index, item in enumerate(unique)
+        if hard_reject(item, anchors, this_year=this_year, repo_year=repo_year, domain_terms=domain_terms) is None
+    }
+    emb_drop, emb_rank = _relative_embedding_cut(unique, repo_vec, vectors, embed_keep_ratio, eligible)
     scored: list[PaperCandidate] = []
     for index, candidate in enumerate(unique):
         cand_vec = vectors[index] if vectors is not None else None
-        scored.append(
-            _score_one(
-                candidate,
-                anchors,
-                method_names,
-                repo_vec=repo_vec,
-                cand_vec=cand_vec,
-                this_year=this_year,
-                min_score=min_score,
-            )
+        item = _score_one(
+            candidate,
+            anchors,
+            method_names,
+            repo_vec=repo_vec,
+            cand_vec=cand_vec,
+            this_year=this_year,
+            min_score=min_score,
+            repo_year=repo_year,
+            domain_terms=domain_terms,
+            emb_drop=index in emb_drop,
+            emb_active=vectors is not None,
         )
+        if index in emb_rank:
+            item.signals["emb_rank"] = emb_rank[index]
+        scored.append(item)
     for duplicate in duplicates:
         s1, info = relevance(duplicate, anchors, None, None)
         signals = {**duplicate.signals, **info, "s1": s1}
@@ -224,26 +279,58 @@ def _score_one(
     cand_vec,
     this_year: int,
     min_score: float,
+    repo_year: int | None = None,
+    domain_terms: list[str] | None = None,
+    emb_drop: bool = False,
+    emb_active: bool = False,
 ) -> PaperCandidate:
-    code = hard_reject(candidate, anchors, this_year=this_year)
+    code = hard_reject(candidate, anchors, this_year=this_year, repo_year=repo_year, domain_terms=domain_terms)
     s1, info = relevance(candidate, anchors, repo_vec, cand_vec)
+    if not code and not info["anchors_hit"] and not candidate.protected:
+        # placed in the field by goal terms (survey/benchmark), not by the repo name
+        info["via_domain_terms"] = 1.0
+        s1 = max(s1, MIN_RELEVANCE)
+        info["s1"] = s1
     if code:
         return candidate.model_copy(
             update={"rejected": code, "score": 0.0, "signals": {**candidate.signals, **info, "s1": s1}}
         )
-    role = classify_role(candidate, method_names)
+    role = classify_role(candidate, method_names, anchors)
     s2 = quality(candidate, this_year=this_year)
     s3 = explanatory(candidate, role)
-    s4 = 1.0 if role in {"original", "survey", "benchmark"} else 0.3
+    s4 = 1.0 if role in {"original", "survey", "benchmark"} else (0.5 if role == "application" else 0.3)
     s5 = SOURCE_RELIABILITY.get(candidate.origin, 0.4)
     total = W_REL * s1 + W_QUAL * s2 + W_EXPL * s3 + W_ROLE * s4 + W_SRC * s5
     rejected = None
-    if not candidate.protected and s1 < MIN_RELEVANCE:
+    if not candidate.protected and emb_active and emb_drop:
+        # per-run relative cut: scores cluster, so a fixed absolute threshold is meaningless
+        rejected = "weak_relevance"
+    elif not candidate.protected and not emb_active and s1 < MIN_RELEVANCE:
         rejected = "weak_relevance"
     elif not candidate.protected and total < min_score:
         rejected = "low_score"
     signals = {**candidate.signals, **info, "s1": s1, "s2": s2, "s3": s3, "s4": s4, "s5": s5, "role": role}
     return candidate.model_copy(update={"score": total, "signals": signals, "rejected": rejected})
+
+
+def _relative_embedding_cut(unique, repo_vec, vectors, keep_ratio: float, eligible: set[int]):
+    """Rank non-protected candidates by cosine to the repo text; drop the bottom share.
+
+    Needs at least 4 candidates to rank; otherwise nothing is cut here.
+    """
+    if repo_vec is None or vectors is None:
+        return set(), {}
+    pairs = [
+        (index, _cosine(repo_vec, vectors[index]))
+        for index, item in enumerate(unique)
+        if not item.protected and index in eligible
+    ]
+    pairs.sort(key=lambda pair: pair[1], reverse=True)
+    ranks = {index: rank + 1 for rank, (index, _cos) in enumerate(pairs)}
+    if len(pairs) < 4:
+        return set(), ranks
+    keep = max(1, math.ceil(len(pairs) * keep_ratio))
+    return {index for index, _cos in pairs[keep:]}, ranks
 
 
 def _dedupe(candidates: list[PaperCandidate]) -> tuple[list[PaperCandidate], list[PaperCandidate]]:

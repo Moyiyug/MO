@@ -114,9 +114,10 @@ def test_no_threshold_lowering_when_few():
     )
     picks, preview = select_papers({_REPO_A: [kept, rejected]}, per_repo=4, total=8, this_year=_YEAR)
     assert [item.paper_key for item in picks] == ["arxiv:1603.09320"]
-    assert preview == [
+    assert [{k: v for k, v in row.items() if k != "signals"} for row in preview] == [
         {"title": "Off topic", "reason_code": "off_topic", "reason_zh": "和仓库主题无关"}
     ]
+    assert preview[0]["signals"]["s1"] == 0.1  # per-score signals stay in the stored result
 
 
 def test_reason_text_examples():
@@ -170,7 +171,7 @@ def test_reason_text_examples():
         "综述：引用了仓库原始论文；摘要提到 hnsw、faiss；ACM CSUR 2023，年均被引 40 次"
     )
     assert build_reason(benchmark, "benchmark", ["HNSW"], this_year=_YEAR) == (
-        "基准评测：关键词搜索「hnsw benchmark」命中；标题含 HNSW；arXiv 预印本，年均被引 3 次"
+        "基准评测：关键词搜索命中；标题含 HNSW；arXiv 预印本，年均被引 3 次"
     )
 
 

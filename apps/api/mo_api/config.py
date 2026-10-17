@@ -218,7 +218,7 @@ class Settings(BaseSettings):
     paper_scout_pdf_mirrors: list[str] = Field(
         default_factory=lambda: ["arxiv.org", "export.arxiv.org", "cn.arxiv.org"]
     )
-    paper_scout_html_mirrors: list[str] = Field(default_factory=lambda: ["ar5iv.labs.arxiv.org"])
+    paper_scout_html_mirrors: list[str] = Field(default_factory=lambda: ["arxiv.org", "ar5iv.labs.arxiv.org"])
     paper_scout_optional_mirrors: list[str] = Field(default_factory=list)
     paper_scout_fulltext_host_gap_s: float = Field(default=1.0, ge=0.0, le=30)
     paper_scout_read_top_n: int = Field(default=6, ge=1, le=12)

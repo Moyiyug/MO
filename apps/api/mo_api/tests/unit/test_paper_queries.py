@@ -49,7 +49,7 @@ def test_readme_title_prefix_stripped():
     assert strip_readme_title("PyTorch implementation of HNSW graphs") == "HNSW graphs"
     assert strip_readme_title("Code for Efficient Graph Search") == "Efficient Graph Search"
     ctx = _ctx(readme_title="Official implementation of Hierarchical Navigable Small World graphs")
-    assert build_queries(ctx)[0] == '"Hierarchical Navigable Small World graphs"'
+    assert build_queries(ctx)[0] == '"hnswlib"'  # long README titles are not search terms
 
 
 def test_build_queries_order_and_cap():
@@ -59,7 +59,6 @@ def test_build_queries_order_and_cap():
         "HNSW survey",
         "HNSW benchmark",
         "HNSW faiss comparison",
-        "searchBase layerAssign insertPoint",
     ]
     assert build_queries(ctx, max_queries=3) == ['"HNSW"', "HNSW survey", "HNSW benchmark"]
     bare = _ctx(readme_title=None, other_repo_name=None, step_terms=[])

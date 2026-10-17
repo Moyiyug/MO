@@ -596,3 +596,13 @@ def _report_flow_for_test(request, monkeypatch):
     monkeypatch.setenv("REPORT_FLOW", flow)
     monkeypatch.setattr(get_settings(), "report_flow", flow)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_paper_embedder_download(monkeypatch, request):
+    """Unit tests never download the local paper embedding model (tests that need it inject their own)."""
+    if "paper_embedder" in request.node.nodeid:
+        return
+    monkeypatch.setattr(
+        "mo_api.adapters.embeddings.paper_embedder.load_paper_embedder", lambda *a, **k: None, raising=False
+    )

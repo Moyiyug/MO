@@ -12,6 +12,7 @@ ROLE_ZH = {
     "original": "原始论文",
     "survey": "综述",
     "benchmark": "基准评测",
+    "application": "应用案例",
     "related": "相关工作",
 }
 _ROLE_ORDER = ("original", "survey", "benchmark")
@@ -62,15 +63,26 @@ def select_papers(
                 score=candidate.score,
                 reason=build_reason(candidate, role, hits, this_year=this_year),
                 origin=candidate.origin,
+                signals=_clean_signals(candidate.signals),
             )
         )
     preview = _preview(scored_by_repo, {pick.paper_key for pick in picks})
     return picks, preview
 
 
+def _clean_signals(signals: dict) -> dict:
+    keep: dict = {}
+    for key, value in signals.items():
+        if isinstance(value, (int, float, str, bool)) or value is None:
+            keep[key] = round(value, 4) if isinstance(value, float) else value
+        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+            keep[key] = value[:6]
+    return keep
+
+
 def _choose_repo(candidates: list[PaperCandidate], per_repo: int) -> list[PaperCandidate]:
     usable = [item for item in candidates if item.rejected is None]
-    grouped: dict[str, list[PaperCandidate]] = {role: [] for role in (*_ROLE_ORDER, "related")}
+    grouped: dict[str, list[PaperCandidate]] = {role: [] for role in (*_ROLE_ORDER, "application", "related")}
     for candidate in usable:
         role = str(candidate.signals.get("role") or "related")
         grouped.setdefault(role, []).append(candidate)
@@ -87,7 +99,7 @@ def _choose_repo(candidates: list[PaperCandidate], per_repo: int) -> list[PaperC
         if grouped.get(role):
             chosen.append(grouped[role][0])
     seen = {id(item) for item in chosen}
-    for candidate in grouped.get("related", []):
+    for candidate in [*grouped.get("application", []), *grouped.get("related", [])]:
         if len(chosen) >= per_repo:
             break
         if id(candidate) in seen:
@@ -133,6 +145,7 @@ def _preview(scored_by_repo: dict[str, list[PaperCandidate]], kept_keys: set[str
                 "title": candidate.record.title,
                 "reason_code": code,
                 "reason_zh": REJECT_REASON_ZH.get(code, code),
+                "signals": _clean_signals(candidate.signals),
             }
             current = rows.get(key)
             if current is None or score > current[0]:
@@ -154,7 +167,7 @@ def _source_phrase(candidate: PaperCandidate) -> str:
         return "引用了仓库原始论文"
     if candidate.origin == "keyword_search":
         query = detail.removeprefix("query:").strip()
-        return f"关键词搜索「{query}」命中"
+        return "关键词搜索命中"
     return "其他来源"
 
 
@@ -187,3 +200,9 @@ def _quality_phrase(candidate: PaperCandidate, this_year: int) -> str:
 
 def _round_half_up(value: float) -> int:
     return int(math.floor(value + 0.5))
+
+
+def enough_papers(cards, *, min_good: int) -> bool:
+    """宁缺毋滥: keep the chapter only with enough real (non-template) cards, or the repo's own paper."""
+    good = [card for card in cards if card.status != "template"]
+    return len(good) >= max(1, min_good)

@@ -234,8 +234,8 @@ def _quotes(result) -> list[str]:
 def _assert_budget(result, settings, http_seen, gateway: _Gateway) -> None:
     assert result.calls_used <= settings.paper_scout_max_calls
     assert len(http_seen) <= settings.paper_scout_max_requests
-    assert "paper.query_fill" not in gateway.calls
-    assert all(call == "paper.extract_card" for call in gateway.calls)
+    assert gateway.calls.count("paper.query_fill") <= 2  # at most one fill per repo
+    assert all(call in {"paper.extract_card", "paper.query_fill"} for call in gateway.calls)
 
 
 def _assert_quotes(result, corpus: str) -> None:

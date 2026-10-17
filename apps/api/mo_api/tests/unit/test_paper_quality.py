@@ -240,7 +240,7 @@ def test_classify_role_survey_benchmark_original():
     )
     related = _candidate(record=_record(title="Notes on indexing", abstract="A short remark."))
     assert classify_role(original, ["hnsw"]) == "original"
-    assert classify_role(by_name, ["HNSW"]) == "original"
+    assert classify_role(by_name, ["HNSW"]) != "original"  # a name in the title alone is not "original"
     assert classify_role(survey, ["faiss"]) == "survey"
     assert classify_role(benchmark, ["hnswlib", "faiss"]) == "benchmark"
     assert classify_role(related, ["hnsw"]) == "related"
@@ -261,7 +261,7 @@ def test_score_formula_exact():
     )
     annual = 300 / (2026 - 2024 + 1)
     citation_term = min(0.4, math.log1p(annual) / math.log1p(50) * 0.4)
-    s1, s2, s3, s4, s5 = 1.0, min(1.0, 0.6 + citation_term + 0.1), 1.0, 1.0, 0.4
+    s1, s2, s3, s4, s5 = 1.0, min(1.0, 0.6 + citation_term + 0.1), 1.0, 0.3, 0.4
     expected = W_REL * s1 + W_QUAL * s2 + W_EXPL * s3 + W_ROLE * s4 + W_SRC * s5
     scored = score_candidates(
         [candidate],
@@ -273,5 +273,5 @@ def test_score_formula_exact():
         min_score=0.45,
     )[0]
     assert scored.rejected is None
-    assert scored.signals["role"] == "original"
-    assert round(scored.score, 3) == round(expected, 3) == 0.940
+    assert scored.signals["role"] == "related"
+    assert round(scored.score, 3) == round(expected, 3)
