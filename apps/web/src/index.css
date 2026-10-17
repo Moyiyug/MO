@@ -802,30 +802,7 @@
     white-space: nowrap;
   }
   .mo-source-link:hover, .mo-source-link:focus-visible { background: var(--mo-blueprint-blue); color: white; }
-  .mo-dim-table-wrap { margin-top: 1rem; overflow-x: auto; border: 1px solid var(--mo-line); border-radius: 0.5rem; }
-  .mo-dim-table { width: 100%; min-width: 40rem; border-collapse: collapse; font-size: 0.875rem; }
-  .mo-dim-table thead th {
-    position: sticky; top: 0;
-    padding: 0.65rem 0.9rem;
-    text-align: left;
-    background: color-mix(in oklch, var(--mo-blue-faint) 55%, white);
-    border-bottom: 1px solid var(--mo-line);
-    font-weight: 650;
-  }
-  .mo-dim-table td, .mo-dim-table tbody th { padding: 0.75rem 0.9rem; vertical-align: top; border-bottom: 1px solid var(--mo-line); }
-  .mo-dim-table tbody tr:nth-child(even) { background: color-mix(in oklch, var(--mo-paper) 60%, white); }
-  .mo-dim-table tbody tr:last-child td, .mo-dim-table tbody tr:last-child th { border-bottom: 0; }
-  .mo-dim-col { width: 7.5rem; min-width: 7.5rem; white-space: nowrap; text-align: left; font-weight: 600; }
   .mo-score { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 1rem; }
-  .mo-rationale {
-    margin: 0.4rem 0 0;
-    color: var(--mo-ink-muted);
-    line-height: 1.6;
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-  }
-  .mo-rationale-details { margin-top: 0.4rem; color: var(--mo-ink-muted); font-size: 0.8rem; }
-  .mo-rationale-details > summary { cursor: pointer; width: fit-content; }
-  .mo-rationale-details > p { margin: 0.35rem 0 0; line-height: 1.55; }
   .mo-report-section-mobile { display: none; }
 
   @media (min-width: 1024px) {
