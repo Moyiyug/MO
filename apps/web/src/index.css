@@ -322,9 +322,9 @@
   .mo-task-context {
     isolation: isolate;
     overflow: hidden;
-    border-bottom: 1px solid var(--mo-ink);
+    border-bottom: 1px solid var(--mo-line);
     background: var(--mo-paper-strong);
-    box-shadow: 0 0.35rem 0 color-mix(in oklch, var(--mo-blueprint-blue) 12%, transparent);
+    box-shadow: none;
     backdrop-filter: blur(14px);
   }
 
@@ -333,19 +333,8 @@
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 0;
-    width: 0.45rem;
+    width: 0.25rem;
     background: var(--mo-blueprint-blue);
-  }
-
-  .mo-task-context::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    right: 0;
-    z-index: 0;
-    width: clamp(4rem, 9vw, 9rem);
-    height: 0.42rem;
-    background: var(--mo-ink);
   }
 
   .mo-task-context-plane {
@@ -371,7 +360,7 @@
   .mo-task-context-kicker {
     margin: 0;
     color: var(--mo-blueprint-blue);
-    font: 700 0.65rem/1.2 ui-monospace, SFMono-Regular, Consolas, monospace;
+    font: 600 0.75rem/1.2 var(--mo-font-sans);
     letter-spacing: 0;
   }
 
@@ -606,9 +595,9 @@
 
   .mo-report-section-index {
     overflow: hidden;
-    border-color: var(--mo-ink);
-    color: color-mix(in oklch, white 82%, var(--mo-blue-faint));
-    background: var(--mo-ink);
+    border-color: var(--mo-line);
+    color: var(--mo-ink-muted);
+    background: transparent;
   }
 
   .mo-report-section-index li {
@@ -622,18 +611,20 @@
 
   .mo-report-section-index a:hover,
   .mo-report-section-index a:focus-visible {
-    color: white;
-    background: color-mix(in oklch, white 9%, transparent);
+    color: var(--mo-blue);
+    background: var(--mo-blue-faint);
   }
 
   .mo-report-section-index a[aria-current='page'] {
-    color: white;
-    background: var(--mo-blueprint-blue);
-    clip-path: polygon(0 0, calc(100% - 0.65rem) 0, 100% 50%, calc(100% - 0.65rem) 100%, 0 100%);
+    color: var(--mo-blue);
+    background: transparent;
+    clip-path: none;
+    box-shadow: inset 2px 0 0 var(--mo-blue);
+    font-weight: 650;
   }
 
   .mo-report-section-number {
-    color: var(--mo-electric-cyan);
+    color: var(--mo-ink-muted);
   }
 
   .mo-report-preview {
@@ -2359,5 +2350,11 @@
   @media (max-width: 639px) { .mo-mech-misconception { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) {
     .mo-mech-detail-shell { animation: none; }
+  }
+
+  .mo-task-workspace .mo-blueprint-panel,
+  .mo-task-workspace .mo-report-section-index a,
+  .mo-task-workspace .mo-task-stage-link {
+    clip-path: none;
   }
 }
