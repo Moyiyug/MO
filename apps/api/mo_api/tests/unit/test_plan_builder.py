@@ -69,13 +69,16 @@ def test_repo_clone_disabled_requires_approval() -> None:
     assert repo_step.requires_approval is True
 
 
-def test_report_writer_requires_approval() -> None:
+def test_report_writer_is_approved_with_the_plan_not_separately() -> None:
     plan = build_plan_from_state(_state())
     report_step = next(
         s for s in plan.proposed_steps if s.tool is PlanStepTool.REPORT_WRITER
     )
-    assert report_step.requires_approval is True
+    assert report_step.requires_approval is False
     assert report_step.user_editable is False
+    plan_flagged = [s for s in plan.proposed_steps if s.requires_approval]
+    if not plan_flagged:
+        assert any("无高风险" in line for line in plan.risk_summary)
 
 
 def test_clarification_answer_removes_required_question() -> None:

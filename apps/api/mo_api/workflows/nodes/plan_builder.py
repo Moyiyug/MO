@@ -201,7 +201,7 @@ def build_plan_from_state(state: MOState) -> Plan:
         description="生成带 fact/inference/recommendation/pending 标签的结构化报告",
         tool=PlanStepTool.REPORT_WRITER,
         risk_level=RiskLevel.MEDIUM,
-        requires_approval=True,
+        requires_approval=False,  # 报告随计划批准放行，执行时不单独审批
         expected_outputs=["markdown_report"],
         user_editable=False,
     )

@@ -78,7 +78,13 @@ export function WorkflowNodeDetailPanel({
           {riskCopy?.label ?? step.risk_level}
         </dd>
         <dt className="text-muted-foreground">需审批</dt>
-        <dd>{step.requires_approval ? '是' : '否'}</dd>
+        <dd>
+          {step.requires_approval
+            ? '是（计划内审批）'
+            : currentStatus === 'waiting_user'
+              ? '是（本次运行中触发）'
+              : '否（大仓库建索引等情况运行时才会请求批准）'}
+        </dd>
       </dl>
 
       {event?.input_summary && (
@@ -133,7 +139,7 @@ export function WorkflowNodeDetailPanel({
 
       {currentStatus === 'waiting_user' && !allowStepApproval && step.tool === 'report_writer' && (
         <p className="border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          报告恢复请用页面上的恢复面板。这里的步骤批准不会通过。
+          报告生成暂停了。请回到工作流页面，在上方“报告生成进度”卡片里找到恢复面板，按里面的说明选择继续；这里的“批准步骤”对报告无效。若没有看到恢复面板，请刷新页面。
         </p>
       )}
 
