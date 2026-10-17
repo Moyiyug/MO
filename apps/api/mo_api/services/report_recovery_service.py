@@ -174,8 +174,10 @@ class ReportRecoveryService:
         if (
             operation is None
             or operation.status != "needs_review"
-            or "EvidenceItem" not in summary
-            or "evidence_id" not in summary
+            or not (
+                ("EvidenceItem" in summary and "evidence_id" in summary)
+                or summary == "Generation failed; details were sanitized"
+            )
         ):
             return None
         task = TaskRepository(self.session).get(task_id)
@@ -189,7 +191,7 @@ class ReportRecoveryService:
             stage_name="report_writer",
             section_key=None,
             input_fingerprint=operation.input_fingerprint or "",
-            issue_fingerprint="evidence-item-id",
+            issue_fingerprint="stuck-report-crash",
             strategy="approved_retry",
             request_state="not_sent",
         )

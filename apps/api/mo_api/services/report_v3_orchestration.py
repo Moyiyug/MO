@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
 
 from sqlmodel import Session
+
 
 from ..models.report_v3 import ReportSnapshot, ReportSnapshotStatus
 from ..models.research_artifact import ArtifactType
@@ -49,6 +51,8 @@ __all__ = [
     "close_report_operations",
     "reconcile_report_operation_projections",
 ]
+
+logger = logging.getLogger("mo_api.report_v3")
 
 
 class ResearchReportOrchestrationService:
@@ -326,6 +330,10 @@ class ResearchReportOrchestrationService:
             raise
         except Exception as exc:
             self.session.rollback()
+            logger.warning(
+                "REPORT_GENERATION_FAILED task=%s error=%s: %s",
+                task_id, type(exc).__name__, str(exc)[:300], exc_info=True,
+            )
             # 一次生成尝试在异常路径上必须留下终态：两张操作表同一事务写入
             # 完成时间与脱敏摘要，否则读侧只能一直报告 "running"。
             self._close_failure(task_id=task_id, operation_key=key, exc=exc)

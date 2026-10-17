@@ -497,7 +497,7 @@ class NarrativeSectionDraft(BaseModel):
     follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
     sentence_annotations: list[NarrativeSentence] = Field(
         default_factory=list,
-        max_length=16,
+        max_length=40,
     )
 
     @model_validator(mode="after")
