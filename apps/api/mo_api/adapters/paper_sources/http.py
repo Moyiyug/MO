@@ -17,7 +17,9 @@ from mo_api.adapters.paper_sources.base import (
 
 logger = logging.getLogger(__name__)
 
-_ARXIV_HOSTS = frozenset({"arxiv.org", "export.arxiv.org", "www.arxiv.org"})
+_ARXIV_HOSTS = frozenset(
+    {"arxiv.org", "export.arxiv.org", "www.arxiv.org", "cn.arxiv.org", "ar5iv.labs.arxiv.org", "ar5iv.org"}
+)
 _ARXIV_GAP_S = 3.0
 _RETRY_CAP_S = 5.0
 _RETRY_STATUSES = frozenset({429, 503})
@@ -41,6 +43,7 @@ class SourceHttp:
         self._sleep = sleep or _default_sleep
         self._clock = clock or time.monotonic
         self._last_arxiv_at: float | None = None
+        self._last_host_at: dict[str, float] = {}
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_s),
             headers={"User-Agent": self.user_agent},
@@ -63,11 +66,12 @@ class SourceHttp:
         headers: dict | None = None,
         source: str,
         accept_bytes: bool = False,
+        gap_s: float | None = None,
     ) -> httpx.Response:
         self.requests_used += 1
         if self.requests_used > self.max_requests:
             raise SourceBudgetExceeded("paper source request budget exceeded")
-        await self._throttle(url)
+        await self._throttle(url, gap_s)
         try:
             response = await self._request(url, params=params, headers=headers, accept_bytes=accept_bytes)
         except httpx.TimeoutException as exc:
@@ -83,7 +87,7 @@ class SourceHttp:
             self.requests_used += 1
             if self.requests_used > self.max_requests:
                 raise SourceBudgetExceeded("paper source request budget exceeded")
-            await self._throttle(url)
+            await self._throttle(url, gap_s)
             try:
                 response = await self._request(
                     url, params=params, headers=headers, accept_bytes=accept_bytes
@@ -125,9 +129,16 @@ class SourceHttp:
             request_headers.setdefault("Accept", "application/pdf,*/*")
         return await self._client.get(url, params=params, headers=request_headers)
 
-    async def _throttle(self, url: str) -> None:
+    async def _throttle(self, url: str, gap_s: float | None = None) -> None:
         host = (urlsplit(url).hostname or "").lower()
         if host not in _ARXIV_HOSTS:
+            if gap_s:
+                now = float(self._clock())
+                last = self._last_host_at.get(host)
+                if last is not None and gap_s - (now - last) > 0:
+                    await self._sleep(gap_s - (now - last))
+                    now = max(float(self._clock()), last + gap_s)
+                self._last_host_at[host] = now
             return
         now = float(self._clock())
         if self._last_arxiv_at is not None:

@@ -213,6 +213,17 @@ class Settings(BaseSettings):
     paper_scout_card_input_chars: int = Field(default=9000, ge=500, le=50_000)
     paper_scout_min_score: float = Field(default=0.45, ge=0.0, le=1.0)
     paper_scout_contact_email: str = ""
+    # 全文回退链：arXiv 各域名共用 1 次/3 秒；可选镜像默认留空
+    # （xxx.itp.ac.cn 在开发机不可达，用户网络未测试，需要时可手动加入）。
+    paper_scout_pdf_mirrors: list[str] = Field(
+        default_factory=lambda: ["arxiv.org", "export.arxiv.org", "cn.arxiv.org"]
+    )
+    paper_scout_html_mirrors: list[str] = Field(default_factory=lambda: ["ar5iv.labs.arxiv.org"])
+    paper_scout_optional_mirrors: list[str] = Field(default_factory=list)
+    paper_scout_fulltext_host_gap_s: float = Field(default=1.0, ge=0.0, le=30)
+    paper_scout_read_top_n: int = Field(default=6, ge=1, le=12)
+    paper_scout_min_good_papers: int = Field(default=2, ge=1, le=8)
+    paper_scout_embed_keep_ratio: float = Field(default=0.6, gt=0.0, le=1.0)
     # 可选 key：只从环境读取，不进入路径白名单、日志或前端序列化。
     semantic_scholar_api_key: str = ""
     openalex_api_key: str = ""

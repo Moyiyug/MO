@@ -121,7 +121,7 @@ async def load_paper_text(reg, repo_cache, record: PaperRecord, settings) -> Pap
             return loaded
     max_chars = int(settings.paper_scout_fulltext_chars)
     try:
-        text = await _download_text(reg, record, max_chars)
+        text = await _download_text(reg, record, max_chars, settings)
     except SourceBudgetExceeded:
         # The request cap is spent: keep the paper on its abstract instead of losing the whole scout.
         return abstract_only(record)
@@ -158,27 +158,45 @@ async def fetch_oa_pdf(http, record: PaperRecord) -> str | None:
     return None
 
 
-async def _download_text(reg, record: PaperRecord, max_chars: int) -> PaperText:
-    if record.ids.arxiv_id:
-        for source in list(reg.available()):
-            if getattr(source, "name", "") != "arxiv":
-                continue
-            try:
-                downloaded = await source.fulltext(record)
-            except SourceBudgetExceeded:
-                raise
-            except SourceUnavailable:
-                downloaded = None
-            except Exception:
-                logger.info("paper arxiv fulltext failed")
-                downloaded = None
-            parsed = _parse_download(downloaded, record, max_chars)
-            if parsed is not None:
-                return parsed
+async def _download_text(reg, record: PaperRecord, max_chars: int, settings=None) -> PaperText:
+    http = _registry_http(reg)
+    if http is not None:
+        from mo_api.services.papers.fulltext_chain import fetch_fulltext
+
+        if settings is None:
+            from mo_api.config import get_settings
+
+            settings = get_settings()
+        downloaded = await fetch_fulltext(http, record, settings)
+        parsed = _parse_download(downloaded, record, max_chars)
+        if parsed is not None and parsed.joined():
+            return parsed
+        return abstract_only(record)
+    for source in list(reg.available()) if record.ids.arxiv_id else []:
+        if getattr(source, "name", "") != "arxiv" or not hasattr(source, "fulltext"):
+            continue
+        try:
+            downloaded = await source.fulltext(record)
+        except SourceBudgetExceeded:
+            raise
+        except Exception:
+            downloaded = None
+        parsed = _parse_download(downloaded, record, max_chars)
+        if parsed is not None:
+            return parsed
     encoded = await _oa_from_registry(reg, record)
     if encoded:
         return parse_pdf_base64(encoded, max_chars=max_chars, record=record)
     return abstract_only(record)
+
+
+def _registry_http(reg):
+    sources = list(getattr(reg, "_sources", [])) or list(getattr(reg, "available", lambda: [])())
+    for source in sources:
+        http = getattr(source, "http", None)
+        if http is not None and hasattr(http, "get"):
+            return http
+    return None
 
 
 def _parse_download(downloaded, record: PaperRecord, max_chars: int) -> PaperText | None:
