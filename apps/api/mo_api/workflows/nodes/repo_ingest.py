@@ -837,9 +837,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                 error_message="仓库克隆未获批准",
                 logs=["repo clone rejected by user"],
             )
-            errors = list(state.get("errors") or [])
-            errors.append({"node": NODE_ID, "msg": "clone not approved"})
-            return {"errors": errors}
+            raise RuntimeError("clone not approved")
 
     await publish_node_event(
         ctx,
@@ -871,7 +869,6 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
             }
         )
         if not decision.get("approved") or not onnx_minilm_cache_present():
-            errors.append({"node": NODE_ID, "msg": "embedding cache missing"})
             await publish_node_event(
                 ctx,
                 NODE_ID,
@@ -879,7 +876,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                 error_message="缺少本地模型缓存",
                 logs=["embedding cache missing"],
             )
-            return {"errors": errors}
+            raise RuntimeError("embedding cache missing")
 
     goal_text = _goal_text(state)
     if plan_version is not None:
