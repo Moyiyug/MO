@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-07 步骤时间线模型与组件（分支 feature/p6-frontend）
+
+- 做了什么：新增 `features/workflow/timeline/`。`buildTimelineItems` 用刚导出的 `orderedStepsByDependency` 排序，执行结束后把残留的 pending/running 记成 completed。`friendlyLogs` 丢掉 JSON、DEBUG/TRACE 和至少三个 `key=value` 的行，只留最后 5 行，超长截到 160 字。`StepTimeline` 竖向列出状态点、工具名和计时（`useElapsed` 的 key 是 `step.id`）。当前行展开日志，等待确认的行可以插入审批槽。没有改 `WorkflowView`，页面上还看不到。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/workflow/timeline src/features/workflow/WorkflowProgress.test.tsx`（3 files，9 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/workflow`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass，0 fail）。
+- 手动：组件还没接到工作流页，没有在浏览器里看。测试覆盖了当前行日志、折叠日志、审批槽、详情按钮和 running 计时。
+
 ## 2026-10-17 P6-06 流程图状态更新保留已测量节点（分支 feature/p6-frontend）
 
 - 做了什么：`buildGraph.ts` 新增 `mergeGraphNodes` 和 `mergeGraphEdges`。状态没变的节点和边返回原来的对象；变了的节点只换 `data`，留下 `measured`、宽高、位置和选中状态。`WorkflowView` 的 effect 改成函数式 `setNodes` / `setEdges`。布局函数和 `StepNode` 没改。`fitView` 仍按节点数量只适配一次。

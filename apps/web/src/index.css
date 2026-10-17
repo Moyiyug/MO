@@ -2366,4 +2366,11 @@
   .mo-plan-card { max-width: 46rem; margin: 0 auto; }
   .mo-plan-card h1 { font-size: var(--mo-text-xl); font-weight: 650; }
   .mo-plan-primary { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--mo-space-3); margin-top: var(--mo-space-6); padding: var(--mo-space-4); border-top: var(--mo-card-border); background: var(--mo-paper-strong); }
+
+  .mo-timeline { list-style: none; margin: 0; padding: 0; }
+  .mo-timeline > li { position: relative; display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: 0 var(--mo-space-3); padding: var(--mo-space-3) 0; }
+  .mo-timeline > li:not(:last-child)::before { content: ''; position: absolute; left: 0.8rem; top: 2.1rem; bottom: -0.4rem; width: 1px; background: var(--mo-line); }
+  .mo-timeline > li[data-current] { background: color-mix(in oklch, var(--mo-blue-faint) 55%, transparent); }
+  .mo-timeline > li[data-status='waiting_user'] { background: var(--mo-amber-bg); }
+  .mo-timeline-approval { margin-top: var(--mo-space-3); padding: var(--mo-space-4); border: 1px solid var(--mo-amber-line); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); }
 }

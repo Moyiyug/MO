@@ -42,7 +42,7 @@ function getJourneyPosition(index: number, total: number) {
  * Nodes with no dependencies retain original array order.
  * For cycles or missing deps, remaining nodes are appended in original order.
  */
-function orderedStepsByDependency(steps: PlanStep[]): PlanStep[] {
+export function orderedStepsByDependency(steps: PlanStep[]): PlanStep[] {
   const byId = new Map(steps.map((s) => [s.id, s]))
   const inDegree = new Map<string, number>()
   const adj = new Map<string, string[]>()
