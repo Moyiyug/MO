@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-17 P6-02 去掉背景网格并加入纸面令牌（分支 feature/p6-frontend）
+
+- 做了什么：`body` 背景改为 `var(--mo-paper)`，去掉 3.5rem 网格线。`.mo-task-workspace` 改为纯纸色，去掉 13rem 处的竖线。`:root` 增加字号（`--mo-text-xs` 0.75rem 起）、间距、卡片边框/圆角/阴影和琥珀色令牌。`--mo-grid`、`--mo-grid-dot` 和 `.mo-ornament-*` 都保留。`src/features` 与 `src/components` 没有引用 `--mo-grid`。新建 `src/lib/tokens.test.ts`，用 Vite `?raw` 读 css，并多断言任务工作区背景不再是 `linear-gradient`。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/tokens.test.ts src/features/welcome/WelcomeArtworkStage.css.test.ts src/components/common/visual/BlueprintPanel.test.tsx`（10 passed）；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass, 0 fail）。`npx tsc -p tsconfig.app.json --noEmit` 与 `npx eslint src/lib/tokens.test.ts` 在最终测试文件上再跑一次。
+- 手动：`/welcome` 的 `body` computed `background-image` 为 `none`，背景色为 `oklch(0.987 0.006 235)`，欢迎章「定义问题」仍在。`/tasks` 的 `body` 同样没有背景图。`/tasks/demo/plan` 因本机 API 未开而停在「Failed to fetch」，任务工作区节点没有挂上，13rem 竖线是否消失是用 css 契约核对的，不是在已加载的计划页上目视。
+
 ## 2026-10-17 P6-01 中文排版字体栈（分支 feature/p6-frontend）
 
 - 做了什么：`index.html` 的 `lang` 改为 `zh-CN`。`src/index.css` 增加 `--mo-font-sans`、`--mo-font-mono`、`--mo-leading-ui`（1.5）、`--mo-leading-reading`（1.8）；`body` 使用该无衬线栈、界面行高和零字距；报告正文 `.mo-report-article-markdown` 的行高改为 `--mo-leading-reading`；新增 `.mo-num`、`.mo-reading`；`.mo-score` 增加 `tabular-nums`。负字距扫描里属于应用内页面的没有命中，`.mo-agent-title-lockup` 未改。新建 `src/lib/typography.test.ts`。该测试用 Vite `?raw` 读取 `index.css` 和 `index.html`：任务稿里的 `readFileSync(new URL(...))` 在 vitest 的 jsdom 里会因全局 `URL` 抛出 “scheme file”，而 `node:` 导入又不在 `tsconfig.app.json` 的 `types` 里，不能为了类型去加依赖或改 tsconfig。
