@@ -106,6 +106,7 @@ class Slot:
     detail: str = ""  # short source excerpt the model may use to explain (never shown verbatim)
     owner_key: str = ""
     critical: bool = False
+    paper_scoped: bool = False  # sentence rests on paper evidence: must read as a citation
     field: str = "paragraph"  # paragraph | lead | limitations | misconception_corrections | project_implications | follow_up_questions | teaching_examples
 
     def public(self) -> dict[str, object]:
@@ -313,6 +314,29 @@ def _filled(row, column):
     return cell if cell is not None and cell.status == "filled" and cell.value else None
 
 
+def _own(row, column):
+    """A filled cell that is the repo's own data (not a number taken from a paper)."""
+    cell = _filled(row, column)
+    return cell if cell is not None and not cell.paper_scoped else None
+
+
+def _paper_cell(row, column):
+    cell = _filled(row, column)
+    return cell if cell is not None and cell.paper_scoped else None
+
+
+def paper_citation(row, cell) -> str:
+    """'论文《X》在 Y 数据集上报告 Z' for a paper-scoped cell."""
+    cond = cell.conditions
+    title = cell.paper_title or "相关论文"
+    dataset = f"在 {cond.dataset} 数据集上" if cond is not None and cond.dataset else ""
+    model = f"（{cond.model}）" if cond is not None and cond.model else ""
+    return f"论文《{title}》{dataset}报告 {row.name}{model} 为 {cell.value}"
+
+
+_OVERGENERAL_RE = re.compile(r"这正是|正是.{0,12}(?:要解决|所解决)|两个仓库|这说明(?:了)?(?:仓库|它们)|因此(?:仓库|这些仓库)")
+
+
 def table_catalog_rows(table) -> list[dict[str, object]]:
     """Table cells as ledger-anchorable catalog rows (rule-checked, not model-judged)."""
     if table is None:
@@ -352,20 +376,31 @@ def decision_rules(table) -> list[dict[str, object]]:
     rules: list[dict[str, object]] = []
     names = [r.name for r in table.rows]
     for column in METRIC_COLUMNS:
-        filled = [(row, _filled(row, column)) for row in table.rows]
+        filled = [(row, _own(row, column)) for row in table.rows]
         have = [(row, cell) for row, cell in filled if cell is not None]
         missing = [row.name for row, cell in filled if cell is None]
-        if not have:
+        papers = [paper_citation(row, cell) for row in table.rows for cell in [_paper_cell(row, column)] if cell is not None]
+        paper_note = ("；另有" + "；".join(papers) + "，这是论文自己的测试条件，不能当作仓库的基准") if papers else ""
+        paper_cells = [(row.method_id, column) for row in table.rows if _paper_cell(row, column) is not None]
+        if not have and not papers:
             continue
         label = COLUMN_ZH[column]
+        if not have:
+            rules.append({
+                "scenario": f"最看重{label}",
+                "choice": "暂不下结论",
+                "why": f"{'、'.join(missing)} 都没有仓库自身的可比数据" + paper_note + "，需要先补测",
+                "cells": paper_cells,
+            })
+            continue
         if len(have) == 1:
             row, cell = have[0]
             rules.append({
                 "scenario": f"最看重{label}",
                 "choice": "暂不下结论",
                 "why": f"目前只有 {row.name} 有{_metric_label(cell)}数据（{cell.value}），"
-                       f"{'、'.join(missing)} 没有可比数据，无法判断谁更好，需要先补测",
-                "cells": [(row.method_id, column)],
+                       f"{'、'.join(missing)} 没有可比数据，无法判断谁更好，需要先补测" + paper_note,
+                "cells": [(row.method_id, column), *paper_cells],
             })
             continue
         values = []
@@ -378,15 +413,15 @@ def decision_rules(table) -> list[dict[str, object]]:
             rules.append({
                 "scenario": f"最看重{label}",
                 "choice": best[0].name,
-                "why": "相同条件下 " + "，".join(f"{r.name} 为 {c.value}" for r, c, _v in values),
-                "cells": [(r.method_id, column) for r, _c, _v in values],
+                "why": "相同条件下 " + "，".join(f"{r.name} 为 {c.value}" for r, c, _v in values) + paper_note,
+                "cells": [(r.method_id, column) for r, _c, _v in values] + paper_cells,
             })
         else:
             rules.append({
                 "scenario": f"最看重{label}",
                 "choice": "需先统一测试条件",
-                "why": "各方法的测量条件不同（" + "；".join(f"{r.name}：{c.value}" for r, c, _v in values) + "），不能直接比大小",
-                "cells": [(r.method_id, column) for r, _c, _v in values],
+                "why": "各方法的测量条件不同（" + "；".join(f"{r.name}：{c.value}" for r, c, _v in values) + "），不能直接比大小" + paper_note,
+                "cells": [(r.method_id, column) for r, _c, _v in values] + paper_cells,
             })
     for column in ("reproducibility", "maintenance_activity"):
         have = [(row, _filled(row, column)) for row in table.rows]
@@ -429,9 +464,9 @@ def conclusion_status(table, plan_facts: Sequence[Slot], gap_count: int, contrad
     any_metric = False
     if table is not None:
         for column in METRIC_COLUMNS:
-            have = [r for r in table.rows if _filled(r, column)]
+            have = [r for r in table.rows if _own(r, column)]  # paper-scoped numbers never decide the status
             any_metric = any_metric or bool(have)
-            if len(have) >= 2 and _comparable(column, [_filled(r, column) for r in have]):
+            if len(have) >= 2 and _comparable(column, [_own(r, column) for r in have]):
                 comparable_metric = True
     if not plan_facts:
         return "insufficient", ["没有可用的事实证据"]
@@ -503,6 +538,15 @@ _FACT_CHAPTERS = (
 )
 
 
+def _row_paper_scoped(row: Mapping[str, object], evidence, table) -> bool:
+    if row.get("_table") and table is not None:
+        method_id, column = row["_table"]
+        trow = next((r for r in table.rows if r.method_id == method_id), None)
+        cell = trow.cell(column) if trow is not None else None
+        return bool(cell is not None and cell.paper_scoped)
+    return any((evidence.get(e) or {}).get("paper_meta") for e in row.get("evidence_ids") or [])
+
+
 def _fact_template(category: str, info: dict, row: Mapping[str, object], evidence, table) -> tuple[str, str]:
     topic = str(row.get("topic") or "")
     eid = next(iter(row.get("evidence_ids") or []), None)
@@ -514,6 +558,8 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         cell = trow.cell(column)
         bits = _cond_bits(cell.conditions)
         where = f"（{'，'.join(bits)}）" if bits else ""
+        if cell.paper_scoped:
+            return _end(paper_citation(trow, cell) + where), ""
         if column in METRIC_COLUMNS:
             return _end(f"{trow.name} 的{_pad(_metric_label(cell))}为 {cell.value}{where}"), ""
         return _end(f"{trow.name} 的{COLUMN_ZH.get(column, column)}：{cell.value}{where}"), ""
@@ -540,6 +586,9 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         return _end(f"{_repo_name(uri)} 的 {name.strip()} 记载：“{_clean(rest, 80)}”"), ""
     if category == "contradiction":
         return _end(f"资料之间存在分歧：{_clean(topic, 100)}"), ""
+    meta = item.get("paper_meta")
+    if meta:
+        return _paper_fact(meta, item, topic)
     quote = _clean(str(item.get("quote_or_summary") or topic), 100).rstrip("。.;；…, ")
     if " " in quote and len(quote) >= 90:
         quote = quote.rsplit(" ", 1)[0] + "…"
@@ -548,6 +597,24 @@ def _fact_template(category: str, info: dict, row: Mapping[str, object], evidenc
         # never print an English excerpt; the model may paraphrase the detail in Chinese
         return _end(f"{_domain(uri)} {_EN_STUB[:-1]}"), detail or quote
     return _end(f"{_domain(uri)} 的资料原文：“{quote}”"), detail
+
+
+def _paper_fact(meta: Mapping[str, object], item: Mapping[str, object], topic: str) -> tuple[str, str]:
+    """Paper evidence is always written as a citation, never as a fact about the repo."""
+    title = str(meta.get("paper_title") or "相关论文")
+    raw = str(item.get("quote_or_summary") or topic)
+    text, _, quote = raw.partition("\n> ")
+    text = _clean(text, 100).rstrip("。.;；…, ")
+    detail = _clean(quote or raw, 300)
+    dataset = str(meta.get("dataset") or "")
+    if text.startswith("（") or not _mostly_chinese(text):
+        text = ""
+    if str(item.get("locator") or "").startswith("card#number"):
+        where = f"在 {dataset} 数据集上" if dataset else "（数据集见论文）"
+        return _end(f"论文《{title}》{where}报告 {_clean(raw.partition(chr(10))[0], 60)}"), detail
+    if text:
+        return _end(f"论文《{title}》写到：{text}"), detail
+    return _end(f"论文《{title}》有一段相关论述（原文为英文，见论文章节）"), detail
 
 
 _LICENSE_TPL = re.compile(r"^(\S+) 采用 (.+)。$")
@@ -667,6 +734,7 @@ def build_plan(
                 detail=detail,
                 owner_key=cid,
                 critical=section in {"conclusion", "decision_path"} or (category == "table" and row["_table"][1] in METRIC_COLUMNS),
+                paper_scoped=_row_paper_scoped(row, evidence, table),
                 field="limitations" if category == "gap" else "paragraph",
             )
             (lists if slot.field != "paragraph" else body).append(slot)
@@ -923,6 +991,8 @@ _REASON_ZH = {
     "number": "出现了槽位里没有的数字",
     "entity": "出现了槽位里没有的名称",
     "overclaim": "用了过强的绝对化措辞",
+    "paper_overgeneral": "把论文结论推广成了对仓库的断言",
+    "paper_subject": "论文来源的句子必须写成“论文《…》…”的引用句式",
 }
 
 
@@ -965,6 +1035,12 @@ def check_sentence(text: str, slots: Sequence[Slot], *, kind: str, allowed_terms
     """'' when the sentence may be published; otherwise the reason it is replaced."""
     if not text or len(text) > MAX_SENTENCE_CHARS:
         return "length"
+    if any(getattr(s, "paper_scoped", False) for s in slots):
+        # paper-bound sentences keep the citation phrasing and may not generalize to the repos
+        if _OVERGENERAL_RE.search(text):
+            return "paper_overgeneral"
+        if "论文" not in text:
+            return "paper_subject"
     allowed_numbers = {n for s in slots for n in s.numbers}
     if kind != "fact":
         allowed_numbers = set()

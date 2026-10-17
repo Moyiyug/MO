@@ -78,7 +78,7 @@ describe('PaperChapter', () => {
       </>
     </MemoryRouter>)
 
-    expect(screen.getByText(/本次找到 3 篇达标论文（原始论文 1 篇、综述 1 篇、基准评测 1 篇）/)).toBeInTheDocument()
+    expect(screen.getByText(/本次找到 3 篇达标论文（原始论文 1 篇、综述 1 篇、基准评测 1 篇、应用案例 0 篇）/)).toBeInTheDocument()
     expect(screen.getByText('暂不可用：Semantic Scholar')).toBeInTheDocument()
     const chapter = container.querySelector('#report-section-papers')
     expect(chapter).toBeTruthy()
@@ -109,7 +109,7 @@ describe('PaperChapter', () => {
     render(<PaperChapter papers={samplePapers()} />)
     expect(screen.queryByText(HIDDEN_METHOD)).not.toBeInTheDocument()
     expect(screen.queryByText(HIDDEN_NUMBER)).not.toBeInTheDocument()
-    expect(screen.getAllByText('未核对').length).toBeGreaterThan(0)
+    expect(screen.queryByText("未核对")).not.toBeInTheDocument()
     expect(screen.getByText('沿图保持长程连接')).toBeInTheDocument()
   })
 

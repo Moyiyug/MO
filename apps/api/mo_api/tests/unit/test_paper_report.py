@@ -98,14 +98,14 @@ def test_render_full_card() -> None:
     text = render_papers_markdown(_shown_result(), lambda value: str(value))
     assert text is not None
     assert "## 论文怎么说" in text
-    assert "本次找到 1 篇达标论文（原始论文 1 篇、综述 0 篇、基准评测 0 篇）。" in text
+    assert "本次找到 1 篇达标论文（原始论文 1 篇、综述 0 篇、基准评测 0 篇、应用案例 0 篇）。" in text
     assert "论文来源暂不可用：Semantic Scholar。" in text
     assert "只找到 1 篇达标论文，没有为了凑数放宽标准。" in text
     assert "#### [原始论文] [Efficient and robust approximate nearest neighbor search using HNSW graphs](https://arxiv.org/abs/1603.09320)（只读到摘要）（2018，IEEE TPAMI）" in text
     assert "- 为什么选它：因为仓库引用了这篇论文" in text
     assert "- 解决什么问题：近邻搜索需要同时保住召回和速度 [ev-problem]" in text
-    assert "- 方法：（未核对，未写入正文）" in text
-    assert "| recall@10 | 0.95 | SIFT1M, M=16 |" in text
+    assert "- 方法：" not in text  # unverified field is left out, no placeholder
+    assert "| recall@10 | 0.95 | — | SIFT1M, M=16 |" in text
     assert '> 原文："a navigable small world graph keeps long-range links"（method）' in text
     assert "#### 论文和代码对得上的地方" in text
     assert "hnswlib · search ← 论文：“searchBaseLayer scans the base layer”" in text
@@ -118,7 +118,7 @@ def test_render_unverified_hidden() -> None:
     text = render_papers_markdown(result, lambda value: str(value))
     assert text is not None
     assert "HIDDEN_METHOD_PROSE" not in text
-    assert "（未核对，未写入正文）" in text
+    assert "未核对" not in text
 
 
 def test_render_skipped_one_line() -> None:

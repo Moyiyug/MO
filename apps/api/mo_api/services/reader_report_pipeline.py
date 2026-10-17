@@ -22,6 +22,7 @@ from ..adapters.model_gateway import gateway as model_gateway_module
 from ..adapters.model_gateway.gateway import ModelGateway
 from ..adapters.model_gateway.recipes import get_recipe
 from ..models.enums import OutputLanguage
+from ..models.paper import NO_GOOD_PAPERS
 from ..models.reader_report import (
     GlobalEditResult,
     GroundingReview,
@@ -936,7 +937,7 @@ class ReaderReadyReportPipeline:
         )
         if result is None:
             return None
-        if result.status == "skipped" and result.skip_reason == "未开启论文调研":
+        if result.status == "skipped" and result.skip_reason in ("未开启论文调研", NO_GOOD_PAPERS):
             return None
         return result
 
@@ -1681,10 +1682,11 @@ class ReaderReadyReportPipeline:
         table, self._method_table_issues = materialize_table(
             prefill, fill, ref_to_id=ref_to_id, numeric=numeric,
             evidence_text={item.evidence_id: item.quote_or_summary for item in packet.evidence},
+            paper_meta={item.evidence_id: item.paper_meta for item in packet.evidence if item.paper_meta},
         )
         from .method_comparison_fill import relative_speed_cells
 
-        table, extracted = relative_speed_cells(table, [(i.evidence_id, i.quote_or_summary) for i in packet.evidence])
+        table, extracted = relative_speed_cells(table, [(i.evidence_id, i.quote_or_summary) for i in packet.evidence if not i.paper_meta])
         if extracted:
             logger.info("METHOD_TABLE_RELATIVE_SPEED task=%s filled=%d", self.context.task.task_id, extracted)
         return await self._translate_table_cells(table)

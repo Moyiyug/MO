@@ -113,7 +113,7 @@ def test_text_number_not_in_quote_replaced() -> None:
     replaced = check_field(_field("提升 3 倍", quote, "Experiments"), quote)
     assert replaced is not None
     assert replaced.verified is True
-    assert replaced.text == "见原文：Experiments"
+    assert replaced.text == "（含具体数字，请看下方原文）"
     assert "3" not in replaced.text
     assert norm(replaced.quote) in norm(quote)
 
@@ -175,7 +175,7 @@ def test_all_unverified_falls_back_to_template() -> None:
     )
     assert card.status == "template"
     assert card.problem is not None
-    assert card.problem.text == "原文摘录：Hierarchical graphs are slow to scan."
+    assert card.problem.text == "（只读到摘要，未提炼；展开可看原文）"
     assert card.problem.quote == "Hierarchical graphs are slow to scan."
     assert card.problem.verified is True
     assert len(card.key_numbers) == 1
@@ -204,7 +204,7 @@ def test_model_error_template() -> None:
     assert card.status == "template"
     assert card.key_numbers == []
     assert card.problem is not None
-    assert card.problem.text.startswith("原文摘录：")
+    assert card.problem.text.startswith("（只读到摘要")
     assert card.problem.quote == "Hierarchical graphs are slow to scan."
     assert card.cost_tokens == 6
     assert card.url == "https://arxiv.org/abs/1603.09320"
@@ -221,10 +221,10 @@ def test_template_sentences_from_abstract() -> None:
     assert card.status == "template"
     assert card.problem is not None and card.method is not None
     assert card.problem.quote == "Hierarchical graphs are slow to scan."
-    assert card.problem.text == "原文摘录：Hierarchical graphs are slow to scan."
+    assert card.problem.text == "（只读到摘要，未提炼；展开可看原文）"
     assert card.problem.verified is True
     assert card.method.quote == "We build a navigable small world. Recall reaches the target on SIFT."
-    assert card.method.text == "原文摘录：" + card.method.quote
+    assert card.method.text == "（只读到摘要，未提炼；展开可看原文）"
     assert card.method.verified is True
     assert card.rationale is None
     assert card.setup is None

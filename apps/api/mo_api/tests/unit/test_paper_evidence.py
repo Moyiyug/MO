@@ -24,7 +24,7 @@ def _card(*, verified_method: bool) -> PaperCard:
         title="HNSW",
         year=2018,
         url="https://arxiv.org/abs/1603.09320",
-        fulltext_kind="abstract_only",
+        fulltext_kind="pdf",
         problem=CardField(text="扫描太慢", quote=_QUOTE, section="Abstract", verified=True),
         method=CardField(
             text="分层图",

@@ -372,7 +372,7 @@ export interface MechanismFigure {
   svg: string
 }
 
-export type PaperRole = 'original' | 'survey' | 'benchmark' | 'related'
+export type PaperRole = 'original' | 'survey' | 'benchmark' | 'application' | 'related'
 
 export type SeedOrigin = 'repo_citation' | 'citation_graph' | 'keyword_search' | 'user_paper'
 
@@ -391,6 +391,7 @@ export interface PaperPick {
   score: number
   reason: string
   origin: SeedOrigin
+  signals?: Record<string, unknown>
 }
 
 export interface CardField {
@@ -406,6 +407,8 @@ export interface KeyNumber {
   setting: string
   quote: string
   verified: boolean
+  model?: string
+  dataset?: string
 }
 
 export interface PaperCard {

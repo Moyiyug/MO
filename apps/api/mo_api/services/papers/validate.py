@@ -21,6 +21,8 @@ NUM_RE = re.compile(r"\d+(?:[.,]\d+)?%?|\d+(?:\.\d+)?[x×]")
 _MIN_QUOTE = 20
 _FIELDS = ("problem", "method", "rationale", "setup", "limitations")
 _SENTENCE_BREAK = re.compile(r"\.\s+(?=[A-Z])")
+_NUMBER_FALLBACK = "（含具体数字，请看下方原文）"
+_ABSTRACT_FALLBACK = "（只读到摘要，未提炼；展开可看原文）"
 _UNIFY = str.maketrans(
     {
         "\u201c": '"',
@@ -97,7 +99,7 @@ def check_field(raw: dict, source: str) -> CardField | None:
     if located is not None:
         quote = located[:300]
     if not numbers_in(text) <= numbers_in(quote):
-        text = f"见原文：{section or '正文'}"
+        text = _NUMBER_FALLBACK
     return CardField(text=text[:400], quote=quote, section=section, verified=verified)
 
 
@@ -125,9 +127,22 @@ def check_numbers(items: list[dict], source: str) -> list[KeyNumber]:
                 setting=str(item.get("setting") or "")[:160],
                 quote=quote,
                 verified=True,
+                model=str(item.get("model") or "")[:80],
+                dataset=_dataset_supported(str(item.get("dataset") or ""), quote, source),
             )
         )
     return kept
+
+
+def _dataset_supported(dataset: str, quote: str, source: str) -> str:
+    """A dataset name is kept only when it literally appears in the quote or the source text."""
+    name = dataset.strip()[:80]
+    if not name:
+        return ""
+    low = name.casefold()
+    if low in quote.casefold() or low in (source or "").casefold():
+        return name
+    return ""
 
 
 def template_card(record: PaperRecord, kind: FulltextKind, paper_key: str) -> PaperCard:
@@ -186,6 +201,14 @@ def build_card(draft: CardDraft, record: PaperRecord, text: PaperText, paper_key
         limitations=fields["limitations"],
         status=status,
         cost_tokens=cost,
+        paper_type=str(raw.get("paper_type") or "")[:40],
+        evaluated_model=str(raw.get("evaluated_model") or "")[:80],
+        dataset=_dataset_supported(str(raw.get("dataset") or ""), "", source),
+        claims=[
+            field
+            for field in (check_field(item, source) for item in (raw.get("claims") or [])[:4] if isinstance(item, dict))
+            if field is not None and field.verified
+        ],
     )
 
 
@@ -319,7 +342,7 @@ def _sentences(text: str) -> list[str]:
 
 def _excerpt_field(sentence: str) -> CardField:
     quote = sentence.strip()[:300]
-    return CardField(text=f"原文摘录：{quote}"[:400], quote=quote, section="Abstract", verified=True)
+    return CardField(text=_ABSTRACT_FALLBACK, quote=quote, section="Abstract", verified=True)
 
 
 def _cost(draft: CardDraft) -> int:

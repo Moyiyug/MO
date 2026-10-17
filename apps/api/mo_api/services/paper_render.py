@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from mo_api.models.paper import PaperCard, PaperScoutResult
+from mo_api.models.paper import NO_GOOD_PAPERS, PaperCard, PaperScoutResult
 
 _ROLE = {
     "original": "原始论文",
     "survey": "综述",
     "benchmark": "基准评测",
+    "application": "应用案例",
     "related": "相关工作",
 }
 _SOURCE = {
@@ -36,7 +37,9 @@ def render_papers_markdown(
     """Chapter inserted after the research landscape. None when the switch is off."""
     if result is None:
         return None
-    if result.status == "skipped" and result.skip_reason == "未开启论文调研":
+    if result.status == "skipped" and result.skip_reason in ("未开启论文调研", NO_GOOD_PAPERS):
+        return None
+    if result.status != "skipped" and not result.cards:
         return None
     if result.status == "skipped":
         return "论文来源暂不可用，本次未做论文调研。"
@@ -53,14 +56,15 @@ def render_papers_markdown(
 
 
 def _summary(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
-    counts = {role: 0 for role in ("original", "survey", "benchmark")}
+    counts = {role: 0 for role in ("original", "survey", "benchmark", "application")}
     for pick in result.picks:
         if pick.role in counts:
             counts[pick.role] += 1
     found = len(result.cards)
     text = (
         f"本次找到 {found} 篇达标论文（原始论文 {counts['original']} 篇、"
-        f"综述 {counts['survey']} 篇、基准评测 {counts['benchmark']} 篇）。"
+        f"综述 {counts['survey']} 篇、基准评测 {counts['benchmark']} 篇、应用案例 {counts['application']} 篇）。"
+        "应用案例是把这个工具用在别的领域的论文，只作参考，不是对工具原理的解释。"
     )
     down = [
         _SOURCE.get(name, safe(str(name)))
@@ -90,6 +94,8 @@ def _card_block(
         marks.append("（只提取到摘要原文）")
     if card.fulltext_kind == "abstract_only":
         marks.append("（只读到摘要）")
+    if role == "应用案例":
+        marks.append("（应用案例）")
     when = []
     if card.year:
         when.append(str(card.year))
@@ -99,8 +105,12 @@ def _card_block(
     lines = [f"#### [{role}] {title}{''.join(marks)}{suffix}"]
     if pick is not None and pick.reason:
         lines.append(f"- 为什么选它：{safe(pick.reason)}")
+    if card.fulltext_kind == "abstract_only":
+        lines.append("- 提示：只读到摘要，这篇论文的数字不会进入方法对比表。")
     for name, label in _FIELDS:
-        lines.append(_field_line(result, card, name, label, safe, ref_labels))
+        line = _field_line(result, card, name, label, safe, ref_labels)
+        if line:
+            lines.append(line)
     numbers = _numbers(card, safe)
     if numbers:
         lines.extend(["", numbers])
@@ -116,7 +126,7 @@ def _card_block(
 def _field_line(result, card, name, label, safe: Callable[[str], str], ref_labels=None) -> str:
     field = getattr(card, name)
     if field is None or not field.verified:
-        return f"- {label}：{_UNVERIFIED}"
+        return ""  # nothing verified: leave the field out instead of printing a placeholder
     return f"- {label}：{safe(field.text)}{_badge(result, card.paper_key, f'card#{name}', safe, ref_labels)}"
 
 
@@ -124,9 +134,10 @@ def _numbers(card: PaperCard, safe: Callable[[str], str]) -> str:
     rows = [number for number in card.key_numbers if number.verified]
     if not rows:
         return ""
-    lines = ["| 指标 | 数值 | 条件 |", "|---|---|---|"]
+    lines = ["| 指标 | 数值 | 模型 | 数据集 / 条件 |", "|:---|:---|:---|:---|"]
     for number in rows:
-        cells = [_cell(safe, number.metric), _cell(safe, number.value), _cell(safe, number.setting)]
+        where = " / ".join(item for item in (number.dataset, number.setting) if item) or "论文未说明"
+        cells = [_cell(safe, number.metric), _cell(safe, number.value), _cell(safe, number.model or "—"), _cell(safe, where)]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 

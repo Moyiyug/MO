@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 
 from ..models.enums import ClaimLabel
-from ..models.evidence import EvidenceItem, ReportClaim
+from ..models.evidence import EvidenceItem, ReportClaim, paper_meta_of
 from ..models.reader_report import (
     AllowedNumericObservation,
     ForbiddenClaim,
@@ -392,6 +392,7 @@ class SectionEvidencePacketBuilder:
                 source_uri=item.source_uri,
                 locator=item.locator,
                 quote_or_summary=item.quote_or_summary,
+                paper_meta=paper_meta_of(item),
             )
             for index, item in enumerate(selected, start=1)
         ]

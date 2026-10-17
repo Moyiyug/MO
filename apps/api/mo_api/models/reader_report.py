@@ -159,6 +159,7 @@ class SectionEvidenceItem(BaseModel):
     source_uri: str
     locator: str | None = None
     quote_or_summary: str
+    paper_meta: dict | None = None  # identity of paper-scoped evidence (models.evidence.paper_meta_of)
 
 
 class NumericObservationContext(BaseModel):

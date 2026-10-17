@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field, model_validator
 SCHEMA_VERSION = "paper-scout-v1"
 CARD_VERSION = "paper-card-v1"
 
-PaperRole = Literal["original", "survey", "benchmark", "related"]
+NO_GOOD_PAPERS = "没有找到足够相关的论文"
+
+PaperRole = Literal["original", "survey", "benchmark", "application", "related"]
 SeedOrigin = Literal["repo_citation", "citation_graph", "keyword_search", "user_paper"]
 SourceName = Literal["arxiv", "openalex", "semantic_scholar", "crossref"]
 FulltextKind = Literal["arxiv_html", "pdf", "abstract_only"]
@@ -174,6 +176,7 @@ class PaperPick(BaseModel):
     score: float
     reason: str = Field(max_length=200)
     origin: SeedOrigin
+    signals: dict[str, Any] = Field(default_factory=dict)
 
 
 class CardField(BaseModel):
@@ -189,6 +192,8 @@ class KeyNumber(BaseModel):
     setting: str = Field(max_length=160)
     quote: str = Field(max_length=300)
     verified: bool = False
+    model: str = Field(default="", max_length=80)  # evaluated model / variant, e.g. YOLOv5x
+    dataset: str = Field(default="", max_length=80)  # empty when the paper does not name one
 
 
 class PaperCard(BaseModel):
@@ -207,6 +212,10 @@ class PaperCard(BaseModel):
     limitations: CardField | None = None
     status: CardStatus
     cost_tokens: int = 0
+    paper_type: str = ""  # model's reading of the paper type; the program's role stays authoritative
+    evaluated_model: str = ""
+    dataset: str = ""
+    claims: list[CardField] = Field(default_factory=list, max_length=4)
 
 
 class StepPaperLink(BaseModel):

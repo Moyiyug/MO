@@ -18,7 +18,7 @@ _PROMPT_PATH = Path(__file__).resolve().parent.parent.parent / "prompts" / "pape
 _STRING = {"type": "string"}
 _FIELD_KEYS = ("problem", "method", "rationale", "setup", "limitations")
 _SUB_KEYS = ("text", "quote", "section")
-_NUMBER_KEYS = ("metric", "value", "setting", "quote")
+_NUMBER_KEYS = ("metric", "value", "setting", "quote", "model", "dataset")
 _LIMITS = {
     "text": 400,
     "quote": 300,
@@ -26,11 +26,16 @@ _LIMITS = {
     "metric": 60,
     "value": 40,
     "setting": 160,
+    "model": 80,
+    "dataset": 80,
+    "paper_type": 40,
+    "evaluated_model": 80,
 }
 _ROLE_ZH = {
     "original": "原始论文",
     "survey": "综述",
     "benchmark": "基准评测",
+    "application": "应用案例",
     "related": "相关工作",
 }
 
@@ -51,6 +56,10 @@ CARD_SCHEMA: dict = _object(
         "setup": _field_schema(),
         "limitations": _field_schema(),
         "key_numbers": {"type": "array", "items": _number_schema()},
+        "paper_type": _STRING,
+        "evaluated_model": _STRING,
+        "dataset": _STRING,
+        "claims": {"type": "array", "items": _field_schema()},
     }
 )
 
@@ -130,6 +139,10 @@ def _normalize(value: dict) -> dict:
         for item in numbers[:5]:
             cleaned.append(_normalize_number(item))
     raw["key_numbers"] = cleaned
+    for key in ("paper_type", "evaluated_model", "dataset"):
+        raw[key] = _clip(value.get(key), _LIMITS.get(key, 80))
+    claims = value.get("claims")
+    raw["claims"] = [_normalize_field(item) for item in claims[:4]] if isinstance(claims, list) else []
     return raw
 
 
