@@ -278,7 +278,7 @@ def test_card_fallback_text_is_chinese_not_raw_english():
     assert "Recall" not in field.text and "见原文" not in field.text
     card = template_card(PaperRecord(ids=PaperIds(doi="10.1/z"), title="t", abstract="First sentence is here. Second one too."),
                          "abstract_only", "doi:10.1/z")
-    assert card.problem.text.startswith("（只读到摘要")
+    assert card.problem.text == ""
     assert "First sentence" not in card.problem.text
 
 
@@ -307,3 +307,29 @@ def test_embedder_falls_back_to_e5_when_bge_unavailable(tmp_path):
     embedder = load_paper_embedder(str(tmp_path), fetch=fetch)
     assert embedder is not None and embedder.name == E5_SMALL.name
     assert load_paper_embedder(str(tmp_path / "none"), fetch=lambda url: None) is None
+
+
+def test_reason_phrases_have_no_raw_search_fragments() -> None:
+    from mo_api.services.papers import select
+
+    src = open(select.__file__, encoding="utf-8").read()
+    assert "关键词搜索命中" not in src
+    assert "标题含 yolov" not in src
+
+
+def test_domain_application_is_not_benchmark() -> None:
+    names = ["yolov5"]
+    app = _cand("Vehicle detection with YOLOv5 in traffic", "We evaluate yolov5 for vehicle detection. Comparison of two settings.")
+    assert classify_role(app, names, ["yolov5"]) != "benchmark"
+    bench = _cand("A benchmark of real-time detectors", "We compare yolov5 and yolov8.")
+    assert classify_role(bench, names, ["yolov5"]) == "benchmark"
+
+
+def test_unavailable_source_hidden_when_its_papers_present() -> None:
+    from mo_api.models.paper import PaperCard, PaperScoutResult
+    from mo_api.services.paper_render import _summary
+
+    card = PaperCard(paper_key="arxiv:2501.13400", title="T", url="https://arxiv.org/abs/2501.13400", fulltext_kind="abstract_only", status="template")
+    result = PaperScoutResult(status="ok", cards=[card], source_status={"arxiv": "unavailable", "crossref": "unavailable"})
+    text = _summary(result, lambda x: x)
+    assert "arXiv" not in text and "Crossref" in text

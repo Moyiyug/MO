@@ -40,3 +40,16 @@ describe('ParamCards polish', () => {
     expect(container.textContent).not.toContain('`')
   })
 })
+
+describe('ParamCards direction labels', () => {
+  it('uses 开启/关闭 for switches and hides direction for text values', async () => {
+    const { render } = await import('@testing-library/react')
+    const { ParamCards } = await import('./ParamCards')
+    const mk = (name: string, typical: string) => ({ name, meaning: 'm', effect_up: '会变慢', effect_down: '会变快', typical, locations: [], status: 'confirmed' })
+    const { container } = render(<ParamCards params={[mk('augment', 'False'), mk('profile', 'default.yaml'), mk('ef', '64')] as never} />)
+    expect(container.querySelector('#mech-param-augment')?.textContent).toContain('开启')
+    expect(container.querySelector('#mech-param-augment')?.textContent).not.toContain('调大')
+    expect(container.querySelector('#mech-param-profile')?.textContent).not.toMatch(/调大|调小|开启/)
+    expect(container.querySelector('#mech-param-ef')?.textContent).toContain('调大')
+  })
+})

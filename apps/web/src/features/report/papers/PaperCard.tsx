@@ -23,7 +23,7 @@ export function PaperCard({ card, result }: { card: PaperCardModel; result: Pape
     {meta && <p>{meta}</p>}
     {why && <p className="mo-mech-size-note">为什么选它：{why}</p>}
     {FIELD_LABELS.map(([name, label]) => <FieldLine key={name} label={label} field={fieldOf(card, name)} />)}
-    {numbers.length > 0 && <table>
+    {numbers.length > 0 && <table className="mo-paper-numbers">
       <caption className="mo-mech-label">关键数字</caption>
       <thead><tr><th align="left">指标</th><th align="left">数值</th><th align="left">模型</th><th align="left">数据集 / 条件</th></tr></thead>
       <tbody>
@@ -41,10 +41,18 @@ export function PaperCard({ card, result }: { card: PaperCardModel; result: Pape
 function FieldLine({ label, field }: { label: string; field: CardField | null }) {
   const [open, setOpen] = useState(false)
   if (!field?.verified) return null
+  const section = field.section === 'Abstract' ? '摘要' : field.section
+  if (!field.text.trim()) {
+    // nothing distilled: show the verified source sentence itself, no placeholder
+    return field.quote ? <p>
+      <strong className="mo-mech-label">{label}</strong>
+      <span className="mo-mech-excerpt">{field.quote}{section ? `（${section}）` : ''}</span>
+    </p> : null
+  }
   return <p>
     <strong className="mo-mech-label">{label}</strong>
     {field.text}
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>原文</button>
-    {open && <span className="mo-mech-excerpt">{field.quote}{field.section ? `（${field.section}）` : ''}</span>}
+    {open && <span className="mo-mech-excerpt">{field.quote}{section ? `（${section}）` : ''}</span>}
   </p>
 }

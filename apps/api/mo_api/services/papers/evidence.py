@@ -34,7 +34,7 @@ def record_paper_evidence(evidence_service, task_id: str, result: PaperScoutResu
             if field is None or not field.verified:
                 continue
             locator = f"card#{name}"
-            quote = f"{field.text}\n> {field.quote}"[:2000]
+            quote = (f"{field.text}\n> {field.quote}" if field.text else field.quote)[:2000]
             index[f"{card.paper_key}#{locator}"] = _add(
                 evidence_service,
                 task_id=task_id,

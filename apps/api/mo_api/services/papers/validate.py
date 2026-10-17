@@ -21,8 +21,8 @@ NUM_RE = re.compile(r"\d+(?:[.,]\d+)?%?|\d+(?:\.\d+)?[x×]")
 _MIN_QUOTE = 20
 _FIELDS = ("problem", "method", "rationale", "setup", "limitations")
 _SENTENCE_BREAK = re.compile(r"\.\s+(?=[A-Z])")
-_NUMBER_FALLBACK = "（含具体数字，请看下方原文）"
-_ABSTRACT_FALLBACK = "（只读到摘要，未提炼；展开可看原文）"
+_NUMBER_FALLBACK = ""  # empty text: renderers hide the line and show the verified quote only
+_ABSTRACT_FALLBACK = ""  # abstract-only card: the badge says so once; no per-field placeholder
 _UNIFY = str.maketrans(
     {
         "\u201c": '"',

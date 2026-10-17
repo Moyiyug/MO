@@ -171,7 +171,7 @@ def test_reason_text_examples():
         "综述：引用了仓库原始论文；摘要提到 hnsw、faiss；ACM CSUR 2023，年均被引 40 次"
     )
     assert build_reason(benchmark, "benchmark", ["HNSW"], this_year=_YEAR) == (
-        "基准评测：关键词搜索命中；标题含 HNSW；arXiv 预印本，年均被引 3 次"
+        "基准评测：按仓库主题检索得到；标题含 HNSW；arXiv 预印本，年均被引 3 次"
     )
 
 

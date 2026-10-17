@@ -66,10 +66,16 @@ def _summary(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
         f"综述 {counts['survey']} 篇、基准评测 {counts['benchmark']} 篇、应用案例 {counts['application']} 篇）。"
         "应用案例是把这个工具用在别的领域的论文，只作参考，不是对工具原理的解释。"
     )
+    present = {
+        {"arxiv": "arxiv", "openalex": "openalex", "s2": "semantic_scholar", "doi": "crossref"}.get(
+            card.paper_key.split(":", 1)[0]
+        )
+        for card in result.cards
+    }
     down = [
         _SOURCE.get(name, safe(str(name)))
         for name, status in result.source_status.items()
-        if status != "ok"
+        if status != "ok" and name not in present
     ]
     if down:
         text += "论文来源暂不可用：" + "、".join(down) + "。"
@@ -118,14 +124,14 @@ def _card_block(
         field = getattr(card, name)
         if field is None or not field.verified or not field.quote:
             continue
-        section = f"（{safe(field.section)}）" if field.section else ""
+        section = f"（{'摘要' if field.section == 'Abstract' else safe(field.section)}）" if field.section else ""
         lines.extend(["", f"> 原文：\"{safe(field.quote)}\"{section}"])
     return "\n".join(lines)
 
 
 def _field_line(result, card, name, label, safe: Callable[[str], str], ref_labels=None) -> str:
     field = getattr(card, name)
-    if field is None or not field.verified:
+    if field is None or not field.verified or not (field.text or "").strip():
         return ""  # nothing verified: leave the field out instead of printing a placeholder
     return f"- {label}：{safe(field.text)}{_badge(result, card.paper_key, f'card#{name}', safe, ref_labels)}"
 

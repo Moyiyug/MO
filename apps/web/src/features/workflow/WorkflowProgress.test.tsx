@@ -25,4 +25,12 @@ describe('running node progress', () => {
     render(<WorkflowNodeDetailPanel step={step} status="completed" />)
     expect(screen.queryByTestId('drawer-elapsed')).toBeNull()
   })
+
+  it('keeps the timer when the drawer is reopened (same node, remount)', () => {
+    const first = render(<WorkflowNodeDetailPanel step={{ ...step, id: 'keep' }} status="running" />)
+    act(() => { vi.advanceTimersByTime(70_000) })
+    first.unmount()
+    render(<WorkflowNodeDetailPanel step={{ ...step, id: 'keep' }} status="running" />)
+    expect(screen.getByTestId('drawer-elapsed')).toHaveTextContent('已运行 1分10秒')
+  })
 })

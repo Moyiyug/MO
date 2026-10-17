@@ -165,9 +165,14 @@ def _repo_notes(repo: RepoMechanism, safe: Callable[[str], str]) -> list[str]:
         lines.extend(["", "**关键参数**", ""])
         for card in repo.params:
             typical = f"；典型值 {safe(card.typical)}" if card.typical else ""
-            lines.append(
-                f"- `{safe(card.name)}`：{safe(card.meaning)}；调大{safe(card.effect_up)}；调小{safe(card.effect_down)}{typical}"
-            )
+            value = (card.typical or "").strip()
+            if not value or any(ch.isdigit() for ch in value):
+                effect = f"；调大{safe(card.effect_up)}；调小{safe(card.effect_down)}"
+            elif value.lower() in {"true", "false", "on", "off", "是", "否", "开", "关", "开启", "关闭"}:
+                effect = f"；开启{safe(card.effect_up)}；关闭{safe(card.effect_down)}"
+            else:
+                effect = f"；影响：{safe(card.effect_up)}" if card.effect_up else ""
+            lines.append(f"- `{safe(card.name)}`：{safe(card.meaning)}{effect}{typical}")
     if repo.highlights:
         lines.extend(["", "**突破点**", ""])
         for item in repo.highlights:

@@ -58,7 +58,7 @@ export function MechanismChapter({ mechanism, figures, papers, evidenceById, tas
           {repo.size_note && <p className="mo-mech-size-note" role="note">{repo.size_note}</p>}
           {(repo.status === 'skipped' || repo.status === 'failed') && <p className="mo-mech-size-note" role="note">{repoSkipText(repo.skip_reason)}</p>}
           {repo.one_line && <p>{inlineCode(repo.one_line)}</p>}
-          {path && <p className="mo-mech-path">{path.title}</p>}
+          {path && <p className="mo-mech-path">{inlineCode(path.title)}</p>}
         </div>
       })}
     </div>

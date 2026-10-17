@@ -34,7 +34,7 @@ export function StepCard({ step, number, paperLink, evidenceById, taskId, report
     title={step.status === 'unconfirmed' ? UNCONFIRMED_HINT : undefined}
   >
     <header className="mo-mech-card-head">
-      <h3><span className="mo-mech-card-order">{number ?? step.order}</span> {step.title}</h3>
+      <h3><span className="mo-mech-card-order">{number ?? step.order}</span> {inlineCode(step.title)}</h3>
       <span className="mo-mech-status">{STATUS_MARK[step.status]} {STATUS_TEXT[step.status]}</span>
     </header>
     <p><strong className="mo-mech-label">做什么</strong>{inlineCode(step.what)}</p>
@@ -50,6 +50,6 @@ export function StepCard({ step, number, paperLink, evidenceById, taskId, report
     {open && <pre className="mo-mech-excerpt">{excerpt}</pre>}
     {taskId && reportVersion && section && evidenceId && <ReportEvidenceLink taskId={taskId} reportVersion={reportVersion} section={section} evidenceId={evidenceId} evidence={evidence} ordinal={1} text={evidence ? `[${evidence.reader_ref}]` : `[${evidenceId}]`} />}
     {paperLink && <p><button type="button" onClick={() => document.getElementById(paperLink.anchorId)?.scrollIntoView({ behavior: 'smooth' })}>论文依据：{paperLink.title} — {paperLink.quote}</button></p>}
-    {step.note && <p className="mo-mech-note">{step.note}</p>}
+    {step.note && <p className="mo-mech-note">{inlineCode(step.note)}</p>}
   </article>
 }

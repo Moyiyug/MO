@@ -156,6 +156,10 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       setActiveSection('clarifications')
       return
     }
+    if (task?.status !== 'WAITING_USER_CLARIFICATION') {
+      toast.info('计划还在生成，生成完成后再提交澄清。')
+      return
+    }
     try {
       await submitClarifications.mutateAsync({
         taskId,
@@ -193,6 +197,9 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       toast.error(error instanceof Error ? error.message : '批准计划失败')
     }
   }
+
+  // Questions can be answered while the plan is still generating; only submitting waits.
+  const clarificationEditable = ['WAITING_USER_CLARIFICATION', 'PLANNING', 'REPLANNING'].includes(task?.status ?? '')
 
   const regenerate = async () => {
     try {
@@ -297,6 +304,9 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                 {activeSection === 'clarifications' && (
                   <section className="space-y-4" aria-labelledby="clarifications-title">
                     <h2 id="clarifications-title" className="text-base font-semibold">澄清问题</h2>
+                    {clarificationEditable && task?.status !== 'WAITING_USER_CLARIFICATION' && (
+                      <p className="text-xs text-[var(--mo-ink-muted)]" data-testid="clarification-wait-note">计划还在生成，可以先选好答案，生成完成后再提交。</p>
+                    )}
                     {plan.clarifying_questions.length === 0 ? (
                       <p className="text-sm text-[var(--mo-ink-muted)]">当前没有待回答的澄清问题。</p>
                     ) : (
@@ -310,7 +320,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                               id={`question-${question.id}`}
                               className="mt-2 h-9 w-full border border-input bg-background px-3 text-sm"
                               value={clarificationAnswers[question.id] ?? ''}
-                              disabled={task.status !== 'WAITING_USER_CLARIFICATION'}
+                              disabled={!clarificationEditable}
                               onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
                             >
                               <option value="">请选择</option>
@@ -321,7 +331,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                               id={`question-${question.id}`}
                               className="mt-2"
                               value={clarificationAnswers[question.id] ?? ''}
-                              disabled={task.status !== 'WAITING_USER_CLARIFICATION'}
+                              disabled={!clarificationEditable}
                               onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
                             />
                           )}

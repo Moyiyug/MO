@@ -78,3 +78,11 @@ export function stepNumbers(layout: { rows: { cells: ({ step_id: string } | null
   }
   return numbers
 }
+
+/** 调大/调小 only makes sense for numbers. Switches get 开启/关闭; text or object values get one neutral line. */
+export function directionLabels(typical: string | null): [string, string] | null {
+  const value = (typical ?? '').trim()
+  if (!value || /\d/.test(value)) return ['↑ 调大', '↓ 调小']
+  if (/^(true|false|on|off|是|否|开|关|开启|关闭)$/i.test(value)) return ['↑ 开启', '↓ 关闭']
+  return null
+}

@@ -166,8 +166,7 @@ def _source_phrase(candidate: PaperCandidate) -> str:
             return "被仓库原始论文引用"
         return "引用了仓库原始论文"
     if candidate.origin == "keyword_search":
-        query = detail.removeprefix("query:").strip()
-        return "关键词搜索命中"
+        return "按仓库主题检索得到"
     return "其他来源"
 
 
@@ -175,7 +174,8 @@ def _relevance_phrase(candidate: PaperCandidate, anchors_hit: list[str]) -> str:
     title = (candidate.record.title or "").casefold()
     title_hits = [anchor for anchor in anchors_hit if anchor and anchor.casefold() in title]
     if title_hits:
-        return f"标题含 {title_hits[0]}"
+        word = re.search(r"[\w\-]*" + re.escape(title_hits[0]) + r"[\w\-]*", candidate.record.title or "", re.IGNORECASE)
+        return f"标题含 {word.group(0) if word else title_hits[0]}"
     words = [anchor for anchor in anchors_hit if anchor][:3]
     if not words:
         return "摘要未点名方法"

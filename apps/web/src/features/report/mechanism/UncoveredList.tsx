@@ -1,6 +1,7 @@
 import type { CodeLocation, UncoveredItem } from '@/types'
 
 import { locationLabel } from './mechanismModel'
+import { inlineCode } from './inlineCode'
 
 /** 与 `mechanism_render.py` 的未覆盖原因一致。 */
 const UNCOVERED_REASON = {
@@ -17,7 +18,7 @@ export function UncoveredList({ items }: { items: Array<{ what: string; reason: 
     <summary>未覆盖（{items.length} 项）</summary>
     <ul>
       {items.map((item) => <li key={`${item.reason}-${item.what}`}>
-        {item.what} {UNCOVERED_REASON[item.reason]}
+        {inlineCode(item.what)} {UNCOVERED_REASON[item.reason]}
         {item.hint && <span> {locationLabel(item.hint)}</span>}
       </li>)}
     </ul>

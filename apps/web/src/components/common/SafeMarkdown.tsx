@@ -129,17 +129,17 @@ export function SafeMarkdown({ markdown, className, citationTitles }: SafeMarkdo
             </pre>
           ),
           table: (props) => (
-            <div className="overflow-x-auto">
+            <div className="mo-md-table-wrap overflow-x-auto">
               <table {...withoutMarkdownNode(props)} />
             </div>
           ),
           th: (props) => {
             const { className, ...rest } = withoutMarkdownNode(props)
-            return <th className={cn('min-w-[8rem] align-top', className)} {...rest} />
+            return <th className={cn('min-w-[5.5rem] align-top', className)} {...rest} />
           },
           td: (props) => {
             const { className, ...rest } = withoutMarkdownNode(props)
-            return <td className={cn('min-w-[8rem] align-top', className)} {...rest} />
+            return <td className={cn('min-w-[5.5rem] align-top', className)} {...rest} />
           },
         }}
       >

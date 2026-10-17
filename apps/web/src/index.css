@@ -2197,9 +2197,19 @@
   .mo-report-article-markdown li { margin: 0.25rem 0; }
   .mo-report-article-markdown strong { font-weight: 650; }
   .mo-report-article-markdown table { width: 100%; margin: 1rem 0 1.25rem; border-collapse: collapse; font-size: 0.85rem; line-height: 1.55; border: 1px solid var(--mo-line); }
-  .mo-report-article-markdown th { padding: 0.55rem 0.7rem; text-align: left; white-space: nowrap; font-weight: 650; background: color-mix(in oklch, var(--mo-blue-faint) 55%, white); border-bottom: 1px solid var(--mo-line); }
-  .mo-report-article-markdown td { padding: 0.55rem 0.7rem; vertical-align: top; border-bottom: 1px solid var(--mo-line); }
+  .mo-report-article-markdown th { padding: 0.55rem 0.7rem; text-align: left; white-space: normal; overflow-wrap: anywhere; font-weight: 650; background: color-mix(in oklch, var(--mo-blue-faint) 55%, white); border-bottom: 1px solid var(--mo-line); }
+  .mo-report-article-markdown td { padding: 0.55rem 0.7rem; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--mo-line); }
   .mo-report-article-markdown tbody tr:nth-child(even) { background: color-mix(in oklch, var(--mo-paper) 55%, white); }
+  /* Wide tables: shrink columns first; if still wider, scroll with a shadow hint and a pinned first column. */
+  .mo-md-table-wrap {
+    background:
+      linear-gradient(to right, white 30%, transparent) left / 2rem 100% no-repeat local,
+      linear-gradient(to left, white 30%, transparent) right / 2rem 100% no-repeat local,
+      linear-gradient(to right, rgba(0,0,0,0.12), transparent) left / 0.6rem 100% no-repeat scroll,
+      linear-gradient(to left, rgba(0,0,0,0.12), transparent) right / 0.6rem 100% no-repeat scroll;
+  }
+  .mo-md-table-wrap table { table-layout: auto; }
+  .mo-md-table-wrap th:first-child, .mo-md-table-wrap td:first-child { position: sticky; left: 0; background: white; z-index: 1; }
   .mo-report-article-markdown blockquote { margin: 1rem 0; padding: 0.6rem 1rem; border-left: 3px solid var(--mo-line); color: var(--mo-ink-muted); }
   .mo-report-article-section { padding: 2.25rem 0; }
   .mo-report-article-section > h2 { margin-bottom: 1.1rem; }

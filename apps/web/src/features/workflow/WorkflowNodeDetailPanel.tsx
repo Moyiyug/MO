@@ -27,7 +27,7 @@ export function WorkflowNodeDetailPanel({
   approving,
   allowStepApproval = false,
 }: WorkflowNodeDetailPanelProps) {
-  const elapsed = useElapsed(status === 'running')
+  const elapsed = useElapsed(status === 'running', step?.id)
 
   if (!step) {
     return (

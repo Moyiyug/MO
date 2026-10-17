@@ -121,6 +121,25 @@ describe('PaperChapter', () => {
     expect(original).not.toHaveTextContent('只读到摘要')
   })
 
+  it('shows the verified abstract sentence, never a placeholder, when nothing was distilled', () => {
+    const papers = samplePapers()
+    const card = papers.cards[0]
+    const quote = 'Hierarchical graphs are slow to scan across the whole index.'
+    const patched = { ...papers, cards: [{ ...card, problem: { text: '', quote, section: 'Abstract', verified: true } }, ...papers.cards.slice(1)] }
+    const { container } = render(<PaperChapter papers={patched} />)
+    expect(container).toHaveTextContent(quote)
+    expect(container).toHaveTextContent('（摘要）')
+    expect(container).not.toHaveTextContent('见原文')
+    expect(container).not.toHaveTextContent('请看下方原文')
+  })
+
+  it('does not call a source unavailable when its papers are shown', () => {
+    const papers = samplePapers()
+    const patched = { ...papers, source_status: { ...papers.source_status, arxiv: 'unavailable' as const } }
+    render(<PaperChapter papers={patched} />)
+    expect(screen.queryByText(/暂不可用：.*arXiv/)).not.toBeInTheDocument()
+  })
+
   it('skipped shows one line', () => {
     const { container } = render(<PaperChapter papers={skippedPapers()} />)
     expect(screen.getByText('论文来源暂不可用，本次未做论文调研。')).toBeInTheDocument()

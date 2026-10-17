@@ -3,6 +3,7 @@ import type { CanonicalReportSectionKey, MechanismExplainer, MechanismPhase, Mec
 import { paperLinkFor } from '../papers/paperLabels'
 import { pathFor } from './mechanismModel'
 import { StepCard } from './StepCard'
+import { inlineCode } from './inlineCode'
 
 const PLACEHOLDER = '该仓库在这一步没有对应的实现，或没有追踪到'
 
@@ -21,7 +22,7 @@ export function AlignedSteps({ m, phase, rowNumberOf, papers, evidenceById, task
   const alignment = m.alignments.find((item) => item.phase === phase)
   if (m.repos.length >= 2 && alignment) {
     return <div className="mo-mech-aligned">
-      {alignment.note && <p className="mo-mech-align-note">{alignment.note}</p>}
+      {alignment.note && <p className="mo-mech-align-note">{inlineCode(alignment.note)}</p>}
       {alignment.step_pairs.map((pair, index) => <div key={index} className="mo-mech-align" data-cols="2">
         {([pair[0], pair[1]] as const).map((stepId, side) => {
           const step = stepOf(m.repos[side], stepId)

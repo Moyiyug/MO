@@ -92,8 +92,12 @@ export function paperSummary(result: PaperScoutResult): string {
   return text
 }
 
-export function unavailableSourceNames(sourceStatus: Record<string, SourceStatus>): string[] {
-  return Object.entries(sourceStatus).filter(([, status]) => status !== 'ok').map(([name]) => SOURCE_LABEL[name] ?? name)
+const KEY_PREFIX_SOURCE: Record<string, string> = { arxiv: 'arxiv', openalex: 'openalex', s2: 'semantic_scholar', doi: 'crossref' }
+
+export function unavailableSourceNames(sourceStatus: Record<string, SourceStatus>, cards: PaperCard[] = []): string[] {
+  // a source that supplied a shown paper is not "unavailable"
+  const present = new Set(cards.map((card) => KEY_PREFIX_SOURCE[card.paper_key.split(':')[0]]))
+  return Object.entries(sourceStatus).filter(([name, status]) => status !== 'ok' && !present.has(name)).map(([name]) => SOURCE_LABEL[name] ?? name)
 }
 
 export function fieldOf(card: PaperCard, name: PaperFieldName): CardField | null {

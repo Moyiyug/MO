@@ -399,17 +399,17 @@ def _anchor_hits(text: str, anchors: list[str]) -> list[str]:
 
 
 def _is_benchmark(candidate: PaperCandidate, method_names: list[str]) -> bool:
-    blob = f"{candidate.record.title}\n{candidate.record.abstract}"
+    """A benchmark compares several methods. One domain application of a model is not one."""
+    title = candidate.record.title or ""
+    blob = f"{title}\n{candidate.record.abstract}"
     if not any(re.search(pattern, blob, re.IGNORECASE) for pattern in BENCH_PATTERNS):
         return False
-    abstract = (candidate.record.abstract or "").casefold()
-    if "we evaluate" in abstract:
+    if any(re.search(pattern, title, re.IGNORECASE) for pattern in BENCH_PATTERNS):
         return True
-    hits = 0
-    for name in method_names:
-        token = name.strip().casefold()
-        if token and token in abstract:
-            hits += 1
+    if any(re.search(pattern, title, re.IGNORECASE) for pattern in APPLICATION_CUES):
+        return False  # e.g. "Vehicle detection with X": an application, labelled as such
+    abstract = (candidate.record.abstract or "").casefold()
+    hits = sum(1 for name in method_names if name.strip() and name.strip().casefold() in abstract)
     return hits >= 2
 
 

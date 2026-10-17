@@ -1,4 +1,16 @@
-export function RoutePendingPage() {
+import { useEffect, useState } from 'react'
+
+/** Fast loads show nothing: the notice only appears when loading takes longer than this. */
+export const PENDING_DELAY_MS = 250
+
+export function RoutePendingPage({ delayMs = PENDING_DELAY_MS }: { delayMs?: number } = {}) {
+  const [visible, setVisible] = useState(delayMs <= 0)
+  useEffect(() => {
+    if (delayMs <= 0) return
+    const timer = window.setTimeout(() => setVisible(true), delayMs)
+    return () => window.clearTimeout(timer)
+  }, [delayMs])
+  if (!visible) return <div role="status" aria-live="polite" aria-busy="true" className="min-h-[40vh]" />
   return (
     <section
       className="mo-blueprint-panel mx-auto my-8 max-w-2xl space-y-2 p-6"

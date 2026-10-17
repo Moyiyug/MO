@@ -11,7 +11,7 @@ export function PaperChapter({ papers }: { papers?: PaperScoutResult | null }) {
     return <section id="report-section-papers" className="mo-report-article-section"><p>{line}</p></section>
   }
 
-  const unavailable = unavailableSourceNames(papers.source_status)
+  const unavailable = unavailableSourceNames(papers.source_status, papers.cards)
   return <section id="report-section-papers" className="mo-report-article-section mo-mech">
     <p className="mo-report-chapter-number">专题</p>
     <h2>论文怎么说</h2>

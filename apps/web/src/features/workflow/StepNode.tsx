@@ -18,7 +18,7 @@ import { formatElapsed, useElapsed } from './useElapsed'
 
 function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
   const { step, displayStatus } = data
-  const elapsed = useElapsed(displayStatus === 'running')
+  const elapsed = useElapsed(displayStatus === 'running', step.id)
   const isHighRisk =
     step.risk_level === 'high' || step.requires_approval
   const statusMark =
