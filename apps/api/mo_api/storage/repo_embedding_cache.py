@@ -61,19 +61,33 @@ def make_cache_key(
 
 
 class RepoEmbeddingCache:
-    def __init__(self, path: str | Path, *, dimension: int = 384) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        dimension: int = 384,
+        max_bytes: int | None = None,
+        busy_timeout_ms: int = 2000,
+        wal: bool = False,
+    ) -> None:
         self.path = Path(path)
         self.dimension = dimension
+        self.max_bytes = max_bytes
+        self._busy_timeout_ms = int(busy_timeout_ms)
+        self._wal = wal
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, isolation_level=None)
-        connection.execute("PRAGMA busy_timeout=2000")
+        connection.execute(f"PRAGMA busy_timeout={self._busy_timeout_ms}")
         return connection
 
     def _ensure_schema(self) -> None:
         with self._connect() as connection:
+            if self._wal:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("PRAGMA synchronous=NORMAL")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS embeddings (
@@ -168,6 +182,10 @@ class RepoEmbeddingCache:
                 existing = self._decode(row[1], int(row[0]), str(row[2]))
                 if existing is not None and str(row[2]) == payload_hash:
                     continue
+                if existing is not None and np.allclose(
+                    existing, np.frombuffer(blob, dtype="<f4"), atol=1e-4
+                ):
+                    continue  # same vector up to float noise (e.g. padding)
                 if existing is not None:
                     raise EmbeddingCacheConflict()
                 connection.execute(
@@ -188,4 +206,43 @@ class RepoEmbeddingCache:
             raise
         finally:
             connection.close()
+        if stored:
+            self.prune()
         return stored
+
+    def size_bytes(self) -> int:
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                total += Path(str(self.path) + suffix).stat().st_size
+            except OSError:
+                pass
+        return total
+
+    def prune(self) -> int:
+        """Drop oldest rows (lowest rowid) once the file passes ``max_bytes``.
+
+        Frees down to 80% of the cap. Returns the number of rows removed.
+        """
+        if not self.max_bytes or self.size_bytes() <= self.max_bytes:
+            return 0
+        row_size = self.dimension * 4 + 160
+        connection = self._connect()
+        try:
+            count = int(connection.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0])
+            keep = max(0, int(self.max_bytes * 0.8 / row_size))
+            drop = count - keep
+            if drop <= 0:
+                return 0
+            connection.execute(
+                "DELETE FROM embeddings WHERE rowid IN "
+                "(SELECT rowid FROM embeddings ORDER BY rowid LIMIT ?)",
+                (drop,),
+            )
+            if self._wal:
+                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            return drop
+        except sqlite3.Error:
+            return 0
+        finally:
+            connection.close()

@@ -192,8 +192,15 @@ describe('route boundaries', () => {
   })
 
   it('announces route loading without claiming completion', () => {
-    render(<RoutePendingPage />)
+    render(<RoutePendingPage delayMs={0} />)
 
     expect(screen.getByRole('status')).toHaveTextContent('正在加载工作区')
+  })
+
+  it('does not flash the loading notice on fast loads', async () => {
+    render(<RoutePendingPage delayMs={50} />)
+
+    expect(screen.getByRole('status')).not.toHaveTextContent('正在加载工作区')
+    expect(await screen.findByText('正在加载工作区')).toBeInTheDocument()
   })
 })

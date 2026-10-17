@@ -2576,3 +2576,53 @@ def test_proposal_gap_and_scope_anchors_fit_generation_and_the_final_gate():
     assert any(item.code == "NARRATIVE_CLAIM_ANCHOR_INVALID" for item in fact_issues)
     assert current_publish_blockers(fact_issues)
     del NarrativeParagraph
+
+
+def test_stuck_evidence_id_failure_opens_recovery_without_starting_sanitized_unknown_crash(engine):
+    from datetime import timedelta
+
+    from mo_api.storage.tables import ExecutionBoundaryTable, ResearchGenerationOperationTable
+
+    task_id = "sanitized-stuck"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="compare",
+                repo_urls=[],
+                paper_urls=[],
+                output_language="zh",
+                template="method_selection",
+                permissions={},
+                status=TaskStatus.EXECUTING.value,
+                created_at=NOW,
+            )
+        )
+        session.add(
+            ResearchGenerationOperationTable(
+                operation_key=f"{task_id}:report",
+                task_id=task_id,
+                owner="reader-pipeline",
+                target_kind="report",
+                target_key="full",
+                input_fingerprint="sha256:stuck",
+                status="needs_review",
+                started_at=NOW - timedelta(minutes=5),
+                completed_at=NOW,
+                error_summary="Generation failed; details were sanitized",
+            )
+        )
+        session.commit()
+        interrupt_id = ReportRecoveryService(session).open_stuck_evidence_recovery(task_id)
+        pending = PendingInterruptRepository(session).get_active(task_id)
+        boundary = session.get(ExecutionBoundaryTable, interrupt_id)
+        task = TaskRepository(session).get(task_id)
+    assert interrupt_id
+    assert pending is not None and pending.kind is InterruptKind.REPORT_RECOVERY
+    assert pending.status is InterruptStatus.WAITING_USER
+    assert boundary is not None and boundary.failure_code == "MODEL_RETRYABLE_FAILURE"
+    assert boundary.failure_data["request_state"] == "not_sent"
+    assert task is not None and task.status is TaskStatus.WAITING_USER_APPROVAL
+    with Session(engine) as session:
+        again = ReportRecoveryService(session).open_stuck_evidence_recovery(task_id)
+    assert again is None

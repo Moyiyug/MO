@@ -60,7 +60,7 @@ def _chunk_id_material(
 
 
 def test_chunk_id_uses_canonical_json_sha256() -> None:
-    assert CHUNKER_VERSION == "chunker-v1"
+    assert CHUNKER_VERSION == "chunker-v2"
     identity = _identity("https://github.com/o/a.git?tab=readme")
     chunks = list(iter_chunks(identity, {"README.md": "说明"}))
     content_hash = hashlib.sha256("说明".encode("utf-8")).hexdigest()
@@ -82,12 +82,14 @@ def test_chunk_id_uses_canonical_json_sha256() -> None:
 
 
 def test_chunker_v1_matches_legacy_windows() -> None:
-    text = "b" * 1501
+    from mo_api.storage.repo_chunking import CHUNK_OVERLAP, CHUNK_SIZE
+
+    text = "b" * (CHUNK_SIZE + 1)
     chunks = list(iter_chunks(_identity("https://github.com/o/a"), {"f.txt": text}))
     assert [item.document for item in chunks] == _chunk_text(text)
     assert [item.ordinal for item in chunks] == [0, 1]
-    assert chunks[0].document == "b" * 1500
-    assert chunks[1].document == "b" * 201
+    assert chunks[0].document == "b" * CHUNK_SIZE
+    assert chunks[1].document == "b" * (CHUNK_OVERLAP + 1)
     assert chunks[0].id != chunks[1].id
     ordered = list(
         iter_chunks(_identity("https://github.com/o/a"), {"b.md": "x", "a.md": "y"})

@@ -1,0 +1,16 @@
+{
+  "goal": "hnswlib nearest neighbor search",
+  "repos": [
+    {
+      "url": "https://github.com/nmslib/hnswlib",
+      "readme": "README_hnswlib.md"
+    },
+    {
+      "url": "https://github.com/facebookresearch/faiss",
+      "readme": "README_faiss.md"
+    }
+  ],
+  "down": [
+    "semantic_scholar"
+  ]
+}

@@ -43,6 +43,7 @@ class MeasurementConditions(BaseModel):
     hardware: str | None = None
     measured_by: MeasuredBy = "unknown"
     setting: str | None = None
+    model: str | None = None  # model / variant the value was measured on, e.g. YOLOv5x
 
 
 class ComparisonCell(BaseModel):
@@ -53,6 +54,9 @@ class ComparisonCell(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
     conditions: MeasurementConditions | None = None
     note: str | None = Field(default=None, max_length=200)
+    # True when the value comes from a paper (a properly attributed own paper), not from the repo.
+    paper_scoped: bool = False
+    paper_title: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def _filled_needs_evidence(self) -> "ComparisonCell":

@@ -132,3 +132,28 @@ async def test_failed_task_sanitizes_path_and_api_key(
     assert blocking["node"] == "report_writer"
     assert "/home/user" not in blocking["reason"]
     assert "abc123" not in blocking["reason"]
+
+
+async def test_approved_step_is_not_reported_as_blocking_while_it_resumes(
+    client, created_task_id, engine
+) -> None:
+    """After approval the interrupt stays resume_pending until the node finishes.
+
+    The UI must not ask for approval again (a second approve returns 409).
+    """
+    with Session(engine) as session:
+        repo = PendingInterruptRepository(session)
+        pending = repo.request(
+            task_id=created_task_id,
+            node="repo_ingest",
+            kind=InterruptKind.STEP_APPROVAL,
+            reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
+            required_action="approve",
+            risk="medium",
+            idempotency_key=f"{created_task_id}:repo_ingest:resume",
+            status=InterruptStatus.WAITING_USER,
+        )
+        repo.mark_resume_pending(pending.id)
+
+    response = await client.get(f"/api/tasks/{created_task_id}")
+    assert response.json()["blocking"] is None

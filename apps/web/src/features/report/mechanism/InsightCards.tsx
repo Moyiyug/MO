@@ -3,6 +3,7 @@ import { CheckCircle2, Sparkles, XCircle } from 'lucide-react'
 import type { RepoMechanism } from '@/types'
 
 import { stepAnchor } from './mechanismModel'
+import { inlineCode } from './inlineCode'
 
 export function InsightCards({ repo }: { repo: RepoMechanism }) {
   const steps = repo.paths.flatMap((path) => path.steps)
@@ -11,8 +12,8 @@ export function InsightCards({ repo }: { repo: RepoMechanism }) {
 
   return <div className="mo-mech-insights">
     {highlights.map((highlight) => <article key={highlight.title} className="mo-mech-highlight">
-      <h3><Sparkles aria-hidden="true" size={16} /> {highlight.title}</h3>
-      <p>{highlight.explanation}</p>
+      <h3><Sparkles aria-hidden="true" size={16} /> {inlineCode(highlight.title)}</h3>
+      <p>{inlineCode(highlight.explanation)}</p>
       <p>{highlight.step_ids.map((stepId) => {
         const order = steps.find((step) => step.step_id === stepId)?.order
         return <a key={stepId} href={`#${stepAnchor(stepId)}`}>{order ? `见第 ${order} 步` : `见步骤 ${stepId}`}</a>

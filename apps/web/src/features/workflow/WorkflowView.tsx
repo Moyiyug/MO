@@ -117,7 +117,14 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
           if (event.status === 'waiting_user' && matchingStep) {
             openDrawer(matchingStep)
           }
-          if (event.status === 'completed' || event.status === 'skipped' || event.status === 'failed') {
+          // task.blocking only exists server-side once the node waits; without a refetch the
+          // drawer never receives it and renders no approve button.
+          if (
+            event.status === 'waiting_user' ||
+            event.status === 'completed' ||
+            event.status === 'skipped' ||
+            event.status === 'failed'
+          ) {
             void refetchTask()
           }
         },
@@ -186,6 +193,7 @@ function WorkflowCanvas({ taskId }: WorkflowViewProps) {
     try {
       await approveStep.mutateAsync({ taskId, stepId: selectedStep.node_id, approved })
       toast.success(approved ? '审批已提交，等待工作流恢复' : '拒绝已提交，等待服务端确认')
+      void taskQuery.refetch()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '审批失败')
     }

@@ -12,6 +12,112 @@
 - 离线：`test_slot_report.py` 与 `test_stuck_evidence_id_failure_opens_recovery_without_starting` 通过；前端 `taskPrimaryRoute`、`taskStageState`、`PlanReadiness` 共 37 例通过。未跑全量，未调用真实模型。
 - 现场：两个卡住的任务已出现报告恢复面板。其中 LangChain / LlamaIndex 那条重试决定已记下、执行未开始。真实报告是否生成成功尚未验收。
 
+## 2026-10-15 P5-16 论文来源在调研入口注册（分支 feature/p5-papers）
+
+- `services/papers/run.py` 在导入时加载 arxiv、openalex、semantic_scholar、crossref。研究节点只导入这个模块；之前新进程的注册表是空的，开关打开也会得到「论文来源暂不可用」，并且不会探测。
+- 新增新鲜解释器测试：子进程只导入 `mo_api.services.papers.run`，不导入来源适配器，断言 `from_settings` 建出这四个来源。假传输，不发请求。该用例约 13 秒，已写入 `slow_tests.txt`。
+- 测试：`test_paper_regression.py` 4 passed（三个金样场景加这条注册测试）。`test_paper_run.py` 与 `test_paper_research_node.py` 24 passed。没有真实联网，没有真实模型。
+
+## 2026-10-15 P5-16 离线论文调研金样（分支 feature/p5-papers）
+
+- 三个手写场景离线跑 `run_paper_scout`。hnswlib 选中原始论文 arxiv:1603.09320、综述 doi:10.1145/survey、基准评测 arxiv:1807.05614；拒稿原因是 low_quality_venue、retracted、off_topic。FAISS 与 hnswlib 共享 ann-benchmarks，一张卡、两条 pick。两边的引用图都带上综述和基准，粗筛不少于 3 篇，因此不进入关键词检索。四个来源探测失败时 status=skipped，skip_reason 为「论文来源暂不可用」，正文只有这一行。
+- 金样用 UPDATE_GOLDEN=1 写出后，去掉该变量再对照。模型调用不超过 9 次，HTTP 不超过 60 次。已核对引文都在夹具全文里。没有改质量门槛常量。
+- 回归测试导入 arxiv、openalex、semantic_scholar、crossref。生产 `services/papers/run.py` 不导入这些适配器，来源不会注册；该文件不在本任务 §3，没有改。
+- 前端 `fixtures.ts` 复制 hnswlib 与 offline 金样。章节测试改用金样标题、入选理由和三条拒稿说明，行为断言保留。
+- 测试：`test_paper_regression.py` 3 passed。后端全套 `REPORT_READER_CONTRACT_MODE=legacy`，`pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4`：2722 passed，2 warnings，约 909 秒。前端：`test:contracts` 55 passed；`test:unit` 577 passed；lint 通过；build 通过。没有真实联网，没有真实模型。
+
+## 2026-10-15 P5-15 论文章与步骤角标（分支 feature/p5-papers）
+
+- `types/reportV3.ts` 增加与后端对齐的 `PaperScoutResult`、`PaperPick`、`PaperCard`、`CardField`、`KeyNumber`、`StepPaperLink`。`ReportSnapshot.papers` 可空。快照表没有论文列，生成时写在 `provenance.usage_summary.papers`；正文优先读字段，没有则读这份副本。
+- 新增 `features/report/papers`。报告在机制章之前渲染「论文怎么说」：角色徽标、外链标题、为什么选它、五个字段、已核对的关键数字、原文开关、只读到摘要、没选的论文。来源不是 ok 时写「暂不可用」。`skipped` 只显示一行。没有结果时不渲染，目录也不出现。
+- 目录项加在 `ReportSectionNav`，位于第 3 章之后、机制项之前。总览和章节页传入 `hasPapers`。任务表把目录写在 `ReportArticle`，页面上的目录是侧栏组件。
+- 机制步骤卡在 `step_links` 能对上 `(repo_url, step_id)` 时显示「论文依据：短标题 — 引文」，点击滚到论文卡。标题最多 30 字，引文最多 80 字。
+- 为让 eslint 通过，把 `isMeaningfulParam` 从 `ParamCards.tsx` 挪到 `mechanismModel.ts`。这条 `react-refresh/only-export-components` 报错在本任务之前就有，判断没变。
+- 测试：`vitest run src/features/report/papers src/features/report/mechanism` 47 passed（论文章 9 项，含角标滚动）。前端全套：`test:contracts` 55 passed；`test:unit` 577 passed；lint 通过；build 通过。没有新依赖，没有联网。
+
+## 2026-10-15 P5-14 论文章进入报告快照（分支 feature/p5-papers）
+
+- 生成快照时，开关打开就读该任务最新的论文调研结果，放进 `ReportSnapshot.papers`。单章重新生成沿用上一份快照里的结果。开关关闭，或结果是「未开启论文调研」时，字段留空。快照表没有论文列，结果同时写进 `provenance.usage_summary.papers`，重新生成从那里读回。
+- 新增 `services/paper_render.py`。章节标题是「论文怎么说」，插在研究现状之后、机制章之前。未核对字段只显示「未核对，未写入正文」。模板卡和只读到摘要会标明。来源不可用、篇数不足、跳过，都由程序写句子，不调模型。用户文本走渲染器的 `safe`。
+- 测试：`test_paper_report.py` 与 `test_mechanism_report.py` 18 passed；`-k "reader_report_renderer or report_v3"` 通过（1 skipped，无失败）。`REPORT_READER_CONTRACT_MODE=legacy`。没有联网，没有真实模型。
+
+## 2026-10-15 P5-13 论文与机制步骤联动（分支 feature/p5-papers）
+
+- 新增 `services/papers/mechanism_links.py`：只用已核对的 method / rationale 引文，按标题、符号和参数名挂到同一仓库的机制步骤。通用词忽略；至少两个词，或一个长度不少于 8 的原样标识符，才建立链接。每步最多 1 篇，每篇最多 3 步。没有机制结果时返回空。
+- `run_paper_scout` 在登记证据前读取该任务已保存的机制结果并写入 `step_links`。读不到时链接为空，不让调研失败。没有改 `models/mechanism.py` 或 `services/mechanism/`。
+- 测试：`test_paper_mechanism_links.py` 与 `test_paper_run.py` 14 passed。hnswlib 夹具里的 `searchBaseLayer` 和 `addPoint` 能挂上。没有联网，没有调用模型。
+
+## 2026-10-15 P5-12 配方目录与后端全套（分支 feature/p5-papers）
+
+- 获准只把 `paper.query_fill` 和 `paper.extract_card` 写进 `test_model_recipes.py` 的目录规格，条数改为 29。角色、思考级别、json_mode、max_tokens 与配方定义一致。其余断言没有放宽。`test_model_recipes.py` 44 passed。
+- 后端全套在 `REPORT_READER_CONTRACT_MODE=legacy` 下重跑：`pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4`，2703 passed，2 warnings，约 943 秒。没有 `live_model`，没有真实联网。
+
+## 2026-10-15 P5-12 论文调研编排与节点接入（分支 feature/p5-papers）
+
+- 新增 `services/papers/run.py`：开关关闭时直接跳过且不创建 HTTP 客户端；来源都不可用时 skip_reason 为「论文来源暂不可用」；同一任务、计划和指纹已有结果则直接返回。串起探测、仓库引用、收集、打分、选篇、全文、卡片缓存、抽取、核对、证据登记和结果入库。模型预算用尽的论文做成模板卡。未预期异常记为 failed，skip_reason 固定为「论文调研内部错误」，不包含异常原文，也不向外抛出。
+- 新增 `services/papers/evidence.py`：只为已核对字段登记证据，locator 为 `card#字段` 或 `card#number-序号`。
+- `paper_research` 节点在 `paper_scout` 打开时，于 paper_supplement seed 之后调用调研；证据列表改到调用之后收集。开关关闭时不调用。PaperQA / Tavily 与 seed 格式未改。
+- 测试：`test_paper_run.py` 与 `test_paper_evidence.py` 8 passed；`-k paper_research` 21 passed。假来源、假网关、临时 SQLite，没有真实联网。
+- 后端全套 `pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4`：12 failed，2689 passed，约 937 秒。`test_catalog_ids_match_spec` 失败：目录多了 `paper.query_fill` 和 `paper.extract_card`，`test_model_recipes.py` 仍断言 27 条。该文件不在本任务 §3，没有改。另 11 个 slot / write_first 失败是本机 `report_reader_contract_mode=v2`（代码默认 legacy）下 v2 证据包没有 `evidence_id`；将该变量设为 legacy 后重跑这两个文件 11 passed。未推送。
+
+## 2026-10-15 P5-11 论文卡片核对与模板回退（分支 feature/p5-papers）
+
+- 新增 `services/papers/validate.py`：引文规范化后必须是原文子串，否则用滑窗和 SequenceMatcher（阈值 0.85）对回原句；短于 20 字的引文一律不通过。正文里的数字必须出现在引文里，否则改成「见原文」。关键数字对不上就丢掉，最多留 5 条。问题和方法都没核对上、模型报错或草稿为空时，退回摘要句子做成的模板卡；已核对的关键数字在非模型错误的回退里保留。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_card_validate.py`，12 passed。纯函数，没有联网，没有调用模型。
+
+## 2026-10-15 P5-10 论文卡片抽取（分支 feature/p5-papers）
+
+- 新增 recipe `paper.extract_card`（FAST、thinking 关闭、json_mode、max_tokens 2048）和提示词 `prompts/papers/extract_card.md`。`services/papers/card_llm.py` 每篇一次 strict 调用，缺字段补空字符串，截断的 JSON 仍宽松解析并标 `TRUNCATED`，网关异常返回 `MODEL_ERROR` 且不重试。本任务不核对引文。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_card_llm.py` 与 `test_mechanism_llm.py`，15 passed。假网关，没有真实模型调用。
+
+## 2026-10-15 P5-09 论文全文切节（分支 feature/p5-papers）
+
+- 依赖加上 `pypdf==5.1.0`（requirements 与 constraints）。`services/papers/fulltext.py` 用标准库解析 arXiv HTML（按 h2/h3 切节，保留公式 alttext 和表格单元格，参考文献及之后丢掉），PDF 懒加载 pypdf，解析失败退回摘要。全文按论文键缓存为 JSON，命中缓存不再下载。`select_excerpts` 按摘要、引言、方法、实验、局限配额拼片段，实验段优先保留含数字的段落。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_fulltext.py`，10 passed。没有真实联网。安装 pypdf 时提示 gpt-researcher / unstructured-client 希望更高版本，本次仍按任务锁定 5.1.0。
+
+## 2026-10-15 P5-08 论文质量关与选篇（分支 feature/p5-papers）
+
+- 新增 `services/papers/quality.py`：H1–H8 硬淘汰（受保护候选只查撤稿和缺标题/摘要）、S1–S5 打分，权重和门槛集中在文件顶部。重复的预印本并入正式版，保留 arXiv 号和更可靠的来源。`this_year` 由调用方传入。嵌入函数缺失或抛错时只用词法相关性。
+- 新增 `services/papers/select.py`：每仓按原始论文、综述、基准、相关工作选篇，受保护的原始论文优先，跨仓同一篇只占一个卡片名额。理由由程序拼中文，不调模型。凑不够篇数不降门槛。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_quality.py` 与 `test_paper_select.py`，22 passed。没有联网，没有调用模型。
+
+## 2026-10-15 P5-07 收集论文候选（分支 feature/p5-papers）
+
+- 新增 `services/papers/queries.py`：程序按固定顺序生成检索词（方法名、survey、benchmark、对手对比、步骤词），并可用 recipe `paper.query_fill` 最多补 1 次。预算用尽、开关关闭或 JSON 不合格时不调用或返回空。新增 `services/papers/collect.py`：仓库引用先查缓存，再按来源合并；对前 3 个已解析种子做引用图一跳；锚点粗筛不足 3 篇才走关键词。同一篇保留更可靠的来源（仓库引用高于引用图，高于关键词）。请求预算耗尽时返回已收集的候选和 `REQUEST_BUDGET_EXCEEDED`。假来源、假网关、临时 SQLite，没有真实联网。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_queries.py` 与 `test_paper_collect.py`，13 passed。
+
+## 2026-10-15 P5-06 从仓库文件抽取论文引用（分支 feature/p5-papers）
+
+- 新增 `services/papers/repo_citations.py`：从 README、CITATION.cff、bibtex、paper*.md 和 docs 文本里抽取 arXiv / DOI 种子，标出引用小节、preferred-citation 和 bibtex 块里的主引用，跳过 Zenodo 软件 DOI，按主键去重并截断。纯函数，输入是内存里的 `RepoSource`，不联网、不调模型，不改 `services/mechanism/`。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_repo_citations.py`，10 passed。
+
+## 2026-10-15 P5-05 论文缓存表与仓储（分支 feature/p5-papers）
+
+- 新增 `paper_records`、`paper_cards`、`paper_scout_results` 和迁移 `0005_paper_cache`（已有表则跳过）。仓储按论文键复用元数据和全文（全文为空不覆盖），模板卡不入库，同一指纹的卡片和结果重复保存被忽略。测试库都是临时 SQLite，没有打开 `runtime/`。
+- Alembic 只有一个头：`0005_paper_cache`。
+- 测试：`test_paper_repository.py` 与 `test_mechanism_persistence.py` 8 passed；`-k "alembic or migration"` 12 passed。
+
+## 2026-10-15 P5-04 OpenAlex / Semantic Scholar / Crossref 与记录合并（分支 feature/p5-papers）
+
+- 新增三个来源和 `merge_records` / `same_paper`。OpenAlex 还原倒排摘要、arXiv 查不到时再试 DataCite DOI、引用按 50 条分批。Semantic Scholar 的 key 只放 `x-api-key`，429 经注册表标成 rate_limited。Crossref 只按 DOI 取题名、venue、年份，并识别撤稿。全部用 respx 和手写 JSON，没有真实联网。
+- 测试：`pytest -q -p no:cacheprovider` 覆盖 `test_paper_source_openalex.py`、`test_paper_source_s2.py`、`test_paper_source_crossref.py`、`test_paper_merge.py`、`test_paper_models.py`，23 passed。
+
+## 2026-10-15 P5-03 arXiv 来源（分支 feature/p5-papers）
+
+- 新增 `adapters/paper_sources/arxiv.py`：Atom 解析、按号批量查询、关键词搜索、探测，以及 HTML 优先、PDF 兜底的全文下载（只下载，不解析）。请求仍走 `SourceHttp`，测试用 respx 和手写 XML。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_source_arxiv.py apps/api/mo_api/tests/unit/test_paper_source_layer.py`，18 passed。
+
+## 2026-10-15 P5-02 论文来源层（分支 feature/p5-papers）
+
+- 新增 `adapters/paper_sources/`：统一 `PaperSource` 接口、带请求预算 / arXiv 3 秒节流 / 一次 Retry-After 重试的 `SourceHttp`，以及按配置构造、并发探测、失败降级的 `SourceRegistry`。日志只记来源、状态和 URL 路径。本任务没有具体来源，也没有真实联网。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_source_layer.py`，11 passed（含 §6 的 8 个用例）。
+
+## 2026-10-15 P5-01 论文调研数据模型与开关（分支 feature/p5-papers）
+
+- 新增 `models/paper.py`（标识规范化、论文记录/候选/卡片/调研结果），`ReportSnapshot.papers` 可选，`Settings` 增加 `paper_scout_*` 与可选的 Semantic Scholar / OpenAlex key（默认关、key 为空，不进路径白名单）。`.env.example` 末尾列出四个可选变量，值留空。
+- 未接入流水线，未联网，未调用模型。
+- 测试：`pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_paper_models.py apps/api/mo_api/tests/unit/test_mechanism_models.py`，13 passed。
+
 ## 2026-10-12 混合“槽位”报告 P0–P3（分支 refactor/p1-write-first，未合并，默认流程不变）
 
 - 背景：负责人担心 write_first 让模型掌控太多（套话、复述、编造）。按 `docs/maintenance/2026-10-12-hybrid-slot-report-design.md` 实施：服务器决定每章讲哪些事实（槽位，每条事实只归一个章节），模型只负责把槽位写成通顺的话。

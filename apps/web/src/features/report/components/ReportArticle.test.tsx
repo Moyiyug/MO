@@ -168,7 +168,7 @@ describe('ReportArticle', () => {
     const table = container.querySelector('table')
     expect(table).toBeInTheDocument()
     expect(table?.parentElement).toHaveClass('overflow-x-auto')
-    expect(table?.querySelector('td')).toHaveClass('min-w-[8rem]', 'align-top')
+    expect(table?.querySelector('td')).toHaveClass('min-w-[5.5rem]', 'align-top')
     expect(screen.getByText(/⚠ 不可直接比较/)).toBeInTheDocument()
   })
 

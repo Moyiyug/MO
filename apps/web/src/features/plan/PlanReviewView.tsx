@@ -47,7 +47,11 @@ type PlanSection = 'clarifications' | 'repositories' | 'steps' | 'weights'
 export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const navigate = useNavigate()
   const taskQuery = useTask(taskId)
-  const planQuery = usePlan(taskId)
+  // 计划还在后台生成时接口返回 404：每 3 秒轮询，直到计划出现。
+  const planQuery = usePlan(taskId, {
+    retry: false,
+    refetchInterval: (query) => (query.state.data ? false : 3000),
+  })
   const candidatesQuery = useRepoCandidates(taskId)
   const selectCandidates = useSelectRepoCandidates()
   const submitClarifications = useSubmitClarifications()
@@ -74,6 +78,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
 
   const task = taskQuery.data
   const plan = planQuery.data
+  const planGenerating =
+    !plan && planQuery.isError && (planQuery.error as { status?: number } | null)?.status === 404
   const candidates = candidatesQuery.data?.candidates ?? plan?.repo_candidates ?? []
 
   useEffect(() => {
@@ -126,6 +132,9 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   }
 
   const confirmRepositories = async () => {
+    // Backend only accepts a selection while the plan waits for the user; a stale
+    // click during PLANNING would only produce a false error toast.
+    if (!waitingForUser) return
     if (selectedRepoUrls.length < 1 || selectedRepoUrls.length > 5) {
       setActiveSection('repositories')
       return
@@ -145,6 +154,10 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     if (!plan) return
     if (missingClarifications.length > 0) {
       setActiveSection('clarifications')
+      return
+    }
+    if (task?.status !== 'WAITING_USER_CLARIFICATION') {
+      toast.info('计划还在生成，生成完成后再提交澄清。')
       return
     }
     try {
@@ -185,6 +198,9 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     }
   }
 
+  // Questions can be answered while the plan is still generating; only submitting waits.
+  const clarificationEditable = ['WAITING_USER_CLARIFICATION', 'PLANNING', 'REPLANNING'].includes(task?.status ?? '')
+
   const regenerate = async () => {
     try {
       await generatePlan.mutateAsync(taskId)
@@ -214,7 +230,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
             selectedRepoUrls.length > 0
               ? () => void confirmRepositories()
               : () => setActiveSection('repositories'),
-          disabled: selectCandidates.isPending,
+          disabled: selectCandidates.isPending || !waitingForUser,
         }
       case 'answer_clarifications':
         return {
@@ -238,8 +254,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
 
   return (
     <QueryState
-      isLoading={taskQuery.isLoading || planQuery.isLoading}
-      isError={taskQuery.isError || planQuery.isError}
+      isLoading={taskQuery.isLoading || planQuery.isLoading || planGenerating}
+      isError={taskQuery.isError || (planQuery.isError && !planGenerating)}
       error={taskQuery.error ?? planQuery.error}
       onRetry={() => {
         void taskQuery.refetch()
@@ -288,6 +304,9 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                 {activeSection === 'clarifications' && (
                   <section className="space-y-4" aria-labelledby="clarifications-title">
                     <h2 id="clarifications-title" className="text-base font-semibold">澄清问题</h2>
+                    {clarificationEditable && task?.status !== 'WAITING_USER_CLARIFICATION' && (
+                      <p className="text-xs text-[var(--mo-ink-muted)]" data-testid="clarification-wait-note">计划还在生成，可以先选好答案，生成完成后再提交。</p>
+                    )}
                     {plan.clarifying_questions.length === 0 ? (
                       <p className="text-sm text-[var(--mo-ink-muted)]">当前没有待回答的澄清问题。</p>
                     ) : (
@@ -301,7 +320,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                               id={`question-${question.id}`}
                               className="mt-2 h-9 w-full border border-input bg-background px-3 text-sm"
                               value={clarificationAnswers[question.id] ?? ''}
-                              disabled={task.status !== 'WAITING_USER_CLARIFICATION'}
+                              disabled={!clarificationEditable}
                               onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
                             >
                               <option value="">请选择</option>
@@ -312,7 +331,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                               id={`question-${question.id}`}
                               className="mt-2"
                               value={clarificationAnswers[question.id] ?? ''}
-                              disabled={task.status !== 'WAITING_USER_CLARIFICATION'}
+                              disabled={!clarificationEditable}
                               onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
                             />
                           )}

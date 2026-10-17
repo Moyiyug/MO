@@ -28,6 +28,8 @@ import {
   STROKE,
 } from './figureTokens'
 
+const FIG_SCALE = 1.4
+
 export function MechanismFigure({ figure, selectedStepId, onSelect }: {
   figure: MechanismFigureModel
   selectedStepId: string | null
@@ -40,7 +42,7 @@ export function MechanismFigure({ figure, selectedStepId, onSelect }: {
   const numbers = stepNumbers(layout)
 
   return <figure className="mo-fig" data-cols={layout.columns.length}>
-    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} width="100%" style={{ maxWidth: layout.width }} role="group" aria-labelledby={`${titleId} ${descId}`} fontFamily={FONT} fontSize={FONT_PX}>
+    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} width="100%" style={{ maxWidth: Math.round(layout.width * FIG_SCALE) }} role="group" aria-labelledby={`${titleId} ${descId}`} fontFamily={FONT} fontSize={FONT_PX}>
       <title id={titleId}>{layout.number} {layout.caption}</title>
       <desc id={descId}>{layout.desc}</desc>
       <defs>
@@ -62,7 +64,7 @@ export function MechanismFigure({ figure, selectedStepId, onSelect }: {
           const label = edge.kind === 'loop' && edge.label ? loopLabelPoint(edge.d) : null
           return <g key={`${edge.kind}-${edge.source}-${edge.target}`}>
             <path d={edge.d} fill="none" markerEnd={`url(#${layout.figure_id}-arrow)`} stroke={LINE} strokeWidth={STROKE} strokeDasharray={edge.kind === 'loop' ? DASH : undefined} />
-            {label && edge.label && <text fill={MUTED} fontSize={11} textAnchor="middle" x={label.x} y={label.y}>{edge.label}</text>}
+            {label && edge.label && <text className="mo-fig-looplabel" fill={MUTED} fontSize={11} textAnchor="middle" x={label.x} y={label.y} transform={label.vertical ? `rotate(-90 ${label.x} ${label.y})` : undefined} paintOrder="stroke" stroke={PAPER} strokeWidth={3}>{edge.label}</text>}
           </g>
         })}
       </g>
@@ -108,7 +110,8 @@ function Step({ cell, number, selected, paired, figureId, onChoose }: {
   const template = cell.status === 'template'
   const stroke = template ? MUTED : INK
   const textFill = template ? MUTED : INK
-  const title = cell.lines.join('')
+  const lines = joinOrphanClose(cell.lines)
+  const title = lines.join('').replace(/（(未确认|仅定位|已确认)）$/, '')
   const textX = cell.x + BOX_PAD_X + 24
   const textY = cell.y + BOX_PAD_Y + FONT_PX
   const showNumber = cell.step_id !== 'overflow'
@@ -139,7 +142,7 @@ function Step({ cell, number, selected, paired, figureId, onChoose }: {
       <text fill={PAPER} fontSize={11} textAnchor="middle" x={cx} y={cy + 4}>{number}</text>
     </>}
     <text fill={textFill} fontSize={FONT_PX} x={textX} y={textY}>
-      {cell.lines.map((line, index) => <tspan key={line} dy={index === 0 ? 0 : LINE_H} x={textX}>{line}</tspan>)}
+      {lines.map((line, index) => <tspan key={`${index}-${line}`} dy={index === 0 ? 0 : LINE_H} x={textX}>{line}</tspan>)}
     </text>
   </g>
 }
@@ -147,8 +150,7 @@ function Step({ cell, number, selected, paired, figureId, onChoose }: {
 function EmptyCell({ layout, row, index }: { layout: FigureLayout; row: FigureRow; index: number }) {
   const box = columnBox(layout, index)
   return <g className="mo-fig-empty">
-    <rect fill={PAPER} height={row.h} rx={4} stroke={MUTED} strokeDasharray={DASH} strokeWidth={STROKE} width={box.w} x={box.x} y={row.y} />
-    <text fill={MUTED} fontSize={FONT_PX} textAnchor="middle" x={box.x + Math.floor(box.w / 2)} y={textBaseline(row.y, row.h)}>{EMPTY_LABEL}</text>
+    <text fill={MUTED} fontSize={12} textAnchor="middle" x={box.x + Math.floor(box.w / 2)} y={row.y + Math.floor(row.h / 2) + 4}>{EMPTY_LABEL}</text>
   </g>
 }
 
@@ -182,7 +184,21 @@ function pairStepId(row: FigureRow, selectedStepId: string | null): string | nul
   return cells.find((cell) => cell.repo_index !== selected.repo_index)?.step_id ?? null
 }
 
-function loopLabelPoint(path: string): { x: number; y: number } {
+/** Label sits just outside the vertical connector (never on it): rotated when the connector is tall, else beside it. */
+function loopLabelPoint(path: string): { x: number; y: number; vertical: boolean } {
   const numbers = [...path.matchAll(/-?\d+/g)].map((match) => Number(match[0]))
-  return { x: numbers[2] ?? 0, y: Math.floor(((numbers[1] ?? 0) + (numbers[3] ?? 0)) / 2) - 4 }
+  const laneX = numbers[2] ?? 0
+  const span = Math.abs((numbers[3] ?? 0) - (numbers[1] ?? 0))
+  const midY = Math.floor(((numbers[1] ?? 0) + (numbers[3] ?? 0)) / 2)
+  return span >= 30 ? { x: laneX + 9, y: midY, vertical: true } : { x: laneX + 16, y: midY + 4, vertical: false }
+}
+
+/** Keep a closing bracket with the text before it, and drop a status suffix the title already carries. */
+function joinOrphanClose(lines: string[]): string[] {
+  const out = [...lines]
+  while (out.length > 1 && /^[）)」』】]+$/.test(out[out.length - 1])) {
+    const tail = out.pop() as string
+    out[out.length - 1] += tail
+  }
+  return out
 }

@@ -74,3 +74,14 @@ describe('QualityGatePanel', () => {
     expect(screen.getByRole('button', { name: '确认报告版本 3' })).toBeDisabled()
   })
 })
+
+describe('QualityGatePanel keys', () => {
+  it('does not warn about duplicate keys when issues share a code', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const dup = { ...evaluation.non_blocking_issues[0] }
+    render(<MemoryRouter><QualityGatePanel taskId="task-1" evaluation={{ ...evaluation, blocking_issues: [evaluation.blocking_issues[0], evaluation.blocking_issues[0]], non_blocking_issues: [dup, dup], evaluator_warnings: ['w', 'w'] }} /></MemoryRouter>)
+    const keyWarnings = error.mock.calls.filter((call) => String(call[0]).includes('same key'))
+    error.mockRestore()
+    expect(keyWarnings).toHaveLength(0)
+  })
+})

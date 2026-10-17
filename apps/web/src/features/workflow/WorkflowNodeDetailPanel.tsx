@@ -7,6 +7,8 @@ import type { PlanStep } from '@/types/plan'
 import type { NodeEvent } from '@/types/events'
 import type { NodeStatus } from '@/types/enums'
 
+import { formatElapsed, useElapsed } from './useElapsed'
+
 export interface WorkflowNodeDetailPanelProps {
   step: PlanStep | null
   event?: NodeEvent
@@ -25,6 +27,8 @@ export function WorkflowNodeDetailPanel({
   approving,
   allowStepApproval = false,
 }: WorkflowNodeDetailPanelProps) {
+  const elapsed = useElapsed(status === 'running', step?.id)
+
   if (!step) {
     return (
       <VisualGuideCard
@@ -51,6 +55,12 @@ export function WorkflowNodeDetailPanel({
       <section className="space-y-2 rounded-md border p-3">
         <p className="text-xs font-medium">当前状态</p>
         <NodeStatusBadge status={currentStatus} />
+        {elapsed !== null && (
+          <p className="text-xs text-blue-700" data-testid="drawer-elapsed">
+            已运行 {formatElapsed(elapsed)}
+            {step.node_id === 'repo_ingest' && '（大仓库克隆和建索引需要几分钟，日志会定时刷新进度）'}
+          </p>
+        )}
         {event?.created_at && (
           <p className="text-xs text-muted-foreground">
             最近更新：{new Date(event.created_at).toLocaleString()}
@@ -68,7 +78,13 @@ export function WorkflowNodeDetailPanel({
           {riskCopy?.label ?? step.risk_level}
         </dd>
         <dt className="text-muted-foreground">需审批</dt>
-        <dd>{step.requires_approval ? '是' : '否'}</dd>
+        <dd>
+          {step.requires_approval
+            ? '是（计划内审批）'
+            : currentStatus === 'waiting_user'
+              ? '是（本次运行中触发）'
+              : '否（大仓库建索引等情况运行时才会请求批准）'}
+        </dd>
       </dl>
 
       {event?.input_summary && (
@@ -123,7 +139,7 @@ export function WorkflowNodeDetailPanel({
 
       {currentStatus === 'waiting_user' && !allowStepApproval && step.tool === 'report_writer' && (
         <p className="border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          报告恢复请用页面上的恢复面板。这里的步骤批准不会通过。
+          报告生成暂停了。请回到工作流页面，在上方“报告生成进度”卡片里找到恢复面板，按里面的说明选择继续；这里的“批准步骤”对报告无效。若没有看到恢复面板，请刷新页面。
         </p>
       )}
 

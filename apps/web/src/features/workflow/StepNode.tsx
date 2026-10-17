@@ -14,9 +14,11 @@ import { cn } from '@/lib/utils'
 import { STEP_TOOL_COPY } from '@/lib/uiCopy'
 
 import type { StepNodeData } from './buildGraph'
+import { formatElapsed, useElapsed } from './useElapsed'
 
 function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
   const { step, displayStatus } = data
+  const elapsed = useElapsed(displayStatus === 'running', step.id)
   const isHighRisk =
     step.risk_level === 'high' || step.requires_approval
   const statusMark =
@@ -80,6 +82,9 @@ function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
         <span className="text-xs text-muted-foreground" title={step.tool}>
           {STEP_TOOL_COPY[step.tool]?.label ?? step.tool}
         </span>
+        {elapsed !== null && (
+          <span className="text-xs text-blue-700" data-testid="node-elapsed">已运行 {formatElapsed(elapsed)}</span>
+        )}
       </div>
       <Handle type="source" position={Position.Right} className="!bg-slate-400" />
     </div>

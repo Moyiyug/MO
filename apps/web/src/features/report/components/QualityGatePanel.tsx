@@ -39,12 +39,12 @@ export function QualityGatePanel({ taskId, reportVersion = 0, evaluation, eviden
       {evaluation.blocking_issues.length > 0 && (
         <div className="mt-4 border-l-2 border-red-600 bg-red-50/65 p-4">
           <h3 className="flex items-center gap-2 font-semibold text-red-950"><AlertTriangle className="h-4 w-4" aria-hidden />关键质量问题</h3>
-          <ul className="mt-3 space-y-3">{evaluation.blocking_issues.map((issue) => <li key={issue.code} aria-label={issue.code} className="border-t border-red-200 pt-3"><p className="font-mono text-xs text-red-800">{issue.code}</p><p className="mt-1 text-sm text-red-950">{issue.message}</p>{issueLinks(taskId, reportVersion, issue, evidenceById)}</li>)}</ul>
+          <ul className="mt-3 space-y-3">{evaluation.blocking_issues.map((issue, issueIndex) => <li key={`${issue.code}-${issueIndex}`} aria-label={issue.code} className="border-t border-red-200 pt-3"><p className="font-mono text-xs text-red-800">{issue.code}</p><p className="mt-1 text-sm text-red-950">{issue.message}</p>{issueLinks(taskId, reportVersion, issue, evidenceById)}</li>)}</ul>
         </div>
       )}
 
       {(evaluation.non_blocking_issues.length > 0 || evaluation.evaluator_warnings.length > 0) && (
-        <div className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><h3 className="font-semibold text-amber-950">警告与待复核项</h3><ul className="mt-3 space-y-2 text-sm">{evaluation.non_blocking_issues.map((issue) => <li key={issue.code} aria-label={issue.code}><span className="font-mono text-xs">{issue.code}</span><p>{issue.message}</p>{issueLinks(taskId, reportVersion, issue, evidenceById)}</li>)}{evaluation.evaluator_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>
+        <div className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><h3 className="font-semibold text-amber-950">警告与待复核项</h3><ul className="mt-3 space-y-2 text-sm">{evaluation.non_blocking_issues.map((issue, issueIndex) => <li key={`${issue.code}-${issueIndex}`} aria-label={issue.code}><span className="font-mono text-xs">{issue.code}</span><p>{issue.message}</p>{issueLinks(taskId, reportVersion, issue, evidenceById)}</li>)}{evaluation.evaluator_warnings.map((warning, warningIndex) => <li key={`${warningIndex}-${warning}`}>{warning}</li>)}</ul></div>
       )}
 
       <div className="mt-5 flex flex-wrap items-end justify-between gap-3 border-y border-[var(--mo-line)] py-4"><div><p className="text-xs text-[var(--mo-ink-muted)]">综合评估</p><p className="mt-1 text-2xl font-semibold">综合分 {evaluation.aggregate_score}</p></div><p className={!deterministicPassed || evaluation.blocking_issues.length > 0 ? 'text-sm font-medium text-red-800' : 'text-sm font-medium text-emerald-800'}>{!deterministicPassed ? '确定性门禁未通过' : evaluation.blocking_issues.length > 0 ? '未通过门禁' : '通过门禁'}</p></div>

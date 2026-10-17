@@ -1,0 +1,22 @@
+{
+  "id": "https://openalex.org/W2963403868",
+  "doi": "https://doi.org/10.1109/TPAMI.2018.2889473",
+  "display_name": "Efficient and robust approximate nearest neighbor search",
+  "publication_year": 2018,
+  "cited_by_count": 2500,
+  "is_retracted": false,
+  "type": "article",
+  "ids": {"arxiv": "https://arxiv.org/abs/1603.09320v4"},
+  "open_access": {"is_oa": true, "oa_url": "https://arxiv.org/pdf/1603.09320"},
+  "primary_location": {
+    "pdf_url": "https://arxiv.org/pdf/1603.09320",
+    "landing_page_url": "https://arxiv.org/abs/1603.09320",
+    "source": {"display_name": "IEEE TPAMI", "type": "journal"}
+  },
+  "concepts": [
+    {"display_name": "Nearest neighbor search"},
+    {"display_name": "Graph"}
+  ],
+  "abstract_inverted_index": {"We": [0], "present": [1], "HNSW": [2]},
+  "authorships": [{"author": {"display_name": "Yu. A. Malkov"}}]
+}

@@ -81,6 +81,19 @@ describe('TaskCreateView', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/tasks/task%2Fnew/plan')
   })
 
+  it('navigates to Plan right after the task is created without waiting for plan generation', async () => {
+    create.mockResolvedValue({ task_id: 'slow-task', status: 'PLANNING' })
+    generatePlan.mockReturnValue(new Promise(() => undefined))
+    renderView()
+
+    await userEvent.type(screen.getByLabelText('研究目标'), '调研可复现的 RAG 方法')
+    await userEvent.click(screen.getByRole('button', { name: '创建并开始规划' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/tasks/slow-task/plan'),
+    )
+  })
+
   it('starts from server permission defaults and lets the user clear web search', async () => {
     vi.mocked(useMetaDefaults).mockReturnValue({
       data: {

@@ -26,6 +26,13 @@ export const STATUS_LABEL = {
   template: '仅定位',
 } as const
 
+/** Receiver / plumbing names carry no tuning meaning for a reader. */
+const MEANINGLESS_PARAMS = new Set(['self', 'cls', 'this', 'args', 'kwargs', '*args', '**kwargs'])
+
+export function isMeaningfulParam(name: string): boolean {
+  return !MEANINGLESS_PARAMS.has(name.trim().replace(/^`|`$/g, ''))
+}
+
 /** 按各仓库 paths 的出现顺序去重。 */
 export function phasesOf(mechanism: MechanismExplainer): MechanismPhase[] {
   const seen = new Set<MechanismPhase>()
@@ -70,4 +77,12 @@ export function stepNumbers(layout: { rows: { cells: ({ step_id: string } | null
     })
   }
   return numbers
+}
+
+/** 调大/调小 only makes sense for numbers. Switches get 开启/关闭; text or object values get one neutral line. */
+export function directionLabels(typical: string | null): [string, string] | null {
+  const value = (typical ?? '').trim()
+  if (!value || /\d/.test(value)) return ['↑ 调大', '↓ 调小']
+  if (/^(true|false|on|off|是|否|开|关|开启|关闭)$/i.test(value)) return ['↑ 开启', '↓ 关闭']
+  return null
 }

@@ -704,3 +704,37 @@ async def test_unverified_context_partial_does_not_claim_embedding_failure(engin
     assert progress.literature_note == (
         "已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。"
     )
+
+
+@pytest.mark.asyncio
+async def test_paper_scout_not_called_when_disabled(engine, monkeypatch) -> None:
+    from mo_api.config import Settings
+
+    calls: list[dict] = []
+
+    async def _scout(**kwargs):
+        calls.append(kwargs)
+        raise AssertionError("run_paper_scout should stay idle when paper scout is off")
+
+    monkeypatch.setattr("mo_api.services.papers.run.run_paper_scout", _scout)
+    monkeypatch.setattr(
+        "mo_api.config.get_settings",
+        lambda: Settings(_env_file=None, paper_scout=False),
+    )
+    task_id = uuid.uuid4().hex
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        _make_execute_context(session, task_id)
+
+    result = await paper_research(
+        {
+            "task_id": task_id,
+            "goal": "对比 RAG 框架",
+            "repo_urls": ["https://github.com/owner/repo-a"],
+            "paper_urls": [],
+            "permissions": {"allow_web_search": False},
+        }
+    )
+    assert calls == []
+    assert isinstance(result["evidence_items"], list)
+    clear_context(task_id)

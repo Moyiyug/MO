@@ -542,6 +542,61 @@ class MechanismExplainerTable(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow)
 
 
+class PaperRecordTable(SQLModel, table=True):
+    """Cached paper metadata. Full text is kept when a later upsert has none."""
+
+    __tablename__ = "paper_records"
+
+    paper_key: str = Field(primary_key=True)
+    record_json: str
+    fulltext_kind: str | None = None
+    fulltext: str | None = None
+    fetched_at: datetime
+    updated_at: datetime
+
+
+class PaperCardTable(SQLModel, table=True):
+    """One verified card for a paper and excerpt fingerprint. Template cards are not stored."""
+
+    __tablename__ = "paper_cards"
+    __table_args__ = (
+        UniqueConstraint(
+            "paper_key",
+            "card_version",
+            "input_fingerprint",
+            name="uq_paper_cards_fingerprint",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    paper_key: str = Field(index=True)
+    card_version: str
+    input_fingerprint: str
+    card_json: str
+    created_at: datetime
+
+
+class PaperScoutResultTable(SQLModel, table=True):
+    """One paper-scout result for a task plan."""
+
+    __tablename__ = "paper_scout_results"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_id",
+            "plan_version",
+            "fingerprint",
+            name="uq_paper_scout_results_fingerprint",
+        ),
+    )
+
+    id: str = Field(primary_key=True)
+    task_id: str = Field(index=True)
+    plan_version: int | None = None
+    fingerprint: str
+    result_json: str
+    created_at: datetime
+
+
 from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
 
 _apply_utc_datetime(SQLModel.metadata)

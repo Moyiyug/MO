@@ -98,3 +98,20 @@ describe('MechanismFigure', () => {
     expect(figureSource).not.toContain('mermaid')
   })
 })
+
+describe('MechanismFigure label hygiene', () => {
+  it('does not repeat 未确认 in the accessible name and keeps a lone close paren with its text', async () => {
+    const { render } = await import('@testing-library/react')
+    const { MechanismFigure } = await import('./MechanismFigure')
+    const { hnswLikeFigure } = await import('@/test/fixtures/mechanismFigure')
+    const rows = hnswLikeFigure.layout.rows.map((row, index) => index === 0 ? {
+      ...row,
+      cells: row.cells.map((cell, ci) => cell && ci === 0 ? { ...cell, status: 'unconfirmed' as const, lines: ['选择入口层（未确认', '）'] } : cell),
+    } : row)
+    const { container } = render(<MechanismFigure figure={{ ...hnswLikeFigure, layout: { ...hnswLikeFigure.layout, rows } }} selectedStepId={null} onSelect={() => {}} />)
+    const step = container.querySelector('[data-status="unconfirmed"]')
+    expect(step?.getAttribute('aria-label')).toBe('第 1 步：选择入口层（未确认）')
+    expect(step?.querySelectorAll('tspan').length).toBe(1)
+    expect(container.querySelector('.mo-fig-empty-line')).toBeNull()
+  })
+})

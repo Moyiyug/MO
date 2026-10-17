@@ -135,3 +135,22 @@ def test_quick_read_and_cost():
     assert qr["glossary"][0]["term"] == "召回率"
     assert qr["decision_guide"][0]["choice"] == "hnswlib"
     assert round(wf.estimate_cost_cny(1_000_000, 100_000), 2) == 2.8
+
+
+def test_materialize_accepts_many_sentences_in_one_chapter():
+    """Regression: a long chapter (17+ sentences) crashed materialize and paused the report."""
+    from mo_api.services.write_first import Block, SectionDoc, Sentence, materialize
+    from mo_api.models.reader_report import NarrativeSentenceField
+
+    sentences = [Sentence(text=f"第{i}句内容在这里。") for i in range(18)]
+    doc = SectionDoc(
+        section_key="conclusion",
+        blocks=[
+            Block(NarrativeSentenceField.TITLE, None, [Sentence(text="标题。")]),
+            Block(NarrativeSentenceField.LEAD, None, [Sentence(text="导语。")]),
+            Block(NarrativeSentenceField.PARAGRAPH, "p1", sentences[:9]),
+            Block(NarrativeSentenceField.PARAGRAPH, "p2", sentences[9:]),
+        ],
+    )
+    draft = materialize(doc, {})
+    assert len(draft.sentence_annotations) >= 17

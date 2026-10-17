@@ -22,6 +22,31 @@ class EvidenceItem(BaseModel):
     material_type: MaterialType | None = None
     used_by: list[str] = Field(default_factory=list)
     created_at: datetime
+    # Paper identity (P5). Set only on evidence that came from a paper card.
+    paper_scoped: bool = False
+    paper_title: str | None = None
+    paper_role: str | None = None  # original | survey | benchmark | application | related
+    repo_url: str | None = None  # the repo the paper is about, only when known (its own paper)
+    model: str | None = None  # model / variant the number or sentence is about, e.g. YOLOv5x
+    dataset: str | None = None
+    metric: str | None = None
+    setting: str | None = None
+
+
+def paper_meta_of(item) -> dict | None:
+    """Identity of paper-scoped evidence as a plain dict; None for repo-own evidence."""
+    if not getattr(item, "paper_scoped", False):
+        return None
+    return {
+        "paper_scoped": True,
+        "paper_title": getattr(item, "paper_title", None),
+        "paper_role": getattr(item, "paper_role", None),
+        "repo_url": getattr(item, "repo_url", None),
+        "model": getattr(item, "model", None),
+        "dataset": getattr(item, "dataset", None),
+        "metric": getattr(item, "metric", None),
+        "setting": getattr(item, "setting", None),
+    }
 
 
 class ReportClaim(BaseModel):

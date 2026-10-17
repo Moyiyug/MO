@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +26,36 @@ NORMALIZATION = "l2"
 PREPROCESS_VERSION = "chroma-minilm-mean-pool-256-v1"
 _MODEL_BATCH = 32
 _MAX_TOKENS = 256
+
+
+def resolve_embedding_threads() -> int:
+    """ONNX intra-op threads. Setting 0 means auto: half the cores, at least 1."""
+    try:
+        from ...config import get_settings
+
+        configured = int(getattr(get_settings(), "embedding_threads", 0))
+    except Exception:
+        configured = 0
+    if configured > 0:
+        return configured
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
+def lower_thread_priority() -> int | None:
+    """Raise niceness of the calling thread only (Linux). Returns the value set."""
+    try:
+        from ...config import get_settings
+
+        nice = int(getattr(get_settings(), "embedding_nice", 0))
+    except Exception:
+        nice = 0
+    if nice <= 0 or not hasattr(os, "setpriority"):
+        return None
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), nice)
+    except (OSError, AttributeError, ValueError):
+        return None
+    return nice
 
 
 class EmbeddingModelCacheMissing(RuntimeError):
@@ -132,14 +164,18 @@ class LocalRepoEmbedder:
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        # Length-sorted batches keep padding small. Output order is restored.
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         rows: list[np.ndarray] = []
-        for start in range(0, len(texts), _MODEL_BATCH):
-            batch = list(texts[start : start + _MODEL_BATCH])
+        for start in range(0, len(order), _MODEL_BATCH):
+            batch = [texts[i] for i in order[start : start + _MODEL_BATCH]]
             matrix = self._forward(batch)
             validate_embedding_batch(matrix, count=len(batch), dimension=DIMENSION)
             rows.append(matrix)
-        merged = rows[0] if len(rows) == 1 else np.concatenate(rows, axis=0)
-        validate_embedding_batch(merged, count=len(texts), dimension=DIMENSION)
+        sorted_rows = rows[0] if len(rows) == 1 else np.concatenate(rows, axis=0)
+        validate_embedding_batch(sorted_rows, count=len(texts), dimension=DIMENSION)
+        merged = np.empty_like(sorted_rows)
+        merged[order] = sorted_rows
         return [row.tolist() for row in merged]
 
     def embed_query(self, text: str) -> list[float]:
@@ -155,7 +191,8 @@ class LocalRepoEmbedder:
 
                 tokenizer = Tokenizer.from_file(str(self._tokenizer_path))
                 tokenizer.enable_truncation(max_length=_MAX_TOKENS)
-                tokenizer.enable_padding(pad_id=0, pad_token="[PAD]", length=_MAX_TOKENS)
+                # Pad to the longest text in the batch, not always to 256.
+                tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
             except EmbeddingModelCacheMissing:
                 raise
             except Exception:
@@ -170,6 +207,9 @@ class LocalRepoEmbedder:
 
                 options = ort.SessionOptions()
                 options.log_severity_level = 3
+                threads = resolve_embedding_threads()
+                options.intra_op_num_threads = threads
+                options.inter_op_num_threads = 1
                 options.graph_optimization_level = (
                     ort.GraphOptimizationLevel.ORT_ENABLE_ALL
                 )
@@ -185,7 +225,7 @@ class LocalRepoEmbedder:
     def _forward(self, documents: list[str]) -> np.ndarray:
         tokenizer = self._tokenizer_obj()
         session = self._session_obj()
-        encoded = [tokenizer.encode(document) for document in documents]  # type: ignore[attr-defined]
+        encoded = tokenizer.encode_batch(documents)  # type: ignore[attr-defined]
         input_ids = np.array([item.ids for item in encoded], dtype=np.int64)
         attention_mask = np.array(
             [item.attention_mask for item in encoded], dtype=np.int64

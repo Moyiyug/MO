@@ -13,6 +13,7 @@ import { ReportArticle } from './components/ReportArticle'
 import { ReportArticleHeader } from './components/ReportArticleHeader'
 import { ReportConfirmBar } from './components/ReportConfirmBar'
 import { ReportSectionNav } from './components/ReportSectionNav'
+import { paperChapterVisible, papersFromSnapshot } from './papers/paperLabels'
 import { ReportVersionPicker } from './components/ReportVersionPicker'
 
 // ReportArticle owns SafeMarkdown rendering so the overview remains a reader-layout coordinator.
@@ -86,7 +87,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   >
     {snapshot && versionsQuery.data && selectedVersion && <div className="mo-page-shell mo-report-workspace min-w-0 py-6">
       <div className="mo-report-reader-layout">
-        <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article hasMechanism={Boolean(snapshot.mechanism?.repos?.length)} /></aside>
+        <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article hasMechanism={Boolean(snapshot.mechanism?.repos?.length)} hasPapers={paperChapterVisible(papersFromSnapshot(snapshot))} /></aside>
         <div className="min-w-0">
           <div className="mo-report-reader-version"><button type="button" className="mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? '导出中…' : '导出 Markdown'}</button><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
           <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} />

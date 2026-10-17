@@ -69,13 +69,16 @@ def test_repo_clone_disabled_requires_approval() -> None:
     assert repo_step.requires_approval is True
 
 
-def test_report_writer_requires_approval() -> None:
+def test_report_writer_is_approved_with_the_plan_not_separately() -> None:
     plan = build_plan_from_state(_state())
     report_step = next(
         s for s in plan.proposed_steps if s.tool is PlanStepTool.REPORT_WRITER
     )
-    assert report_step.requires_approval is True
+    assert report_step.requires_approval is False
     assert report_step.user_editable is False
+    plan_flagged = [s for s in plan.proposed_steps if s.requires_approval]
+    if not plan_flagged:
+        assert any("无高风险" in line for line in plan.risk_summary)
 
 
 def test_clarification_answer_removes_required_question() -> None:
@@ -91,3 +94,16 @@ def test_clarification_answer_removes_required_question() -> None:
 def test_plan_copies_discovery_note_from_state() -> None:
     plan = build_plan_from_state(_state(discovery_note="已过滤 2 个非工程仓"))
     assert plan.discovery_note == "已过滤 2 个非工程仓"
+
+
+def test_only_nodes_with_a_runtime_gate_are_marked_needs_approval() -> None:
+    """paper_research has no interrupt, so the plan must not promise an approval pause for it."""
+    gated = {"repo_ingest", "sandbox_runner", "report_writer"}
+    for perms in (
+        {"allow_repo_clone": False, "allow_web_search": False},
+        {"allow_repo_clone": False, "allow_web_search": True, "allow_smoke_test": True},
+    ):
+        plan = build_plan_from_state(_state(permissions=perms))
+        flagged = {s.node_id for s in plan.proposed_steps if s.requires_approval}
+        assert flagged <= gated
+        assert all("论文与资料补充" not in line for line in plan.risk_summary)

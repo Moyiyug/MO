@@ -159,6 +159,7 @@ class SectionEvidenceItem(BaseModel):
     source_uri: str
     locator: str | None = None
     quote_or_summary: str
+    paper_meta: dict | None = None  # identity of paper-scoped evidence (models.evidence.paper_meta_of)
 
 
 class NumericObservationContext(BaseModel):
@@ -496,7 +497,7 @@ class NarrativeSectionDraft(BaseModel):
     follow_up_questions: list[str] = Field(default_factory=list, max_length=2)
     sentence_annotations: list[NarrativeSentence] = Field(
         default_factory=list,
-        max_length=16,
+        max_length=40,
     )
 
     @model_validator(mode="after")

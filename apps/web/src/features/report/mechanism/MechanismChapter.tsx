@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { CanonicalReportSectionKey, MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, ReportEvidenceIndexItem, ReportSnapshot } from '@/types'
+import type { CanonicalReportSectionKey, MechanismExplainer, MechanismFigure as MechanismFigureModel, MechanismPhase, PaperScoutResult, ReportEvidenceIndexItem, ReportSnapshot } from '@/types'
 
 import { InsightCards } from './InsightCards'
 import { MechanismFigure } from './MechanismFigure'
@@ -11,9 +11,10 @@ import { PHASE_LABEL, figureFor, pathFor, phasesOf } from './mechanismModel'
 import { inlineCode } from './inlineCode'
 import { repoSkipText } from '@/lib/ingestFailure'
 
-export function MechanismChapter({ mechanism, figures, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
+export function MechanismChapter({ mechanism, figures, papers, evidenceById, taskId, reportVersion, section = 'research_landscape' }: {
   mechanism?: MechanismExplainer | null
   figures?: MechanismFigureModel[]
+  papers?: PaperScoutResult | null
   evidenceById?: Map<string, ReportEvidenceIndexItem>
   taskId?: string
   reportVersion?: number
@@ -43,7 +44,7 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
       ? <>
         <MechanismFigure figure={figure} selectedStepId={selectedStepId} onSelect={setSelectedStepId} />
         <div id={`mech-detail-${figure.layout.figure_id}`}>
-          <StepDetailPanel m={mechanism} figure={figure} selectedStepId={selectedStepId} onClose={() => setSelectedStepId(null)} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
+          <StepDetailPanel m={mechanism} figure={figure} papers={papers} selectedStepId={selectedStepId} onClose={() => setSelectedStepId(null)} evidenceById={evidenceById} taskId={taskId} reportVersion={reportVersion} section={section} />
         </div>
       </>
       : <p className="mo-mech-missing">此版本报告没有流程图</p>}
@@ -53,11 +54,11 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
         const path = phase ? pathFor(repo, phase) : undefined
         return <div key={repo.source_uri} className="mo-mech-repo">
           <div className="mo-mech-repo-head"><h3>{repo.repo_name}</h3>
-          <span className="mo-mech-badge">{repo.binding_kind}</span></div>
+          {bindingLabel(repo.binding_kind) && <span className="mo-mech-badge">{bindingLabel(repo.binding_kind)}</span>}</div>
           {repo.size_note && <p className="mo-mech-size-note" role="note">{repo.size_note}</p>}
           {(repo.status === 'skipped' || repo.status === 'failed') && <p className="mo-mech-size-note" role="note">{repoSkipText(repo.skip_reason)}</p>}
           {repo.one_line && <p>{inlineCode(repo.one_line)}</p>}
-          {path && <p className="mo-mech-path">{path.title}</p>}
+          {path && <p className="mo-mech-path">{inlineCode(path.title)}</p>}
         </div>
       })}
     </div>
@@ -67,4 +68,18 @@ export function MechanismChapter({ mechanism, figures, evidenceById, taskId, rep
     <UncoveredList items={repos.flatMap((repo) => (phase ? pathFor(repo, phase)?.uncovered ?? [] : []))} />
     <p className="mo-mech-coverage">本章读取 {repos.reduce((sum, repo) => sum + repo.coverage.files_read, 0)} 个文件、追踪 {repos.reduce((sum, repo) => sum + repo.coverage.functions_traced, 0)} 个函数、调用模型 {repos.reduce((sum, repo) => sum + repo.coverage.llm_calls, 0)} 次</p>
   </section>
+}
+
+const BINDING_LABEL: Record<string, string> = {
+  pure_python: '纯 Python',
+  cpython: 'C 扩展',
+  ctypes: 'ctypes 调用',
+  cython: 'Cython',
+  swig: 'SWIG',
+}
+
+/** Raw binding kinds are internal; hide the ones we could not determine. */
+export function bindingLabel(kind: string | null | undefined): string | null {
+  if (!kind || kind === 'unknown') return null
+  return BINDING_LABEL[kind] ?? kind
 }

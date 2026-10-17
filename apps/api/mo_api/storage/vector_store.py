@@ -187,6 +187,9 @@ def _compute_in_thread(embedder: Any, texts: list[str]) -> list[list[float]]:
 
     def _run() -> None:
         try:
+            from ..adapters.embeddings.local_repo_embedding import lower_thread_priority
+
+            lower_thread_priority()
             box["value"] = embedder.embed_documents(texts)
         except BaseException as exc:
             box["error"] = exc
@@ -256,6 +259,7 @@ class TaskVectorStore:
         else:
             base = get_settings().chroma_index_dir
         self._persist_dir = os.path.join(base, task_id)
+        self._explicit_persist_dir = bool(persist_dir)
         self._collection_name = f"mo_task_{task_id}"
         self._embedding_function = embedding_function
         self._client: Any = None
@@ -405,11 +409,33 @@ class TaskVectorStore:
             ids=tuple(ids), count=count, chunk_manifest_hash=manifest.hex()
         )
 
+    def _global_cache_path(self) -> Path | None:
+        """Shared cache path, or None when the per-task cache must be used."""
+        if self._explicit_persist_dir:
+            return None
+        settings = get_settings()
+        if getattr(settings, "embedding_cache_scope", "task") != "global":
+            return None
+        return Path(settings.runtime_dir) / "cache" / "embeddings.sqlite3"
+
     def _cache_for(self, dimension: int) -> RepoEmbeddingCache:
         if self._embedding_cache is None:
-            self._embedding_cache = RepoEmbeddingCache(
-                self._cache_path(), dimension=dimension
-            )
+            shared = self._global_cache_path()
+            if shared is not None:
+                try:
+                    self._embedding_cache = RepoEmbeddingCache(
+                        shared,
+                        dimension=dimension,
+                        max_bytes=int(get_settings().embedding_cache_max_mb) * 1024 * 1024,
+                        busy_timeout_ms=30_000,
+                        wal=True,
+                    )
+                except Exception:  # fall back to the per-task cache
+                    logger.warning("EMBEDDING_GLOBAL_CACHE_UNAVAILABLE")
+            if self._embedding_cache is None:
+                self._embedding_cache = RepoEmbeddingCache(
+                    self._cache_path(), dimension=dimension
+                )
         return self._embedding_cache
 
     def _v2_client_open(self, *, create: bool) -> Any:

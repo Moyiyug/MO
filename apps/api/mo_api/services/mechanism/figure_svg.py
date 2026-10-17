@@ -284,15 +284,28 @@ def _lines(cell: FigureCell, fill: str) -> list[str]:
 def _empty(layout: FigureLayout, row: FigureRow, index: int) -> list[str]:
     x, width = _column_box(layout, index)
     children = [
-        _void("rect", _box_attrs(x, row.y, width, row.h, stroke=MUTED, dashed=True, rx=4), 4),
+        _void(
+            "line",
+            {
+                "class": "mo-fig-empty-line",
+                "stroke": MUTED,
+                "stroke-dasharray": DASH,
+                "stroke-width": 1,
+                "x1": x + 12,
+                "x2": x + width - 12,
+                "y1": row.y + row.h // 2,
+                "y2": row.y + row.h // 2,
+            },
+            4,
+        ),
         _pair(
             "text",
             {
                 "fill": MUTED,
-                "font-size": FONT_PX,
+                "font-size": 12,
                 "text-anchor": "middle",
                 "x": x + width // 2,
-                "y": _text_baseline(row.y, row.h),
+                "y": row.y + row.h // 2 - 4,
             },
             _EMPTY_LABEL,
             4,

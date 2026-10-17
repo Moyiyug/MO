@@ -124,13 +124,13 @@ function wrapper(queryClient: QueryClient) {
   }
 }
 
-function renderView(currentTask = task) {
+function renderView(currentTask = task, refetch: () => unknown = vi.fn()) {
   vi.mocked(useTask).mockReturnValue({
     data: currentTask,
     isLoading: false,
     isError: false,
     error: null,
-    refetch: vi.fn(),
+    refetch,
   } as never)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -210,6 +210,17 @@ describe('WorkflowView', () => {
       }),
     )
     expect(within(drawer).getByLabelText('节点状态：等待你确认')).toBeInTheDocument()
+  })
+
+  it('refetches the task when a node starts waiting so the blocking info (approve control) arrives', async () => {
+    const refetch = vi.fn()
+    renderView(task, refetch)
+    await waitFor(() => expect(eventHandler).toBeDefined())
+    refetch.mockClear()
+
+    act(() => eventHandler?.(waitingEvent))
+
+    await waitFor(() => expect(refetch).toHaveBeenCalled())
   })
 
   it('does not treat a paused report as a step approval', async () => {

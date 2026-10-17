@@ -149,10 +149,14 @@ def build_plan_from_state(state: MOState) -> Plan:
         "step_paper_research",
         node_id="paper_research",
         title="论文与资料补充",
-        description="基于用户提供的论文链接与 README 关联资料进行补充调研",
+        description=(
+            "基于用户提供的论文链接与 README 关联资料进行补充调研；"
+            + ("已允许联网搜索背景资料" if allow_web else "未开启联网搜索，只读取已有资料和公开学术索引")
+        ),
         tool=PlanStepTool.PAPER_RESEARCH,
-        risk_level=RiskLevel.HIGH if not allow_web else RiskLevel.MEDIUM,
-        requires_approval=not allow_web,
+        # 该节点没有执行期审批门：不开联网时它只做只读查询，所以不标记为需要审批。
+        risk_level=RiskLevel.MEDIUM,
+        requires_approval=False,
         expected_outputs=["paper_context", "material_classification"],
     )
     add(
@@ -197,7 +201,7 @@ def build_plan_from_state(state: MOState) -> Plan:
         description="生成带 fact/inference/recommendation/pending 标签的结构化报告",
         tool=PlanStepTool.REPORT_WRITER,
         risk_level=RiskLevel.MEDIUM,
-        requires_approval=True,
+        requires_approval=False,  # 报告随计划批准放行，执行时不单独审批
         expected_outputs=["markdown_report"],
         user_editable=False,
     )

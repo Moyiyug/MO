@@ -656,3 +656,64 @@ async def test_five_repo_pipeline_keeps_cards_when_one_times_out(
     )
     assert "timed out" not in public.lower()
     assert "TIMEOUT_REPO_BODY" not in public
+
+
+async def test_missing_embedding_cache_after_approval_fails_node_instead_of_completing(
+    engine, tmp_path, monkeypatch
+) -> None:
+    """Root cause of the 14:18 run: approval granted but cache still absent returned
+    {"errors": ...}; the executor then published repo_ingest as COMPLETED and the
+    pipeline ran on with zero repos. It must raise so the task fails."""
+    task_id = "ingest-cache-missing"
+    with Session(engine) as session:
+        session.add(
+            TaskTable(
+                id=task_id,
+                goal="g",
+                repo_urls=[_URL],
+                paper_urls=[],
+                output_language="zh",
+                permissions={"allow_repo_clone": True},
+                status="EXECUTING",
+            )
+        )
+        session.commit()
+        ExecutionLeaseRepository(session).acquire(task_id, "owner-1", ttl_seconds=120)
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.onnx_minilm_cache_present", lambda: False
+    )
+    monkeypatch.setattr(
+        "mo_api.workflows.nodes.repo_ingest.interrupt",
+        lambda payload: {"approved": True},
+    )
+    register_context(
+        task_id,
+        ExecuteContext(
+            task_id=task_id,
+            event_bus=EventBus(),
+            evidence_service=EvidenceService(Session(engine)),
+            repo_adapter=None,  # type: ignore[arg-type]
+            paper_adapter=None,  # type: ignore[arg-type]
+            web_adapter=None,  # type: ignore[arg-type]
+            model_gateway=None,  # type: ignore[arg-type]
+            vector_store_factory=lambda tid: None,
+            sandbox_runner=None,  # type: ignore[arg-type]
+            owner_id="owner-1",
+            plan_version=1,
+        ),
+    )
+    state: MOState = {
+        "task_id": task_id,
+        "goal": "g",
+        "repo_urls": [_URL],
+        "permissions": {"allow_repo_clone": True},
+        "repo_cards": [],
+        "evidence_items": [],
+        "ingested_repos": [],
+        "errors": [],
+    }
+    try:
+        with pytest.raises(RuntimeError):
+            await repo_ingest(state)
+    finally:
+        clear_context(task_id)

@@ -148,6 +148,39 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
     return True
 
 
+def _norm_url(url: str | None) -> str:
+    text = (url or "").strip().lower().rstrip("/")
+    return text[:-4] if text.endswith(".git") else text
+
+
+def paper_number_gate(row, evidence_ids: Sequence[str], paper_meta: Mapping[str, Mapping] | None) -> tuple[bool, dict | None, str]:
+    """May this metric cell cite these evidence ids? Returns (allowed, paper_meta_used, reason).
+
+    Repo-own evidence is always fine. A paper number needs a (model, dataset, metric) identity, a
+    named dataset, a role that is not 'application', and a subject that maps to this row's repo:
+    the paper's repo_url (set only for the repo's own cited paper) must equal the row's repo.
+    """
+    if not paper_meta:
+        return True, None, ""
+    scoped = [paper_meta[e] for e in evidence_ids if e in paper_meta and paper_meta[e].get("paper_scoped")]
+    if not scoped:
+        return True, None, ""
+    if len(scoped) != len(evidence_ids):
+        return False, None, "mixed_sources"  # one number may not blend repo and paper evidence
+    for meta in scoped:
+        if meta.get("paper_role") == "application":
+            return False, None, "application_paper"
+        if not (meta.get("dataset") or "").strip():
+            return False, None, "no_dataset"
+        if not (meta.get("metric") or "").strip():
+            return False, None, "no_metric"
+        if not (meta.get("model") or "").strip():
+            return False, None, "no_model"
+        if not meta.get("repo_url") or _norm_url(meta.get("repo_url")) != _norm_url(getattr(row, "repo_url", None)):
+            return False, None, "subject_mismatch"
+    return True, scoped[0], ""
+
+
 class CellTranslation(BaseModel):
     index: int = Field(ge=0)
     text: str = Field(min_length=1, max_length=200)
@@ -197,6 +230,7 @@ def materialize_table(
     ref_to_id: Mapping[str, str],
     numeric: NumericIndex,
     evidence_text: Mapping[str, str] | None = None,
+    paper_meta: Mapping[str, Mapping] | None = None,
 ) -> tuple[MethodComparisonTable, list[str]]:
     issues: list[str] = []
     rows = [row.model_copy(deep=True) for row in prefill.rows]
@@ -217,6 +251,21 @@ def materialize_table(
         evidence = ids(item.evidence_refs)
         status = item.status if item.status in {"filled", "not_reported"} else "gap"
         conditions = item.conditions
+        paper_used: dict | None = None
+        if status == "filled" and item.column in METRIC_COLUMNS:
+            allowed, paper_used, why = paper_number_gate(rows[item.row_index], evidence, paper_meta)
+            if not allowed:
+                # a paper number that is not this repo's own benchmark never fills a main cell
+                status, issues = "not_reported", [*issues, f"METHOD_TABLE_PAPER_NUMBER_REJECTED:{why}"]
+                conditions = None
+            elif paper_used is not None and conditions is not None:
+                conditions = conditions.model_copy(update={
+                    "dataset": conditions.dataset or paper_used.get("dataset"),
+                    "model": conditions.model or paper_used.get("model"),
+                    "metric": conditions.metric or paper_used.get("metric"),
+                    "setting": conditions.setting or paper_used.get("setting"),
+                    "measured_by": "original_authors" if conditions.measured_by == "unknown" else conditions.measured_by,
+                })
         if status == "filled":
             if not evidence or not item.value.strip():
                 status, issues = "gap", [*issues, "METHOD_TABLE_CELL_UNSUPPORTED"]
@@ -231,6 +280,7 @@ def materialize_table(
             elif (
                 item.column in METRIC_COLUMNS
                 and evidence_text is not None
+                and paper_used is None
                 and not numbers_attributed(item.value, rows[item.row_index], evidence, evidence_text)
             ):
                 # the number exists in the evidence but belongs to another method: not reported here
@@ -247,6 +297,8 @@ def materialize_table(
             source="model",
             evidence_ids=evidence if status == "filled" else [],
             conditions=conditions if status == "filled" else None,
+            paper_scoped=bool(paper_used) and status == "filled",
+            paper_title=(paper_used or {}).get("paper_title") if status == "filled" else None,
         )
         row = rows[item.row_index]
         row.cells = [c for c in row.cells if c.column != cell.column] + [cell]
