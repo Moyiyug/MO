@@ -1,11 +1,7 @@
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-const OPAQUE_ID = /^[0-9a-f]{24,64}$/i
-
-export function isOpaqueId(value: string): boolean {
-  return OPAQUE_ID.test(value.trim())
-}
+import { isOpaqueId } from '@/lib/opaqueId'
 
 /** 把长哈希藏到复制图标后面；非哈希文本原样显示。 */
 export function OpaqueId({ value, label = '内部 ID' }: { value: string; label?: string }) {

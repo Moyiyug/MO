@@ -2,7 +2,7 @@ import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
-import { isOpaqueId } from '@/components/common/OpaqueId'
+import { isOpaqueId } from '@/lib/opaqueId'
 import { Button } from '@/components/ui/button'
 import type { ResearchArtifact } from '@/types'
 

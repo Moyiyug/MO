@@ -5,6 +5,11 @@ import css from '../index.css?raw'
 const body = css.match(/body\s*\{[^}]*\}/s)?.[0] ?? ''
 
 describe('visual tokens', () => {
+  it('brand link stays blue on the welcome page (no ink background when current)', () => {
+    const block = css.match(/\.mo-brand-link\[aria-current='page'\]\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(block).toMatch(/--mo-blueprint-blue/)
+    expect(block).not.toMatch(/var\(--mo-ink\)/)
+  })
   it('only the current task stage is blue-filled; the viewed stage gets an underline', () => {
     const viewed = css.match(/\.mo-task-stage-link\[aria-current='step'\]\s*\{[^}]*\}/)?.[0] ?? ''
     expect(viewed).toMatch(/box-shadow/)

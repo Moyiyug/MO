@@ -264,7 +264,7 @@
   .mo-global-header .mo-brand-link:hover,
   .mo-global-header .mo-brand-link[aria-current='page'] {
     color: var(--mo-paper-strong);
-    background: var(--mo-ink);
+    background: var(--mo-blueprint-blue);
   }
 
   .mo-shell > main {
