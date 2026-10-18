@@ -186,7 +186,7 @@ function CenterArt({ pose }: { pose: (typeof CHAPTER_POSES)[WelcomeChapterIndex]
           )
         })}
       </g>
-      <g data-testid="prism" className="mo-fig-move mo-fig-shadow" style={{ transform: `translate(0px, ${-pose.wingLift}px)` }}>
+      <g data-testid="prism" className="mo-fig-move mo-fig-shadow" style={{ transform: `translate(0px, ${-pose.shardLift}px)` }}>
         <polygon points="0,-46 40,-23 0,0 -40,-23" fill="#fff" stroke={INK} strokeWidth={1.1} />
         <polygon points="-40,-23 0,0 0,46 -40,23" fill="#dfe6fb" stroke={INK} strokeWidth={1.1} />
         <polygon points="40,-23 0,0 0,46 40,23" fill={COBALT} stroke={INK} strokeWidth={1.1} style={{ opacity: 0.6 + 0.4 * open }} />
