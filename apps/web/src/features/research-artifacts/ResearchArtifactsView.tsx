@@ -101,7 +101,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
           <header className="mo-workbench-header" data-atlas-code="A-03">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <p className="mo-workbench-kicker font-mono text-xs uppercase">RESEARCH ARTIFACT INDEX</p>
+                <p className="mo-workbench-kicker font-mono text-xs uppercase">研究产物索引</p>
                 <h1 className="mt-2 text-2xl font-semibold">研究产物</h1>
                 <p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">
                   版本、来源、证据覆盖、矛盾与待补充项均保持可见。定向再生成始终创建新版本。
@@ -131,7 +131,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
                 <article className="min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--mo-line)] pb-4">
                     <div>
-                      <p className="font-mono text-xs uppercase text-blue-700">{presentation.code} / VERSION {artifact.version}</p>
+                      <p className="font-mono text-xs uppercase text-blue-700">{presentation.code} · 版本 {artifact.version}</p>
                       <h2 className="mt-2 text-xl font-semibold">{presentation.label}</h2>
                       <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{presentation.description}</p>
                       {!isLatestVersion && <p className="mt-2 text-sm text-amber-800">历史版本仅供阅读；请切回最新版本后再定向再生成。</p>}

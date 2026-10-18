@@ -2,7 +2,7 @@ import { Database, Languages, ShieldCheck } from 'lucide-react'
 
 export function PermissionDefaults() {
   return <section className="border-t-2 border-blue-700 pt-5" aria-labelledby="permission-defaults-title">
-    <p className="font-mono text-xs uppercase text-blue-700">SAFE DEFAULTS / GUIDANCE</p>
+    <p className="font-mono text-xs uppercase text-blue-700">安全默认值 · 指引</p>
     <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><h2 id="permission-defaults-title" className="text-lg font-semibold">权限默认值指南</h2><span className="border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">指南，不是已保存设置</span></div>
     <div className="mt-4 grid gap-5 lg:grid-cols-3">
       <article className="border-l-2 border-blue-600 pl-4"><ShieldCheck className="h-5 w-5 text-blue-700" aria-hidden /><h3 className="mt-2 font-medium">任务权限</h3><ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]"><li>默认关闭 Web 搜索与 smoke test。</li><li>默认禁止安装依赖。</li><li>仓库读取仅用于已确认的任务输入。</li><li>高风险动作仍由服务端审批门禁控制。</li></ul></article>

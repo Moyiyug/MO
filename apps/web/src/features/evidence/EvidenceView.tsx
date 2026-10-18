@@ -173,7 +173,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
       {evidenceItems.length > 0 && (
         <div className="mo-page-shell min-w-0 py-6">
           <header className="border-t-2 border-blue-700 pt-5">
-            <p className="font-mono text-xs uppercase text-blue-700">EVIDENCE INDEX / RELATION</p>
+            <p className="font-mono text-xs uppercase text-blue-700">证据索引 · 关联</p>
             <h1 className="mt-2 text-2xl font-semibold">证据工作台</h1>
             <p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">
               弱证据、缺失证据与断开的关系不会默认隐藏。选中证据可反查论断与版本化研究产物。
