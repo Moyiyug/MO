@@ -207,6 +207,18 @@ describe('ReportArticle', () => {
     expect(screen.getByRole('link', { name: '[E12]' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=research_landscape&evidence=ev-mech&relationship=support')
   })
 
+  it('does not label the whole corpus (135 ids) as this section\'s evidence', () => {
+    const snapshot = report('conditional')
+    snapshot.sections = snapshot.sections.map((section) => ({ ...section, evidence_ids: Array.from({ length: 135 }, (_, i) => `ev-${i}`), claims: [] }))
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+    expect(screen.queryByRole('button', { name: /本节 135 条依据/ })).not.toBeInTheDocument()
+  })
+
+  it('export button is not rendered by ReportArticleHeader', () => {
+    render(<ReportArticleHeader snapshot={report('supported')} sectionCount={8} highlights={['一']} />)
+    expect(screen.queryByRole('button', { name: /导出/ })).not.toBeInTheDocument()
+  })
+
   it.each([
     ['supported', '结论有充分支持'],
     ['conditional', '结论需附条件理解'],

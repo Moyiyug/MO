@@ -17,6 +17,8 @@ export interface EvidenceCardProps {
   coverage?: 'abstract' | 'fulltext'
   /** 在右栏里被选中。 */
   active?: boolean
+  /** 面板里的唯一序号（与正文上标一致）；不传则退回 reader_ref。 */
+  number?: number
   /** 默认 200。 */
   maxExcerptChars?: number
   /** 「在证据页查看」。 */
@@ -28,6 +30,7 @@ export function EvidenceCard({
   roleLabel,
   coverage,
   active,
+  number,
   maxExcerptChars = 200,
   onOpen,
 }: EvidenceCardProps) {
@@ -57,7 +60,7 @@ export function EvidenceCard({
   return (
     <article className="mo-evidence-card" data-active={active || undefined}>
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="font-mono text-xs">[{item.reader_ref}]</span>
+        <span className="font-mono text-xs">[{number ?? item.reader_ref}]</span>
         {external ? (
           <a href={item.source_uri} target="_blank" rel="noreferrer" className="font-medium">{item.source_title}</a>
         ) : (

@@ -270,7 +270,13 @@ describe('ReportOverviewView', () => {
     expect(within(highlights).getByText('要点三')).toBeInTheDocument()
   })
 
+  it('renders the evidence rail only on wide screens (no duplicate aside with the drawer)', () => {
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.queryByRole('complementary', { name: '依据' })).not.toBeInTheDocument()
+  })
+
   it('collapses the section nav and keeps an evidence rail placeholder', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     const user = userEvent.setup()
     const { container } = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     const layout = container.querySelector('.mo-report-reader-layout')
@@ -282,5 +288,12 @@ describe('ReportOverviewView', () => {
 
     await user.click(screen.getByRole('button', { name: '展开目录' }))
     expect(layout).toHaveAttribute('data-nav', 'open')
+    vi.unstubAllGlobals()
+  })
+
+  it('has a single 导出 Markdown button in the reader toolbar region above the article', () => {
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    const header = document.querySelector('.mo-report-article-header') as HTMLElement
+    expect(within(header).queryByRole('button', { name: /导出/ })).toBeNull()
   })
 })

@@ -1,5 +1,4 @@
 import { MetricChip } from '@/components/common/visual'
-import { Button } from '@/components/ui/button'
 import { REPORT_SNAPSHOT_STATUS_COPY } from '@/lib/uiCopy'
 import type { ReportConclusionStatus, ReportSnapshot } from '@/types'
 
@@ -16,12 +15,10 @@ const reportScopeCopy: Record<string, string> = {
   experiment_planning: '实验规划',
 }
 
-export function ReportArticleHeader({ snapshot, sectionCount, highlights = [], onExport, exporting = false }: {
+export function ReportArticleHeader({ snapshot, sectionCount, highlights = [] }: {
   snapshot: ReportSnapshot
   sectionCount: number
   highlights?: string[]
-  onExport?: () => void
-  exporting?: boolean
 }) {
   const conclusion = snapshot.conclusion_status
   const status = conclusion ? conclusionCopy[conclusion] : null
@@ -44,7 +41,6 @@ export function ReportArticleHeader({ snapshot, sectionCount, highlights = [], o
     {highlights.length > 0 && <section className="mo-report-highlights" aria-label="三条要点">
       <h2>先看三条</h2>
       <ol>{highlights.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ol>
-      {onExport && <Button type="button" variant="outline" size="sm" disabled={exporting} onClick={onExport} aria-label="导出本报告（Markdown）">导出 Markdown</Button>}
     </section>}
     {status && <section className={`mo-report-conclusion-status mo-report-conclusion-status--${status.tone}`} aria-label="结论状态">
       <strong>{status.label}</strong><p>{status.detail}</p>

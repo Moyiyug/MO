@@ -46,6 +46,14 @@ function templateShare(snapshot: ReportSnapshot): number | null {
   return llm + template > 0 ? Math.round((template / (llm + template)) * 100) : null
 }
 
+/** 没有行内引用时，只列本章论断自己用到的依据；数量等同全库（>20）时不当作“本节依据”。 */
+const SECTION_FALLBACK_MAX = 20
+function fallbackEvidenceIds(section: ReportSectionV3): string[] {
+  if (section.evidence_ids.length <= SECTION_FALLBACK_MAX) return section.evidence_ids
+  const ids = [...new Set(section.claims.flatMap((claim) => claim.evidence_ids))]
+  return ids.length > SECTION_FALLBACK_MAX ? [] : ids
+}
+
 function canonicalSections(sections: ReportSectionV3[]) {
   return [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
 }
@@ -116,7 +124,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [], onOpenEvid
           evidence: item.evidence,
           claimId: evidenceClaimIds.get(item.evidenceId),
         }))
-        : section.evidence_ids.map((id) => ({
+        : fallbackEvidenceIds(section).map((id) => ({
           evidenceId: id,
           evidence: evidenceById.get(id),
           claimId: evidenceClaimIds.get(id),

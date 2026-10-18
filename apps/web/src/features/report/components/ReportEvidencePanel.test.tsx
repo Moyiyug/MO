@@ -51,6 +51,12 @@ describe('ReportEvidencePanel', () => {
     expect(screen.getByText('点击正文里的 [n]，在这里查看依据。')).toBeInTheDocument()
   })
 
+  it('shows one number per card that matches the superscript, not the global reader ref', () => {
+    renderPanel(selection({ rows: [{ evidenceId: 'ev-9', number: 1, anchor: 'cite-conclusion-E01', evidence: evidence('ev-9', 'E09') }] }))
+    expect(screen.getAllByText('[1]')).toHaveLength(1)
+    expect(screen.queryByText('[E09]')).not.toBeInTheDocument()
+  })
+
   it('renders one card per row and marks the active anchor', () => {
     renderPanel(selection({ activeAnchor: 'cite-conclusion-E02' }))
     const cards = document.querySelectorAll('.mo-evidence-card')

@@ -58,11 +58,12 @@ export function ReportEvidencePanel({ taskId, reportVersion, selection, onClose 
           const active = row.anchor === selection.activeAnchor
           return (
             <ActiveRow key={`${row.anchor ?? row.evidenceId}-${index}`} active={active}>
-              {row.number != null ? <p className="font-mono text-xs">[{row.number}]</p> : null}
+              {row.number != null && !row.evidence ? <p className="font-mono text-xs">[{row.number}]</p> : null}
               {row.evidence ? (
                 <EvidenceCard
                   item={row.evidence}
                   active={active}
+                  number={row.number}
                   onOpen={() => navigate(reportEvidencePath(
                     taskId,
                     reportVersion,
