@@ -1,3 +1,4 @@
+import { cardText, stripPlaceholders } from '@/lib/cardText'
 import { useState } from 'react'
 
 import type { CardField, PaperCard as PaperCardModel, PaperScoutResult } from '@/types'
@@ -42,7 +43,8 @@ function FieldLine({ label, field }: { label: string; field: CardField | null })
   const [open, setOpen] = useState(false)
   if (!field?.verified) return null
   const section = field.section === 'Abstract' ? '摘要' : field.section
-  if (!field.text.trim()) {
+  const text = stripPlaceholders(field.text)
+  if (!text) {
     // nothing distilled: show the verified source sentence itself, no placeholder
     return field.quote ? <p>
       <strong className="mo-mech-label">{label}</strong>
@@ -51,7 +53,7 @@ function FieldLine({ label, field }: { label: string; field: CardField | null })
   }
   return <p>
     <strong className="mo-mech-label">{label}</strong>
-    {field.text}
+    {cardText(text)}
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>原文</button>
     {open && <span className="mo-mech-excerpt">{field.quote}{section ? `（${section}）` : ''}</span>}
   </p>

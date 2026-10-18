@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/cardText'
 import { CheckCircle2, Sparkles, XCircle } from 'lucide-react'
 
 import type { RepoMechanism } from '@/types'
@@ -22,11 +23,11 @@ export function InsightCards({ repo }: { repo: RepoMechanism }) {
     {repo.misconceptions.map((item) => <article key={item.wrong} className="mo-mech-misconception">
       <div>
         <h3><XCircle aria-hidden="true" size={16} /> 常见误解</h3>
-        <p>{item.wrong}</p>
+        <p>{cardText(item.wrong)}</p>
       </div>
       <div>
         <h3><CheckCircle2 aria-hidden="true" size={16} /> 实际上</h3>
-        <p>{item.right}</p>
+        <p>{cardText(item.right)}</p>
       </div>
     </article>)}
   </div>

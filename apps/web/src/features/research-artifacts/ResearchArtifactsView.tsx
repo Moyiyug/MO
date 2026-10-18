@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/cardText'
 import { useMemo, useState } from 'react'
 import { GitBranchPlus, RefreshCcw } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -155,7 +156,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
                         {artifact.claims.map((claim) => (
                           <article key={claim.id} className="border border-[var(--mo-line)] p-4">
                             <div className="flex flex-wrap items-center gap-2"><ClaimLabel label={claim.label} />{claim.requires_user_review && <span className="text-xs text-amber-800">需要用户复核</span>}<span className="ml-auto text-xs text-[var(--mo-ink-muted)]">信心度 {Math.round(claim.confidence * 100)}%</span></div>
-                            <p className="mt-3 text-sm">{claim.claim}</p>
+                            <p className="mt-3 text-sm">{cardText(claim.claim)}</p>
                             <div className="mt-3 flex flex-wrap gap-2">
                               {claim.evidence_ids.length === 0 ? <span className="text-xs text-amber-800">暂无证据</span> : claim.evidence_ids.map((id) => <Link key={id} to={evidencePath(taskId, id)} className="border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs text-blue-800">{id}</Link>)}
                             </div>

@@ -32,7 +32,7 @@ const event: NodeEvent = {
 
 describe('WorkflowNodeDetailPanel UTC timestamps', () => {
   it('renders a Z timestamp with the same toLocaleString result', () => {
-    const expected = new Date(stamp).toLocaleString()
+    const expected = new Date(stamp).toLocaleString('zh-CN', { hour12: false })
     render(<WorkflowNodeDetailPanel step={step} event={event} />)
     expect(new Date(stamp).getTime()).toBe(Date.UTC(2026, 5, 1, 12, 0, 0))
     expect(screen.getByText(`最近更新：${expected}`)).toBeInTheDocument()

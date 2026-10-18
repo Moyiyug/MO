@@ -63,7 +63,7 @@ export function WorkflowNodeDetailPanel({
         )}
         {event?.created_at && (
           <p className="text-xs text-muted-foreground">
-            最近更新：{new Date(event.created_at).toLocaleString()}
+            最近更新：{new Date(event.created_at).toLocaleString('zh-CN', { hour12: false })}
           </p>
         )}
       </section>

@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/cardText'
 import { AlertTriangle, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -99,7 +100,7 @@ export function EvidenceRelationshipPanel({
                 {relationship.claims.map((claim) => (
                   <article key={`${claim.artifactId}-${claim.claimId}`} className="border border-[var(--mo-line)] p-3">
                     <ClaimLabel label={claim.label} />
-                    <p className="mt-2 text-sm">{claim.claim}</p>
+                    <p className="mt-2 text-sm">{cardText(claim.claim)}</p>
                     <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion)} className="mt-2 inline-flex items-center gap-1 text-xs text-blue-800 hover:underline">
                       {ARTIFACT_PRESENTATIONS[claim.artifactType].label} · 版本 {claim.artifactVersion}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>

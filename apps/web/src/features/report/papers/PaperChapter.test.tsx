@@ -133,6 +133,16 @@ describe('PaperChapter', () => {
     expect(container).not.toHaveTextContent('请看下方原文')
   })
 
+  it('hides stored placeholder text in distilled fields but keeps the quote', () => {
+    const papers = samplePapers()
+    const card = papers.cards[0]
+    const quote = 'Hierarchical graphs are slow to scan across the whole index.'
+    const patched = { ...papers, cards: [{ ...card, problem: { text: '见原文：[Abstract]', quote, section: 'Abstract', verified: true } }, ...papers.cards.slice(1)] }
+    const { container } = render(<PaperChapter papers={patched} />)
+    expect(container).toHaveTextContent(quote)
+    expect(container).not.toHaveTextContent('见原文')
+  })
+
   it('does not call a source unavailable when its papers are shown', () => {
     const papers = samplePapers()
     const patched = { ...papers, source_status: { ...papers.source_status, arxiv: 'unavailable' as const } }
