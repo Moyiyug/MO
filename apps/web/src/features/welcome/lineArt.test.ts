@@ -33,3 +33,16 @@ describe('buildWing', () => {
     expect(buildWing(0, 0, 1, 0, 100)).toEqual([])
   })
 })
+
+describe('buildLayeredWing', () => {
+  it('builds three deterministic rows that shrink from primary to covert', async () => {
+    const { buildLayeredWing } = await import('./lineArt')
+    const rows = buildLayeredWing(300)
+    expect(rows.map((r) => r.row)).toEqual(['primary', 'secondary', 'covert'])
+    expect(rows).toEqual(buildLayeredWing(300))
+    const reach = (i: number) => Math.max(...rows[i].feathers.map((f) => f.len))
+    expect(reach(0)).toBeGreaterThan(reach(1))
+    expect(reach(1)).toBeGreaterThan(reach(2))
+    expect(rows[0].feathers[0].rotate).toBeGreaterThan(rows[0].feathers.at(-1)!.rotate)
+  })
+})

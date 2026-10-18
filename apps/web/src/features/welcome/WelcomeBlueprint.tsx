@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import {
   ConcentricArcs,
@@ -7,7 +7,9 @@ import {
   TagLabel,
 } from '@/components/common/visual/blueprint'
 
-import { buildBranches, buildWing } from './lineArt'
+import { CHAPTER_POSES } from './chapterPose'
+import { buildBranches } from './lineArt'
+import { WelcomeFigure } from './WelcomeFigure'
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
 const COBALT = '#2F4FD0'
@@ -26,6 +28,7 @@ const ORIGIN = { x: 1100, y: 470 }
 interface WelcomeBlueprintProps {
   activeChapter?: WelcomeChapterIndex
   reducedMotion?: boolean
+  chapterProgress?: number
 }
 
 function hexPoints(cx: number, cy: number, r: number) {
@@ -80,7 +83,7 @@ const MINI_EDGES: ReadonlyArray<readonly [number, number]> = [
 ]
 
 /** 悬浮的迷你流程图：六边形节点 + 细线，示意产品的核心工作流视图。 */
-function MiniFlowPreview({ x, y }: { x: number; y: number }) {
+function MiniFlowPreview({ x, y, done, label }: { x: number; y: number; done: number; label: string }) {
   return (
     <g className="mo-bp-mini" transform={`translate(${x} ${y})`}>
       <rect x={5} y={6} width={228} height={150} fill={INK} opacity={0.14} />
@@ -91,14 +94,14 @@ function MiniFlowPreview({ x, y }: { x: number; y: number }) {
       </text>
       <g transform="translate(8 18)">
         {MINI_EDGES.map(([a, b]) => (
-          <line key={`${a}-${b}`} x1={MINI_NODES[a].x} y1={MINI_NODES[a].y} x2={MINI_NODES[b].x} y2={MINI_NODES[b].y} stroke={COBALT} strokeWidth={1} />
+          <line key={`${a}-${b}`} className="mo-fig-move" x1={MINI_NODES[a].x} y1={MINI_NODES[a].y} x2={MINI_NODES[b].x} y2={MINI_NODES[b].y} stroke={COBALT} strokeWidth={Math.max(a, b) < done ? 2 : 1} strokeOpacity={Math.max(a, b) < done ? 1 : 0.45} />
         ))}
         {MINI_NODES.map((n, i) => (
-          <polygon key={i} points={hexPoints(n.x, n.y, 13)} fill={i < 3 ? COBALT : '#fff'} stroke={COBALT} strokeWidth={1.5} />
+          <polygon key={i} points={hexPoints(n.x, n.y, 13)} className="mo-fig-move" fill={i < done ? COBALT : '#fff'} stroke={COBALT} strokeWidth={1.5} />
         ))}
       </g>
-      <text x={8} y={143} fontSize={12} fill={INK} fontFamily="var(--mo-font-mono)">
-        3 / 5 · 已完成
+      <text key={done} className="mo-fig-readout" x={8} y={143} fontSize={12} fill={INK} fontFamily="var(--mo-font-mono)">
+        {done} / 5 · {label}
       </text>
     </g>
   )
@@ -129,25 +132,38 @@ function Ruler({ x1, y1, x2, y2, vertical = false }: { x1: number; y1: number; x
  * 白色线稿（羽翼 + 枝杈）、操作卡与迷你流程图。马赛克只在角落少量点缀。
  * 全部为原创的程序化 SVG，aria-hidden。
  */
-export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = false }: WelcomeBlueprintProps) {
+function useNarrow() {
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const sync = () => setNarrow(mq.matches)
+    sync()
+    mq.addEventListener?.('change', sync)
+    return () => mq.removeEventListener?.('change', sync)
+  }, [])
+  return narrow
+}
+
+/** 以 (cx,cy) 为枢轴，用 CSS transition 做旋转/缩放。 */
+function Pivot({ cx, cy, rotate = 0, scale = 1, children }: { cx: number; cy: number; rotate?: number; scale?: number; children: React.ReactNode }) {
+  return (
+    <g transform={`translate(${cx} ${cy})`}>
+      <g className="mo-fig-move" style={{ transform: `rotate(${rotate}deg) scale(${scale})` }}>
+        <g transform={`translate(${-cx} ${-cy})`}>{children}</g>
+      </g>
+    </g>
+  )
+}
+
+export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = false, chapterProgress = 0 }: WelcomeBlueprintProps) {
+  const narrow = useNarrow()
+  const pose = CHAPTER_POSES[activeChapter]
+  const progress = Math.min(1, Math.max(0, Number.isFinite(chapterProgress) ? chapterProgress : 0))
   const branches = useMemo(
     () => [
       ...buildBranches({ seed: 11, x: 1600, y: 70, angle: 160, length: 150 }),
       ...buildBranches({ seed: 29, x: 700, y: 900, angle: -70, length: 120, maxDepth: 3 }),
-    ],
-    [],
-  )
-  const wings = useMemo(
-    () => [
-      ...buildWing(ORIGIN.x, ORIGIN.y - 30, -1, 14, 310),
-      ...buildWing(ORIGIN.x, ORIGIN.y - 30, 1, 14, 370),
-    ],
-    [],
-  )
-  const coverts = useMemo(
-    () => [
-      ...buildWing(ORIGIN.x, ORIGIN.y - 30, -1, 10, 170),
-      ...buildWing(ORIGIN.x, ORIGIN.y - 30, 1, 10, 200),
     ],
     [],
   )
@@ -157,22 +173,26 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
       className="mo-bp-stage"
       data-testid="welcome-blueprint"
       data-reduced-motion={reducedMotion ? 'true' : 'false'}
+      data-narrow={narrow ? 'true' : 'false'}
+      data-chapter={activeChapter}
       aria-hidden="true"
     >
       <svg
         className="mo-bp-svg"
-        viewBox="0 0 1600 900"
-        preserveAspectRatio="xMaxYMid slice"
+        viewBox={narrow ? '700 90 800 810' : '0 0 1600 900'}
+        preserveAspectRatio={narrow ? 'xMidYMax meet' : 'xMaxYMid slice'}
         focusable="false"
       >
         {/* 层 0：大几何色块（半透明扇形、斜切带、角落实心圆弧） */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '0ms' } as React.CSSProperties}>
+          <Pivot cx={ORIGIN.x} cy={ORIGIN.y} rotate={pose.sectorRotate} scale={pose.sectorScale}>
           <path
             data-testid="bp-sector"
             d={`M ${ORIGIN.x} ${ORIGIN.y} L ${ORIGIN.x - 330} ${ORIGIN.y - 400} A 520 520 0 0 1 ${ORIGIN.x + 330} ${ORIGIN.y - 400} Z`}
             fill={COBALT}
             fillOpacity={0.09}
           />
+          </Pivot>
           <polygon data-testid="bp-band" points="1040,0 1240,0 1600,420 1600,560" fill={COBALT} fillOpacity={0.12} />
           <polygon points="1262,0 1276,0 1600,380 1600,398" fill={INK} fillOpacity={0.85} />
           <path data-testid="bp-corner-disc" d="M 1600 900 L 1400 900 A 200 200 0 0 1 1600 700 Z" fill={COBALT} fillOpacity={0.92} />
@@ -189,14 +209,20 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '120ms' } as React.CSSProperties}>
           <Ruler x1={720} y1={52} x2={1560} y2={52} />
           <Ruler x1={1566} y1={92} x2={1566} y2={620} vertical />
+          <polygon data-testid="bp-progress" className="mo-fig-slide" points="1574,0 1590,-6 1590,6" fill={COBALT} style={{ transform: `translateY(${Math.round(92 + progress * 528)}px)` }} />
           <g opacity={0.75}>
             <CoordinateAxes cx={ORIGIN.x} cy={ORIGIN.y} halfWidth={520} halfHeight={400} step={40} />
-            <ConcentricArcs cx={ORIGIN.x} cy={ORIGIN.y} count={5} innerRadius={64} gap={52} />
+            <Pivot cx={ORIGIN.x} cy={ORIGIN.y} scale={pose.ringScale}>
+              <ConcentricArcs cx={ORIGIN.x} cy={ORIGIN.y} count={5} innerRadius={64} gap={52} />
+            </Pivot>
           </g>
           <g className="mo-bp-spin" data-testid="bp-spin">
             <circle cx={ORIGIN.x} cy={ORIGIN.y} r={344} fill="none" stroke={COBALT} strokeWidth={1.5} strokeDasharray="46 18 4 18" />
             <rect x={ORIGIN.x + 340} y={ORIGIN.y - 4} width={8} height={8} fill={INK} />
           </g>
+          {CARDS.map((c, i) => (
+            <line key={`l${c.tab}`} x1={ORIGIN.x} y1={ORIGIN.y} x2={c.x + 75} y2={c.y + 26} stroke={COBALT} strokeWidth={1} strokeDasharray={i % 2 ? '3 5' : undefined} opacity={0.8} />
+          ))}
           <g stroke={INK} strokeWidth={1} fill="none">
             <line x1={ORIGIN.x - 34} y1={ORIGIN.y} x2={ORIGIN.x - 12} y2={ORIGIN.y} />
             <line x1={ORIGIN.x + 12} y1={ORIGIN.y} x2={ORIGIN.x + 34} y2={ORIGIN.y} />
@@ -208,33 +234,22 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
 
         {/* 层 2：白色线稿（羽翼 + 覆羽 + 枝杈）与中心六边形 */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '240ms' } as React.CSSProperties}>
-          {wings.map((f, i) => (
-            <polygon key={i} points={f.points} fill="#fff" fillOpacity={0.88} stroke={INK} strokeOpacity={0.7} strokeWidth={0.8} strokeLinejoin="miter" />
-          ))}
-          {coverts.map((f, i) => (
-            <polygon key={`c${i}`} points={f.points} fill={COBALT} fillOpacity={0.14} stroke={COBALT} strokeOpacity={0.9} strokeWidth={0.8} strokeLinejoin="miter" />
-          ))}
+          <WelcomeFigure activeChapter={activeChapter} />
           {branches.map((s, i) => (
             <g key={i}>
               <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke="#fff" strokeWidth={Math.max(1.5, 5 - s.depth)} strokeLinecap="round" />
               <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={INK} strokeOpacity={0.75} strokeWidth={0.8} />
             </g>
           ))}
-          <polygon points="1100,420 1124,445 1124,495 1100,520 1076,495 1076,445" fill="#fff" stroke={INK} strokeWidth={1} />
-          <polygon points="1100,436 1112,448 1112,492 1100,504 1088,492 1088,448" fill="none" stroke={COBALT} strokeWidth={1} />
-          <circle cx={ORIGIN.x} cy={ORIGIN.y} r={5} fill={COBALT} />
           <rect x={ORIGIN.x + 52} y={ORIGIN.y - 118} width={7} height={7} fill="#d6332b" />
         </g>
 
         {/* 层 3：连线、操作卡、迷你流程图、标签与角落坐标 */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '360ms' } as React.CSSProperties}>
           {CARDS.map((c, i) => (
-            <line key={`l${c.tab}`} x1={ORIGIN.x} y1={ORIGIN.y} x2={c.x + 75} y2={c.y + 26} stroke={COBALT} strokeWidth={1} strokeDasharray={i % 2 ? '3 5' : undefined} opacity={0.8} />
-          ))}
-          {CARDS.map((c, i) => (
             <OperationCard key={c.tab} {...c} active={activeChapter === i} />
           ))}
-          <MiniFlowPreview x={1318} y={440} />
+          <MiniFlowPreview x={1318} y={440} done={pose.flowDone} label={pose.flowLabel} />
           <TagLabel x={ORIGIN.x + 10} y={ORIGIN.y - 424} text="Z AXIS" variant="solid" />
           <TagLabel x={ORIGIN.x - 170} y={ORIGIN.y - 196} text="A1" />
           <TagLabel x={ORIGIN.x - 235} y={ORIGIN.y - 140} text="A2" />
@@ -244,6 +259,7 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
             <text x={1560} y={30} textAnchor="end">MO / BLUEPRINT 07</text>
             <text x={1560} y={866} textAnchor="end" fill="#fff">X 047.12 · Y 118.30</text>
             <text x={730} y={34}>R-01 → R-42</text>
+            <text key={activeChapter} className="mo-fig-readout" x={ORIGIN.x - 330} y={ORIGIN.y + 112} data-testid="bp-readout">{pose.readout}</text>
           </g>
         </g>
       </svg>

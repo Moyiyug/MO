@@ -74,3 +74,54 @@ export function buildWing(ox: number, oy: number, side: -1 | 1, count: number, l
     }
   })
 }
+
+export interface LayeredFeather {
+  /** 叶形路径（局部坐标，朝右，原点 = 羽根） */
+  d: string
+  /** 羽根位置：沿翼骨（肩 → 腕）分布 */
+  x: number
+  y: number
+  /** 旋转角（度，SVG 方向：负 = 向上） */
+  rotate: number
+  /** 羽片长度（用于羽轴线） */
+  len: number
+}
+
+export interface WingRow {
+  row: 'primary' | 'secondary' | 'covert'
+  feathers: LayeredFeather[]
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10
+
+function leaf(len: number, width: number): string {
+  const w = round1(width)
+  return `M0,0 C${round1(len * 0.3)},${-w} ${round1(len * 0.8)},${round1(-w * 0.8)} ${round1(len)},0 C${round1(len * 0.8)},${round1(w * 0.8)} ${round1(len * 0.3)},${w} 0,0 Z`
+}
+
+/**
+ * 分层羽翼（原创程序化）：羽根沿一条上拱的翼骨排布，
+ * 初级飞羽 / 次级飞羽 / 覆羽三排，内侧向下垂、外侧向上扬。
+ * 左翼由调用方用 scale(-1,1) 镜像。
+ */
+export function buildLayeredWing(length: number): WingRow[] {
+  const rows: Array<{ row: WingRow['row']; count: number; scale: number; wf: number }> = [
+    { row: 'primary', count: 9, scale: 0.92, wf: 0.13 },
+    { row: 'secondary', count: 8, scale: 0.6, wf: 0.12 },
+    { row: 'covert', count: 8, scale: 0.32, wf: 0.1 },
+  ]
+  return rows.map(({ row, count, scale, wf }) => ({
+    row,
+    feathers: Array.from({ length: count }, (_, i) => {
+      const t = count > 1 ? i / (count - 1) : 0
+      const len = length * scale * (0.72 + 0.28 * Math.sin(Math.PI * (0.15 + 0.85 * t)))
+      return {
+        d: leaf(len, len * wf),
+        x: round1(36 + length * 0.6 * t),
+        y: round1(-length * 0.34 * Math.sin(Math.PI * 0.8 * t) - (row === 'covert' ? 4 : 0)),
+        rotate: round1(-(-34 + 80 * t)),
+        len: round1(len),
+      }
+    }),
+  }))
+}

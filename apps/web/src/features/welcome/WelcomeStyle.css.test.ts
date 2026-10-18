@@ -35,3 +35,11 @@ describe('P7 visual language CSS contract', () => {
     expect(stylesheet).not.toContain('mo-welcome-artwork-plate')
   })
 })
+
+describe('chapter pose transitions', () => {
+  it('uses 0.6–0.9s transitions and drops them for reduced motion', () => {
+    expect(stylesheet).toMatch(/\.mo-fig-move \{\s*transition:\s*transform 800ms/)
+    expect(stylesheet).toMatch(/data-reduced-motion='true'\] \.mo-fig-move,[\s\S]*transition: none/)
+    expect(stylesheet).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.mo-fig-move/)
+  })
+})
