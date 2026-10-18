@@ -493,23 +493,14 @@
     background: color-mix(in oklch, var(--mo-paper) 88%, var(--mo-line));
   }
 
-  /* 导航高亮跟随当前 URL：放在进度/禁用规则之后，保证"你在哪"始终可见。 */
+  /* 当前查看的子页只用下划线标出；蓝色填充只属于任务真实的当前阶段。 */
   .mo-task-stage-link[aria-current='step'] {
-    z-index: 2;
-    border-bottom-color: transparent;
-    color: white;
-    background: var(--mo-blueprint-blue);
-    clip-path: polygon(0 0, calc(100% - 0.65rem) 0, 100% 50%, calc(100% - 0.65rem) 100%, 0 100%);
-    transform: translateX(0.38rem);
+    box-shadow: inset 0 -2px 0 var(--mo-blueprint-blue);
+    font-weight: 600;
   }
 
-  .mo-task-stage-link[aria-current='step'] .mo-task-stage-coordinate {
-    color: color-mix(in oklch, white 72%, var(--mo-electric-cyan));
-  }
-
-  .mo-task-stage-link[aria-current='step'] .mo-task-stage-coordinate::before {
-    border-color: white;
-    background: white;
+  .mo-task-stage-link[aria-current='step'][data-stage-progress='current'] {
+    box-shadow: none;
   }
 
   .mo-workbench-header {
@@ -855,10 +846,6 @@
     }
 
     .mo-task-stage-link[data-stage-progress='current'] {
-      transform: translateY(-0.18rem);
-    }
-
-    .mo-task-stage-link[aria-current='step'] {
       transform: translateY(-0.18rem);
     }
 

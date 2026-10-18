@@ -5,6 +5,11 @@ import css from '../index.css?raw'
 const body = css.match(/body\s*\{[^}]*\}/s)?.[0] ?? ''
 
 describe('visual tokens', () => {
+  it('only the current task stage is blue-filled; the viewed stage gets an underline', () => {
+    const viewed = css.match(/\.mo-task-stage-link\[aria-current='step'\]\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(viewed).toMatch(/box-shadow/)
+    expect(viewed).not.toMatch(/background/)
+  })
   it('body has no grid background', () => {
     expect(body).not.toMatch(/linear-gradient/)
     expect(body).not.toMatch(/3\.5rem/)
