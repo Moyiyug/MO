@@ -2,6 +2,7 @@ import { type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import handUrl from '@/assets/welcome/hand-branch.webp'
 
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
@@ -50,8 +51,7 @@ export function WelcomeChapters({
   containerRef,
 }: WelcomeChaptersProps) {
   return (
-    <>
-      <div ref={containerRef} className="mo-welcome-chapters">
+    <div ref={containerRef} className="mo-welcome-chapters">
         {chapters.map((chapter, index) => {
           const active = activeChapter === index
           return (
@@ -84,23 +84,31 @@ export function WelcomeChapters({
           )
         })}
       </div>
+  )
+}
 
-      <section className="mo-welcome-final mo-grain" aria-labelledby="welcome-final-title">
-        <p className="mo-welcome-coordinate" aria-hidden="true">
-          ROUTE / READY
-        </p>
-        <h2 id="welcome-final-title">
-          探索可以开放，执行必须有边界。
-        </h2>
-        <div className="mo-welcome-actions">
-          <Link className="mo-welcome-action-primary" to={routePaths.agent.new()}>
-            打开 Agent 工作台
-          </Link>
-          <Link className="mo-welcome-action-secondary" to={routePaths.tasks.new()}>
-            创建固定研究任务
-          </Link>
-        </div>
-      </section>
-    </>
+export function WelcomeClosing() {
+  return (
+    <section className="mo-welcome-final mo-grain" aria-labelledby="welcome-final-title">
+      <p className="mo-welcome-coordinate" aria-hidden="true">
+        ROUTE / READY
+      </p>
+      <h2 id="welcome-final-title">
+        探索可以开放，执行必须有边界。
+      </h2>
+      <div className="mo-welcome-actions">
+        <Link className="mo-welcome-action-primary" to={routePaths.agent.new()}>
+          打开 Agent 工作台
+        </Link>
+        <Link className="mo-welcome-action-secondary" to={routePaths.tasks.new()}>
+          创建固定研究任务
+        </Link>
+      </div>
+      <div
+        className="mo-welcome-final-mark"
+        aria-hidden="true"
+        style={{ backgroundImage: `url("${handUrl}")` }}
+      />
+    </section>
   )
 }

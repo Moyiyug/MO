@@ -11,7 +11,7 @@ export function GlobalShell() {
         跳到主要内容
       </a>
       <header className="mo-global-header">
-        <NavLink className="mo-brand-link" to={routePaths.welcome()}>
+        <NavLink className="mo-brand-link" to={routePaths.root()}>
           MO
         </NavLink>
         <nav aria-label="全局导航">

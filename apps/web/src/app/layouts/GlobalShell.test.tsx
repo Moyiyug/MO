@@ -28,7 +28,7 @@ describe('GlobalShell', () => {
 
     expect(screen.getByRole('link', { name: 'MO' })).toHaveAttribute(
       'href',
-      '/welcome',
+      '/',
     )
     expect(screen.getByRole('link', { name: 'Agent' })).toHaveAttribute(
       'href',

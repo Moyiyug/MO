@@ -28,8 +28,8 @@
 Canonical routes:
 
 ```text
-/                         -> /agent/new
-/welcome                  -> 产品展示（可选，不拦截工作台）
+/                         -> 欢迎页（与 /welcome 同一页面）
+/welcome                  -> 欢迎页
 /agent/new
 /agent/:conversationId
 /tasks

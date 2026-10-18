@@ -5,6 +5,16 @@ import inkUrl from '@/assets/welcome/ink-grain.webp'
 import marbleUrl from '@/assets/welcome/marble-ridge.webp'
 
 import { CHAPTER_POSES } from './chapterPose'
+import {
+  HEX_ARRAY_ORIGIN,
+  HEX_CELLS,
+  HEX_RADIUS,
+  PRISM_FACES,
+  hexArrayDegrees,
+  hexArrayScale,
+  hexPoints,
+  pointsAttr,
+} from './hexArrayGeometry'
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
 const COBALT = '#2F4FD0'
@@ -34,13 +44,6 @@ function Pivot({
       </g>
     </g>
   )
-}
-
-function hexPoints(r: number) {
-  return Array.from({ length: 6 }, (_, i) => {
-    const a = (Math.PI / 3) * i + Math.PI / 6
-    return `${Math.round(r * Math.cos(a) * 10) / 10},${Math.round(r * Math.sin(a) * 10) / 10}`
-  }).join(' ')
 }
 
 function seeded(i: number) {
@@ -134,35 +137,30 @@ const CENTER = { x: 1152, y: 450 }
 /** 中心主视觉：蜂窝六边形阵列（蓝/黑换色）+ 放射白色刀刃碎片 + 悬浮白色棱柱，随章节展开、旋转、换色。 */
 function CenterArt({ pose }: { pose: (typeof CHAPTER_POSES)[WelcomeChapterIndex] }) {
   const open = pose.shardOpen
-  const R = 46
-  const step = Math.sqrt(3) * R + 3
-  const hexes = useMemo(() => {
-    const out: Array<{ x: number; y: number; k: 'c' | 'k' | 'w' }> = [{ x: 0, y: 0, k: 'w' }]
-    for (let i = 0; i < 6; i += 1) {
-      const a = (Math.PI / 3) * i
-      out.push({ x: Math.cos(a) * step, y: Math.sin(a) * step, k: i % 2 ? 'c' : 'k' })
-    }
-    for (let i = 0; i < 6; i += 2) {
-      const a = (Math.PI / 3) * i + Math.PI / 6
-      out.push({ x: Math.cos(a) * step * 1.732, y: Math.sin(a) * step * 1.732, k: i % 4 ? 'k' : 'c' })
-    }
-    return out
-  }, [step])
   const blades = Array.from({ length: 8 }, (_, i) => i)
   const hexOpacity = (k: 'c' | 'k' | 'w', cobalt: number, ink: number) => (k === 'c' ? cobalt : k === 'k' ? ink : 1)
   return (
     <g data-testid="center-art" transform={`translate(${CENTER.x} ${CENTER.y})`}>
-      <g data-testid="hex-array" className="mo-fig-move" style={{ transform: `rotate(${pose.nodeTurn * 0.5}deg) scale(${0.8 + 0.25 * open})` }}>
-        {hexes.map((h, i) => (
+      {/* 只转这一层。原点是局部 (0,0)；fill-box 的 center 会被外圈六边形带离棱柱。 */}
+      <g
+        data-testid="hex-array"
+        className="mo-fig-move"
+        style={{
+          transformBox: 'fill-box',
+          transformOrigin: `${HEX_ARRAY_ORIGIN.x}% ${HEX_ARRAY_ORIGIN.y}%`,
+          transform: `rotate(${hexArrayDegrees(pose.nodeTurn)}deg) scale(${hexArrayScale(open)})`,
+        }}
+      >
+        {HEX_CELLS.map((cell, index) => (
           <polygon
-            key={i}
-            className="mo-fig-move"
-            points={hexPoints(R)}
-            transform={`translate(${h.x} ${h.y})`}
-            fill={h.k === 'c' ? COBALT : h.k === 'k' ? INK : '#fff'}
-            stroke={h.k === 'w' ? COBALT : 'none'}
+            key={index}
+            className="mo-fig-fade"
+            points={hexPoints(HEX_RADIUS)}
+            transform={`translate(${cell.x} ${cell.y})`}
+            fill={cell.k === 'c' ? COBALT : cell.k === 'k' ? INK : '#fff'}
+            stroke={cell.k === 'w' ? COBALT : 'none'}
             strokeWidth={1.4}
-            style={{ opacity: hexOpacity(h.k, pose.plate.cobalt, pose.plate.ink) * 0.92 }}
+            style={{ opacity: hexOpacity(cell.k, pose.plate.cobalt, pose.plate.ink) * 0.92 }}
           />
         ))}
       </g>
@@ -187,9 +185,9 @@ function CenterArt({ pose }: { pose: (typeof CHAPTER_POSES)[WelcomeChapterIndex]
         })}
       </g>
       <g data-testid="prism" className="mo-fig-move mo-fig-shadow" style={{ transform: `translate(0px, ${-pose.shardLift}px)` }}>
-        <polygon points="0,-46 40,-23 0,0 -40,-23" fill="#fff" stroke={INK} strokeWidth={1.1} />
-        <polygon points="-40,-23 0,0 0,46 -40,23" fill="#dfe6fb" stroke={INK} strokeWidth={1.1} />
-        <polygon points="40,-23 0,0 0,46 40,23" fill={COBALT} stroke={INK} strokeWidth={1.1} style={{ opacity: 0.6 + 0.4 * open }} />
+        <polygon points={pointsAttr(PRISM_FACES[0])} fill="#fff" stroke={INK} strokeWidth={1.1} />
+        <polygon points={pointsAttr(PRISM_FACES[1])} fill="#dfe6fb" stroke={INK} strokeWidth={1.1} />
+        <polygon points={pointsAttr(PRISM_FACES[2])} fill={COBALT} stroke={INK} strokeWidth={1.1} style={{ opacity: 0.6 + 0.4 * open }} />
         <path d="M0,-46 L0,-8" stroke={COBALT} strokeWidth={0.8} />
       </g>
     </g>

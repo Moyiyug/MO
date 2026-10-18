@@ -2,6 +2,7 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { CHAPTER_POSES } from './chapterPose'
+import { HEX_ARRAY_ORIGIN, hexArrayDegrees, hexArrayScale } from './hexArrayGeometry'
 import WelcomeBlueprint from './WelcomeBlueprint'
 import { WelcomeBackdropArt, WelcomeFigure } from './WelcomeFigure'
 
@@ -37,6 +38,32 @@ describe('WelcomeFigure', () => {
     expect(getByTestId('fig-hand')).not.toBeNull()
     expect(getByTestId('hand-node')).not.toBeNull()
     expect(container.querySelectorAll('image[data-wing]')).toHaveLength(0)
+  })
+
+  it('rotates the hex array as one group around the shared centre', () => {
+    const view = render(<svg><WelcomeFigure activeChapter={0} /></svg>)
+
+    for (const chapter of [0, 1, 2, 3] as const) {
+      view.rerender(<svg><WelcomeFigure activeChapter={chapter} /></svg>)
+      const pose = CHAPTER_POSES[chapter]
+      const array = view.getByTestId('hex-array')
+      const style = array.getAttribute('style') ?? ''
+
+      expect(style).toContain('transform-box: fill-box')
+      expect(style).toContain(`transform-origin: ${HEX_ARRAY_ORIGIN.x}% ${HEX_ARRAY_ORIGIN.y}%`)
+      expect(array.style.transform).toContain(`rotate(${hexArrayDegrees(pose.nodeTurn)}deg)`)
+      expect(array.style.transform).toContain(`scale(${hexArrayScale(pose.shardOpen)})`)
+      expect(view.getByTestId('prism').style.transform).toBe(`translate(0px, ${-pose.shardLift}px)`)
+
+      for (const polygon of array.querySelectorAll('polygon')) {
+        const placed = polygon.getAttribute('transform') ?? ''
+        expect(placed).toMatch(/^translate\(/)
+        expect(placed).not.toMatch(/rotate|scale/i)
+        expect((polygon as SVGElement).style.transform).toBe('')
+        expect(polygon.classList.contains('mo-fig-move')).toBe(false)
+        expect(polygon.classList.contains('mo-fig-fade')).toBe(true)
+      }
+    }
   })
 
   it('changes pose with the chapter', () => {

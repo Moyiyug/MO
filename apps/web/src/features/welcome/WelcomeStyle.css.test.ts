@@ -28,6 +28,9 @@ describe('P7 visual language CSS contract', () => {
     const final = stylesheet.match(/\.mo-welcome-final\s*\{[^}]*\}/)?.[0] ?? ''
     expect(final).not.toContain('var(--mo-ink);\n  }')
     expect(final).toContain('--mo-canvas-grey')
+    expect(final).toContain('border-top: 1px solid var(--mo-cobalt)')
+    expect(final).not.toContain('0.5rem')
+    expect(stylesheet).toContain('.mo-welcome-stage')
   })
 
   it('no longer ships the heavy black cut shapes or raster plates', () => {

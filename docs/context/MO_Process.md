@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-18 欢迎页结尾、六边形旋转与默认路由（分支 fix/welcome-end）
+
+- 做了什么：粘性画布只留在首屏和章节 01–04 的 `.mo-welcome-stage` 里，结尾区放在外面。负外边距改到 `.mo-welcome-copy` 上；画布自己带负外边距时 margin box 会被压成 0，滚到章节底也顶不走。结尾区用不透明画布灰，顶边改成 1px 钴线。768px 及以上用已有的 hand-branch 小图点缀右下，不新增大图。欢迎页根节点不再加 `overflow-x-clip`。六边形阵列收进同一个 `<g>`，绕局部 (0,0) 旋转，内部多边形不再各自旋转。`/` 与 `/welcome` 渲染同一份欢迎页，导航栏 MO 回到 `/`。欢迎页上的「开始 Agent 对话」「打开 Agent 工作台」仍进入 `/agent/new`。
+- 命令（`apps/web`，退出码都是 0）：`npm run test:unit`（119 files，712 passed，约 95.5s）；`npx --no-install tsc -b`；`npm run lint`。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 浏览器（2026-10-18，Vite `http://localhost:5173/`，视口 1440×900、1024×768、390×844）：章节 1 中心六边形与棱柱重合。章节 4 旋转后水平偏差约 0，垂直差 24，等于棱柱的 shardLift。滚过章节后画布底边与结尾区顶边重合，并随章节区继续上移。结尾区文案和两个按钮位置未改。390 宽时章节卡铺满画面，中心图形在卡片后面，章节 4 截图是「版本化结论」和进入画面的结尾区。
+
 ## 2026-10-17 P6-19 清理遗留并记录 P6（分支 feature/p6-frontend）
 
 - 做了什么：确认 `.mo-dim-table*`、`.mo-dim-col`、`.mo-rationale*` 只出现在 `index.css` 后删除。`.mo-score` 仍被对比页使用，`.mo-source-link*` 仍被证据链接使用，都留下。删除无人引用的 `features/plan/components/PlanReadiness.tsx`。`PlanReadiness.test.tsx` 测的是必须保留的 `derivePlanReadiness`，没有删。`SectionRail` 没有删：`surfaces.test.ts` 和 `tests/visual-ornament-contract.test.mjs` 还在读这个文件。P6-18 未做。设计方案文末加了实施状态。

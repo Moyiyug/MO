@@ -85,6 +85,22 @@ describe('WelcomeSceneBoundary', () => {
     expect(screen.queryByText(/synthetic WebGL failure/i)).not.toBeInTheDocument()
   })
 
+  it('keeps the closing section outside the sticky chapter stage', () => {
+    const PendingScene = lazy(
+      () => new Promise<{ default: ComponentType }>(() => undefined),
+    )
+    const { container } = renderWelcome(PendingScene)
+    const root = container.querySelector('.mo-welcome')
+    const stage = container.querySelector('.mo-welcome-stage')
+    const closing = container.querySelector('.mo-welcome-final')
+
+    expect(root).not.toHaveClass('overflow-x-clip')
+    expect(stage?.querySelector('.mo-welcome-scene')).not.toBeNull()
+    expect(stage?.querySelector('.mo-welcome-chapters')).not.toBeNull()
+    expect(stage?.contains(closing)).toBe(false)
+    expect(closing).toHaveTextContent('探索可以开放，执行必须有边界。')
+  })
+
   it('renders four semantic chapters independently of the scene', () => {
     const PendingScene = lazy(
       () => new Promise<{ default: ComponentType }>(() => undefined),

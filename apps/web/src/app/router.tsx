@@ -1,6 +1,5 @@
 import {
   createBrowserRouter,
-  redirect,
   type RouteObject,
 } from 'react-router-dom'
 
@@ -94,8 +93,7 @@ export const appRoutes: RouteObject[] = [
     children: [
       {
         index: true,
-        Component: RoutePendingPage,
-        loader: () => redirect(routePaths.agent.new()),
+        lazy: lazyWelcomeRoute,
       },
       {
         path: 'welcome',

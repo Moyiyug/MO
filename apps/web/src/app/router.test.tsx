@@ -58,7 +58,6 @@ describe('object router redirects', () => {
   })
 
   it.each([
-    ['/', '/agent/new'],
     ['/history', '/tasks'],
     ['/tasks/task%2F1/report/full', '/tasks/task%2F1/report'],
     ['/tasks/task%2F1/report/data', '/tasks/task%2F1/artifacts'],
@@ -73,6 +72,19 @@ describe('object router redirects', () => {
     ],
   ])('redirects %s to %s', async (from, to) => {
     await expectRedirect(from, to)
+  })
+})
+
+describe('welcome index', () => {
+  it('renders the welcome page at / instead of redirecting', () => {
+    const shell = findRoute(appRoutes, 'global-shell')
+    const index = shell.children?.find((route) => route.index)
+    const welcome = findChildPath(appRoutes, 'global-shell', 'welcome')
+
+    expect(index?.loader).toBeUndefined()
+    expect(index?.Component).toBeUndefined()
+    expect(index?.lazy).toBe(welcome?.lazy)
+    expect(index?.lazy).toBeTypeOf('function')
   })
 })
 
