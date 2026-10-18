@@ -252,7 +252,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
 
           {showGraph ? (
             <Suspense fallback={<p className="text-sm">正在加载依赖关系图…</p>}>
-              <section aria-label="工作流节点图" className="mo-flowchart">
+              <section aria-label="工作流节点图" className="mo-flowchart mo-grain">
                 <WorkflowFlowchart
                   steps={plan.proposed_steps}
                   nodeStatuses={nodeStatuses}

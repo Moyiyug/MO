@@ -1,7 +1,9 @@
-import type { Edge, Node } from '@xyflow/react'
+import type { Edge, MarkerType, Node } from '@xyflow/react'
 
 import type { PlanStep } from '@/types/plan'
 import type { NodeStatus } from '@/types/enums'
+
+import { edgeThemeFor } from './flowTheme'
 
 export type StepNodeData = {
   step: PlanStep
@@ -127,14 +129,18 @@ export function buildStepGraph(
       if (byId.has(dep)) {
         const targetStatus = statusMap[step.node_id]
         const sourceNodeId = nodeIdByStepId.get(dep) ?? dep
+        const theme = edgeThemeFor(targetStatus)
         edges.push({
           id: `${dep}->${step.id}`,
           source: sourceNodeId,
           target: step.node_id,
-          animated: targetStatus === 'running',
+          animated: theme.animated,
           type: 'smoothstep',
+          markerEnd: { type: 'arrowclosed' as MarkerType, width: 12, height: 12, color: theme.stroke },
           style: {
-            strokeWidth: targetStatus === 'running' ? 2 : 1.2,
+            stroke: theme.stroke,
+            strokeWidth: theme.strokeWidth,
+            strokeDasharray: theme.strokeDasharray,
           },
         })
       }
@@ -162,6 +168,12 @@ export function mergeGraphEdges(prev: Edge[], next: Edge[]): Edge[] {
   const prevById = new Map(prev.map((edge) => [edge.id, edge]))
   return next.map((edge) => {
     const old = prevById.get(edge.id)
-    return old && old.animated === edge.animated && old.style?.strokeWidth === edge.style?.strokeWidth ? old : edge
+    return old &&
+      old.animated === edge.animated &&
+      old.style?.strokeWidth === edge.style?.strokeWidth &&
+      old.style?.stroke === edge.style?.stroke &&
+      old.style?.strokeDasharray === edge.style?.strokeDasharray
+      ? old
+      : edge
   })
 }

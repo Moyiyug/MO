@@ -9,12 +9,16 @@ import {
   useNodesState,
   useReactFlow,
 } from '@xyflow/react'
+import type { BackgroundVariant } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
 import type { NodeStatus } from '@/types/enums'
 import type { PlanStep } from '@/types/plan'
 
+import { useMotionSafe } from '@/components/common/visual/useMotionSafe'
+
 import { buildStepGraph, mergeGraphEdges, mergeGraphNodes } from './buildGraph'
+import { FlowEmptyState } from './FlowEmptyState'
 import { StepNode } from './StepNode'
 
 const nodeTypes = { stepNode: StepNode }
@@ -30,6 +34,7 @@ function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProp
   const [nodes, setNodes, onNodesChange] = useNodesState(graph.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const { fitView } = useReactFlow()
+  const { prefersReducedMotion } = useMotionSafe()
   const nodesInitialized = useNodesInitialized({ includeHiddenNodes: true })
   const autoFittedNodeCount = useRef<number | null>(null)
 
@@ -55,7 +60,12 @@ function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProp
     [onSelectStep, steps],
   )
 
+  if (steps.length === 0) return <FlowEmptyState />
+
   return (
+    <>
+      <span className="mo-flowchart-tag" aria-hidden="true">A1 · 依赖图</span>
+      {prefersReducedMotion ? null : <span className="mo-op-scanline" aria-hidden="true" />}
     <ReactFlow
       nodes={nodes}
       edges={edges}
@@ -69,9 +79,10 @@ function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProp
       maxZoom={1.35}
       proOptions={{ hideAttribution: true }}
     >
-      <Background gap={18} size={1} />
+      <Background variant={'dots' as BackgroundVariant} gap={24} size={1.2} color="rgba(47,79,208,0.28)" />
       <Controls />
     </ReactFlow>
+    </>
   )
 }
 

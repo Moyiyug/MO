@@ -79,6 +79,17 @@
   --mo-amber-bg: oklch(0.975 0.04 85);
   --mo-amber-line: oklch(0.8 0.12 80);
 
+  /* P7 视觉语言：灰白噪点画布 + 钴蓝/黑 + 极少量红（只用于欢迎页与流程图） */
+  --mo-cobalt: #2F4FD0;
+  --mo-cobalt-deep: #243fb0;
+  --mo-cobalt-soft: #e6ebff;
+  --mo-canvas-grey: #e4e5e8;
+  --mo-canvas-grey-light: #eeeff1;
+  --mo-op-ink: #0f1722;
+  --mo-op-red: #b42318;
+  --mo-op-amber: #f2b01e;
+  --mo-grain-opacity: 0.16;
+
   --mo-ornament-blue: oklch(0.54 0.12 252 / 36%);
   --mo-ornament-blue-strong: oklch(0.46 0.17 260 / 48%);
   --mo-ornament-muted: oklch(0.48 0.03 245 / 18%);
@@ -2345,7 +2356,7 @@
   .mo-timeline > li[data-current] { background: color-mix(in oklch, var(--mo-blue-faint) 55%, transparent); }
   .mo-timeline > li[data-status='waiting_user'] { background: var(--mo-amber-bg); }
   .mo-timeline-approval { margin-top: var(--mo-space-3); padding: var(--mo-space-4); border: 1px solid var(--mo-amber-line); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); }
-  .mo-flowchart { height: 34rem; border: var(--mo-card-border); border-radius: var(--mo-card-radius); margin-top: var(--mo-space-4); }
+  .mo-flowchart { position: relative; height: 34rem; border: 1px solid var(--mo-op-ink); border-radius: 0; margin-top: var(--mo-space-4); overflow: hidden; }
 
   .mo-evidence-card { padding: var(--mo-space-3) var(--mo-space-4); border: var(--mo-card-border); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); box-shadow: var(--mo-card-shadow); }
   .mo-evidence-card[data-active] { border-color: var(--mo-blue); box-shadow: 0 0 0 2px color-mix(in oklch, var(--mo-blue) 18%, transparent); }
@@ -2393,5 +2404,189 @@
 
   @media (prefers-reduced-motion: reduce) {
     .mo-skeleton-bar { animation: none; }
+  }
+}
+
+
+/* ─── P7 visual language（欢迎页 + 流程图专用，正文区不使用）──────────── */
+@layer components {
+  /* 颗粒：feTurbulence 生成的静态噪点，叠在宿主背景上；不动画，故天然尊重减少动态 */
+  .mo-grain {
+    position: relative;
+    isolation: isolate;
+    background-color: var(--mo-canvas-grey);
+  }
+
+  .mo-grain::after {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    content: '';
+    opacity: var(--mo-grain-opacity);
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.4 -0.35'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 220px 220px;
+  }
+
+  /* 半调网点蒙版，用于装饰块的渐隐 */
+  .mo-halftone {
+    -webkit-mask-image: radial-gradient(circle, #000 38%, transparent 40%);
+    mask-image: radial-gradient(circle, #000 38%, transparent 40%);
+    -webkit-mask-size: 6px 6px;
+    mask-size: 6px 6px;
+  }
+
+  /* 六边形图标底 */
+  .mo-hex {
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    width: var(--mo-hex-size, 28px);
+    height: var(--mo-hex-size, 28px);
+    place-items: center;
+    color: #fff;
+    background: var(--mo-cobalt);
+    clip-path: polygon(25% 6%, 75% 6%, 100% 50%, 75% 94%, 25% 94%, 0 50%);
+  }
+
+  .mo-hex[data-tone='blue-outline'] {
+    color: var(--mo-cobalt);
+    background: var(--mo-cobalt);
+  }
+
+  .mo-hex[data-tone='blue-outline']::before {
+    position: absolute;
+    inset: 2px;
+    content: '';
+    background: #fff;
+    clip-path: polygon(25% 6%, 75% 6%, 100% 50%, 75% 94%, 25% 94%, 0 50%);
+  }
+
+  .mo-hex > svg { position: relative; z-index: 1; }
+  .mo-hex[data-tone='amber'] { color: var(--mo-op-ink); background: var(--mo-op-amber); }
+  .mo-hex[data-tone='red'] { background: var(--mo-op-red); }
+  .mo-hex[data-tone='grey'] { color: #fff; background: #7a8190; }
+
+  /* 流程图节点：白色小卡 + 黑色顶部标签（OPERATION 式） */
+  .mo-op-node {
+    position: relative;
+    width: 200px;
+    background: #fff;
+    border: 1px solid var(--mo-op-ink);
+    box-shadow: 3px 4px 0 rgb(15 23 34 / 16%);
+    color: var(--mo-op-ink);
+    cursor: pointer;
+    transition: transform 160ms ease-out, box-shadow 160ms ease-out;
+  }
+
+  .mo-op-node:hover { transform: translate(-1px, -1px); box-shadow: 4px 5px 0 rgb(15 23 34 / 22%); }
+
+  .mo-op-tab {
+    display: flex;
+    min-height: 1.25rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.125rem 0.5rem;
+    color: #fff;
+    background: var(--mo-op-ink);
+    font-family: var(--mo-font-mono);
+    font-size: var(--mo-text-xs);
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
+  .mo-op-body { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem 0.625rem 0.5rem 0.5rem; }
+  .mo-op-text { min-width: 0; flex: 1; }
+  .mo-op-title { display: -webkit-box; overflow: hidden; font-size: var(--mo-text-sm); font-weight: 700; line-height: 1.3; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .mo-op-sub { margin-top: 0.125rem; color: #4a5263; font-family: var(--mo-font-mono); font-size: var(--mo-text-xs); line-height: 1.4; }
+  .mo-op-elapsed { color: var(--mo-cobalt-deep); }
+
+  .mo-op-node[data-status='running'] { border-color: var(--mo-cobalt); }
+  .mo-op-node[data-status='running'] .mo-op-tab { background: var(--mo-cobalt); }
+  .mo-op-node[data-status='running']::after {
+    position: absolute;
+    inset: -3px;
+    pointer-events: none;
+    content: '';
+    padding: 2px;
+    background: linear-gradient(90deg, transparent 0%, var(--mo-cobalt) 35%, #fff 50%, var(--mo-cobalt) 65%, transparent 100%) 0 0 / 200% 100%;
+    animation: mo-node-flow 1.7s linear infinite;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+
+  .mo-op-node[data-status='waiting_user'] { border-color: #b7791f; animation: mo-wait-pulse 2s ease-in-out infinite; }
+  .mo-op-node[data-status='waiting_user'] .mo-op-tab { color: var(--mo-op-ink); background: var(--mo-op-amber); }
+  .mo-op-node[data-status='completed'] .mo-op-tab { background: var(--mo-op-ink); }
+  .mo-op-node[data-status='failed'] { border-color: var(--mo-op-red); }
+  .mo-op-node[data-status='failed'] .mo-op-tab { background: var(--mo-op-red); }
+  .mo-op-node[data-status='pending'] .mo-op-tab { background: #3b4352; }
+  .mo-op-node[data-status='skipped'] { opacity: 0.72; }
+  .mo-op-node[data-status='skipped'] .mo-op-tab { background: #5b6270; }
+
+  .mo-op-handle { width: 7px !important; height: 7px !important; border: 1px solid var(--mo-cobalt) !important; border-radius: 0 !important; background: #fff !important; }
+
+  /* 流程图画布：灰色噪点底 + 左/下边缘的刻度轴 */
+  .mo-flowchart.mo-grain { background-color: var(--mo-canvas-grey); }
+  .mo-flowchart::before {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    content: '';
+    background:
+      linear-gradient(var(--mo-cobalt), var(--mo-cobalt)) 28px 0 / 1px 100% no-repeat,
+      linear-gradient(var(--mo-cobalt), var(--mo-cobalt)) 0 calc(100% - 28px) / 100% 1px no-repeat,
+      repeating-linear-gradient(to bottom, var(--mo-cobalt) 0 1px, transparent 1px 24px) 24px 0 / 9px 100% no-repeat,
+      repeating-linear-gradient(to right, var(--mo-cobalt) 0 1px, transparent 1px 24px) 0 calc(100% - 32px) / 100% 9px no-repeat;
+    opacity: 0.32;
+  }
+  .mo-flowchart-tag {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 3;
+    padding: 0 0.3rem;
+    color: var(--mo-cobalt-deep);
+    background: #fff;
+    border: 1px solid var(--mo-cobalt);
+    font-family: var(--mo-font-mono);
+    font-size: var(--mo-text-xs);
+    line-height: 1.4;
+    pointer-events: none;
+  }
+  .mo-flowchart > .react-flow { position: relative; z-index: 1; background: transparent; }
+  .mo-flowchart .react-flow__controls { border: 1px solid var(--mo-op-ink); border-radius: 0; box-shadow: none; }
+  .mo-flowchart .react-flow__controls-button { border-radius: 0; }
+  .mo-flowchart .react-flow__edge-path { stroke-linecap: square; }
+
+  /* 空状态：十字准星 + 一行等宽文字 */
+  .mo-op-empty {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    color: var(--mo-cobalt-deep);
+    pointer-events: none;
+  }
+  .mo-op-empty p { margin: 0; padding: 0.125rem 0.5rem; background: #fff; border: 1px solid var(--mo-cobalt); font-family: var(--mo-font-mono); font-size: var(--mo-text-sm); }
+
+  /* 入场：一次性短促显影 + 扫描线 */
+  @keyframes mo-op-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes mo-op-scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  .mo-op-reveal { animation: mo-op-reveal 280ms ease-out both; }
+  .mo-op-scanline { position: absolute; inset: 0 0 auto; z-index: 4; height: 2px; pointer-events: none; background: linear-gradient(90deg, transparent, var(--mo-cobalt), transparent); animation: mo-op-scan 900ms ease-out 1 both; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mo-op-reveal, .mo-op-scanline, .mo-op-node[data-status='running']::after, .mo-op-node[data-status='waiting_user'] { animation: none; }
+    .mo-op-node, .mo-op-node:hover { transition: none; transform: none; }
+    .mo-op-scanline { display: none; }
   }
 }

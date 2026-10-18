@@ -53,4 +53,10 @@ describe('WorkflowFlowchart', () => {
 
     expect(fitView).toHaveBeenCalledTimes(1)
   })
+
+  it('shows the crosshair empty state when there are no steps', () => {
+    const view = render(<WorkflowFlowchart steps={[]} nodeStatuses={{}} onSelectStep={vi.fn()} />)
+    expect(view.getByTestId('flow-empty')).toBeInTheDocument()
+    expect(view.queryByTestId('workflow-graph')).toBeNull()
+  })
 })

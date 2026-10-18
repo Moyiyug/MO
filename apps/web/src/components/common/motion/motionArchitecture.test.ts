@@ -36,9 +36,9 @@ describe('M16 motion architecture', () => {
     const source = sourceFor('/features/workflow/StepNode.tsx')
 
     expect(source).toContain('displayStatus')
-    expect(source).toContain('motion="draw"')
-    expect(source).toContain('motion="pulse"')
-    expect(source).toContain('motion="settle"')
+    // P7：状态动效改由 CSS 的 data-status 驱动（流动边框 / 琥珀呼吸 / 静态），组件内不保存状态
+    expect(source).toContain('data-status={displayStatus}')
+    expect(source).toContain('NODE_TAB_LABEL[displayStatus]')
     expect(source).not.toMatch(/\buseState\b|\buseOptimistic\b/)
     expect(source).not.toContain('StatusTransition')
   })
