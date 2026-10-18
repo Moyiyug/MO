@@ -131,7 +131,7 @@ export function TaskCreateView() {
                   variant="outline"
                   onClick={() => setGoal(example)}
                 >
-                  <span className="font-mono text-[10px] text-blue-700">0{index + 1}</span>
+                  <span className="font-mono text-xs text-blue-700">0{index + 1}</span>
                   {example}
                 </Button>
               ))}
@@ -240,7 +240,7 @@ export function TaskCreateView() {
         </form>
 
         <aside className="border-l border-blue-200 pl-5">
-          <p className="font-mono text-xs uppercase text-blue-700">CONTROLLED START</p>
+          <p className="font-mono text-xs uppercase text-blue-700">受控启动</p>
           <h2 className="mt-2 text-lg font-semibold">先计划，再执行</h2>
           <ol className="mt-4 space-y-4 text-sm text-[var(--mo-ink-muted)]">
             <li><strong className="text-[var(--mo-ink)]">01</strong> 定义问题与资料范围</li>

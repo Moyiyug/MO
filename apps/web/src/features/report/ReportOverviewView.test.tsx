@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -108,9 +108,9 @@ describe('ReportOverviewView', () => {
       'mo-report-section-index',
     )
     expect(screen.getByRole('combobox', { name: '选择报告版本' })).toHaveDisplayValue(
-      '版本 2 · 受阻',
+      '版本 2 · 有关键问题，暂不能确认',
     )
-    expect(screen.getByText('受阻')).toBeInTheDocument()
+    expect(screen.getByText('有关键问题，暂不能确认')).toBeInTheDocument()
     expect(screen.getByText('Evidence-backed conclusion.')).toBeInTheDocument()
     expect(document.querySelector('script')).toBeNull()
     expect(screen.getByRole('link', { name: '01结论' })).toHaveAttribute('href', '#report-section-conclusion')
@@ -154,7 +154,7 @@ describe('ReportOverviewView', () => {
     }))
   })
 
-  it('renders every canonical section as a reader-ready article with versioned evidence links', () => {
+  it('renders every canonical section as a reader-ready article with versioned evidence links', async () => {
     const readerSnapshot: ReportSnapshot = {
       ...snapshot(2),
       reader_ready: true,
@@ -191,6 +191,7 @@ describe('ReportOverviewView', () => {
     for (let index = 1; index <= 8; index += 1) {
       expect(screen.getByRole('heading', { name: `Section ${index}` })).toBeInTheDocument()
     }
+    await userEvent.click(screen.getAllByRole('button', { name: /本节 1 条依据/ })[0])
     expect(screen.getAllByRole('link', { name: '查看本节证据 1' }).some((link) => link.getAttribute('href') === '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-1&claim=claim-1')).toBe(true)
     expect(screen.queryByText('ev-1')).not.toBeInTheDocument()
     expect(screen.queryByText('Claim 1')).not.toBeInTheDocument()
@@ -225,9 +226,13 @@ describe('ReportOverviewView', () => {
     vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('index unavailable'), refetch } as never)
     render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     expect(screen.getByText('本版证据索引暂不可用；证据关系尚未标示。')).toBeInTheDocument()
-    const fallback = screen.getByRole('link', { name: '查看本节证据 1' })
-    expect(fallback).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-private')
-    expect(fallback.getAttribute('href')).not.toContain('relationship=')
+    await userEvent.click(screen.getByRole('button', { name: /本节 1 条依据/ }))
+    const fallbacks = screen.getAllByRole('link', { name: '查看本节证据 1' })
+    expect(fallbacks.length).toBeGreaterThan(0)
+    for (const fallback of fallbacks) {
+      expect(fallback).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=2&section=conclusion&evidence=ev-private')
+      expect(fallback.getAttribute('href')).not.toContain('relationship=')
+    }
     await userEvent.click(screen.getByRole('button', { name: '重试证据索引' }))
     expect(refetch).toHaveBeenCalled()
   })
@@ -235,7 +240,7 @@ describe('ReportOverviewView', () => {
   it('renders loading, error, and empty report states without falling back to a stale article', async () => {
     vi.mocked(useReportVersions).mockReturnValue({ data: undefined, isLoading: true, isError: false, error: null, refetch: vi.fn() } as never)
     const loading = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
-    expect(screen.getByText('正在准备页面')).toBeInTheDocument()
+    expect(screen.getByText('正在加载')).toBeInTheDocument()
     loading.unmount()
 
     const refetch = vi.fn()
@@ -249,5 +254,46 @@ describe('ReportOverviewView', () => {
     vi.mocked(useReportVersions).mockReturnValue({ data: [], isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
     render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     expect(screen.getByText('报告尚未生成')).toBeInTheDocument()
+  })
+
+  it('shows three highlights taken from the conclusion list', () => {
+    const reader = snapshot(2)
+    reader.sections[0] = { ...reader.sections[0], markdown: '- 要点一\n- 要点二\n- 要点三' }
+    vi.mocked(useReportVersion).mockReturnValue({ data: reader, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
+
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+
+    const highlights = screen.getByRole('region', { name: '三条要点' })
+    expect(within(highlights).getByText('先看三条')).toBeInTheDocument()
+    expect(within(highlights).getByText('要点一')).toBeInTheDocument()
+    expect(within(highlights).getByText('要点二')).toBeInTheDocument()
+    expect(within(highlights).getByText('要点三')).toBeInTheDocument()
+  })
+
+  it('renders the evidence rail only on wide screens (no duplicate aside with the drawer)', () => {
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.queryByRole('complementary', { name: '依据' })).not.toBeInTheDocument()
+  })
+
+  it('collapses the section nav and keeps an evidence rail placeholder', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const user = userEvent.setup()
+    const { container } = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    const layout = container.querySelector('.mo-report-reader-layout')
+    expect(screen.getByRole('complementary', { name: '依据' })).toBeInTheDocument()
+    expect(layout).toHaveAttribute('data-nav', 'open')
+
+    await user.click(screen.getByRole('button', { name: '收起目录' }))
+    expect(layout).toHaveAttribute('data-nav', 'collapsed')
+
+    await user.click(screen.getByRole('button', { name: '展开目录' }))
+    expect(layout).toHaveAttribute('data-nav', 'open')
+    vi.unstubAllGlobals()
+  })
+
+  it('has a single 导出 Markdown button in the reader toolbar region above the article', () => {
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    const header = document.querySelector('.mo-report-article-header') as HTMLElement
+    expect(within(header).queryByRole('button', { name: /导出/ })).toBeNull()
   })
 })

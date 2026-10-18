@@ -1,3 +1,4 @@
+import { CheckCircle2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -11,7 +12,7 @@ interface TaskStageRailProps {
 }
 
 const stageClassName =
-  'mo-task-stage-link flex min-h-11 min-w-32 items-center gap-2 px-3 py-2 text-sm lg:min-w-0'
+  'mo-task-stage-link flex min-h-11 min-w-32 items-center gap-2 px-3 py-2 lg:min-w-0'
 
 const progressLabel = {
   completed: '已完成',
@@ -58,10 +59,10 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
                 )}
               >
                 <span aria-hidden className="mo-task-stage-coordinate text-xs tabular-nums">
-                  {String(index + 1).padStart(2, '0')}
+                  {stage.progress === 'completed' ? <CheckCircle2 aria-hidden className="h-4 w-4 text-emerald-600" /> : String(index + 1).padStart(2, '0')}
                 </span>
                 <span className="mo-task-stage-label">{stage.label}</span>
-                <span className="mo-task-stage-status ml-auto text-xs font-normal" aria-hidden>
+                <span className="mo-task-stage-status ml-auto font-normal" aria-hidden>
                   {stage.blocked ? '等待确认' : progressLabel[stage.progress]}
                 </span>
               </Link>
@@ -79,10 +80,10 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
                 )}
               >
                 <span aria-hidden className="mo-task-stage-coordinate text-xs tabular-nums">
-                  {String(index + 1).padStart(2, '0')}
+                  {stage.progress === 'completed' ? <CheckCircle2 aria-hidden className="h-4 w-4 text-emerald-600" /> : String(index + 1).padStart(2, '0')}
                 </span>
                 <span className="mo-task-stage-label">{stage.label}</span>
-                <span className="mo-task-stage-status ml-auto text-xs font-normal" aria-hidden>
+                <span className="mo-task-stage-status ml-auto font-normal" aria-hidden>
                   {progressLabel[stage.progress]}
                 </span>
               </span>

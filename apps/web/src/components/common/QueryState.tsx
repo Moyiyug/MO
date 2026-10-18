@@ -35,6 +35,7 @@ interface QueryStateProps {
   loadingDescription?: string
   loadingVariant?: WaitingGuideVariant
   loadingSteps?: string[]
+  loadingSkeleton?: ReactNode
   children: ReactNode
 }
 
@@ -72,9 +73,11 @@ export function QueryState({
   loadingDescription,
   loadingVariant = 'loading',
   loadingSteps,
+  loadingSkeleton,
   children,
 }: QueryStateProps) {
   if (isLoading) {
+    if (loadingSkeleton) return <>{loadingSkeleton}</>
     return (
       <WaitingGuide
         className="my-12"

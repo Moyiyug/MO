@@ -53,4 +53,12 @@ describe('InsightCards', () => {
     expect(screen.getByText('实际上')).toBeInTheDocument()
     expect(screen.getByText('只看当前层的邻居')).toBeInTheDocument()
   })
+
+  it('renders backticks in misconceptions as inline code', () => {
+    const value = repo()
+    value.misconceptions = [{ wrong: '会调用 `build_targets` 两次', right: '只在 `forward` 里调用', step_ids: ['h2'] }]
+    const { container } = render(<InsightCards repo={value} />)
+    expect([...container.querySelectorAll('code')].map((node) => node.textContent)).toEqual(['build_targets', 'forward'])
+    expect(container.textContent).not.toContain('`')
+  })
 })

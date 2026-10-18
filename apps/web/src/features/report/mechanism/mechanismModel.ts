@@ -33,6 +33,20 @@ export function isMeaningfulParam(name: string): boolean {
   return !MEANINGLESS_PARAMS.has(name.trim().replace(/^`|`$/g, ''))
 }
 
+const BINDING_LABEL: Record<string, string> = {
+  pure_python: '纯 Python',
+  cpython: 'C 扩展',
+  ctypes: 'ctypes 调用',
+  cython: 'Cython',
+  swig: 'SWIG',
+}
+
+/** Raw binding kinds are internal; hide the ones we could not determine. */
+export function bindingLabel(kind: string | null | undefined): string | null {
+  if (!kind || kind === 'unknown') return null
+  return BINDING_LABEL[kind] ?? kind
+}
+
 /** 按各仓库 paths 的出现顺序去重。 */
 export function phasesOf(mechanism: MechanismExplainer): MechanismPhase[] {
   const seen = new Set<MechanismPhase>()

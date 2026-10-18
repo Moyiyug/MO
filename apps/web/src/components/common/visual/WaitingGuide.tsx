@@ -87,7 +87,7 @@ export function WaitingGuide({
         <ol className="space-y-2 text-sm text-muted-foreground">
           {items.map((step, index) => (
             <li key={step} className="flex items-center gap-2">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-background/80 font-mono text-[10px] text-blue-700">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-background/80 font-mono text-xs text-blue-700">
                 {index + 1}
               </span>
               <span>{step}</span>

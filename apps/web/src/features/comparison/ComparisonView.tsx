@@ -7,12 +7,16 @@ import { useComparison, useRecomputeWeights } from '@/api/comparison'
 import { useEvidence } from '@/api/evidence'
 import { useTask } from '@/api/tasks'
 import { ClaimLabel } from '@/components/common/ClaimLabel'
+import { DataTable } from '@/components/common/DataTable'
 import { QueryState } from '@/components/common/QueryState'
+import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { MetricChip } from '@/components/common/visual'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { COMPARISON_DIMENSION_COPY } from '@/lib/uiCopy'
 import type { DimensionScore, EvidenceItem } from '@/types'
+
+import { BAND_TEXT, bandOf, leaders, verdictSentence } from './comparisonModel'
 
 function evidencePath(taskId: string, evidenceId: string): string {
   return `${routePaths.tasks.section(taskId, 'evidence')}?${new URLSearchParams({ evidence: evidenceId }).toString()}`
@@ -43,16 +47,6 @@ function mostlyChinese(text: string): boolean {
   const han = text.match(/[\u4e00-\u9fff]/g)?.length ?? 0
   const latin = text.match(/[A-Za-z]/g)?.length ?? 0
   return han >= latin / 3
-}
-
-/** 中文理由直接显示（最多三行）；英文长段落折叠为「评分理由（英文原文）」。 */
-function Rationale({ text }: { text: string }) {
-  if (mostlyChinese(text)) return <p className="mo-rationale">{text}</p>
-  return <details className="mo-rationale-details"><summary>评分理由（英文原文）</summary><p>{text}</p></details>
-}
-
-function plainRecommendation(text: string): string {
-  return text.replace(/\*\*/g, '').replace(/[（(]\s*https?:\/\/[^)）]+[)）]/g, '')
 }
 
 export function ComparisonView({ taskId }: { taskId: string }) {
@@ -112,6 +106,8 @@ export function ComparisonView({ taskId }: { taskId: string }) {
             </div>
           </header>
 
+          {verdictSentence(matrix.rankings) && <p className="mo-verdict" role="note">{verdictSentence(matrix.rankings)}</p>}
+
           <section className="mt-6 border-y border-[var(--mo-line)] py-5" aria-labelledby="comparison-ranking-title">
             <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="comparison-ranking-title" className="text-lg font-semibold">加权排名</h2><MetricChip label="方案" value={matrix.rankings.length} tone="blue" /></div>
             <ol className="mt-4 divide-y divide-[var(--mo-line)]">{matrix.rankings.map((ranking, index) => <li key={ranking.repo_url} className="grid gap-3 py-4 sm:grid-cols-[3rem_minmax(0,1fr)_auto] sm:items-center"><span className="font-mono text-2xl text-blue-700">{String(index + 1).padStart(2, '0')}</span><div><h3 className="font-medium">{ranking.repo_name}</h3><p className="mt-1 break-all text-xs text-[var(--mo-ink-muted)]">{ranking.repo_url}</p></div><strong className="font-mono text-lg">{ranking.weighted_total.toFixed(2)}</strong></li>)}</ol>
@@ -119,22 +115,34 @@ export function ComparisonView({ taskId }: { taskId: string }) {
 
           <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
             <div className="min-w-0 space-y-7">
-              <section className="border-l-2 border-blue-700 pl-5"><h2 className="text-lg font-semibold">场景与取舍</h2><p className="mt-3 max-w-[46rem] text-[0.95rem] leading-7">{plainRecommendation(matrix.recommendation)}</p><div className="mt-2"><EvidenceLinks taskId={taskId} ids={matrix.recommendation_evidence_ids} evidence={evidenceQuery.data ?? []} /></div></section>
+              <section className="border-l-2 border-blue-700 pl-5"><h2 className="text-lg font-semibold">场景与取舍</h2><SafeMarkdown markdown={matrix.recommendation.replace(/[（(]\s*https?:\/\/[^)）]+[)）]/g, '')} className="mo-reading" /><div className="mt-2"><EvidenceLinks taskId={taskId} ids={matrix.recommendation_evidence_ids} evidence={evidenceQuery.data ?? []} /></div></section>
 
               <section className="border-t border-[var(--mo-line)] pt-5"><h2 className="text-lg font-semibold">维度对比</h2>
-                <div className="mo-dim-table-wrap"><table className="mo-dim-table">
-                  <thead><tr><th scope="col" className="mo-dim-col">维度</th>{matrix.repo_urls.map((url) => <th key={url} scope="col">{url.split('/').pop()}</th>)}</tr></thead>
-                  <tbody>{matrix.dimensions.map((dimension) => <tr key={dimension}>
-                    <th scope="row" className="mo-dim-col" title={COMPARISON_DIMENSION_COPY[dimension]?.description}>{COMPARISON_DIMENSION_COPY[dimension]?.label ?? dimension}</th>
-                    {matrix.repo_urls.map((url) => {
-                      const score = scoresByRepo.get(url)?.find((item) => item.dimension === dimension)
-                      return <td key={url}>{score ? <div>
-                        <div className="flex flex-wrap items-center gap-2"><strong className="mo-score">{score.score.toFixed(2)}</strong><ClaimLabel label={score.label} /><EvidenceLinks taskId={taskId} ids={score.evidence_ids} evidence={evidenceQuery.data ?? []} /></div>
-                        <Rationale text={score.rationale} />
-                      </div> : <span className="text-amber-800">待补充</span>}</td>
-                    })}
-                  </tr>)}</tbody>
-                </table></div></section>
+                <DataTable
+                  caption="维度对比"
+                  columns={matrix.repo_urls.map((url) => ({ id: url, header: url.split('/').pop() }))}
+                  rows={matrix.dimensions.map((dimension) => {
+                    const dimensionScores = matrix.repo_urls.map((url) => scoresByRepo.get(url)?.find((item) => item.dimension === dimension))
+                    const leaderSet = leaders(dimensionScores.map((score) => score?.score ?? Number.NEGATIVE_INFINITY))
+                    return {
+                      id: dimension,
+                      header: COMPARISON_DIMENSION_COPY[dimension]?.label ?? dimension,
+                      headerTitle: COMPARISON_DIMENSION_COPY[dimension]?.description,
+                      cells: dimensionScores.map((score, repoIndex) => score ? {
+                        conclusion: BAND_TEXT[bandOf(score.score)],
+                        badge: <strong className="mo-num mo-score">{score.score.toFixed(2)}</strong>,
+                        highlight: leaderSet.has(repoIndex),
+                        extra: <>
+                          <ClaimLabel label={score.label} />
+                          <EvidenceLinks taskId={taskId} ids={score.evidence_ids} evidence={evidenceQuery.data ?? []} />
+                        </>,
+                        detail: <p>{score.rationale}</p>,
+                        detailLabel: mostlyChinese(score.rationale) ? '评分理由' : '评分理由（英文原文）',
+                      } : null),
+                    }
+                  })}
+                />
+              </section>
 
               <section className="border-l-2 border-amber-500 pl-5"><h2 className="text-lg font-semibold">局限与不确定性</h2>{matrix.limitations.length === 0 ? <p className="mt-2 text-sm text-amber-800">局限尚未明确记录。</p> : <ul className="mt-3 list-inside list-disc space-y-2 text-sm">{matrix.limitations.map((item) => <li key={item}>{item}</li>)}</ul>}</section>
             </div>

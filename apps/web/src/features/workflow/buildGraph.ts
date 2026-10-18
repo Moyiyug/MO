@@ -1,7 +1,9 @@
-import type { Edge, Node } from '@xyflow/react'
+import type { Edge, MarkerType, Node } from '@xyflow/react'
 
 import type { PlanStep } from '@/types/plan'
 import type { NodeStatus } from '@/types/enums'
+
+import { edgeThemeFor } from './flowTheme'
 
 export type StepNodeData = {
   step: PlanStep
@@ -42,7 +44,7 @@ function getJourneyPosition(index: number, total: number) {
  * Nodes with no dependencies retain original array order.
  * For cycles or missing deps, remaining nodes are appended in original order.
  */
-function orderedStepsByDependency(steps: PlanStep[]): PlanStep[] {
+export function orderedStepsByDependency(steps: PlanStep[]): PlanStep[] {
   const byId = new Map(steps.map((s) => [s.id, s]))
   const inDegree = new Map<string, number>()
   const adj = new Map<string, string[]>()
@@ -127,14 +129,18 @@ export function buildStepGraph(
       if (byId.has(dep)) {
         const targetStatus = statusMap[step.node_id]
         const sourceNodeId = nodeIdByStepId.get(dep) ?? dep
+        const theme = edgeThemeFor(targetStatus)
         edges.push({
           id: `${dep}->${step.id}`,
           source: sourceNodeId,
           target: step.node_id,
-          animated: targetStatus === 'running',
+          animated: theme.animated,
           type: 'smoothstep',
+          markerEnd: { type: 'arrowclosed' as MarkerType, width: 12, height: 12, color: theme.stroke },
           style: {
-            strokeWidth: targetStatus === 'running' ? 2 : 1.2,
+            stroke: theme.stroke,
+            strokeWidth: theme.strokeWidth,
+            strokeDasharray: theme.strokeDasharray,
           },
         })
       }
@@ -142,4 +148,32 @@ export function buildStepGraph(
   }
 
   return { nodes, edges }
+}
+
+/** 只更新 data（和结构变化的节点）；保留 prev 里已有的 measured/width/height/position/selected。 */
+export function mergeGraphNodes(prev: Node<StepNodeData>[], next: Node<StepNodeData>[]): Node<StepNodeData>[] {
+  const prevById = new Map(prev.map((node) => [node.id, node]))
+  return next.map((node) => {
+    const old = prevById.get(node.id)
+    if (!old) return node
+    const sameData =
+      old.data.displayStatus === node.data.displayStatus &&
+      old.data.label === node.data.label &&
+      old.data.step === node.data.step
+    return sameData ? old : { ...old, data: node.data }
+  })
+}
+
+export function mergeGraphEdges(prev: Edge[], next: Edge[]): Edge[] {
+  const prevById = new Map(prev.map((edge) => [edge.id, edge]))
+  return next.map((edge) => {
+    const old = prevById.get(edge.id)
+    return old &&
+      old.animated === edge.animated &&
+      old.style?.strokeWidth === edge.style?.strokeWidth &&
+      old.style?.stroke === edge.style?.stroke &&
+      old.style?.strokeDasharray === edge.style?.strokeDasharray
+      ? old
+      : edge
+  })
 }

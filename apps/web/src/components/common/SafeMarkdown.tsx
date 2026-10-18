@@ -11,6 +11,8 @@ interface SafeMarkdownProps {
   className?: string
   /** 行内引用：href（#cite-…）→ 悬停标题。命中时渲染为上标小号数字。 */
   citationTitles?: Record<string, string>
+  /** 传入后，点击 #cite- 角标不再跳转，改为把 href 交给调用方。 */
+  onCitationClick?: (href: string) => void
 }
 
 function headingIdFromChildren(children: ReactNode): string | undefined {
@@ -27,7 +29,7 @@ function withoutMarkdownNode<P extends { node?: unknown }>({ node, ...props }: P
 }
 
 /** Markdown 安全渲染 — 必须 rehype-sanitize，禁止原始 HTML。外部链接添加 target=_blank。Mermaid 代码块显示图表标签。 */
-export function SafeMarkdown({ markdown, className, citationTitles }: SafeMarkdownProps) {
+export function SafeMarkdown({ markdown, className, citationTitles, onCitationClick }: SafeMarkdownProps) {
   return (
     <div
       className={cn(
@@ -68,7 +70,12 @@ export function SafeMarkdown({ markdown, className, citationTitles }: SafeMarkdo
               const title = citationTitles?.[href]
               return (
                 <sup className="mo-cite">
-                  <a href={href} title={title} aria-label={title ? `引用 ${String(children)}：${title}` : undefined}>
+                  <a
+                    href={href}
+                    title={title}
+                    aria-label={title ? `引用 ${String(children)}：${title}` : undefined}
+                    onClick={onCitationClick ? (event) => { event.preventDefault(); onCitationClick(href) } : undefined}
+                  >
                     {children}
                   </a>
                 </sup>

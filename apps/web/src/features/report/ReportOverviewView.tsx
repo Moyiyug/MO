@@ -1,20 +1,27 @@
 import { useState } from 'react'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { exportReport } from '@/api/report'
 import { useConfirmReportSnapshot, useRecheckReportQuality, useReportEvidenceIndex, useReportQuality, useReportVersion, useReportVersions } from '@/api/reportV3'
+import { PageSkeleton } from '@/components/common/PageSkeleton'
 import { QueryState } from '@/components/common/QueryState'
+import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { CANONICAL_REPORT_SECTION_KEYS } from '@/types'
 
 import { QualityGatePanel } from './components/QualityGatePanel'
 import { readerContractSupported } from './readerContract'
 import { ReportArticle } from './components/ReportArticle'
+import { ReportEvidencePanel, type PanelSelection } from './components/ReportEvidencePanel'
 import { ReportArticleHeader } from './components/ReportArticleHeader'
 import { ReportConfirmBar } from './components/ReportConfirmBar'
 import { ReportSectionNav } from './components/ReportSectionNav'
 import { paperChapterVisible, papersFromSnapshot } from './papers/paperLabels'
 import { ReportVersionPicker } from './components/ReportVersionPicker'
+import { reportHighlights } from './reportHighlights'
+import { useActiveSection } from './useActiveSection'
+import { useMediaQuery } from './useMediaQuery'
 
 // ReportArticle owns SafeMarkdown rendering so the overview remains a reader-layout coordinator.
 
@@ -37,7 +44,19 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
   const confirm = useConfirmReportSnapshot()
   const recheck = useRecheckReportQuality()
   const [exporting, setExporting] = useState(false)
+  const [navCollapsed, setNavCollapsed] = useState(false)
+  const [heldSelection, setHeldSelection] = useState<{ version: number; value: PanelSelection } | null>(null)
+  const wide = useMediaQuery('(min-width: 1360px)')
+  const selection = heldSelection && heldSelection.version === selectedVersion ? heldSelection.value : null
   const snapshot = snapshotQuery.data
+  const hasMechanism = Boolean(snapshot?.mechanism?.repos?.length)
+  const hasPapers = Boolean(snapshot && paperChapterVisible(papersFromSnapshot(snapshot)))
+  const sectionIds = [
+    ...(snapshot?.sections.map((section) => `report-section-${section.key}`) ?? []),
+    ...(hasPapers ? ['report-section-papers'] : []),
+    ...(hasMechanism ? ['report-section-mechanism'] : []),
+  ]
+  const activeId = useActiveSection(sectionIds)
   const evaluation = qualityQuery.data
   const qualityMatches = Boolean(snapshot && evaluation?.snapshot_id === snapshot.id)
   const narrativeComplete = Boolean(snapshot && hasCanonicalNarrative(snapshot))
@@ -82,25 +101,37 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
     error={versionsQuery.error ?? snapshotQuery.error}
     onRetry={() => { void versionsQuery.refetch(); void snapshotQuery.refetch() }}
     isEmpty={!versionsQuery.data?.length || !snapshot}
+    loadingSkeleton={<PageSkeleton variant="report" />}
     emptyTitle="报告尚未生成"
     emptyDescription="报告快照将在六类研究产物就绪后生成。"
   >
     {snapshot && versionsQuery.data && selectedVersion && <div className="mo-page-shell mo-report-workspace min-w-0 py-6">
-      <div className="mo-report-reader-layout">
-        <aside className="mo-report-reader-nav"><ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article hasMechanism={Boolean(snapshot.mechanism?.repos?.length)} hasPapers={paperChapterVisible(papersFromSnapshot(snapshot))} /></aside>
+      <div className="mo-report-reader-layout" data-nav={navCollapsed ? 'collapsed' : 'open'}>
+        <aside className="mo-report-reader-nav" data-collapsed={navCollapsed ? 'true' : 'false'}>
+          <button type="button" aria-expanded={!navCollapsed} aria-label={navCollapsed ? '展开目录' : '收起目录'} onClick={() => setNavCollapsed((open) => !open)}>
+            {navCollapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden /> : <PanelLeftClose className="h-4 w-4" aria-hidden />}
+          </button>
+          <ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article hasMechanism={hasMechanism} hasPapers={hasPapers} activeKey={activeId?.replace('report-section-', '') ?? undefined} collapsed={navCollapsed} />
+        </aside>
         <div className="min-w-0">
           <div className="mo-report-reader-version"><button type="button" className="mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? '导出中…' : '导出 Markdown'}</button><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
-          <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} />
+          <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} highlights={reportHighlights(snapshot)} />
           {evidenceIndexQuery.isLoading && <p className="mt-4 text-sm text-[var(--mo-ink-muted)]">正在加载本版证据索引。</p>}
           {evidenceIndexQuery.isError && <section className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><p className="text-sm text-amber-950">本版证据索引暂不可用；证据关系尚未标示。</p><button type="button" className="mt-2 text-sm text-blue-800 hover:underline" onClick={() => void evidenceIndexQuery.refetch()}>重试证据索引</button></section>}
           {!contractKnown && <p role="status">版本暂不支持</p>}
-          <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} />
+          <ReportArticle taskId={taskId} snapshot={snapshot} evidenceIndex={evidenceIndexQuery.data?.items} onOpenEvidence={(value) => setHeldSelection({ version: snapshot.version, value })} />
           <section className="mo-report-reader-controls">
-            {qualityMatches && evaluation ? <QualityGatePanel taskId={taskId} reportVersion={snapshot.version} evaluation={evaluation} evidenceIndex={evidenceIndexQuery.data?.items} /> : <section className="border-l-2 border-red-500 bg-red-50/60 p-4"><h2 className="font-semibold text-red-950">所选版本没有匹配的质量评估</h2><p className="mt-2 text-sm text-red-900">当前版本不能使用其他快照的质量评估进行确认。</p></section>}
+            {qualityMatches && evaluation ? <QualityGatePanel taskId={taskId} reportVersion={snapshot.version} evaluation={evaluation} evidenceIndex={evidenceIndexQuery.data?.items} onRecheck={() => void recheckQuality()} recheckPending={recheck.isPending} /> : <section className="border-l-2 border-red-500 bg-red-50/60 p-4"><h2 className="font-semibold text-red-950">所选版本没有匹配的质量评估</h2><p className="mt-2 text-sm text-red-900">当前版本不能使用其他快照的质量评估进行确认。</p></section>}
             <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} onExport={() => void exportMarkdown()} exportPending={exporting} onRecheck={() => void recheckQuality()} recheckPending={recheck.isPending} />
           </section>
         </div>
+        {wide && <aside className="mo-report-evidence-rail" aria-label="依据">
+          <ReportEvidencePanel taskId={taskId} reportVersion={snapshot.version} selection={selection} onClose={() => setHeldSelection(null)} />
+        </aside>}
       </div>
+      {!wide && selection && <SupportingDrawer open onClose={() => setHeldSelection(null)} title="本节依据">
+        <ReportEvidencePanel taskId={taskId} reportVersion={snapshot.version} selection={selection} onClose={() => setHeldSelection(null)} />
+      </SupportingDrawer>}
     </div>}
   </QueryState>
 }

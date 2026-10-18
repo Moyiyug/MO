@@ -10,6 +10,9 @@
  * - 新增术语必须在本文档注册，不在页面内临时映射。
  */
 
+import { issueCopyFor } from '@/lib/statusCopy'
+import type { ReportQualityEvaluation } from '@/types'
+
 // ─── 任务状态 ────────────────────────────────────────────────────────
 export const TASK_STATUS_COPY: Record<string, { label: string; shortHelp: string }> = {
   CREATED:                  { label: '已创建',   shortHelp: '任务已创建，等待开始规划' },
@@ -226,9 +229,21 @@ export const PAGE_GUIDE_COPY = {
 
 // ─── 报告视图 ────────────────────────────────────────────────────────
 export const REPORT_SNAPSHOT_STATUS_COPY: Record<string, string> = {
-  draft: '草稿',
-  blocked: '受阻',
+  draft: '草稿，待确认',
+  blocked: '有关键问题，暂不能确认',
   confirmed: '已确认',
+}
+
+export function gateVerdict(evaluation: ReportQualityEvaluation): string {
+  const blockers = evaluation.blocking_issues
+  if (blockers.length > 0) {
+    const titles = blockers.slice(0, 2).map((issue) => issueCopyFor(issue.code).title).join('、')
+    return `有 ${blockers.length} 项关键问题需要处理：${titles}${blockers.length > 2 ? ' 等' : ''}`
+  }
+  if (evaluation.deterministic_gate_passed !== true) return '自动检查还没有全部通过，暂时不能确认'
+  const hints = evaluation.non_blocking_issues.length + evaluation.evaluator_warnings.length
+  if (hints > 0) return `可以阅读，有 ${hints} 项提示可留意`
+  return '通过质量检查，可以确认'
 }
 
 export const REPORT_VIEW_COPY = {

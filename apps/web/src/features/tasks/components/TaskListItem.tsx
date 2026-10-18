@@ -38,7 +38,7 @@ export function TaskListItem({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <TaskStatusBadge status={task.status} />
-            <span className="font-mono text-[11px] uppercase text-[var(--mo-ink-muted)]">
+            <span className="font-mono text-xs text-[var(--mo-ink-muted)]">
               {task.output_language === 'en' ? 'EN' : 'ZH'} / {task.repo_urls.length} repos
             </span>
           </div>

@@ -97,7 +97,7 @@ export function TaskListView() {
       <section className="mt-6 border-t-2 border-blue-700 bg-background/80" aria-labelledby="task-index-title">
         <header className="flex flex-col gap-3 py-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="font-mono text-xs uppercase text-blue-700">T / RESEARCH INDEX</p>
+            <p className="font-mono text-xs uppercase text-blue-700">任务 · 研究索引</p>
             <h1 id="task-index-title" className="mt-1 text-2xl font-semibold">研究任务索引</h1>
             <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">
               后端状态决定每个任务的下一入口；最近活动优先显示。

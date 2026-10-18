@@ -5,88 +5,68 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react'
-import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react'
+import { AlertTriangle, Check, Loader2, Minus, Pause, X } from 'lucide-react'
 
-import { NodeStatusBadge } from '@/components/common/StatusBadge'
-import { OrnamentLayer } from '@/components/common/visual/OrnamentLayer'
-import { NODE_STYLE } from '@/features/workflow/statusColor'
+import { HexIcon } from '@/components/common/visual/blueprint/HexIcon'
+import { useMotionSafe } from '@/components/common/visual/useMotionSafe'
 import { cn } from '@/lib/utils'
 import { STEP_TOOL_COPY } from '@/lib/uiCopy'
 
 import type { StepNodeData } from './buildGraph'
+import { NODE_HEX_TONE, NODE_TAB_LABEL } from './flowTheme'
 import { formatElapsed, useElapsed } from './useElapsed'
+
+const HEX_ICON: Record<string, typeof Check | null> = {
+  completed: Check,
+  running: Loader2,
+  waiting_user: Pause,
+  failed: X,
+  skipped: Minus,
+}
 
 function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
   const { step, displayStatus } = data
   const elapsed = useElapsed(displayStatus === 'running', step.id)
+  const { prefersReducedMotion } = useMotionSafe()
   const isHighRisk =
     step.risk_level === 'high' || step.requires_approval
-  const statusMark =
-    displayStatus === 'completed' ? (
-      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-label="已完成" />
-    ) : displayStatus === 'failed' ? (
-      <XCircle className="h-4 w-4 text-red-600" aria-label="失败" />
-    ) : isHighRisk ? (
-      <AlertTriangle
-        className="h-4 w-4 shrink-0 text-amber-600"
-        aria-label="高风险步骤"
-      />
-    ) : null
-
-  const ornament =
-    displayStatus === 'running' ? (
-      <OrnamentLayer
-        variant="research-flow"
-        motion="draw"
-        density="low"
-        tone="blue"
-        size="sm"
-      />
-    ) : displayStatus === 'waiting_user' ? (
-      <OrnamentLayer
-        variant="halo"
-        motion="pulse"
-        density="low"
-        tone="amber"
-        size="sm"
-      />
-    ) : displayStatus === 'completed' ? (
-      <OrnamentLayer
-        variant="completion-bloom"
-        motion="settle"
-        density="medium"
-        tone="green"
-        size="sm"
-      />
-    ) : null
+  const Icon = HEX_ICON[displayStatus] ?? null
 
   return (
     <div
-      className={cn(
-        'mo-ornament-host mo-blueprint-panel min-w-[200px] max-w-[240px] rounded-lg border-2 px-3 py-2 shadow-sm transition-transform duration-200',
-        displayStatus === 'running' && 'scale-[1.02] shadow-blue-200/60',
-        displayStatus === 'completed' && 'bg-emerald-50/35',
-        NODE_STYLE[displayStatus],
-      )}
+      className={cn('mo-op-node', prefersReducedMotion ? null : 'mo-op-reveal')}
+      data-status={displayStatus}
+      data-testid="flow-node"
     >
-      {ornament}
-      <Handle type="target" position={Position.Left} className="!bg-slate-400" />
-      <div className="mo-ornament-content flex flex-col gap-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <span className="line-clamp-2 min-w-0 break-words text-sm font-medium leading-tight">
+      <Handle type="target" position={Position.Left} className="mo-op-handle" />
+      <div className="mo-op-tab">
+        <span>{NODE_TAB_LABEL[displayStatus]}</span>
+        {isHighRisk ? (
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-label="高风险步骤" />
+        ) : null}
+      </div>
+      <div className="mo-op-body">
+        <HexIcon tone={NODE_HEX_TONE[displayStatus]} size={30}>
+          {Icon ? (
+            <Icon
+              className={cn('h-3.5 w-3.5', displayStatus === 'running' && !prefersReducedMotion && 'animate-spin')}
+              strokeWidth={3}
+            />
+          ) : null}
+        </HexIcon>
+        <div className="mo-op-text">
+          <span className="mo-op-title" title={step.title}>
             {step.title}
           </span>
-          {statusMark}
+          <div className="mo-op-sub" title={step.tool}>
+            {STEP_TOOL_COPY[step.tool]?.label ?? step.tool}
+          </div>
+          {elapsed !== null && (
+            <div className="mo-op-sub mo-op-elapsed" data-testid="node-elapsed">已运行 {formatElapsed(elapsed)}</div>
+          )}
         </div>
-        <NodeStatusBadge status={displayStatus} />
-        <span className="text-xs text-muted-foreground" title={step.tool}>
-          {STEP_TOOL_COPY[step.tool]?.label ?? step.tool}
-        </span>
-        {elapsed !== null && (
-          <span className="text-xs text-blue-700" data-testid="node-elapsed">已运行 {formatElapsed(elapsed)}</span>
-        )}
       </div>
-      <Handle type="source" position={Position.Right} className="!bg-slate-400" />
+      <Handle type="source" position={Position.Right} className="mo-op-handle" />
     </div>
   )
 }

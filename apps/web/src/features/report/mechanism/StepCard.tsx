@@ -48,7 +48,7 @@ export function StepCard({ step, number, paperLink, evidenceById, taskId, report
       <button type="button" onClick={() => setOpen((value) => !value)}>{open ? '收起' : '展开'}</button>
     </p>}
     {open && <pre className="mo-mech-excerpt">{excerpt}</pre>}
-    {taskId && reportVersion && section && evidenceId && <ReportEvidenceLink taskId={taskId} reportVersion={reportVersion} section={section} evidenceId={evidenceId} evidence={evidence} ordinal={1} text={evidence ? `[${evidence.reader_ref}]` : `[${evidenceId}]`} />}
+    {taskId && reportVersion && section && evidenceId && <ReportEvidenceLink taskId={taskId} reportVersion={reportVersion} section={section} evidenceId={evidenceId} evidence={evidence} ordinal={1} text={evidence ? `[${evidence.reader_ref}]` : '查看证据'} />}
     {paperLink && <p><button type="button" onClick={() => document.getElementById(paperLink.anchorId)?.scrollIntoView({ behavior: 'smooth' })}>论文依据：{paperLink.title} — {paperLink.quote}</button></p>}
     {step.note && <p className="mo-mech-note">{inlineCode(step.note)}</p>}
   </article>

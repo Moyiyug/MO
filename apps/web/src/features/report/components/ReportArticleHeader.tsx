@@ -15,12 +15,16 @@ const reportScopeCopy: Record<string, string> = {
   experiment_planning: '实验规划',
 }
 
-export function ReportArticleHeader({ snapshot, sectionCount }: { snapshot: ReportSnapshot; sectionCount: number }) {
+export function ReportArticleHeader({ snapshot, sectionCount, highlights = [] }: {
+  snapshot: ReportSnapshot
+  sectionCount: number
+  highlights?: string[]
+}) {
   const conclusion = snapshot.conclusion_status
   const status = conclusion ? conclusionCopy[conclusion] : null
 
   return <header className="mo-report-article-header" data-atlas-code="R-06">
-    <p className="mo-workbench-kicker font-mono text-xs uppercase">RESEARCH REPORT / READER EDITION</p>
+    <p className="mo-workbench-kicker text-xs font-medium text-[var(--mo-ink-muted)]">研究报告</p>
     <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0">
         <h1 className="text-2xl font-semibold">研究报告</h1>
@@ -34,6 +38,10 @@ export function ReportArticleHeader({ snapshot, sectionCount }: { snapshot: Repo
       <MetricChip label="快照状态" value={REPORT_SNAPSHOT_STATUS_COPY[snapshot.status] ?? snapshot.status} tone={snapshot.status === 'blocked' ? 'red' : snapshot.status === 'confirmed' ? 'green' : 'blue'} />
       <MetricChip label="章节" value={sectionCount} tone="slate" />
     </div>
+    {highlights.length > 0 && <section className="mo-report-highlights" aria-label="三条要点">
+      <h2>先看三条</h2>
+      <ol>{highlights.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ol>
+    </section>}
     {status && <section className={`mo-report-conclusion-status mo-report-conclusion-status--${status.tone}`} aria-label="结论状态">
       <strong>{status.label}</strong><p>{status.detail}</p>
     </section>}

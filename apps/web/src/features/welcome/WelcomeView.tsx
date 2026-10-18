@@ -26,7 +26,7 @@ export function WelcomeView({ Scene }: WelcomeViewProps) {
   )
 
   return (
-    <div className="mo-welcome relative isolate min-h-full overflow-hidden text-slate-950">
+    <div className="mo-welcome relative isolate min-h-full overflow-x-clip text-slate-950">
       <WelcomeSceneBoundary
         Scene={Scene}
         activeChapter={activeChapter}

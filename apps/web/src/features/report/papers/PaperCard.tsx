@@ -1,3 +1,4 @@
+import { cardText, stripPlaceholders } from '@/lib/cardText'
 import { useState } from 'react'
 
 import type { CardField, PaperCard as PaperCardModel, PaperScoutResult } from '@/types'
@@ -38,11 +39,19 @@ export function PaperCard({ card, result }: { card: PaperCardModel; result: Pape
   </article>
 }
 
+/** 'Abstract' / '[Abstract]' → 摘要；空值不显示。 */
+function sectionLabel(raw: string | null | undefined): string {
+  const name = (raw ?? '').replace(/^[\s[\]（()）]+|[\s[\]（()）]+$/g, '')
+  if (!name) return ''
+  return name.toLowerCase() === 'abstract' ? '摘要' : name
+}
+
 function FieldLine({ label, field }: { label: string; field: CardField | null }) {
   const [open, setOpen] = useState(false)
   if (!field?.verified) return null
-  const section = field.section === 'Abstract' ? '摘要' : field.section
-  if (!field.text.trim()) {
+  const section = sectionLabel(field.section)
+  const text = stripPlaceholders(field.text)
+  if (!text) {
     // nothing distilled: show the verified source sentence itself, no placeholder
     return field.quote ? <p>
       <strong className="mo-mech-label">{label}</strong>
@@ -51,7 +60,7 @@ function FieldLine({ label, field }: { label: string; field: CardField | null })
   }
   return <p>
     <strong className="mo-mech-label">{label}</strong>
-    {field.text}
+    {cardText(text)}
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>原文</button>
     {open && <span className="mo-mech-excerpt">{field.quote}{section ? `（${section}）` : ''}</span>}
   </p>

@@ -7,8 +7,8 @@ import { CANONICAL_REPORT_SECTION_KEYS, type ReportEvidenceIndexItem, type Repor
 import { MechanismChapter } from '../mechanism/MechanismChapter'
 import { PaperChapter } from '../papers/PaperChapter'
 import { papersFromSnapshot } from '../papers/paperLabels'
-import { ReportEvidenceLink } from './ReportEvidenceLink'
 import { citationTitles, markdownWithCitations, sectionCitations } from './reportCitations'
+import type { PanelEvidenceRow, PanelSelection } from './ReportEvidencePanel'
 
 const GAP_VERDICT_LABELS: Record<string, string> = {
   contradicted: '相互冲突',
@@ -46,6 +46,14 @@ function templateShare(snapshot: ReportSnapshot): number | null {
   return llm + template > 0 ? Math.round((template / (llm + template)) * 100) : null
 }
 
+/** 没有行内引用时，只列本章论断自己用到的依据；数量等同全库（>20）时不当作“本节依据”。 */
+const SECTION_FALLBACK_MAX = 20
+function fallbackEvidenceIds(section: ReportSectionV3): string[] {
+  if (section.evidence_ids.length <= SECTION_FALLBACK_MAX) return section.evidence_ids
+  const ids = [...new Set(section.claims.flatMap((claim) => claim.evidence_ids))]
+  return ids.length > SECTION_FALLBACK_MAX ? [] : ids
+}
+
 function canonicalSections(sections: ReportSectionV3[]) {
   return [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
 }
@@ -64,7 +72,12 @@ function visibleMarkdown(snapshot: ReportSnapshot, markdown: string): string {
   return body.replace(/\bsupport-[A-Za-z0-9_-]+\b/g, '')
 }
 
-export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId: string; snapshot: ReportSnapshot; evidenceIndex?: ReportEvidenceIndexItem[] }) {
+export function ReportArticle({ taskId, snapshot, evidenceIndex = [], onOpenEvidence }: {
+  taskId: string
+  snapshot: ReportSnapshot
+  evidenceIndex?: ReportEvidenceIndexItem[]
+  onOpenEvidence?: (selection: PanelSelection) => void
+}) {
   const papers = papersFromSnapshot(snapshot)
   const sections = canonicalSections(snapshot.sections)
   const reasons = [...snapshot.pending_warnings, ...snapshot.dependency_warnings]
@@ -103,6 +116,19 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
       const evidenceClaimIds = new Map<string, string>()
       section.claims.forEach((claim) => claim.evidence_ids.forEach((evidenceId) => evidenceClaimIds.set(evidenceId, claim.id)))
       const citations = sectionCitations(section, evidenceById)
+      const panelRows: PanelEvidenceRow[] = citations.length > 0
+        ? citations.map((item) => ({
+          evidenceId: item.evidenceId,
+          number: item.number,
+          anchor: item.anchor,
+          evidence: item.evidence,
+          claimId: evidenceClaimIds.get(item.evidenceId),
+        }))
+        : fallbackEvidenceIds(section).map((id) => ({
+          evidenceId: id,
+          evidence: evidenceById.get(id),
+          claimId: evidenceClaimIds.get(id),
+        }))
       const showMechanism = index === 2 && (snapshot.mechanism?.repos.length ?? 0) > 0
       return [<section key={section.key} id={`report-section-${section.key}`} className="mo-report-article-section">
         <p className="mo-report-chapter-number">第 {String(index + 1).padStart(2, '0')} 章</p>
@@ -113,25 +139,19 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [] }: { taskId
         {snapshot.reader_contract_version === 'reader-support-v2' && section.claims.length > 0 && (
           <p>{section.claims.map((claim) => CLAIM_LABELS[claim.label] ?? claim.label).join('、')}</p>
         )}
-        <SafeMarkdown markdown={markdownWithCitations(visibleMarkdown(snapshot, section.markdown), citations)} citationTitles={citationTitles(citations)} className="mo-report-article-markdown" />
+        <SafeMarkdown
+          markdown={markdownWithCitations(visibleMarkdown(snapshot, section.markdown), citations)}
+          citationTitles={citationTitles(citations)}
+          className="mo-report-article-markdown"
+          onCitationClick={(href) => onOpenEvidence?.({
+            sectionKey: section.key,
+            sectionTitle: section.title,
+            rows: panelRows,
+            activeAnchor: href.slice(1),
+          })}
+        />
         {readerWarnings(section.warnings).length > 0 && <aside className="mo-report-section-note mo-report-section-note--list"><ul>{readerWarnings(section.warnings).map((warning, warningIndex) => <li key={`${warningIndex}-${warning}`}>{warning}</li>)}</ul></aside>}
-        {citations.length > 0 ? <details className="mo-report-citations">
-          <summary>本节依据（{citations.length} 条）</summary>
-          <ol>
-            {citations.map((item, citationIndex) => <li key={`${citationIndex}-${item.ref}`} id={item.anchor}>
-              <span className="mo-report-citation-number">{item.number}</span>
-              <span className="min-w-0">
-                <ReportEvidenceLink taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={item.evidenceId} claimId={evidenceClaimIds.get(item.evidenceId)} evidence={item.evidence} ordinal={item.number} text={item.evidence?.source_title} />
-                {item.evidence?.excerpt && <span className="mo-report-citation-excerpt">{item.evidence.excerpt.slice(0, 160)}{item.evidence.excerpt.length > 160 ? '…' : ''}</span>}
-              </span>
-            </li>)}
-          </ol>
-        </details> : !section.cited_evidence && section.evidence_ids.length > 0 && <details className="mo-report-citations">
-          <summary>本节相关证据（{section.evidence_ids.length} 条）</summary>
-          <div className="mo-report-evidence-list" aria-label={`${section.title}的章节证据`}>
-            {section.evidence_ids.map((evidenceId, evidenceIndex) => <ReportEvidenceLink key={`${evidenceIndex}-${evidenceId}`} taskId={taskId} reportVersion={snapshot.version} section={section.key} evidenceId={evidenceId} claimId={evidenceClaimIds.get(evidenceId)} evidence={evidenceById.get(evidenceId)} ordinal={evidenceIndex + 1} />)}
-          </div>
-        </details>}
+        {panelRows.length > 0 && <p className="mo-report-evidence-row"><button type="button" onClick={() => onOpenEvidence?.({ sectionKey: section.key, sectionTitle: section.title, rows: panelRows })}>本节 {panelRows.length} 条依据 ›</button></p>}
       </section>,
       index === 2 ? <PaperChapter key="papers" papers={papers} /> : null,
       showMechanism && snapshot.mechanism ? <MechanismChapter key="mechanism" mechanism={snapshot.mechanism} figures={snapshot.mechanism_figures} papers={papers} evidenceById={evidenceById} taskId={taskId} reportVersion={snapshot.version} section={section.key} /> : null,

@@ -5,6 +5,123 @@
 
 ---
 
+## 2026-10-17 P6-19 清理遗留并记录 P6（分支 feature/p6-frontend）
+
+- 做了什么：确认 `.mo-dim-table*`、`.mo-dim-col`、`.mo-rationale*` 只出现在 `index.css` 后删除。`.mo-score` 仍被对比页使用，`.mo-source-link*` 仍被证据链接使用，都留下。删除无人引用的 `features/plan/components/PlanReadiness.tsx`。`PlanReadiness.test.tsx` 测的是必须保留的 `derivePlanReadiness`，没有删。`SectionRail` 没有删：`surfaces.test.ts` 和 `tests/visual-ornament-contract.test.mjs` 还在读这个文件。P6-18 未做。设计方案文末加了实施状态。
+- 命令（`apps/web`，退出码 0）：删除后 `npx tsc -p tsconfig.app.json --noEmit`。全套：`npm run test:unit`（117 files，698 passed）；`npm run test:contracts`（55 pass，0 fail）；`npm run lint` 无报错；`npm run build` 通过（vite 约 1.20s）。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动走查（2026-10-17）：本地 API `http://127.0.0.1:8000/health` 返回 ok，Vite 在 `http://localhost:5173/`。用计划已批准的任务 `28a60f83c9744b5eb67aa2a6b0f7b34a`（有计划、对比矩阵、证据和产物，没有报告版本）和执行中的任务 `a70e4947f42d43599850eb11523d5ade`（停在仓库调研的步骤审批）。本机四个任务都没有报告版本。视口 1500×900 和 1100×800。没有点批准、拒绝或开始执行。
+  - 不通过：计划、进度、报告、依据页是系统中文无衬线，背景没有网格，没有黑色大块，最小字号 12px，两个宽度都没有横向溢出。欢迎页 `.mo-welcome-coordinate` 是 11.52px，Agent 页最小到 8.8px（「01 / INDEX」）。全站最小 12px 没有达到。这两页不在 P6-01～03 的改动里。
+  - 不通过：已批准任务的计划页有计划卡、三条待办（澄清、仓库、权重）和底部主操作区。澄清行可以展开，文案是「当前没有待回答的澄清问题」。四个任务都不是计划生成中，没有看到「生成中也能选澄清」。
+  - 通过：执行中任务的进度页主区域是 6 步时间线，第 1 步内嵌「这一步需要你确认」（批准并继续、拒绝、查看详情）。点「查看依赖关系」后流程图出现，时间线和审批卡仍在。1100px 下时间线宽约 829px，没有横向溢出。
+  - 不通过：报告页是空状态「报告尚未生成」。没有报告快照，看不到三栏、目录高亮、`[n]` 打开右栏、每章一行依据入口，也看不到证据卡是否带哈希。`/report/quality` 返回 409。
+  - 不通过：对比接口有矩阵，推荐句里含 `**`，但任务状态还不是报告草稿、待复查或完成时，页面直接显示「对比尚未生成」，没有渲染结论条、DataTable 和粗体。依据页的对比标签同样是这个空状态。
+  - 不通过：没有质量评估可打开，看不到先结论、无全大写代码和下一步。
+  - 通过：阶段栏四项是计划、进度、报告、依据。这两个任务上报告和依据显示「暂不可用」（布局在报告草稿之前把证据、对比、产物都当成不可用）。直接打开 `/basis` 能看到证据、对比、科研产物三个标签。证据列表有内容，科研产物能打开。两个宽度都是这四项。
+  - 不通过：本地接口返回很快，打开报告页时已经是空状态，没有停在骨架屏上。执行中页面有「完成时通知我」，但没有从执行中变成报告草稿的过程，没有看到完成提示。没有报告，也没有三条要点。
+  - P6-18 未做。进度页流程图是原有懒加载视图，没有自动布局可核对。
+
+## 2026-10-17 P6-17 骨架屏、完成提示与报告要点（分支 feature/p6-frontend）
+
+- 做了什么：报告页和进度页加载时改用同形骨架（报告三栏、进度五行），`QueryState` 只在传入 `loadingSkeleton` 时走骨架，默认仍是「正在准备页面」。报告头在结论状态前显示结论章抽出的最多三条要点，和「导出 Markdown」按钮（读屏名称是「导出本报告（Markdown）」）。进度页在状态从执行中变成报告草稿时 toast「报告草稿已生成」，已授权时再发系统通知；不会在加载时请求通知权限。执行中且权限仍是 default 时，指标行旁有「完成时通知我」。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/components/common src/features/report src/features/tasks src/features/workflow`（44 files，205 passed）；随后 `reportHighlights.test.ts` 补了完整章节字段，再跑该文件 4 passed。`npx tsc -p tsconfig.app.json --noEmit`（补字段后退出码 0）；`npx eslint src/components/common src/features/report src/features/tasks src/features/workflow`。`index.css` 有改动，ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有刷新报告页看骨架，没有在执行中点通知按钮，也没有用真实任务核对三条要点是否通顺。测试覆盖了两个骨架都有「正在加载」、报告骨架三个区块、列表去掉 `[E01]` 和标记、段落按句切开、超长截到 80 字、没有结论章返回空、执行中变草稿只 toast 一次、一打开就是草稿不提示、权限不是 granted 时不 `new Notification`。报告页原「正在准备页面」断言改成「正在加载」。要点和正文会重复同一句话，总览测试在「三条要点」区域内查找。进度页测试里原来没有「正在准备页面」。
+
+## 2026-10-17 P6-16 阶段栏改为四步（分支 feature/p6-frontend）
+
+- 做了什么：左侧阶段栏从六项收成计划、进度、报告、依据。进度仍指向 `/workflow`。依据指向 `/basis`；当前地址是 `/basis`、`/artifacts`、`/evidence`、`/comparison` 时高亮依据。依据是否可点，看证据、对比、产物三项里有没有一项可用；计划阶段仍会把后面的项拦住。已完成项用绿色对勾替换编号。阶段链接字号改为 `--mo-text-base`，状态字号改为 `--mo-text-xs`，并去掉组件上会盖住这两条的 `text-sm` / `text-xs`。`taskPrimaryRoute`、`TaskLayout.tsx` 和旧路由没改。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/tasks src/app src/features/basis`（14 files，109 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/tasks src/app/layouts`。`index.css` 有改动，ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开任务页看四项、对勾和灰色不可点。测试覆盖了四项顺序和 `routePaths` 链接、四条旧地址都让依据 `active`、计划中报告和依据不可用、完成后四项都可用、布局里执行中且已有证据时「依据」链到 `/basis`、「报告」禁用，以及澄清/批准/重规划时「进度」和「依据」是 `aria-disabled`。总览测试里阶段数从 6 改为 4，「工作流，当前阶段」改为「进度，当前阶段」。`src/features/tasks` 和 `src/app/layouts` 里不再出现「科研产物」。
+
+## 2026-10-17 P6-15 依据页与 basis 路由（分支 feature/p6-frontend）
+
+- 做了什么：新增 `/tasks/:taskId/basis`。页面标题是「依据」，三个标签是证据、对比、科研产物，用 `?tab=evidence|comparison|artifacts` 记住，默认证据。标签切换用 `replace` 写回查询串，其它参数保留。三个标签直接渲染现有的 `EvidenceView`、`ComparisonView`、`ResearchArtifactsView`。外层不用 `mo-page-shell`，避免和内部页面套两层。旧的 `/evidence`、`/comparison`、`/artifacts` 路由和重定向没改。`BASIS_TABS` 和 `parseBasisTab` 写在 `BasisView.tsx` 里但不导出：和组件一起导出时 react-refresh 报错，第一次 eslint 失败后改成文件内函数，没有新文件，也没有关掉这条规则。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/basis src/app/routePaths.test.ts src/app/router.test.tsx src/app/taskPrimaryRoute.test.ts`（4 files，46 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/basis src/app`。没有改 `index.css`。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开浏览器访问 `/tasks/<id>/basis`，也没有核对旧地址 `/evidence?evidence=...`。测试覆盖了默认证据、`?tab=comparison`、非法 `tab` 回退证据、点「科研产物」后查询串同时有 `tab=artifacts` 和原来的 `claim=c1`，以及路由表里 `basis` 是 lazy、路径 `/tasks/t%2F1/basis`。旧重定向用例没有改断言。
+
+## 2026-10-17 P6-14 质量门禁先给结论（分支 feature/p6-frontend）
+
+- 做了什么：质量门禁区在标题下先给一句话结论。每条问题显示人话标题、影响和下一步；全大写代码和英文原文收进「技术详情」。综合分和六个维度收进「质量详情（六个维度）」，里面仍保留「综合分 N」。右侧「确定性门禁未通过 / 未通过门禁 / 通过门禁」原文保留，未通过时旁边加「自动检查未全部通过」。快照状态改为「草稿，待确认 / 有关键问题，暂不能确认 / 已确认」。`gateVerdict` 放在 `uiCopy.ts`，面板只渲染，避免 react-refresh 报「文件只能导出组件」。总览把已有的 `recheckQuality` 传给面板。`ReportConfirmBar` 文案没改。总览测试里「受阻」同步成「有关键问题，暂不能确认」；「章节草稿」不是这条文案，没动。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/report/QualityGatePanel.test.tsx src/features/report/ReportOverviewView.test.tsx src/features/report/components/ReportArticle.test.tsx src/lib/statusCopy.test.ts`（4 files，30 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/report src/lib/uiCopy.ts`。`index.css` 有改动，ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开报告页，没有用带关键问题的任务点「技术详情」和「按最新规则复检」。测试覆盖了一条复现缺失结论含「缺少复现运行记录」且不含 `REPRODUCTION`、通过时是「通过质量检查，可以确认」、代码只在 `mo-gate-tech` 里、未知代码用兜底标题、缺章节时按钮可点。原有四个门禁用例和重复 code 用例没有改断言。
+
+## 2026-10-17 P6-13 质量代码人话表（分支 feature/p6-frontend）
+
+- 做了什么：新增 `lib/statusCopy.ts`。质量门禁代码映射成标题、影响、下一步和动作类型。表覆盖 `research_quality.py` 与 `artifact_validation.py` 里当前能看到的代码，包括对比类多出来的 7 条。未知代码走兜底「有一项质量检查未通过」，不显示全大写代码。`readableIssueMessage` 在原文为空或本身是代码时改用人话影响。没有改任何组件。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/statusCopy.test.ts src/lib/ingestFailure.test.ts`（2 files，6 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/lib/statusCopy.ts`。
+- 手动：这张表还没接到页面，没有浏览器检查。测试覆盖了表内每条不含长代码、长度不超过 60、下一步类型合法，未知代码走兜底，以及原文是代码时改用人话、原文是句子时原样返回。
+
+## 2026-10-17 P6-12 统一表格与对比页结论（分支 feature/p6-frontend）
+
+- 做了什么：新增 `DataTable` 和 `comparisonModel`。分数按区间写成「表现好 / 表现一般 / 偏弱」，最高分格子用淡蓝底；全部分数一样时不标领先。对比页排名前加结论条。场景与取舍改由 `SafeMarkdown` 渲染，去掉括号里的 URL，保留 `**` 让它变成粗体。维度表换成 `DataTable`，评分原文收在「评分理由」或「评分理由（英文原文）」里。`.mo-dim-table*` 还留着，留给 P6-19。没有改后端，也没有把推导句写成 AI 结论。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/components/common/DataTable.test.tsx src/features/comparison`（3 files，8 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/components/common/DataTable.tsx src/features/comparison`。`index.css` 有改动，ornament 契约 43 pass、0 fail。阶段全套：`test:unit` 112 files / 668 passed；`test:contracts` 55 pass、0 fail；`npm run lint` 无输出；`npm run build` 通过（vite 约 4.61s）。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有开对比页，没有在 1400 / 800 宽度下看固定列和数字对齐。测试覆盖了结论条「当前权重下 Repository A 得分最高（0.80）」、质量行第一格和质量较低的一格的 `data-highlight`、成熟度行反过来、`**Repository A**` 变成 `strong`、原文「Strong evidence」仍在 DOM 里。
+
+## 2026-10-17 P6-11 角标打开依据面板（分支 feature/p6-frontend）
+
+- 做了什么：正文 `[n]` 不再跳锚点。传入 `onCitationClick` 时阻止默认跳转，并在右侧依据栏打开本章证据。有详情时用 `EvidenceCard`，没有详情时仍用 `ReportEvidenceLink`（文案仍是「查看本节证据 N」）。章末两处 `<details>` 换成一行「本节 N 条依据 ›」。窄于 1360px 时，同一份面板再放进 `SupportingDrawer`；`useMediaQuery` 在没有 `matchMedia` 时为 false。选中状态按当前报告版本保存，换版本后面板为空。章节评审页和 `StepCard` 没改。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/report src/components/common/EvidenceCard.test.tsx`（20 files，105 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/report src/components/common/SafeMarkdown.tsx`。`index.css` 有改动，另跑 ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：没有带报告数据的页面，没有在 1500 / 1200 宽度下点角标。测试覆盖了空面板提示、两张卡里被点中的那张带 `data-active`、缺详情时退回「查看本节证据 1」、关闭按钮、正文没有「查看本节证据」、点 `[1]` 时 `activeAnchor` 以 `cite-` 开头且 `rows` 长度为 1、章末只有一个「本节 1 条依据 ›」。总览测试先点这一行，再核对原来的证据页 href。窄屏下栏和抽屉各有一条链接，两条 href 都断言过。没有在浏览器里核对复制按钮和换版本清空。
+
+## 2026-10-17 P6-10 统一证据卡（分支 feature/p6-frontend）
+
+- 做了什么：新增 `confidenceOf` / `confidenceDots`（strong 为高、3 点；medium 为中、2 点；weak、missing 和其他值为低、1 点）和 `EvidenceCard`。卡片按来源名、类型、摘录、置信度排列；摘录超长可以展开。哈希只通过「复制引用 ID」写入剪贴板，卡片正文不出现 `evidence_id`。`StepCard` 在索引里找不到证据时，链接文字改为「查看证据」。产物页、仓库抽屉和证据摘要里原有的 id 展示不在本任务 §3，证据摘要按 §5 保持不变。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/confidence.test.ts src/components/common/EvidenceCard.test.tsx src/features/report/mechanism/StepCard.test.tsx src/features/evidence/EvidenceView.test.tsx`（4 files，23 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/lib/confidence.ts src/components/common/EvidenceCard.tsx src/features/report/mechanism/StepCard.tsx`。`index.css` 有改动，另跑 ornament 契约 43 pass、0 fail。`VITE_API_BASE_URL is not set` 是既有 stderr，不是失败。
+- 手动：卡片要到 P6-11 才接到报告页。没有临时改 `ReportArticle`，也没有开 dev server。测试确认正文没有 `evidence_id`，复制按钮以该 id 调用 `clipboard.writeText`，medium 显示「置信度：中」，角色和覆盖标记只在传入时出现，超长摘录点「展开」后全文可见，「contradiction」显示「与结论冲突」，缺失证据的步骤卡不含该 id。
+
+## 2026-10-17 P6-09 报告页三栏与目录高亮（分支 feature/p6-frontend）
+
+- 做了什么：报告总览改成目录、正文、依据三栏。正文限宽 40rem。1360px 以上显示右栏占位「点击正文里的 [n]，在这里查看依据」；更窄时右栏隐藏，1023px 以下仍是单栏加「章节目录」。目录可以收起，只留编号。`useActiveSection` 用 IntersectionObserver 标出当前章节，链接用 `aria-current="location"`。没有改引用机制。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/report/useActiveSection.test.ts src/features/report/ReportOverviewView.test.tsx src/features/report/components/ReportArticle.test.tsx`（3 files，19 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/report`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass，0 fail）。
+- 手动：没有带报告数据的页面，没有在 1500 / 1200 / 800 宽度下目视三栏。测试覆盖了收起后再展开（`data-nav`）、依据栏存在，以及观察器回调把当前 id 换成进入视口的章节。没有 IntersectionObserver 时仍返回第一个 id。
+
+## 2026-10-17 P6-08 进度页以时间线为主（分支 feature/p6-frontend）
+
+- 做了什么：进度页主区域改为 `StepTimeline`，去掉右侧「步骤列表」。审批卡 `InlineApprovalCard` 出现在等待确认的步骤里，文案来自 `approvalCopyFor`（已知代码是索引扩容的人话，未知代码才用原始原因）。进入 `waiting_user` 不再自动打开抽屉，改为滚到 `timeline-{nodeId}`。流程图抽到 `WorkflowFlowchart`，默认关闭，点「查看依赖关系」才 `React.lazy` 加载。抽屉仍由「详情」打开，里面的批准逻辑还在。§4 还要求两处表外改动：时间线 `<li>` 的 id，以及 `index.css` 的 `.mo-flowchart`。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/workflow src/stores src/app/router.test.tsx`（13 files，69 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/workflow`。`index.css` 有改动，另跑 ornament 契约 43 pass、0 fail。
+- 手动：没有真实后端，没有在浏览器里走进度页。测试覆盖了内嵌审批卡和「继续建立索引」、默认不渲染流程图、点开后出现、页面没有「步骤列表」、测量后只 fitView 一次。暂停报告那条用例改为先点「详情」再看抽屉，因为抽屉不再自动弹出；抽屉里的断言没有放宽。
+
+## 2026-10-17 P6-07 步骤时间线模型与组件（分支 feature/p6-frontend）
+
+- 做了什么：新增 `features/workflow/timeline/`。`buildTimelineItems` 用刚导出的 `orderedStepsByDependency` 排序，执行结束后把残留的 pending/running 记成 completed。`friendlyLogs` 丢掉 JSON、DEBUG/TRACE 和至少三个 `key=value` 的行，只留最后 5 行，超长截到 160 字。`StepTimeline` 竖向列出状态点、工具名和计时（`useElapsed` 的 key 是 `step.id`）。当前行展开日志，等待确认的行可以插入审批槽。没有改 `WorkflowView`，页面上还看不到。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/workflow/timeline src/features/workflow/WorkflowProgress.test.tsx`（3 files，9 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/workflow`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass，0 fail）。
+- 手动：组件还没接到工作流页，没有在浏览器里看。测试覆盖了当前行日志、折叠日志、审批槽、详情按钮和 running 计时。
+
+## 2026-10-17 P6-06 流程图状态更新保留已测量节点（分支 feature/p6-frontend）
+
+- 做了什么：`buildGraph.ts` 新增 `mergeGraphNodes` 和 `mergeGraphEdges`。状态没变的节点和边返回原来的对象；变了的节点只换 `data`，留下 `measured`、宽高、位置和选中状态。`WorkflowView` 的 effect 改成函数式 `setNodes` / `setEdges`。布局函数和 `StepNode` 没改。`fitView` 仍按节点数量只适配一次。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/workflow/buildGraph.test.ts src/features/workflow/WorkflowView.test.tsx src/features/workflow/WorkflowProgress.test.tsx`（3 files，17 passed）；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/workflow`。
+- 手动：没有真实后端，没有在浏览器里看执行中的流程图。测试证明状态变成 running 时 `measured` 和拖动后的位置还在，未变化节点是同一引用，新节点原样加入，动画没变的边是同一引用。消失问题仍未在真实环境复现。
+
+## 2026-10-17 P6-05 计划页改成一张卡（分支 feature/p6-frontend）
+
+- 做了什么：计划页去掉 `SectionTabs`、`PlanReadiness` 四宫格和 `StatusGuide`。新增 `PlanCard`：标题、目标、待办行、默认折叠的步骤、底部一个大按钮。待办就地展开。右侧栏改成底部「背景、未知项与风险」。`derivePlanReadiness` 仍决定主按钮。计划页不再挂 `StatusGuide`，所以 `visual-ornament-contract.test.mjs` 不再要求 `PlanReviewView` 上的 `ornamentLabel={false}` 和 `ornament="research-flow"`；任务创建、任务列表和工作流引导的断言还在。阶段全套 lint 原先失败在 `MechanismChapter.tsx` 导出 `bindingLabel`（`e2ccdba`，不在本任务 §3）。获准后把它挪到 `mechanismModel.ts`，单独提交 `e8e7961`，判断没变。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/plan src/components/common/StatusGuide.test.tsx src/app/router.test.tsx`；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/plan`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`。阶段全套：`test:unit` 100 files / 631 passed；`test:contracts` 55 passed；`npm run lint` 通过；`npm run build` 通过（vite 约 4.61s）。
+- 手动：本机 API 未开，没有在浏览器里点计划页。组件测试覆盖了步骤默认折叠、主按钮禁用、链接主按钮、blocker 文案，以及「回答澄清问题」展开下拉框、生成中澄清框可用且有 `clarification-wait-note`、批准打开对话框、页面没有 `tablist`。
+
+## 2026-10-17 P6-04 计划待办模型与待办行（分支 feature/p6-frontend）
+
+- 做了什么：新增 `buildPlanTodos`，固定返回澄清、仓库、权重三项。新增 `PlanTodoRow`，可展开，状态写在 `data-state` 上。`index.css` 增加 `.mo-plan-todo` 样式。没有改 `PlanReviewView.tsx`，页面上还接不进去，留给 P6-05。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/features/plan/planTodos.test.ts src/features/plan/components/PlanTodoRow.test.tsx src/features/plan/PlanReadiness.test.tsx`；`npx tsc -p tsconfig.app.json --noEmit`；`npx eslint src/features/plan`；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`。
+- 手动：待办行还没有挂到计划页，没有在浏览器里点开。组件测试覆盖了 `hidden`、`aria-expanded`、点击 `onToggle` 和 `data-state`。
+
+## 2026-10-17 P6-03 安静纸面、中文小标题、最小 12px（分支 feature/p6-frontend）
+
+- 做了什么：章节目录不再用黑色块，当前项改为蓝字和左侧细线。任务顶栏去掉黑色横条，底边改为细线，左侧蓝条改成 0.25rem。任务工作区内的蓝图面板、目录链接和阶段链接取消切角。英文装饰标签改为中文，质量门禁那一行删掉。应用页 `text-[10px]` / `text-[11px]` 改为 `text-xs`。装饰用的 `StatusGuide` 和 `BlueprintPanel` 只改字号。文件超过 15 个，拆成两个提交：css，然后 tsx 与 `surfaces.test.ts`。测试用 `fileURLToPath` 读源文件，因为 vitest jsdom 下 `new URL` 不能交给 `readFileSync`。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/surfaces.test.ts src/app/layouts/TaskLayout.test.tsx src/features/report/QualityGatePanel.test.tsx src/features/report/ReportOverviewView.test.tsx src/features/report/ReportSectionReviewView.test.tsx src/features/plan/PlanReadiness.test.tsx src/features/workflow/WorkflowView.test.tsx src/features/tasks/components/TaskListItem.utc.test.tsx`（8 files, 55 passed）；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass, 0 fail）；`npx tsc -p tsconfig.app.json --noEmit`；§6 列出的 eslint。其余改过的 tsx 也跑了 eslint，退出码 0。`text-[9|10|11]px` 在 `src/features` 与 `src/components` 中没有剩余。
+- 手动：本机 API 未开，`/tasks/demo/plan` 停在加载失败，章节评审页和任务顶栏没有挂上，浅色目录和顶栏细线没有在真实任务页上目视。欢迎页和 agent 页的切角规则没有改。
+
+## 2026-10-17 P6-02 去掉背景网格并加入纸面令牌（分支 feature/p6-frontend）
+
+- 做了什么：`body` 背景改为 `var(--mo-paper)`，去掉 3.5rem 网格线。`.mo-task-workspace` 改为纯纸色，去掉 13rem 处的竖线。`:root` 增加字号（`--mo-text-xs` 0.75rem 起）、间距、卡片边框/圆角/阴影和琥珀色令牌。`--mo-grid`、`--mo-grid-dot` 和 `.mo-ornament-*` 都保留。`src/features` 与 `src/components` 没有引用 `--mo-grid`。新建 `src/lib/tokens.test.ts`，用 Vite `?raw` 读 css，并多断言任务工作区背景不再是 `linear-gradient`。
+- 命令（`apps/web`，退出码 0）：`npx vitest run src/lib/tokens.test.ts src/features/welcome/WelcomeArtworkStage.css.test.ts src/components/common/visual/BlueprintPanel.test.tsx`（10 passed）；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass, 0 fail）。`npx tsc -p tsconfig.app.json --noEmit` 与 `npx eslint src/lib/tokens.test.ts` 在最终测试文件上再跑一次。
+- 手动：`/welcome` 的 `body` computed `background-image` 为 `none`，背景色为 `oklch(0.987 0.006 235)`，欢迎章「定义问题」仍在。`/tasks` 的 `body` 同样没有背景图。`/tasks/demo/plan` 因本机 API 未开而停在「Failed to fetch」，任务工作区节点没有挂上，13rem 竖线是否消失是用 css 契约核对的，不是在已加载的计划页上目视。
+
+## 2026-10-17 P6-01 中文排版字体栈（分支 feature/p6-frontend）
+
+- 做了什么：`index.html` 的 `lang` 改为 `zh-CN`。`src/index.css` 增加 `--mo-font-sans`、`--mo-font-mono`、`--mo-leading-ui`（1.5）、`--mo-leading-reading`（1.8）；`body` 使用该无衬线栈、界面行高和零字距；报告正文 `.mo-report-article-markdown` 的行高改为 `--mo-leading-reading`；新增 `.mo-num`、`.mo-reading`；`.mo-score` 增加 `tabular-nums`。负字距扫描里属于应用内页面的没有命中，`.mo-agent-title-lockup` 未改。新建 `src/lib/typography.test.ts`。该测试用 Vite `?raw` 读取 `index.css` 和 `index.html`：任务稿里的 `readFileSync(new URL(...))` 在 vitest 的 jsdom 里会因全局 `URL` 抛出 “scheme file”，而 `node:` 导入又不在 `tsconfig.app.json` 的 `types` 里，不能为了类型去加依赖或改 tsconfig。
+- 命令（均在 `apps/web`，退出码 0）：`npx vitest run src/lib/typography.test.ts`（4 passed）；`node --test tests/ornament-contract.test.mjs tests/visual-ornament-contract.test.mjs`（43 pass, 0 fail）；`npx vitest run src/features/report/components/ReportArticle.test.tsx`。另跑 `npx tsc -p tsconfig.app.json --noEmit` 与 `npx eslint src/lib/typography.test.ts`，退出码 0。
+- 手动：`npm run dev` 在 `http://127.0.0.1:5173`。`/welcome` 的 `document.documentElement.lang` 为 `zh-CN`，`body` 的 computed `font-family` 以 `system-ui` 开头，行高 24px（16px × 1.5）。欢迎章描述行高仍是 29.6px（16px × 1.85，这条规则未改）。`/agent/new` 的标题字距约为 -0.065em，`strong` 仍是 `ui-serif, Georgia` 斜体。没有带真实任务的报告页和计划页，数字列是否对齐没有在页面上核对。
+
 ## 2026-10-15 报告生成 EvidenceItem.evidence_id 崩溃（master，未提交）
 
 - 现象：slot + reader v2 在方法对比表填完后，用 `evidence_id` 读取 `EvidenceItem`（实际主键是 `id`），`AttributeError` 把报告操作收成 `needs_review`，但没有 `REPORT_RECOVERY`。工作流仍显示「批准步骤」，接口返回 409。

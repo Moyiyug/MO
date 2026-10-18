@@ -1,3 +1,4 @@
+import { cardText } from '@/lib/cardText'
 import { AlertTriangle, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -5,6 +6,8 @@ import { Link } from 'react-router-dom'
 import { routePaths } from '@/app/routePaths'
 import { ClaimLabel } from '@/components/common/ClaimLabel'
 import { ARTIFACT_PRESENTATIONS } from '@/features/research-artifacts/artifactPresentation'
+import { OpaqueId } from '@/components/common/OpaqueId'
+import { toPlainText } from '@/lib/plainExcerpt'
 import type { EvidenceItem } from '@/types'
 
 import type { EvidenceRelationship } from '../evidenceRelationships'
@@ -17,6 +20,11 @@ interface EvidenceRelationshipPanelProps {
   relationshipLoadFailed: boolean
   reportVersion?: number
   reportSection?: string
+}
+
+const USED_BY_LABELS: Record<string, string> = {
+  paper_scout: '论文调研',
+  mechanism_explainer: '机理讲解',
 }
 
 function artifactPath(taskId: string, artifactType: EvidenceRelationship['artifacts'][number]['artifactType'], version: number) {
@@ -46,7 +54,7 @@ export function EvidenceRelationshipPanel({
 }: EvidenceRelationshipPanelProps) {
   return (
     <aside className="min-w-0 border-l border-blue-200 pl-5" role="region" aria-label="证据关系">
-      <p className="font-mono text-xs uppercase text-blue-700">RELATION / CLAIM / ARTIFACT</p>
+      <p className="font-mono text-xs text-blue-700">关联 · 论断 · 产物</p>
       <h2 className="mt-2 font-semibold">证据关系</h2>
 
       {missingTargetId && !evidence && (
@@ -64,7 +72,7 @@ export function EvidenceRelationshipPanel({
       {evidence && (
         <>
           <div className="mt-4 border-t border-[var(--mo-line)] pt-3">
-            <p className="mt-2 text-sm">{evidence.quote_or_summary}</p>
+            <p className="mt-2 text-sm">{toPlainText(evidence.quote_or_summary)}</p>
             {reportVersion && reportSection && (
               <Link
                 to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence.id)}
@@ -81,7 +89,7 @@ export function EvidenceRelationshipPanel({
             {evidence.used_by.length > 0 && (
               <div className="mt-3">
                 <h3 className="text-xs font-medium text-[var(--mo-ink-muted)]">执行使用位置</h3>
-                <ul className="mt-1 list-inside list-disc text-sm">{evidence.used_by.map((value) => <li key={value}>{value}</li>)}</ul>
+                <ul className="mt-1 list-inside list-disc text-sm">{evidence.used_by.map((value) => <li key={value}><OpaqueId value={USED_BY_LABELS[value] ?? value} label="仓库 ID" /></li>)}</ul>
               </div>
             )}
           </div>
@@ -93,7 +101,7 @@ export function EvidenceRelationshipPanel({
                 {relationship.claims.map((claim) => (
                   <article key={`${claim.artifactId}-${claim.claimId}`} className="border border-[var(--mo-line)] p-3">
                     <ClaimLabel label={claim.label} />
-                    <p className="mt-2 text-sm">{claim.claim}</p>
+                    <p className="mt-2 text-sm">{cardText(claim.claim)}</p>
                     <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion)} className="mt-2 inline-flex items-center gap-1 text-xs text-blue-800 hover:underline">
                       {ARTIFACT_PRESENTATIONS[claim.artifactType].label} · 版本 {claim.artifactVersion}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>

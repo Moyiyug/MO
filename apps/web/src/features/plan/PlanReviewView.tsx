@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, RefreshCcw } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -14,9 +14,7 @@ import {
   useTask,
 } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
-import { SectionTabs } from '@/components/common/SectionTabs'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
-import { StatusGuide } from '@/components/common/StatusGuide'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,21 +26,20 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { CTA_COPY, PAGE_GUIDE_COPY } from '@/lib/uiCopy'
+import { CTA_COPY } from '@/lib/uiCopy'
 import { unansweredRequired, usePlanDraftStore } from '@/stores/planDraftStore'
 import { isRubricValid } from '@/types/plan'
 
-import { PlanReadiness } from './components/PlanReadiness'
-import { PlanStepList } from './components/PlanStepList'
+import { PlanCard } from './components/PlanCard'
+import { PlanTodoRow } from './components/PlanTodoRow'
 import { RepoCandidatePanel } from './components/RepoCandidatePanel'
 import { RubricEditor } from './components/RubricEditor'
 import { derivePlanReadiness } from './planReadiness'
+import { buildPlanTodos, type PlanTodoId } from './planTodos'
 
 interface PlanReviewViewProps {
   taskId: string
 }
-
-type PlanSection = 'clarifications' | 'repositories' | 'steps' | 'weights'
 
 export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const navigate = useNavigate()
@@ -58,7 +55,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const approvePlan = useApprovePlan()
   const generatePlan = useGeneratePlan()
   const replan = useReplan()
-  const [activeSection, setActiveSection] = useState<PlanSection>('steps')
+  const [openTodo, setOpenTodo] = useState<PlanTodoId | null>(null)
+  const openedPlanId = useRef<string | null>(null)
   const [repoSelection, setRepoSelection] = useState<{
     planId: string
     urls: string[]
@@ -102,10 +100,6 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
         : [],
     [clarificationAnswers, plan],
   )
-  const highRiskSteps =
-    plan?.proposed_steps.filter(
-      (step) => step.risk_level === 'high' || step.requires_approval,
-    ) ?? []
   const readiness = task
     ? derivePlanReadiness({
         status: task.status,
@@ -120,6 +114,44 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const waitingForUser =
     task?.status === 'WAITING_USER_CLARIFICATION' ||
     task?.status === 'WAITING_USER_APPROVAL'
+
+  const todos = useMemo(
+    () =>
+      buildPlanTodos({
+        questionCount: plan?.clarifying_questions.length ?? 0,
+        missingRequiredClarifications: missingClarifications.length,
+        persistedRepoCount: task?.repo_urls.length ?? 0,
+        locallySelectedRepoCount: selectedRepoUrls.length,
+        candidateCount: candidates.length,
+        rubricValid: isRubricValid(rubricWeights),
+      }),
+    [
+      candidates.length,
+      missingClarifications.length,
+      plan?.clarifying_questions.length,
+      rubricWeights,
+      selectedRepoUrls.length,
+      task?.repo_urls.length,
+    ],
+  )
+
+  useEffect(() => {
+    if (!plan || !task) return
+    if (usePlanDraftStore.getState().initializedForPlanId !== plan.id) return
+    if (openedPlanId.current === plan.id) return
+    openedPlanId.current = plan.id
+    const answers = usePlanDraftStore.getState().clarificationAnswers
+    const weights = usePlanDraftStore.getState().rubricWeights
+    const firstOpen = buildPlanTodos({
+      questionCount: plan.clarifying_questions.length,
+      missingRequiredClarifications: unansweredRequired(plan.clarifying_questions, answers).length,
+      persistedRepoCount: task.repo_urls.length,
+      locallySelectedRepoCount: selectedRepoUrls.length,
+      candidateCount: candidates.length,
+      rubricValid: isRubricValid(weights),
+    }).find((item) => item.state === 'todo')
+    setOpenTodo(firstOpen?.id ?? null)
+  }, [candidates.length, plan, selectedRepoUrls.length, task])
 
   const toggleRepository = (repoUrl: string) => {
     if (!plan) return
@@ -136,7 +168,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     // click during PLANNING would only produce a false error toast.
     if (!waitingForUser) return
     if (selectedRepoUrls.length < 1 || selectedRepoUrls.length > 5) {
-      setActiveSection('repositories')
+      setOpenTodo('repositories')
       return
     }
     try {
@@ -153,7 +185,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const sendClarifications = async () => {
     if (!plan) return
     if (missingClarifications.length > 0) {
-      setActiveSection('clarifications')
+      setOpenTodo('clarifications')
       return
     }
     if (task?.status !== 'WAITING_USER_CLARIFICATION') {
@@ -229,7 +261,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
           onClick:
             selectedRepoUrls.length > 0
               ? () => void confirmRepositories()
-              : () => setActiveSection('repositories'),
+              : () => setOpenTodo('repositories'),
           disabled: selectCandidates.isPending || !waitingForUser,
         }
       case 'answer_clarifications':
@@ -237,12 +269,12 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
           label: missingClarifications.length > 0 ? '回答澄清问题' : '提交澄清',
           onClick:
             missingClarifications.length > 0
-              ? () => setActiveSection('clarifications')
+              ? () => setOpenTodo('clarifications')
               : () => void sendClarifications(),
           disabled: submitClarifications.isPending,
         }
       case 'fix_rubric':
-        return { label: '调整评分权重', onClick: () => setActiveSection('weights') }
+        return { label: '调整评分权重', onClick: () => setOpenTodo('weights') }
       case 'approve_plan':
         return { label: CTA_COPY.approve, onClick: () => setApproveOpen(true) }
       case 'open_workflow':
@@ -267,44 +299,26 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     >
       {task && plan && (
         <div className="mo-page-shell min-w-0 py-6">
-          <StatusGuide
-            title={PAGE_GUIDE_COPY.planReview.title}
-            whatNow={PAGE_GUIDE_COPY.planReview.whatNow}
-            blockReason={readiness?.blocker ?? undefined}
-            severity={readiness?.blocker ? 'warning' : undefined}
-            primaryAction={primaryAction}
+          <PlanCard
+            summary={plan.task_summary}
+            steps={plan.proposed_steps}
+            disabledStepIds={disabledStepIds}
+            editable={task.status === 'WAITING_USER_APPROVAL'}
+            onToggleStep={toggleStep}
+            blocker={readiness?.blocker ?? null}
+            primary={primaryAction}
             statusBadge={<TaskStatusBadge status={task.status} />}
-            ornament="research-flow"
-            ornamentLabel={false}
-          />
-
-          <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
-            <div className="min-w-0 border-t-2 border-blue-700 pt-5">
-              <PlanReadiness
-                status={task.status}
-                persistedRepoCount={task.repo_urls.length}
-                locallySelectedRepoCount={selectedRepoUrls.length}
-                missingRequiredClarifications={missingClarifications.length}
-                rubricValid={isRubricValid(rubricWeights)}
-                highRiskStepCount={highRiskSteps.length}
-              />
-
-              <SectionTabs
-                tabs={[
-                  { id: 'clarifications', label: '澄清问题', count: plan.clarifying_questions.length },
-                  { id: 'repositories', label: '候选仓库', count: candidates.length },
-                  { id: 'steps', label: '计划步骤', count: plan.proposed_steps.length },
-                  { id: 'weights', label: '评分权重' },
-                ]}
-                activeTab={activeSection}
-                onTabChange={(value) => setActiveSection(value as PlanSection)}
-              />
-
-              <div className="mt-5">
-                {activeSection === 'clarifications' && (
-                  <section className="space-y-4" aria-labelledby="clarifications-title">
-                    <h2 id="clarifications-title" className="text-base font-semibold">澄清问题</h2>
-                    {clarificationEditable && task?.status !== 'WAITING_USER_CLARIFICATION' && (
+          >
+            {todos.map((todo) => (
+              <PlanTodoRow
+                key={todo.id}
+                todo={todo}
+                open={openTodo === todo.id}
+                onToggle={() => setOpenTodo((current) => (current === todo.id ? null : todo.id))}
+              >
+                {todo.id === 'clarifications' && (
+                  <section className="space-y-4">
+                    {clarificationEditable && task.status !== 'WAITING_USER_CLARIFICATION' && (
                       <p className="text-xs text-[var(--mo-ink-muted)]" data-testid="clarification-wait-note">计划还在生成，可以先选好答案，生成完成后再提交。</p>
                     )}
                     {plan.clarifying_questions.length === 0 ? (
@@ -340,7 +354,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                     )}
                   </section>
                 )}
-                {activeSection === 'repositories' && (
+                {todo.id === 'repositories' && (
                   <RepoCandidatePanel
                     candidates={candidates}
                     selectedRepoUrls={selectedRepoUrls}
@@ -351,57 +365,49 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                     onConfirm={() => void confirmRepositories()}
                   />
                 )}
-                {activeSection === 'steps' && (
-                  <PlanStepList
-                    steps={plan.proposed_steps}
-                    disabledStepIds={disabledStepIds}
-                    editable={task.status === 'WAITING_USER_APPROVAL'}
-                    onToggle={toggleStep}
-                  />
-                )}
-                {activeSection === 'weights' && (
+                {todo.id === 'weights' && (
                   <RubricEditor
                     weights={rubricWeights}
                     editable={task.status === 'WAITING_USER_APPROVAL'}
                     onChange={setRubricWeight}
                   />
                 )}
-              </div>
-            </div>
+              </PlanTodoRow>
+            ))}
+          </PlanCard>
 
-            <aside className="border-l border-blue-200 pl-5">
-              <p className="font-mono text-xs uppercase text-blue-700">PLAN CONTEXT</p>
-              <h2 className="mt-2 font-semibold">已确认上下文</h2>
-              <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
-                {plan.confirmed_context.map((item) => <li key={item}>{item}</li>)}
-              </ul>
-              {plan.unknowns.length > 0 && (
-                <>
-                  <h2 className="mt-5 font-semibold">未知项</h2>
-                  <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
-                    {plan.unknowns.map((item) => <li key={item}>{item}</li>)}
-                  </ul>
-                </>
-              )}
-              {plan.risk_summary.length > 0 && (
-                <>
-                  <h2 className="mt-5 font-semibold text-amber-800">风险摘要</h2>
-                  <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
-                    {plan.risk_summary.map((item) => <li key={item}>{item}</li>)}
-                  </ul>
-                </>
-              )}
-              <div className="mt-6 space-y-2 border-t border-[var(--mo-line)] pt-4">
-                <Button type="button" variant="outline" className="w-full" disabled={generatePlan.isPending} onClick={() => void regenerate()}>
-                  <RefreshCcw className="h-4 w-4" aria-hidden />
-                  重新生成计划
-                </Button>
-                <Button type="button" variant="outline" className="w-full" onClick={() => setReplanOpen(true)}>
-                  请求重规划
-                </Button>
-              </div>
-            </aside>
-          </div>
+          <details className="mo-plan-card">
+            <summary>背景、未知项与风险</summary>
+            <h2 className="mt-2 font-semibold">已确认上下文</h2>
+            <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
+              {plan.confirmed_context.map((item) => <li key={item}>{item}</li>)}
+            </ul>
+            {plan.unknowns.length > 0 && (
+              <>
+                <h2 className="mt-5 font-semibold">未知项</h2>
+                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
+                  {plan.unknowns.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              </>
+            )}
+            {plan.risk_summary.length > 0 && (
+              <>
+                <h2 className="mt-5 font-semibold text-amber-800">风险摘要</h2>
+                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
+                  {plan.risk_summary.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              </>
+            )}
+            <div className="mt-6 space-y-2 border-t border-[var(--mo-line)] pt-4">
+              <Button type="button" variant="outline" className="w-full" disabled={generatePlan.isPending} onClick={() => void regenerate()}>
+                <RefreshCcw className="h-4 w-4" aria-hidden />
+                重新生成计划
+              </Button>
+              <Button type="button" variant="outline" className="w-full" onClick={() => setReplanOpen(true)}>
+                请求重规划
+              </Button>
+            </div>
+          </details>
 
           <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
             <DialogContent>

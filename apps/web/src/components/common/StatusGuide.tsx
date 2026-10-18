@@ -209,7 +209,7 @@ export function StatusGuide({
       {ornamentLabel && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute right-4 top-3 z-0 hidden font-mono text-[10px] uppercase tracking-[0.26em] text-muted-foreground/35 lg:block"
+          className="pointer-events-none absolute right-4 top-3 z-0 hidden font-mono text-xs uppercase tracking-[0.26em] text-muted-foreground/35 lg:block"
         >
           {ornamentLabel}
         </div>

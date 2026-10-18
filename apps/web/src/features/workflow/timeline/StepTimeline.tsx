@@ -1,0 +1,99 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { AlertCircle, CheckCircle2, Circle, Loader2, XCircle } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { NODE_STATUS_COPY } from '@/lib/uiCopy'
+import type { NodeStatus } from '@/types/enums'
+
+import { formatElapsed, useElapsed } from '../useElapsed'
+import type { TimelineItem } from './timelineModel'
+
+interface StepTimelineProps {
+  items: TimelineItem[]
+  currentNodeId: string | null
+  renderApproval?: (item: TimelineItem) => ReactNode
+  onOpenDetail: (nodeId: string) => void
+}
+
+function statusIcon(status: NodeStatus) {
+  const label = NODE_STATUS_COPY[status].label
+  if (status === 'completed') return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-label={label} />
+  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" aria-label={label} />
+  if (status === 'waiting_user') return <AlertCircle className="h-3.5 w-3.5 text-amber-600" aria-label={label} />
+  if (status === 'failed') return <XCircle className="h-3.5 w-3.5 text-red-600" aria-label={label} />
+  return <Circle className="h-3.5 w-3.5 text-neutral-400" aria-label={label} />
+}
+
+function TimelineRow({
+  item,
+  current,
+  renderApproval,
+  onOpenDetail,
+}: {
+  item: TimelineItem
+  current: boolean
+  renderApproval?: (item: TimelineItem) => ReactNode
+  onOpenDetail: (nodeId: string) => void
+}) {
+  const elapsed = useElapsed(item.status === 'running', item.stepId)
+  const ref = useRef<HTMLLIElement>(null)
+
+  useEffect(() => {
+    if (!current) return
+    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [current])
+
+  return (
+    <li id={`timeline-${item.nodeId}`} ref={ref} data-status={item.status} data-current={current ? 'true' : undefined}>
+      <span className="mt-1">{statusIcon(item.status)}</span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <span>第 {item.index} 步 · {item.title}</span>
+          <span className="text-xs">{item.toolLabel}</span>
+          {item.status === 'running' ? <span data-testid="timeline-elapsed">{formatElapsed(elapsed ?? 0)}</span> : null}
+        </div>
+        {item.summary ? <p>{item.summary}</p> : null}
+        {current ? (
+          <>
+            {item.logs.length > 0 ? (
+              <ul className="mo-log-surface text-xs">
+                {item.logs.map((line) => <li key={line}>{line}</li>)}
+              </ul>
+            ) : null}
+            {item.errorMessage ? <p className="text-red-700">{item.errorMessage}</p> : null}
+            {item.nextAction ? <p className="text-amber-800">{item.nextAction}</p> : null}
+          </>
+        ) : item.logs.length > 0 ? (
+          <details>
+            <summary>查看日志（{item.logs.length} 行）</summary>
+            <ul className="mo-log-surface text-xs">
+              {item.logs.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          </details>
+        ) : null}
+        {item.status === 'waiting_user' && renderApproval ? (
+          <div className="mo-timeline-approval">{renderApproval(item)}</div>
+        ) : null}
+      </div>
+      <Button type="button" variant="ghost" size="sm" onClick={() => onOpenDetail(item.nodeId)}>
+        详情
+      </Button>
+    </li>
+  )
+}
+
+export function StepTimeline({ items, currentNodeId, renderApproval, onOpenDetail }: StepTimelineProps) {
+  return (
+    <ol className="mo-timeline" aria-label="执行步骤">
+      {items.map((item) => (
+        <TimelineRow
+          key={item.stepId}
+          item={item}
+          current={item.nodeId === currentNodeId}
+          renderApproval={renderApproval}
+          onOpenDetail={onOpenDetail}
+        />
+      ))}
+    </ol>
+  )
+}

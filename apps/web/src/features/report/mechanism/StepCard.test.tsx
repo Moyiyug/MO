@@ -83,6 +83,15 @@ describe('StepCard', () => {
     expect(screen.getByText('hnswlib/hnswalg.h:L245-L301')).toBeInTheDocument()
   })
 
+  it('does not show an evidence id that is missing from the index', () => {
+    const missingId = 'ev-missing-not-on-the-page'
+    render(<MemoryRouter>
+      <StepCard step={step('confirmed', { evidence_ids: [missingId] })} evidenceById={new Map()} taskId="task-1" reportVersion={2} section="method_comparison" />
+    </MemoryRouter>)
+    expect(screen.queryByText(missingId)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看证据' })).toBeInTheDocument()
+  })
+
   it('numbers the card by its figure row when given', () => {
     const { container } = render(<MemoryRouter><StepCard step={step('confirmed')} number={2} /></MemoryRouter>)
     expect(container.querySelector('.mo-mech-card-order')).toHaveTextContent('2')

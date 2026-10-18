@@ -2,8 +2,11 @@ import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import { isOpaqueId } from '@/lib/opaqueId'
 import { Button } from '@/components/ui/button'
 import type { ResearchArtifact } from '@/types'
+
+import { readableLine } from '../readableLine'
 
 interface ArtifactPayloadViewProps {
   taskId: string
@@ -20,9 +23,9 @@ function EvidenceLinks({ taskId, evidenceIds }: { taskId: string; evidenceIds: s
   if (evidenceIds.length === 0) return <span className="text-xs text-amber-800">暂无证据</span>
   return (
     <div className="flex flex-wrap gap-2">
-      {evidenceIds.map((id) => (
+      {evidenceIds.map((id, index) => (
         <Link key={id} to={evidencePath(taskId, id)} className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs text-blue-800 hover:border-blue-400">
-          {id}<ExternalLink className="h-3 w-3" aria-hidden />
+          {isOpaqueId(id) ? `证据 ${index + 1}` : id}<ExternalLink className="h-3 w-3" aria-hidden />
         </Link>
       ))}
     </div>
@@ -35,7 +38,7 @@ function EmptyValue() {
 
 function TextList({ items }: { items: string[] }) {
   if (items.length === 0) return <EmptyValue />
-  return <ul className="list-inside list-disc space-y-1 text-sm">{items.map((item) => <li key={item}>{item}</li>)}</ul>
+  return <ul className="list-inside list-disc space-y-1 text-sm">{items.map((item) => <li key={item}>{readableLine(item)}</li>)}</ul>
 }
 
 function ListSection({ title, items, warning = false }: { title: string; items: string[]; warning?: boolean }) {
@@ -56,7 +59,7 @@ export function ArtifactPayloadView({ taskId, artifact, onOpenRepository }: Arti
     case 'research_brief': {
       const payload = artifact.payload
       return <div className="space-y-5">
-        <section><p className="font-mono text-xs uppercase text-blue-700">RESEARCH QUESTION</p><h2 className="mt-2 text-xl font-semibold">{payload.research_question}</h2></section>
+        <section><p className="font-mono text-xs uppercase text-blue-700">研究问题</p><h2 className="mt-2 text-xl font-semibold">{payload.research_question}</h2></section>
         <ListSection title="研究目标" items={payload.objectives} />
         <ListSection title="范围" items={payload.scope} />
         <ListSection title="假设" items={payload.assumptions} />
@@ -105,7 +108,7 @@ export function ArtifactPayloadView({ taskId, artifact, onOpenRepository }: Arti
     case 'decision_memo': {
       const payload = artifact.payload
       return <div className="space-y-5">
-        <section><p className="font-mono text-xs uppercase text-blue-700">DECISION SCOPE</p><h2 className="mt-2 text-xl font-semibold">{payload.decision_scope}</h2><p className="mt-2 text-sm text-[var(--mo-ink-muted)]">信心说明：{payload.confidence_statement}</p></section>
+        <section><p className="font-mono text-xs uppercase text-blue-700">决策范围</p><h2 className="mt-2 text-xl font-semibold">{payload.decision_scope}</h2><p className="mt-2 text-sm text-[var(--mo-ink-muted)]">信心说明：{payload.confidence_statement}</p></section>
         <section className="border-t border-[var(--mo-line)] pt-4"><h2 className="text-base font-semibold">场景化建议</h2><div className="mt-3 space-y-3">{payload.recommendations.map((item) => <article key={item.scenario} className="border-l-2 border-blue-600 pl-4"><p className="font-mono text-xs uppercase text-blue-700">{item.scenario}</p><h3 className="mt-1 font-medium">{item.recommendation}</h3><p className="mt-1 text-sm">{item.rationale}</p>{item.requires_user_review && <p className="mt-2 text-xs text-amber-800">需要用户复核</p>}<div className="mt-2"><EvidenceLinks taskId={taskId} evidenceIds={item.evidence_ids} /></div></article>)}</div></section>
         <section className="border-t border-[var(--mo-line)] pt-4"><h2 className="text-base font-semibold">备选项</h2><div className="mt-3 space-y-3">{payload.alternatives.map((item) => <article key={item.name} className="border border-[var(--mo-line)] p-3"><h3 className="font-medium">{item.name}</h3><div className="mt-2"><TextList items={item.tradeoffs} /></div><div className="mt-2"><EvidenceLinks taskId={taskId} evidenceIds={item.evidence_ids} /></div></article>)}</div></section>
         <section className="border-t border-[var(--mo-line)] pt-4"><h2 className="text-base font-semibold">决策触发条件</h2><dl className="mt-3 space-y-3">{payload.decision_triggers.map((item) => <div key={item.condition} className="grid gap-2 border border-[var(--mo-line)] p-3 md:grid-cols-2"><Fact label="条件">{item.condition}</Fact><Fact label="动作">{item.action}</Fact></div>)}</dl></section>

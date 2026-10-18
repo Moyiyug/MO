@@ -7,6 +7,7 @@ export type TaskSectionKey =
   | 'evidence'
   | 'comparison'
   | 'report'
+  | 'basis'
 
 export const routePaths = {
   root: () => '/',

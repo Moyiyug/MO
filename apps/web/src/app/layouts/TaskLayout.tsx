@@ -57,7 +57,7 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
           <header className="mo-task-context sticky top-0 z-30 flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
             <span className="mo-task-context-plane" aria-hidden="true" />
             <div className="mo-task-context-copy min-w-0 flex-1">
-              <p className="mo-task-context-kicker">TASK / RESEARCH FIELD</p>
+              <p className="mo-task-context-kicker">研究任务</p>
               <h1 className="mo-task-context-title break-words text-lg font-semibold" title={task.goal}>
                 {task.goal}
               </h1>

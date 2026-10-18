@@ -95,4 +95,29 @@ describe('ComparisonView', () => {
       payload: { weights: { quality: 0.5, maturity: 0.5 } },
     }))
   })
+
+  it('shows a verdict and highlights the leading cell in each dimension', () => {
+    render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
+
+    expect(screen.getByRole('note')).toHaveTextContent('当前权重下 Repository A 得分最高（0.80）')
+    const rows = document.querySelectorAll('.mo-data-table tbody tr')
+    expect(rows[0]?.querySelectorAll('td')[0]).toHaveAttribute('data-highlight')
+    expect(rows[0]?.querySelectorAll('td')[1]).not.toHaveAttribute('data-highlight')
+    expect(rows[1]?.querySelectorAll('td')[0]).not.toHaveAttribute('data-highlight')
+    expect(rows[1]?.querySelectorAll('td')[1]).toHaveAttribute('data-highlight')
+  })
+
+  it('renders recommendation emphasis instead of literal asterisks', () => {
+    vi.mocked(useComparison).mockReturnValue({
+      data: { ...matrix, recommendation: 'Prefer **Repository A** when quality matters.' },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never)
+    render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
+
+    expect(screen.getByText('Repository A', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument()
+  })
 })

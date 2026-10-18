@@ -110,7 +110,7 @@ describe('stepNumbers', () => {
   })
 })
 
-import { bindingLabel } from './MechanismChapter'
+import { bindingLabel } from './mechanismModel'
 describe('bindingLabel', () => {
   it('hides unknown and translates known kinds', () => {
     expect(bindingLabel('unknown')).toBeNull()
