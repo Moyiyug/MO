@@ -1,3 +1,4 @@
+import { toPlainText } from '@/lib/plainExcerpt'
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink, FileText } from 'lucide-react'
 
@@ -106,7 +107,7 @@ export function EvidenceSummary({
 
                 {item ? (
                   <div className="mt-2 space-y-1 text-xs text-muted-foreground">
-                    <p className="line-clamp-2 break-words">{item.quote_or_summary}</p>
+                    <p className="line-clamp-2 break-words">{toPlainText(item.quote_or_summary)}</p>
                     <div className="flex flex-wrap items-center gap-2">
                       {sourceIsLink ? (
                         <a

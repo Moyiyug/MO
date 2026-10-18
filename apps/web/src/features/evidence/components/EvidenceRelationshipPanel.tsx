@@ -7,6 +7,7 @@ import { routePaths } from '@/app/routePaths'
 import { ClaimLabel } from '@/components/common/ClaimLabel'
 import { ARTIFACT_PRESENTATIONS } from '@/features/research-artifacts/artifactPresentation'
 import { OpaqueId } from '@/components/common/OpaqueId'
+import { toPlainText } from '@/lib/plainExcerpt'
 import type { EvidenceItem } from '@/types'
 
 import type { EvidenceRelationship } from '../evidenceRelationships'
@@ -71,7 +72,7 @@ export function EvidenceRelationshipPanel({
       {evidence && (
         <>
           <div className="mt-4 border-t border-[var(--mo-line)] pt-3">
-            <p className="mt-2 text-sm">{evidence.quote_or_summary}</p>
+            <p className="mt-2 text-sm">{toPlainText(evidence.quote_or_summary)}</p>
             {reportVersion && reportSection && (
               <Link
                 to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence.id)}

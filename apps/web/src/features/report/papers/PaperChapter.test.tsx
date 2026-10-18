@@ -143,6 +143,16 @@ describe('PaperChapter', () => {
     expect(container).not.toHaveTextContent('见原文')
   })
 
+  it('renders a bracketed [Abstract] section as 摘要', () => {
+    const papers = samplePapers()
+    const card = papers.cards[0]
+    const quote = 'Hierarchical graphs are slow to scan across the whole index.'
+    const patched = { ...papers, cards: [{ ...card, problem: { text: '', quote, section: '[Abstract]', verified: true } }, ...papers.cards.slice(1)] }
+    const { container } = render(<PaperChapter papers={patched} />)
+    expect(container).toHaveTextContent('（摘要）')
+    expect(container).not.toHaveTextContent('[Abstract]')
+  })
+
   it('does not call a source unavailable when its papers are shown', () => {
     const papers = samplePapers()
     const patched = { ...papers, source_status: { ...papers.source_status, arxiv: 'unavailable' as const } }

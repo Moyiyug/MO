@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react'
 
 import { CONFIDENCE_LABEL, confidenceDots, confidenceOf } from '@/lib/confidence'
 import { isExternalEvidenceSource } from '@/lib/evidenceIndex'
+import { toPlainText } from '@/lib/plainExcerpt'
 import { SOURCE_TYPE_COPY } from '@/lib/uiCopy'
 import type { ReportEvidenceIndexItem } from '@/types'
 
@@ -41,8 +42,9 @@ export function EvidenceCard({
   const level = confidenceOf(item.strength)
   const dots = confidenceDots(level)
   const confidenceText = `置信度：${CONFIDENCE_LABEL[level]}`
-  const long = item.excerpt.length > maxExcerptChars
-  const shown = expanded || !long ? item.excerpt : item.excerpt.slice(0, maxExcerptChars)
+  const plain = toPlainText(item.excerpt)
+  const long = plain.length > maxExcerptChars
+  const shown = expanded || !long ? plain : `${plain.slice(0, maxExcerptChars)}…`
   const sourceLabel = SOURCE_TYPE_COPY[item.source_type]?.label
   const relationLabel = item.relationship === 'support' ? undefined : RELATIONSHIP_LABEL[item.relationship]
 
