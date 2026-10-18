@@ -8,18 +8,6 @@ import {
   WelcomeSceneBoundary,
   type WelcomeSceneComponent,
 } from './WelcomeSceneBoundary'
-import type { WelcomeArtwork } from './welcomeArtwork'
-
-const artwork: WelcomeArtwork = {
-  chapters: [
-    '/problem.webp',
-    '/evidence.webp',
-    '/control.webp',
-    '/version.webp',
-  ],
-  paperGrain: '/grain.webp',
-  fragmentMask: '/mask.webp',
-}
 
 function renderWelcome(Scene: WelcomeSceneComponent) {
   return render(
@@ -110,26 +98,30 @@ describe('WelcomeSceneBoundary', () => {
     expect(screen.getByRole('heading', { name: '版本化结论' })).toBeInTheDocument()
   })
 
-  it('skips the lazy scene entirely in static-only mode', () => {
+  it('in static-only mode skips a custom scene but still shows the static blueprint layer', async () => {
     const Scene = vi.fn(() => <div data-testid="unexpected-scene" />)
 
-    render(
-      <WelcomeSceneBoundary
-        Scene={Scene}
-        artwork={artwork}
-        staticOnly
-        activeChapter={2}
-      />,
-    )
+    render(<WelcomeSceneBoundary Scene={Scene} staticOnly activeChapter={2} />)
 
     expect(Scene).not.toHaveBeenCalled()
-    expect(screen.getByTestId('welcome-static-backdrop')).toBeInTheDocument()
-    expect(screen.getAllByTestId('welcome-artwork-stage')).toHaveLength(1)
-    expect(
-      screen
-        .getAllByTestId('welcome-artwork-plate')
-        .find((image) => image.getAttribute('data-active') === 'true'),
-    ).toHaveAttribute('src', '/control.webp')
     expect(screen.queryByTestId('unexpected-scene')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('welcome-artwork-stage')).toHaveLength(1)
+    expect(screen.getByTestId('welcome-artwork-stage')).toHaveAttribute('data-reduced-motion', 'true')
+    const blueprint = await screen.findByTestId('welcome-blueprint')
+    expect(blueprint).toHaveAttribute('data-reduced-motion', 'true')
+    expect(blueprint.querySelector('.mo-bp-scan')).toBeNull()
+    expect(
+      blueprint.querySelectorAll('.mo-bp-card[data-active="true"]'),
+    ).toHaveLength(1)
+  })
+
+  it('renders the grain canvas and no raster artwork', () => {
+    const PendingScene = lazy(
+      () => new Promise<{ default: ComponentType }>(() => undefined),
+    )
+    const { container } = renderWelcome(PendingScene)
+    const stage = screen.getByTestId('welcome-artwork-stage')
+    expect(stage).toHaveClass('mo-grain')
+    expect(container.querySelectorAll('img')).toHaveLength(0)
   })
 })

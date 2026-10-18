@@ -1477,14 +1477,6 @@
     overflow: hidden;
   }
 
-  .mo-welcome-scene canvas {
-    position: relative;
-    z-index: 3;
-    display: block;
-    width: 100% !important;
-    height: 100% !important;
-  }
-
   .mo-welcome-static-backdrop {
     z-index: 2;
     background: transparent;
@@ -1492,158 +1484,37 @@
 
   .mo-welcome-artwork-stage {
     z-index: 1;
-    isolation: isolate;
-    background: var(--mo-paper);
+    --mo-grain-opacity: 0.2;
+    background-color: var(--mo-canvas-grey);
   }
 
-  .mo-welcome-artwork-grain,
-  .mo-welcome-artwork-plate,
-  .mo-welcome-artwork-fragments {
+  .mo-welcome-corner {
     position: absolute;
-    display: block;
-    max-width: none;
-    user-select: none;
-  }
-
-  .mo-welcome-artwork-grain {
-    inset: 0;
-    z-index: 7;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    opacity: 0.045;
-    mix-blend-mode: multiply;
-  }
-
-  .mo-welcome-cut {
-    position: absolute;
-    transform-origin: center;
-    will-change: transform, clip-path;
-  }
-
-  .mo-welcome-cut-ink {
-    top: -12%;
-    right: 7%;
-    z-index: 1;
-    width: 48%;
-    height: 54%;
-    background: var(--mo-ink);
-    clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 74%);
-    animation: mo-welcome-cut-enter 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .mo-welcome-cut-cobalt {
-    right: -7%;
-    bottom: -14%;
     z-index: 2;
-    width: 66%;
-    height: 62%;
-    background: var(--mo-blueprint-blue);
-    clip-path: polygon(17% 18%, 100% 0, 100% 100%, 0 82%);
-    animation: mo-welcome-cut-enter-reverse 700ms 70ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-color: var(--mo-cobalt);
+    border-style: solid;
+    border-width: 0;
   }
+  .mo-welcome-corner[data-pos='tl'] { top: 1rem; left: 1rem; border-top-width: 1px; border-left-width: 1px; }
+  .mo-welcome-corner[data-pos='br'] { right: 1rem; bottom: 1rem; border-right-width: 1px; border-bottom-width: 1px; }
 
-  .mo-welcome-artwork-plate-frame {
+  /* 蓝图装饰层（WelcomeBlueprint）：一次性分层显影 + 一条扫描线 */
+  .mo-bp-stage { position: absolute; inset: 0; z-index: 3; overflow: hidden; }
+  .mo-bp-svg { display: block; width: 100%; height: 100%; }
+  .mo-bp-layer { animation: mo-bp-in 480ms ease-out var(--mo-bp-delay, 0ms) both; }
+  .mo-bp-card rect:nth-of-type(3), .mo-bp-card polygon { transition: fill 200ms ease-out; }
+  .mo-bp-scan {
     position: absolute;
-    top: -4%;
-    right: -2%;
-    z-index: 3;
-    width: min(62%, 62rem);
-    height: 108%;
-    opacity: var(--mo-art-opacity);
-    clip-path: polygon(
-      var(--mo-art-clip) 0,
-      100% 0,
-      100% calc(100% - var(--mo-art-clip)),
-      calc(100% - var(--mo-art-clip)) 100%,
-      0 100%,
-      0 var(--mo-art-clip)
-    );
-    transform: translate3d(var(--mo-art-x), var(--mo-art-y), 0)
-      rotate(var(--mo-art-rotation)) scale(var(--mo-art-scale));
-    transform-origin: 62% 50%;
-    transition:
-      opacity 160ms linear,
-      clip-path 220ms cubic-bezier(0.16, 1, 0.3, 1),
-      transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
-    will-change: transform, opacity, clip-path;
+    inset: 0 0 auto 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--mo-cobalt) 30%, var(--mo-cobalt) 70%, transparent);
+    animation: mo-bp-scan 900ms ease-out 1 both;
   }
-
-  .mo-welcome-artwork-plate-frame[data-active='true'] {
-    z-index: 4;
-  }
-
-  .mo-welcome-artwork-plate {
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    object-position: right center;
-    filter: contrast(1.12) saturate(1.08);
-  }
-
-  .mo-welcome-artwork-plate-frame[data-active='true']
-    .mo-welcome-artwork-plate {
-    animation: mo-welcome-plate-reveal 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .mo-welcome-artwork-fragments {
-    right: -3%;
-    bottom: -16%;
-    z-index: 5;
-    width: min(35vw, 35rem);
-    opacity: 0.09;
-    mix-blend-mode: multiply;
-    animation: mo-welcome-fragment-enter 700ms 100ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .mo-welcome-registration {
-    position: absolute;
-    top: 10%;
-    right: 5%;
-    z-index: 6;
-    width: 38%;
-    height: 76%;
-    border-top: 1px solid color-mix(in oklch, var(--mo-electric-cyan) 72%, transparent);
-    border-right: 1px solid color-mix(in oklch, white 72%, transparent);
-    clip-path: polygon(9% 0, 100% 0, 100% 100%, 0 86%);
-  }
-
-  .mo-welcome-registration span {
-    position: absolute;
-    width: 0.6rem;
-    height: 0.6rem;
-    border: 1px solid var(--mo-electric-cyan);
-    background: var(--mo-paper-strong);
-  }
-
-  .mo-welcome-registration span:nth-child(1) {
-    top: -0.3rem;
-    left: 9%;
-  }
-
-  .mo-welcome-registration span:nth-child(2) {
-    top: 48%;
-    right: -0.3rem;
-  }
-
-  .mo-welcome-registration span:nth-child(3) {
-    right: 18%;
-    bottom: 7%;
-    border-color: var(--mo-warning);
-    transform: rotate(45deg);
-  }
-
-  .mo-welcome-artwork-stage[data-reduced-motion='true'] .mo-welcome-cut,
-  .mo-welcome-artwork-stage[data-reduced-motion='true']
-    .mo-welcome-artwork-plate-frame,
-  .mo-welcome-artwork-stage[data-reduced-motion='true']
-    .mo-welcome-artwork-plate,
-  .mo-welcome-artwork-stage[data-reduced-motion='true']
-    .mo-welcome-artwork-fragments {
-    animation: none;
-    transition: none;
-  }
+  .mo-bp-stage[data-reduced-motion='true'] .mo-bp-layer { animation: none; }
+  @keyframes mo-bp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes mo-bp-scan { from { transform: translateY(0); opacity: 1; } to { transform: translateY(100vh); opacity: 0; } }
 
   .mo-welcome-hero {
     position: relative;
@@ -1702,7 +1573,7 @@
     gap: 0.65rem;
     color: var(--mo-blueprint-blue);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 700;
     letter-spacing: 0;
     line-height: 1.4;
@@ -1720,7 +1591,7 @@
     margin: 0;
     color: var(--mo-blueprint-blue);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 700;
     letter-spacing: 0;
     line-height: 1.5;
@@ -1729,7 +1600,7 @@
 
   .mo-welcome-hero h1 {
     margin: 0.9rem 0 0;
-    color: var(--mo-ink);
+    color: var(--mo-cobalt);
     font-size: 5.5rem;
     font-weight: 650;
     letter-spacing: 0;
@@ -1889,13 +1760,16 @@
     flex-direction: column;
     justify-content: center;
     padding: 5rem clamp(1.5rem, 8vw, 8rem);
-    border-top: 0.5rem solid var(--mo-blueprint-blue);
-    color: var(--mo-paper-strong);
-    background: var(--mo-ink);
+    border-top: 0.5rem solid var(--mo-cobalt);
+    color: var(--mo-ink);
+    --mo-grain-opacity: 0.2;
+    background-color: var(--mo-canvas-grey);
   }
 
+  .mo-welcome-final > * { position: relative; z-index: 1; }
+
   .mo-welcome-final .mo-welcome-coordinate {
-    color: var(--mo-electric-cyan);
+    color: var(--mo-cobalt-deep);
   }
 
   .mo-welcome-final h2 {
@@ -1908,40 +1782,18 @@
   }
 
   .mo-welcome-final .mo-welcome-action-primary {
-    border-color: var(--mo-paper-strong);
-    color: var(--mo-ink);
-    background: var(--mo-paper-strong);
+    border-color: var(--mo-cobalt);
+    color: #fff;
+    background: var(--mo-cobalt);
   }
 
   .mo-welcome-final .mo-welcome-action-secondary {
-    border-color: var(--mo-paper-strong);
-    color: var(--mo-paper-strong);
+    border-color: var(--mo-ink);
+    color: var(--mo-ink);
     background: transparent;
   }
 
   @media (min-width: 768px) and (max-width: 1279px) {
-    .mo-welcome-artwork-plate-frame {
-      right: -10%;
-      width: 74%;
-    }
-
-    .mo-welcome-cut-ink {
-      right: 2%;
-      width: 54%;
-      opacity: 0.82;
-    }
-
-    .mo-welcome-cut-cobalt {
-      right: -12%;
-      width: 74%;
-      opacity: 0.86;
-    }
-
-    .mo-welcome-artwork-fragments {
-      width: 46vw;
-      opacity: 0.07;
-    }
-
     .mo-welcome-hero::before {
       right: -2rem;
     }
@@ -1952,46 +1804,8 @@
       --mo-welcome-viewport: calc(100svh - 3.75rem);
     }
 
-    .mo-welcome-artwork-plate-frame {
-      top: 2%;
-      right: -46%;
-      width: 124%;
-      height: 90%;
-    }
-
-    .mo-welcome-artwork-plate {
-      object-position: center;
-      opacity: 0.72;
-    }
-
-    .mo-welcome-cut-ink {
-      top: -4%;
-      right: -34%;
-      width: 92%;
-      height: 40%;
-      opacity: 0.48;
-    }
-
-    .mo-welcome-cut-cobalt {
-      right: -42%;
-      bottom: -4%;
-      width: 118%;
-      height: 58%;
-      opacity: 0.56;
-    }
-
-    .mo-welcome-artwork-fragments {
-      right: -26%;
-      bottom: -8%;
-      width: 82vw;
-      opacity: 0.045;
-    }
-
-    .mo-welcome-registration {
-      top: 14%;
-      right: -18%;
-      width: 70%;
-      opacity: 0.52;
+    .mo-bp-stage {
+      opacity: 0.6;
     }
 
     .mo-welcome-hero {
@@ -2076,52 +1890,6 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@keyframes mo-welcome-cut-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(24%, -18%, 0) rotate(7deg);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(0);
-  }
-}
-
-@keyframes mo-welcome-cut-enter-reverse {
-  from {
-    opacity: 0;
-    transform: translate3d(-22%, 18%, 0) rotate(-6deg);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(0);
-  }
-}
-
-@keyframes mo-welcome-plate-reveal {
-  from {
-    opacity: 0;
-    clip-path: polygon(100% 0, 100% 0, 100% 100%, 72% 100%);
-    transform: translate3d(8%, -2%, 0) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes mo-welcome-fragment-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(18%, 12%, 0) rotate(4deg);
-  }
-  to {
-    opacity: 0.09;
-    transform: translate3d(0, 0, 0) rotate(0);
   }
 }
 

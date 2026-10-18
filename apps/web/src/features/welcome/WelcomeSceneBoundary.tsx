@@ -9,10 +9,11 @@ import {
 
 import { WelcomeArtworkStage } from './WelcomeArtworkStage'
 import { WelcomeStaticBackdrop } from './WelcomeStaticBackdrop'
-import type { WelcomeArtwork } from './welcomeArtwork'
 
 export interface WelcomeSceneRenderProps {
   chapterProgress?: number
+  activeChapter?: 0 | 1 | 2 | 3
+  reducedMotion?: boolean
 }
 
 export type WelcomeSceneComponent =
@@ -22,7 +23,6 @@ export type WelcomeSceneComponent =
 interface WelcomeSceneBoundaryProps {
   Scene?: WelcomeSceneComponent
   activeChapter?: 0 | 1 | 2 | 3
-  artwork?: WelcomeArtwork
   chapterProgress?: number
   staticOnly?: boolean
 }
@@ -51,42 +51,29 @@ class WelcomeSceneErrorBoundary extends Component<
   }
 }
 
-const DefaultWelcomeScene = lazy(() => import('./scene/WelcomeScene'))
+/** 重装饰层：SVG 蓝图（懒加载，独立 chunk）。 */
+const DefaultWelcomeScene = lazy(() => import('./WelcomeBlueprint'))
 
 export function WelcomeSceneBoundary({
   Scene = DefaultWelcomeScene,
   activeChapter = 0,
-  artwork,
   chapterProgress = 0,
   staticOnly = false,
 }: WelcomeSceneBoundaryProps) {
   const fallback = <WelcomeStaticBackdrop />
-
-  if (staticOnly) {
-    return (
-      <div className="mo-welcome-scene pointer-events-none z-0" aria-hidden="true">
-        <WelcomeArtworkStage
-          activeChapter={activeChapter}
-          artwork={artwork}
-          chapterProgress={chapterProgress}
-          reducedMotion
-        />
-        {fallback}
-      </div>
-    )
-  }
+  // 减少动态效果：装饰是静态 SVG，仍然显示，但只用内置的蓝图层，不运行自定义场景。
+  const Layer = staticOnly ? DefaultWelcomeScene : Scene
 
   return (
     <div className="mo-welcome-scene pointer-events-none z-0" aria-hidden="true">
-      <WelcomeArtworkStage
-        activeChapter={activeChapter}
-        artwork={artwork}
-        chapterProgress={chapterProgress}
-        reducedMotion={false}
-      />
+      <WelcomeArtworkStage reducedMotion={staticOnly} />
       <WelcomeSceneErrorBoundary fallback={fallback}>
         <Suspense fallback={fallback}>
-          <Scene chapterProgress={chapterProgress} />
+          <Layer
+            chapterProgress={chapterProgress}
+            activeChapter={activeChapter}
+            reducedMotion={staticOnly}
+          />
         </Suspense>
       </WelcomeSceneErrorBoundary>
     </div>

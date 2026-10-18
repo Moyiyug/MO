@@ -85,7 +85,7 @@ export function WelcomeChapters({
         })}
       </div>
 
-      <section className="mo-welcome-final" aria-labelledby="welcome-final-title">
+      <section className="mo-welcome-final mo-grain" aria-labelledby="welcome-final-title">
         <p className="mo-welcome-coordinate" aria-hidden="true">
           ROUTE / READY
         </p>
