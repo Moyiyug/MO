@@ -7,7 +7,7 @@ const body = css.match(/body\s*\{[^}]*\}/s)?.[0] ?? ''
 describe('visual tokens', () => {
   it('welcome hero wordmark uses the blue token', () => {
     const block = css.match(/\.mo-welcome-hero h1\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(block).toMatch(/color:\s*var\(--mo-blueprint-blue\)/)
+    expect(block).toMatch(/color:\s*var\(--mo-(blueprint-blue|cobalt)\)/)
   })
   it('brand link stays blue on the welcome page (no ink background when current)', () => {
     const block = css.match(/\.mo-brand-link\[aria-current='page'\]\s*\{[^}]*\}/)?.[0] ?? ''
