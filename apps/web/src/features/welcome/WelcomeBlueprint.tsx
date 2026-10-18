@@ -15,10 +15,10 @@ const INK = '#0f1722'
 
 /** 四个章节对应的"操作卡"：与流程图节点同形（黑色顶部小标签 + 六边形）。 */
 const CARDS = [
-  { x: 930, y: 176, tab: '步骤 01', label: '定义问题' },
-  { x: 1300, y: 262, tab: '步骤 02', label: '追溯证据' },
-  { x: 1236, y: 650, tab: '步骤 03', label: '受控执行' },
-  { x: 880, y: 690, tab: '步骤 04', label: '版本结论' },
+  { x: 930, y: 150, tab: '步骤 01', label: '定义问题' },
+  { x: 1290, y: 214, tab: '步骤 02', label: '追溯证据' },
+  { x: 1190, y: 716, tab: '步骤 03', label: '受控执行' },
+  { x: 860, y: 690, tab: '步骤 04', label: '版本结论' },
 ] as const
 
 const ORIGIN = { x: 1100, y: 470 }
@@ -26,6 +26,13 @@ const ORIGIN = { x: 1100, y: 470 }
 interface WelcomeBlueprintProps {
   activeChapter?: WelcomeChapterIndex
   reducedMotion?: boolean
+}
+
+function hexPoints(cx: number, cy: number, r: number) {
+  return Array.from({ length: 6 }, (_, i) => {
+    const a = (Math.PI / 3) * i + Math.PI / 6
+    return `${Math.round((cx + r * Math.cos(a)) * 10) / 10},${Math.round((cy + r * Math.sin(a)) * 10) / 10}`
+  }).join(' ')
 }
 
 function OperationCard({
@@ -57,22 +64,90 @@ function OperationCard({
   )
 }
 
+const MINI_NODES = [
+  { x: 28, y: 70 },
+  { x: 78, y: 44 },
+  { x: 78, y: 98 },
+  { x: 130, y: 70 },
+  { x: 184, y: 70 },
+] as const
+const MINI_EDGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 1],
+  [0, 2],
+  [1, 3],
+  [2, 3],
+  [3, 4],
+]
+
+/** 悬浮的迷你流程图：六边形节点 + 细线，示意产品的核心工作流视图。 */
+function MiniFlowPreview({ x, y }: { x: number; y: number }) {
+  return (
+    <g className="mo-bp-mini" transform={`translate(${x} ${y})`}>
+      <rect x={5} y={6} width={228} height={150} fill={INK} opacity={0.14} />
+      <rect width={228} height={150} fill="#fff" stroke={INK} />
+      <rect width={228} height={18} fill={INK} />
+      <text x={7} y={13} fontSize={12} fill="#fff" fontFamily="var(--mo-font-mono)">
+        FLOW / 工作流预览
+      </text>
+      <g transform="translate(8 18)">
+        {MINI_EDGES.map(([a, b]) => (
+          <line key={`${a}-${b}`} x1={MINI_NODES[a].x} y1={MINI_NODES[a].y} x2={MINI_NODES[b].x} y2={MINI_NODES[b].y} stroke={COBALT} strokeWidth={1} />
+        ))}
+        {MINI_NODES.map((n, i) => (
+          <polygon key={i} points={hexPoints(n.x, n.y, 13)} fill={i < 3 ? COBALT : '#fff'} stroke={COBALT} strokeWidth={1.5} />
+        ))}
+      </g>
+      <text x={8} y={143} fontSize={12} fill={INK} fontFamily="var(--mo-font-mono)">
+        3 / 5 · 已完成
+      </text>
+    </g>
+  )
+}
+
+/** 一圈圈带刻度的标尺边（纯装饰）。 */
+function Ruler({ x1, y1, x2, y2, vertical = false }: { x1: number; y1: number; x2: number; y2: number; vertical?: boolean }) {
+  const len = vertical ? y2 - y1 : x2 - x1
+  const ticks = Array.from({ length: Math.floor(len / 20) + 1 }, (_, i) => i)
+  return (
+    <g stroke={COBALT} strokeWidth={1} fill="none" opacity={0.85}>
+      <line x1={x1} y1={y1} x2={x2} y2={y2} />
+      {ticks.map((i) => {
+        const major = i % 5 === 0
+        const o = i * 20
+        return vertical ? (
+          <line key={i} x1={x1} x2={x1 - (major ? 12 : 6)} y1={y1 + o} y2={y1 + o} />
+        ) : (
+          <line key={i} x1={x1 + o} x2={x1 + o} y1={y1} y2={y1 + (major ? 12 : 6)} />
+        )
+      })}
+    </g>
+  )
+}
+
 /**
- * 欢迎页的装饰层：灰白噪点画布之上的钴蓝坐标线、同心圆、像素马赛克、
- * 白色线稿（羽翼 + 枝杈）与小操作卡。全部为原创的程序化 SVG，aria-hidden。
+ * 欢迎页的装饰层：灰白噪点画布之上的钴蓝大色块、坐标线、同心圆、标尺、
+ * 白色线稿（羽翼 + 枝杈）、操作卡与迷你流程图。马赛克只在角落少量点缀。
+ * 全部为原创的程序化 SVG，aria-hidden。
  */
 export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = false }: WelcomeBlueprintProps) {
   const branches = useMemo(
     () => [
-      ...buildBranches({ seed: 11, x: 1600, y: 40, angle: 160, length: 150 }),
+      ...buildBranches({ seed: 11, x: 1600, y: 70, angle: 160, length: 150 }),
       ...buildBranches({ seed: 29, x: 700, y: 900, angle: -70, length: 120, maxDepth: 3 }),
     ],
     [],
   )
   const wings = useMemo(
     () => [
-      ...buildWing(ORIGIN.x, ORIGIN.y - 30, -1, 9, 300),
-      ...buildWing(ORIGIN.x, ORIGIN.y - 30, 1, 9, 360),
+      ...buildWing(ORIGIN.x, ORIGIN.y - 30, -1, 14, 310),
+      ...buildWing(ORIGIN.x, ORIGIN.y - 30, 1, 14, 370),
+    ],
+    [],
+  )
+  const coverts = useMemo(
+    () => [
+      ...buildWing(ORIGIN.x, ORIGIN.y - 30, -1, 10, 170),
+      ...buildWing(ORIGIN.x, ORIGIN.y - 30, 1, 10, 200),
     ],
     [],
   )
@@ -90,19 +165,54 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
         preserveAspectRatio="xMaxYMid slice"
         focusable="false"
       >
+        {/* 层 0：大几何色块（半透明扇形、斜切带、角落实心圆弧） */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '0ms' } as React.CSSProperties}>
-          <MosaicBlocks x={780} y={28} seed={42} cols={40} rows={13} cell={20} density={0.5} cobaltRatio={0.38} glitch />
-          <MosaicBlocks x={1140} y={640} seed={7} cols={23} rows={12} cell={20} density={0.42} cobaltRatio={0.7} redChance={0} />
+          <path
+            data-testid="bp-sector"
+            d={`M ${ORIGIN.x} ${ORIGIN.y} L ${ORIGIN.x - 330} ${ORIGIN.y - 400} A 520 520 0 0 1 ${ORIGIN.x + 330} ${ORIGIN.y - 400} Z`}
+            fill={COBALT}
+            fillOpacity={0.09}
+          />
+          <polygon data-testid="bp-band" points="1040,0 1240,0 1600,420 1600,560" fill={COBALT} fillOpacity={0.12} />
+          <polygon points="1262,0 1276,0 1600,380 1600,398" fill={INK} fillOpacity={0.85} />
+          <path data-testid="bp-corner-disc" d="M 1600 900 L 1400 900 A 200 200 0 0 1 1600 700 Z" fill={COBALT} fillOpacity={0.92} />
+          <g fill="none" stroke="#fff" strokeWidth={1} opacity={0.7}>
+            <path d="M 1600 900 L 1440 900 A 160 160 0 0 1 1600 740" />
+            <path d="M 1600 900 L 1480 900 A 120 120 0 0 1 1600 780" />
+            <path d="M 1600 900 L 1520 900 A 80 80 0 0 1 1600 820" />
+          </g>
+          <MosaicBlocks x={1332} y={36} seed={42} cols={9} rows={3} cell={14} density={0.55} cobaltRatio={0.5} redChance={0} />
+          <MosaicBlocks x={1500} y={586} seed={7} cols={6} rows={3} cell={14} density={0.5} cobaltRatio={0.6} redChance={0} />
         </g>
 
-        <g className="mo-bp-layer" style={{ '--mo-bp-delay': '120ms' } as React.CSSProperties} opacity={0.75}>
-          <CoordinateAxes cx={ORIGIN.x} cy={ORIGIN.y} halfWidth={520} halfHeight={420} step={40} />
-          <ConcentricArcs cx={ORIGIN.x} cy={ORIGIN.y} count={5} innerRadius={64} gap={52} />
+        {/* 层 1：标尺、坐标轴、同心圆、旋转虚线弧 */}
+        <g className="mo-bp-layer" style={{ '--mo-bp-delay': '120ms' } as React.CSSProperties}>
+          <Ruler x1={720} y1={52} x2={1560} y2={52} />
+          <Ruler x1={1566} y1={92} x2={1566} y2={620} vertical />
+          <g opacity={0.75}>
+            <CoordinateAxes cx={ORIGIN.x} cy={ORIGIN.y} halfWidth={520} halfHeight={400} step={40} />
+            <ConcentricArcs cx={ORIGIN.x} cy={ORIGIN.y} count={5} innerRadius={64} gap={52} />
+          </g>
+          <g className="mo-bp-spin" data-testid="bp-spin">
+            <circle cx={ORIGIN.x} cy={ORIGIN.y} r={344} fill="none" stroke={COBALT} strokeWidth={1.5} strokeDasharray="46 18 4 18" />
+            <rect x={ORIGIN.x + 340} y={ORIGIN.y - 4} width={8} height={8} fill={INK} />
+          </g>
+          <g stroke={INK} strokeWidth={1} fill="none">
+            <line x1={ORIGIN.x - 34} y1={ORIGIN.y} x2={ORIGIN.x - 12} y2={ORIGIN.y} />
+            <line x1={ORIGIN.x + 12} y1={ORIGIN.y} x2={ORIGIN.x + 34} y2={ORIGIN.y} />
+            <line x1={ORIGIN.x} y1={ORIGIN.y - 34} x2={ORIGIN.x} y2={ORIGIN.y - 12} />
+            <line x1={ORIGIN.x} y1={ORIGIN.y + 12} x2={ORIGIN.x} y2={ORIGIN.y + 34} />
+            <circle cx={ORIGIN.x} cy={ORIGIN.y} r={18} />
+          </g>
         </g>
 
+        {/* 层 2：白色线稿（羽翼 + 覆羽 + 枝杈）与中心六边形 */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '240ms' } as React.CSSProperties}>
           {wings.map((f, i) => (
             <polygon key={i} points={f.points} fill="#fff" fillOpacity={0.88} stroke={INK} strokeOpacity={0.7} strokeWidth={0.8} strokeLinejoin="miter" />
+          ))}
+          {coverts.map((f, i) => (
+            <polygon key={`c${i}`} points={f.points} fill={COBALT} fillOpacity={0.14} stroke={COBALT} strokeOpacity={0.9} strokeWidth={0.8} strokeLinejoin="miter" />
           ))}
           {branches.map((s, i) => (
             <g key={i}>
@@ -111,10 +221,12 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
             </g>
           ))}
           <polygon points="1100,420 1124,445 1124,495 1100,520 1076,495 1076,445" fill="#fff" stroke={INK} strokeWidth={1} />
+          <polygon points="1100,436 1112,448 1112,492 1100,504 1088,492 1088,448" fill="none" stroke={COBALT} strokeWidth={1} />
           <circle cx={ORIGIN.x} cy={ORIGIN.y} r={5} fill={COBALT} />
           <rect x={ORIGIN.x + 52} y={ORIGIN.y - 118} width={7} height={7} fill="#d6332b" />
         </g>
 
+        {/* 层 3：连线、操作卡、迷你流程图、标签与角落坐标 */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '360ms' } as React.CSSProperties}>
           {CARDS.map((c, i) => (
             <line key={`l${c.tab}`} x1={ORIGIN.x} y1={ORIGIN.y} x2={c.x + 75} y2={c.y + 26} stroke={COBALT} strokeWidth={1} strokeDasharray={i % 2 ? '3 5' : undefined} opacity={0.8} />
@@ -122,11 +234,17 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
           {CARDS.map((c, i) => (
             <OperationCard key={c.tab} {...c} active={activeChapter === i} />
           ))}
+          <MiniFlowPreview x={1318} y={440} />
           <TagLabel x={ORIGIN.x + 10} y={ORIGIN.y - 424} text="Z AXIS" variant="solid" />
           <TagLabel x={ORIGIN.x - 170} y={ORIGIN.y - 196} text="A1" />
           <TagLabel x={ORIGIN.x - 235} y={ORIGIN.y - 140} text="A2" />
-          <TagLabel x={ORIGIN.x + 292} y={ORIGIN.y - 60} text="A3" />
-          <TagLabel x={ORIGIN.x + 300} y={ORIGIN.y + 120} text="N-47" />
+          <TagLabel x={ORIGIN.x + 250} y={ORIGIN.y - 150} text="A3" />
+          <TagLabel x={ORIGIN.x + 300} y={ORIGIN.y + 150} text="N-47" />
+          <g fontSize={12} fontFamily="var(--mo-font-mono)" fill={INK}>
+            <text x={1560} y={30} textAnchor="end">MO / BLUEPRINT 07</text>
+            <text x={1560} y={866} textAnchor="end" fill="#fff">X 047.12 · Y 118.30</text>
+            <text x={730} y={34}>R-01 → R-42</text>
+          </g>
         </g>
       </svg>
       {reducedMotion ? null : <span className="mo-bp-scan" />}

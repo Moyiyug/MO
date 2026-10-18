@@ -1512,7 +1512,10 @@
     background: linear-gradient(90deg, transparent, var(--mo-cobalt) 30%, var(--mo-cobalt) 70%, transparent);
     animation: mo-bp-scan 900ms ease-out 1 both;
   }
+  .mo-bp-spin { transform-box: view-box; transform-origin: 1100px 470px; animation: mo-bp-spin 180s linear infinite; }
   .mo-bp-stage[data-reduced-motion='true'] .mo-bp-layer { animation: none; }
+  .mo-bp-stage[data-reduced-motion='true'] .mo-bp-spin { animation: none; }
+  @keyframes mo-bp-spin { to { transform: rotate(360deg); } }
   @keyframes mo-bp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   @keyframes mo-bp-scan { from { transform: translateY(0); opacity: 1; } to { transform: translateY(100vh); opacity: 0; } }
 

@@ -9,6 +9,12 @@ describe('WelcomeBlueprint', () => {
     const root = getByTestId('welcome-blueprint')
     expect(root).toHaveAttribute('aria-hidden', 'true')
     expect(container.querySelectorAll('[data-testid="mosaic-blocks"]')).toHaveLength(2)
+    for (const m of container.querySelectorAll('[data-testid="mosaic-blocks"]')) {
+      expect(m.querySelectorAll('rect').length).toBeLessThanOrEqual(30)
+    }
+    expect(container.querySelector('[data-testid="bp-sector"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="bp-band"]')).not.toBeNull()
+    expect(container.querySelector('.mo-bp-mini')).not.toBeNull()
     expect(container.querySelector('[data-testid="coordinate-axes"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="concentric-arcs"]')).not.toBeNull()
     expect(container.querySelectorAll('.mo-bp-card')).toHaveLength(4)
