@@ -1,184 +1,168 @@
 import { memo, useMemo } from 'react'
 
-import { buildLayeredWing } from './lineArt'
+import angelUrl from '@/assets/welcome/angel.webp'
+import handUrl from '@/assets/welcome/hand-branch.webp'
+import inkUrl from '@/assets/welcome/ink-grain.webp'
+import marbleUrl from '@/assets/welcome/marble-ridge.webp'
+
 import { CHAPTER_POSES } from './chapterPose'
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
 const COBALT = '#2F4FD0'
 const INK = '#0f1722'
 
-const FIGURE_ORIGIN = { x: 1100, y: 470 }
-const SHOULDER_Y = -110
+/** 原创素材的原始像素尺寸（见 apps/web/src/assets/welcome）。 */
+const ANGEL = { w: 1140, h: 646, x: 742, y: 215, scale: 0.72, shoulder: { x: 570, y: 205 } }
+const HAND = { w: 536, h: 500, scale: 0.8 }
 
-function hexPoints(r: number) {
-  return Array.from({ length: 6 }, (_, i) => {
-    const a = (Math.PI / 3) * i + Math.PI / 6
-    return `${Math.round(r * Math.cos(a) * 10) / 10},${Math.round(r * Math.sin(a) * 10) / 10}`
-  }).join(' ')
+/** 以 (cx,cy) 为枢轴做 CSS transition（SVG 里 transform-origin 不可靠，故用平移包裹）。 */
+function Pivot({
+  cx,
+  cy,
+  transform,
+  opacity,
+  children,
+}: {
+  cx: number
+  cy: number
+  transform: string
+  opacity?: number
+  children: React.ReactNode
+}) {
+  return (
+    <g transform={`translate(${cx} ${cy})`}>
+      <g className="mo-fig-move" style={{ transform, opacity }}>
+        <g transform={`translate(${-cx} ${-cy})`}>{children}</g>
+      </g>
+    </g>
+  )
 }
 
-const ROW_DELAY = { primary: 0, secondary: 70, covert: 140 } as const
+function seeded(i: number) {
+  const s = Math.sin(i * 127.1 + 311.7) * 43758.5453
+  return s - Math.floor(s)
+}
 
-function Wing({ side, droop, scale }: { side: -1 | 1; droop: number; scale: number }) {
-  const rows = useMemo(() => buildLayeredWing(side === 1 ? 372 : 336), [side])
+const PLATE = { cols: 14, rows: 15, cell: 24, x: 982, y: 215 }
+
+/** 黑蓝像素马赛克衬底：小面积（≤150 格），分钴蓝/黑两组，章节切换时互换主色。 */
+function PlateMosaic({ dx, dy, cobalt, ink }: { dx: number; dy: number; cobalt: number; ink: number }) {
+  const cells = useMemo(() => {
+    const out: Array<{ x: number; y: number; kind: 'c' | 'k' }> = []
+    for (let r = 0; r < PLATE.rows; r += 1) {
+      for (let c = 0; c < PLATE.cols; c += 1) {
+        const i = r * PLATE.cols + c
+        // 越靠边越稀疏，形成像素化的渐隐边缘
+        const edge = Math.min(c, PLATE.cols - 1 - c, r, PLATE.rows - 1 - r)
+        const keep = edge >= 3 || seeded(i) < 0.28 + edge * 0.24
+        if (!keep) continue
+        const kind = (c * 0.7 + r * 0.45 + seeded(i + 99) * 5) % 7 < 3.4 ? 'c' : 'k'
+        out.push({ x: c * PLATE.cell, y: r * PLATE.cell, kind })
+      }
+    }
+    return out
+  }, [])
   return (
-    <g transform={`translate(0 ${SHOULDER_Y}) scale(${side} 1)`}>
-      {rows.map(({ row, feathers }) => (
-        <g
-          key={row}
-          className="mo-fig-move"
-          data-row={row}
-          style={{
-            transform: `rotate(${droop}deg) scale(${scale})`,
-            transitionDelay: `${ROW_DELAY[row]}ms`,
-          }}
-        >
-          {feathers.map((f, i) => (
-            <path
-              key={i}
-              d={f.d}
-              transform={`translate(${f.x} ${f.y}) rotate(${f.rotate})`}
-              fill={row === 'covert' ? COBALT : '#fff'}
-              fillOpacity={row === 'covert' ? 0.16 : row === 'secondary' ? 0.94 : 0.88}
-              stroke={row === 'covert' ? COBALT : INK}
-              strokeOpacity={0.85}
-              strokeWidth={0.9}
-              strokeLinejoin="round"
-            />
+    <g data-testid="plate-mosaic" transform={`translate(${PLATE.x} ${PLATE.y})`}>
+      <g className="mo-fig-move" style={{ transform: `translate(${dx}px, ${dy}px)` }}>
+        <g className="mo-fig-move" data-kind="cobalt" style={{ opacity: cobalt }} fill={COBALT}>
+          {cells.filter((c) => c.kind === 'c').map((c) => (
+            <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={PLATE.cell - 1} height={PLATE.cell - 1} />
           ))}
-          {/* 羽轴细线 */}
-          {row === 'primary'
-            ? feathers.map((f, i) => (
-                <line key={`s${i}`} x1={6} y1={0} x2={f.len * 0.92} y2={0} transform={`translate(${f.x} ${f.y}) rotate(${f.rotate})`} stroke={INK} strokeOpacity={0.4} strokeWidth={0.6} />
-              ))
-            : null}
         </g>
-      ))}
-    </g>
-  )
-}
-
-/** 原创天使半身像：头、光环、肩颈与衣褶，细线 + 白色填充。 */
-function AngelBust({ haloScale, haloOpacity }: { haloScale: number; haloOpacity: number }) {
-  return (
-    <g data-testid="fig-angel">
-      {/* 几何光轮 */}
-      <g transform="translate(0 -170)">
-        <g
-          className="mo-fig-move"
-          style={{ transform: `scale(${haloScale})`, opacity: haloOpacity }}
-        >
-          <circle r={46} fill="none" stroke={COBALT} strokeWidth={1.6} />
-          <circle r={38} fill={COBALT} fillOpacity={0.07} stroke={COBALT} strokeWidth={0.8} />
-          <g className="mo-fig-halo-spin">
-            <polygon points={hexPoints(58)} fill="none" stroke={INK} strokeWidth={0.9} strokeDasharray="10 6" />
-            {Array.from({ length: 12 }, (_, i) => (
-              <line key={i} x1={0} y1={-64} x2={0} y2={i % 3 === 0 ? -76 : -70} transform={`rotate(${i * 30})`} stroke={COBALT} strokeWidth={1} />
-            ))}
-          </g>
-        </g>
-      </g>
-      {/* 躯干与衣褶 */}
-      <path
-        d="M-9,-126 C-38,-122 -70,-114 -94,-94 C-108,-70 -108,0 -100,70 L100,70 C108,0 108,-70 94,-94 C70,-114 38,-122 9,-126 L0,-98 Z"
-        fill="#fff"
-        fillOpacity={0.96}
-        stroke={INK}
-        strokeWidth={1.2}
-        strokeLinejoin="round"
-      />
-      <g fill="none" stroke={INK} strokeOpacity={0.75} strokeWidth={0.9} strokeLinecap="round">
-        <path d="M-9,-126 L0,-98 L9,-126" />
-        <path d="M-94,-94 C-50,-60 20,0 76,40" />
-        <path d="M-100,-62 C-54,-34 20,26 70,70" />
-        <path d="M-56,-104 C-44,-40 -54,20 -48,70" />
-        <path d="M56,-104 C44,-40 54,20 48,70" />
-        <path d="M-22,-94 C-14,-40 -20,20 -14,70" />
-        <path d="M22,-94 C14,-40 20,20 14,70" />
-      </g>
-      {/* 颈 */}
-      <path d="M-8,-146 L-9,-126 M8,-146 L9,-126" fill="none" stroke={INK} strokeWidth={1.2} />
-      {/* 头 */}
-      <ellipse cy={-170} rx={19} ry={25} fill="#fff" stroke={INK} strokeWidth={1.2} />
-      <path d="M-20,-174 C-24,-202 24,-204 20,-174 C12,-190 -10,-190 -20,-174 Z" fill="#fff" stroke={INK} strokeWidth={1.1} />
-      <g fill="none" stroke={INK} strokeWidth={0.9} strokeLinecap="round">
-        <path d="M-8,-196 C-14,-188 -16,-182 -17,-174 M0,-198 C-4,-190 -6,-184 -6,-178 M8,-196 C12,-188 14,-182 16,-176" />
-        <path d="M-11,-168 q4,3 8,0 M3,-168 q4,3 8,0" />
-        <path d="M0,-166 l-2,10 h3.5" />
-        <path d="M-5,-150 q5,3 10,0" />
-      </g>
-      {/* 基座 */}
-      <rect x={-124} y={70} width={248} height={12} fill={INK} />
-      <line x1={-124} y1={88} x2={124} y2={88} stroke={INK} strokeWidth={0.8} strokeDasharray="4 4" />
-    </g>
-  )
-}
-
-/** 伸出的手（线稿）：前臂、掌、四指与拇指，指尖托住一个六边形节点。 */
-function Hand({ fill, turn }: { fill: number; turn: number }) {
-  const fingers: Array<[number, number, number]> = [
-    [-15, -22, -44],
-    [-5, -8, -54],
-    [5, 8, -54],
-    [15, 22, -44],
-  ]
-  const stroke = (x1: number, y1: number, x2: number, y2: number, w: number, key: string) => (
-    <g key={key} strokeLinecap="round">
-      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={INK} strokeWidth={w + 2} />
-      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth={w} />
-    </g>
-  )
-  return (
-    <g data-testid="fig-hand">
-      <rect x={-22} y={42} width={44} height={140} fill="#fff" stroke={INK} strokeWidth={1.2} />
-      <rect x={-26} y={96} width={52} height={10} fill={INK} />
-      <path d="M-22,60 C-22,10 -24,-4 -20,-12 L20,-12 C24,-4 22,10 22,60 Z" fill="#fff" stroke={INK} strokeWidth={1.2} />
-      {stroke(-22, 6, -40, -18, 11, 'thumb')}
-      {fingers.map(([x, tx, ty], i) => stroke(x, -8, tx, ty, 10, `f${i}`))}
-      <path d="M-12,18 q12,8 24,0 M-10,30 q10,6 20,0" fill="none" stroke={INK} strokeOpacity={0.5} strokeWidth={0.8} />
-      {/* 悬浮的节点 */}
-      <g transform="translate(0 -104)">
-        <g className="mo-fig-move" style={{ transform: `rotate(${turn}deg)` }}>
-          <polygon points={hexPoints(26)} fill="#fff" stroke={COBALT} strokeWidth={1.6} />
-          <polygon
-            className="mo-fig-move"
-            points={hexPoints(26)}
-            fill={COBALT}
-            style={{ fillOpacity: fill }}
-            stroke="none"
-          />
-          <polygon points={hexPoints(15)} fill="none" stroke={COBALT} strokeWidth={1} />
-        </g>
-        <g stroke={COBALT} strokeWidth={1} strokeDasharray="2 4">
-          <line x1={-22} y1={30} x2={-22} y2={58} />
-          <line x1={0} y1={34} x2={0} y2={56} />
-          <line x1={22} y1={30} x2={22} y2={58} />
+        <g className="mo-fig-move" data-kind="ink" style={{ opacity: ink }} fill={INK}>
+          {cells.filter((c) => c.kind === 'k').map((c) => (
+            <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={PLATE.cell - 1} height={PLATE.cell - 1} />
+          ))}
         </g>
       </g>
     </g>
   )
 }
 
-interface WelcomeFigureProps {
-  activeChapter: WelcomeChapterIndex
-}
-
-/** 天使像 + 羽翼 + 手：随章节切换姿态（CSS transition，减少动态时无过渡）。 */
-export const WelcomeFigure = memo(function WelcomeFigure({ activeChapter }: WelcomeFigureProps) {
+/** 底层：蓝白流纹山（上下镜像）、边角泼墨、黑蓝马赛克衬底。 */
+export const WelcomeBackdropArt = memo(function WelcomeBackdropArt({ activeChapter }: { activeChapter: WelcomeChapterIndex }) {
   const pose = CHAPTER_POSES[activeChapter]
-  const { x, y } = FIGURE_ORIGIN
+  return (
+    <g data-testid="welcome-backdrop-art" data-chapter={activeChapter}>
+      <defs>
+        <linearGradient id="mo-art-fade" gradientUnits="userSpaceOnUse" x1="560" y1="0" x2="900" y2="0">
+          <stop offset="0" stopColor="#fff" stopOpacity="0" />
+          <stop offset="1" stopColor="#fff" stopOpacity="1" />
+        </linearGradient>
+        <mask id="mo-art-fade-mask" maskUnits="userSpaceOnUse" x="0" y="-400" width="1600" height="1400">
+          <rect x="0" y="-400" width="1600" height="1400" fill="url(#mo-art-fade)" />
+        </mask>
+        <radialGradient id="mo-ink-edge" gradientUnits="userSpaceOnUse" cx="1200" cy="450" r="820" gradientTransform="translate(0 0)">
+          <stop offset="0.55" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0.9" stopColor="#fff" stopOpacity="1" />
+        </radialGradient>
+        <mask id="mo-ink-mask" maskUnits="userSpaceOnUse" x="700" y="0" width="900" height="900">
+          <rect x="700" y="0" width="900" height="900" fill="url(#mo-ink-edge)" />
+        </mask>
+      </defs>
+      <g mask="url(#mo-art-fade-mask)">
+        {/* 上下镜像的副本：随章节逐渐显现 */}
+        <Pivot cx={1150} cy={0} transform={`scaleY(-1) scale(${pose.ridgeScale})`} opacity={pose.ridgeMirror * 0.8}>
+          <image href={marbleUrl} x={510} y={-300} width={1280} height={720} preserveAspectRatio="xMidYMax meet" />
+        </Pivot>
+        <Pivot cx={1150} cy={900} transform={`translate(0px, ${pose.ridgeShift}px) scale(${pose.ridgeScale})`}>
+          <image href={marbleUrl} x={510} y={190} width={1280} height={720} preserveAspectRatio="xMidYMax meet" />
+        </Pivot>
+      </g>
+      <g mask="url(#mo-ink-mask)" opacity={0.85}>
+        <image href={inkUrl} x={640} y={-10} width={1000} height={920} preserveAspectRatio="xMidYMid slice" />
+      </g>
+      <PlateMosaic {...pose.plate} />
+    </g>
+  )
+})
+
+/** 前景：碎片羽翼天使（左右羽翼可单独张合）+ 手与枝杈。 */
+export const WelcomeFigure = memo(function WelcomeFigure({ activeChapter }: { activeChapter: WelcomeChapterIndex }) {
+  const pose = CHAPTER_POSES[activeChapter]
+  const { shoulder: s } = ANGEL
+  const wing = (side: -1 | 1) => (
+    <Pivot
+      cx={s.x}
+      cy={s.y}
+      transform={`rotate(${side * pose.wingDroop}deg) scale(${pose.wingScale})`}
+    >
+      <image
+        data-wing={side === -1 ? 'left' : 'right'}
+        href={angelUrl}
+        width={ANGEL.w}
+        height={ANGEL.h}
+        clipPath={side === -1 ? 'url(#mo-wing-l)' : 'url(#mo-wing-r)'}
+      />
+    </Pivot>
+  )
   return (
     <g data-testid="welcome-figure" data-chapter={activeChapter}>
-      <g transform={`translate(${x} ${y})`}>
-        <Wing side={-1} droop={pose.wingDroop} scale={pose.wingScale} />
-        <Wing side={1} droop={pose.wingDroop} scale={pose.wingScale} />
-        <AngelBust haloScale={pose.haloScale} haloOpacity={pose.haloOpacity} />
+      <defs>
+        <clipPath id="mo-wing-l"><rect x={0} y={0} width={s.x - 50} height={ANGEL.h} /></clipPath>
+        <clipPath id="mo-wing-r"><rect x={s.x + 50} y={0} width={ANGEL.w} height={ANGEL.h} /></clipPath>
+        <clipPath id="mo-wing-body"><rect x={s.x - 130} y={0} width={260} height={ANGEL.h} /></clipPath>
+      </defs>
+      <g
+        className="mo-fig-shadow mo-fig-move"
+        style={{ opacity: pose.angelOpacity }}
+        transform={`translate(${ANGEL.x} ${ANGEL.y}) scale(${ANGEL.scale})`}
+        data-testid="fig-angel"
+      >
+        {wing(-1)}
+        {wing(1)}
+        <image data-wing="body" href={angelUrl} width={ANGEL.w} height={ANGEL.h} clipPath="url(#mo-wing-body)" />
       </g>
       <g
-        className="mo-fig-move mo-fig-hand"
-        style={{ transform: `translate(${pose.hand.x}px, ${pose.hand.y}px) rotate(${pose.hand.tilt}deg)` }}
+        data-testid="fig-hand"
+        className="mo-fig-move mo-fig-shadow"
+        style={{
+          transform: `translate(${pose.hand.x}px, ${pose.hand.y}px) rotate(${pose.hand.tilt}deg)`,
+          opacity: pose.hand.opacity,
+        }}
       >
-        <Hand fill={pose.nodeFill} turn={pose.nodeTurn} />
+        <image href={handUrl} width={HAND.w * HAND.scale} height={HAND.h * HAND.scale} />
       </g>
     </g>
   )

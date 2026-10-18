@@ -3,13 +3,12 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ConcentricArcs,
   CoordinateAxes,
-  MosaicBlocks,
   TagLabel,
 } from '@/components/common/visual/blueprint'
 
 import { CHAPTER_POSES } from './chapterPose'
 import { buildBranches } from './lineArt'
-import { WelcomeFigure } from './WelcomeFigure'
+import { WelcomeBackdropArt, WelcomeFigure } from './WelcomeFigure'
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
 const COBALT = '#2F4FD0'
@@ -18,12 +17,12 @@ const INK = '#0f1722'
 /** 四个章节对应的"操作卡"：与流程图节点同形（黑色顶部小标签 + 六边形）。 */
 const CARDS = [
   { x: 930, y: 150, tab: '步骤 01', label: '定义问题' },
-  { x: 1290, y: 214, tab: '步骤 02', label: '追溯证据' },
+  { x: 1380, y: 300, tab: '步骤 02', label: '追溯证据' },
   { x: 1190, y: 716, tab: '步骤 03', label: '受控执行' },
   { x: 860, y: 690, tab: '步骤 04', label: '版本结论' },
 ] as const
 
-const ORIGIN = { x: 1100, y: 470 }
+const ORIGIN = { x: 1150, y: 470 }
 
 interface WelcomeBlueprintProps {
   activeChapter?: WelcomeChapterIndex
@@ -107,6 +106,26 @@ function MiniFlowPreview({ x, y, done, label }: { x: number; y: number; done: nu
   )
 }
 
+const STRIP = ['证据', '执行', '版本'] as const
+
+/** 右下角三个小图标条：六边形图标 + 黑色斜切标签。 */
+function BottomStrip() {
+  return (
+    <g data-testid="bp-strip" transform="translate(1262 806)">
+      {STRIP.map((label, i) => (
+        <g key={label} transform={`translate(${i * 104} 0)`}>
+          <polygon points="30,0 44,0 51,13 44,26 30,26 23,13" transform="translate(-4 0)" fill="#fff" stroke={COBALT} strokeWidth={1.5} />
+          <circle cx={36} cy={13} r={4} fill={i === 1 ? COBALT : INK} />
+          <polygon points="0,34 92,34 100,56 -6,56" fill={INK} />
+          <text x={44} y={50} fontSize={12} fill="#fff" textAnchor="middle">
+            {label}
+          </text>
+        </g>
+      ))}
+    </g>
+  )
+}
+
 /** 一圈圈带刻度的标尺边（纯装饰）。 */
 function Ruler({ x1, y1, x2, y2, vertical = false }: { x1: number; y1: number; x2: number; y2: number; vertical?: boolean }) {
   const len = vertical ? y2 - y1 : x2 - x1
@@ -183,26 +202,21 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
         preserveAspectRatio={narrow ? 'xMidYMax meet' : 'xMaxYMid slice'}
         focusable="false"
       >
-        {/* 层 0：大几何色块（半透明扇形、斜切带、角落实心圆弧） */}
+        {/* 层 -1：蓝白流纹山 / 泼墨 / 黑蓝马赛克衬底（原创位图素材，webp） */}
+        <WelcomeBackdropArt activeChapter={activeChapter} />
+
+        {/* 层 0：半透明扇形与斜切带 */}
         <g className="mo-bp-layer" style={{ '--mo-bp-delay': '0ms' } as React.CSSProperties}>
           <Pivot cx={ORIGIN.x} cy={ORIGIN.y} rotate={pose.sectorRotate} scale={pose.sectorScale}>
           <path
             data-testid="bp-sector"
             d={`M ${ORIGIN.x} ${ORIGIN.y} L ${ORIGIN.x - 330} ${ORIGIN.y - 400} A 520 520 0 0 1 ${ORIGIN.x + 330} ${ORIGIN.y - 400} Z`}
             fill={COBALT}
-            fillOpacity={0.09}
+            fillOpacity={0.07}
           />
           </Pivot>
-          <polygon data-testid="bp-band" points="1040,0 1240,0 1600,420 1600,560" fill={COBALT} fillOpacity={0.12} />
+          <polygon data-testid="bp-band" points="1040,0 1240,0 1600,420 1600,560" fill={COBALT} fillOpacity={0.1} />
           <polygon points="1262,0 1276,0 1600,380 1600,398" fill={INK} fillOpacity={0.85} />
-          <path data-testid="bp-corner-disc" d="M 1600 900 L 1400 900 A 200 200 0 0 1 1600 700 Z" fill={COBALT} fillOpacity={0.92} />
-          <g fill="none" stroke="#fff" strokeWidth={1} opacity={0.7}>
-            <path d="M 1600 900 L 1440 900 A 160 160 0 0 1 1600 740" />
-            <path d="M 1600 900 L 1480 900 A 120 120 0 0 1 1600 780" />
-            <path d="M 1600 900 L 1520 900 A 80 80 0 0 1 1600 820" />
-          </g>
-          <MosaicBlocks x={1332} y={36} seed={42} cols={9} rows={3} cell={14} density={0.55} cobaltRatio={0.5} redChance={0} />
-          <MosaicBlocks x={1500} y={586} seed={7} cols={6} rows={3} cell={14} density={0.5} cobaltRatio={0.6} redChance={0} />
         </g>
 
         {/* 层 1：标尺、坐标轴、同心圆、旋转虚线弧 */}
@@ -249,7 +263,8 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
           {CARDS.map((c, i) => (
             <OperationCard key={c.tab} {...c} active={activeChapter === i} />
           ))}
-          <MiniFlowPreview x={1318} y={440} done={pose.flowDone} label={pose.flowLabel} />
+          <MiniFlowPreview x={1330} y={84} done={pose.flowDone} label={pose.flowLabel} />
+          <BottomStrip />
           <TagLabel x={ORIGIN.x + 10} y={ORIGIN.y - 424} text="Z AXIS" variant="solid" />
           <TagLabel x={ORIGIN.x - 170} y={ORIGIN.y - 196} text="A1" />
           <TagLabel x={ORIGIN.x - 235} y={ORIGIN.y - 140} text="A2" />
@@ -257,7 +272,7 @@ export default function WelcomeBlueprint({ activeChapter = 0, reducedMotion = fa
           <TagLabel x={ORIGIN.x + 300} y={ORIGIN.y + 150} text="N-47" />
           <g fontSize={12} fontFamily="var(--mo-font-mono)" fill={INK}>
             <text x={1560} y={30} textAnchor="end">MO / BLUEPRINT 07</text>
-            <text x={1560} y={866} textAnchor="end" fill="#fff">X 047.12 · Y 118.30</text>
+            <text x={1260} y={884}>X 047.12 · Y 118.30</text>
             <text x={730} y={34}>R-01 → R-42</text>
             <text key={activeChapter} className="mo-fig-readout" x={ORIGIN.x - 330} y={ORIGIN.y + 112} data-testid="bp-readout">{pose.readout}</text>
           </g>
