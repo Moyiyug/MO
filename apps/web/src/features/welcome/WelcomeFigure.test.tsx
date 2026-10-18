@@ -9,12 +9,15 @@ describe('chapter poses', () => {
   it('open the wings, raise the hand and fill the flow as chapters advance', () => {
     const p = [0, 1, 2, 3].map((i) => CHAPTER_POSES[i as 0 | 1 | 2 | 3])
     for (let i = 1; i < 4; i += 1) {
-      expect(p[i].wingDroop).toBeLessThan(p[i - 1].wingDroop)
+      expect(p[i].shardOpen).toBeGreaterThan(p[i - 1].shardOpen)
       expect(p[i].hand.y).toBeLessThan(p[i - 1].hand.y)
       expect(p[i].ridgeMirror).toBeGreaterThan(p[i - 1].ridgeMirror)
       expect(p[i].flowDone).toBeGreaterThan(p[i - 1].flowDone)
       expect(p[i].ringScale).toBeGreaterThan(p[i - 1].ringScale)
     }
+    for (let i = 1; i < 4; i += 1) expect(p[i].nodeFill).toBeGreaterThan(p[i - 1].nodeFill)
+    expect(p[0].nodeFill).toBe(0)
+    expect(p[3].nodeFill).toBe(1)
     expect(p[0].hand.opacity).toBe(0)
     expect(p[1].hand.opacity).toBe(1)
     expect(p[0].flowDone).toBe(1)
@@ -26,13 +29,14 @@ describe('chapter poses', () => {
 })
 
 describe('WelcomeFigure', () => {
-  it('renders the raster angel as three clipped parts plus the hand, and no line-art SVG', () => {
+  it('renders the geometric centre art (hex array, blades, prism) and the hand, no angel', () => {
     const { container, getByTestId } = render(<svg><WelcomeFigure activeChapter={0} /></svg>)
-    expect(getByTestId('fig-angel')).not.toBeNull()
+    expect(getByTestId('hex-array').querySelectorAll('polygon')).toHaveLength(10)
+    expect(container.querySelectorAll('[data-blade]')).toHaveLength(8)
+    expect(getByTestId('prism')).not.toBeNull()
     expect(getByTestId('fig-hand')).not.toBeNull()
-    expect(container.querySelectorAll('image[data-wing]')).toHaveLength(3)
-    expect(container.querySelectorAll('[data-row]')).toHaveLength(0)
-    expect(container.querySelectorAll('ellipse')).toHaveLength(0)
+    expect(getByTestId('hand-node')).not.toBeNull()
+    expect(container.querySelectorAll('image[data-wing]')).toHaveLength(0)
   })
 
   it('changes pose with the chapter', () => {

@@ -14,7 +14,7 @@ describe('WelcomeBlueprint', () => {
     expect(plate).not.toBeNull()
     expect(plate!.querySelectorAll('rect').length).toBeLessThanOrEqual(150)
     expect(container.querySelector('[data-testid="bp-corner-disc"]')).toBeNull()
-    expect(container.querySelectorAll('image').length).toBeGreaterThanOrEqual(5)
+    expect(container.querySelectorAll('image').length).toBeGreaterThanOrEqual(4)
     expect(container.querySelector('[data-testid="bp-strip"]')?.textContent).toContain('证据')
     expect(container.querySelector('[data-testid="bp-sector"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="bp-band"]')).not.toBeNull()
