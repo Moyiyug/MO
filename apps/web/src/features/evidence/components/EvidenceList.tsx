@@ -1,3 +1,5 @@
+import { OpaqueId } from '@/components/common/OpaqueId'
+import { shortPlain } from '@/lib/plainExcerpt'
 import { useEffect, useRef } from 'react'
 import { ExternalLink } from 'lucide-react'
 
@@ -70,11 +72,11 @@ export function EvidenceList({
                 type="button"
                 aria-label={readerItem
                   ? `查看证据 ${readerItem.reader_ref}：${readerItem.source_title}`
-                  : `查看证据 ${source?.label ?? item.source_type}：${item.quote_or_summary}`}
+                  : `查看证据 ${source?.label ?? item.source_type}：${shortPlain(item.quote_or_summary, 80)}`}
                 className="mt-3 block w-full text-left"
                 onClick={() => onSelect(item.id)}
               >
-                <p className="text-sm leading-6">{item.quote_or_summary}</p>
+                <p className="text-sm leading-6">{shortPlain(item.quote_or_summary)}</p>
               </button>
               <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
                 {readerItem && <span className="font-medium text-[var(--mo-ink)]">{readerItem.source_title}</span>}
@@ -82,7 +84,7 @@ export function EvidenceList({
                   <a href={item.source_uri} target="_blank" rel="noreferrer" className="inline-flex min-w-0 max-w-full items-center gap-1 text-blue-800 hover:underline">
                     <span className="truncate">{item.source_uri}</span><ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
                   </a>
-                ) : <code className="max-w-full truncate">{item.source_uri}</code>}
+                ) : <code className="max-w-full truncate"><OpaqueId value={item.source_uri} label="内部来源" /></code>}
                 {item.locator && <span className="break-all">{item.locator}</span>}
               </div>
             </article>

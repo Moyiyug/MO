@@ -39,10 +39,17 @@ export function PaperCard({ card, result }: { card: PaperCardModel; result: Pape
   </article>
 }
 
+/** 'Abstract' / '[Abstract]' → 摘要；空值不显示。 */
+function sectionLabel(raw: string | null | undefined): string {
+  const name = (raw ?? '').replace(/^[\s[\]（()）]+|[\s[\]（()）]+$/g, '')
+  if (!name) return ''
+  return name.toLowerCase() === 'abstract' ? '摘要' : name
+}
+
 function FieldLine({ label, field }: { label: string; field: CardField | null }) {
   const [open, setOpen] = useState(false)
   if (!field?.verified) return null
-  const section = field.section === 'Abstract' ? '摘要' : field.section
+  const section = sectionLabel(field.section)
   const text = stripPlaceholders(field.text)
   if (!text) {
     // nothing distilled: show the verified source sentence itself, no placeholder
