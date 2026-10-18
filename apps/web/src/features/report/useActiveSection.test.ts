@@ -14,7 +14,7 @@ async function scrollTo(tops: Record<string, number>) {
   place(tops)
   await act(async () => {
     document.dispatchEvent(new Event('scroll'))
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    await new Promise((resolve) => setTimeout(resolve, 100))
   })
 }
 
