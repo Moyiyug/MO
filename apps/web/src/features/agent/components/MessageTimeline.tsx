@@ -12,6 +12,7 @@ import {
   toolCardFromPresentation,
   type ToolCardModel,
 } from '../presentationModels'
+import { buildAgentCitationMap, markInferences } from '../agentCitations'
 import { safeAgentMarkdown } from '../toolPresentation'
 
 import { AssistantStream } from './AssistantStream'
@@ -28,6 +29,7 @@ export interface MessageTimelineProps {
   handoff?: AgentMessageHandoff
   onRetryHandoff?: () => void
   handoffRetrying?: boolean
+  onEvidenceClick?: (evidenceId: string) => void
 }
 
 function HandoffMessage({
@@ -121,7 +123,13 @@ function buildTimeline(
   return items
 }
 
-function ResourceLinks({ message }: { message: ConversationMessage }) {
+function ResourceLinks({
+  message,
+  onEvidenceClick,
+}: {
+  message: ConversationMessage
+  onEvidenceClick?: (evidenceId: string) => void
+}) {
   if (!message.task_id && message.evidence_ids.length === 0) return null
   return (
     <div className="mt-3 flex min-w-0 flex-wrap gap-2 text-xs">
@@ -133,18 +141,17 @@ function ResourceLinks({ message }: { message: ConversationMessage }) {
           打开研究任务
         </Link>
       ) : null}
-      {message.task_id
-        ? message.evidence_ids.map((evidenceId) => (
-            <Link
-              key={evidenceId}
-              to={`${routePaths.tasks.section(message.task_id!, 'evidence')}#evidence-${encodeURIComponent(evidenceId)}`}
-              aria-label={`查看证据 ${evidenceId}`}
-              className="rounded border border-slate-200 bg-white px-2 py-1 text-slate-700"
-            >
-              查看证据
-            </Link>
-          ))
-        : null}
+      {message.evidence_ids.map((evidenceId, index) => (
+        <button
+          key={evidenceId}
+          type="button"
+          aria-label={`查看证据 E${String(index + 1).padStart(2, '0')}`}
+          className="rounded border border-slate-200 bg-white px-2 py-1 text-slate-700"
+          onClick={() => onEvidenceClick?.(evidenceId)}
+        >
+          [{index + 1}] 证据
+        </button>
+      ))}
     </div>
   )
 }
@@ -152,9 +159,11 @@ function ResourceLinks({ message }: { message: ConversationMessage }) {
 function MessageCard({
   message,
   toolCardsById,
+  onEvidenceClick,
 }: {
   message: ConversationMessage
   toolCardsById: Record<string, ToolCardModel>
+  onEvidenceClick?: (evidenceId: string) => void
 }) {
   if (message.role === 'tool') {
     const model = message.tool_call_id
@@ -186,6 +195,10 @@ function MessageCard({
     )
   }
 
+  const citations = buildAgentCitationMap(message.content, message.evidence_ids)
+  const markdown = markInferences(
+    safeAgentMarkdown(citations.markdown, '回答包含无法安全展示的技术信息。'),
+  )
   return (
     <div className="mo-agent-message-assistant">
       <div className="mo-agent-message-assistant-meta">
@@ -193,13 +206,15 @@ function MessageCard({
         MO Agent
       </div>
       <SafeMarkdown
-        markdown={safeAgentMarkdown(
-          message.content,
-          '回答包含无法安全展示的技术信息。',
-        )}
+        markdown={markdown}
         className="text-sm"
+        citationTitles={citations.titles}
+        onCitationClick={(href) => {
+          const evidenceId = citations.evidenceByHref[href]
+          if (evidenceId) onEvidenceClick?.(evidenceId)
+        }}
       />
-      <ResourceLinks message={message} />
+      <ResourceLinks message={message} onEvidenceClick={onEvidenceClick} />
     </div>
   )
 }
@@ -211,6 +226,7 @@ export function MessageTimeline({
   handoff,
   onRetryHandoff,
   handoffRetrying = false,
+  onEvidenceClick,
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
 
@@ -239,7 +255,7 @@ export function MessageTimeline({
           className="min-w-0"
         >
           {item.kind === 'message' ? (
-            <MessageCard message={item.message} toolCardsById={toolCardsById} />
+            <MessageCard message={item.message} toolCardsById={toolCardsById} onEvidenceClick={onEvidenceClick} />
           ) : (
             <AssistantStream content={item.content} />
           )}

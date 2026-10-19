@@ -58,7 +58,7 @@ class AgentTurnRuntime:
 
     async def run(self, turn_id: str) -> TurnOutcome:
         turn = self.repository.mark_turn_running(turn_id)
-        messages = self._messages(turn.conversation_id)
+        messages = self._model_messages(turn)
         try:
             if turn.skill_id is None or turn.skill_version is None:
                 self.repository.begin_model_operation(
@@ -94,7 +94,7 @@ class AgentTurnRuntime:
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
                     reply = await self.model.complete(
-                        self._messages(turn.conversation_id),
+                        self._model_messages(turn),
                         allowed_definitions,
                         need_reasoning=skill.id in {
                             "research-design",
@@ -361,6 +361,17 @@ class AgentTurnRuntime:
             proposed_call_count=turn.proposed_call_count,
             error_code=code,
         )
+
+    def _model_messages(self, turn: Any) -> list[dict[str, Any]]:
+        messages = self._messages(turn.conversation_id)
+        bound = (turn.continuation or {}).get("bound_task_id")
+        if not bound:
+            return messages
+        note = (
+            f"This turn is bound to research task_id={bound}. "
+            "Prefer this task_id for all tool calls unless the user explicitly names another."
+        )
+        return [{"role": "system", "content": note}, *messages]
 
     def _messages(self, conversation_id: str) -> list[dict[str, Any]]:
         messages, _cursor = self.repository.page_messages(

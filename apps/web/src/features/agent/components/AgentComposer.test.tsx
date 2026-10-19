@@ -95,6 +95,8 @@ describe('AgentComposer', () => {
       payload: {
         content: 'Compare retrieval methods',
         idempotency_key: 'message:uuid-1',
+        preferred_skill_id: null,
+        bound_task_id: null,
       },
     })
     expect(textbox).toHaveValue('  Compare retrieval methods  ')
@@ -220,6 +222,8 @@ describe('AgentComposer', () => {
       payload: {
         content: 'Create once',
         idempotency_key: 'message:uuid-1',
+        preferred_skill_id: null,
+        bound_task_id: null,
       },
     })
   })
@@ -252,6 +256,8 @@ describe('AgentComposer', () => {
     expect(submitMutateAsync.mock.calls[1][0].payload).toEqual({
       content: 'Draft B',
       idempotency_key: 'message:uuid-2',
+      preferred_skill_id: null,
+      bound_task_id: null,
     })
   })
 
@@ -293,6 +299,8 @@ describe('AgentComposer', () => {
       payload: {
         content: 'Same text',
         idempotency_key: 'message:uuid-2',
+        preferred_skill_id: null,
+        bound_task_id: null,
       },
     })
   })
@@ -317,6 +325,8 @@ describe('AgentComposer', () => {
       payload: {
         content: 'New question',
         idempotency_key: 'message:uuid-1',
+        preferred_skill_id: null,
+        bound_task_id: null,
       },
     })
     expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
@@ -325,6 +335,8 @@ describe('AgentComposer', () => {
       content: 'New question',
       idempotencyKey: 'message:uuid-1',
       status: 'submitting',
+      preferredSkillId: null,
+      boundTaskId: null,
     })
   })
 

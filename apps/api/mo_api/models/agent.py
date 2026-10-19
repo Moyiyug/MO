@@ -104,6 +104,12 @@ class ConversationCreateRequest(BaseModel):
 class MessageCreateRequest(BaseModel):
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
     idempotency_key: IdempotencyKey
+    preferred_skill_id: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ] = None
+    bound_task_id: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ] = None
 
 
 class ApprovalDecisionRequest(BaseModel):

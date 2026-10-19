@@ -43,6 +43,8 @@ export function AgentComposer({
   const beginHandoff = useAgentUiStore((state) => state.beginHandoff)
   const acceptHandoff = useAgentUiStore((state) => state.acceptHandoff)
   const failHandoff = useAgentUiStore((state) => state.failHandoff)
+  const selectedSkillId = useAgentUiStore((state) => state.selectedSkillId)
+  const boundTaskId = useAgentUiStore((state) => state.boundTaskId)
   const submittingRef = useRef(false)
   const pendingSubmissionRef = useRef<PendingSubmission | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -89,6 +91,8 @@ export function AgentComposer({
           content,
           idempotencyKey: targetedSubmission.idempotencyKey,
           status: 'submitting',
+          preferredSkillId: selectedSkillId,
+          boundTaskId,
         })
         navigate(routePaths.agent.conversation(targetConversationId), {
           replace: true,
@@ -100,6 +104,8 @@ export function AgentComposer({
         payload: {
           content,
           idempotency_key: targetedSubmission.idempotencyKey,
+          preferred_skill_id: selectedSkillId,
+          bound_task_id: boundTaskId,
         },
       })
 

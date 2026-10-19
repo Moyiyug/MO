@@ -144,6 +144,8 @@ export interface ConversationCreateRequest {
 export interface MessageCreateRequest {
   content: string
   idempotency_key: string
+  preferred_skill_id?: string | null
+  bound_task_id?: string | null
 }
 
 export interface ApprovalDecisionRequest {

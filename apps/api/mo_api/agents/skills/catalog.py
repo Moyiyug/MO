@@ -48,7 +48,10 @@ def build_skill_catalog() -> SkillCatalog:
         SkillDefinition(
             id="task-workflow",
             version="1",
-            purpose="Create, explain, and advance fixed MO research tasks.",
+            purpose=(
+                "Create, explain, and advance fixed MO research tasks from a natural-language "
+                "goal. Extract repo URLs, problem boundary, and comparison targets before create."
+            ),
             allowed_tools=frozenset(
                 {
                     "task_manage.create_task@1",
@@ -61,6 +64,7 @@ def build_skill_catalog() -> SkillCatalog:
                     "execution_manage.start_execution@1",
                     "execution_manage.get_execution_status@1",
                     "execution_manage.resolve_step_approval@1",
+                    "research_read.search_repositories@1",
                 }
             ),
             stop_conditions=(
@@ -70,32 +74,59 @@ def build_skill_catalog() -> SkillCatalog:
             ),
             response_rules=(
                 "Never describe a proposed tool call as completed.",
+                "Before create_task, restate goal, repo_urls, problem boundary, and comparison targets for user confirmation.",
+                "create_task requires user approval; wait for the approval card.",
                 "Link created or changed tasks in the final response.",
             ),
         ),
         SkillDefinition(
             id="evidence-qa",
             version="1",
-            purpose="Answer from persisted evidence and expose evidence gaps.",
-            allowed_tools=_RESEARCH_READ,
+            purpose=(
+                "Answer questions about a bound research report using only the evidence ledger. "
+                "Cite ledger evidence; mark unsupported answers as 推断."
+            ),
+            allowed_tools=_RESEARCH_READ
+            | frozenset(
+                {
+                    "report_manage.get_report@1",
+                    "report_manage.get_quality@1",
+                }
+            ),
             stop_conditions=("required evidence is missing",),
             response_rules=(
                 "Non-pending research claims require evidence IDs.",
+                "In content, cite evidence as [E01]/[E02] matching list_evidence order when possible; otherwise list evidence_ids in claims.",
+                "If a statement lacks resolvable task-local evidence, label it 「推断」 and use claim label pending.",
                 "Describe missing evidence as a gap, not as a fact.",
+                "Prefer the bound task_id when one is provided for the turn.",
             ),
         ),
         SkillDefinition(
             id="literature-scout",
             version="1",
-            purpose="Inspect existing sources and plan bounded literature discovery.",
-            allowed_tools=_RESEARCH_READ,
+            purpose=(
+                "Fill an evidence gap for a bound task: inspect existing sources, run a bounded "
+                "paper scout round into the ledger, then propose updating the related report section."
+            ),
+            allowed_tools=_RESEARCH_READ
+            | frozenset(
+                {
+                    "research_read.scout_papers@1",
+                    "report_manage.get_report@1",
+                    "report_manage.get_quality@1",
+                    "report_manage.request_regeneration@1",
+                }
+            ),
             stop_conditions=(
                 "network or paid retrieval requires approval",
                 "the research scope is ambiguous",
             ),
             response_rules=(
                 "Do not claim an unexecuted search produced sources.",
+                "scout_papers and request_regeneration require user approval.",
                 "Return a concrete next action when retrieval is unavailable.",
+                "After new evidence lands, name which section should be regenerated and why.",
             ),
         ),
         SkillDefinition(
@@ -113,18 +144,26 @@ def build_skill_catalog() -> SkillCatalog:
         SkillDefinition(
             id="report-critic",
             version="1",
-            purpose="Critique report coverage, evidence, contradictions, and actionability.",
+            purpose=(
+                "Critique report coverage, evidence gaps, comparison-table missing scores, and "
+                "citation mismatches; propose a single-sentence rewrite via section regeneration."
+            ),
             allowed_tools=_RESEARCH_READ
             | frozenset(
                 {
                     "report_manage.get_report@1",
                     "report_manage.get_quality@1",
+                    "report_manage.request_regeneration@1",
                 }
             ),
             stop_conditions=("the requested report version does not exist",),
             response_rules=(
                 "Never bypass a Report V3 confirmation gate.",
                 "Expose blocking quality issues before aggregate scores.",
+                "For each flaw, quote the exact sentence, name section_key, and give a rewrite suggestion.",
+                "When the user confirms one sentence fix, call request_regeneration with target_kind=section, "
+                "target_key=that section, feedback that names only that sentence, feedback_category=accuracy or evidence_boundary.",
+                "request_regeneration requires user approval; do not claim the rewrite finished until the tool succeeds.",
             ),
         ),
     ]

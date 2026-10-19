@@ -70,6 +70,7 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "research_read.get_artifacts@1",
         "research_read.get_artifact_version@1",
         "research_read.compare_artifact_versions@1",
+        "research_read.scout_papers@1",
         "report_manage.get_report@1",
         "report_manage.get_quality@1",
         "report_manage.request_regeneration@1",

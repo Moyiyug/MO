@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useEvidence } from '@/api/evidence'
 import { useTask } from '@/api/tasks'
 import { routePaths } from '@/app/routePaths'
+import { EvidenceCard } from '@/components/common/EvidenceCard'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
 import { Button } from '@/components/ui/button'
 import { useAgentUiStore } from '@/stores/agentUiStore'
@@ -68,11 +69,28 @@ export function AgentContextDrawer({ evidenceTaskIds = {} }: AgentContextDrawerP
           </div>
         ) : selectedEvidence ? (
           <div className="min-w-0 space-y-4">
-            <div>
-              <p className="text-xs font-semibold tracking-[0.16em] text-[var(--mo-blue)] uppercase">Evidence</p>
-              <p className="mt-3 break-words leading-6">{safeBusinessText(selectedEvidence.quote_or_summary, '证据摘要无法安全显示。')}</p>
-              <p className="mt-2 text-xs text-[var(--mo-ink-muted)]">证据强度：{EVIDENCE_STRENGTH_COPY[selectedEvidence.strength]?.label ?? '待确认'}</p>
-            </div>
+            <p className="text-xs font-semibold tracking-[0.16em] text-[var(--mo-blue)] uppercase">Evidence</p>
+            <EvidenceCard
+              active
+              item={{
+                reader_ref: 'E',
+                evidence_id: selectedEvidence.id,
+                source_title: safeBusinessText(selectedEvidence.source_uri, '证据来源'),
+                source_type: selectedEvidence.source_type,
+                source_uri: selectedEvidence.source_uri,
+                locator: selectedEvidence.locator ?? null,
+                strength: selectedEvidence.strength,
+                relationship: 'support',
+                excerpt: safeBusinessText(selectedEvidence.quote_or_summary, '证据摘要无法安全显示。'),
+                captured_at: selectedEvidence.created_at,
+                affected_section_keys: [],
+                affected_claim_ids: [],
+                artifact_references: [],
+                artifact_provenance: [],
+                also_used_in_report_versions: [],
+              }}
+            />
+            <p className="text-xs text-[var(--mo-ink-muted)]">证据强度：{EVIDENCE_STRENGTH_COPY[selectedEvidence.strength]?.label ?? '待确认'}</p>
             <Link className="inline-flex items-center gap-1 text-sm font-medium text-[var(--mo-blue)]" to={`${routePaths.tasks.section(taskId, 'evidence')}#evidence-${encodeURIComponent(selectedEvidence.id)}`}>
               在任务中查看证据 <ExternalLink aria-hidden="true" className="size-3.5" />
             </Link>

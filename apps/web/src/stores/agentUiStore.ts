@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 
+import type { NeartermSkillId } from '@/features/agent/neartermScenarios'
+
 export type AgentContextTarget = {
   kind: 'task' | 'artifact' | 'evidence' | 'tool'
   id: string
@@ -10,6 +12,8 @@ export type AgentMessageHandoff = {
   content: string
   idempotencyKey: string
   status: 'submitting' | 'accepted' | 'failed'
+  preferredSkillId?: NeartermSkillId | null
+  boundTaskId?: string | null
 }
 
 interface AgentUiState {
@@ -17,6 +21,8 @@ interface AgentUiState {
   handoffs: Record<string, AgentMessageHandoff>
   sidebarOpen: boolean
   contextDrawer: AgentContextTarget | null
+  selectedSkillId: NeartermSkillId | null
+  boundTaskId: string | null
   setDraft: (key: string, value: string) => void
   clearDraft: (key: string) => void
   beginHandoff: (handoff: AgentMessageHandoff) => void
@@ -26,6 +32,8 @@ interface AgentUiState {
   setSidebarOpen: (open: boolean) => void
   openContext: (value: AgentContextTarget) => void
   closeContext: () => void
+  setSelectedSkillId: (skillId: NeartermSkillId | null) => void
+  setBoundTaskId: (taskId: string | null) => void
 }
 
 export const useAgentUiStore = create<AgentUiState>((set) => ({
@@ -33,6 +41,8 @@ export const useAgentUiStore = create<AgentUiState>((set) => ({
   handoffs: {},
   sidebarOpen: false,
   contextDrawer: null,
+  selectedSkillId: null,
+  boundTaskId: null,
   setDraft: (key, value) =>
     set((state) => ({ drafts: { ...state.drafts, [key]: value } })),
   clearDraft: (key) =>
@@ -77,4 +87,6 @@ export const useAgentUiStore = create<AgentUiState>((set) => ({
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   openContext: (contextDrawer) => set({ contextDrawer }),
   closeContext: () => set({ contextDrawer: null }),
+  setSelectedSkillId: (selectedSkillId) => set({ selectedSkillId }),
+  setBoundTaskId: (boundTaskId) => set({ boundTaskId }),
 }))

@@ -74,6 +74,10 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "The task evidence index was read.",
         "Review the linked evidence before drawing conclusions.",
     ),
+    "research_read.scout_papers": (
+        "A bounded paper scout round was recorded into the evidence ledger.",
+        "Review new evidence IDs, then regenerate the related report section if needed.",
+    ),
     "research_read.search_repositories": (
         "GitHub repositories matching the query were listed.",
         "Use only these repository URLs; say a repository is unknown when it is not listed.",
@@ -331,6 +335,47 @@ class AgentDomainServiceFacade:
                     },
                     task_id=task_id,
                 )
+            if action == "research_read.scout_papers":
+                from ..adapters.model_gateway.gateway import get_model_gateway
+                from ..services.evidence_service import EvidenceService
+                from ..services.papers.run import run_paper_scout
+
+                task = self.task_service.get_task(task_id)
+                plan = None
+                try:
+                    plan = self.plan_service.get_latest_plan(task_id)
+                except Exception:
+                    plan = None
+                plan_version = getattr(plan, "version", None)
+                before_ids = {
+                    item.id for item in EvidenceRepository(self.session).list_by_task(task_id)
+                }
+                result = await run_paper_scout(
+                    task_id=task_id,
+                    plan_version=plan_version,
+                    repo_urls=list(task.repo_urls or []),
+                    goal=arguments.get("gap_query") or task.goal,
+                    gateway=get_model_gateway(),
+                    evidence_service=EvidenceService(self.session),
+                )
+                after_items = EvidenceRepository(self.session).list_by_task(task_id)
+                new_ids = [item.id for item in after_items if item.id not in before_ids]
+                payload = {
+                    "status": getattr(result, "status", None),
+                    "skip_reason": getattr(result, "skip_reason", None),
+                    "card_count": len(getattr(result, "cards", []) or []),
+                    "new_evidence_ids": new_ids,
+                    "focus_section": arguments.get("focus_section"),
+                    "gap_query": arguments.get("gap_query"),
+                }
+                if hasattr(result, "model_dump"):
+                    payload["result"] = result.model_dump(mode="json")
+                return _success(
+                    action,
+                    payload,
+                    task_id=task_id,
+                    evidence_ids=new_ids or [item.id for item in after_items],
+                )
             if action == "report_manage.get_report":
                 report = ReportService(self.session).get_cached_report(task_id)
                 if report is None:
@@ -358,6 +403,8 @@ class AgentDomainServiceFacade:
                     "feedback": arguments["feedback"],
                     "idempotency_key": arguments["idempotency_key"],
                 }
+                if arguments.get("feedback_category") is not None:
+                    payload["feedback_category"] = arguments["feedback_category"]
                 if target_kind == "artifact":
                     result = await service.regenerate_artifact(
                         task_id,

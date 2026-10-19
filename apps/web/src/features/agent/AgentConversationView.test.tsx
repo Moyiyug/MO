@@ -128,9 +128,7 @@ describe('AgentConversationView', () => {
     expect(screen.getByRole('link', { name: '打开研究任务' })).toHaveAttribute(
       'href', '/tasks/task%2F1',
     )
-    expect(screen.getByRole('link', { name: '查看证据 evidence/1' })).toHaveAttribute(
-      'href', '/tasks/task%2F1/evidence#evidence-evidence%2F1',
-    )
+    expect(screen.getByRole('button', { name: '查看证据 E01' })).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('workflow graph')
   })
 

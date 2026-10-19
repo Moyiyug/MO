@@ -92,6 +92,19 @@ class RegenerateReportArgs(MutatingTaskArgs):
     target_key: str | None = None
     base_version: int | None = Field(default=None, ge=1)
     feedback: str = Field(min_length=1, max_length=4000)
+    feedback_category: Literal[
+        "depth",
+        "accuracy",
+        "structure",
+        "examples",
+        "repetition",
+        "evidence_boundary",
+    ] | None = None
+
+
+class ScoutPapersArgs(MutatingTaskArgs):
+    gap_query: str | None = Field(default=None, max_length=2000)
+    focus_section: str | None = Field(default=None, max_length=64)
 
 
 class ConfirmReportArgs(MutatingTaskArgs):
@@ -120,7 +133,7 @@ def _handler(
 def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
     registry = AgentToolRegistry()
     definitions: list[tuple[str, type[BaseModel], str, bool, str]] = [
-        ("task_manage.create_task", CreateTaskArgs, "low", True, "Create a fixed research task in PlanMode"),
+        ("task_manage.create_task", CreateTaskArgs, "high", True, "Create a fixed research task in PlanMode (requires approval)"),
         ("task_manage.get_task", TaskIdArgs, "low", False, "Read one task"),
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
         ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
@@ -135,6 +148,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("research_read.get_artifacts", TaskIdArgs, "low", False, "Read latest research artifacts"),
         ("research_read.get_artifact_version", ArtifactArgs, "low", False, "Read one artifact version"),
         ("research_read.compare_artifact_versions", CompareArtifactArgs, "low", False, "Compare artifact versions"),
+        ("research_read.scout_papers", ScoutPapersArgs, "high", True, "Run a bounded paper scout round into the task evidence ledger"),
         ("report_manage.get_report", TaskIdArgs, "low", False, "Read the current report"),
         ("report_manage.get_quality", TaskIdArgs, "low", False, "Read report quality gates"),
         ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Request versioned report regeneration"),

@@ -39,6 +39,7 @@ const TOOL_LABELS: Record<string, string> = {
   'execution_manage.start_execution': '推进调研执行',
   'execution_manage.get_execution_status': '读取执行进度',
   'research_read.list_evidence': '读取研究证据',
+  'research_read.scout_papers': '补充论文证据',
   'research_read.get_artifacts': '读取科研产物',
   'research_read.get_artifact_version': '读取科研产物版本',
   'research_read.compare_artifact_versions': '对比科研产物版本',

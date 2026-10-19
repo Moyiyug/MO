@@ -193,11 +193,26 @@ class ConversationService:
         conversation_id: str,
         payload: MessageCreateRequest,
     ) -> MessageAcceptedResponse:
+        if payload.preferred_skill_id:
+            from ..agents.skills.catalog import build_skill_catalog
+
+            try:
+                build_skill_catalog().get(payload.preferred_skill_id, "1")
+            except LookupError as exc:
+                raise AgentConversationError(
+                    status_code=400,
+                    code="UNKNOWN_SKILL",
+                    message="Preferred skill is not in the catalog",
+                    resolution="Select a near-term skill: evidence-qa, report-critic, literature-scout, or task-workflow",
+                    retryable=False,
+                ) from exc
         with Session(self.engine) as session:
             accepted = AgentRepository(session).accept_user_message(
                 conversation_id,
                 content=payload.content,
                 idempotency_key=payload.idempotency_key,
+                preferred_skill_id=payload.preferred_skill_id,
+                bound_task_id=payload.bound_task_id,
             )
         if not accepted.reused:
             self._schedule(accepted.turn.id)

@@ -36,6 +36,7 @@ def test_initial_skill_versions_and_allowlists() -> None:
             "execution_manage.start_execution@1",
             "execution_manage.get_execution_status@1",
             "execution_manage.resolve_step_approval@1",
+            "research_read.search_repositories@1",
         }
     )
     assert catalog.get("evidence-qa", "1").allowed_tools == frozenset(
@@ -45,8 +46,12 @@ def test_initial_skill_versions_and_allowlists() -> None:
             "research_read.get_artifacts@1",
             "research_read.get_artifact_version@1",
             "research_read.compare_artifact_versions@1",
+            "report_manage.get_report@1",
+            "report_manage.get_quality@1",
         }
     )
+    assert "research_read.scout_papers@1" in catalog.get("literature-scout", "1").allowed_tools
+    assert "report_manage.request_regeneration@1" in catalog.get("report-critic", "1").allowed_tools
     assert {skill.id for skill in catalog.all()} == {
         "task-workflow",
         "evidence-qa",

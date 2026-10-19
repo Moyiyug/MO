@@ -242,8 +242,16 @@ class AgentRepository:
         *,
         content: str,
         idempotency_key: str,
+        preferred_skill_id: str | None = None,
+        bound_task_id: str | None = None,
     ) -> AcceptedMessage:
-        fingerprint = canonical_fingerprint({"content": content})
+        fingerprint = canonical_fingerprint(
+            {
+                "content": content,
+                "preferred_skill_id": preferred_skill_id,
+                "bound_task_id": bound_task_id,
+            }
+        )
         existing = self.session.exec(
             select(ConversationMessageTable)
             .where(ConversationMessageTable.conversation_id == conversation_id)
@@ -284,11 +292,17 @@ class AgentRepository:
             input_fingerprint=fingerprint,
             created_at=now,
         )
+        continuation: dict = {}
+        if bound_task_id:
+            continuation["bound_task_id"] = bound_task_id
         turn_row = AgentTurnTable(
             id=turn_id,
             conversation_id=conversation_id,
             user_message_id=message_id,
             status=TurnStatus.ACCEPTED.value,
+            skill_id=preferred_skill_id,
+            skill_version="1" if preferred_skill_id else None,
+            continuation=continuation,
             created_at=now,
             updated_at=now,
         )

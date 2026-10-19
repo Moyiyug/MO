@@ -16,6 +16,7 @@ import type { ApprovalStatus, ConversationMessage } from '@/types/agent'
 import { approvalCardFromWaitingEvent, type ToolCardModel } from './presentationModels'
 import { useConversationStream } from './stream/useConversationStream'
 import { AgentComposer } from './components/AgentComposer'
+import { NeartermScenarioBar } from './components/NeartermScenarioBar'
 import { AgentContextDrawer } from './components/AgentContextDrawer'
 import { AgentErrorCard } from './components/AgentErrorCard'
 import { ApprovalCard } from './components/ApprovalCard'
@@ -289,6 +290,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
             handoff={handoffReconciled ? undefined : handoff}
             onRetryHandoff={() => void retryHandoff()}
             handoffRetrying={submitMessage.isPending}
+            onEvidenceClick={(evidenceId) => openContext({ kind: 'evidence', id: evidenceId })}
           />
         ) : null}
         {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
@@ -333,6 +335,9 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
         ) : null}
       </section>
 
+      <div className="border-t border-[var(--mo-line)] px-3 pt-3 sm:px-6">
+        <NeartermScenarioBar draftKey={conversationId} />
+      </div>
       <AgentComposer conversationId={conversationId} activeTurn={activeTurn} archived={archived} />
       <AgentContextDrawer evidenceTaskIds={evidenceTaskIds} />
     </div>
