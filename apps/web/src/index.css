@@ -1798,9 +1798,10 @@
     position: relative;
     z-index: 2;
     display: flex;
-    min-height: 62svh;
+    /* 铺满滚动视口，画布才能整段离开。文案贴在这一段开头，不在灰底里垂直居中。 */
+    min-height: var(--mo-welcome-viewport);
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     padding: 5rem clamp(1.5rem, 8vw, 8rem);
     border-top: 1px solid var(--mo-cobalt);
     color: var(--mo-ink);
@@ -1817,11 +1818,15 @@
   }
 
   @media (min-width: 768px) {
+    .mo-welcome-final {
+      padding-right: calc(clamp(1.5rem, 6vw, 5rem) + 9rem);
+    }
+
     .mo-welcome-final > .mo-welcome-final-mark {
       position: absolute;
       z-index: 0;
       right: clamp(1.5rem, 6vw, 5rem);
-      bottom: 18%;
+      top: 5rem;
       display: block;
       width: 7.5rem;
       height: 7rem;
@@ -1927,7 +1932,7 @@
     }
 
     .mo-welcome-final {
-      min-height: 58svh;
+      min-height: var(--mo-welcome-viewport);
       padding: 4rem 1.25rem;
     }
 
