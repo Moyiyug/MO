@@ -16,12 +16,15 @@ _SENSITIVE_KEYS = {
     "authorization",
     "base_url",
     "credential",
-    "key",
     "password",
-    "path",
     "secret",
     "token",
+    "access_token",
+    "refresh_token",
+    "private_key",
 }
+# Bare "key" / "path" are too broad (section.key, file path metadata). Keep
+# value-level scrubbers below for credentials embedded in strings.
 _WINDOWS_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'\"]+")
 _UNC_PATH = re.compile(r"\\\\[^\\\s]+\\[^\s'\"]+")
 _FILE_URI = re.compile(r"\bfile:/+[^\s'\"]+", re.IGNORECASE)

@@ -143,3 +143,60 @@ async def test_unstructured_gateway_final_is_replaced_by_safe_clarification() ->
     assert result.response_kind == "clarification"
     assert result.claims == []
     assert "unsupported method" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_structured_plain_critique_final_is_kept() -> None:
+    class _Gateway:
+        async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
+            return ModelAssistantTurn(
+                content=(
+                    "问题 1\n"
+                    "原句：现有资料没有给出可核对的精度指标。\n"
+                    "section_key: method_comparison\n"
+                    "改写建议：这些数字来自不同论文与硬件，不是同条件跑分。\n"
+                    "问题 2\n"
+                    "原句：另一处证据不足。\n"
+                    "section_key: gaps_and_contradictions\n"
+                    "改写建议：标明推断边界。"
+                )
+            )
+
+    result = await GatewayAgentModelClient(_Gateway()).complete(
+        [{"role": "user", "content": "请审阅报告"}],
+        [],
+        need_reasoning=True,
+        long_context=True,
+    )
+
+    assert result.response_kind == "research"
+    assert "method_comparison" in result.content
+    assert result.claims and result.claims[0].label is ClaimLabel.PENDING
+
+
+@pytest.mark.asyncio
+async def test_double_encoded_content_is_unwrapped() -> None:
+    class _Gateway:
+        async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
+            inner = {
+                "content": "参数草稿已整理，尚未创建任务。",
+                "response_kind": "research",
+                "claims": [
+                    {
+                        "task_id": "task-1",
+                        "label": "pending",
+                        "text": "draft",
+                        "evidence_ids": [],
+                    }
+                ],
+            }
+            return ModelAssistantTurn(content=json.dumps({"content": json.dumps(inner, ensure_ascii=False)}))
+
+    result = await GatewayAgentModelClient(_Gateway()).complete(
+        [{"role": "user", "content": "整理任务"}],
+        [],
+        need_reasoning=True,
+        long_context=True,
+    )
+    assert "参数草稿已整理" in result.content
+    assert not result.content.strip().startswith("{")

@@ -96,25 +96,31 @@ export function ToolCallCard({ model }: ToolCallCardProps) {
               <ExternalLink aria-hidden="true" className="size-3" />
             </Link>
           ) : null}
+          {model.evidenceIds.length > 0 ? (
+            <span className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600">
+              关联证据 {model.evidenceIds.length} 条
+            </span>
+          ) : null}
           {model.taskId
-            ? model.evidenceIds.map((evidenceId, index) => (
+            ? model.evidenceIds.slice(0, 6).map((evidenceId, index) => (
                 <Link
                   key={evidenceId}
                   to={evidenceHref(model.taskId!, evidenceId)}
                   aria-label={`查看证据 ${index + 1}`}
                   className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-blue-300 hover:text-blue-800"
                 >
-                  查看证据
+                  E{String(index + 1).padStart(2, '0')}
                 </Link>
               ))
-            : model.evidenceIds.map((evidenceId) => (
-                <span
-                  key={evidenceId}
-                  className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600"
-                >
-                  关联证据
-                </span>
-              ))}
+            : null}
+          {model.taskId && model.evidenceIds.length > 6 ? (
+            <Link
+              to={routePaths.tasks.section(model.taskId, 'evidence')}
+              className="rounded border border-dashed border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-600 hover:border-blue-300 hover:text-blue-800"
+            >
+              查看全部
+            </Link>
+          ) : null}
         </div>
       ) : null}
 

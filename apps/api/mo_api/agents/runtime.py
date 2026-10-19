@@ -310,12 +310,28 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
         if reply.response_kind == "research" and not reply.claims:
             return self._fail(turn_id, "CLAIMS_REQUIRED")
+        bound = (turn.continuation or {}).get("bound_task_id")
+        if bound:
+            for claim in reply.claims:
+                if not claim.task_id:
+                    claim.task_id = bound
         evidence: dict[str, EvidenceDescriptor] = {}
         for task_id in {claim.task_id for claim in reply.claims}:
-            evidence.update(self.evidence_loader(task_id))
+            if task_id:
+                evidence.update(self.evidence_loader(task_id))
         errors = validate_assistant_claims(reply.claims, evidence=evidence)
         if errors:
-            return self._fail(turn_id, errors[0].code)
+            # Prefer delivering the assistant draft over failing the whole turn.
+            # Downgrade invalid claims to pending so critiques / Q&A still surface.
+            from .policy import ClaimLabel
+
+            for claim in reply.claims:
+                claim.label = ClaimLabel.PENDING
+                claim.claims_reproduction_success = False
+                # Keep evidence_ids for UI citations when present.
+            errors = validate_assistant_claims(reply.claims, evidence=evidence)
+            if errors:
+                return self._fail(turn_id, errors[0].code)
         evidence_ids = sorted(
             {evidence_id for claim in reply.claims for evidence_id in claim.evidence_ids}
         )

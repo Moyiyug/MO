@@ -74,6 +74,7 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "report_manage.get_report@1",
         "report_manage.get_quality@1",
         "report_manage.request_regeneration@1",
+        "report_manage.rewrite_sentence@1",
         "report_manage.confirm_report@1",
     }
     assert all(

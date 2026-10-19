@@ -106,6 +106,11 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "The versioned report regeneration completed.",
         "Review the new version and its quality evaluation.",
     ),
+
+    "report_manage.rewrite_sentence": (
+        "A single-sentence rewrite was applied via section regeneration.",
+        "Re-read the report section and confirm the sentence changed as requested.",
+    ),
     "report_manage.confirm_report": (
         "The evidence-gated report confirmation was recorded.",
         "Review the final task state and exported report.",
@@ -169,6 +174,60 @@ def _failure(
             retryable=retryable,
         ),
     )
+
+
+
+def _resolve_section_key(raw: str | None) -> str | None:
+    """Map report section titles / aliases to canonical section keys."""
+    if not raw:
+        return None
+    from .report_v3_renderer import SECTION_ARTIFACT_OWNER, _TITLES
+
+    value = raw.strip()
+    if value in SECTION_ARTIFACT_OWNER:
+        return value
+    aliases: dict[str, str] = {}
+    for key in SECTION_ARTIFACT_OWNER:
+        aliases[key] = key
+        aliases[key.replace("_", "")] = key
+        aliases[key.replace("_", "-")] = key
+    for lang_titles in _TITLES.values():
+        for key, title in lang_titles.items():
+            aliases[title] = key
+            aliases[title.lower()] = key
+    zh_full = {
+        "结论：先给判断，再说边界": "conclusion",
+        "问题界定：我们到底要选什么": "problem_framing",
+        "研究现状：资料里有什么": "research_landscape",
+        "方法对比：数字和条件": "method_comparison",
+        "缺口与分歧：哪里还不确定": "gaps_and_contradictions",
+        "验证计划：怎样补齐证据": "experiment_plan",
+        "选型路径：什么情况选什么": "decision_path",
+        "局限与参考": "limitations_and_references",
+        "方法对比": "method_comparison",
+        "结论": "conclusion",
+        "问题界定": "problem_framing",
+        "研究现状": "research_landscape",
+        "缺口与分歧": "gaps_and_contradictions",
+        "验证计划": "experiment_plan",
+        "选型路径": "decision_path",
+    }
+    aliases.update(zh_full)
+    lowered = value.lower()
+    if value in aliases:
+        return aliases[value]
+    if lowered in aliases:
+        return aliases[lowered]
+    for title, key in zh_full.items():
+        if title in value or value in title:
+            return key
+    for key, title in _TITLES.get("zh", {}).items():
+        if title and title in value:
+            return key
+    for key, title in _TITLES.get("en", {}).items():
+        if title and title.lower() in lowered:
+            return key
+    return None
 
 
 class AgentDomainServiceFacade:
@@ -292,14 +351,55 @@ class AgentDomainServiceFacade:
                 ]}, task_id=None)
             if action == "research_read.list_evidence":
                 items = EvidenceRepository(self.session).list_by_task(task_id)
-                return _success(action, items, task_id=task_id, evidence_ids=[item.id for item in items])
+                # Compact index for the model: strongest first, hard cap to keep
+                # UI and context windows usable. Full ledger remains on the task page.
+                strength_rank = {"strong": 0, "moderate": 1, "weak": 2, "unknown": 3}
+                ranked = sorted(
+                    items,
+                    key=lambda item: (
+                        strength_rank.get(getattr(item, "strength", None) or "unknown", 9),
+                        getattr(item, "created_at", None) or "",
+                    ),
+                )
+                limit = 40
+                selected = ranked[:limit]
+                compact = []
+                for index, item in enumerate(selected, start=1):
+                    quote = (getattr(item, "quote_or_summary", None) or "")[:220]
+                    compact.append(
+                        {
+                            "ref": f"E{index:02d}",
+                            "id": item.id,
+                            "source_type": getattr(item, "source_type", None),
+                            "source_uri": getattr(item, "source_uri", None),
+                            "locator": getattr(item, "locator", None),
+                            "strength": getattr(item, "strength", None),
+                            "quote_or_summary": quote,
+                            "paper_title": getattr(item, "paper_title", None),
+                        }
+                    )
+                payload = {
+                    "total": len(items),
+                    "returned": len(compact),
+                    "truncated": len(items) > limit,
+                    "items": compact,
+                    "citation_hint": "Cite as [E01] matching the ref field of items above.",
+                }
+                return _success(
+                    action,
+                    payload,
+                    task_id=task_id,
+                    evidence_ids=[item["id"] for item in compact],
+                )
             if action == "research_read.get_artifacts":
                 artifacts = ResearchArtifactRepository(self.session).list_latest_set(task_id)
+                all_eids = sorted({eid for item in artifacts.values() for eid in item.evidence_ids})
                 return _success(
                     action,
                     {kind.value: item.model_dump(mode="json") for kind, item in artifacts.items()},
                     task_id=task_id,
-                    evidence_ids=sorted({eid for item in artifacts.values() for eid in item.evidence_ids}),
+                    # Keep presentation compact; full links live inside artifact payloads.
+                    evidence_ids=all_eids[:24],
                 )
             if action == "research_read.get_artifact_version":
                 kind = ArtifactType(arguments["artifact_type"])
@@ -350,6 +450,11 @@ class AgentDomainServiceFacade:
                 before_ids = {
                     item.id for item in EvidenceRepository(self.session).list_by_task(task_id)
                 }
+                from ..config import get_settings
+
+                # Agent-approved scout always runs even if global PAPER_SCOUT is off.
+                base_settings = get_settings()
+                scout_settings = base_settings.model_copy(update={"paper_scout": True})
                 result = await run_paper_scout(
                     task_id=task_id,
                     plan_version=plan_version,
@@ -357,6 +462,7 @@ class AgentDomainServiceFacade:
                     goal=arguments.get("gap_query") or task.goal,
                     gateway=get_model_gateway(),
                     evidence_service=EvidenceService(self.session),
+                    settings=scout_settings,
                 )
                 after_items = EvidenceRepository(self.session).list_by_task(task_id)
                 new_ids = [item.id for item in after_items if item.id not in before_ids]
@@ -370,11 +476,18 @@ class AgentDomainServiceFacade:
                 }
                 if hasattr(result, "model_dump"):
                     payload["result"] = result.model_dump(mode="json")
+                if getattr(result, "status", None) == "skipped":
+                    return _failure(
+                        "PAPER_SCOUT_SKIPPED",
+                        getattr(result, "skip_reason", None) or "Paper scout skipped",
+                        "Retry later or adjust gap_query / paper sources",
+                        task_id=task_id,
+                    )
                 return _success(
                     action,
                     payload,
                     task_id=task_id,
-                    evidence_ids=new_ids or [item.id for item in after_items],
+                    evidence_ids=new_ids,
                 )
             if action == "report_manage.get_report":
                 report = ReportService(self.session).get_cached_report(task_id)
@@ -383,7 +496,19 @@ class AgentDomainServiceFacade:
                         "REPORT_NOT_READY", "Report not found",
                         "Complete the fixed workflow before reading the report", task_id=task_id,
                     )
-                return _success(action, report, task_id=task_id)
+                latest = ReportSnapshotRepository(self.session).get_latest(task_id)
+                payload = report if isinstance(report, dict) else report.model_dump(mode="json")
+                payload = dict(payload)
+                payload["snapshot_version"] = latest.version if latest is not None else None
+                payload["section_keys"] = [
+                    section.get("key") if isinstance(section, dict) else getattr(section, "key", None)
+                    for section in (payload.get("sections") or [])
+                ]
+                payload["regen_hint"] = (
+                    "For rewrite_sentence / request_regeneration use section_keys values "
+                    "and snapshot_version (integer). Ignore report_version scheme labels like v3."
+                )
+                return _success(action, payload, task_id=task_id)
             if action == "report_manage.get_quality":
                 quality = ReportQualityEvaluationRepository(self.session).get_latest_for_task(task_id)
                 if quality is None:
@@ -398,8 +523,19 @@ class AgentDomainServiceFacade:
                 if target_kind == "full":
                     snapshot = await service.regenerate_full(task_id)
                     return _success(action, snapshot, task_id=task_id)
+                base_version = arguments.get("base_version")
+                if base_version is None:
+                    latest = ReportSnapshotRepository(self.session).get_latest(task_id)
+                    if latest is None:
+                        return _failure(
+                            "ARTIFACT_NOT_FOUND",
+                            "No report snapshot to regenerate",
+                            "Generate a report first",
+                            task_id=task_id,
+                        )
+                    base_version = latest.version
                 payload = {
-                    "base_version": arguments["base_version"],
+                    "base_version": base_version,
                     "feedback": arguments["feedback"],
                     "idempotency_key": arguments["idempotency_key"],
                 }
@@ -412,12 +548,75 @@ class AgentDomainServiceFacade:
                         RegenerateArtifactRequest.model_validate(payload),
                     )
                 else:
+                    section_key = _resolve_section_key(arguments.get("target_key"))
+                    if section_key is None:
+                        return _failure(
+                            "ARTIFACT_NOT_FOUND",
+                            "Unknown section key; use sections[].key from get_report "
+                            "(e.g. method_comparison), not the Chinese title",
+                            "Pass a canonical section key",
+                            task_id=task_id,
+                        )
                     result = await service.regenerate_section(
                         task_id,
-                        arguments["target_key"],
+                        section_key,
                         RegenerateSectionRequest.model_validate(payload),
                     )
                 return _success(action, result, task_id=task_id)
+            if action == "report_manage.rewrite_sentence":
+                service = ResearchReportRegenerationService(self.session)
+                section_key = _resolve_section_key(arguments.get("section_key"))
+                if section_key is None:
+                    return _failure(
+                        "ARTIFACT_NOT_FOUND",
+                        "Unknown section_key for sentence rewrite",
+                        "Pass a sections[].key from get_report",
+                        task_id=task_id,
+                    )
+                latest = ReportSnapshotRepository(self.session).get_latest(task_id)
+                if latest is None:
+                    return _failure(
+                        "ARTIFACT_NOT_FOUND",
+                        "No report snapshot to rewrite",
+                        "Generate a report first",
+                        task_id=task_id,
+                    )
+                # Always rewrite against the latest snapshot. Models often confuse
+                # report_version="v3" with snapshot version integers.
+                base_version = latest.version
+                original = (arguments.get("original_sentence") or "").strip()
+                rewritten = (arguments.get("rewritten_sentence") or "").strip()
+                feedback = (
+                    f"只改本章这一句，不要改动其他句子：\n原句：{original}\n"
+                    f"请改写为：{rewritten}"
+                )
+                payload = {
+                    "base_version": base_version,
+                    "feedback": feedback[:4000],
+                    "idempotency_key": arguments["idempotency_key"],
+                    "feedback_category": arguments.get("feedback_category")
+                    or "accuracy",
+                }
+                result = await service.regenerate_section(
+                    task_id,
+                    section_key,
+                    RegenerateSectionRequest.model_validate(payload),
+                )
+                regen_payload = (
+                    result.model_dump(mode="json")
+                    if hasattr(result, "model_dump")
+                    else result
+                )
+                return _success(
+                    action,
+                    {
+                        "section_key": section_key,
+                        "original_sentence": original,
+                        "rewritten_sentence": rewritten,
+                        "regeneration": regen_payload,
+                    },
+                    task_id=task_id,
+                )
             if action == "report_manage.confirm_report":
                 status = ReportService(self.session).confirm_report(
                     task_id, snapshot_version=arguments.get("snapshot_version")

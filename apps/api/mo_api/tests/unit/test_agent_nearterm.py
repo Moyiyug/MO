@@ -59,6 +59,7 @@ def test_create_task_requires_approval() -> None:
 def test_report_critic_may_request_regeneration() -> None:
     skill = build_skill_catalog().get("report-critic", "1")
     assert "report_manage.request_regeneration@1" in skill.allowed_tools
+    assert "report_manage.rewrite_sentence@1" in skill.allowed_tools
 
 
 def test_literature_scout_may_scout_papers() -> None:

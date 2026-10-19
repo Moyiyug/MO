@@ -154,16 +154,23 @@ def build_skill_catalog() -> SkillCatalog:
                     "report_manage.get_report@1",
                     "report_manage.get_quality@1",
                     "report_manage.request_regeneration@1",
+                    "report_manage.rewrite_sentence@1",
                 }
             ),
             stop_conditions=("the requested report version does not exist",),
             response_rules=(
                 "Never bypass a Report V3 confirmation gate.",
                 "Expose blocking quality issues before aggregate scores.",
-                "For each flaw, quote the exact sentence, name section_key, and give a rewrite suggestion.",
-                "When the user confirms one sentence fix, call request_regeneration with target_kind=section, "
-                "target_key=that section, feedback that names only that sentence, feedback_category=accuracy or evidence_boundary.",
-                "request_regeneration requires user approval; do not claim the rewrite finished until the tool succeeds.",
+                "On the first user ask for a review: only read report/quality/evidence, then answer with "
+                "a numbered critique. Do NOT call request_regeneration or rewrite_sentence in that first turn.",
+                "For each flaw, quote the exact sentence, name the canonical section_key "
+                "(conclusion|problem_framing|research_landscape|method_comparison|gaps_and_contradictions|"
+                "experiment_plan|decision_path|limitations_and_references — never the Chinese title), "
+                "and give a rewrite suggestion.",
+                "Only after the user explicitly confirms one sentence, call report_manage.rewrite_sentence "
+                "(preferred) or request_regeneration with target_kind=section and that section_key.",
+                "rewrite_sentence / request_regeneration require user approval; do not claim the rewrite "
+                "finished until the tool succeeds.",
             ),
         ),
     ]

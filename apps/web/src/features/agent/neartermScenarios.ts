@@ -33,7 +33,7 @@ export const NEARTERMS_SCENARIOS: readonly NeartermScenario[] = [
     label: '报告审阅',
     summary: '挑证据不足、对比缺跑分、引用对不上的句子，并建议改写。',
     promptTemplate:
-      '请审阅任务 {task} 的当前报告：列出证据不足、对比表缺跑分、引用与原文对不上的问题。对每条问题引用原句、给出改写建议；确认后我将让你只重写那一句所在章节。',
+      '请审阅任务 {task} 的当前报告：先只阅读报告与质量闸门，列出证据不足、对比表缺跑分、引用与原文对不上的问题。对每条问题引用原句、写出 canonical section_key（如 method_comparison）与改写建议。本轮不要调用再生/改写工具；等我确认某一句后再改。',
     requiresTask: true,
   },
   {

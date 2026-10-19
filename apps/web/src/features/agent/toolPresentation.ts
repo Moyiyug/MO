@@ -46,6 +46,7 @@ const TOOL_LABELS: Record<string, string> = {
   'report_manage.get_report': '读取研究报告',
   'report_manage.get_quality': '检查报告质量',
   'report_manage.confirm_report': '确认研究报告',
+  'report_manage.rewrite_sentence': '改写报告单句',
   'report_manage.request_regeneration': '更新研究报告',
   'task_manage.create': '创建研究任务',
   'task_manage.get': '读取研究任务',

@@ -288,3 +288,18 @@ def test_agent_tool_modules_do_not_import_forbidden_boundaries() -> None:
     assert not {
         name for name in imports if any(name.startswith(prefix) for prefix in forbidden)
     }
+
+
+def test_section_key_survives_sanitize_summary() -> None:
+    """Bare field name 'key' must not redact report section keys."""
+    from mo_api.agents.tools.registry import sanitize_summary
+
+    value = {
+        "sections": [{"key": "method_comparison", "title": "方法对比"}],
+        "section_keys": ["method_comparison", "conclusion"],
+        "snapshot_version": 1,
+    }
+    sanitized = sanitize_summary(value)
+    assert sanitized["sections"][0]["key"] == "method_comparison"
+    assert sanitized["section_keys"][0] == "method_comparison"
+    assert sanitized["snapshot_version"] == 1

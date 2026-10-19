@@ -115,6 +115,7 @@ class GatewayAgentModelClient:
                     "content": (
                         "When returning a final answer without a tool call, return one "
                         "JSON object with keys content, response_kind, and claims. "
+                        "Return raw JSON only (no markdown fence). "
                         "response_kind must be research, navigation, clarification, or "
                         "action_receipt. claims must be a list "
                         "of {task_id,label,text,evidence_ids,claims_reproduction_success}. "
@@ -136,19 +137,75 @@ class GatewayAgentModelClient:
         )
         if not turn.content:
             return AgentModelTurn(tool_calls=turn.tool_calls)
-        try:
-            payload = json.loads(turn.content)
-            if isinstance(payload, dict) and "content" in payload:
-                return AgentModelTurn(
-                    content=str(payload["content"]),
-                    tool_calls=turn.tool_calls,
-                    claims=payload.get("claims", []),
-                    response_kind=payload.get("response_kind", "unstructured"),
-                )
-        except (json.JSONDecodeError, ValidationError, TypeError, ValueError):
-            pass
+        raw = turn.content.strip()
+        # Tolerate fenced JSON or leading prose before a JSON object.
+        candidates = [raw]
+        if raw.startswith("```"):
+            fenced = raw.strip("`")
+            if fenced.startswith("json"):
+                fenced = fenced[4:]
+            candidates.append(fenced.strip())
+        brace = raw.find("{")
+        if brace >= 0:
+            candidates.append(raw[brace:])
+        def _unwrap_content(value: str) -> str:
+            current = value.strip()
+            for _ in range(2):
+                if not (current.startswith("{") and '"content"' in current):
+                    break
+                try:
+                    inner = json.loads(current)
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    break
+                if isinstance(inner, dict) and "content" in inner:
+                    current = str(inner["content"]).strip()
+                    continue
+                break
+            return current
+
+        for candidate in candidates:
+            try:
+                payload = json.loads(candidate)
+                if isinstance(payload, dict) and "content" in payload:
+                    return AgentModelTurn(
+                        content=_unwrap_content(str(payload["content"])),
+                        tool_calls=turn.tool_calls,
+                        claims=payload.get("claims", []),
+                        response_kind=payload.get("response_kind", "unstructured"),
+                    )
+            except (json.JSONDecodeError, ValidationError, TypeError, ValueError):
+                continue
         if turn.tool_calls:
             return AgentModelTurn(content=turn.content, tool_calls=turn.tool_calls)
+        # Accept long structured research drafts (critiques / evidence notes) that
+        # the model forgot to wrap in JSON. Still blank short assertive free-text.
+        markers = (
+            "section_key",
+            "method_comparison",
+            "改写",
+            "证据不足",
+            "「推断」",
+            "[E0",
+            "canonical",
+            "原句",
+            "gaps_and_contradictions",
+            "research_landscape",
+        )
+        if len(raw) >= 80 and any(marker in raw for marker in markers):
+            return AgentModelTurn(
+                content=_unwrap_content(raw),
+                tool_calls=turn.tool_calls,
+                claims=[
+                    {
+                        "task_id": "",
+                        "label": "pending",
+                        "text": "Unstructured critique draft; verify before treating as fact.",
+                        "evidence_ids": [],
+                        "claims_reproduction_success": False,
+                    }
+                ],
+                response_kind="research",
+            )
         return AgentModelTurn(
             content=(
                 "The model response could not be safely classified. "

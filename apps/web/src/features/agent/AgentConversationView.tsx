@@ -321,9 +321,18 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
             {[...new Set(messages.flatMap((message) => message.task_id ? [message.task_id] : []))].map((taskId) => (
               <Button key={taskId} type="button" size="sm" variant="outline" onClick={() => openContext({ kind: 'task', id: taskId })}>查看任务上下文</Button>
             ))}
-            {[...new Set(messages.flatMap((message) => message.evidence_ids))].map((evidenceId) => (
-              <Button key={evidenceId} type="button" size="sm" variant="ghost" onClick={() => openContext({ kind: 'evidence', id: evidenceId })}>查看证据上下文</Button>
-            ))}
+            {(() => {
+              const ids = [...new Set(messages.flatMap((message) => message.evidence_ids))]
+              if (ids.length === 0) return null
+              return (
+                <>
+                  <Button key="open-first-evidence" type="button" size="sm" variant="ghost" onClick={() => openContext({ kind: 'evidence', id: ids[0] })}>
+                    打开首条引用证据
+                  </Button>
+                  <span className="self-center text-xs text-[var(--mo-ink-muted)]">本轮关联证据 {ids.length} 条（点回答中的角标查看）</span>
+                </>
+              )
+            })()}
           </div>
         ) : null}
         {messagePages.hasNextPage ? (

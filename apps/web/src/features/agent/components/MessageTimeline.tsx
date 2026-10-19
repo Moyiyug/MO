@@ -141,7 +141,7 @@ function ResourceLinks({
           打开研究任务
         </Link>
       ) : null}
-      {message.evidence_ids.map((evidenceId, index) => (
+      {message.evidence_ids.slice(0, 12).map((evidenceId, index) => (
         <button
           key={evidenceId}
           type="button"
@@ -152,6 +152,11 @@ function ResourceLinks({
           [{index + 1}] 证据
         </button>
       ))}
+      {message.evidence_ids.length > 12 ? (
+        <span className="rounded border border-dashed border-slate-300 bg-slate-50 px-2 py-1 text-slate-600">
+          另有 {message.evidence_ids.length - 12} 条
+        </span>
+      ) : null}
     </div>
   )
 }

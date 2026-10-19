@@ -107,6 +107,21 @@ class ScoutPapersArgs(MutatingTaskArgs):
     focus_section: str | None = Field(default=None, max_length=64)
 
 
+class RewriteSentenceArgs(MutatingTaskArgs):
+    section_key: str = Field(min_length=1, max_length=128)
+    original_sentence: str = Field(min_length=1, max_length=2000)
+    rewritten_sentence: str = Field(min_length=1, max_length=2000)
+    base_version: int | None = Field(default=None, ge=1)
+    feedback_category: Literal[
+        "depth",
+        "accuracy",
+        "structure",
+        "examples",
+        "repetition",
+        "evidence_boundary",
+    ] | None = "accuracy"
+
+
 class ConfirmReportArgs(MutatingTaskArgs):
     snapshot_version: int | None = Field(default=None, ge=1)
 
@@ -152,6 +167,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("report_manage.get_report", TaskIdArgs, "low", False, "Read the current report"),
         ("report_manage.get_quality", TaskIdArgs, "low", False, "Read report quality gates"),
         ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Request versioned report regeneration"),
+        ("report_manage.rewrite_sentence", RewriteSentenceArgs, "high", True, "Rewrite one report sentence via section regeneration (requires approval)"),
         ("report_manage.confirm_report", ConfirmReportArgs, "high", True, "Confirm an evidence-gated report"),
     ]
     for name, args_model, risk, mutating, description in definitions:
