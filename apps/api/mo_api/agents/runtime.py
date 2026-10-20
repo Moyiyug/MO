@@ -19,6 +19,7 @@ from ..models.agent import (
     TurnStatus,
 )
 from .guards import TurnToolGuard
+from .tools.result_budget import tool_context_content
 from .model_protocol import AgentModelClient, AgentModelTurn
 from .policy import (
     tool_not_allowed,
@@ -287,6 +288,17 @@ def _ambiguous_task_lookup(call: Any) -> bool:
     data = result.get("data") if isinstance(result, dict) else None
     candidates = data.get("candidates") if isinstance(data, dict) else None
     return isinstance(candidates, list) and len(candidates) > 1
+
+
+def _model_tool_content(tool_name: str, result: Any) -> str:
+    """What the model reads for an executed call: sanitized, without the Chinese user copy,
+    and capped (the full result stays on the tool-call row)."""
+    payload = sanitize_summary(result.model_dump(mode="json", warnings=False))
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        payload["error"] = {
+            k: v for k, v in payload["error"].items() if k not in {"user_message", "user_next"}
+        }
+    return tool_context_content(tool_name, payload)
 
 
 def _budget_note(productive: int) -> str | None:
@@ -683,12 +695,7 @@ class AgentTurnRuntime:
                     self.repository.append_message(
                         turn.conversation_id,
                         role=MessageRole.TOOL,
-                        content=json.dumps(
-                            sanitize_summary(
-                                result.model_dump(mode="json", warnings=False)
-                            ),
-                            ensure_ascii=False,
-                        ),
+                        content=_model_tool_content(proposed.name, result),
                         turn_id=turn_id,
                         tool_call_id=call.id,
                         task_id=result.task_id,
@@ -733,6 +740,7 @@ class AgentTurnRuntime:
             content = sanitize_summary(
                 result.model_dump(mode="json", warnings=False)
             )
+            model_content = _model_tool_content(call.tool_name, result)
             task_id = result.task_id
             evidence_ids = result.evidence_ids
         else:
@@ -740,12 +748,13 @@ class AgentTurnRuntime:
             error = dict((saved.result_summary or {}).get("error") or {})
             # The model reads message/resolution; the Chinese card copy is not its context.
             content = {"error": {k: v for k, v in error.items() if k not in {"user_message", "user_next"}}}
+            model_content = json.dumps(content, ensure_ascii=False)
             task_id = None
             evidence_ids = []
         self.repository.append_message(
             call.conversation_id,
             role=MessageRole.TOOL,
-            content=json.dumps(content, ensure_ascii=False),
+            content=model_content,
             turn_id=call.turn_id,
             tool_call_id=call.id,
             task_id=task_id,

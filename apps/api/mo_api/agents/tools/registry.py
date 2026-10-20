@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 from typing import Any
 
@@ -53,6 +55,27 @@ _KNOWN_TOKEN = re.compile(
     r"AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b"
 )
 _TRACEBACK = re.compile(r"Traceback \(most recent call last\):.*", re.DOTALL)
+
+
+# Long-running mutations (report regeneration runs a multi-call writer pipeline; a paper
+# scout searches and writes the ledger) get a generous ceiling: cancelling them early would
+# leave their effect ambiguous. Reads should be quick.
+_LONG_RUNNING = frozenset({
+    "report_manage.request_regeneration",
+    "report_manage.rewrite_sentence",
+    "research_read.scout_papers",
+})
+READ_TIMEOUT_S = 120.0
+MUTATION_TIMEOUT_S = 300.0
+LONG_RUNNING_TIMEOUT_S = 1200.0
+
+
+def timeout_for(definition: Any) -> float:
+    if getattr(definition, "timeout_s", None):
+        return float(definition.timeout_s)
+    if definition.name in _LONG_RUNNING:
+        return LONG_RUNNING_TIMEOUT_S
+    return MUTATION_TIMEOUT_S if definition.mutating else READ_TIMEOUT_S
 
 
 def sanitize_summary(value: Any, *, max_chars: int = 1000) -> Any:
@@ -152,8 +175,30 @@ class AgentToolRegistry:
                 "Correct the arguments using the published JSON schema",
                 True,
             )
+        timeout = timeout_for(definition)
         try:
-            result = await definition.handler(context, parsed)
+            result = await asyncio.wait_for(definition.handler(context, parsed), timeout)
+        except asyncio.TimeoutError:
+            return AgentToolResult[Any](
+                ok=False,
+                error=AgentToolError(
+                    code="TOOL_TIMEOUT",
+                    message=f"{tool_name} did not finish within {int(timeout)} s",
+                    resolution=(
+                        "Its effect is unknown: do not retry it now; tell the user it timed out "
+                        "and suggest checking the task page"
+                        if definition.mutating
+                        else "Retry once with a narrower request, or answer from what you have"
+                    ),
+                    retryable=not definition.mutating,
+                    user_message="这一步太久没有返回，已停止等待。",
+                    user_next=(
+                        "稍后到任务页确认是否已经生效，再决定要不要重试。"
+                        if definition.mutating
+                        else "稍后重试，或换个更具体的问法。"
+                    ),
+                ),
+            )
         except Exception:
             return _error(
                 "TOOL_EXECUTION_FAILED",
