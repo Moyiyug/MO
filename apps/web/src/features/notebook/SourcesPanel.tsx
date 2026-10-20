@@ -1,5 +1,6 @@
-import { ChevronDown, ChevronRight, FileCode2, MoreHorizontal, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
+import { Check as CheckIcon, ChevronDown, ChevronRight, Compass, FileCode2, MoreHorizontal, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { toast } from 'sonner'
 
 import { useDeleteSource, useRepoTree, useUpdateSource } from '@/api/notebooks'
 import { Check } from '@/components/ui/check'
@@ -39,12 +40,37 @@ function shortTitle(source: NotebookSource): string {
   return title
 }
 
+type SourceFilter = 'all' | 'code' | 'task' | 'web' | 'doc'
+
+const SOURCE_FILTERS: Array<{ id: Exclude<SourceFilter, 'all'>; label: string }> = [
+  { id: 'code', label: '代码' },
+  { id: 'task', label: '研究任务' },
+  { id: 'web', label: '网页' },
+  { id: 'doc', label: '文档' },
+]
+
+function sourceFilterOf(source: NotebookSource): Exclude<SourceFilter, 'all'> {
+  if (source.kind === 'repo') return 'code'
+  if (source.kind === 'task') return 'task'
+  if (source.kind === 'url') return 'web'
+  return 'doc'
+}
+
 export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCollapse }: SourcesPanelProps) {
   const preview = useAgentUiStore((state) => state.sourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const updateSource = useUpdateSource()
   const enabledCount = sources.filter((source) => source.enabled).length
   const allOn = sources.length > 0 && enabledCount === sources.length
+  const [filter, setFilter] = useState<SourceFilter>('all')
+  const filterCounts = sources.reduce<Record<string, number>>((acc, source) => {
+    const key = sourceFilterOf(source)
+    acc[key] = (acc[key] ?? 0) + 1
+    return acc
+  }, {})
+  const visibleFilters = SOURCE_FILTERS.filter((item) => filterCounts[item.id])
+  const activeFilter = filter !== 'all' && filterCounts[filter] ? filter : 'all'
+  const shown = activeFilter === 'all' ? sources : sources.filter((source) => sourceFilterOf(source) === activeFilter)
 
   if (preview && preview.notebookId === notebookId) {
     return <SourceReader notebookId={notebookId} target={preview} chunks={chunks} onAsk={onAsk} />
@@ -60,12 +86,33 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
           </button>
         ) : null}
       </header>
-      <div className="mo-nb-sources-top">
-        <button type="button" className="ui-btn ui-btn--secondary w-full" onClick={() => openAddSource(notebookId, 'menu')}>
+      <div className="mo-nb-sources-top m3-src-actions">
+        <button type="button" className="m3-btn m3-btn--outlined" onClick={() => openAddSource(notebookId, 'menu')}>
           <Plus aria-hidden="true" />
           添加来源
         </button>
+        <button
+          type="button"
+          className="m3-btn m3-btn--filled"
+          title="按研究目标推荐论文、仓库和文档（即将推出）"
+          onClick={() => toast('发现来源即将推出：会按研究目标推荐论文、仓库和文档。现在可以先用「添加来源」。')}
+        >
+          <Compass aria-hidden="true" />
+          发现来源
+        </button>
       </div>
+      {visibleFilters.length > 1 ? (
+        <div className="m3-src-filters" role="group" aria-label="按类型筛选来源">
+          <button type="button" className="m3-chip" aria-pressed={activeFilter === 'all'} onClick={() => setFilter('all')}>
+            {activeFilter === 'all' ? <CheckIcon aria-hidden="true" /> : null}全部
+          </button>
+          {visibleFilters.map((item) => (
+            <button key={item.id} type="button" className="m3-chip" aria-pressed={activeFilter === item.id} onClick={() => setFilter(item.id)}>
+              {activeFilter === item.id ? <CheckIcon aria-hidden="true" /> : null}{item.label} {filterCounts[item.id]}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {sources.length > 0 ? (
         <label className="mo-nb-selectall">
           <span>已选 <b key={enabledCount} className="mo-count-roll">{enabledCount}</b>/{sources.length}</span>
@@ -89,7 +136,7 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
           </div>
         ) : null}
         <ul className="mo-nb-source-list">
-          {sources.map((source) => (
+          {shown.map((source) => (
             <SourceRow key={source.id} notebookId={notebookId} source={source} />
           ))}
         </ul>

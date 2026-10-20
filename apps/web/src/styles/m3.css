@@ -716,3 +716,37 @@
   .m3-badge svg { width: 12px; height: 12px; flex: none; }
   .m3-badge--primary { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
 }
+
+@layer components {
+  /* ── Notebook alignment (B-notebook) ── */
+  .m3-scope .mo-nb-col, .m3-scope .mo-nb-chat { border: 0; border-radius: 20px; box-shadow: none; background: var(--m3-surface); }
+  .m3-scope .mo-nb-rail { border: 0; border-radius: 20px; box-shadow: none; background: var(--m3-surface); }
+  .m3-scope .mo-nb-rail:hover { box-shadow: var(--m3-el-1); }
+  .m3-scope .mo-nb-col-head { min-height: 60px; border-bottom: 0; padding: 0 12px 0 20px; }
+  .m3-scope .mo-nb-col-head h2 { font-family: var(--m3-font-brand); font-size: 16px; font-weight: 500; }
+  .m3-src-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 16px 8px; }
+  .m3-src-actions .m3-btn { height: 40px; padding: 0 12px; }
+  .m3-src-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 16px 8px; }
+  .m3-src-filters .m3-chip { height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .m3-scope .mo-nb-source-row { border-radius: 12px; }
+  .m3-scope .mo-nb-source-icon { background: var(--m3-surface-container-high); color: var(--m3-on-surface); border-radius: 10px; }
+  .m3-scope .mo-studio-tile { border: 0; border-radius: 16px; box-shadow: none; }
+  .m3-scope .mo-studio-tile:hover { transform: none; box-shadow: var(--m3-el-1); }
+  .m3-scope .mo-studio-tile-main b { font-weight: 500; }
+  .m3-scope .mo-studio-foot .ui-btn { height: 56px; padding: 0 20px 0 16px; border-radius: 16px; background: var(--m3-primary-container); color: var(--m3-on-primary-container); box-shadow: var(--m3-el-3); font-weight: 500; border: 0; }
+  .m3-scope .mo-studio-foot .ui-btn:hover { box-shadow: var(--m3-el-3), inset 0 0 0 100px rgba(14,31,107,.08); }
+  .m3-scope .mo-composer-box { border: 0; border-radius: 28px; background: var(--m3-surface-container-high); box-shadow: none; transition: background-color var(--m3-t) var(--m3-ease), box-shadow var(--m3-t) var(--m3-ease); }
+  .m3-scope .mo-composer-box:focus-within { background: var(--m3-surface); box-shadow: var(--m3-el-2); }
+  .m3-scope .mo-composer-send.ui-btn, .m3-scope .mo-composer-send button { border-radius: 999px; }
+  .mo-nb-head-fallback { font-family: var(--m3-font-brand); }
+}
+
+@layer components {
+  /* notebook list (NotebookLM-like cards) */
+  .m3-scope .mo-nb-card { border: 0 !important; border-radius: 20px !important; box-shadow: none; }
+  .m3-scope .mo-nb-card:hover { transform: none; box-shadow: var(--m3-el-2); }
+  .m3-scope .mo-nb-card-title { font-weight: 500; font-family: var(--m3-font-brand); }
+  .m3-scope .mo-filter-search { height: 48px; border: 0; background: var(--m3-surface-container-high); box-shadow: none; padding-left: 44px; }
+  .m3-scope .mo-filter-search:focus-within { background: var(--m3-surface); box-shadow: var(--m3-el-2); }
+  .m3-scope .mo-nb-list-page .mo-page-head h1 { font-family: var(--m3-font-brand); font-weight: 500; }
+}
