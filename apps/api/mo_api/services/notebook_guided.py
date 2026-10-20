@@ -599,7 +599,10 @@ class GuidedService:
             logger.warning("GUIDED_JOB_FAILED session=%s job=%s error=%s %s", session_id, job, type(exc).__name__, code)
             if job in {"plan", "teach"}:
                 row.phase = "failed"
-            row.error = {
+            from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY, account_error_code
+
+            account = account_error_code(exc)
+            row.error = ACCOUNT_ERROR_COPY[account][0] if account else {
                 "plan": "学习路线生成失败，请重试。",
                 "teach": "这一步的讲解生成失败，请重试。",
                 "grade": "批改失败，请再提交一次。",

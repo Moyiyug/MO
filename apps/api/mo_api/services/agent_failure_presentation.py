@@ -1,5 +1,6 @@
 """Safe Agent failure presentation shared by REST and SSE (PRD F-017)."""
 
+from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY
 from ..models.agent import AgentTurnFailurePresentation
 
 
@@ -60,8 +61,13 @@ _FAILURES: dict[str, tuple[str, str, bool]] = {
         False,
     ),
     "MODEL_AUTH_FAILED": (
-        "模型服务认证失败，本轮处理未完成。",
-        "请检查模型配置或联系管理员后重新提交本轮请求。",
+        ACCOUNT_ERROR_COPY["MODEL_AUTH_FAILED"][0] + "本轮没有改动任何内容。",
+        ACCOUNT_ERROR_COPY["MODEL_AUTH_FAILED"][1],
+        False,
+    ),
+    "MODEL_QUOTA_EXHAUSTED": (
+        ACCOUNT_ERROR_COPY["MODEL_QUOTA_EXHAUSTED"][0] + "本轮没有改动任何内容。",
+        ACCOUNT_ERROR_COPY["MODEL_QUOTA_EXHAUSTED"][1],
         False,
     ),
     "MODEL_REQUEST_INVALID": (

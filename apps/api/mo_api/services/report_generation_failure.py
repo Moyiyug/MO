@@ -91,6 +91,7 @@ def failure_for_validation(issue_codes: Sequence[str], *, stage_name="determinis
         issue_codes=tuple(dict.fromkeys(issue_codes)))
 
 
+ACCOUNT_FAILURE_CODES = frozenset({"MODEL_QUOTA_EXHAUSTED", "MODEL_AUTH_FAILED"})
 _SAFE_ISSUE_CODE = re.compile(r"\A[A-Z][A-Z0-9_]{2,63}\Z")
 _SAFE_FIELD = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _SHA = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
@@ -459,6 +460,20 @@ def failure_for_model_kind(
     local_repair_used: bool = False,
 ) -> GenerationFailure:
     """Classify a provider failure. retryable=True is not not_sent."""
+    if code in ACCOUNT_FAILURE_CODES:
+        # No balance / rejected key: the provider answered, nothing a retry can fix until the
+        # user acts. Kept as its own issue so recovery shows the real reason.
+        return GenerationFailure(
+            code="MODEL_CONFIG_INVALID",
+            category="configuration",
+            stage_name=stage_name,
+            section_key=section_key,
+            attempt=attempt,
+            request_state="response_recorded",
+            retry_action="none",
+            issue_codes=(code,),
+            local_repair_used=local_repair_used,
+        )
     if kind == "timeout" or code in {"timeout", "MODEL_TIMEOUT"}:
         return classify_transport_failure(
             stage_name=stage_name, request_state="unknown", attempt=attempt
@@ -834,6 +849,9 @@ def _storage_failure(exc: BaseException) -> bool:
 def _guard_ledger(failure: GenerationFailure, ledger_state: str | None) -> GenerationFailure:
     """One logical call has one request state. A pre-send refusal stays not_sent."""
     if _is_pre_send_failure(failure):
+        return failure
+    if ACCOUNT_FAILURE_CODES.intersection(failure.issue_codes):
+        # The provider refused the account: the reason must survive, whatever the ledger says.
         return failure
     if ledger_state is None or ledger_state == failure.request_state:
         return failure

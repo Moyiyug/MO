@@ -244,4 +244,18 @@ describe('ReportRecoveryPanel', () => {
     expect((await action(user, '批准并开始'))!).toBeDisabled()
     expect((await action(user, RETRY))!).toBeDisabled()
   })
+
+  it('names an empty model account and does not offer a plain 批准并开始', () => {
+    render(
+      <ReportRecoveryPanel
+        onDecide={vi.fn()}
+        allowedActions={['approve_retry', 'reject']}
+        failureCode="MODEL_QUOTA_EXHAUSTED"
+        gapSummary="模型账户余额不足，请充值后重试。报告生成已暂停，没有产生新版本。"
+      />,
+    )
+    expect(screen.getByRole('heading', { name: '模型账户余额不足，请充值后重试' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '已充值，重新生成' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批准并开始' })).toBeNull()
+  })
 })

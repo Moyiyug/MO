@@ -445,6 +445,13 @@ def recovery_allowed_actions(
     issues = set(_issue_codes(data))
     code = failure_code or ""
     ack = unknown_charge_pending(failure_code=failure_code, failure_data=data)
+    if code in {"MODEL_QUOTA_EXHAUSTED", "MODEL_AUTH_FAILED"} or issues & {
+        "MODEL_QUOTA_EXHAUSTED",
+        "MODEL_AUTH_FAILED",
+    }:
+        # Retrying cannot help until the user tops up / fixes the key; the retry stays for
+        # after that, it is never offered as a transient "try again".
+        return ["approve_retry", "reject"], False
     if "EMPTY_SUPPORT_PACKET" in issues or code == "EMPTY_SUPPORT_PACKET":
         return ["request_replan", "reject"], False
     if code in {

@@ -105,6 +105,8 @@ const TOOL_ERROR_COPY: Record<string, { summary: string; next: string | null }> 
   GENERATION_NEEDS_REVIEW: { summary: '上一次生成没有完成，这次没有重复生成。', next: '可以稍后重试，或换一处修改。' },
   REPORT_EVIDENCE_GATE_BLOCKED: { summary: '新写的内容证据核对没通过（没有证据支撑的句子太多），没有生成新版本，报告保持原样。', next: '先补一轮证据再改这一章，或把修改要求收窄到已有证据能支撑的内容。' },
   REPORT_BUDGET_EXHAUSTED: { summary: '这个任务已批准的报告生成预算用完了，这次修改没有执行。', next: '到任务页批准一次新的生成预算后再试，或换一个任务。' },
+  MODEL_QUOTA_EXHAUSTED: { summary: '模型账户余额不足，这一步没有执行，什么都没有改动。', next: '充值后再重新发起这一步。' },
+  MODEL_AUTH_FAILED: { summary: '模型服务认证失败（API Key 无效或无权限），这一步没有执行。', next: '在设置里检查模型 API Key 后再试。' },
   REPORT_BUDGET_UNAVAILABLE: { summary: '这次没读到已批准的生成预算（系统正忙），没有调用模型，报告保持原样。', next: '稍等片刻后重新发起这次修改。' },
   TASK_STATE_CONFLICT: { summary: '任务当前所处阶段不允许这个操作。', next: '先完成任务当前需要的一步。' },
   TASK_CHOICE_REQUIRED: { summary: '有多个同名任务，需要你先在候选卡里选一个。', next: null },

@@ -37,6 +37,12 @@ const ACTIONS: Array<{ action: RecoveryAction; label: string }> = [
   { action: 'reject', label: '拒绝本次生成' },
 ]
 
+/** The model account refused (no balance / bad key): a plain retry would fail the same way. */
+const ACCOUNT_RETRY_LABEL: Record<string, { title: string; retry: string }> = {
+  MODEL_QUOTA_EXHAUSTED: { title: '模型账户余额不足，请充值后重试', retry: '已充值，重新生成' },
+  MODEL_AUTH_FAILED: { title: '模型服务认证失败，请检查 API Key 后重试', retry: '已修正，重新生成' },
+}
+
 export function ReportRecoveryPanel({
   onApprove,
   onDecide,
@@ -93,9 +99,10 @@ export function ReportRecoveryPanel({
   const promoted = approveVisible ? null : rest[0] ?? null
   const more = rest.filter((item) => item !== promoted)
   const notes = [gapSummary, nextAction, requiredInput].filter((text): text is string => Boolean(text))
+  const account = failureCode ? ACCOUNT_RETRY_LABEL[failureCode] : undefined
   return (
     <section aria-label="报告恢复" className="ui-callout ui-callout--warning mo-recovery mt-4">
-      <h2 className="mo-recovery-title">报告生成已暂停，需要你决定是否继续</h2>
+      <h2 className="mo-recovery-title">{account ? account.title : '报告生成已暂停，需要你决定是否继续'}</h2>
       <p className="mo-recovery-meta">已保存阶段：{savedPhase}</p>
       {notes.map((text) => <p key={text} className="mo-recovery-note">{text}</p>)}
       {affectedSections.length > 0 && <p className="mo-recovery-note">影响章节：{affectedSections.join('、')}</p>}
@@ -120,7 +127,7 @@ export function ReportRecoveryPanel({
         <div className="mo-recovery-actions">
           {approveVisible ? (
             <button type="button" className="ui-btn ui-btn--primary" disabled={approveNeedsAck && !chargeAck} onClick={() => setConfirmStart(true)}>
-              批准并开始
+              {account ? account.retry : '批准并开始'}
             </button>
           ) : promoted ? (
             <button type="button" className="ui-btn ui-btn--primary" disabled={needsAckFor(promoted.action) && !chargeAck} onClick={() => decide(promoted.action)}>

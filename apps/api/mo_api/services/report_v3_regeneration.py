@@ -92,6 +92,8 @@ _ERROR_NEXT_ACTIONS = {
     "GENERATION_NEEDS_REVIEW": "Inspect the prior generation before starting another paid attempt.",
     "REPORT_BUDGET_EXHAUSTED": "approve_report_recovery_budget",
     "REPORT_BUDGET_UNAVAILABLE": "retry_later",
+    "MODEL_QUOTA_EXHAUSTED": "top_up_model_account",
+    "MODEL_AUTH_FAILED": "fix_model_api_key",
     "REPORT_EVIDENCE_GATE_BLOCKED": "add_evidence_or_narrow_feedback",
     "INVALID_FEEDBACK_CATEGORY": "Use a narrative feedback category on a report section endpoint.",
 }
@@ -466,7 +468,8 @@ class ResearchReportRegenerationService:
         plan_id = request.approved_regeneration_plan_id
         if not plan_id:
             return
-        from ..models.report_recovery import ApprovedBudget
+        from ..models.report_recovery import ApprovedBudget  # noqa: F401
+        from .report_regeneration_plan import regeneration_budget
         from ..models.report_regeneration import RegenerationPlan
         from ..services.report_context import source_fingerprint
         from ..services.report_support_dependencies import plan_targeted_regeneration
@@ -504,10 +507,9 @@ class ResearchReportRegenerationService:
                 "rewrite_sections": tuple(discovered["rewrite_sections"]),
                 "revalidate_sections": tuple(discovered["revalidate_sections"]),
                 "reuse_sections": tuple(discovered["reuse_sections"]),
-                "proposed_budget": ApprovedBudget(
-                    max_logical_calls=len(discovered["rewrite_sections"]) or 1,
-                    max_transport_attempts=len(discovered["rewrite_sections"]) or 1,
-                    max_wall_seconds=240,
+                "proposed_budget": regeneration_budget(
+                    len(discovered["rewrite_sections"]),
+                    full=approved.target_kind != "section",
                 ),
                 "fingerprint": "",
             }
@@ -1079,6 +1081,16 @@ def _exception_chain(exc: BaseException):
 
 def _specific_generation_failure(exc: BaseException) -> ReportV3Error | None:
     """Name the two expected stops so the user hears what happened and what to do."""
+    from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY, account_error_code
+
+    account = account_error_code(exc)
+    if account is not None:
+        message, next_action = ACCOUNT_ERROR_COPY[account]
+        return ReportV3Error(
+            account,
+            message + "这次修改没有执行，报告保持原版本。",
+            next_action=next_action,
+        )
     chain = list(_exception_chain(exc))
     for item in chain:
         if type(item).__name__ == "ReportBudgetExceeded":

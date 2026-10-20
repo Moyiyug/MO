@@ -52,6 +52,8 @@ _USER_FACING_CODES: dict[str, str] = {
     "REPORT_EVIDENCE_GATE_BLOCKED": "证据核对未通过",
     "REPORT_BUDGET_EXHAUSTED": "报告生成预算已用完",
     "REPORT_BUDGET_UNAVAILABLE": "暂时读不到生成预算",
+    "MODEL_QUOTA_EXHAUSTED": "模型账户余额不足",
+    "MODEL_AUTH_FAILED": "模型服务认证失败",
     "VERSION_CONFLICT": "报告版本已更新",
     "REPORT_NOT_READY": "报告尚未就绪",
     "REPORT_SNAPSHOT_NOT_FOUND": "找不到报告",
@@ -136,6 +138,8 @@ _USER_COPY: dict[str, tuple[str, str | None]] = {
     "REGEN_RETRY_IDENTICAL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
     "REGEN_RETRY_NEEDS_EXPLANATION": ("需要先向你说明上次为什么没通过，再提新方案。", None),
     "REPEATED_TOOL_CALL": ("同样的操作已经做过，不再重复。", None),
+    "MODEL_QUOTA_EXHAUSTED": ("模型账户余额不足，这一步没有执行。", "充值后再重新发起这一步。"),
+    "MODEL_AUTH_FAILED": ("模型服务认证失败，这一步没有执行。", "检查模型 API Key 配置后再试。"),
     "PLAN_REVIEW_REQUIRED": ("新计划刚生成，需要你先看过再批准，我没有替你批准。", "在任务页查看新计划后批准。"),
     "USER_ASKED_TO_WAIT": ("你说了先不做这一步，所以没有执行。", None),
     "SKILL_SWITCH_UNAVAILABLE": ("这一步不需要切换处理方式。", None),
@@ -261,6 +265,8 @@ _REGEN_TOOLS = frozenset(
 )
 _GATE_STOP_CODES = frozenset({"REPORT_EVIDENCE_GATE_BLOCKED"})
 _BUDGET_STOP_CODES = frozenset({"REPORT_BUDGET_EXHAUSTED", "REPORT_BUDGET_UNAVAILABLE"})
+# The model account itself refused (no balance / bad key): every paid step fails the same way.
+_ACCOUNT_STOP_CODES = frozenset({"MODEL_QUOTA_EXHAUSTED", "MODEL_AUTH_FAILED"})
 _REGEN_IDENTITY_IGNORED = frozenset({"idempotency_key", "base_version"})
 _HAN_RE = re.compile(r"[\u3400-\u9fff]")
 
@@ -302,6 +308,28 @@ def regeneration_retry_refusal(
     """
     if not requires_approval:
         return None
+    account_stops = [
+        item for item in prior_calls
+        if item.id != current_call_id and item.error_code in _ACCOUNT_STOP_CODES
+    ]
+    if account_stops:
+        quota = any(item.error_code == "MODEL_QUOTA_EXHAUSTED" for item in account_stops)
+        return AgentToolError(
+            code=account_stops[-1].error_code,
+            message=(
+                "The model account has no balance; any paid step fails until the user tops up"
+                if quota
+                else "The model API key was rejected; any paid step fails until it is fixed"
+            ),
+            resolution=(
+                "Do not call tools and do not propose a retry. In one or two short Chinese sentences "
+                "tell the user nothing was changed and that they must "
+                + ("top up the model account (模型账户余额不足，请充值后重试)" if quota
+                   else "fix the model API key in settings")
+                + ", then send the request again"
+            ),
+            retryable=False,
+        )
     stops = [
         item
         for item in prior_calls

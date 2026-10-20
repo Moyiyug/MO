@@ -1593,3 +1593,58 @@ async def test_test_endpoint_with_profile_id_pings_that_card(
     assert captured["max_tokens"] != 1
     assert captured["model"] == "deepseek/deepseek-v4-pro"
     assert captured["extra_body"]["thinking"]["type"] == "disabled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        lambda exc: exc.BadRequestError(
+            message='{"error":{"message":"Insufficient Balance","code":"invalid_request_error"}}',
+            llm_provider="deepseek",
+            model="deepseek-v4-flash",
+        ),
+        lambda exc: exc.RateLimitError(
+            message="You exceeded your current quota (insufficient_quota)",
+            llm_provider="openai",
+            model="gpt",
+        ),
+        lambda exc: type("PaymentRequired", (Exception,), {"status_code": 402})("402"),
+    ],
+)
+async def test_an_empty_model_account_is_its_own_code_and_never_retried(
+    store: ProfileStore, monkeypatch, make_error
+) -> None:
+    profile = store.by_id("deepseek-flash")
+    assert profile is not None
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    from litellm import exceptions as litellm_exc
+
+    calls = 0
+
+    async def fake_acompletion(**kwargs):
+        nonlocal calls
+        calls += 1
+        raise make_error(litellm_exc)
+
+    fake = type("L", (), {"acompletion": staticmethod(fake_acompletion)})()
+    monkeypatch.setattr(ModelGateway, "_import_litellm", staticmethod(lambda: fake))
+    gw = ModelGateway(store)
+    gw.max_retries = 3
+    with pytest.raises(ModelCallError) as caught:
+        await gw.complete(profile, [{"role": "user", "content": "hi"}])
+    assert caught.value.code == "MODEL_QUOTA_EXHAUSTED"
+    assert caught.value.kind is ModelCallFailureKind.REQUEST
+    assert calls == 1
+    assert "Insufficient" not in str(caught.value)
+
+
+def test_a_plain_bad_request_is_not_an_account_problem() -> None:
+    from litellm import exceptions as litellm_exc
+
+    from mo_api.adapters.model_gateway.gateway import _provider_failure
+
+    kind, code, retryable = _provider_failure(
+        litellm_exc.BadRequestError(message="messages[0] is invalid", llm_provider="deepseek", model="m")
+    )
+    assert code == "MODEL_REQUEST_INVALID" and retryable is False

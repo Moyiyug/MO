@@ -761,7 +761,12 @@ class StudioService:
             raise
         except Exception as exc:  # noqa: BLE001 - the Markdown output is still good
             logger.warning("NOTEBOOK_CALLGRAPH_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
-            partial = "生成流程图时模型多次出错，先按文字导览画出线性步骤，可重新生成"
+            account = _account_copy(exc)
+            partial = (
+                f"{account}先按文字导览画出线性步骤，充值后可重新生成"
+                if account
+                else "生成流程图时模型多次出错，先按文字导览画出线性步骤，可重新生成"
+            )
         if self._deleted(row.id):
             raise _NoteDeleted(row.id)
         if graph is None:
@@ -972,6 +977,7 @@ class StudioService:
                 "NOTEBOOK_STUDIO_FAILED note_id=%s kind=%s error=%s code=%s failure=%s",
                 note_id, kind, type(exc).__name__, getattr(exc, "code", None), getattr(exc, "kind", None),
             )
+            account = _account_copy(exc)
             if saved_partial and row.content:
                 # the guide survived: show it (with a chain from its steps) instead of a failure
                 from . import notebook_callgraph as cg
@@ -984,12 +990,19 @@ class StudioService:
                     chain = None
                 saved.update(
                     stage="done", stage_label="已完成（流程图未完成）", callgraph=chain,
-                    callgraph_partial="生成流程图时出错，先按文字导览画出线性步骤，可重新生成",
+                    callgraph_partial=(
+                        f"{account}先按文字导览画出线性步骤，充值后可重新生成"
+                        if account
+                        else "生成流程图时出错，先按文字导览画出线性步骤，可重新生成"
+                    ),
                 )
                 row.status = "ready"
                 row.meta = saved
             else:
-                meta.update({"stage": "failed", "stage_label": "生成失败", "error": "生成失败，请稍后重试；可减少勾选的来源或换一个关注点。"})
+                if account:
+                    meta.update({"stage": "failed", "stage_label": "模型账户不可用", "error": account, "error_code": _account_code(exc)})
+                else:
+                    meta.update({"stage": "failed", "stage_label": "生成失败", "error": "生成失败，请稍后重试；可减少勾选的来源或换一个关注点。"})
                 row.status = "failed"
                 row.meta = meta
         if self._deleted(note_id):
@@ -1015,6 +1028,20 @@ class _NoteDeleted(Exception):
 # Transient model failures worth waiting out (seconds before retry 1, 2, 3; jittered ±25%).
 RETRY_DELAYS: tuple[float, ...] = (3.0, 8.0, 20.0)
 _TRANSIENT_KINDS = {"timeout", "rate_limit", "connection", "provider", "empty_response", "unknown"}
+
+
+def _account_code(exc: BaseException) -> str | None:
+    from ..adapters.model_gateway.gateway import account_error_code
+
+    return account_error_code(exc)
+
+
+def _account_copy(exc: BaseException) -> str | None:
+    """Chinese copy for an empty model account / rejected key (never retried)."""
+    from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY
+
+    code = _account_code(exc)
+    return ACCOUNT_ERROR_COPY[code][0] if code else None
 
 
 def _transient(exc: BaseException, attempt: int = 0) -> bool:
