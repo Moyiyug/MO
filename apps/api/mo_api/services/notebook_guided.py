@@ -92,6 +92,8 @@ def _clean_refs(text: str, valid: set[str]) -> tuple[str, list[str]]:
 
 
 SNIPPET_LINES = 14
+# An off-route question must look like one; "还是不太懂，大概是…" is a stuck guess and counts as an attempt.
+_QUESTION = re.compile(r"[?？]|为什么|为啥|怎么|如何|什么|哪|是不是|吗|呢|能否|可以.{0,6}(讲|说|解释)|顺便|另外|^(what|why|how|which|is|does|can)\b", re.I)
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 _STOP = {"the", "and", "for", "with", "this", "that", "from", "into", "int", "void", "const", "return", "auto", "size_t", "std"}
 
@@ -466,6 +468,23 @@ class GuidedService:
             valid.add(f"S{source.ordinal}")
         return "\n\n".join(blocks), valid
 
+    def _pick_code_ref(self, notebook_id: str, proposed: str | None, candidates: list[str], concept: str) -> str | None:
+        """Keep the model's code chunk only if it actually mentions the concept; else the cited chunk that does."""
+        idents = _identifiers(concept)
+        if not idents:
+            return proposed
+        by_ref = self._chunks_by_ref(notebook_id)
+
+        def score(ref: str | None) -> int:
+            pair = by_ref.get(ref or "")
+            if not pair or not (pair[0].meta or {}).get("start_line"):
+                return 0
+            text = pair[0].text
+            return sum(10 + min(text.count(word), 5) for word in idents if word in text)
+
+        best = max([proposed, *candidates], key=score, default=proposed)
+        return proposed if score(proposed) >= score(best) or score(best) == 0 else best
+
     def _code_snippet(self, notebook_id: str, ref: str | None, lines: Any, focus: str = "") -> dict[str, Any] | None:
         """Real code from the cited chunk (sliced by code, never written by the model).
 
@@ -498,7 +517,10 @@ class GuidedService:
         if isinstance(lines, list) and len(lines) == 2 and all(isinstance(x, int) for x in lines):
             a, b = sorted(lines)
             if start <= a <= end:
-                proposed = (a, min(max(a, b), end, a + SNIPPET_LINES - 1))
+                b = min(max(a, b), end, a + SNIPPET_LINES - 1)
+                if b - a < 5:  # a single line reads badly: keep a little context around it
+                    a, b = max(start, a - 2), min(end, max(b, a + 6))
+                proposed = (a, b)
         if proposed and (not idents or window_score(*proposed) > 0):
             lo, hi = proposed
         elif idents and any(hits):
@@ -682,6 +704,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
             details, d_refs = _clean_refs(data.get("details"), valid)
             if (c_refs or points) and conclusion:
                 code_ref = data.get("code_ref") if data.get("code_ref") in valid else (step.get("anchors") or [None])[0]
+                code_ref = self._pick_code_ref(nb, code_ref, [*step.get("anchors", []), *refs, *d_refs], concept)
                 lesson = {
                     "concept": concept,
                     "conclusion": conclusion[:300],
@@ -743,7 +766,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
 先判断 intent：answer（在作答，哪怕很短或答错）/ question（在问别的问题、题外话、或要求解释某个概念）。
 输出 JSON：{{"intent":"answer|question","verdict":"correct|partial|incorrect","score":0到1之间的小数,"feedback":"1-2 句：先说对/错在哪，不要直接给出参考答案","missing":["没答到的方面（只说缺哪方面，如「没说截断条件」，不要写出数值或答案）"],"misconception":"学习者表现出的误解（一句话），没有就给空字符串","reply":"intent=question 时：用 1-3 句简短回答并带引用，最后不要再提问；否则空字符串"}}"""
         data = await self._ask(complete, "notebook.tutor", task, context)
-        if data.get("intent") == "question":
+        if data.get("intent") == "question" and _QUESTION.search(text):
             reply, refs = _clean_refs(data.get("reply"), valid)
             state.setdefault("asides", []).append({"t": _tick(state), "question": text, "answer": reply[:700] or "这个问题在当前来源里找不到依据。", "refs": refs})
             row.state = state
@@ -754,6 +777,8 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
         verdict = data.get("verdict") if data.get("verdict") in {"correct", "partial", "incorrect"} else ("correct" if score >= CORRECT_SCORE else "incorrect")
         correct = verdict == "correct" or score >= CORRECT_SCORE
         feedback, _refs = _clean_refs(data.get("feedback"), valid)
+        if not feedback:  # e.g. "还是不太懂，大概是…" classified as a question: a stuck guess still counts as an attempt
+            feedback = "还没答到要点。"
         misconception = _s(data.get("misconception"), 200)
         state["attempts"] = state.get("attempts", 0) + 1
         state.setdefault("feedback", []).append(
@@ -807,6 +832,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
         hint: dict[str, Any] = {"t": _tick(state), "level": level, "text": text[:400], "refs": refs}
         if level == 2:
             code_ref = data.get("code_ref") if data.get("code_ref") in valid else ((lesson.get("code") or {}).get("ref") or (refs[:1] or [None])[0])
+            code_ref = self._pick_code_ref(row.conversation_id, code_ref, [*refs, *check.get("refs", []), *lesson.get("refs", [])], f"{lesson.get('concept', '')} {text}")
             hint["code"] = self._code_snippet(row.conversation_id, code_ref, data.get("focus_lines"), f"{lesson.get('concept', '')} {text}")
         state["hint_level"] = level
         state.setdefault("hints", []).append(hint)
