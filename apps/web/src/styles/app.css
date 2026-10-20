@@ -1009,3 +1009,20 @@
   .mo-guide-card ul { margin: 0; padding-left: 1.1em; list-style: disc; }
   @media (prefers-reduced-motion: reduce) { .mo-model-card { transition: none; } .mo-model-card:hover { transform: none; } }
 }
+
+/* ── G6 · Welcome: pill CTAs, soft frosted hero panel instead of the clipped slab ── */
+@layer components {
+  .mo-welcome-hero { border-left: 0; padding-left: clamp(1.5rem, 3vw, 2.75rem); }
+  .mo-welcome-hero::before { inset: 8% -4rem 8% 0; clip-path: none; border-radius: 32px; background: linear-gradient(90deg, rgba(255,255,255,.92) 0%, rgba(255,255,255,.86) 62%, rgba(255,255,255,0) 100%); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent); mask-image: linear-gradient(90deg, #000 72%, transparent); }
+  .mo-welcome-coordinate { color: var(--ui-brand); font-weight: 600; letter-spacing: .02em; }
+  .mo-welcome-actions { gap: 10px; }
+  .mo-welcome-action-primary, .mo-welcome-action-secondary { min-height: 0; height: 40px; padding: 0 20px; border-radius: var(--ui-r-pill); font-size: .875rem; font-weight: 600; transition: transform .18s var(--ui-ease-spring, cubic-bezier(.32,.72,0,1)), box-shadow .18s ease-out, background-color .15s ease-out, color .15s ease-out; }
+  .mo-welcome-action-primary { border: 0; background: var(--ui-brand); color: #fff; box-shadow: 0 1px 2px rgba(20,30,60,.12), 0 6px 16px color-mix(in oklch, var(--ui-brand) 28%, transparent); }
+  .mo-welcome-action-secondary { border: 1px solid var(--ui-line-2); background: rgba(255,255,255,.9); color: var(--ui-ink); box-shadow: var(--ui-sh-1); }
+  .mo-welcome-action-primary:hover { background: var(--ui-brand-600, var(--ui-brand)); color: #fff; transform: translateY(-1px); }
+  .mo-welcome-action-secondary:hover { background: #fff; color: var(--ui-ink); transform: translateY(-1px); box-shadow: var(--ui-sh-2); }
+  .mo-welcome-action-primary:active, .mo-welcome-action-secondary:active { transform: scale(.98); }
+  .mo-welcome-action-primary:focus-visible, .mo-welcome-action-secondary:focus-visible { outline: 2px solid var(--ui-brand); outline-offset: 2px; }
+  .mo-welcome-next { border-radius: var(--ui-r-pill); }
+  @media (prefers-reduced-motion: reduce) { .mo-welcome-action-primary, .mo-welcome-action-secondary { transition: none; } .mo-welcome-action-primary:hover, .mo-welcome-action-secondary:hover { transform: none; } }
+}
