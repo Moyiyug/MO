@@ -38,11 +38,13 @@ export function MoLockup({ className, title = 'MO' }: { className?: string; titl
   )
 }
 
-/** The O-graph alone. `small` (≤ 24px) drops the pentagon rim and thickens strokes so it stays legible. */
-export function MoMark({ className, small = false, title = 'MO' }: { className?: string; small?: boolean; title?: string }) {
+/** The O-graph alone. `small` (≤ 24px) drops the pentagon rim and thickens strokes; `bold` is the 28px header weight. */
+export function MoMark({ className, small = false, title = 'MO', weight = 'regular' }: { className?: string; small?: boolean; title?: string; weight?: 'regular' | 'bold' }) {
   return (
     <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" className={cn('mo-logo', className)} {...(title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true })}>
-      {small ? (
+      {weight === 'bold' ? (
+        <OGraph cx={24} cy={24} r={20.3} ring={3.4} edge={2} node={3} hub={3.4} rim />
+      ) : small ? (
         <OGraph cx={24} cy={24} r={19.5} ring={3} edge={2.7} node={3.3} hub={3.9} rim={false} />
       ) : (
         <OGraph cx={24} cy={24} r={20.5} ring={2.8} edge={1.6} node={2.6} hub={3} rim />
