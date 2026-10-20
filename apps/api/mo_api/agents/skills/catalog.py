@@ -132,7 +132,8 @@ def build_skill_catalog() -> SkillCatalog:
                 "Fill an evidence gap for a bound task: inspect existing sources, run a bounded "
                 "paper scout round into the ledger, then propose updating the related report section. "
                 "Only for finding NEW papers for a research task; not for searching or re-checking the "
-                "notebook's own sources (查资料/检索资料 about a repo or note in the notebook = notebook-qa)."
+                "notebook's own sources (查资料/检索资料 about a repo or note in the notebook = notebook-qa), "
+                "and not for adding a URL/repo to the notebook (the user does that with composer +)."
             ),
             allowed_tools=_RESEARCH_READ
             | frozenset(

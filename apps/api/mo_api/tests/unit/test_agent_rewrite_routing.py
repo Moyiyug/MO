@@ -175,6 +175,7 @@ async def test_switch_skill_handoff_exposes_the_new_tools_in_the_same_turn(engin
 @pytest.mark.parametrize("raw,kind", [
     ("今天北京天气我这边查不到——我没有联网查天气的工具，只能帮你处理研究任务和证据相关的事情。", "navigation"),
     ("请告诉我你想研究的具体主题或问题，我就可以直接为你创建研究任务。", "navigation"),
+    ("当前这个笔记本助手没有导出 Word 的能力，只能读取和检索报告内容，你可以到报告页导出。", "navigation"),
     ("这个操作我这边做不了：当前工具里没有删除研究任务的接口，可以到任务列表里手动删除。", "navigation"),
     ("明白了，那就先到这里。报告草稿和证据都保留在这个任务里，之后想继续核对某个章节，随时说一声就行。", "navigation"),
     ("向量数据库是一种专门存储高维向量并支持相似度检索的数据库。\n\n- 核心操作是近邻查询，返回距离最近的记录。\n- 索引结构用近似换速度，常见的有 HNSW 和 IVF。", "research"),
