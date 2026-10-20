@@ -14,11 +14,21 @@ class PaperContext(BaseModel):
     text: str
     source_name: str
     locator: str | None = None
+    summary: str = ""
+    quote: str = ""
+    pages: str | None = None
+    section: str | None = None
+    score: int = 0
+    docname: str = ""
+    chunk_name: str = ""
 
 
 class PaperAnswer(BaseModel):
     answer: str = ""
     contexts: list[PaperContext] = Field(default_factory=list)
+    cannot_answer: bool = False
+    # Numbers in the answer that none of the retrieved chunks contain.
+    unsupported_numbers: list[str] = Field(default_factory=list)
 
 
 class WebSource(BaseModel):

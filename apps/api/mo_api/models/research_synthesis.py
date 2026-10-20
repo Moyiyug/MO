@@ -19,6 +19,10 @@ class PaperQAAnswerRecord(BaseModel):
     source_names: list[str] = Field(default_factory=list)
     failed: bool = False
     warning: str | None = None
+    # Human-readable locator in the answer ("Malkov2016 · 第 4–5 页") → evidence id.
+    citations: dict[str, str] = Field(default_factory=dict)
+    # Numbers in the answer that no retrieved chunk contains (should be empty).
+    unsupported_numbers: list[str] = Field(default_factory=list)
 
 
 class ResearchSynthesis(BaseModel):

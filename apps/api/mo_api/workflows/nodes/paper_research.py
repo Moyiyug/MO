@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -86,15 +87,34 @@ async def _classify_material(
 
 
 def _build_deep_research_questions(goal: str, repo_names: list[str]) -> list[str]:
-    """构建深度研究多问题集（PRD F-006）。"""
-    target = goal or "本次仓库调研目标"
-    repos = "、".join(repo_names) if repo_names else "候选仓库"
-    return [
-        f"围绕「{target}」，这些资料给出的核心结论是什么？",
-        f"这些资料如何解释 {repos} 的架构设计、核心抽象和适用边界？",
-        f"这些资料指出了哪些工程成熟度、复现性、维护风险或使用限制？",
-        f"如果要做多方案选型，这些资料支持哪些判断，哪些判断仍不充分？",
+    """构建深度研究多问题集（PRD F-006）。
+
+    Questions target what a reader comparing paper and code needs: method,
+    reported numbers with their conditions, implementation knobs, limits.
+    The goal question comes first when a goal exists.
+    """
+    repos = "、".join(repo_names) if repo_names else "相关代码仓库"
+    questions = [
+        "论文提出的核心方法是什么？按步骤说明关键机制（结构、算法流程、关键公式），以及它要解决的问题。",
+        "论文报告了哪些关键实验结果？给出数据集、评价指标、对比基线和具体数值，并说明这些结果成立的实验条件。",
+        f"如果要在 {repos} 的代码里对照论文实现，论文中哪些组件、超参数或默认设置最值得关注？它们各自控制什么权衡？",
+        "论文自己指出了哪些局限、失效场景或适用前提？",
     ]
+    target = (goal or "").strip()
+    if target:
+        questions.insert(0, f"围绕「{target[:200]}」，论文提供了哪些直接相关的结论和证据？")
+    return questions
+
+
+_PAPERQA_CONCURRENCY = 3
+
+
+def _evidence_text(context) -> str:
+    summary = (getattr(context, "summary", "") or "").strip()
+    quote = (getattr(context, "quote", "") or "").strip()
+    if summary and quote:
+        return f"{summary}\n> {quote}"[:2000]
+    return (summary or quote or context.text)[:2000]
 
 
 async def _query_paperqa_answers(
@@ -106,63 +126,113 @@ async def _query_paperqa_answers(
     repo_urls: list[str],
     paper_urls: list[str],
     repo_cards: list,
+    papers: list | None = None,
 ) -> tuple[list[PaperQAAnswerRecord], list[PaperMaterial], list[str]]:
-    """多问题查询 PaperQA，返回 answer records、materials 和 evidence ids（PRD F-006 / F-009）。"""
+    """多问题查询 PaperQA，返回 answer records、materials 和 evidence ids（PRD F-006 / F-009）。
+
+    Questions run concurrently (the adapter embeds the papers once). One
+    evidence row per retrieved chunk, deduplicated across questions, carrying
+    the Chinese summary, a verbatim quote and a page/section locator. Each
+    paper is classified once, not once per context.
+    """
     answer_records: list[PaperQAAnswerRecord] = []
     materials: list[PaperMaterial] = []
     evidence_ids: list[str] = []
+    paper_docs = None
+    if papers:
+        from ...adapters.paper_research.paperqa_adapter import PaperDoc
 
-    for question in questions:
-        try:
-            answer = await ctx.paper_adapter.query_papers(
-                doc_paths,
-                question=question,
-                task_id=task_id,
+        paper_docs = [
+            PaperDoc(
+                path=p.path,
+                docname=p.docname,
+                citation=p.citation,
+                source_url=p.source_url,
+                kind=p.kind,
+                content_hash=p.content_hash,
             )
-        except PaperResearchError as exc:
+            for p in papers
+        ]
+    titles = {p.source_url: (p.title or p.docname) for p in (papers or [])}
+
+    gate = asyncio.Semaphore(_PAPERQA_CONCURRENCY)
+
+    async def ask(question: str):
+        async with gate:
+            try:
+                kwargs = {"task_id": task_id}
+                if paper_docs is not None:
+                    kwargs["papers"] = paper_docs
+                return await ctx.paper_adapter.query_papers(doc_paths, question=question, **kwargs)
+            except PaperResearchError as exc:
+                return exc
+
+    results = await asyncio.gather(*(ask(q) for q in questions))
+
+    classified: dict[str, tuple[MaterialType, bool]] = {}
+    chunk_eids: dict[str, str] = {}
+    for question, answer in zip(questions, results, strict=True):
+        if isinstance(answer, PaperResearchError):
             answer_records.append(
-                PaperQAAnswerRecord(
-                    question=question,
-                    failed=True,
-                    warning=str(exc)[:300],
-                )
+                PaperQAAnswerRecord(question=question, failed=True, warning=str(answer)[:300])
             )
             continue
 
         context_eids: list[str] = []
         source_names: list[str] = []
-        if answer.contexts:
-            for c in answer.contexts:
-                mt, rel_clear = await _classify_material(
-                    ctx,
-                    source_uri=c.source_name,
-                    summary=c.text,
-                    repo_urls=repo_urls,
-                    is_user_paper=c.source_name in paper_urls,
-                    from_web=False,
-                )
-                if not rel_clear:
-                    mt = MaterialType.UNVERIFIED_REFERENCE
+        citations: dict[str, str] = {}
+        for c in answer.contexts or []:
+            chunk_key = f"{c.source_name}#{getattr(c, 'chunk_name', '') or c.locator or c.text[:80]}"
+            eid = chunk_eids.get(chunk_key)
+            if eid is None:
+                if c.source_name not in classified:
+                    # The relationship is a property of the paper, not of one excerpt.
+                    mt, rel_clear = await _classify_material(
+                        ctx,
+                        source_uri=c.source_name,
+                        summary=f"{titles.get(c.source_name, '')}\n{c.summary or c.text}".strip(),
+                        repo_urls=repo_urls,
+                        is_user_paper=c.source_name in paper_urls,
+                        from_web=False,
+                    )
+                    if not rel_clear:
+                        mt = MaterialType.UNVERIFIED_REFERENCE
+                    classified[c.source_name] = (mt, rel_clear)
+                mt, rel_clear = classified[c.source_name]
                 related_repo = None
                 for card in repo_cards:
                     if card.repo_url in c.source_name or c.source_name in card.repo_url:
                         related_repo = card.repo_url
                         break
+                if related_repo is None and mt == MaterialType.OFFICIAL_REPO_PAPER and len(repo_urls) == 1:
+                    related_repo = repo_urls[0]
+                title = titles.get(c.source_name)
                 item = EvidenceItem(
                     id=uuid.uuid4().hex,
                     task_id=task_id,
                     source_type=SourceType.PAPER,
                     source_uri=c.source_name,
                     locator=c.locator,
-                    quote_or_summary=c.text[:2000],
-                    strength=EvidenceStrength.MEDIUM,
+                    quote_or_summary=_evidence_text(c),
+                    strength=(
+                        EvidenceStrength.MEDIUM
+                        if (getattr(c, "quote", "") or not titles)
+                        else EvidenceStrength.WEAK
+                    ),
                     material_type=mt,
                     created_at=datetime.now(timezone.utc),
+                    paper_scoped=bool(title),
+                    paper_title=title or None,
+                    paper_role=(
+                        ("original" if mt == MaterialType.OFFICIAL_REPO_PAPER else "related")
+                        if title
+                        else None
+                    ),
+                    repo_url=related_repo if (title and mt == MaterialType.OFFICIAL_REPO_PAPER) else None,
                 )
                 eid = ctx.evidence_service.add(item)
+                chunk_eids[chunk_key] = eid
                 evidence_ids.append(eid)
-                context_eids.append(eid)
-                source_names.append(c.source_name)
                 materials.append(
                     PaperMaterial(
                         source_uri=c.source_name,
@@ -170,10 +240,19 @@ async def _query_paperqa_answers(
                         evidence_id=eid,
                         related_repo_url=related_repo,
                         relationship_clear=rel_clear,
-                        summary=c.text[:300],
+                        summary=(getattr(c, "summary", "") or c.text)[:300],
                     )
                 )
+            context_eids.append(eid)
+            source_names.append(c.source_name)
+            if c.locator:
+                citations.setdefault(c.locator, eid)
 
+        warning = None
+        if getattr(answer, "cannot_answer", False):
+            warning = "论文摘录不足以回答这个问题"
+        elif getattr(answer, "unsupported_numbers", None):
+            warning = "回答中的数字未在摘录中找到：" + "、".join(answer.unsupported_numbers[:8])
         answer_records.append(
             PaperQAAnswerRecord(
                 question=question,
@@ -181,10 +260,37 @@ async def _query_paperqa_answers(
                 context_evidence_ids=context_eids,
                 source_names=source_names,
                 failed=False,
+                warning=warning,
+                citations=citations,
+                unsupported_numbers=list(getattr(answer, "unsupported_numbers", []) or []),
             )
         )
 
     return answer_records, materials, evidence_ids
+
+
+def _pending_paper_evidence(
+    ctx, task_id: str, url: str, reason: str, *, locator: str = "paper_url"
+) -> tuple[str, PaperMaterial]:
+    item = EvidenceItem(
+        id=uuid.uuid4().hex,
+        task_id=task_id,
+        source_type=SourceType.PAPER,
+        source_uri=url,
+        locator=locator,
+        quote_or_summary=reason,
+        strength=EvidenceStrength.MISSING,
+        material_type=MaterialType.UNVERIFIED_REFERENCE,
+        created_at=datetime.now(timezone.utc),
+    )
+    eid = ctx.evidence_service.add(item)
+    return eid, PaperMaterial(
+        source_uri=url,
+        material_type=MaterialType.UNVERIFIED_REFERENCE,
+        evidence_id=eid,
+        relationship_clear=False,
+        summary=url,
+    )
 
 
 async def paper_research(state: MOState) -> MOState:
@@ -215,8 +321,6 @@ async def paper_research(state: MOState) -> MOState:
     # provides a typed, materialized document reference.
     with Session(db.get_engine()) as session:
         repo_cards = RepoCardRepository(session).list_by_task(task_id)
-    doc_paths: list[str] = list(paper_urls)
-
     materials: list[PaperMaterial] = []
     evidence_ids: list[str] = []
     paperqa_answers: list[PaperQAAnswerRecord] = []
@@ -225,6 +329,41 @@ async def paper_research(state: MOState) -> MOState:
     web_research_status: str | None = None
     web_diagnostic_codes: list[str] = []
     web_bounded = False
+    papers: list = []
+
+    # PaperQA reads local files. Declared papers are downloaded first through
+    # the SSRF-guarded fetcher (size/time capped, cached across tasks); only
+    # http(s) URLs and arXiv ids are accepted, so task input can never make the
+    # server read one of its own files. Injected test adapters keep receiving
+    # the raw URLs.
+    from ...adapters.paper_research.paperqa_adapter import PaperQAAdapter
+
+    doc_paths: list[str] = []
+    if paper_urls and isinstance(ctx.paper_adapter, PaperQAAdapter):
+        from ...config import get_settings as _get_settings
+        from ...services.papers.materialize import materialize_papers
+
+        await publish_node_event(ctx, NODE_ID, NodeStatus.RUNNING, logs=["downloading papers"])
+        papers, paper_failures = await materialize_papers(
+            paper_urls, cache_dir=_get_settings().paper_index_dir
+        )
+        for failure in paper_failures:
+            eid, material = _pending_paper_evidence(
+                ctx,
+                task_id,
+                failure.source_url,
+                f"{failure.message}（{failure.source_url}）",
+                locator="paper_download_failed",
+            )
+            evidence_ids.append(eid)
+            materials.append(material)
+        doc_paths = [p.path for p in papers]
+        await publish_node_event(
+            ctx, NODE_ID, NodeStatus.RUNNING, logs=[f"papers ready {len(papers)}/{len(paper_urls)}"]
+        )
+    elif paper_urls:
+        doc_paths = list(paper_urls)
+    ready_urls = [p.source_url for p in papers] if papers else list(doc_paths)
 
     # PaperQA 多问题深度查询（PRD F-006 / F-009）
     if doc_paths:
@@ -239,64 +378,32 @@ async def paper_research(state: MOState) -> MOState:
                 repo_urls=repo_urls,
                 paper_urls=paper_urls,
                 repo_cards=repo_cards,
+                papers=papers or None,
             )
             materials.extend(qa_materials)
             evidence_ids.extend(qa_evidence_ids)
+            if paperqa_answers and all(a.failed for a in paperqa_answers):
+                # Nothing was answered: keep each paper visible as a pending item.
+                reason = (paperqa_answers[0].warning or "")[:120]
+                for url in ready_urls:
+                    eid, material = _pending_paper_evidence(
+                        ctx, task_id, url, f"Paper URL pending deep research: {url} ({reason})"
+                    )
+                    evidence_ids.append(eid)
+                    materials.append(material)
         except PaperResearchError:
             # PaperQA 完全不可用：对每个 paper URL 登记降级 evidence
-            for url in paper_urls:
-                item = EvidenceItem(
-                    id=uuid.uuid4().hex,
-                    task_id=task_id,
-                    source_type=SourceType.PAPER,
-                    source_uri=url,
-                    locator="paper_url",
-                    quote_or_summary=f"Paper URL pending deep research: {url}",
-                    strength=EvidenceStrength.MISSING,
-                    material_type=MaterialType.UNVERIFIED_REFERENCE,
-                    created_at=datetime.now(timezone.utc),
+            for url in ready_urls:
+                eid, material = _pending_paper_evidence(
+                    ctx, task_id, url, f"Paper URL pending deep research: {url}"
                 )
-                eid = ctx.evidence_service.add(item)
                 evidence_ids.append(eid)
-                materials.append(
-                    PaperMaterial(
-                        source_uri=url,
-                        material_type=MaterialType.UNVERIFIED_REFERENCE,
-                        evidence_id=eid,
-                        relationship_clear=False,
-                        summary=url,
-                    )
-                )
+                materials.append(material)
             paperqa_answers.append(
                 PaperQAAnswerRecord(
                     question="(全部查询失败)",
                     failed=True,
                     warning="PaperQA adapter 不可用",
-                )
-            )
-    else:
-        # 无文档路径：仅登记 paper_urls 为待调研
-        for url in paper_urls:
-            item = EvidenceItem(
-                id=uuid.uuid4().hex,
-                task_id=task_id,
-                source_type=SourceType.PAPER,
-                source_uri=url,
-                locator="paper_url",
-                quote_or_summary=f"Paper URL pending deep research: {url}",
-                strength=EvidenceStrength.MISSING,
-                material_type=MaterialType.UNVERIFIED_REFERENCE,
-                created_at=datetime.now(timezone.utc),
-            )
-            eid = ctx.evidence_service.add(item)
-            evidence_ids.append(eid)
-            materials.append(
-                PaperMaterial(
-                    source_uri=url,
-                    material_type=MaterialType.UNVERIFIED_REFERENCE,
-                    evidence_id=eid,
-                    relationship_clear=False,
-                    summary=url,
                 )
             )
 

@@ -42,7 +42,7 @@ gpt-researcher==0.16.1
 dashscope==1.27.7
 
 # P5 论文全文兜底
-pypdf==5.1.0
+pypdf==6.9.2
 
 # 测试
 pytest==9.1.1

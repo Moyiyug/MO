@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     paper_index_dir: str = "./runtime/indexes/paper"
     # paper-qa 是否联网查询论文元数据（Semantic Scholar/Crossref）。默认关闭，避免 429 限流。
     paperqa_use_doc_details: bool = False
+    # PaperQA embeddings: Qwen text-embedding over DashScope compatible mode
+    # (needs QWEN_API_KEY; falls back to sparse keyword retrieval without it).
+    paperqa_embedding_model: str = "text-embedding-v4"
+    paperqa_embedding_dimension: int = Field(default=1024, ge=64, le=2048)
+    paperqa_evidence_k: int = Field(default=12, ge=2, le=40)
+    paperqa_answer_max_sources: int = Field(default=6, ge=1, le=20)
     web_search_retriever: str = ""
 
     @field_validator("web_search_retriever", mode="before")

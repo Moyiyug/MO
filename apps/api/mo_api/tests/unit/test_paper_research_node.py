@@ -141,22 +141,22 @@ def _make_execute_context(
 # ── _build_deep_research_questions ───────────────────────────────────────
 
 
-def test_build_deep_research_questions_returns_four_questions() -> None:
+def test_build_deep_research_questions_goal_first_then_paper_reading() -> None:
     questions = _build_deep_research_questions(
         "对比 RAG 框架", ["LangChain", "LlamaIndex"]
     )
-    assert len(questions) == 4
-    assert any("核心结论" in q for q in questions)
-    assert any("架构设计" in q for q in questions)
-    assert any("工程成熟度" in q for q in questions)
-    assert any("多方案选型" in q for q in questions)
+    assert len(questions) == 5
+    assert "对比 RAG 框架" in questions[0]
+    assert any("核心方法" in q for q in questions)
+    assert any("实验结果" in q and "数值" in q for q in questions)
+    assert any("LangChain、LlamaIndex" in q and "超参数" in q for q in questions)
+    assert any("局限" in q for q in questions)
 
 
-def test_build_deep_research_questions_fallback_goal() -> None:
+def test_build_deep_research_questions_without_goal() -> None:
     questions = _build_deep_research_questions("", [])
     assert len(questions) == 4
-    # 使用默认文案
-    assert any("本次仓库调研目标" in q for q in questions)
+    assert any("相关代码仓库" in q for q in questions)
 
 
 # ── _query_paperqa_answers ──────────────────────────────────────────────
@@ -737,4 +737,89 @@ async def test_paper_scout_not_called_when_disabled(engine, monkeypatch) -> None
     )
     assert calls == []
     assert isinstance(result["evidence_items"], list)
+    clear_context(task_id)
+
+
+# ── 真实 PaperQAAdapter 路径：先下载论文，再按页引用登记证据 ─────────────
+
+
+@pytest.mark.asyncio
+async def test_real_adapter_materializes_papers_and_records_cited_evidence(engine, monkeypatch, tmp_path) -> None:
+    from mo_api.adapters.paper_research.paperqa_adapter import PaperQAAdapter
+    from mo_api.services.papers import materialize as mat
+
+    paper_url = "https://arxiv.org/abs/1603.09320"
+    bad_url = "https://example.org/paywalled"
+    pdf = tmp_path / "hnsw.pdf"
+    pdf.write_bytes(b"%PDF-1.4 demo")
+
+    async def fake_materialize(urls, *, cache_dir, fetch=None):
+        assert urls == [paper_url, bad_url]
+        return (
+            [
+                mat.MaterializedPaper(
+                    source_url=paper_url,
+                    path=str(pdf),
+                    docname="Malkov2016",
+                    citation="Malkov & Yashunin 2016",
+                    title="HNSW",
+                    content_hash="h1",
+                )
+            ],
+            [mat.MaterializeFailure(bad_url, "PAPER_NOT_FULLTEXT", "该链接没有返回论文 PDF")],
+        )
+
+    monkeypatch.setattr(mat, "materialize_papers", fake_materialize)
+    seen_papers: list = []
+
+    class _Adapter(PaperQAAdapter):
+        async def query_papers(self, doc_paths, question, *, task_id, papers=None):
+            seen_papers.append(papers)
+            return PaperAnswer(
+                answer="M 的合理范围是 5–48（Malkov2016 第6页）。",
+                contexts=[
+                    PaperContext(
+                        text="A reasonable range of M is from 5 to 48.",
+                        source_name=paper_url,
+                        locator="Malkov2016 · 第 6 页",
+                        summary="M 的合理范围是 5 到 48。",
+                        quote="A reasonable range of M is from 5 to 48.",
+                        pages="6",
+                        docname="Malkov2016",
+                        chunk_name="Malkov2016 pages 6-6",
+                    )
+                ],
+            )
+
+    task_id = uuid.uuid4().hex
+    with Session(engine) as session:
+        _seed_task(session, task_id)
+        gateway = _FakeModelGateway('{"material_type":"official_repo_paper","relationship_clear":true}')
+        _make_execute_context(session, task_id, paper_adapter=_Adapter(model_gateway=object()), model_gateway=gateway)
+
+    await paper_research(
+        {
+            "task_id": task_id,
+            "goal": "理解 hnswlib",
+            "repo_urls": ["https://github.com/nmslib/hnswlib"],
+            "paper_urls": [paper_url, bad_url],
+            "permissions": {"allow_web_search": False},
+        }
+    )
+
+    assert seen_papers and all(p and p[0].docname == "Malkov2016" for p in seen_papers)
+    # One classification per paper, not one per context and question.
+    assert gateway.recipe_ids.count("paper.classify_material") == 1
+    with Session(engine) as session:
+        items = EvidenceService(session).list_by_task(task_id)
+        seed = ReportSectionSeedRepository(session).list_by_task_and_section(task_id, "paper_supplement")[0]
+    cited = [i for i in items if i.locator == "Malkov2016 · 第 6 页"]
+    assert len(cited) == 1  # the same chunk across questions is one evidence row
+    assert cited[0].paper_scoped and cited[0].paper_role == "original"
+    assert cited[0].repo_url == "https://github.com/nmslib/hnswlib"
+    assert "> A reasonable range of M" in cited[0].quote_or_summary
+    failed = [i for i in items if i.locator == "paper_download_failed"]
+    assert len(failed) == 1 and failed[0].source_uri == bad_url
+    answers = seed.structured_data["paperqa_answers"]
+    assert answers and all(a["citations"] == {"Malkov2016 · 第 6 页": cited[0].id} for a in answers)
     clear_context(task_id)
