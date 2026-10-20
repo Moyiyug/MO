@@ -11,7 +11,7 @@ import { PermissionDefaults } from './components/PermissionDefaults'
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon; hue: string }> = [
   { id: 'settings-learning', label: '学习偏好', icon: GraduationCap, hue: 'm3-hue-blue' },
   { id: 'settings-models', label: '模型', icon: Cpu, hue: 'm3-hue-violet' },
-  { id: 'settings-routes', label: '能力路由', icon: Route, hue: 'm3-hue-amber' },
+  { id: 'settings-routes', label: '模型分工', icon: Route, hue: 'm3-hue-amber' },
   { id: 'settings-permissions', label: '权限默认值', icon: ShieldCheck, hue: 'm3-hue-green' },
   { id: 'settings-data', label: '数据与存储', icon: Database, hue: 'm3-hue-rose' },
   { id: 'settings-about', label: '关于 MO', icon: Info, hue: 'm3-hue-code' },
@@ -48,7 +48,6 @@ export function SettingsView() {
             )
           })}
         </ul>
-        <p className="m3-settings-foot">只读展示后端公开的模型能力，不读取或显示任何凭据。</p>
       </nav>
 
       <div className="m3-settings-body">
