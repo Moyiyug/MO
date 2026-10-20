@@ -5,6 +5,7 @@ import { useSaveNoteProgress } from '@/api/notebooks'
 import { Button } from '@/components/ui/button'
 import type { NotebookNote, QuizItem } from '@/types/notebook'
 
+import { InlineCode } from './InlineCode'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import type { ChunkIndex } from './useChunkIndex'
 import { isCorrect } from './quizScore'
@@ -173,17 +174,5 @@ function QuizQuestion({
         </div>
       ) : null}
     </li>
-  )
-}
-
-/** Plain text with `inline code` spans; never parses HTML. */
-function InlineCode({ text }: { text: string }) {
-  const parts = text.split(/(`[^`\n]+`)/g)
-  return (
-    <>
-      {parts.map((part, index) =>
-        part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={index}>{part.slice(1, -1)}</code> : part,
-      )}
-    </>
   )
 }

@@ -14,7 +14,7 @@ from mo_api.services import notebook_ingest as ingest
 from mo_api.services import notebook_repo
 from mo_api.services.notebook_ingest import SourceIngestError
 from mo_api.services.notebook_service import NotebookService
-from mo_api.services.notebook_studio import StudioService, parse_quiz, validate_output
+from mo_api.services.notebook_studio import StudioService, parse_glossary, parse_quiz, validate_output
 from mo_api.storage.agent_repository import AgentRepository
 from mo_api.storage.agent_tables import NotebookNoteTable
 from mo_api.storage.tables import EvidenceTable, MechanismExplainerTable, RepoCardTable, TaskTable
@@ -274,3 +274,40 @@ def test_task_status_labels_cover_every_status() -> None:
 
     assert set(_TASK_STATUS_ZH) == {status.value for status in TaskStatus}
     assert all(not label.isascii() for label in _TASK_STATUS_ZH.values())
+
+
+def test_parse_glossary_old_and_new_tables() -> None:
+    old = (
+        "覆盖范围 [S1.1]。\n\n| 术语 | 一句话解释 | 在代码中的位置 | 出处 |\n|---|---|---|---|\n"
+        "| `ef_` | 当 `a \\|\\| b` 时收候选 [S1.2] | `idx.py` 第 3-9 行 | [S1.3][S9.9] |\n"
+        "| | 空术语行被跳过 | | |\n\n## 关系\n正文"
+    )
+    items = parse_glossary(old, {"S1.2": "x", "S1.3": "y"})
+    assert len(items) == 1
+    assert items[0]["term"] == "`ef_`" and items[0]["category"] is None
+    assert items[0]["explanation"] == "当 `a || b` 时收候选"
+    assert items[0]["location"] == "`idx.py` 第 3-9 行" and items[0]["refs"] == ["S1.2", "S1.3"]
+    new = "| 术语 | 类别 | 一句话解释 | 在代码中的位置 | 出处 |\n| --- | --- | --- | --- | --- |\n| `Index` | 类 | 索引 | `idx.py` | [S1.3] |"
+    assert parse_glossary(new)[0] == {"id": "g1", "term": "`Index`", "category": "类", "explanation": "索引", "location": "`idx.py`", "refs": ["S1.3"]}
+    assert parse_glossary("没有表格") == []
+
+
+def test_studio_glossary_stores_structured_cards(engine) -> None:
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None)
+        asyncio.run(NotebookService(session).add_repo(nb.id, url=REPO, loader=_loader))
+
+        async def complete(messages):
+            assert "类别" in messages[1]["content"]
+            rows = "".join(f"| `sym{i}` | 函数 | 第 {i} 个符号的作用 [S1.3] | `tinyann/index.py` 第 7-9 行 | [S1.3][S1.99] |\n" for i in range(12))
+            return "覆盖 tinyann 的核心符号 [S1.3]。\n\n| 术语 | 类别 | 一句话解释 | 在代码中的位置 | 出处 |\n|---|---|---|---|---|\n" + rows + "\n## 关系\n见上。"
+
+        note = StudioService(session).start(nb.id, "glossary", None)
+        asyncio.run(StudioService(session).run(note.id, complete))
+        row = session.get(NotebookNoteTable, note.id)
+        session.refresh(row)
+        assert row.status == "ready"
+        cards = row.meta["glossary"]
+        assert len(cards) == 12 and cards[0]["category"] == "函数" and cards[0]["refs"] == ["S1.3"]
+        assert "|" in row.content  # export still uses the Markdown table

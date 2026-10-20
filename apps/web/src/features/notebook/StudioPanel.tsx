@@ -35,6 +35,7 @@ import { Textarea } from '@/components/ui/textarea'
 import type { NotebookNote, StudioKind } from '@/types/notebook'
 
 import { CallPathGraph } from './CallPathGraph'
+import { GlossaryView } from './GlossaryView'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { relativeTime } from './notebookText'
 import { QuizView } from './QuizView'
@@ -314,7 +315,18 @@ function NoteViewer({
         {!editing && note.status === 'ready' && note.kind === 'quiz' && note.meta?.quiz?.length ? (
           <QuizView note={note} chunks={chunks} onOpenRef={onOpenRef} />
         ) : null}
-        {!editing && note.status === 'ready' && note.kind !== 'quiz' ? (
+        {!editing && note.status === 'ready' && note.kind === 'glossary' ? (
+          <>
+            <div className="mo-print-hide">
+              <GlossaryView note={note} chunks={chunks} onOpenRef={onOpenRef} onEvidence={onEvidence} />
+            </div>
+            {/* Printing a deck makes no sense: print/PDF gets the full table instead. */}
+            <div className="mo-print-only">
+              <NotebookMarkdown content={note.content} evidenceIds={note.evidence_ids} chunks={chunks} className="mo-note-body" />
+            </div>
+          </>
+        ) : null}
+        {!editing && note.status === 'ready' && note.kind !== 'quiz' && note.kind !== 'glossary' ? (
           <NotebookMarkdown
             content={note.content}
             evidenceIds={note.evidence_ids}

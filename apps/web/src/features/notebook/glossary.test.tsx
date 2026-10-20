@@ -1,0 +1,154 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { NotebookNote } from '@/types/notebook'
+
+import { glossaryOf, locationRef, parseGlossaryMarkdown, shuffled } from './glossary'
+import { GlossaryView } from './GlossaryView'
+import type { ChunkIndex } from './useChunkIndex'
+
+const OLD = `下面 3 张概念卡覆盖 hnswlib [S1.1]。
+
+| 术语 | 一句话解释 | 在代码中的位置 | 出处 |
+|---|---|---|---|
+| \`ef_\` | 查询期候选表大小；\`size() < ef \\|\\| lowerBound > dist\` 时收候选 | \`hnswlib/hnswalg.h\` 第 241-320 行 \`searchBaseLayerST\` | [S1.9][S1.11] |
+| \`M_\` / \`maxM0_\` | 每元素邻居上限 [S1.7] | \`hnswlib/hnswalg.h\` 构造函数 | [S1.7] |
+| \`L2Space\` | 按维度选 SIMD 距离函数 | \`hnswlib/space_l2.h:10-40\` | [S1.36] |
+
+## 关系一
+\`ef_\` 越大召回越高 [S1.9]。`
+
+const NEW = `覆盖范围。
+
+| 术语 | 类别 | 一句话解释 | 在代码中的位置 | 出处 |
+| --- | --- | --- | --- | --- |
+| \`addPoint\` | 函数 | 插入一个点 | \`hnswlib/hnswalg.h\` 第 900-1000 行 | [S1.20] |
+`
+
+const chunk = (ref: string, path: string, start: number, end: number) => ({
+  ref, sourceId: 's1', sourceTitle: 'nmslib/hnswlib', sourceKind: 'repo' as const, text: `// ${ref}`, meta: { path, start_line: start, end_line: end },
+})
+
+const chunks: ChunkIndex = {
+  byRef: {
+    'S1.9': chunk('S1.9', 'hnswlib/hnswalg.h', 160, 240),
+    'S1.11': chunk('S1.11', 'hnswlib/hnswalg.h', 241, 320),
+    'S1.7': chunk('S1.7', 'hnswlib/hnswalg.h', 81, 160),
+    'S1.36': chunk('S1.36', 'hnswlib/space_l2.h', 1, 60),
+    'S1.40': chunk('S1.40', 'hnswlib/space_l2.h', 1, 60),
+  },
+  titleByPrefix: { S1: 'nmslib/hnswlib' },
+  sourceIdByPrefix: { S1: 's1' },
+}
+
+describe('glossary parsing', () => {
+  it('reads old 4-column tables with escaped pipes and keeps intro / relations apart', () => {
+    const parsed = parseGlossaryMarkdown(OLD)
+    expect(parsed.items).toHaveLength(3)
+    expect(parsed.intro).toContain('下面 3 张概念卡')
+    expect(parsed.rest).toMatch(/^## 关系一/)
+    const [ef, m] = parsed.items
+    expect(ef).toMatchObject({ id: 'g1', term: '`ef_`', category: null, refs: ['S1.9', 'S1.11'] })
+    expect(ef.explanation).toContain('size() < ef || lowerBound > dist')
+    expect(ef.location).toContain('第 241-320 行')
+    expect(m.explanation).toBe('每元素邻居上限')
+    expect(m.refs).toEqual(['S1.7'])
+  })
+
+  it('reads the new 5-column table with a category column', () => {
+    const [item] = parseGlossaryMarkdown(NEW).items
+    expect(item).toMatchObject({ term: '`addPoint`', category: '函数', explanation: '插入一个点', refs: ['S1.20'] })
+  })
+
+  it('prefers structured backend items and falls back to markdown without a table', () => {
+    const structured = [{ id: 'g1', term: 'x', explanation: 'y', location: '', refs: [] }]
+    expect(glossaryOf(OLD, structured).items).toBe(structured)
+    expect(glossaryOf('只有一段话', undefined)).toEqual({ intro: '只有一段话', items: [], rest: '' })
+  })
+
+  it('opens the cited chunk whose file and lines match the location', () => {
+    const [ef, m, l2] = parseGlossaryMarkdown(OLD).items
+    expect(locationRef(ef, chunks)).toBe('S1.11')
+    expect(locationRef(m, chunks)).toBe('S1.7')
+    expect(locationRef(l2, chunks)).toBe('S1.36')
+    expect(locationRef({ ...ef, refs: [] }, chunks)).toBe('S1.11')
+    expect(locationRef({ ...ef, refs: [], location: '无' }, chunks)).toBeNull()
+  })
+
+  it('shuffles without losing cards', () => {
+    expect(shuffled([1, 2, 3, 4], () => 0).sort()).toEqual([1, 2, 3, 4])
+  })
+})
+
+describe('glossary flashcards', () => {
+  const fetchMock = vi.fn(async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    fetchMock.mockClear()
+  })
+
+  const note = (answers: Record<string, string> = {}) =>
+    ({ id: 'n1', notebook_id: 'nb-1', title: '术语表', content: OLD, origin: 'studio', kind: 'glossary', status: 'ready', evidence_ids: [], meta: { progress: { answers } } }) as unknown as NotebookNote
+
+  const renderView = (n: NotebookNote, onOpenRef = vi.fn()) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GlossaryView note={n} chunks={chunks} onOpenRef={onOpenRef} />
+      </QueryClientProvider>,
+    )
+
+  it('flips with click and space, pages with arrow keys and shows progress', async () => {
+    renderView(note())
+    const card = screen.getByTestId('flashcard')
+    expect(screen.getByText('ef_', { selector: '.mo-flash-term code' })).toBeInTheDocument()
+    expect(card).not.toHaveClass('is-flipped')
+    await userEvent.click(card)
+    expect(card).toHaveClass('is-flipped')
+    await userEvent.keyboard(' ')
+    expect(screen.getByTestId('flashcard')).not.toHaveClass('is-flipped')
+    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByText('M_', { selector: '.mo-flash-term code' })).toBeInTheDocument()
+    expect(screen.getByText('2').closest('.mo-flash-count')).toHaveTextContent('2 / 3')
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(screen.getByText('ef_', { selector: '.mo-flash-term code' })).toBeInTheDocument()
+  })
+
+  it('opens the source lines from the back of the card', async () => {
+    const onOpenRef = vi.fn()
+    renderView(note(), onOpenRef)
+    await userEvent.click(screen.getByTestId('flashcard'))
+    await userEvent.click(screen.getByRole('button', { name: /hnswlib\/hnswalg\.h:241-320/ }))
+    expect(onOpenRef).toHaveBeenCalledWith('S1.11')
+    expect(screen.getByTestId('flashcard')).toHaveClass('is-flipped')
+  })
+
+  it('marks mastery, saves it on the note and reviews only unmastered cards', async () => {
+    renderView(note())
+    await userEvent.click(screen.getByRole('button', { name: '记住了' }))
+    expect(fetchMock).toHaveBeenCalled()
+    const [, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body))).toEqual({ progress: { answers: { g1: 'known' } } })
+    await userEvent.click(screen.getByRole('button', { name: '再看看' }))
+    expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 1再看看 1未标 1')
+    await userEvent.click(screen.getByRole('button', { name: /只复习未记住（2）/ }))
+    expect(screen.getByText('复习未记住')).toBeInTheDocument()
+    expect(screen.getByText('M_', { selector: '.mo-flash-term code' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('卡片进度')).getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('restores saved mastery and lists every term without a table', async () => {
+    renderView(note({ g2: 'again', q1: 'A' }))
+    expect(screen.getByLabelText('掌握情况')).toHaveTextContent('再看看 1')
+    await userEvent.click(screen.getByRole('button', { name: '列表' }))
+    expect(document.querySelector('table')).toBeNull()
+    const rows = document.querySelectorAll('.mo-gloss-list > li')
+    expect(rows).toHaveLength(3)
+    expect(rows[1]).toHaveClass('is-again')
+    expect(rows[2]).toHaveTextContent('hnswlib/space_l2.h:10-40')
+  })
+})

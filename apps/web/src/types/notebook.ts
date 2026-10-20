@@ -129,6 +129,15 @@ export interface QuizItem {
   refs: string[]
 }
 
+export interface GlossaryItem {
+  id: string
+  term: string
+  category?: string | null
+  explanation: string
+  location: string
+  refs: string[]
+}
+
 export interface NoteMeta {
   stage?: 'collecting' | 'generating' | 'checking' | 'done' | 'failed'
   stage_label?: string
@@ -137,6 +146,7 @@ export interface NoteMeta {
   quality?: { citations?: number; warning?: string; dropped_refs?: string[] }
   graph?: CallPathGraph
   quiz?: QuizItem[]
+  glossary?: GlossaryItem[]
   progress?: { answers?: Record<string, string> }
   error?: string
 }

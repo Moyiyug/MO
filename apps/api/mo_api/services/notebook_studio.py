@@ -85,9 +85,15 @@ KINDS: dict[str, dict[str, Any]] = {
     "glossary": {
         "label": "术语表",
         "priority": {"design": 4, "params": 4, "call_step": 4, "paper": 4, "overview": 3, "modules": 3, "readme": 3, "code": 2, "call_path": 2},
-        "instruction": """输出「术语表 / 概念卡」，Markdown。先一句话说明覆盖范围，然后一个表格：
-| 术语 | 一句话解释 | 在代码中的位置 | 出处 |
-收录 10-18 个读懂这个仓库必须掌握的术语（算法概念、关键类/函数、关键参数），解释要针对本仓库的用法而不是通用百科定义；位置写文件路径与符号（反引号）；出处列写引用标签。表格后按主题分 2-4 组列出“概念之间的关系”。""",
+        "instruction": """输出「术语表 / 概念卡」（前端会把每一行做成可翻面的记忆卡片），Markdown。先一句话说明覆盖范围，然后一个表格，列固定为：
+| 术语 | 类别 | 一句话解释 | 在代码中的位置 | 出处 |
+收录 10-18 个读懂这个仓库必须掌握的术语（算法概念、关键类/函数、关键参数）。
+- 术语：反引号包住的符号或简短概念名；同一张卡不要塞超过 3 个符号。
+- 类别：只能是「概念」「类」「函数」「参数」「数据结构」「接口」之一。
+- 一句话解释：针对本仓库的用法而不是通用百科定义，一句话、不超过 80 字，可用反引号写代码。
+- 在代码中的位置：`文件路径` + 行号范围（来源里有就写，如 第 241-320 行）+ 符号（反引号）。
+- 出处：引用标签。
+表格单元格里不要换行，代码中的竖线写成 \\|。表格后按主题分 2-4 组列出“概念之间的关系”。""",
     },
     "faq": {
         "label": "常见问题",
@@ -325,6 +331,82 @@ def parse_quiz(text: str, valid: dict[str, str]) -> list[dict[str, Any]]:
     return out[:12]
 
 
+_TABLE_SPLIT = re.compile(r"(?<!\\)\|")
+_SEPARATOR_CELL = re.compile(r"^:?-{2,}:?$")
+_GLOSSARY_COLUMNS = {
+    "term": ("术语", "概念", "名称", "term"),
+    "category": ("类别", "类型", "分类", "category"),
+    "explanation": ("解释", "含义", "说明", "定义", "explanation"),
+    "location": ("位置", "location"),
+    "refs": ("出处", "引用", "来源", "refs"),
+}
+
+
+def _table_cells(line: str) -> list[str]:
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [cell.strip().replace("\\|", "|") for cell in _TABLE_SPLIT.split(body)]
+
+
+def parse_glossary(text: str, valid: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Rows of the first glossary-shaped Markdown table as flashcard items.
+
+    Columns are matched by header name (old outputs have no 类别 column), falling back to
+    position. Citation labels are pulled out of every cell into ``refs``.
+    """
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines) - 1:
+        head, sep = lines[index].strip(), lines[index + 1].strip()
+        if head.startswith("|") and sep.startswith("|") and all(_SEPARATOR_CELL.match(c.replace(" ", "")) for c in _table_cells(sep) if c):
+            break
+        index += 1
+    else:
+        return []
+    header = [h.strip("*` ").lower() for h in _table_cells(lines[index])]
+    column: dict[str, int] = {}
+    for key, names in _GLOSSARY_COLUMNS.items():
+        for pos, name in enumerate(header):
+            if pos not in column.values() and any(n in name for n in names):
+                column[key] = pos
+                break
+    if "term" not in column:
+        column = {"term": 0, "explanation": 1, "location": 2, "refs": 3}
+    items: list[dict[str, Any]] = []
+    for line in lines[index + 2 :]:
+        if not line.strip().startswith("|"):
+            break
+        cells = _table_cells(line)
+
+        def cell(key: str) -> str:
+            pos = column.get(key)
+            return cells[pos] if pos is not None and pos < len(cells) else ""
+
+        term = _REF.sub("", cell("term")).strip()
+        if not term:
+            continue
+        refs = list(dict.fromkeys(_REF.findall(line)))
+        if valid is not None:
+            refs = [ref for ref in refs if ref in valid]
+        category = _REF.sub("", cell("category")).strip("`* ")
+        items.append(
+            {
+                "id": f"g{len(items) + 1}",
+                "term": term[:200],
+                "category": category[:12] or None,
+                "explanation": re.sub(r"\s{2,}", " ", _REF.sub("", cell("explanation"))).strip()[:800],
+                "location": _REF.sub("", cell("location")).strip()[:400],
+                "refs": refs[:8],
+            }
+        )
+        if len(items) >= 40:
+            break
+    return items
+
+
 class StudioService:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -420,6 +502,8 @@ class StudioService:
                 content, evidence, report = validate_output(raw, valid)
                 if len(content) < 200:
                     raise RuntimeError("OUTPUT_TOO_SHORT")
+                if kind == "glossary":
+                    meta["glossary"] = parse_glossary(content, valid)
             if kind == "call_paths" and graph.get("paths"):
                 meta["graph"] = graph
             meta.update({"stage": "done", "stage_label": "已完成", "quality": report})
