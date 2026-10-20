@@ -162,6 +162,21 @@ export function NotebookLayout({
     const node = scroller.current
     if (node) node.scrollTop = node.scrollHeight
   }, [conversationId])
+  // Cards that appear without a new message (approval, tool rows, choice card) still pin the view.
+  const atBottomRef = useRef(true)
+  useEffect(() => {
+    atBottomRef.current = atBottom
+  }, [atBottom])
+  useEffect(() => {
+    const node = scroller.current
+    const content = node?.firstElementChild
+    if (!node || !content || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) node.scrollTop = node.scrollHeight
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [conversationId])
 
   const title = notebookTitle(conversation.title, titleById)
   const hasMessages = messages.length > 0
@@ -212,6 +227,7 @@ export function NotebookLayout({
             const node = event.currentTarget
             setAtBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 120)
           }}>
+            <div className="mo-nb-thread">
             {timeline({
               emptyState,
               renderAssistantMarkdown: (message) => (
@@ -230,6 +246,7 @@ export function NotebookLayout({
               formatUserText: (text) => maskTaskIds(text, titleById),
             })}
             <div className="h-6" />
+            </div>
           </div>
           {!atBottom ? (
             <button type="button" className="mo-nb-jump" onClick={() => { const node = scroller.current; if (node) node.scrollTop = node.scrollHeight }}>

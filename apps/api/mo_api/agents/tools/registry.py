@@ -29,7 +29,9 @@ _WINDOWS_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'\"]+")
 _UNC_PATH = re.compile(r"\\\\[^\\\s]+\\[^\s'\"]+")
 _FILE_URI = re.compile(r"\bfile:/+[^\s'\"]+", re.IGNORECASE)
 _FORWARD_UNC_PATH = re.compile(r"(?<![:/])//[^/\s]+/[^\s'\"]+")
-_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/(?!/)[^\s'\"]+")
+# A path segment starts with an ASCII name character and never contains CJK text, so
+# prose such as 「复现难度/可复现性」 or 「0.50/0.44」 is not swallowed as a path.
+_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/(?!/)(?=[A-Za-z._~])[^\s'\"\u3000-\u9fff\uff00-\uffef]+")
 _CREDENTIAL = re.compile(
     r"\b(?:bearer\s+[^\s,;]+|(?:credential|api[_ -]?key|token|secret|password|"
     r"authorization|auth|base[_ -]?url)\s*[:=]\s*[^\s,;]+)",

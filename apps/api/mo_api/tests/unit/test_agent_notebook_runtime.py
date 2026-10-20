@@ -227,3 +227,10 @@ def test_plain_text_clarifying_question_is_kept() -> None:
     assert _is_clarifying_question("找到 5 个同名任务，请在卡片里选一个：你想审阅哪一份？")
     assert not _is_clarifying_question("YOLOv5 比 YOLOv8 快 30%。")
     assert not _is_clarifying_question('{"content": "x"}')
+
+
+def test_path_redaction_spares_chinese_prose_with_slashes() -> None:
+    from mo_api.agents.tools.registry import _UNIX_PATH
+
+    assert _UNIX_PATH.sub("[redacted]", "复现难度/可复现性 0.60") == "复现难度/可复现性 0.60"
+    assert _UNIX_PATH.sub("[redacted]", "读取 /workspace/x/mo.db 失败") == "读取 [redacted] 失败"
