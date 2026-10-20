@@ -13,7 +13,8 @@ import { HeaderSlotContext } from './headerSlotContext'
  */
 export function GlobalShell() {
   const location = useLocation()
-  const inNotebooks = useMatch({ path: '/agent', end: false })
+  // the list page owns the one 新建笔记本 CTA (AUDIT G1); inside a notebook the header belongs to the notebook
+  const inNotebooks = useMatch({ path: '/agent', end: true })
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const nav = useRef<HTMLElement>(null)
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null)

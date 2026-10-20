@@ -1,4 +1,4 @@
-import { FolderGit2, LayoutGrid, List, MoreVertical, NotebookTabs, Plus, Search } from 'lucide-react'
+import { ChevronDown, FolderGit2, LayoutGrid, List, MoreVertical, NotebookTabs, Pencil, Plus, ScrollText, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
@@ -16,11 +16,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Menu } from '@/components/ui/menu'
+import { Segmented } from '@/components/ui/segmented'
 import type { NotebookSummary } from '@/types/notebook'
 
 import { maskTaskIds, notebookTitle, relativeTime } from './notebookText'
 
 type SortKey = 'recent' | 'title'
+
+const TONES = ['tone-blue', 'tone-violet', 'tone-teal', 'tone-amber', 'tone-rose', 'tone-green']
 
 export function NotebookListView() {
   const [query, setQuery] = useState('')
@@ -45,42 +49,45 @@ export function NotebookListView() {
 
   return (
     <div className="mo-nb-list-page">
-      <header className="mo-nb-list-head">
-        <div>
-          <p className="mo-nb-guide-kicker"><NotebookTabs className="size-3.5" aria-hidden="true" />MO 笔记本</p>
+      {/* AUDIT G1: the one 新建笔记本 lives in the global header; no duplicate button or dashed card here */}
+      <header className="mo-page-head">
+        <div className="min-w-0">
           <h1>笔记本</h1>
-          <p className="mo-nb-muted">每个笔记本保存来源、对话、Studio 产出和笔记，下次打开原样恢复。</p>
+          <p>每个笔记本保存来源、对话、Studio 产出和笔记，下次打开原样恢复。</p>
         </div>
-        <Button type="button" onClick={createNotebook} disabled={create.isPending}>
-          <Plus aria-hidden="true" />新建笔记本
-        </Button>
       </header>
-      <div className="mo-nb-list-tools">
-        <div className="mo-nb-search">
-          <Search className="size-4" aria-hidden="true" />
+      <div className="mo-filterbar">
+        <label className="mo-filter-search">
+          <Search aria-hidden="true" />
           <input aria-label="搜索笔记本" placeholder="按名称搜索" value={query} onChange={(event) => setQuery(event.target.value)} />
-        </div>
-        <select aria-label="排序" className="mo-nb-select" value={sort} onChange={(event) => setSort(event.target.value as SortKey)}>
-          <option value="recent">最近更新</option>
-          <option value="title">按名称</option>
-        </select>
-        <div className="mo-seg" role="group" aria-label="视图">
-          <button type="button" aria-pressed={view === 'grid'} aria-label="网格视图" onClick={() => setView('grid')}><LayoutGrid className="size-4" aria-hidden="true" /></button>
-          <button type="button" aria-pressed={view === 'list'} aria-label="列表视图" onClick={() => setView('list')}><List className="size-4" aria-hidden="true" /></button>
-        </div>
+        </label>
+        <label className="mo-filter-select">
+          <select aria-label="排序" value={sort} onChange={(event) => setSort(event.target.value as SortKey)}>
+            <option value="recent">最近更新</option>
+            <option value="title">按名称</option>
+          </select>
+          <ChevronDown aria-hidden="true" />
+        </label>
+        <Segmented
+          ariaLabel="视图"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'grid', label: <LayoutGrid aria-hidden="true" />, ariaLabel: '网格视图' },
+            { value: 'list', label: <List aria-hidden="true" />, ariaLabel: '列表视图' },
+          ]}
+        />
       </div>
-      {notebooks.isLoading ? <p role="status" className="mo-nb-muted py-10">正在加载笔记本…</p> : null}
-      {notebooks.isError ? <p role="alert" className="py-10 text-[var(--mo-danger)]">笔记本列表暂时无法加载。</p> : null}
+      {notebooks.isLoading ? <ul className="mo-nb-cards" aria-hidden="true">{[0, 1, 2, 3].map((i) => <li key={i} className="mo-nb-card-skel" />)}</ul> : null}
+      {notebooks.isError ? <p role="alert" className="ui-callout ui-callout--danger">笔记本列表暂时无法加载。</p> : null}
+      {!notebooks.isLoading && !notebooks.isError && items.length === 0 && !query ? (
+        <div className="mo-nb-list-empty">
+          <span className="mo-nb-hero-mark"><NotebookTabs aria-hidden="true" /></span>
+          <p>还没有笔记本。从一个代码仓库开始学习吧。</p>
+          <Button type="button" onClick={createNotebook} disabled={create.isPending}><Plus aria-hidden="true" />新建笔记本</Button>
+        </div>
+      ) : null}
       <ul className={view === 'grid' ? 'mo-nb-cards' : 'mo-nb-rows'} aria-label="笔记本列表">
-        {view === 'grid' ? (
-          <li>
-            <button type="button" className="mo-nb-card mo-nb-card-new" onClick={createNotebook} disabled={create.isPending}>
-              <Plus className="size-6" aria-hidden="true" />
-              <b>新建笔记本</b>
-              <small>从一个代码仓库开始学习</small>
-            </button>
-          </li>
-        ) : null}
         {items.map((item) => (
           <NotebookCard key={item.id} item={item} titleById={titleById} />
         ))}
@@ -91,7 +98,6 @@ export function NotebookListView() {
 }
 
 function NotebookCard({ item, titleById }: { item: NotebookSummary; titleById: Record<string, string> }) {
-  const [menu, setMenu] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [value, setValue] = useState(item.title)
@@ -99,11 +105,12 @@ function NotebookCard({ item, titleById }: { item: NotebookSummary; titleById: R
   const archive = useArchiveConversation()
   const queryClient = useQueryClient()
   const title = notebookTitle(item.title, titleById)
-  const topics = item.task_titles.map((topic) => maskTaskIds(topic, titleById)).slice(0, 2)
+  const topics = item.task_titles.map((topic) => maskTaskIds(topic, titleById)).slice(0, 1)
+  const tone = TONES[[...item.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % TONES.length]
   return (
-    <li className="mo-nb-card-wrap">
+    <li className={`mo-nb-card-wrap ${tone}`}>
       <Link to={routePaths.agent.conversation(item.id)} className="mo-nb-card">
-        <span className="mo-nb-card-icon"><FolderGit2 className="size-5" aria-hidden="true" /></span>
+        <span className="mo-nb-card-icon">{item.task_titles.length ? <ScrollText aria-hidden="true" /> : <FolderGit2 aria-hidden="true" />}</span>
         <b className="mo-nb-card-title">{title}</b>
         <small className="mo-nb-card-meta">
           {relativeTime(item.updated_at)} · {item.source_count} 个来源{item.note_count ? ` · ${item.note_count} 条笔记` : ''}
@@ -114,15 +121,19 @@ function NotebookCard({ item, titleById }: { item: NotebookSummary; titleById: R
           </span>
         ) : null}
       </Link>
-      <button type="button" className="mo-nb-card-menu mo-icon-btn" aria-label={`${title} 更多操作`} aria-expanded={menu} onClick={() => setMenu((open) => !open)}>
-        <MoreVertical className="size-4" aria-hidden="true" />
-      </button>
-      {menu ? (
-        <div className="mo-nb-menu" role="menu">
-          <button type="button" role="menuitem" onClick={() => { setMenu(false); setValue(item.title); setRenaming(true) }}>重命名</button>
-          <button type="button" role="menuitem" className="mo-danger-text" onClick={() => { setMenu(false); setDeleting(true) }}>删除</button>
-        </div>
-      ) : null}
+      <Menu
+        label={`${title} 操作`}
+        className="mo-nb-card-menu"
+        items={[
+          { key: 'rename', label: '重命名', icon: <Pencil aria-hidden="true" />, onSelect: () => { setValue(item.title); setRenaming(true) } },
+          { key: 'delete', label: '删除', icon: <Trash2 aria-hidden="true" />, danger: true, onSelect: () => setDeleting(true) },
+        ]}
+        trigger={(props) => (
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={`${title} 更多操作`} {...props}>
+            <MoreVertical aria-hidden="true" />
+          </button>
+        )}
+      />
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent className="mo-nb-dialog max-w-md">
           <DialogHeader>
