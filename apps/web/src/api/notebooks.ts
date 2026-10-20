@@ -43,6 +43,9 @@ export const notebookKeys = {
 
 /** Human-readable failure text for notebook API errors (detail is Chinese from the server). */
 export function notebookErrorText(error: unknown, fallback: string): string {
+  if (error instanceof MOError && error.errorCode === 'transport_timeout') {
+    return '服务响应超时，可能仍在后台处理；稍后刷新查看，或重试。'
+  }
   if (error instanceof MOError && typeof error.detail === 'string' && error.detail.trim()) {
     return error.detail
   }
@@ -419,14 +422,21 @@ export function useGuided(notebookId: string | undefined, enabled = true) {
   })
 }
 
+const GUIDED_WRITE_TIMEOUT_MS = 180_000
+
 function useGuidedWrite<V>(path: (notebookId: string) => string, body: (vars: V) => unknown) {
   const client = useQueryClient()
   return useMutation({
+    // Grading, hints and "直接告诉我" call the model synchronously; the 10s default aborted them mid-turn.
     mutationFn: (vars: V & { notebookId: string }) =>
-      api<GuidedState>(path(vars.notebookId), { method: 'POST', body: JSON.stringify(body(vars)) }),
+      api<GuidedState>(path(vars.notebookId), { method: 'POST', body: JSON.stringify(body(vars)) }, undefined, GUIDED_WRITE_TIMEOUT_MS),
     onSuccess: (state, { notebookId }) => {
       client.setQueryData(notebookKeys.guided(notebookId), state)
       void client.invalidateQueries({ queryKey: notebookKeys.mastery(notebookId) })
+    },
+    // The server keeps working after a client timeout; re-read its phase instead of trusting the stale cache.
+    onError: (_error, { notebookId }) => {
+      void client.invalidateQueries({ queryKey: notebookKeys.guided(notebookId) })
     },
   })
 }
