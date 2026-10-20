@@ -66,13 +66,25 @@ def render_comparison_markdown(
             if col in METRIC_COLUMNS and cell.conditions is not None:
                 cond = cell.conditions
                 bits = [b for b in (cond.dataset, cond.hardware) if b]
-                if bits:
+                if cell.paper_scoped:
+                    # a number the paper reports, not one MO reproduced: say so in the cell
+                    model = cond.model if cond.model and cond.model.lower() != row.name.lower() else None
+                    bits = [b for b in (model, cond.dataset, cond.setting, cond.hardware) if b]
+                    text += f"（论文报告：{_cell_text(safe('，'.join(bits)))}）" if bits else "（论文报告）"
+                elif bits:
                     text += f"（{_cell_text(safe('，'.join(bits)))}）"
             if col in not_comparable:
                 text += f" {NOT_COMPARABLE_ZH}"
             cells.append(f"{text}{refs}" if text else refs)
         lines.append(f"| {_cell_text(safe(row.name))} | " + " | ".join(cells) + " |")
     out = ["\n".join(lines)]
+    paper_cells = [
+        c for r in table.rows for c in r.cells if c.status == "filled" and c.paper_scoped and c.column in METRIC_COLUMNS
+    ]
+    if paper_cells:
+        titles = list(dict.fromkeys(c.paper_title for c in paper_cells if c.paper_title))
+        source = "、".join(f"《{_cell_text(safe(t))}》" for t in titles[:3]) or "论文"
+        out.append(f"> 标「论文报告」的数字摘自{source}原文的实验结果，不是 MO 复现实测；条件不同的数字不能直接比较。")
     if empty_metrics:
         out.append(
             "> 现有资料没有给出可核对的"

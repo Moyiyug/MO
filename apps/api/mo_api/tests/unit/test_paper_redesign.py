@@ -333,3 +333,49 @@ def test_unavailable_source_hidden_when_its_papers_present() -> None:
     result = PaperScoutResult(status="ok", cards=[card], source_status={"arxiv": "unavailable", "crossref": "unavailable"})
     text = _summary(result, lambda x: x)
     assert "arXiv" not in text and "Crossref" in text
+
+
+def test_paper_numbers_reach_the_table_through_method_aliases():
+    hnsw = "https://github.com/nmslib/hnswlib"
+    table = MethodComparisonTable(columns=["metric_speed"], rows=[ComparisonRow(
+        method_id="hnswlib", name="hnswlib", repo_url=hnsw,
+        cells=[ComparisonCell(column="metric_speed", status="gap", source="model")])])
+    meta = {
+        # own paper, no measurement fields: the number sits next to "HNSW" in the text
+        "e1": {"paper_scoped": True, "paper_role": "original", "repo_url": hnsw, "paper_title": "HNSW paper"},
+        # own paper, baseline number (Faiss) must not fill the hnswlib row
+        "e2": {"paper_scoped": True, "paper_role": "original", "repo_url": hnsw, "model": "Faiss",
+               "dataset": "200M SIFT", "metric": "build time", "paper_title": "HNSW paper"},
+    }
+    text = {"e1": "在200M SIFT子集上，HNSW固定M=16；构建5.6小时、峰值内存64Gb。",
+            "e2": "Faiss OPQ64 构建 12 小时（200M SIFT）。"}
+    cond = MeasurementConditions(metric="构建时间", unit="hours", dataset="200M SIFT 子集", measured_by="original_authors")
+    fill = TableFillResponse(cells=[TableFillCell(row_index=0, column="metric_speed", value="5.6 hours",
+                                                  status="filled", evidence_refs=["E1", "E2"], conditions=cond)])
+    numeric = {("5.6", "hours"): {"e1"}}
+    out, issues = materialize_table(table, fill, ref_to_id={"E1": "e1", "E2": "e2"}, numeric=numeric,
+                                    evidence_text=text, paper_meta=meta)
+    cell = out.rows[0].cell("metric_speed")
+    assert cell.status == "filled" and cell.paper_scoped and cell.evidence_ids == ["e1"]
+    assert cell.conditions.model == "hnswlib" and "SIFT" in cell.conditions.dataset
+    assert "METHOD_TABLE_PAPER_EVIDENCE_PRUNED" in issues
+    from mo_api.services.method_comparison_render import render_comparison_markdown
+
+    md = render_comparison_markdown(out, reader_ref={"e1": "E1"})
+    assert "论文报告" in md and "不是 MO 复现实测" in md
+    # the baseline alone is rejected
+    fill2 = TableFillResponse(cells=[TableFillCell(row_index=0, column="metric_speed", value="12 hours",
+                                                   status="filled", evidence_refs=["E2"], conditions=cond)])
+    out2, issues2 = materialize_table(table, fill2, ref_to_id={"E2": "e2"}, numeric={("12", "hours"): {"e2"}},
+                                      evidence_text=text, paper_meta=meta)
+    assert out2.rows[0].cell("metric_speed").status == "not_reported"
+    assert any("subject_mismatch" in i for i in issues2)
+
+
+def test_survey_variant_numbers_map_to_ultralytics_not_darknet():
+    from mo_api.services.method_aliases import method_aliases, model_matches
+
+    assert model_matches("YOLOv8x", method_aliases("ultralytics", "https://github.com/ultralytics/ultralytics"))
+    darknet = method_aliases("darknet", "https://github.com/pjreddie/darknet")
+    assert model_matches("YOLOv3-spp", darknet) and model_matches("YOLO", darknet)
+    assert not model_matches("YOLOv7-E6", darknet) and not model_matches("Fast R-CNN", darknet)

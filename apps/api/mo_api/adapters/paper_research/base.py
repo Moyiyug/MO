@@ -23,6 +23,8 @@ class PaperContext(BaseModel):
     chunk_name: str = ""
     # model/dataset/metric/value/setting when the quote reports a checked number
     measurement: dict[str, str] | None = None
+    # summary clauses whose numbers come from different source lines/sentences (table misparse)
+    mixed_row_claims: list[str] = Field(default_factory=list)
 
 
 class PaperAnswer(BaseModel):

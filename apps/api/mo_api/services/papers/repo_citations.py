@@ -49,11 +49,80 @@ def extract_repo_citations(src: RepoSource, max_seeds: int = 12) -> list[RepoCit
             # paper, not the repo's own. Only top-level files can name the repo's paper.
             hits = [replace(item, primary=False) if item.primary else item for item in hits]
         found.extend(hits)
+    foreign = _foreign_paper_keys(src)
+    if foreign:
+        # A README that announces a paper with "source code: github.com/<other repo>" (pjreddie/darknet
+        # citing YOLOv7 / YOLOv4) is advertising someone else's work: never this repo's own paper.
+        found = [replace(item, primary=False) if item.primary and _is_foreign(item, foreign) else item for item in found]
     unique = _dedupe(found)
     unique.sort(key=_sort_key)
     if max_seeds < 0:
         max_seeds = 0
     return unique[:max_seeds]
+
+
+_GITHUB_REPO = re.compile(r"github\.com/([\w.\-]+)/([\w.\-]+)", re.IGNORECASE)
+_CODE_CUE = re.compile(r"(source\s*code|official\s+(?:code|implementation|repo)|implementation|代码|源码)", re.IGNORECASE)
+
+
+def _repo_slug(uri: str) -> str:
+    match = _GITHUB_REPO.search(uri or "")
+    if not match:
+        return ""
+    return f"{match.group(1)}/{match.group(2)}".lower().removesuffix(".git")
+
+
+def _id_keys(ids: PaperIds | None) -> set[str]:
+    if ids is None:
+        return set()
+    keys = set()
+    if ids.arxiv_id:
+        keys.add(f"arxiv:{ids.arxiv_id}")
+        keys.add(f"doi:10.48550/arxiv.{ids.arxiv_id}".lower())
+    if ids.doi:
+        keys.add(f"doi:{ids.doi}".lower())
+        datacite = _DATACITE.match(ids.doi)
+        if datacite:
+            keys.add(f"arxiv:{normalize_arxiv_id(datacite.group(1))}")
+    return keys
+
+
+def _foreign_paper_keys(src: RepoSource) -> set[str]:
+    """Paper ids that a top-level README section pairs with another repo's source code."""
+    own = _repo_slug(src.source_uri)
+    keys: set[str] = set()
+    for path, text in src.files.items():
+        if "/" in path.replace("\\", "/") or not path.lower().startswith("readme"):
+            continue
+        heads = [m.start() for m in _MD_HEADING.finditer(text)] + [len(text)]
+        bounds = [(0, heads[0])] + list(zip(heads, heads[1:]))
+        for start, end in bounds:
+            section = text[start:end]
+            others = {
+                slug for line in section.splitlines() if _CODE_CUE.search(line)
+                for slug in (_repo_slug(m.group(0)) for m in _GITHUB_REPO.finditer(line))
+                if slug and slug != own
+            }
+            if not others or (own and own in section.lower()):
+                continue
+            for _s, _e, kind, value in _regex_matches(section):
+                keys |= _id_keys(_ids_from_match(kind, value))
+            heading = section.splitlines()[0] if section.startswith("#") else ""
+            name = _title_key(heading.lstrip("#"))
+            if len(name) >= 5:
+                keys.add(f"title:{name}")
+    return keys
+
+
+def _title_key(text: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def _is_foreign(item: RepoCitation, foreign: set[str]) -> bool:
+    if _id_keys(item.ids) & foreign:
+        return True
+    title = _title_key(item.title)
+    return bool(title) and any(key.startswith("title:") and title.startswith(key[6:]) for key in foreign)
 
 
 def _candidate_paths(src: RepoSource) -> list[str]:

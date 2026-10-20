@@ -101,3 +101,16 @@ def test_clean_measurement_requires_excerpt_backing():
     assert clean_measurement({"model": "YOLO", "dataset": "COCO", "metric": "mAP", "value": "57.9"}, chunk, quote) is None
     assert clean_measurement({"model": "YOLO", "metric": "mAP", "value": "57.9"}, chunk, quote) is None
     assert clean_measurement(None, chunk, quote) is None
+
+
+def test_cross_row_claims_flags_numbers_stitched_from_another_table_row():
+    from mo_api.adapters.paper_research.paperqa_adapter import MIXED_ROW_NOTE, cross_row_claims, mark_cross_row_claims
+
+    chunk = "Table 2\nFast R-CNN 71.8 - -\nVGG-M 59.2 72.4 .6\nYOLO 63.4 75.0 3.2\nWe train for 135 epochs. The rate is 0.001."
+    assert cross_row_claims("VGG-M从59.2升至72.4，YOLO为63.4%。", chunk) == []
+    assert cross_row_claims("低于 Fast R-CNN 的 71.8% 和 YOLO 的 63.4%", chunk) == []
+    bad = cross_row_claims("VGG-M从59.2升至75.0。", chunk)
+    assert bad == ["VGG-M从59.2升至75.0。"]
+    assert MIXED_ROW_NOTE in mark_cross_row_claims("VGG-M从59.2升至75.0。", bad)
+    # prose without tables is never flagged
+    assert cross_row_claims("学习率0.001、训练135轮。", "We train for 135 epochs. The rate is 0.001.") == []

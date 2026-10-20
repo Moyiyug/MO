@@ -138,6 +138,11 @@ async def _query_paperqa_answers(
     answer_records: list[PaperQAAnswerRecord] = []
     materials: list[PaperMaterial] = []
     evidence_ids: list[str] = []
+    own_repos: dict[str, str | None] = {}
+    paper_meta = {
+        getattr(p, "source_url", ""): {"arxiv_id": getattr(p, "arxiv_id", None), "title": getattr(p, "title", None)}
+        for p in (papers or [])
+    }
     paper_docs = None
     if papers:
         from ...adapters.paper_research.paperqa_adapter import PaperDoc
@@ -197,13 +202,25 @@ async def _query_paperqa_answers(
                     )
                     if not rel_clear:
                         mt = MaterialType.UNVERIFIED_REFERENCE
+                    own_repo = None
+                    if mt == MaterialType.OFFICIAL_REPO_PAPER:
+                        # "official" needs the repo to cite this paper as its own (README/CITATION
+                        # citation block); the model alone calls YOLOv1 ultralytics' paper.
+                        verdict = _cited_as_own(ctx, task_id, repo_urls, paper_meta.get(c.source_name))
+                        if verdict is False:
+                            mt = MaterialType.BACKGROUND_REFERENCE
+                        elif isinstance(verdict, str):
+                            own_repo = verdict
                     classified[c.source_name] = (mt, rel_clear)
+                    own_repos[c.source_name] = own_repo
                 mt, rel_clear = classified[c.source_name]
                 related_repo = None
                 for card in repo_cards:
                     if card.repo_url in c.source_name or c.source_name in card.repo_url:
                         related_repo = card.repo_url
                         break
+                if own_repos.get(c.source_name):
+                    related_repo = own_repos[c.source_name]
                 if related_repo is None and mt == MaterialType.OFFICIAL_REPO_PAPER and len(repo_urls) == 1:
                     related_repo = repo_urls[0]
                 title = titles.get(c.source_name)
@@ -216,7 +233,7 @@ async def _query_paperqa_answers(
                     quote_or_summary=_evidence_text(c),
                     strength=(
                         EvidenceStrength.MEDIUM
-                        if (getattr(c, "quote", "") or not titles)
+                        if ((getattr(c, "quote", "") or not titles) and not getattr(c, "mixed_row_claims", None))
                         else EvidenceStrength.WEAK
                     ),
                     material_type=mt,
@@ -268,6 +285,43 @@ async def _query_paperqa_answers(
         )
 
     return answer_records, materials, evidence_ids
+
+
+def _cited_as_own(ctx, task_id: str, repo_urls: list[str], paper: dict | None) -> str | bool | None:
+    """Which repo cites this paper as its own primary citation.
+
+    Returns the repo url, False when every repo snapshot was readable and none cites
+    it, or None when that cannot be checked (no snapshot / no arXiv id or title).
+    """
+    if not paper or not (paper.get("arxiv_id") or paper.get("title")):
+        return None
+    from mo_api.models.paper import normalize_arxiv_id
+    from mo_api.services.mechanism.source import load_source
+    from mo_api.services.papers.repo_citations import extract_repo_citations
+
+    want_id = normalize_arxiv_id(paper.get("arxiv_id")) if paper.get("arxiv_id") else None
+    want_title = re.sub(r"[^a-z0-9]+", "", (paper.get("title") or "").lower())
+    checked = 0
+    for url in repo_urls:
+        try:
+            source = load_source(task_id, getattr(ctx, "plan_version", None), url)
+        except Exception:  # noqa: BLE001 - a missing snapshot only means "cannot check"
+            source = None
+        if source is None:
+            continue
+        checked += 1
+        for cite in extract_repo_citations(source, max_seeds=40):
+            if not cite.primary:
+                continue
+            ids = cite.ids
+            if want_id and ids is not None and (
+                ids.arxiv_id == want_id or (ids.doi or "").lower().endswith(f"arxiv.{want_id}".lower())
+            ):
+                return url
+            title = re.sub(r"[^a-z0-9]+", "", (cite.title or "").lower())
+            if want_title and title and (title.startswith(want_title[:40]) or want_title.startswith(title[:40])):
+                return url
+    return False if checked and checked == len(repo_urls) else None
 
 
 def _measurement_fields(context) -> dict:

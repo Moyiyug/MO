@@ -243,6 +243,114 @@ def verify_quote(quote: str, chunk: str) -> str:
     return re.sub(r"\s+", " ", (chunk or "")[first : last + 1]).strip()
 
 
+_CLAIM_SPLIT = re.compile(r"(?<=[；;。])|(?<=[，,])(?=[^，,；;。]*\d)")
+_CLAIM_NUMBER = re.compile(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])")
+MIXED_ROW_NOTE = "（⚠ 这几个数字在原文中不在同一行/同一句，可能是表格错位，请对照原文）"
+
+
+_RESULT_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9_.=×x/∙·])(\d+\.\d+|\d+)(?![A-Za-z0-9_./×∙·])"
+)
+
+
+def _claim_numbers(text: str) -> list[str]:
+    """Result-like numbers of a clause: decimals and percentages.
+
+    Parameter settings (M=16), sizes (5M, 1024 维), dimensions (13×13), slash lists
+    (94/95/370) and integers without a percent sign are conditions or deliberate
+    aggregates, not table cells that can be stitched from different rows.
+    """
+    out = []
+    for match in _RESULT_NUMBER.finditer(text or ""):
+        n = match.group(1)
+        tail = (text or "")[match.end(): match.end() + 2]
+        if "." not in n and not tail.lstrip().startswith("%"):
+            continue
+        out.append(n)
+    return list(dict.fromkeys(out))
+
+
+def _table_like(line: str) -> bool:
+    numbers = _CLAIM_NUMBER.findall(line)
+    words = re.findall(r"[A-Za-z]{3,}", line)
+    if len(numbers) < 2 or len(line) > 160 or re.search(r"[a-z]\.\s+[A-Z]", line):
+        return False
+    return len(words) <= len(numbers) + 3
+
+
+def _source_units(chunk: str) -> list[str]:
+    """Source lines plus prose sentences; a table-like line is a hard boundary (its own row)."""
+    lines = [ln.strip() for ln in (chunk or "").splitlines() if ln.strip()]
+    units: list[str] = list(lines)
+    prose: list[str] = []
+
+    def flush() -> None:
+        if prose:
+            units.extend(re.split(r"(?<=[.!?。])\s+(?=[A-Z(\[])", " ".join(prose)))
+            prose.clear()
+
+    for line in lines:
+        if _table_like(line):
+            flush()
+        else:
+            prose.append(line)
+    flush()
+    return units
+
+
+_SUBJECT = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*")
+_STOP_SUBJECTS = {"map", "ap", "fps", "ms", "gb", "mb", "iou", "recall", "top", "and", "the", "vs", "data"}
+
+
+def cross_row_claims(summary: str, chunk: str) -> list[str]:
+    """Summary clauses that pin a table number on the wrong row's subject.
+
+    PDF tables come out one row per line. For each result number (decimal or %),
+    the clause's nearest preceding name (e.g. "VGG-M" in "VGG-M从59.2升至75.0") must
+    appear on a table line that holds that number; when the name only appears on
+    other table lines, the number was stitched from a different row.
+    """
+    lines = [ln.strip() for ln in (chunk or "").splitlines() if ln.strip()]
+    table = [ln.lower() for ln in lines if _table_like(ln)]
+    if not table:
+        return []
+    flagged: list[str] = []
+    for clause in re.split(r"(?<=[；;。，,、])", summary or ""):
+        bad = False
+        for match in _RESULT_NUMBER.finditer(clause):
+            number = match.group(1)
+            if "." not in number and not clause[match.end(): match.end() + 2].lstrip().startswith("%"):
+                continue
+            holders = [ln for ln in table if _has_number(ln, number)]
+            if not holders:
+                continue
+            names = [m.group(0) for m in _SUBJECT.finditer(clause[: match.start()])]
+            names = [n for n in names if n.lower() not in _STOP_SUBJECTS and len(n) >= 2]
+            if not names:
+                continue
+            subject = names[-1].lower()
+            if any(subject in ln for ln in holders):
+                continue
+            if any(subject in ln for ln in table):
+                bad = True
+                break
+        if bad:
+            flagged.append(clause.strip().rstrip("，,、"))
+    return flagged
+
+
+def _has_number(unit: str, number: str) -> bool:
+    return re.search(rf"(?<![\d.]){re.escape(number)}(?![\d])", unit) is not None
+
+
+def mark_cross_row_claims(summary: str, flagged: list[str]) -> str:
+    out = summary
+    for clause in flagged:
+        body = clause.rstrip("；;。，,、")
+        out = out.replace(body, body + MIXED_ROW_NOTE, 1)
+    return out
+
+
 def clean_measurement(raw: object, chunk: str, quote: str) -> dict[str, str] | None:
     """Keep a model-reported measurement only when the excerpt backs every part.
 
@@ -637,6 +745,9 @@ class PaperQAAdapter(PaperResearchAdapter):
                     except OSError:
                         raw_text_cache[paper.path] = ""
                 section = _section_for(raw_text_cache[paper.path], chunk, quote)
+            mixed = cross_row_claims(summary, chunk)
+            if mixed:
+                summary = mark_cross_row_claims(summary, mixed)
             pages = _pages(chunk_name)
             locator_bits = [docname]
             if pages:
@@ -652,7 +763,8 @@ class PaperQAAdapter(PaperResearchAdapter):
                     locator=" · ".join(locator_bits),
                     summary=summary[:1200],
                     quote=quote[:400],
-                    measurement=clean_measurement(extras.get("measurement"), chunk, quote),
+                    measurement=None if mixed else clean_measurement(extras.get("measurement"), chunk, quote),
+                    mixed_row_claims=mixed,
                     pages=pages,
                     section=section,
                     score=int(getattr(ctx, "score", 0) or 0),
