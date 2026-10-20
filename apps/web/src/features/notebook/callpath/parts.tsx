@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { FileCode2, GitBranch, MessageSquareText, Repeat2, Sparkles, X } from 'lucide-react'
 
 import type { CallGraph, CallNode, CallPath, CallSnippet } from '@/types/notebook'
@@ -202,19 +202,63 @@ export function SummaryCard({ graph, path, onOpenRef }: { graph: CallGraph; path
 }
 
 export function PathTabs({ graph, active, onChange }: { graph: CallGraph; active: number; onChange: (index: number) => void }) {
-  if (graph.paths.length < 2) return null
+  const box = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState({ start: false, end: false })
+  const count = graph.paths.length
+
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const update = () => {
+      const max = el.scrollWidth - el.clientWidth
+      setFade({ start: el.scrollLeft > 2, end: max - el.scrollLeft > 2 })
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [count])
+
+  useEffect(() => {
+    const tab = box.current?.querySelectorAll<HTMLElement>('[role="tab"]')[active]
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [active])
+
+  if (count < 2) return null
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    event.preventDefault()
+    const next = (active + step + count) % count
+    onChange(next)
+    box.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+  }
   return (
-    <div className="cp-tabs" role="tablist" aria-label="调用路径">
+    <div
+      ref={box}
+      className="cp-tabs"
+      role="tablist"
+      aria-label="调用路径"
+      data-fade-start={fade.start || undefined}
+      data-fade-end={fade.end || undefined}
+      onKeyDown={onKey}
+    >
       {graph.paths.map((p, i) => (
         <button
           key={p.id}
           type="button"
           role="tab"
           aria-selected={i === active}
+          tabIndex={i === active ? 0 : -1}
+          title={p.title}
           className={i === active ? 'cp-tab is-on' : 'cp-tab'}
           onClick={() => onChange(i)}
         >
-          {p.title}
+          <span className="cp-tab-t">{p.title}</span>
           <small>{p.stats.steps} 步</small>
         </button>
       ))}

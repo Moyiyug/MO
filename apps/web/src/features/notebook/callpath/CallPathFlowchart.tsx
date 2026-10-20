@@ -262,7 +262,7 @@ function Chart({ path, selected, onSelect }: CallPathFlowchartProps) {
     const inferred = new Set(path.nodes.filter((n) => n.inferred).map((n) => n.id))
     return current.edges.map((r) => {
       const src = path.edges[Number(r.id.slice(1))]
-      const dashed = src.kind === 'return' || inferred.has(src.to) || inferred.has(src.from)
+      const dashed = src.kind === 'return' || Boolean(src.inferred) || inferred.has(src.to) || inferred.has(src.from)
       const color = src.kind === 'loop_back' ? '#1F8072' : src.kind === 'branch' ? '#C49A45' : '#9AA9B8'
       return {
         id: r.id,

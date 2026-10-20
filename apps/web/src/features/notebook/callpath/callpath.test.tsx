@@ -115,11 +115,13 @@ describe('call path model', () => {
     const roots = buildTree(QUERY)
     expect(roots.map((r) => r.node.id)).toEqual(['n1', 'n9'])
     const mmd = toMermaid(QUERY)
-    expect(mmd).toContain('flowchart TD')
-    expect(mmd).toContain('subgraph n6_body["循环体：弹出最近候选"]')
-    expect(mmd).toContain('n5{"5. 入口点可用吗？')
-    expect(mmd).toContain('n8 ==>|"下一轮"| n6')
-    expect(mmd).toContain('style n3 stroke-dasharray')
+    expect(mmd.startsWith('flowchart TD\n')).toBe(true)
+    expect(mmd.match(/flowchart/g)).toHaveLength(1) // one diagram per file
+    expect(mmd).toContain('subgraph s6_body["循环体：弹出最近候选"]')
+    expect(mmd).toContain('s5{"5. 入口点可用吗？')
+    expect(mmd).toContain('s8 ==>|"下一轮"| s6')
+    expect(mmd).toContain('style s3 stroke-dasharray')
+    expect(mmd).not.toMatch(/\\n/)
   })
 })
 
@@ -192,6 +194,24 @@ describe('CallPathPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭详情' }))
     expect(within(dialog).getByText(/点任意节点/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: /收回侧栏/ })).toBeInTheDocument()
+  })
+
+  it('moves between path tabs with arrow keys and fades the overflowing edge', () => {
+    render(<CallPathPanel graph={GRAPH} title="t" onAsk={vi.fn()} onOpenRef={vi.fn()} />)
+    const list = screen.getByRole('tablist')
+    const tabs = within(list).getAllByRole('tab')
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    expect(tabs[1]).toHaveAttribute('tabindex', '-1')
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(within(list).getAllByRole('tab')[1]).toHaveAttribute('aria-selected', 'true')
+    expect(document.activeElement).toBe(within(list).getAllByRole('tab')[1])
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(within(list).getAllByRole('tab')[0]).toHaveAttribute('aria-selected', 'true')
+    Object.defineProperty(list, 'scrollWidth', { configurable: true, value: 600 })
+    Object.defineProperty(list, 'clientWidth', { configurable: true, value: 300 })
+    fireEvent.scroll(list)
+    expect(list).toHaveAttribute('data-fade-end')
+    expect(list).not.toHaveAttribute('data-fade-start')
   })
 
   it('labels old notes as a linear fallback', () => {

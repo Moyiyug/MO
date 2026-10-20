@@ -154,6 +154,8 @@ export interface CallEdge {
   kind: CallEdgeKind
   label: string | null
   auto?: boolean
+  /** the caller's code never mentions the callee: kept, drawn dashed */
+  inferred?: boolean
 }
 
 export interface CallPath {

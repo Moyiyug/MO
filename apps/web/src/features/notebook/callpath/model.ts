@@ -105,25 +105,27 @@ export function pathSummary(path: CallPath): string[] {
 }
 
 function mermaidText(text: string): string {
-  return text.replace(/["\n]/g, ' ').replace(/[<>]/g, (c) => (c === '<' ? '‹' : '›'))
+  return text.replace(/["\n]/g, ' ').replace(/[<>]/g, (c) => (c === '<' ? '‹' : '›')).replace(/[{}|]/g, ' ')
 }
 
-/** Mermaid flowchart for one path (export only; the UI renders its own views). */
+/** Mermaid flowchart for one path (export only; the UI renders its own views). One diagram per file. */
 export function toMermaid(path: CallPath): string {
   const items = buildTree(path)
   const nums = stepNumbers(path)
-  const lines = ['flowchart TD']
+  // model ids may collide with Mermaid keywords (`end`, `graph`…): use positional ids
+  const ids = Object.fromEntries(path.nodes.map((n, i) => [n.id, `s${i + 1}`]))
+  const lines = ['flowchart TD', `  %% ${mermaidText(path.title)}`]
   const shape = (n: CallNode) => {
-    const label = mermaidText(`${nums[n.id]}. ${n.title}${n.symbol ? `\\n${n.symbol}` : ''}`)
-    if (n.kind === 'branch') return `${n.id}{"${label}"}`
-    if (n.kind === 'entry' || n.kind === 'output') return `${n.id}(["${label}"])`
-    return `${n.id}["${label}"]`
+    const label = `${mermaidText(`${nums[n.id]}. ${n.title}`)}${n.symbol ? `<br/>${mermaidText(n.symbol)}` : ''}`
+    if (n.kind === 'branch') return `${ids[n.id]}{"${label}"}`
+    if (n.kind === 'entry' || n.kind === 'output') return `${ids[n.id]}(["${label}"])`
+    return `${ids[n.id]}["${label}"]`
   }
   const emit = (list: TreeItem[], indent: string) => {
     for (const item of list) {
       lines.push(`${indent}${shape(item.node)}`)
       if (item.node.kind === 'loop' && item.children.length) {
-        lines.push(`${indent}subgraph ${item.node.id}_body["循环体：${mermaidText(item.node.title)}"]`)
+        lines.push(`${indent}subgraph ${ids[item.node.id]}_body["循环体：${mermaidText(item.node.title)}"]`)
         emit(item.children, indent + '  ')
         lines.push(`${indent}end`)
       } else {
@@ -133,11 +135,12 @@ export function toMermaid(path: CallPath): string {
   }
   emit(items, '  ')
   for (const e of path.edges) {
-    const arrow = e.kind === 'return' || path.nodes.find((n) => n.id === e.to)?.inferred ? '-.->' : e.kind === 'loop_back' ? '==>' : '-->'
-    lines.push(`  ${e.from} ${arrow}${e.label ? `|"${mermaidText(e.label)}"|` : ''} ${e.to}`)
+    if (!ids[e.from] || !ids[e.to]) continue
+    const arrow = e.kind === 'return' || e.inferred || path.nodes.find((n) => n.id === e.to)?.inferred ? '-.->' : e.kind === 'loop_back' ? '==>' : '-->'
+    lines.push(`  ${ids[e.from]} ${arrow}${e.label ? `|"${mermaidText(e.label)}"|` : ''} ${ids[e.to]}`)
   }
-  for (const n of path.nodes) if (n.inferred) lines.push(`  style ${n.id} stroke-dasharray: 5 4`)
-  return lines.join('\n')
+  for (const n of path.nodes) if (n.inferred) lines.push(`  style ${ids[n.id]} stroke-dasharray: 5 4`)
+  return lines.join('\n') + '\n'
 }
 
 export function explainQuestion(path: CallPath, node: CallNode, number: number): string {

@@ -29,7 +29,13 @@
   .cp-badge.is-inferred { border: 1px dashed #C5CCD6; background: #F7F8FA; color: var(--ui-ink-3); }
 
   /* tabs + conclusion card */
-  .cp-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+  .cp-tabs { --fs: 0px; --fe: 0px; display: flex; gap: 6px; padding: 2px 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 28px; scroll-snap-type: x proximity; scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fs), #000 calc(100% - var(--fe)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fs), #000 calc(100% - var(--fe)), transparent); }
+  .cp-tabs[data-fade-start] { --fs: 28px; }
+  .cp-tabs[data-fade-end] { --fe: 36px; }
+  .cp-tabs:not([data-fade-start]):not([data-fade-end]) { -webkit-mask-image: none; mask-image: none; }
+  .cp-tab { scroll-snap-align: start; }
+  .cp-tab-t { max-width: 13em; overflow: hidden; text-overflow: ellipsis; }
   .cp-tabs::-webkit-scrollbar { display: none; }
   .cp-tab { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--ui-r-pill); background: #F2F4F7; color: var(--ui-ink-2); font-size: 13px; white-space: nowrap;
     transition: background-color var(--ui-t) var(--ui-ease-out), color var(--ui-t), box-shadow var(--ui-t); }
@@ -131,7 +137,7 @@
   .cp-full-title { display: flex; flex-direction: column; min-width: 0; }
   .cp-full-crumb { color: var(--ui-ink-3); font-size: 12px; }
   .cp-full-h { margin: 0; overflow: hidden; color: var(--ui-ink); font-size: 18px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-  .cp-full-head .cp-tabs { -webkit-mask-image: none; mask-image: none; }
+  .cp-full-head .cp-tabs { min-width: 0; }
   .cp-full-sp { flex: 1; }
   .cp-full-sub { padding: 0 18px 14px; }
   .cp-full-body { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--ui-line); }

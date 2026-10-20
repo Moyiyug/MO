@@ -54,12 +54,13 @@ export function CallPathPanel({
   }
 
   const exportMermaid = () => {
-    const text = graph.paths.map((p) => `%% ${p.title}\n${toMermaid(p)}`).join('\n\n')
+    const current = graph.paths[active] ?? graph.paths[0]
+    const text = toMermaid(current)
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${title || '调用路径'}.mmd`
+    a.download = `${title || '调用路径'}-${current.title}.mmd`.replace(/[\\/:*?"<>|]/g, '_')
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }

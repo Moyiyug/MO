@@ -748,30 +748,6 @@
   .mo-quiz-q.is-wrong .mo-quiz-explain { border-left-color: var(--ui-danger); }
   .mo-quiz-order { color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
 
-  /* call path */
-  .mo-callgraph { gap: 12px; }
-  .mo-callgraph-path { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--ui-line); border-radius: 16px; background: #fff; box-shadow: var(--ui-hl), var(--ui-sh-1); }
-  .mo-callgraph-path header { display: grid; gap: 2px; }
-  .mo-callgraph-path h4 { margin: 0; color: var(--ui-ink); font-size: var(--ui-fs-ui); font-weight: 600; line-height: 20px; }
-  .mo-callgraph-kicker { color: var(--ui-ink-3); font-family: var(--mo-font-sans); font-size: var(--ui-fs-meta); }
-  .mo-callgraph-path ol.mo-callgraph-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; justify-items: initial; }
-  .mo-callgraph-chain li { display: inline-flex; align-items: center; }
-  .mo-callgraph-chain li + li::before { content: ""; width: 16px; height: 1px; margin: 0 2px; background: color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 45%, transparent); }
-  .mo-callgraph-chain button { display: inline-flex; align-items: center; gap: 6px; max-width: 14rem; height: 28px; overflow: hidden; padding: 0 10px 0 8px; border: 1px solid color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 22%, transparent); border-radius: var(--ui-r-pill); background: var(--tile-bg, var(--ui-brand-50)); color: var(--tile-ink, var(--ui-brand)); font-family: var(--mo-font-mono); font-size: var(--ui-fs-meta); text-overflow: ellipsis; white-space: nowrap; transition: transform 160ms var(--ui-ease-spring), box-shadow 160ms; }
-  .mo-callgraph-chain button i { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
-  .mo-callgraph-chain button:hover { transform: translateY(-1px); box-shadow: 0 4px 10px -4px color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 50%, transparent); }
-  .mo-callgraph-details > summary { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); font-weight: 500; cursor: pointer; list-style: none; }
-  .mo-callgraph-details > summary::-webkit-details-marker { display: none; }
-  .mo-callgraph-details > summary svg { width: 13px; height: 13px; transition: transform 200ms var(--ui-ease-out); }
-  .mo-callgraph-details[open] > summary svg { transform: rotate(180deg); }
-  .mo-callgraph-details[open] > ol { margin-top: 8px; animation: ui-rise-in 200ms var(--ui-ease-out) backwards; }
-  .mo-callgraph-node { border: 1px solid var(--ui-line); border-radius: 10px; background: #fff; overflow: hidden; }
-  .mo-callgraph-order { width: 26px; border-radius: 0; background: var(--tile-bg, var(--ui-brand-50)); color: var(--tile-ink, var(--ui-brand)); font-size: var(--ui-fs-meta); font-weight: 600; }
-  .mo-callgraph-main b { font-size: 0.8125rem; font-weight: 500; }
-  .mo-callgraph-main code { color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
-  .mo-callgraph-main:hover { background: var(--ui-surface-2); }
-  .mo-callgraph-arrow { color: var(--ui-line-2); }
-  .mo-callgraph-hint { margin: 0; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
 }
 @media (prefers-reduced-motion: reduce) {
   .mo-flash { transition: none; }
