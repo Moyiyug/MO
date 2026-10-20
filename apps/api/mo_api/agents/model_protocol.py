@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
@@ -14,6 +16,7 @@ from .skills.catalog import SkillDefinition
 from .tools.contracts import AgentToolDefinition
 
 
+_LOG = logging.getLogger(__name__)
 UNCLASSIFIED_REPLY_TEXT = "这次回复无法安全归类，请换个说法说明你想要的结论，或重试本轮。"
 
 
@@ -194,7 +197,7 @@ class GatewayAgentModelClient:
                 if not (current.startswith("{") and '"content"' in current):
                     break
                 try:
-                    inner = json.loads(current)
+                    inner = json.loads(current, strict=False)
                 except (json.JSONDecodeError, TypeError, ValueError):
                     break
                 if isinstance(inner, dict) and "content" in inner:
@@ -203,9 +206,17 @@ class GatewayAgentModelClient:
                 break
             return current
 
+        def _loads(value: str) -> Any:
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                # Models often put literal newlines / tabs inside the "content" string
+                # of long answers; strict=False accepts those control characters.
+                return json.loads(value, strict=False)
+
         for candidate in candidates:
             try:
-                payload = json.loads(candidate)
+                payload = _loads(candidate)
                 if isinstance(payload, dict) and "content" in payload:
                     return AgentModelTurn(
                         content=_unwrap_content(str(payload["content"])),
@@ -231,7 +242,8 @@ class GatewayAgentModelClient:
             "gaps_and_contradictions",
             "research_landscape",
         )
-        if len(raw) >= 80 and any(marker in raw for marker in markers):
+        cites_sources = re.search(r"\[S\d+(?:\.\d+)?\]", raw) is not None
+        if len(raw) >= 80 and (cites_sources or any(marker in raw for marker in markers)):
             return AgentModelTurn(
                 content=_unwrap_content(raw),
                 tool_calls=turn.tool_calls,
@@ -250,6 +262,7 @@ class GatewayAgentModelClient:
         # no factual claim, so it can be shown as a clarification as-is.
         if _is_clarifying_question(raw):
             return AgentModelTurn(content=_unwrap_content(raw), response_kind="clarification")
+        _LOG.warning("unclassified model reply (len=%d): %r", len(raw), raw[:400])
         return AgentModelTurn(
             content=UNCLASSIFIED_REPLY_TEXT,
             response_kind="clarification",

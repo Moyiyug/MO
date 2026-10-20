@@ -200,3 +200,31 @@ async def test_double_encoded_content_is_unwrapped() -> None:
     )
     assert "参数草稿已整理" in result.content
     assert not result.content.strip().startswith("{")
+
+
+class _ToolsGateway:
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+    async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
+        return ModelAssistantTurn(content=self.content, tool_calls=[])
+
+
+@pytest.mark.asyncio
+async def test_complete_accepts_json_with_literal_newlines_in_content() -> None:
+    raw = '{"content": "第一段说明 [S1.2]\n\n第二段", "claims": [], "response_kind": "research"}'
+    turn = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False
+    )
+    assert turn.content.startswith("第一段说明")
+    assert "无法安全归类" not in turn.content
+
+
+@pytest.mark.asyncio
+async def test_complete_keeps_unwrapped_answer_citing_notebook_sources() -> None:
+    raw = "searchKnn 先从入口点逐层贪心下降 [S1.21]，再在第 0 层用 ef 作为候选集宽度做 best-first 扩展 [S2.1]，直到最近候选距离超过当前第 ef 名。"
+    turn = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False
+    )
+    assert turn.content == raw
+    assert turn.claims and turn.claims[0].label == ClaimLabel.PENDING

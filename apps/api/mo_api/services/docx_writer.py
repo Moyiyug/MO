@@ -15,6 +15,8 @@ _FONT = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Microsoft YaH
 _MONO = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="Microsoft YaHei"/>'
 _INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\))")
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# Markdown backslash escapes (e.g. "0\.85", "Real\-Time") are syntax, not text.
+_MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|<>~])")
 
 
 def _t(text: str) -> str:
@@ -31,6 +33,8 @@ def _run(text: str, *, bold=False, italic=False, mono=False, size: int | None = 
         props.append(f'<w:color w:val="{color}"/>')
     if size:
         props.append(f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>')
+    if not mono:
+        text = _MD_ESCAPE.sub(r"\1", text)
     return f'<w:r><w:rPr>{"".join(props)}</w:rPr><w:t xml:space="preserve">{_t(text)}</w:t></w:r>'
 
 
@@ -70,7 +74,9 @@ def _table(rows: list[list[str]]) -> str:
            '<w:tblBorders>' + "".join(
                f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="9AA6C8"/>'
                for side in ("top", "left", "bottom", "right", "insideH", "insideV")
-           ) + "</w:tblBorders></w:tblPr>"]
+           ) + "</w:tblBorders></w:tblPr>"
+           # tblGrid is required by the WordprocessingML schema; Word "repairs" files without it.
+           + "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{cell_w}"/>' for _ in range(width)) + "</w:tblGrid>"]
     for index, row in enumerate(rows):
         xml.append("<w:tr>")
         for col in range(width):

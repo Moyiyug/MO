@@ -187,3 +187,16 @@ def test_docx_export_uses_real_heading_styles() -> None:
     assert '<w:outlineLvl w:val="0"/>' in styles
     rels = archive.read("word/_rels/document.xml.rels").decode()
     assert "styles.xml" in rels
+
+
+def test_docx_export_unescapes_markdown_and_has_table_grid():
+    import io
+    import zipfile
+
+    from mo_api.services.docx_writer import markdown_to_docx
+
+    data = markdown_to_docx("# Real\\-Time\n\n得分 0\\.85\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+    xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode()
+    assert "Real-Time" in xml and "0.85" in xml
+    assert "\\-" not in xml and "\\." not in xml
+    assert "<w:tblGrid>" in xml and xml.count("<w:gridCol ") == 2
