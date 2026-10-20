@@ -14,6 +14,8 @@ export function GlobalShell() {
   const location = useLocation()
   // the FAB creates whatever the current destination lists: a task on /tasks, otherwise a notebook
   const inTasks = useMatch({ path: '/tasks', end: false })
+  const onTaskList = useMatch({ path: '/tasks', end: true })
+  const onNotebookList = useMatch({ path: '/agent', end: true })
   const fab = inTasks
     ? { to: routePaths.tasks.new(), label: '新建研究任务' }
     : { to: routePaths.agent.new(), label: '新建笔记本' }
@@ -27,7 +29,7 @@ export function GlobalShell() {
         <NavLink className="m3-rail-logo mo-brand-link" to={routePaths.welcome()} aria-label="MO">
           <MoMark className="mo-brand-mark" weight="bold" title="" />
         </NavLink>
-        <Link to={fab.to} className="m3-rail-fab" aria-label={fab.label} data-tip={fab.label} data-tip-side="right">
+        <Link to={fab.to} className="m3-rail-fab" data-list-page={onTaskList || onNotebookList ? 'true' : undefined} aria-label={fab.label} data-tip={fab.label} data-tip-side="right">
           <Plus aria-hidden="true" strokeWidth={2} />
         </Link>
         <nav aria-label="全局导航" className="m3-rail-nav mo-global-nav">
