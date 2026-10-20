@@ -199,3 +199,31 @@ class NotebookGuide(BaseModel):
     read_first: list[GuideFile] = Field(default_factory=list)
     questions: list[str] = Field(default_factory=list)
     has_repo: bool = False
+
+
+ConceptTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class ConceptMastery(BaseModel):
+    """Mastery of one concept in a notebook; shared by flashcards, quiz and guided learning."""
+
+    concept_key: str
+    term: str
+    status: Literal["mastered", "review"]
+    attempts: int
+    mastered_count: int
+    review_count: int
+    last_source: str | None = None
+    last_note_id: str | None = None
+    last_seen: datetime
+
+
+class ConceptMasteryUpdate(BaseModel):
+    term: ConceptTerm
+    status: Literal["mastered", "review"]
+    source: Literal["flashcard", "quiz", "guided"] = "flashcard"
+    note_id: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None = None
+
+
+class ConceptMasteryReset(BaseModel):
+    terms: list[ConceptTerm] = Field(default_factory=list, max_length=200)

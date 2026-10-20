@@ -70,23 +70,37 @@ def _para(runs: str, *, style: str | None = None, indent: int = 0, spacing_after
     return f'<w:p><w:pPr>{"".join(props)}</w:pPr>{runs}</w:p>'
 
 
+def _column_widths(rows: list[list[str]], width: int, total: int = 9000) -> list[int]:
+    """Share the page width by typical cell length, so a short 类别 column does not take a fifth of the table."""
+    weights = []
+    for col in range(width):
+        lengths = sorted(len(row[col].strip()) for row in rows if col < len(row))
+        typical = lengths[len(lengths) // 2] if lengths else 1
+        weights.append(min(max(typical, 4), 80) ** 0.5)
+    raw = [total * w / sum(weights) for w in weights]
+    floor = min(900, total // max(width, 1))
+    raw = [max(floor, r) for r in raw]
+    scale = total / sum(raw)
+    return [int(r * scale) for r in raw]
+
+
 def _table(rows: list[list[str]]) -> str:
     width = max(len(r) for r in rows)
-    cell_w = int(9000 / max(width, 1))
+    widths = _column_widths(rows, width)
     xml = ['<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/>'
            '<w:tblBorders>' + "".join(
                f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="9AA6C8"/>'
                for side in ("top", "left", "bottom", "right", "insideH", "insideV")
            ) + "</w:tblBorders></w:tblPr>"
            # tblGrid is required by the WordprocessingML schema; Word "repairs" files without it.
-           + "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{cell_w}"/>' for _ in range(width)) + "</w:tblGrid>"]
+           + "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"]
     for index, row in enumerate(rows):
         xml.append("<w:tr>")
         for col in range(width):
             text = row[col] if col < len(row) else ""
             shade = '<w:shd w:val="clear" w:color="auto" w:fill="E6EBFF"/>' if index == 0 else ""
             xml.append(
-                f'<w:tc><w:tcPr><w:tcW w:w="{cell_w}" w:type="dxa"/>{shade}</w:tcPr>'
+                f'<w:tc><w:tcPr><w:tcW w:w="{widths[col]}" w:type="dxa"/>{shade}</w:tcPr>'
                 + _para(_inline_runs(text.strip(), bold=index == 0, size=19), spacing_after=40)
                 + "</w:tc>"
             )

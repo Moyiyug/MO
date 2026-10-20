@@ -143,3 +143,21 @@ export function shuffled<T>(list: T[], random: () => number = Math.random): T[] 
   }
   return out
 }
+
+/**
+ * Normalized concept key: `addPoint()`, addPoint and ' AddPoint ' are one concept.
+ * Mirror of concept_key() in apps/api/mo_api/services/notebook_mastery.py; keep them in sync.
+ */
+export function conceptKey(term: string): string {
+  return term
+    .normalize('NFKC')
+    .replace(/`/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s*[/／、,，;；|]\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[。.：:]+|[。.：:]+$/g, '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 200)
+}

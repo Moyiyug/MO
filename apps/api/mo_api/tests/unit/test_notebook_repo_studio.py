@@ -311,3 +311,10 @@ def test_studio_glossary_stores_structured_cards(engine) -> None:
         cards = row.meta["glossary"]
         assert len(cards) == 12 and cards[0]["category"] == "函数" and cards[0]["refs"] == ["S1.3"]
         assert "|" in row.content  # export still uses the Markdown table
+
+
+def test_concept_key_matches_frontend_normalization() -> None:
+    from mo_api.services.notebook_mastery import concept_key
+
+    assert concept_key("`addPoint()`") == concept_key(" AddPoint ") == "addpoint"
+    assert concept_key("`M_` / `maxM0_`") == concept_key("M_、maxM0_") == "m_ / maxm0_"

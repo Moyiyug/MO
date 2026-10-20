@@ -1,10 +1,10 @@
 import { ArrowLeft, ArrowRight, Check, FileCode2, LayoutGrid, List, RotateCcw, Shuffle, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 
-import { useSaveNoteProgress } from '@/api/notebooks'
+import { useConceptMastery, useRecordMastery, useResetMastery } from '@/api/notebooks'
 import type { GlossaryItem, NotebookNote } from '@/types/notebook'
 
-import { glossaryOf, locationRef, shuffled, type Mastery } from './glossary'
+import { conceptKey, glossaryOf, locationRef, shuffled, type Mastery } from './glossary'
 import { InlineCode } from './InlineCode'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { chunkLocation, type ChunkIndex } from './useChunkIndex'
@@ -18,23 +18,32 @@ export interface GlossaryViewProps {
 
 type Mode = 'cards' | 'list'
 
-function savedMastery(note: NotebookNote): Record<string, Mastery> {
-  const out: Record<string, Mastery> = {}
-  for (const [key, value] of Object.entries(note.meta?.progress?.answers ?? {})) {
-    if (value === 'known' || value === 'again') out[key] = value
-  }
-  return out
-}
-
 /** Studio 术语表: flip-style memory cards with mastery tracking, plus a wrapping list view. */
 export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryViewProps) {
   const glossary = useMemo(() => glossaryOf(note.content, note.meta?.glossary), [note.content, note.meta?.glossary])
   const [mode, setMode] = useState<Mode>('cards')
-  const [mastery, setMastery] = useState<Record<string, Mastery>>(() => savedMastery(note))
-  const save = useSaveNoteProgress()
-  const persist = (next: Record<string, Mastery>) => {
-    setMastery(next)
-    save.mutate({ notebookId: note.notebook_id, noteId: note.id, answers: next })
+  // Mastery lives per notebook + normalized concept on the server (shared with quiz / guided
+  // learning); local marks show immediately while the write is in flight.
+  const server = useConceptMastery(note.notebook_id)
+  const record = useRecordMastery()
+  const reset = useResetMastery()
+  const [local, setLocal] = useState<Record<string, Mastery | null>>({})
+  const mastery = useMemo(() => {
+    const byKey = new Map((server.data ?? []).map((row) => [row.concept_key, row.status]))
+    const out: Record<string, Mastery> = {}
+    for (const item of glossary.items) {
+      const status = item.id in local ? local[item.id] : byKey.get(conceptKey(item.term)) === 'mastered' ? 'known' : byKey.has(conceptKey(item.term)) ? 'again' : null
+      if (status) out[item.id] = status
+    }
+    return out
+  }, [server.data, local, glossary.items])
+  const persist = (item: GlossaryItem, value: Mastery) => {
+    setLocal((current) => ({ ...current, [item.id]: value }))
+    record.mutate({ notebookId: note.notebook_id, term: item.term, status: value === 'known' ? 'mastered' : 'review', source: 'flashcard', note_id: note.id })
+  }
+  const resetAll = () => {
+    setLocal(Object.fromEntries(glossary.items.map((item) => [item.id, null])))
+    reset.mutate({ notebookId: note.notebook_id, terms: glossary.items.map((item) => item.term) })
   }
   const known = glossary.items.filter((item) => mastery[item.id] === 'known').length
   const again = glossary.items.filter((item) => mastery[item.id] === 'again').length
@@ -59,7 +68,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
         </p>
       </div>
       {mode === 'cards' ? (
-        <FlashDeck items={glossary.items} mastery={mastery} onMark={persist} chunks={chunks} onOpenRef={onOpenRef} />
+        <FlashDeck items={glossary.items} mastery={mastery} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
       ) : (
         <GlossaryList items={glossary.items} mastery={mastery} chunks={chunks} onOpenRef={onOpenRef} />
       )}
@@ -81,12 +90,14 @@ function FlashDeck({
   items,
   mastery,
   onMark,
+  onReset,
   chunks,
   onOpenRef,
 }: {
   items: GlossaryItem[]
   mastery: Record<string, Mastery>
-  onMark: (next: Record<string, Mastery>) => void
+  onMark: (item: GlossaryItem, value: Mastery) => void
+  onReset: () => void
   chunks: ChunkIndex
   onOpenRef: (ref: string) => void
 }) {
@@ -117,7 +128,7 @@ function FlashDeck({
   }
   const mark = (value: Mastery) => {
     if (!card) return
-    onMark({ ...mastery, [card.id]: value })
+    onMark(card, value)
     go(index + 1)
   }
   const startReview = () => {
@@ -171,6 +182,17 @@ function FlashDeck({
               <RotateCcw className="size-3.5" aria-hidden="true" />只复习未记住{unmastered.length && unmastered.length < items.length ? `（${unmastered.length}）` : ''}
             </button>
           )}
+          <button
+            type="button"
+            disabled={Object.keys(mastery).length === 0}
+            title="清除这份术语表的掌握记录"
+            onClick={() => {
+              onReset()
+              restart()
+            }}
+          >
+            重置
+          </button>
         </div>
       </div>
       <ol className="mo-flash-ticks" aria-label="卡片进度">
@@ -227,7 +249,7 @@ function FlashDeck({
           <ArrowRight className="size-4" aria-hidden="true" />
         </button>
       </div>
-      <p className="mo-flash-hint">点卡片或按空格翻面 · ← → 翻页{Object.keys(mastery).length ? ' · 掌握情况已自动保存' : ''}</p>
+      <p className="mo-flash-hint">点卡片或按空格翻面 · ← → 翻页{Object.keys(mastery).length ? ' · 掌握情况已保存到笔记本' : ''}</p>
     </div>
   )
 }

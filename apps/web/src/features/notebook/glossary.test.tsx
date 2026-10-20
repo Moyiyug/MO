@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { NotebookNote } from '@/types/notebook'
 
-import { glossaryOf, locationRef, parseGlossaryMarkdown, shuffled } from './glossary'
+import { conceptKey, glossaryOf, locationRef, parseGlossaryMarkdown, shuffled } from './glossary'
 import { GlossaryView } from './GlossaryView'
 import type { ChunkIndex } from './useChunkIndex'
 
@@ -77,23 +77,35 @@ describe('glossary parsing', () => {
     expect(locationRef({ ...ef, refs: [], location: '无' }, chunks)).toBeNull()
   })
 
+  it('normalizes concept keys the same way as the API', () => {
+    expect(conceptKey('`addPoint()`')).toBe('addpoint')
+    expect(conceptKey(' AddPoint ')).toBe('addpoint')
+    expect(conceptKey('`M_` / `maxM0_`')).toBe('m_ / maxm0_')
+    expect(conceptKey('M_、maxM0_')).toBe('m_ / maxm0_')
+  })
+
   it('shuffles without losing cards', () => {
     expect(shuffled([1, 2, 3, 4], () => 0).sort()).toEqual([1, 2, 3, 4])
   })
 })
 
 describe('glossary flashcards', () => {
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  let serverRows: unknown[] = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), concept_key: 'k', attempts: 1, mastered_count: 0, review_count: 0, last_source: 'flashcard', last_note_id: 'n1', last_seen: '2026-10-20T00:00:00Z' } : String(input).endsWith('/mastery') ? serverRows : {}
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock)
   })
   afterEach(() => {
     vi.unstubAllGlobals()
     fetchMock.mockClear()
+    serverRows = []
   })
 
-  const note = (answers: Record<string, string> = {}) =>
-    ({ id: 'n1', notebook_id: 'nb-1', title: '术语表', content: OLD, origin: 'studio', kind: 'glossary', status: 'ready', evidence_ids: [], meta: { progress: { answers } } }) as unknown as NotebookNote
+  const note = () =>
+    ({ id: 'n1', notebook_id: 'nb-1', title: '术语表', content: OLD, origin: 'studio', kind: 'glossary', status: 'ready', evidence_ids: [], meta: {} }) as unknown as NotebookNote
 
   const renderView = (n: NotebookNote, onOpenRef = vi.fn()) =>
     render(
@@ -131,8 +143,9 @@ describe('glossary flashcards', () => {
     renderView(note())
     await userEvent.click(screen.getByRole('button', { name: '记住了' }))
     expect(fetchMock).toHaveBeenCalled()
-    const [, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit]
-    expect(JSON.parse(String(init.body))).toEqual({ progress: { answers: { g1: 'known' } } })
+    const [url, init] = fetchMock.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === 'PUT') as unknown as [string, RequestInit]
+    expect(String(url)).toContain('/api/notebooks/nb-1/mastery')
+    expect(JSON.parse(String(init.body))).toEqual({ term: '`ef_`', status: 'mastered', source: 'flashcard', note_id: 'n1' })
     await userEvent.click(screen.getByRole('button', { name: '再看看' }))
     expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 1再看看 1未标 1')
     await userEvent.click(screen.getByRole('button', { name: /只复习未记住（2）/ }))
@@ -142,8 +155,9 @@ describe('glossary flashcards', () => {
   })
 
   it('restores saved mastery and lists every term without a table', async () => {
-    renderView(note({ g2: 'again', q1: 'A' }))
-    expect(screen.getByLabelText('掌握情况')).toHaveTextContent('再看看 1')
+    serverRows = [{ concept_key: 'm_ / maxm0_', term: 'M_/maxM0_', status: 'review', attempts: 1, mastered_count: 0, review_count: 1, last_source: 'quiz', last_note_id: null, last_seen: '2026-10-20T00:00:00Z' }]
+    renderView(note())
+    expect(await screen.findByText('再看看 1')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '列表' }))
     expect(document.querySelector('table')).toBeNull()
     const rows = document.querySelectorAll('.mo-gloss-list > li')

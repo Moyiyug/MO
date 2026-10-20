@@ -190,6 +190,34 @@ class NotebookSettingsTable(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_utcnow)
 
 
+class NotebookConceptMasteryTable(SQLModel, table=True):
+    """Per-notebook mastery of one concept, shared by flashcards, quiz and guided learning.
+
+    ``concept_key`` is the normalized term (see ``notebook_mastery.concept_key``) so the same
+    concept met in a glossary card, a quiz question or a guided-learning step lands on one row.
+    """
+
+    __tablename__ = "notebook_concept_mastery"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "concept_key", name="uq_notebook_concept_mastery_key"),
+    )
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    concept_key: str
+    term: str
+    # "mastered" | "review"
+    status: str = Field(default="review", index=True)
+    attempts: int = 0
+    mastered_count: int = 0
+    review_count: int = 0
+    # Where the last signal came from: "flashcard" | "quiz" | "guided".
+    last_source: str | None = None
+    last_note_id: str | None = None
+    last_seen: datetime = Field(default_factory=_utcnow)
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
 
 _apply_utc_datetime(SQLModel.metadata)

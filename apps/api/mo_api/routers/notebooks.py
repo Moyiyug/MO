@@ -11,6 +11,9 @@ from fastapi.responses import JSONResponse
 from sqlmodel import Session
 
 from ..models.notebook import (
+    ConceptMastery,
+    ConceptMasteryReset,
+    ConceptMasteryUpdate,
     NotebookNote,
     NotebookNoteCreate,
     NotebookNoteUpdate,
@@ -30,6 +33,7 @@ from ..models.notebook import (
     TaskOption,
 )
 from ..services.notebook_ingest import MAX_UPLOAD_BYTES, SourceIngestError, fetch_url, parse_upload
+from ..services.notebook_mastery import MasteryService
 from ..services.notebook_service import NotebookService
 from ..services import notebook_studio
 from ..storage.agent_repository import AgentRecordNotFound
@@ -268,6 +272,35 @@ def delete_note(notebook_id: str, note_id: str, session: Session = Depends(get_s
     except AgentRecordNotFound:
         return _not_found()
     return Response(status_code=204)
+
+
+@router.get("/{notebook_id}/mastery", response_model=list[ConceptMastery])
+def list_mastery(notebook_id: str, session: Session = Depends(get_session)):
+    """Per-concept mastery shared by flashcards, quiz and guided learning."""
+    try:
+        return MasteryService(session).list(notebook_id)
+    except AgentRecordNotFound:
+        return _not_found()
+
+
+@router.put("/{notebook_id}/mastery", response_model=ConceptMastery)
+def record_mastery(notebook_id: str, payload: ConceptMasteryUpdate, session: Session = Depends(get_session)):
+    try:
+        return MasteryService(session).record(
+            notebook_id, term=payload.term, status=payload.status, source=payload.source, note_id=payload.note_id
+        )
+    except AgentRecordNotFound:
+        return _not_found()
+    except ValueError:
+        return JSONResponse(status_code=422, content={"error": "EMPTY_CONCEPT", "detail": "术语不能为空。"})
+
+
+@router.post("/{notebook_id}/mastery/reset")
+def reset_mastery(notebook_id: str, payload: ConceptMasteryReset, session: Session = Depends(get_session)):
+    try:
+        return {"reset": MasteryService(session).reset(notebook_id, payload.terms)}
+    except AgentRecordNotFound:
+        return _not_found()
 
 
 @router.post("/{notebook_id}/notes/{note_id}/to-source", response_model=NotebookSource, status_code=201)

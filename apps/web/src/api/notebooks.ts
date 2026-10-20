@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type {
+  ConceptMastery,
+  ConceptMasteryUpdate,
   NotebookGuide,
   NotebookNote,
   NotebookSettings,
@@ -32,6 +34,7 @@ export const notebookKeys = {
   file: (id: string, sourceId: string, path: string) => ['notebooks', id, 'sources', sourceId, 'file', path] as const,
   settings: (id: string) => ['notebooks', id, 'settings'] as const,
   guide: (id: string) => ['notebooks', id, 'guide'] as const,
+  mastery: (id: string) => ['notebooks', id, 'mastery'] as const,
 }
 
 /** Human-readable failure text for notebook API errors (detail is Chinese from the server). */
@@ -365,4 +368,39 @@ export function exportNotePath(notebookId: string, noteId: string, format: 'md' 
 
 export function exportNotesPath(notebookId: string, format: 'md' | 'docx'): string {
   return `${nb(notebookId)}/notes/export?format=${format}`
+}
+
+/** Per-concept mastery for a notebook, shared by flashcards, quiz and guided learning. */
+export function useConceptMastery(notebookId: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.mastery(notebookId ?? ''),
+    queryFn: () => api<ConceptMastery[]>(`${nb(notebookId!)}/mastery`),
+    enabled: Boolean(notebookId),
+    staleTime: 30_000,
+  })
+}
+
+export function useRecordMastery() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, ...payload }: ConceptMasteryUpdate & { notebookId: string }) =>
+      api<ConceptMastery>(`${nb(notebookId)}/mastery`, { method: 'PUT', body: JSON.stringify(payload) }),
+    onSuccess: (row, { notebookId }) => {
+      client.setQueryData<ConceptMastery[]>(notebookKeys.mastery(notebookId), (current) => [
+        row,
+        ...(current ?? []).filter((item) => item.concept_key !== row.concept_key),
+      ])
+    },
+  })
+}
+
+export function useResetMastery() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, terms }: { notebookId: string; terms: string[] }) =>
+      api<{ reset: number }>(`${nb(notebookId)}/mastery/reset`, { method: 'POST', body: JSON.stringify({ terms }) }),
+    onSuccess: (_d, { notebookId }) => {
+      void client.invalidateQueries({ queryKey: notebookKeys.mastery(notebookId) })
+    },
+  })
 }

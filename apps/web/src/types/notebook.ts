@@ -138,6 +138,26 @@ export interface GlossaryItem {
   refs: string[]
 }
 
+/** Per-notebook mastery of one concept; shared by flashcards, quiz and guided learning. */
+export interface ConceptMastery {
+  concept_key: string
+  term: string
+  status: 'mastered' | 'review'
+  attempts: number
+  mastered_count: number
+  review_count: number
+  last_source: string | null
+  last_note_id: string | null
+  last_seen: string
+}
+
+export interface ConceptMasteryUpdate {
+  term: string
+  status: 'mastered' | 'review'
+  source?: 'flashcard' | 'quiz' | 'guided'
+  note_id?: string | null
+}
+
 export interface NoteMeta {
   stage?: 'collecting' | 'generating' | 'checking' | 'done' | 'failed'
   stage_label?: string

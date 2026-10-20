@@ -147,3 +147,34 @@ async def test_notebook_settings_guide_repo_and_studio_endpoints(client, monkeyp
     assert progress.json()["meta"]["progress"]["answers"] == {"q1": "a"}
     single = await client.post(f"/api/notebooks/{notebook_id}/notes/{notes[0]['id']}/export?format=md")
     assert single.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_concept_mastery_is_shared_per_notebook_concept(client) -> None:
+    notebook_id = (await client.post("/api/conversations", json={"title": "掌握度"})).json()["id"]
+    other_id = (await client.post("/api/conversations", json={"title": "另一个"})).json()["id"]
+    url = f"/api/notebooks/{notebook_id}/mastery"
+
+    first = await client.put(url, json={"term": "`addPoint()`", "status": "review", "note_id": "n1"})
+    assert first.status_code == 200
+    assert first.json()["concept_key"] == "addpoint" and first.json()["attempts"] == 1
+    # Same concept written differently (as quiz / guided learning would) updates the same row.
+    second = await client.put(url, json={"term": " AddPoint ", "status": "mastered", "source": "quiz"})
+    body = second.json()
+    assert body["concept_key"] == "addpoint" and body["status"] == "mastered"
+    assert (body["attempts"], body["mastered_count"], body["review_count"]) == (2, 1, 1)
+    assert body["last_source"] == "quiz"
+    await client.put(url, json={"term": "`M_` / `maxM0_`", "status": "review"})
+
+    listed = (await client.get(url)).json()
+    assert {row["concept_key"] for row in listed} == {"addpoint", "m_ / maxm0_"}
+    assert (await client.get(f"/api/notebooks/{other_id}/mastery")).json() == []
+
+    bad = await client.put(url, json={"term": "x", "status": "maybe"})
+    assert bad.status_code == 422
+    assert (await client.put("/api/notebooks/missing/mastery", json={"term": "x", "status": "review"})).status_code == 404
+
+    reset = await client.post(f"{url}/reset", json={"terms": ["addPoint"]})
+    assert reset.json() == {"reset": 1}
+    assert [row["concept_key"] for row in (await client.get(url)).json()] == ["m_ / maxm0_"]
+    assert (await client.post(f"{url}/reset", json={})).json() == {"reset": 1}
