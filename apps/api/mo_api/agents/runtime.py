@@ -402,6 +402,29 @@ _QUESTION_ONLY = re.compile(
     r"(什么|哪些|哪里|多少|吗|么|如何|怎么样|区别|差别)\s*[？?]?\s*$|[？?]\s*$"
 )
 _IMPERATIVE = re.compile(r"帮我|请|把|给我|改成|改写|重写|重新生成|修改一下|改一下|润色|补上|定稿")
+def _unknown_section_key(tool_name: str, arguments: dict[str, Any]) -> AgentToolError | None:
+    if tool_name == "report_manage.request_regeneration":
+        if arguments.get("target_kind") != "section":
+            return None
+        raw = arguments.get("target_key")
+    elif tool_name == "report_manage.rewrite_sentence":
+        raw = arguments.get("section_key")
+    else:
+        return None
+    from ..services.agent_research_facade import _resolve_section_key
+    from ..services.report_v3_renderer import SECTION_ARTIFACT_OWNER
+
+    if _resolve_section_key(raw) is not None:
+        return None
+    keys = ", ".join(SECTION_ARTIFACT_OWNER)
+    return AgentToolError(
+        code="INVALID_TOOL_ARGUMENTS",
+        message=f"Unknown section key {raw!r}; valid keys: {keys}",
+        resolution="Use one of the valid keys (sections[].key from get_report) and propose again",
+        retryable=True,
+    )
+
+
 _GUIDED_ANSWER_NUDGE = (
     "Runtime notice: the learner's message is an attempt at the current check question. Call "
     "learning.record_answer with their exact words now and relay only the returned feedback; do not "
@@ -759,6 +782,16 @@ class AgentTurnRuntime:
                             turn, call, refusal,
                             force_answer=refusal.code in {"REGEN_RETRY_NOT_USEFUL", "REGEN_RETRY_LIMIT"},
                         )
+                        continue
+                    bad_key = (
+                        _unknown_section_key(proposed.name, proposed.arguments)
+                        if decision.requires_approval
+                        else None
+                    )
+                    if bad_key is not None:
+                        # Check before the card: a guessed key used to fail only after the
+                        # user approved (real run: 'validation_plan' -> ARTIFACT_NOT_FOUND).
+                        self._reject(turn, call, bad_key)
                         continue
                     if decision.requires_approval and self._unresolved_task_choice(
                         turn_id, proposed.arguments.get("task_id")

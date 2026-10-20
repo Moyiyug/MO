@@ -79,3 +79,16 @@ def test_base_version_schema_tells_the_model_to_leave_it_null() -> None:
     for model in (RegenerateReportArgs, RewriteSentenceArgs):
         description = model.model_json_schema()["properties"]["base_version"].get("description", "")
         assert "Leave null" in description
+
+
+def test_guessed_section_key_is_refused_before_the_approval_card() -> None:
+    from mo_api.agents.runtime import _unknown_section_key
+
+    bad = _unknown_section_key(
+        "report_manage.request_regeneration", {"target_kind": "section", "target_key": "validation_plan"}
+    )
+    assert bad is not None and "experiment_plan" in bad.message and bad.retryable
+    assert _unknown_section_key(
+        "report_manage.request_regeneration", {"target_kind": "section", "target_key": "experiment_plan"}
+    ) is None
+    assert _unknown_section_key("report_manage.rewrite_sentence", {"section_key": "nope"}) is not None

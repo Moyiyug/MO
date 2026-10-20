@@ -132,7 +132,10 @@ class CompareArtifactArgs(TaskIdArgs):
 
 class RegenerateReportArgs(MutatingTaskArgs):
     target_kind: Literal["artifact", "section", "full"]
-    target_key: str | None = None
+    target_key: str | None = Field(
+        default=None,
+        description="For target_kind='section': one of conclusion, problem_framing, research_landscape, method_comparison, gaps_and_contradictions, experiment_plan, decision_path, limitations_and_references (sections[].key from get_report).",
+    )
     base_version: int | None = Field(
         default=None,
         ge=1,
@@ -155,7 +158,11 @@ class ScoutPapersArgs(MutatingTaskArgs):
 
 
 class RewriteSentenceArgs(MutatingTaskArgs):
-    section_key: str = Field(min_length=1, max_length=128)
+    section_key: str = Field(
+        min_length=1,
+        max_length=128,
+        description="One of conclusion, problem_framing, research_landscape, method_comparison, gaps_and_contradictions, experiment_plan, decision_path, limitations_and_references (sections[].key from get_report).",
+    )
     original_sentence: str = Field(min_length=1, max_length=2000)
     rewritten_sentence: str = Field(min_length=1, max_length=2000)
     reason: str | None = Field(default=None, max_length=600)
