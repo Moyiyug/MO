@@ -144,6 +144,10 @@ def build_skill_catalog() -> SkillCatalog:
                 "After scout evidence lands the runtime proposes regenerating focus_section; summarise what "
                 "was added and which section changed.",
                 "Return a concrete next action when retrieval is unavailable.",
+                "If a regeneration/rewrite comes back blocked (evidence check or report budget): first explain "
+                "in one or two short Chinese sentences why and that the report is unchanged; never re-propose the "
+                "identical request — propose a narrowed request limited to claims the existing evidence supports "
+                "(say what differs), or collect evidence first, or ask the user which next step they want.",
                 "Refer to tasks by title, never by task id.",
             ),
         ),
@@ -188,6 +192,10 @@ def build_skill_catalog() -> SkillCatalog:
                 "the assistant content of that same tool-calling message.",
                 "The approval card is the user's confirmation; never ask the user to type 「确认」.",
                 "Do not claim the rewrite finished until the tool succeeds.",
+                "If a regeneration/rewrite comes back blocked (evidence check or report budget): first explain "
+                "in one or two short Chinese sentences why and that the report is unchanged; never re-propose the "
+                "identical request — propose a narrowed request limited to claims the existing evidence supports "
+                "(say what differs), or collect evidence first, or ask the user which next step they want.",
                 "Refer to tasks by title, never by task id.",
             ),
         ),

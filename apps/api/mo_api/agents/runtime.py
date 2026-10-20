@@ -96,6 +96,118 @@ _ACTION_SKILL_TOOLS: dict[str, frozenset[str]] = {
 }
 _CALL_BUDGET = 6
 
+# A regeneration that stopped on the evidence check or the report budget must not be
+# re-proposed unchanged: the same request fails the same way (or spends again for a
+# coin flip) and the user gets a second approval card with no explanation.
+_REGEN_TOOLS = frozenset(
+    {"report_manage.request_regeneration", "report_manage.rewrite_sentence"}
+)
+_GATE_STOP_CODES = frozenset({"REPORT_EVIDENCE_GATE_BLOCKED"})
+_BUDGET_STOP_CODES = frozenset({"REPORT_BUDGET_EXHAUSTED", "REPORT_BUDGET_UNAVAILABLE"})
+_REGEN_IDENTITY_IGNORED = frozenset({"idempotency_key", "base_version"})
+_HAN_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def _regen_identity(tool_name: str, arguments: dict[str, Any]) -> str:
+    """What the request asks for, without per-attempt keys or whitespace differences."""
+    core = {
+        key: (re.sub(r"\s+", "", value) if isinstance(value, str) else value)
+        for key, value in sorted((arguments or {}).items())
+        if key not in _REGEN_IDENTITY_IGNORED
+    }
+    return tool_name + ":" + json.dumps(core, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _explains_in_chinese(content: str | None) -> bool:
+    text = (content or "").strip()
+    if text.startswith("{"):
+        return False
+    return len(_HAN_RE.findall(text)) >= 12
+
+
+def regeneration_retry_refusal(
+    prior_calls: list[Any],
+    *,
+    current_call_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    content: str | None,
+    requires_approval: bool,
+) -> AgentToolError | None:
+    """Refuse an approval card that would blindly retry a regeneration that just stopped.
+
+    Rules after a regeneration in this turn stopped on the evidence check or the budget:
+    - budget stop: no further regeneration in this turn (it cannot succeed now);
+    - evidence-check stop: never the identical request again, and at most one changed
+      retry (narrowed request) per turn;
+    - any approval card that follows a stop must come with a short Chinese explanation
+      in the same reply (what blocked, what this next step changes).
+    """
+    if not requires_approval:
+        return None
+    stops = [
+        item
+        for item in prior_calls
+        if item.id != current_call_id
+        and item.tool_name in _REGEN_TOOLS
+        and (item.error_code in _GATE_STOP_CODES or item.error_code in _BUDGET_STOP_CODES)
+    ]
+    if not stops:
+        return None
+    task_id = (arguments or {}).get("task_id")
+    same_task = [s for s in stops if not task_id or (s.arguments or {}).get("task_id") in (None, task_id)]
+    if tool_name in _REGEN_TOOLS and same_task:
+        if any(s.error_code in _BUDGET_STOP_CODES for s in same_task):
+            return AgentToolError(
+                code="REGEN_RETRY_NOT_USEFUL",
+                message="The report budget stopped the previous regeneration; retrying now cannot succeed",
+                resolution=(
+                    "Do not call tools. In two or three short Chinese sentences tell the user the "
+                    "report budget stopped the rewrite, nothing changed, and ask which next step they "
+                    "want: wait and retry later, approve a new report budget on the task page, or "
+                    "pick another task"
+                ),
+                retryable=False,
+            )
+        identity = _regen_identity(tool_name, arguments)
+        if any(_regen_identity(s.tool_name, s.arguments) == identity for s in same_task):
+            return AgentToolError(
+                code="REGEN_RETRY_IDENTICAL",
+                message="This is the same regeneration request that the evidence check just blocked",
+                resolution=(
+                    "Do not repeat it. First explain in one or two short Chinese sentences why it was "
+                    "blocked (too many sentences without evidence support). Then either propose a "
+                    "NARROWED request whose feedback limits the rewrite to claims the existing evidence "
+                    "supports and say in Chinese what differs from the last request, or propose "
+                    "research_read.scout_papers to collect evidence first, or stop and ask the user "
+                    "which of these they want"
+                ),
+                retryable=True,
+            )
+        if len(same_task) >= 2:
+            return AgentToolError(
+                code="REGEN_RETRY_LIMIT",
+                message="The evidence check blocked this section twice in this turn",
+                resolution=(
+                    "Do not call tools. Explain in two or three short Chinese sentences that the "
+                    "rewrite was blocked twice and the report is unchanged, and ask the user whether "
+                    "to collect more evidence first or narrow the request themselves"
+                ),
+                retryable=False,
+            )
+    if not _explains_in_chinese(content):
+        return AgentToolError(
+            code="REGEN_RETRY_NEEDS_EXPLANATION",
+            message="An approval after a blocked regeneration needs an explanation for the user",
+            resolution=(
+                "Propose the call again together with reply text: one or two short Chinese sentences "
+                "saying why the last rewrite was blocked and what this next step changes (for a "
+                "narrowed request: what was removed or limited)"
+            ),
+            retryable=True,
+        )
+    return None
+
 
 def _ambiguous_task_lookup(call: Any) -> bool:
     if getattr(call, "tool_name", None) != "task_manage.find_tasks":
@@ -175,6 +287,7 @@ class AgentTurnRuntime:
         self.notebook = notebook
         self.policy = AgentPolicyGuard()
         self._runtime_notes: list[str] = []
+        self._force_answer = False
         self._budget_note: str | None = None
 
     async def run(self, turn_id: str) -> TurnOutcome:
@@ -209,6 +322,7 @@ class AgentTurnRuntime:
             nudges_used = 0
             interim_persisted = False
             self._runtime_notes = []
+            self._force_answer = False
 
             while True:
                 turn = self.repository.get_turn(turn_id)
@@ -227,6 +341,8 @@ class AgentTurnRuntime:
                         if not tool.qualified_name.startswith("source_read.")
                     ]
                 self._budget_note = _budget_note(turn.proposed_call_count)
+                if self._force_answer:
+                    allowed_definitions = []
                 if turn.proposed_call_count >= _CALL_BUDGET - 1:
                     # One more proposal would hit the hard limit: ask for an answer instead of failing.
                     allowed_definitions = []
@@ -369,6 +485,28 @@ class AgentTurnRuntime:
                             tool_call_id=call.id,
                         )
                         continue
+                    refusal = regeneration_retry_refusal(
+                        self.repository.list_tool_calls_for_turn(turn_id),
+                        current_call_id=call.id,
+                        tool_name=proposed.name,
+                        arguments=proposed.arguments,
+                        content=normalized.content,
+                        requires_approval=decision.requires_approval,
+                    )
+                    if refusal is not None:
+                        self.repository.complete_tool_call(call.id, error=refusal)
+                        self.repository.append_message(
+                            turn.conversation_id,
+                            role=MessageRole.TOOL,
+                            content=json.dumps(refusal.model_dump(mode="json")),
+                            turn_id=turn_id,
+                            tool_call_id=call.id,
+                        )
+                        if refusal.code in {"REGEN_RETRY_NOT_USEFUL", "REGEN_RETRY_LIMIT"}:
+                            # Stop offering tools: the next reply must be the explanation/question.
+                            self._runtime_notes.append(refusal.resolution)
+                            self._force_answer = True
+                        continue
                     if decision.requires_approval and self._unresolved_task_choice(
                         turn_id, proposed.arguments.get("task_id")
                     ):
@@ -395,6 +533,17 @@ class AgentTurnRuntime:
                         )
                         continue
                     if decision.requires_approval:
+                        if (
+                            not interim_persisted
+                            and _explains_in_chinese(normalized.content)
+                            and any(
+                                item.error_code in _GATE_STOP_CODES | _BUDGET_STOP_CODES
+                                for item in self.repository.list_tool_calls_for_turn(turn_id)
+                            )
+                        ):
+                            # The explanation must reach the user before the new card.
+                            self._persist_interim(turn_id, normalized)
+                            interim_persisted = True
                         return self._request_approval(
                             turn, call, definition, proposed.arguments
                         )
@@ -894,7 +1043,13 @@ class AgentTurnRuntime:
                     "status codes such as REPORT_DRAFT, tool error codes such as "
                     "GENERATION_NEEDS_REVIEW / TASK_STATE_CONFLICT, ids, or English error "
                     "messages: explain any failure in plain Chinese together with what the "
-                    "user can do next. For approval-gated "
+                    "user can do next. If a report rewrite/regeneration comes back blocked by "
+                    "the evidence check or the report budget, first tell the user in one or two "
+                    "short Chinese sentences why and that the report is unchanged; never "
+                    "re-propose the identical request. Either propose a narrowed request (only "
+                    "claims the existing evidence supports, saying what differs) or a paper "
+                    "scout for evidence first, or ask the user which next step they want. "
+                    "For approval-gated "
                     "actions call the tool directly: the approval card is the confirmation."
                 ),
             }
