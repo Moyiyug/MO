@@ -97,18 +97,43 @@ export function toolCardFromMessage(
   }
 }
 
+const HAN = /[\u3400-\u9fff]/
+
+/** Chinese copy for tool error codes; English service messages are never shown to users. */
+const TOOL_ERROR_COPY: Record<string, { summary: string; next: string | null }> = {
+  VERSION_CONFLICT: { summary: '报告已有更新的版本，这次修改没有生效。', next: '重新读取最新报告后再提一次修改。' },
+  GENERATION_NEEDS_REVIEW: { summary: '上一次生成没有完成，这次没有重复生成。', next: '可以稍后重试，或换一处修改。' },
+  TASK_STATE_CONFLICT: { summary: '任务当前所处阶段不允许这个操作。', next: '先完成任务当前需要的一步。' },
+  TASK_CHOICE_REQUIRED: { summary: '有多个同名任务，需要你先在候选卡里选一个。', next: null },
+  REPORT_NOT_READY: { summary: '这份报告还没有准备好。', next: '等报告生成完成后再试。' },
+  REPORT_SNAPSHOT_NOT_FOUND: { summary: '没有找到这份报告。', next: null },
+  ARTIFACT_NOT_FOUND: { summary: '没有找到对应的研究内容。', next: null },
+  INVALID_TOOL_ARGUMENTS: { summary: '参数不符合要求，Agent 会修正后重试。', next: null },
+  TOOL_NOT_FOUND: { summary: '这个操作暂不可用。', next: null },
+  IDEMPOTENCY_CONFLICT: { summary: '同样的请求已经提交过。', next: null },
+  REGENERATION_APPROVAL_REQUIRED: { summary: '需要先批准再生成。', next: null },
+  DOMAIN_ACTION_FAILED: { summary: '这个操作没有成功。', next: '稍后重试，或换一种说法。' },
+}
+
+function chineseOnly(value: string | null | undefined, fallback: string): string {
+  const text = safeBusinessText(value ?? '', '')
+  return text && HAN.test(text) ? text : fallback
+}
+
 export function toolCardFromPresentation(
   call: AgentToolCallPresentation,
 ): ToolCardModel {
+  const errorCopy =
+    call.status === 'failed' && call.error_code ? TOOL_ERROR_COPY[call.error_code] : undefined
   return {
     id: call.tool_call_id,
     label: getToolLabel(call.tool_name),
     status: call.status,
-    summary: safeBusinessText(
+    summary: errorCopy?.summary ?? chineseOnly(
       call.summary,
       getToolStatusSummary(call.tool_name, call.status),
     ),
-    nextAction: safeBusinessText(call.next_action, '') || null,
+    nextAction: errorCopy ? errorCopy.next : (chineseOnly(call.next_action, '') || null),
     taskId: call.task_id,
     evidenceIds: [...call.evidence_ids],
     toolName: call.tool_name,

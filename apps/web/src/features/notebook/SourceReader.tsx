@@ -86,7 +86,7 @@ export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
           {mode === 'file' && codePath && highlighted ? (
             <FileView notebookId={notebookId} sourceId={target.sourceId} path={codePath} chunk={highlighted} />
           ) : (
-            <ExcerptList chunks={detail.data.chunks} highlightRef={target.highlightRef ?? null} />
+            <ExcerptList chunks={detail.data.chunks} highlightRef={target.highlightRef ?? null} code={isRepo} />
           )}
         </div>
       ) : null}
@@ -94,7 +94,7 @@ export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
   )
 }
 
-function ExcerptList({ chunks, highlightRef }: { chunks: NotebookSourceChunk[]; highlightRef: string | null }) {
+function ExcerptList({ chunks, highlightRef, code = false }: { chunks: NotebookSourceChunk[]; highlightRef: string | null; code?: boolean }) {
   const active = useRef<HTMLLIElement>(null)
   useEffect(() => {
     active.current?.scrollIntoView({ block: 'center' })
@@ -105,12 +105,12 @@ function ExcerptList({ chunks, highlightRef }: { chunks: NotebookSourceChunk[]; 
         const location = chunkLocation(chunk.meta)
         const on = chunk.ref === highlightRef
         return (
-          <li key={chunk.id} ref={on ? active : undefined} className={on ? 'is-active' : ''} id={`chunk-${chunk.ref}`}>
+          <li key={chunk.id} ref={on ? active : undefined} className={on ? 'is-hl' : undefined} aria-current={on ? 'true' : undefined} id={`chunk-${chunk.ref}`}>
             <p className="mo-nb-excerpt-head">
               <b>{chunk.ref}</b>
               {location ? <code>{location}</code> : null}
             </p>
-            <pre>{chunk.text}</pre>
+            <div className={code ? 'mo-nb-excerpt-text is-code' : 'mo-nb-excerpt-text'}>{chunk.text}</div>
           </li>
         )
       })}
@@ -129,7 +129,7 @@ function FileView({ notebookId, sourceId, path, chunk }: { notebookId: string; s
   }, [file.data, start])
   if (file.isLoading) return <p className="mo-nb-muted px-4 py-4" role="status">正在读取 {path}…</p>
   if (!file.data) {
-    return <ExcerptList chunks={[chunk]} highlightRef={chunk.ref} />
+    return <ExcerptList chunks={[chunk]} highlightRef={chunk.ref} code />
   }
   const rows = file.data.text.split('\n')
   const base = file.data.start_line

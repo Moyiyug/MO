@@ -109,7 +109,7 @@ function QuizQuestion({
           <button type="button" className="mo-callgraph-ref" onClick={() => onOpenRef(item.code_ref!)}>{item.code_ref}</button>
         ) : null}
       </p>
-      <p className="mo-quiz-text">{item.question}</p>
+      <p className="mo-quiz-text"><InlineCode text={item.question} /></p>
       {item.code ? <pre className="mo-quiz-code">{item.code}</pre> : null}
       {item.type === 'choice' ? (
         <div className="mo-quiz-options" role="radiogroup">
@@ -123,7 +123,7 @@ function QuizQuestion({
               className={revealed && option === item.answer ? 'is-answer' : revealed && given === option ? 'is-picked' : ''}
               onClick={() => onSubmit(option)}
             >
-              {option}
+              <InlineCode text={option} />
             </button>
           ))}
         </div>
@@ -132,7 +132,7 @@ function QuizQuestion({
         <div className="grid gap-2">
           <div className="mo-quiz-options">
             {item.options.filter((option) => !order.includes(option)).map((option) => (
-              <button key={option} type="button" disabled={revealed} onClick={() => setOrder((current) => [...current, option])}>{option}</button>
+              <button key={option} type="button" disabled={revealed} onClick={() => setOrder((current) => [...current, option])}><InlineCode text={option} /></button>
             ))}
           </div>
           <p className="mo-quiz-order">{order.length ? order.map((o, i) => `${i + 1}. ${o}`).join('  →  ') : '依次点击步骤排出顺序'}</p>
@@ -167,11 +167,23 @@ function QuizQuestion({
         <div className="mo-quiz-explain">
           <p className="flex items-center gap-1.5 font-medium">
             {verdict === true ? <Check className="size-4 text-[var(--mo-success)]" aria-hidden="true" /> : verdict === false ? <X className="size-4 text-[var(--mo-danger)]" aria-hidden="true" /> : null}
-            {verdict === true ? '答对了' : verdict === false ? '答错了' : '参考答案'}：<span className="font-normal">{answerText}</span>
+            {verdict === true ? '答对了' : verdict === false ? '答错了' : '参考答案'}：<span className="font-normal"><InlineCode text={answerText} /></span>
           </p>
           <NotebookMarkdown content={item.explanation} chunks={chunks} onSourceRef={onOpenRef} className="text-sm" />
         </div>
       ) : null}
     </li>
+  )
+}
+
+/** Plain text with `inline code` spans; never parses HTML. */
+function InlineCode({ text }: { text: string }) {
+  const parts = text.split(/(`[^`\n]+`)/g)
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={index}>{part.slice(1, -1)}</code> : part,
+      )}
+    </>
   )
 }

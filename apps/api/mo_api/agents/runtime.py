@@ -31,6 +31,40 @@ from .tools.contracts import AgentToolContext
 from .tools.registry import AgentToolRegistry, sanitize_summary
 
 
+_USER_FACING_CODES: dict[str, str] = {
+    "CREATED": "已创建",
+    "PLANNING": "计划生成中",
+    "WAITING_USER_CLARIFICATION": "等待补充说明",
+    "WAITING_USER_APPROVAL": "等待批准计划",
+    "PLAN_APPROVED": "计划已批准",
+    "EXECUTING": "执行中",
+    "REPLANNING": "重新规划中",
+    "REPORT_DRAFT": "报告草稿",
+    "REVIEW_REQUIRED": "待复核",
+    "GENERATION_NEEDS_REVIEW": "上一次生成未完成",
+    "TASK_STATE_CONFLICT": "任务当前状态不允许该操作",
+    "VERSION_CONFLICT": "报告版本已更新",
+    "REPORT_NOT_READY": "报告尚未就绪",
+    "REPORT_SNAPSHOT_NOT_FOUND": "找不到报告",
+    "ARTIFACT_NOT_FOUND": "找不到研究对象",
+    "REGENERATION_APPROVAL_REQUIRED": "需要先批准再生成",
+    "IDEMPOTENCY_CONFLICT": "重复提交",
+    "DOMAIN_ACTION_FAILED": "操作失败",
+    "RUN_LOG_REQUIRED": "缺少运行记录",
+    "APPROVAL_REQUIRED": "需要审批",
+}
+_CODE_TOKEN = re.compile(
+    r"`?\b(" + "|".join(sorted(_USER_FACING_CODES, key=len, reverse=True)) + r")\b`?"
+)
+
+
+def scrub_internal_codes(text: str) -> str:
+    """Last line of defence: never show internal status/error codes to users."""
+    if not text:
+        return text
+    return _CODE_TOKEN.sub(lambda m: _USER_FACING_CODES[m.group(1)], text)
+
+
 class TurnOutcome(BaseModel):
     turn_id: str
     status: TurnStatus
@@ -296,6 +330,31 @@ class AgentTurnRuntime:
                             task_id=proposed.arguments.get("task_id"),
                         ),
                     )
+                    if decision.requires_approval and self._unresolved_task_choice(
+                        turn_id, proposed.arguments.get("task_id")
+                    ):
+                        error = AgentToolError(
+                            code="TASK_CHOICE_REQUIRED",
+                            message=(
+                                "Several research tasks match the user's description and the "
+                                "user has not picked one"
+                            ),
+                            resolution=(
+                                "Do not guess. Stop calling tools and, in two or three Chinese "
+                                "sentences, ask the user to pick a task from the candidate card, "
+                                "saying how the candidates differ (status, report, time, topic)"
+                            ),
+                            retryable=False,
+                        )
+                        self.repository.complete_tool_call(call.id, error=error)
+                        self.repository.append_message(
+                            turn.conversation_id,
+                            role=MessageRole.TOOL,
+                            content=json.dumps(error.model_dump(mode="json")),
+                            turn_id=turn_id,
+                            tool_call_id=call.id,
+                        )
+                        continue
                     if decision.requires_approval:
                         return self._request_approval(
                             turn, call, definition, proposed.arguments
@@ -479,6 +538,37 @@ class AgentTurnRuntime:
         )
         return self._request_approval(turn, followup, definition, arguments)
 
+    def _unresolved_task_choice(self, turn_id: str, task_id: Any) -> bool:
+        """True when this turn's find_tasks returned several candidates (including the
+        targeted task) and the user has not picked one via the candidate card."""
+        if not task_id:
+            return False
+        lister = getattr(self.repository, "list_tool_calls_for_turn", None)
+        if lister is None:
+            return False
+        try:
+            calls = lister(turn_id)
+            if self._bound_task_id(self.repository.get_turn(turn_id)):
+                return False
+        except Exception:
+            return False
+        for item in calls:
+            if not _ambiguous_task_lookup(item):
+                continue
+            data = (item.result_summary or {}).get("data") or {}
+            candidates = [c for c in data.get("candidates") or [] if isinstance(c, dict)]
+            target = next((c for c in candidates if c.get("task_id") == task_id), None)
+            if target is None:
+                continue
+            # Same-named siblings cannot be told apart from the user's words: the user must
+            # pick from the card. Differently named matches are left to the model.
+            if any(
+                c.get("task_id") != task_id and c.get("title") == target.get("title")
+                for c in candidates
+            ):
+                return True
+        return False
+
     def _should_nudge(self, skill_id: str, turn_id: str, content: str) -> bool:
         tools = _ACTION_SKILL_TOOLS.get(skill_id)
         if not tools:
@@ -495,8 +585,13 @@ class AgentTurnRuntime:
             return False
         # The model is asking the user to pick among several matching tasks: let the
         # choice card do its job instead of pushing the model to guess one.
-        if calls and _ambiguous_task_lookup(calls[-1]):
-            return False
+        if calls and any(_ambiguous_task_lookup(item) for item in calls):
+            try:
+                bound = self._bound_task_id(self.repository.get_turn(turn_id))
+            except Exception:
+                bound = None
+            if not bound:
+                return False
         # Never nudge after an approval-gated action already happened in this turn
         # (including resumes after approve/reject).
         return not any(
@@ -511,7 +606,7 @@ class AgentTurnRuntime:
         self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
-            content=text,
+            content=scrub_internal_codes(text),
             turn_id=turn_id,
             evidence_ids=evidence_ids,
         )
@@ -531,7 +626,7 @@ class AgentTurnRuntime:
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
-            content=content,
+            content=scrub_internal_codes(content),
             turn_id=turn_id,
             task_id=message_task_id,
             evidence_ids=evidence_ids,
@@ -727,7 +822,10 @@ class AgentTurnRuntime:
                     "out, stop and ask the user to pick from the candidate card — do not guess. "
                     "Keep that reply to two or three sentences (the card already lists every "
                     "candidate) and say how they differ in plain Chinese; never show internal "
-                    "status codes such as REPORT_DRAFT. For approval-gated "
+                    "status codes such as REPORT_DRAFT, tool error codes such as "
+                    "GENERATION_NEEDS_REVIEW / TASK_STATE_CONFLICT, ids, or English error "
+                    "messages: explain any failure in plain Chinese together with what the "
+                    "user can do next. For approval-gated "
                     "actions call the tool directly: the approval card is the confirmation."
                 ),
             }

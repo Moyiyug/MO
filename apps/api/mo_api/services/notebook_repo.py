@@ -46,7 +46,7 @@ _SHORT = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$")
 SNIPPET_MAX_LINES = 48
 FILE_WINDOW_LINES = 80
 MAX_KEY_FILES = 8
-MAX_KEY_FILE_BYTES = 80 * 1024
+MAX_KEY_FILE_BYTES = 160 * 1024
 MAX_REPO_CHUNKS = 64
 CODE_EXT = {
     ".py": "python", ".pyx": "python", ".pyi": "python",
@@ -391,19 +391,36 @@ def _score_key_file(path: str, repo: str) -> float:
         score += 1.5
     if repo.lower().replace("-", "_") in path.lower().replace("-", "_"):
         score += 1.0
+    # A file named after the project (hnswlib -> hnswalg.h, faiss -> faiss/IndexIVF) is usually
+    # where the core algorithm lives.
+    stem_key = re.sub(r"[^a-z0-9]", "", stem)
+    repo_key = re.sub(r"[^a-z0-9]", "", repo.lower())
+    if len(repo_key) >= 4 and stem_key[:4] == repo_key[:4]:
+        score += 0.8
     return score
+
+
+def _key_file_rank(path: str, text: str, repo: str) -> float:
+    """Name/position score plus a size bonus: the core algorithm file is rarely the smallest."""
+    lines = text.count("\n") + 1
+    return _score_key_file(path, repo) + min(1.2, lines / 600)
+
+
+# Line windows per key file by rank: the main file is read much deeper than helpers.
+_WINDOWS_BY_RANK = (18, 8, 4)
 
 
 def _key_file_chunks(files: dict[str, str], repo: str) -> list[RepoChunk]:
     ranked = sorted(
         (p for p in files if p != "__tree__" and _score_key_file(p, repo) > 0),
-        key=lambda p: (-_score_key_file(p, repo), len(files[p])),
+        key=lambda p: (-_key_file_rank(p, files[p], repo), p),
     )[:MAX_KEY_FILES]
     out: list[RepoChunk] = []
-    for path in ranked:
+    for rank, path in enumerate(ranked):
         rows = files[path].splitlines()
         language = language_of(path)
-        for start in range(0, min(len(rows), FILE_WINDOW_LINES * 4), FILE_WINDOW_LINES):
+        windows = _WINDOWS_BY_RANK[min(rank, len(_WINDOWS_BY_RANK) - 1)]
+        for start in range(0, min(len(rows), FILE_WINDOW_LINES * windows), FILE_WINDOW_LINES):
             window = rows[start : start + FILE_WINDOW_LINES]
             if not any(line.strip() for line in window):
                 continue
@@ -489,7 +506,7 @@ async def fetch_github(url: str, *, client: httpx.AsyncClient | None = None) -> 
         wanted += [p for p in paths if p in _DEP_FILES][:3]
         wanted += sorted(
             (p for p in paths if _score_key_file(p, repo) > 0),
-            key=lambda p: -_score_key_file(p, repo),
+            key=lambda p: (-_score_key_file(p, repo), p),
         )[: MAX_KEY_FILES + 4]
         try:
             for path in wanted:
@@ -687,8 +704,13 @@ def repo_guide(material: RepoMaterial) -> dict[str, Any]:
             read_first.append({"path": core, "reason": f"核心逻辑集中在这里（{step_counts[core]} 个关键步骤）"})
     if not paths:
         code = [c.meta.get("path") for c in material.chunks if c.meta.get("section") == "code" and c.meta.get("path")]
-        for path in list(dict.fromkeys(code))[:2]:
-            read_first.append({"path": path, "reason": "按命名与位置判断的核心源码文件（推断）"})
+        for index, path in enumerate(list(dict.fromkeys(code))[:3]):
+            reason = (
+                "主体实现，核心算法大概率在这里（按文件名与规模推断）"
+                if index == 0
+                else "与主体实现配合的关键源码（按命名与位置推断）"
+            )
+            read_first.append({"path": path, "reason": reason})
     name = material.meta.get("repo_name") or material.title
     questions = [f"{name} 的核心算法是什么？它解决了什么问题？", "我应该从哪个文件开始读？按什么顺序读？", *questions]
     if any(c.meta.get("section") == "paper" for c in material.chunks):

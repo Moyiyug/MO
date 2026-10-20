@@ -25,7 +25,7 @@ from .notebook_service import CHUNK_EVIDENCE_PREFIX, NotebookService
 
 logger = logging.getLogger(__name__)
 
-STUDIO_CONTEXT_CHARS = 48_000
+STUDIO_CONTEXT_CHARS = 90_000
 _REF = re.compile(r"\[(S\d{1,3}(?:\.\d{1,3})?)\]")
 _REF_LIST = re.compile(r"\[((?:S\d{1,3}(?:\.\d{1,3})?\s*[,，、;；]\s*)+S\d{1,3}(?:\.\d{1,3})?)\]")
 _BANNED = ("综上所述", "总而言之", "总的来说", "值得一提的是", "众所周知", "不难看出", "强大的", "赋能")
@@ -135,13 +135,34 @@ def collect_context(service: NotebookService, notebook_id: str, kind: str, focus
     ranked = rank_chunks(focus, [chunk.text for chunk, _ in pairs], limit=len(pairs)) if focus else []
     boost = {index: 3.0 * (1 - pos / max(1, len(ranked))) for pos, index in enumerate(ranked[:20])}
 
+    # Spread the budget across files instead of keeping only the earliest chunks: window k of
+    # the i-th code file (ingest order = importance) decays by 0.12 * (i + 1) * k, so the main
+    # file is read deep and every helper still gets its opening window.
+    file_rank: dict[tuple[str, str], int] = {}
+    window: dict[int, int] = {}
+    seen: dict[tuple[str, str], int] = {}
+    for index, (chunk, source) in enumerate(pairs):
+        path = (chunk.meta or {}).get("path")
+        if not path:
+            continue
+        key = (source.id, path)
+        file_rank.setdefault(key, len(file_rank))
+        window[index] = seen.get(key, 0)
+        seen[key] = window[index] + 1
+
     def score(index: int) -> float:
-        chunk, _source = pairs[index]
+        chunk, source = pairs[index]
         section = (chunk.meta or {}).get("section") or "text"
         base = priority.get(section, 3)
         if (chunk.meta or {}).get("pin"):
             base += 2
-        return base + boost.get(index, 0.0) - chunk.chunk_index * 0.01
+        path = (chunk.meta or {}).get("path")
+        if path and index in window:
+            rank = file_rank[(source.id, path)]
+            decay = 0.12 * (min(rank, 6) + 1) * window[index] + 0.02 * rank
+        else:
+            decay = chunk.chunk_index * 0.01
+        return base + boost.get(index, 0.0) - decay
 
     order = sorted(range(len(pairs)), key=score, reverse=True)
     chosen: list[int] = []

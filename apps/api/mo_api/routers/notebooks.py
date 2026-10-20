@@ -292,6 +292,9 @@ def export_notes(notebook_id: str, format: str = Query(default="md"), session: S
     except AgentRecordNotFound:
         return _not_found()
     markdown = "\n\n".join(f"## {note.title}\n\n{note.content}" for note in reversed(notes)) or "（暂无笔记）"
+    appendix = service.citation_appendix(notebook_id, markdown)
+    if appendix:
+        markdown = f"{markdown}\n\n{appendix}"
     if format == "docx":
         from ..services.docx_writer import markdown_to_docx
 
@@ -315,6 +318,9 @@ def export_note(notebook_id: str, note_id: str, format: str = Query(default="md"
         return _not_found()
     if note is None:
         return _not_found()
+    appendix = NotebookService(session).citation_appendix(notebook_id, note.content)
+    if appendix:
+        note = note.model_copy(update={"content": f"{note.content}\n\n{appendix}"})
     if format == "docx":
         from ..services.docx_writer import markdown_to_docx
 

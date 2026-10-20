@@ -38,7 +38,11 @@ def get_engine() -> Engine:
     database_url = settings.database_url
     _ensure_sqlite_dir(database_url)
     connect_args = (
-        {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+        # timeout: wait for a concurrent writer instead of failing with "database is locked"
+        # (a long report generation and a new chat message can overlap).
+        {"check_same_thread": False, "timeout": 30}
+        if database_url.startswith("sqlite")
+        else {}
     )
     return create_engine(database_url, connect_args=connect_args)
 

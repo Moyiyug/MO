@@ -205,6 +205,8 @@ export interface AgentToolChoice {
   status: string
   updated_at: string | null
   has_report: boolean
+  /** Plain-Chinese hint telling same-named tasks apart (repos, report version, goal diff). */
+  detail?: string | null
 }
 
 export interface AgentApprovalDetail {

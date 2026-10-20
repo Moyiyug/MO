@@ -244,7 +244,7 @@ describe('AgentConversationView', () => {
 
     expect(await screen.findByText('需要访问受控能力')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument()
-    expect(screen.getByText('风险等级未由服务端提供')).toBeInTheDocument()
+    expect(screen.getByText('需审批')).toBeInTheDocument()
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 

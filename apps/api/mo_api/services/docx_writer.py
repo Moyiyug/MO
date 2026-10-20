@@ -86,6 +86,33 @@ def _table(rows: list[list[str]]) -> str:
     return "".join(xml) + _para("", spacing_after=60)
 
 
+def _style(style_id: str, name: str, *, size: int, color: str, level: int | None, after: int, before: int) -> str:
+    outline = f'<w:outlineLvl w:val="{level}"/>' if level is not None else ""
+    return (
+        f'<w:style w:type="paragraph" w:styleId="{style_id}"><w:name w:val="{name}"/>'
+        '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>'
+        f'<w:pPr><w:keepNext/><w:spacing w:before="{before}" w:after="{after}"/>{outline}</w:pPr>'
+        f'<w:rPr>{_FONT}<w:b/><w:color w:val="{color}"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr>'
+        "</w:style>"
+    )
+
+
+# Real Title / Heading 1-3 styles (with outline levels) so Word's navigation pane and TOC work.
+_STYLES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    f'<w:docDefaults><w:rPrDefault><w:rPr>{_FONT}<w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="zh-CN" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault>'
+    '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="320" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+    + _style("Title", "Title", size=36, color="2F4FD0", level=None, after=240, before=0)
+    + _style("Heading1", "heading 1", size=32, color="1F2A44", level=0, after=120, before=360)
+    + _style("Heading2", "heading 2", size=28, color="1F2A44", level=1, after=120, before=240)
+    + _style("Heading3", "heading 3", size=24, color="2F3B5C", level=2, after=80, before=200)
+    + '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/></w:style>'
+    "</w:styles>"
+)
+
+
 def markdown_to_docx(markdown: str, *, title: str | None = None) -> bytes:
     body: list[str] = []
     if title:
@@ -157,6 +184,7 @@ def markdown_to_docx(markdown: str, *, title: str | None = None) -> bytes:
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
         '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
         "</Types>"
     )
@@ -178,5 +206,13 @@ def markdown_to_docx(markdown: str, *, title: str | None = None) -> bytes:
         archive.writestr("[Content_Types].xml", content_types)
         archive.writestr("_rels/.rels", rels)
         archive.writestr("word/document.xml", document)
+        archive.writestr("word/styles.xml", _STYLES)
+        archive.writestr(
+            "word/_rels/document.xml.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            "</Relationships>",
+        )
         archive.writestr("docProps/core.xml", core)
     return buffer.getvalue()

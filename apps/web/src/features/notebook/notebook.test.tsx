@@ -12,6 +12,7 @@ import type { QuizItem } from '@/types/notebook'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { maskTaskIds, notebookTitle, relativeTime, taskStatusLabel } from './notebookText'
 import { isCorrect } from './quizScore'
+import { QuizView } from './QuizView'
 import type { ChunkIndex } from './useChunkIndex'
 
 const TASK = 'df725aab8de048f0918deee08288a847'
@@ -83,6 +84,24 @@ describe('code quiz scoring', () => {
   })
 })
 
+describe('code quiz rendering', () => {
+  it('renders backticked identifiers as code, not literal backticks', () => {
+    const quiz: QuizItem[] = [{
+      id: 'q1', type: 'choice', question: '关于 `DetectMultiBackend.forward`，哪项正确？', code: null, code_ref: null,
+      options: ['按 `self.pt` 分支', '<b>x</b>'], answer: '按 `self.pt` 分支', explanation: '', refs: [],
+    }]
+    const note = { id: 'n1', notebook_id: 'nb-1', meta: { quiz } } as unknown as Parameters<typeof QuizView>[0]['note']
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <QuizView note={note} chunks={chunks} onOpenRef={() => {}} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('DetectMultiBackend.forward').tagName).toBe('CODE')
+    expect(screen.queryByText(/`/)).toBeNull()
+    expect(screen.getByText('<b>x</b>')).toBeInTheDocument()
+  })
+})
+
 describe('notebook chat timeline', () => {
   function renderTimeline(props: Partial<Parameters<typeof MessageTimeline>[0]> = {}) {
     const client = new QueryClient()
@@ -94,6 +113,13 @@ describe('notebook chat timeline', () => {
       </QueryClientProvider>,
     )
   }
+
+  it('flags long uncited answers but not clarifying questions', () => {
+    const long = '这是一个很长的事实性回答。'.repeat(20)
+    const ask = `${'它下面有好几项研究，标题几乎一样。'.repeat(10)}\n\n请告诉我要审阅哪一份；我会再直接改写。`
+    renderTimeline({ messages: [message('a1', 1, 'assistant', long), message('a2', 2, 'assistant', ask)] })
+    expect(screen.getAllByText('未附引用')).toHaveLength(1)
+  })
 
   it('shows the notebook guide when there are no messages', () => {
     renderTimeline({ emptyState: <p>添加一个仓库开始学习</p> })

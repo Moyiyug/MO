@@ -102,6 +102,23 @@ def validate_url_shape(url: str) -> tuple[str, int]:
     return host, port
 
 
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
+def _is_fake_ip(value: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return isinstance(ip, ipaddress.IPv4Address) and ip in _FAKE_IP_NET
+
+
+def _trust_fake_ip() -> bool:
+    from mo_api.config import get_settings
+
+    return bool(get_settings().notebook_url_trust_fake_ip)
+
+
 async def _resolve_public(host: str, port: int) -> None:
     loop = asyncio.get_running_loop()
     try:
@@ -113,7 +130,10 @@ async def _resolve_public(host: str, port: int) -> None:
             "URL_UNREACHABLE", "无法解析该网址的域名；请检查拼写，或改用「粘贴文本」添加内容。"
         ) from exc
     addresses = {info[4][0] for info in infos}
-    if not addresses or not all(_is_public_ip(address) for address in addresses):
+    trust_fake_ip = _trust_fake_ip()
+    if not addresses or not all(
+        _is_public_ip(address) or (trust_fake_ip and _is_fake_ip(address)) for address in addresses
+    ):
         raise SourceIngestError("URL_BLOCKED", "出于安全原因，不能抓取内网或本机地址。")
 
 
@@ -271,7 +291,7 @@ class _TextExtractor(HTMLParser):
         self.stack.append(tag)
         if tag in _SKIP_TAGS:
             self.skip_depth += 1
-        if tag == "title":
+        if tag == "title" and not self.title_parts and "svg" not in self.stack:
             self.in_title = True
         if tag in {"article", "main"}:
             self.main_depth += 1
@@ -303,6 +323,8 @@ class _TextExtractor(HTMLParser):
         if self.in_title:
             self.title_parts.append(data)
             return
+        if self.stack and self.stack[-1] == "title":
+            return  # later <title> elements (SVG icons) are neither title nor body
         if self.skip_depth:
             return
         self._emit(data)
@@ -325,8 +347,18 @@ def html_to_text(html: str) -> tuple[str, str]:
     main = normalize_text("".join(parser.main_parts))
     text = main if len(main) >= max(200, len(body) * 0.25) else body
     # drop very short boilerplate lines (menus, share buttons)
-    lines = [line for line in text.split("\n") if len(line.strip()) >= 2]
+    lines = [_strip_permalink(line) for line in text.split("\n") if len(line.strip()) >= 2]
     return title, "\n".join(lines)
+
+
+# "## Title#" / "Title¶" — permalink glyphs that docs sites append to headings.
+_PERMALINK_GLYPH = re.compile(r"(?<=\S)\s*[¶🔗]+\s*$")
+_HEADING_HASH = re.compile(r"(?<=\S)\s*#+\s*$")
+
+
+def _strip_permalink(line: str) -> str:
+    line = _PERMALINK_GLYPH.sub("", line)
+    return _HEADING_HASH.sub("", line) if line.startswith("#") else line
 
 
 def normalize_text(text: str) -> str:
@@ -442,6 +474,24 @@ def parse_upload(filename: str, data: bytes) -> ParsedSource:
 # --------------------------------------------------------------------------- chunking & search
 
 
+def _soft_cut(text: str, size: int) -> int:
+    """Cut at the last whitespace/punctuation in the final 30% of the window, else at size."""
+    window = text[:size]
+    floor = int(size * 0.7)
+    for index in range(len(window) - 1, floor, -1):
+        if window[index].isspace() or window[index] in "。！？；，、.!?;,":
+            return index + 1
+    return size
+
+
+def _word_start(text: str) -> str:
+    """Drop a leading partial word so overlap text never begins mid-word (CJK is kept as-is)."""
+    if not text or not text[0].isascii() or not text[0].isalnum():
+        return text.lstrip()
+    match = re.search(r"\s", text[:40])
+    return text[match.end():].lstrip() if match else text
+
+
 def chunk_text(text: str, *, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) -> list[str]:
     text = text.strip()
     if not text:
@@ -451,7 +501,8 @@ def chunk_text(text: str, *, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERL
     current = ""
     for paragraph in paragraphs:
         while len(paragraph) > size:
-            head, paragraph = paragraph[:size], paragraph[size - overlap:]
+            cut = _soft_cut(paragraph, size)
+            head, paragraph = paragraph[:cut].rstrip(), _word_start(paragraph[max(cut - overlap, 1):])
             if current:
                 chunks.append(current)
                 current = ""
@@ -461,7 +512,7 @@ def chunk_text(text: str, *, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERL
         else:
             if current:
                 chunks.append(current)
-            tail = current[-overlap:] if current and overlap else ""
+            tail = _word_start(current[-overlap:]) if current and overlap else ""
             current = f"{tail}\n{paragraph}" if tail and len(tail) + len(paragraph) < size else paragraph
     if current:
         chunks.append(current)

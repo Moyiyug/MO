@@ -31,7 +31,13 @@ _FILE_URI = re.compile(r"\bfile:/+[^\s'\"]+", re.IGNORECASE)
 _FORWARD_UNC_PATH = re.compile(r"(?<![:/])//[^/\s]+/[^\s'\"]+")
 # A path segment starts with an ASCII name character and never contains CJK text, so
 # prose such as 「复现难度/可复现性」 or 「0.50/0.44」 is not swallowed as a path.
-_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/(?!/)(?=[A-Za-z._~])[^\s'\"\u3000-\u9fff\uff00-\uffef]+")
+# A path either starts at a token boundary (space, quote, bracket, line start), or — when glued to
+# CJK prose — has at least two segments. "延迟/FPS" and "复现难度/可复现性" are prose, not paths.
+_CJK = "\u3000-\u9fff\uff00-\uffef"
+_UNIX_PATH = re.compile(
+    rf"(?<![A-Za-z0-9:/{_CJK}])/(?!/)(?=[A-Za-z._~])[^\s'\"{_CJK}]+"
+    rf"|(?<=[{_CJK}])/(?=[A-Za-z._~])[^\s'\"{_CJK}/]+/[^\s'\"{_CJK}]+"
+)
 _CREDENTIAL = re.compile(
     r"\b(?:bearer\s+[^\s,;]+|(?:credential|api[_ -]?key|token|secret|password|"
     r"authorization|auth|base[_ -]?url)\s*[:=]\s*[^\s,;]+)",

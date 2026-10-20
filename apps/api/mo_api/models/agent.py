@@ -158,6 +158,7 @@ class AgentToolChoicePresentation(BaseModel):
     status: str
     updated_at: datetime | None = None
     has_report: bool = False
+    detail: str | None = None
 
 
 class AgentApprovalDetailPresentation(BaseModel):

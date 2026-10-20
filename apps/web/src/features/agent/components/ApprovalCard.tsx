@@ -131,18 +131,13 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
   }
 
   const disabled = submitting || decideApproval.isPending
-  const reason = safeBusinessText(
-    approval.reason,
-    '该操作需要显式确认。',
-  )
-  const impact = safeBusinessText(
-    approval.impact,
-    '批准后可能推进受控研究操作。',
-  )
-  const requiredAction = safeBusinessText(
-    approval.requiredAction,
-    '请选择批准或拒绝。',
-  )
+  const zh = (value: string | null | undefined, fallback: string) => {
+    const text = safeBusinessText(value ?? '', '')
+    return text && /[\u3400-\u9fff]/.test(text) ? text : fallback
+  }
+  const reason = zh(approval.reason, '这个操作会改动研究内容，需要你确认后才会执行。')
+  const impact = zh(approval.impact, '批准后会执行上面的操作；拒绝则什么都不会改变。')
+  const requiredAction = zh(approval.requiredAction, '请选择批准或拒绝。')
 
   const details = approval.details ?? []
   const original = details.find((item) => item.kind === 'quote' || item.label === '原句')
@@ -159,7 +154,7 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
         <ShieldAlert aria-hidden="true" className="size-4 shrink-0 text-[var(--mo-cobalt)]" />
         <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--mo-ink)]">{actionTitle}</h3>
         <span className="mo-approval-risk">
-          {approval.risk ? RISK_LABEL[approval.risk] : <>需审批<span className="sr-only">风险等级未由服务端提供</span></>}
+          {approval.risk ? RISK_LABEL[approval.risk] : '需审批'}
         </span>
       </header>
       {plainDetails.length > 0 ? (

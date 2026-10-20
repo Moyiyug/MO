@@ -58,6 +58,10 @@ MAX_SOURCES_PER_NOTEBOOK = 50
 CONTEXT_FULL_CHARS = 14_000
 CONTEXT_TOP_CHUNKS = 14
 _REPORTISH = {"REPORT_DRAFT", "REVIEW_REQUIRED", "DONE"}
+_SECTION_LABEL = {
+    "overview": "仓库概览", "modules": "模块说明", "paper": "相关论文", "call_path": "调用路径",
+    "design": "设计要点", "params": "关键参数", "readme": "README",
+}
 _KIND_LABEL = {"task": "研究任务", "repo": "代码仓库", "url": "网页", "text": "粘贴文本", "file": "文件", "note": "笔记"}
 MAX_FILE_VIEW_CHARS = 200_000
 
@@ -85,6 +89,55 @@ def _repo_names(urls: list[str]) -> list[str]:
     return names
 
 
+
+def _goal_difference(goal: str, others: list[str]) -> str | None:
+    """The part of a goal that differs from same-titled siblings (common prefix removed)."""
+    text = re.sub(r"\s+", " ", goal or "").strip()
+    best = 0
+    for other in others:
+        other = re.sub(r"\s+", " ", other or "").strip()
+        n = 0
+        while n < min(len(text), len(other)) and text[n] == other[n]:
+            n += 1
+        best = max(best, n)
+    tail = text[best:].strip(" ，,。；;、：:（(")
+    if not tail or best == 0:
+        return None
+    return ("…" + tail[:36] + ("…" if len(tail) > 36 else ""))
+
+
+def _task_distinctions(session: Session, tasks: list[Any]) -> dict[str, str]:
+    """Plain-Chinese hints that tell same-named tasks apart (repos, report version, goal diff)."""
+    from ..storage.report_v3_repository import ReportSnapshotRepository
+
+    by_title: dict[str, list[Any]] = {}
+    for task in tasks:
+        by_title.setdefault(task_title(task.goal), []).append(task)
+    out: dict[str, str] = {}
+    snapshots = ReportSnapshotRepository(session)
+    for group in by_title.values():
+        for task in group:
+            parts: list[str] = []
+            repos = _repo_names(task.repo_urls)
+            if repos:
+                parts.append(" vs ".join(name.split("/")[-1] for name in repos[:3]))
+            if len(group) > 1:
+                diff = _goal_difference(task.goal, [t.goal for t in group if t is not task])
+                if diff:
+                    parts.append(diff)
+                try:
+                    snapshot = snapshots.get_latest(task.task_id)
+                except Exception:
+                    snapshot = None
+                if snapshot is not None:
+                    parts.append(f"报告第 {snapshot.version} 版")
+                created = getattr(task, "created_at", None)
+                if created is not None:
+                    parts.append("创建于 " + created.strftime("%m/%d %H:%M"))
+            if parts:
+                out[task.task_id] = " · ".join(parts)
+    return out
+
 def _fold(text: str) -> str:
     return re.sub(r"[\s_\-/\.]+", "", (text or "").lower())
 
@@ -110,6 +163,21 @@ def score_task(query: str, goal: str, repo_urls: list[str]) -> float:
         score += sum(1 for g in grams if g in haystack) / len(grams) * 2.0
     return score
 
+
+# User-visible task status in source snapshots (never internal enum codes).
+_TASK_STATUS_ZH = {
+    "CREATED": "已创建",
+    "PLANNING": "计划生成中",
+    "WAITING_USER_CLARIFICATION": "等待补充说明",
+    "WAITING_USER_APPROVAL": "等待批准计划",
+    "PLAN_APPROVED": "计划已批准",
+    "EXECUTING": "执行中",
+    "REPLANNING": "重新规划中",
+    "REPORT_DRAFT": "已有报告草稿",
+    "REVIEW_REQUIRED": "待复核",
+    "DONE": "已完成",
+    "FAILED": "失败",
+}
 
 class NotebookService:
     def __init__(self, session: Session) -> None:
@@ -235,6 +303,8 @@ class NotebookService:
                 continue
             scored.append((score, -index, task))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        picked = [task for _score, _i, task in scored[:limit]]
+        details = _task_distinctions(self.session, picked)
         return [
             TaskOption(
                 task_id=task.task_id,
@@ -243,8 +313,9 @@ class NotebookService:
                 status=task.status.value,
                 updated_at=task.updated_at,
                 has_report=task.status.value in _REPORTISH,
+                detail=details.get(task.task_id),
             )
-            for _score, _i, task in scored[:limit]
+            for task in picked
         ]
 
     # ------------------------------------------------------------------ sources
@@ -432,7 +503,7 @@ class NotebookService:
         )
 
     def _task_chunks(self, task) -> list[str]:  # noqa: ANN001
-        overview = [f"研究目标：{task.goal}", f"状态：{task.status.value}"]
+        overview = [f"研究目标：{task.goal}", f"状态：{_TASK_STATUS_ZH.get(task.status.value, '进行中')}"]
         repos = _repo_names(task.repo_urls)
         if repos:
             overview.append("仓库：" + "、".join(repos))
@@ -634,6 +705,55 @@ class NotebookService:
             if chunk.source_id in ordinals:
                 out[CHUNK_EVIDENCE_PREFIX + chunk.id] = f"S{ordinals[chunk.source_id]}.{chunk.chunk_index + 1}"
         return out
+
+    def citation_appendix(self, notebook_id: str, text: str) -> str:
+        """Markdown "引用来源" list for every [S#] / [S#.#] marker used in ``text``."""
+        used = list(dict.fromkeys(re.findall(r"\[(S\d{1,3}(?:\.\d{1,3})?)\]", text or "")))
+        if not used:
+            return ""
+        rows = {row.ordinal: row for row in self._source_rows(notebook_id)}
+        chunks: dict[tuple[str, int], NotebookSourceChunkTable] = {
+            (chunk.source_id, chunk.chunk_index): chunk
+            for chunk in self.session.exec(
+                select(NotebookSourceChunkTable).where(
+                    NotebookSourceChunkTable.conversation_id == notebook_id
+                )
+            ).all()
+        }
+
+        def sort_key(ref: str) -> tuple[int, int]:
+            head, _, tail = ref[1:].partition(".")
+            return int(head), int(tail or 0)
+
+        lines = ["## 引用来源", ""]
+        for ref in sorted(used, key=sort_key):
+            head, _, tail = ref[1:].partition(".")
+            row = rows.get(int(head))
+            if row is None:
+                lines.append(f"- [{ref}] 来源已删除")
+                continue
+            label = _KIND_LABEL.get(row.kind, row.kind)
+            where = ""
+            chunk = chunks.get((row.id, int(tail) - 1)) if tail else None
+            if chunk is not None:
+                meta = chunk.meta or {}
+                if meta.get("path"):
+                    where = f" · {meta['path']}"
+                    if meta.get("start_line"):
+                        where += f":{meta['start_line']}"
+                        if meta.get("end_line") and meta.get("end_line") != meta.get("start_line"):
+                            where += f"-{meta['end_line']}"
+                    if meta.get("symbol"):
+                        where += f"（{meta['symbol']}）"
+                elif meta.get("section"):
+                    section = str(meta["section"])
+                    where = " · " + _SECTION_LABEL.get(section, section)
+                else:
+                    snippet = re.sub(r"\s+", " ", chunk.text).strip()[:60]
+                    where = f" · “{snippet}…”" if snippet else ""
+            url = f" · {row.url}" if row.url else ""
+            lines.append(f"- [{ref}] {row.title}（{label}）{where}{url}")
+        return "\n".join(lines)
 
     def ref_to_evidence(self, notebook_id: str) -> dict[str, str]:
         return {ref: eid for eid, ref in self.chunk_descriptors(notebook_id).items()}

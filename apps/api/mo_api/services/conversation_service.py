@@ -74,7 +74,8 @@ def _tool_choices(call) -> list[dict[str, Any]]:
         return []
     result = call.result_summary if isinstance(call.result_summary, dict) else {}
     data = result.get("data") if isinstance(result.get("data"), dict) else {}
-    items = data.get("candidates") or data.get("recent_tasks") or []
+    # Only real matches become a pick card; the recent-task fallback is context for the model.
+    items = data.get("candidates") or []
     choices = []
     for item in items[:8]:
         if not isinstance(item, dict) or not item.get("task_id"):
@@ -87,6 +88,7 @@ def _tool_choices(call) -> list[dict[str, Any]]:
                 "status": str(item.get("status") or ""),
                 "updated_at": item.get("updated_at"),
                 "has_report": bool(item.get("has_report")),
+                "detail": _safe_projection_text(item.get("detail"), fallback=None),
             }
         )
     return choices

@@ -119,3 +119,71 @@ def test_chunk_and_rank_prefers_relevant_chunk() -> None:
     assert len(chunks) >= 3
     best = ingest.rank_chunks("hnswlib 的 M 参数是什么", chunks, limit=1)[0]
     assert "M 参数" in chunks[best]
+
+
+@pytest.mark.parametrize("trust", [False, True])
+def test_fake_ip_dns_only_trusted_when_opted_in(monkeypatch: pytest.MonkeyPatch, trust: bool) -> None:
+    import asyncio
+    import socket
+
+    async def fake_getaddrinfo(host, port, type=0):  # noqa: A002 - mirrors loop signature
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.7", port))]
+
+    monkeypatch.setattr(ingest, "_trust_fake_ip", lambda: trust)
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+        await ingest._resolve_public("example.org", 443)
+
+    if trust:
+        asyncio.run(run())
+    else:
+        with pytest.raises(SourceIngestError) as info:
+            asyncio.run(run())
+        assert info.value.code == "URL_BLOCKED"
+    # A literal fake-range IP is never accepted, even when trusted.
+    with pytest.raises(SourceIngestError):
+        ingest.validate_url_shape("http://198.18.0.7/")
+
+
+def test_chunk_text_never_starts_or_ends_mid_word() -> None:
+    words = " ".join(f"word{i:04d}" for i in range(600))
+    chunks = ingest.chunk_text(words + "\n" + " ".join(words.split()[:50]))
+    assert len(chunks) > 3
+    for chunk in chunks:
+        assert chunk.split()[0].startswith("word") and len(chunk.split()[0]) == 8
+        assert len(chunk.split()[-1]) == 8
+
+
+def test_html_title_ignores_svg_titles() -> None:
+    html = (
+        "<html><head><title>Guide to YOLOv5</title></head><body><main>"
+        "<svg><title>GitHub</title></svg><svg><title>OpenAI</title></svg><p>Body text here.</p>"
+        "</main></body></html>"
+    )
+    title, text = ingest.html_to_text(html)
+    assert title == "Guide to YOLOv5"
+    assert "GitHub" not in text and "Body text here." in text
+
+
+def test_html_headings_drop_permalink_glyphs() -> None:
+    html = '<main><h1>Guide to YOLOv5<a href="#g">#</a></h1><h2>Install¶</h2><p>Use C# for bindings.</p><p>I love C#</p><p>pip install x</p></main>'
+    _, text = ingest.html_to_text(html)
+    assert "# Guide to YOLOv5\n" in text + "\n" and "## Install" in text and not text.count("Install¶")
+    assert "C# for bindings." in text and "I love C#" in text
+
+
+def test_docx_export_uses_real_heading_styles() -> None:
+    import io
+    import zipfile
+
+    data = markdown_to_docx("# 一级\n\n## 二级章节\n\n### 三级\n\n正文 [S1.2]", title="笔记本")
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    assert "word/styles.xml" in archive.namelist()
+    styles = archive.read("word/styles.xml").decode()
+    for style_id in ("Title", "Heading1", "Heading2", "Heading3"):
+        assert f'w:styleId="{style_id}"' in styles
+    assert '<w:outlineLvl w:val="0"/>' in styles
+    rels = archive.read("word/_rels/document.xml.rels").decode()
+    assert "styles.xml" in rels

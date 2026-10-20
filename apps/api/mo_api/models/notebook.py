@@ -129,6 +129,7 @@ class TaskOption(BaseModel):
     status: str
     updated_at: datetime | None = None
     has_report: bool = False
+    detail: str | None = None
 
 
 class RepoOption(BaseModel):

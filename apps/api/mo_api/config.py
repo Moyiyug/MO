@@ -196,6 +196,9 @@ class Settings(BaseSettings):
     mechanism_snippet_chars: int = Field(default=2400, ge=400, le=6000)
     mechanism_entry_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
     mechanism_export_mermaid: bool = False  # 导出图注后附 mermaid 文本；默认关闭
+    # 笔记本网页来源：仅当部署在 fake-ip DNS 代理之后（所有域名都解析到 198.18.0.0/15）时开启。
+    # 只对“域名”请求放行该基准测试网段，字面量 IP 仍被拦截；默认关闭。
+    notebook_url_trust_fake_ip: bool = False
     # P5 论文调研（默认关闭；见 docs/maintenance/2026-10-14-paper-research-design.md §6）
     paper_scout: bool = False
     paper_scout_sources: list[str] = Field(

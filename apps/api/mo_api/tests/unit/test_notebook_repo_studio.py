@@ -266,3 +266,11 @@ def test_validate_output_ignores_code_blocks_and_step_headers() -> None:
     assert evidence == ["nbchunk:a"]
     assert report["uncited_paragraphs"] == 0
     assert "warning" not in report
+
+
+def test_task_status_labels_cover_every_status() -> None:
+    from mo_api.models.enums import TaskStatus
+    from mo_api.services.notebook_service import _TASK_STATUS_ZH
+
+    assert set(_TASK_STATUS_ZH) == {status.value for status in TaskStatus}
+    assert all(not label.isascii() for label in _TASK_STATUS_ZH.values())

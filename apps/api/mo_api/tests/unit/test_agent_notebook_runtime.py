@@ -234,3 +234,6 @@ def test_path_redaction_spares_chinese_prose_with_slashes() -> None:
 
     assert _UNIX_PATH.sub("[redacted]", "复现难度/可复现性 0.60") == "复现难度/可复现性 0.60"
     assert _UNIX_PATH.sub("[redacted]", "读取 /workspace/x/mo.db 失败") == "读取 [redacted] 失败"
+    assert _UNIX_PATH.sub("[redacted]", "推理延迟/FPS、显存占用") == "推理延迟/FPS、显存占用"
+    assert _UNIX_PATH.sub("[redacted]", "读取/workspace/x/mo.db失败") == "读取[redacted]失败"
+    assert _UNIX_PATH.sub("[redacted]", "path=/home/box/.env") == "path=[redacted]"

@@ -63,8 +63,8 @@ describe('ApprovalCard', () => {
       />,
     )
 
-    expect(screen.getByText('该操作需要显式确认。')).toBeInTheDocument()
-    expect(screen.getByText('批准后可能推进受控研究操作。')).toBeInTheDocument()
+    expect(screen.getByText('这个操作会改动研究内容，需要你确认后才会执行。')).toBeInTheDocument()
+    expect(screen.getByText('批准后会执行上面的操作；拒绝则什么都不会改变。')).toBeInTheDocument()
     expect(screen.getByText('请选择批准或拒绝。')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('/mnt/data/private.txt')
     expect(document.body).not.toHaveTextContent('xoxb-')
@@ -74,7 +74,7 @@ describe('ApprovalCard', () => {
   it('labels omitted server risk as unknown instead of inventing a level', () => {
     render(<ApprovalCard approval={{ ...waitingApproval, risk: null }} />)
 
-    expect(screen.getByText('风险等级未由服务端提供')).toBeInTheDocument()
+    expect(screen.getByText('需审批')).toBeInTheDocument()
     expect(screen.queryByText('低风险')).not.toBeInTheDocument()
     expect(screen.queryByText('中风险')).not.toBeInTheDocument()
     expect(screen.queryByText('高风险')).not.toBeInTheDocument()

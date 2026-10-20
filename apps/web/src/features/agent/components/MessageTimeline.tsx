@@ -212,8 +212,9 @@ function TaskChoices({ choices, onChoose }: { choices: AgentToolChoice[]; onChoo
               <small>
                 {TASK_STATUS_COPY[choice.status]?.label ?? '状态未知'}
                 {choice.has_report ? ' · 有报告' : ''}
-                {choice.updated_at ? ` · ${new Date(choice.updated_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
+                {choice.updated_at ? ` · 更新于 ${new Date(choice.updated_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
               </small>
+              {choice.detail ? <small className="mo-choice-detail">{choice.detail}</small> : null}
               {picked === choice.task_id ? <Check className="size-4 text-[var(--mo-cobalt)]" aria-hidden="true" /> : null}
             </button>
           </li>
@@ -241,7 +242,9 @@ function ToolGroup({
   onChooseTask?: (choice: AgentToolChoice) => void
 }) {
   const models = messages.map((message) => toolModel(message, toolCardsById))
-  const choices = models.flatMap((model) => model.choices ?? [])
+  // A lookup made while creating a new task (duplicate check) is not a request to pick one.
+  const creatingTask = models.some((model) => model.toolName === 'task_manage.create_task')
+  const choices = creatingTask ? [] : models.flatMap((model) => model.choices ?? [])
   const attention = models.some((model) => model.status === 'failed' || model.status === 'waiting_user')
   const labels = [...new Set(models.map((model) => model.label))]
   return (
@@ -332,7 +335,7 @@ function MessageCard({
     )
   }
 
-  const uncited = message.content.length > 160 && !CITATION.test(message.content) && !message.content.includes('推断')
+  const uncited = message.content.length > 160 && !CITATION.test(message.content) && !message.content.includes('推断') && !asksUser(message.content)
   let body: ReactNode
   if (renderAssistantMarkdown) {
     body = renderAssistantMarkdown(message)
@@ -436,4 +439,10 @@ export function MessageTimeline({
       )}
     </ol>
   )
+}
+
+/** A clarifying turn (it ends by asking the user to choose) states no facts, so no citation is expected. */
+function asksUser(content: string): boolean {
+  const last = content.trim().split(/\n\s*\n/).pop() ?? ''
+  return /[？?]\s*$/.test(last) || /^(请告诉我|请选择|请确认|你想|您想)/.test(last.trim())
 }
