@@ -8,11 +8,12 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..adapters.model_gateway.gateway import ModelCallError
 from ..adapters.model_gateway.profiles import ModelConfigError
 from ..models.agent import (
+    AgentToolResult,
     AgentToolError,
     ConversationEventType,
     MessageRole,
@@ -31,7 +32,7 @@ from .policy import (
     validate_assistant_claims,
 )
 from .skills.catalog import SkillCatalog
-from .tools.contracts import AgentToolContext
+from .tools.contracts import AgentToolContext, AgentToolDefinition
 from .tools.registry import AgentToolRegistry, sanitize_summary
 
 
@@ -96,9 +97,50 @@ _USER_COPY: dict[str, tuple[str, str | None]] = {
     "REGEN_RETRY_IDENTICAL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
     "REGEN_RETRY_NEEDS_EXPLANATION": ("需要先向你说明上次为什么没通过，再提新方案。", None),
     "REPEATED_TOOL_CALL": ("同样的操作已经做过，不再重复。", None),
+    "SKILL_SWITCH_UNAVAILABLE": ("这一步不需要切换处理方式。", None),
     "TOOL_NOT_AVAILABLE": ("笔记本里还没有来源，这一步没法检索。", "先添加来源，或直接提问。"),
     "NOT_EXECUTED": ("这一步在等待你审批时没有执行。", None),
 }
+
+SWITCH_SKILL_TOOL = "agent.switch_skill"
+
+
+class SwitchSkillArgs(BaseModel):
+    skill_id: str = Field(description="Target skill id from the list in the description")
+    reason: str = Field(default="", description="One short sentence: what the request needs")
+
+
+def _switch_skill_definition(current: Any, skills: list[Any]) -> AgentToolDefinition[Any, Any]:
+    """A handoff the model can call when the request needs tools this skill does not have.
+
+    dsh: a rule the model can only discover by being denied is one it corrects too late, so
+    the other skills and what they can do are listed up front."""
+    lines = [
+        f"- {s.id}: {s.purpose.split('. ')[0].rstrip('.')}"
+        for s in skills
+        if s.id != current.id and s.id not in _FORCED_ONLY_SKILLS
+    ]
+
+    async def _never(context: Any, args: Any) -> Any:  # handled by the runtime
+        raise RuntimeError("agent.switch_skill is handled by the runtime")
+
+    return AgentToolDefinition(
+        name=SWITCH_SKILL_TOOL,
+        version="1",
+        description=(
+            f"You are in skill '{current.id}'. If the user's request needs a capability your "
+            "listed tools do not cover, call this ONCE, alone, before anything else, to hand the "
+            "request to the right skill; its tools then become available in this same turn. "
+            "Do not call it when your own tools suffice or when a plain answer is enough. "
+            "Skills:\n" + "\n".join(lines)
+        ),
+        args_model=SwitchSkillArgs,
+        data_model=SwitchSkillArgs,
+        risk="low",
+        mutating=False,
+        handler=_never,
+    )
+
 
 _REGEN_QUALIFIED = frozenset(
     {"report_manage.request_regeneration@1", "report_manage.rewrite_sentence@1"}
@@ -450,6 +492,11 @@ class AgentTurnRuntime:
                     if tools_off
                     else [t for t in self.registry.all() if t.qualified_name in visible]
                 )
+                if not tools_off and not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
+                    allowed_definitions = [
+                        *allowed_definitions,
+                        _switch_skill_definition(skill, list(self.skills.all())),
+                    ]
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
                     reply = await self.model.complete(
@@ -541,6 +588,51 @@ class AgentTurnRuntime:
                             retryable=False,
                         ))
                         return self._fail(turn_id, "TOOL_CALL_LIMIT_REACHED")
+                    if proposed.name == SWITCH_SKILL_TOOL:
+                        target_id = str(proposed.arguments.get("skill_id") or "")
+                        target = next(
+                            (s for s in self.skills.all()
+                             if s.id == target_id and s.id not in _FORCED_ONLY_SKILLS),
+                            None,
+                        )
+                        if switched_skill or target is None or target.id == skill.id:
+                            self._reject(turn, call, AgentToolError(
+                                code="SKILL_SWITCH_UNAVAILABLE",
+                                message=(
+                                    "Already switched once this turn" if switched_skill
+                                    else f"Unknown or current skill: {target_id!r}"
+                                ),
+                                resolution="Continue with the tools you have, or answer the user",
+                                retryable=False,
+                            ))
+                            continue
+                        self.repository.set_turn_skill(
+                            turn_id, skill_id=target.id, skill_version=target.version
+                        )
+                        skill = target
+                        switched_skill = True
+                        visible = self._visible_tools(turn, skill)
+                        switched = AgentToolResult[dict](
+                            ok=True,
+                            data={
+                                "switched_to": target.id,
+                                "summary": f"已切换到{target.id}",
+                                "tools": sorted(t.split("@")[0] for t in visible),
+                            },
+                        )
+                        self.repository.complete_tool_call(call.id, result=switched)
+                        self.repository.append_message(
+                            turn.conversation_id,
+                            role=MessageRole.TOOL,
+                            content=_model_tool_content(proposed.name, switched),
+                            turn_id=turn_id,
+                            tool_call_id=call.id,
+                        )
+                        self._skip_rest_of_batch(
+                            turn, skill, normalized.tool_calls[index + 1:],
+                            reason="the skill switched; use the new skill's tools",
+                        )
+                        break  # next step: the model sees the new skill's tools
                     try:
                         definition = self.registry.get(proposed.name, "1")
                     except LookupError:
@@ -1276,7 +1368,10 @@ class AgentTurnRuntime:
             tool_owner_skills=self._tool_owners(definition),
         )
 
-    def _skip_rest_of_batch(self, turn: Any, skill: Any, rest: list[Any]) -> None:
+    def _skip_rest_of_batch(
+        self, turn: Any, skill: Any, rest: list[Any],
+        reason: str = "the batch paused for user approval of an earlier call",
+    ) -> None:
         """Calls after an approval pause in the same batch get a synthetic NOT_EXECUTED result
         (dsh: unstarted calls get an error result on interrupt), so the model knows they did not
         run and the replayed history stays complete."""
@@ -1292,7 +1387,7 @@ class AgentTurnRuntime:
             )
             self._reject(turn, skipped, AgentToolError(
                 code="NOT_EXECUTED",
-                message="Not executed: the batch paused for user approval of an earlier call",
+                message=f"Not executed: {reason}",
                 resolution="If it is still needed after the approval, propose it again",
                 retryable=True,
             ))

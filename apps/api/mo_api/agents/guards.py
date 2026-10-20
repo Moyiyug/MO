@@ -42,12 +42,15 @@ MISTAKE_CODES = frozenset({
     "REGEN_RETRY_NEEDS_EXPLANATION",
     "REPEATED_TOOL_CALL",
     "TOOL_NOT_AVAILABLE",
+    "SKILL_SWITCH_UNAVAILABLE",
 })
 # Corrections that ask for the same call *with* something added (an explanation): they cost
 # mistake budget but do not count toward the consecutive-mistake stop.
 SOFT_MISTAKE_CODES = frozenset({"REGEN_RETRY_NEEDS_EXPLANATION"})
 # Bookkeeping results that are neither useful work nor a mistake.
 NEUTRAL_CODES = frozenset({"NOT_EXECUTED", "TOOL_CALL_LIMIT_REACHED"})
+# Runtime bookkeeping tools (a skill handoff) are not useful work.
+NEUTRAL_TOOLS = frozenset({"agent.switch_skill"})
 _IGNORED_ARGS = frozenset({"idempotency_key"})
 
 
@@ -78,7 +81,11 @@ class TurnToolGuard:
         status = getattr(call, "status", None)
         code = getattr(call, "error_code", None)
         sig = signature(call.tool_name, getattr(call, "arguments", None))
-        if status in (ToolCallStatus.PROPOSED, None) or code in NEUTRAL_CODES:
+        if (
+            status in (ToolCallStatus.PROPOSED, None)
+            or code in NEUTRAL_CODES
+            or call.tool_name in NEUTRAL_TOOLS
+        ):
             return
         if status is ToolCallStatus.FAILED and code in MISTAKE_CODES:
             self.mistakes += 1
@@ -92,6 +99,9 @@ class TurnToolGuard:
         self.productive += 1
         if status is ToolCallStatus.REJECTED:
             self.rejected_by_user.add(sig)
+            # A rejection (with a comment, since a plain "No" ends the turn) is new user input:
+            # like a new message in dsh, it starts a fresh useful budget for the adapted plan.
+            self.productive = 0
         self.mistake_streak, self.streak_codes = 0, []
         if status is ToolCallStatus.FAILED:
             self.failures[sig] += 1

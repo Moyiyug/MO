@@ -46,6 +46,7 @@ const TOOL_LABELS: Record<string, string> = {
   'research_read.compare_artifact_versions': '对比科研产物版本',
   'report_manage.get_report': '读取研究报告',
   'report_manage.get_quality': '检查报告质量',
+  'agent.switch_skill': '切换处理方式',
   'report_manage.confirm_report': '确认研究报告',
   'report_manage.rewrite_sentence': '改写报告单句',
   'report_manage.request_regeneration': '更新研究报告',

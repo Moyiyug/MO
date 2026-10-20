@@ -143,3 +143,10 @@ async def test_prompt_mentions_regeneration_only_when_the_skill_can_regenerate(e
     await _run(engine, critic, content="评一下这份报告")
     system = " ".join(m.get("content") or "" for m in critic.messages[0] if m["role"] == "system")
     assert "regeneration comes back blocked" in system
+
+
+def test_user_rejection_starts_a_fresh_useful_budget():
+    calls = [_c(i, f"r{i}") for i in range(1, 4)] + [_c(4, "w", {"a": 1}, ToolCallStatus.REJECTED, "USER_REJECTED")]
+    guard = TurnToolGuard.from_calls(calls + [_c(5, "r5")])
+    assert guard.productive == 1
+    assert guard.check("w", {"a": 1}).code == "REPEATED_TOOL_CALL"

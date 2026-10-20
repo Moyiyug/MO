@@ -141,3 +141,30 @@ def test_tool_not_allowed_names_the_owning_skill_and_has_user_copy():
     assert err.retryable is False and err.user_message and "改动" in err.user_message
     lonely = tool_not_allowed("guided-tutor", "x.y")
     assert "No skill" in lonely.message
+
+
+@pytest.mark.asyncio
+async def test_switch_skill_handoff_exposes_the_new_tools_in_the_same_turn(engine) -> None:
+    from mo_api.models.agent import TurnStatus
+    from mo_api.tests.unit.test_agent_guards import REWRITE, _ToolsModel
+    from mo_api.tests.unit.test_agent_notebook_runtime import _Facade, _call, _runtime
+    from mo_api.storage.agent_repository import AgentRepository
+    from sqlmodel import Session
+
+    model = _ToolsModel("task-workflow", [
+        _call("agent.switch_skill", {"skill_id": "report-critic", "reason": "改写章节"}, "s1"),
+        _call("report_manage.rewrite_sentence", REWRITE, "w1"),
+    ])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(conversation.id, content="把第三章改写", idempotency_key="m1",
+                                            bound_task_id="t1", preferred_skill_id="task-workflow")
+        outcome = await _runtime(session, model, _Facade()).run(accepted.turn.id)
+        turn = repo.get_turn(accepted.turn.id)
+        calls = repo.list_tool_calls_for_turn(accepted.turn.id)
+    assert "agent.switch_skill@1" in model.offered[0]
+    assert "report_manage.rewrite_sentence@1" in model.offered[1]
+    assert "agent.switch_skill@1" not in model.offered[1], "one handoff per turn"
+    assert turn.skill_id == "report-critic" and outcome.status is TurnStatus.WAITING_USER
+    assert [c.status.value for c in calls] == ["completed", "waiting_user"]
