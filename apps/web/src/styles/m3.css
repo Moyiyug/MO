@@ -750,3 +750,12 @@
   .m3-scope .mo-filter-search:focus-within { background: var(--m3-surface); box-shadow: var(--m3-el-2); }
   .m3-scope .mo-nb-list-page .mo-page-head h1 { font-family: var(--m3-font-brand); font-weight: 500; }
 }
+
+@layer components {
+  @media (max-width: 760px) {
+    .m3-settings-row { flex-wrap: wrap; padding: 12px 16px; }
+    .m3-settings-row > .min-w-0.flex-1 { flex-basis: calc(100% - 48px); }
+    .m3-settings-row > .m3-cbg, .m3-settings-row > .m3-settings-select { margin-left: 40px; }
+    .m3-report-toolbar { flex-wrap: wrap; gap: 8px; }
+  }
+}
