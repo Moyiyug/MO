@@ -462,9 +462,13 @@ class AgentTurnRuntime:
         self._runtime_notes: list[str] = []
         self._force_answer = False
         self._budget_note: str | None = None
+        # turn_id -> frozen model context (blocks, retrieved refs, anchored notes)
+        self._frozen: dict[str, dict[str, Any]] = {}
 
     async def run(self, turn_id: str) -> TurnOutcome:
         turn = self.repository.mark_turn_running(turn_id)
+        self._runtime_notes = []
+        self._budget_note = None
         messages = self._model_messages(turn)
         try:
             forced = self._forced_skill(turn) if turn.skill_id is None else None
@@ -1362,9 +1366,22 @@ class AgentTurnRuntime:
     def _model_messages(
         self, turn: Any, visible: frozenset[str] | None = None
     ) -> list[dict[str, Any]]:
+        """Request messages laid out for DeepSeek's prefix cache (dsh: append-only history).
+
+        DeepSeek reuses a cached prefix only up to the first differing byte, so the request is
+        built so that every request of a conversation is an append-extension of the previous one:
+
+        - head: instructions and the *stable* notebook context (source list, orientation
+          excerpts, user settings), identical for every turn while sources/settings are unchanged;
+        - history, with each turn's *frozen* context (retrieved excerpts, bound task, guided
+          state) right before that turn's user message: computed once when the turn first
+          reaches the model, stored on the turn, replayed byte-for-byte afterwards;
+        - runtime notes anchored where they were raised (stored on the turn too) instead of
+          being re-appended after the newest message at every step.
+        """
         if visible is None:
             visible = frozenset()
-        messages = self._messages(turn.conversation_id)
+        db_messages = self._db_messages(turn.conversation_id)
         prefix: list[dict[str, Any]] = [
             {
                 "role": "system",
@@ -1401,51 +1418,116 @@ class AgentTurnRuntime:
                 "role": "system",
                 "content": "This notebook has no sources yet (nothing to search or cite).",
             })
-        bound = self._bound_task_id(turn)
-        if bound:
-            prefix.append(
-                {
-                    "role": "system",
-                    "content": (
-                        f"This turn is bound to research task_id={bound}. "
-                        "Prefer this task_id for all tool calls unless the user explicitly names another."
-                    ),
-                }
-            )
+        turns = self._conversation_turns(turn)
+        current = self._turn_model_state(turn, db_messages, turns)
         if self.notebook is not None:
-            query = next(
-                (
-                    message.get("content") or ""
-                    for message in reversed(messages)
-                    if message.get("role") == "user"
-                ),
-                "",
-            )
-            try:
-                context = self.notebook.build_context(turn.conversation_id, query)
-            except Exception:
-                context = None
-            if context:
-                prefix.append({"role": "system", "content": context})
+            stable = current.pop("_stable", None)
+            if stable:
+                prefix.append({"role": "system", "content": stable})
             try:
                 guidance = self.notebook.settings_prompt(turn.conversation_id)
             except Exception:
                 guidance = None
             if guidance:
                 prefix.append({"role": "system", "content": guidance})
-            if self._guided_on(turn.conversation_id):
-                try:
-                    from ..services.notebook_guided import GuidedService
+        blocks_before: dict[str, list[str]] = {}
+        notes_at: dict[int, list[str]] = {}
+        for item in turns:
+            state = current if item.id == turn.id else dict((item.continuation or {}).get("model_context") or {})
+            if state.get("blocks"):
+                blocks_before[item.user_message_id] = list(state["blocks"])
+            for anchor, text in state.get("notes") or []:
+                notes_at.setdefault(int(anchor), []).append(text)
+        messages: list[dict[str, Any]] = []
+        for index, message in enumerate(db_messages):
+            for text in notes_at.pop(index, []):
+                messages.append({"role": "system", "content": text})
+            for text in blocks_before.get(message.id, []):
+                messages.append({"role": "system", "content": text})
+            messages.extend(self._normalize_message(message))
+        for anchor in sorted(notes_at):
+            messages.extend({"role": "system", "content": text} for text in notes_at[anchor])
+        return [*prefix, *messages]
 
-                    state = GuidedService(self.notebook.session).compact_state(turn.conversation_id)
-                except Exception:
-                    state = None
-                if state:
-                    prefix.append({"role": "system", "content": "引导学习状态（只含摘要）：\n" + state})
-        notes = [{"role": "system", "content": note} for note in self._runtime_notes]
+    def _db_messages(self, conversation_id: str) -> list[Any]:
+        messages, _cursor = self.repository.page_messages(conversation_id, limit=200)
+        return list(messages)
+
+    def _conversation_turns(self, turn: Any) -> list[Any]:
+        lister = getattr(self.repository, "list_conversation_turns", None)
+        try:
+            turns = list(lister(turn.conversation_id)) if callable(lister) else []
+        except Exception:
+            turns = []
+        if not any(item.id == turn.id for item in turns):
+            turns.append(turn)
+        return turns
+
+    def _turn_model_state(self, turn: Any, db_messages: list[Any], turns: list[Any]) -> dict[str, Any]:
+        """The current turn's frozen context blocks + anchored notes (created on first use)."""
+        cached = self._frozen.get(turn.id)
+        if cached is None:
+            stored = dict((self.repository.get_turn(turn.id).continuation or {}).get("model_context") or {}) \
+                if hasattr(self.repository, "get_turn") else {}
+            cached = stored or None
+        stable = None
+        if self.notebook is not None:
+            query = next(
+                (m.content or "" for m in db_messages if m.id == turn.user_message_id),
+                next((m.content or "" for m in reversed(db_messages) if m.role is MessageRole.USER), ""),
+            )
+            shown: set[str] = set()
+            for item in turns:
+                if item.id != turn.id:
+                    shown.update(((item.continuation or {}).get("model_context") or {}).get("refs") or [])
+            try:
+                stable, retrieved, refs = self.notebook.build_context_parts(
+                    turn.conversation_id, query, already_shown=shown
+                )
+            except Exception:
+                stable, retrieved, refs = None, None, []
+        changed = False
+        if cached is None:
+            blocks: list[str] = []
+            bound = self._bound_task_id(turn)
+            if bound:
+                blocks.append(
+                    f"This turn is bound to research task_id={bound}. "
+                    "Prefer this task_id for all tool calls unless the user explicitly names another."
+                )
+            if self.notebook is not None:
+                if retrieved:
+                    blocks.append(retrieved)
+                if self._guided_on(turn.conversation_id):
+                    try:
+                        from ..services.notebook_guided import GuidedService
+
+                        state = GuidedService(self.notebook.session).compact_state(turn.conversation_id)
+                    except Exception:
+                        state = None
+                    if state:
+                        blocks.append("引导学习状态（只含摘要）：\n" + state)
+            cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": []}
+            changed = True
+        # Anchor new runtime notes where they are raised: after the messages that exist now.
+        anchored = [text for _anchor, text in cached.get("notes") or []]
+        pending = [note for note in self._runtime_notes if note not in anchored]
         if self._budget_note:
-            notes.append({"role": "system", "content": self._budget_note})
-        return [*prefix, *messages, *notes]
+            last_budget = next((t for t in reversed(anchored) if t.startswith("本轮")), None)
+            if last_budget != self._budget_note:
+                pending.append(self._budget_note)
+        if pending:
+            cached = {**cached, "notes": [*(cached.get("notes") or []), *[[len(db_messages), text] for text in pending]]}
+            changed = True
+        self._frozen[turn.id] = cached
+        if changed:
+            updater = getattr(self.repository, "update_turn_continuation", None)
+            if callable(updater):
+                try:
+                    updater(turn.id, {"model_context": cached})
+                except Exception:
+                    logging.getLogger(__name__).warning("TURN_CONTEXT_PERSIST_FAILED turn=%s", turn.id)
+        return {**cached, "_stable": stable}
 
     def _guided_on(self, conversation_id: str) -> bool:
         if self.notebook is None:
@@ -1601,35 +1683,36 @@ class AgentTurnRuntime:
             return True
 
     def _messages(self, conversation_id: str) -> list[dict[str, Any]]:
-        messages, _cursor = self.repository.page_messages(
-            conversation_id, limit=200
-        )
         normalized: list[dict[str, Any]] = []
-        for message in messages:
-            provider_call_id: str | None = None
-            if message.role is MessageRole.TOOL and message.tool_call_id:
-                call = self.repository.get_tool_call(message.tool_call_id)
-                provider_call_id = call.idempotency_key
-                normalized.append(
-                    {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "id": provider_call_id,
-                                "type": "function",
-                                "function": {
-                                    "name": call.tool_name,
-                                    "arguments": json.dumps(
-                                        call.arguments, ensure_ascii=False
-                                    ),
-                                },
-                            }
-                        ],
-                    }
-                )
+        for message in self._db_messages(conversation_id):
+            normalized.extend(self._normalize_message(message))
+        return normalized
+
+    def _normalize_message(self, message: Any) -> list[dict[str, Any]]:
+        """One stored message as provider messages (a tool result is replayed with its call)."""
+        normalized: list[dict[str, Any]] = []
+        provider_call_id: str | None = None
+        if message.role is MessageRole.TOOL and message.tool_call_id:
+            call = self.repository.get_tool_call(message.tool_call_id)
+            provider_call_id = call.idempotency_key
             normalized.append(
                 {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": provider_call_id,
+                            "type": "function",
+                            "function": {
+                                "name": call.tool_name,
+                                "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                            },
+                        }
+                    ],
+                }
+            )
+        normalized.append(
+            {
                 "role": message.role.value,
                 "content": message.content,
                 **(
@@ -1637,8 +1720,8 @@ class AgentTurnRuntime:
                     if message.tool_call_id
                     else {}
                 ),
-                }
-            )
+            }
+        )
         return normalized
 
 

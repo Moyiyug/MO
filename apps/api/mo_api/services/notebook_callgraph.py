@@ -1082,8 +1082,10 @@ def graph_messages(system: str, guide_markdown: str, context: str) -> list[dict[
         {"role": "system", "content": system},
         {
             "role": "user",
-            "content": f"任务：{INSTRUCTION}\n\n已生成的调用路径导览（以它为准，补充结构）：\n{guide_markdown[:24_000]}"
-            f"\n\n来源片段（只能引用这些标签）：\n{context}",
+            # Sources first: the same system + excerpts prefix as the guide pass, so this second
+            # pass reuses its prompt cache; the task and the guide follow.
+            "content": f"来源片段（只能引用这些标签）：\n{context}"
+            f"\n\n任务：{INSTRUCTION}\n\n已生成的调用路径导览（以它为准，补充结构）：\n{guide_markdown[:24_000]}",
         },
     ]
 

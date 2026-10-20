@@ -618,7 +618,9 @@ class GuidedService:
         self.session.commit()
 
     async def _ask(self, complete: Complete, recipe: str, task: str, context: str) -> dict[str, Any]:
-        messages = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": f"{task}\n\n来源片段（只能引用这些标签）：\n{context}"}]
+        # Excerpts before the stage task: TEACH and its CHECK (and retries) send the same
+        # excerpts, so the second call reuses the first one's cached prefix.
+        messages = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{context}\n\n{task}"}]
         raw = await complete(recipe, messages)
         try:
             return _json(raw)

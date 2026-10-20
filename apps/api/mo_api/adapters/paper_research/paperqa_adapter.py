@@ -723,14 +723,19 @@ class PaperQAAdapter(PaperResearchAdapter):
         self.last_embedding_name = embedding_name
         pqa_settings = self._settings(Settings, embedding_name=embedding_name)
         key = self._docs_key(docs, embedding_name, getattr(embedding_model, "dimension", None))
-        collection = await self._load_docs(Docs, docs, pqa_settings, embedding_model, key)
+        from ...adapters.model_gateway.cache_telemetry import call_site, install_litellm_callback
+
+        install_litellm_callback()
+        with call_site("paperqa.load"):
+            collection = await self._load_docs(Docs, docs, pqa_settings, embedding_model, key)
 
         try:
-            session = await collection.aquery(
-                question,
-                settings=pqa_settings,
-                embedding_model=embedding_model,
-            )
+            with call_site("paperqa.query"):
+                session = await collection.aquery(
+                    question,
+                    settings=pqa_settings,
+                    embedding_model=embedding_model,
+                )
         except Exception as exc:
             raise PaperResearchError(_sanitize_error(str(exc))) from exc
         return self._to_answer(session, docs)

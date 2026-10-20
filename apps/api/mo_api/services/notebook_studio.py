@@ -135,6 +135,14 @@ def _level_text(settings: NotebookSettings) -> str:
     }[settings.level]
 
 
+STUDIO_SHARED_CHARS = 64_000  # kind-independent head of the Studio context (prefix-cache share)
+_SECTIONS = sorted({section for spec in KINDS.values() for section in spec["priority"]})
+_NEUTRAL_PRIORITY: dict[str, float] = {
+    section: sum(spec["priority"].get(section, 3) for spec in KINDS.values()) / len(KINDS)
+    for section in _SECTIONS
+}
+
+
 def collect_context(service: NotebookService, notebook_id: str, kind: str, focus: str) -> tuple[str, dict[str, str], dict[str, Any]]:
     """Return (labelled excerpt text, visible ref -> chunk evidence id, call-path graph)."""
     pairs = service.enabled_chunks(notebook_id)
@@ -159,10 +167,10 @@ def collect_context(service: NotebookService, notebook_id: str, kind: str, focus
         window[index] = seen.get(key, 0)
         seen[key] = window[index] + 1
 
-    def score(index: int) -> float:
+    def score(index: int, prio: dict[str, float]) -> float:
         chunk, source = pairs[index]
         section = (chunk.meta or {}).get("section") or "text"
-        base = priority.get(section, 3)
+        base = prio.get(section, 3)
         if (chunk.meta or {}).get("pin"):
             base += 2
         path = (chunk.meta or {}).get("path")
@@ -173,19 +181,26 @@ def collect_context(service: NotebookService, notebook_id: str, kind: str, focus
             decay = chunk.chunk_index * 0.01
         return base + boost.get(index, 0.0) - decay
 
-    order = sorted(range(len(pairs)), key=score, reverse=True)
-    chosen: list[int] = []
-    used = 0
-    for index in order:
-        size = len(pairs[index][0].text) + 40
-        if used + size > STUDIO_CONTEXT_CHARS and chosen:
-            continue
-        chosen.append(index)
-        used += size
-    chosen.sort(key=lambda i: (pairs[i][1].ordinal, pairs[i][0].chunk_index))
+    def pick(candidates: list[int], prio: dict[str, float], budget: int, used: int) -> tuple[list[int], int]:
+        chosen: list[int] = []
+        for index in sorted(candidates, key=lambda i: score(i, prio), reverse=True):
+            size = len(pairs[index][0].text) + 40
+            if used + size > budget and (chosen or used):
+                continue
+            chosen.append(index)
+            used += size
+        chosen.sort(key=lambda i: (pairs[i][1].ordinal, pairs[i][0].chunk_index))
+        return chosen, used
+
+    # Prompt-cache layout: a kind-independent core (neutral section priority, same focus boost)
+    # comes first, so every Studio kind of a notebook shares that prefix of the request; the
+    # kind's own priorities fill the rest of the budget after it.
+    core, used = pick(list(range(len(pairs))), _NEUTRAL_PRIORITY, STUDIO_SHARED_CHARS, 0)
+    taken = set(core)
+    extra, _used = pick([i for i in range(len(pairs)) if i not in taken], priority, STUDIO_CONTEXT_CHARS, used)
     refs: dict[str, str] = {}
     blocks: list[str] = []
-    for index in chosen:
+    for index in [*core, *extra]:
         chunk, source = pairs[index]
         ref = f"S{source.ordinal}.{chunk.chunk_index + 1}"
         refs[ref] = CHUNK_EVIDENCE_PREFIX + chunk.id
@@ -559,9 +574,11 @@ class StudioService:
             messages = [
                 {"role": "system", "content": _SYSTEM},
                 {
+                    # Sources first, the kind's task last: Studio requests of one notebook then
+                    # share the system prompt + source excerpts as a cached prefix.
                     "role": "user",
-                    "content": f"任务：{spec['instruction']}\n\n定制：\n" + "\n".join(customization)
-                    + f"\n\n来源片段（只能引用这些标签）：\n{context}",
+                    "content": f"来源片段（只能引用这些标签）：\n{context}\n\n"
+                    + f"任务：{spec['instruction']}\n\n定制：\n" + "\n".join(customization),
                 },
             ]
             self.session.commit()  # no open transaction while the model runs, so a concurrent DELETE (stop) never waits on us

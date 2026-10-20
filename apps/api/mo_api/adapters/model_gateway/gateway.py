@@ -25,6 +25,8 @@ from .profiles import ModelConfigError, ProfileStore, get_profile_store
 from .recipes import CallRecipe, get_recipe
 from .tool_names import ToolNameMap
 from .vendor import build_completion_kwargs
+from . import cache_telemetry
+from .cache_telemetry import call_site
 
 logger = logging.getLogger("mo_api.model_gateway")
 
@@ -41,6 +43,18 @@ def _decode_tool_turn(turn: ModelAssistantTurn, name_map: ToolNameMap) -> ModelA
             ]
         }
     )
+
+def _recipe_call_site(method):
+    """Label every provider call of a recipe method with its recipe id (cache telemetry)."""
+    import functools
+
+    @functools.wraps(method)
+    async def wrapper(self, recipe_id, *args, **kwargs):
+        with call_site(recipe_id):
+            return await method(self, recipe_id, *args, **kwargs)
+
+    return wrapper
+
 
 TransportObserver = Callable[[str, int], None]
 TransportGuard = Callable[[int], None]
@@ -124,6 +138,11 @@ def _safe_token_usage(response: Any) -> dict[str, int] | None:
         if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
             continue
         cleaned[key] = raw
+    if cleaned:
+        for key in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
+            value = cache_telemetry.cache_usage(response).get(key)
+            if value is not None:
+                cleaned[key] = value
     return cleaned or None
 
 
@@ -472,16 +491,20 @@ class ModelGateway:
     ) -> Any:
         """Prefer LiteLLM async calls; keep a bounded fallback for test doubles."""
         async_completion = getattr(litellm, "acompletion", None)
+        started = time.perf_counter()
         async with asyncio.timeout(call_timeout):
             if callable(async_completion):
-                return await async_completion(**kwargs)
-            sync_completion = getattr(litellm, "completion", None)
-            if not callable(sync_completion):
-                raise ModelCallError(
-                    "model provider does not expose a completion method",
-                    code="MODEL_RESPONSE_INVALID",
-                )
-            return await asyncio.to_thread(sync_completion, **kwargs)
+                response = await async_completion(**kwargs)
+            else:
+                sync_completion = getattr(litellm, "completion", None)
+                if not callable(sync_completion):
+                    raise ModelCallError(
+                        "model provider does not expose a completion method",
+                        code="MODEL_RESPONSE_INVALID",
+                    )
+                response = await asyncio.to_thread(sync_completion, **kwargs)
+        cache_telemetry.record(kwargs, response, elapsed_s=time.perf_counter() - started)
+        return response
 
     async def _invoke_provider(
         self,
@@ -656,6 +679,7 @@ class ModelGateway:
             code=last_code,
         ) from None
 
+    @_recipe_call_site
     async def complete_recipe(
         self,
         recipe_id: str,
@@ -703,6 +727,7 @@ class ModelGateway:
                 )
             raise
 
+    @_recipe_call_site
     async def complete_recipe_structured(
         self,
         recipe_id: str,
@@ -774,6 +799,7 @@ class ModelGateway:
         text, finish = _message_text(response)
         return StructuredReply(text=text, finish_reason=finish, mode="json_object")
 
+    @_recipe_call_site
     async def complete_recipe_with_tools(
         self,
         recipe_id: str,
@@ -956,12 +982,18 @@ class ModelGateway:
     @staticmethod
     def _normalize_tool_response(response: Any) -> ModelAssistantTurn:
         try:
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
         except (AttributeError, IndexError, KeyError, TypeError):
             raise ModelCallError(
                 "model returned an invalid response",
                 code="MODEL_RESPONSE_INVALID",
             ) from None
+        note_provider_response(
+            response_arrived=True,
+            finish_reason=_field(choice, "finish_reason"),
+            token_usage=_safe_token_usage(response),
+        )
         return ModelGateway._normalize_tool_turn(message)
 
     @staticmethod

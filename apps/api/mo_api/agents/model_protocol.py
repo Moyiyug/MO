@@ -74,7 +74,12 @@ def _routing_transcript(messages: list[dict[str, Any]], *, limit: int = 8) -> st
             continue
         label = "用户" if role == "user" else "助手"
         lines.append(f"{label}：{content.strip()[:1200]}")
-    recent = lines[-limit:]
+    # Slide the window in steps of limit/2 rather than one line per turn: consecutive routing
+    # requests then extend each other (DeepSeek prefix cache) instead of all differing from
+    # the first line on. Shows between ``limit`` and ``1.5 * limit - 1`` lines.
+    step = max(1, limit // 2)
+    start = (max(0, len(lines) - limit) // step) * step
+    recent = lines[start:]
     if not recent:
         return "（没有可用的对话内容）"
     return "对话摘录（最后一条是需要路由的用户消息）：\n" + "\n\n".join(recent)

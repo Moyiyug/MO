@@ -719,6 +719,25 @@ class AgentRepository:
         self.session.refresh(row)
         return _turn(row)
 
+    def update_turn_continuation(self, turn_id: str, patch: dict) -> AgentTurn:
+        """Merge ``patch`` into the turn's continuation (frozen model context, anchored notes)."""
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        row.continuation = {**dict(row.continuation or {}), **patch}
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _turn(row)
+
+    def list_conversation_turns(self, conversation_id: str) -> list[AgentTurn]:
+        rows = self.session.exec(
+            select(AgentTurnTable)
+            .where(AgentTurnTable.conversation_id == conversation_id)
+            .order_by(AgentTurnTable.created_at.asc())
+        ).all()
+        return [_turn(row) for row in rows]
+
     def begin_model_operation(self, turn_id: str, *, kind: str) -> AgentTurn:
         row = self.session.get(AgentTurnTable, turn_id)
         if row is None:
