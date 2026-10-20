@@ -71,3 +71,11 @@ def test_artifact_kind_schema_matches_the_enum():
 
     assert set(typing.get_args(ArtifactKind)) == {a.value for a in ArtifactType}
     assert "enum" in str(ArtifactArgs.model_json_schema()["properties"]["artifact_type"])
+
+
+def test_base_version_schema_tells_the_model_to_leave_it_null() -> None:
+    from mo_api.agents.tools.domain_tools import RegenerateReportArgs, RewriteSentenceArgs
+
+    for model in (RegenerateReportArgs, RewriteSentenceArgs):
+        description = model.model_json_schema()["properties"]["base_version"].get("description", "")
+        assert "Leave null" in description

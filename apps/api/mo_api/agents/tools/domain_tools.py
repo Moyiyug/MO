@@ -133,7 +133,11 @@ class CompareArtifactArgs(TaskIdArgs):
 class RegenerateReportArgs(MutatingTaskArgs):
     target_kind: Literal["artifact", "section", "full"]
     target_key: str | None = None
-    base_version: int | None = Field(default=None, ge=1)
+    base_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="Leave null (the latest report version is used). Never guess a number: a stale one fails after the user approved.",
+    )
     feedback: str = Field(min_length=1, max_length=4000)
     feedback_category: Literal[
         "depth",
@@ -155,7 +159,11 @@ class RewriteSentenceArgs(MutatingTaskArgs):
     original_sentence: str = Field(min_length=1, max_length=2000)
     rewritten_sentence: str = Field(min_length=1, max_length=2000)
     reason: str | None = Field(default=None, max_length=600)
-    base_version: int | None = Field(default=None, ge=1)
+    base_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="Leave null (the latest report version is used). Never guess a number: a stale one fails after the user approved.",
+    )
     feedback_category: Literal[
         "depth",
         "accuracy",
