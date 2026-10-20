@@ -520,9 +520,16 @@ class AgentDomainServiceFacade:
                     "skip_reason": getattr(result, "skip_reason", None),
                     "card_count": len(getattr(result, "cards", []) or []),
                     "new_evidence_ids": new_ids,
+                    "new_evidence_count": len(new_ids),
                     "focus_section": arguments.get("focus_section"),
                     "gap_query": arguments.get("gap_query"),
                 }
+                if not new_ids and payload["card_count"]:
+                    payload["note"] = (
+                        "Every paper found is already in the evidence ledger: NO new evidence was "
+                        "added this round. Tell the user plainly that nothing new was added (do not "
+                        "say evidence was added) and that the report does not need regenerating for it."
+                    )
                 if hasattr(result, "model_dump"):
                     payload["result"] = result.model_dump(mode="json")
                 if getattr(result, "status", None) == "skipped":
@@ -611,6 +618,13 @@ class AgentDomainServiceFacade:
                         section_key,
                         RegenerateSectionRequest.model_validate(payload),
                     )
+                    return _success(
+                        action,
+                        _with_section_update(
+                            self.session, task_id, section_key, base_version, result
+                        ),
+                        task_id=task_id,
+                    )
                 return _success(action, result, task_id=task_id)
             if action == "report_manage.rewrite_sentence":
                 service = ResearchReportRegenerationService(self.session)
@@ -686,3 +700,57 @@ class AgentDomainServiceFacade:
                 "Inspect the current task state and resolve its next required action",
                 task_id=task_id,
             )
+
+
+def _section_markdown(snapshot: Any, section_key: str) -> str:
+    for section in getattr(snapshot, "sections", None) or []:
+        key = section.get("key") if isinstance(section, dict) else getattr(section, "key", None)
+        if key == section_key:
+            text = (
+                section.get("markdown") if isinstance(section, dict)
+                else getattr(section, "markdown", None)
+            )
+            return str(text or "")
+    return ""
+
+
+def _with_section_update(
+    session: Any, task_id: str, section_key: str, base_version: Any, result: Any
+) -> Any:
+    """Tell the model what actually changed in the reader-facing prose.
+
+    The regeneration result only carries the structured artifact, so without
+    this the model tends to claim "only structured content changed, the prose
+    was not rewritten" even when the new snapshot's section text was rewritten.
+    """
+    data = result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+    if not isinstance(data, dict):
+        return result
+    try:
+        repo = ReportSnapshotRepository(session)
+        latest = repo.get_latest(task_id)
+        previous = (
+            repo.get_version(task_id, int(base_version))
+            if base_version is not None and hasattr(repo, "get_version")
+            else None
+        )
+    except Exception:  # noqa: BLE001 - summary is best effort
+        return data
+    if latest is None:
+        return data
+    new_text = _section_markdown(latest, section_key)
+    old_text = _section_markdown(previous, section_key) if previous is not None else ""
+    changed = bool(new_text) and new_text.strip() != old_text.strip()
+    data["report_update"] = {
+        "snapshot_version": getattr(latest, "version", None),
+        "section_key": section_key,
+        "section_prose_rewritten": changed if previous is not None else bool(new_text),
+        "section_markdown_excerpt": new_text[:1200],
+        "note": (
+            "section_markdown_excerpt 是新版本里这一章的正文；描述改动时以它为准，"
+            "不要声称正文没有改写。"
+            if changed or previous is None
+            else "这一章正文与上一版相同，请如实说明正文未变化。"
+        ),
+    }
+    return data

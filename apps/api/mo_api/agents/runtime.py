@@ -52,6 +52,9 @@ _USER_FACING_CODES: dict[str, str] = {
     "DOMAIN_ACTION_FAILED": "操作失败",
     "RUN_LOG_REQUIRED": "缺少运行记录",
     "APPROVAL_REQUIRED": "需要审批",
+    "FULL_REGEN_NOT_AVAILABLE": "需要按章节重新生成",
+    "TASK_CHOICE_REQUIRED": "需要先选择任务",
+    "PAPER_SCOUT_SKIPPED": "论文调研未执行",
 }
 _CODE_TOKEN = re.compile(
     r"`?\b(" + "|".join(sorted(_USER_FACING_CODES, key=len, reverse=True)) + r")\b`?"
@@ -330,6 +333,32 @@ class AgentTurnRuntime:
                             task_id=proposed.arguments.get("task_id"),
                         ),
                     )
+                    if (
+                        proposed.name == "report_manage.request_regeneration"
+                        and proposed.arguments.get("target_kind") == "full"
+                    ):
+                        # Whole-report rewrites need a separately approved regeneration plan
+                        # and budget, which the chat flow cannot grant: steer to sections
+                        # before the user ever sees an approval card that would then fail.
+                        error = AgentToolError(
+                            code="FULL_REGEN_NOT_AVAILABLE",
+                            message="Whole-report regeneration is not available from chat",
+                            resolution=(
+                                "Regenerate ONE section instead: call report_manage.request_regeneration "
+                                "with target_kind='section' and the most affected key from "
+                                "get_report.section_keys; mention the user can update other sections next"
+                            ),
+                            retryable=True,
+                        )
+                        self.repository.complete_tool_call(call.id, error=error)
+                        self.repository.append_message(
+                            turn.conversation_id,
+                            role=MessageRole.TOOL,
+                            content=json.dumps(error.model_dump(mode="json")),
+                            turn_id=turn_id,
+                            tool_call_id=call.id,
+                        )
+                        continue
                     if decision.requires_approval and self._unresolved_task_choice(
                         turn_id, proposed.arguments.get("task_id")
                     ):
@@ -619,6 +648,7 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
         if reply.response_kind == "research" and not reply.claims:
             return self._fail(turn_id, "CLAIMS_REQUIRED")
+        reply = self._pick_prompt_instead_of_fallback(turn_id, reply)
         try:
             content, evidence_ids, message_task_id = self._prepare_content(turn, reply, strict=True)
         except _ClaimGateError as exc:
@@ -646,6 +676,35 @@ class AgentTurnRuntime:
             status=saved.status,
             proposed_call_count=saved.proposed_call_count,
             assistant_message_id=message.id,
+        )
+
+    def _pick_prompt_instead_of_fallback(self, turn_id: str, reply: AgentModelTurn) -> AgentModelTurn:
+        """The model's reply could not be classified while several tasks matched and the user
+        has not picked one: say what to do (pick from the card) instead of the generic fallback."""
+        from .model_protocol import UNCLASSIFIED_REPLY_TEXT
+
+        if (reply.content or "").strip() != UNCLASSIFIED_REPLY_TEXT:
+            return reply
+        lister = getattr(self.repository, "list_tool_calls_for_turn", None)
+        if lister is None:
+            return reply
+        try:
+            calls = lister(turn_id)
+            if self._bound_task_id(self.repository.get_turn(turn_id)):
+                return reply
+        except Exception:
+            return reply
+        lookup = next((item for item in reversed(calls) if _ambiguous_task_lookup(item)), None)
+        if lookup is None:
+            return reply
+        count = len(((lookup.result_summary or {}).get("data") or {}).get("candidates") or [])
+        return AgentModelTurn(
+            content=(
+                f"找到 {count} 个可能相关的研究任务，标题很接近，我不替你猜。"
+                "请在上面的候选卡里点选一个（卡片上标了报告版本、状态和创建时间，方便区分），"
+                "选好后我会接着处理你刚才的请求。"
+            ),
+            response_kind="clarification",
         )
 
     # ------------------------------------------------------------ citations

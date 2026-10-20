@@ -113,6 +113,7 @@ const TOOL_ERROR_COPY: Record<string, { summary: string; next: string | null }> 
   IDEMPOTENCY_CONFLICT: { summary: '同样的请求已经提交过。', next: null },
   REGENERATION_APPROVAL_REQUIRED: { summary: '需要先批准再生成。', next: null },
   DOMAIN_ACTION_FAILED: { summary: '这个操作没有成功。', next: '稍后重试，或换一种说法。' },
+  FULL_REGEN_NOT_AVAILABLE: { summary: '整份报告不能一次重写，改为按章节重新生成。', next: null },
 }
 
 function chineseOnly(value: string | null | undefined, fallback: string): string {

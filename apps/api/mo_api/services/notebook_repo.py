@@ -407,7 +407,7 @@ def _key_file_rank(path: str, text: str, repo: str) -> float:
 
 
 # Line windows per key file by rank: the main file is read much deeper than helpers.
-_WINDOWS_BY_RANK = (18, 8, 4)
+_WINDOWS_BY_RANK = (24, 8, 4)
 
 
 def _key_file_chunks(files: dict[str, str], repo: str) -> list[RepoChunk]:

@@ -68,9 +68,30 @@ def _tool_result_presentation(call) -> tuple[str, str | None]:
     return summary, next_action
 
 
-def _tool_choices(call) -> list[dict[str, Any]]:
+def _model_moved_on(call, repository) -> bool:
+    """After this lookup the model went on to answer from notebook sources or ran an approved
+    action, and never hit the pick-required gate: the candidates were context, not a question."""
+    lister = getattr(repository, "list_tool_calls_for_turn", None)
+    if repository is None or lister is None:
+        return False
+    try:
+        later = [item for item in lister(call.turn_id) if item.call_seq > call.call_seq]
+    except Exception:
+        return False
+    if any(item.error_code == "TASK_CHOICE_REQUIRED" for item in later):
+        return False
+    return any(
+        item.tool_name.startswith("source_read.")
+        or (item.approval_id is not None and item.status.value == "completed")
+        for item in later
+    )
+
+
+def _tool_choices(call, repository=None) -> list[dict[str, Any]]:
     """Expose find_tasks candidates as pickable cards (title/status/time only shown)."""
     if call.tool_name != "task_manage.find_tasks" or call.status.value != "completed":
+        return []
+    if _model_moved_on(call, repository):
         return []
     result = call.result_summary if isinstance(call.result_summary, dict) else {}
     data = result.get("data") if isinstance(result.get("data"), dict) else {}
@@ -219,7 +240,7 @@ class ConversationService:
                                 error_code=call.error_code,
                                 summary=summary,
                                 next_action=next_action,
-                                choices=_tool_choices(call),
+                                choices=_tool_choices(call, repository),
                             ),
                         }
                     )

@@ -1,4 +1,4 @@
-import { LoaderCircle, SendHorizontal } from 'lucide-react'
+import { ArrowUp, LoaderCircle, SendHorizontal } from 'lucide-react'
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -23,6 +23,8 @@ export interface AgentComposerProps {
   scenarioSelection?: boolean
   /** Extra hint rendered in the footer, e.g. how many sources are in context. */
   footerHint?: ReactNode
+  /** "card": floating rounded card, textarea on top and a tool bar (+ / sources / send) below. */
+  variant?: 'default' | 'card'
 }
 
 interface PendingSubmission {
@@ -41,6 +43,7 @@ export function AgentComposer({
   leading,
   scenarioSelection = true,
   footerHint,
+  variant = 'default',
 }: AgentComposerProps) {
   const navigate = useNavigate()
   const createConversation = useCreateConversation()
@@ -156,6 +159,64 @@ export function AgentComposer({
     }
     event.preventDefault()
     void submit()
+  }
+
+  const statusLine = (
+    <>
+      {isSubmitting ? (
+        <span
+          role="status"
+          aria-label={conversationId ? '正在发送消息' : '正在创建会话'}
+        >
+          {conversationId ? '正在发送消息…' : '正在创建会话…'}
+        </span>
+      ) : null}
+      {activeTurn ? <span role="status">Agent 正在回复，请稍候。</span> : null}
+      {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}
+      {submitFailed ? (
+        <span role="alert" className="text-[var(--mo-danger)]">
+          消息未发送，请检查连接后重试。
+        </span>
+      ) : null}
+    </>
+  )
+
+  if (variant === 'card') {
+    return (
+      <form className="mo-composer mo-composer--card min-w-0" onSubmit={handleSubmit} aria-label="Agent 消息输入">
+        <div className="mo-composer-box">
+          <Textarea
+            aria-label="发送给 Agent"
+            value={draft}
+            onChange={(event) => setDraft(draftKey, event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            disabled={disabled}
+            rows={2}
+            className="mo-composer-input max-h-48 min-h-12 min-w-0 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+          />
+          <div className="mo-composer-bar">
+            {leading}
+            {footerHint ? <span className="mo-composer-chip">{footerHint}</span> : null}
+            <span className="mo-composer-keys">Enter 发送 · Shift + Enter 换行</span>
+            <Button
+              type="submit"
+              size="icon"
+              aria-label="发送消息"
+              disabled={disabled || !draft.trim()}
+              className="mo-composer-send shrink-0"
+            >
+              {isSubmitting ? (
+                <LoaderCircle aria-hidden="true" className="animate-spin" />
+              ) : (
+                <ArrowUp aria-hidden="true" />
+              )}
+            </Button>
+          </div>
+        </div>
+        <div className="mo-composer-status">{statusLine}</div>
+      </form>
+    )
   }
 
   return (

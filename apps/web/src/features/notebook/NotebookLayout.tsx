@@ -223,6 +223,10 @@ export function NotebookLayout({
         )}
 
         <section className="mo-nb-chat" aria-label="对话">
+          <header className="mo-nb-col-head mo-nb-chat-head">
+            <h2>对话</h2>
+            <span className="mo-nb-chat-scope">基于 {enabled.length} 个已勾选来源</span>
+          </header>
           <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
             const node = event.currentTarget
             setAtBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 120)
@@ -275,6 +279,7 @@ export function NotebookLayout({
                 </button>
               ),
               footerHint: `${enabled.length} 个来源`,
+              variant: 'card',
             })}
           </div>
         </section>

@@ -237,3 +237,66 @@ def test_path_redaction_spares_chinese_prose_with_slashes() -> None:
     assert _UNIX_PATH.sub("[redacted]", "推理延迟/FPS、显存占用") == "推理延迟/FPS、显存占用"
     assert _UNIX_PATH.sub("[redacted]", "读取/workspace/x/mo.db失败") == "读取[redacted]失败"
     assert _UNIX_PATH.sub("[redacted]", "path=/home/box/.env") == "path=[redacted]"
+
+
+@pytest.mark.asyncio
+async def test_full_report_regeneration_is_steered_to_a_section_before_approval(engine) -> None:
+    full = _call(
+        "report_manage.request_regeneration",
+        {"task_id": "t1", "target_kind": "full", "feedback": "吸收新证据", "idempotency_key": "k1"},
+        "c1",
+    )
+    section = _call(
+        "report_manage.request_regeneration",
+        {"task_id": "t1", "target_kind": "section", "target_key": "research_landscape",
+         "feedback": "吸收新证据", "idempotency_key": "k2"},
+        "c2",
+    )
+    model = _Model("literature-scout", [full, section])
+    facade = _Facade()
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(conversation.id, content="更新报告", idempotency_key="m1", bound_task_id="t1")
+        outcome = await _runtime(session, model, facade).run(accepted.turn.id)
+        pending = repo.list_pending_approvals(conversation.id)
+        assert outcome.status is TurnStatus.WAITING_USER
+        assert len(pending) == 1
+        call = repo.get_tool_call(pending[0].tool_call_id)
+        assert call.arguments["target_kind"] == "section"
+    assert facade.calls == []
+    tool_text = "".join(str(m.get("content") or "") for m in model.messages[1])
+    assert "FULL_REGEN_NOT_AVAILABLE" in tool_text
+
+
+@pytest.mark.asyncio
+async def test_unclassified_reply_during_task_choice_asks_to_pick(engine) -> None:
+    from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT
+
+    class _FindFacade(_Facade):
+        async def invoke(self, action, arguments, *, mutation_id=None):
+            if action == "task_manage.find_tasks":
+                return AgentToolResult[dict](
+                    ok=True,
+                    data={"candidates": [
+                        {"task_id": "a" * 32, "title": "YOLO 对比"},
+                        {"task_id": "b" * 32, "title": "YOLO 对比"},
+                    ]},
+                )
+            return await super().invoke(action, arguments, mutation_id=mutation_id)
+
+    find = _call("task_manage.find_tasks", {"query": "YOLO 对比"}, "c1")
+    model = _Model(
+        "report-critic",
+        [find, AgentModelTurn(content=UNCLASSIFIED_REPLY_TEXT, response_kind="clarification")],
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(conversation.id, content="审阅 YOLO 对比的报告", idempotency_key="m1")
+        outcome = await _runtime(session, model, _FindFacade()).run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+    assert outcome.status is TurnStatus.COMPLETED
+    final = [m for m in messages if m.role is MessageRole.ASSISTANT][-1].content
+    assert "候选卡" in final and "2 个" in final
+    assert UNCLASSIFIED_REPLY_TEXT not in final

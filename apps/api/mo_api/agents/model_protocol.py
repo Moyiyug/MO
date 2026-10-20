@@ -14,6 +14,9 @@ from .skills.catalog import SkillDefinition
 from .tools.contracts import AgentToolDefinition
 
 
+UNCLASSIFIED_REPLY_TEXT = "这次回复无法安全归类，请换个说法说明你想要的结论，或重试本轮。"
+
+
 class AgentModelTurn(BaseModel):
     content: str | None = None
     tool_calls: list[ModelToolCall] = Field(default_factory=list)
@@ -248,6 +251,6 @@ class GatewayAgentModelClient:
         if _is_clarifying_question(raw):
             return AgentModelTurn(content=_unwrap_content(raw), response_kind="clarification")
         return AgentModelTurn(
-            content="这次回复无法安全归类，请换个说法说明你想要的结论，或重试本轮。",
+            content=UNCLASSIFIED_REPLY_TEXT,
             response_kind="clarification",
         )
