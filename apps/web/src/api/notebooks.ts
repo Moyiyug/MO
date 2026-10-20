@@ -2,6 +2,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import type {
   ConceptMastery,
+  GuidedActionName,
+  GuidedLevel,
+  GuidedState,
   ConceptMasteryUpdate,
   NotebookGuide,
   NotebookNote,
@@ -35,6 +38,7 @@ export const notebookKeys = {
   settings: (id: string) => ['notebooks', id, 'settings'] as const,
   guide: (id: string) => ['notebooks', id, 'guide'] as const,
   mastery: (id: string) => ['notebooks', id, 'mastery'] as const,
+  guided: (id: string) => ['notebooks', id, 'guided'] as const,
 }
 
 /** Human-readable failure text for notebook API errors (detail is Chinese from the server). */
@@ -403,4 +407,34 @@ export function useResetMastery() {
       void client.invalidateQueries({ queryKey: notebookKeys.mastery(notebookId) })
     },
   })
+}
+
+/** Guided learning state; polls while the server is generating (plan / lesson / grading / hint). */
+export function useGuided(notebookId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: notebookKeys.guided(notebookId ?? ''),
+    queryFn: () => api<GuidedState>(`${nb(notebookId!)}/guided`),
+    enabled: Boolean(notebookId) && enabled,
+    refetchInterval: (query) => (query.state.data?.session?.busy ? 1500 : false),
+  })
+}
+
+function useGuidedWrite<V>(path: (notebookId: string) => string, body: (vars: V) => unknown) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: V & { notebookId: string }) =>
+      api<GuidedState>(path(vars.notebookId), { method: 'POST', body: JSON.stringify(body(vars)) }),
+    onSuccess: (state, { notebookId }) => {
+      client.setQueryData(notebookKeys.guided(notebookId), state)
+      void client.invalidateQueries({ queryKey: notebookKeys.mastery(notebookId) })
+    },
+  })
+}
+
+export function useGuidedStart() {
+  return useGuidedWrite<{ goal: string; level: GuidedLevel }>((id) => `${nb(id)}/guided/start`, ({ goal, level }) => ({ goal, level }))
+}
+
+export function useGuidedAction() {
+  return useGuidedWrite<{ action: GuidedActionName; text?: string }>((id) => `${nb(id)}/guided/action`, ({ action, text }) => ({ action, text }))
 }

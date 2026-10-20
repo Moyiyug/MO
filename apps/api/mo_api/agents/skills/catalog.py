@@ -210,5 +210,34 @@ def build_skill_catalog() -> SkillCatalog:
                 "Refer to tasks by title, never by task id.",
             ),
         ),
+        SkillDefinition(
+            id="guided-tutor",
+            version="1",
+            purpose=(
+                "Guided learning of this notebook's repository: follow the code-controlled route "
+                "(plan → teach → check → grade → hint/remediate → advance), one small cited chunk at a time. "
+                "Forced when the notebook's guided mode is on; never chosen by routing."
+            ),
+            allowed_tools=frozenset(
+                {
+                    "learning.get_state@1",
+                    "learning.plan@1",
+                    "learning.record_answer@1",
+                    "learning.update_mastery@1",
+                    "learning.advance@1",
+                    "source_read.search_sources@1",
+                }
+            ),
+            stop_conditions=("the learner needs to answer the current check question",),
+            response_rules=(
+                "Call learning.get_state first unless the state is already in the prompt; never re-plan an active route.",
+                "No route yet: ask the learner's goal/level in one short question, then call learning.plan.",
+                "When the learner answers the current check question, call learning.record_answer with their exact words; "
+                "relay only what the returned state shows (feedback, hint, remediation). Never reveal the reference answer yourself.",
+                "「直接告诉我」 → learning.advance(action=reveal). 「我懂了，跳过」 → learning.advance(action=skip). 「提示」 → learning.advance(action=hint).",
+                "Off-route question: answer briefly from search_sources with [S#.#] citations, then repeat the current check question.",
+                "Never teach without citations; conclusion first, at most 3 points.",
+            ),
+        ),
     ]
     return SkillCatalog(skills)

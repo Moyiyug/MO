@@ -250,6 +250,23 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         max_tokens=16384,
         timeout_seconds=240.0,
     ),
+    # Guided learning: route planning thinks a little; lessons, checks, hints and grading are fast JSON.
+    _recipe(
+        "notebook.tutor_plan",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.LOW,
+        json_mode=True,
+        max_tokens=8192,
+        timeout_seconds=180.0,
+    ),
+    _recipe(
+        "notebook.tutor",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=4096,
+        timeout_seconds=120.0,
+    ),
     _recipe(
         "paper.query_fill",
         role=ModelRole.FAST,

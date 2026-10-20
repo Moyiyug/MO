@@ -153,6 +153,8 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("mechanism.explain_path", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, None, False),
     ("mechanism.summarize", ModelRole.FAST, ThinkingLevel.OFF, True, 3072, None, False),
     ("notebook.studio", ModelRole.THINKING, ThinkingLevel.LOW, False, 16384, 240.0, False),
+    ("notebook.tutor_plan", ModelRole.THINKING, ThinkingLevel.LOW, True, 8192, 180.0, False),
+    ("notebook.tutor", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, 120.0, False),
     ("paper.query_fill", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("paper.extract_card", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, None, False),
 ]
@@ -160,7 +162,7 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
 
 def test_catalog_ids_match_spec() -> None:
     assert set(RECIPES) == {row[0] for row in _CATALOG_SPEC}
-    assert len(RECIPES) == 30
+    assert len(RECIPES) == 32
 
 
 @pytest.mark.parametrize(

@@ -50,6 +50,11 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "Notebook sources were searched.",
         "Cite the returned excerpts inline as [S#.#] and put the same labels in claim evidence_ids.",
     ),
+    "learning.get_state": ("The guided-learning state was read.", "Continue with the current phase only."),
+    "learning.plan": ("A guided-learning route was planned and the first lesson prepared.", "Show the lesson (conclusion first, cited) and its check question; wait for the learner's answer."),
+    "learning.record_answer": ("The learner's answer was graded by the guided-learning state machine.", "Relay feedback/hint/remediation from the returned state; never reveal hidden answers before the state does."),
+    "learning.update_mastery": ("Concept mastery was recorded.", "Continue with the current phase."),
+    "learning.advance": ("The guided-learning step changed.", "Show the new lesson or the completion summary from the returned state."),
     "plan_manage.get_plan": (
         "The latest research plan was read.",
         "Review the plan and provide clarification or approval as required.",
@@ -251,6 +256,46 @@ class AgentDomainServiceFacade:
         self.plan_service = plan_service or PlanService(session)
         self.execution_service = execution_service
 
+    async def _learning(self, action: str, arguments: dict[str, Any]) -> AgentToolResult[dict[str, Any]]:
+        """Guided-learning tools: the phase machine in GuidedService decides; tools only drive it."""
+        from .notebook_guided import GuidedError, GuidedService
+
+        notebook_id = arguments["notebook_id"]
+        service = GuidedService(self.session)
+        try:
+            if action == "learning.get_state":
+                return _success(action, {"state": service.compact_state(notebook_id)})
+            if action == "learning.update_mastery":
+                from .notebook_mastery import MasteryService
+
+                row = MasteryService(self.session).record(
+                    notebook_id, term=arguments["term"], status=arguments["status"], source="guided",
+                    misconception=arguments.get("misconception"),
+                )
+                return _success(action, row.model_dump(mode="json"))
+            if action == "learning.plan":
+                row = service.start(notebook_id, goal=arguments.get("goal") or "", level=arguments.get("level") or "mainline")
+                await service.run_job(row.id, _guided_complete)
+                row, job = service.request(notebook_id, "begin")
+                await service.run_job(row.id, _guided_complete)
+            elif action == "learning.record_answer":
+                row, job = service.request(notebook_id, "answer", arguments["answer"])
+                if job:
+                    await service.run_job(row.id, _guided_complete)
+            elif action == "learning.advance":
+                row, job = service.request(notebook_id, arguments.get("action") or "next")
+                if job:
+                    await service.run_job(row.id, _guided_complete)
+            else:
+                return _failure("TOOL_NOT_FOUND", "Domain action is not registered", "Select a registered domain action")
+        except GuidedError as exc:
+            return _failure(exc.code, exc.message, "Call learning.get_state and follow the current phase")
+        view = (service.view(notebook_id) or {}).get("session") or {}
+        public = {k: view.get(k) for k in ("phase", "error", "current_step", "lesson", "check", "hint_level", "hints", "feedback", "asides", "remediation", "summary")}
+        public["route"] = [f"{s['index'] + 1}. {s['concept']}（{s['status']}）" for s in view.get("steps", [])]
+        public["state"] = service.compact_state(notebook_id)
+        return _success(action, public)
+
     async def invoke(
         self,
         action: str,
@@ -323,6 +368,8 @@ class AgentDomainServiceFacade:
                     },
                     evidence_ids=[hit["evidence_id"] for hit in hits],
                 )
+            if action.startswith("learning."):
+                return await self._learning(action, arguments)
             if action == "plan_manage.get_plan":
                 return _success(action, self.plan_service.get_latest_plan(task_id), task_id=task_id)
             if action == "plan_manage.submit_clarifications":
@@ -700,6 +747,12 @@ class AgentDomainServiceFacade:
                 "Inspect the current task state and resolve its next required action",
                 task_id=task_id,
             )
+
+
+async def _guided_complete(recipe: str, messages: list[dict[str, Any]]) -> str:
+    from ..adapters.model_gateway.gateway import get_model_gateway
+
+    return await get_model_gateway().complete_recipe(recipe, messages)
 
 
 def _section_markdown(snapshot: Any, section_key: str) -> str:

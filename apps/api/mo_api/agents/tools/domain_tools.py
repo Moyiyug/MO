@@ -68,6 +68,30 @@ class SearchSourcesArgs(BaseModel):
     limit: int = Field(default=6, ge=1, le=12)
 
 
+class _LearningMutation(BaseModel):
+    # Learner-state writes are guarded by the guided phase machine; the key is optional replay protection.
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class LearningPlanArgs(_LearningMutation):
+    goal: str = Field(default="", max_length=400)
+    level: Literal["intro", "mainline", "modify"] = "mainline"
+
+
+class LearningAnswerArgs(_LearningMutation):
+    answer: str = Field(min_length=1, max_length=2000)
+
+
+class LearningMasteryArgs(_LearningMutation):
+    term: str = Field(min_length=1, max_length=200)
+    status: Literal["mastered", "review"]
+    misconception: str | None = Field(default=None, max_length=200)
+
+
+class LearningAdvanceArgs(_LearningMutation):
+    action: Literal["begin", "next", "skip", "hint", "reveal"] = "next"
+
+
 class SubmitClarificationsArgs(MutatingTaskArgs):
     answers: list[dict[str, str]] = Field(min_length=1)
 
@@ -182,6 +206,11 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
         ("task_manage.find_tasks", FindTasksArgs, "low", False, "Find research tasks by name, topic, or repository keywords (fuzzy). Use when the user refers to a task by description; never ask the user for a task id"),
         ("source_read.search_sources", SearchSourcesArgs, "low", False, "Search this notebook's enabled sources (web pages, pasted text, files, notes, task reports); returns [S#.#] excerpts to cite"),
+        ("learning.get_state", EmptyArgs, "low", False, "Read the compact guided-learning state of this notebook (goal, route, current step and phase, weak concepts)"),
+        ("learning.plan", LearningPlanArgs, "low", True, "Plan a guided-learning route for this notebook from its sources and prepare the first cited lesson + check question"),
+        ("learning.record_answer", LearningAnswerArgs, "low", True, "Submit the learner's answer to the current check question; the state machine grades it and returns feedback, a hint, or the remediation"),
+        ("learning.update_mastery", LearningMasteryArgs, "low", True, "Record mastery (mastered / review) of one concept; shared with flashcards and quiz"),
+        ("learning.advance", LearningAdvanceArgs, "low", True, "Move the guided-learning route: begin, next, skip (我懂了，跳过), hint, or reveal (直接告诉我)"),
         ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
         ("plan_manage.submit_clarifications", SubmitClarificationsArgs, "low", True, "Submit plan clarifications"),
         ("plan_manage.approve_plan", ApprovePlanArgs, "medium", True, "Approve the current plan"),
@@ -213,7 +242,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
                 mutating=mutating,
                 handler=(
                     _notebook_handler(facade, name)
-                    if name.startswith("source_read.")
+                    if name.startswith(("source_read.", "learning."))
                     else _handler(facade, name)
                 ),
             )

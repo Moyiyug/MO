@@ -47,6 +47,8 @@ def _out(row: NotebookConceptMasteryTable) -> ConceptMastery:
         review_count=row.review_count,
         last_source=row.last_source,
         last_note_id=row.last_note_id,
+        score=round(row.score or 0.0, 3),
+        misconceptions=list(row.misconceptions or []),
         last_seen=row.last_seen,
     )
 
@@ -64,7 +66,25 @@ class MasteryService:
         rows = sorted(self._rows(notebook_id), key=lambda row: row.last_seen, reverse=True)
         return [_out(row) for row in rows]
 
-    def record(self, notebook_id: str, *, term: str, status: str, source: str, note_id: str | None = None) -> ConceptMastery:
+    def weak(self, notebook_id: str, limit: int = 12) -> list[ConceptMastery]:
+        rows = [row for row in self._rows(notebook_id) if row.status == "review"]
+        rows.sort(key=lambda row: (row.score or 0.0, -row.last_seen.timestamp()))
+        return [_out(row) for row in rows[:limit]]
+
+    def by_key(self, notebook_id: str) -> dict[str, ConceptMastery]:
+        return {row.concept_key: _out(row) for row in self._rows(notebook_id)}
+
+    def record(
+        self,
+        notebook_id: str,
+        *,
+        term: str,
+        status: str,
+        source: str,
+        note_id: str | None = None,
+        score: float | None = None,
+        misconception: str | None = None,
+    ) -> ConceptMastery:
         key = concept_key(term)
         if not key:
             raise ValueError("EMPTY_CONCEPT")
@@ -82,6 +102,11 @@ class MasteryService:
             row.mastered_count += 1
         else:
             row.review_count += 1
+        signal = score if score is not None else (1.0 if status == "mastered" else 0.3)
+        signal = max(0.0, min(1.0, signal))
+        row.score = signal if row.attempts == 1 else round(0.5 * (row.score or 0.0) + 0.5 * signal, 4)
+        if misconception and misconception.strip():
+            row.misconceptions = (list(row.misconceptions or []) + [misconception.strip()[:200]])[-5:]
         row.last_source = source
         row.last_note_id = note_id
         row.last_seen = now

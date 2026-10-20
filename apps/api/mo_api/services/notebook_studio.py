@@ -105,7 +105,7 @@ KINDS: dict[str, dict[str, Any]] = {
         "priority": {"call_step": 6, "code": 5, "design": 5, "params": 4, "call_path": 4, "paper": 3, "overview": 2, "modules": 2, "readme": 1},
         "instruction": """出一套「代码概念自测」，8 道题，题型混合：choice（单选，4 个选项）、order（把调用步骤排序）、fill（填空：给一段代码挖掉一处关键表达式）、short（简答）。至少 3 道题必须直接围绕来源中的真实代码片段或函数（在 code 字段给出 ≤12 行原样代码，挖空处用 ____ 表示）。
 只输出一个 JSON 对象（不要任何额外文字），格式：
-{"questions":[{"id":"q1","type":"choice|order|fill|short","question":"...","code":"可选，原样代码","code_ref":"S2.5 或空","options":["..."],"answer":"choice 写正确选项原文；order 写按正确顺序排列的选项数组；fill 写被挖掉的原文；short 写参考答案","explanation":"为什么，带 [S#.#] 引用，并指出相关文件:行号","refs":["S2.5"]}]}
+{"questions":[{"id":"q1","type":"choice|order|fill|short","concept":"这道题考的核心概念（术语原样，如 `searchBaseLayer`）","question":"...","code":"可选，原样代码","code_ref":"S2.5 或空","options":["..."],"answer":"choice 写正确选项原文；order 写按正确顺序排列的选项数组；fill 写被挖掉的原文；short 写参考答案","explanation":"为什么，带 [S#.#] 引用，并指出相关文件:行号","refs":["S2.5"]}]}
 order 题的 options 给打乱顺序的步骤名；answer 给正确顺序数组。所有题目和答案必须能在来源中找到依据。""",
     },
 }
@@ -326,6 +326,7 @@ def parse_quiz(text: str, valid: dict[str, str]) -> list[dict[str, Any]]:
                 "answer": answer,
                 "explanation": explanation[:1200],
                 "refs": refs,
+                "concept": str(item.get("concept") or "")[:120] or None,
             }
         )
     return out[:12]
@@ -476,6 +477,15 @@ class StudioService:
                 customization.append(f"重点模块/主题：{settings.focus}")
             if meta.get("focus"):
                 customization.append(f"本次产出的额外要求：{meta['focus']}")
+            if kind in {"quiz", "glossary", "faq", "study_guide"}:
+                from .notebook_mastery import MasteryService
+
+                weak = [m.term for m in MasteryService(self.session).weak(row.conversation_id, limit=6)]
+                if weak:
+                    customization.append(
+                        "读者的薄弱概念（来自记忆卡片「再看看」、自测错题和引导学习）：" + "、".join(weak)
+                        + "。请优先覆盖这些概念" + ("，至少一半题目围绕它们。" if kind == "quiz" else "。")
+                    )
             messages = [
                 {"role": "system", "content": _SYSTEM},
                 {

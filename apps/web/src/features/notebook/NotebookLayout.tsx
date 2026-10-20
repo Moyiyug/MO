@@ -1,4 +1,4 @@
-import { ArrowDown, ChevronLeft, FolderGit2, Lightbulb, PanelLeftOpen, PanelRightOpen, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { ArrowDown, ChevronLeft, FolderGit2, GraduationCap, Lightbulb, MessagesSquare, PanelLeftOpen, PanelRightOpen, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -8,8 +8,11 @@ import {
   useCreateNote,
   useNotebookGuide,
   useNotebookNotes,
+  useNotebookSettings,
   useNotebookSources,
   useRenameNotebook,
+  useStartStudio,
+  useUpdateNotebookSettings,
   useTaskOptions,
 } from '@/api/notebooks'
 import { routePaths } from '@/app/routePaths'
@@ -23,6 +26,7 @@ import type { AgentToolChoice, Conversation, ConversationMessage } from '@/types
 import type { NotebookSource } from '@/types/notebook'
 
 import { AddSourceDialog } from './AddSourceDialog'
+import { GuidedLearningView } from './GuidedLearningView'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { NotebookSettingsDialog } from './NotebookSettingsDialog'
@@ -66,6 +70,14 @@ export function NotebookLayout({
   const submit = useSubmitConversationMessage()
   const addSource = useAddSource()
   const createNote = useCreateNote()
+  const settings = useNotebookSettings(conversationId)
+  const updateSettings = useUpdateNotebookSettings()
+  const startStudio = useStartStudio()
+  const guidedOn = Boolean(settings.data?.guided)
+  const setGuided = (on: boolean) => {
+    if (!settings.data || on === guidedOn) return
+    updateSettings.mutate({ notebookId: conversationId, settings: { ...settings.data, guided: on } })
+  }
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const [leftOpen, setLeftOpen] = useState(true)
@@ -204,6 +216,8 @@ export function NotebookLayout({
         streamConnection={streamConnection}
         archived={archived}
         onOpenSettings={() => setSettingsOpen(true)}
+        guided={guidedOn}
+        onGuided={settings.data && !archived ? setGuided : undefined}
       />
       <div className={`mo-nb-grid ${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}>
         {leftOpen ? (
@@ -222,10 +236,37 @@ export function NotebookLayout({
           </button>
         )}
 
+        {guidedOn ? (
+          <GuidedLearningView
+            notebookId={conversationId}
+            chunks={chunks}
+            enabledSources={enabled.length}
+            onOpenRef={openRef}
+            onExit={() => setGuided(false)}
+            onReviewCards={() => {
+              const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
+              setRightOpen(true)
+              if (glossary) setOpenNoteId(glossary.id)
+              else startStudio.mutate({ notebookId: conversationId, kind: 'glossary' }, { onSuccess: (note) => setOpenNoteId(note.id) })
+            }}
+            onWeakQuiz={() => {
+              setRightOpen(true)
+              startStudio.mutate(
+                { notebookId: conversationId, kind: 'quiz', focus: '重点考我在引导学习里答错或跳过的概念' },
+                { onSuccess: (note) => setOpenNoteId(note.id) },
+              )
+            }}
+          />
+        ) : (
         <section className="mo-nb-chat" aria-label="对话">
           <header className="mo-nb-col-head mo-nb-chat-head">
             <h2>对话</h2>
             <span className="mo-nb-chat-scope">基于 {enabled.length} 个已勾选来源</span>
+            {settings.data && !archived ? (
+              <button type="button" className="mo-guided-chip ml-auto" onClick={() => setGuided(true)} title="切换到引导学习：按路线一步步讲解 + 检查题">
+                <GraduationCap className="size-3.5" aria-hidden="true" />引导学习
+              </button>
+            ) : null}
           </header>
           <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
             const node = event.currentTarget
@@ -283,6 +324,7 @@ export function NotebookLayout({
             })}
           </div>
         </section>
+        )}
 
         {rightOpen ? (
           <StudioPanel
@@ -336,6 +378,8 @@ function NotebookHeader({
   streamConnection,
   archived,
   onOpenSettings,
+  guided,
+  onGuided,
 }: {
   notebookId: string
   title: string
@@ -343,6 +387,8 @@ function NotebookHeader({
   streamConnection: string
   archived: boolean
   onOpenSettings: () => void
+  guided: boolean
+  onGuided?: (on: boolean) => void
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
@@ -382,6 +428,16 @@ function NotebookHeader({
       <div className="ml-auto flex items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
         {streamConnection === 'reconnecting' ? <span role="status" className="inline-flex items-center gap-1"><RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
         {archived ? <span className="mo-chip-muted">此笔记本已归档（只读）</span> : null}
+        {onGuided ? (
+          <div className="mo-guided-toggle" role="radiogroup" aria-label="学习方式">
+            <button type="button" role="radio" aria-checked={!guided} onClick={() => onGuided(false)}>
+              <MessagesSquare className="size-3.5" aria-hidden="true" />对话
+            </button>
+            <button type="button" role="radio" aria-checked={guided} onClick={() => onGuided(true)}>
+              <GraduationCap className="size-3.5" aria-hidden="true" />引导学习
+            </button>
+          </div>
+        ) : null}
         <Button type="button" size="sm" variant="outline" onClick={onOpenSettings}>
           <Settings2 aria-hidden="true" />学习目标
         </Button>

@@ -156,6 +156,8 @@ class NotebookSettings(BaseModel):
     focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
     chat_mode: Literal["default", "tutor"] = "default"
     response_length: Literal["shorter", "default", "longer"] = "default"
+    # Guided learning view is open: chat turns use the guided-tutor skill (no skill routing).
+    guided: bool = False
 
 
 class RepoTreeNode(BaseModel):
@@ -215,6 +217,8 @@ class ConceptMastery(BaseModel):
     review_count: int
     last_source: str | None = None
     last_note_id: str | None = None
+    score: float = 0.0
+    misconceptions: list[str] = Field(default_factory=list)
     last_seen: datetime
 
 
@@ -227,3 +231,13 @@ class ConceptMasteryUpdate(BaseModel):
 
 class ConceptMasteryReset(BaseModel):
     terms: list[ConceptTerm] = Field(default_factory=list, max_length=200)
+
+
+class GuidedStart(BaseModel):
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
+    level: Literal["intro", "mainline", "modify"] = "mainline"
+
+
+class GuidedAction(BaseModel):
+    action: Literal["begin", "retry", "next", "skip", "hint", "reveal", "answer", "restart"]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None

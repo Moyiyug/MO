@@ -213,9 +213,56 @@ class NotebookConceptMasteryTable(SQLModel, table=True):
     # Where the last signal came from: "flashcard" | "quiz" | "guided".
     last_source: str | None = None
     last_note_id: str | None = None
+    # 0..1 running estimate (flashcards, quiz and guided learning all feed it).
+    score: float = 0.0
+    # Short learner misconceptions noticed while grading (newest last, capped).
+    misconceptions: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     last_seen: datetime = Field(default_factory=_utcnow)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookLearningSessionTable(SQLModel, table=True):
+    """One guided-learning run in a notebook: goal, route, phase and the current step's working state.
+
+    The phase machine lives in code (services/notebook_guided.py); the model only fills content.
+    """
+
+    __tablename__ = "notebook_learning_sessions"
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    # active | completed | abandoned
+    status: str = Field(default="active", index=True)
+    goal: str = ""
+    level: str = "mainline"
+    # planning | ready | teaching | checking | answered | revealed | done | failed
+    phase: str = Field(default="planning")
+    current_step: int = 0
+    steps: list[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    state: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    summary: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    busy: str | None = None
+    busy_since: datetime | None = None
+    error: str | None = None
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookLearningEventTable(SQLModel, table=True):
+    """Append-only log of a learning session (lessons, checks, answers, grades, hints, skips)."""
+
+    __tablename__ = "notebook_learning_events"
+    __table_args__ = (
+        UniqueConstraint("session_id", "seq", name="uq_notebook_learning_events_seq"),
+    )
+    id: str = Field(primary_key=True)
+    session_id: str = Field(index=True)
+    conversation_id: str = Field(index=True)
+    seq: int
+    step_index: int = 0
+    kind: str
+    payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
 
 
 from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402

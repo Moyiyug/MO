@@ -61,6 +61,9 @@ _CODE_TOKEN = re.compile(
 )
 
 
+_FORCED_ONLY_SKILLS = frozenset({"guided-tutor"})
+
+
 def scrub_internal_codes(text: str) -> str:
     """Last line of defence: never show internal status/error codes to users."""
     if not text:
@@ -175,13 +178,17 @@ class AgentTurnRuntime:
         turn = self.repository.mark_turn_running(turn_id)
         messages = self._model_messages(turn)
         try:
+            forced = self._forced_skill(turn) if turn.skill_id is None else None
+            if forced is not None:
+                self.skills.get(*forced)
+                turn = self.repository.set_turn_skill(turn_id, skill_id=forced[0], skill_version=forced[1])
             if turn.skill_id is None or turn.skill_version is None:
                 self.repository.begin_model_operation(
                     turn_id, kind="select_skill"
                 )
                 try:
                     skill_id, skill_version = await self.model.select_skill(
-                        messages, self.skills.all()
+                        messages, [skill for skill in self.skills.all() if skill.id not in _FORCED_ONLY_SKILLS]
                     )
                 except Exception:
                     self.repository.finish_model_operation(
@@ -921,10 +928,31 @@ class AgentTurnRuntime:
                 guidance = None
             if guidance:
                 prefix.append({"role": "system", "content": guidance})
+            if self._guided_on(turn.conversation_id):
+                try:
+                    from ..services.notebook_guided import GuidedService
+
+                    state = GuidedService(self.notebook.session).compact_state(turn.conversation_id)
+                except Exception:
+                    state = None
+                if state:
+                    prefix.append({"role": "system", "content": "引导学习状态（只含摘要）：\n" + state})
         notes = [{"role": "system", "content": note} for note in self._runtime_notes]
         if self._budget_note:
             notes.append({"role": "system", "content": self._budget_note})
         return [*prefix, *messages, *notes]
+
+    def _guided_on(self, conversation_id: str) -> bool:
+        if self.notebook is None:
+            return False
+        try:
+            return bool(self.notebook.get_settings(conversation_id).guided)
+        except Exception:
+            return False
+
+    def _forced_skill(self, turn: Any) -> tuple[str, str] | None:
+        """Guided mode bypasses skill routing: every chat turn goes to the guided tutor."""
+        return ("guided-tutor", "1") if self._guided_on(turn.conversation_id) else None
 
     def _has_notebook_sources(self, conversation_id: str) -> bool:
         if self.notebook is None:

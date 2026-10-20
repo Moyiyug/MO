@@ -12,6 +12,8 @@ from sqlmodel import Session
 
 from ..models.notebook import (
     ConceptMastery,
+    GuidedAction,
+    GuidedStart,
     ConceptMasteryReset,
     ConceptMasteryUpdate,
     NotebookNote,
@@ -35,7 +37,7 @@ from ..models.notebook import (
 from ..services.notebook_ingest import MAX_UPLOAD_BYTES, SourceIngestError, fetch_url, parse_upload
 from ..services.notebook_mastery import MasteryService
 from ..services.notebook_service import NotebookService
-from ..services import notebook_studio
+from ..services import notebook_guided, notebook_studio
 from ..storage.agent_repository import AgentRecordNotFound
 from ..storage.db import get_session
 
@@ -272,6 +274,48 @@ def delete_note(notebook_id: str, note_id: str, session: Session = Depends(get_s
     except AgentRecordNotFound:
         return _not_found()
     return Response(status_code=204)
+
+
+def _guided_error(exc: "notebook_guided.GuidedError") -> JSONResponse:
+    status_code = 409 if exc.code in {"BUSY", "BAD_PHASE"} else 422
+    return JSONResponse(status_code=status_code, content={"error": exc.code, "detail": exc.message})
+
+
+@router.get("/{notebook_id}/guided")
+def guided_state(notebook_id: str, session: Session = Depends(get_session)):
+    """Guided learning state (route, current lesson/check, hints, feedback); hidden answers stay hidden."""
+    try:
+        notebook_guided.recover_stale(session)
+        return notebook_guided.GuidedService(session).view(notebook_id)
+    except AgentRecordNotFound:
+        return _not_found()
+
+
+@router.post("/{notebook_id}/guided/start", status_code=202)
+async def guided_start(notebook_id: str, payload: GuidedStart, session: Session = Depends(get_session)):
+    try:
+        service = notebook_guided.GuidedService(session)
+        row = service.start(notebook_id, goal=payload.goal, level=payload.level)
+    except AgentRecordNotFound:
+        return _not_found()
+    except notebook_guided.GuidedError as exc:
+        return _guided_error(exc)
+    notebook_guided.launch(row.id)
+    return service.view(notebook_id)
+
+
+@router.post("/{notebook_id}/guided/action", status_code=202)
+async def guided_action(notebook_id: str, payload: GuidedAction, session: Session = Depends(get_session)):
+    try:
+        service = notebook_guided.GuidedService(session)
+        row, job = service.request(notebook_id, payload.action, payload.text)
+    except AgentRecordNotFound:
+        return _not_found()
+    except notebook_guided.GuidedError as exc:
+        return _guided_error(exc)
+    if job:
+        notebook_guided.launch(row.id)
+    return service.view(notebook_id)
 
 
 @router.get("/{notebook_id}/mastery", response_model=list[ConceptMastery])

@@ -94,6 +94,7 @@ export interface NotebookSettings {
   focus: string
   chat_mode: 'default' | 'tutor'
   response_length: 'shorter' | 'default' | 'longer'
+  guided?: boolean
 }
 
 export interface NotebookGuide {
@@ -127,6 +128,7 @@ export interface QuizItem {
   answer: string | string[]
   explanation: string
   refs: string[]
+  concept?: string | null
 }
 
 export interface GlossaryItem {
@@ -223,3 +225,103 @@ export interface TaskOption {
   updated_at: string | null
   has_report: boolean
 }
+
+export type GuidedLevel = 'intro' | 'mainline' | 'modify'
+export type GuidedPhase = 'planning' | 'ready' | 'teaching' | 'checking' | 'answered' | 'revealed' | 'done' | 'failed'
+export type GuidedStepStatus = 'pending' | 'current' | 'mastered' | 'weak' | 'skipped'
+
+export interface GuidedCode {
+  ref: string
+  path: string
+  start_line: number
+  end_line: number
+  text: string
+}
+
+export interface GuidedStep {
+  index: number
+  concept: string
+  title: string
+  objective: string
+  anchors: string[]
+  status: GuidedStepStatus
+  mastery: { status: 'mastered' | 'review'; score: number } | null
+}
+
+export interface GuidedLesson {
+  concept: string
+  conclusion: string
+  points: string[]
+  code: GuidedCode | null
+  code_note: string
+  details: string
+  refs: string[]
+}
+
+export interface GuidedCheck {
+  question: string
+  kind: string
+  options: string[]
+  code: string | null
+  code_ref: string | null
+  refs: string[]
+  reference_answer?: string
+  rubric?: string[]
+}
+
+export interface GuidedHint {
+  t?: number
+  level: number
+  text: string
+  refs: string[]
+  code?: GuidedCode | null
+}
+
+export interface GuidedFeedback {
+  t?: number
+  answer: string
+  verdict: 'correct' | 'partial' | 'incorrect'
+  score: number
+  text: string
+  missing: string[]
+}
+
+export interface GuidedSummaryItem {
+  concept: string
+  title: string
+  anchors: string[]
+  attempts: number
+  takeaway: string | null
+  misconceptions: string[]
+}
+
+export interface GuidedSession {
+  id: string
+  status: 'active' | 'completed' | 'abandoned'
+  goal: string
+  level: GuidedLevel
+  level_label: string
+  phase: GuidedPhase
+  busy: 'plan' | 'teach' | 'grade' | 'aside' | 'hint' | 'reveal' | null
+  error: string | null
+  current_step: number
+  steps: GuidedStep[]
+  lesson: GuidedLesson | null
+  check: GuidedCheck | null
+  attempts: number
+  hint_level: number
+  hints: GuidedHint[]
+  feedback: GuidedFeedback[]
+  asides: { t?: number; question: string; answer: string; refs: string[] }[]
+  remediation: { reason: string; answer: string; explanation: string; fix: string; takeaway: string } | null
+  summary: { mastered: GuidedSummaryItem[]; weak: GuidedSummaryItem[]; skipped: GuidedSummaryItem[]; review_cards: number; total: number } | null
+  updated_at: string
+}
+
+export interface GuidedState {
+  session: GuidedSession | null
+  weak_concepts: ConceptMastery[]
+  suggested_goal: string
+}
+
+export type GuidedActionName = 'begin' | 'retry' | 'next' | 'skip' | 'hint' | 'reveal' | 'answer' | 'restart'

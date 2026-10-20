@@ -1,7 +1,7 @@
 import { Check, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { useSaveNoteProgress } from '@/api/notebooks'
+import { useRecordMastery, useSaveNoteProgress } from '@/api/notebooks'
 import { Button } from '@/components/ui/button'
 import type { NotebookNote, QuizItem } from '@/types/notebook'
 
@@ -23,6 +23,7 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
   const [revealed, setRevealed] = useState<Record<string, boolean>>(() => Object.fromEntries(Object.keys(saved).map((k) => [k, true])))
   const [wrongOnly, setWrongOnly] = useState(false)
   const save = useSaveNoteProgress()
+  const mastery = useRecordMastery()
   const persist = (next: Record<string, string>) =>
     save.mutate({ notebookId: note.notebook_id, noteId: note.id, answers: next })
   const answered = quiz.filter((item) => revealed[item.id])
@@ -35,6 +36,11 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
     setAnswers(next)
     setRevealed((current) => ({ ...current, [item.id]: true }))
     persist(next)
+    // Quiz results feed the shared per-concept mastery (flashcards「再看看」, guided learning, weak-point weighting).
+    const verdict = isCorrect(item, value)
+    if (item.concept && verdict !== null && !revealed[item.id]) {
+      mastery.mutate({ notebookId: note.notebook_id, term: item.concept, status: verdict ? 'mastered' : 'review', source: 'quiz', note_id: note.id })
+    }
   }
 
   return (

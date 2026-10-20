@@ -1,0 +1,149 @@
+"""Guided learning state machine: plan → teach → check → grade → hint ladder / remediate → advance → done."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+import pytest
+from sqlmodel import Session
+
+from mo_api.services.notebook_guided import GuidedError, GuidedService
+from mo_api.services.notebook_mastery import MasteryService
+from mo_api.services.notebook_service import NotebookService
+from mo_api.storage.agent_repository import AgentRepository
+from mo_api.tests.unit.test_notebook_repo_studio import REPO, _loader, _seed
+
+
+class FakeTutor:
+    """Answers each phase prompt with JSON that cites a label taken from the prompt itself."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.verdicts: list[dict] = []
+        self.uncited_lessons = 0
+
+    async def __call__(self, recipe: str, messages: list[dict]) -> str:
+        prompt = messages[-1]["content"] if messages[-1]["role"] == "user" else messages[1]["content"]
+        ref = (re.findall(r"\[(S\d+\.\d+)\]", messages[1]["content"]) or ["S1.1"])[0]
+        code = re.search(r"\[(S\d+\.\d+)\]（来源：[^）]*index\.py:", messages[1]["content"])
+        ref = code.group(1) if code else ref
+        phase = re.search(r"阶段：([A-Z]+)", prompt)
+        phase = phase.group(1) if phase else ("PLAN" if "规划" in prompt else "ASIDE")
+        self.calls.append(f"{recipe}:{phase}")
+        if phase == "PLAN":
+            return json.dumps({"steps": [
+                {"concept": "`Index.add`", "title": "插入", "objective": "说清 add 做了什么", "anchors": [ref]},
+                {"concept": "`graph.link`", "title": "连边", "objective": "说清 link", "anchors": [ref, "S9.9"]},
+                {"concept": "`Index.search`", "title": "查询", "objective": "说清 search", "anchors": []},
+            ]}, ensure_ascii=False)
+        if phase == "TEACH":
+            if self.uncited_lessons:
+                self.uncited_lessons -= 1
+                return json.dumps({"conclusion": "没有引用的结论", "points": ["没有引用"], "code_ref": "", "focus_lines": []}, ensure_ascii=False)
+            return json.dumps({"conclusion": f"`add` 先抽层级再连边 [{ref}]", "points": [f"层级决定入口 [{ref}]", "未引用的要点会被丢掉"],
+                               "code_ref": ref, "focus_lines": [7, 9], "code_note": "抽层并连边", "details": ""}, ensure_ascii=False)
+        if phase == "CHECK":
+            return json.dumps({"question": "为什么 `add` 先抽层级？", "kind": "short", "reference_answer": f"SECRET-ANSWER 层级决定从哪层开始连边 [{ref}]",
+                               "rubric": ["提到层级"], "misconception": "以为层级是随机无意义的", "refs": [ref]}, ensure_ascii=False)
+        if phase == "GRADE":
+            return json.dumps(self.verdicts.pop(0), ensure_ascii=False)
+        if phase == "HINT":
+            return json.dumps({"text": f"看看 `add` 第 8 行 [{ref}]", "code_ref": ref, "focus_lines": [8, 9]}, ensure_ascii=False)
+        if phase == "REMEDIATE":
+            return json.dumps({"explanation": f"层级决定入口 [{ref}]", "fix": "不是随机无意义，而是决定入口", "takeaway": "先抽层再连边"}, ensure_ascii=False)
+        return json.dumps({"answer": f"`search` 用堆取前 k 个 [{ref}]"}, ensure_ascii=False)
+
+
+def _run(service: GuidedService, notebook_id: str, tutor: FakeTutor, action: str, text: str | None = None) -> dict:
+    row, job = service.request(notebook_id, action, text)
+    if job:
+        asyncio.run(service.run_job(row.id, tutor))
+    return service.view(notebook_id)["session"]
+
+
+def test_guided_route_hint_ladder_remediation_and_summary(engine) -> None:
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None).id
+        service = GuidedService(session)
+        with pytest.raises(GuidedError):
+            service.start(nb, goal="x", level="mainline")
+        asyncio.run(NotebookService(session).add_repo(nb, url=REPO, loader=_loader))
+        tutor = FakeTutor()
+
+        row = service.start(nb, goal="读懂 tinyann", level="mainline")
+        asyncio.run(service.run_job(row.id, tutor))
+        state = service.view(nb)["session"]
+        assert state["phase"] == "ready" and [s["concept"] for s in state["steps"]][:2] == ["`Index.add`", "`graph.link`"]
+        assert all(s["anchors"] for s in state["steps"]) and "S9.9" not in state["steps"][1]["anchors"]
+
+        state = _run(service, nb, tutor, "begin")
+        assert state["phase"] == "checking"
+        lesson = state["lesson"]
+        assert lesson["points"] == [lesson["points"][0]] and "[S" in lesson["conclusion"]
+        assert lesson["code"]["path"] == "tinyann/index.py" and "def add" in lesson["code"]["text"]
+        assert "SECRET-ANSWER" not in json.dumps(state, ensure_ascii=False)
+        with pytest.raises(GuidedError):
+            service.request(nb, "next")
+
+        tutor.verdicts = [
+            {"intent": "answer", "verdict": "incorrect", "score": 0.1, "feedback": "没说到层级", "misconception": "以为是随机的"},
+            {"intent": "question", "reply": "`search` 用堆 [S1.1]"},
+            {"intent": "answer", "verdict": "partial", "score": 0.4, "feedback": "接近了"},
+            {"intent": "answer", "verdict": "incorrect", "score": 0.0, "feedback": "还是不对"},
+        ]
+        state = _run(service, nb, tutor, "answer", "因为随便")
+        assert state["attempts"] == 1 and state["hint_level"] == 1 and state["hints"][-1]["level"] == 1
+        state = _run(service, nb, tutor, "answer", "search 怎么实现的？")
+        assert state["asides"][-1]["question"] == "search 怎么实现的？" and state["attempts"] == 1
+        state = _run(service, nb, tutor, "hint")
+        assert state["hint_level"] == 2 and state["hints"][-1]["code"]["path"] == "tinyann/index.py"
+        state = _run(service, nb, tutor, "answer", "跟入口有关？")
+        assert state["attempts"] == 2 and state["phase"] == "checking"
+        state = _run(service, nb, tutor, "answer", "不知道")
+        assert state["phase"] == "revealed" and "SECRET-ANSWER" in state["remediation"]["answer"]
+        assert state["check"]["reference_answer"].startswith("SECRET-ANSWER")
+        weak = MasteryService(session).by_key(nb)["index.add"]
+        assert weak.status == "review" and weak.misconceptions
+
+        # Step 2: correct on first try → mastered → next.
+        tutor.verdicts = [{"intent": "answer", "verdict": "correct", "score": 0.95, "feedback": "对"}]
+        state = _run(service, nb, tutor, "next")
+        assert state["current_step"] == 1 and state["phase"] == "checking" and state["steps"][0]["status"] == "weak"
+        state = _run(service, nb, tutor, "answer", "因为层级决定入口")
+        assert state["phase"] == "answered" and state["steps"][1]["status"] == "mastered"
+        assert MasteryService(session).by_key(nb)["graph.link"].status == "mastered"
+
+        # Step 3: 直接告诉我 reveals; then finishing gives the summary.
+        state = _run(service, nb, tutor, "next")
+        state = _run(service, nb, tutor, "answer", "直接告诉我吧")
+        assert state["phase"] == "revealed" and state["remediation"]["reason"] == "direct"
+        state = _run(service, nb, tutor, "next")
+        assert state["phase"] == "done" and state["status"] == "completed"
+        summary = state["summary"]
+        assert [i["concept"] for i in summary["mastered"]] == ["`graph.link`"]
+        assert {i["concept"] for i in summary["weak"]} == {"`Index.add`", "`Index.search`"}
+        assert "引导学习" not in service.compact_state(nb)
+
+
+def test_guided_skip_and_uncited_lesson_fails_honestly(engine) -> None:
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None).id
+        asyncio.run(NotebookService(session).add_repo(nb, url=REPO, loader=_loader))
+        service = GuidedService(session)
+        tutor = FakeTutor()
+        row = service.start(nb, goal="", level="intro")
+        asyncio.run(service.run_job(row.id, tutor))
+        tutor.uncited_lessons = 2
+        state = _run(service, nb, tutor, "begin")
+        assert state["phase"] == "failed" and state["error"] and state["lesson"] is None
+        state = _run(service, nb, tutor, "retry")
+        assert state["phase"] == "checking"
+        state = _run(service, nb, tutor, "skip")
+        assert state["current_step"] == 1 and state["steps"][0]["status"] == "skipped"
+        assert MasteryService(session).by_key(nb) == {}
+        restarted, _job = service.request(nb, "restart")
+        assert restarted.status == "abandoned" and service.view(nb)["session"] is None
