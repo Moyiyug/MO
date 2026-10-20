@@ -2814,6 +2814,10 @@
   .mo-quiz, .mo-quiz-list { grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .mo-quiz pre, .mo-nb-col-body pre { max-width: 100%; overflow-x: auto; }
 
+  /* 代码块：浅底深字，避免深色 pre 套浅色 code 看不清 */
+  .mo-nb-md pre, .mo-msg-prose pre { border: 1px solid oklch(0.88 0.015 250); border-radius: 0.5rem; background: #f6f7fa !important; color: oklch(0.26 0.03 255) !important; }
+  .mo-nb-md pre code, .mo-msg-prose pre code { background: transparent !important; color: inherit !important; padding: 0 !important; }
+
   /* 空状态引导 */
   .mo-nb-hero { position: relative; max-width: 36rem; margin-top: 7vh; padding: 2.5rem 2rem 2rem; border: 1px solid oklch(0.8 0.03 245 / 50%); border-radius: 1rem; background-color: white; background-image: linear-gradient(oklch(0.55 0.12 262 / 6%) 1px, transparent 1px), linear-gradient(90deg, oklch(0.55 0.12 262 / 6%) 1px, transparent 1px); background-size: 22px 22px; background-position: -1px -1px; }
   .mo-nb-hero::before { content: "NOTEBOOK / 01"; position: absolute; top: 0.75rem; left: 1rem; color: var(--mo-cobalt); font: 600 0.625rem/1 var(--mo-font-mono); letter-spacing: 0.08em; }
