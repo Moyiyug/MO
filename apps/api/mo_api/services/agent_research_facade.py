@@ -560,6 +560,20 @@ class AgentDomainServiceFacade:
                     evidence_service=EvidenceService(self.session),
                     settings=scout_settings,
                 )
+                deep = None
+                gap_query = (arguments.get("gap_query") or "").strip()
+                if gap_query and getattr(base_settings, "paperqa_gap_deep_read", True) and getattr(result, "cards", None):
+                    # 补论文证据: read the top full-text papers for THIS question with PaperQA
+                    from ..services.papers.deep_read import deep_read_gap
+
+                    deep = await deep_read_gap(
+                        task_id=task_id,
+                        gap_query=gap_query,
+                        cards=result.cards,
+                        picks=result.picks,
+                        evidence_service=EvidenceService(self.session),
+                        settings=base_settings,
+                    )
                 after_items = EvidenceRepository(self.session).list_by_task(task_id)
                 new_ids = [item.id for item in after_items if item.id not in before_ids]
                 payload = {
@@ -571,6 +585,15 @@ class AgentDomainServiceFacade:
                     "focus_section": arguments.get("focus_section"),
                     "gap_query": arguments.get("gap_query"),
                 }
+                if deep is not None:
+                    payload["deep_read"] = {
+                        "status": deep.status,
+                        "reason": deep.reason,
+                        "papers": deep.papers,
+                        "new_evidence_count": len(deep.evidence_ids),
+                        "answer": deep.answer[:1500],
+                        "warnings": deep.warnings,
+                    }
                 if not new_ids and payload["card_count"]:
                     payload["note"] = (
                         "Every paper found is already in the evidence ledger: NO new evidence was "

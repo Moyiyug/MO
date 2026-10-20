@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     paperqa_embedding_dimension: int = Field(default=1024, ge=64, le=2048)
     paperqa_evidence_k: int = Field(default=12, ge=2, le=40)
     paperqa_answer_max_sources: int = Field(default=6, ge=1, le=20)
+    # 补论文证据: when the agent asks a gap question, PaperQA reads the top full-text scout papers.
+    paperqa_gap_deep_read: bool = True
+    paperqa_gap_top_n: int = Field(default=2, ge=1, le=4)
     web_search_retriever: str = ""
 
     @field_validator("web_search_retriever", mode="before")

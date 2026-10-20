@@ -1,0 +1,69 @@
+import asyncio
+from types import SimpleNamespace
+
+from mo_api.adapters.paper_research.base import PaperAnswer, PaperContext
+from mo_api.services.papers.deep_read import deep_read_gap, pick_fulltext_papers
+
+
+def _card(key, url, kind="pdf", title="T"):
+    return SimpleNamespace(paper_key=key, url=url, fulltext_kind=kind, title=title)
+
+
+def _pick(key, role, repo="https://github.com/nmslib/hnswlib"):
+    return SimpleNamespace(paper_key=key, role=role, repo_url=repo)
+
+
+class _Ledger:
+    def __init__(self):
+        self.items = []
+
+    def list_by_task(self, task_id):
+        return list(self.items)
+
+    def add(self, item):
+        self.items.append(item)
+        return item.id
+
+
+def test_pick_prefers_fulltext_non_application_papers():
+    cards = [_card("a", "https://arxiv.org/abs/1", kind="abstract_only"), _card("b", "https://arxiv.org/abs/2"),
+             _card("c", "https://arxiv.org/abs/3"), _card("d", "https://arxiv.org/abs/4")]
+    picks = [_pick("a", "original"), _pick("b", "application"), _pick("c", "related"), _pick("d", "original")]
+    chosen = pick_fulltext_papers(cards, picks, 2)
+    assert [c.paper_key for c, _ in chosen] == ["d", "c"]
+
+
+def test_deep_read_adds_cited_rows_once():
+    card = _card("arxiv:1603.09320", "https://arxiv.org/abs/1603.09320", title="HNSW")
+    paper = SimpleNamespace(path="/tmp/x.pdf", source_url=card.url)
+    ctx = PaperContext(text="chunk", source_name=card.url, locator="Malkov2016 · 第 6 页", summary="M 取 5–48。",
+                       quote="a reasonable range of M is from 5 to 48", chunk_name="Malkov2016 pages 6-6")
+
+    class _Adapter:
+        async def query_papers(self, paths, question, *, task_id, papers=None):
+            assert "M 的取值" in question and paths == ["/tmp/x.pdf"]
+            return PaperAnswer(answer="M 合理范围 5–48（Malkov2016 第6页）", contexts=[ctx, ctx])
+
+    async def _mat(urls, cache_dir):
+        return [paper], []
+
+    ledger = _Ledger()
+    settings = SimpleNamespace(paper_index_dir="/tmp", paperqa_gap_top_n=2)
+    run = lambda: asyncio.run(deep_read_gap(task_id="t", gap_query="M 的取值怎么选", cards=[card],
+                                            picks=[_pick(card.paper_key, "original")], evidence_service=ledger,
+                                            settings=settings, adapter=_Adapter(), materialize=_mat))
+    out = run()
+    assert out.status == "ok" and len(out.evidence_ids) == 1
+    row = ledger.items[0]
+    assert row.paper_role == "original" and row.repo_url and row.quote_or_summary.endswith("from 5 to 48")
+    assert run().evidence_ids == []  # second round: already in the ledger
+
+
+def test_deep_read_skips_without_gap_question_or_fulltext():
+    settings = SimpleNamespace(paper_index_dir="/tmp", paperqa_gap_top_n=2)
+    assert asyncio.run(deep_read_gap(task_id="t", gap_query=" ", cards=[], picks=[], evidence_service=_Ledger(),
+                                     settings=settings)).status == "skipped"
+    card = _card("k", "https://doi.org/x", kind="abstract_only")
+    out = asyncio.run(deep_read_gap(task_id="t", gap_query="q", cards=[card], picks=[_pick("k", "original")],
+                                    evidence_service=_Ledger(), settings=settings))
+    assert out.status == "skipped" and "全文" in out.reason

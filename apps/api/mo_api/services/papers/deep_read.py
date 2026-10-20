@@ -1,0 +1,159 @@
+"""PaperQA deep read for a notebook gap question ('补论文证据').
+
+The paper scout picks and cards papers from ~9k chars of excerpts per paper, not
+driven by the user's gap question. When the agent asks a concrete gap question,
+read the top full-text papers with PaperQA for that question and add one cited
+evidence row per retrieved passage (Chinese summary + verbatim quote + page or
+section locator), deduplicated against the ledger.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from mo_api.models.enums import EvidenceStrength, MaterialType, SourceType
+from mo_api.models.evidence import EvidenceItem
+
+logger = logging.getLogger("mo_api.papers.deep_read")
+
+_READ_ROLES = ("original", "survey", "benchmark", "related")  # never an application paper
+_FULLTEXT = {"pdf", "arxiv_html"}
+
+
+@dataclass
+class DeepReadResult:
+    status: str  # ok | skipped | failed
+    reason: str = ""
+    papers: list[str] = field(default_factory=list)
+    evidence_ids: list[str] = field(default_factory=list)
+    answer: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+
+def pick_fulltext_papers(cards, picks, top_n: int = 2) -> list[tuple[object, object]]:
+    """Top full-text cards in pick order, original/survey/benchmark/related first, no applications."""
+    by_key = {}
+    for pick in picks or []:
+        by_key.setdefault(pick.paper_key, pick)
+    ranked = []
+    for index, card in enumerate(cards or []):
+        pick = by_key.get(card.paper_key)
+        role = getattr(pick, "role", "related")
+        if card.fulltext_kind not in _FULLTEXT or role not in _READ_ROLES or not card.url:
+            continue
+        ranked.append((_READ_ROLES.index(role), index, card, pick))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [(card, pick) for _r, _i, card, pick in ranked[:top_n]]
+
+
+def _question(gap_query: str) -> str:
+    return (
+        f"{gap_query.strip()}\n"
+        "只依据论文摘录回答；涉及实验结果时给出数据集、指标、对比对象和具体数值及实验条件。"
+    )
+
+
+async def deep_read_gap(
+    *,
+    task_id: str,
+    gap_query: str,
+    cards,
+    picks,
+    evidence_service,
+    settings,
+    adapter=None,
+    materialize=None,
+) -> DeepReadResult:
+    from mo_api.services.papers.materialize import MaterializeFailure, materialize_papers
+
+    if not (gap_query or "").strip():
+        return DeepReadResult(status="skipped", reason="没有具体的补证据问题")
+    chosen = pick_fulltext_papers(cards, picks, int(getattr(settings, "paperqa_gap_top_n", 2)))
+    if not chosen:
+        return DeepReadResult(status="skipped", reason="没有可读全文的论文")
+    urls = [card.url for card, _pick in chosen]
+    materialize = materialize or materialize_papers
+    papers, failures = await materialize(urls, cache_dir=str(settings.paper_index_dir))
+    for failure in failures or []:
+        if isinstance(failure, MaterializeFailure):
+            logger.info("deep read: %s %s", failure.code, failure.source_url)
+    if not papers:
+        return DeepReadResult(status="skipped", reason="论文全文下载失败", papers=urls)
+    if adapter is None:
+        from mo_api.adapters.model_gateway.gateway import get_model_gateway
+        from mo_api.adapters.paper_research.paperqa_adapter import PaperQAAdapter
+
+        adapter = PaperQAAdapter(model_gateway=get_model_gateway())
+    try:
+        answer = await adapter.query_papers(
+            [p.path for p in papers], _question(gap_query), task_id=task_id, papers=papers
+        )
+    except Exception as exc:  # noqa: BLE001 - deep read never fails the scout round
+        logger.warning("deep read failed: %s", type(exc).__name__)
+        return DeepReadResult(status="failed", reason="论文精读失败", papers=urls)
+
+    meta = {}
+    for paper in papers:
+        card, pick = next(
+            ((c, p) for c, p in chosen if _same_paper(c.url, paper.source_url)), chosen[0]
+        )
+        meta[paper.source_url] = (card, pick)
+    existing = {
+        (item.source_uri, item.locator, (item.quote_or_summary or "").split("\n> ")[-1][:120])
+        for item in evidence_service.list_by_task(task_id)
+    }
+    seen_chunks: set[str] = set()
+    out = DeepReadResult(status="ok", papers=urls, answer=getattr(answer, "answer", "") or "")
+    if getattr(answer, "cannot_answer", False):
+        out.warnings.append("论文摘录不足以回答这个问题")
+    if getattr(answer, "unsupported_numbers", None):
+        out.warnings.append("答案里有数字未在摘录中找到：" + "、".join(answer.unsupported_numbers[:5]))
+    for c in getattr(answer, "contexts", []) or []:
+        key = f"{c.source_name}#{c.chunk_name or c.locator}"
+        if key in seen_chunks:
+            continue
+        seen_chunks.add(key)
+        card, pick = meta.get(c.source_name, chosen[0])
+        quote = (c.quote or "").strip()
+        summary = (c.summary or "").strip()
+        text = f"{summary}\n> {quote}"[:2000] if summary and quote else (summary or quote or c.text)[:2000]
+        if (card.url, c.locator, quote[:120]) in existing:
+            continue
+        role = getattr(pick, "role", "related")
+        own = role == "original"
+        m = c.measurement or {}
+        item = EvidenceItem(
+            id=uuid.uuid4().hex,
+            task_id=task_id,
+            source_type=SourceType.PAPER,
+            source_uri=card.url,
+            locator=c.locator,
+            quote_or_summary=text,
+            strength=(
+                EvidenceStrength.MEDIUM if quote and not c.mixed_row_claims else EvidenceStrength.WEAK
+            ),
+            material_type=MaterialType.OFFICIAL_REPO_PAPER if own else MaterialType.BACKGROUND_REFERENCE,
+            created_at=datetime.now(timezone.utc),
+            paper_scoped=True,
+            paper_title=card.title,
+            paper_role=role,
+            repo_url=getattr(pick, "repo_url", None) if own else None,
+            model=m.get("model"),
+            dataset=m.get("dataset"),
+            metric=m.get("metric"),
+            setting=m.get("setting"),
+        )
+        out.evidence_ids.append(evidence_service.add(item))
+    return out
+
+
+def _same_paper(a: str, b: str) -> bool:
+    from mo_api.services.papers.materialize import parse_paper_url
+
+    pa, pb = parse_paper_url(a), parse_paper_url(b)
+    key_a = getattr(pa, "arxiv_id", None) or a
+    key_b = getattr(pb, "arxiv_id", None) or b
+    return key_a == key_b
