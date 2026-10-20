@@ -7,6 +7,7 @@ import inspect
 import json
 import re
 import logging
+import os
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -3871,6 +3872,15 @@ class ReaderReadyReportPipeline:
                 for link in apply_stance_judgments(links, pairs, response, judge=judge)
                 if link.judge == judge
             }
+            if os.environ.get("MO_DEBUG_STANCE"):
+                labels = {j.pair_index: j.label for j in getattr(response, "judgments", [])}
+                for pair in pairs:
+                    if labels.get(pair["pair_index"]) != "supports":
+                        logger.warning(
+                            "STANCE_NOT_SUPPORTED task=%s label=%s claim=%s || evidence=%s",
+                            self.context.task.task_id, labels.get(pair["pair_index"]),
+                            str(pair.get("claim"))[:160], str(pair.get("evidence"))[:400].replace("\n", " / "),
+                        )
         except Exception:  # noqa: BLE001 - unjudged model sentences fall back to templates
             logger.warning("SLOT_STANCE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
 
