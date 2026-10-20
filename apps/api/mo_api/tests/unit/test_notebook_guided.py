@@ -89,13 +89,15 @@ def test_guided_route_hint_ladder_remediation_and_summary(engine) -> None:
             service.request(nb, "next")
 
         tutor.verdicts = [
-            {"intent": "answer", "verdict": "incorrect", "score": 0.1, "feedback": "没说到层级", "misconception": "以为是随机的"},
+            {"intent": "answer", "verdict": "incorrect", "score": 0.1, "feedback": "没说到层级", "missing": ["层级=3"], "misconception": "以为是随机的"},
             {"intent": "question", "reply": "`search` 用堆 [S1.1]"},
             {"intent": "answer", "verdict": "partial", "score": 0.4, "feedback": "接近了"},
             {"intent": "answer", "verdict": "incorrect", "score": 0.0, "feedback": "还是不对"},
         ]
         state = _run(service, nb, tutor, "answer", "因为随便")
         assert state["attempts"] == 1 and state["hint_level"] == 1 and state["hints"][-1]["level"] == 1
+        assert state["feedback"][-1]["missing"] == []  # "missing" can leak the answer before the reveal
+        assert state["feedback"][-1]["t"] < state["hints"][-1]["t"]
         state = _run(service, nb, tutor, "answer", "search 怎么实现的？")
         assert state["asides"][-1]["question"] == "search 怎么实现的？" and state["attempts"] == 1
         state = _run(service, nb, tutor, "hint")
@@ -105,6 +107,7 @@ def test_guided_route_hint_ladder_remediation_and_summary(engine) -> None:
         state = _run(service, nb, tutor, "answer", "不知道")
         assert state["phase"] == "revealed" and "SECRET-ANSWER" in state["remediation"]["answer"]
         assert state["check"]["reference_answer"].startswith("SECRET-ANSWER")
+        assert state["feedback"][0]["missing"] == ["层级=3"]
         weak = MasteryService(session).by_key(nb)["index.add"]
         assert weak.status == "review" and weak.misconceptions
 
@@ -120,6 +123,7 @@ def test_guided_route_hint_ladder_remediation_and_summary(engine) -> None:
         state = _run(service, nb, tutor, "next")
         state = _run(service, nb, tutor, "answer", "直接告诉我吧")
         assert state["phase"] == "revealed" and state["remediation"]["reason"] == "direct"
+        assert state["remediation"]["fix"] == "" and not MasteryService(session).by_key(nb)["index.search"].misconceptions
         state = _run(service, nb, tutor, "next")
         assert state["phase"] == "done" and state["status"] == "completed"
         summary = state["summary"]
@@ -147,3 +151,20 @@ def test_guided_skip_and_uncited_lesson_fails_honestly(engine) -> None:
         assert MasteryService(session).by_key(nb) == {}
         restarted, _job = service.request(nb, "restart")
         assert restarted.status == "abandoned" and service.view(nb)["session"] is None
+
+
+def test_guided_helpers_number_code_and_link_glossary_cards(engine, monkeypatch) -> None:
+    from mo_api.services.notebook_guided import _identifiers, _numbered
+
+    chunk = "hnswalg.h · L10-12\n```cpp\nint a;\nint level = getRandomLevel(mult_);\n```"
+    assert "11| int level = getRandomLevel(mult_);" in _numbered(chunk, 10)
+    assert _identifiers("`getRandomLevel` / `element_levels_`")[:2] == ["getRandomLevel", "element_levels_"]
+
+    with Session(engine) as session:
+        nb = AgentRepository(session).create_conversation(title=None).id
+        service = GuidedService(session)
+        monkeypatch.setattr(service, "_glossary_terms", lambda _nb: ["`getRandomLevel`", "`element_levels_`", "`searchBaseLayer`", "`M_` / `maxM0_`"])
+        service._record_concept(nb, "`getRandomLevel` / `element_levels_`", "review", score=0.2, misconception="以为层号固定")
+        rows = MasteryService(session).by_key(nb)
+        assert {"getrandomlevel / element_levels_", "getrandomlevel", "element_levels_"} <= set(rows)
+        assert "searchbaselayer" not in rows and rows["getrandomlevel"].misconceptions == ["以为层号固定"]

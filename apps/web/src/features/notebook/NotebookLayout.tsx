@@ -26,6 +26,7 @@ import type { AgentToolChoice, Conversation, ConversationMessage } from '@/types
 import type { NotebookSource } from '@/types/notebook'
 
 import { AddSourceDialog } from './AddSourceDialog'
+import { glossaryReviewRequest } from './glossary'
 import { GuidedLearningView } from './GuidedLearningView'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
 import { NotebookMarkdown } from './NotebookMarkdown'
@@ -246,7 +247,10 @@ export function NotebookLayout({
             onReviewCards={() => {
               const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
               setRightOpen(true)
-              if (glossary) setOpenNoteId(glossary.id)
+              if (glossary) {
+                glossaryReviewRequest.noteId = glossary.id
+                setOpenNoteId(glossary.id)
+              }
               else startStudio.mutate({ notebookId: conversationId, kind: 'glossary' }, { onSuccess: (note) => setOpenNoteId(note.id) })
             }}
             onWeakQuiz={() => {

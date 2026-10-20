@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { useConceptMastery, useRecordMastery, useResetMastery } from '@/api/notebooks'
 import type { GlossaryItem, NotebookNote } from '@/types/notebook'
 
-import { conceptKey, glossaryOf, locationRef, shuffled, type Mastery } from './glossary'
+import { conceptKey, glossaryOf, glossaryReviewRequest, locationRef, shuffled, type Mastery } from './glossary'
 import { InlineCode } from './InlineCode'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { chunkLocation, type ChunkIndex } from './useChunkIndex'
@@ -22,6 +22,10 @@ type Mode = 'cards' | 'list'
 export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryViewProps) {
   const glossary = useMemo(() => glossaryOf(note.content, note.meta?.glossary), [note.content, note.meta?.glossary])
   const [mode, setMode] = useState<Mode>('cards')
+  const [autoReview] = useState(() => glossaryReviewRequest.noteId === note.id)
+  useEffect(() => {
+    if (autoReview) glossaryReviewRequest.noteId = null
+  }, [autoReview])
   // Mastery lives per notebook + normalized concept on the server (shared with quiz / guided
   // learning); local marks show immediately while the write is in flight.
   const server = useConceptMastery(note.notebook_id)
@@ -68,7 +72,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
         </p>
       </div>
       {mode === 'cards' ? (
-        <FlashDeck items={glossary.items} mastery={mastery} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
+        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
       ) : (
         <GlossaryList items={glossary.items} mastery={mastery} chunks={chunks} onOpenRef={onOpenRef} />
       )}
@@ -93,7 +97,9 @@ function FlashDeck({
   onReset,
   chunks,
   onOpenRef,
+  autoReviewOnce = false,
 }: {
+  autoReviewOnce?: boolean
   items: GlossaryItem[]
   mastery: Record<string, Mastery>
   onMark: (item: GlossaryItem, value: Mastery) => void
@@ -109,6 +115,7 @@ function FlashDeck({
   const [flipped, setFlipped] = useState(false)
   const [direction, setDirection] = useState<'next' | 'prev'>('next')
   const deckRef = useRef<HTMLDivElement>(null)
+  const autoReview = useRef(autoReviewOnce)
   const byId = useMemo(() => Object.fromEntries(items.map((item) => [item.id, item])), [items])
   const deck = (review ?? order).map((id) => byId[id]).filter(Boolean)
   const unmastered = items.filter((item) => mastery[item.id] !== 'known')
@@ -119,6 +126,13 @@ function FlashDeck({
   useEffect(() => {
     deckRef.current?.focus({ preventScroll: true })
   }, [])
+  // Arriving from the guided-learning summary: start on the 再看看 cards once mastery has loaded.
+  const againIds = again.map((item) => item.id).join(',')
+  useEffect(() => {
+    if (!autoReview.current || !againIds) return
+    autoReview.current = false
+    setReview(againIds.split(','))
+  }, [againIds])
 
   const go = (next: number) => {
     // Keep keys (Space / ← →) on the deck after clicking a button, so Space never re-presses 记住了.

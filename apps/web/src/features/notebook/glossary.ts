@@ -161,3 +161,6 @@ export function conceptKey(term: string): string {
     .toLowerCase()
     .slice(0, 200)
 }
+
+/** One-shot request (e.g. from the guided-learning summary) to open a glossary deck straight in 只看再看看 mode. */
+export const glossaryReviewRequest: { noteId: string | null } = { noteId: null }

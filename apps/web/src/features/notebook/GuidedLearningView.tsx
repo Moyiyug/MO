@@ -53,6 +53,8 @@ const BUSY_LABEL: Record<string, string> = {
 
 const HINT_LABEL = ['', '点拨', '看代码', '答案']
 
+const stripRefs = (text: string) => text.replace(/\s*\[S\d+(?:\.\d+)?\]/g, '').trim()
+
 /** 引导学习: a dedicated tutoring view (route rail + lesson + check card), driven by the server phase machine. */
 export function GuidedLearningView(props: GuidedLearningViewProps) {
   const { notebookId } = props
@@ -177,7 +179,7 @@ function RoutePreview({ session, onBegin, pending }: { session: GuidedSession; o
             <div>
               <b>{step.title}</b>
               <code>{step.concept.replaceAll('`', '')}</code>
-              <small>{step.objective}</small>
+              <small><InlineCode text={step.objective} /></small>
             </div>
           </li>
         ))}
@@ -333,11 +335,11 @@ function CheckCard({
       t: item.t ?? index * 3,
       node: (
         <div className={`mo-guided-feedback is-${item.verdict}`}>
-          <p className="mo-guided-you"><span>你的回答</span>{item.answer}</p>
+          <p className="mo-guided-you"><span>你的回答</span><InlineCode text={stripRefs(item.answer)} /></p>
           <p className="mo-guided-verdict">
             {item.verdict === 'correct' ? <Check className="size-3.5" aria-hidden="true" /> : <X className="size-3.5" aria-hidden="true" />}
             <b>{item.verdict === 'correct' ? '答对了' : item.verdict === 'partial' ? '部分正确' : '还不对'}</b>
-            <span>{item.text.replace(/\[S[\d.]+\]/g, '')}</span>
+            <span><InlineCode text={stripRefs(item.text)} /></span>
           </p>
           {item.missing.length && item.verdict !== 'correct' ? <p className="mo-guided-missing">还差：{item.missing.join('；')}</p> : null}
         </div>
@@ -382,9 +384,14 @@ function CheckCard({
           <p className="mo-guided-hint-head"><Lightbulb className="size-3.5" aria-hidden="true" />{session.remediation.reason === 'direct' ? '直接看答案' : session.remediation.reason === 'hint' ? '提示 3/3 · 答案' : '三次没答上，来看答案'}</p>
           <p className="mo-guided-answer"><span>参考答案</span></p>
           {md(session.remediation.answer)}
-          {session.remediation.explanation ? md(session.remediation.explanation) : null}
-          {session.remediation.fix ? <p className="mo-guided-fix">{session.remediation.fix}</p> : null}
-          {session.remediation.takeaway ? <p className="mo-guided-takeaway"><b>记住：</b><InlineCode text={session.remediation.takeaway} /></p> : null}
+          {session.remediation.takeaway ? <p className="mo-guided-takeaway"><b>记住：</b><InlineCode text={stripRefs(session.remediation.takeaway)} /></p> : null}
+          {session.remediation.fix ? <p className="mo-guided-fix"><b>纠正：</b><InlineCode text={stripRefs(session.remediation.fix)} /></p> : null}
+          {session.remediation.explanation ? (
+            <details className="mo-guided-details">
+              <summary>为什么是这样</summary>
+              {md(session.remediation.explanation)}
+            </details>
+          ) : null}
           <p className="mo-nb-muted text-xs">这个概念已加入记忆卡片「再看看」。</p>
         </div>
       ) : null}
@@ -451,7 +458,7 @@ function Completion({ session, onOpenRef, onReviewCards, onWeakQuiz, onRestart }
             {summary.weak.map((item) => (
               <li key={item.concept}>
                 <p><code>{item.concept.replaceAll('`', '')}</code><span>{item.title}</span>{item.anchors[0] ? <button type="button" className="mo-callgraph-ref" onClick={() => onOpenRef(item.anchors[0])}>{item.anchors[0]}</button> : null}</p>
-                {item.misconceptions.length ? <small>易错：{item.misconceptions[item.misconceptions.length - 1]}</small> : item.takeaway ? <small>{item.takeaway.replace(/\[S[\d.]+\]/g, '')}</small> : null}
+                {item.misconceptions.length ? <small>易错：<InlineCode text={stripRefs(item.misconceptions[item.misconceptions.length - 1])} /></small> : item.takeaway ? <small><InlineCode text={stripRefs(item.takeaway)} /></small> : null}
               </li>
             ))}
           </ul>

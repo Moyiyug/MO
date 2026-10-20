@@ -91,6 +91,35 @@ def _clean_refs(text: str, valid: set[str]) -> tuple[str, list[str]]:
     return _REF.sub(keep, body).strip(), list(dict.fromkeys(kept))
 
 
+SNIPPET_LINES = 14
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+_STOP = {"the", "and", "for", "with", "this", "that", "from", "into", "int", "void", "const", "return", "auto", "size_t", "std"}
+
+
+def _identifiers(text: str) -> list[str]:
+    """Code-ish identifiers mentioned in a concept or note (backticked first)."""
+    ticked = re.findall(r"`([^`]+)`", text or "")
+    words: list[str] = []
+    for part in [*ticked, text or ""]:
+        for word in _IDENT.findall(part):
+            if word.lower() not in _STOP and word not in words:
+                words.append(word)
+    return words[:12]
+
+
+def _numbered(text: str, start: Any) -> str:
+    """Prefix code lines inside the fence with their file line numbers so the model can point at lines."""
+    if not isinstance(start, int) or start < 1:
+        return text
+    lines = text.split("\n")
+    fences = [i for i, line in enumerate(lines) if line.strip().startswith("```")]
+    if len(fences) < 2:
+        return text
+    a, b = fences[0], fences[1]
+    body = [f"{start + i}| {line}" for i, line in enumerate(lines[a + 1: b])]
+    return "\n".join([*lines[: a + 1], *body, *lines[b:]])
+
+
 def _tick(state: dict[str, Any]) -> int:
     """Order stamp shared by feedback, hints and asides so the UI can replay them in sequence."""
     state["seq"] = int(state.get("seq", 0)) + 1
@@ -183,10 +212,11 @@ class GuidedService:
                 "steps": steps,
                 "lesson": state.get("lesson"),
                 "check": public_check,
+                # "missing" points can spell out the answer, so they wait for the reveal as well.
+                "feedback": [item if revealed else {**item, "missing": []} for item in state.get("feedback") or []],
                 "attempts": state.get("attempts", 0),
                 "hint_level": state.get("hint_level", 0),
                 "hints": state.get("hints", []),
-                "feedback": state.get("feedback", []),
                 "asides": state.get("asides", []),
                 "remediation": state.get("remediation"),
                 "summary": row.summary or None,
@@ -402,7 +432,8 @@ class GuidedService:
                 skipped.append(item)
             else:
                 weak.append(item)
-        review_cards = sum(1 for m in mastery.values() if m.status == "review")
+        cards = {concept_key(term) for term in self._glossary_terms(row.conversation_id)}
+        review_cards = sum(1 for key, m in mastery.items() if m.status == "review" and (not cards or key in cards))
         return {"mastered": mastered, "weak": weak, "skipped": skipped, "review_cards": review_cards, "total": len(row.steps or [])}
 
     # ---------- context ----------
@@ -423,7 +454,7 @@ class GuidedService:
         blocks, used, valid = [], 0, set()
         for ref in chosen:
             chunk, source = by_ref[ref]
-            text = chunk.text[:4000]
+            text = _numbered(chunk.text, (chunk.meta or {}).get("start_line"))[:4500]
             if used + len(text) > budget and blocks:
                 continue
             meta = chunk.meta or {}
@@ -435,8 +466,12 @@ class GuidedService:
             valid.add(f"S{source.ordinal}")
         return "\n\n".join(blocks), valid
 
-    def _code_snippet(self, notebook_id: str, ref: str | None, lines: Any) -> dict[str, Any] | None:
-        """Real code from the cited chunk (sliced by code, never written by the model)."""
+    def _code_snippet(self, notebook_id: str, ref: str | None, lines: Any, focus: str = "") -> dict[str, Any] | None:
+        """Real code from the cited chunk (sliced by code, never written by the model).
+
+        The model proposes ``focus_lines``; they are kept only when the window mentions the
+        concept's identifiers, otherwise the densest identifier window is used instead.
+        """
         if not ref:
             return None
         pair = self._chunks_by_ref(notebook_id).get(ref)
@@ -451,17 +486,56 @@ class GuidedService:
         fences = [i for i, line in enumerate(lines_all) if line.strip().startswith("```")]
         body = lines_all[fences[0] + 1: fences[1]] if len(fences) >= 2 else lines_all
         end = meta.get("end_line") or (start + len(body) - 1)
-        offset = 0
-        lo, hi = start, min(end, start + 13)
+        end = min(end, start + len(body) - 1)
+        idents = _identifiers(focus)
+        hits = [sum(1 for word in idents if word in line) for line in body]
+
+        def window_score(lo: int, hi: int) -> int:
+            return sum(hits[lo - start: hi - start + 1])
+
+        lo, hi = start, min(end, start + SNIPPET_LINES - 1)
+        proposed = None
         if isinstance(lines, list) and len(lines) == 2 and all(isinstance(x, int) for x in lines):
             a, b = sorted(lines)
             if start <= a <= end:
-                lo, hi = a, min(max(a, b), end, a + 13)
-        sliced = body[offset + (lo - start): offset + (hi - start) + 1]
+                proposed = (a, min(max(a, b), end, a + SNIPPET_LINES - 1))
+        if proposed and (not idents or window_score(*proposed) > 0):
+            lo, hi = proposed
+        elif idents and any(hits):
+            best = max(range(len(body)), key=lambda i: (sum(hits[i: i + SNIPPET_LINES]), -i))
+            # Start a line or two before the densest window so the signature/context shows.
+            first = next(i for i in range(best, len(body)) if hits[i])
+            begin = max(0, min(best, first - 2))
+            lo, hi = start + begin, min(end, start + begin + SNIPPET_LINES - 1)
+        elif proposed:
+            lo, hi = proposed
+        sliced = body[lo - start: hi - start + 1]
+        while sliced and not sliced[-1].strip():
+            sliced.pop()
         text = textwrap.dedent("\n".join(sliced)).rstrip()
         if not text.strip():
             return None
         return {"ref": ref, "path": meta["path"], "start_line": lo, "end_line": lo + len(sliced) - 1, "text": text}
+
+    def _record_concept(self, notebook_id: str, concept: str, status: str, *, score: float, misconception: str | None = None) -> None:
+        """Record mastery for the step concept and for the glossary cards it covers.
+
+        A route step such as "`getRandomLevel` / `element_levels_`" also updates the flashcard
+        "`getRandomLevel`", so 再看看 in the glossary deck reflects guided results.
+        """
+        self.mastery.record(notebook_id, term=concept, status=status, source="guided", score=score, misconception=misconception)
+        mine = set(_identifiers(concept))
+        if not mine:
+            return
+        done = {concept_key(concept)}
+        for term in self._glossary_terms(notebook_id):
+            key = concept_key(term)
+            theirs = set(_identifiers(term))
+            if key in done or not theirs:
+                continue
+            if theirs <= mine or (len(mine) == 1 and mine <= theirs):
+                self.mastery.record(notebook_id, term=term, status=status, source="guided", score=score, misconception=misconception)
+                done.add(key)
 
     def _glossary_terms(self, notebook_id: str) -> list[str]:
         rows = self.session.exec(
@@ -593,7 +667,7 @@ anchors 给 1-2 个最能讲清这个概念的片段标签，必须来自下面�
 {('已经讲过：' + '、'.join(prior)) if prior else '这是第一步。'}
 {seen}
 输出 JSON：{{"conclusion":"一句话结论，带引用","points":["最多 3 条要点，每条 1-2 句，每条带引用"],"code_ref":"最能说明的代码片段标签","focus_lines":[起始行号, 结束行号],"code_note":"这几行在做什么（一句话）","details":"可选：展开的补充说明（Markdown，3-6 句，带引用），没有就给空字符串"}}
-focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。不要出题。"""
+focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不超过 14 行，选最能体现这个概念的几行（不要选 #include 之类的文件开头）。不要出题。"""
         lesson = None
         for attempt in range(2):
             data = await self._ask(complete, "notebook.tutor", task if attempt == 0 else task + "\n上一版缺少有效引用：每条结论和要点都必须带上面出现过的 [S#.#] 标签。", context)
@@ -612,7 +686,7 @@ focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。�
                     "concept": concept,
                     "conclusion": conclusion[:300],
                     "points": points,
-                    "code": self._code_snippet(nb, code_ref, data.get("focus_lines")),
+                    "code": self._code_snippet(nb, code_ref, data.get("focus_lines"), f"{concept} {data.get('code_note') or ''}"),
                     "code_note": _clean_refs(data.get("code_note"), valid)[0][:200],
                     "details": details[:1500] if d_refs or not details else details[:1500],
                     "refs": list(dict.fromkeys(refs + d_refs)),
@@ -667,7 +741,7 @@ focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。�
 常见误解：{check.get('misconception')}
 学习者这次的输入：「{text}」
 先判断 intent：answer（在作答，哪怕很短或答错）/ question（在问别的问题、题外话、或要求解释某个概念）。
-输出 JSON：{{"intent":"answer|question","verdict":"correct|partial|incorrect","score":0到1之间的小数,"feedback":"1-2 句：先说对/错在哪，不要直接给出参考答案","missing":["没答到的要点"],"misconception":"学习者表现出的误解（一句话），没有就给空字符串","reply":"intent=question 时：用 1-3 句简短回答并带引用，最后不要再提问；否则空字符串"}}"""
+输出 JSON：{{"intent":"answer|question","verdict":"correct|partial|incorrect","score":0到1之间的小数,"feedback":"1-2 句：先说对/错在哪，不要直接给出参考答案","missing":["没答到的方面（只说缺哪方面，如「没说截断条件」，不要写出数值或答案）"],"misconception":"学习者表现出的误解（一句话），没有就给空字符串","reply":"intent=question 时：用 1-3 句简短回答并带引用，最后不要再提问；否则空字符串"}}"""
         data = await self._ask(complete, "notebook.tutor", task, context)
         if data.get("intent") == "question":
             reply, refs = _clean_refs(data.get("reply"), valid)
@@ -689,7 +763,7 @@ focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。�
         concept = step["concept"]
         if correct:
             final = max(0.3, min(1.0, score) - 0.15 * state.get("hint_level", 0))
-            self.mastery.record(nb, term=concept, status="mastered" if final >= 0.6 else "review", source="guided", score=final)
+            self._record_concept(nb, concept, "mastered" if final >= 0.6 else "review", score=final)
             row.state = state
             row.phase = "answered"
             self._finish_step(row, "mastered" if final >= 0.6 else "weak")
@@ -733,7 +807,7 @@ focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。�
         hint: dict[str, Any] = {"t": _tick(state), "level": level, "text": text[:400], "refs": refs}
         if level == 2:
             code_ref = data.get("code_ref") if data.get("code_ref") in valid else ((lesson.get("code") or {}).get("ref") or (refs[:1] or [None])[0])
-            hint["code"] = self._code_snippet(row.conversation_id, code_ref, data.get("focus_lines"))
+            hint["code"] = self._code_snippet(row.conversation_id, code_ref, data.get("focus_lines"), f"{lesson.get('concept', '')} {text}")
         state["hint_level"] = level
         state.setdefault("hints", []).append(hint)
         row.state = state
@@ -759,6 +833,8 @@ focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。�
         data = await self._ask(complete, "notebook.tutor", task, context)
         explanation, _r1 = _clean_refs(data.get("explanation"), valid)
         fix, _r2 = _clean_refs(data.get("fix"), valid)
+        if not state.get("attempts"):
+            fix = ""  # nothing to correct when the learner asked for the answer before trying
         state["hint_level"] = MAX_HINT
         state["remediation"] = {
             "reason": reason,
@@ -771,13 +847,12 @@ focus_lines 用片段里标注的真实文件行号，跨度不超过 14 行。�
         row.state = state
         row.phase = "revealed"
         step = (row.steps or [])[row.current_step]
-        self.mastery.record(
+        self._record_concept(
             row.conversation_id,
-            term=step["concept"],
-            status="review",
-            source="guided",
+            step["concept"],
+            "review",
             score=0.2 if state.get("attempts") else 0.3,
-            misconception=misconception or (fix or None),
+            misconception=(misconception or fix or None) if state.get("attempts") else None,
         )
         self._finish_step(row, "weak")
         self._event(row, "reveal", {"reason": reason})
