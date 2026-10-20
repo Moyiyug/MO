@@ -233,7 +233,10 @@ def paper_number_gate(
         meta = paper_meta[eid]
         own = bool(meta.get("repo_url")) and _norm_url(meta.get("repo_url")) == _norm_url(getattr(row, "repo_url", None))
         why = ""
-        model = (meta.get("model") or "").strip() or cond_model
+        # the fill names the model of THIS number; the row's measurement is one number of the chunk
+        model = cond_model if cond_model and model_matches(cond_model, aliases) else (
+            (meta.get("model") or "").strip() or cond_model
+        )
         dataset = (meta.get("dataset") or "").strip()
         metric = (meta.get("metric") or "").strip() or cond_metric
         if meta.get("paper_role") == "application":

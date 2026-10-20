@@ -221,16 +221,42 @@ class SectionEvidencePacketBuilder:
         }
         if not names:
             return
+        from .method_aliases import method_aliases, model_matches, repo_tail
+
+        aliases = {name: method_aliases(name) for name in names}
+
+        def paper_hit(item) -> str | None:
+            # a paper names the method, not the repo: the repo's own paper (repo_url) or a
+            # measured row whose model is one of the repo's methods (YOLO26x -> ultralytics)
+            if not getattr(item, "paper_scoped", False):
+                return None
+            own = repo_tail(getattr(item, "repo_url", None))
+            if own in names and getattr(item, "paper_role", None) != "application":
+                return own
+            model = getattr(item, "model", None)
+            if model and getattr(item, "paper_role", None) != "application":
+                return next((n for n in sorted(names) if model_matches(model, aliases[n])), None)
+            return None
+
+        def measured_first(item):
+            measured = bool(getattr(item, "model", None) and getattr(item, "dataset", None))
+            return (not measured, _evidence_sort_key(item))
+
         added = 0
         per_name: dict[str, int] = {}
-        for item in sorted(evidence_by_id.values(), key=_evidence_sort_key):
+        for item in sorted(evidence_by_id.values(), key=measured_first):
             if added >= limit:
                 break
             if item.id in selected_ids or item.source_type.value == "model_inference":
                 continue
             text = f"{item.quote_or_summary} {item.source_uri}".lower()
             hit = next((name for name in sorted(names) if name in text), None)
-            if hit is None or not iter_numeric_mentions(item.quote_or_summary):
+            numeric = bool(iter_numeric_mentions(item.quote_or_summary))
+            if hit is None:
+                hit = paper_hit(item)
+                # papers report "40.9 mAP" / "AP 47.0": unit-less results count here
+                numeric = numeric or bool(re.search(r"\d+\.\d+", item.quote_or_summary or ""))
+            if hit is None or not numeric:
                 continue
             if per_name.get(hit, 0) >= max(2, limit // max(len(names), 1)):
                 continue  # keep both methods represented

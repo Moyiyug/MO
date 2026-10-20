@@ -10,9 +10,11 @@ section locator), deduplicated against the ledger.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from mo_api.models.enums import EvidenceStrength, MaterialType, SourceType
 from mo_api.models.evidence import EvidenceItem
@@ -75,24 +77,60 @@ async def deep_read_gap(
     roles=_READ_ROLES,
     top_n: int | None = None,
     skip_urls=(),
+    task_paper_urls=(),
 ) -> DeepReadResult:
     from mo_api.services.papers.materialize import MaterializeFailure, materialize_papers
 
     if not (gap_query or "").strip():
         return DeepReadResult(status="skipped", reason="没有具体的补证据问题")
     n = top_n if top_n is not None else int(getattr(settings, "paperqa_gap_top_n", 2))
-    chosen = [
-        (card, pick) for card, pick in pick_fulltext_papers(cards, picks, n + len(skip_urls), roles)
-        if not any(_same_paper(card.url, url) for url in skip_urls)
-    ][:n]
+    materialize = materialize or materialize_papers
+    cache = str(settings.paper_index_dir)
+    chosen: list[tuple[object, object]] = []
+    papers: list = []
+    # 1) the papers the user attached to the task: always full text, and the most relevant
+    #    (the scout found HNSW's TPAMI version as abstract-only while the task had its arXiv PDF)
+    task_urls = [u for u in dict.fromkeys(task_paper_urls or ()) if u][:n]
+    if task_urls:
+        got, failures = await materialize(task_urls, cache_dir=cache)
+        for failure in failures or []:
+            if isinstance(failure, MaterializeFailure):
+                logger.info("deep read: %s %s", failure.code, failure.source_url)
+        by_title = {
+            _title_key(card.title): (card, pick)
+            for card, pick in pick_fulltext_papers(cards, picks, 50, _READ_ROLES + ("application",))
+        }
+        by_title.update({
+            _title_key(card.title): (card, next((p for p in picks or [] if p.paper_key == card.paper_key), None))
+            for card in cards or [] if _title_key(card.title) not in by_title
+        })
+        for paper in got:
+            match = by_title.get(_title_key(paper.title)) if paper.title else None
+            scout_pick = match[1] if match else None
+            pick = scout_pick if scout_pick is not None and getattr(scout_pick, "role", "") != "application" else SimpleNamespace(role="related", repo_url=None)
+            card = SimpleNamespace(
+                paper_key=f"task:{paper.source_url}", url=paper.source_url,
+                title=paper.title or (match[0].title if match else paper.citation), fulltext_kind="pdf",
+            )
+            chosen.append((card, pick))
+            papers.append(paper)
+    taken = {_title_key(c.title) for c, _p in chosen}
+    rest = n - len(chosen)
+    if rest > 0:
+        extra = [
+            (card, pick) for card, pick in pick_fulltext_papers(cards, picks, rest + len(skip_urls) + len(taken), roles)
+            if not any(_same_paper(card.url, url) for url in skip_urls) and _title_key(card.title) not in taken
+        ][:rest]
+        if extra:
+            got, failures = await materialize([card.url for card, _p in extra], cache_dir=cache)
+            for failure in failures or []:
+                if isinstance(failure, MaterializeFailure):
+                    logger.info("deep read: %s %s", failure.code, failure.source_url)
+            chosen.extend(extra)
+            papers.extend(got)
     if not chosen:
         return DeepReadResult(status="skipped", reason="没有可读全文的论文")
     urls = [card.url for card, _pick in chosen]
-    materialize = materialize or materialize_papers
-    papers, failures = await materialize(urls, cache_dir=str(settings.paper_index_dir))
-    for failure in failures or []:
-        if isinstance(failure, MaterializeFailure):
-            logger.info("deep read: %s %s", failure.code, failure.source_url)
     if not papers:
         return DeepReadResult(status="skipped", reason="论文全文下载失败", papers=urls)
     if adapter is None:
@@ -161,6 +199,10 @@ async def deep_read_gap(
         )
         out.evidence_ids.append(evidence_service.add(item))
     return out
+
+
+def _title_key(title: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (title or "").lower())[:60]
 
 
 def _same_paper(a: str, b: str) -> bool:

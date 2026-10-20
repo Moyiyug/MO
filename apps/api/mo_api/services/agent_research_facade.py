@@ -573,6 +573,7 @@ class AgentDomainServiceFacade:
                         picks=result.picks,
                         evidence_service=EvidenceService(self.session),
                         settings=base_settings,
+                        task_paper_urls=tuple(getattr(task, "paper_urls", None) or ()),
                     )
                 after_items = EvidenceRepository(self.session).list_by_task(task_id)
                 new_ids = [item.id for item in after_items if item.id not in before_ids]

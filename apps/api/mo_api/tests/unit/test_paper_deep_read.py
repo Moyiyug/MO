@@ -83,3 +83,35 @@ def test_arxiv_abstract_only_card_is_readable_and_role_filter_applies():
     got = pick_fulltext_papers(cards, picks, 3)
     assert [c.title for c, _ in got] == ["YOLO26", "survey"]
     assert [c.title for c, _ in pick_fulltext_papers(cards, picks, 3, ("original",))] == ["YOLO26"]
+
+
+def test_task_papers_are_read_first_and_inherit_the_scout_original_role():
+    title = "Efficient and robust approximate nearest neighbor search using HNSW graphs"
+    scout_original = _card("doi:10.1109/tpami.2018.2889473", "https://doi.org/10.1109/tpami.2018.2889473",
+                           kind="abstract_only", title=title)
+    rag = _card("arxiv:2402.19473", "https://arxiv.org/abs/2402.19473", title="RAG survey")
+    picks = [_pick(scout_original.paper_key, "original"), _pick(rag.paper_key, "survey", repo=None)]
+    user = "https://arxiv.org/abs/1603.09320"
+    mats = {user: SimpleNamespace(path="/tmp/h.pdf", source_url=user, title=title, citation="Malkov2016"),
+            rag.url: SimpleNamespace(path="/tmp/r.pdf", source_url=rag.url, title="RAG survey", citation="X")}
+    asked = []
+
+    async def _mat(urls, cache_dir):
+        asked.append(list(urls))
+        return [mats[u] for u in urls], []
+
+    ctx = PaperContext(text="c", source_name=user, locator="Malkov2016 · 第 8 页", summary="M 取 6–48。",
+                       quote="Typical close to optimal M are between 6 and 48", chunk_name="Malkov2016 pages 8-8")
+
+    class _Adapter:
+        async def query_papers(self, paths, question, *, task_id, papers=None):
+            assert paths[0] == "/tmp/h.pdf"
+            return PaperAnswer(answer="M 6–48", contexts=[ctx])
+
+    ledger = _Ledger()
+    out = asyncio.run(deep_read_gap(task_id="t", gap_query="M 怎么选", cards=[scout_original, rag], picks=picks,
+                                    evidence_service=ledger, settings=SimpleNamespace(paper_index_dir="/tmp", paperqa_gap_top_n=2),
+                                    adapter=_Adapter(), materialize=_mat, task_paper_urls=(user,)))
+    assert out.papers[0] == user and asked[0] == [user]
+    row = ledger.items[0]
+    assert row.source_uri == user and row.paper_role == "original" and row.paper_title == title
