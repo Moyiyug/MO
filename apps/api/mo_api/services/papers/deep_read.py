@@ -52,7 +52,7 @@ def pick_fulltext_papers(cards, picks, top_n: int = 2, roles=_READ_ROLES) -> lis
         role = getattr(pick, "role", "related")
         if not _readable(card) or role not in roles or not card.url:
             continue
-        ranked.append((_READ_ROLES.index(role), index, card, pick))
+        ranked.append((tuple(roles).index(role), index, card, pick))
     ranked.sort(key=lambda item: (item[0], item[1]))
     return [(card, pick) for _r, _i, card, pick in ranked[:top_n]]
 

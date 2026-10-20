@@ -115,3 +115,11 @@ def test_task_papers_are_read_first_and_inherit_the_scout_original_role():
     assert out.papers[0] == user and asked[0] == [user]
     row = ledger.items[0]
     assert row.source_uri == user and row.paper_role == "original" and row.paper_title == title
+
+
+def test_pick_accepts_extra_roles_like_application():
+    # the task-paper title lookup passes roles + ("application",); index into the passed roles
+    cards = [_card("a", "https://arxiv.org/abs/1"), _card("o", "https://arxiv.org/abs/2")]
+    picks = [_pick("a", "application"), _pick("o", "original")]
+    got = pick_fulltext_papers(cards, picks, 5, ("original", "survey", "benchmark", "related", "application"))
+    assert [c.paper_key for c, _p in got] == ["o", "a"]

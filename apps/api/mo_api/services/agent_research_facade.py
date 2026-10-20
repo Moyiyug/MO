@@ -28,6 +28,10 @@ from .report_service import ReportService
 from .report_v3_regeneration import ReportV3Error, ResearchReportRegenerationService
 from .task_service import TaskService
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
     "task_manage.create_task": (
@@ -551,29 +555,41 @@ class AgentDomainServiceFacade:
                 # Agent-approved scout always runs even if global PAPER_SCOUT is off.
                 base_settings = get_settings()
                 scout_settings = base_settings.model_copy(update={"paper_scout": True})
-                result = await run_paper_scout(
-                    task_id=task_id,
-                    plan_version=plan_version,
-                    repo_urls=list(task.repo_urls or []),
-                    goal=arguments.get("gap_query") or task.goal,
-                    gateway=get_model_gateway(),
-                    evidence_service=EvidenceService(self.session),
-                    settings=scout_settings,
-                )
-                deep = None
+                task_papers = tuple(getattr(task, "paper_urls", None) or ())
                 gap_query = (arguments.get("gap_query") or "").strip()
-                if gap_query and getattr(base_settings, "paperqa_gap_deep_read", True) and getattr(result, "cards", None):
+                try:
+                    result = await run_paper_scout(
+                        task_id=task_id,
+                        plan_version=plan_version,
+                        repo_urls=list(task.repo_urls or []),
+                        goal=arguments.get("gap_query") or task.goal,
+                        gateway=get_model_gateway(),
+                        evidence_service=EvidenceService(self.session),
+                        settings=scout_settings,
+                    )
+                except Exception as exc:
+                    # the task's own papers can still answer the gap question; a failed web
+                    # search (rate limit, locked DB) must not hide them
+                    if not (gap_query and task_papers):
+                        raise
+                    logger.warning("scout_papers: scout failed (%s); reading task papers only", exc, exc_info=True)
+                    self.session.rollback()
+                    result = None
+                deep = None
+                if gap_query and getattr(base_settings, "paperqa_gap_deep_read", True) and (
+                    getattr(result, "cards", None) or task_papers
+                ):
                     # 补论文证据: read the top full-text papers for THIS question with PaperQA
                     from ..services.papers.deep_read import deep_read_gap
 
                     deep = await deep_read_gap(
                         task_id=task_id,
                         gap_query=gap_query,
-                        cards=result.cards,
-                        picks=result.picks,
+                        cards=getattr(result, "cards", None) or [],
+                        picks=getattr(result, "picks", None) or [],
                         evidence_service=EvidenceService(self.session),
                         settings=base_settings,
-                        task_paper_urls=tuple(getattr(task, "paper_urls", None) or ()),
+                        task_paper_urls=task_papers,
                     )
                 after_items = EvidenceRepository(self.session).list_by_task(task_id)
                 new_ids = [item.id for item in after_items if item.id not in before_ids]
@@ -591,7 +607,9 @@ class AgentDomainServiceFacade:
                         "status": deep.status,
                         "reason": deep.reason,
                         "papers": deep.papers,
-                        "new_evidence_count": len(deep.evidence_ids),
+                        # deduped excerpts come back as their existing ids: count only new rows
+                        "new_evidence_count": len([i for i in dict.fromkeys(deep.evidence_ids) if i not in before_ids]),
+                        "cited_evidence_ids": list(dict.fromkeys(deep.evidence_ids))[:12],
                         "answer": deep.answer[:1500],
                         "warnings": deep.warnings,
                     }
@@ -603,7 +621,14 @@ class AgentDomainServiceFacade:
                     )
                 if hasattr(result, "model_dump"):
                     payload["result"] = result.model_dump(mode="json")
-                if getattr(result, "status", None) == "skipped":
+                if deep is not None and deep.evidence_ids and getattr(result, "status", None) in (None, "skipped"):
+                    payload["status"] = "task_papers_read"
+                    payload["note"] = (
+                        "The web paper search found nothing new, but the task's own papers were read "
+                        "for this question; deep_read lists what was added."
+                    )
+                deep_added = deep is not None and bool(getattr(deep, "evidence_ids", None))
+                if (result is None or getattr(result, "status", None) == "skipped") and not deep_added:
                     return _failure(
                         "PAPER_SCOUT_SKIPPED",
                         getattr(result, "skip_reason", None) or "Paper scout skipped",
@@ -763,6 +788,7 @@ class AgentDomainServiceFacade:
         except ReportV3Error as exc:
             return _failure(exc.code, exc.message, exc.next_action, task_id=task_id)
         except Exception as exc:
+            logger.warning("domain action %s failed: %s", action, exc, exc_info=True)
             message = str(exc).lower()
             code = "TASK_STATE_CONFLICT" if "cannot" in message or "status" in message else "DOMAIN_ACTION_FAILED"
             return _failure(

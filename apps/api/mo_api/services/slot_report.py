@@ -335,7 +335,7 @@ def paper_citation(row, cell) -> str:
     # judge answer neutral because the excerpt never says "darknet"
     subject = cond.model.strip() if cond is not None and cond.model else row.name
     metric = (cond.metric or "").strip() if cond is not None else ""
-    of = f"的 {metric} " if metric else " "
+    of = f" 的 {metric} " if metric else " "
     return f"论文《{title}》{dataset}报告 {subject}{of}为 {cell.value}"
 
 
