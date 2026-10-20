@@ -124,6 +124,72 @@ class ConversationEventTable(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow, index=True)
 
 
+class NotebookSourceTable(SQLModel, table=True):
+    """A notebook (conversation) source: task, web page, pasted text, or file."""
+
+    __tablename__ = "notebook_sources"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "ordinal", name="uq_notebook_sources_ordinal"),
+    )
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    ordinal: int = Field(index=True)
+    kind: str = Field(index=True)
+    title: str
+    status: str = Field(default="ready", index=True)
+    enabled: bool = True
+    task_id: str | None = Field(default=None, index=True)
+    url: str | None = None
+    mime_type: str | None = None
+    char_count: int = 0
+    error_message: str | None = None
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookSourceChunkTable(SQLModel, table=True):
+    __tablename__ = "notebook_source_chunks"
+    __table_args__ = (
+        UniqueConstraint("source_id", "chunk_index", name="uq_notebook_source_chunks_index"),
+    )
+    id: str = Field(primary_key=True)
+    source_id: str = Field(index=True)
+    conversation_id: str = Field(index=True)
+    chunk_index: int
+    text: str
+    # Optional code location / section label: {"path","start_line","end_line","symbol","section","language"}
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookNoteTable(SQLModel, table=True):
+    __tablename__ = "notebook_notes"
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    title: str
+    content: str
+    origin: str = Field(default="manual")
+    # Studio output kind (study_guide, principles, call_paths, glossary, faq, quiz) or None.
+    kind: str | None = Field(default=None, index=True)
+    status: str = Field(default="ready", index=True)
+    # Studio structure (call-path graph, quiz items, stage, warnings, generation settings).
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    source_message_id: str | None = Field(default=None, index=True)
+    evidence_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class NotebookSettingsTable(SQLModel, table=True):
+    """Per-notebook learning goal and chat configuration (travels with the notebook)."""
+
+    __tablename__ = "notebook_settings"
+    conversation_id: str = Field(primary_key=True)
+    settings: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
 
 _apply_utc_datetime(SQLModel.metadata)

@@ -1,0 +1,200 @@
+"""Notebook (= Agent conversation) sources and notes schemas."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, StringConstraints
+
+SourceKind = Literal["task", "repo", "url", "text", "file", "note"]
+StudioKind = Literal["study_guide", "principles", "call_paths", "glossary", "faq", "quiz"]
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class NotebookSource(BaseModel):
+    id: str
+    notebook_id: str
+    ref: str  # "S1"
+    ordinal: int
+    kind: SourceKind
+    title: str
+    status: Literal["ready", "failed"]
+    enabled: bool
+    task_id: str | None = None
+    task_status: str | None = None
+    url: str | None = None
+    mime_type: str | None = None
+    char_count: int = 0
+    chunk_count: int = 0
+    error_message: str | None = None
+    # Repo sources: "task_analysis" (reused MO analysis) or "github" (live fetch).
+    origin: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class NotebookSourceChunk(BaseModel):
+    id: str
+    ref: str  # "S1.3"
+    chunk_index: int
+    text: str
+    # Code location / section: path, start_line, end_line, symbol, language, section
+    meta: dict = Field(default_factory=dict)
+
+
+class NotebookSourceFile(BaseModel):
+    path: str
+    language: str
+    text: str
+    start_line: int = 1
+    truncated: bool = False
+    complete: bool = True
+
+
+class NotebookSourceDetail(NotebookSource):
+    chunks: list[NotebookSourceChunk] = Field(default_factory=list)
+    summary: str | None = None
+
+
+class NotebookSourceCreate(BaseModel):
+    kind: Literal["task", "repo", "url", "text"]
+    task_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = None
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)] | None = None
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400_000)] | None = None
+
+
+class NotebookSourceUpdate(BaseModel):
+    enabled: bool | None = None
+    title: Title | None = None
+
+
+class NotebookNote(BaseModel):
+    id: str
+    notebook_id: str
+    title: str
+    content: str
+    origin: Literal["manual", "message", "studio"]
+    kind: StudioKind | None = None
+    status: Literal["ready", "generating", "failed"] = "ready"
+    source_message_id: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    meta: dict = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class NotebookNoteCreate(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100_000)] | None = None
+    source_message_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
+    origin: Literal["manual", "message", "studio"] = "manual"
+
+
+class NotebookNoteUpdate(BaseModel):
+    title: Title | None = None
+    # Only client-owned progress keys are accepted (quiz answers); see NotebookService.update_note.
+    progress: dict | None = None
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100_000)] | None = None
+
+
+class NotebookSummary(BaseModel):
+    id: str
+    title: str
+    status: str
+    source_count: int
+    note_count: int
+    message_count: int
+    task_titles: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class NotebookPage(BaseModel):
+    items: list[NotebookSummary]
+    total: int
+
+
+class NotebookRename(BaseModel):
+    title: Title
+
+
+class TaskOption(BaseModel):
+    """A task as users see it: by name/topic, status and time — never asked to type its id."""
+
+    task_id: str
+    title: str
+    goal: str
+    status: str
+    updated_at: datetime | None = None
+    has_report: bool = False
+
+
+class RepoOption(BaseModel):
+    """An already-analyzed repository the user can add without network access."""
+
+    repo_url: str
+    repo_name: str
+    task_id: str
+    task_title: str
+    analyzed_at: datetime | None = None
+    has_call_paths: bool = False
+
+
+class StudioRequest(BaseModel):
+    kind: StudioKind
+    focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] | None = None
+
+
+class NotebookSettings(BaseModel):
+    """Learning goal + chat configuration; applies to everything in this notebook."""
+
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+    level: Literal["beginner", "intermediate", "expert"] = "intermediate"
+    focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
+    chat_mode: Literal["default", "tutor"] = "default"
+    response_length: Literal["shorter", "default", "longer"] = "default"
+
+
+class RepoTreeNode(BaseModel):
+    key: str
+    kind: Literal["overview", "call_path", "file", "readme", "design", "params", "modules", "paper", "other"]
+    label: str
+    group: str
+    enabled: bool
+    refs: list[str] = Field(default_factory=list)
+    path: str | None = None
+    role: str | None = None
+    is_entry: bool = False
+    symbols: list[str] = Field(default_factory=list)
+    callers: list[str] = Field(default_factory=list)
+    callees: list[str] = Field(default_factory=list)
+
+
+class RepoTree(BaseModel):
+    source_id: str
+    ref: str
+    title: str
+    origin: str | None = None
+    nodes: list[RepoTreeNode]
+
+
+class RepoTreeUpdate(BaseModel):
+    disabled_nodes: list[Annotated[str, StringConstraints(max_length=600)]] = Field(default_factory=list, max_length=500)
+
+
+class GuideFile(BaseModel):
+    path: str
+    reason: str
+    ref: str | None = None
+
+
+class NotebookGuide(BaseModel):
+    title: str
+    summary: str
+    source_count: int
+    enabled_count: int
+    read_first: list[GuideFile] = Field(default_factory=list)
+    questions: list[str] = Field(default_factory=list)
+    has_repo: bool = False

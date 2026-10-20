@@ -813,9 +813,10 @@ class ModelGateway:
             api_key=api_key,
             base_url=base_url,
             temperature=None,
-            tools=provider_tools,
+            tools=provider_tools or None,
         )
-        kwargs["tool_choice"] = "auto"
+        if provider_tools:
+            kwargs["tool_choice"] = "auto"
         response = await self._invoke_provider(
             profile,
             kwargs,

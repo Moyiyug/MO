@@ -31,9 +31,11 @@ export function NeartermScenarioBar({ draftKey }: NeartermScenarioBarProps) {
   const tasksQuery = useTasks()
   const tasks: TaskResponse[] = tasksQuery.data ?? []
 
+  const titleOf = (taskId: string | null) => tasks.find((task) => task.task_id === taskId)?.goal ?? null
+
   const applyScenario = (scenario: NeartermScenario) => {
     setSelectedSkillId(scenario.id)
-    setDraft(draftKey, promptForScenario(scenario, boundTaskId))
+    setDraft(draftKey, promptForScenario(scenario, boundTaskId, titleOf(boundTaskId)))
   }
 
   const onTaskChange = (taskId: string) => {
@@ -41,7 +43,7 @@ export function NeartermScenarioBar({ draftKey }: NeartermScenarioBarProps) {
     setBoundTaskId(next)
     const scenario = NEARTERMS_SCENARIOS.find((item) => item.id === selectedSkillId)
     if (scenario?.requiresTask) {
-      setDraft(draftKey, promptForScenario(scenario, next))
+      setDraft(draftKey, promptForScenario(scenario, next, titleOf(next)))
     }
   }
 

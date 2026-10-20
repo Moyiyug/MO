@@ -24,7 +24,7 @@ export const NEARTERMS_SCENARIOS: readonly NeartermScenario[] = [
     label: '报告问答',
     summary: '围绕报告提问，回答只引用证据账本；无证据标「推断」。',
     promptTemplate:
-      '请基于任务 {task} 的报告与证据账本回答：为什么报告会给出当前结论？请用 [E01] 形式引用证据；没有证据的部分请明确标成「推断」。',
+      '请基于任务{task}的报告与证据账本回答：为什么报告会给出当前结论？请用 [E01] 形式引用证据；没有证据的部分请明确标成「推断」。',
     requiresTask: true,
   },
   {
@@ -33,7 +33,7 @@ export const NEARTERMS_SCENARIOS: readonly NeartermScenario[] = [
     label: '报告审阅',
     summary: '挑证据不足、对比缺跑分、引用对不上的句子，并建议改写。',
     promptTemplate:
-      '请审阅任务 {task} 的当前报告：先只阅读报告与质量闸门，列出证据不足、对比表缺跑分、引用与原文对不上的问题。对每条问题引用原句、写出 canonical section_key（如 method_comparison）与改写建议。本轮不要调用再生/改写工具；等我确认某一句后再改。',
+      '请审阅任务{task}的当前报告：先只阅读报告与质量闸门，列出证据不足、对比表缺跑分、引用与原文对不上的问题。对每条问题引用原句、写出 canonical section_key（如 method_comparison）与改写建议。本轮不要调用再生/改写工具；等我确认某一句后再改。',
     requiresTask: true,
   },
   {
@@ -42,7 +42,7 @@ export const NEARTERMS_SCENARIOS: readonly NeartermScenario[] = [
     label: '补证据',
     summary: '针对缺口跑一轮论文搜索，写入证据账本后再更新相关章节。',
     promptTemplate:
-      '任务 {task} 的报告里有证据缺口。请先读取证据与质量闸门，说明缺口，再提议调用论文搜索补一轮；我确认后写入证据账本并更新相关章节。',
+      '任务{task}的报告里有证据缺口。请先读取证据与质量闸门，说明缺口，再提议调用论文搜索补一轮；我确认后写入证据账本并更新相关章节。',
     requiresTask: true,
   },
   {
@@ -59,9 +59,12 @@ export const NEARTERMS_SCENARIOS: readonly NeartermScenario[] = [
 export function promptForScenario(
   scenario: NeartermScenario,
   taskId: string | null,
+  taskTitle?: string | null,
 ): string {
   if (scenario.requiresTask) {
-    const token = taskId?.trim() || '（请先在下方选择任务）'
+    // Never put a raw task id into the user's words; use the task's name.
+    const title = taskTitle?.trim()
+    const token = taskId?.trim() ? (title ? `「${title}」` : '（已绑定的任务）') : '（请先在下方选择任务）'
     return scenario.promptTemplate.replaceAll('{task}', token)
   }
   return scenario.promptTemplate

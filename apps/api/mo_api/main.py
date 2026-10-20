@@ -40,6 +40,7 @@ from .routers import (
     events,
     meta,
     models,
+    notebooks,
     plans,
     report,
     repos_evidence,
@@ -164,6 +165,7 @@ def create_app() -> FastAPI:
 
     app.include_router(tasks.router)
     app.include_router(conversations.router)
+    app.include_router(notebooks.router)
     app.include_router(artifacts.router)
     app.include_router(plans.router)
     app.include_router(events.router)

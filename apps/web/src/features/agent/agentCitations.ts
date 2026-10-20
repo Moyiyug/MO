@@ -11,11 +11,51 @@ export interface AgentCitationMap {
   evidenceByHref: Record<string, string>
 }
 
+/** Notebook source chunks travel in evidence_ids with this prefix; they are cited as [S#.#], not [E##]. */
+export const NOTEBOOK_CHUNK_PREFIX = 'nbchunk:'
+
+export function ledgerEvidenceIds(evidenceIds: string[]): string[] {
+  return evidenceIds.filter((id) => !id.startsWith(NOTEBOOK_CHUNK_PREFIX))
+}
+
+const SOURCE_LIST = /\[((?:S\d{1,3}(?:\.\d{1,3})?\s*[,，、;；]\s*)+S\d{1,3}(?:\.\d{1,3})?)\]/g
+const SOURCE_REF = /\[(S\d{1,3}(?:\.\d{1,3})?)\](?!\()/g
+
+export interface SourceCitationInfo {
+  /** "S2" → title */
+  titleByPrefix: Record<string, string>
+}
+
+/** Turn [S2.3] (and lists like [S1.2, S2.1]) into clickable #cite-src- links. */
+export function linkSourceCitations(
+  markdown: string,
+  info: SourceCitationInfo,
+): { markdown: string; titles: Record<string, string>; refByHref: Record<string, string> } {
+  const titles: Record<string, string> = {}
+  const refByHref: Record<string, string> = {}
+  const expanded = markdown.replace(SOURCE_LIST, (_whole, inner: string) =>
+    inner
+      .split(/[,，、;；]/)
+      .map((part) => `[${part.trim()}]`)
+      .join(''),
+  )
+  const linked = expanded.replace(SOURCE_REF, (whole, ref: string) => {
+    const prefix = ref.split('.')[0]
+    const title = info.titleByPrefix[prefix]
+    if (!title) return whole
+    const href = `#cite-src-${ref}`
+    titles[href] = `来源 ${ref} · ${title}`
+    refByHref[href] = ref
+    return `[${ref}](${href})`
+  })
+  return { markdown: linked, titles, refByHref }
+}
+
 export function buildAgentCitationMap(
   content: string,
   evidenceIds: string[],
 ): AgentCitationMap {
-  const ordered = [...evidenceIds]
+  const ordered = ledgerEvidenceIds(evidenceIds)
   const byRef = new Map<string, { evidenceId: string; number: number; href: string }>()
   ordered.forEach((evidenceId, index) => {
     const number = index + 1
@@ -35,7 +75,7 @@ export function buildAgentCitationMap(
   })
 
   // If the model only returned evidence_ids without [E##] in text, append a cite strip.
-  if (ordered.length > 0 && used.size === 0 && !REF_PATTERN.test(content)) {
+  if (ordered.length > 0 && used.size === 0 && !/\[E\d{1,3}\]/.test(content) && !/\[S\d/.test(content)) {
     const strip = ordered
       .map((_, index) => {
         const number = index + 1

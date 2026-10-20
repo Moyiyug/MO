@@ -146,6 +146,24 @@ class AgentToolCallPresentation(BaseModel):
     error_code: str | None = None
     summary: str
     next_action: str | None = None
+    choices: list["AgentToolChoicePresentation"] = Field(default_factory=list)
+
+
+class AgentToolChoicePresentation(BaseModel):
+    """Selectable candidate surfaced by a read tool (e.g. find_tasks)."""
+
+    kind: Literal["task"] = "task"
+    task_id: str
+    title: str
+    status: str
+    updated_at: datetime | None = None
+    has_report: bool = False
+
+
+class AgentApprovalDetailPresentation(BaseModel):
+    label: str
+    value: str
+    kind: str = "text"
 
 
 class AgentApprovalPresentation(BaseModel):
@@ -156,6 +174,8 @@ class AgentApprovalPresentation(BaseModel):
     impact: str
     required_action: str
     risk: Literal["low", "medium", "high"]
+    action_title: str | None = None
+    details: list[AgentApprovalDetailPresentation] = Field(default_factory=list)
 
 
 class AgentTurnFailurePresentation(BaseModel):

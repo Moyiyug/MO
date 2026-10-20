@@ -37,10 +37,14 @@ def test_initial_skill_versions_and_allowlists() -> None:
             "execution_manage.get_execution_status@1",
             "execution_manage.resolve_step_approval@1",
             "research_read.search_repositories@1",
+            "task_manage.find_tasks@1",
+            "source_read.search_sources@1",
         }
     )
     assert catalog.get("evidence-qa", "1").allowed_tools == frozenset(
         {
+            "task_manage.find_tasks@1",
+            "source_read.search_sources@1",
             "research_read.list_evidence@1",
             "research_read.search_repositories@1",
             "research_read.get_artifacts@1",
@@ -58,6 +62,7 @@ def test_initial_skill_versions_and_allowlists() -> None:
         "literature-scout",
         "research-design",
         "report-critic",
+        "notebook-qa",
     }
     assert {skill.version for skill in catalog.all()} == {"1"}
 

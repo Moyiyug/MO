@@ -1,0 +1,150 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, expect, it, vi } from 'vitest'
+
+import { linkSourceCitations } from '@/features/agent/agentCitations'
+import { MessageTimeline } from '@/features/agent/components/MessageTimeline'
+import type { ConversationMessage } from '@/types/agent'
+import type { QuizItem } from '@/types/notebook'
+
+import { NotebookMarkdown } from './NotebookMarkdown'
+import { maskTaskIds, notebookTitle, relativeTime, taskStatusLabel } from './notebookText'
+import { isCorrect } from './quizScore'
+import type { ChunkIndex } from './useChunkIndex'
+
+const TASK = 'df725aab8de048f0918deee08288a847'
+
+function message(id: string, seq: number, role: ConversationMessage['role'], content: string, extra: Partial<ConversationMessage> = {}): ConversationMessage {
+  return {
+    id, conversation_id: 'nb-1', seq, role, content, turn_id: null, tool_call_id: null, task_id: null,
+    evidence_ids: [], idempotency_key: null, input_fingerprint: null, created_at: '2026-10-20T00:00:00Z', ...extra,
+  }
+}
+
+const chunks: ChunkIndex = {
+  byRef: {
+    'S1.2': {
+      ref: 'S1.2', sourceId: 'src-1', sourceTitle: 'ultralytics/yolov5', sourceKind: 'repo',
+      text: 'def forward(self, x):\n    return self._forward_once(x)',
+      meta: { path: 'models/yolo.py', start_line: 120, end_line: 140, symbol: 'DetectionModel.forward' },
+    },
+  },
+  titleByPrefix: { S1: 'ultralytics/yolov5' },
+  sourceIdByPrefix: { S1: 'src-1' },
+}
+
+describe('notebook text helpers', () => {
+  it('never shows raw task ids: uses the title, or a neutral word', () => {
+    expect(maskTaskIds(`审阅 ${TASK} 的报告`, { [TASK]: 'YOLOv5 检测流程' })).toBe('审阅 「YOLOv5 检测流程」 的报告')
+    expect(maskTaskIds(`审阅 ${TASK}`)).toBe('审阅 该任务')
+    expect(notebookTitle('  ')).toBe('未命名笔记本')
+    expect(notebookTitle('read /private/x token=abc')).toBe('笔记本名称无法安全显示')
+    expect(taskStatusLabel(null)).toBe('未知状态')
+  })
+
+  it('formats relative times in Chinese', () => {
+    const now = new Date('2026-10-20T12:00:00Z')
+    expect(relativeTime('2026-10-20T11:59:30Z', now)).toBe('刚刚')
+    expect(relativeTime('2026-10-20T11:00:00Z', now)).toBe('1 小时前')
+    expect(relativeTime('bad', now)).toBe('—')
+  })
+})
+
+describe('source citations', () => {
+  it('expands citation lists and links only known sources', () => {
+    const out = linkSourceCitations('见 [S1.2, S1.3] 与 [S9.1]', { titleByPrefix: { S1: 'repo' } })
+    expect(out.markdown).toContain('[S1.2](#cite-src-S1.2)')
+    expect(out.markdown).toContain('[S1.3](#cite-src-S1.3)')
+    expect(out.markdown).toContain('[S9.1]')
+    expect(out.markdown).not.toContain('#cite-src-S9.1')
+    expect(out.refByHref['#cite-src-S1.2']).toBe('S1.2')
+  })
+
+  it('opens the cited chunk on click and previews the snippet on hover', async () => {
+    const onSourceRef = vi.fn()
+    render(<NotebookMarkdown content="前向入口在 DetectionModel.forward [S1.2]。" chunks={chunks} onSourceRef={onSourceRef} />)
+    const badge = screen.getByRole('link', { name: /S1\.2/ })
+    fireEvent.mouseOver(badge)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('models/yolo.py')
+    await userEvent.click(badge)
+    expect(onSourceRef).toHaveBeenCalledWith('S1.2')
+  })
+})
+
+describe('code quiz scoring', () => {
+  const base = { id: 'q1', question: 'Q', explanation: '', refs: [] } as unknown as QuizItem
+  it('normalizes fill answers and checks order answers exactly', () => {
+    expect(isCorrect({ ...base, type: 'fill', answer: 'forward_once' } as QuizItem, ' Forward_Once。')).toBe(true)
+    expect(isCorrect({ ...base, type: 'order', answer: ['a', 'b'] } as QuizItem, 'b|a')).toBe(false)
+    expect(isCorrect({ ...base, type: 'short', answer: 'x' } as QuizItem, 'x')).toBeNull()
+    expect(isCorrect({ ...base, type: 'choice', answer: 'A' } as QuizItem, undefined)).toBeNull()
+  })
+})
+
+describe('notebook chat timeline', () => {
+  function renderTimeline(props: Partial<Parameters<typeof MessageTimeline>[0]> = {}) {
+    const client = new QueryClient()
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <MessageTimeline messages={[]} {...props} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('shows the notebook guide when there are no messages', () => {
+    renderTimeline({ emptyState: <p>添加一个仓库开始学习</p> })
+    expect(screen.getByText('添加一个仓库开始学习')).toBeInTheDocument()
+  })
+
+  it('saves an answer as a note and masks task ids in user text', async () => {
+    const onSaveNote = vi.fn()
+    renderTimeline({
+      messages: [
+        message('u1', 1, 'user', `审阅 ${TASK}`),
+        message('a1', 2, 'assistant', '结论 [S1.2]。'),
+      ],
+      onSaveNote,
+      formatUserText: (text) => maskTaskIds(text, { [TASK]: 'YOLOv5' }),
+    })
+    expect(screen.getByText('审阅 「YOLOv5」')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(TASK)
+    await userEvent.click(screen.getByRole('button', { name: /存为笔记/ }))
+    expect(onSaveNote).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }))
+  })
+
+  it('lets the user pick a task by name when several match', async () => {
+    const onChooseTask = vi.fn()
+    const choice = (id: string, title: string) => ({ kind: 'task' as const, task_id: id, title, status: 'COMPLETED', updated_at: null, has_report: true })
+    renderTimeline({
+      messages: [message('t1', 1, 'tool', '', { tool_call_id: 'call-1' })],
+      toolCardsById: {
+        'call-1': {
+          id: 'call-1', label: '查找研究任务', status: 'completed', summary: '找到 2 个任务', nextAction: null,
+          taskId: null, evidenceIds: [], technicalMetadata: {}, toolName: 'research_read.find_tasks',
+          choices: [choice('a'.repeat(32), 'YOLOv5 检测'), choice('b'.repeat(32), 'YOLOv5 训练')],
+        },
+      },
+      onChooseTask,
+    })
+    expect(screen.getByLabelText('选择研究任务')).toHaveTextContent('找到 2 个可能的研究任务')
+    expect(document.body).not.toHaveTextContent('a'.repeat(32))
+    await userEvent.click(screen.getByRole('button', { name: /YOLOv5 训练/ }))
+    expect(onChooseTask).toHaveBeenCalledWith(expect.objectContaining({ task_id: 'b'.repeat(32) }))
+  })
+})
+
+describe('notebook answer redaction', () => {
+  it('keeps arithmetic like /255 and hides only lines that leak paths or secrets', async () => {
+    const { redactAgentMarkdown } = await import('@/features/agent/toolPresentation')
+    expect(redactAgentMarkdown('归一化（`/255`）后前向 [S1.2]', 'x')).toBe('归一化（`/255`）后前向 [S1.2]')
+    const out = redactAgentMarkdown('第一行正常\n读取 /workspace/MO-p5/runtime/mo.db\napi_key=sk-abcdefghijk', 'x')
+    expect(out).toContain('第一行正常')
+    expect(out).not.toContain('/workspace')
+    expect(out).not.toContain('sk-abcdefghijk')
+    expect(redactAgentMarkdown('/etc/passwd', 'fallback')).toBe('fallback')
+  })
+})

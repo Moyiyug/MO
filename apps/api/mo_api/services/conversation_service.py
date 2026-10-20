@@ -68,6 +68,30 @@ def _tool_result_presentation(call) -> tuple[str, str | None]:
     return summary, next_action
 
 
+def _tool_choices(call) -> list[dict[str, Any]]:
+    """Expose find_tasks candidates as pickable cards (title/status/time only shown)."""
+    if call.tool_name != "task_manage.find_tasks" or call.status.value != "completed":
+        return []
+    result = call.result_summary if isinstance(call.result_summary, dict) else {}
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    items = data.get("candidates") or data.get("recent_tasks") or []
+    choices = []
+    for item in items[:8]:
+        if not isinstance(item, dict) or not item.get("task_id"):
+            continue
+        choices.append(
+            {
+                "kind": "task",
+                "task_id": str(item["task_id"]),
+                "title": _safe_projection_text(item.get("title"), fallback="研究任务") or "研究任务",
+                "status": str(item.get("status") or ""),
+                "updated_at": item.get("updated_at"),
+                "has_report": bool(item.get("has_report")),
+            }
+        )
+    return choices
+
+
 class TurnRuntime(Protocol):
     async def run(self, turn_id: str) -> Any: ...
     async def resume(self, approval_id: str) -> Any: ...
@@ -114,7 +138,18 @@ class ConversationService:
             pending_approval = None
             if approvals:
                 approval = approvals[-1]
+                from .agent_approval_details import approval_details
+
+                try:
+                    pending_call = repository.get_tool_call(approval.tool_call_id)
+                    action_title, details = approval_details(
+                        pending_call.tool_name, pending_call.arguments, session
+                    )
+                except Exception:
+                    action_title, details = None, []
                 pending_approval = AgentApprovalPresentation(
+                    action_title=action_title,
+                    details=[detail.model_dump() for detail in details],
                     id=approval.id,
                     tool_call_id=approval.tool_call_id,
                     status=approval.status,
@@ -182,6 +217,7 @@ class ConversationService:
                                 error_code=call.error_code,
                                 summary=summary,
                                 next_action=next_action,
+                                choices=_tool_choices(call),
                             ),
                         }
                     )
@@ -215,6 +251,13 @@ class ConversationService:
                 bound_task_id=payload.bound_task_id,
             )
         if not accepted.reused:
+            try:
+                with Session(self.engine) as session:
+                    from .notebook_service import NotebookService
+
+                    NotebookService(session).maybe_autotitle(conversation_id, payload.content)
+            except Exception:
+                pass
             self._schedule(accepted.turn.id)
         return MessageAcceptedResponse(
             conversation_id=conversation_id,
@@ -332,6 +375,8 @@ def _build_runtime(repository: AgentRepository):
     )
 
     def evidence_loader(task_id: str) -> dict[str, EvidenceDescriptor]:
+        if not task_id:
+            return {}
         return {
             item.id: EvidenceDescriptor(
                 id=item.id,
@@ -341,7 +386,10 @@ def _build_runtime(repository: AgentRepository):
             for item in EvidenceRepository(repository.session).list_by_task(task_id)
         }
 
+    from .notebook_service import NotebookService
+
     return AgentTurnRuntime(
+        notebook=NotebookService(repository.session),
         repository=repository,
         skills=build_skill_catalog(),
         registry=build_agent_tool_registry(facade),

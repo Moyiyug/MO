@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -19,6 +20,7 @@ from ..models.agent import (
 )
 from .model_protocol import AgentModelClient, AgentModelTurn
 from .policy import (
+    NOTEBOOK_EVIDENCE_SCOPE,
     AgentPolicyGuard,
     EvidenceDescriptor,
     PolicyContext,
@@ -39,6 +41,78 @@ class TurnOutcome(BaseModel):
     assistant_message_id: str | None = None
 
 
+# Skills whose job is an approval-gated action. If the model only *describes* the
+# action (asks for a textual 「确认」) the runtime nudges it once to call the tool,
+# so a single user sentence yields an approval card.
+_ACTION_SKILL_TOOLS: dict[str, frozenset[str]] = {
+    "report-critic": frozenset(
+        {"report_manage.rewrite_sentence", "report_manage.request_regeneration"}
+    ),
+    "literature-scout": frozenset({"research_read.scout_papers"}),
+    "task-workflow": frozenset({"task_manage.create_task"}),
+}
+_CALL_BUDGET = 6
+
+
+def _ambiguous_task_lookup(call: Any) -> bool:
+    if getattr(call, "tool_name", None) != "task_manage.find_tasks":
+        return False
+    result = getattr(call, "result_summary", None)
+    data = result.get("data") if isinstance(result, dict) else None
+    candidates = data.get("candidates") if isinstance(data, dict) else None
+    return isinstance(candidates, list) and len(candidates) > 1
+
+
+def _budget_note(proposed: int) -> str | None:
+    """Tell the model how many tool calls remain once half the per-turn budget is used."""
+    remaining = _CALL_BUDGET - 1 - proposed
+    if proposed < 3:
+        return None
+    if remaining <= 0:
+        return "本轮工具调用额度已用完：不要再调用任何工具，直接基于已读到的信息作答，并说明还缺什么。"
+    return (
+        f"本轮还可调用 {remaining} 次工具。把剩余调用留给最关键的一步（例如提交改写、发起需审批的动作）；"
+        "信息已经足够时直接行动或作答，不要重复读取。"
+    )
+
+
+_NUDGES = {
+    "report-critic": (
+        "Runtime notice: your review above is already shown to the user. Do NOT ask the user to "
+        "confirm in text. Now call report_manage.rewrite_sentence for the single most important "
+        "flawed sentence (exact original_sentence, rewritten_sentence, reason, canonical section_key, "
+        "task_id). The approval card the user sees is the confirmation step."
+    ),
+    "literature-scout": (
+        "Runtime notice: do NOT ask the user to confirm in text. Now call research_read.scout_papers "
+        "with task_id, a focused gap_query, and focus_section (canonical section key). The approval "
+        "card the user sees is the confirmation step."
+    ),
+    "task-workflow": (
+        "Runtime notice: do NOT ask the user to confirm in text. If the research topic is known, call "
+        "task_manage.create_task now with your best goal (including problem boundary and comparison "
+        "targets) and repo_urls; the approval card the user sees is the confirmation step and lets "
+        "them reject. Only if the topic itself is missing, reply with a short clarification."
+    ),
+}
+_CONFIRM_MARKERS = (
+    r"确认|是否|要不要|需要我|请回复|请告诉我|告诉我|同意|批准|审批|可以吗|继续吗|"
+    r"confirm|approve|shall i|should i|would you like|let me know"
+)
+_PROPOSAL_MARKERS: dict[str, re.Pattern[str]] = {
+    "report-critic": re.compile(_CONFIRM_MARKERS + r"|原句|改写|section_key|建议", re.IGNORECASE),
+    "literature-scout": re.compile(_CONFIRM_MARKERS + r"|论文|检索|搜索|scout|补证据|补充证据", re.IGNORECASE),
+    "task-workflow": re.compile(_CONFIRM_MARKERS + r"|创建任务|建任务|任务参数|goal|repo_urls", re.IGNORECASE),
+}
+_E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
+_S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
+_SPLIT = re.compile(r"\s*[,，;；、]\s*")
+
+
+def _norm_e(ref: str) -> str:
+    return f"E{int(ref[1:]):02d}"
+
+
 class AgentTurnRuntime:
     def __init__(
         self,
@@ -48,13 +122,17 @@ class AgentTurnRuntime:
         registry: AgentToolRegistry,
         model: AgentModelClient,
         evidence_loader: Callable[[str], dict[str, EvidenceDescriptor]],
+        notebook: Any | None = None,
     ) -> None:
         self.repository = repository
         self.skills = skills
         self.registry = registry
         self.model = model
         self.evidence_loader = evidence_loader
+        self.notebook = notebook
         self.policy = AgentPolicyGuard()
+        self._runtime_notes: list[str] = []
+        self._budget_note: str | None = None
 
     async def run(self, turn_id: str) -> TurnOutcome:
         turn = self.repository.mark_turn_running(turn_id)
@@ -81,6 +159,9 @@ class AgentTurnRuntime:
                     turn_id, skill_id=skill_id, skill_version=skill_version
                 )
             skill = self.skills.get(turn.skill_id, turn.skill_version)
+            nudges_used = 0
+            interim_persisted = False
+            self._runtime_notes = []
 
             while True:
                 turn = self.repository.get_turn(turn_id)
@@ -91,6 +172,17 @@ class AgentTurnRuntime:
                     for tool in self.registry.all()
                     if tool.qualified_name in skill.allowed_tools
                 ]
+                if not self._has_notebook_sources(turn.conversation_id):
+                    # Searching an empty notebook only burns the per-turn call budget.
+                    allowed_definitions = [
+                        tool
+                        for tool in allowed_definitions
+                        if not tool.qualified_name.startswith("source_read.")
+                    ]
+                self._budget_note = _budget_note(turn.proposed_call_count)
+                if turn.proposed_call_count >= _CALL_BUDGET - 1:
+                    # One more proposal would hit the hard limit: ask for an answer instead of failing.
+                    allowed_definitions = []
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
                     reply = await self.model.complete(
@@ -122,7 +214,27 @@ class AgentTurnRuntime:
                     )
                 )
                 if not normalized.tool_calls:
+                    if nudges_used < 1 and self._should_nudge(
+                        skill.id, turn_id, normalized.content or ""
+                    ):
+                        nudges_used += 1
+                        if (normalized.content or "").strip() and normalized.response_kind != "unstructured":
+                            self._persist_interim(turn_id, normalized)
+                            interim_persisted = True
+                        self._runtime_notes.append(_NUDGES[skill.id])
+                        continue
                     return self._complete_final(turn_id, normalized)
+                if (
+                    not interim_persisted
+                    and any(
+                        item.name in _ACTION_SKILL_TOOLS.get(skill.id, frozenset())
+                        for item in normalized.tool_calls
+                    )
+                    and len((normalized.content or "").strip()) >= 40
+                    and not (normalized.content or "").lstrip().startswith("{")
+                ):
+                    self._persist_interim(turn_id, normalized)
+                    interim_persisted = True
                 for proposed in normalized.tool_calls:
                     turn = self.repository.get_turn(turn_id)
                     call = self.repository.record_tool_call(
@@ -185,29 +297,8 @@ class AgentTurnRuntime:
                         ),
                     )
                     if decision.requires_approval:
-                        approval, _token = self.repository.request_approval(
-                            call.id,
-                            reason="The proposed Agent action requires user approval",
-                            impact=definition.description,
-                            required_action="Approve or reject this tool call",
-                            risk=definition.risk,
-                        )
-                        self.repository.append_event(
-                            turn.conversation_id,
-                            ConversationEventType.WAITING_USER,
-                            {
-                                "approval_id": approval.id,
-                                "reason": approval.reason,
-                                "impact": approval.impact,
-                                "required_action": approval.required_action,
-                            },
-                        )
-                        return TurnOutcome(
-                            turn_id=turn_id,
-                            status=TurnStatus.WAITING_USER,
-                            proposed_call_count=turn.proposed_call_count,
-                            requires_approval=True,
-                            approval_id=approval.id,
+                        return self._request_approval(
+                            turn, call, definition, proposed.arguments
                         )
                     if decision.error is not None:
                         self.repository.complete_tool_call(
@@ -300,7 +391,130 @@ class AgentTurnRuntime:
             evidence_ids=evidence_ids,
         )
         self.repository.resume_turn(call.turn_id)
+        if approval.status.value == "approved" and call.tool_name == "research_read.scout_papers":
+            followup = self._propose_regeneration_after_scout(call, content)
+            if followup is not None:
+                return followup
         return await self.run(call.turn_id)
+
+    def _request_approval(
+        self, turn: Any, call: Any, definition: Any, arguments: dict[str, Any]
+    ) -> TurnOutcome:
+        approval, _token = self.repository.request_approval(
+            call.id,
+            reason="The proposed Agent action requires user approval",
+            impact=definition.description,
+            required_action="Approve or reject this tool call",
+            risk=definition.risk,
+        )
+        payload: dict[str, Any] = {
+            "approval_id": approval.id,
+            "reason": approval.reason,
+            "impact": approval.impact,
+            "required_action": approval.required_action,
+        }
+        try:
+            from ..services.agent_approval_details import approval_details
+
+            title, details = approval_details(
+                definition.name, arguments, getattr(self.repository, "session", None)
+            )
+            payload["action_title"] = title
+            payload["details"] = [detail.model_dump() for detail in details]
+        except Exception:
+            pass
+        self.repository.append_event(
+            turn.conversation_id, ConversationEventType.WAITING_USER, payload
+        )
+        return TurnOutcome(
+            turn_id=turn.id,
+            status=TurnStatus.WAITING_USER,
+            proposed_call_count=self.repository.get_turn(turn.id).proposed_call_count,
+            requires_approval=True,
+            approval_id=approval.id,
+        )
+
+    def _propose_regeneration_after_scout(
+        self, call: Any, content: Any
+    ) -> TurnOutcome | None:
+        """Scout wrote new ledger evidence: propose the affected section regeneration now."""
+        data = content.get("data") if isinstance(content, dict) else None
+        if not isinstance(content, dict) or not content.get("ok") or not isinstance(data, dict):
+            return None
+        new_ids = data.get("new_evidence_ids") or []
+        if not new_ids:
+            return None
+        skill = self.skills.get(call.skill_id, call.skill_version)
+        if "report_manage.request_regeneration@1" not in skill.allowed_tools:
+            return None
+        turn = self.repository.get_turn(call.turn_id)
+        if turn.proposed_call_count >= 5:
+            return None
+        from ..services.agent_research_facade import _resolve_section_key
+
+        section = _resolve_section_key(call.arguments.get("focus_section")) or "research_landscape"
+        gap = (call.arguments.get("gap_query") or "").strip()
+        feedback = (
+            f"本轮论文调研向证据账本新增了 {len(new_ids)} 条证据"
+            + (f"（缺口：{gap[:300]}）" if gap else "")
+            + "。请在本章吸收这些新证据：补充或修正相关论述并引用新证据；没有证据支撑的说法保持「推断」标注，其他内容尽量不变。"
+        )
+        arguments = {
+            "task_id": call.arguments.get("task_id"),
+            "target_kind": "section",
+            "target_key": section,
+            "feedback": feedback[:4000],
+            "feedback_category": "evidence_boundary",
+            "idempotency_key": f"scout-followup-{call.id}",
+        }
+        definition = self.registry.get("report_manage.request_regeneration", "1")
+        followup = self.repository.record_tool_call(
+            turn_id=call.turn_id,
+            skill_id=skill.id,
+            skill_version=skill.version,
+            tool_name="report_manage.request_regeneration",
+            tool_version="1",
+            arguments=arguments,
+            idempotency_key=f"scout-followup-{call.id}",
+        )
+        return self._request_approval(turn, followup, definition, arguments)
+
+    def _should_nudge(self, skill_id: str, turn_id: str, content: str) -> bool:
+        tools = _ACTION_SKILL_TOOLS.get(skill_id)
+        if not tools:
+            return False
+        marker = _PROPOSAL_MARKERS.get(skill_id)
+        if marker is None or not marker.search(content or ""):
+            return False
+        lister = getattr(self.repository, "list_tool_calls_for_turn", None)
+        if lister is None:
+            return False
+        try:
+            calls = lister(turn_id)
+        except Exception:
+            return False
+        # The model is asking the user to pick among several matching tasks: let the
+        # choice card do its job instead of pushing the model to guess one.
+        if calls and _ambiguous_task_lookup(calls[-1]):
+            return False
+        # Never nudge after an approval-gated action already happened in this turn
+        # (including resumes after approve/reject).
+        return not any(
+            item.tool_name in tools or item.approval_id is not None for item in calls
+        )
+
+    def _persist_interim(self, turn_id: str, reply: AgentModelTurn) -> None:
+        turn = self.repository.get_turn(turn_id)
+        text, evidence_ids, _task = self._prepare_content(turn, reply, strict=False)
+        if not text.strip():
+            return
+        self.repository.append_message(
+            turn.conversation_id,
+            role=MessageRole.ASSISTANT,
+            content=text,
+            turn_id=turn_id,
+            evidence_ids=evidence_ids,
+        )
 
     def _complete_final(
         self, turn_id: str, reply: AgentModelTurn
@@ -310,38 +524,16 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
         if reply.response_kind == "research" and not reply.claims:
             return self._fail(turn_id, "CLAIMS_REQUIRED")
-        bound = (turn.continuation or {}).get("bound_task_id")
-        if bound:
-            for claim in reply.claims:
-                if not claim.task_id:
-                    claim.task_id = bound
-        evidence: dict[str, EvidenceDescriptor] = {}
-        for task_id in {claim.task_id for claim in reply.claims}:
-            if task_id:
-                evidence.update(self.evidence_loader(task_id))
-        errors = validate_assistant_claims(reply.claims, evidence=evidence)
-        if errors:
-            # Prefer delivering the assistant draft over failing the whole turn.
-            # Downgrade invalid claims to pending so critiques / Q&A still surface.
-            from .policy import ClaimLabel
-
-            for claim in reply.claims:
-                claim.label = ClaimLabel.PENDING
-                claim.claims_reproduction_success = False
-                # Keep evidence_ids for UI citations when present.
-            errors = validate_assistant_claims(reply.claims, evidence=evidence)
-            if errors:
-                return self._fail(turn_id, errors[0].code)
-        evidence_ids = sorted(
-            {evidence_id for claim in reply.claims for evidence_id in claim.evidence_ids}
-        )
-        task_ids = {claim.task_id for claim in reply.claims}
+        try:
+            content, evidence_ids, message_task_id = self._prepare_content(turn, reply, strict=True)
+        except _ClaimGateError as exc:
+            return self._fail(turn_id, exc.code)
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
-            content=reply.content or "",
+            content=content,
             turn_id=turn_id,
-            task_id=next(iter(task_ids)) if len(task_ids) == 1 else None,
+            task_id=message_task_id,
             evidence_ids=evidence_ids,
         )
         saved = self.repository.finish_turn(turn_id, status=TurnStatus.COMPLETED)
@@ -360,6 +552,149 @@ class AgentTurnRuntime:
             proposed_call_count=saved.proposed_call_count,
             assistant_message_id=message.id,
         )
+
+    # ------------------------------------------------------------ citations
+
+    def _bound_task_id(self, turn: Any) -> str | None:
+        bound = (turn.continuation or {}).get("bound_task_id")
+        if bound:
+            return bound
+        if self.notebook is not None:
+            try:
+                tasks = self.notebook.enabled_task_ids(turn.conversation_id)
+            except Exception:
+                tasks = []
+            if tasks:
+                return tasks[0]
+        return None
+
+    def _ledger_refs(self, conversation_id: str) -> dict[str, str]:
+        finder = getattr(self.repository, "latest_completed_tool_call", None)
+        if finder is None:
+            return {}
+        try:
+            call = finder(conversation_id, "research_read.list_evidence")
+        except Exception:
+            return {}
+        if call is None:
+            return {}
+        data = (call.result_summary or {}).get("data") or {}
+        refs: dict[str, str] = {}
+        for item in data.get("items") or []:
+            if isinstance(item, dict) and item.get("ref") and item.get("id"):
+                refs[_norm_e(str(item["ref"]))] = str(item["id"])
+        return refs
+
+    def _source_refs(self, conversation_id: str) -> dict[str, str]:
+        if self.notebook is None:
+            return {}
+        try:
+            return dict(self.notebook.ref_to_evidence(conversation_id))
+        except Exception:
+            return {}
+
+    def _prepare_content(
+        self, turn: Any, reply: AgentModelTurn, *, strict: bool
+    ) -> tuple[str, list[str], str | None]:
+        """Resolve [E##]/[S#.#] refs to stable evidence ids and gate claims (R-003)."""
+        from .policy import ClaimLabel
+
+        e_refs = self._ledger_refs(turn.conversation_id)
+        s_refs = self._source_refs(turn.conversation_id)
+        bound = self._bound_task_id(turn)
+        content = reply.content or ""
+
+        # 1. Claims: translate label-style evidence ids.
+        for claim in reply.claims:
+            resolved: list[str] = []
+            for raw in claim.evidence_ids:
+                key = str(raw).strip().strip("[]")
+                if re.fullmatch(r"S\d{1,3}\.\d{1,4}", key):
+                    resolved.append(s_refs.get(key, key))
+                elif re.fullmatch(r"E\d{1,3}", key):
+                    resolved.append(e_refs.get(_norm_e(key), key))
+                else:
+                    resolved.append(str(raw))
+            claim.evidence_ids = resolved
+            only_sources = bool(resolved) and all(
+                item.startswith("nbchunk:") for item in resolved
+            )
+            if not claim.task_id and bound and not only_sources:
+                claim.task_id = bound
+
+        # 2. Content: renumber ledger refs in order of appearance; expand lists.
+        e_order: list[str] = []
+        e_new: dict[str, str] = {}
+
+        def _e_sub(match: re.Match[str]) -> str:
+            out = []
+            for ref in _SPLIT.split(match.group(1)):
+                key = _norm_e(ref)
+                evidence_id = e_refs.get(key)
+                if evidence_id is None:
+                    out.append(f"[{key}]")
+                    continue
+                if evidence_id not in e_new:
+                    e_order.append(evidence_id)
+                    e_new[evidence_id] = f"E{len(e_order):02d}"
+                out.append(f"[{e_new[evidence_id]}]")
+            return "".join(out)
+
+        s_order: list[str] = []
+
+        def _s_sub(match: re.Match[str]) -> str:
+            out = []
+            for ref in _SPLIT.split(match.group(1)):
+                evidence_id = s_refs.get(ref)
+                if evidence_id is not None and evidence_id not in s_order:
+                    s_order.append(evidence_id)
+                out.append(f"[{ref}]")
+            return "".join(out)
+
+        if e_refs:
+            content = _E_REF.sub(_e_sub, content)
+        content = _S_REF.sub(_s_sub, content)
+
+        # 3. Claim gate.
+        evidence: dict[str, EvidenceDescriptor] = {}
+        for task_id in {claim.task_id for claim in reply.claims}:
+            if task_id:
+                evidence.update(self.evidence_loader(task_id))
+        for evidence_id in s_refs.values():
+            evidence[evidence_id] = EvidenceDescriptor(
+                id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
+            )
+        errors = validate_assistant_claims(reply.claims, evidence=evidence)
+        if errors:
+            # Prefer delivering the assistant draft over failing the whole turn.
+            for claim in reply.claims:
+                claim.label = ClaimLabel.PENDING
+                claim.claims_reproduction_success = False
+            errors = validate_assistant_claims(reply.claims, evidence=evidence)
+            if errors and strict:
+                raise _ClaimGateError(errors[0].code)
+
+        claim_ledger = [
+            evidence_id
+            for claim in reply.claims
+            for evidence_id in claim.evidence_ids
+            if evidence_id in evidence and not evidence_id.startswith("nbchunk:")
+        ]
+        claim_sources = [
+            evidence_id
+            for claim in reply.claims
+            for evidence_id in claim.evidence_ids
+            if evidence_id.startswith("nbchunk:") and evidence_id in evidence
+        ]
+        ordered: list[str] = []
+        for evidence_id in [*e_order, *claim_ledger, *s_order, *claim_sources]:
+            if evidence_id not in ordered:
+                ordered.append(evidence_id)
+        task_ids = {claim.task_id for claim in reply.claims if claim.task_id}
+        message_task = next(iter(task_ids)) if len(task_ids) == 1 else None
+        if message_task is None and e_order and bound:
+            message_task = bound
+        return content, ordered, message_task
 
     def _fail(self, turn_id: str, code: str) -> TurnOutcome:
         turn = self.repository.fail_turn(turn_id, error_code=code)
@@ -380,14 +715,67 @@ class AgentTurnRuntime:
 
     def _model_messages(self, turn: Any) -> list[dict[str, Any]]:
         messages = self._messages(turn.conversation_id)
-        bound = (turn.continuation or {}).get("bound_task_id")
-        if not bound:
-            return messages
-        note = (
-            f"This turn is bound to research task_id={bound}. "
-            "Prefer this task_id for all tool calls unless the user explicitly names another."
-        )
-        return [{"role": "system", "content": note}, *messages]
+        prefix: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are MO's research notebook assistant. Reply in the user's language "
+                    "(default Chinese). Users never see task ids: refer to research tasks by "
+                    "their title/topic, and resolve a task the user describes by name with "
+                    "task_manage.find_tasks instead of asking for an id. If find_tasks returns "
+                    "more than one plausible candidate and the user's words do not single one "
+                    "out, stop and ask the user to pick from the candidate card — do not guess. "
+                    "Keep that reply to two or three sentences (the card already lists every "
+                    "candidate) and say how they differ in plain Chinese; never show internal "
+                    "status codes such as REPORT_DRAFT. For approval-gated "
+                    "actions call the tool directly: the approval card is the confirmation."
+                ),
+            }
+        ]
+        bound = self._bound_task_id(turn)
+        if bound:
+            prefix.append(
+                {
+                    "role": "system",
+                    "content": (
+                        f"This turn is bound to research task_id={bound}. "
+                        "Prefer this task_id for all tool calls unless the user explicitly names another."
+                    ),
+                }
+            )
+        if self.notebook is not None:
+            query = next(
+                (
+                    message.get("content") or ""
+                    for message in reversed(messages)
+                    if message.get("role") == "user"
+                ),
+                "",
+            )
+            try:
+                context = self.notebook.build_context(turn.conversation_id, query)
+            except Exception:
+                context = None
+            if context:
+                prefix.append({"role": "system", "content": context})
+            try:
+                guidance = self.notebook.settings_prompt(turn.conversation_id)
+            except Exception:
+                guidance = None
+            if guidance:
+                prefix.append({"role": "system", "content": guidance})
+        notes = [{"role": "system", "content": note} for note in self._runtime_notes]
+        if self._budget_note:
+            notes.append({"role": "system", "content": self._budget_note})
+        return [*prefix, *messages, *notes]
+
+    def _has_notebook_sources(self, conversation_id: str) -> bool:
+        if self.notebook is None:
+            return True
+        try:
+            return bool(self.notebook.enabled_chunks(conversation_id))
+        except Exception:
+            return True
 
     def _messages(self, conversation_id: str) -> list[dict[str, Any]]:
         messages, _cursor = self.repository.page_messages(
@@ -429,3 +817,9 @@ class AgentTurnRuntime:
                 }
             )
         return normalized
+
+
+class _ClaimGateError(RuntimeError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code

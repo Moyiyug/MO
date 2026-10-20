@@ -13,7 +13,8 @@ const SENSITIVE_KEY_SEGMENTS = new Set([
 ])
 const WINDOWS_ABSOLUTE_PATH = /(?:^|[^a-z0-9])(?:[a-z]:[\\/])[^\s"'`\])}]+/i
 const UNC_PATH = /(?:^|[^a-z0-9\\])\\\\[^\\\s]+\\[^\s"'`\])}]+/i
-const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`([{:=>])\/(?!\/)[^\s"'`\])}]+/
+// A path segment must contain a letter, so arithmetic such as `/255` or `/2` is not mistaken for a path.
+const UNIX_ABSOLUTE_PATH = /(?:^|[\s"'`([{:=>])\/(?!\/)(?=[^\s"'`\])}]*[a-z_])[^\s"'`\])}]+/i
 const BEARER_CREDENTIAL = /\bbearer\s+([^\s,;]+)/gi
 const CREDENTIAL_ASSIGNMENT = /(?:^|[^a-z0-9])((?:credential|password|api[_ -]?key|token|secret|auth(?:orization)?|base[_ -]?url))\s*[:=]\s*([^\n,;]+)/gi
 const PROVIDER_KEY = /\bsk-(?:proj-)?[a-z0-9_-]{8,}\b/i
@@ -214,6 +215,27 @@ export function safeAgentMarkdown(value: unknown, fallback: string): string {
   const normalized = value.trim()
   if (!normalized || isSensitiveDisplayText(normalized)) return fallback
   return normalized.slice(0, 50_000)
+}
+
+const REDACTED_LINE = '〔此处包含无法安全展示的技术信息，已隐藏〕'
+
+/**
+ * Line-level variant of safeAgentMarkdown for long notebook answers: hides only the lines that
+ * look like secrets, local paths or stack traces instead of discarding the whole answer.
+ */
+export function redactAgentMarkdown(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const normalized = value.trim().slice(0, 50_000)
+  if (!normalized) return fallback
+  if (!isSensitiveDisplayText(normalized)) return normalized
+  let kept = 0
+  const lines = normalized.split('\n').map((line) => {
+    if (!line.trim()) return line
+    if (isSensitiveDisplayText(line)) return REDACTED_LINE
+    kept += 1
+    return line
+  })
+  return kept === 0 ? fallback : lines.join('\n')
 }
 
 export interface ToolPresentation {

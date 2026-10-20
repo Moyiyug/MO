@@ -14,6 +14,7 @@ export const routePaths = {
   welcome: () => '/welcome',
   settings: () => '/settings',
   agent: {
+    list: () => '/agent',
     new: () => '/agent/new',
     conversation: (conversationId: string) => `/agent/${segment(conversationId)}`,
   },

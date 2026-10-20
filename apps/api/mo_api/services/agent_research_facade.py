@@ -42,6 +42,14 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "The available research tasks were listed.",
         "Select a task to inspect or continue.",
     ),
+    "task_manage.find_tasks": (
+        "Research tasks matching the description were found.",
+        "If several tasks match, let the user pick one from the candidate card; refer to tasks by title, never by id.",
+    ),
+    "source_read.search_sources": (
+        "Notebook sources were searched.",
+        "Cite the returned excerpts inline as [S#.#] and put the same labels in claim evidence_ids.",
+    ),
     "plan_manage.get_plan": (
         "The latest research plan was read.",
         "Review the plan and provide clarification or approval as required.",
@@ -274,6 +282,47 @@ class AgentDomainServiceFacade:
                     limit=arguments["limit"], offset=arguments["offset"]
                 )
                 return _success(action, page)
+            if action == "task_manage.find_tasks":
+                from .notebook_service import NotebookService
+
+                service = NotebookService(self.session)
+                matches = service.task_options(arguments["query"], limit=arguments.get("limit", 5))
+                payload = {
+                    "query": arguments["query"],
+                    "match_count": len(matches),
+                    "candidates": [item.model_dump(mode="json") for item in matches],
+                }
+                if not matches:
+                    payload["recent_tasks"] = [
+                        item.model_dump(mode="json") for item in service.task_options(None, limit=5)
+                    ]
+                payload["hint"] = (
+                    "Exactly one candidate: use it. Several: ask the user to pick from the card "
+                    "(do not list ids). None: say so and show recent task titles."
+                )
+                return _success(action, payload)
+            if action == "source_read.search_sources":
+                from .notebook_service import NotebookService
+
+                hits = NotebookService(self.session).search(
+                    arguments["notebook_id"], arguments["query"], limit=arguments.get("limit", 6)
+                )
+                return _success(
+                    action,
+                    {
+                        "results": [
+                            {
+                                "ref": hit["ref"],
+                                "source_title": hit["source_title"],
+                                "source_kind": hit["source_kind"],
+                                "text": hit["text"][:900],
+                            }
+                            for hit in hits
+                        ],
+                        "citation_hint": "Cite as [S2.3]; put \"S2.3\" in claim evidence_ids.",
+                    },
+                    evidence_ids=[hit["evidence_id"] for hit in hits],
+                )
             if action == "plan_manage.get_plan":
                 return _success(action, self.plan_service.get_latest_plan(task_id), task_id=task_id)
             if action == "plan_manage.submit_clarifications":

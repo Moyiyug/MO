@@ -810,6 +810,45 @@ class AgentRepository:
         self.session.refresh(row)
         return _tool_call(row)
 
+    def list_tool_calls_for_turn(self, turn_id: str) -> list[AgentToolCall]:
+        rows = self.session.exec(
+            select(AgentToolCallTable)
+            .where(AgentToolCallTable.turn_id == turn_id)
+            .order_by(AgentToolCallTable.call_seq)
+        ).all()
+        return [_tool_call(row) for row in rows]
+
+    def latest_completed_tool_call(
+        self, conversation_id: str, tool_name: str
+    ) -> AgentToolCall | None:
+        row = self.session.exec(
+            select(AgentToolCallTable)
+            .where(AgentToolCallTable.conversation_id == conversation_id)
+            .where(AgentToolCallTable.tool_name == tool_name)
+            .where(AgentToolCallTable.status == ToolCallStatus.COMPLETED.value)
+            .order_by(AgentToolCallTable.updated_at.desc())
+        ).first()
+        return _tool_call(row) if row is not None else None
+
+    def rename_conversation(self, conversation_id: str, title: str) -> Conversation:
+        row = self.session.get(ConversationTable, conversation_id)
+        if row is None:
+            raise AgentRecordNotFound(conversation_id)
+        row.title = title
+        row.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _conversation(row)
+
+    def touch_conversation(self, conversation_id: str) -> None:
+        row = self.session.get(ConversationTable, conversation_id)
+        if row is None:
+            raise AgentRecordNotFound(conversation_id)
+        row.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.commit()
+
     def list_pending_approvals(self, conversation_id: str) -> list[AgentApproval]:
         rows = self.session.exec(
             select(AgentApprovalTable)

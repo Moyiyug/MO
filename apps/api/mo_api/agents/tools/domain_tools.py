@@ -58,6 +58,16 @@ class ListTasksArgs(BaseModel):
     offset: int = Field(default=0, ge=0)
 
 
+class FindTasksArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class SearchSourcesArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=6, ge=1, le=12)
+
+
 class SubmitClarificationsArgs(MutatingTaskArgs):
     answers: list[dict[str, str]] = Field(min_length=1)
 
@@ -111,6 +121,7 @@ class RewriteSentenceArgs(MutatingTaskArgs):
     section_key: str = Field(min_length=1, max_length=128)
     original_sentence: str = Field(min_length=1, max_length=2000)
     rewritten_sentence: str = Field(min_length=1, max_length=2000)
+    reason: str | None = Field(default=None, max_length=600)
     base_version: int | None = Field(default=None, ge=1)
     feedback_category: Literal[
         "depth",
@@ -145,12 +156,32 @@ def _handler(
     return invoke
 
 
+def _notebook_handler(
+    facade: AgentDomainFacade,
+    action: str,
+) -> Callable[[AgentToolContext, BaseModel], Awaitable[AgentToolResult[JsonData]]]:
+    """Notebook-scoped tools receive the conversation id from the trusted context."""
+
+    async def invoke(
+        context: AgentToolContext, args: BaseModel
+    ) -> AgentToolResult[JsonData]:
+        arguments = {**args.model_dump(mode="json"), "notebook_id": context.conversation_id}
+        result = await facade.invoke(action, arguments, mutation_id=context.call_id)
+        if result.data is None:
+            return result.model_copy()
+        return result.model_copy(update={"data": JsonData(result.data)})
+
+    return invoke
+
+
 def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
     registry = AgentToolRegistry()
     definitions: list[tuple[str, type[BaseModel], str, bool, str]] = [
         ("task_manage.create_task", CreateTaskArgs, "high", True, "Create a fixed research task in PlanMode (requires approval)"),
         ("task_manage.get_task", TaskIdArgs, "low", False, "Read one task"),
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
+        ("task_manage.find_tasks", FindTasksArgs, "low", False, "Find research tasks by name, topic, or repository keywords (fuzzy). Use when the user refers to a task by description; never ask the user for a task id"),
+        ("source_read.search_sources", SearchSourcesArgs, "low", False, "Search this notebook's enabled sources (web pages, pasted text, files, notes, task reports); returns [S#.#] excerpts to cite"),
         ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
         ("plan_manage.submit_clarifications", SubmitClarificationsArgs, "low", True, "Submit plan clarifications"),
         ("plan_manage.approve_plan", ApprovePlanArgs, "medium", True, "Approve the current plan"),
@@ -180,7 +211,11 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
                 data_model=JsonData,
                 risk=risk,
                 mutating=mutating,
-                handler=_handler(facade, name),
+                handler=(
+                    _notebook_handler(facade, name)
+                    if name.startswith("source_read.")
+                    else _handler(facade, name)
+                ),
             )
         )
     return registry

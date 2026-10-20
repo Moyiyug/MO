@@ -15,7 +15,7 @@ export function GlobalShell() {
           MO
         </NavLink>
         <nav aria-label="全局导航">
-          <NavLink to={routePaths.agent.new()}>Agent</NavLink>
+          <NavLink to={routePaths.agent.list()}>笔记本</NavLink>
           <NavLink to={routePaths.tasks.list()} aria-label="研究任务">
             <span className="mo-nav-long">研究任务</span>
             <span className="mo-nav-short" aria-hidden="true">任务</span>

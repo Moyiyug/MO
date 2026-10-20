@@ -1,0 +1,368 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import type {
+  NotebookGuide,
+  NotebookNote,
+  NotebookSettings,
+  NotebookSourceFile,
+  RepoOption,
+  RepoTree,
+  StudioKind,
+  NotebookPage,
+  NotebookSource,
+  NotebookSourceCreate,
+  NotebookSourceDetail,
+  TaskOption,
+} from '@/types/notebook'
+
+import { MOError, api, getApiBaseUrl } from './client'
+import { conversationKeys } from './conversations'
+
+const nb = (id: string) => `/api/notebooks/${encodeURIComponent(id)}`
+
+export const notebookKeys = {
+  all: ['notebooks'] as const,
+  list: (q: string) => ['notebooks', 'list', q] as const,
+  sources: (id: string) => ['notebooks', id, 'sources'] as const,
+  source: (id: string, sourceId: string) => ['notebooks', id, 'sources', sourceId] as const,
+  notes: (id: string) => ['notebooks', id, 'notes'] as const,
+  taskOptions: (q: string) => ['notebooks', 'task-options', q] as const,
+  repoOptions: (q: string) => ['notebooks', 'repo-options', q] as const,
+  tree: (id: string, sourceId: string) => ['notebooks', id, 'sources', sourceId, 'tree'] as const,
+  file: (id: string, sourceId: string, path: string) => ['notebooks', id, 'sources', sourceId, 'file', path] as const,
+  settings: (id: string) => ['notebooks', id, 'settings'] as const,
+  guide: (id: string) => ['notebooks', id, 'guide'] as const,
+}
+
+/** Human-readable failure text for notebook API errors (detail is Chinese from the server). */
+export function notebookErrorText(error: unknown, fallback: string): string {
+  if (error instanceof MOError && typeof error.detail === 'string' && error.detail.trim()) {
+    return error.detail
+  }
+  return fallback
+}
+
+export function useNotebooks(q = '') {
+  return useQuery({
+    queryKey: notebookKeys.list(q),
+    queryFn: () => api<NotebookPage>(`/api/notebooks?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    placeholderData: keepPreviousData,
+  })
+}
+
+function useInvalidateNotebook() {
+  const client = useQueryClient()
+  return (notebookId?: string) => {
+    void client.invalidateQueries({ queryKey: notebookKeys.all })
+    void client.invalidateQueries({ queryKey: conversationKeys.lists })
+    if (notebookId) {
+      void client.invalidateQueries({ queryKey: conversationKeys.detail(notebookId), exact: true })
+    }
+  }
+}
+
+export function useRenameNotebook() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, title }: { notebookId: string; title: string }) =>
+      api<void>(nb(notebookId), { method: 'PATCH', body: JSON.stringify({ title }) }, 204),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useNotebookSources(notebookId: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.sources(notebookId ?? ''),
+    queryFn: () => api<NotebookSource[]>(`${nb(notebookId!)}/sources`),
+    enabled: Boolean(notebookId),
+  })
+}
+
+export function useNotebookSource(notebookId: string | undefined, sourceId: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.source(notebookId ?? '', sourceId ?? ''),
+    queryFn: () => api<NotebookSourceDetail>(`${nb(notebookId!)}/sources/${encodeURIComponent(sourceId!)}`),
+    enabled: Boolean(notebookId && sourceId),
+  })
+}
+
+export function useAddSource() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, payload }: { notebookId: string; payload: NotebookSourceCreate }) =>
+      api<NotebookSource>(
+        `${nb(notebookId)}/sources`,
+        { method: 'POST', body: JSON.stringify(payload) },
+        201,
+        payload.kind === 'url' || payload.kind === 'repo' ? 90_000 : 20_000,
+      ),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export async function uploadNotebookSource(notebookId: string, file: File): Promise<NotebookSource> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch(`${getApiBaseUrl()}${nb(notebookId)}/sources/upload`, { method: 'POST', body: form })
+  if (!res.ok) {
+    let detail: unknown = res.statusText
+    let code = 'upload_failed'
+    try {
+      const body = (await res.json()) as { error?: string; detail?: unknown }
+      detail = body.detail ?? detail
+      code = body.error ?? code
+    } catch {
+      /* ignore */
+    }
+    throw new MOError(res.status, code, detail)
+  }
+  return (await res.json()) as NotebookSource
+}
+
+export function useUploadSource() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, file }: { notebookId: string; file: File }) => uploadNotebookSource(notebookId, file),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useUpdateSource() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, sourceId, enabled }: { notebookId: string; sourceId: string; enabled: boolean }) =>
+      api<NotebookSource>(`${nb(notebookId)}/sources/${encodeURIComponent(sourceId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      }),
+    onMutate: async ({ notebookId, sourceId, enabled }) => {
+      const key = notebookKeys.sources(notebookId)
+      await client.cancelQueries({ queryKey: key })
+      const previous = client.getQueryData<NotebookSource[]>(key)
+      client.setQueryData<NotebookSource[]>(key, (items) =>
+        items?.map((item) => (item.id === sourceId ? { ...item, enabled } : item)),
+      )
+      return { previous, key }
+    },
+    onError: (_e, _v, context) => {
+      if (context?.previous) client.setQueryData(context.key, context.previous)
+    },
+    onSettled: (_d, _e, { notebookId }) => {
+      void client.invalidateQueries({ queryKey: notebookKeys.sources(notebookId) })
+    },
+  })
+}
+
+export function useDeleteSource() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, sourceId }: { notebookId: string; sourceId: string }) =>
+      api<void>(`${nb(notebookId)}/sources/${encodeURIComponent(sourceId)}`, { method: 'DELETE' }, 204),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useNotebookNotes(notebookId: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.notes(notebookId ?? ''),
+    queryFn: () => api<NotebookNote[]>(`${nb(notebookId!)}/notes`),
+    enabled: Boolean(notebookId),
+    // Studio outputs generate in the background: poll while any is still generating.
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((note) => note.status === 'generating') ? 2500 : false,
+  })
+}
+
+export function useStartStudio() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, kind, focus }: { notebookId: string; kind: StudioKind; focus?: string }) =>
+      api<NotebookNote>(`${nb(notebookId)}/studio`, { method: 'POST', body: JSON.stringify({ kind, focus: focus || null }) }, 202),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useSaveNoteProgress() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, noteId, answers }: { notebookId: string; noteId: string; answers: Record<string, string> }) =>
+      api<NotebookNote>(`${nb(notebookId)}/notes/${encodeURIComponent(noteId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ progress: { answers } }),
+      }),
+    onSuccess: (_d, { notebookId }) => {
+      void client.invalidateQueries({ queryKey: notebookKeys.notes(notebookId) })
+    },
+  })
+}
+
+export function useRepoTree(notebookId: string | undefined, sourceId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: notebookKeys.tree(notebookId ?? '', sourceId ?? ''),
+    queryFn: () => api<RepoTree>(`${nb(notebookId!)}/sources/${encodeURIComponent(sourceId!)}/tree`),
+    enabled: Boolean(notebookId && sourceId) && enabled,
+  })
+}
+
+export function useUpdateRepoTree() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, sourceId, disabled }: { notebookId: string; sourceId: string; disabled: string[] }) =>
+      api<RepoTree>(`${nb(notebookId)}/sources/${encodeURIComponent(sourceId)}/tree`, {
+        method: 'PUT',
+        body: JSON.stringify({ disabled_nodes: disabled }),
+      }),
+    onMutate: async ({ notebookId, sourceId, disabled }) => {
+      const key = notebookKeys.tree(notebookId, sourceId)
+      await client.cancelQueries({ queryKey: key })
+      const previous = client.getQueryData<RepoTree>(key)
+      const off = new Set(disabled)
+      client.setQueryData<RepoTree>(key, (tree) =>
+        tree ? { ...tree, nodes: tree.nodes.map((node) => ({ ...node, enabled: !off.has(node.key) })) } : tree,
+      )
+      return { previous, key }
+    },
+    onError: (_e, _v, context) => {
+      if (context?.previous) client.setQueryData(context.key, context.previous)
+    },
+    onSuccess: (tree, { notebookId, sourceId }) => {
+      client.setQueryData(notebookKeys.tree(notebookId, sourceId), tree)
+    },
+  })
+}
+
+export function useSourceFile(notebookId: string | undefined, sourceId: string | undefined, path: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.file(notebookId ?? '', sourceId ?? '', path ?? ''),
+    queryFn: () =>
+      api<NotebookSourceFile>(
+        `${nb(notebookId!)}/sources/${encodeURIComponent(sourceId!)}/file?path=${encodeURIComponent(path!)}`,
+      ),
+    enabled: Boolean(notebookId && sourceId && path),
+    staleTime: 5 * 60_000,
+  })
+}
+
+export function useNotebookSettings(notebookId: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.settings(notebookId ?? ''),
+    queryFn: () => api<NotebookSettings>(`${nb(notebookId!)}/settings`),
+    enabled: Boolean(notebookId),
+  })
+}
+
+export function useUpdateNotebookSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, settings }: { notebookId: string; settings: NotebookSettings }) =>
+      api<NotebookSettings>(`${nb(notebookId)}/settings`, { method: 'PUT', body: JSON.stringify(settings) }),
+    onSuccess: (settings, { notebookId }) => {
+      client.setQueryData(notebookKeys.settings(notebookId), settings)
+    },
+  })
+}
+
+export function useNotebookGuide(notebookId: string | undefined) {
+  return useQuery({
+    queryKey: notebookKeys.guide(notebookId ?? ''),
+    queryFn: () => api<NotebookGuide>(`${nb(notebookId!)}/guide`),
+    enabled: Boolean(notebookId),
+  })
+}
+
+export function useRepoOptions(q: string, enabled = true) {
+  return useQuery({
+    queryKey: notebookKeys.repoOptions(q),
+    queryFn: () => api<RepoOption[]>(`/api/notebooks/repo-options?limit=40${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useCreateNote() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({
+      notebookId,
+      payload,
+    }: {
+      notebookId: string
+      payload: { title?: string; content?: string; source_message_id?: string; origin?: NotebookNote['origin'] }
+    }) => api<NotebookNote>(`${nb(notebookId)}/notes`, { method: 'POST', body: JSON.stringify(payload) }, 201),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useUpdateNote() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, noteId, title, content }: { notebookId: string; noteId: string; title?: string; content?: string }) =>
+      api<NotebookNote>(`${nb(notebookId)}/notes/${encodeURIComponent(noteId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title, content }),
+      }),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useDeleteNote() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, noteId }: { notebookId: string; noteId: string }) =>
+      api<void>(`${nb(notebookId)}/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }, 204),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useNoteToSource() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, noteId }: { notebookId: string; noteId: string }) =>
+      api<NotebookSource>(`${nb(notebookId)}/notes/${encodeURIComponent(noteId)}/to-source`, { method: 'POST' }, 201),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
+}
+
+export function useTaskOptions(q: string, enabled = true) {
+  return useQuery({
+    queryKey: notebookKeys.taskOptions(q),
+    queryFn: () => api<TaskOption[]>(`/api/notebooks/task-options?limit=40${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Download a server-generated file (Markdown / DOCX) through a temporary object URL. */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const res = await fetch(`${getApiBaseUrl()}${path}`, { method: 'POST' })
+  if (!res.ok) {
+    let detail: unknown = '导出失败'
+    try {
+      detail = ((await res.json()) as { detail?: unknown }).detail ?? detail
+    } catch {
+      /* ignore */
+    }
+    throw new MOError(res.status, 'export_failed', detail)
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function exportReportPath(taskId: string, format: 'md' | 'docx'): string {
+  return `/api/tasks/${encodeURIComponent(taskId)}/export?format=${format}`
+}
+
+export function exportNotePath(notebookId: string, noteId: string, format: 'md' | 'docx'): string {
+  return `${nb(notebookId)}/notes/${encodeURIComponent(noteId)}/export?format=${format}`
+}
+
+export function exportNotesPath(notebookId: string, format: 'md' | 'docx'): string {
+  return `${nb(notebookId)}/notes/export?format=${format}`
+}

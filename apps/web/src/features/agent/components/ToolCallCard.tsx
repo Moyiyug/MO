@@ -51,99 +51,77 @@ export function ToolCallCard({ model }: ToolCallCardProps) {
   return (
     <article
       aria-label={`工具操作：${label}`}
-      className={`min-w-0 border bg-white/75 p-4 shadow-sm transition-[border-color,background-color] duration-200 motion-reduce:transition-none ${
-        failed
-          ? 'border-red-200'
-          : waiting
-            ? 'border-amber-300 bg-amber-50/45'
-            : 'border-blue-200/90'
-      }`}
+      className={`mo-tool-row min-w-0 ${failed ? 'is-failed' : waiting ? 'is-waiting' : active ? 'is-active' : ''}`}
     >
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-2.5">
+      <details open={failed || waiting}>
+        <summary className="mo-tool-row-summary">
           <Wrench
             aria-hidden="true"
-            className={`mt-0.5 size-4 shrink-0 text-blue-700 ${active ? 'motion-safe:animate-pulse motion-reduce:animate-none' : ''}`}
+            className={`size-3.5 shrink-0 ${active ? 'motion-safe:animate-pulse motion-reduce:animate-none' : ''}`}
           />
-          <div className="min-w-0">
-            <h3 className="break-words text-sm font-semibold text-[var(--mo-ink)]">
-              {label}
-            </h3>
-            <p className="mt-1 break-words text-sm text-[var(--mo-ink-muted)]">
-              {summary}
+          <h3 className="min-w-0 truncate font-medium">{label}</h3>
+          <span className="mo-tool-row-status">{TOOL_CARD_STATUS_LABEL[model.status]}</span>
+          <ChevronDown aria-hidden="true" className="mo-tool-row-chevron size-3.5 shrink-0" />
+        </summary>
+        <div className="mo-tool-row-body">
+          <p className="break-words">{summary}</p>
+          {nextAction ? (
+            <p className="mt-1.5 border-l-2 border-[var(--mo-line-strong)] pl-2.5">
+              下一步：{nextAction}
             </p>
-          </div>
-        </div>
-        <span className="shrink-0 rounded-full border border-current/20 px-2 py-0.5 text-xs font-medium text-blue-800">
-          {TOOL_CARD_STATUS_LABEL[model.status]}
-        </span>
-      </div>
-
-      {nextAction ? (
-        <p className="mt-3 border-l-2 border-blue-300 pl-3 text-sm text-blue-950">
-          下一步：{nextAction}
-        </p>
-      ) : null}
-
-      {model.taskId || model.evidenceIds.length > 0 ? (
-        <div className="mt-3 flex min-w-0 flex-wrap gap-2">
-          {model.taskId ? (
-            <Link
-              to={routePaths.tasks.detail(model.taskId)}
-              className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50/60 px-2.5 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100"
-            >
-              打开研究任务
-              <ExternalLink aria-hidden="true" className="size-3" />
-            </Link>
           ) : null}
-          {model.evidenceIds.length > 0 ? (
-            <span className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600">
-              关联证据 {model.evidenceIds.length} 条
-            </span>
-          ) : null}
-          {model.taskId
-            ? model.evidenceIds.slice(0, 6).map((evidenceId, index) => (
+          {model.taskId || model.evidenceIds.length > 0 ? (
+            <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
+              {model.taskId ? (
                 <Link
-                  key={evidenceId}
-                  to={evidenceHref(model.taskId!, evidenceId)}
-                  aria-label={`查看证据 ${index + 1}`}
-                  className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-blue-300 hover:text-blue-800"
+                  to={routePaths.tasks.detail(model.taskId)}
+                  className="mo-chip-link"
                 >
-                  E{String(index + 1).padStart(2, '0')}
+                  打开研究任务
+                  <ExternalLink aria-hidden="true" className="size-3" />
                 </Link>
-              ))
-            : null}
-          {model.taskId && model.evidenceIds.length > 6 ? (
-            <Link
-              to={routePaths.tasks.section(model.taskId, 'evidence')}
-              className="rounded border border-dashed border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-600 hover:border-blue-300 hover:text-blue-800"
-            >
-              查看全部
-            </Link>
+              ) : null}
+              {model.evidenceIds.length > 0 ? (
+                <span className="mo-chip-muted">关联证据 {model.evidenceIds.length} 条</span>
+              ) : null}
+              {model.taskId
+                ? model.evidenceIds
+                    .filter((evidenceId) => !evidenceId.startsWith('nbchunk:'))
+                    .slice(0, 6)
+                    .map((evidenceId, index) => (
+                      <Link
+                        key={evidenceId}
+                        to={evidenceHref(model.taskId!, evidenceId)}
+                        aria-label={`查看证据 ${index + 1}`}
+                        className="mo-chip-link"
+                      >
+                        E{String(index + 1).padStart(2, '0')}
+                      </Link>
+                    ))
+                : null}
+            </div>
+          ) : null}
+          {technicalMetadata.length > 0 ? (
+            <details className="mt-2 text-[0.68rem]">
+              <summary className="cursor-pointer list-none font-medium hover:text-[var(--mo-cobalt)]">
+                技术信息
+              </summary>
+              <dl className="mt-1 grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 break-words font-mono">
+                {technicalMetadata.map(([key, value]) => (
+                  <div key={key} className="contents">
+                    <dt>{TECHNICAL_METADATA_LABELS[key]}</dt>
+                    <dd>
+                      {typeof value === 'string'
+                        ? safeBusinessText(value, '—')
+                        : (value ?? '—')}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
           ) : null}
         </div>
-      ) : null}
-
-      {technicalMetadata.length > 0 ? (
-        <details className="mt-3 border-t border-blue-100 pt-2 text-xs text-[var(--mo-ink-muted)]">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium hover:text-blue-800">
-            <ChevronDown aria-hidden="true" className="size-3.5" />
-            技术信息
-          </summary>
-          <dl className="mt-2 grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 break-words font-mono text-[0.68rem]">
-            {technicalMetadata.map(([key, value]) => (
-              <div key={key} className="contents">
-                <dt>{TECHNICAL_METADATA_LABELS[key]}</dt>
-                <dd>
-                  {typeof value === 'string'
-                    ? safeBusinessText(value, '—')
-                    : (value ?? '—')}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      ) : null}
+      </details>
     </article>
   )
 }

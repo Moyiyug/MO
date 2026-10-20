@@ -1,5 +1,5 @@
 import { LoaderCircle, SendHorizontal } from 'lucide-react'
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
@@ -17,6 +17,12 @@ export interface AgentComposerProps {
   activeTurn?: boolean
   archived?: boolean
   placeholder?: string
+  /** Slot rendered left of the textarea (the notebook "+" menu). */
+  leading?: ReactNode
+  /** When false, ignore the scenario-bar skill/task pinning (notebook view lets the model route). */
+  scenarioSelection?: boolean
+  /** Extra hint rendered in the footer, e.g. how many sources are in context. */
+  footerHint?: ReactNode
 }
 
 interface PendingSubmission {
@@ -32,6 +38,9 @@ export function AgentComposer({
   activeTurn = false,
   archived = false,
   placeholder = '描述你想调研的问题，或让 Agent 帮你推进已有研究…',
+  leading,
+  scenarioSelection = true,
+  footerHint,
 }: AgentComposerProps) {
   const navigate = useNavigate()
   const createConversation = useCreateConversation()
@@ -43,8 +52,10 @@ export function AgentComposer({
   const beginHandoff = useAgentUiStore((state) => state.beginHandoff)
   const acceptHandoff = useAgentUiStore((state) => state.acceptHandoff)
   const failHandoff = useAgentUiStore((state) => state.failHandoff)
-  const selectedSkillId = useAgentUiStore((state) => state.selectedSkillId)
-  const boundTaskId = useAgentUiStore((state) => state.boundTaskId)
+  const storeSkillId = useAgentUiStore((state) => state.selectedSkillId)
+  const storeTaskId = useAgentUiStore((state) => state.boundTaskId)
+  const selectedSkillId = scenarioSelection ? storeSkillId : null
+  const boundTaskId = scenarioSelection ? storeTaskId : null
   const submittingRef = useRef(false)
   const pendingSubmissionRef = useRef<PendingSubmission | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -149,11 +160,12 @@ export function AgentComposer({
 
   return (
     <form
-      className="min-w-0 border-t border-[var(--mo-line)] bg-[var(--mo-paper-glass)] p-3 sm:p-4"
+      className="mo-composer min-w-0"
       onSubmit={handleSubmit}
       aria-label="Agent 消息输入"
     >
-      <div className="mo-blueprint-panel flex min-w-0 items-end gap-2 p-2 sm:gap-3 sm:p-3">
+      <div className="mo-composer-box flex min-w-0 items-end gap-2 p-2 sm:gap-2.5">
+        {leading}
         <Textarea
           aria-label="发送给 Agent"
           value={draft}
@@ -162,7 +174,7 @@ export function AgentComposer({
           placeholder={placeholder}
           disabled={disabled}
           rows={2}
-          className="max-h-48 min-h-16 min-w-0 resize-y border-0 bg-transparent shadow-none focus-visible:ring-0"
+          className="max-h-48 min-h-12 min-w-0 resize-none border-0 bg-transparent text-[15px] leading-6 shadow-none focus-visible:ring-0"
         />
         <Button
           type="submit"
@@ -178,7 +190,8 @@ export function AgentComposer({
           )}
         </Button>
       </div>
-      <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--mo-ink-muted)]">
+      <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[var(--mo-ink-muted)]">
+        {footerHint ? <span className="min-w-0 truncate">{footerHint}</span> : null}
         {isSubmitting ? (
           <span
             role="status"

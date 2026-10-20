@@ -51,7 +51,7 @@ describe('AgentNewView', () => {
     await userEvent.click(screen.getByRole('button', { name: /报告问答/ }))
 
     expect(screen.getByLabelText('发送给 Agent')).toHaveValue(
-      '请基于任务 （请先在下方选择任务） 的报告与证据账本回答：为什么报告会给出当前结论？请用 [E01] 形式引用证据；没有证据的部分请明确标成「推断」。',
+      '请基于任务（请先在下方选择任务）的报告与证据账本回答：为什么报告会给出当前结论？请用 [E01] 形式引用证据；没有证据的部分请明确标成「推断」。',
     )
     expect(useAgentUiStore.getState().drafts['conversation-elsewhere']).toBe('保留我')
     expect(useAgentUiStore.getState().selectedSkillId).toBe('evidence-qa')

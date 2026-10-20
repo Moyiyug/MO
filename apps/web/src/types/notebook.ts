@@ -1,0 +1,195 @@
+/** Notebook (= Agent conversation) sources, notes and task options. */
+
+export type NotebookSourceKind = 'task' | 'repo' | 'url' | 'text' | 'file' | 'note'
+
+export interface NotebookSource {
+  id: string
+  notebook_id: string
+  /** Visible citation prefix, e.g. "S2" */
+  ref: string
+  ordinal: number
+  kind: NotebookSourceKind
+  title: string
+  status: 'ready' | 'failed'
+  enabled: boolean
+  /** Internal only — never rendered. */
+  task_id: string | null
+  task_status: string | null
+  url: string | null
+  mime_type: string | null
+  char_count: number
+  chunk_count: number
+  error_message: string | null
+  /** Repo sources: 'task_analysis' (reused MO analysis) | 'github' */
+  origin?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ChunkMeta {
+  section?: string
+  path?: string
+  start_line?: number
+  end_line?: number
+  symbol?: string
+  language?: string
+  title?: string
+  snippet_lines?: [number, number]
+  [key: string]: unknown
+}
+
+export interface NotebookSourceChunk {
+  id: string
+  ref: string
+  chunk_index: number
+  text: string
+  meta?: ChunkMeta
+}
+
+export interface NotebookSourceFile {
+  path: string
+  language: string
+  text: string
+  start_line: number
+  truncated: boolean
+  complete: boolean
+}
+
+export interface RepoTreeNode {
+  key: string
+  kind: 'overview' | 'call_path' | 'file' | 'readme' | 'design' | 'params' | 'modules' | 'paper' | 'other'
+  label: string
+  group: string
+  enabled: boolean
+  refs: string[]
+  path: string | null
+  role: string | null
+  is_entry: boolean
+  symbols: string[]
+  callers: string[]
+  callees: string[]
+}
+
+export interface RepoTree {
+  source_id: string
+  ref: string
+  title: string
+  origin: string | null
+  nodes: RepoTreeNode[]
+}
+
+export interface RepoOption {
+  repo_url: string
+  repo_name: string
+  /** Internal only — never rendered. */
+  task_id: string
+  task_title: string
+  analyzed_at: string | null
+  has_call_paths: boolean
+}
+
+export interface NotebookSettings {
+  goal: string
+  level: 'beginner' | 'intermediate' | 'expert'
+  focus: string
+  chat_mode: 'default' | 'tutor'
+  response_length: 'shorter' | 'default' | 'longer'
+}
+
+export interface NotebookGuide {
+  title: string
+  summary: string
+  source_count: number
+  enabled_count: number
+  read_first: { path: string; reason: string; ref: string | null }[]
+  questions: string[]
+  has_repo: boolean
+}
+
+export type StudioKind = 'study_guide' | 'principles' | 'call_paths' | 'glossary' | 'faq' | 'quiz'
+
+export interface CallPathGraph {
+  paths: {
+    title: string
+    ref: string
+    repo: string
+    steps: { order: number; title: string; symbol: string | null; path: string | null; ref: string | null }[]
+  }[]
+}
+
+export interface QuizItem {
+  id: string
+  type: 'choice' | 'order' | 'fill' | 'short'
+  question: string
+  code: string | null
+  code_ref: string | null
+  options: string[]
+  answer: string | string[]
+  explanation: string
+  refs: string[]
+}
+
+export interface NoteMeta {
+  stage?: 'collecting' | 'generating' | 'checking' | 'done' | 'failed'
+  stage_label?: string
+  focus?: string
+  source_count?: number
+  quality?: { citations?: number; warning?: string; dropped_refs?: string[] }
+  graph?: CallPathGraph
+  quiz?: QuizItem[]
+  progress?: { answers?: Record<string, string> }
+  error?: string
+}
+
+export interface NotebookSourceDetail extends NotebookSource {
+  chunks: NotebookSourceChunk[]
+  summary: string | null
+}
+
+export type NotebookSourceCreate =
+  | { kind: 'task'; task_id: string }
+  | { kind: 'repo'; url?: string; task_id?: string }
+  | { kind: 'url'; url: string; title?: string }
+  | { kind: 'text'; text: string; title?: string }
+
+export interface NotebookNote {
+  id: string
+  notebook_id: string
+  title: string
+  content: string
+  origin: 'manual' | 'message' | 'studio'
+  kind?: StudioKind | null
+  status?: 'ready' | 'generating' | 'failed'
+  meta?: NoteMeta
+  source_message_id: string | null
+  evidence_ids: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface NotebookSummary {
+  id: string
+  title: string
+  status: string
+  source_count: number
+  note_count: number
+  message_count: number
+  task_titles: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface NotebookPage {
+  items: NotebookSummary[]
+  total: number
+}
+
+export interface TaskOption {
+  /** Internal only — never rendered. */
+  task_id: string
+  title: string
+  goal: string
+  status: string
+  updated_at: string | null
+  has_report: boolean
+}

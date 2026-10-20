@@ -21,6 +21,8 @@ import {
   type ConversationStreamState,
 } from './conversationStreamReducer'
 
+const MID_TURN_REFRESH = new Set(['tool.completed', 'tool.failed', 'turn.status', 'turn.failed'])
+
 const INITIAL_RECONNECT_DELAY_MS = 500
 const MAX_RECONNECT_DELAY_MS = 8_000
 export const MAX_MESSAGE_RECONCILIATION_PAGES = 50
@@ -228,6 +230,12 @@ export function useConversationStream(
             if (event.seq <= lastSeqRef.current) return
             lastSeqRef.current = event.seq
             dispatch({ type: 'event.received', event })
+
+            // Interim answers and tool audit rows are persisted mid-turn (e.g. before an
+            // approval card): pull them in instead of waiting for the final answer.
+            if (MID_TURN_REFRESH.has(event.event_type)) {
+              void queryClient.invalidateQueries({ queryKey: conversationKeys.messages(conversationId) })
+            }
 
             if (event.event_type === 'assistant.completed') {
               const messageId = completedMessageId(event)

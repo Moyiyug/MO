@@ -1,3 +1,3 @@
-import { AgentNewView } from '@/features/agent/AgentNewView'
+import { NotebookCreateView } from '@/features/notebook/NotebookCreateView'
 
-export function AgentNewRoute() { return <AgentNewView /> }
+export function AgentNewRoute() { return <NotebookCreateView /> }

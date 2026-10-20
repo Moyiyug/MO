@@ -40,6 +40,40 @@ class AgentModelClient(Protocol):
     ) -> AgentModelTurn | ModelAssistantTurn: ...
 
 
+_ASK_PHRASES = ("请选择", "请选", "选一个", "请告诉我", "请确认", "你想", "您想", "哪一个", "哪个", "哪一份")
+
+
+def _is_clarifying_question(raw: str) -> bool:
+    text = (raw or "").strip()
+    if not text or len(text) > 1500 or text.startswith("{"):
+        return False
+    asks = "？" in text or text.rstrip().endswith("?")
+    return asks and any(phrase in text for phrase in _ASK_PHRASES)
+
+
+def _json_object(content: str) -> str:
+    """Tolerate code fences or a sentence around the JSON object."""
+    text = (content or "").strip()
+    start, end = text.find("{"), text.rfind("}")
+    return text[start : end + 1] if 0 <= start < end else text
+
+
+def _routing_transcript(messages: list[dict[str, Any]], *, limit: int = 8) -> str:
+    """Last few user/assistant text turns, newest last; tool traffic omitted."""
+    lines: list[str] = []
+    for message in messages:
+        role = message.get("role")
+        content = message.get("content")
+        if role not in {"user", "assistant"} or not isinstance(content, str) or not content.strip():
+            continue
+        label = "用户" if role == "user" else "助手"
+        lines.append(f"{label}：{content.strip()[:1200]}")
+    recent = lines[-limit:]
+    if not recent:
+        return "（没有可用的对话内容）"
+    return "对话摘录（最后一条是需要路由的用户消息）：\n" + "\n\n".join(recent)
+
+
 class GatewayAgentModelClient:
     """Recipe router; it never names a provider or profile."""
 
@@ -61,17 +95,19 @@ class GatewayAgentModelClient:
                 {
                     "role": "system",
                     "content": (
-                        "Select exactly one MO skill for the user turn. Return JSON "
+                        "Select exactly one MO skill for the latest user message. Return only JSON "
                         'with keys "skill_id" and "skill_version". Available skills: '
                         + json.dumps(choices, ensure_ascii=False)
                     ),
                 },
-                *messages,
+                # Tool-call history confuses the router (it may return nothing): give it a
+                # compact text transcript instead.
+                {"role": "user", "content": _routing_transcript(messages)},
             ],
             retry_ambiguous=False,
         )
         try:
-            parsed = json.loads(content)
+            parsed = json.loads(_json_object(content))
             skill_id = parsed["skill_id"]
             skill_version = parsed["skill_version"]
             if not isinstance(skill_id, str) or not isinstance(skill_version, str):
@@ -120,7 +156,8 @@ class GatewayAgentModelClient:
                         "action_receipt. claims must be a list "
                         "of {task_id,label,text,evidence_ids,claims_reproduction_success}. "
                         "Use label fact, inference, recommendation, or pending. Every "
-                        "non-pending research claim must cite task-local evidence_ids; "
+                        "non-pending research claim must cite task-local evidence_ids or notebook "
+                        "source labels such as \"S2.3\" (task_id may be empty for source-only claims); "
                         "use pending when evidence is insufficient. Navigation or action "
                         "receipts may use an empty claims list. Do not hide research "
                         "assertions in content without matching claim metadata. "
@@ -206,10 +243,11 @@ class GatewayAgentModelClient:
                 ],
                 response_kind="research",
             )
+        # A plain-text question back to the user (e.g. "which of these tasks?") makes
+        # no factual claim, so it can be shown as a clarification as-is.
+        if _is_clarifying_question(raw):
+            return AgentModelTurn(content=_unwrap_content(raw), response_kind="clarification")
         return AgentModelTurn(
-            content=(
-                "The model response could not be safely classified. "
-                "Please clarify the requested conclusion or retry this turn."
-            ),
+            content="这次回复无法安全归类，请换个说法说明你想要的结论，或重试本轮。",
             response_kind="clarification",
         )

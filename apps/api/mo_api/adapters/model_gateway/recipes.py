@@ -242,6 +242,13 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         max_tokens=3072,
     ),
     _recipe(
+        "notebook.studio",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.LOW,
+        max_tokens=16384,
+        timeout_seconds=240.0,
+    ),
+    _recipe(
         "paper.query_fill",
         role=ModelRole.FAST,
         thinking=ThinkingLevel.OFF,

@@ -203,6 +203,7 @@ async def test_conversation_reads_expose_only_typed_audit_presentations(
         "error_code": None,
         "summary": "Created a planning task with a traceable audit record.",
         "next_action": "Review the plan before approval.",
+        "choices": [],
     }
     serialized = response.text.lower()
     assert "must-not-leak" not in serialized
@@ -315,7 +316,10 @@ async def test_conversation_detail_projects_pending_approval_and_safe_failure(
         "impact": "批准后推进受控执行",
         "required_action": "批准或拒绝",
         "risk": "high",
+        "action_title": waiting_detail["pending_approval"]["action_title"],
+        "details": waiting_detail["pending_approval"]["details"],
     }
+    assert isinstance(waiting_detail["pending_approval"]["details"], list)
 
     failed = await client.post("/api/conversations", json={})
     failed_id = failed.json()["id"]

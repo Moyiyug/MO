@@ -1,0 +1,72 @@
+import { useQueries } from '@tanstack/react-query'
+import { useMemo } from 'react'
+
+import { api } from '@/api/client'
+import { notebookKeys } from '@/api/notebooks'
+import type { ChunkMeta, NotebookSource, NotebookSourceDetail } from '@/types/notebook'
+
+export interface ChunkRef {
+  ref: string
+  sourceId: string
+  sourceTitle: string
+  sourceKind: NotebookSource['kind']
+  text: string
+  meta: ChunkMeta
+}
+
+export interface ChunkIndex {
+  byRef: Record<string, ChunkRef>
+  /** "S2" → title (also used to decide whether a label is linkable) */
+  titleByPrefix: Record<string, string>
+  sourceIdByPrefix: Record<string, string>
+}
+
+/** Every chunk of every source, keyed by visible label (S2.3), for hover previews and click-to-open. */
+export function useChunkIndex(notebookId: string, sources: NotebookSource[] | undefined): ChunkIndex {
+  const list = sources ?? []
+  const results = useQueries({
+    queries: list.map((source) => ({
+      queryKey: notebookKeys.source(notebookId, source.id),
+      queryFn: () =>
+        api<NotebookSourceDetail>(
+          `/api/notebooks/${encodeURIComponent(notebookId)}/sources/${encodeURIComponent(source.id)}`,
+        ),
+      staleTime: 60_000,
+    })),
+  })
+  const signature = results.map((result) => result.dataUpdatedAt).join(',')
+  const listKey = list.map((source) => `${source.id}:${source.title}`).join('|')
+  return useMemo(() => {
+    const byRef: Record<string, ChunkRef> = {}
+    const titleByPrefix: Record<string, string> = {}
+    const sourceIdByPrefix: Record<string, string> = {}
+    list.forEach((source) => {
+      titleByPrefix[source.ref] = source.title
+      sourceIdByPrefix[source.ref] = source.id
+    })
+    for (const result of results) {
+      const detail = result.data
+      if (!detail) continue
+      for (const chunk of detail.chunks) {
+        byRef[chunk.ref] = {
+          ref: chunk.ref,
+          sourceId: detail.id,
+          sourceTitle: detail.title,
+          sourceKind: detail.kind,
+          text: chunk.text,
+          meta: chunk.meta ?? {},
+        }
+      }
+    }
+    return { byRef, titleByPrefix, sourceIdByPrefix }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, listKey])
+}
+
+export function chunkLocation(meta: ChunkMeta | undefined): string | null {
+  if (!meta?.path) return null
+  if (meta.start_line) {
+    return `${meta.path}:${meta.start_line}${meta.end_line && meta.end_line !== meta.start_line ? `-${meta.end_line}` : ''}`
+  }
+  return meta.path
+}

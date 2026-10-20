@@ -194,6 +194,23 @@ export interface AgentToolCallPresentation {
   error_code: string | null
   summary: string
   next_action: string | null
+  /** Pickable candidates (find_tasks). Ids stay internal; only titles are shown. */
+  choices?: AgentToolChoice[]
+}
+
+export interface AgentToolChoice {
+  kind: 'task'
+  task_id: string
+  title: string
+  status: string
+  updated_at: string | null
+  has_report: boolean
+}
+
+export interface AgentApprovalDetail {
+  label: string
+  value: string
+  kind?: 'text' | 'quote' | 'rewrite' | string
 }
 
 export interface AgentApprovalPresentation {
@@ -204,6 +221,8 @@ export interface AgentApprovalPresentation {
   impact: string
   required_action: string
   risk: ApprovalRisk
+  action_title?: string | null
+  details?: AgentApprovalDetail[]
 }
 
 export interface AgentTurnFailurePresentation {

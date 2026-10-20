@@ -1,5 +1,7 @@
 import type {
+  AgentApprovalDetail,
   AgentToolCall,
+  AgentToolChoice,
   AgentToolCallPresentation,
   ApprovalRisk,
   ApprovalStatus,
@@ -23,6 +25,20 @@ export interface ApprovalCardModel {
   impact: string
   requiredAction: string
   risk?: ApprovalRisk | null
+  actionTitle?: string | null
+  details?: AgentApprovalDetail[]
+}
+
+function approvalDetails(value: unknown): AgentApprovalDetail[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return []
+    const record = item as Record<string, unknown>
+    const label = nonBlank(record.label)
+    const text = nonBlank(record.value)
+    if (!label || !text) return []
+    return [{ label, value: text, kind: nonBlank(record.kind) ?? 'text' }]
+  })
 }
 
 export type ToolCardStatus = ToolCallStatus | 'recorded'
@@ -36,6 +52,8 @@ export interface ToolCardModel {
   taskId: string | null
   evidenceIds: string[]
   technicalMetadata: Record<string, string | number | null>
+  toolName?: string
+  choices?: AgentToolChoice[]
 }
 
 function nonBlank(value: unknown): string | null {
@@ -58,6 +76,8 @@ export function approvalCardFromWaitingEvent(
     requiredAction:
       nonBlank(event.payload.required_action) ?? '请选择批准或拒绝。',
     risk: null,
+    actionTitle: nonBlank(event.payload.action_title),
+    details: approvalDetails(event.payload.details),
   }
 }
 
@@ -91,6 +111,8 @@ export function toolCardFromPresentation(
     nextAction: safeBusinessText(call.next_action, '') || null,
     taskId: call.task_id,
     evidenceIds: [...call.evidence_ids],
+    toolName: call.tool_name,
+    choices: call.choices ?? [],
     technicalMetadata: {
       skill_id: safeBusinessText(call.skill_id, '—'),
       skill_version: safeBusinessText(call.skill_version, '—'),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..models.agent import AgentToolError
 from ..models.enums import ClaimLabel
@@ -24,12 +24,25 @@ class PolicyDecision(BaseModel):
     error: AgentToolError | None = None
 
 
+NOTEBOOK_EVIDENCE_SCOPE = "__notebook__"
+
+
 class AgentResearchClaim(BaseModel):
-    task_id: str
+    task_id: str = ""
     label: ClaimLabel
     text: str = Field(min_length=1)
     evidence_ids: list[str] = Field(default_factory=list)
     claims_reproduction_success: bool = False
+
+    @field_validator("task_id", mode="before")
+    @classmethod
+    def _none_task(cls, value: Any) -> Any:
+        return "" if value is None else value
+
+    @field_validator("evidence_ids", mode="before")
+    @classmethod
+    def _none_evidence(cls, value: Any) -> Any:
+        return [] if value is None else value
 
 
 class EvidenceDescriptor(BaseModel):
@@ -96,7 +109,12 @@ def validate_assistant_claims(
         if (
             not claim.evidence_ids
             or any(item is None for item in resolved)
-            or any(item is not None and item.task_id != claim.task_id for item in resolved)
+            or any(
+                item is not None
+                and item.task_id != claim.task_id
+                and item.task_id != NOTEBOOK_EVIDENCE_SCOPE
+                for item in resolved
+            )
         ):
             errors.append(
                 _error(

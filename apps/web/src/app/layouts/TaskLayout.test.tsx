@@ -320,10 +320,10 @@ describe('AgentLayout', () => {
 
     render(<RouterProvider router={router} />)
 
-    expect(screen.getByRole('complementary', { name: '会话列表' })).toHaveTextContent(
+    expect(screen.getByRole('complementary', { name: '笔记本列表' })).toHaveTextContent(
       'Conversation list',
     )
-    expect(screen.getByRole('region', { name: 'Agent 对话' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: '笔记本' })).toHaveTextContent(
       'Message timeline',
     )
     expect(screen.queryByRole('navigation', { name: '任务阶段' })).not.toBeInTheDocument()

@@ -16,7 +16,22 @@ export type AgentMessageHandoff = {
   boundTaskId?: string | null
 }
 
+export type SourcePreviewTarget = {
+  notebookId: string
+  sourceId: string
+  /** Chunk ref to highlight, e.g. "S2.3" */
+  highlightRef?: string | null
+}
+
+export type AddSourceMode = 'menu' | 'repo' | 'task' | 'url' | 'text' | 'file'
+
 interface AgentUiState {
+  sourcePreview: SourcePreviewTarget | null
+  addSource: { notebookId: string; mode: AddSourceMode; intent?: 'review' | 'scout' | null } | null
+  openSourcePreview: (target: SourcePreviewTarget) => void
+  closeSourcePreview: () => void
+  openAddSource: (notebookId: string, mode: AddSourceMode, intent?: 'review' | 'scout' | null) => void
+  closeAddSource: () => void
   drafts: Record<string, string>
   handoffs: Record<string, AgentMessageHandoff>
   sidebarOpen: boolean
@@ -37,6 +52,12 @@ interface AgentUiState {
 }
 
 export const useAgentUiStore = create<AgentUiState>((set) => ({
+  sourcePreview: null,
+  addSource: null,
+  openSourcePreview: (sourcePreview) => set({ sourcePreview }),
+  closeSourcePreview: () => set({ sourcePreview: null }),
+  openAddSource: (notebookId, mode, intent = null) => set({ addSource: { notebookId, mode, intent } }),
+  closeAddSource: () => set({ addSource: null }),
   drafts: {},
   handoffs: {},
   sidebarOpen: false,
