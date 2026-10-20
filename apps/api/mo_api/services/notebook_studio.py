@@ -296,9 +296,10 @@ def _mentions(text: str, term: str) -> bool:
 
 CITE_CHECK = """任务：核对引用。下面是刚生成的讲解里没有引用标签的段落，逐段判断它的内容能否由上面的来源片段支持：
 不要求逐字对应——段落里的事实（函数做什么、调用关系、数据流、参数作用、设计取舍）能在片段中找到依据，或是对片段内容的直接概括，就算支持；
-调试建议里的经验判断、片段里没有的因果推论、常识补充都不算支持。
-支持（yes）或部分支持（partial）的，refs 给 1-2 个最直接的片段标签（只能用来源片段里出现过的标签）；不支持（no）的 refs 留空。
-只输出一个 JSON 对象：{"items":[{"id":"P1","supported":"yes|partial|no","refs":["S1.3"]}]}"""
+调试建议里的经验判断、片段里没有的因果推论、常识补充都不算支持。拿不准时选 partial，不要选 yes。
+yes：段落的主要事实都能在片段里找到；refs 给 1-2 个最直接的片段标签（只能用来源片段里出现过的标签），quote 逐字摘录 refs 片段里最能支撑这段的一行原文（代码或文字，10-80 字符，不要改写）。
+partial：只有一部分能找到依据；no：找不到依据。这两种 refs、quote 留空。
+只输出一个 JSON 对象：{"items":[{"id":"P1","supported":"yes|partial|no","refs":["S1.3"],"quote":"原文"}]}"""
 
 CITE_CHECK_MAX = 24
 
@@ -317,27 +318,55 @@ def cite_check_messages(context: str, paragraphs: list[str]) -> list[dict[str, s
     ]
 
 
-def parse_cite_check(raw: str, paragraphs: list[str], valid: dict[str, str]) -> dict[str, list[str]]:
-    """paragraph text -> labels to append, for the paragraphs the check found supported."""
+def _squash(text: str) -> str:
+    return re.sub(r"[\s`'\"“”‘’]+", "", text or "").lower()
+
+
+def _confident(para: str, refs: list[str], quote: str, texts: dict[str, str] | None) -> bool:
+    """A 「yes」 is only trusted when its quote really is in the cited chunks and the code names
+    the paragraph talks about appear there too; otherwise the citation would be decoration."""
+    if texts is None:
+        return True
+    cited = "\n".join(texts.get(r, "") for r in refs)
+    q = _squash(quote)
+    if len(q) < 8 or q not in _squash(cited):
+        return False
+    terms = _paragraph_terms(para)
+    return not terms or sum(_mentions(cited, t) for t in terms) * 2 >= len(terms)
+
+
+def parse_cite_check(
+    raw: str, paragraphs: list[str], valid: dict[str, str], texts: dict[str, str] | None = None
+) -> tuple[dict[str, list[str]], set[str]]:
+    """(paragraph -> labels to append, paragraphs to leave uncited without counting them).
+
+    Labels are attached only for a confident 「yes」 (quote found verbatim in the cited chunks when
+    ``texts`` is given). A 「partial」 or unverifiable 「yes」 is *soft*: no citation, no banner.
+    A 「no」 stays a 缺少引用 paragraph.
+    """
+    attach: dict[str, list[str]] = {}
+    soft: set[str] = set()
     match = re.search(r"\{.*\}", raw or "", flags=re.S)
     if not match:
-        return {}
+        return attach, soft
     try:
         value, _repaired = load_lenient(match.group(0))
     except ValueError:
-        return {}
-    out: dict[str, list[str]] = {}
+        return attach, soft
     for item in (value.get("items") if isinstance(value, dict) else None) or []:
         if not isinstance(item, dict) or item.get("supported") not in ("yes", "partial"):
             continue
         m = re.fullmatch(r"P(\d{1,3})", str(item.get("id") or "").strip())
         if not m or not 1 <= int(m.group(1)) <= min(len(paragraphs), CITE_CHECK_MAX):
             continue
+        para = paragraphs[int(m.group(1)) - 1]
         refs = [str(r).strip().strip("[]") for r in item.get("refs") or [] if isinstance(r, str)]
         refs = [r for r in dict.fromkeys(refs) if r in valid and "." in r][:2]
-        if refs:
-            out[paragraphs[int(m.group(1)) - 1]] = refs
-    return out
+        if item.get("supported") == "yes" and refs and _confident(para, refs, str(item.get("quote") or ""), texts):
+            attach[para] = refs
+        else:
+            soft.add(para)
+    return attach, soft
 
 
 def attach_refs(body: str, verdict: dict[str, list[str]]) -> tuple[str, int]:
@@ -355,12 +384,16 @@ def _ref_order(ref: str) -> tuple[int, ...]:
 
 
 def validate_output(
-    text: str, valid: dict[str, str], verdict: dict[str, list[str]] | None = None
+    text: str,
+    valid: dict[str, str],
+    verdict: dict[str, list[str]] | None = None,
+    soft: set[str] | None = None,
 ) -> tuple[str, list[str], dict[str, Any]]:
     """Drop unknown labels, expand lists, attach verified citations, report citation coverage.
 
     ``verdict`` (from the citation check) maps an uncited paragraph to the source labels that
-    support it; only those paragraphs stop counting as 缺少引用.
+    support it; only those paragraphs stop counting as 缺少引用. ``soft`` paragraphs (the check
+    found partial or unverifiable support) stay uncited but do not count either.
     """
     body = _REF_LIST.sub(lambda m: "".join(f"[{p.strip()}]" for p in re.split(r"[,，、;；]", m.group(1))), text)
     dropped: list[str] = []
@@ -379,14 +412,18 @@ def validate_output(
     used = list(dict.fromkeys(_REF.findall(body)))
     paragraphs = _prose_paragraphs(body)
     cited = [p for p in paragraphs if _REF.search(p) or "推断" in p]
+    soft_keys = {_squash(p) for p in soft or ()}
+    softened = [p for p in paragraphs if p not in cited and _squash(p) in soft_keys]
     report = {
         "citations": len(used),
         "dropped_refs": sorted(set(dropped))[:20],
-        "uncited_paragraphs": max(0, len(paragraphs) - len(cited)),
+        "uncited_paragraphs": max(0, len(paragraphs) - len(cited) - len(softened)),
         "banned_phrases": [w for w in _BANNED if w in body],
     }
     if verdict is not None:
         report["evidence_attached"] = attached
+    if softened:
+        report["soft_uncited"] = len(softened)
     if not used:
         report["warning"] = "这份产出没有找到可靠引用，请谨慎参考。"
     elif report["uncited_paragraphs"] > max(2, len(paragraphs) // 3):
@@ -739,6 +776,18 @@ class StudioService:
             meta["callgraph_partial"] = partial
         return graph
 
+    def _chunk_texts(self, row: NotebookNoteTable, valid: dict[str, str]) -> dict[str, str] | None:
+        """Label -> chunk text for the cited sources (to verify a citation check's quotes)."""
+        from . import notebook_callgraph as cg
+
+        try:
+            infos = cg.chunk_infos(self.notebooks.enabled_chunks(row.conversation_id), only=set(valid))
+        except Exception:  # noqa: BLE001 - without texts nothing is attached (all soft)
+            return {}
+        finally:
+            self._release()
+        return {ref: info.text for ref, info in infos.items()}
+
     def _repo_files(self, notebook_id: str) -> dict[str, str] | None:
         """Whole files of the notebook's analysed repos (snapshot), to check calls past an excerpt."""
         from sqlmodel import select
@@ -860,7 +909,8 @@ class StudioService:
                     report["warning"] = "题目没有找到可靠引用，请谨慎参考。"
                 meta["quiz"] = quiz
             else:
-                verdict = None
+                verdict: dict[str, list[str]] | None = None
+                soft: set[str] = set()
                 pending = uncited_paragraphs(validate_output(raw, valid)[0])
                 if pending and complete_json is not None:
                     # citation check: an uncited paragraph whose content the sources do support gets
@@ -869,17 +919,18 @@ class StudioService:
                         check = await self._model(
                             row, lambda: complete_json("notebook.citecheck", cite_check_messages(context, pending)), what="citecheck"
                         )
-                        verdict = parse_cite_check(check, pending[:CITE_CHECK_MAX], valid)
+                        verdict, soft = parse_cite_check(check, pending[:CITE_CHECK_MAX], valid, self._chunk_texts(row, valid))
                     except _NoteDeleted:
                         raise
                     except Exception as exc:  # noqa: BLE001 - keep the plain coverage count
                         logger.warning("NOTEBOOK_STUDIO_CITECHECK_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
-                content, evidence, report = validate_output(raw, valid, verdict)
+                content, evidence, report = validate_output(raw, valid, verdict, soft)
                 if pending:
                     report["checked_paragraphs"] = len(pending[:CITE_CHECK_MAX])
                     meta["citecheck"] = {
                         "checked": len(pending[:CITE_CHECK_MAX]),
                         "attached": [{"p": p[:200], "refs": r} for p, r in (verdict or {}).items()][:CITE_CHECK_MAX],
+                        "soft": [p[:200] for p in sorted(soft)][:CITE_CHECK_MAX],
                     }
                 if len(content) < 200:
                     raise RuntimeError("OUTPUT_TOO_SHORT")

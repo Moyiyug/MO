@@ -197,14 +197,23 @@ def test_cite_check_attaches_only_supported_paragraphs() -> None:
     text = f"## 路径：查询\n\n{para_ok}\n\n{para_bad}\n\n要点 [S1.1]。" + "说明。" * 30
     pending = studio.uncited_paragraphs(studio.validate_output(text, valid)[0])
     assert pending == [para_ok, para_bad]
+    texts = {"S1.1": "auto top = searchBaseLayerST(cur, query, ef_);\nreturn top;", "S1.2": "def other(): pass"}
     raw = json.dumps({"items": [
-        {"id": "P1", "supported": "yes", "refs": ["S1.1", "S9.9"]},
+        {"id": "P1", "supported": "yes", "refs": ["S1.1", "S9.9"], "quote": "auto top = searchBaseLayerST(cur, query, ef_);"},
         {"id": "P2", "supported": "no", "refs": ["S1.2"]},
     ]})
-    verdict = studio.parse_cite_check(raw, pending, valid)
-    assert verdict == {para_ok: ["S1.1"]}
-    body, _ev, report = studio.validate_output(text, valid, verdict)
+    verdict, soft = studio.parse_cite_check(raw, pending, valid, texts)
+    assert verdict == {para_ok: ["S1.1"]} and soft == set()
+    body, _ev, report = studio.validate_output(text, valid, verdict, soft)
     assert para_ok + "[S1.1]" in body and report["uncited_paragraphs"] == 1 and report["evidence_attached"] == 1
+    # a 「yes」 whose quote is not in the cited chunk, or a 「partial」: no citation, and no 缺引用 count
+    for item in ({"supported": "yes", "refs": ["S1.1"], "quote": "searchKnn walks every layer down"},
+                 {"supported": "yes", "refs": ["S1.2"], "quote": "def other(): pass"},
+                 {"supported": "partial", "refs": ["S1.1"], "quote": "return top;"}):
+        verdict, soft = studio.parse_cite_check(json.dumps({"items": [{"id": "P1", **item}]}), pending, valid, texts)
+        assert verdict == {} and soft == {para_ok}, item
+        body, _ev, report = studio.validate_output(text, valid, verdict, soft)
+        assert "[S1.1]" not in body.split("\n\n")[1] and report["uncited_paragraphs"] == 1 and report["soft_uncited"] == 1
     msgs = studio.cite_check_messages("CTX", pending)
     assert msgs[0]["content"] == studio._SYSTEM and msgs[1]["content"].startswith("来源片段（只能引用这些标签）：\nCTX\n\n任务：核对引用")
 

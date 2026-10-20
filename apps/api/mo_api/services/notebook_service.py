@@ -635,6 +635,9 @@ class NotebookService:
         if analyzed:
             material = notebook_repo.build_from_task(self.session, analyzed, canonical, loader=loader)
         if material is None:
+            from .session_release import release_idle
+
+            release_idle(self.session)  # the GitHub fetch can take a while; don't sit on a pooled connection
             material = await (fetcher or notebook_repo.fetch_github)(canonical)
         return self.add_repo_material(notebook_id, material)
 

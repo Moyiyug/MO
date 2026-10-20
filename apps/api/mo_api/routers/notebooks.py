@@ -38,6 +38,7 @@ from ..services.notebook_ingest import MAX_UPLOAD_BYTES, SourceIngestError, fetc
 from ..services.notebook_mastery import MasteryService
 from ..services.notebook_service import NotebookService
 from ..services import notebook_guided, notebook_studio
+from ..services.session_release import release_idle
 from ..storage.agent_repository import AgentRecordNotFound
 from ..storage.db import get_session
 
@@ -102,6 +103,7 @@ async def add_source(notebook_id: str, payload: NotebookSourceCreate, session: S
     service = NotebookService(session)
     try:
         service.list_sources(notebook_id)
+        release_idle(session)  # the fetch below can take seconds; don't hold a pooled connection
         if payload.kind == "task":
             if not payload.task_id:
                 raise SourceIngestError("TASK_REQUIRED", "请选择一个研究任务。")
@@ -124,6 +126,8 @@ async def add_source(notebook_id: str, payload: NotebookSourceCreate, session: S
         return _not_found()
     except SourceIngestError as exc:
         return _ingest_error(exc)
+    finally:
+        session.close()
 
 
 @router.post("/{notebook_id}/sources/upload", response_model=NotebookSource, status_code=201)
@@ -131,6 +135,7 @@ async def upload_source(notebook_id: str, file: UploadFile = File(...), session:
     service = NotebookService(session)
     try:
         service.list_sources(notebook_id)
+        release_idle(session)
         data = await file.read(MAX_UPLOAD_BYTES + 1)
         parsed = parse_upload(file.filename or "上传文件", data)
         return service.add_parsed(notebook_id, parsed, kind="file")
@@ -138,6 +143,8 @@ async def upload_source(notebook_id: str, file: UploadFile = File(...), session:
         return _not_found()
     except SourceIngestError as exc:
         return _ingest_error(exc)
+    finally:
+        session.close()
 
 
 @router.get("/{notebook_id}/sources/{source_id}", response_model=NotebookSourceDetail)
@@ -329,12 +336,15 @@ async def guided_start(notebook_id: str, payload: GuidedStart, session: Session 
     try:
         service = notebook_guided.GuidedService(session)
         row = service.start(notebook_id, goal=payload.goal, level=payload.level)
+        notebook_guided.launch(row.id)
+        return service.view(notebook_id)
     except AgentRecordNotFound:
         return _not_found()
     except notebook_guided.GuidedError as exc:
         return _guided_error(exc)
-    notebook_guided.launch(row.id)
-    return service.view(notebook_id)
+    finally:
+        # async route: hand the pooled connection back now, not after the response is sent
+        session.close()
 
 
 @router.post("/{notebook_id}/guided/action", status_code=202)
@@ -342,13 +352,16 @@ async def guided_action(notebook_id: str, payload: GuidedAction, session: Sessio
     try:
         service = notebook_guided.GuidedService(session)
         row, job = service.request(notebook_id, payload.action, payload.text)
+        if job:
+            notebook_guided.launch(row.id)
+        return service.view(notebook_id)
     except AgentRecordNotFound:
         return _not_found()
     except notebook_guided.GuidedError as exc:
         return _guided_error(exc)
-    if job:
-        notebook_guided.launch(row.id)
-    return service.view(notebook_id)
+    finally:
+        # async route: hand the pooled connection back now, not after the response is sent
+        session.close()
 
 
 @router.get("/{notebook_id}/mastery", response_model=list[ConceptMastery])

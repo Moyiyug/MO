@@ -929,13 +929,20 @@ def launch(session_id: str) -> None:
         from ..adapters.model_gateway.gateway import get_model_gateway
         from ..storage.db import get_engine
 
+        from .session_release import loop_slots, release_idle, track_flushes
+
         gateway = get_model_gateway()
+        holder: list[Session] = []
 
         async def complete(recipe: str, messages: list[dict[str, Any]]) -> str:
+            # no pooled connection is held while the tutor model thinks (see session_release)
+            release_idle(holder[0] if holder else None)
             return await gateway.complete_recipe(recipe, messages)
 
-        with Session(get_engine()) as session:
-            await GuidedService(session).run_job(session_id, complete)
+        async with loop_slots("guided", "MO_GUIDED_CONCURRENCY"):
+            with Session(get_engine()) as session:
+                holder.append(track_flushes(session))
+                await GuidedService(session).run_job(session_id, complete)
 
     task = asyncio.get_running_loop().create_task(_job())
     _BACKGROUND.add(task)
