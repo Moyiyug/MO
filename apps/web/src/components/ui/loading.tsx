@@ -2,20 +2,25 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-const OUTER = [
-  [24, 12.11],
-  [35.31, 20.33],
-  [30.99, 33.62],
-  [17.01, 33.62],
-  [12.69, 20.33],
+const UNIT = [
+  [0, -0.58],
+  [0.5516, -0.1792],
+  [0.3409, 0.4692],
+  [-0.3409, 0.4692],
+  [-0.5516, -0.1792],
 ] as const
 
 /**
- * Brand loader (AUDIT §4.2-1): the O-graph mark with a rotating dashed ring, flowing spokes and nodes that
- * light up in turn. `done` stops every animation (the mark settles) — callers fade it out when content lands.
- * Page/notebook-level waits only; never inside buttons.
+ * Brand loader (AUDIT §4.2-1): the MO O-graph mark (same geometry as MoMark) coming alive while MO thinks.
+ * A short cobalt arc orbits the ring, the five nodes light up in turn and the hub breathes — slow, calm cycles.
+ * `done` stops every animation (the mark settles to the solid logo). ≤ 24px uses the heavier favicon weights.
+ * Used wherever MO is generating: chat thinking/streaming, guided grading/planning, Studio generating.
  */
 export function BrandLoader({ size = 48, done = false, className, label = '正在加载' }: { size?: number; done?: boolean; className?: string; label?: string }) {
+  const small = size <= 24
+  const r = small ? 19.5 : 20.5
+  const w = small ? { ring: 3.2, edge: 2.4, node: 3.3, hub: 3.9 } : { ring: 2.8, edge: 1.6, node: 2.6, hub: 3 }
+  const pts = UNIT.map(([x, y]) => [+(24 + x * r).toFixed(2), +(24 + y * r).toFixed(2)] as const)
   return (
     <svg
       viewBox="0 0 48 48"
@@ -25,14 +30,14 @@ export function BrandLoader({ size = 48, done = false, className, label = '正�
       stroke="currentColor"
       role="img"
       aria-label={label}
-      className={cn('ui-loader', done && 'is-done', className)}
+      className={cn('ui-loader', small && 'is-small', done && 'is-done', className)}
     >
-      <circle className="ld-ring" cx="24" cy="24" r="20.5" strokeWidth="2.8" />
-      <path className="ld-edges" d={OUTER.map(([x, y]) => `M24 24L${x} ${y}`).join('')} strokeWidth="1.4" opacity=".6" />
-      <path d={`M${OUTER.map(([x, y]) => `${x} ${y}`).join('L')}Z`} strokeWidth="1.4" strokeLinejoin="round" opacity=".35" />
+      <circle className="ld-track" cx="24" cy="24" r={r} strokeWidth={w.ring} />
+      <circle className="ld-orbit" cx="24" cy="24" r={r} strokeWidth={w.ring} strokeLinecap="round" pathLength="100" />
+      <path className="ld-edges" d={pts.map(([x, y]) => `M24 24L${x} ${y}`).join('') + (small ? '' : `M${pts.map(([x, y]) => `${x} ${y}`).join('L')}Z`)} strokeWidth={w.edge} strokeLinejoin="round" />
       <g fill="currentColor" stroke="none">
-        {OUTER.map(([x, y]) => <circle key={x} className="ld-node" cx={x} cy={y} r="2.6" />)}
-        <circle cx="24" cy="24" r="3" />
+        {pts.map(([x, y]) => <circle key={`${x}-${y}`} className="ld-node" cx={x} cy={y} r={w.node} />)}
+        <circle className="ld-hub" cx="24" cy="24" r={w.hub} />
       </g>
     </svg>
   )

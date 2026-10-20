@@ -324,7 +324,7 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
         ) : null}
         {lesson && !session.check && session.busy === 'teach' ? (
           <div className="mo-guided-check is-loading" role="status" aria-label="正在出一道检查题">
-            <PhaseText text="正在出一道检查题…" />
+            <PhaseText className="mo-thinking" text="正在出一道检查题…" leading={<BrandLoader size={24} label="MO 正在思考" className="mo-thinking-mark" />} />
             <Skeleton shape="row" />
           </div>
         ) : null}
@@ -337,7 +337,7 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
 function LessonSkeleton() {
   return (
     <div className="mo-guided-lesson is-loading" role="status" aria-label={BUSY_LABEL.teach}>
-      <PhaseText text={BUSY_LABEL.teach} />
+      <PhaseText className="mo-thinking" text={BUSY_LABEL.teach} leading={<BrandLoader size={24} label="MO 正在思考" className="mo-thinking-mark" />} />
       <Skeleton shape="lesson" />
     </div>
   )
@@ -438,8 +438,7 @@ function CheckCard({
       {session.phase === 'answered' ? <p className="mo-guided-done-line"><Check className="size-4" aria-hidden="true" />这一步掌握了。</p> : null}
       {busy && session.busy && session.busy !== 'teach' ? (
         <div className="mo-guided-grading" role="status">
-          <div className="ui-progress-line" aria-hidden="true" />
-          <PhaseText text={session.busy === 'grade' ? '对照参考答案…' : BUSY_LABEL[session.busy]} />
+          <PhaseText className="mo-thinking" text={session.busy === 'grade' ? '对照参考答案…' : BUSY_LABEL[session.busy]} leading={<BrandLoader size={24} label="MO 正在思考" className="mo-thinking-mark" />} />
         </div>
       ) : null}
 

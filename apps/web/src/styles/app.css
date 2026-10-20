@@ -261,7 +261,11 @@
 
   /* waiting + streaming */
   .mo-agent-processing { display: grid; gap: 14px; padding: 4px 0 8px; color: var(--ui-ink-2); }
-  .mo-processing-dot { width: 8px; height: 8px; color: var(--ui-brand); }
+  .mo-agent-processing { animation: ui-fade-in 400ms var(--ui-ease-out) backwards; }
+  .mo-agent-processing.is-compact { padding: 6px 0 4px; }
+  .mo-thinking { gap: 12px; min-height: 32px; }
+  .mo-thinking-mark { color: var(--ui-brand); filter: drop-shadow(0 2px 6px rgba(47,79,208,.18)); }
+  .mo-stream-foot { display: flex; align-items: center; height: 30px; margin-top: 6px; animation: ui-fade-in 400ms var(--ui-ease-out) 200ms backwards; }
   .mo-processing-skel { max-width: 34rem; }
   .mo-stream-prose > * { animation: ui-rise-in 220ms var(--ui-ease-out) backwards; }
   .mo-stream-prose > :last-child:not(ul):not(ol):not(pre)::after,
@@ -318,10 +322,10 @@
     position: relative; display: flex; align-items: stretch; min-width: 0; min-height: 68px; overflow: hidden;
     border: 1px solid color-mix(in srgb, var(--tile-ink) 12%, transparent); border-radius: 12px; background: var(--tile-bg); color: var(--tile-ink);
     box-shadow: var(--ui-hl), 0 1px 2px rgba(20,30,60,.05), 0 1px 1px rgba(20,30,60,.03);
-    transition: transform 180ms var(--ui-ease-spring), box-shadow 180ms var(--ui-ease-spring), border-color 180ms, filter 200ms;
+    transition: transform 260ms var(--ui-ease-spring), box-shadow 260ms var(--ui-ease-spring), border-color 220ms var(--ui-ease-out), filter 300ms var(--ui-ease-out), opacity 300ms var(--ui-ease-out);
   }
   .mo-studio-tile:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--tile-ink) 22%, transparent); box-shadow: var(--ui-hl), 0 2px 4px rgba(20,30,60,.04), 0 10px 22px -10px color-mix(in srgb, var(--tile-ink) 55%, transparent); }
-  .mo-studio-tile:has(.mo-studio-tile-main:active:not(:disabled)) { transform: scale(.98); transition-duration: 80ms; }
+  .mo-studio-tile:has(.mo-studio-tile-main:active:not(:disabled)) { transform: scale(.98); transition-duration: 140ms; }
   .mo-studio-tile:has(:focus-visible) { outline: 2px solid color-mix(in srgb, var(--tile-ink) 70%, transparent); outline-offset: 2px; }
   .mo-studio-tile-main {
     display: flex; flex: 1; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; min-width: 0;
@@ -331,21 +335,28 @@
   .mo-studio-tile-icon { width: 18px; height: 18px; stroke-width: 1.75; }
   .mo-studio-tile-main b { font-size: var(--ui-fs-ui); font-weight: 600; line-height: 18px; }
   .mo-studio-tile-main small { display: none; }
-  .mo-studio-tile-phase { display: block !important; max-width: 100%; overflow: hidden; color: color-mix(in srgb, var(--tile-ink) 80%, #fff); font-size: var(--ui-fs-meta); line-height: 14px; text-overflow: ellipsis; white-space: nowrap; animation: ui-phase-in 200ms var(--ui-ease-out) backwards; }
+  .mo-studio-tile-phase { display: block !important; max-width: 100%; overflow: hidden; color: color-mix(in srgb, var(--tile-ink) 80%, #fff); font-size: var(--ui-fs-meta); line-height: 14px; text-overflow: ellipsis; white-space: nowrap; animation: ui-phase-in 360ms var(--ui-ease-out) backwards; }
+  .mo-studio-tile.is-generating .mo-studio-tile-main:disabled { opacity: 1; }
+  .mo-studio-tile.is-generating .mo-studio-tile-main b { opacity: .78; }
+  .mo-studio-tile-icon.is-loader { color: inherit; animation: ui-pop-in 360ms var(--ui-ease-spring) backwards; }
   .mo-studio-tile-more {
     align-self: center; display: inline-grid; place-items: center; width: 30px; height: 30px; margin-right: 8px; flex-shrink: 0; border-radius: 50%;
     background: rgba(255,255,255,.72); color: var(--tile-ink); box-shadow: 0 1px 2px rgba(20,30,60,.06); outline: none;
-    transition: background-color var(--ui-t-fast), transform 160ms var(--ui-ease-spring), box-shadow var(--ui-t-fast);
+    transition: background-color 200ms var(--ui-ease-out), transform 240ms var(--ui-ease-spring), box-shadow 200ms var(--ui-ease-out);
   }
   .mo-studio-tile-more svg { width: 14px; height: 14px; }
   .mo-studio-tile-more:hover:not(:disabled), .mo-studio-tile-more[aria-expanded='true'] { background: #fff; box-shadow: 0 2px 6px -2px rgba(20,30,60,.2); transform: scale(1.06); }
   .mo-studio-tile-more:disabled { opacity: .4; }
   .mo-studio-tile.is-customizing { border-color: color-mix(in srgb, var(--tile-ink) 40%, transparent); }
-  .mo-studio-tile.is-generating::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--tile-ink) 16%, transparent) 50%, transparent 80%);
-    animation: ui-tile-sweep 1.6s linear infinite;
+  /* generating sweep: a separate layer so it can fade in/out (the tile's ::after is its tooltip) */
+  .mo-studio-sweep { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 600ms var(--ui-ease-out); }
+  .mo-studio-sweep::before {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--tile-ink) 14%, transparent) 50%, transparent 80%);
+    transform: translateX(-100%); animation: ui-tile-sweep 2.4s cubic-bezier(.45,.05,.55,.95) infinite paused;
   }
+  .mo-studio-tile.is-generating .mo-studio-sweep { opacity: 1; }
+  .mo-studio-tile.is-generating .mo-studio-sweep::before { animation-play-state: running; }
   .mo-studio-tile.is-generating:hover { transform: none; }
   .mo-studio-tiles.is-disabled .mo-studio-tile { filter: saturate(.4); opacity: .72; }
   .mo-studio-tiles.is-disabled .mo-studio-tile:hover { transform: none; box-shadow: var(--ui-hl), var(--ui-sh-1); }
@@ -370,7 +381,15 @@
   .mo-studio-empty p { margin: 0; }
   .mo-studio-empty b { color: var(--ui-brand); font-weight: 500; }
   .mo-studio-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .mo-studio-list li { position: relative; display: flex; align-items: center; gap: 2px; padding-right: 4px; overflow: hidden; border-radius: 12px; transition: background-color var(--ui-t-fast); }
+  .mo-studio-list li { position: relative; display: flex; align-items: center; gap: 2px; padding-right: 4px; overflow: hidden; border-radius: 12px; transition: background-color 360ms var(--ui-ease-out); }
+  .mo-studio-list li::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 600ms var(--ui-ease-out);
+    background: linear-gradient(100deg, transparent 15%, color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 12%, transparent) 50%, transparent 85%);
+    animation: ui-tile-sweep 2.4s cubic-bezier(.45,.05,.55,.95) infinite paused;
+  }
+  .mo-studio-list-icon .ui-loader { color: inherit; }
+  .mo-studio-list-icon > * { animation: ui-pop-in 420ms var(--ui-ease-spring) backwards; }
+  .mo-studio-list .mo-studio-row b, .mo-studio-list .mo-studio-row small { animation: ui-fade-in 400ms var(--ui-ease-out) backwards; }
   .mo-studio-list li:hover { background: var(--ui-hover); }
   .mo-studio-list .mo-studio-row { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 8px; border-radius: 12px; text-align: left; background: transparent; }
   .mo-studio-list .mo-studio-row:hover { background: transparent; }
@@ -381,14 +400,10 @@
   .mo-studio-warn { width: 15px; height: 15px; flex-shrink: 0; color: var(--ui-warning); }
   .mo-studio-fail { width: 7px; height: 7px; color: var(--ui-danger); }
   .mo-studio-list li.is-generating { background: color-mix(in srgb, var(--tile-bg, #F1F3F7) 70%, #fff); }
-  .mo-studio-list li.is-generating::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(100deg, transparent 15%, color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 12%, transparent) 50%, transparent 85%);
-    animation: ui-tile-sweep 1.6s linear infinite;
-  }
+  .mo-studio-list li.is-generating::after { opacity: 1; animation-play-state: running; }
   .mo-studio-list li.is-generating .mo-studio-row b { color: var(--ui-ink-2); }
   .mo-studio-list li.is-pending { padding: 0; }
-  .mo-studio-list li.is-fresh { animation: ui-row-in 240ms var(--ui-ease-spring) backwards, ui-glow-ring 600ms var(--ui-ease-out) 240ms backwards; --glow: color-mix(in srgb, var(--tile-ink) 35%, transparent); }
+  .mo-studio-list li.is-fresh { animation: ui-row-in 520ms var(--ui-ease-spring) backwards, ui-glow-ring 1100ms var(--ui-ease-out) 420ms backwards; --glow: color-mix(in srgb, var(--tile-ink) 35%, transparent); }
   .mo-studio-list .mo-studio-stop { position: relative; z-index: 1; flex: none; width: 32px; min-width: 32px; padding: 0; color: var(--ui-ink-2); }
   .mo-studio-stop svg { width: 11px; height: 11px; fill: currentColor; }
   .mo-studio-rowmenu .ui-btn--icon { width: 28px; height: 28px; }
@@ -430,7 +445,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mo-studio-tile.is-generating::after, .mo-studio-list li.is-generating::after { animation: none; opacity: .5; }
+  .mo-studio-tile.is-generating .mo-studio-sweep::before, .mo-studio-list li.is-generating::after { animation: none; opacity: .5; transform: none; }
+  .mo-studio-list-icon > *, .mo-studio-tile-icon, .mo-studio-list .mo-studio-row b, .mo-studio-list .mo-studio-row small { animation: none !important; }
   .mo-studio-tile:hover, .mo-nb-followups button:hover { transform: none; }
   .mo-stream-prose > :last-child::after { animation: none; }
 }

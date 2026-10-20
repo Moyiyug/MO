@@ -9,7 +9,7 @@ import {
   useSubmitConversationMessage,
 } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
-import { LoaderBlock, PhaseText, Skeleton } from '@/components/ui/loading'
+import { BrandLoader, LoaderBlock, PhaseText, Skeleton } from '@/components/ui/loading'
 import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import { MESSAGE_LIST_QUERY_CONSTRAINTS, type ConversationEvent } from '@/types/agent'
@@ -201,6 +201,13 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     !hasAssistantDraft &&
     toolCards.length === 0 &&
     handoff?.status !== 'submitting'
+  const showWorking =
+    activeTurn &&
+    !approval &&
+    !approvalRestoring &&
+    !hasAssistantDraft &&
+    toolCards.length > 0 &&
+    handoff?.status !== 'submitting'
 
   const retryHandoff = async () => {
     if (!handoff || handoff.status !== 'failed' || submitMessage.isPending) return
@@ -290,6 +297,8 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           {approval ? <div className="mo-thread-wrap pt-3"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
           {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
             <AgentProcessing />
+          ) : showWorking && !messagePages.isLoading && !messagePages.isError ? (
+            <AgentWorking />
           ) : null}
           {turnFailed ? (
             <div className="mo-thread-wrap pt-4">
@@ -322,13 +331,25 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
 
 const PROCESSING_PHASES = ['读取来源…', '整理要点…', '核对引用…']
 
-/** Waiting for the first token (AUDIT §4.1): phase text with a sheen + an answer-shaped skeleton, no spinner. */
+/** Waiting for the first token (AUDIT §4.1): the MO mark thinking + phase text with a sheen + an answer-shaped skeleton. */
 function AgentProcessing() {
-  const phase = usePhaseCycle(PROCESSING_PHASES, true, 2600)
+  const phase = usePhaseCycle(PROCESSING_PHASES, true, 3200)
   return (
     <div role="status" aria-label="Agent 正在处理请求" className="mo-agent-processing mo-thread-wrap">
-      <PhaseText text={phase} leading={<span className="ui-dot ui-breath mo-processing-dot" aria-hidden="true" />} />
+      <PhaseText className="mo-thinking" text={phase} leading={<BrandLoader size={32} label="MO 正在思考" className="mo-thinking-mark" />} />
       <Skeleton shape="answer" className="mo-processing-skel" />
+    </div>
+  )
+}
+
+const WORKING_PHASES = ['查阅来源…', '整理要点…', '组织回答…']
+
+/** Tools are running and no answer text yet: keep the thinking mark visible under the tool rows. */
+function AgentWorking() {
+  const phase = usePhaseCycle(WORKING_PHASES, true, 4000)
+  return (
+    <div role="status" aria-label="Agent 正在查阅" className="mo-agent-processing is-compact mo-thread-wrap">
+      <PhaseText className="mo-thinking" text={phase} leading={<BrandLoader size={24} label="MO 正在思考" className="mo-thinking-mark" />} />
     </div>
   )
 }

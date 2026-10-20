@@ -8,7 +8,6 @@ import {
   FilePlus2,
   FileSearch,
   FlaskConical,
-  LoaderCircle,
   MoreVertical,
   NotebookPen,
   PanelRightClose,
@@ -35,7 +34,7 @@ import {
   useUpdateNote,
 } from '@/api/notebooks'
 import { Button } from '@/components/ui/button'
-import { PhaseText, Skeleton } from '@/components/ui/loading'
+import { BrandLoader, PhaseText, Skeleton } from '@/components/ui/loading'
 import { Menu } from '@/components/ui/menu'
 import { Textarea } from '@/components/ui/textarea'
 import type { NotebookNote, StudioKind } from '@/types/notebook'
@@ -134,10 +133,11 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
                   onClick={() => run(item.kind)}
                   aria-label={`生成${item.label}`}
                 >
-                  <item.Icon className="mo-studio-tile-icon" aria-hidden="true" />
+                  {active ? <BrandLoader size={20} label="正在生成" className="mo-studio-tile-icon is-loader" /> : <item.Icon className="mo-studio-tile-icon" aria-hidden="true" />}
                   <b>{item.label}</b>
                   {active ? <small className="mo-studio-tile-phase">{running ? stageText(running) : '准备中'}…</small> : null}
                 </button>
+                <span className="mo-studio-sweep" aria-hidden="true" />
                 <button
                   type="button"
                   className="mo-studio-tile-more"
@@ -225,11 +225,11 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
               <li key={note.id} className={`${tone} ${isGenerating ? 'is-generating' : ''} ${isFresh(note) ? 'is-fresh' : ''}`}>
                 <button type="button" className="mo-studio-row" onClick={() => setOpenNoteId(note.id)}>
                   <span className="mo-studio-list-icon">
-                    {isGenerating ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Icon aria-hidden="true" />}
+                    {isGenerating ? <BrandLoader size={18} label="正在生成" /> : <Icon className="mo-studio-list-glyph" aria-hidden="true" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <b className="truncate">{isGenerating ? `正在生成${STUDIO_LABEL[note.kind ?? ''] ?? ''}…` : note.title}</b>
-                    <small>
+                    <b key={isGenerating ? 'title-gen' : 'title-done'} className="truncate">{isGenerating ? `正在生成${STUDIO_LABEL[note.kind ?? ''] ?? ''}…` : note.title}</b>
+                    <small key={isGenerating ? 'meta-gen' : 'meta-done'}>
                       {isGenerating
                         ? `${stageText(note)}${note.meta?.source_count ? ` · 基于 ${note.meta.source_count} 个来源` : ''}`
                         : note.status === 'failed'
@@ -312,7 +312,7 @@ function StageStepper({ note }: { note: NotebookNote }) {
           </li>
         ))}
       </ol>
-      <PhaseText text={`${stageText(note)}…`} />
+      <PhaseText className="mo-thinking" text={`${stageText(note)}…`} leading={<BrandLoader size={24} label="MO 正在生成" className="mo-thinking-mark" />} />
       <Skeleton shape="doc" />
       <p className="mo-studio-hint">可以继续对话，生成完成后会自动显示。</p>
     </div>
