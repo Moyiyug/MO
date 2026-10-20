@@ -148,10 +148,10 @@ describe('glossary flashcards', () => {
     expect(JSON.parse(String(init.body))).toEqual({ term: '`ef_`', status: 'mastered', source: 'flashcard', note_id: 'n1' })
     await userEvent.click(screen.getByRole('button', { name: '再看看' }))
     expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 1再看看 1未标 1')
-    await userEvent.click(screen.getByRole('button', { name: /只复习未记住（2）/ }))
-    expect(screen.getByText('复习未记住')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /只看再看看（1）/ }))
+    expect(screen.getByText('复习模式')).toBeInTheDocument()
     expect(screen.getByText('M_', { selector: '.mo-flash-term code' })).toBeInTheDocument()
-    expect(within(screen.getByLabelText('卡片进度')).getAllByRole('button')).toHaveLength(2)
+    expect(within(screen.getByLabelText('卡片进度')).getAllByRole('button')).toHaveLength(1)
   })
 
   it('restores saved mastery and lists every term without a table', async () => {

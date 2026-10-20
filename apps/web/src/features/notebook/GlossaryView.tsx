@@ -112,6 +112,7 @@ function FlashDeck({
   const byId = useMemo(() => Object.fromEntries(items.map((item) => [item.id, item])), [items])
   const deck = (review ?? order).map((id) => byId[id]).filter(Boolean)
   const unmastered = items.filter((item) => mastery[item.id] !== 'known')
+  const again = items.filter((item) => mastery[item.id] === 'again')
   const done = index >= deck.length
   const card = done ? null : deck[index]
 
@@ -120,6 +121,8 @@ function FlashDeck({
   }, [])
 
   const go = (next: number) => {
+    // Keep keys (Space / ← →) on the deck after clicking a button, so Space never re-presses 记住了.
+    deckRef.current?.focus({ preventScroll: true })
     const clamped = Math.max(0, Math.min(deck.length, next))
     if (clamped === index) return
     setDirection(clamped > index ? 'next' : 'prev')
@@ -131,8 +134,8 @@ function FlashDeck({
     onMark(card, value)
     go(index + 1)
   }
-  const startReview = () => {
-    const ids = (isShuffled ? shuffled(unmastered) : unmastered).map((item) => item.id)
+  const startReview = (pool: GlossaryItem[]) => {
+    const ids = (isShuffled ? shuffled(pool) : pool).map((item) => item.id)
     setReview(ids.length ? ids : null)
     setIndex(0)
     setFlipped(false)
@@ -170,7 +173,7 @@ function FlashDeck({
     <div ref={deckRef} className="mo-flash-deck" tabIndex={0} onKeyDown={onKeyDown} aria-label="术语记忆卡片：空格翻面，左右方向键翻页">
       <div className="mo-flash-top">
         <span className="mo-flash-count" aria-live="polite">
-          {review ? <em>复习未记住</em> : null}
+          {review ? <em>复习模式</em> : null}
           <b>{done ? deck.length : index + 1}</b> / {deck.length}
         </span>
         <div className="mo-flash-tools">
@@ -178,8 +181,8 @@ function FlashDeck({
           {review ? (
             <button type="button" onClick={restart}><Undo2 className="size-3.5" aria-hidden="true" />全部卡片</button>
           ) : (
-            <button type="button" disabled={unmastered.length === 0 || unmastered.length === items.length} onClick={startReview}>
-              <RotateCcw className="size-3.5" aria-hidden="true" />只复习未记住{unmastered.length && unmastered.length < items.length ? `（${unmastered.length}）` : ''}
+            <button type="button" disabled={again.length === 0} onClick={() => startReview(again)} title="只翻标了「再看看」的卡片">
+              <RotateCcw className="size-3.5" aria-hidden="true" />只看再看看{again.length ? `（${again.length}）` : ''}
             </button>
           )}
           <button
@@ -230,7 +233,7 @@ function FlashDeck({
           </p>
           <div className="flex flex-wrap justify-center gap-2">
             <button type="button" className="mo-flash-btn" onClick={restart}>从头再来</button>
-            {unmastered.length ? <button type="button" className="mo-flash-btn is-primary" onClick={startReview}>复习未记住（{unmastered.length}）</button> : null}
+            {unmastered.length ? <button type="button" className="mo-flash-btn is-primary" onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
           </div>
         </div>
       )}
