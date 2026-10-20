@@ -1314,6 +1314,33 @@ class ExecutionService:
             ):
                 repository.resolve(task_id, pending.idempotency_key)
 
+    async def _close_orphaned_report_operation(
+        self, task_id: str, operation_key: str | None, exc: BaseException
+    ) -> bool:
+        """Close a report attempt whose generator crashed while it was still running."""
+        if not operation_key:
+            return False
+        from .report_operation_close import close_report_operations
+
+        for attempt in range(3):
+            try:
+                with Session(get_engine()) as session:
+                    close_report_operations(
+                        session,
+                        operation_key=operation_key,
+                        status="needs_review",
+                        error_summary=f"{type(exc).__name__}: {str(exc)[:200]}",
+                        task_id=task_id,
+                    )
+                return True
+            except Exception:
+                logger.warning(
+                    "orphaned report operation close failed for task %s (attempt %d)",
+                    task_id, attempt + 1, exc_info=True,
+                )
+                await asyncio.sleep(2 * (attempt + 1))
+        return False
+
     async def _report_writer_outcome(self, task_id: str):
         from .report_operation_close import report_writer_durable_outcome
 
@@ -1600,7 +1627,15 @@ class ExecutionService:
                 )
             if failed_node == "report_writer":
                 outcome = await self._report_writer_outcome(task_id)
-                if outcome is not None and outcome.status != "completed":
+                if outcome is not None and outcome.status == "in_progress":
+                    # The generator died before it could close its operation (e.g. its
+                    # own close hit "database is locked"). Nobody else owns this run:
+                    # returning here left the task EXECUTING with no lease until the
+                    # next restart. Close the attempt and fail the task instead.
+                    await self._close_orphaned_report_operation(
+                        task_id, outcome.operation_key, exc
+                    )
+                elif outcome is not None and outcome.status != "completed":
                     if outcome.status == "waiting_user":
                         await self._publish_durable_report_writer(task_id)
                     return

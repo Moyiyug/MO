@@ -1454,3 +1454,46 @@ async def test_unavailable_pipeline_inserts_reader_without_stamping_current_mode
     assert reader is not None
     assert reader.status == "needs_review"
     assert reader.reader_contract_version is None
+
+
+class _CrashedReportWriterGraph:
+    """report_writer raised after its own close failed (e.g. "database is locked")."""
+
+    async def aget_state(self, config):
+        del config
+        return SimpleNamespace(values={"task_id": "x"}, next=("report_writer",), tasks=())
+
+    async def astream(self, input_state, config, stream_mode="updates"):
+        del input_state, config, stream_mode
+        import sqlite3
+
+        raise sqlite3.OperationalError("database is locked")
+        yield {}  # pragma: no cover
+
+
+@pytest.mark.asyncio
+async def test_crashed_report_writer_with_a_running_operation_fails_the_task(engine) -> None:
+    from mo_api.storage.repositories import TaskRepository
+
+    task_id = "s7-orphaned-running"
+    with Session(engine) as session:
+        _seed_context(session, task_id)
+        key = _operation_key(session, task_id)
+        _research(session, task_id, key)
+        _reader(session, task_id, key)
+        session.commit()
+
+    executor = ExecutionService(EventBus())
+    await executor._stream_graph(
+        task_id,
+        _CrashedReportWriterGraph(),
+        None,
+        {"configurable": {"thread_id": task_id}},
+    )
+
+    with Session(engine) as session:
+        reader, research, _snapshots = _rows(session, task_id, key)
+        task = TaskRepository(session).get(task_id)
+    assert reader is not None and research is not None
+    assert reader.status == research.status == "needs_review"
+    assert task is not None and task.status is TaskStatus.FAILED
