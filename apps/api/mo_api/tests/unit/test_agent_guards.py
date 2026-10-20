@@ -129,3 +129,17 @@ async def test_identical_search_is_reminded_then_refused(engine) -> None:
     seen = " ".join(str(m.get("content") or "") for m in model.messages[2])
     assert "identical arguments 2 times" in seen
     assert model.offered[3] == []
+
+
+@pytest.mark.asyncio
+async def test_prompt_mentions_regeneration_only_when_the_skill_can_regenerate(engine) -> None:
+    final = AgentModelTurn(content="任务处于规划中。", response_kind="navigation")
+    workflow = _ToolsModel("task-workflow", [final])
+    await _run(engine, workflow, content="任务状态如何")
+    system = " ".join(m.get("content") or "" for m in workflow.messages[0] if m["role"] == "system")
+    assert "regeneration" not in system and "rewrite" not in system
+    assert not any("request_regeneration" in t for t in workflow.offered[0])
+    critic = _ToolsModel("report-critic", [AgentModelTurn(content="报告整体不错。", response_kind="navigation")])
+    await _run(engine, critic, content="评一下这份报告")
+    system = " ".join(m.get("content") or "" for m in critic.messages[0] if m["role"] == "system")
+    assert "regeneration comes back blocked" in system

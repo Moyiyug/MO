@@ -40,6 +40,7 @@ MISTAKE_CODES = frozenset({
     "REGEN_RETRY_LIMIT",
     "REGEN_RETRY_NEEDS_EXPLANATION",
     "REPEATED_TOOL_CALL",
+    "TOOL_NOT_AVAILABLE",
 })
 # Corrections that ask for the same call *with* something added (an explanation): they cost
 # mistake budget but do not count toward the consecutive-mistake stop.

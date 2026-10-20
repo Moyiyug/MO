@@ -95,8 +95,13 @@ _USER_COPY: dict[str, tuple[str, str | None]] = {
     "REGEN_RETRY_IDENTICAL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
     "REGEN_RETRY_NEEDS_EXPLANATION": ("需要先向你说明上次为什么没通过，再提新方案。", None),
     "REPEATED_TOOL_CALL": ("同样的操作已经做过，不再重复。", None),
+    "TOOL_NOT_AVAILABLE": ("笔记本里还没有来源，这一步没法检索。", "先添加来源，或直接提问。"),
     "NOT_EXECUTED": ("这一步在等待你审批时没有执行。", None),
 }
+
+_REGEN_QUALIFIED = frozenset(
+    {"report_manage.request_regeneration@1", "report_manage.rewrite_sentence@1"}
+)
 
 _TOOL_HOME_SKILL = {
     "report_manage.request_regeneration": "report-critic",
@@ -414,31 +419,29 @@ class AgentTurnRuntime:
                 reminder = guard.reminder()
                 if reminder is not None and reminder not in self._runtime_notes:
                     self._runtime_notes.append(reminder)
-                allowed_definitions = [
-                    tool
-                    for tool in self.registry.all()
-                    if tool.qualified_name in skill.allowed_tools
-                ]
-                if not self._has_notebook_sources(turn.conversation_id):
-                    # Searching an empty notebook only burns the per-turn call budget.
-                    allowed_definitions = [
-                        tool
-                        for tool in allowed_definitions
-                        if not tool.qualified_name.startswith("source_read.")
-                    ]
+                # One visibility per step (dsh: one resolver feeds presentation, lookup and
+                # dispatch): the schema the model sees, the policy check and the registry
+                # invoke all use `visible`; prompt text only mentions tools in it.
+                visible = self._visible_tools(turn, skill)
                 self._budget_note = _budget_note(guard.productive)
-                if self._force_answer:
-                    allowed_definitions = []
+                tools_off = self._force_answer
                 if (
                     guard.productive >= _CALL_BUDGET - 1
                     or turn.proposed_call_count >= PROPOSAL_BACKSTOP - 1
                 ):
                     # One more proposal would hit the hard limit: ask for an answer instead of failing.
-                    allowed_definitions = []
+                    tools_off = True
+                    if not self._force_answer:
+                        self._force_code = "TOOL_CALL_LIMIT_REACHED"
+                allowed_definitions = (
+                    []
+                    if tools_off
+                    else [t for t in self.registry.all() if t.qualified_name in visible]
+                )
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
                     reply = await self.model.complete(
-                        self._model_messages(turn),
+                        self._model_messages(turn, visible),
                         allowed_definitions,
                         need_reasoning=skill.id in {
                             "research-design",
@@ -465,7 +468,7 @@ class AgentTurnRuntime:
                         content=reply.content, tool_calls=reply.tool_calls
                     )
                 )
-                if self._force_answer and normalized.tool_calls:
+                if tools_off and normalized.tool_calls:
                     # Tools are off: the model must answer, not call the refused tool again.
                     text = (normalized.content or "").strip()
                     if not text or text.startswith("{"):
@@ -550,6 +553,17 @@ class AgentTurnRuntime:
                         )
                         self._reject(turn, call, error)
                         continue
+                    if (
+                        definition.qualified_name in skill.allowed_tools
+                        and definition.qualified_name not in visible
+                    ):
+                        self._reject(turn, call, AgentToolError(
+                            code="TOOL_NOT_AVAILABLE",
+                            message=f"{proposed.name} is not available in this step (the notebook has no sources to search)",
+                            resolution="Use the other listed tools, or answer and suggest adding a source",
+                            retryable=False,
+                        ))
+                        continue
                     repeated = guard.check(proposed.name, proposed.arguments)
                     if repeated is not None:
                         self._reject(turn, call, repeated, force_answer=True)
@@ -566,6 +580,7 @@ class AgentTurnRuntime:
                             # Re-evaluate the same call under the skill that owns the tool.
                             skill = switched
                             switched_skill = True
+                            visible = self._visible_tools(turn, skill)
                             decision = self.policy.evaluate(
                                 skill,
                                 definition,
@@ -651,7 +666,7 @@ class AgentTurnRuntime:
                     result = await self.registry.invoke(
                         skill_id=skill.id,
                         skill_version=skill.version,
-                        allowed_tools=skill.allowed_tools,
+                        allowed_tools=visible,
                         tool_name=proposed.name,
                         tool_version="1",
                         context=AgentToolContext(
@@ -1120,7 +1135,11 @@ class AgentTurnRuntime:
             error_code=code,
         )
 
-    def _model_messages(self, turn: Any) -> list[dict[str, Any]]:
+    def _model_messages(
+        self, turn: Any, visible: frozenset[str] | None = None
+    ) -> list[dict[str, Any]]:
+        if visible is None:
+            visible = frozenset()
         messages = self._messages(turn.conversation_id)
         prefix: list[dict[str, Any]] = [
             {
@@ -1137,13 +1156,18 @@ class AgentTurnRuntime:
                     "status codes such as REPORT_DRAFT, tool error codes such as "
                     "GENERATION_NEEDS_REVIEW / TASK_STATE_CONFLICT, ids, or English error "
                     "messages: explain any failure in plain Chinese together with what the "
-                    "user can do next. If a report rewrite/regeneration comes back blocked by "
-                    "the evidence check or the report budget, first tell the user in one or two "
-                    "short Chinese sentences why and that the report is unchanged; never "
-                    "re-propose the identical request. Either propose a narrowed request (only "
-                    "claims the existing evidence supports, saying what differs) or a paper "
-                    "scout for evidence first, or ask the user which next step they want. "
-                    "For approval-gated "
+                    "user can do next. "
+                    + (
+                        "If a report rewrite/regeneration comes back blocked by "
+                        "the evidence check or the report budget, first tell the user in one or two "
+                        "short Chinese sentences why and that the report is unchanged; never "
+                        "re-propose the identical request. Either propose a narrowed request (only "
+                        "claims the existing evidence supports, saying what differs) or a paper "
+                        "scout for evidence first, or ask the user which next step they want. "
+                        if visible & _REGEN_QUALIFIED
+                        else ""
+                    )
+                    + "For approval-gated "
                     "actions call the tool directly: the approval card is the confirmation."
                 ),
             }
@@ -1201,6 +1225,13 @@ class AgentTurnRuntime:
             return bool(self.notebook.get_settings(conversation_id).guided)
         except Exception:
             return False
+
+    def _visible_tools(self, turn: Any, skill: Any) -> frozenset[str]:
+        visible = frozenset(skill.allowed_tools)
+        if not self._has_notebook_sources(turn.conversation_id):
+            # Searching an empty notebook only burns the per-turn call budget.
+            visible = frozenset(t for t in visible if not t.startswith("source_read."))
+        return visible
 
     def _tool_owners(self, definition: Any) -> tuple[str, ...]:
         return tuple(
