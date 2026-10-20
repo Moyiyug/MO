@@ -412,6 +412,25 @@ def _resolve_stale_expansion_resume(task_id: str) -> None:
         repo.resolve(task_id, pending.idempotency_key)
 
 
+def _expansion_need(batch_chunks: int, record, grant) -> int:
+    """Chunks one expansion approval must cover: the rest of the selection, not one batch.
+
+    The vector store raises on the embed batch that crosses the grant (~32 chunks), so
+    granting only that batch asked again on the next batch: ultralytics (selection
+    estimated 8915 chunks, base grant 5000) needed 12 approvals of +32 and never
+    finished (c028bdb9). The selection's own estimate minus what was already
+    reserved is the honest size of the expansion; the batch is the floor.
+    """
+    selection = getattr(record, "selection", None)
+    stats = selection.get("stats") if isinstance(selection, dict) else getattr(selection, "stats", None)
+    if stats is not None and not isinstance(stats, dict):
+        stats = getattr(stats, "model_dump", lambda: None)()
+    estimated = stats.get("estimated_chunks") if isinstance(stats, dict) else None
+    reserved = int(getattr(grant, "reserved_chunks", 0) or 0)
+    rest = int(estimated) - reserved if isinstance(estimated, (int, float)) else 0
+    return max(int(batch_chunks), rest, 0)
+
+
 def _goal_text(state) -> str:
     raw = state.get("goal") if hasattr(state, "get") else ""
     return raw if isinstance(raw, str) else ""
@@ -1095,7 +1114,9 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                 except RepoVectorError as exc:
                     if exc.code != "EMBEDDING_COMPUTE_BUDGET_EXCEEDED":
                         raise
-                    needed = int(getattr(exc, "needed_chunks", 0) or 0)
+                    needed = _expansion_need(
+                        int(getattr(exc, "needed_chunks", 0) or 0), ledger.record, ledger.grant
+                    )
                     wrapped = IndexExpansionApprovalRequired(estimated_chunks=needed)
                     _stamp_expansion(wrapped, ledger.record, ledger.grant)
                     raise wrapped from None

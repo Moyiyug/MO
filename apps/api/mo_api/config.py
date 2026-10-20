@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     # 补论文证据: when the agent asks a gap question, PaperQA reads the top full-text scout papers.
     paperqa_gap_deep_read: bool = True
     paperqa_gap_top_n: int = Field(default=2, ge=1, le=4)
+    paperqa_scout_original_read: bool = True  # PaperQA-read the scout's repo-own paper (results tables)
     web_search_retriever: str = ""
 
     @field_validator("web_search_retriever", mode="before")

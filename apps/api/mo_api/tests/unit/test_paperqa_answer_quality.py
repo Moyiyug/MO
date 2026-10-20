@@ -122,3 +122,11 @@ def test_cross_row_claims_accepts_prose_that_states_the_number_for_the_subject()
     chunk = ("Removing DFL alone costs 0.6 AP on the YOLO11s baseline (47.0 to 46.4).\n"
              "Baseline 47.0 52.1\n- DFL 46.4 52.0\nYOLO11s 9.4 21.5")
     assert cross_row_claims("YOLO11s AP 47.0→46.4。", chunk) == []
+
+
+def test_summary_preamble_is_stripped_but_gap_statements_stay():
+    from mo_api.adapters.paper_research.paperqa_adapter import strip_excerpt_preamble
+
+    assert strip_excerpt_preamble("摘录给出 HNSW 的构建伪代码：每层选 M 个邻居。").startswith("HNSW 的构建")
+    assert strip_excerpt_preamble("摘录报告HNSW在SIFT上更快。") == "HNSW在SIFT上更快。"
+    assert strip_excerpt_preamble("摘录未说明 YOLO26 为何去掉 DFL。") == "摘录未说明 YOLO26 为何去掉 DFL。"

@@ -201,7 +201,13 @@ async def _query_paperqa_answers(
                         from_web=False,
                     )
                     if not rel_clear:
-                        mt = MaterialType.UNVERIFIED_REFERENCE
+                        # a paper the user supplied is at least background reading for the task;
+                        # "unverified" hid the survey's YOLOv8x row from the table (ultra4)
+                        mt = (
+                            MaterialType.BACKGROUND_REFERENCE
+                            if c.source_name in paper_urls and mt != MaterialType.OFFICIAL_REPO_PAPER
+                            else MaterialType.UNVERIFIED_REFERENCE
+                        )
                     own_repo = None
                     if mt == MaterialType.OFFICIAL_REPO_PAPER:
                         # "official" needs the repo to cite this paper as its own (README/CITATION
@@ -285,6 +291,36 @@ async def _query_paperqa_answers(
         )
 
     return answer_records, materials, evidence_ids
+
+
+async def _read_scout_original(ctx, task_id: str, goal: str, result, paper_urls: list[str]) -> None:
+    """Read the repo's own paper found by the scout (not supplied by the user) with PaperQA.
+
+    The scout cards a paper from ~9k chars; the results table that holds the repo's own
+    numbers (YOLO26: 40.9–57.5 mAP on COCO) is usually further in. One full read of the
+    top original paper gives the comparison table checkable, page-cited paper numbers.
+    """
+    from ...config import get_settings
+    from ...services.papers.deep_read import deep_read_gap
+
+    settings = get_settings()
+    if not getattr(settings, "paperqa_scout_original_read", True) or not getattr(result, "cards", None):
+        return
+    question = (
+        f"{goal}\n这篇论文报告了哪些主要实验结果？给出模型/变体、数据集、指标、具体数值和实验条件（输入尺寸、硬件）。"
+    )
+    try:
+        out = await deep_read_gap(
+            task_id=task_id, gap_query=question, cards=result.cards, picks=result.picks,
+            evidence_service=ctx.evidence_service, settings=settings,
+            roles=("original",), top_n=1, skip_urls=tuple(paper_urls),
+        )
+        await publish_node_event(
+            ctx, NODE_ID, NodeStatus.RUNNING,
+            logs=[f"own paper read {out.status} +{len(out.evidence_ids)} {out.reason}".strip()],
+        )
+    except Exception:  # noqa: BLE001 - an extra read never fails the node
+        logger.warning("SCOUT_ORIGINAL_READ_FAILED task=%s", task_id, exc_info=True)
 
 
 def _cited_as_own(ctx, task_id: str, repo_urls: list[str], paper: dict | None) -> str | bool | None:
@@ -729,6 +765,7 @@ async def paper_research(state: MOState) -> MOState:
                 evidence_service=ctx.evidence_service,
             )
             await publish_node_event(ctx, NODE_ID, NodeStatus.RUNNING, logs=[f"paper scout {result.status}"])
+            await _read_scout_original(ctx, task_id, goal, result, paper_urls)
         except Exception:  # noqa: BLE001
             logger.warning("PAPER_SCOUT_FAILED task=%s", task_id)
 

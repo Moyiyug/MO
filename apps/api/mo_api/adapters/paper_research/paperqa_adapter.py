@@ -133,7 +133,7 @@ SUMMARY_JSON_SYSTEM_ZH = (
     "只输出 JSON：\n\n"
     '{{\n  "summary": "...",\n  "quote": "...",\n  "relevance_score": 0-10,\n'
     '  "measurement": null\n}}\n\n'
-    "summary：简体中文，{summary_length}；保留具体数字、公式、参数名和实验条件"
+    "summary：简体中文，{summary_length}；直接陈述内容，不要以“摘录给出/摘录显示”开头；保留具体数字、公式、参数名和实验条件"
     "（数据集、指标、硬件），只写摘录里有的内容。\n"
     "quote：从摘录中逐字复制最能支撑 summary 的一到两句原文，保持原语言，"
     "不翻译、不改写、不加省略号，不超过 60 个英文单词。\n"
@@ -344,6 +344,18 @@ def cross_row_claims(summary: str, chunk: str) -> list[str]:
 
 def _has_number(unit: str, number: str) -> bool:
     return re.search(rf"(?<![\d.]){re.escape(number)}(?![\d])", unit) is not None
+
+
+_PREAMBLE = re.compile(r"^\s*(?:论文)?摘录(?:中)?(?:给出|报告|说明|显示|指出|列出|介绍|描述|提到|表明)(?:了)?[：:，,\s]*")
+
+
+def strip_excerpt_preamble(summary: str) -> str:
+    """'摘录给出 HNSW 的构建…' -> 'HNSW 的构建…' (the card already says it is from the paper).
+
+    '摘录未说明…' stays: it is the honest 'not in this passage' answer.
+    """
+    text = _PREAMBLE.sub("", summary or "", count=1)
+    return text if len(text) >= 4 else (summary or "")
 
 
 def mark_cross_row_claims(summary: str, flagged: list[str]) -> str:
@@ -748,6 +760,7 @@ class PaperQAAdapter(PaperResearchAdapter):
                     except OSError:
                         raw_text_cache[paper.path] = ""
                 section = _section_for(raw_text_cache[paper.path], chunk, quote)
+            summary = strip_excerpt_preamble(summary)
             mixed = cross_row_claims(summary, chunk)
             if mixed:
                 summary = mark_cross_row_claims(summary, mixed)

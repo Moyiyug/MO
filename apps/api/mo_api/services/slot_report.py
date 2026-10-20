@@ -329,9 +329,12 @@ def paper_citation(row, cell) -> str:
     """'论文《X》在 Y 数据集上报告 Z' for a paper-scoped cell."""
     cond = cell.conditions
     title = cell.paper_title or "相关论文"
-    dataset = f"在 {cond.dataset} 数据集上" if cond is not None and cond.dataset else ""
+    ds = (cond.dataset or "").strip() if cond is not None else ""
+    dataset = f"在 {ds}{'' if ds.endswith(('集', '数据')) else ' 数据集'}上" if ds else ""
     model = f"（{cond.model}）" if cond is not None and cond.model else ""
-    return f"论文《{title}》{dataset}报告 {row.name}{model} 为 {cell.value}"
+    metric = (cond.metric or "").strip() if cond is not None else ""
+    of = f"的 {metric} " if metric else " "
+    return f"论文《{title}》{dataset}报告 {row.name}{model}{of}为 {cell.value}"
 
 
 _OVERGENERAL_RE = re.compile(r"这正是|正是.{0,12}(?:要解决|所解决)|两个仓库|这说明(?:了)?(?:仓库|它们)|因此(?:仓库|这些仓库)")

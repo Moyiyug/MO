@@ -3781,6 +3781,16 @@ class ReaderReadyReportPipeline:
                 task_id, strict, decision.level, ",".join(decision.reasons) or "-",
             )
         if not decision.publish:
+            by_key = {c.claim_key: c for c in claims}
+            logger.warning(
+                "REPORT_SLOT_BLOCKED task=%s reasons=%s support_rate=%.2f gaps=%s",
+                task_id, ",".join(decision.reasons), wf.support_rate(claims, verdicts),
+                " | ".join(
+                    f"{g.get('section_key')}:{g.get('verdict')}:{getattr(by_key.get(g.get('claim_key')), 'text', '')[:70]}"
+                    for g in list(getattr(decision, "gaps", None) or getattr(decision, "details", None) or ())[:25]
+                    if isinstance(g, dict)
+                ),
+            )
             raise ReaderReportPipelineError(
                 "Reader-ready evidence ledger gate is blocked",
                 failure=failure_for_validation(list(decision.reasons)),

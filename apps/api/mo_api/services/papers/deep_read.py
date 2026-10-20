@@ -33,7 +33,13 @@ class DeepReadResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def pick_fulltext_papers(cards, picks, top_n: int = 2) -> list[tuple[object, object]]:
+def _readable(card) -> bool:
+    # an arXiv paper is readable even when the scout card only got its abstract:
+    # materialize fetches the PDF (YOLO26's card was abstract_only, its PDF has the results table)
+    return card.fulltext_kind in _FULLTEXT or str(card.paper_key or "").startswith("arxiv:")
+
+
+def pick_fulltext_papers(cards, picks, top_n: int = 2, roles=_READ_ROLES) -> list[tuple[object, object]]:
     """Top full-text cards in pick order, original/survey/benchmark/related first, no applications."""
     by_key = {}
     for pick in picks or []:
@@ -42,7 +48,7 @@ def pick_fulltext_papers(cards, picks, top_n: int = 2) -> list[tuple[object, obj
     for index, card in enumerate(cards or []):
         pick = by_key.get(card.paper_key)
         role = getattr(pick, "role", "related")
-        if card.fulltext_kind not in _FULLTEXT or role not in _READ_ROLES or not card.url:
+        if not _readable(card) or role not in roles or not card.url:
             continue
         ranked.append((_READ_ROLES.index(role), index, card, pick))
     ranked.sort(key=lambda item: (item[0], item[1]))
@@ -66,12 +72,19 @@ async def deep_read_gap(
     settings,
     adapter=None,
     materialize=None,
+    roles=_READ_ROLES,
+    top_n: int | None = None,
+    skip_urls=(),
 ) -> DeepReadResult:
     from mo_api.services.papers.materialize import MaterializeFailure, materialize_papers
 
     if not (gap_query or "").strip():
         return DeepReadResult(status="skipped", reason="没有具体的补证据问题")
-    chosen = pick_fulltext_papers(cards, picks, int(getattr(settings, "paperqa_gap_top_n", 2)))
+    n = top_n if top_n is not None else int(getattr(settings, "paperqa_gap_top_n", 2))
+    chosen = [
+        (card, pick) for card, pick in pick_fulltext_papers(cards, picks, n + len(skip_urls), roles)
+        if not any(_same_paper(card.url, url) for url in skip_urls)
+    ][:n]
     if not chosen:
         return DeepReadResult(status="skipped", reason="没有可读全文的论文")
     urls = [card.url for card, _pick in chosen]

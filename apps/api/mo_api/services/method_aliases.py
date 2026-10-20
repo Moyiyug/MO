@@ -21,7 +21,7 @@ KNOWN_REPO_METHODS: dict[str, tuple[str, ...]] = {
     "yolov7": ("yolov7",),
     "yolov6": ("yolov6",),
     "yolox": ("yolox",),
-    "ultralytics": ("yolov8", "yolov11", "yolo11", "yolov10", "yolov3u"),
+    "ultralytics": ("yolov8", "yolov11", "yolo11", "yolo26", "yolov26", "yoloe26", "yolov3u"),
 }
 
 # model strings like "YOLOv8x" / "YOLOv5-s": variant suffixes that keep the family
@@ -87,6 +87,7 @@ _SYNONYMS: tuple[frozenset[str], ...] = (
     frozenset({"hnsw", "hierarchicalnsw", "hierarchicalnavigablesmallworld"}),
     frozenset({"yolov2", "yolo9000"}),
     frozenset({"yolo11", "yolov11"}),
+    frozenset({"yolo26", "yolov26"}),
 )
 
 

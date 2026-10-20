@@ -70,6 +70,8 @@ def render_comparison_markdown(
                     # a number the paper reports, not one MO reproduced: say so in the cell
                     model = cond.model if cond.model and cond.model.lower() != row.name.lower() else None
                     bits = [b for b in (model, cond.dataset, cond.setting, cond.hardware) if b]
+                    if cond.metric and cond.metric.strip().lower() not in cell.value.lower():
+                        text = f"{_cell_text(safe(cond.metric.strip()))} {text}"  # 构建时间 5.6 hours
                     text += f"（论文报告：{_cell_text(safe('，'.join(bits)))}）" if bits else "（论文报告）"
                 elif bits:
                     text += f"（{_cell_text(safe('，'.join(bits)))}）"

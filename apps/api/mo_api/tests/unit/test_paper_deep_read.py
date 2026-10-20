@@ -67,3 +67,19 @@ def test_deep_read_skips_without_gap_question_or_fulltext():
     out = asyncio.run(deep_read_gap(task_id="t", gap_query="q", cards=[card], picks=[_pick("k", "original")],
                                     evidence_service=_Ledger(), settings=settings))
     assert out.status == "skipped" and "全文" in out.reason
+
+
+def test_arxiv_abstract_only_card_is_readable_and_role_filter_applies():
+    from types import SimpleNamespace as NS
+    from mo_api.services.papers.deep_read import pick_fulltext_papers
+
+    cards = [
+        NS(paper_key="arxiv:2606.03748", url="https://arxiv.org/abs/2606.03748", fulltext_kind="abstract_only", title="YOLO26"),
+        NS(paper_key="doi:10.1/x", url="https://doi.org/10.1/x", fulltext_kind="abstract_only", title="app"),
+        NS(paper_key="arxiv:2304.00501", url="https://arxiv.org/abs/2304.00501", fulltext_kind="pdf", title="survey"),
+    ]
+    picks = [NS(paper_key="arxiv:2606.03748", role="original"), NS(paper_key="doi:10.1/x", role="survey"),
+             NS(paper_key="arxiv:2304.00501", role="survey")]
+    got = pick_fulltext_papers(cards, picks, 3)
+    assert [c.title for c, _ in got] == ["YOLO26", "survey"]
+    assert [c.title for c, _ in pick_fulltext_papers(cards, picks, 3, ("original",))] == ["YOLO26"]
