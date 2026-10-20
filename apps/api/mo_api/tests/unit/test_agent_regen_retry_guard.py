@@ -107,7 +107,7 @@ async def test_runtime_refuses_identical_retry_then_shows_explanation_before_nar
         pending = repo.list_pending_approvals(conversation.id)
         messages, _ = repo.page_messages(conversation.id, limit=50)
         calls = repo.list_tool_calls_for_turn(accepted.turn.id)
-    assert first.status is TurnStatus.WAITING_USER and second.status is TurnStatus.WAITING_USER
+    assert first.status is TurnStatus.WAITING_USER and second.status is TurnStatus.WAITING_USER, second.error_code
     assert len(facade.calls) == 1, "the blocked request ran once; no identical rerun"
     assert [c.error_code for c in calls][:3] == ["REPORT_EVIDENCE_GATE_BLOCKED", "REGEN_RETRY_IDENTICAL",
                                                  "REGEN_RETRY_NEEDS_EXPLANATION"]

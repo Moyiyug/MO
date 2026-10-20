@@ -171,10 +171,12 @@ async def test_six_invalid_proposals_stop_without_seventh_model_call(engine) -> 
         outcome = await runtime.run(accepted.turn.id)
         saved = repo.get_conversation(conversation.id)
 
+    # Two refusals in a row turn tools off; a bare tool call after that stops the turn with
+    # mistake copy instead of burning the whole budget (guards.TurnToolGuard).
     assert outcome.status == TurnStatus.FAILED
-    assert outcome.error_code == "TOOL_CALL_LIMIT_REACHED"
-    assert outcome.proposed_call_count == 6
-    assert model.complete_calls == 6
+    assert outcome.error_code == "TOOL_MISTAKE_LIMIT"
+    assert outcome.proposed_call_count == 2
+    assert model.complete_calls == 3
     assert saved.status == ConversationStatus.FAILED
 
 

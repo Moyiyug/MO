@@ -18,10 +18,12 @@ from ..models.agent import (
     MessageRole,
     TurnStatus,
 )
+from .guards import TurnToolGuard
 from .model_protocol import AgentModelClient, AgentModelTurn
 from .policy import (
     tool_not_allowed,
     NOTEBOOK_EVIDENCE_SCOPE,
+    PROPOSAL_BACKSTOP,
     AgentPolicyGuard,
     EvidenceDescriptor,
     PolicyContext,
@@ -282,10 +284,12 @@ def _ambiguous_task_lookup(call: Any) -> bool:
     return isinstance(candidates, list) and len(candidates) > 1
 
 
-def _budget_note(proposed: int) -> str | None:
-    """Tell the model how many tool calls remain once half the per-turn budget is used."""
-    remaining = _CALL_BUDGET - 1 - proposed
-    if proposed < 3:
+def _budget_note(productive: int) -> str | None:
+    """Tell the model how many useful tool calls remain once half the per-turn budget is used.
+
+    Counts productive calls only: refused/mistaken proposals do not eat the useful budget."""
+    remaining = _CALL_BUDGET - 1 - productive
+    if productive < 3:
         return None
     if remaining <= 0:
         return "本轮工具调用额度已用完：不要再调用任何工具，直接基于已读到的信息作答，并说明还缺什么。"
@@ -391,10 +395,25 @@ class AgentTurnRuntime:
             self._runtime_notes = []
             self._force_answer = False
 
+            self._force_code = "TOOL_NOT_ALLOWED"
+
             while True:
                 turn = self.repository.get_turn(turn_id)
-                if turn.proposed_call_count >= 6:
+                guard = TurnToolGuard.from_calls(self.repository.list_tool_calls_for_turn(turn_id))
+                if (
+                    guard.productive >= _CALL_BUDGET
+                    or turn.proposed_call_count >= PROPOSAL_BACKSTOP
+                ):
                     return self._fail(turn_id, "TOOL_CALL_LIMIT_REACHED")
+                if not self._force_answer:
+                    forced = guard.force_answer()
+                    if forced is not None:
+                        self._runtime_notes.append(forced)
+                        self._force_answer = True
+                        self._force_code = "TOOL_MISTAKE_LIMIT"
+                reminder = guard.reminder()
+                if reminder is not None and reminder not in self._runtime_notes:
+                    self._runtime_notes.append(reminder)
                 allowed_definitions = [
                     tool
                     for tool in self.registry.all()
@@ -407,10 +426,13 @@ class AgentTurnRuntime:
                         for tool in allowed_definitions
                         if not tool.qualified_name.startswith("source_read.")
                     ]
-                self._budget_note = _budget_note(turn.proposed_call_count)
+                self._budget_note = _budget_note(guard.productive)
                 if self._force_answer:
                     allowed_definitions = []
-                if turn.proposed_call_count >= _CALL_BUDGET - 1:
+                if (
+                    guard.productive >= _CALL_BUDGET - 1
+                    or turn.proposed_call_count >= PROPOSAL_BACKSTOP - 1
+                ):
                     # One more proposal would hit the hard limit: ask for an answer instead of failing.
                     allowed_definitions = []
                 self.repository.begin_model_operation(turn_id, kind="complete")
@@ -447,7 +469,7 @@ class AgentTurnRuntime:
                     # Tools are off: the model must answer, not call the refused tool again.
                     text = (normalized.content or "").strip()
                     if not text or text.startswith("{"):
-                        return self._fail(turn_id, "TOOL_NOT_ALLOWED")
+                        return self._fail(turn_id, self._force_code)
                     normalized = normalized.model_copy(
                         update={
                             "tool_calls": [],
@@ -492,7 +514,11 @@ class AgentTurnRuntime:
                         idempotency_key=proposed.id or uuid.uuid4().hex,
                     )
                     turn = self.repository.get_turn(turn_id)
-                    if turn.proposed_call_count >= 6:
+                    guard = TurnToolGuard.from_calls(self.repository.list_tool_calls_for_turn(turn_id))
+                    if (
+                        guard.productive >= _CALL_BUDGET
+                        or turn.proposed_call_count >= PROPOSAL_BACKSTOP
+                    ):
                         self._reject(turn, call, AgentToolError(
                             code="TOOL_CALL_LIMIT_REACHED",
                             message="The turn reached its tool-call limit; this call was not executed",
@@ -524,11 +550,15 @@ class AgentTurnRuntime:
                         )
                         self._reject(turn, call, error)
                         continue
+                    repeated = guard.check(proposed.name, proposed.arguments)
+                    if repeated is not None:
+                        self._reject(turn, call, repeated, force_answer=True)
+                        continue
                     decision = self.policy.evaluate(
                         skill,
                         definition,
                         parsed_args,
-                        self._policy_context(turn, proposed, definition),
+                        self._policy_context(turn, proposed, definition, guard),
                     )
                     if decision.error is not None and decision.error.code == "TOOL_NOT_ALLOWED":
                         switched = self._switch_skill_for(turn_id, skill, definition, switched_skill)
@@ -540,7 +570,7 @@ class AgentTurnRuntime:
                                 skill,
                                 definition,
                                 parsed_args,
-                                self._policy_context(turn, proposed, definition),
+                                self._policy_context(turn, proposed, definition, guard),
                             )
                         else:
                             refusal = tool_not_allowed(
@@ -1179,9 +1209,12 @@ class AgentTurnRuntime:
             if item.id not in _FORCED_ONLY_SKILLS and definition.qualified_name in item.allowed_tools
         )
 
-    def _policy_context(self, turn: Any, proposed: Any, definition: Any) -> PolicyContext:
+    def _policy_context(
+        self, turn: Any, proposed: Any, definition: Any, guard: TurnToolGuard
+    ) -> PolicyContext:
         return PolicyContext(
             proposed_call_count=turn.proposed_call_count,
+            productive_call_count=guard.productive,
             task_id=proposed.arguments.get("task_id"),
             tool_owner_skills=self._tool_owners(definition),
         )

@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from sqlmodel import Session
+
+from mo_api.agents.guards import TurnToolGuard, signature
+from mo_api.agents.model_protocol import AgentModelTurn
+from mo_api.models.agent import ToolCallStatus, TurnStatus
+from mo_api.storage.agent_repository import AgentRepository
+from mo_api.tests.unit.test_agent_notebook_runtime import _Facade, _Model, _call, _runtime
+
+
+def _c(seq, name, args=None, status=ToolCallStatus.COMPLETED, code=None):
+    return SimpleNamespace(call_seq=seq, tool_name=name, arguments=args or {}, status=status, error_code=code)
+
+
+def _refused(seq, name, args=None, code="TOOL_NOT_ALLOWED"):
+    return _c(seq, name, args, ToolCallStatus.FAILED, code)
+
+
+def test_signature_ignores_key_order_and_idempotency():
+    assert signature("t", {"a": 1, "b": 2, "idempotency_key": "x"}) == signature("t", {"b": 2, "a": 1})
+
+
+def test_two_refusals_in_a_row_force_an_answer():
+    guard = TurnToolGuard.from_calls([_refused(1, "a"), _refused(2, "b", code="TOOL_NOT_FOUND")])
+    assert guard.force_answer() and guard.productive == 0 and guard.mistakes == 2
+
+
+def test_an_unrelated_call_resets_the_mistake_streak():
+    guard = TurnToolGuard.from_calls([_refused(1, "a"), _c(2, "ok"), _refused(3, "b")])
+    assert guard.force_answer() is None and guard.mistake_streak == 1
+    assert guard.productive == 1
+
+
+def test_same_failed_signature_is_refused_then_forces():
+    guard = TurnToolGuard.from_calls([_refused(1, "a", {"x": 1}), _c(2, "ok"), _refused(3, "a", {"x": 1})])
+    assert guard.force_answer() is None
+    assert guard.check("a", {"x": 1}).code == "REPEATED_TOOL_CALL"
+    third = TurnToolGuard.from_calls([_refused(1, "a", {"x": 1}), _c(2, "ok"), _refused(3, "a", {"x": 1}),
+                                      _c(4, "ok"), _refused(5, "a", {"x": 1})])
+    assert third.force_answer() is not None
+    assert guard.check("a", {"x": 2}) is None
+
+
+def test_identical_successes_get_a_reminder_then_a_refusal():
+    one = TurnToolGuard.from_calls([_c(1, "s", {"q": "hnsw"})])
+    assert one.reminder() is None and one.check("s", {"q": "hnsw"}) is None
+    two = TurnToolGuard.from_calls([_c(1, "s", {"q": "hnsw"}), _c(2, "s", {"q": "hnsw"})])
+    assert "identical arguments 2 times" in two.reminder()
+    assert two.check("s", {"q": "hnsw"}).code == "REPEATED_TOOL_CALL"
+    assert two.check("s", {"q": "ivf"}) is None
+    broken = TurnToolGuard.from_calls([_c(1, "s", {"q": "hnsw"}), _c(2, "o"), _c(3, "s", {"q": "hnsw"})])
+    assert broken.reminder() is None
+
+
+def test_neutral_results_do_not_count():
+    guard = TurnToolGuard.from_calls([_refused(1, "a", code="NOT_EXECUTED"), _c(2, "b", status=ToolCallStatus.PROPOSED)])
+    assert (guard.productive, guard.mistakes) == (0, 0)
+
+
+class _ToolsModel(_Model):
+    def __init__(self, skill, turns):
+        super().__init__(skill, turns)
+        self.offered: list[list[str]] = []
+
+    async def complete(self, messages, tools, *, need_reasoning, long_context):
+        self.offered.append([t.qualified_name for t in tools])
+        return await super().complete(messages, tools, need_reasoning=need_reasoning, long_context=long_context)
+
+
+REWRITE = {"task_id": "t1", "section_key": "method_comparison", "original_sentence": "YOLOv8 更快",
+           "rewritten_sentence": "在 COCO 基准下 YOLOv8 推理更快（推断）", "reason": "缺跑分", "idempotency_key": "k"}
+
+
+async def _run(engine, model, content="把方法对比改写得更明确"):
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(conversation.id, content=content, idempotency_key="m1", bound_task_id="t1")
+        outcome = await _runtime(session, model, _Facade()).run(accepted.turn.id)
+        calls = repo.list_tool_calls_for_turn(accepted.turn.id)
+        approvals = repo.list_pending_approvals(conversation.id)
+    return outcome, calls, approvals
+
+
+@pytest.mark.asyncio
+async def test_two_refusals_turn_tools_off(engine) -> None:
+    model = _ToolsModel("report-critic", [
+        _call("no_such.tool", {}, "c1"),
+        _call("no_such.other", {}, "c2"),
+        AgentModelTurn(content="这里暂时做不到，我先说明一下原因。", response_kind="navigation"),
+    ])
+    outcome, calls, _ = await _run(engine, model)
+    assert outcome.status is TurnStatus.COMPLETED
+    assert model.offered[2] == [], "after two refusals in a row the model must answer"
+
+
+@pytest.mark.asyncio
+async def test_mistakes_do_not_eat_the_useful_budget(engine) -> None:
+    turns = []
+    for i in range(3):
+        turns += [_call("no_such.tool", {"i": i}, f"bad{i}"),
+                  _call("report_manage.get_quality", {"task_id": "t1", "n": i} if False else {"task_id": "t1"}, f"q{i}")]
+    turns[3] = _call("report_manage.get_report", {"task_id": "t1"}, "r1")
+    turns += [_call("research_read.list_evidence", {"task_id": "t1"}, "e1"),
+              _call("report_manage.rewrite_sentence", REWRITE, "w1")]
+    model = _ToolsModel("report-critic", turns)
+    outcome, calls, approvals = await _run(engine, model)
+    assert len(calls) == 8, [c.tool_name for c in calls]
+    assert outcome.status is TurnStatus.WAITING_USER and approvals, (
+        "3 mistakes + 4 reads still leave room for the approval call (old rule failed at 6 proposals)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_identical_search_is_reminded_then_refused(engine) -> None:
+    search = {"task_id": "t1"}
+    model = _ToolsModel("report-critic", [
+        _call("research_read.list_evidence", search, "s1"),
+        _call("research_read.list_evidence", search, "s2"),
+        _call("research_read.list_evidence", search, "s3"),
+        AgentModelTurn(content="根据已有证据，结论如下。", response_kind="navigation"),
+    ])
+    outcome, calls, _ = await _run(engine, model, content="这些证据说明了什么")
+    assert [c.error_code for c in calls] == [None, None, "REPEATED_TOOL_CALL"]
+    seen = " ".join(str(m.get("content") or "") for m in model.messages[2])
+    assert "identical arguments 2 times" in seen
+    assert model.offered[3] == []
