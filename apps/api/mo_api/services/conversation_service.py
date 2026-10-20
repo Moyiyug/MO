@@ -363,9 +363,13 @@ class ConversationService:
                 await runtime.resume(approval_id)
         except Exception:
             logging.getLogger(__name__).exception("agent resume %s crashed", turn_id)
-            await self._fail_crashed_turn(turn_id)
+            # A resume runs while the turn still reads waiting_user (seen: a regeneration
+            # crashed after approval and the card's call stayed "running").
+            await self._fail_crashed_turn(turn_id, resumed=True)
 
-    async def _fail_crashed_turn(self, turn_id: str, *, attempts: int = 5) -> None:
+    async def _fail_crashed_turn(
+        self, turn_id: str, *, attempts: int = 5, resumed: bool = False
+    ) -> None:
         """Mark a crashed turn failed so the UI never spins forever.
 
         Seen in a real run: SQLite "database is locked" hit both the turn and the
@@ -377,7 +381,10 @@ class ConversationService:
                 with Session(self.engine) as session:
                     repository = AgentRepository(session)
                     turn = repository.get_turn(turn_id)
-                    if turn.status not in {TurnStatus.RUNNING, TurnStatus.ACCEPTED}:
+                    active = {TurnStatus.RUNNING, TurnStatus.ACCEPTED}
+                    if resumed:
+                        active.add(TurnStatus.WAITING_USER)
+                    if turn.status not in active:
                         return
                     runtime = self.runtime_factory(repository)
                     fail = getattr(runtime, "_fail", None)
