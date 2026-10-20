@@ -1052,21 +1052,27 @@ class TaskVectorStore:
         found = cache.get_many(keys)
         self.embedding_stats.requested = len(keys)
         self.embedding_stats.hit = sum(1 for key in keys if key in found)
-        missing = [i for i, key in enumerate(keys) if key not in found]
+        # Identical chunks (vendored copies, licence headers) share a key: embed once.
+        missing: dict[str, int] = {}
+        for i, key in enumerate(keys):
+            if key not in found and key not in missing:
+                missing[key] = i
         if missing:
             with measure_stage("embed"):
-                computed = _compute_in_thread(dense, [index.documents[lexical[i].index] for i in missing])
+                computed = _compute_in_thread(
+                    dense, [index.documents[lexical[i].index] for i in missing.values()]
+                )
             if len(computed) != len(missing):
                 raise EmbeddingVectorInvalid()
             entries = []
-            for i, vector in zip(missing, computed, strict=True):
-                found[keys[i]] = vector
-                entries.append((keys[i], vector))
+            for key, vector in zip(missing, computed, strict=True):
+                found[key] = vector
+                entries.append((key, vector))
             self.embedding_stats.computed = len(missing)
             try:
                 self.embedding_stats.stored = cache.put_many(entries)
-            except Exception:  # noqa: BLE001 - a cache write never fails a query
-                logger.warning("EMBEDDING_CACHE_WRITE_FAILED")
+            except Exception as exc:  # noqa: BLE001 - a cache write never fails a query
+                logger.warning("EMBEDDING_CACHE_WRITE_FAILED: %s", type(exc).__name__)
         expanded = " ".join(term for term, weight in expand_query(text) if weight >= 0.6)
         query_vector = np.asarray(dense.embed_query(f"{text}\n{expanded}".strip()), dtype=np.float32)
         qn = float(np.linalg.norm(query_vector)) or 1.0

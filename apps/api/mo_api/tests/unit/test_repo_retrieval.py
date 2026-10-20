@@ -197,3 +197,20 @@ def test_ingest_needs_model_only_for_dense_local(search_first, monkeypatch):
     monkeypatch.setattr(search_first, "repo_embedding_provider", "cloud")
     assert vs.ingest_needs_local_model() is False
     assert Path(search_first.runtime_dir).name == "rt"
+
+
+@pytest.mark.asyncio
+async def test_identical_candidates_are_embedded_once(search_first, engine, tmp_path):
+    files = dict(FILES, **{"vendor/ann/graph.h": FILES["ann/graph.h"]})
+    identity = RepoIdentity("task-dup", 1, URL, "digest-dup", None)
+    store = _store("task-dup", tmp_path)
+    candidate = await store.build_candidate(
+        "rec-dup", identity, iter(list(iter_chunks(identity, files))), "att-dup", guard=AllowExecutionGuard()
+    )
+    _commit_published(engine, store, URL, candidate)
+    dense = _Dense()
+    store._dense = dense
+    await store.query_repo(URL, "图的分层搜索入口在哪里", n=3)
+    assert store.last_retrieval["dense"] == "reranked"
+    assert len(dense.embedded) == len(set(dense.embedded))
+    assert store.embedding_stats.stored == store.embedding_stats.computed
