@@ -117,6 +117,11 @@ const TOOL_ERROR_COPY: Record<string, { summary: string; next: string | null }> 
   REGENERATION_APPROVAL_REQUIRED: { summary: '需要先批准再生成。', next: null },
   DOMAIN_ACTION_FAILED: { summary: '这个操作没有成功。', next: '稍后重试，或换一种说法。' },
   FULL_REGEN_NOT_AVAILABLE: { summary: '整份报告不能一次重写，改为按章节重新生成。', next: null },
+  TOOL_NOT_ALLOWED: { summary: '这一步需要的操作在当前模式里用不了，没有做任何改动。', next: null },
+  TOOL_CALL_LIMIT_REACHED: { summary: '这一轮能调用的工具次数用完了，这一步没有执行。', next: '发一条新消息让我接着做。' },
+  REPEATED_TOOL_CALL: { summary: '同样的操作已经做过，不再重复。', next: null },
+  NOT_EXECUTED: { summary: '这一步在等待你审批时没有执行。', next: null },
+  TOOL_TIMEOUT: { summary: '这一步太久没有返回，已停止等待。', next: '稍后重试。' },
 }
 
 function chineseOnly(value: string | null | undefined, fallback: string): string {
@@ -133,11 +138,13 @@ export function toolCardFromPresentation(
     id: call.tool_call_id,
     label: getToolLabel(call.tool_name),
     status: call.status,
-    summary: errorCopy?.summary ?? chineseOnly(
+    // Server-side Chinese user copy (AgentToolError.user_message) wins; the table covers
+    // codes whose server message is English model-facing text.
+    summary: chineseOnly(
       call.summary,
-      getToolStatusSummary(call.tool_name, call.status),
+      errorCopy?.summary ?? getToolStatusSummary(call.tool_name, call.status),
     ),
-    nextAction: errorCopy ? errorCopy.next : (chineseOnly(call.next_action, '') || null),
+    nextAction: chineseOnly(call.next_action, '') || errorCopy?.next || null,
     taskId: call.task_id,
     evidenceIds: [...call.evidence_ids],
     toolName: call.tool_name,

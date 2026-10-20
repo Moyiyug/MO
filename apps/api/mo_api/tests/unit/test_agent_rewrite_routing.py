@@ -130,3 +130,14 @@ def test_raw_evidence_id_citations_are_removed_from_user_text():
     out = scrub_internal_codes(raw)
     assert "cc3f85d9" not in out and "224322be" not in out
     assert out == "YOLO26 延迟 1.7–11.8 ms。 因此结论成立[S1.2]。"
+
+
+def test_tool_not_allowed_names_the_owning_skill_and_has_user_copy():
+    from mo_api.agents.policy import tool_not_allowed
+
+    err = tool_not_allowed("task-workflow", "report_manage.request_regeneration", ("report-critic",))
+    assert "report-critic" in err.message and "task-workflow" in err.message
+    assert "Do not call report_manage.request_regeneration again" in err.resolution
+    assert err.retryable is False and err.user_message and "改动" in err.user_message
+    lonely = tool_not_allowed("guided-tutor", "x.y")
+    assert "No skill" in lonely.message

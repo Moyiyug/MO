@@ -48,3 +48,6 @@ async def test_refused_calls_reply_to_the_model(engine, skill, first, code) -> N
     assert calls[0].error_code == code
     seen = "".join(str(m.get("content") or "") for m in model.messages[1])
     assert code in seen, "the refusal must be in the model's next context"
+    assert "user_message" not in seen, "Chinese user copy is not model context"
+    stored = (calls[0].result_summary or {}).get("error") or {}
+    assert stored.get("user_message"), "the tool card gets Chinese copy"

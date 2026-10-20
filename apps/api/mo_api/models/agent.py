@@ -70,10 +70,16 @@ class ConversationEventType(StrEnum):
 
 
 class AgentToolError(BaseModel):
+    """``message``/``resolution`` are for the model (English, actionable). ``user_message`` and
+    ``user_next`` are the Chinese copy shown to the user; they are never sent to the model
+    (dsh ToolErrorInfo.reason)."""
+
     code: NonBlank
     message: NonBlank
     resolution: NonBlank
     retryable: bool
+    user_message: str | None = None
+    user_next: str | None = None
 
 
 T = TypeVar("T")

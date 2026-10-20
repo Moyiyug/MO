@@ -20,6 +20,7 @@ from ..models.agent import (
 )
 from .model_protocol import AgentModelClient, AgentModelTurn
 from .policy import (
+    tool_not_allowed,
     NOTEBOOK_EVIDENCE_SCOPE,
     AgentPolicyGuard,
     EvidenceDescriptor,
@@ -77,6 +78,24 @@ _CHAPTER_RE = re.compile(r"第.{1,3}章|一章|这章|该章|章节|小节|段�
 _EVIDENCE_FIRST_RE = re.compile(r"补.{0,6}证据|论文|调研|文献")
 _NOT_REWRITE_RE = re.compile(r"新建|创建|开一个|开个新")
 # Which skill to switch to when the model proposes a tool its skill may not call.
+# Chinese copy for refusals the runtime raises itself (shown on the tool card, never to the model).
+_USER_COPY: dict[str, tuple[str, str | None]] = {
+    "TOOL_NOT_FOUND": ("这个操作暂不可用，Agent 会换一种做法。", None),
+    "INVALID_TOOL_ARGUMENTS": ("参数不符合要求，Agent 会修正后重试。", None),
+    "FULL_REGEN_NOT_AVAILABLE": ("整份报告不能一次重写，改为按章节重新生成。", None),
+    "TASK_CHOICE_REQUIRED": ("有多个同名任务，需要你先在候选卡里选一个。", None),
+    "TOOL_CALL_LIMIT_REACHED": (
+        "这一轮能调用的工具次数用完了，这一步没有执行。",
+        "可以发一条新消息让我接着做剩下的部分。",
+    ),
+    "REGEN_RETRY_NOT_USEFUL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
+    "REGEN_RETRY_LIMIT": ("这一章已经连续两次没通过证据核对，本轮不再重试。", "先补一轮证据，或换一处修改。"),
+    "REGEN_RETRY_IDENTICAL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
+    "REGEN_RETRY_NEEDS_EXPLANATION": ("需要先向你说明上次为什么没通过，再提新方案。", None),
+    "REPEATED_TOOL_CALL": ("同样的操作已经做过，不再重复。", None),
+    "NOT_EXECUTED": ("这一步在等待你审批时没有执行。", None),
+}
+
 _TOOL_HOME_SKILL = {
     "report_manage.request_regeneration": "report-critic",
     "report_manage.rewrite_sentence": "report-critic",
@@ -509,10 +528,7 @@ class AgentTurnRuntime:
                         skill,
                         definition,
                         parsed_args,
-                        PolicyContext(
-                            proposed_call_count=turn.proposed_call_count,
-                            task_id=proposed.arguments.get("task_id"),
-                        ),
+                        self._policy_context(turn, proposed, definition),
                     )
                     if decision.error is not None and decision.error.code == "TOOL_NOT_ALLOWED":
                         switched = self._switch_skill_for(turn_id, skill, definition, switched_skill)
@@ -524,20 +540,11 @@ class AgentTurnRuntime:
                                 skill,
                                 definition,
                                 parsed_args,
-                                PolicyContext(
-                                    proposed_call_count=turn.proposed_call_count,
-                                    task_id=proposed.arguments.get("task_id"),
-                                ),
+                                self._policy_context(turn, proposed, definition),
                             )
                         else:
-                            refusal = AgentToolError(
-                                code="TOOL_NOT_ALLOWED",
-                                message="This step cannot use that tool in the current conversation",
-                                resolution=(
-                                    "Do not call it again. In one or two short Chinese sentences tell the "
-                                    "user what you can do here instead, or ask them to rephrase the request"
-                                ),
-                                retryable=False,
+                            refusal = tool_not_allowed(
+                                skill.id, definition.qualified_name, self._tool_owners(definition)
                             )
                             self._reject(turn, call, refusal, force_answer=True)
                             continue
@@ -1165,6 +1172,20 @@ class AgentTurnRuntime:
         except Exception:
             return False
 
+    def _tool_owners(self, definition: Any) -> tuple[str, ...]:
+        return tuple(
+            item.id
+            for item in self.skills.all()
+            if item.id not in _FORCED_ONLY_SKILLS and definition.qualified_name in item.allowed_tools
+        )
+
+    def _policy_context(self, turn: Any, proposed: Any, definition: Any) -> PolicyContext:
+        return PolicyContext(
+            proposed_call_count=turn.proposed_call_count,
+            task_id=proposed.arguments.get("task_id"),
+            tool_owner_skills=self._tool_owners(definition),
+        )
+
     def _reject(
         self, turn: Any, call: Any, error: AgentToolError, *, force_answer: bool = False
     ) -> None:
@@ -1174,11 +1195,18 @@ class AgentTurnRuntime:
         call until the turn's budget is gone. ``force_answer`` turns tools off for the next
         step so the model has to explain instead of retrying.
         """
+        if error.user_message is None and error.code in _USER_COPY:
+            user_message, user_next = _USER_COPY[error.code]
+            error = error.model_copy(update={"user_message": user_message, "user_next": user_next})
         self.repository.complete_tool_call(call.id, error=error)
         self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.TOOL,
-            content=json.dumps(error.model_dump(mode="json", exclude_none=True), ensure_ascii=False),
+            # The model reads message/resolution; the Chinese user copy stays out of its context.
+            content=json.dumps(
+                error.model_dump(mode="json", exclude={"user_message", "user_next"}),
+                ensure_ascii=False,
+            ),
             turn_id=turn.id,
             tool_call_id=call.id,
         )

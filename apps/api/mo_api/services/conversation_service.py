@@ -58,8 +58,8 @@ def _tool_result_presentation(call) -> tuple[str, str | None]:
     next_action_candidate = result.get("next_action")
 
     if call.status.value in {"failed", "rejected"} and isinstance(error, dict):
-        summary_candidate = error.get("message")
-        next_action_candidate = error.get("resolution")
+        summary_candidate = error.get("user_message") or error.get("message")
+        next_action_candidate = error.get("user_next") or error.get("resolution")
 
     fallback = _TOOL_STATUS_SUMMARIES[call.status.value]
     summary = _safe_projection_text(summary_candidate, fallback=fallback)
