@@ -7,6 +7,7 @@ approval pause/resume and resets naturally on a new user message (a new turn).
   Refused calls count too: "a model hammering a denied call is exactly the loop worth breaking".
 - Two refusals in a row, or the same signature failing three times: tools off, answer now.
   An identical call that already failed twice is refused before it runs.
+- A call the user rejected is never proposed again with the same arguments in this turn.
 - Same signature succeeded twice in a row: a factual reminder; a third identical call is
   refused without running.
 - Budget: only *productive* calls (executed or sent for approval) use the turn's 6 useful
@@ -64,6 +65,7 @@ class TurnToolGuard:
     failures: Counter = field(default_factory=Counter)
     last_success_sig: str | None = None
     success_streak: int = 0
+    rejected_by_user: set = field(default_factory=set)
 
     @classmethod
     def from_calls(cls, calls: Iterable[Any]) -> "TurnToolGuard":
@@ -88,6 +90,8 @@ class TurnToolGuard:
             return
         # Executed, waiting for approval, approved, user-rejected or a domain failure: useful work.
         self.productive += 1
+        if status is ToolCallStatus.REJECTED:
+            self.rejected_by_user.add(sig)
         self.mistake_streak, self.streak_codes = 0, []
         if status is ToolCallStatus.FAILED:
             self.failures[sig] += 1
@@ -128,6 +132,13 @@ class TurnToolGuard:
     def check(self, tool_name: str, arguments: dict[str, Any] | None) -> AgentToolError | None:
         """Refuse, before running, a call this turn has already shown is going nowhere."""
         sig = signature(tool_name, arguments)
+        if sig in self.rejected_by_user:
+            return AgentToolError(
+                code="REPEATED_TOOL_CALL",
+                message=f"The user already rejected {tool_name} with these exact arguments in this turn",
+                resolution="Do not propose it again. Follow the user's comment or ask what they want instead",
+                retryable=False,
+            )
         if sig == self.last_success_sig and self.success_streak >= SAME_SUCCESS_LIMIT:
             return AgentToolError(
                 code="REPEATED_TOOL_CALL",

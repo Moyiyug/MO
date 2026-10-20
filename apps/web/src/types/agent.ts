@@ -151,6 +151,8 @@ export interface MessageCreateRequest {
 export interface ApprovalDecisionRequest {
   decision: ApprovalDecision
   idempotency_key: string
+  /** Rejection only: with a comment the agent adapts and continues; without, the turn ends. */
+  comment?: string | null
 }
 
 export interface ConversationListQuery {

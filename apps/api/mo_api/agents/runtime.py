@@ -734,7 +734,9 @@ class AgentTurnRuntime:
             evidence_ids = result.evidence_ids
         else:
             saved = self.repository.get_tool_call(call.id)
-            content = saved.result_summary
+            error = dict((saved.result_summary or {}).get("error") or {})
+            # The model reads message/resolution; the Chinese card copy is not its context.
+            content = {"error": {k: v for k, v in error.items() if k not in {"user_message", "user_next"}}}
             task_id = None
             evidence_ids = []
         self.repository.append_message(
@@ -747,6 +749,18 @@ class AgentTurnRuntime:
             evidence_ids=evidence_ids,
         )
         self.repository.resume_turn(call.turn_id)
+        if approval.status.value != "approved" and "commented:" not in str(
+            content.get("error", {}).get("message", "")
+        ):
+            # A plain "No" ends the turn (Codex Abort / Claude "No"): no further model step,
+            # so no chance of re-raising the same card.
+            return self._complete_final(
+                call.turn_id,
+                AgentModelTurn(
+                    content="好的，这一步不做了，什么都没有改动。如果想换个改法，直接告诉我就行。",
+                    response_kind="navigation",
+                ),
+            )
         if approval.status.value == "approved" and call.tool_name == "research_read.scout_papers":
             followup = self._propose_regeneration_after_scout(call, content)
             if followup is not None:

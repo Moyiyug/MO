@@ -222,4 +222,22 @@ describe('ApprovalCard', () => {
       'approval:approve:new-life',
     )
   })
+
+  it('sends a rejection comment only through 拒绝并说明', async () => {
+    const user = userEvent.setup()
+    mutateAsync.mockResolvedValue({ status: 'rejected' })
+    vi.mocked(createIdempotencyKey).mockReset().mockReturnValue('approval:reject:key-c')
+    render(<ApprovalCard approval={waitingApproval} />)
+
+    await user.click(screen.getByRole('button', { name: '拒绝并说明' }))
+    await user.type(screen.getByPlaceholderText('例如：只改第二段'), '只改第二段')
+    await user.click(screen.getByRole('button', { name: '拒绝并发送说明' }))
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1))
+    expect(mutateAsync.mock.calls[0][0].payload).toEqual({
+      decision: 'reject',
+      idempotency_key: 'approval:reject:key-c',
+      comment: '只改第二段',
+    })
+  })
 })

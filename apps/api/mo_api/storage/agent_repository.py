@@ -586,6 +586,18 @@ class AgentRepository:
         self.session.commit()
         return self.get_tool_call(approval.tool_call_id)
 
+    def set_rejection_comment(self, approval_id: str, comment: str) -> None:
+        """Keep the user's rejection comment on the waiting call until resume() reads it."""
+        approval = self.session.get(AgentApprovalTable, approval_id)
+        if approval is None:
+            raise AgentRecordNotFound(approval_id)
+        row = self.session.get(AgentToolCallTable, approval.tool_call_id)
+        if row is None or row.status != ToolCallStatus.WAITING_USER.value:
+            return
+        row.result_summary = {**(row.result_summary or {}), "rejection_comment": comment[:500]}
+        self.session.add(row)
+        self.session.commit()
+
     def reject_approved_tool_call(self, approval_id: str) -> AgentToolCall | None:
         approval = self.session.get(AgentApprovalTable, approval_id)
         if approval is None:
@@ -593,12 +605,28 @@ class AgentRepository:
         if approval.status != ApprovalStatus.REJECTED.value:
             return None
         now = _utcnow()
-        error = AgentToolError(
-            code="USER_REJECTED",
-            message="The user rejected the proposed action",
-            resolution="Continue without performing the rejected action",
-            retryable=False,
-        )
+        waiting = self.session.get(AgentToolCallTable, approval.tool_call_id)
+        comment = ((waiting.result_summary or {}).get("rejection_comment") if waiting else None) or ""
+        comment = str(comment).strip()
+        if comment:
+            error = AgentToolError(
+                code="USER_REJECTED",
+                message=f"The user rejected the proposed action and commented: {comment}",
+                resolution=(
+                    "Do not re-propose the same call. Adapt the next step to the user's comment "
+                    "(for example a narrower change), or ask one short clarifying question"
+                ),
+                retryable=False,
+                user_message=f"你拒绝了这一步，并说明：「{comment}」",
+            )
+        else:
+            error = AgentToolError(
+                code="USER_REJECTED",
+                message="The user rejected the proposed action without a comment. The turn ends here",
+                resolution="Do nothing further in this turn",
+                retryable=False,
+                user_message="你拒绝了这一步，没有做任何改动。",
+            )
         result = self.session.exec(
             update(AgentToolCallTable)
             .where(AgentToolCallTable.id == approval.tool_call_id)

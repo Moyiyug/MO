@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ShieldAlert, X } from 'lucide-react'
+import { AlertTriangle, Check, MessageSquareText, ShieldAlert, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 
 import { useDecideConversationApproval } from '@/api/conversations'
@@ -57,7 +57,10 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
   const failed =
     localState.approvalId === approval.approvalId && localState.failed
 
-  const decide = async (decision: ApprovalDecision) => {
+  const [commenting, setCommenting] = useState(false)
+  const [comment, setComment] = useState('')
+
+  const decide = async (decision: ApprovalDecision, rejectComment?: string) => {
     if (
       effectiveStatus !== 'waiting_user' ||
       inFlightRef.current?.approvalId === approval.approvalId ||
@@ -88,6 +91,9 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
         payload: {
           decision,
           idempotency_key: idempotencyKey,
+          ...(decision === 'reject' && rejectComment?.trim()
+            ? { comment: rejectComment.trim() }
+            : {}),
         },
       })
       if (result.status === 'approved' || result.status === 'rejected') {
@@ -206,7 +212,49 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
           未能确认服务器结果。请检查连接后重试；相同决定不会重复执行。
         </p>
       ) : null}
+      {commenting ? (
+        <div className="mo-approval-comment grid gap-2">
+          <label className="text-xs font-medium text-[var(--mo-ink-muted)]" htmlFor={`reject-${approval.approvalId}`}>
+            说说哪里不对、想怎么改（Agent 会按你的说明换一种做法）
+          </label>
+          <textarea
+            id={`reject-${approval.approvalId}`}
+            className="min-h-16 w-full resize-y rounded-md border border-[var(--mo-line)] bg-transparent px-2.5 py-1.5 text-sm"
+            maxLength={500}
+            placeholder="例如：只改第二段"
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setCommenting(false)}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled || !comment.trim()}
+              onClick={() => void decide('reject', comment)}
+            >
+              <X aria-hidden="true" />
+              拒绝并发送说明
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <div className="flex min-w-0 flex-wrap justify-end gap-2">
+        {commenting ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => setCommenting(true)}
+          >
+            <MessageSquareText aria-hidden="true" />
+            拒绝并说明
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"

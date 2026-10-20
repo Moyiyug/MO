@@ -307,6 +307,9 @@ class ConversationService:
                 decision=payload.decision,
                 idempotency_key=payload.idempotency_key,
             )
+            comment = (payload.comment or "").strip()
+            if changed and comment and approval.status.value == "rejected":
+                repository.set_rejection_comment(approval_id, comment)
         if changed:
             self._schedule_resume(approval.turn_id, approval.id)
         return ApprovalDecisionResponse(

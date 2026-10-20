@@ -121,6 +121,9 @@ class MessageCreateRequest(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     decision: ApprovalDecision
     idempotency_key: IdempotencyKey
+    # Only for a rejection: why / what to do instead. With a comment the agent continues and
+    # adapts; without one the turn ends (Claude Code "No + comment" vs "No").
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class Conversation(BaseModel):
