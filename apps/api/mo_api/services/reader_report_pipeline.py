@@ -3901,7 +3901,7 @@ class ReaderReadyReportPipeline:
                 for row in table.rows for cell in row.cells
                 if cell.status == "filled" and cell.evidence_ids
                 and numbers_in_value(cell.value)
-                and numbers_attributed(cell.value, row, cell.evidence_ids, evidence_text)
+                and numbers_attributed(cell.value, row, cell.evidence_ids, evidence_text, cell=cell)
             }
             _claims, t_links = table_claims(table)
             for link in t_links:

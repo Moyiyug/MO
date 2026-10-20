@@ -291,6 +291,8 @@ def _score_one(
         info["via_domain_terms"] = 1.0
         s1 = max(s1, MIN_RELEVANCE)
         info["s1"] = s1
+    if not code and _homonym_only(candidate, info, anchors, domain_terms):
+        code = "off_topic"
     if code:
         return candidate.model_copy(
             update={"rejected": code, "score": 0.0, "signals": {**candidate.signals, **info, "s1": s1}}
@@ -382,6 +384,26 @@ def _embed_all(embed, repo_text: str, candidates: list[PaperCandidate]):
     if not isinstance(vectors, list) or len(vectors) != len(texts):
         return None, None
     return vectors[0], vectors[1:]
+
+
+def _homonym_only(candidate: PaperCandidate, info: dict, anchors: list[str], domain_terms: list[str] | None) -> bool:
+    """A keyword hit on the bare repo name alone, with none of the user's topic words.
+
+    "darknet" is also a network-monitoring term: cyber-security surveys matched the
+    pjreddie/darknet repo by name only (and the embedding cut kept them, 0.75 cos).
+    When the goal names the field ("YOLO"), a search hit must mention it too.
+    """
+    if candidate.protected or candidate.origin != "keyword_search" or not anchors:
+        return False
+    repo = anchors[0].casefold()
+    hits = {h.casefold() for h in info.get("anchors_hit") or []}
+    if hits != {repo}:
+        return False
+    topic = [t for t in (domain_terms or []) if len(t) >= 3 and t.casefold() not in {a.casefold() for a in anchors}]
+    if not topic:
+        return False
+    blob = f"{candidate.record.title}\n{candidate.record.abstract}"
+    return not _anchor_hits(blob, topic)
 
 
 def _anchor_hits(text: str, anchors: list[str]) -> list[str]:

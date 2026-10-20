@@ -119,11 +119,18 @@ def _alias_in(alias: str, window: str) -> bool:
     return alias in window
 
 
-def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str]) -> bool:
+def numbers_attributed(
+    value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str], *, cell=None
+) -> bool:
     """Every number in ``value`` appears in a cited evidence text near a name of this row's method.
 
     Guards against misattribution, e.g. a LuceneHnsw benchmark number filed under hnswlib.
+    A paper-reported cell (``cell.paper_scoped``) already passed ``paper_number_gate``; its
+    numbers are checked against the paper's own name for the model (HNSW, YOLOv8x), which is
+    the closest model named before each number.
     """
+    if cell is not None and getattr(cell, "paper_scoped", False):
+        return _paper_numbers_attributed(value, row, cell, evidence_ids, evidence_text)
     aliases = _method_aliases(row)
     if not any(mark in value for mark in ("×", "倍")):
         # algorithm-name aliases (HNSW for hnswlib) only for relative "X× faster than Y" results;
@@ -144,6 +151,25 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
             if found:
                 break
         if not found:
+            return False
+    return True
+
+
+def _paper_numbers_attributed(value, row, cell, evidence_ids, evidence_text) -> bool:
+    from .method_aliases import alias_near, method_aliases, model_owns_number
+
+    aliases = method_aliases(getattr(row, "name", None), getattr(row, "repo_url", None))
+    model = (getattr(cell.conditions, "model", None) or "").strip() if cell.conditions else ""
+    names = aliases | ({re.sub(r"[\s\-_./]+", "", model.lower())} if model else set())
+    numbers = _value_numbers(value)
+    if not numbers or not names:
+        return False
+    texts = [evidence_text.get(item, "") for item in evidence_ids]
+    for number in numbers:
+        if not any(
+            alias_near(number, text, names) and (not model or model_owns_number(number, text, model, aliases))
+            for text in texts
+        ):
             return False
     return True
 
@@ -185,7 +211,7 @@ def paper_number_gate(
     Paper rows that fail are dropped from the cell (``paper_meta_used["evidence_ids"]`` lists the kept
     ones); the cell is rejected only when none pass. A cell mixing repo and paper evidence is rejected.
     """
-    from .method_aliases import alias_near, method_aliases, model_matches
+    from .method_aliases import alias_near, method_aliases, model_matches, model_owns_number
 
     if not paper_meta:
         return True, None, ""
@@ -221,6 +247,10 @@ def paper_number_gate(
         elif model:
             if not model_matches(model, aliases) and not (own and not aliases):
                 why = "subject_mismatch"
+            elif numbers and texts.get(eid) and not all(
+                model_owns_number(n, texts[eid], model, aliases) for n in numbers
+            ):
+                why = "model_row_mismatch"  # the number sits on another model's row (Fast YOLO vs YOLO)
         elif own and numbers and texts.get(eid):
             found = [alias_near(n, texts[eid], aliases) for n in numbers]
             if all(found):

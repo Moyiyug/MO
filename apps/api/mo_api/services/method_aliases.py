@@ -80,3 +80,56 @@ def alias_near(number: str, text: str, aliases: set[str], window: int = 160) -> 
                 return alias
         start = low.find(number, start + 1)
     return None
+
+
+# names that denote the same method (compared after _key)
+_SYNONYMS: tuple[frozenset[str], ...] = (
+    frozenset({"hnsw", "hierarchicalnsw", "hierarchicalnavigablesmallworld"}),
+    frozenset({"yolov2", "yolo9000"}),
+    frozenset({"yolo11", "yolov11"}),
+)
+
+
+def _canon(key: str) -> str:
+    for group in _SYNONYMS:
+        if key in group:
+            return min(group)
+    return key
+
+
+def model_owns_number(number: str, text: str, model: str, aliases: set[str], window: int = 160) -> bool:
+    """Is ``model`` the closest method named before ``number`` in ``text``?
+
+    A results table lists "Fast YOLO … 52.7 155" next to "YOLO … 63.4 45": both rows carry
+    a darknet alias, so alias proximity alone filed 63.4 under Fast YOLO. Here the method
+    mentioned last before the number (longest name at that spot, with its variant suffix,
+    e.g. YOLOv8n vs YOLOv8x) must be the claimed model. With no method named before the
+    number the check passes (the prose may name it afterwards).
+    """
+    low = (text or "").lower()
+    target = _key(model)
+    if not low or not target:
+        return True
+    names = {*aliases, target}
+    patterns = [_alias_pattern(n) for n in names if len(n) >= 3]
+    start = low.find(number)
+    seen = False
+    while start != -1:
+        before = low[max(0, start - window): start]
+        best: tuple[int, int, str] | None = None
+        for pattern in patterns:
+            for m in pattern.finditer(before):
+                end = m.end()
+                tail = re.match(r"[a-z0-9]*", before[end:])
+                token = _key(m.group(0) + (tail.group(0) if tail else ""))
+                cand = (end, end - m.start(), token)
+                if best is None or cand[:2] > best[:2]:
+                    best = cand
+        if best is None:
+            return True
+        seen = True
+        token = best[2]
+        if token == target or _canon(token) == _canon(target) or _VARIANT_SUFFIX.sub("", token) == target:
+            return True
+        start = low.find(number, start + 1)
+    return not seen

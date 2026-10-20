@@ -379,3 +379,33 @@ def test_survey_variant_numbers_map_to_ultralytics_not_darknet():
     darknet = method_aliases("darknet", "https://github.com/pjreddie/darknet")
     assert model_matches("YOLOv3-spp", darknet) and model_matches("YOLO", darknet)
     assert not model_matches("YOLOv7-E6", darknet) and not model_matches("Fast R-CNN", darknet)
+
+
+def test_model_owns_number_keeps_fast_yolo_and_yolo_rows_apart():
+    from mo_api.services.method_aliases import method_aliases, model_owns_number
+
+    text = ("Real-Time Detectors Train mAP FPS\nFast YOLO 2007+2012 52.7 155\n"
+            "YOLO 2007+2012 63.4 45\nYOLO VGG-16 2007+2012 66.4 21")
+    aliases = method_aliases("darknet", "https://github.com/pjreddie/darknet")
+    assert model_owns_number("52.7", text, "Fast YOLO", aliases)
+    assert not model_owns_number("63.4", text, "Fast YOLO", aliases)
+    assert model_owns_number("63.4", text, "YOLO", aliases)
+    assert not model_owns_number("52.7", text, "YOLO", aliases)
+    ultra = method_aliases("ultralytics", "https://github.com/ultralytics/ultralytics")
+    table = "YOLOv8n 640 37.3 80.4\nYOLOv8x 640 53.9 479.1"
+    assert model_owns_number("53.9", table, "YOLOv8x", ultra)
+    assert not model_owns_number("37.3", table, "YOLOv8x", ultra)
+    hnsw = method_aliases("hnswlib", "https://github.com/nmslib/hnswlib")
+    assert model_owns_number("5.6", "the HNSW index for 200M SIFT took 5.6 hours", "Hierarchical NSW", hnsw)
+
+
+def test_paper_cell_numbers_are_rule_supported_by_the_papers_model_name():
+    from mo_api.models.method_comparison import MeasurementConditions as CellConditions
+    from mo_api.services.method_comparison_fill import numbers_attributed
+
+    row = SimpleNamespace(name="hnswlib", repo_url="https://github.com/nmslib/hnswlib")
+    cell = SimpleNamespace(paper_scoped=True, conditions=CellConditions(
+        metric="build time", dataset="200M SIFT", model="Hierarchical NSW", measured_by="original_authors"))
+    text = {"e": "构建 200M SIFT 索引耗时 5.6 hours\n> Hierarchical NSW took 5.6 hours to build on 200M SIFT"}
+    assert numbers_attributed("5.6 hours", row, ["e"], text, cell=cell)
+    assert not numbers_attributed("5.6 hours", row, ["e"], text)  # the repo-name rule alone fails
