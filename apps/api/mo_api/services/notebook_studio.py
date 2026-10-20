@@ -469,6 +469,39 @@ class StudioService:
         self.session.add(row)
         self.session.commit()
 
+    async def _callgraph(
+        self,
+        row: NotebookNoteTable,
+        content: str,
+        context: str,
+        valid: dict[str, str],
+        meta: dict[str, Any],
+        complete: Callable[[list[dict[str, Any]]], Awaitable[str]],
+    ) -> dict[str, Any] | None:
+        """Second pass for 调用路径: a structured graph, validated against the same chunks.
+
+        A failed or empty model graph never fails the note: the Markdown steps become a chain.
+        """
+        from . import notebook_callgraph as cg
+
+        chunks = cg.chunk_infos(self.notebooks.enabled_chunks(row.conversation_id), only=set(valid))
+        working = dict(row.meta or {})
+        working["stage_label"] = "整理流程图并逐项核对源码"
+        row.meta = working
+        self.session.add(row)
+        self.session.commit()
+        graph = None
+        try:
+            raw = await complete(cg.graph_messages(_SYSTEM, content, context))
+            graph = cg.validate_graph(cg.parse_graph(raw), chunks)
+        except Exception as exc:  # noqa: BLE001 - the Markdown output is still good
+            logger.warning("NOTEBOOK_CALLGRAPH_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
+        if self._deleted(row.id):
+            raise _NoteDeleted(row.id)
+        if graph is None:
+            graph = cg.fallback_graph(content, meta, chunks)
+        return graph
+
     async def run(self, note_id: str, complete: Callable[[list[dict[str, Any]]], Awaitable[str]]) -> None:
         row = self.session.get(NotebookNoteTable, note_id)
         if row is None or row.status != "generating":
@@ -528,8 +561,10 @@ class StudioService:
                     raise RuntimeError("OUTPUT_TOO_SHORT")
                 if kind == "glossary":
                     meta["glossary"] = parse_glossary(content, valid)
-            if kind == "call_paths" and graph.get("paths"):
-                meta["graph"] = graph
+            if kind == "call_paths":
+                if graph.get("paths"):
+                    meta["graph"] = graph
+                meta["callgraph"] = await self._callgraph(row, content, context, valid, meta, complete)
             meta.update({"stage": "done", "stage_label": "已完成", "quality": report})
             row.content = content[:100_000]
             row.evidence_ids = evidence

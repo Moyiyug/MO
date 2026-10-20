@@ -241,6 +241,34 @@ def list_notes(notebook_id: str, session: Session = Depends(get_session)):
         return _not_found()
 
 
+@router.get("/{notebook_id}/notes/{note_id}/callgraph")
+def note_callgraph(notebook_id: str, note_id: str, session: Session = Depends(get_session)):
+    """Structured call-path graph of a 调用路径导览 note.
+
+    New notes carry ``meta.callgraph`` (validated at generation). Older notes get a chain built
+    from their steps/Markdown on the fly, validated against the currently checked sources.
+    """
+    from ..services import notebook_callgraph
+
+    service = NotebookService(session)
+    try:
+        note = next((n for n in service.list_notes(notebook_id) if n.id == note_id), None)
+    except AgentRecordNotFound:
+        return _not_found()
+    if note is None or note.kind != "call_paths":
+        return _not_found()
+    stored = (note.meta or {}).get("callgraph")
+    if isinstance(stored, dict) and stored.get("paths"):
+        return stored
+    if note.status != "ready":
+        return JSONResponse(status_code=409, content={"error": "NOT_READY", "detail": "调用路径还在生成中。"})
+    chunks = notebook_callgraph.chunk_infos(service.enabled_chunks(notebook_id))
+    graph = notebook_callgraph.fallback_graph(note.content, note.meta, chunks)
+    if graph is None:
+        return JSONResponse(status_code=404, content={"error": "NO_GRAPH", "detail": "这份笔记里没有可识别的调用步骤。"})
+    return graph
+
+
 @router.post("/{notebook_id}/notes", response_model=NotebookNote, status_code=201)
 def create_note(notebook_id: str, payload: NotebookNoteCreate, session: Session = Depends(get_session)):
     try:
