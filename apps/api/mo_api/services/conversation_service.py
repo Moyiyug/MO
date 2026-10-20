@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, Protocol
@@ -345,16 +346,51 @@ class ConversationService:
         return True
 
     async def _run(self, turn_id: str) -> None:
-        with Session(self.engine) as session:
-            repository = AgentRepository(session)
-            runtime = self.runtime_factory(repository)
-            await runtime.run(turn_id)
+        try:
+            with Session(self.engine) as session:
+                repository = AgentRepository(session)
+                runtime = self.runtime_factory(repository)
+                await runtime.run(turn_id)
+        except Exception:
+            logging.getLogger(__name__).exception("agent turn %s crashed outside the runtime", turn_id)
+            await self._fail_crashed_turn(turn_id)
 
     async def _resume(self, turn_id: str, approval_id: str) -> None:
-        with Session(self.engine) as session:
-            repository = AgentRepository(session)
-            runtime = self.runtime_factory(repository)
-            await runtime.resume(approval_id)
+        try:
+            with Session(self.engine) as session:
+                repository = AgentRepository(session)
+                runtime = self.runtime_factory(repository)
+                await runtime.resume(approval_id)
+        except Exception:
+            logging.getLogger(__name__).exception("agent resume %s crashed", turn_id)
+            await self._fail_crashed_turn(turn_id)
+
+    async def _fail_crashed_turn(self, turn_id: str, *, attempts: int = 5) -> None:
+        """Mark a crashed turn failed so the UI never spins forever.
+
+        Seen in a real run: SQLite "database is locked" hit both the turn and the
+        runtime's own failure write, leaving the turn "running" until restart. Retry the
+        failure write in a fresh session with backoff.
+        """
+        for attempt in range(attempts):
+            try:
+                with Session(self.engine) as session:
+                    repository = AgentRepository(session)
+                    turn = repository.get_turn(turn_id)
+                    if turn.status not in {TurnStatus.RUNNING, TurnStatus.ACCEPTED}:
+                        return
+                    runtime = self.runtime_factory(repository)
+                    fail = getattr(runtime, "_fail", None)
+                    if callable(fail):
+                        fail(turn_id, "AGENT_INTERNAL_ERROR")
+                    else:
+                        repository.fail_turn(turn_id, error_code="AGENT_INTERNAL_ERROR")
+                    return
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "could not mark crashed turn %s failed (attempt %d)", turn_id, attempt + 1
+                )
+                await asyncio.sleep(min(2 ** attempt, 10))
 
     async def reconcile_startup(self) -> list[str]:
         with Session(self.engine) as session:

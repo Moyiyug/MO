@@ -139,3 +139,29 @@ async def test_app_lifespan_reconciles_conversations(monkeypatch) -> None:
         assert main_module.app.state.conversation_service is not None
 
     assert calls == ["execution", "conversation"]
+
+
+@pytest.mark.asyncio
+async def test_crash_outside_runtime_fails_the_turn_instead_of_leaving_it_running(engine) -> None:
+    """Real run: 'database is locked' escaped the runtime and the turn spun forever."""
+    from mo_api.services.conversation_service import ConversationService
+
+    class _CrashingRuntime:
+        def __init__(self, repository: AgentRepository) -> None:
+            self.repository = repository
+
+        async def run(self, turn_id: str):
+            raise RuntimeError("database is locked")
+
+    service = ConversationService(engine=engine, runtime_factory=lambda repo: _CrashingRuntime(repo))
+    conversation = service.create(ConversationCreateRequest())
+    accepted = await service.submit_message(
+        conversation.id, MessageCreateRequest(content="hi", idempotency_key="crash-1")
+    )
+
+    def failed() -> bool:
+        with Session(engine) as session:
+            turn = AgentRepository(session).get_turn(accepted.turn_id)
+            return turn.status == TurnStatus.FAILED and turn.error_code == "AGENT_INTERNAL_ERROR"
+
+    await _eventually(failed, attempts=200)
