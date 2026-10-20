@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { MoreVertical, Plus, Trash2 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
 import { useDeleteAllTasks, useDeleteTask, useRerunTask, useTasks } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
-import { StatusGuide } from '@/components/common/StatusGuide'
 import { Button } from '@/components/ui/button'
+import { Menu } from '@/components/ui/menu'
 import {
   Dialog,
   DialogContent,
@@ -85,40 +85,36 @@ export function TaskListView() {
   const guide = PAGE_GUIDE_COPY.history
 
   return (
-    <div className="mo-page-shell min-w-0 py-6">
-      <StatusGuide
-        title={guide.title}
-        whatNow={isEmpty ? guide.empty : guide.whatNow}
-        primaryAction={{ label: CTA_COPY.create, href: routePaths.tasks.new() }}
-        ornament="manuscript"
-        ornamentLabel={false}
-      />
-
-      <section className="mt-6 border-t-2 border-blue-700 bg-background/80" aria-labelledby="task-index-title">
-        <header className="flex flex-col gap-3 py-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-xs uppercase text-blue-700">任务 · 研究索引</p>
-            <h1 id="task-index-title" className="mt-1 text-2xl font-semibold">研究任务索引</h1>
-            <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">
-              后端状态决定每个任务的下一入口；最近活动优先显示。
-            </p>
+    <div className="mo-page-shell mo-tasks-page min-w-0 py-6">
+      <section aria-labelledby="task-index-title">
+        <header className="mo-page-head">
+          <div className="min-w-0">
+            <h1 id="task-index-title">研究任务</h1>
+            <p>{isEmpty ? guide.empty : '最近活动优先；点一行进入它的下一步。'}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline">
-              <Link to={routePaths.tasks.new()}>
-                <Plus className="h-4 w-4" aria-hidden />
-                新建任务
-              </Link>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isEmpty || deleteAll.isPending}
-              onClick={() => setDeleteAllOpen(true)}
-            >
-              <Trash2 className="h-4 w-4" aria-hidden />
-              删除可删除任务
-            </Button>
+          <div className="mo-page-head-actions">
+            <Menu
+              label="任务列表操作"
+              items={[
+                {
+                  key: 'delete-all',
+                  label: '删除可删除任务',
+                  icon: <Trash2 aria-hidden />,
+                  danger: true,
+                  disabled: isEmpty || deleteAll.isPending,
+                  onSelect: () => setDeleteAllOpen(true),
+                },
+              ]}
+              trigger={(props) => (
+                <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="更多任务操作" {...props}>
+                  <MoreVertical aria-hidden />
+                </button>
+              )}
+            />
+            <Link to={routePaths.tasks.new()} className="ui-btn ui-btn--primary">
+              <Plus aria-hidden />
+              新建任务
+            </Link>
           </div>
         </header>
 
@@ -140,7 +136,7 @@ export function TaskListView() {
           emptyAction={{ label: CTA_COPY.create, href: routePaths.tasks.new() }}
         >
           {tasks.length > 0 ? (
-            <ul aria-label="研究任务">
+            <ul aria-label="研究任务" className="mo-task-list">
               {tasks.map((task) => (
                 <TaskListItem
                   key={task.task_id}
@@ -153,7 +149,7 @@ export function TaskListView() {
               ))}
             </ul>
           ) : !isEmpty ? (
-            <p className="py-10 text-center text-sm text-[var(--mo-ink-muted)]">
+            <p className="mo-empty-line">
               没有符合当前筛选条件的任务。
             </p>
           ) : null}

@@ -107,11 +107,11 @@ describe('TaskListView', () => {
     expect(within(rows[0]).getByText('评估 Agent 框架')).toBeInTheDocument()
     expect(within(rows[1]).getByText('复核报告证据')).toBeInTheDocument()
     expect(within(rows[2]).getByText('比较 RAG 框架')).toBeInTheDocument()
-    expect(within(rows[0]).getByRole('link', { name: '打开任务' })).toHaveAttribute(
+    expect(within(rows[0]).getByRole('link', { name: /^打开任务/ })).toHaveAttribute(
       'href',
       '/tasks/task-2/workflow',
     )
-    expect(within(rows[1]).getByRole('link', { name: '打开任务' })).toHaveAttribute(
+    expect(within(rows[1]).getByRole('link', { name: /^打开任务/ })).toHaveAttribute(
       'href',
       '/tasks/task-3/report',
     )
@@ -134,10 +134,13 @@ describe('TaskListView', () => {
     rerun.mockResolvedValue({ task_id: 'task/new', status: 'PLANNING' })
     renderView()
     const executingRow = screen.getByText('评估 Agent 框架').closest('li')!
-    expect(within(executingRow).getByRole('button', { name: '删除任务' })).toBeDisabled()
+    await userEvent.click(within(executingRow).getByRole('button', { name: /^任务操作/ }))
+    expect(within(executingRow).getByRole('menuitem', { name: '删除任务' })).toBeDisabled()
+    await userEvent.keyboard('{Escape}')
 
     const doneRow = screen.getByText('复核报告证据').closest('li')!
-    await userEvent.click(within(doneRow).getByRole('button', { name: '重开任务' }))
+    await userEvent.click(within(doneRow).getByRole('button', { name: /^任务操作/ }))
+    await userEvent.click(within(doneRow).getByRole('menuitem', { name: '重开任务' }))
 
     await waitFor(() => expect(rerun).toHaveBeenCalledWith('task-3'))
     await waitFor(() =>

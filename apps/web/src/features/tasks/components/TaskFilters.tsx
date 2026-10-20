@@ -1,6 +1,5 @@
-import { Search } from 'lucide-react'
+import { ChevronDown, Search } from 'lucide-react'
 
-import { Input } from '@/components/ui/input'
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
 import type { TaskStatus } from '@/types'
 
@@ -13,6 +12,7 @@ interface TaskFiltersProps {
   onStatusChange: (value: TaskStatusFilter) => void
 }
 
+/** AUDIT G1/G2 filter bar: one 36px pill height for search and status. */
 export function TaskFilters({
   search,
   status,
@@ -20,29 +20,24 @@ export function TaskFilters({
   onStatusChange,
 }: TaskFiltersProps) {
   return (
-    <div className="grid gap-3 border-y border-[var(--mo-line)] py-4 sm:grid-cols-[minmax(0,1fr)_14rem]">
-      <label className="relative block">
+    <div className="mo-filterbar">
+      <label className="mo-filter-search">
         <span className="sr-only">搜索任务</span>
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--mo-ink-muted)]"
-          aria-hidden
-        />
-        <Input
+        <Search aria-hidden />
+        <input
           type="search"
           aria-label="搜索任务"
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
           placeholder="搜索研究目标或仓库"
-          className="pl-9"
         />
       </label>
-      <label>
+      <label className="mo-filter-select">
         <span className="sr-only">筛选状态</span>
         <select
           aria-label="筛选状态"
           value={status}
           onChange={(event) => onStatusChange(event.target.value as TaskStatusFilter)}
-          className="h-9 w-full border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <option value="all">全部状态</option>
           {Object.entries(TASK_STATUS_COPY).map(([value, copy]) => (
@@ -51,6 +46,7 @@ export function TaskFilters({
             </option>
           ))}
         </select>
+        <ChevronDown aria-hidden />
       </label>
     </div>
   )

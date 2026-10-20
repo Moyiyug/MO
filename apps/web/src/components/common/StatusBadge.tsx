@@ -11,21 +11,10 @@ import { cn } from '@/lib/utils'
 import { TASK_STATUS_COPY, NODE_STATUS_COPY } from '@/lib/uiCopy'
 import {
   NODE_STYLE,
-  TASK_STATUS_STYLE,
 } from '@/features/workflow/statusColor'
 import type { NodeStatus, TaskStatus } from '@/types/enums'
 
 // ─── 图标映射 ────────────────────────────────────────────────────────
-
-const TASK_STATUS_ICON: Partial<Record<TaskStatus, ReactNode>> = {
-  PLANNING: <Loader2 className="h-3 w-3 animate-spin" aria-hidden />,
-  EXECUTING: <Loader2 className="h-3 w-3 animate-spin" aria-hidden />,
-  WAITING_USER_CLARIFICATION: <AlertCircle className="h-3 w-3" aria-hidden />,
-  WAITING_USER_APPROVAL: <AlertCircle className="h-3 w-3" aria-hidden />,
-  REVIEW_REQUIRED: <AlertCircle className="h-3 w-3" aria-hidden />,
-  DONE: <CheckCircle2 className="h-3 w-3" aria-hidden />,
-  FAILED: <XCircle className="h-3 w-3" aria-hidden />,
-}
 
 const NODE_STATUS_ICON: Partial<Record<NodeStatus, ReactNode>> = {
   running: <Loader2 className="h-3 w-3 animate-spin" aria-hidden />,
@@ -43,6 +32,19 @@ interface TaskStatusBadgeProps {
   showIcon?: boolean
 }
 
+const TASK_STATUS_TONE: Partial<Record<TaskStatus, 'is-running' | 'is-waiting' | 'is-done' | 'is-failed'>> = {
+  PLANNING: 'is-running',
+  EXECUTING: 'is-running',
+  REPLANNING: 'is-running',
+  WAITING_USER_CLARIFICATION: 'is-waiting',
+  WAITING_USER_APPROVAL: 'is-waiting',
+  REVIEW_REQUIRED: 'is-waiting',
+  PLAN_APPROVED: 'is-done',
+  DONE: 'is-done',
+  FAILED: 'is-failed',
+}
+
+/** AUDIT §2.x status pills: grey by default, colour only for running / waiting / done / failed. */
 export function TaskStatusBadge({
   status,
   className,
@@ -50,22 +52,11 @@ export function TaskStatusBadge({
 }: TaskStatusBadgeProps) {
   const copy = TASK_STATUS_COPY[status]
   const label = copy?.label ?? status
-  const style = TASK_STATUS_STYLE[status] ?? 'bg-slate-100 text-slate-700'
-  const icon = showIcon ? TASK_STATUS_ICON[status] : null
-
   return (
-    <Badge
-      variant="outline"
-      className={cn(
-        'inline-flex items-center gap-1 border font-normal shadow-[0_1px_0_rgba(255,255,255,0.72)_inset]',
-        style,
-        className,
-      )}
-      aria-label={`任务状态：${label}`}
-    >
-      {icon}
+    <span className={cn('ui-status', TASK_STATUS_TONE[status], className)} aria-label={`任务状态：${label}`}>
+      {showIcon ? <span className="ui-dot" aria-hidden /> : null}
       {label}
-    </Badge>
+    </span>
   )
 }
 
