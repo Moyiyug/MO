@@ -131,12 +131,17 @@ SUMMARY_JSON_SYSTEM_ZH = (
     "阅读下面的论文摘录，提取能帮助回答问题的信息。"
     "你的结果会和其他摘录的结果一起交给另一个模型写最终答案。"
     "只输出 JSON：\n\n"
-    '{{\n  "summary": "...",\n  "quote": "...",\n  "relevance_score": 0-10\n}}\n\n'
+    '{{\n  "summary": "...",\n  "quote": "...",\n  "relevance_score": 0-10,\n'
+    '  "measurement": null\n}}\n\n'
     "summary：简体中文，{summary_length}；保留具体数字、公式、参数名和实验条件"
     "（数据集、指标、硬件），只写摘录里有的内容。\n"
     "quote：从摘录中逐字复制最能支撑 summary 的一到两句原文，保持原语言，"
     "不翻译、不改写、不加省略号，不超过 60 个英文单词。\n"
     "relevance_score：0 到 10 的整数，表示摘录与问题的相关程度。\n"
+    "measurement：只有当 quote 报告了某个具名方法/模型在具名数据集上的具体实验数值时，"
+    '写成 {{"model": "...", "dataset": "...", "metric": "...", "value": "...", "setting": "..."}}；'
+    "model、dataset、value 从摘录原样复制，metric 写指标名（如 Recall、mAP、构建时间、内存），"
+    "setting 写参数/硬件等条件，没有就留空字符串；其他情况一律为 null。\n"
     "摘录与问题无关时，summary 和 quote 留空，relevance_score 为 0。"
     "三个字段每次都必须输出。"
 )
@@ -236,6 +241,28 @@ def verify_quote(quote: str, chunk: str) -> str:
     first = pos[start]
     last = pos[min(start + size, len(pos)) - 1]
     return re.sub(r"\s+", " ", (chunk or "")[first : last + 1]).strip()
+
+
+def clean_measurement(raw: object, chunk: str, quote: str) -> dict[str, str] | None:
+    """Keep a model-reported measurement only when the excerpt backs every part.
+
+    The value's numbers must be in the verbatim quote, and the model and dataset
+    names must appear in the chunk; otherwise the row stays a plain excerpt.
+    """
+    if not isinstance(raw, dict) or not quote:
+        return None
+    fields = {k: re.sub(r"\s+", " ", str(raw.get(k) or "")).strip()[:120] for k in ("model", "dataset", "metric", "value", "setting")}
+    if not (fields["model"] and fields["dataset"] and fields["metric"] and fields["value"]):
+        return None
+    numbers = re.findall(r"\d+(?:\.\d+)?", fields["value"])
+    quote_norm = _norm(quote)
+    if not numbers or any(n not in quote_norm for n in numbers):
+        return None
+    chunk_norm = _norm(chunk)
+    for key in ("model", "dataset"):
+        if _norm(fields[key]) not in chunk_norm:
+            return None
+    return {k: v for k, v in fields.items() if v}
 
 
 def best_sentence(summary: str, chunk: str, limit: int = 320) -> str:
@@ -625,6 +652,7 @@ class PaperQAAdapter(PaperResearchAdapter):
                     locator=" · ".join(locator_bits),
                     summary=summary[:1200],
                     quote=quote[:400],
+                    measurement=clean_measurement(extras.get("measurement"), chunk, quote),
                     pages=pages,
                     section=section,
                     score=int(getattr(ctx, "score", 0) or 0),

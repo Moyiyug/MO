@@ -87,3 +87,17 @@ def test_section_span_names_first_and_last_heading_in_chunk():
     chunk = "YOLOR body text here.\n## 12 YOLOX\nYOLOX body."
     assert _section_span(raw, chunk) == "11 YOLOR 至 12 YOLOX"
     assert _section_span(raw, "YOLOX body.") == "12 YOLOX"
+
+
+def test_clean_measurement_requires_excerpt_backing():
+    from mo_api.adapters.paper_research.paperqa_adapter import clean_measurement
+
+    chunk = "On the VOC 2012 test set, YOLO scores 57.9% mAP. Fast R-CNN reaches 68.4."
+    quote = "On the VOC 2012 test set, YOLO scores 57.9% mAP."
+    ok = clean_measurement({"model": "YOLO", "dataset": "VOC 2012", "metric": "mAP", "value": "57.9%", "setting": ""}, chunk, quote)
+    assert ok == {"model": "YOLO", "dataset": "VOC 2012", "metric": "mAP", "value": "57.9%"}
+    # value not in the quote, dataset not in the chunk, or missing fields: dropped
+    assert clean_measurement({"model": "YOLO", "dataset": "VOC 2012", "metric": "mAP", "value": "63.4"}, chunk, quote) is None
+    assert clean_measurement({"model": "YOLO", "dataset": "COCO", "metric": "mAP", "value": "57.9"}, chunk, quote) is None
+    assert clean_measurement({"model": "YOLO", "metric": "mAP", "value": "57.9"}, chunk, quote) is None
+    assert clean_measurement(None, chunk, quote) is None

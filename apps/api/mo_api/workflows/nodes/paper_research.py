@@ -229,6 +229,7 @@ async def _query_paperqa_answers(
                         else None
                     ),
                     repo_url=related_repo if (title and mt == MaterialType.OFFICIAL_REPO_PAPER) else None,
+                    **_measurement_fields(c),
                 )
                 eid = ctx.evidence_service.add(item)
                 chunk_eids[chunk_key] = eid
@@ -267,6 +268,19 @@ async def _query_paperqa_answers(
         )
 
     return answer_records, materials, evidence_ids
+
+
+def _measurement_fields(context) -> dict:
+    """Structured (model, dataset, metric, setting) for a checked paper number."""
+    m = getattr(context, "measurement", None) or {}
+    if not m:
+        return {}
+    return {
+        "model": m.get("model") or None,
+        "dataset": m.get("dataset") or None,
+        "metric": m.get("metric") or None,
+        "setting": m.get("setting") or None,
+    }
 
 
 def _pending_paper_evidence(

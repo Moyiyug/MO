@@ -21,6 +21,8 @@ class PaperContext(BaseModel):
     score: int = 0
     docname: str = ""
     chunk_name: str = ""
+    # model/dataset/metric/value/setting when the quote reports a checked number
+    measurement: dict[str, str] | None = None
 
 
 class PaperAnswer(BaseModel):
