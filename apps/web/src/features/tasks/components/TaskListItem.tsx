@@ -1,4 +1,4 @@
-import { ChevronRight, MoreVertical, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, FileText, FlaskConical, FolderGit2, MoreVertical, RotateCcw, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { getTaskPrimaryRoute } from '@/app/taskPrimaryRoute'
@@ -6,6 +6,8 @@ import { TaskStatusBadge } from '@/components/common/StatusBadge'
 import { Menu } from '@/components/ui/menu'
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
 import type { TaskResponse } from '@/types'
+
+import { LEAD_HUE, taskGroup } from '../taskGroups'
 
 interface TaskListItemProps {
   task: TaskResponse
@@ -22,7 +24,21 @@ function formatDate(value: string): string {
     : date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-/** AUDIT G2: the whole row opens the task; the only trailing control is ⋮ (重开 / 删除). */
+function shortTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  }
+  return `${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+function repoName(url: string): string {
+  return url.replace(/\/+$/, '').split('/').pop() ?? url
+}
+
+/** B-tasks-list row: the whole row opens the task's next step; the only trailing control is ⋮ (重开 / 删除). */
 export function TaskListItem({
   task,
   isRerunning,
@@ -32,28 +48,44 @@ export function TaskListItem({
 }: TaskListItemProps) {
   const isExecuting = task.status === 'EXECUTING'
   const statusCopy = TASK_STATUS_COPY[task.status]
+  const group = taskGroup(task.status)
+  const repos = task.repo_urls.map(repoName)
+  const papers = task.paper_urls?.length ?? 0
 
   return (
-    <li className="mo-task-row">
-      <div className="mo-task-row-main">
-        <div className="mo-task-row-top">
-          <TaskStatusBadge status={task.status} />
-          <span className="mo-task-row-meta">
-            {task.output_language === 'en' ? 'EN' : '中文'} · {task.repo_urls.length} 个仓库
-          </span>
-        </div>
-        <h2 className="mo-task-title" title={task.goal}>
-          <Link to={getTaskPrimaryRoute(task)} className="mo-task-row-link" aria-label={`打开任务 ${task.goal}`}>
+    <li className="m3-task-row">
+      <span className={`m3-lead ${LEAD_HUE[group]}`} aria-hidden="true">
+        {group === 'attention' ? <AlertCircle /> : <FlaskConical />}
+      </span>
+      <div className="m3-li-text">
+        <h2 className="m3-li-title" title={task.goal}>
+          <Link to={getTaskPrimaryRoute(task)} className="m3-task-row-link" aria-label={`打开任务 ${task.goal}`}>
             {task.goal}
           </Link>
         </h2>
-        <p className="mo-task-row-help">{statusCopy?.shortHelp ?? '任务状态待确认'}</p>
-        <p className="mo-task-row-meta">
-          <span>最近活动 {formatDate(task.updated_at)}</span>
-          <span>创建于 {formatDate(task.created_at)}</span>
+        <p className="m3-li-sub">
+          {repos.length ? (
+            <>
+              <FolderGit2 aria-hidden />
+              <span>{repos.slice(0, 2).join(' · ')}{repos.length > 2 ? ` 等 ${repos.length} 个` : ''}</span>
+              <span aria-hidden>·</span>
+            </>
+          ) : null}
+          {papers ? (
+            <>
+              <FileText aria-hidden />
+              <span>{papers} 篇论文</span>
+              <span aria-hidden>·</span>
+            </>
+          ) : null}
+          <span className="m3-task-row-help">{statusCopy?.shortHelp ?? '任务状态待确认'}</span>
         </p>
+        <span className="sr-only">最近活动 {formatDate(task.updated_at)}</span>
+        <span className="sr-only">创建于 {formatDate(task.created_at)}</span>
       </div>
-      <div className="mo-task-row-tail">
+      <span className="m3-task-row-status"><TaskStatusBadge status={task.status} /></span>
+      <time className="m3-task-row-time" dateTime={task.updated_at} aria-hidden="true">{shortTime(task.updated_at)}</time>
+      <div className="m3-task-row-menu">
         <Menu
           label="任务操作"
           items={[
@@ -74,7 +106,6 @@ export function TaskListItem({
             </button>
           )}
         />
-        <ChevronRight className="mo-task-row-chevron" aria-hidden />
       </div>
     </li>
   )

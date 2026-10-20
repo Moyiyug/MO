@@ -1,10 +1,14 @@
+import { ArrowLeft } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Outlet, useLocation, useParams } from 'react-router-dom'
+import { Link, Outlet, useLocation, useParams } from 'react-router-dom'
+
+import { routePaths } from '@/app/routePaths'
 
 import { useTask } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
 import { TaskStageRail } from '@/features/tasks/components/TaskStageRail'
+import { relativeTimeZh } from '@/lib/relativeTime'
 import {
   getTaskStageState,
   type TaskStageAvailability,
@@ -53,35 +57,35 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
       loadingDescription="MO 正在读取任务状态与可用研究资源。"
     >
       {task && (
-        <div className="mo-task-workspace min-w-0">
-          <header className="mo-task-context sticky top-0 z-30 min-w-0">
-            <span className="mo-task-context-plane" aria-hidden="true" />
+        <div className="mo-task-workspace m3-task min-w-0">
+          <header className="mo-task-context m3-task-head min-w-0">
+            <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--icon m3-task-back" aria-label="返回研究任务列表">
+              <ArrowLeft aria-hidden="true" />
+            </Link>
             <div className="mo-task-context-copy min-w-0 flex-1">
-              <p className="mo-task-context-kicker">研究任务</p>
-              <h1 className="mo-task-context-title break-words text-lg font-semibold" title={task.goal}>
+              <p className="mo-task-context-kicker">
+                <span>研究任务</span>
+                <TaskStatusBadge status={task.status} />
+                <span className="m3-task-meta">{taskMeta(task)}</span>
+              </p>
+              <h1 className="mo-task-context-title m3-brand-font" title={task.goal}>
                 {task.goal}
               </h1>
             </div>
-            <div className="mo-task-context-actions flex min-w-0 flex-wrap items-center justify-end gap-3 self-start">
-              <TaskStatusBadge status={task.status} />
-              {primaryAction && (
-                <div role="region" aria-label="任务主操作">
-                  {primaryAction}
-                </div>
-              )}
-            </div>
-            <div className="mo-task-context-steps">
-              <TaskStageRail
-                stages={getTaskStageState(
-                  task,
-                  availability ?? getDefaultAvailability(task),
-                  pathname,
-                )}
-              />
-            </div>
+            {primaryAction && (
+              <div className="mo-task-context-actions" role="region" aria-label="任务主操作">
+                {primaryAction}
+              </div>
+            )}
           </header>
-
-          <div className="mo-task-frame min-w-0 px-4 py-4">
+          <TaskStageRail
+            stages={getTaskStageState(
+              task,
+              availability ?? getDefaultAvailability(task),
+              pathname,
+            )}
+          />
+          <div className="mo-task-frame min-w-0">
             <section className="mo-task-surface min-w-0" aria-label="任务工作区">
               <Outlet context={{ task } satisfies TaskLayoutOutletContext} />
             </section>
@@ -90,4 +94,15 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
       )}
     </QueryState>
   )
+}
+
+function taskMeta(task: TaskResponse): string {
+  const parts: string[] = []
+  const repos = task.repo_urls?.length ?? 0
+  const papers = task.paper_urls?.length ?? 0
+  if (repos) parts.push(`${repos} 个仓库`)
+  if (papers) parts.push(`${papers} 篇论文`)
+  const when = relativeTimeZh(task.updated_at)
+  if (when) parts.push(`更新于 ${when}`)
+  return parts.length ? `· ${parts.join(' · ')}` : ''
 }
