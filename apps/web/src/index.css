@@ -345,89 +345,6 @@
 
   /* 当前查看的子页只用下划线标出；蓝色填充只属于任务真实的当前阶段。 */
 
-  .mo-workbench-header {
-    position: relative;
-    isolation: isolate;
-    min-height: 9rem;
-    overflow: hidden;
-    border-top: 0;
-    border-right: 1px solid var(--mo-line);
-    border-bottom: 1px solid var(--mo-ink);
-    border-left: 0.42rem solid var(--mo-blueprint-blue);
-    padding: clamp(1.15rem, 2.3vw, 2rem);
-    background: var(--mo-paper-strong);
-  }
-
-  .mo-workbench-header::before {
-    content: attr(data-atlas-code);
-    position: absolute;
-    right: -0.15em;
-    bottom: -0.22em;
-    z-index: 0;
-    color: color-mix(in oklch, var(--mo-blueprint-blue) 8%, transparent);
-    font: 850 clamp(4.5rem, 10vw, 9rem)/0.8 ui-monospace, SFMono-Regular, Consolas, monospace;
-    letter-spacing: 0;
-    pointer-events: none;
-  }
-
-  .mo-workbench-header::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    right: 0;
-    z-index: 0;
-    width: min(28rem, 38%);
-    height: 0.42rem;
-    background: var(--mo-blueprint-blue);
-    clip-path: polygon(1.5rem 0, 100% 0, 100% 100%, 0 100%);
-  }
-
-  .mo-workbench-header > * {
-    position: relative;
-    z-index: 1;
-  }
-
-  .mo-workbench-kicker {
-    display: inline-block;
-    margin: 0;
-    padding: 0.4rem 0.85rem 0.38rem 0.65rem;
-    color: white;
-    background: var(--mo-ink);
-    clip-path: polygon(0 0, calc(100% - 0.6rem) 0, 100% 100%, 0 100%);
-    letter-spacing: 0;
-  }
-
-  .mo-artifact-frame {
-    align-items: start;
-  }
-
-  .mo-artifact-index {
-    position: relative;
-    background: color-mix(in oklch, white 92%, var(--mo-blue-faint));
-  }
-
-  .mo-artifact-index::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0.95rem;
-    z-index: 0;
-    width: 1px;
-    background: color-mix(in oklch, var(--mo-blueprint-blue) 42%, transparent);
-    pointer-events: none;
-  }
-
-  .mo-artifact-index button {
-    position: relative;
-    z-index: 1;
-    border-radius: 0;
-  }
-
-  .mo-artifact-index button[aria-current='page'] {
-    clip-path: polygon(0 0, calc(100% - 0.75rem) 0, 100% 50%, calc(100% - 0.75rem) 100%, 0 100%);
-  }
-
   .mo-report-section-index {
     overflow: hidden;
     border-color: var(--mo-line);
@@ -666,16 +583,6 @@
 
     .mo-task-frame {
       padding-inline: 0.75rem;
-    }
-
-    .mo-workbench-header {
-      min-height: 8rem;
-      padding: 1rem;
-    }
-
-    .mo-workbench-header::before {
-      font-size: 4.25rem;
-      opacity: 0.7;
     }
 
     .mo-report-preview {

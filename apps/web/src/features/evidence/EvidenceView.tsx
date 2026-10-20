@@ -4,7 +4,6 @@ import { useSearchParams } from 'react-router-dom'
 import { useEvidence } from '@/api/evidence'
 import { useReportEvidenceIndex } from '@/api/reportV3'
 import { QueryState } from '@/components/common/QueryState'
-import { MetricChip } from '@/components/common/visual'
 import type { ArtifactType, EvidenceItem } from '@/types'
 
 import { EvidenceFilterBar } from './components/EvidenceFilterBar'
@@ -171,41 +170,35 @@ export function EvidenceView({ taskId }: { taskId: string }) {
         </p>
       )}
       {evidenceItems.length > 0 && (
-        <div className="mo-page-shell min-w-0 py-6">
-          <header className="border-t-2 border-blue-700 pt-5">
-            <p className="font-mono text-xs uppercase text-blue-700">证据索引 · 关联</p>
-            <h1 className="mt-2 text-2xl font-semibold">证据工作台</h1>
-            <p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">
-              弱证据、缺失证据与断开的关系不会默认隐藏。选中证据可反查论断与版本化研究产物。
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <MetricChip label="全部证据" value={evidenceItems.length} tone="blue" />
-              <MetricChip label="弱证据" value={weakCount} tone={weakCount > 0 ? 'amber' : 'green'} />
-              <MetricChip label="缺失证据" value={missingCount} tone={missingCount > 0 ? 'red' : 'green'} />
-              <MetricChip label="当前结果" value={filteredItems.length} tone="slate" />
-            </div>
-          </header>
-
+        <div className="m3-grid-2 m3-grid-2--400 m3-evi min-w-0">
+          <div className="m3-panel m3-evi-main min-w-0">
+          <h1 className="sr-only">证据工作台</h1>
           <EvidenceFilterBar filters={effectiveFilters} claimOptions={claimOptions} artifactOptions={artifactOptions} onChange={handleFiltersChange} />
 
+          <div className="m3-stats m3-evi-stats" aria-label="证据统计">
+            <div className="m3-stat m3-stat--primary"><b>{filteredItems.length}</b><small>当前结果</small></div>
+            <div className="m3-stat"><b>{evidenceItems.length}</b><small>全部证据</small></div>
+            <div className="m3-stat" data-tone={weakCount > 0 ? 'wait' : undefined}><b>{weakCount}</b><small>弱证据</small></div>
+            <div className="m3-stat" data-tone={missingCount > 0 ? 'bad' : undefined}><b>{missingCount}</b><small>缺失证据</small></div>
+          </div>
+
           {routeState.reportVersion && reportEvidenceQuery.data && reportEvidenceQuery.data.later_versions.length > 0 && (
-            <div className="mt-4 border border-blue-300 bg-blue-50 p-3 text-sm text-blue-950">
+            <div className="m3-notice m3-evi-notice">
               正在查看报告 v{routeState.reportVersion} 的历史证据
             </div>
           )}
 
           {targetEvidenceId && !selectedEvidence && (
-            <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <div className="m3-notice m3-notice--warn m3-evi-notice">
               <p>链接指向的证据当前不存在，其他证据仍可浏览。</p>
               <TechnicalDetails key={targetEvidenceId} evidenceId={targetEvidenceId} />
             </div>
           )}
 
-          <div className="mt-6 grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-            <section className="min-w-0" aria-labelledby="evidence-results-title">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 id="evidence-results-title" className="text-base font-semibold">证据索引</h2>
-                {!routeState.reportVersion && relationshipQuery.isLoading && <span className="text-xs text-[var(--mo-ink-muted)]">正在对齐产物关系…</span>}
+            <section className="min-w-0 m3-evi-results" aria-labelledby="evidence-results-title">
+              <div className="m3-evi-results-head">
+                <h2 id="evidence-results-title" className="m3-side-title">证据索引</h2>
+                {!routeState.reportVersion && relationshipQuery.isLoading && <span className="m3-li-sub">正在对齐产物关系…</span>}
               </div>
               <EvidenceList
                 items={filteredItems}
@@ -215,6 +208,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
                 onSelect={(evidenceId) => updateSearchParams({ evidence: evidenceId })}
               />
             </section>
+          </div>
 
             <EvidenceRelationshipPanel
               taskId={taskId}
@@ -225,7 +219,6 @@ export function EvidenceView({ taskId }: { taskId: string }) {
               reportVersion={routeState.reportVersion}
               reportSection={routeState.section}
             />
-          </div>
         </div>
       )}
     </QueryState>

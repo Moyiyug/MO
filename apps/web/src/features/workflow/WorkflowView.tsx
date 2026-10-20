@@ -190,7 +190,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
       emptyAction={{ label: '返回计划审阅', href: planPath }}
     >
       {plan && task && (
-        <div className="mo-page-shell min-w-0 py-6">
+        <div className="m3-panel m3-flow min-w-0">
           <WorkflowStatusGuide
             taskStatus={task.status}
             planPath={planPath}

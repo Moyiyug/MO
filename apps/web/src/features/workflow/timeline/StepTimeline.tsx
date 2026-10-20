@@ -55,18 +55,18 @@ function TimelineRow({
         onOpenDetail(item.nodeId)
       }}
     >
-      <span className="mt-1">{statusIcon(item.status)}</span>
+      <span className="m3-tl-dot" data-status={item.status}>{statusIcon(item.status)}</span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span>第 {item.index} 步 · {item.title}</span>
-          <span className="text-xs">{item.toolLabel}</span>
+          <span className="m3-tl-title">第 {item.index} 步 · {item.title}</span>
+          <span className="m3-badge m3-tl-tool">{item.toolLabel}</span>
           {item.status === 'running' ? <span data-testid="timeline-elapsed">{formatElapsed(elapsed ?? 0)}</span> : null}
           <button type="button" className="mo-tl-detail" onClick={() => onOpenDetail(item.nodeId)}>
             详情
             <ChevronRight aria-hidden="true" />
           </button>
         </div>
-        {item.summary ? <p>{item.summary}</p> : null}
+        {item.summary ? <p className="m3-tl-summary">{item.summary}</p> : null}
         {current ? (
           <>
             {item.logs.length > 0 ? (
