@@ -819,7 +819,11 @@ def build_plan(
             if ref is None:
                 continue
             tail = f"，而 {'、'.join(missing)} 没有可比数据" if missing else ""
-            text = _end(f"能核对的实测数字目前很少：{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
+            if cell.paper_scoped:
+                # a paper's own benchmark: never phrase it as the repo's measured number
+                text = _end(f"仓库自身还没有可核对的实测数字；{paper_citation(row, cell)}，这是论文的测试条件（详见第{CHAPTER_ZH['method_comparison']}章）")
+            else:
+                text = _end(f"能核对的实测数字目前很少：{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
             chapters["conclusion"].body.append(Slot(
                 slot_id=f"S1-k{_sid(text)}", section_key="conclusion", kind="fact", template=text, refs=[ref],
                 numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:{column}",

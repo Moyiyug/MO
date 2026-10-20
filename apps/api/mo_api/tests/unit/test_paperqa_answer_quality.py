@@ -114,3 +114,11 @@ def test_cross_row_claims_flags_numbers_stitched_from_another_table_row():
     assert MIXED_ROW_NOTE in mark_cross_row_claims("VGG-M从59.2升至75.0。", bad)
     # prose without tables is never flagged
     assert cross_row_claims("学习率0.001、训练135轮。", "We train for 135 epochs. The rate is 0.001.") == []
+
+
+def test_cross_row_claims_accepts_prose_that_states_the_number_for_the_subject():
+    from mo_api.adapters.paper_research.paperqa_adapter import cross_row_claims
+
+    chunk = ("Removing DFL alone costs 0.6 AP on the YOLO11s baseline (47.0 to 46.4).\n"
+             "Baseline 47.0 52.1\n- DFL 46.4 52.0\nYOLO11s 9.4 21.5")
+    assert cross_row_claims("YOLO11s AP 47.0→46.4。", chunk) == []

@@ -314,6 +314,7 @@ def cross_row_claims(summary: str, chunk: str) -> list[str]:
     table = [ln.lower() for ln in lines if _table_like(ln)]
     if not table:
         return []
+    prose = [u.lower() for u in _source_units(chunk) if not _table_like(u)]
     flagged: list[str] = []
     for clause in re.split(r"(?<=[；;。，,、])", summary or ""):
         bad = False
@@ -331,6 +332,8 @@ def cross_row_claims(summary: str, chunk: str) -> list[str]:
             subject = names[-1].lower()
             if any(subject in ln for ln in holders):
                 continue
+            if any(subject in u and _has_number(u, number) for u in prose):
+                continue  # the running text states it for this subject
             if any(subject in ln for ln in table):
                 bad = True
                 break
