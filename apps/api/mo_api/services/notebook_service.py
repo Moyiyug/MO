@@ -183,8 +183,10 @@ _TASK_STATUS_ZH = {
 # everything after them behind 「展开详情」, so the essentials must come first.
 ANSWER_FORMAT = (
     "Answer format (conclusion first, details on demand): "
-    "1) Open with a direct 1-2 sentence conclusion as its own paragraph - no heading or preamble before it. "
-    "2) Then at most 3 key points as a bullet list, one or two sentences each. "
+    "1) Open with a direct conclusion as its own paragraph: 1-2 plain sentences (about 80 Chinese characters at most), "
+    "no heading, no preamble, no bold. "
+    "2) Then at most 3 key points as a bullet list: one sentence each (about 60 Chinese characters at most) naming "
+    "no more than two identifiers; formulas, default values, line numbers and code go to the details, not the points. "
     "3) Optional details come after that (code excerpts, tables, step lists, caveats); keep them short - the UI folds them. "
     "4) Put citations at the end of the sentence/bullet they support, grouped like 。[S1.2][S1.3]; never after every clause. "
     "5) Use `backticks` only for key identifiers (function/class/file/parameter names) and only on first mention; "

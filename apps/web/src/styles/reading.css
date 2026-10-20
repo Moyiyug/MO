@@ -31,7 +31,7 @@
   --ds-rule: oklch(0.88 0.012 250);
   --ds-surface: #ffffff;
   --ds-surface-2: #f6f7fa;
-  --ds-code-bg: oklch(0.965 0.008 255);
+  --ds-code-bg: oklch(0.972 0.007 260);
   --ds-code-ink: oklch(0.34 0.07 262);
   /* radius */
   --ds-radius-sm: 4px; --ds-radius-md: 8px; --ds-radius-lg: 12px; --ds-radius-pill: 999px;
@@ -82,14 +82,15 @@
 .mo-read code::before, .mo-read code::after { content: none !important; }
 
 /* code boxes */
-.mo-read .mo-codebox { position: relative; margin: 0.25em 0 var(--ds-para-gap); }
+.mo-codebox { position: relative; }
+.mo-read .mo-codebox { margin: 0.25em 0 var(--ds-para-gap); }
 .mo-read .mo-codebox pre {
   margin: 0; padding: 0.7rem 0.85rem; border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-md);
   background: var(--ds-surface-2) !important; color: oklch(0.26 0.03 255) !important;
   font-size: var(--ds-fs-code); line-height: 1.6; overflow-x: auto;
 }
 .mo-read .mo-codebox pre code { display: block; padding: 0 !important; background: transparent !important; color: inherit !important; font-size: inherit; white-space: pre; }
-.mo-read .mo-codebox.is-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mo-codebox.is-wrap pre, .mo-codebox.is-wrap pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
 .mo-codebox-wrap {
   position: absolute; top: 0.35rem; right: 0.4rem; z-index: 1;
   padding: 0.05rem 0.45rem; border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-sm);
@@ -120,25 +121,25 @@
 .mo-read .mo-cite-group .mo-cite a:hover, .mo-read .mo-cite-group .mo-cite a:focus-visible { background: var(--ds-accent); color: #fff !important; }
 
 /* details on demand */
-.mo-read details.mo-more { margin: 0.2em 0 var(--ds-para-gap); }
-.mo-read details.mo-more > summary {
+details.mo-more { margin: 0.2em 0 var(--ds-para-gap); }
+details.mo-more > summary {
   display: inline-flex; align-items: center; gap: 0.35em; padding: 0.15rem 0.6rem 0.15rem 0.5rem;
   border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-pill);
   color: var(--ds-ink-2); font-size: var(--ds-fs-xs); font-weight: 600; line-height: 1.6; list-style: none; cursor: pointer;
   transition: color 120ms ease-out, border-color 120ms ease-out;
 }
-.mo-read details.mo-more > summary::-webkit-details-marker { display: none; }
-.mo-read details.mo-more > summary::before {
+details.mo-more > summary::-webkit-details-marker { display: none; }
+details.mo-more > summary::before {
   content: ''; width: 0.4em; height: 0.4em; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg); transition: transform 120ms ease-out;
 }
-.mo-read details.mo-more > summary:hover { color: var(--ds-accent); border-color: var(--ds-accent-line); }
-.mo-read details.mo-more[open] > summary { font-size: 0; gap: 0; }
-.mo-read details.mo-more[open] > summary::before { transform: rotate(45deg); font-size: var(--ds-fs-xs); }
-.mo-read details.mo-more[open] > summary::after { content: '收起详情'; margin-left: 0.35rem; font-size: var(--ds-fs-xs); }
+details.mo-more > summary:hover { color: var(--ds-accent); border-color: var(--ds-accent-line); }
+details.mo-more[open] > summary { font-size: 0; gap: 0; }
+details.mo-more[open] > summary::before { transform: rotate(45deg); font-size: var(--ds-fs-xs); }
+details.mo-more[open] > summary::after { content: '收起详情'; margin-left: 0.35rem; font-size: var(--ds-fs-xs); }
 .mo-read .mo-more-body { margin-top: 0.7em; padding-left: 0.85em; border-left: 1px solid var(--ds-rule); }
 @media print {
-  .mo-read details.mo-more > summary { display: none; }
+  details.mo-more > summary { display: none; }
   .mo-read .mo-more-body { margin: 0; padding: 0; border: 0; }
 }
 
@@ -149,3 +150,38 @@
 .mo-logo { color: var(--ds-accent); overflow: visible; }
 .mo-agent-message-assistant-meta .mo-msg-mark { width: 0.95rem; height: 0.95rem; flex: none; }
 .mo-welcome-hero h1 .mo-welcome-lockup { display: block; width: auto; height: 0.78em; margin: 0.08em 0 0.06em; }
+
+/* ---------- guided lesson: calmer hierarchy ---------- */
+.mo-guided-main > * { max-width: 44rem; }
+.mo-guided-lesson { gap: 0.9rem; }
+.mo-guided-lesson h3 { font-size: var(--ds-fs-lead); font-weight: 600; line-height: 1.7; color: var(--ds-ink); }
+.mo-guided-lesson h3 .mo-read { max-width: none; font-size: inherit; line-height: inherit; }
+.mo-guided-points { gap: 0.55rem; }
+.mo-guided-points .mo-read { max-width: none; font-size: var(--ds-fs-body); line-height: 1.75; color: var(--ds-ink-2); }
+.mo-guided-points li::before { top: 0.3rem; border-color: var(--ds-accent-line); font-weight: 600; }
+.mo-guided-kicker code, .mo-guided-question code, .mo-guided-feedback code, .mo-guided-route code, .mo-guided-code-note code, .mo-guided-takeaway code, .mo-guided-fix code {
+  padding: 0.04em 0.3em; border: 0; border-radius: var(--ds-radius-sm); background: var(--ds-code-bg); color: var(--ds-code-ink);
+  font-family: var(--mo-font-mono); font-size: 0.86em; font-weight: 500;
+}
+.mo-guided-question { font-size: var(--ds-fs-body); line-height: 1.7; }
+.mo-guided-hint .mo-read, .mo-guided-aside .mo-read, .mo-guided-remedy .mo-read { max-width: none; font-size: var(--ds-fs-sm); line-height: 1.75; }
+.mo-guided-details.mo-more > .mo-read { margin-top: 0.6rem; padding-left: 0.85em; border-left: 1px solid var(--ds-rule); max-width: none; }
+
+/* ---------- research tasks list ---------- */
+.mo-task-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  max-width: 72ch; font-size: var(--ds-fs-body); font-weight: 600; line-height: 1.6;
+}
+
+/* ---------- report article: same reading tokens ---------- */
+.mo-report-article-markdown { max-width: 68ch; font-size: var(--ds-fs-lead); line-height: var(--ds-lh-body); }
+.mo-report-article-markdown p { margin: 0 0 var(--ds-para-gap); }
+.mo-report-article-markdown h3 { font-size: var(--ds-fs-h2); }
+.mo-report-article-markdown h4, .mo-report-article-markdown h5 { font-size: var(--ds-fs-body); }
+.mo-report-article-markdown :not(pre) > code {
+  padding: 0.06em 0.32em; border: 0; border-radius: var(--ds-radius-sm);
+  background: var(--ds-code-bg); color: var(--ds-code-ink); font-size: 0.86em; font-weight: 500;
+}
+.mo-report-article-markdown code::before, .mo-report-article-markdown code::after { content: none; }
+.mo-report-article-markdown .mo-codebox pre { border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-md); background: var(--ds-surface-2); font-size: var(--ds-fs-code); }
+.mo-read p.mo-lead strong { font-weight: inherit; }

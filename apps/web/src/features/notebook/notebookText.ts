@@ -44,3 +44,17 @@ export function notebookTitle(title: string | null | undefined, titleById: Recor
   const clean = maskTaskIds(title?.trim() ?? '', titleById)
   return clean ? safeBusinessText(clean, '笔记本名称无法安全显示') : '未命名笔记本'
 }
+
+/** Keep `backticks` only on the first mention of an identifier across a lesson's separate fragments. */
+export function codeOnFirstMention(texts: string[]): string[] {
+  const seen = new Set<string>()
+  return texts.map((text) =>
+    text.replace(/`([^`\n]+)`/g, (whole, inner: string) => {
+      const key = inner.trim()
+      // plain text again, so escape what Markdown would otherwise read as emphasis / links
+      if (seen.has(key)) return inner.replace(/[\\*_[\]<>~|]/g, (ch) => `\\${ch}`)
+      seen.add(key)
+      return whole
+    }),
+  )
+}

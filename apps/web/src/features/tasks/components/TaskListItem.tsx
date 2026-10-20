@@ -42,7 +42,7 @@ export function TaskListItem({
               {task.output_language === 'en' ? 'EN' : 'ZH'} / {task.repo_urls.length} repos
             </span>
           </div>
-          <h2 className="mt-3 break-words text-lg font-semibold text-[var(--mo-ink)]">
+          <h2 className="mo-task-title mt-3 break-words text-lg font-semibold text-[var(--mo-ink)]" title={task.goal}>
             {task.goal}
           </h2>
           <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">

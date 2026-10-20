@@ -17,13 +17,14 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { notebookErrorText, notebookKeys, useGuided, useGuidedAction, useGuidedStart } from '@/api/notebooks'
 import type { GuidedActionName, GuidedCode, GuidedLevel, GuidedSession, GuidedState, GuidedStep } from '@/types/notebook'
 
 import { InlineCode } from './InlineCode'
 import { NotebookMarkdown } from './NotebookMarkdown'
+import { codeOnFirstMention } from './notebookText'
 import type { ChunkIndex } from './useChunkIndex'
 
 export interface GuidedLearningViewProps {
@@ -247,6 +248,11 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
   const lesson = session.lesson
   const md = (content: string, className = '') => <NotebookMarkdown content={content} chunks={chunks} onSourceRef={onOpenRef} className={`mo-msg-prose ${className}`} />
   const scroller = useRef<HTMLDivElement>(null)
+  const texts = useMemo(() => {
+    if (!lesson) return null
+    const [conclusion, ...rest] = codeOnFirstMention([lesson.conclusion, ...lesson.points, lesson.details ?? ''])
+    return { conclusion, points: rest.slice(0, lesson.points.length), details: rest[lesson.points.length] }
+  }, [lesson])
   const count = session.feedback.length + session.hints.length + session.asides.length + (session.remediation ? 1 : 0)
   useEffect(() => {
     const node = scroller.current
@@ -268,19 +274,19 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
           </p>
         ) : null}
         {!lesson && session.busy === 'teach' ? <LessonSkeleton /> : null}
-        {lesson ? (
+        {lesson && texts ? (
           <article className="mo-guided-lesson" aria-label="讲解">
-            <h3>{md(lesson.conclusion, 'mo-guided-conclusion')}</h3>
-            {lesson.points.length ? (
+            <h3>{md(texts.conclusion, 'mo-guided-conclusion')}</h3>
+            {texts.points.length ? (
               <ol className="mo-guided-points">
-                {lesson.points.map((point, index) => <li key={index}>{md(point)}</li>)}
+                {texts.points.map((point, index) => <li key={index}>{md(point)}</li>)}
               </ol>
             ) : null}
             {lesson.code ? <CodeBlock code={lesson.code} note={lesson.code_note} onOpenRef={onOpenRef} /> : null}
-            {lesson.details ? (
-              <details className="mo-guided-details">
-                <summary>展开细节</summary>
-                {md(lesson.details)}
+            {texts.details ? (
+              <details className="mo-guided-details mo-more">
+                <summary>展开详情</summary>
+                {md(texts.details)}
               </details>
             ) : null}
           </article>
