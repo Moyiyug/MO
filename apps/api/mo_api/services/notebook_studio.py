@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import random
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from ..models.notebook import NotebookNote, NotebookSettings
@@ -75,7 +78,7 @@ KINDS: dict[str, dict[str, Any]] = {
 ## 路径：<路径名>
 一段话说明这条路径从哪里开始、到哪里结束、最终产出什么。
 ### 逐步走读
-先一句话概括这条路径的几个关键步骤，再按调用顺序编号，每一步一行标题 `**N. `函数名`**（文件:行号）`，下面写：输入 → 做了什么 → 输出给谁；引用放段末；必要时解读关键 1-2 行代码。
+先一句话概括这条路径的几个关键步骤，再按调用顺序编号，每一步一行标题 `**N. 中文动作名**（`函数名`，文件:行号）`——中文动作名 4-12 字、动词开头、说清这一步做什么（如「按 M 剪枝候选」），不要把函数名当步骤名；下面写：输入 → 做了什么 → 输出给谁；引用放段末；必要时解读关键 1-2 行代码。
 ### 数据怎么流动
 先一句话结论，再用 3-6 行说明关键数据（张量/对象/参数）在各步之间的形状或含义变化。
 ### 调试建议
@@ -262,8 +265,103 @@ def _prose_paragraphs(body: str) -> list[str]:
     return out
 
 
-def validate_output(text: str, valid: dict[str, str]) -> tuple[str, list[str], dict[str, Any]]:
-    """Drop unknown labels, expand lists, report citation coverage."""
+_CODE_SPAN = re.compile(r"`([^`\n]{1,120})`")
+_IDENT_TERM = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*(?:(?:::|\.|->)[A-Za-z_~][A-Za-z0-9_]*)*)")
+_FILE_TERM = re.compile(r"(?<![\w/.-])((?:[\w-]+/)*[\w-]+\.(?:py|pyx|h|hpp|hh|c|cc|cpp|cu|cuh|rs|go|js|ts|java|md|yaml|yml|toml))\b")
+
+
+def _paragraph_terms(text: str) -> list[str]:
+    """Code identifiers and file names a paragraph talks about (what its evidence must show)."""
+    terms: list[str] = []
+    for span in _CODE_SPAN.findall(text):
+        for token in _IDENT_TERM.findall(span):
+            for part in [token, *re.split(r"::|\.|->", token)]:
+                if len(part) >= 3 and not part.isdigit():
+                    terms.append(part)
+                    break
+    plain = _CODE_SPAN.sub(" ", text)
+    for token in _IDENT_TERM.findall(plain):
+        if len(token) >= 4 and ("_" in token or re.search(r"[a-z][A-Z]", token) or "::" in token or "." in token):
+            terms.append(token)
+    terms += _FILE_TERM.findall(text)
+    return list(dict.fromkeys(terms))[:8]
+
+
+def _mentions(text: str, term: str) -> bool:
+    if "/" in term or term.endswith(tuple(f".{x}" for x in ("py", "h", "hpp", "c", "cc", "cpp", "cu", "md"))):
+        return term.rsplit("/", 1)[-1] in text
+    bare = re.split(r"::|\.|->", term)[-1] if len(term) > 3 else term
+    return re.search(rf"(?<![\w]){re.escape(bare)}(?![\w])", text) is not None
+
+
+CITE_CHECK = """任务：核对引用。下面是刚生成的讲解里没有引用标签的段落，逐段判断它的内容能否由上面的来源片段支持：
+不要求逐字对应——段落里的事实（函数做什么、调用关系、数据流、参数作用、设计取舍）能在片段中找到依据，或是对片段内容的直接概括，就算支持；
+调试建议里的经验判断、片段里没有的因果推论、常识补充都不算支持。
+支持（yes）或部分支持（partial）的，refs 给 1-2 个最直接的片段标签（只能用来源片段里出现过的标签）；不支持（no）的 refs 留空。
+只输出一个 JSON 对象：{"items":[{"id":"P1","supported":"yes|partial|no","refs":["S1.3"]}]}"""
+
+CITE_CHECK_MAX = 24
+
+
+def uncited_paragraphs(body: str) -> list[str]:
+    """Prose paragraphs that would count against the note (no label, not marked 推断)."""
+    return [p for p in _prose_paragraphs(body) if not (_REF.search(p) or "推断" in p)]
+
+
+def cite_check_messages(context: str, paragraphs: list[str]) -> list[dict[str, str]]:
+    """Same system + sources prefix as the Studio request (prompt cache), the check appended."""
+    rows = "\n".join(f"[P{i + 1}] {p}" for i, p in enumerate(paragraphs[:CITE_CHECK_MAX]))
+    return [
+        {"role": "system", "content": _SYSTEM},
+        {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{context}\n\n{CITE_CHECK}\n\n待核对段落：\n{rows}"},
+    ]
+
+
+def parse_cite_check(raw: str, paragraphs: list[str], valid: dict[str, str]) -> dict[str, list[str]]:
+    """paragraph text -> labels to append, for the paragraphs the check found supported."""
+    match = re.search(r"\{.*\}", raw or "", flags=re.S)
+    if not match:
+        return {}
+    try:
+        value, _repaired = load_lenient(match.group(0))
+    except ValueError:
+        return {}
+    out: dict[str, list[str]] = {}
+    for item in (value.get("items") if isinstance(value, dict) else None) or []:
+        if not isinstance(item, dict) or item.get("supported") not in ("yes", "partial"):
+            continue
+        m = re.fullmatch(r"P(\d{1,3})", str(item.get("id") or "").strip())
+        if not m or not 1 <= int(m.group(1)) <= min(len(paragraphs), CITE_CHECK_MAX):
+            continue
+        refs = [str(r).strip().strip("[]") for r in item.get("refs") or [] if isinstance(r, str)]
+        refs = [r for r in dict.fromkeys(refs) if r in valid and "." in r][:2]
+        if refs:
+            out[paragraphs[int(m.group(1)) - 1]] = refs
+    return out
+
+
+def attach_refs(body: str, verdict: dict[str, list[str]]) -> tuple[str, int]:
+    """Append the verified labels to their paragraphs (first occurrence)."""
+    count = 0
+    for para, refs in verdict.items():
+        if para in body:
+            body = body.replace(para, para.rstrip() + "".join(f"[{r}]" for r in refs), 1)
+            count += 1
+    return body, count
+
+
+def _ref_order(ref: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", ref))
+
+
+def validate_output(
+    text: str, valid: dict[str, str], verdict: dict[str, list[str]] | None = None
+) -> tuple[str, list[str], dict[str, Any]]:
+    """Drop unknown labels, expand lists, attach verified citations, report citation coverage.
+
+    ``verdict`` (from the citation check) maps an uncited paragraph to the source labels that
+    support it; only those paragraphs stop counting as 缺少引用.
+    """
     body = _REF_LIST.sub(lambda m: "".join(f"[{p.strip()}]" for p in re.split(r"[,，、;；]", m.group(1))), text)
     dropped: list[str] = []
 
@@ -275,6 +373,9 @@ def validate_output(text: str, valid: dict[str, str]) -> tuple[str, list[str], d
         return ""
 
     body = _REF.sub(keep, body)
+    attached = 0
+    if verdict:
+        body, attached = attach_refs(body, verdict)
     used = list(dict.fromkeys(_REF.findall(body)))
     paragraphs = _prose_paragraphs(body)
     cited = [p for p in paragraphs if _REF.search(p) or "推断" in p]
@@ -284,6 +385,8 @@ def validate_output(text: str, valid: dict[str, str]) -> tuple[str, list[str], d
         "uncited_paragraphs": max(0, len(paragraphs) - len(cited)),
         "banned_phrases": [w for w in _BANNED if w in body],
     }
+    if verdict is not None:
+        report["evidence_attached"] = attached
     if not used:
         report["warning"] = "这份产出没有找到可靠引用，请谨慎参考。"
     elif report["uncited_paragraphs"] > max(2, len(paragraphs) // 3):
@@ -468,21 +571,88 @@ class StudioService:
         return self.notebooks._note(row)
 
     def _deleted(self, note_id: str) -> bool:
-        """The user can stop a generation by deleting its note (Studio ■); check the DB, not the identity map."""
+        """The user can stop a generation by deleting its note (Studio ■); check the DB, not the identity map.
+
+        Uses its own short-lived connection and ends any open transaction first, so a generation
+        never holds a pooled connection while it waits for the model (15 parallel generations used
+        to exhaust the pool and block the event loop for everyone).
+        """
         from sqlmodel import select
 
-        return self.session.exec(select(NotebookNoteTable.id).where(NotebookNoteTable.id == note_id)).first() is None
+        self._release()
+        with self.session.get_bind().connect() as conn:
+            found = conn.execute(select(NotebookNoteTable.id).where(NotebookNoteTable.id == note_id)).first()
+        return found is None
 
-    def _stage(self, row: NotebookNoteTable, stage: str) -> None:
+    def _release(self) -> None:
+        """Give the pooled connection back before awaiting anything slow."""
+        if self.session.in_transaction():
+            self.session.commit()
+
+    def _commit(self) -> None:
+        """Commit, waiting out a concurrent writer instead of failing the whole generation."""
+        for attempt in range(4):
+            try:
+                self.session.commit()
+                return
+            except OperationalError as exc:  # "database is locked" past the driver's own timeout
+                self.session.rollback()
+                if attempt == 3 or "locked" not in str(exc).lower():
+                    raise
+                logger.warning("NOTEBOOK_STUDIO_DB_RETRY attempt=%s", attempt + 1)
+                import time as _time
+
+                _time.sleep(0.5 * (attempt + 1))
+
+    def _stage(self, row: NotebookNoteTable, stage: str, label: str | None = None) -> None:
         if self._deleted(row.id):
             raise _NoteDeleted(row.id)
         meta = dict(row.meta or {})
         meta["stage"] = stage
-        meta["stage_label"] = STAGES.get(stage, stage)
+        meta["stage_label"] = label or STAGES.get(stage, stage)
         row.meta = meta
         row.updated_at = _utcnow()
         self.session.add(row)
-        self.session.commit()
+        self._commit()
+
+    async def _model(
+        self,
+        row: NotebookNoteTable,
+        call: Callable[[], Awaitable[str]],
+        *,
+        what: str,
+    ) -> str:
+        """One model call with automatic retry: transient failures (rate limit, timeout, dropped
+        connection, empty reply, provider 5xx) back off exponentially with jitter and try again.
+
+        Parallel Studio generations hit these together; the user used to get 「生成失败」 for a
+        burst that a few seconds' wait would have absorbed. The note shows the retry in its stage
+        label, and a stop (note deleted) ends the wait at once.
+        """
+        note_id = row.id
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            self._release()
+            try:
+                return await call()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if attempt >= len(RETRY_DELAYS) or not _transient(exc, attempt) or self._deleted(note_id):
+                    raise
+                delay = RETRY_DELAYS[attempt] * (0.75 + 0.5 * random.random())
+                logger.warning(
+                    "NOTEBOOK_STUDIO_RETRY note_id=%s what=%s attempt=%s error=%s code=%s delay=%.1f",
+                    note_id, what, attempt + 1, type(exc).__name__, getattr(exc, "code", None), delay,
+                )
+                self._retries = getattr(self, "_retries", 0) + 1
+                meta = dict(row.meta or {})
+                meta["retries"] = self._retries
+                meta["stage_label"] = f"模型繁忙，{int(delay)} 秒后自动重试（第 {attempt + 1} 次）"
+                row.meta = meta
+                self.session.add(row)
+                self._commit()
+                await asyncio.sleep(delay)
+        raise RuntimeError("unreachable")
 
     async def _callgraph(
         self,
@@ -492,58 +662,137 @@ class StudioService:
         valid: dict[str, str],
         meta: dict[str, Any],
         complete: Callable[[list[dict[str, Any]]], Awaitable[str]],
+        *,
+        chunks: dict[str, Any] | None = None,
+        skeleton: list[dict[str, Any]] | None = None,
+        complete_json: Callable[[str, list[dict[str, Any]]], Awaitable[str]] | None = None,
     ) -> dict[str, Any] | None:
         """Second pass for 调用路径: a structured graph, validated against the same chunks.
 
-        A failed or empty model graph never fails the note: the Markdown steps become a chain.
+        A failed or empty model graph never fails the note: the Markdown steps become a chain
+        (``meta.callgraph_partial`` says why, so the UI can say so).
         """
         from . import notebook_callgraph as cg
 
-        chunks = cg.chunk_infos(self.notebooks.enabled_chunks(row.conversation_id), only=set(valid))
+        if chunks is None:
+            chunks = cg.chunk_infos(self.notebooks.enabled_chunks(row.conversation_id), only=set(valid))
+        skeleton = skeleton or []
+        files = self._repo_files(row.conversation_id)
+
+        async def graph_call(messages: list[dict[str, Any]]) -> str:
+            if complete_json is not None:
+                return await complete_json("notebook.callgraph", messages)
+            return await complete(messages)
+
         working = dict(row.meta or {})
         working["stage_label"] = "整理流程图并逐项核对源码"
         row.meta = working
         self.session.add(row)
-        self.session.commit()
+        self._commit()
         graph = None
+        partial: str | None = None
         try:
-            messages = cg.graph_messages(_SYSTEM, content, context)
+            messages = cg.graph_messages(_SYSTEM, content, context, cg.skeleton_text(skeleton))
             raw = ""
-            for attempt in range(2):  # one retry: a transient model error or unparsable JSON
-                try:
-                    raw = await complete(messages)
-                except Exception as exc:  # noqa: BLE001
-                    if attempt or self._deleted(row.id):
-                        raise
-                    logger.warning("NOTEBOOK_CALLGRAPH_RETRY note_id=%s error=%s", row.id, type(exc).__name__)
-                    continue
+            for attempt in range(2):  # a second try only for an unparsable / empty graph
+                raw = await self._model(row, lambda: graph_call(messages), what="callgraph")
                 graph = cg.validate_graph(cg.parse_graph(raw), chunks)
                 if graph is not None or self._deleted(row.id):
                     break
-            conflicts = cg.entry_conflicts(graph, chunks)
+                logger.warning("NOTEBOOK_CALLGRAPH_UNPARSABLE note_id=%s attempt=%s", row.id, attempt + 1)
+            if graph is None:
+                partial = "流程图结构没有通过校验，先按文字导览画出线性步骤"
+            conflicts = cg.entry_conflicts(graph, chunks, files)
             if graph is not None and conflicts and not self._deleted(row.id):
                 # one repair round: tell the model exactly which call edges the source does not support
                 try:
-                    fixed = cg.validate_graph(cg.parse_graph(await complete(cg.repair_messages(messages, raw, conflicts))), chunks)
+                    fixed_raw = await self._model(
+                        row, lambda: graph_call(cg.repair_messages(messages, raw, conflicts)), what="callgraph_repair"
+                    )
+                    fixed = cg.validate_graph(cg.parse_graph(fixed_raw), chunks)
                 except Exception as exc:  # noqa: BLE001 - keep the first graph
                     logger.warning("NOTEBOOK_CALLGRAPH_REPAIR_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
                     fixed = None
                 if fixed is not None:
-                    left = cg.entry_conflicts(fixed, chunks)
+                    left = cg.entry_conflicts(fixed, chunks, files)
                     if len(left) < len(conflicts):
                         graph, conflicts = fixed, left
                         graph["repaired"] = True
             if graph is not None and conflicts:
                 cg.mark_conflicts(graph, conflicts)
+        except _NoteDeleted:
+            raise
         except Exception as exc:  # noqa: BLE001 - the Markdown output is still good
             logger.warning("NOTEBOOK_CALLGRAPH_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
+            partial = "生成流程图时模型多次出错，先按文字导览画出线性步骤，可重新生成"
         if self._deleted(row.id):
             raise _NoteDeleted(row.id)
         if graph is None:
             graph = cg.fallback_graph(content, meta, chunks)
+        if graph is not None:
+            await self._name_steps(row, graph, chunks, complete_json)
+            cg.name_source_loops(graph)
+            cg.canonical_order(graph, skeleton)
+            if partial:
+                graph["partial"] = partial
+        if partial:
+            meta["callgraph_partial"] = partial
         return graph
 
-    async def run(self, note_id: str, complete: Callable[[list[dict[str, Any]]], Awaitable[str]]) -> None:
+    def _repo_files(self, notebook_id: str) -> dict[str, str] | None:
+        """Whole files of the notebook's analysed repos (snapshot), to check calls past an excerpt."""
+        from sqlmodel import select
+
+        from ..storage.agent_tables import NotebookSourceTable
+        from . import notebook_repo
+
+        files: dict[str, str] = {}
+        try:
+            rows = self.session.exec(
+                select(NotebookSourceTable).where(
+                    NotebookSourceTable.conversation_id == notebook_id, NotebookSourceTable.kind == "repo"
+                )
+            ).all()
+            for source in rows:
+                if source.enabled and source.task_id and source.url:
+                    files.update({k: v for k, v in (notebook_repo._default_loader(source.task_id, source.url) or {}).items() if k != "__tree__"})
+        except Exception:  # noqa: BLE001 - the excerpt-only check still runs
+            logger.warning("NOTEBOOK_CALLGRAPH_FILES_UNAVAILABLE notebook_id=%s", notebook_id)
+        self._release()
+        return files or None
+
+    async def _name_steps(
+        self,
+        row: NotebookNoteTable,
+        graph: dict[str, Any],
+        chunks: dict[str, Any],
+        complete_json: Callable[[str, list[dict[str, Any]]], Awaitable[str]] | None,
+    ) -> None:
+        """Step titles that read like code get Chinese action names (one small call, then a fallback)."""
+        from . import notebook_callgraph as cg
+
+        items = cg.bad_titles(graph)
+        if not items:
+            return
+        raw = None
+        if complete_json is not None:
+            try:
+                raw = await self._model(
+                    row, lambda: complete_json("notebook.callgraph_names", cg.title_messages(items, chunks)), what="callgraph_names"
+                )
+            except _NoteDeleted:
+                raise
+            except Exception as exc:  # noqa: BLE001 - deterministic names below
+                logger.warning("NOTEBOOK_CALLGRAPH_NAMES_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
+        stats = cg.apply_titles(graph, items, raw)
+        graph["title_rewrites"] = stats
+
+    async def run(
+        self,
+        note_id: str,
+        complete: Callable[[list[dict[str, Any]]], Awaitable[str]],
+        complete_json: Callable[[str, list[dict[str, Any]]], Awaitable[str]] | None = None,
+    ) -> None:
         row = self.session.get(NotebookNoteTable, note_id)
         if row is None or row.status != "generating":
             return
@@ -552,8 +801,19 @@ class StudioService:
         meta = dict(row.meta or {})
         settings = NotebookSettings(**(meta.get("settings") or {}))
         focus = " ".join(x for x in [meta.get("focus") or "", settings.focus, settings.goal] if x)
+        saved_partial = False
         try:
             context, valid, graph = collect_context(self.notebooks, row.conversation_id, kind, focus)
+            pairs = self.notebooks.enabled_chunks(row.conversation_id)
+            chunks = skeleton = None
+            skeleton_prompt = ""
+            if kind == "call_paths":
+                from . import notebook_callgraph as cg
+
+                chunks = cg.chunk_infos(pairs, only=set(valid))
+                skeleton = cg.static_skeleton(chunks, graph.get("paths"))
+                skeleton_prompt = cg.skeleton_text(skeleton)
+                meta["skeleton"] = [{"id": c["id"], "entry": c["entry"], "origin": c["origin"]} for c in skeleton]
             self._stage(row, "generating")
             customization = [f"读者水平：{_level_text(settings)}"]
             if settings.goal:
@@ -571,18 +831,19 @@ class StudioService:
                         "读者的薄弱概念（来自记忆卡片「再看看」、自测错题和引导学习）：" + "、".join(weak)
                         + "。请优先覆盖这些概念" + ("，至少一半题目围绕它们。" if kind == "quiz" else "。")
                     )
+            task = f"任务：{spec['instruction']}"
+            if skeleton_prompt:
+                task += f"\n\n{skeleton_prompt}"
             messages = [
                 {"role": "system", "content": _SYSTEM},
                 {
                     # Sources first, the kind's task last: Studio requests of one notebook then
                     # share the system prompt + source excerpts as a cached prefix.
                     "role": "user",
-                    "content": f"来源片段（只能引用这些标签）：\n{context}\n\n"
-                    + f"任务：{spec['instruction']}\n\n定制：\n" + "\n".join(customization),
+                    "content": f"来源片段（只能引用这些标签）：\n{context}\n\n" + task + "\n\n定制：\n" + "\n".join(customization),
                 },
             ]
-            self.session.commit()  # no open transaction while the model runs, so a concurrent DELETE (stop) never waits on us
-            raw = await complete(messages)
+            raw = await self._model(row, lambda: complete(messages), what=kind)
             if self._deleted(row.id):
                 raise _NoteDeleted(row.id)
             self._stage(row, "checking")
@@ -599,7 +860,27 @@ class StudioService:
                     report["warning"] = "题目没有找到可靠引用，请谨慎参考。"
                 meta["quiz"] = quiz
             else:
-                content, evidence, report = validate_output(raw, valid)
+                verdict = None
+                pending = uncited_paragraphs(validate_output(raw, valid)[0])
+                if pending and complete_json is not None:
+                    # citation check: an uncited paragraph whose content the sources do support gets
+                    # their labels instead of a 「缺少引用」 count (one small call on the cached prefix)
+                    try:
+                        check = await self._model(
+                            row, lambda: complete_json("notebook.citecheck", cite_check_messages(context, pending)), what="citecheck"
+                        )
+                        verdict = parse_cite_check(check, pending[:CITE_CHECK_MAX], valid)
+                    except _NoteDeleted:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - keep the plain coverage count
+                        logger.warning("NOTEBOOK_STUDIO_CITECHECK_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
+                content, evidence, report = validate_output(raw, valid, verdict)
+                if pending:
+                    report["checked_paragraphs"] = len(pending[:CITE_CHECK_MAX])
+                    meta["citecheck"] = {
+                        "checked": len(pending[:CITE_CHECK_MAX]),
+                        "attached": [{"p": p[:200], "refs": r} for p, r in (verdict or {}).items()][:CITE_CHECK_MAX],
+                    }
                 if len(content) < 200:
                     raise RuntimeError("OUTPUT_TOO_SHORT")
                 if kind == "glossary":
@@ -607,8 +888,21 @@ class StudioService:
             if kind == "call_paths":
                 if graph.get("paths"):
                     meta["graph"] = graph
-                meta["callgraph"] = await self._callgraph(row, content, context, valid, meta, complete)
+                # partial-result checkpoint: the guide is done; if the graph pass dies (crash,
+                # restart) the note still opens with the guide and a chain built from it
+                meta.update({"quality": report, "guide_saved": True})
+                row.content = content[:100_000]
+                row.evidence_ids = evidence
+                row.meta = {**meta, "stage": "checking", "stage_label": "整理流程图并逐项核对源码"}
+                row.updated_at = _utcnow()
+                self.session.add(row)
+                self._commit()
+                saved_partial = True
+                meta["callgraph"] = await self._callgraph(
+                    row, content, context, valid, meta, complete, chunks=chunks, skeleton=skeleton, complete_json=complete_json
+                )
             meta.update({"stage": "done", "stage_label": "已完成", "quality": report})
+            meta.pop("guide_saved", None)
             row.content = content[:100_000]
             row.evidence_ids = evidence
             row.status = "ready"
@@ -623,28 +917,78 @@ class StudioService:
                 logger.info("NOTEBOOK_STUDIO_STOPPED note_id=%s kind=%s", note_id, kind)
                 return
             row = self.session.get(NotebookNoteTable, note_id) or row
-            logger.warning("NOTEBOOK_STUDIO_FAILED note_id=%s kind=%s error=%s", note_id, kind, type(exc).__name__)
-            meta.update({"stage": "failed", "stage_label": "生成失败", "error": "生成失败，请稍后重试；可减少勾选的来源或换一个关注点。"})
-            row.status = "failed"
-            row.meta = meta
+            logger.warning(
+                "NOTEBOOK_STUDIO_FAILED note_id=%s kind=%s error=%s code=%s failure=%s",
+                note_id, kind, type(exc).__name__, getattr(exc, "code", None), getattr(exc, "kind", None),
+            )
+            if saved_partial and row.content:
+                # the guide survived: show it (with a chain from its steps) instead of a failure
+                from . import notebook_callgraph as cg
+
+                saved = dict(row.meta or {})
+                saved.pop("guide_saved", None)
+                try:
+                    chain = cg.fallback_graph(row.content, saved, cg.chunk_infos(self.notebooks.enabled_chunks(row.conversation_id)))
+                except Exception:  # noqa: BLE001
+                    chain = None
+                saved.update(
+                    stage="done", stage_label="已完成（流程图未完成）", callgraph=chain,
+                    callgraph_partial="生成流程图时出错，先按文字导览画出线性步骤，可重新生成",
+                )
+                row.status = "ready"
+                row.meta = saved
+            else:
+                meta.update({"stage": "failed", "stage_label": "生成失败", "error": "生成失败，请稍后重试；可减少勾选的来源或换一个关注点。"})
+                row.status = "failed"
+                row.meta = meta
         if self._deleted(note_id):
             self.session.rollback()
             logger.info("NOTEBOOK_STUDIO_STOPPED note_id=%s kind=%s", note_id, kind)
             return
+        if getattr(self, "_retries", 0):
+            # run() keeps its own meta dict: carry the retry count onto whatever is saved last
+            row.meta = {**(row.meta or {}), "retries": self._retries}
         row.updated_at = _utcnow()
         self.session.add(row)
         conversation = self.session.get(ConversationTable, row.conversation_id)
         if conversation is not None:
             conversation.updated_at = row.updated_at
             self.session.add(conversation)
-        self.session.commit()
+        self._commit()
 
 
 class _NoteDeleted(Exception):
     """The note was deleted while generating: the user pressed stop."""
 
 
+# Transient model failures worth waiting out (seconds before retry 1, 2, 3; jittered ±25%).
+RETRY_DELAYS: tuple[float, ...] = (3.0, 8.0, 20.0)
+_TRANSIENT_KINDS = {"timeout", "rate_limit", "connection", "provider", "empty_response", "unknown"}
+
+
+def _transient(exc: BaseException, attempt: int = 0) -> bool:
+    from ..adapters.model_gateway.gateway import ModelCallError
+
+    if isinstance(exc, ModelCallError):
+        kind = str(getattr(exc, "kind", "unknown"))
+        # a reply cut at the token limit (long thinking) usually fits on a second try; not a third
+        return kind in _TRANSIENT_KINDS or (kind == "output_limit" and attempt == 0)
+    if isinstance(exc, OperationalError):
+        return "locked" in str(exc).lower()
+    return isinstance(exc, (TimeoutError, ConnectionError))
+
+
 _BACKGROUND: set[asyncio.Task] = set()
+_SLOTS: dict[int, asyncio.Semaphore] = {}
+
+
+def _slots() -> asyncio.Semaphore:
+    """Per event loop: at most MO_STUDIO_CONCURRENCY generations talk to the model and the DB at once."""
+    loop = asyncio.get_running_loop()
+    key = id(loop)
+    if key not in _SLOTS:
+        _SLOTS[key] = asyncio.Semaphore(max(1, int(os.environ.get("MO_STUDIO_CONCURRENCY", "4"))))
+    return _SLOTS[key]
 
 
 def launch(note_id: str) -> None:
@@ -659,8 +1003,13 @@ def launch(note_id: str) -> None:
         async def complete(messages: list[dict[str, Any]]) -> str:
             return await gateway.complete_recipe("notebook.studio", messages)
 
-        with Session(get_engine()) as session:
-            await StudioService(session).run(note_id, complete)
+        async def complete_json(recipe_id: str, messages: list[dict[str, Any]]) -> str:
+            return await gateway.complete_recipe(recipe_id, messages)
+
+        # Queue behind a slot *before* opening a session: a waiting job holds no DB connection.
+        async with _slots():
+            with Session(get_engine(), expire_on_commit=False) as session:
+                await StudioService(session).run(note_id, complete, complete_json)
 
     task = asyncio.get_running_loop().create_task(_job())
     _BACKGROUND.add(task)
@@ -668,7 +1017,11 @@ def launch(note_id: str) -> None:
 
 
 def recover_stale(session: Session, *, older_than_seconds: int = 900) -> int:
-    """Mark generations orphaned by a restart as failed so the UI never spins forever."""
+    """Mark generations orphaned by a restart as failed so the UI never spins forever.
+
+    A 调用路径 note whose guide was already saved (partial checkpoint) opens as ready instead,
+    with a chain built from the guide.
+    """
     from sqlmodel import select
 
     cutoff = _utcnow().timestamp() - older_than_seconds
@@ -676,8 +1029,15 @@ def recover_stale(session: Session, *, older_than_seconds: int = 900) -> int:
     for row in session.exec(select(NotebookNoteTable).where(NotebookNoteTable.status == "generating")).all():
         if row.updated_at.timestamp() < cutoff:
             meta = dict(row.meta or {})
-            meta.update({"stage": "failed", "stage_label": "生成中断", "error": "生成被中断，请重新生成。"})
-            row.status = "failed"
+            if meta.pop("guide_saved", None) and row.content:
+                meta.update(
+                    stage="done", stage_label="已完成（流程图未完成）",
+                    callgraph_partial="生成流程图时被中断，先按文字导览画出线性步骤，可重新生成",
+                )
+                row.status = "ready"
+            else:
+                meta.update({"stage": "failed", "stage_label": "生成中断", "error": "生成被中断，请重新生成。"})
+                row.status = "failed"
             row.meta = meta
             session.add(row)
             count += 1

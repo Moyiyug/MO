@@ -209,6 +209,11 @@ async def start_studio(notebook_id: str, payload: StudioRequest, session: Sessio
         return _not_found()
     except SourceIngestError as exc:
         return _ingest_error(exc)
+    finally:
+        # This route is async, so its sync session lives on the event loop: give the pooled
+        # connection back now rather than after the response is sent. With ~16 Studio clicks at
+        # once the waiting requests used to exhaust the pool and block the loop for everyone.
+        session.close()
     notebook_studio.launch(note.id)
     return note
 

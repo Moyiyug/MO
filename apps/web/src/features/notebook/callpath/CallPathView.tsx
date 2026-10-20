@@ -71,7 +71,9 @@ export function CallPathPanel({
     <section className="cp" aria-label="调用路径">
       <PathTabs graph={graph} active={active} onChange={changePath} />
       <SummaryCard graph={graph} path={path} onOpenRef={onOpenRef} />
-      {graph.fallback ? (
+      {graph.partial ? (
+        <p className="cp-note"><Info aria-hidden="true" />{graph.partial}。文字导览已完整保留。</p>
+      ) : graph.fallback ? (
         <p className="cp-note"><Info aria-hidden="true" />旧版笔记：按走读顺序画成一条直链，没有分支和循环。重新生成可以得到完整流程图。</p>
       ) : null}
       <div className="cp-bar">

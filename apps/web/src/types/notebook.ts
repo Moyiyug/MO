@@ -173,6 +173,8 @@ export interface CallGraph {
   version: 2
   origin: 'model' | 'fallback'
   fallback?: 'linear'
+  /** Set when the structured pass failed after retries and the chain comes from the guide. */
+  partial?: string
   summary: string | null
   refs: string[]
   paths: CallPath[]

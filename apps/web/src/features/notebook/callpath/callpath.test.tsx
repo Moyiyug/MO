@@ -219,6 +219,13 @@ describe('CallPathPanel', () => {
     render(<CallPathPanel graph={{ ...GRAPH, origin: 'fallback', fallback: 'linear' }} title="t" onAsk={vi.fn()} onOpenRef={vi.fn()} />)
     expect(screen.getByText(/旧版笔记：按走读顺序画成一条直链/)).toBeInTheDocument()
   })
+
+  it('says why a chain replaced the graph when the structured pass failed', () => {
+    const partial = '生成流程图时模型多次出错，先按文字导览画出线性步骤，可重新生成'
+    render(<CallPathPanel graph={{ ...GRAPH, origin: 'fallback', fallback: 'linear', partial }} title="t" onAsk={vi.fn()} onOpenRef={vi.fn()} />)
+    expect(screen.getByText(/模型多次出错.*文字导览已完整保留/)).toBeInTheDocument()
+    expect(screen.queryByText(/旧版笔记/)).not.toBeInTheDocument()
+  })
 })
 
 describe('CallPathFlowchart (A)', () => {

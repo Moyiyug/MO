@@ -873,7 +873,7 @@ class ModelGateway:
             timeout=call_timeout,
             api_key=api_key,
             base_url=base_url,
-            temperature=None,
+            temperature=recipe.temperature if thinking == ThinkingLevel.OFF else None,
         )
         response = await self._invoke_provider(
             profile,

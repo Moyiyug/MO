@@ -23,6 +23,8 @@ class CallRecipe(BaseModel):
     max_tokens: int
     timeout_seconds: float | None = None
     tool_calling: bool = False
+    # None = provider default. Only honoured with thinking OFF (DeepSeek ignores it while thinking).
+    temperature: float | None = None
 
 
 def _recipe(
@@ -34,6 +36,7 @@ def _recipe(
     json_mode: bool = False,
     timeout_seconds: float | None = _DEFAULT_TIMEOUT,
     tool_calling: bool = False,
+    temperature: float | None = None,
 ) -> CallRecipe:
     return CallRecipe(
         id=recipe_id,
@@ -43,6 +46,7 @@ def _recipe(
         max_tokens=max_tokens,
         timeout_seconds=timeout_seconds,
         tool_calling=tool_calling,
+        temperature=temperature,
     )
 
 
@@ -249,6 +253,35 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         thinking=ThinkingLevel.LOW,
         max_tokens=16384,
         timeout_seconds=240.0,
+    ),
+    # 调用路径第二遍：把导览整理成结构化图。确定性优先（温度 0、不思考、JSON），同一组来源多次生成结果一致。
+    _recipe(
+        "notebook.callgraph",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=16384,
+        timeout_seconds=240.0,
+        temperature=0.0,
+    ),
+    # Studio 引用核对：没有引用标签的段落逐段判断来源是否支持（与 Studio 请求共用 system+来源前缀）。
+    _recipe(
+        "notebook.citecheck",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+        timeout_seconds=90.0,
+        temperature=0.0,
+    ),
+    _recipe(
+        "notebook.callgraph_names",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+        timeout_seconds=60.0,
+        temperature=0.0,
     ),
     # Guided learning: route planning thinks a little; lessons, checks, hints and grading are fast JSON.
     _recipe(
