@@ -151,7 +151,7 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
       className="mo-approval-card min-w-0 transition-colors motion-reduce:transition-none"
     >
       <header className="flex min-w-0 items-center gap-2">
-        <ShieldAlert aria-hidden="true" className="size-4 shrink-0 text-[var(--mo-cobalt)]" />
+        <ShieldAlert aria-hidden="true" className="size-4 shrink-0 text-[var(--ui-warning)]" />
         <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--mo-ink)]">{actionTitle}</h3>
         <span className="mo-approval-risk">
           {approval.risk ? RISK_LABEL[approval.risk] : '需审批'}

@@ -1,13 +1,17 @@
-import { Download, ExternalLink } from 'lucide-react'
+import { Check, Download, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 
 import { downloadFile, exportNotesPath, exportReportPath, notebookErrorText } from '@/api/notebooks'
 import { routePaths } from '@/app/routePaths'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Segmented } from '@/components/ui/segmented'
 import { Textarea } from '@/components/ui/textarea'
 import type { NotebookSource } from '@/types/notebook'
 
+type ExportFormat = 'md' | 'docx'
+
+/** AUDIT F2: pick one target (radio rows), pick a format per row (MD | DOCX), one primary 导出. */
 export function ExportDialog({
   notebookId,
   open,
@@ -22,13 +26,36 @@ export function ExportDialog({
   titleById: Record<string, string>
 }) {
   const [error, setError] = useState<string | null>(null)
+  const [target, setTarget] = useState('notes')
+  const [formats, setFormats] = useState<Record<string, ExportFormat>>({})
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
   const tasks = [...new Map(sources.filter((s) => s.task_id).map((s) => [s.task_id!, s])).values()]
-  const run = async (path: string, name: string) => {
+  const rows = [
+    { key: 'notes', title: '全部笔记与产出', sub: '按时间顺序合并', path: (fmt: ExportFormat) => exportNotesPath(notebookId, fmt), file: 'mo-notebook', taskId: null as string | null },
+    ...tasks.map((source) => ({
+      key: source.task_id!,
+      title: titleById[source.task_id!] ?? source.title,
+      sub: '研究报告',
+      path: (fmt: ExportFormat) => exportReportPath(source.task_id!, fmt),
+      file: 'mo-report',
+      taskId: source.task_id!,
+    })),
+  ]
+  const selected = rows.find((row) => row.key === target) ?? rows[0]
+  const formatOf = (key: string): ExportFormat => formats[key] ?? 'md'
+  const run = async () => {
     setError(null)
+    setBusy(true)
     try {
-      await downloadFile(path, name)
+      const fmt = formatOf(selected.key)
+      await downloadFile(selected.path(fmt), `${selected.file}.${fmt}`)
+      setDone(true)
+      globalThis.setTimeout(() => setDone(false), 1200)
     } catch (err) {
       setError(notebookErrorText(err, '导出失败。'))
+    } finally {
+      setBusy(false)
     }
   }
   return (
@@ -36,36 +63,43 @@ export function ExportDialog({
       <DialogContent className="mo-nb-dialog max-w-lg">
         <DialogHeader>
           <DialogTitle>导出</DialogTitle>
-          <DialogDescription>导出笔记本里的笔记与 Studio 产出，或关联研究任务的报告。PDF 请用浏览器打印另存。</DialogDescription>
+          <DialogDescription>选择内容和格式；PDF 用报告页的浏览器打印。</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4 text-sm">
-          <div className="mo-export-row">
-            <span><b>全部笔记与产出</b><small>按时间顺序合并</small></span>
-            <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => void run(exportNotesPath(notebookId, 'md'), 'mo-notebook.md')}><Download aria-hidden="true" />MD</Button>
-              <Button size="sm" variant="outline" onClick={() => void run(exportNotesPath(notebookId, 'docx'), 'mo-notebook.docx')}><Download aria-hidden="true" />DOCX</Button>
+        <div className="mo-export-list" role="radiogroup" aria-label="导出内容">
+          {rows.map((row) => (
+            <div key={row.key} className={`mo-export-row ${row.key === selected.key ? 'is-selected' : ''}`} onClick={() => setTarget(row.key)}>
+              <label className="mo-export-pick">
+                <input type="radio" name="mo-export-target" checked={row.key === selected.key} onChange={() => setTarget(row.key)} />
+                <span className="mo-export-radio" aria-hidden="true" />
+                <span className="min-w-0"><b className="line-clamp-2">{row.title}</b><small>{row.sub}</small></span>
+              </label>
+              <Segmented
+                ariaLabel={`${row.title} 格式`}
+                size="sm"
+                value={formatOf(row.key)}
+                onChange={(fmt) => {
+                  setTarget(row.key)
+                  setFormats((current) => ({ ...current, [row.key]: fmt }))
+                }}
+                options={[{ value: 'md', label: 'MD' }, { value: 'docx', label: 'DOCX' }]}
+              />
             </div>
-          </div>
-          {tasks.map((source) => {
-            const name = titleById[source.task_id!] ?? source.title
-            return (
-              <div key={source.task_id} className="mo-export-row">
-                <span><b className="line-clamp-2">{name}</b><small>研究报告</small></span>
-                <div className="flex gap-2">
-                  <Button size="sm" variant="outline" onClick={() => void run(exportReportPath(source.task_id!, 'md'), 'mo-report.md')}><Download aria-hidden="true" />MD</Button>
-                  <Button size="sm" variant="outline" onClick={() => void run(exportReportPath(source.task_id!, 'docx'), 'mo-report.docx')}><Download aria-hidden="true" />DOCX</Button>
-                  <Button size="sm" variant="ghost" asChild>
-                    <a href={routePaths.tasks.section(source.task_id!, 'report')} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink aria-hidden="true" />打印/PDF
-                    </a>
-                  </Button>
-                </div>
-              </div>
-            )
-          })}
-          {tasks.length === 0 ? <p className="mo-nb-muted text-xs">勾选一个研究任务或来自任务的仓库来源后，可以在这里导出它的报告。</p> : null}
-          {error ? <p role="alert" className="text-[var(--mo-danger)]">{error}</p> : null}
+          ))}
+          {tasks.length === 0 ? <p className="mo-export-empty">勾选研究任务或来自任务的仓库来源后，这里会出现它的报告。</p> : null}
         </div>
+        {error ? <p role="alert" className="ui-callout ui-callout--danger m-0 text-sm">{error}</p> : null}
+        <DialogFooter className="mo-export-foot">
+          {selected.taskId ? (
+            <a className="ui-btn ui-btn--ghost mr-auto" href={routePaths.tasks.section(selected.taskId, 'report')} target="_blank" rel="noopener noreferrer">
+              <ExternalLink aria-hidden="true" />打印 / PDF
+            </a>
+          ) : null}
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>取消</Button>
+          <Button onClick={() => void run()} disabled={busy}>
+            {busy ? <span className="mo-ring" aria-hidden="true" /> : done ? <Check aria-hidden="true" /> : <Download aria-hidden="true" />}
+            {done ? '已导出' : '导出'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

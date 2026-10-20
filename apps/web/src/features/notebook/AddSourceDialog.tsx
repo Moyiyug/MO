@@ -16,12 +16,12 @@ export interface AddSourceDialogProps {
   onAdded?: (source: NotebookSource, intent: 'review' | 'scout' | null) => void
 }
 
-const MODES: { mode: AddSourceMode; label: string; hint: string; icon: ReactNode }[] = [
-  { mode: 'repo', label: '代码仓库', hint: 'GitHub 地址，或 MO 已分析过的仓库', icon: <FolderGit2 className="size-5" aria-hidden="true" /> },
-  { mode: 'task', label: '研究任务 / 报告', hint: '按名称选择已有任务', icon: <ScrollText className="size-5" aria-hidden="true" /> },
-  { mode: 'url', label: '网页', hint: '抓取正文，自动清洗', icon: <Globe className="size-5" aria-hidden="true" /> },
-  { mode: 'text', label: '粘贴文本', hint: '笔记、摘录、README', icon: <Type className="size-5" aria-hidden="true" /> },
-  { mode: 'file', label: '上传文件', hint: 'PDF / DOCX / MD / TXT', icon: <FileUp className="size-5" aria-hidden="true" /> },
+const MODES: { mode: AddSourceMode; label: string; hint: string; icon: ReactNode; tone: string; recommended?: boolean }[] = [
+  { mode: 'repo', label: '代码仓库', hint: 'GitHub 地址，或 MO 已分析过的仓库', icon: <FolderGit2 aria-hidden="true" />, tone: 'tone-blue', recommended: true },
+  { mode: 'task', label: '研究任务', hint: '按名称选择已有任务或报告', icon: <ScrollText aria-hidden="true" />, tone: 'tone-violet' },
+  { mode: 'url', label: '网页', hint: '抓取正文，自动清洗', icon: <Globe aria-hidden="true" />, tone: 'tone-teal' },
+  { mode: 'text', label: '粘贴文本', hint: '笔记、摘录、README', icon: <Type aria-hidden="true" />, tone: 'tone-amber' },
+  { mode: 'file', label: '上传文件', hint: 'PDF / DOCX / MD / TXT', icon: <FileUp aria-hidden="true" />, tone: 'tone-green' },
 ]
 
 export function AddSourceDialog({ notebookId, onAdded }: AddSourceDialogProps) {
@@ -43,8 +43,8 @@ export function AddSourceDialog({ notebookId, onAdded }: AddSourceDialogProps) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {mode !== 'menu' ? (
-              <button type="button" className="mo-icon-btn" aria-label="返回来源类型" onClick={() => setMode('menu')}>
-                <ArrowLeft className="size-4" aria-hidden="true" />
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon -ml-2" aria-label="返回来源类型" onClick={() => setMode('menu')}>
+                <ArrowLeft aria-hidden="true" />
               </button>
             ) : null}
             {title}
@@ -58,21 +58,21 @@ export function AddSourceDialog({ notebookId, onAdded }: AddSourceDialogProps) {
         {mode === 'menu' ? (
           <div className="mo-nb-source-types">
             {MODES.map((item) => (
-              <button key={item.mode} type="button" onClick={() => setMode(item.mode)}>
-                {item.icon}
-                <span>
-                  <b>{item.label}</b>
-                  <small>{item.hint}</small>
-                </span>
+              <button key={item.mode} type="button" className={item.tone} onClick={() => setMode(item.mode)}>
+                <span className="mo-nb-source-type-icon">{item.icon}</span>
+                <b>{item.label}{item.recommended ? <span className="ui-tag mo-nb-source-type-rec">推荐</span> : null}</b>
+                <small>{item.hint}</small>
               </button>
             ))}
           </div>
         ) : null}
+        <div key={mode} className="mo-nb-dialog-pane">
         {mode === 'repo' ? <RepoForm notebookId={notebookId} onDone={done} /> : null}
         {mode === 'task' ? <TaskPicker notebookId={notebookId} onDone={done} /> : null}
         {mode === 'url' ? <UrlForm notebookId={notebookId} onDone={done} /> : null}
         {mode === 'text' ? <TextForm notebookId={notebookId} onDone={done} /> : null}
         {mode === 'file' ? <FileForm notebookId={notebookId} onDone={done} /> : null}
+        </div>
       </DialogContent>
     </Dialog>
   )

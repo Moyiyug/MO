@@ -758,3 +758,62 @@
   .mo-flash { transition: none; }
   .mo-flash-stage.from-next, .mo-flash-stage.from-prev, .mo-quiz-options button.is-picked { animation: none; }
 }
+
+/* ── F1 add-source, F2 export, F3 approval card ── */
+@layer components {
+  .mo-nb-dialog { border-radius: var(--ui-r-xl); }
+  .mo-nb-dialog-pane { animation: ui-slide-left-in 240ms var(--ui-ease-spring) backwards; }
+  .mo-nb-source-types { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .mo-nb-source-types button {
+    grid-column: span 2; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; border: 1px solid var(--ui-line); border-radius: 14px; background: #fff; text-align: left;
+    box-shadow: var(--ui-hl), var(--ui-sh-1); transition: transform 180ms var(--ui-ease-spring), box-shadow 180ms var(--ui-ease-spring), border-color var(--ui-t-fast);
+  }
+  .mo-nb-source-types button:nth-child(n+4) { grid-column: span 3; }
+  .mo-nb-source-types button:first-child { grid-column: span 2; border-color: var(--ui-line); background: #fff; }
+  .mo-nb-source-types button:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--tile-ink) 30%, transparent); box-shadow: var(--ui-hl), 0 10px 22px -12px color-mix(in srgb, var(--tile-ink) 50%, transparent); }
+  .mo-nb-source-types button:active { transform: scale(.98); }
+  .mo-nb-source-types button:focus-visible { outline: 2px solid var(--tile-ink); outline-offset: 2px; }
+  .mo-nb-source-type-icon { display: inline-grid; place-items: center; width: 36px; height: 36px; margin-bottom: 6px; border-radius: 10px; background: var(--tile-bg); color: var(--tile-ink); }
+  .mo-nb-source-type-icon svg { width: 18px; height: 18px; }
+  .mo-nb-source-types b { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-ink); font-size: var(--ui-fs-ui); font-weight: 600; }
+  .mo-nb-source-types small { color: var(--ui-ink-3); font-size: var(--ui-fs-meta); line-height: 1.5; }
+  .mo-nb-source-type-rec { height: 18px; padding: 0 6px; background: var(--ui-brand-50); color: var(--ui-brand); font-size: 0.75rem; }
+  @media (max-width: 560px) { .mo-nb-source-types button, .mo-nb-source-types button:nth-child(n+4), .mo-nb-source-types button:first-child { grid-column: span 3; } }
+  .mo-nb-search { gap: 8px; height: 36px; padding: 0 14px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-pill); color: var(--ui-ink-3); }
+  .mo-nb-search:focus-within { border-color: var(--ui-brand); box-shadow: 0 0 0 3px rgba(47,79,208,.12); }
+  .mo-nb-search input { font-size: var(--ui-fs-ui); }
+  .mo-nb-pick-list { gap: 4px; }
+  .mo-nb-pick-list button { gap: 10px; padding: 10px 12px; border: 1px solid var(--ui-line); border-radius: 12px; font-size: var(--ui-fs-ui); transition: border-color var(--ui-t-fast), background-color var(--ui-t-fast); }
+  .mo-nb-pick-list button:hover:not(:disabled) { border-color: var(--ui-line-2); background: var(--ui-surface-2); }
+  .mo-nb-pick-list small { color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
+  .mo-nb-drop { gap: 6px; padding: 28px; border: 1.5px dashed var(--ui-line-2); border-radius: 16px; color: var(--ui-ink-3); font-size: var(--ui-fs-ui); transition: border-color var(--ui-t-fast), background-color var(--ui-t-fast); }
+  .mo-nb-drop:hover, .mo-nb-drop.is-over { border-color: var(--ui-brand); background: var(--ui-brand-50); color: var(--ui-brand); }
+
+  .mo-export-list { display: grid; gap: 6px; }
+  .mo-export-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--ui-line); border-radius: 12px; background: #fff; cursor: pointer; transition: border-color var(--ui-t-fast), background-color var(--ui-t-fast); }
+  .mo-export-row:hover { background: var(--ui-surface-2); }
+  .mo-export-row.is-selected { border-color: var(--ui-brand); background: var(--ui-brand-50); }
+  .mo-export-pick { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+  .mo-export-pick input { position: absolute; opacity: 0; pointer-events: none; }
+  .mo-export-radio { width: 18px; height: 18px; flex-shrink: 0; border: 1.5px solid var(--ui-line-2); border-radius: 50%; background: #fff; transition: border-color 160ms, background 160ms; }
+  .mo-export-pick input:checked + .mo-export-radio { border-color: var(--ui-brand); background: radial-gradient(circle, var(--ui-brand) 0 4px, #fff 4.5px); }
+  .mo-export-pick input:focus-visible + .mo-export-radio { outline: 2px solid var(--ui-brand-ring); outline-offset: 2px; }
+  .mo-export-pick b { display: block; color: var(--ui-ink); font-size: var(--ui-fs-ui); font-weight: 600; }
+  .mo-export-pick small { display: block; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
+  .mo-export-empty { margin: 4px 2px 0; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
+  .mo-export-foot { align-items: center; }
+
+  .mo-approval-card { position: relative; padding: 14px 16px 12px 18px; border: 1px solid var(--ui-line); border-radius: 4px 16px 16px 4px; background: #fff; box-shadow: var(--ui-hl), var(--ui-sh-2); animation: ui-rise-in 240ms var(--ui-ease-out) backwards; }
+  .mo-approval-card::before { inset: -1px auto -1px -1px; width: 3px; height: auto; border-radius: 4px 0 0 4px; background: var(--ui-warning); }
+  .mo-approval-card header h3 { font-size: var(--ui-fs-ui) !important; }
+  .mo-approval-risk { height: 22px; padding: 0 8px; border-radius: var(--ui-r-pill); background: var(--ui-warning-bg); color: var(--ui-warning); font-size: var(--ui-fs-meta); font-weight: 500; }
+  .mo-approval-details { margin: 10px 0 6px; padding: 10px 12px; border-radius: 10px; background: var(--ui-surface-2); font-size: 0.8125rem; }
+  .mo-approval-why { margin: 6px 0 8px; color: var(--ui-ink-2); font-size: 0.8125rem; }
+  .mo-approval-why summary { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; margin-left: -8px; border-radius: var(--ui-r-pill); color: var(--ui-ink-2); font-weight: 500; list-style: none; transition: background-color var(--ui-t-fast); }
+  .mo-approval-why summary::-webkit-details-marker { display: none; }
+  .mo-approval-why summary::after { content: "⌄"; margin-left: 4px; color: var(--ui-ink-3); }
+  .mo-approval-why summary:hover { background: var(--ui-hover); }
+  .mo-approval-card .flex.justify-end button { min-width: 0; }
+  .mo-approval-result { height: 32px; padding: 0 12px; border-radius: var(--ui-r-pill); background: var(--ui-surface-2); border-color: transparent; font-size: 0.8125rem; animation: ui-pop-in 200ms var(--ui-ease-spring) backwards; }
+  .mo-approval-result.is-approved { background: var(--ui-success-bg); color: var(--ui-success); }
+}
