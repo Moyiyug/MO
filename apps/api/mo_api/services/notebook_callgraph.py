@@ -51,6 +51,80 @@ class ChunkInfo:
     def span(self) -> tuple[int, int] | None:
         return (self.lines[0][0], self.lines[-1][0]) if self.lines else None
 
+    @property
+    def code(self) -> dict[int, str]:
+        """Line number -> code with comments and docstrings blanked (cached)."""
+        cached = self.__dict__.get("_code")
+        if cached is None:
+            cached = _code_view(self.lines, self.path)
+            self.__dict__["_code"] = cached
+        return cached
+
+
+def _strip_comment(line: str, marker: str) -> str:
+    """Cut a trailing comment that is not inside a string literal."""
+    quote: str | None = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif line.startswith(marker, i):
+            return line[:i].rstrip()
+        i += 1
+    return line
+
+
+_PY_DOC = re.compile(r"""^[rRbBuUfF]{0,2}(\"\"\"|''')""")
+
+
+def _code_view(lines: list[tuple[int, str]], path: str | None) -> dict[int, str]:
+    """Blank docstrings and comments so a symbol named only in prose is not an anchor."""
+    python = (path or "").endswith((".py", ".pyi", ".pyx"))
+    out: dict[int, str] = {}
+    open_doc: str | None = None
+    in_block = False
+    for number, line in lines:
+        stripped = line.strip()
+        if python:
+            if open_doc:
+                if open_doc in stripped:
+                    open_doc = None
+                out[number] = ""
+                continue
+            doc = _PY_DOC.match(stripped)
+            if doc:
+                quote = doc.group(1)
+                rest = stripped[doc.end() :]
+                if quote not in rest:
+                    open_doc = quote
+                out[number] = ""
+                continue
+            out[number] = _strip_comment(line, "#")
+            continue
+        text = line
+        if in_block:
+            if "*/" not in text:
+                out[number] = ""
+                continue
+            text = text.split("*/", 1)[1]
+            in_block = False
+        while "/*" in text:
+            before, after = text.split("/*", 1)
+            if "*/" in after:
+                text = before + after.split("*/", 1)[1]
+            else:
+                text, in_block = before, True
+                break
+        out[number] = _strip_comment(text, "//")
+    return out
+
 
 def source_lines(text: str, meta: dict[str, Any] | None) -> list[tuple[int, str]]:
     """Real numbered source lines inside the first code fence of a chunk, or [] when unknown."""
@@ -150,39 +224,60 @@ _DEF_HINT = re.compile(r"^\s*(def |async def |class |struct |template|virtual |s
 
 
 _LOOP_LINE = re.compile(r"^\s*(while|for|do)\b|\bwhile\s*\(")
+_RETURN_LINE = re.compile(r"^\s*(return|yield|co_return)\b")
+_ASSIGN_LINE = re.compile(r"^\s*[\w.\[\]\s,*()]+?\s*(?:[-+*/|&%]|//|<<|>>)?=(?!=)")
+_OUTPUT = "output"
 _BRANCH_LINE = re.compile(r"^\s*(if|elif|else if|switch|case)\b|\?\s*[^:]+:|\bif\s*\(")
 
 
-def _find_line(info: ChunkInfo, names: list[str], near: int | None, prefer: re.Pattern[str] | None = None) -> int | None:
-    """Best real line in the chunk where one of ``names`` occurs.
+def _find_line(
+    info: ChunkInfo,
+    names: list[str],
+    near: int | None,
+    prefer: re.Pattern[str] | str | None = None,
+    avoid: set[int] | None = None,
+) -> int | None:
+    """Best real *code* line in the chunk where one of ``names`` occurs (comments/docstrings never count).
 
-    Loop/branch nodes prefer the ``while``/``if`` line that mentions the symbol; otherwise the
-    line nearest to the model's line, then a definition, then the first occurrence.
+    Loop/branch nodes prefer the ``while``/``if`` line that mentions the symbol; output nodes the
+    ``return`` line, then an assignment; otherwise the line nearest to the model's line, then a
+    definition, then the first occurrence. Lines already used by another step are avoided.
     """
     if not info.lines:
         return None
-    text_of = dict(info.lines)
+    code = info.code
     for name in names:
-        hits = [n for n, line in info.lines if _contains(line, name)]
+        hits = [n for n, _line in info.lines if _contains(code.get(n, ""), name)]
+        if avoid:
+            hits = [n for n in hits if n not in avoid] or hits
         if not hits:
             continue
-        if prefer is not None:
-            shaped = [n for n in hits if prefer.search(text_of[n]) and (near is None or abs(n - near) <= 20)]
+        if prefer == _OUTPUT:
+            for shape in (_RETURN_LINE, _ASSIGN_LINE):
+                shaped = [n for n in hits if shape.search(code[n])]
+                if shaped:
+                    return shaped[-1] if near is None else min(shaped, key=lambda n: (abs(n - near), -n))
+        elif prefer is not None:
+            shaped = [n for n in hits if prefer.search(code[n]) and (near is None or abs(n - near) <= 20)]  # type: ignore[union-attr]
             if shaped:
                 return shaped[0] if near is None else min(shaped, key=lambda n: abs(n - near))
         if near is not None:
             close = [n for n in hits if abs(n - near) <= 3]
             if close:
                 return min(close, key=lambda n: abs(n - near))
-        defs = [
-            n
-            for n, line in info.lines
-            if n in hits and (_DEF_HINT.match(line) or re.search(rf"{re.escape(name)}\s*\(", line) and line.rstrip().endswith(("{", ":", "(", ",")))
-        ]
+        defs = [n for n in hits if _is_def(code[n], name)]
         if defs:
             return defs[0] if near is None else min(defs, key=lambda n: abs(n - near))
         return hits[0] if near is None else min(hits, key=lambda n: abs(n - near))
     return None
+
+
+def _is_def(line: str, name: str | None = None) -> bool:
+    if _DEF_HINT.match(line):
+        return True
+    if name and re.search(rf"{re.escape(name)}\s*\(", line) and line.rstrip().endswith(("{", ":", "(", ",")):
+        return not re.match(r"^\s*(if|for|while|return|elif|switch)\b", line)
+    return False
 
 
 def _qualifier(symbol: str) -> str | None:
@@ -233,7 +328,13 @@ def _snippet(info: ChunkInfo, start: int, end: int | None, focus: int) -> dict[s
 # ----------------------------------------------------------------------------- validation
 
 
-def _validate_node(raw: dict[str, Any], index: int, chunks: dict[str, ChunkInfo], issues: list[str]) -> dict[str, Any] | None:
+def _validate_node(
+    raw: dict[str, Any],
+    index: int,
+    chunks: dict[str, ChunkInfo],
+    issues: list[str],
+    taken: dict[tuple[str | None, int], str] | None = None,
+) -> dict[str, Any] | None:
     title = _clean(raw.get("title") or raw.get("label"), 40)
     symbol = _clean(raw.get("symbol"), 80).strip("`")
     if not title and not symbol:
@@ -262,32 +363,58 @@ def _validate_node(raw: dict[str, Any], index: int, chunks: dict[str, ChunkInfo]
     same_file = [c for c in chunks.values() if c.lines and c.ref not in cited and _path_matches(c.path, file)]
     others = [c for c in chunks.values() if c.lines and c.ref not in cited and c not in same_file]
     qualifier = _qualifier(symbol)
-    prefer = _LOOP_LINE if kind == "loop" else _BRANCH_LINE if kind == "branch" else None
+    prefer: re.Pattern[str] | str | None = _LOOP_LINE if kind == "loop" else _BRANCH_LINE if kind == "branch" else _OUTPUT if kind == "output" else None
+    taken = taken or {}
 
-    def rank(c: ChunkInfo) -> tuple[int, int, int]:
+    def rank(c: ChunkInfo) -> tuple[int, int, int, int]:
         exact = 0 if (c.symbol and symbol and (_same_symbol(c.symbol, symbol))) else 1
         owner = 0 if (qualifier and _contains(c.text, qualifier)) else 1
+        here = 0 if (file is None or _path_matches(c.path, file)) else 1
         inside = 0 if (l0 and c.span and c.span[0] <= l0 <= c.span[1]) else 1
-        return (exact, owner, inside)
+        return (exact, owner, here, inside)
+
+    tiny = bool(re.fullmatch(r"[A-Za-z_]", symbol or ""))
 
     # a step the model itself marks as inferred is not visible in the fragments: never pin it to code
     if names and not inferred:
         for group in (code_chunks, same_file, others):
             ranked = sorted(group, key=rank)
             for info in ranked:
-                found = _find_line(info, names, l0, prefer)
+                avoid = {line for (path, line) in taken if path == info.path}
+                usable = names
+                bare = re.split(r"::|\.|->|#", re.sub(r"<[^<>]*>|\(.*$", "", symbol))[-1]
+                if qualifier and bare in _GENERIC_CALLEES and not (_contains(info.text, qualifier) or (info.symbol and qualifier in info.symbol)):
+                    # `BaseModel.forward` must not land on some other class's `forward`
+                    usable = [n for n in names if qualifier in n]
+                found = _find_line(info, usable, l0, prefer, avoid) if usable else None
                 if found is not None:
                     anchor, line = info, found
                     break
             if anchor:
                 break
-    elif not inferred and l0 is not None and (l1 is None or l1 - l0 <= 40):
-        # no symbol (a block such as "邻接表遍历"): the cited line range itself must exist;
-        # a whole-chunk range ("第 241-320 行区间") pins nothing, so it gets no snippet.
+    if anchor is None and not names and not inferred and l0 is not None and (l1 is None or l1 - l0 <= 40):
+        # no usable symbol (a block such as "邻接表遍历", or a one-letter name like `x`): the cited
+        # lines must exist and hold code; a whole-chunk range pins nothing, so it gets no snippet.
         for info in code_chunks + same_file:
-            if info.span and info.span[0] <= l0 <= info.span[1] and (file is None or _path_matches(info.path, file)):
-                anchor, line = info, l0
-                break
+            if not (info.span and info.span[0] <= l0 <= info.span[1] and (file is None or _path_matches(info.path, file))):
+                continue
+            code = info.code
+            window = [n for n, _t in info.lines if abs(n - l0) <= 8 and code.get(n, "").strip()]
+            if tiny:  # `x`, `y`, `p`: only where that name really occurs, close to the given line
+                window = [n for n in window if _contains(code[n], symbol)]
+            if isinstance(prefer, re.Pattern):  # a loop/branch given only by lines: snap to its while/if line
+                window = [n for n in window if prefer.search(code[n])] or ([] if tiny else window)
+            elif prefer == _OUTPUT:
+                window = (
+                    [n for n in window if _RETURN_LINE.search(code[n])]
+                    or [n for n in window if _ASSIGN_LINE.search(code[n])]
+                    or window
+                )
+            window = [n for n in window if (info.path, n) not in taken] or window
+            if not window:
+                continue
+            anchor, line = info, min(window, key=lambda n: (abs(n - l0), n))
+            break
 
     node: dict[str, Any] = {
         "id": node_id,
@@ -362,27 +489,340 @@ def _validate_node(raw: dict[str, Any], index: int, chunks: dict[str, ChunkInfo]
     return node
 
 
+def _loop_blocks(info: ChunkInfo) -> list[tuple[int, int, str]]:
+    """(head line, last body line, head code) for every ``for``/``while`` loop visible in the chunk."""
+    code = info.code
+    numbers = [n for n, _ in info.lines]
+    python = (info.path or "").endswith((".py", ".pyi", ".pyx"))
+    out: list[tuple[int, int, str]] = []
+    for pos, n in enumerate(numbers):
+        line = code.get(n, "")
+        if python:
+            head = re.match(r"^(\s*)(?:async\s+)?(for|while)\b.*:\s*$", line)
+            if not head:
+                continue
+            indent = len(head.group(1).expandtabs())
+            last = None
+            for m in numbers[pos + 1 :]:
+                body = code.get(m, "")
+                if not body.strip():
+                    continue
+                if len(body) - len(body.lstrip()) <= indent:
+                    break
+                last = m
+            if last is not None:
+                out.append((n, last, line.strip()))
+            continue
+        if not re.match(r"^\s*(for|while)\s*\(", line) or line.rstrip().endswith(";"):
+            continue
+        depth, opened, last = 0, False, None
+        for m in numbers[pos:]:
+            body = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', "", code.get(m, ""))
+            if not opened and m != n and ";" in body and "{" not in body:
+                last = m  # single-statement body
+                break
+            for ch in body:
+                if ch == "{":
+                    depth += 1
+                    opened = True
+                elif ch == "}":
+                    depth -= 1
+            if opened and depth <= 0:
+                last = m
+                break
+        else:
+            last = numbers[-1] if opened else None  # loop runs past the chunk end
+        if last is not None and last > n:
+            out.append((n, last, line.strip()))
+    return out
+
+
+def _ancestors(node_id: str, parent_of: dict[str, str | None]) -> list[str]:
+    out: list[str] = []
+    cur = parent_of.get(node_id)
+    while cur is not None and cur not in out:
+        out.append(cur)
+        cur = parent_of.get(cur)
+    return out
+
+
+def _is_function_node(node: dict[str, Any], chunks: dict[str, ChunkInfo]) -> bool:
+    snip = node.get("snippet")
+    if not snip or node.get("line_start") is None or snip.get("ref") not in chunks:
+        return False
+    info = chunks[snip["ref"]]
+    line = info.code.get(node["line_start"], "")
+    return _is_def(line, (symbol_variants(node.get("symbol") or "") or [None])[-1]) or bool(
+        re.match(r"^\s*(class|struct)\b", line)
+    )
+
+
+def _apply_source_loops(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]], chunks: dict[str, ChunkInfo], issues: list[str]
+) -> None:
+    """Make loops visible in the real source explicit: loop head node, body parents, loop-back and exit edges."""
+    blocks: dict[tuple[str, int], tuple[int, str, str]] = {}
+    for node in nodes:
+        snip = node.get("snippet")
+        if not snip or snip.get("ref") not in chunks:
+            continue
+        info = chunks[snip["ref"]]
+        for head, last, text in _loop_blocks(info):
+            blocks.setdefault((info.path or "", head), (last, text, info.ref))
+    for (path, head), (last, text, ref) in sorted(blocks.items(), key=lambda kv: kv[0][1] - kv[1][0]):
+        loop = next((n for n in nodes if (n["file"] or "") == path and n["line_start"] == head), None)
+        body = [
+            n
+            for n in nodes
+            if n is not loop and (n["file"] or "") == path and n["line_start"] is not None and head < n["line_start"] <= last
+        ]
+        if loop is None and len(body) < 2:
+            continue
+        order = {n["id"]: pos for pos, n in enumerate(nodes)}
+        if loop is not None and body and order[loop["id"]] > order[body[0]["id"]]:
+            continue
+        body_ids = {n["id"] for n in body}
+        if loop is None:
+            first = body[0]
+            info = chunks[ref]
+            loop_id = f"loop{head}"
+            while loop_id in order:
+                loop_id += "_"
+            parent = first["parent"] if first["parent"] not in body_ids else None
+            loop = {
+                "id": loop_id,
+                "kind": "loop",
+                "title": _clean("循环：" + text.rstrip(":{ "), 40),
+                "symbol": None,
+                "file": info.path,
+                "line_start": head,
+                "line_end": last,
+                "layer": info.path,
+                "parent": parent,
+                "refs": [ref],
+                "desc": f"源码第 {head}-{last} 行是一个循环，下面几步在每一轮里执行。",
+                "debug_tip": None,
+                "inferred": False,
+                "snippet": _snippet(info, head, None, head),
+                "source_loop": True,
+            }
+            nodes.insert(order[first["id"]], loop)
+            for edge in edges:
+                if edge["to"] == first["id"] and edge["from"] not in body_ids:
+                    edge["to"] = loop_id
+            edges.append({"from": loop_id, "to": first["id"], "kind": "call", "label": None, "auto": True})
+            issues.append(f"{first['id']}: 源码第 {head} 行的循环未标出，已补循环节点 {loop_id}")
+        elif loop["kind"] in ("step", "inferred", "entry"):
+            if loop["kind"] != "entry":
+                loop["kind"] = "loop"
+        for node in body:
+            if node["parent"] not in body_ids:
+                node["parent"] = loop["id"]
+        parent_of = {n["id"]: n["parent"] for n in nodes}
+        inside = {n["id"] for n in nodes if loop["id"] in _ancestors(n["id"], parent_of)}
+        if not inside:
+            continue
+        order = {n["id"]: pos for pos, n in enumerate(nodes)}
+        if not any(e["kind"] == "loop_back" and e["to"] == loop["id"] for e in edges):
+            tail = max((n for n in body if n["id"] in inside), key=lambda n: order[n["id"]], default=None)
+            if tail is not None:
+                edges.append({"from": tail["id"], "to": loop["id"], "kind": "loop_back", "label": "下一轮", "auto": True})
+        after = [n for n in nodes[order[loop["id"]] + 1 :] if n["id"] not in inside]
+        exits = [e for e in edges if e["from"] in inside and e["to"] not in inside and e["to"] != loop["id"] and e["kind"] == "call"]
+        for edge in exits:
+            edge["from"] = loop["id"]
+            edge["label"] = edge["label"] or "循环结束"
+        if not exits and after and not any(e["from"] == loop["id"] and e["to"] not in inside for e in edges):
+            edges.append({"from": loop["id"], "to": after[0]["id"], "kind": "call", "label": "循环结束", "auto": True})
+
+
+def _check_returns(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], chunks: dict[str, ChunkInfo], issues: list[str]) -> list[dict[str, Any]]:
+    """A return edge must go back to the caller of the function it leaves."""
+    by_id = {n["id"]: n for n in nodes}
+    parent_of = {n["id"]: n["parent"] for n in nodes}
+    order = {n["id"]: pos for pos, n in enumerate(nodes)}
+    out: list[dict[str, Any]] = []
+    for edge in edges:
+        if edge["kind"] != "return":
+            out.append(edge)
+            continue
+        src, dst = edge["from"], edge["to"]
+        if by_id[src]["kind"] in ("branch", "loop"):
+            issues.append(f"边 {src}->{dst}: 判断/循环节点不会 return，已移除")
+            continue
+        chain = [src, *_ancestors(src, parent_of)]
+        function = next((nid for nid in chain if _is_function_node(by_id[nid], chunks)), None)
+        if function is None:  # unanchored: trust the nearest structure the model gave
+            function = src
+        callers = _ancestors(function, parent_of)
+        caller = next((c for c in callers if by_id[c]["kind"] not in ("branch",)), None)
+        if caller is None:
+            if order[dst] > order[src]:
+                edge = {**edge, "kind": "call"}
+                issues.append(f"边 {src}->{dst}: 没有调用方可返回，改为顺序边")
+                out.append(edge)
+            else:
+                issues.append(f"边 {src}->{dst}: 没有调用方可返回，已移除")
+            continue
+        if dst != caller:
+            issues.append(f"边 {src}->{dst}: 返回边应回到调用方 {caller}，已改")
+            edge = {**edge, "to": caller}
+        if by_id[caller]["kind"] == "loop":
+            edge = {**edge, "kind": "loop_back"}
+        if edge["from"] != edge["to"]:
+            out.append(edge)
+    keys: set[tuple[str, str, str]] = set()
+    unique = []
+    for edge in out:
+        key = (edge["from"], edge["to"], edge["kind"])
+        if key not in keys:
+            keys.add(key)
+            unique.append(edge)
+    return unique
+
+
+_GENERIC_CALLEES = {"forward", "__call__", "__init__", "run", "call", "main", "apply", "process"}
+
+
+def _callee_names(node: dict[str, Any]) -> list[str]:
+    symbol = node.get("symbol") or ""
+    names = []
+    qualifier = _qualifier(symbol)
+    if qualifier:
+        names.append(qualifier)
+    parts = [p for p in re.split(r"::|\.|->|#", re.sub(r"<[^<>]*>|\(.*$", "", symbol)) if p]
+    if parts and parts[-1] not in _GENERIC_CALLEES:
+        names.append(parts[-1])
+    return names
+
+
+def _code_text(info: ChunkInfo | None) -> str:
+    if info is None:
+        return ""
+    return "\n".join(info.code.values()) if info.lines else ""
+
+
+def _inside_function(stmt: dict[str, Any], func: dict[str, Any], chunks: dict[str, ChunkInfo]) -> bool:
+    """Is a statement node really in the body of ``func`` (same file, after its def, no other def in between)?"""
+    if not _path_matches(stmt["file"], func["file"]) or stmt["line_start"] <= func["line_start"]:
+        return False
+    info = chunks.get(stmt["snippet"]["ref"])
+    finfo = chunks.get(func["snippet"]["ref"])
+    if info is None or finfo is None:
+        return True
+    def_line = finfo.code.get(func["line_start"], "")
+    indent = len(def_line) - len(def_line.lstrip())
+    for n, _t in info.lines:
+        if func["line_start"] < n < stmt["line_start"]:
+            code = info.code.get(n, "")
+            if code.strip() and len(code) - len(code.lstrip()) <= indent and re.match(r"^\s*(def|async def|class|struct)\b", code):
+                return False
+    return True
+
+
+def entry_conflicts(graph: dict[str, Any] | None, chunks: dict[str, ChunkInfo]) -> list[dict[str, str]]:
+    """Call structure the source does not support.
+
+    * a call edge into a function in another file whose name the caller's *code* never mentions
+      (how a hub ``AutoShape`` wrapper gets stitched under ``detect.py``'s ``run()``);
+    * a statement placed under a function it is not inside of.
+    """
+    found: list[dict[str, str]] = []
+    for path in (graph or {}).get("paths") or []:
+        by_id = {n["id"]: n for n in path["nodes"]}
+        parent_of = {n["id"]: n["parent"] for n in path["nodes"]}
+        for edge in path["edges"]:
+            if edge["kind"] != "call" or edge.get("auto"):
+                continue
+            src, dst = by_id.get(edge["from"]), by_id.get(edge["to"])
+            if not src or not dst or not src.get("snippet") or not dst.get("snippet"):
+                continue
+            if _path_matches(src["file"], dst["file"]) or not _is_function_node(dst, chunks):
+                continue
+            names = _callee_names(dst)
+            if not names:
+                continue
+            caller_code = "\n".join(_code_text(chunks.get(r)) for r in [src["snippet"]["ref"], *src["refs"]])
+            if any(_contains(caller_code, n) for n in names):
+                continue
+            found.append(
+                {
+                    "path": path["id"],
+                    "from": src["id"],
+                    "to": dst["id"],
+                    "text": f"{path['title']}：{src['id']}「{src['title']}」的代码里没有调用 `{dst['symbol']}`（也没有提到 {'/'.join(names)}），"
+                    f"{dst['id']} 像是另一个入口，不应接在这条路径里",
+                }
+            )
+        for node in path["nodes"]:
+            if not node.get("snippet") or node["line_start"] is None or _is_function_node(node, chunks):
+                continue
+            func = next(
+                (by_id[a] for a in _ancestors(node["id"], parent_of) if _is_function_node(by_id[a], chunks)),
+                None,
+            )
+            if func is None or not _path_matches(func["file"], node["file"]) and node["kind"] not in ("branch", "loop"):
+                continue
+            if _inside_function(node, func, chunks):
+                continue
+            parent = node["parent"]
+            found.append(
+                {
+                    "path": path["id"],
+                    "from": parent or func["id"],
+                    "to": node["id"],
+                    "text": f"{path['title']}：{node['id']}「{node['title']}」在 {node['file']}:{node['line_start']}，"
+                    f"不在 {func['id']} `{func['symbol']}` 的函数体里，挂错了调用方",
+                }
+            )
+    return found
+
+
+def mark_conflicts(graph: dict[str, Any], conflicts: list[dict[str, str]]) -> None:
+    """Keep unverifiable call edges but draw them dashed, with the reason in issues."""
+    for item in conflicts:
+        for path in graph["paths"]:
+            if path["id"] != item["path"]:
+                continue
+            for edge in path["edges"]:
+                if edge["from"] == item["from"] and edge["to"] == item["to"] and edge["kind"] != "loop_back":
+                    edge["inferred"] = True
+        graph["issues"] = [*graph.get("issues", []), item["text"]][:40]
+
+
 def _validate_path(raw: dict[str, Any], index: int, chunks: dict[str, ChunkInfo], issues: list[str]) -> dict[str, Any] | None:
     raw_nodes = [n for n in (raw.get("nodes") or raw.get("steps") or []) if isinstance(n, dict)][:MAX_NODES]
     nodes: list[dict[str, Any]] = []
     seen: set[str] = set()
+    taken: dict[tuple[str | None, int], str] = {}
+    merged: dict[str, str] = {}
     for pos, item in enumerate(raw_nodes):
-        node = _validate_node(item, pos, chunks, issues)
+        node = _validate_node(item, pos, chunks, issues, taken)
         if node is None:
             continue
         if node["id"] in seen:
             node["id"] = f"{node['id']}_{pos}"
+        where = (node["file"], node["line_start"]) if node["line_start"] is not None else None
+        if where is not None and where in taken:
+            # two steps on the same source line are one step
+            keep = taken[where]
+            merged[node["id"]] = keep
+            if node["kind"] == "output":
+                next(n for n in nodes if n["id"] == keep)["kind"] = "output"
+            issues.append(f"{node['id']}: 与 {keep} 指向同一行（{node['file']}:{node['line_start']}），已合并")
+            continue
+        if where is not None:
+            taken[where] = node["id"]
         seen.add(node["id"])
         nodes.append(node)
     if not nodes:
         return None
     ids = [n["id"] for n in nodes]
     order = {nid: pos for pos, nid in enumerate(ids)}
-    # parents must exist and come earlier (no cycles)
+    # parents must exist and come earlier (no cycles); merged steps hand over to the kept one
     for node in nodes:
-        parent = node["parent"]
-        if parent is not None and (parent not in order or order[parent] >= order[node["id"]]):
-            node["parent"] = None
+        parent = merged.get(node["parent"], node["parent"]) if node["parent"] else None
+        node["parent"] = parent if parent in order and order[parent] < order[node["id"]] else None
     edges: list[dict[str, Any]] = []
     keys: set[tuple[str, str, str]] = set()
     for item in raw.get("edges") or []:
@@ -390,8 +830,9 @@ def _validate_path(raw: dict[str, Any], index: int, chunks: dict[str, ChunkInfo]
             continue
         src = _clean(item.get("from") or item.get("source") or item.get("s"), 24)
         dst = _clean(item.get("to") or item.get("target") or item.get("t"), 24)
+        src, dst = merged.get(src, src), merged.get(dst, dst)
         if src not in order or dst not in order or src == dst:
-            if src or dst:
+            if (src or dst) and src != dst:
                 issues.append(f"边 {src}->{dst}: 端点不存在，已丢弃")
             continue
         kind = item.get("kind") if item.get("kind") in EDGE_KINDS else ("loop_back" if item.get("kind") == "loop" else "call")
@@ -403,13 +844,19 @@ def _validate_path(raw: dict[str, Any], index: int, chunks: dict[str, ChunkInfo]
             continue
         keys.add(key)
         edges.append({"from": src, "to": dst, "kind": kind, "label": label or None})
+    _apply_source_loops(nodes, edges, chunks, issues)
+    edges = _check_returns(nodes, edges, chunks, issues)
+    ids = [n["id"] for n in nodes]
     # every node after the first must be reachable from something: chain the orphans
     incoming = {e["to"] for e in edges if e["kind"] != "loop_back"}
     for pos in range(1, len(nodes)):
         nid = ids[pos]
         if nid not in incoming:
             edges.append({"from": ids[pos - 1], "to": nid, "kind": "call", "label": None, "auto": True})
-    # a loop node needs its body: nodes whose parent chain reaches it
+    if not any(n["kind"] == "entry" for n in nodes) and nodes[0]["kind"] in ("step", "output"):
+        nodes[0]["kind"] = "entry"
+    if not any(n["kind"] == "output" for n in nodes) and len(nodes) > 1 and nodes[-1]["kind"] in ("step",):
+        nodes[-1]["kind"] = "output"
     title = _clean(raw.get("title"), 40) or f"路径 {index + 1}"
     summary, sum_refs = _strip_refs(_clean(raw.get("summary"), 300))
     files = list(dict.fromkeys(n["file"] for n in nodes if n["file"]))
@@ -445,6 +892,13 @@ def validate_graph(data: Any, chunks: dict[str, ChunkInfo], *, origin: str = "mo
             paths.append(path)
     if not paths:
         return None
+    # a path that is mostly guesswork (signatures only, nothing in the sources) adds noise, not insight
+    solid = [p for p in paths if not (p["stats"]["steps"] >= 3 and p["stats"]["inferred"] / p["stats"]["steps"] > 0.6)]
+    if solid and len(solid) < len(paths):
+        for p in paths:
+            if p not in solid:
+                issues.append(f"路径「{p['title']}」{p['stats']['inferred']}/{p['stats']['steps']} 步来源里找不到，已去掉")
+        paths = solid
     ids = [p["id"] for p in paths]
     for pos, path in enumerate(paths):
         if ids.count(path["id"]) > 1:
@@ -589,10 +1043,12 @@ INSTRUCTION = """把下面这份「调用路径导览」和来源片段整理成
    "edges":[{"from":"n1","to":"n2","kind":"call|branch|loop_back|return","label":"分支条件 / 循环条件 / 返回什么（≤16 字，可空）"}]}]}
 规则：
 1. 最多 3 条路径；每条 5-14 个节点，按真实执行顺序排列；第一个节点 kind=entry，最终产出结果的节点 kind=output。
+   每条路径只有一个入口，路径里每个函数都必须是被上一层在片段代码里真实调用到的；两个不同的公开入口（例如命令行脚本的 run() 与 hub/封装类的 forward）不要拼进同一条路径，分成两条路径。
 2. 每个节点必须能在片段里找到：symbol 必须原样出现在 ref 指向的片段中，lines 必须落在该片段标注的行号范围内（看片段头「第 a-b 行」或代码块所在行）。找不到依据的调用关系写 kind=inferred，并且不要编 lines。
 3. 判断/分叉写 kind=branch，它的出边 kind=branch 且 label 写条件（如「可用」「不可用」「是」「否」）。
 4. 循环写一个 kind=loop 的节点表示循环头（检查是否继续），循环体节点的 parent 写这个循环节点；循环体最后一个节点到循环节点画一条 kind=loop_back 的边（label 写「下一轮」之类）；循环节点到循环后的节点画一条 call 边，label 写退出条件。
-5. 函数调用下钻时，被调函数节点的 parent 写调用它的节点；返回值回到上层用 kind=return 的边，label 写返回什么。
+5. 函数调用下钻时，被调函数节点的 parent 写调用它的节点；返回值回到上层用 kind=return 的边，只能回到直接调用方（parent 链上最近的函数节点），label 写返回什么。
+   output 节点的 lines 指向真正产出结果的 return 行或赋值行，不要指向文档字符串或注释；不同节点不要指向同一行。
 6. edges 要覆盖执行顺序：没有分叉时就是前一步指向后一步。
 7. 标题、描述、条件都用简体中文，不写代码；不要输出 Markdown。"""
 
@@ -604,5 +1060,23 @@ def graph_messages(system: str, guide_markdown: str, context: str) -> list[dict[
             "role": "user",
             "content": f"任务：{INSTRUCTION}\n\n已生成的调用路径导览（以它为准，补充结构）：\n{guide_markdown[:24_000]}"
             f"\n\n来源片段（只能引用这些标签）：\n{context}",
+        },
+    ]
+
+
+def repair_messages(messages: list[dict[str, str]], raw: str, conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Second try after the validator found call structure the source does not support."""
+    problems = "\n".join(f"- {item['text']}" for item in conflicts[:8])
+    return [
+        *messages,
+        {"role": "assistant", "content": (raw or "")[:16_000]},
+        {
+            "role": "user",
+            "content": "对照源码核对后发现这些调用关系不成立：\n"
+            + problems
+            + "\n请只修这些地方，其余节点、路径名和顺序保持不变，重新输出完整 JSON（格式同上）：\n"
+            "1. 「像是另一个入口」：把那个函数及只属于它的步骤从这条路径里移走——单独成一条以它为入口的路径（总数仍不超过 3 条），"
+            "或直接删掉；原路径从入口到产出的主干要保留，不要缩成单个函数内部的细节。\n"
+            "2. 「挂错了调用方」：把该步骤的 parent 改成它真正所在的函数节点；那个函数不在路径里就删掉这一步。\n只输出 JSON。",
         },
     ]

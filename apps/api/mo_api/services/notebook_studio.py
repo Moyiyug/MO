@@ -492,8 +492,34 @@ class StudioService:
         self.session.commit()
         graph = None
         try:
-            raw = await complete(cg.graph_messages(_SYSTEM, content, context))
-            graph = cg.validate_graph(cg.parse_graph(raw), chunks)
+            messages = cg.graph_messages(_SYSTEM, content, context)
+            raw = ""
+            for attempt in range(2):  # one retry: a transient model error or unparsable JSON
+                try:
+                    raw = await complete(messages)
+                except Exception as exc:  # noqa: BLE001
+                    if attempt or self._deleted(row.id):
+                        raise
+                    logger.warning("NOTEBOOK_CALLGRAPH_RETRY note_id=%s error=%s", row.id, type(exc).__name__)
+                    continue
+                graph = cg.validate_graph(cg.parse_graph(raw), chunks)
+                if graph is not None or self._deleted(row.id):
+                    break
+            conflicts = cg.entry_conflicts(graph, chunks)
+            if graph is not None and conflicts and not self._deleted(row.id):
+                # one repair round: tell the model exactly which call edges the source does not support
+                try:
+                    fixed = cg.validate_graph(cg.parse_graph(await complete(cg.repair_messages(messages, raw, conflicts))), chunks)
+                except Exception as exc:  # noqa: BLE001 - keep the first graph
+                    logger.warning("NOTEBOOK_CALLGRAPH_REPAIR_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
+                    fixed = None
+                if fixed is not None:
+                    left = cg.entry_conflicts(fixed, chunks)
+                    if len(left) < len(conflicts):
+                        graph, conflicts = fixed, left
+                        graph["repaired"] = True
+            if graph is not None and conflicts:
+                cg.mark_conflicts(graph, conflicts)
         except Exception as exc:  # noqa: BLE001 - the Markdown output is still good
             logger.warning("NOTEBOOK_CALLGRAPH_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
         if self._deleted(row.id):
