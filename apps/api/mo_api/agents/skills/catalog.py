@@ -91,7 +91,9 @@ def build_skill_catalog() -> SkillCatalog:
                 "Only ask a clarification instead when the research topic itself is missing.",
                 "Call task_manage.create_task ONLY when the user asks for a NEW research task. Listing, "
                 "finding, explaining or advancing existing tasks never creates one, and a failed or refused "
-                "step (e.g. the task state rejects it) is explained to the user, not replaced by a new task.",
+                "step (e.g. the task state rejects it) is explained to the user, not replaced by a new task. "
+                "Deleting/cancelling/renaming a task cannot be done from chat: say it is done on the task "
+                "page, call no tool.",
                 "To advance an existing task, read get_task/get_plan first and use the step the state allows "
                 "(approve_plan only when a plan awaits approval, start_execution only after it is approved).",
                 "Refer to tasks by title/topic, never show or ask for task ids; use task_manage.find_tasks "

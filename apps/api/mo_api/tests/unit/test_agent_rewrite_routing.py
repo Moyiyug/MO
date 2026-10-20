@@ -203,6 +203,7 @@ async def test_plain_text_replies_are_classified_not_blanked(raw, kind):
         ("这一章的证据够吗？", False),
         ("帮我把第二章改得更简洁，有什么问题吗？", True),
         ("挑一下这份报告的毛病", True),
+        ("这个任务现在进行到哪一步了？", False),
     ],
 )
 def test_question_only_requests_never_get_a_nudged_action_card(text: str, nudge_allowed: bool) -> None:
@@ -211,3 +212,12 @@ def test_question_only_requests_never_get_a_nudged_action_card(text: str, nudge_
     blocked = bool(rt._QUESTION_ONLY.search(text)) and not rt._IMPERATIVE.search(text)
     assert blocked is (not nudge_allowed)
 
+
+
+def test_task_workflow_nudge_only_for_new_task_requests() -> None:
+    from mo_api.agents import runtime as rt
+
+    intent = rt._NUDGE_INTENT["task-workflow"]
+    assert intent.search("帮我新建一个研究任务，比较 hnswlib 和 faiss")
+    assert not intent.search("把这个研究任务删掉。")
+    assert not intent.search("开始执行这个研究任务吧。")
