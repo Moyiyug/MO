@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Download, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -106,7 +106,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
     emptyDescription="报告快照将在六类研究产物就绪后生成。"
   >
     {snapshot && versionsQuery.data && selectedVersion && <div className="mo-page-shell mo-report-workspace min-w-0 py-6">
-      <div className="mo-report-reader-layout" data-nav={navCollapsed ? 'collapsed' : 'open'}>
+      <div className="mo-report-reader-layout" data-nav={navCollapsed ? 'collapsed' : 'open'} data-evidence={wide && selection ? 'open' : 'closed'}>
         <aside className="mo-report-reader-nav" data-collapsed={navCollapsed ? 'true' : 'false'}>
           <button type="button" aria-expanded={!navCollapsed} aria-label={navCollapsed ? '展开目录' : '收起目录'} onClick={() => setNavCollapsed((open) => !open)}>
             {navCollapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden /> : <PanelLeftClose className="h-4 w-4" aria-hidden />}
@@ -114,7 +114,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
           <ReportSectionNav taskId={taskId} sections={snapshot.sections} version={snapshot.version} article hasMechanism={hasMechanism} hasPapers={hasPapers} activeKey={activeId?.replace('report-section-', '') ?? undefined} collapsed={navCollapsed} />
         </aside>
         <div className="min-w-0">
-          <div className="mo-report-reader-version"><button type="button" className="mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? '导出中…' : '导出 Markdown'}</button><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /></div>
+          <div className="mo-report-reader-version" role="toolbar" aria-label="报告工具"><ReportVersionPicker versions={versionsQuery.data} selectedVersion={selectedVersion} onChange={(version) => setSearchParams({ version: String(version) })} /><span className="mo-report-toolbar-sep" aria-hidden="true" /><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm mo-report-export-top" disabled={exporting} onClick={() => void exportMarkdown()}>{exporting ? <span className="mo-ring" aria-hidden="true" /> : <Download aria-hidden="true" />}{exporting ? '导出中…' : '导出 Markdown'}</button></div>
           <ReportArticleHeader snapshot={snapshot} sectionCount={snapshot.sections.length} highlights={reportHighlights(snapshot)} />
           {evidenceIndexQuery.isLoading && <p className="mt-4 text-sm text-[var(--mo-ink-muted)]">正在加载本版证据索引。</p>}
           {evidenceIndexQuery.isError && <section className="mt-4 border-l-2 border-amber-500 bg-amber-50/60 p-4"><p className="text-sm text-amber-950">本版证据索引暂不可用；证据关系尚未标示。</p><button type="button" className="mt-2 text-sm text-blue-800 hover:underline" onClick={() => void evidenceIndexQuery.refetch()}>重试证据索引</button></section>}
@@ -125,7 +125,7 @@ export function ReportOverviewView({ taskId }: { taskId: string }) {
             <ReportConfirmBar snapshotVersion={snapshot.version} blocked={!contractKnown || !narrativeComplete || !deterministicGatePassed || Boolean(evaluation?.blocking_issues.length)} qualityMatches={qualityMatches && narrativeComplete && deterministicGatePassed && contractKnown} status={snapshot.status} pending={confirm.isPending} onConfirm={() => void confirmSnapshot()} onExport={() => void exportMarkdown()} exportPending={exporting} onRecheck={() => void recheckQuality()} recheckPending={recheck.isPending} />
           </section>
         </div>
-        {wide && <aside className="mo-report-evidence-rail" aria-label="依据">
+        {wide && selection && <aside className="mo-report-evidence-rail" aria-label="依据">
           <ReportEvidencePanel taskId={taskId} reportVersion={snapshot.version} selection={selection} onClose={() => setHeldSelection(null)} />
         </aside>}
       </div>

@@ -10,8 +10,6 @@ import { ingestFailureText } from '@/lib/ingestFailure'
 import { PageSkeleton } from '@/components/common/PageSkeleton'
 import { QueryState } from '@/components/common/QueryState'
 import { SupportingDrawer } from '@/components/common/SupportingDrawer'
-import { MetricChip } from '@/components/common/visual'
-import { Button } from '@/components/ui/button'
 import { requestReportNotifyPermission, useReportReadyNotice } from '@/features/tasks/useReportReadyNotice'
 import { useWorkflowStore } from '@/stores/workflowStore'
 
@@ -167,8 +165,6 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
   const reportPath = routePaths.tasks.section(taskId, 'report')
   useReportReadyNotice(taskId, task?.status, reportPath)
   const canAskForReportNotice = task?.status === 'EXECUTING' && typeof Notification !== 'undefined' && Notification.permission === 'default'
-  const reportReady =
-    task?.status === 'REPORT_DRAFT' || task?.status === 'REVIEW_REQUIRED' || task?.status === 'DONE'
   const reportProgress = reportProgressQuery.data
   // 只有真正在生成时才显示进度卡；已暂停/失败的结果改为提示条，避免失败后
   // 界面继续出现进度条与"已用时"（问题 2a）。
@@ -206,6 +202,31 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
             onOpenWaiting={() => waitingStep && openDrawer(waitingStep)}
             onStart={() => void handleStart()}
             startPending={startExecution.isPending}
+            counts={{ total: plan.proposed_steps.length, ...counts }}
+            hideRunning={Boolean(reportProgress?.recovery)}
+            notices={[
+              ...(showReportPaused && reportProgress?.message ? [reportProgress.message] : []),
+              ...(reportWriterRunning && reportProgressQuery.isError
+                ? ['暂时无法读取细粒度报告进度；后台工作流仍会继续，请稍后刷新查看。']
+                : []),
+            ]}
+            tools={
+              <>
+                {canAskForReportNotice && (
+                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => void requestReportNotifyPermission()}>
+                    完成时通知我
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ui-btn ui-btn--secondary ui-btn--sm"
+                  aria-pressed={showGraph}
+                  onClick={() => setShowGraph((open) => !open)}
+                >
+                  {showGraph ? '收起依赖关系图' : '查看依赖关系'}
+                </button>
+              </>
+            }
           />
 
           {showReportProgress && reportProgress && (
@@ -215,41 +236,6 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
               />
             </div>
           )}
-          {showReportPaused && reportProgress && (
-            <p
-              role="status"
-              className="mt-5 border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900"
-            >
-              {reportProgress.message}
-            </p>
-          )}
-          {reportWriterRunning && reportProgressQuery.isError && (
-            <p className="mt-5 border-l-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              暂时无法读取细粒度报告进度；后台工作流仍会继续，请稍后刷新查看。
-            </p>
-          )}
-
-          <div className="mt-6 flex flex-wrap items-center gap-2 border-y border-[var(--mo-line)] py-3">
-            <MetricChip label="总节点" value={plan.proposed_steps.length} tone="slate" />
-            <MetricChip label="已完成" value={counts.completed} tone="green" />
-            {reportProgress?.recovery ? null : (
-              <MetricChip label="执行中" value={counts.running} tone="blue" />
-            )}
-            <MetricChip label="等待确认" value={counts.waiting_user} tone="amber" />
-            <MetricChip label="失败" value={counts.failed} tone="red" />
-            {canAskForReportNotice && <button type="button" className="text-sm text-[var(--mo-blue)]" onClick={() => void requestReportNotifyPermission()}>完成时通知我</button>}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              aria-pressed={showGraph}
-              onClick={() => setShowGraph((open) => !open)}
-            >
-              {showGraph ? '收起依赖关系图' : '查看依赖关系'}
-            </Button>
-          </div>
-
           {showGraph ? (
             <Suspense fallback={<p className="text-sm">正在加载依赖关系图…</p>}>
               <section aria-label="工作流节点图" className="mo-flowchart mo-grain">
@@ -290,9 +276,8 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
             />
           </div>
 
-          <nav className="mt-5 flex flex-wrap gap-2 border-t border-[var(--mo-line)] pt-4" aria-label="工作流导航">
-            <Button asChild variant="outline"><Link to={planPath}>返回计划</Link></Button>
-            {reportReady && <Button asChild><Link to={reportPath}>查看报告</Link></Button>}
+          <nav className="mo-flow-foot" aria-label="工作流导航">
+            <Link className="ui-btn ui-btn--ghost ui-btn--sm" to={planPath}>返回计划</Link>
           </nav>
 
           <SupportingDrawer

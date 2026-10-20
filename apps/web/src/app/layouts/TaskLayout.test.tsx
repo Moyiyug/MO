@@ -148,7 +148,6 @@ describe('TaskLayout', () => {
     ).toBeInTheDocument()
 
     const stageRail = screen.getByRole('navigation', { name: '任务阶段' })
-    expect(stageRail).toHaveClass('overflow-x-auto')
     expect(stageRail).toHaveClass('mo-task-stage-rail')
     expect(within(stageRail).getAllByRole('listitem')).toHaveLength(4)
     expect(

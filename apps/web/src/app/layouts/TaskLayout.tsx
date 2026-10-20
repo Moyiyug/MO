@@ -54,7 +54,7 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
     >
       {task && (
         <div className="mo-task-workspace min-w-0">
-          <header className="mo-task-context sticky top-0 z-30 flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <header className="mo-task-context sticky top-0 z-30 min-w-0">
             <span className="mo-task-context-plane" aria-hidden="true" />
             <div className="mo-task-context-copy min-w-0 flex-1">
               <p className="mo-task-context-kicker">研究任务</p>
@@ -62,7 +62,7 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
                 {task.goal}
               </h1>
             </div>
-            <div className="mo-task-context-actions flex min-w-0 flex-wrap items-center justify-end gap-3">
+            <div className="mo-task-context-actions flex min-w-0 flex-wrap items-center justify-end gap-3 self-start">
               <TaskStatusBadge status={task.status} />
               {primaryAction && (
                 <div role="region" aria-label="任务主操作">
@@ -70,16 +70,18 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
                 </div>
               )}
             </div>
+            <div className="mo-task-context-steps">
+              <TaskStageRail
+                stages={getTaskStageState(
+                  task,
+                  availability ?? getDefaultAvailability(task),
+                  pathname,
+                )}
+              />
+            </div>
           </header>
 
-          <div className="mo-task-frame grid min-w-0 grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
-            <TaskStageRail
-              stages={getTaskStageState(
-                task,
-                availability ?? getDefaultAvailability(task),
-                pathname,
-              )}
-            />
+          <div className="mo-task-frame min-w-0 px-4 py-4">
             <section className="mo-task-surface min-w-0" aria-label="任务工作区">
               <Outlet context={{ task } satisfies TaskLayoutOutletContext} />
             </section>

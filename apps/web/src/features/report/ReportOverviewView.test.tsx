@@ -275,12 +275,13 @@ describe('ReportOverviewView', () => {
     expect(screen.queryByRole('complementary', { name: '依据' })).not.toBeInTheDocument()
   })
 
-  it('collapses the section nav and keeps an evidence rail placeholder', async () => {
+  it('collapses the section nav; the evidence rail stays closed until a citation opens it', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     const user = userEvent.setup()
     const { container } = render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
     const layout = container.querySelector('.mo-report-reader-layout')
-    expect(screen.getByRole('complementary', { name: '依据' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: '依据' })).not.toBeInTheDocument()
+    expect(layout).toHaveAttribute('data-evidence', 'closed')
     expect(layout).toHaveAttribute('data-nav', 'open')
 
     await user.click(screen.getByRole('button', { name: '收起目录' }))

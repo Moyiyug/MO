@@ -1,7 +1,16 @@
-import { TaskStatusBadge } from '@/components/common/StatusBadge'
-import { StatusGuide } from '@/components/common/StatusGuide'
+import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+
 import { CTA_COPY, PAGE_GUIDE_COPY } from '@/lib/uiCopy'
 import type { TaskStatus } from '@/types'
+
+export interface WorkflowCounts {
+  total: number
+  completed: number
+  running: number
+  waiting_user: number
+  failed: number
+}
 
 interface WorkflowStatusGuideProps {
   taskStatus: TaskStatus
@@ -16,6 +25,13 @@ interface WorkflowStatusGuideProps {
   onOpenWaiting: () => void
   onStart: () => void
   startPending: boolean
+  counts: WorkflowCounts
+  /** Hide the running count while report recovery is the decision on this page. */
+  hideRunning?: boolean
+  /** Other one-line notices (report paused, progress unavailable) merged into the single callout. */
+  notices?: string[]
+  /** Secondary tools rendered on the right of the summary line. */
+  tools?: ReactNode
 }
 
 export function WorkflowStatusGuide({
@@ -29,6 +45,10 @@ export function WorkflowStatusGuide({
   onOpenWaiting,
   onStart,
   startPending,
+  counts,
+  hideRunning = false,
+  notices = [],
+  tools,
 }: WorkflowStatusGuideProps) {
   const planWaiting =
     !reportRecovery &&
@@ -53,7 +73,7 @@ export function WorkflowStatusGuide({
           : '任务执行失败，请查看节点详情或返回计划页重规划。'
         : undefined
 
-  const primaryAction = reportRecovery
+  const primaryAction: { label: string; href?: string; onClick?: () => void; disabled?: boolean } | undefined = reportRecovery
     ? undefined
     : planWaiting
     ? { label: '返回计划审阅', href: planPath }
@@ -67,16 +87,52 @@ export function WorkflowStatusGuide({
             ? { label: '返回计划', href: planPath }
             : undefined
 
+  const lines = [blockReason, ...notices].filter((line): line is string => Boolean(line))
+  const tone = taskStatus === 'FAILED' ? 'danger' : 'warning'
+  const extras: { key: string; label: string; value: number; tone: string }[] = [
+    ...(hideRunning ? [] : [{ key: 'running', label: '执行中', value: counts.running, tone: 'is-running' }]),
+    { key: 'waiting', label: '等待确认', value: counts.waiting_user, tone: 'is-waiting' },
+    { key: 'failed', label: '失败', value: counts.failed, tone: 'is-failed' },
+  ].filter((item) => item.value > 0)
+
   return (
-    <StatusGuide
-      title={PAGE_GUIDE_COPY.workflow.title}
-      whatNow={PAGE_GUIDE_COPY.workflow.whatNow}
-      blockReason={blockReason}
-      severity={taskStatus === 'FAILED' ? 'blocked' : blockReason ? 'warning' : undefined}
-      primaryAction={primaryAction}
-      statusBadge={<TaskStatusBadge status={taskStatus} />}
-      ornament="research-flow"
-      ornamentLabel={false}
-    />
+    <section className="mo-flow-summary" aria-label={PAGE_GUIDE_COPY.workflow.title}>
+      <div className="mo-flow-summary-line">
+        <h2 className="sr-only">{PAGE_GUIDE_COPY.workflow.title}</h2>
+        <p className="mo-flow-summary-count">
+          <span>{counts.total} 步</span>
+          <span aria-hidden="true">·</span>
+          <span>已完成 {counts.completed}</span>
+          {extras.map((item) => (
+            <span key={item.key} className={`mo-flow-summary-flag ${item.tone}`}>
+              <span className="ui-dot" aria-hidden="true" />
+              {item.label} {item.value}
+            </span>
+          ))}
+        </p>
+        <div className="mo-flow-summary-tools">
+          {tools}
+          {primaryAction ? (
+            primaryAction.href ? (
+              <Link className="ui-btn ui-btn--primary ui-btn--sm" to={primaryAction.href}>{primaryAction.label}</Link>
+            ) : (
+              <button
+                type="button"
+                className="ui-btn ui-btn--primary ui-btn--sm"
+                disabled={primaryAction.disabled}
+                onClick={primaryAction.onClick}
+              >
+                {primaryAction.label}
+              </button>
+            )
+          ) : null}
+        </div>
+      </div>
+      {lines.length > 0 ? (
+        <div role="status" className={`ui-callout ui-callout--${tone} mo-flow-summary-note`}>
+          {lines.map((line) => <p key={line}>{line}</p>)}
+        </div>
+      ) : null}
+    </section>
   )
 }
