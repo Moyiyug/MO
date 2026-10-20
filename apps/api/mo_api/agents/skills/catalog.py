@@ -57,7 +57,8 @@ def build_skill_catalog() -> SkillCatalog:
             version="1",
             purpose=(
                 "Create, explain, and advance fixed MO research tasks from a natural-language "
-                "goal. Extract repo URLs, problem boundary, and comparison targets before create."
+                "goal. Extract repo URLs, problem boundary, and comparison targets before create. "
+                "Not for rewriting or regenerating an existing report chapter."
             ),
             allowed_tools=frozenset(
                 {
@@ -168,7 +169,10 @@ def build_skill_catalog() -> SkillCatalog:
             version="1",
             purpose=(
                 "Critique report coverage, evidence gaps, comparison-table missing scores, and "
-                "citation mismatches; propose a single-sentence rewrite via section regeneration."
+                "citation mismatches; propose a single-sentence rewrite via section regeneration. "
+                "Also the skill for ANY request to rewrite, regenerate, revise or update a report "
+                "chapter/section (e.g. make a chapter more decisive, change its numbers or conclusions, "
+                "改写/重写/重新生成某一章) when no new paper search is requested."
             ),
             allowed_tools=_RESEARCH_READ
             | frozenset(

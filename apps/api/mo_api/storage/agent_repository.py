@@ -642,6 +642,20 @@ class AgentRepository:
             raise AgentRecordNotFound(turn_id)
         return _turn(row)
 
+    def previous_turn(self, conversation_id: str, before_turn_id: str) -> AgentTurn | None:
+        """The turn created just before ``before_turn_id`` in this conversation."""
+        current = self.session.get(AgentTurnTable, before_turn_id)
+        if current is None:
+            return None
+        row = self.session.exec(
+            select(AgentTurnTable)
+            .where(AgentTurnTable.conversation_id == conversation_id)
+            .where(AgentTurnTable.id != before_turn_id)
+            .where(AgentTurnTable.created_at <= current.created_at)
+            .order_by(AgentTurnTable.created_at.desc())
+        ).first()
+        return _turn(row) if row is not None else None
+
     def get_latest_failed_turn(self, conversation_id: str) -> AgentTurn | None:
         row = self.session.exec(
             select(AgentTurnTable)

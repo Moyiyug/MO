@@ -4,6 +4,11 @@ from ..models.agent import AgentTurnFailurePresentation
 
 
 _FAILURES: dict[str, tuple[str, str, bool]] = {
+    "TOOL_NOT_ALLOWED": (
+        "这一步需要的操作在当前对话里用不了，本轮没有做任何改动。",
+        "换个说法再描述一次请求，例如「把某个任务报告的某一章改写成……」。",
+        True,
+    ),
     "AMBIGUOUS_RECOVERY": (
         "无法确认中断前的 Agent 轮次是否完整结束。",
         "请刷新会话并核对审计记录；确认状态后再决定下一步。",
