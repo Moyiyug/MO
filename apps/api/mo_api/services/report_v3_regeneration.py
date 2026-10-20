@@ -90,6 +90,9 @@ _ERROR_NEXT_ACTIONS = {
     "QUALITY_GATE_BLOCKED": "Resolve the listed blocking issues before confirmation.",
     "REPORT_NOT_READY": "Complete the required workflow or review transition first.",
     "GENERATION_NEEDS_REVIEW": "Inspect the prior generation before starting another paid attempt.",
+    "REPORT_BUDGET_EXHAUSTED": "approve_report_recovery_budget",
+    "REPORT_BUDGET_UNAVAILABLE": "retry_later",
+    "REPORT_EVIDENCE_GATE_BLOCKED": "add_evidence_or_narrow_feedback",
     "INVALID_FEEDBACK_CATEGORY": "Use a narrative feedback category on a report section endpoint.",
 }
 
@@ -798,6 +801,13 @@ class ResearchReportRegenerationService:
         from .report_budget import bind_generation_grant
 
         grant_id = self._bind_regeneration_grant(request)
+        if not grant_id:
+            # Resolve the execution's grant once, before this session writes anything.
+            # Looking it up later (inside the reader pipeline) races concurrent writers;
+            # a lock there used to read as "no grant" and fail as "budget exhausted".
+            from .report_budget import lookup_active_grant_id
+
+            grant_id = lookup_active_grant_id(self.session.get_bind(), task_id)
         with bind_generation_grant(grant_id):
             return await self._regenerate_bound(
                 task_id=task_id,
@@ -888,6 +898,10 @@ class ResearchReportRegenerationService:
                     expected_versions=expected_versions,
                     feedback_id=feedback.id,
                 )
+                # The refresh is deterministic and describes the current research, so keep
+                # it and release the write lock before any model call: holding it across
+                # minutes of LLM work blocks every other writer ("database is locked").
+                self.session.commit()
             revision_request = (
                 RevisionDirective(
                     target_section=target_key,
@@ -1046,9 +1060,50 @@ class ResearchReportRegenerationService:
                 raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale") from exc
             if isinstance(exc, ReportV3Error):
                 raise
+            specific = _specific_generation_failure(exc)
+            if specific is not None:
+                raise specific from exc
             raise ReportV3Error(
                 "GENERATION_NEEDS_REVIEW", "generation failed and requires review"
             ) from exc
+
+
+def _exception_chain(exc: BaseException):
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def _specific_generation_failure(exc: BaseException) -> ReportV3Error | None:
+    """Name the two expected stops so the user hears what happened and what to do."""
+    chain = list(_exception_chain(exc))
+    for item in chain:
+        if type(item).__name__ == "ReportBudgetExceeded":
+            text = str(item).lower()
+            if "missing" in text:
+                return ReportV3Error(
+                    "REPORT_BUDGET_UNAVAILABLE",
+                    "这次没有读到该任务已批准的生成预算（可能是系统同时在处理其他请求），"
+                    "没有发出任何模型调用，报告保持原版本。",
+                    next_action="稍等片刻后重新发起这次修改；若反复出现，请在任务页重新批准报告生成预算。",
+                )
+            return ReportV3Error(
+                "REPORT_BUDGET_EXHAUSTED",
+                "该任务已批准的报告生成预算已经用完，这次修改没有执行，报告保持原版本。",
+                next_action="在任务页的报告恢复卡片里批准一次新的生成预算后再试，或换一个任务。",
+            )
+    for item in chain:
+        if "evidence ledger gate is blocked" in str(item).lower():
+            return ReportV3Error(
+                "REPORT_EVIDENCE_GATE_BLOCKED",
+                "新写的内容里没有证据支撑的句子比例超过了发布上限，证据核对没有通过，"
+                "所以没有生成新版本，报告保持原版本。",
+                next_action="可以先补一轮证据再重写这一章，或者把修改要求收窄到已有证据能支撑的内容后重试。",
+            )
+    return None
 
 
 def _same_artifact_content(current, candidate) -> bool:
