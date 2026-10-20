@@ -300,8 +300,8 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
           </div>
         ) : null}
         {step ? (
-          <p className="mo-guided-kicker">
-            第 {session.current_step + 1}/{session.steps.length} 步 · <InlineCode text={step.concept} />
+          <p className="mo-guided-kicker" data-tip={step.concept.replaceAll('`', '')}>
+            第 {session.current_step + 1}/{session.steps.length} 步 · {step.title}
           </p>
         ) : null}
         {!lesson && session.busy === 'teach' ? <LessonSkeleton /> : null}
