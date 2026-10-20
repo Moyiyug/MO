@@ -1,3 +1,4 @@
+import { PaperExcerpt } from '@/components/common/PaperExcerpt'
 import { cardText } from '@/lib/cardText'
 import { AlertTriangle, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
@@ -72,7 +73,11 @@ export function EvidenceRelationshipPanel({
       {evidence && (
         <>
           <div className="mt-4 border-t border-[var(--mo-line)] pt-3">
-            <p className="mt-2 text-sm">{toPlainText(evidence.quote_or_summary)}</p>
+            {evidence.source_type === 'paper' && evidence.quote_or_summary.includes('\n>') ? (
+              <PaperExcerpt item={evidence} className="mt-2" />
+            ) : (
+              <p className="mt-2 text-sm">{toPlainText(evidence.quote_or_summary)}</p>
+            )}
             {reportVersion && reportSection && (
               <Link
                 to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence.id)}

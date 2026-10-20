@@ -11,4 +11,10 @@ export interface EvidenceItem {
   material_type?: string | null
   used_by: string[]
   created_at: string
+  paper_scoped?: boolean
+  paper_title?: string | null
+  model?: string | null
+  dataset?: string | null
+  metric?: string | null
+  setting?: string | null
 }

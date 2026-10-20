@@ -1,4 +1,5 @@
 import { OpaqueId } from '@/components/common/OpaqueId'
+import { PaperExcerpt } from '@/components/common/PaperExcerpt'
 import { shortPlain } from '@/lib/plainExcerpt'
 import { useEffect, useRef } from 'react'
 import { ExternalLink } from 'lucide-react'
@@ -67,6 +68,22 @@ export function EvidenceList({
                 <span className={cn('border px-2 py-0.5 text-xs', STRENGTH_CLASS[item.strength])}>{strength?.label ?? item.strength}</span>
                 {targeted && <span className="text-xs text-blue-800">链接目标</span>}
               </div>
+              {item.source_type === 'paper' && item.quote_or_summary.includes('\n>') ? (
+                <>
+                  <button
+                    ref={selected ? selectedRef : undefined}
+                    type="button"
+                    aria-label={readerItem
+                      ? `查看证据 ${readerItem.reader_ref}：${readerItem.source_title}`
+                      : `查看证据 ${source?.label ?? item.source_type}：${shortPlain(item.quote_or_summary, 80)}`}
+                    className="mt-3 block w-full text-left"
+                    onClick={() => onSelect(item.id)}
+                  >
+                    <PaperExcerpt item={item} clamp part="head" />
+                  </button>
+                  <PaperExcerpt item={item} part="quote" className="mt-2" />
+                </>
+              ) : (
               <button
                 ref={selected ? selectedRef : undefined}
                 type="button"
@@ -78,6 +95,7 @@ export function EvidenceList({
               >
                 <p className="text-sm leading-6">{shortPlain(item.quote_or_summary)}</p>
               </button>
+              )}
               <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
                 {readerItem && <span className="font-medium text-[var(--mo-ink)]">{readerItem.source_title}</span>}
                 {isExternalEvidenceSource(item.source_uri) ? (
@@ -85,7 +103,7 @@ export function EvidenceList({
                     <span className="truncate">{item.source_uri}</span><ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
                   </a>
                 ) : <code className="max-w-full truncate"><OpaqueId value={item.source_uri} label="内部来源" /></code>}
-                {item.locator && <span className="break-all">{item.locator}</span>}
+                {item.locator && item.source_type !== 'paper' && <span className="break-all">{item.locator}</span>}
               </div>
             </article>
           </li>
