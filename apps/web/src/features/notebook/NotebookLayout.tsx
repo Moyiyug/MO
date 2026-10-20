@@ -336,7 +336,7 @@ export function NotebookLayout({
             {composer({
               leading: (
                 <>
-                  <button
+                  {sourceList.length > 0 ? <button
                     type="button"
                     className="ui-btn ui-btn--secondary ui-btn--icon mo-composer-plus"
                     aria-label="添加来源"
@@ -344,7 +344,7 @@ export function NotebookLayout({
                     onClick={() => openAddSource(conversationId, 'menu')}
                   >
                     <Plus aria-hidden="true" />
-                  </button>
+                  </button> : null}
                   <button
                     type="button"
                     className="ui-chip mo-composer-sources"

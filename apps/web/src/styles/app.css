@@ -1026,3 +1026,7 @@
   .mo-welcome-next { border-radius: var(--ui-r-pill); }
   @media (prefers-reduced-motion: reduce) { .mo-welcome-action-primary, .mo-welcome-action-secondary { transition: none; } .mo-welcome-action-primary:hover, .mo-welcome-action-secondary:hover { transform: none; } }
 }
+
+/* ── G7 · Empty notebook: plain hero (index.css's late blueprint hero rules are unlayered) ── */
+.mo-nb-panel .mo-nb-hero, .mo-nb-hero { border: 0; background: none; padding: 24px; }
+.mo-nb-hero::before, .mo-nb-hero::after { content: none; }

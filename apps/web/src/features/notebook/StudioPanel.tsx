@@ -90,7 +90,7 @@ export function StudioPanel(props: StudioPanelProps) {
   return <StudioHome {...props} notebookId={notebookId} />
 }
 
-function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSettings, onAddSource, onCollapse, setOpenNoteId, busy }: StudioPanelProps) {
+function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSettings, onCollapse, setOpenNoteId, busy }: StudioPanelProps) {
   const start = useStartStudio()
   const createNote = useCreateNote()
   const remove = useDeleteNote()
@@ -154,8 +154,7 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
         </div>
         {noSources ? (
           <p className="mo-studio-hint">
-            先添加并勾选来源（推荐一个代码仓库），再生成学习材料。
-            {onAddSource ? <button type="button" className="ui-btn ui-btn--link" onClick={onAddSource}>添加来源</button> : null}
+            先添加来源，再生成学习材料。
           </p>
         ) : null}
         {customizing ? (
