@@ -1,8 +1,15 @@
-"""One SQLite embedding cache per task (F-004/F-005).
+"""SQLite embedding cache, shared across tasks by default (F-004/F-005).
 
-Key is ``sha256`` of content hash plus model fingerprint parts. Payloads are
-little-endian FP32. A verified row with a different payload is a conflict and
-is not overwritten. Corrupt rows are skipped and may be replaced.
+Key is ``sha256`` of the chunk content hash plus model fingerprint parts. The
+key is content-addressed: the same chunk text under the same embedder hits no
+matter which task, repo fork or commit produced it, so re-ingesting a repo at a
+new commit only embeds chunks whose text changed. Payloads are little-endian
+FP32. A verified row with a different payload is a conflict and is not
+overwritten. Corrupt rows are skipped and may be replaced.
+
+``last_used`` (unix seconds) is refreshed on every hit; pruning drops the
+least recently used rows first. Older files without the column are migrated in
+place (``ALTER TABLE``) on open.
 """
 
 from __future__ import annotations
@@ -11,6 +18,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,10 +102,19 @@ class RepoEmbeddingCache:
                     cache_key TEXT PRIMARY KEY,
                     dimension INTEGER NOT NULL,
                     payload BLOB NOT NULL,
-                    payload_hash TEXT NOT NULL
+                    payload_hash TEXT NOT NULL,
+                    last_used INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(embeddings)")}
+            if "last_used" not in columns:
+                try:
+                    connection.execute(
+                        "ALTER TABLE embeddings ADD COLUMN last_used INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError:
+                    pass  # another process migrated it first
 
     def _encode(self, vector: Sequence[float]) -> tuple[bytes, str]:
         array = np.asarray(vector, dtype="<f4")
@@ -144,7 +161,83 @@ class RepoEmbeddingCache:
                 logger.warning("EMBEDDING_CACHE_CORRUPT")
                 continue
             found[str(key)] = vector.tolist()
+        if found:
+            self._touch(list(found))
         return found
+
+    def _touch(self, keys: list[str]) -> None:
+        """Best effort LRU stamp. A busy database never fails a read."""
+        now = int(time.time())
+        try:
+            connection = sqlite3.connect(self.path, isolation_level=None, timeout=0.2)
+            try:
+                connection.execute("PRAGMA busy_timeout=200")
+                for start in range(0, len(keys), 500):
+                    part = keys[start : start + 500]
+                    connection.execute(
+                        f"UPDATE embeddings SET last_used = ? WHERE cache_key IN ({','.join('?' for _ in part)})",
+                        [now, *part],
+                    )
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            pass
+
+    def count(self) -> int:
+        with self._connect() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0])
+
+    def import_from(self, other: str | Path) -> int:
+        """Copy rows of another cache file (same dimension) that this one lacks.
+
+        Used once to seed the shared cache from the older per-task files. Rows
+        are copied verbatim; ``get_many`` still verifies each payload hash.
+        """
+        source = Path(other)
+        if not source.is_file() or source.resolve() == self.path.resolve():
+            return 0
+        connection = self._connect()
+        try:
+            connection.execute("ATTACH DATABASE ? AS legacy", (f"file:{source}?mode=ro",))
+        except sqlite3.Error:
+            try:
+                connection.execute("ATTACH DATABASE ? AS legacy", (str(source),))
+            except sqlite3.Error:
+                connection.close()
+                return 0
+        try:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM legacy.sqlite_master WHERE type='table'"
+                )
+            }
+            if "embeddings" not in tables:
+                return 0
+            before = connection.total_changes
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO embeddings (cache_key, dimension, payload, payload_hash, last_used)
+                SELECT cache_key, dimension, payload, payload_hash, 0
+                FROM legacy.embeddings WHERE dimension = ?
+                """,
+                (self.dimension,),
+            )
+            connection.execute("COMMIT")
+            return connection.total_changes - before
+        except sqlite3.Error:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            return 0
+        finally:
+            try:
+                connection.execute("DETACH DATABASE legacy")
+            except sqlite3.Error:
+                pass
+            connection.close()
 
     def put_many(self, entries: Iterable[tuple[str, Sequence[float]]]) -> int:
         encoded: list[tuple[str, bytes, str]] = []
@@ -172,10 +265,10 @@ class RepoEmbeddingCache:
                     connection.execute(
                         """
                         INSERT INTO embeddings (
-                            cache_key, dimension, payload, payload_hash
-                        ) VALUES (?, ?, ?, ?)
+                            cache_key, dimension, payload, payload_hash, last_used
+                        ) VALUES (?, ?, ?, ?, ?)
                         """,
-                        (key, self.dimension, blob, payload_hash),
+                        (key, self.dimension, blob, payload_hash, int(time.time())),
                     )
                     stored += 1
                     continue
@@ -220,7 +313,7 @@ class RepoEmbeddingCache:
         return total
 
     def prune(self) -> int:
-        """Drop oldest rows (lowest rowid) once the file passes ``max_bytes``.
+        """Drop least recently used rows once the file passes ``max_bytes``.
 
         Frees down to 80% of the cap. Returns the number of rows removed.
         """
@@ -236,7 +329,7 @@ class RepoEmbeddingCache:
                 return 0
             connection.execute(
                 "DELETE FROM embeddings WHERE rowid IN "
-                "(SELECT rowid FROM embeddings ORDER BY rowid LIMIT ?)",
+                "(SELECT rowid FROM embeddings ORDER BY last_used, rowid LIMIT ?)",
                 (drop,),
             )
             if self._wal:

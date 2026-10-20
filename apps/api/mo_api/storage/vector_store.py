@@ -241,6 +241,33 @@ def read_published_hits(collection, embedder, *, text: str, n: int, canonical: s
     return hits
 
 
+_SEED_LOCK = threading.Lock()
+_SEED_MARKER = ".legacy_task_caches_imported_v1"
+
+
+def _seed_shared_cache_once(cache: RepoEmbeddingCache, index_root: Path) -> int:
+    """Import the old per-task ``embedding_cache.sqlite3`` files into the shared cache.
+
+    Runs once per runtime (marker file next to the shared cache). The task
+    files are left in place; GC of task directories stays as before.
+    """
+    marker = cache.path.parent / _SEED_MARKER
+    with _SEED_LOCK:
+        if marker.exists():
+            return 0
+        imported = 0
+        try:
+            for legacy in sorted(index_root.glob("*/repo_ingest/embedding_cache.sqlite3")):
+                imported += cache.import_from(legacy)
+            cache.prune()
+            marker.write_text(str(imported), encoding="utf-8")
+        except OSError:
+            logger.warning("EMBEDDING_CACHE_SEED_FAILED")
+        if imported:
+            logger.info("EMBEDDING_CACHE_SEEDED rows=%s", imported)
+        return imported
+
+
 class TaskVectorStore:
     """Legacy ``mo_task_*`` collection plus one v2 candidate per repo attempt."""
 
@@ -259,7 +286,11 @@ class TaskVectorStore:
         else:
             base = get_settings().chroma_index_dir
         self._persist_dir = os.path.join(base, task_id)
-        self._explicit_persist_dir = bool(persist_dir)
+        # Production passes the configured index dir explicitly; only a different
+        # directory (tests, tools) opts out of the shared runtime cache.
+        self._explicit_persist_dir = bool(persist_dir) and os.path.abspath(
+            str(persist_dir)
+        ) != os.path.abspath(str(get_settings().chroma_index_dir))
         self._collection_name = f"mo_task_{task_id}"
         self._embedding_function = embedding_function
         self._client: Any = None
@@ -432,6 +463,8 @@ class TaskVectorStore:
                     )
                 except Exception:  # fall back to the per-task cache
                     logger.warning("EMBEDDING_GLOBAL_CACHE_UNAVAILABLE")
+                else:
+                    _seed_shared_cache_once(self._embedding_cache, Path(self._persist_dir).parent)
             if self._embedding_cache is None:
                 self._embedding_cache = RepoEmbeddingCache(
                     self._cache_path(), dimension=dimension
