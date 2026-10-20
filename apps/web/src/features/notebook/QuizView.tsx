@@ -46,11 +46,16 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
   return (
     <div className="mo-quiz">
       <div className="mo-quiz-bar">
-        <span>已答 {answered.length}/{quiz.length} · 答对 {right}</span>
-        <div className="flex gap-2">
-          <Button type="button" size="sm" variant={wrongOnly ? 'default' : 'outline'} disabled={wrongIds.size === 0} onClick={() => setWrongOnly((v) => !v)}>
-            只看错题{wrongIds.size ? `（${wrongIds.size}）` : ''}
-          </Button>
+        <div className="mo-quiz-progress">
+          <span><b>{answered.length}</b> / {quiz.length} 已答 · 答对 {right}</span>
+          <i aria-hidden="true"><i style={{ width: `${quiz.length ? (answered.length / quiz.length) * 100 : 0}%` }} /></i>
+        </div>
+        <div className="flex gap-1">
+          {wrongIds.size || wrongOnly ? (
+            <Button type="button" size="sm" variant={wrongOnly ? 'tint' : 'ghost'} aria-pressed={wrongOnly} onClick={() => setWrongOnly((v) => !v)}>
+              只看错题（{wrongIds.size}）
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -110,10 +115,10 @@ function QuizQuestion({
   return (
     <li className={`mo-quiz-q ${verdict === true ? 'is-right' : verdict === false ? 'is-wrong' : ''}`}>
       <p className="mo-quiz-head">
-        <span>{index}</span>
+        <span>第 {index} 题</span>
         <em>{typeLabel}</em>
         {item.code_ref ? (
-          <button type="button" className="mo-callgraph-ref" onClick={() => onOpenRef(item.code_ref!)}>{item.code_ref}</button>
+          <button type="button" className="ui-btn ui-btn--link mo-quiz-ref" onClick={() => onOpenRef(item.code_ref!)}>看代码 {item.code_ref} ↗</button>
         ) : null}
       </p>
       <p className="mo-quiz-text"><InlineCode text={item.question} /></p>
@@ -130,7 +135,8 @@ function QuizQuestion({
               className={revealed && option === item.answer ? 'is-answer' : revealed && given === option ? 'is-picked' : ''}
               onClick={() => onSubmit(option)}
             >
-              <InlineCode text={option} />
+              <span className="mo-quiz-mark" aria-hidden="true" />
+              <span className="min-w-0"><InlineCode text={option} /></span>
             </button>
           ))}
         </div>

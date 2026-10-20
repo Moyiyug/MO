@@ -148,7 +148,8 @@ describe('glossary flashcards', () => {
     expect(JSON.parse(String(init.body))).toEqual({ term: '`ef_`', status: 'mastered', source: 'flashcard', note_id: 'n1' })
     await userEvent.click(screen.getByRole('button', { name: '再看看' }))
     expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 1再看看 1未标 1')
-    await userEvent.click(screen.getByRole('button', { name: /只看再看看（1）/ }))
+    await userEvent.click(screen.getByRole('button', { name: '卡片操作' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /只看再看看（1）/ }))
     expect(screen.getByText('复习模式')).toBeInTheDocument()
     expect(screen.getByText('M_', { selector: '.mo-flash-term code' })).toBeInTheDocument()
     expect(within(screen.getByLabelText('卡片进度')).getAllByRole('button')).toHaveLength(1)
@@ -158,7 +159,7 @@ describe('glossary flashcards', () => {
     serverRows = [{ concept_key: 'm_ / maxm0_', term: 'M_/maxM0_', status: 'review', attempts: 1, mastered_count: 0, review_count: 1, last_source: 'quiz', last_note_id: null, last_seen: '2026-10-20T00:00:00Z' }]
     renderView(note())
     expect(await screen.findByText('再看看 1')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '列表' }))
+    await userEvent.click(screen.getByRole('radio', { name: '列表' }))
     expect(document.querySelector('table')).toBeNull()
     const rows = document.querySelectorAll('.mo-gloss-list > li')
     expect(rows).toHaveLength(3)

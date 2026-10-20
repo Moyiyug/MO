@@ -1,4 +1,4 @@
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, ChevronDown } from 'lucide-react'
 
 import type { CallPathGraph as Graph } from '@/types/notebook'
 
@@ -18,6 +18,23 @@ export function CallPathGraph({ graph, onAsk, onOpenRef }: CallPathGraphProps) {
             <span className="mo-callgraph-kicker">{path.repo}</span>
             <h4>{path.title}</h4>
           </header>
+          {/* AUDIT D6: the path at a glance as a node chain; per-step detail stays folded */}
+          <ol className="mo-callgraph-chain" aria-label={`${path.title} 节点链`}>
+            {path.steps.map((step) => (
+              <li key={`${step.order}:${step.symbol}`}>
+                <button
+                  type="button"
+                  title={`${step.title}${step.path ? ` · ${step.path}` : ''}（点击在对话里讲解）`}
+                  onClick={() => onAsk(`在「${path.title}」路径中，第 ${step.order} 步 \`${step.symbol ?? step.title}\`${step.path ? `（${step.path}）` : ''}做了什么？输入输出是什么，为什么这样设计？请引用代码。`)}
+                >
+                  <i aria-hidden="true" />
+                  {step.symbol ?? step.title}
+                </button>
+              </li>
+            ))}
+          </ol>
+          <details className="mo-callgraph-details">
+            <summary>每一步做了什么<ChevronDown aria-hidden="true" /></summary>
           <ol>
             {path.steps.map((step, index) => (
               <li key={`${step.order}:${step.symbol}`}>
@@ -46,9 +63,10 @@ export function CallPathGraph({ graph, onAsk, onOpenRef }: CallPathGraphProps) {
               </li>
             ))}
           </ol>
+          </details>
         </section>
       ))}
-      <p className="mo-nb-muted text-xs">点节点：在对话中讲解这一步；点 S 标签：在左栏打开代码。</p>
+      <p className="mo-callgraph-hint">点节点：在对话中讲解这一步；点 S 标签：在左栏打开代码。</p>
     </div>
   )
 }

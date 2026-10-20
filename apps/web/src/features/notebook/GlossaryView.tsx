@@ -1,7 +1,9 @@
-import { ArrowLeft, ArrowRight, Check, FileCode2, LayoutGrid, List, RotateCcw, Shuffle, Undo2 } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Eraser, LayoutGrid, List, MoreHorizontal, RotateCcw, Shuffle, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 
 import { useConceptMastery, useRecordMastery, useResetMastery } from '@/api/notebooks'
+import { Menu } from '@/components/ui/menu'
+import { Segmented } from '@/components/ui/segmented'
 import type { GlossaryItem, NotebookNote } from '@/types/notebook'
 
 import { conceptKey, glossaryOf, glossaryReviewRequest, locationRef, shuffled, type Mastery } from './glossary'
@@ -61,10 +63,16 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
         <NotebookMarkdown content={glossary.intro} evidenceIds={note.evidence_ids} chunks={chunks} onSourceRef={onOpenRef} onEvidence={onEvidence} className="mo-note-body mo-gloss-intro" />
       ) : null}
       <div className="mo-gloss-bar">
-        <div className="mo-seg" role="group" aria-label="术语表视图">
-          <button type="button" aria-pressed={mode === 'cards'} onClick={() => setMode('cards')}><LayoutGrid className="size-3.5" aria-hidden="true" />卡片</button>
-          <button type="button" aria-pressed={mode === 'list'} onClick={() => setMode('list')}><List className="size-3.5" aria-hidden="true" />列表</button>
-        </div>
+        <Segmented
+          ariaLabel="术语表视图"
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'cards', label: '卡片', icon: <LayoutGrid aria-hidden="true" /> },
+            { value: 'list', label: '列表', icon: <List aria-hidden="true" /> },
+          ]}
+        />
         <p className="mo-gloss-tally" aria-label="掌握情况">
           <span className="is-known">记住 {known}</span>
           <span className="is-again">再看看 {again}</span>
@@ -190,27 +198,35 @@ function FlashDeck({
           {review ? <em>复习模式</em> : null}
           <b>{done ? deck.length : index + 1}</b> / {deck.length}
         </span>
-        <div className="mo-flash-tools">
-          <button type="button" aria-pressed={isShuffled} onClick={toggleShuffle} title="打乱顺序"><Shuffle className="size-3.5" aria-hidden="true" />洗牌</button>
-          {review ? (
-            <button type="button" onClick={restart}><Undo2 className="size-3.5" aria-hidden="true" />全部卡片</button>
-          ) : (
-            <button type="button" disabled={again.length === 0} onClick={() => startReview(again)} title="只翻标了「再看看」的卡片">
-              <RotateCcw className="size-3.5" aria-hidden="true" />只看再看看{again.length ? `（${again.length}）` : ''}
+        {/* AUDIT D3: 洗牌 / 只看再看看 / 重置 live in one ⋯ menu */}
+        <Menu
+          label="卡片操作"
+          className="mo-flash-menu"
+          items={[
+            { key: 'shuffle', label: '洗牌', icon: <Shuffle aria-hidden="true" />, checked: isShuffled, title: '打乱顺序', onSelect: toggleShuffle },
+            review
+              ? { key: 'all', label: '全部卡片', icon: <Undo2 aria-hidden="true" />, onSelect: restart }
+              : { key: 'again', label: `只看再看看${again.length ? `（${again.length}）` : ''}`, icon: <RotateCcw aria-hidden="true" />, disabled: again.length === 0, title: '只翻标了「再看看」的卡片', onSelect: () => startReview(again) },
+            {
+              key: 'reset',
+              label: '重置掌握记录',
+              icon: <Eraser aria-hidden="true" />,
+              danger: true,
+              separatorBefore: true,
+              disabled: Object.keys(mastery).length === 0,
+              confirm: { text: '清除这份术语卡片的掌握记录？', confirmLabel: '重置' },
+              onSelect: () => {
+                onReset()
+                restart()
+              },
+            },
+          ]}
+          trigger={(props) => (
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="卡片操作" {...props}>
+              <MoreHorizontal aria-hidden="true" />
             </button>
           )}
-          <button
-            type="button"
-            disabled={Object.keys(mastery).length === 0}
-            title="清除这份术语表的掌握记录"
-            onClick={() => {
-              onReset()
-              restart()
-            }}
-          >
-            重置
-          </button>
-        </div>
+        />
       </div>
       <ol className="mo-flash-ticks" aria-label="卡片进度">
         {deck.map((item, i) => (
@@ -246,24 +262,24 @@ function FlashDeck({
             再看看 <b className="text-[var(--mo-warning)]">{deck.filter((item) => mastery[item.id] === 'again').length}</b> 张
           </p>
           <div className="flex flex-wrap justify-center gap-2">
-            <button type="button" className="mo-flash-btn" onClick={restart}>从头再来</button>
-            {unmastered.length ? <button type="button" className="mo-flash-btn is-primary" onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
+            <button type="button" className="ui-btn ui-btn--secondary" onClick={restart}>从头再来</button>
+            {unmastered.length ? <button type="button" className="ui-btn ui-btn--primary" onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
           </div>
         </div>
       )}
 
       <div className="mo-flash-nav">
-        <button type="button" className="mo-flash-arrow" aria-label="上一张" disabled={index === 0} onClick={() => go(index - 1)}>
-          <ArrowLeft className="size-4" aria-hidden="true" />
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="上一张" disabled={index === 0} onClick={() => go(index - 1)}>
+          <ChevronLeft aria-hidden="true" />
         </button>
-        <button type="button" className="mo-flash-btn is-again" disabled={!card} aria-pressed={card ? mastery[card.id] === 'again' : false} onClick={() => mark('again')}>
-          <RotateCcw className="size-3.5" aria-hidden="true" />再看看
+        <button type="button" className="ui-btn ui-btn--secondary mo-flash-again" disabled={!card} aria-pressed={card ? mastery[card.id] === 'again' : false} onClick={() => mark('again')}>
+          <RotateCcw aria-hidden="true" />再看看
         </button>
-        <button type="button" className="mo-flash-btn is-known" disabled={!card} aria-pressed={card ? mastery[card.id] === 'known' : false} onClick={() => mark('known')}>
-          <Check className="size-3.5" aria-hidden="true" />记住了
+        <button type="button" className="ui-btn ui-btn--primary mo-flash-known" disabled={!card} aria-pressed={card ? mastery[card.id] === 'known' : false} onClick={() => mark('known')}>
+          <Check aria-hidden="true" />记住了
         </button>
-        <button type="button" className="mo-flash-arrow" aria-label="下一张" disabled={done} onClick={() => go(index + 1)}>
-          <ArrowRight className="size-4" aria-hidden="true" />
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="下一张" disabled={done} onClick={() => go(index + 1)}>
+          <ChevronRight aria-hidden="true" />
         </button>
       </div>
       <p className="mo-flash-hint">点卡片或按空格翻面 · ← → 翻页{Object.keys(mastery).length ? ' · 掌握情况已保存到笔记本' : ''}</p>
@@ -330,12 +346,11 @@ function LocationLine({ item, chunks, onOpenRef, tabbable = true }: { item: Glos
   const where = ref ? chunkLocation(chunks.byRef[ref]?.meta) : null
   return (
     <div className="mo-gloss-loc">
-      <span className="mo-gloss-label">在代码中的位置</span>
       <p><InlineCode text={item.location} /></p>
       {ref ? (
         <button type="button" className="mo-gloss-open" tabIndex={tabbable ? 0 : -1} onClick={() => onOpenRef(ref)} title="在左栏打开并定位到这些行">
-          <FileCode2 className="size-3.5" aria-hidden="true" />
           <span>{where ?? ref}</span>
+          <ArrowUpRight aria-hidden="true" />
         </button>
       ) : null}
     </div>
@@ -374,11 +389,10 @@ function GlossaryList({ items, mastery, chunks, onOpenRef }: { items: GlossaryIt
             <span className="mo-flash-no">{String(i + 1).padStart(2, '0')}</span>
             <span className="mo-gloss-term"><InlineCode text={item.term} /></span>
             {item.category ? <em className="mo-flash-tag">{item.category}</em> : null}
-            {mastery[item.id] ? <span className={`mo-flash-status is-${mastery[item.id]}`}>{mastery[item.id] === 'known' ? '记住了' : '再看看'}</span> : null}
+            {mastery[item.id] ? <span className="sr-only">{mastery[item.id] === 'known' ? '记住了' : '再看看'}</span> : null}
           </p>
           <p className="mo-gloss-explain"><InlineCode text={item.explanation} /></p>
-          {item.location ? <LocationLine item={item} chunks={chunks} onOpenRef={onOpenRef} /> : null}
-          {item.refs.length ? <RefChips refs={item.refs} chunks={chunks} onOpenRef={onOpenRef} /> : null}
+          {item.location ? <LocationLine item={item} chunks={chunks} onOpenRef={onOpenRef} /> : item.refs.length ? <RefChips refs={item.refs} chunks={chunks} onOpenRef={onOpenRef} /> : null}
         </li>
       ))}
     </ol>
