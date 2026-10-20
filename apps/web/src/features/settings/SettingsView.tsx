@@ -15,10 +15,10 @@ export function SettingsView() {
     emptyTitle="模型能力信息不可用"
     emptyDescription="后端尚未返回安全的公开 profile 信息。"
   >
-    {capabilitiesQuery.data && <div className="mo-page-shell min-w-0 py-6">
-      <header className="border-t-2 border-blue-700 pt-5"><p className="font-mono text-xs uppercase text-blue-700">设置 · 只读</p><h1 className="mt-2 text-2xl font-semibold">设置与能力</h1><p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">此页仅读展示后端公开能力与保守使用指南，不读取或显示敏感连接或凭据信息。</p></header>
-      <div className="mt-7"><ModelCapabilityList data={capabilitiesQuery.data} /></div>
-      <div className="mt-8"><PermissionDefaults /></div>
+    {capabilitiesQuery.data && <div className="mo-page-shell mo-settings-page min-w-0 py-6">
+      <header className="mo-page-head"><div><h1>设置与能力</h1><p>只读展示后端公开的模型能力与保守使用指南，不读取或显示敏感连接或凭据信息。</p></div></header>
+      <ModelCapabilityList data={capabilitiesQuery.data} />
+      <PermissionDefaults />
     </div>}
   </QueryState>
 }
