@@ -18,6 +18,7 @@ from ...models.repo_ingest import RepoIngestNeedsReview
 from sqlmodel import Session
 
 from ...services.repo_ingest_metrics import onnx_minilm_cache_present
+from ...storage.vector_store import ingest_needs_local_model
 from ...services.repo_ingest_pipeline import PipelineHooks, RepoIngestPipeline, RepoOutcome
 from ...services.report_seed_service import ReportSeedService
 from ...services.repo_ingest_metrics import safe_metric_line, safe_progress
@@ -326,6 +327,9 @@ def _load_grant(record, settings):
     attempt = record.attempt_id if isinstance(record.attempt_id, str) else ""
     approved = getattr(settings, "repo_index_approved_seconds", 180)
     rate = getattr(settings, "repo_index_seconds_per_chunk", 0.05)
+    if getattr(settings, "repo_retrieval_mode", "search_first") == "search_first":
+        # Hash vectors at ingest; neural embedding happens per query on a few candidates.
+        rate = getattr(settings, "repo_index_lexical_seconds_per_chunk", 0.002)
     return BudgetGrant(
         schema_version=1,
         task_id=record.task_id,
@@ -857,7 +861,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
     repo_count = len(repo_urls)
     settings = get_settings()
     plan_version = getattr(ctx, "plan_version", None)
-    if plan_version is not None and not onnx_minilm_cache_present():
+    if plan_version is not None and ingest_needs_local_model() and not onnx_minilm_cache_present():
         decision = interrupt(
             {
                 "action": "embedding_cache",

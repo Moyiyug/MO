@@ -69,7 +69,7 @@ Linux/macOS 对应使用 `python3 -m venv apps/api/.venv`、`apps/api/.venv/bin/
 
 值是 profile ID，**不是供应商模型名称**。例如切换 thinking 槽为已有 Pro 名片，只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。新增供应商时先在 `apps/api/model_profiles.json` 定义名片，再绑定角色；key 与地址从名片的 `api_key_env` / `base_url_env` 指定的环境变量读取。
 
-JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角色槽派生。业务调用 `complete_recipe()` / `complete_recipe_with_tools()`，不要恢复 capability 优先队列选模。PaperQA/gpt-researcher 自行发送请求，但模型配置仍从角色槽解析。仓库 Chroma 仍用本地 MiniLM，不能靠 `MODEL_ROLE_EMBEDDING` 改成 DashScope。`REPO_INGEST_MAX_BYTES` 不限制 Git 下载量。`DEMO_MODE` 不是禁网开关。新的 `REPO_INDEX_POLICY` 默认 `full`；`tiered` 只是显式试验。tiered 回退完整索引时用 `REPO_INDEX_APPROVED_SECONDS`，超时先审批。`REPO_INGEST_MAX_INFLIGHT` 默认 1。缺本地 ONNX 缓存时基准和预检报 `EMBEDDING_MODEL_CACHE_MISSING`，不会自动下载。
+JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角色槽派生。业务调用 `complete_recipe()` / `complete_recipe_with_tools()`，不要恢复 capability 优先队列选模。PaperQA/gpt-researcher 自行发送请求，但模型配置仍从角色槽解析。仓库检索默认 `REPO_RETRIEVAL_MODE=search_first`：摄取只算本地关键词哈希向量，查询时 BM25 + 符号/路径先选候选，再只对候选用本地 MiniLM 按需重排；`dense` 恢复旧的全量嵌入。嵌入缓存默认跨任务共享。云端嵌入（`REPO_EMBEDDING_PROVIDER=cloud`，OpenAI 兼容端点）默认关闭，开启后代码块文本会发往该服务；它不受 `MODEL_ROLE_EMBEDDING` 控制。`REPO_INGEST_MAX_BYTES` 不限制 Git 下载量。`DEMO_MODE` 不是禁网开关。新的 `REPO_INDEX_POLICY` 默认 `full`；`tiered` 只是显式试验。tiered 回退完整索引时用 `REPO_INDEX_APPROVED_SECONDS`，超时先审批。`REPO_INGEST_MAX_INFLIGHT` 默认 1。缺本地 ONNX 缓存时基准和预检报 `EMBEDDING_MODEL_CACHE_MISSING`，不会自动下载。
 
 `GET /api/models/capabilities` 是只读配置检查，`has_api_key=true` 仅说明非空，不证明密钥有效。`POST /api/models/test` 会真实调用模型，可能计费；默认使用 fast 槽，也可指定 profile。
 

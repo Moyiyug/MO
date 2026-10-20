@@ -129,6 +129,20 @@ class Settings(BaseSettings):
     # 文档嵌入线程的 nice 值（0 = 不调整）。
     embedding_nice: int = Field(default=10, ge=0, le=19)
     embedding_cache_max_mb: int = Field(default=512, ge=16)
+    # 仓库检索方式。search_first（默认）：摄取时只做本地关键词哈希向量（不跑神经模型），
+    # 查询时 BM25 + 符号/路径索引先缩小候选，再只对候选按需嵌入重排。dense：旧行为，摄取时嵌入全部块。
+    repo_retrieval_mode: Literal["search_first", "dense"] = "search_first"
+    # search_first 查询时是否用稠密模型重排候选（关键词已足够时仍会跳过）。
+    repo_retrieval_dense_rerank: bool = True
+    repo_retrieval_candidates: int = Field(default=40, ge=5, le=400)
+    # search_first 摄取的估算速率（秒/块），用于预算门；哈希向量远快于神经嵌入。
+    repo_index_lexical_seconds_per_chunk: float = Field(default=0.002, gt=0)
+    # 稠密嵌入来源。cloud 需显式开启：被嵌入的代码块文本会发送到该服务（离开本机）。
+    repo_embedding_provider: Literal["local", "cloud"] = "local"
+    repo_cloud_embedding_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    repo_cloud_embedding_model: str = "text-embedding-v4"
+    repo_cloud_embedding_api_key_env: str = "QWEN_API_KEY"
+    repo_cloud_embedding_dimensions: int = Field(default=1024, ge=64, le=4096)
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
     # 每仓 BudgetGrant 的基础批准秒数。full、tiered 和完整回退都读本仓额度。

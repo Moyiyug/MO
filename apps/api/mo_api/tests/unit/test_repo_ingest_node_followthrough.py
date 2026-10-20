@@ -219,6 +219,7 @@ async def test_index_expansion_interrupts_until_approved(engine, tmp_path, monke
         repo_index_max_chunks_per_repo=1,
         repo_index_approved_seconds=1,
         repo_index_seconds_per_chunk=100,
+        repo_retrieval_mode="dense",  # these cases price neural embedding
     )
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_ingest.get_settings", lambda: settings

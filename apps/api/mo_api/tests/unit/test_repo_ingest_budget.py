@@ -246,6 +246,7 @@ async def test_second_repo_interrupts_after_first_approval(engine, tmp_path, mon
         repo_index_max_chunks_per_repo=1,
         repo_index_approved_seconds=1,
         repo_index_seconds_per_chunk=100,
+        repo_retrieval_mode="dense",  # these cases price neural embedding
     )
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_ingest.get_settings", lambda: settings
@@ -477,6 +478,7 @@ async def test_reject_adds_no_approval_and_does_not_publish(engine, tmp_path, mo
         repo_index_max_chunks_per_repo=1,
         repo_index_approved_seconds=1,
         repo_index_seconds_per_chunk=100,
+        repo_retrieval_mode="dense",  # these cases price neural embedding
     )
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_ingest.get_settings", lambda: settings
@@ -622,6 +624,7 @@ async def test_startup_recovery_does_not_apply_repo_a_approval_to_repo_b(
         repo_index_max_chunks_per_repo=1,
         repo_index_approved_seconds=1,
         repo_index_seconds_per_chunk=100,
+        repo_retrieval_mode="dense",  # these cases price neural embedding
     )
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_ingest.get_settings", lambda: settings
@@ -819,6 +822,7 @@ async def test_recovery_does_not_give_prefix_repo_the_longer_uri_approval(
         repo_index_max_chunks_per_repo=1,
         repo_index_approved_seconds=1,
         repo_index_seconds_per_chunk=100,
+        repo_retrieval_mode="dense",  # these cases price neural embedding
     )
     monkeypatch.setattr(
         "mo_api.workflows.nodes.repo_ingest.get_settings", lambda: settings
