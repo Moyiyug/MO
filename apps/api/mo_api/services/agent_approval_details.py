@@ -97,6 +97,10 @@ def approval_details(tool_name: str, arguments: dict[str, Any], session: Any = N
         repos = [str(url) for url in (arguments.get("repo_urls") or [])][:5]
         details.append(ApprovalDetail(label="仓库", value="、".join(repos) if repos else "由仓库发现自动补全"))
         details.append(ApprovalDetail(label="影响", value="创建任务并进入计划模式；不会自动开始执行"))
+    elif tool_name == "plan_manage.request_replan":
+        if arguments.get("reason"):
+            details.append(ApprovalDetail(label="调整要求", value=_clean(arguments.get("reason"))))
+        details.append(ApprovalDetail(label="影响", value="任务回到计划阶段并生成新计划；你审阅批准新计划后才会重新执行"))
     elif tool_name == "execution_manage.resolve_step_approval":
         details.append(ApprovalDetail(label="决定", value="批准" if arguments.get("approved") else "拒绝"))
     return title, [detail for detail in details if detail.value]

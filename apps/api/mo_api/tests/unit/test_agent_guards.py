@@ -150,3 +150,29 @@ def test_user_rejection_starts_a_fresh_useful_budget():
     guard = TurnToolGuard.from_calls(calls + [_c(5, "r5")])
     assert guard.productive == 1
     assert guard.check("w", {"a": 1}).code == "REPEATED_TOOL_CALL"
+
+
+def test_a_plan_replanned_in_this_turn_is_not_self_approved():
+    """Eval x01: '去掉一步重新规划' → request_replan, then the model approved its own new plan."""
+    guard = TurnToolGuard.from_calls([_c(1, "plan_manage.get_plan"), _c(2, "plan_manage.request_replan", {"task_id": "t"})])
+    refusal = guard.check("plan_manage.approve_plan", {"task_id": "t"})
+    assert refusal is not None and refusal.code == "PLAN_REVIEW_REQUIRED"
+    # a plain approval request (no replan in this turn) is untouched
+    assert TurnToolGuard.from_calls([_c(1, "plan_manage.get_plan")]).check("plan_manage.approve_plan", {"task_id": "t"}) is None
+    # a replan that only waits for its approval card does not count as done
+    waiting = TurnToolGuard.from_calls([_c(1, "plan_manage.request_replan", status=ToolCallStatus.WAITING_USER)])
+    assert waiting.check("plan_manage.approve_plan", {"task_id": "t"}) is None
+
+
+def test_held_off_tools_only_when_every_mention_is_negated():
+    from mo_api.agents.runtime import held_off_tools
+
+    regen = {"report_manage.request_regeneration", "report_manage.rewrite_sentence"}
+    assert regen <= held_off_tools("先别重新生成，先说说哪里有问题")
+    assert regen <= held_off_tools("先别真的改，告诉我你会怎么改")
+    assert held_off_tools("不要去搜新论文，就用现有证据回答") == {"research_read.scout_papers"}
+    assert "plan_manage.approve_plan" in held_off_tools("计划先别批准，我再看看")
+    assert not held_off_tools("不用改代码，直接帮我把第3章重写")
+    assert not held_off_tools("不要改结论，只润色语言")
+    assert not held_off_tools("把第3章重写得更具体")
+    assert not held_off_tools("别人怎么评价这个方法的区别")

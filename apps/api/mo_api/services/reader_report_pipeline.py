@@ -1495,16 +1495,13 @@ class ReaderReadyReportPipeline:
                             )
                         candidate = repaired_outline
                 else:
-                    from .reader_report_prompts import (
-                        build_outline_messages,
-                        sent_prompt_text,
-                    )
+                    from .reader_report_prompts import outline_stage_fingerprint_text
 
                     candidate = await self._stage(
                         stage_name="outline_candidate",
                         section_key=None,
-                        inputs=sent_prompt_text(
-                            build_outline_messages(
+                        inputs=(
+                            outline_stage_fingerprint_text(
                                 self.context,
                                 artifact_summaries,
                                 attempt=attempt,

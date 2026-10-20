@@ -796,6 +796,10 @@ class AgentRepository:
             str(offset + limit) if has_more else None,
         )
 
+    def get_message(self, message_id: str) -> ConversationMessage | None:
+        row = self.session.get(ConversationMessageTable, message_id)
+        return _message(row) if row is not None else None
+
     def append_message(
         self,
         conversation_id: str,

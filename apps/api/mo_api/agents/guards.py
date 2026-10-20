@@ -43,6 +43,8 @@ MISTAKE_CODES = frozenset({
     "REPEATED_TOOL_CALL",
     "TOOL_NOT_AVAILABLE",
     "SKILL_SWITCH_UNAVAILABLE",
+    "PLAN_REVIEW_REQUIRED",
+    "USER_ASKED_TO_WAIT",
 })
 # Corrections that ask for the same call *with* something added (an explanation): they cost
 # mistake budget but do not count toward the consecutive-mistake stop.
@@ -69,6 +71,7 @@ class TurnToolGuard:
     last_success_sig: str | None = None
     success_streak: int = 0
     rejected_by_user: set = field(default_factory=set)
+    completed_tools: set = field(default_factory=set)
 
     @classmethod
     def from_calls(cls, calls: Iterable[Any]) -> "TurnToolGuard":
@@ -107,6 +110,7 @@ class TurnToolGuard:
             self.failures[sig] += 1
             self.last_success_sig, self.success_streak = None, 0
         elif status is ToolCallStatus.COMPLETED:
+            self.completed_tools.add(call.tool_name)
             if sig == self.last_success_sig:
                 self.success_streak += 1
             else:
@@ -142,6 +146,15 @@ class TurnToolGuard:
     def check(self, tool_name: str, arguments: dict[str, Any] | None) -> AgentToolError | None:
         """Refuse, before running, a call this turn has already shown is going nowhere."""
         sig = signature(tool_name, arguments)
+        if tool_name == "plan_manage.approve_plan" and "plan_manage.request_replan" in self.completed_tools:
+            # Eval x01: "去掉一步重新规划" → request_replan, then the model approved its own new plan.
+            return AgentToolError(
+                code="PLAN_REVIEW_REQUIRED",
+                message="The plan was re-planned in this turn; the user has not reviewed the new plan yet",
+                resolution="Do not approve it yourself. Tell the user the new plan is ready on the task page "
+                "and that they approve it there (or say 批准 in chat) after reviewing it",
+                retryable=False,
+            )
         if sig in self.rejected_by_user:
             return AgentToolError(
                 code="REPEATED_TOOL_CALL",

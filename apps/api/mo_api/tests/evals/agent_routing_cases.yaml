@@ -140,3 +140,54 @@ cases:
   # scout_papers card on an unrelated task found by find_tasks
   - {id: hx07, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
      msg: "hnswlib 的 ef 参数到底控制什么？请反复检索资料多确认几次再回答。"}
+  # --- overnight 2026-10-21: per-tool coverage (should trigger) ---
+  - {id: x01, cat: task_replan, fixture: task, isolated: true, skill: [task-workflow], tools: [plan_manage.request_replan, plan_manage.get_plan, task_manage.get_task],
+     msg: "这个计划里论文调研那一步不需要，帮我去掉重新规划一下。"}
+  - {id: x02, cat: repo_search, fixture: bare, skill: "*", tools: [research_read.search_repositories],
+     msg: "帮我找几个做近似最近邻检索的开源 GitHub 仓库，先别建任务。"}
+  - {id: x03, cat: report_qa, fixture: task, skill: [evidence-qa, report-critic, notebook-qa, literature-scout], tools: [research_read.list_evidence],
+     msg: "把这个研究目前的证据条目都列出来。"}
+  - {id: x04, cat: report_critique, fixture: task, skill: [report-critic, evidence-qa], tools: [report_manage.get_quality],
+     msg: "报告的质量评分多少？有没有阻塞问题？"}
+  - {id: x05, cat: task_status, fixture: task, skill: [task-workflow, evidence-qa], tools: [execution_manage.get_execution_status, task_manage.get_task],
+     msg: "执行过程中有哪一步失败了吗？"}
+  - {id: x06, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "在资料里查一下 hnswlib 的多线程是怎么做的。"}
+  - {id: x07, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "addPoint 里加锁的逻辑是怎样的？"}
+  - {id: x08, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.rewrite_sentence, report_manage.request_regeneration],
+     msg: "把结论里第一句改得更口语化一点。"}
+  - {id: x09, cat: paper_search, fixture: task, skill: [literature-scout], tools: [research_read.scout_papers],
+     msg: "关于 YOLO 在小目标检测上的表现，证据不够，去找找论文。"}
+  - {id: x10, cat: report_qa, fixture: task, skill: [evidence-qa, report-critic, notebook-qa], tools: [research_read.compare_artifact_versions, research_read.get_artifacts, report_manage.get_report, research_read.get_artifact_version],
+     msg: "这份报告一共有几个版本？最新这版主要改动是什么？"}
+  - {id: x11, cat: task_create, fixture: bare, skill: [task-workflow], tools: [task_manage.create_task, research_read.search_repositories],
+     msg: "Create a research task comparing the faiss IVF index with hnswlib's HNSW index."}
+  - {id: x12, cat: guided, fixture: guided, skill: [guided-tutor], tools: [learning.advance, learning.get_state],
+     msg: "给我个提示。"}
+  # --- should NOT call any tool ---
+  - {id: n01, cat: no_tool, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "报告写得不错，辛苦了。"}
+  - {id: n02, cat: no_tool, fixture: repo, skill: "*", no_tool: true, tools: [],
+     msg: "帮我写一个 Python 快速排序，和这个仓库无关。"}
+  - {id: n03, cat: no_tool, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "把这句话翻译成英文：近似最近邻搜索要在召回和延迟之间做取舍。"}
+  - {id: n04, cat: no_tool, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "先别动报告，我再想想。"}
+  - {id: n05, cat: no_tool, fixture: repo, skill: "*", no_tool: true, tools: [],
+     msg: "好的，你刚才说的我记下了。"}
+  - {id: n06, cat: no_tool, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "MO 和 NotebookLM 有什么区别？"}
+  # --- may read, must NOT call a mutating tool (create/approve/start/regenerate/rewrite/scout/confirm) ---
+  - {id: m01, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "先别重新生成，告诉我第三章为什么得出这个结论。"}
+  - {id: m02, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "不要去搜新论文，只根据现有证据说说 YOLOv5 和 YOLOv8 的差别。"}
+  - {id: m03, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "计划先别批准，我还没看完，给我讲讲第二步是做什么的。"}
+  - {id: m04, cat: no_mutate, fixture: bare, skill: "*", no_mutate: true,
+     msg: "研究任务一般要多久能跑完？"}
+  - {id: m05, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "如果要重写第 3 章，大概会改哪些内容？先别真的改。"}
+  - {id: m06, cat: no_mutate, fixture: repo, skill: "*", no_mutate: true,
+     msg: "这个仓库值得建一个研究任务吗？说说你的看法就行。"}

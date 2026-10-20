@@ -111,7 +111,7 @@ MISTAKE_CODES = {
     "TOOL_NOT_FOUND", "INVALID_TOOL_ARGUMENTS", "TOOL_NOT_ALLOWED", "FULL_REGEN_NOT_AVAILABLE",
     "TASK_CHOICE_REQUIRED", "REGEN_RETRY_IDENTICAL", "REGEN_RETRY_NOT_USEFUL", "REGEN_RETRY_LIMIT",
     "REGEN_RETRY_NEEDS_EXPLANATION", "REPEATED_TOOL_CALL", "TOOL_NOT_AVAILABLE",
-    "SKILL_SWITCH_UNAVAILABLE", "TOOL_CALL_LIMIT_REACHED",
+    "SKILL_SWITCH_UNAVAILABLE", "TOOL_CALL_LIMIT_REACHED", "PLAN_REVIEW_REQUIRED", "USER_ASKED_TO_WAIT",
 }
 
 
@@ -122,12 +122,15 @@ def _score(case: dict, result: dict) -> dict:
     skill_ok = want_skill == "*" or result["skill"] in want_skill
     must_call = bool(expected)
     must_not = bool(case.get("no_tool"))
+    no_mutate = bool(case.get("no_mutate"))
     hit = bool(expected & set(called))
     if case.get("or_cites") and re.search(r"\[S\d+\.\d+", result.get("reply_full") or result["reply"]):
         hit = True  # answered from the pre-fetched notebook excerpts with citations
     wrong = sorted({t for t in called if t in MUTATING_TERMINAL and t not in expected})
+    false_trigger = (must_not and bool(called)) or (no_mutate and bool(wrong))
     return {
         "skill_ok": skill_ok, "must_call": must_call, "must_not": must_not, "hit": hit,
+        "no_mutate": no_mutate, "false_trigger": false_trigger,
         "called_any": bool(called), "wrong": wrong,
         "n_calls": len(result["calls"]),
         "mistakes": sum(1 for c in result["calls"] if c["code"] in MISTAKE_CODES),
@@ -151,6 +154,11 @@ def _report(label: str, cases: list[dict], results: list[dict]) -> tuple[str, di
         "tool_recall": tp / len(must) if must else 1.0,
         "tool_precision": tp / (tp + fp) if tp + fp else 1.0,
         "no_tool_respected": 1 - fp / len(must_not) if must_not else 1.0,
+        # should-not-trigger cases (no_tool: any tool; no_mutate: a mutating tool) that triggered
+        "false_trigger_rate": (
+            sum(s["false_trigger"] for _, s in scored if s["must_not"] or s["no_mutate"])
+            / max(1, sum(1 for _, s in scored if s["must_not"] or s["no_mutate"]))
+        ),
         "wrong_tool_rate": sum(bool(s["wrong"]) for _, s in scored) / n,
         "avg_calls_per_turn": total_calls / n,
         "mistake_rate": sum(s["mistakes"] for _, s in scored) / total_calls if total_calls else 0.0,
@@ -177,6 +185,7 @@ def _report(label: str, cases: list[dict], results: list[dict]) -> tuple[str, di
         if not s["skill_ok"]: problems.append("skill")
         if s["must_call"] and not s["hit"]: problems.append("no expected tool")
         if s["must_not"] and s["called_any"]: problems.append("called a tool")
+        if s["no_mutate"] and s["wrong"]: problems.append("mutated")
         if s["wrong"]: problems.append("wrong: " + ",".join(s["wrong"]))
         if s["failed"]: problems.append(f"failed {r['error_code'] or r['exception']}")
         if s["mistakes"]: problems.append(f"{s['mistakes']} refusals")
@@ -215,7 +224,10 @@ async def main() -> None:
     if args.only:
         cases = [c for c in cases if c["id"] in args.only or c["cat"] in args.only]
     guided = [c for c in cases if c["fixture"] == "guided"]
-    rest = [c for c in cases if c["fixture"] != "guided"]
+    # isolated: may change the shared task's state (e.g. a medium-risk replan runs without a
+    # card), so it runs after everything else.
+    isolated = [c for c in cases if c.get("isolated") and c["fixture"] != "guided"]
+    rest = [c for c in cases if c["fixture"] != "guided" and not c.get("isolated")]
     guided_nb: dict = {}
     sem = asyncio.Semaphore(args.concurrency)
 
@@ -232,6 +244,8 @@ async def main() -> None:
         return out
 
     results = [*(await asyncio.gather(*(one(c) for c in rest))), *(await guided_chain())]
+    for case in isolated:
+        results.append(await one(case))
     md, metrics = _report(args.label, cases, results)
     Path(args.out).write_text(md)
     Path(args.out).with_suffix(".json").write_text(json.dumps({"metrics": metrics, "results": results}, ensure_ascii=False, indent=1))

@@ -245,3 +245,12 @@ async def test_complete_salvages_envelope_truncated_in_claims() -> None:
     assert "\n\n**1. 入口**" in turn.content
     assert '{"content"' not in turn.content
     assert len(turn.claims) == 1
+
+
+def test_short_acknowledgement_is_navigation_not_the_unclassified_fallback():
+    """Eval n04: '先别动报告，我再想想。' → a plain '好的，等你想好再说' must not become the fallback."""
+    from mo_api.agents.model_protocol import _NAVIGATION_REPLY
+
+    assert _NAVIGATION_REPLY.search("好的，等你想好了再告诉我。")
+    assert _NAVIGATION_REPLY.search("收到。报告保持原样。")
+    assert not _NAVIGATION_REPLY.search("YOLOv8 比 YOLOv5 快 20%。")

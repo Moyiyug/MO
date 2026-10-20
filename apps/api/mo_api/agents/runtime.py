@@ -82,6 +82,44 @@ _REPORT_PART_RE = re.compile(r"章|章节|小节|段落|报告")
 _CHAPTER_RE = re.compile(r"第.{1,3}章|一章|这章|该章|章节|小节|段落")
 _EVIDENCE_FIRST_RE = re.compile(r"补.{0,6}证据|论文|调研|文献")
 _NOT_REWRITE_RE = re.compile(r"新建|创建|开一个|开个新")
+# The user explicitly holds off an action in this message ("先别重新生成", "不要去搜新论文",
+# "计划先别批准", "先别真的改"; eval m01/m02/m03/m05): the matching mutating tools are refused
+# before they run (dsh-style: a rule the model only learns by being denied comes too late, so
+# it is also stated in the skill rules). Other actions in the same message stay available.
+_HOLD_NEG = r"(?:先别|先不要|先不用|先不|暂时别|暂时不要|暂时不|还不要|不要|不用|(?<![区分类告差特识级个])别(?!人|的))"
+_HOLD_GAP = r"[^，。,；;！!？?\n]{0,4}?"
+_HOLD_NEG_RE = re.compile(_HOLD_NEG + _HOLD_GAP + r"$")
+# "告诉我你会怎么改" describes the action, it does not ask for it.
+_HOLD_DESCRIBE_RE = re.compile(r"(?:怎么|怎样|如何|打算|准备)$")
+_HOLD_OFF: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = tuple(
+    (re.compile(verbs), tools)
+    for verbs, tools in (
+        (r"(?:改|动|重写|重新生成|重生成|生成|修改|改写|润色)",
+         frozenset({"report_manage.request_regeneration", "report_manage.rewrite_sentence"})),
+        (r"(?:搜|找|检索|查)(?:新)?(?:的)?(?:论文|文献|资料|引用)", frozenset({"research_read.scout_papers"})),
+        (r"(?:批准|审批|通过)", frozenset({"plan_manage.approve_plan"})),
+        (r"(?:定稿|确认报告)", frozenset({"report_manage.confirm_report"})),
+        (r"(?:开始|执行|启动|跑)", frozenset({"execution_manage.start_execution"})),
+        (r"(?:建|创建|新建|开)(?:个|一个)?(?:新)?(?:研究)?任务", frozenset({"task_manage.create_task"})),
+        (r"(?:重新规划|重规划|改计划)", frozenset({"plan_manage.request_replan"})),
+    )
+)
+
+
+def held_off_tools(text: str) -> frozenset[str]:
+    """Tools the user held off in this message. A verb counts as held off only when every
+    mention of it is negated: "不用改代码，直接把第3章重写" and "不要改结论，只润色语言" still
+    ask for the rewrite, while "先别重新生成，先说说问题" does not."""
+    text = text or ""
+    held: set[str] = set()
+    for pattern, tools in _HOLD_OFF:
+        mentions = [
+            m.start() for m in pattern.finditer(text)
+            if not _HOLD_DESCRIBE_RE.search(text[max(0, m.start() - 4):m.start()])
+        ]
+        if mentions and all(_HOLD_NEG_RE.search(text[max(0, i - 12):i]) for i in mentions):
+            held |= tools
+    return frozenset(held)
 # Which skill to switch to when the model proposes a tool its skill may not call.
 # Chinese copy for refusals the runtime raises itself (shown on the tool card, never to the model).
 _USER_COPY: dict[str, tuple[str, str | None]] = {
@@ -98,6 +136,8 @@ _USER_COPY: dict[str, tuple[str, str | None]] = {
     "REGEN_RETRY_IDENTICAL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
     "REGEN_RETRY_NEEDS_EXPLANATION": ("需要先向你说明上次为什么没通过，再提新方案。", None),
     "REPEATED_TOOL_CALL": ("同样的操作已经做过，不再重复。", None),
+    "PLAN_REVIEW_REQUIRED": ("新计划刚生成，需要你先看过再批准，我没有替你批准。", "在任务页查看新计划后批准。"),
+    "USER_ASKED_TO_WAIT": ("你说了先不做这一步，所以没有执行。", None),
     "SKILL_SWITCH_UNAVAILABLE": ("这一步不需要切换处理方式。", None),
     "TOOL_NOT_AVAILABLE": ("笔记本里还没有来源，这一步没法检索。", "先添加来源，或直接提问。"),
     "NOT_EXECUTED": ("这一步在等待你审批时没有执行。", None),
@@ -364,9 +404,12 @@ def _budget_note(productive: int) -> str | None:
 _NUDGES = {
     "report-critic": (
         "Runtime notice: your review above is already shown to the user. Do NOT ask the user to "
-        "confirm in text. Now call report_manage.rewrite_sentence for the single most important "
-        "flawed sentence (exact original_sentence, rewritten_sentence, reason, canonical section_key, "
-        "task_id). The approval card the user sees is the confirmation step."
+        "confirm in text. If the user asked to regenerate/rewrite a whole chapter or the whole report, "
+        "now call report_manage.request_regeneration (target_kind='section', the most affected "
+        "canonical section key, feedback from the user's request, task_id); otherwise call "
+        "report_manage.rewrite_sentence for the single most important flawed sentence (exact "
+        "original_sentence, rewritten_sentence, reason, canonical section_key, task_id). The approval "
+        "card the user sees is the confirmation step."
     ),
     "literature-scout": (
         "Runtime notice: do NOT ask the user to confirm in text. Now call research_read.scout_papers "
@@ -390,7 +433,7 @@ _PROPOSAL_MARKERS: dict[str, re.Pattern[str]] = {
     "task-workflow": re.compile(_CONFIRM_MARKERS + r"|创建任务|建任务|任务参数|goal|repo_urls", re.IGNORECASE),
 }
 _NUDGE_INTENT: dict[str, re.Pattern[str]] = {
-    "report-critic": re.compile(r"审|评|改|重写|问题|不足|缺口|质量|证据|检查|挑|毛病|review|critique", re.I),
+    "report-critic": re.compile(r"审|评|改|重写|重新生成|重生成|重做|问题|不足|缺口|质量|证据|检查|挑|毛病|review|critique|regenerat", re.I),
     "literature-scout": re.compile(r"论文|文献|补证据|补充证据|引用|paper|scout", re.I),
     # Only a request for a NEW task may be nudged to create_task (eval tw03/hx05: status and
     # delete requests ended in a create_task card).
@@ -430,6 +473,19 @@ _GUIDED_ANSWER_NUDGE = (
     "learning.record_answer with their exact words now and relay only the returned feedback; do not "
     "judge the answer yourself."
 )
+# A source answer that cites nothing (eval nb03 every run, nb02/nb04/qa01 sometimes): the
+# notebook has excerpts, the reply makes research statements, but no [S#.#]/[E#] marker.
+_CITE_NUDGE = (
+    "Runtime notice: your answer above cites no source. Rewrite the same answer grounded in the "
+    "notebook excerpts: end each point with its [S#.#] citation (or [E##] for task evidence). Plain-"
+    "language or big-picture answers still cite the excerpts that show the idea; say 「推断」 for a "
+    "point no excerpt supports. Keep the same structure and length."
+)
+_CITE_SKILLS = frozenset({"notebook-qa", "evidence-qa"})
+_NO_CITE_WANTED = re.compile(r"不用查|不用资料|不需要引用|不用引用|通用概念|无关|闲聊|翻译|写一首|写个|写一个")
+# Only a content question earns the citation nudge: an acknowledgement or "hold on, let me
+# think" must not be pushed into decorating a meta reply with source refs.
+_CITE_WANTED = re.compile(r"[？?]|什么|怎么|为什么|如何|哪|吗|讲|解释|说说|介绍|总结|对比|比较|分析|借鉴|区别|原理|机制|作用|影响")
 # Questions and commands are not answer attempts (提示/跳过/直接告诉我 have their own actions).
 _GUIDED_NOT_ANSWER = re.compile(r"[？?]\s*$|提示|跳过|直接告诉|下一步|换一题|开始|重新")
 _E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
@@ -608,6 +664,10 @@ class AgentTurnRuntime:
                             interim_persisted = True
                         self._runtime_notes.append(_NUDGES[skill.id])
                         continue
+                    if nudges_used < 1 and self._needs_citation(skill.id, turn_id, normalized):
+                        nudges_used += 1
+                        self._runtime_notes.append(_CITE_NUDGE)
+                        continue
                     return self._complete_final(turn_id, normalized)
                 if (
                     not interim_persisted
@@ -727,6 +787,15 @@ class AgentTurnRuntime:
                     repeated = guard.check(proposed.name, proposed.arguments)
                     if repeated is not None:
                         self._reject(turn, call, repeated, force_answer=True)
+                        continue
+                    if proposed.name in held_off_tools(self._turn_user_text(turn_id)):
+                        self._reject(turn, call, AgentToolError(
+                            code="USER_ASKED_TO_WAIT",
+                            message=f"The user asked in this message not to do this yet ({proposed.name})",
+                            resolution="Do not call it. Answer the user's question; you may offer this action as "
+                            "an optional next step in one sentence",
+                            retryable=False,
+                        ), force_answer=True)
                         continue
                     decision = self.policy.evaluate(
                         skill,
@@ -1059,9 +1128,33 @@ class AgentTurnRuntime:
                 return True
         return False
 
+    def _needs_citation(self, skill_id: str, turn_id: str, reply: AgentModelTurn) -> bool:
+        if skill_id not in _CITE_SKILLS or reply.response_kind != "research":
+            return False
+        content = reply.content or ""
+        if len(content.strip()) < 60 or _S_REF.search(content) or _E_REF.search(content):
+            return False
+        user_text = self._turn_user_text(turn_id)
+        if _NO_CITE_WANTED.search(user_text) or not _CITE_WANTED.search(user_text):
+            return False
+        if held_off_tools(user_text):
+            return False
+        try:
+            turn = self.repository.get_turn(turn_id)
+        except Exception:
+            return False
+        return bool(self._source_refs(turn.conversation_id))
+
     def _turn_user_text(self, turn_id: str) -> str:
         try:
             turn = self.repository.get_turn(turn_id)
+            getter = getattr(self.repository, "get_message", None)
+            if getter is not None and turn.user_message_id:
+                message = getter(turn.user_message_id)
+                if message is not None:
+                    return message.content or ""
+            # page_messages returns the OLDEST messages: in a long conversation the
+            # turn's message may be missing from this page (only a fallback now).
             messages, _ = self.repository.page_messages(turn.conversation_id, limit=200)
         except Exception:
             return ""
@@ -1095,6 +1188,8 @@ class AgentTurnRuntime:
             return False
         intent = _NUDGE_INTENT.get(skill_id)
         user_text = self._turn_user_text(turn_id)
+        if tools & held_off_tools(user_text):
+            return False  # "先别重新生成…" asks for an answer, not an action card
         if _QUESTION_ONLY.search(user_text) and not _IMPERATIVE.search(user_text):
             return False
         if intent is not None and not intent.search(user_text):

@@ -120,6 +120,8 @@ const TOOL_ERROR_COPY: Record<string, { summary: string; next: string | null }> 
   TOOL_NOT_ALLOWED: { summary: '这一步需要的操作在当前模式里用不了，没有做任何改动。', next: null },
   TOOL_CALL_LIMIT_REACHED: { summary: '这一轮能调用的工具次数用完了，这一步没有执行。', next: '发一条新消息让我接着做。' },
   REPEATED_TOOL_CALL: { summary: '同样的操作已经做过，不再重复。', next: null },
+  USER_ASKED_TO_WAIT: { summary: '你说了先不做这一步，所以没有执行。', next: null },
+  PLAN_REVIEW_REQUIRED: { summary: '新计划刚生成，需要你先看过再批准，我没有替你批准。', next: '在任务页查看新计划后批准。' },
   NOT_EXECUTED: { summary: '这一步在等待你审批时没有执行。', next: null },
   TOOL_TIMEOUT: { summary: '这一步太久没有返回，已停止等待。', next: '稍后重试。' },
 }

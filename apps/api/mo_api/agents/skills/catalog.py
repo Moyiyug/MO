@@ -58,6 +58,8 @@ def build_skill_catalog() -> SkillCatalog:
             purpose=(
                 "Create, explain, and advance fixed MO research tasks from a natural-language "
                 "goal. Extract repo URLs, problem boundary, and comparison targets before create. "
+                "Also the skill for a task's progress and execution status (进度、卡在哪一步、哪一步失败) "
+                "and for re-planning it. "
                 "Not for rewriting, regenerating or confirming (定稿) an existing report, not for study aids "
                 "(learning guide, flashcards, quiz, glossary) and not for questions about sources."
             ),
@@ -92,8 +94,9 @@ def build_skill_catalog() -> SkillCatalog:
                 "Call task_manage.create_task ONLY when the user asks for a NEW research task. Listing, "
                 "finding, explaining or advancing existing tasks never creates one, and a failed or refused "
                 "step (e.g. the task state rejects it) is explained to the user, not replaced by a new task. "
-                "Deleting/cancelling/renaming a task cannot be done from chat: say it is done on the task "
-                "page, call no tool.",
+                "Deleting/cancelling/renaming a task cannot be done from chat: say in one sentence it is done "
+                "on the task page and call no tool (not even get_task).",
+                "After request_replan the user reviews the new plan: never call approve_plan in the same turn.",
                 "To advance an existing task, read get_task/get_plan first and use the step the state allows "
                 "(approve_plan only when a plan awaits approval, start_execution only after it is approved).",
                 "Refer to tasks by title/topic, never show or ask for task ids; use task_manage.find_tasks "
@@ -150,6 +153,7 @@ def build_skill_catalog() -> SkillCatalog:
             ),
             response_rules=(
                 "Do not claim an unexecuted search produced sources.",
+                "If the user says not to search (不要去搜/先别找论文), answer from the existing evidence only.",
                 "scout_papers only for the bound task or a task the user named; never pick a task that merely "
                 "came up in find_tasks. No such task: answer from the notebook sources and suggest binding one.",
                 "In THIS turn: read get_quality (and list_evidence if useful), then call "
@@ -201,6 +205,8 @@ def build_skill_catalog() -> SkillCatalog:
             stop_conditions=("the requested report version does not exist",),
             response_rules=(
                 "Never bypass a Report V3 confirmation gate.",
+                "If the user says to hold off (先别改/先别重新生成/先别真的改/我再想想), only answer: no rewrite or "
+                "regeneration call in this turn; offer it as a next step.",
                 "Expose blocking quality issues before aggregate scores.",
                 "Review flow in ONE turn: read get_report and get_quality, then call "
                 "report_manage.rewrite_sentence for the single most important flawed sentence (quote the exact "
@@ -240,6 +246,8 @@ def build_skill_catalog() -> SkillCatalog:
                 "\"S2.3\" in that claim's evidence_ids (label fact or inference).",
                 "If sources do not cover the question, say so and label the statement 「推断」 with claim label pending.",
                 "Call source_read.search_sources when the shown excerpts are not enough.",
+                "「不用讲函数名/具体代码」 asks for plain language, not for dropping citations: big-picture answers "
+                "(design ideas, engineering practices) still end every point with the [S#.#] excerpt that shows it.",
                 "If the notebook has no sources, say so in one sentence and suggest adding one (composer +); "
                 "do not list research tasks unless the user asks about tasks.",
                 "Study aids (学习指南/闪卡/自测题/术语表) can be written from the excerpts; mention once that the "
