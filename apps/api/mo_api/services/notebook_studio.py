@@ -452,7 +452,15 @@ class StudioService:
         self.session.refresh(row)
         return self.notebooks._note(row)
 
+    def _deleted(self, note_id: str) -> bool:
+        """The user can stop a generation by deleting its note (Studio ■); check the DB, not the identity map."""
+        from sqlmodel import select
+
+        return self.session.exec(select(NotebookNoteTable.id).where(NotebookNoteTable.id == note_id)).first() is None
+
     def _stage(self, row: NotebookNoteTable, stage: str) -> None:
+        if self._deleted(row.id):
+            raise _NoteDeleted(row.id)
         meta = dict(row.meta or {})
         meta["stage"] = stage
         meta["stage_label"] = STAGES.get(stage, stage)
@@ -497,7 +505,10 @@ class StudioService:
                     + f"\n\n来源片段（只能引用这些标签）：\n{context}",
                 },
             ]
+            self.session.commit()  # no open transaction while the model runs, so a concurrent DELETE (stop) never waits on us
             raw = await complete(messages)
+            if self._deleted(row.id):
+                raise _NoteDeleted(row.id)
             self._stage(row, "checking")
             report: dict[str, Any]
             if kind == "quiz":
@@ -524,11 +535,24 @@ class StudioService:
             row.evidence_ids = evidence
             row.status = "ready"
             row.meta = meta
+        except _NoteDeleted:
+            self.session.rollback()
+            logger.info("NOTEBOOK_STUDIO_STOPPED note_id=%s kind=%s", note_id, kind)
+            return
         except Exception as exc:  # noqa: BLE001 - public failure is a code, never a trace
+            self.session.rollback()
+            if self._deleted(note_id):
+                logger.info("NOTEBOOK_STUDIO_STOPPED note_id=%s kind=%s", note_id, kind)
+                return
+            row = self.session.get(NotebookNoteTable, note_id) or row
             logger.warning("NOTEBOOK_STUDIO_FAILED note_id=%s kind=%s error=%s", note_id, kind, type(exc).__name__)
             meta.update({"stage": "failed", "stage_label": "生成失败", "error": "生成失败，请稍后重试；可减少勾选的来源或换一个关注点。"})
             row.status = "failed"
             row.meta = meta
+        if self._deleted(note_id):
+            self.session.rollback()
+            logger.info("NOTEBOOK_STUDIO_STOPPED note_id=%s kind=%s", note_id, kind)
+            return
         row.updated_at = _utcnow()
         self.session.add(row)
         conversation = self.session.get(ConversationTable, row.conversation_id)
@@ -536,6 +560,10 @@ class StudioService:
             conversation.updated_at = row.updated_at
             self.session.add(conversation)
         self.session.commit()
+
+
+class _NoteDeleted(Exception):
+    """The note was deleted while generating: the user pressed stop."""
 
 
 _BACKGROUND: set[asyncio.Task] = set()

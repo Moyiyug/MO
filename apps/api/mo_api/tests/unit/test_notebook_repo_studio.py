@@ -254,6 +254,24 @@ def test_studio_generation_lifecycle(engine) -> None:
         assert failed.status == "failed" and "sk-123" not in json.dumps(failed.meta, ensure_ascii=False)
 
 
+def test_studio_stop_by_deleting_the_note_mid_generation(engine) -> None:
+    """Studio's stop button deletes the generating note; the runner must notice and exit quietly."""
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None)
+        asyncio.run(NotebookService(session).add_repo(nb.id, url=REPO, loader=_loader))
+        note = StudioService(session).start(nb.id, "study_guide", None)
+
+        async def complete(_messages):
+            with Session(engine) as other:  # the DELETE arrives from another request while the model runs
+                NotebookService(other).delete_note(nb.id, note.id)
+            return "## 学习指南\n" + "解释段落，" * 60 + "[S1.2]"
+
+        asyncio.run(StudioService(session).run(note.id, complete))
+        session.expire_all()
+        assert session.get(NotebookNoteTable, note.id) is None
+
+
 def test_validate_output_ignores_code_blocks_and_step_headers() -> None:
     from mo_api.services.notebook_studio import validate_output
 
