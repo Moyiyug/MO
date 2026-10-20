@@ -394,6 +394,10 @@ _NUDGE_INTENT: dict[str, re.Pattern[str]] = {
     "literature-scout": re.compile(r"论文|文献|检索|搜|查|证据|引用|paper", re.I),
     "task-workflow": re.compile(r"任务|研究|建|创建|开|task", re.I),
 }
+# A pure question about the report ("what changed since the last version?") asks for an
+# answer, not an action card, even though it contains a word like 改 (eval qa07).
+_QUESTION_ONLY = re.compile(r"(什么|哪些|哪里|多少|吗|么|如何|怎么样|区别|差别)\s*[？?]?\s*$")
+_IMPERATIVE = re.compile(r"帮我|请|把|给我|改成|改写|重写|重新生成|修改一下|改一下|润色|补上|定稿")
 _E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
 _S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
 _SPLIT = re.compile(r"\s*[,，;；、]\s*")
@@ -1017,7 +1021,10 @@ class AgentTurnRuntime:
         if marker is None or not marker.search(content or ""):
             return False
         intent = _NUDGE_INTENT.get(skill_id)
-        if intent is not None and not intent.search(self._turn_user_text(turn_id)):
+        user_text = self._turn_user_text(turn_id)
+        if _QUESTION_ONLY.search(user_text) and not _IMPERATIVE.search(user_text):
+            return False
+        if intent is not None and not intent.search(user_text):
             # Only push toward the action card when the user asked for that kind of work
             # (a glossary request routed to report-critic must not end in a rewrite card).
             return False
