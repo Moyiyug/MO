@@ -252,7 +252,13 @@ class GatewayAgentModelClient:
             "research_landscape",
         )
         cites_sources = re.search(r"\[S\d+(?:\.\d+)?\]", raw) is not None
-        if len(raw) >= 80 and (cites_sources or any(marker in raw for marker in markers)):
+        # A reply about what the assistant can/cannot do (off-topic, capability, "tell me
+        # the topic") makes no research claim: show it as navigation instead of the
+        # unclassified fallback (eval: weather / greetings / capability questions).
+        if _NAVIGATION_REPLY.search(raw) and not re.search(r"\d+(?:\.\d+)?\s*(?:%|ms|mAP|倍)", raw):
+            return AgentModelTurn(content=_unwrap_content(raw), response_kind="navigation")
+        structured = "\n- " in raw or "\n\n" in raw
+        if len(raw) >= 80 and (cites_sources or structured or any(marker in raw for marker in markers)):
             return AgentModelTurn(
                 content=_unwrap_content(raw),
                 tool_calls=turn.tool_calls,
@@ -278,6 +284,10 @@ class GatewayAgentModelClient:
         )
 
 
+_NAVIGATION_REPLY = re.compile(
+    r"查不到|没有[^。\n]{0,12}(?:工具|权限|数据)|我(?:这边|这里)?(?:没法|无法|不能)|暂不支持|不支持|"
+    r"我可以帮你|可以帮你|请告诉我|你可以(?:说|告诉|直接|在|到|去)|想推进哪个|先(?:完成|回答)当前"
+)
 _ENVELOPE_CONTENT = re.compile(r'^\s*\{\s*"content"\s*:\s*(?=")')
 _CLAIMS_START = re.compile(r'"claims"\s*:\s*\[')
 

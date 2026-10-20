@@ -110,13 +110,22 @@ class ResolveStepApprovalArgs(MutatingTaskArgs):
     approved: bool
 
 
+# The six research artifact kinds (models.research_artifact.ArtifactType). The report itself is
+# not an artifact: read it with report_manage.get_report. An enum in the schema lets the model
+# pick a valid value up front instead of guessing ("markdown_report") into a domain failure.
+ArtifactKind = Literal[
+    "research_brief", "research_landscape", "evidence_map",
+    "method_assessment", "experiment_plan", "decision_memo",
+]
+
+
 class ArtifactArgs(TaskIdArgs):
-    artifact_type: str = Field(min_length=1)
+    artifact_type: ArtifactKind = Field(description="Artifact kind; the report is read with report_manage.get_report")
     version: int | None = Field(default=None, ge=1)
 
 
 class CompareArtifactArgs(TaskIdArgs):
-    artifact_type: str = Field(min_length=1)
+    artifact_type: ArtifactKind
     from_version: int = Field(ge=1)
     to_version: int = Field(ge=1)
 
@@ -201,7 +210,7 @@ def _notebook_handler(
 def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
     registry = AgentToolRegistry()
     definitions: list[tuple[str, type[BaseModel], str, bool, str]] = [
-        ("task_manage.create_task", CreateTaskArgs, "high", True, "Create a fixed research task in PlanMode (requires approval)"),
+        ("task_manage.create_task", CreateTaskArgs, "high", True, "Create a NEW fixed research task in PlanMode (requires approval). Only when the user asks for a new research task; never to list, explain or advance existing ones"),
         ("task_manage.get_task", TaskIdArgs, "low", False, "Read one task"),
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
         ("task_manage.find_tasks", FindTasksArgs, "low", False, "Find research tasks by name, topic, or repository keywords (fuzzy). Use when the user refers to a task by description; never ask the user for a task id"),
@@ -226,7 +235,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("research_read.scout_papers", ScoutPapersArgs, "high", True, "Run a bounded paper scout round into the task evidence ledger"),
         ("report_manage.get_report", TaskIdArgs, "low", False, "Read the current report"),
         ("report_manage.get_quality", TaskIdArgs, "low", False, "Read report quality gates"),
-        ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Request versioned report regeneration"),
+        ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Regenerate ONE report section as a new version (requires approval). From chat use target_kind='section' with a key from get_report.section_keys; whole-report regeneration is not available here"),
         ("report_manage.rewrite_sentence", RewriteSentenceArgs, "high", True, "Rewrite one report sentence via section regeneration (requires approval)"),
         ("report_manage.confirm_report", ConfirmReportArgs, "high", True, "Confirm an evidence-gated report"),
     ]

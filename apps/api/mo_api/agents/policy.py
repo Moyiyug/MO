@@ -50,6 +50,12 @@ class AgentResearchClaim(BaseModel):
     def _none_evidence(cls, value: Any) -> Any:
         return [] if value is None else value
 
+    @field_validator("claims_reproduction_success", mode="before")
+    @classmethod
+    def _none_flag(cls, value: Any) -> Any:
+        # Models emit null here (seen in a truncated-envelope salvage that then crashed the turn).
+        return False if value is None else value
+
 
 class EvidenceDescriptor(BaseModel):
     id: str

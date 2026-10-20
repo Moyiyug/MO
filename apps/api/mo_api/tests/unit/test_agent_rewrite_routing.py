@@ -168,3 +168,28 @@ async def test_switch_skill_handoff_exposes_the_new_tools_in_the_same_turn(engin
     assert "agent.switch_skill@1" not in model.offered[1], "one handoff per turn"
     assert turn.skill_id == "report-critic" and outcome.status is TurnStatus.WAITING_USER
     assert [c.status.value for c in calls] == ["completed", "waiting_user"]
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw,kind", [
+    ("今天北京天气我这边查不到——我没有联网查天气的工具，只能帮你处理研究任务和证据相关的事情。", "navigation"),
+    ("请告诉我你想研究的具体主题或问题，我就可以直接为你创建研究任务。", "navigation"),
+    ("向量数据库是一种专门存储高维向量并支持相似度检索的数据库。\n\n- 核心操作是近邻查询，返回距离最近的记录。\n- 索引结构用近似换速度，常见的有 HNSW 和 IVF。", "research"),
+    ("YOLOv8 比 YOLOv5 快 30%。", None),
+])
+async def test_plain_text_replies_are_classified_not_blanked(raw, kind):
+    from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT, GatewayAgentModelClient
+    from mo_api.models.model import ModelAssistantTurn
+
+    class _Gateway:
+        async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
+            return ModelAssistantTurn(content=raw, tool_calls=[])
+
+    turn = await GatewayAgentModelClient(_Gateway()).complete([], [], need_reasoning=False, long_context=False)
+    if kind is None:
+        assert turn.content == UNCLASSIFIED_REPLY_TEXT, "short unsupported assertion stays blanked"
+    else:
+        assert turn.response_kind == kind and turn.content != UNCLASSIFIED_REPLY_TEXT
+        if kind == "research":
+            assert all(c.label.value == "pending" for c in turn.claims)

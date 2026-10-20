@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -131,6 +132,8 @@ def _switch_skill_definition(current: Any, skills: list[Any]) -> AgentToolDefini
             f"You are in skill '{current.id}'. If the user's request needs a capability your "
             "listed tools do not cover, call this ONCE, alone, before anything else, to hand the "
             "request to the right skill; its tools then become available in this same turn. "
+            "Before telling the user something cannot be done here, check the list: if another "
+            "skill can do it, call this instead of refusing or guessing. "
             "Do not call it when your own tools suffice or when a plain answer is enough. "
             "Skills:\n" + "\n".join(lines)
         ),
@@ -385,6 +388,11 @@ _PROPOSAL_MARKERS: dict[str, re.Pattern[str]] = {
     "report-critic": re.compile(_CONFIRM_MARKERS + r"|原句|改写|section_key|建议", re.IGNORECASE),
     "literature-scout": re.compile(_CONFIRM_MARKERS + r"|论文|检索|搜索|scout|补证据|补充证据", re.IGNORECASE),
     "task-workflow": re.compile(_CONFIRM_MARKERS + r"|创建任务|建任务|任务参数|goal|repo_urls", re.IGNORECASE),
+}
+_NUDGE_INTENT: dict[str, re.Pattern[str]] = {
+    "report-critic": re.compile(r"审|评|改|重写|问题|不足|缺口|质量|证据|检查|挑|毛病|review|critique", re.I),
+    "literature-scout": re.compile(r"论文|文献|检索|搜|查|证据|引用|paper", re.I),
+    "task-workflow": re.compile(r"任务|研究|建|创建|开|task", re.I),
 }
 _E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
 _S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
@@ -799,6 +807,15 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "MODEL_CONFIG_INVALID")
         except LookupError:
             return self._fail(turn_id, "SKILL_NOT_FOUND")
+        except Exception:
+            # Never leave a turn "running" forever (seen: a malformed model claim raised a
+            # ValidationError mid-turn and the UI spun until restart).
+            logging.getLogger(__name__).exception("agent turn %s crashed", turn_id)
+            try:
+                self.repository.session.rollback()
+            except Exception:
+                pass
+            return self._fail(turn_id, "AGENT_INTERNAL_ERROR")
 
     async def resume(self, approval_id: str) -> TurnOutcome:
         approval = self.repository.get_approval(approval_id)
@@ -984,12 +1001,25 @@ class AgentTurnRuntime:
                 return True
         return False
 
+    def _turn_user_text(self, turn_id: str) -> str:
+        try:
+            turn = self.repository.get_turn(turn_id)
+            messages, _ = self.repository.page_messages(turn.conversation_id, limit=200)
+        except Exception:
+            return ""
+        return next((m.content or "" for m in messages if m.id == turn.user_message_id), "")
+
     def _should_nudge(self, skill_id: str, turn_id: str, content: str) -> bool:
         tools = _ACTION_SKILL_TOOLS.get(skill_id)
         if not tools:
             return False
         marker = _PROPOSAL_MARKERS.get(skill_id)
         if marker is None or not marker.search(content or ""):
+            return False
+        intent = _NUDGE_INTENT.get(skill_id)
+        if intent is not None and not intent.search(self._turn_user_text(turn_id)):
+            # Only push toward the action card when the user asked for that kind of work
+            # (a glossary request routed to report-critic must not end in a rewrite card).
             return False
         lister = getattr(self.repository, "list_tool_calls_for_turn", None)
         if lister is None:
@@ -1290,6 +1320,11 @@ class AgentTurnRuntime:
                 ),
             }
         ]
+        if self.notebook is not None and not self._has_notebook_sources(turn.conversation_id):
+            prefix.append({
+                "role": "system",
+                "content": "This notebook has no sources yet (nothing to search or cite).",
+            })
         bound = self._bound_task_id(turn)
         if bound:
             prefix.append(

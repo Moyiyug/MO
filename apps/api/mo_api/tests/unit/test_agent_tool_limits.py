@@ -61,3 +61,13 @@ async def test_slow_tool_returns_tool_timeout():
                              tool_name="x.slow_write", tool_version="1", context=ctx, arguments={})
     assert write.error.code == "TOOL_TIMEOUT" and not write.error.retryable
     assert "do not retry" in write.error.resolution
+
+
+def test_artifact_kind_schema_matches_the_enum():
+    import typing
+
+    from mo_api.agents.tools.domain_tools import ArtifactArgs, ArtifactKind
+    from mo_api.models.research_artifact import ArtifactType
+
+    assert set(typing.get_args(ArtifactKind)) == {a.value for a in ArtifactType}
+    assert "enum" in str(ArtifactArgs.model_json_schema()["properties"]["artifact_type"])
