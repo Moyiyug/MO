@@ -391,7 +391,7 @@ _PROPOSAL_MARKERS: dict[str, re.Pattern[str]] = {
 }
 _NUDGE_INTENT: dict[str, re.Pattern[str]] = {
     "report-critic": re.compile(r"审|评|改|重写|问题|不足|缺口|质量|证据|检查|挑|毛病|review|critique", re.I),
-    "literature-scout": re.compile(r"论文|文献|检索|搜|查|证据|引用|paper", re.I),
+    "literature-scout": re.compile(r"论文|文献|补证据|补充证据|引用|paper|scout", re.I),
     # Only a request for a NEW task may be nudged to create_task (eval tw03/hx05: status and
     # delete requests ended in a create_task card).
     "task-workflow": re.compile(r"新建|创建|建一个|建个|开一个|开个|立项|帮我研究|研究一下|new task", re.I),
@@ -402,6 +402,13 @@ _QUESTION_ONLY = re.compile(
     r"(什么|哪些|哪里|多少|吗|么|如何|怎么样|区别|差别)\s*[？?]?\s*$|[？?]\s*$"
 )
 _IMPERATIVE = re.compile(r"帮我|请|把|给我|改成|改写|重写|重新生成|修改一下|改一下|润色|补上|定稿")
+_GUIDED_ANSWER_NUDGE = (
+    "Runtime notice: the learner's message is an attempt at the current check question. Call "
+    "learning.record_answer with their exact words now and relay only the returned feedback; do not "
+    "judge the answer yourself."
+)
+# Questions and commands are not answer attempts (提示/跳过/直接告诉我 have their own actions).
+_GUIDED_NOT_ANSWER = re.compile(r"[？?]\s*$|提示|跳过|直接告诉|下一步|换一题|开始|重新")
 _E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
 _S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
 _SPLIT = re.compile(r"\s*[,，;；、]\s*")
@@ -559,6 +566,12 @@ class AgentTurnRuntime:
                         }
                     )
                 if not normalized.tool_calls:
+                    if nudges_used < 1 and skill.id == "guided-tutor" and self._guided_answer_unrecorded(turn_id):
+                        # The learner answered the check question but the model judged it
+                        # itself (eval gl04): the state machine never saw the answer.
+                        nudges_used += 1
+                        self._runtime_notes.append(_GUIDED_ANSWER_NUDGE)
+                        continue
                     if nudges_used < 1 and self._should_nudge(
                         skill.id, turn_id, normalized.content or ""
                     ):
@@ -1016,6 +1029,25 @@ class AgentTurnRuntime:
         except Exception:
             return ""
         return next((m.content or "" for m in messages if m.id == turn.user_message_id), "")
+
+    def _guided_answer_unrecorded(self, turn_id: str) -> bool:
+        """A check question is open, the learner wrote a statement, and no learning tool ran."""
+        try:
+            turn = self.repository.get_turn(turn_id)
+            if not self._guided_on(turn.conversation_id):
+                return False
+            from ..services.notebook_guided import GuidedService
+
+            state = GuidedService(self.notebook.session).compact_state(turn.conversation_id)
+        except Exception:
+            return False
+        if "当前检查题" not in state or "阶段 checking" not in state:
+            return False
+        text = self._turn_user_text(turn_id).strip()
+        if not text or _GUIDED_NOT_ANSWER.search(text):
+            return False
+        calls = self.repository.list_tool_calls_for_turn(turn_id)
+        return not any(item.tool_name.startswith("learning.") for item in calls)
 
     def _should_nudge(self, skill_id: str, turn_id: str, content: str) -> bool:
         tools = _ACTION_SKILL_TOOLS.get(skill_id)

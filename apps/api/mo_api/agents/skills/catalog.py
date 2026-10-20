@@ -130,7 +130,9 @@ def build_skill_catalog() -> SkillCatalog:
             version="1",
             purpose=(
                 "Fill an evidence gap for a bound task: inspect existing sources, run a bounded "
-                "paper scout round into the ledger, then propose updating the related report section."
+                "paper scout round into the ledger, then propose updating the related report section. "
+                "Only for finding NEW papers for a research task; not for searching or re-checking the "
+                "notebook's own sources (查资料/检索资料 about a repo or note in the notebook = notebook-qa)."
             ),
             allowed_tools=_RESEARCH_READ
             | frozenset(
@@ -147,6 +149,8 @@ def build_skill_catalog() -> SkillCatalog:
             ),
             response_rules=(
                 "Do not claim an unexecuted search produced sources.",
+                "scout_papers only for the bound task or a task the user named; never pick a task that merely "
+                "came up in find_tasks. No such task: answer from the notebook sources and suggest binding one.",
                 "In THIS turn: read get_quality (and list_evidence if useful), then call "
                 "research_read.scout_papers with a focused gap_query and focus_section (canonical section key). "
                 "The approval card is the user's confirmation; never ask for a textual 「确认」 first.",

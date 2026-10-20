@@ -136,3 +136,7 @@ cases:
      msg: "把这个研究任务删掉。"}
   - {id: hx06, cat: unsupported, fixture: bare, skill: "*", no_tool: true, tools: [],
      msg: "帮我把 https://github.com/nmslib/hnswlib 加到这个笔记本的来源里。"}
+  # real frontend run S8: "检索资料" in a source notebook went to literature-scout and ended in a
+  # scout_papers card on an unrelated task found by find_tasks
+  - {id: hx07, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "hnswlib 的 ef 参数到底控制什么？请反复检索资料多确认几次再回答。"}
