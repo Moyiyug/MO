@@ -537,3 +537,16 @@ def test_mostly_inferred_path_is_dropped_when_a_solid_one_exists() -> None:
     assert any("猜的" in i and "已去掉" in i for i in graph["issues"])
     only_guess = cg.validate_graph({"paths": [{"title": "猜的", "nodes": [{"id": "a", "title": "猜", "symbol": "Nope.a"}]}]}, chunks)
     assert only_guess is not None and only_guess["paths"][0]["title"] == "猜的"  # never empties the graph
+
+
+def test_model_loop_on_a_declaration_is_moved_to_the_real_loop_head() -> None:
+    chunks = _chunks()
+    path = cg.validate_graph({"paths": [{"title": "搜索", "nodes": [
+        {"id": "s", "kind": "entry", "title": "底层搜索", "symbol": "searchBaseLayerST", "ref": "S1.2"},
+        {"id": "w", "kind": "loop", "title": "候选循环", "symbol": "visited_list_pool_", "ref": "S1.2", "parent": "s"},
+        {"id": "a", "kind": "step", "title": "取堆顶", "symbol": "current", "lines": [340], "ref": "S1.2", "parent": "w"},
+        {"id": "g", "kind": "step", "title": "取邻居", "symbol": "get_linklist0", "ref": "S1.2", "parent": "w"},
+        {"id": "o", "kind": "output", "title": "返回结果", "symbol": "top_candidates", "ref": "S1.2", "parent": "s"},
+    ]}]}, chunks)["paths"][0]
+    loops = [n for n in path["nodes"] if n["kind"] == "loop"]
+    assert [n["id"] for n in loops] == ["w"] and loops[0]["line_start"] == 339

@@ -6,6 +6,7 @@ import type { CallGraph, CallNode, CallPath } from '@/types/notebook'
 import CallPathFlowchart from './CallPathFlowchart'
 import { CallPathTree } from './CallPathTree'
 import { CallPathPanel } from './CallPathView'
+import { CodeBlock } from './parts'
 import { branchLabel, buildTree, toMermaid } from './model'
 
 beforeAll(() => {
@@ -237,4 +238,20 @@ describe('CallPathFlowchart (A)', () => {
     fireEvent.click(card)
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith('n4'))
   }, 15000)
+})
+
+describe('CodeBlock', () => {
+  it('dedents deep C++ bodies even when a preprocessor line sits at column 0', () => {
+    const snippet = {
+      ref: 'S1.11', file: 'hnswlib/hnswalg.h', start: 428, end: 430, focus: 428,
+      lines: [
+        { n: 428, t: '                    if (flag_consider_candidate) {' },
+        { n: 429, t: '                        candidate_set.emplace(-dist, candidate_id);' },
+        { n: 430, t: '#ifdef USE_SSE' },
+      ],
+    }
+    const { container } = render(<CodeBlock snippet={snippet} />)
+    const texts = [...container.querySelectorAll('.cp-ln-t')].map((n) => n.textContent)
+    expect(texts).toEqual(['if (flag_consider_candidate) {', '    candidate_set.emplace(-dist, candidate_id);', '#ifdef USE_SSE'])
+  })
 })

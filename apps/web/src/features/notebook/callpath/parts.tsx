@@ -65,7 +65,8 @@ function highlight(text: string): ReactNode[] {
 /** Real source lines cut by the server; the focus line is the one the node is anchored to. */
 export function CodeBlock({ snippet, maxLines = 99, onOpenRef }: { snippet: CallSnippet; maxLines?: number; onOpenRef?: (ref: string) => void }) {
   const lines = snippet.lines.slice(0, maxLines)
-  const indent = Math.min(...lines.filter((l) => l.t.trim()).map((l) => l.t.match(/^\s*/)![0].length), 99)
+  // preprocessor lines (#ifdef …) sit at column 0 and would cancel the dedent
+  const indent = Math.min(...lines.filter((l) => l.t.trim() && !l.t.trimStart().startsWith('#')).map((l) => l.t.match(/^\s*/)![0].length), 99)
   return (
     <div className="cp-code">
       <div className="cp-code-head">
@@ -76,7 +77,7 @@ export function CodeBlock({ snippet, maxLines = 99, onOpenRef }: { snippet: Call
         {lines.map((l) => (
           <div key={l.n} className={l.n === snippet.focus ? 'cp-ln is-focus' : 'cp-ln'}>
             <span className="cp-ln-n">{l.n}</span>
-            <span className="cp-ln-t">{highlight(indent < 99 ? l.t.slice(indent) : l.t)}</span>
+            <span className="cp-ln-t">{highlight(indent < 99 ? l.t.slice(Math.min(indent, l.t.match(/^\s*/)![0].length)) : l.t)}</span>
           </div>
         ))}
       </pre>

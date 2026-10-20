@@ -583,6 +583,30 @@ def _apply_source_loops(
             continue
         body_ids = {n["id"] for n in body}
         if loop is None:
+            # the model already drew this loop but pinned it to a weak line (a declaration) or left it
+            # inferred: re-anchor that node on the real loop head instead of adding a second loop
+            parent_of = {n["id"]: n["parent"] for n in nodes}
+            shared = None
+            for cand_id in _ancestors(body[0]["id"], parent_of):
+                cand = next(n for n in nodes if n["id"] == cand_id)
+                if cand["id"] in body_ids:
+                    continue
+                if cand["kind"] == "loop" and all(cand["id"] in _ancestors(n["id"], parent_of) for n in body):
+                    head_code = ""
+                    if cand.get("snippet") and cand["snippet"]["ref"] in chunks and cand["line_start"] is not None:
+                        head_code = chunks[cand["snippet"]["ref"]].code.get(cand["line_start"], "")
+                    if not _LOOP_LINE.search(head_code) and (cand["file"] in (None, path) or not cand["file"]):
+                        shared = cand
+                    break
+            if shared is not None:
+                info = chunks[ref]
+                shared.update(
+                    file=info.path, line_start=head, line_end=last, layer=info.path, inferred=False,
+                    snippet=_snippet(info, head, None, head), refs=list(dict.fromkeys([ref, *shared["refs"]]))[:4],
+                )
+                issues.append(f"{shared['id']}: 循环头改到源码第 {head} 行")
+                loop = shared
+        if loop is None:
             first = body[0]
             info = chunks[ref]
             loop_id = f"loop{head}"
