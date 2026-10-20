@@ -1,9 +1,10 @@
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
-import { Bot, Check, Copy, Pin, RotateCcw, TriangleAlert, UserRound, Wrench } from 'lucide-react'
+import { Check, Copy, Pin, RotateCcw, TriangleAlert, UserRound, Wrench } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import { MoMark } from '@/components/brand/MoLogo'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { Button } from '@/components/ui/button'
 import type { AgentMessageHandoff } from '@/stores/agentUiStore'
@@ -19,6 +20,8 @@ import { safeAgentMarkdown } from '../toolPresentation'
 
 import { AssistantStream } from './AssistantStream'
 import { ToolCallCard } from './ToolCallCard'
+
+const ANSWER_READABLE = { disclosure: 'answer' } as const
 
 type TimelineItem =
   | { kind: 'message'; message: ConversationMessage }
@@ -348,6 +351,7 @@ function MessageCard({
       <SafeMarkdown
         markdown={markdown}
         className="mo-msg-prose"
+        readable={ANSWER_READABLE}
         citationTitles={citations.titles}
         onCitationClick={(href) => {
           const evidenceId = citations.evidenceByHref[href]
@@ -359,8 +363,8 @@ function MessageCard({
   return (
     <div className="mo-agent-message-assistant">
       <div className="mo-agent-message-assistant-meta">
-        <Bot aria-hidden="true" className="size-3.5" />
-        MO Agent
+        <MoMark small className="mo-msg-mark" title="" />
+        MO
         {uncited ? (
           <span className="mo-uncited" title="这条回答没有附来源引用，请核对后再使用">
             <TriangleAlert className="size-3" aria-hidden="true" />未附引用

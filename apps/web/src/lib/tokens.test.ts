@@ -11,7 +11,7 @@ describe('visual tokens', () => {
   })
   it('brand link stays blue on the welcome page (no ink background when current)', () => {
     const block = css.match(/\.mo-brand-link\[aria-current='page'\]\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(block).toMatch(/--mo-blueprint-blue/)
+    expect(block).toMatch(/--mo-(blueprint-blue|cobalt)/)
     expect(block).not.toMatch(/var\(--mo-ink\)/)
   })
   it('only the current task stage is blue-filled; the viewed stage gets an underline', () => {

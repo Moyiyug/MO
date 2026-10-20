@@ -42,6 +42,8 @@ import { QuizView } from './QuizView'
 import { STAGE_LABEL, STAGE_ORDER, STUDIO_KINDS, STUDIO_LABEL } from './studioKinds'
 import type { ChunkIndex } from './useChunkIndex'
 
+const STUDIO_READABLE = { disclosure: 'document' } as const
+
 export type ResearchAction = 'review' | 'scout' | 'create_task' | 'export'
 
 export interface StudioPanelProps {
@@ -334,6 +336,7 @@ function NoteViewer({
             onSourceRef={onOpenRef}
             onEvidence={onEvidence}
             className="mo-note-body"
+            readable={note.origin === 'studio' ? STUDIO_READABLE : true}
           />
         ) : null}
       </div>

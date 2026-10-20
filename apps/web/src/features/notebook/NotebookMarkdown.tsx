@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
+import type { ReadableOptions } from '@/components/common/markdown/readable'
 import { buildAgentCitationMap, linkSourceCitations, markInferences } from '@/features/agent/agentCitations'
 import { redactAgentMarkdown } from '@/features/agent/toolPresentation'
 
@@ -13,6 +14,8 @@ export interface NotebookMarkdownProps {
   onSourceRef?: (ref: string) => void
   onEvidence?: (evidenceId: string) => void
   className?: string
+  /** 阅读优化：引用并到段尾、标识符只首次高亮；disclosure 折叠细节（见 SafeMarkdown）。默认开启。 */
+  readable?: boolean | ReadableOptions
 }
 
 interface HoverState {
@@ -24,7 +27,7 @@ interface HoverState {
 /** Markdown with [E##] ledger citations and [S#.#] notebook citations: hover previews, click opens the source. */
 const NO_EVIDENCE: string[] = []
 
-export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, onSourceRef, onEvidence, className }: NotebookMarkdownProps) {
+export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, onSourceRef, onEvidence, className, readable = true }: NotebookMarkdownProps) {
   const wrapper = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<HoverState | null>(null)
   const prepared = useMemo(() => {
@@ -57,6 +60,7 @@ export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, o
       <SafeMarkdown
         markdown={prepared.markdown}
         className={className}
+        readable={readable}
         citationTitles={prepared.titles}
         onCitationClick={(href) => {
           const ref = prepared.refByHref[href]
@@ -70,7 +74,7 @@ export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, o
         }}
       />
     ),
-    [prepared, className, onSourceRef, onEvidence],
+    [prepared, className, readable, onSourceRef, onEvidence],
   )
 
   const chunk = hover ? chunks.byRef[hover.ref] : null

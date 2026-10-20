@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { RouteTransition } from '@/components/common/motion/RouteTransition'
 import { routePaths } from '../routePaths'
+import { MoLockup } from '@/components/brand/MoLogo'
 
 export function GlobalShell() {
   const location = useLocation()
@@ -12,7 +13,7 @@ export function GlobalShell() {
       </a>
       <header className="mo-global-header">
         <NavLink className="mo-brand-link" to={routePaths.welcome()}>
-          MO
+          <MoLockup className="mo-brand-lockup" title="MO" />
         </NavLink>
         <nav aria-label="全局导航">
           <NavLink to={routePaths.agent.list()}>笔记本</NavLink>

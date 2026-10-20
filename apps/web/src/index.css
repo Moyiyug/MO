@@ -263,20 +263,21 @@
   }
 
   .mo-global-header .mo-brand-link {
+    display: inline-flex;
     flex: 0 0 auto;
-    padding-inline: 0.85rem;
-    color: var(--mo-paper-strong);
-    background: var(--mo-blueprint-blue);
-    clip-path: var(--mo-clip-cut-sm);
-    font-size: 1rem;
-    letter-spacing: 0.12em;
+    align-items: center;
+    padding: 0.2rem 0.25rem;
+    color: var(--mo-cobalt);
+    background: transparent;
   }
 
   .mo-global-header .mo-brand-link:hover,
   .mo-global-header .mo-brand-link[aria-current='page'] {
-    color: var(--mo-paper-strong);
-    background: var(--mo-blueprint-blue);
+    color: var(--mo-cobalt-deep);
+    background: transparent;
   }
+
+  .mo-global-header .mo-brand-lockup { display: block; width: auto; height: 1.85rem; }
 
   .mo-shell > main {
     width: 100%;

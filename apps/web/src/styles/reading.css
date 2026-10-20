@@ -1,0 +1,151 @@
+/*
+ * MO 设计规范（tokens）+ 模型输出阅读样式。
+ * 方向：结论先行、细节按需；15px 正文、约 65ch 行宽、两级标题、轻量行内代码、段尾合并引用。
+ * 该文件不在 @layer 内：它需要覆盖 SafeMarkdown 上的 Tailwind prose-* 工具类。
+ * 选择器全部挂在 .mo-read / .mo-ds-* 之下，不影响其他界面。
+ */
+:root {
+  /* type scale */
+  --ds-fs-xs: 0.75rem;     /* 12 辅助 */
+  --ds-fs-sm: 0.8125rem;   /* 13 元信息、表格 */
+  --ds-fs-body: 0.9375rem; /* 15 正文 */
+  --ds-fs-lead: 1rem;      /* 16 结论句 */
+  --ds-fs-h2: 1.0625rem;   /* 17 一级标题 */
+  --ds-fs-h3: 0.9375rem;   /* 15 二级标题 */
+  --ds-fs-code: 0.8125rem; /* 13 代码 */
+  --ds-lh-body: 1.8;
+  --ds-lh-tight: 1.45;
+  --ds-measure: 65ch;
+  /* spacing (4px grid) */
+  --ds-space-1: 0.25rem; --ds-space-2: 0.5rem; --ds-space-3: 0.75rem;
+  --ds-space-4: 1rem; --ds-space-5: 1.25rem; --ds-space-6: 1.5rem; --ds-space-8: 2rem;
+  --ds-para-gap: 0.9em;
+  /* color */
+  --ds-accent: #2F4FD0;
+  --ds-accent-deep: #243fb0;
+  --ds-accent-soft: #eef1fc;
+  --ds-accent-line: oklch(0.82 0.06 265 / 65%);
+  --ds-ink: oklch(0.22 0.025 255);
+  --ds-ink-2: oklch(0.38 0.025 255);
+  --ds-ink-3: oklch(0.55 0.02 255);
+  --ds-rule: oklch(0.88 0.012 250);
+  --ds-surface: #ffffff;
+  --ds-surface-2: #f6f7fa;
+  --ds-code-bg: oklch(0.965 0.008 255);
+  --ds-code-ink: oklch(0.34 0.07 262);
+  /* radius */
+  --ds-radius-sm: 4px; --ds-radius-md: 8px; --ds-radius-lg: 12px; --ds-radius-pill: 999px;
+}
+
+/* ---------- reading prose (SafeMarkdown readable) ---------- */
+.mo-read { color: var(--ds-ink); }
+.mo-read.mo-msg-prose, .mo-read.mo-note-body {
+  max-width: var(--ds-measure);
+  font-size: var(--ds-fs-body);
+  line-height: var(--ds-lh-body);
+}
+.mo-read p { margin: 0 0 var(--ds-para-gap); }
+.mo-read > :last-child, .mo-read .mo-more-body > :last-child { margin-bottom: 0; }
+.mo-read p.mo-lead { font-size: var(--ds-fs-lead); font-weight: 500; line-height: 1.75; color: var(--ds-ink); }
+.mo-read ul, .mo-read ol { margin: 0 0 var(--ds-para-gap); padding-left: 1.25em; }
+.mo-read li { margin: 0.35em 0; padding-left: 0.15em; }
+.mo-read li::marker { color: var(--ds-ink-3); }
+.mo-read ol > li::marker { font-variant-numeric: tabular-nums; font-size: 0.9em; }
+.mo-read li > p { margin: 0 0 0.35em; }
+.mo-read strong { font-weight: 600; color: var(--ds-ink); }
+
+/* two heading levels: h1/h2 = section, h3+ = subsection */
+.mo-read h1, .mo-read h2 {
+  margin: 1.75em 0 0.55em; padding: 0; border: 0;
+  font-size: var(--ds-fs-h2); font-weight: 650; line-height: var(--ds-lh-tight); letter-spacing: 0; color: var(--ds-ink);
+}
+.mo-read h1::before, .mo-read h2::before {
+  content: ''; display: inline-block; width: 0.42em; height: 0.42em; margin: 0 0.5em 0.12em 0;
+  border: 1.5px solid var(--ds-accent); vertical-align: middle;
+}
+.mo-read h3, .mo-read h4, .mo-read h5, .mo-read h6 {
+  margin: 1.35em 0 0.35em; padding: 0; border: 0;
+  font-size: var(--ds-fs-h3); font-weight: 650; line-height: var(--ds-lh-tight); color: var(--ds-ink);
+}
+.mo-read > h1:first-child, .mo-read > h2:first-child, .mo-read > h3:first-child { margin-top: 0; }
+
+/* inline code: light, first mention only */
+.mo-read code.mo-icode, .mo-read :not(pre) > code.mo-icode {
+  padding: 0.06em 0.32em; border: 0; border-radius: var(--ds-radius-sm);
+  background: var(--ds-code-bg); color: var(--ds-code-ink);
+  font-family: var(--mo-font-mono); font-size: 0.86em; font-weight: 500;
+}
+.mo-read code.mo-code-repeat, .mo-read :not(pre) > code.mo-code-repeat {
+  padding: 0; border: 0; background: none; color: inherit;
+  font-family: var(--mo-font-mono); font-size: 0.9em; font-weight: 400;
+}
+.mo-read code::before, .mo-read code::after { content: none !important; }
+
+/* code boxes */
+.mo-read .mo-codebox { position: relative; margin: 0.25em 0 var(--ds-para-gap); }
+.mo-read .mo-codebox pre {
+  margin: 0; padding: 0.7rem 0.85rem; border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-2) !important; color: oklch(0.26 0.03 255) !important;
+  font-size: var(--ds-fs-code); line-height: 1.6; overflow-x: auto;
+}
+.mo-read .mo-codebox pre code { display: block; padding: 0 !important; background: transparent !important; color: inherit !important; font-size: inherit; white-space: pre; }
+.mo-read .mo-codebox.is-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mo-codebox-wrap {
+  position: absolute; top: 0.35rem; right: 0.4rem; z-index: 1;
+  padding: 0.05rem 0.45rem; border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface); color: var(--ds-ink-3); font-size: 0.6875rem; line-height: 1.6; cursor: pointer;
+  opacity: 0; transition: opacity 120ms ease-out;
+}
+.mo-codebox:hover .mo-codebox-wrap, .mo-codebox-wrap:focus-visible, .mo-codebox-wrap[aria-pressed='true'] { opacity: 1; }
+.mo-codebox-wrap:hover { color: var(--ds-accent); border-color: var(--ds-accent-line); }
+
+/* tables */
+.mo-read table { font-size: var(--ds-fs-sm); line-height: 1.6; }
+.mo-read th { background: var(--ds-surface-2); font-weight: 600; }
+
+/* citations: one compact group at the end of each paragraph / point */
+.mo-read .mo-cite-group {
+  display: inline-flex; align-items: center; margin-left: 0.3em; padding: 0 1px;
+  border: 1px solid var(--ds-accent-line); border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent-soft); vertical-align: 0.1em; line-height: 1; white-space: nowrap;
+}
+.mo-read .mo-cite-group .mo-cite { margin: 0; font-size: inherit; line-height: 1; vertical-align: baseline; }
+.mo-read .mo-cite-group .mo-cite + .mo-cite { border-left: 1px solid var(--ds-accent-line); }
+.mo-read .mo-cite-group .mo-cite a {
+  display: inline-flex; align-items: center; min-width: 0; height: 1.05rem; padding: 0 0.32rem; margin: 0;
+  border: 0; border-radius: var(--ds-radius-pill); background: transparent;
+  color: var(--ds-accent) !important; font: 600 0.65rem/1 var(--mo-font-sans); font-variant-numeric: tabular-nums;
+  text-decoration: none !important; vertical-align: baseline;
+}
+.mo-read .mo-cite-group .mo-cite a:hover, .mo-read .mo-cite-group .mo-cite a:focus-visible { background: var(--ds-accent); color: #fff !important; }
+
+/* details on demand */
+.mo-read details.mo-more { margin: 0.2em 0 var(--ds-para-gap); }
+.mo-read details.mo-more > summary {
+  display: inline-flex; align-items: center; gap: 0.35em; padding: 0.15rem 0.6rem 0.15rem 0.5rem;
+  border: 1px solid var(--ds-rule); border-radius: var(--ds-radius-pill);
+  color: var(--ds-ink-2); font-size: var(--ds-fs-xs); font-weight: 600; line-height: 1.6; list-style: none; cursor: pointer;
+  transition: color 120ms ease-out, border-color 120ms ease-out;
+}
+.mo-read details.mo-more > summary::-webkit-details-marker { display: none; }
+.mo-read details.mo-more > summary::before {
+  content: ''; width: 0.4em; height: 0.4em; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform 120ms ease-out;
+}
+.mo-read details.mo-more > summary:hover { color: var(--ds-accent); border-color: var(--ds-accent-line); }
+.mo-read details.mo-more[open] > summary { font-size: 0; gap: 0; }
+.mo-read details.mo-more[open] > summary::before { transform: rotate(45deg); font-size: var(--ds-fs-xs); }
+.mo-read details.mo-more[open] > summary::after { content: '收起详情'; margin-left: 0.35rem; font-size: var(--ds-fs-xs); }
+.mo-read .mo-more-body { margin-top: 0.7em; padding-left: 0.85em; border-left: 1px solid var(--ds-rule); }
+@media print {
+  .mo-read details.mo-more > summary { display: none; }
+  .mo-read .mo-more-body { margin: 0; padding: 0; border: 0; }
+}
+
+/* 「推断」 tag stays visible but quiet */
+.mo-read strong:has(> .mo-infer), .mo-read .mo-infer { font-weight: 500; }
+
+/* ---------- brand ---------- */
+.mo-logo { color: var(--ds-accent); overflow: visible; }
+.mo-agent-message-assistant-meta .mo-msg-mark { width: 0.95rem; height: 0.95rem; flex: none; }
+.mo-welcome-hero h1 .mo-welcome-lockup { display: block; width: auto; height: 0.78em; margin: 0.08em 0 0.06em; }

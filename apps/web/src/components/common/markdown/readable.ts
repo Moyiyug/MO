@@ -1,0 +1,279 @@
+/**
+ * Reading-oriented hast transforms for model output ("结论先行，细节按需"):
+ *
+ * - citeGroups: citation chips inside a paragraph / list item move to its end as one compact group.
+ * - codeOnce:   an identifier is styled as inline code only on its first mention; repeats render plain.
+ * - disclosure: keep the lead paragraph + up to 3 points visible; fold the rest behind 「展开详情」.
+ *
+ * They run after rehype-sanitize, so the classes and <details> they add are trusted markup.
+ */
+
+export interface HText {
+  type: 'text'
+  value: string
+}
+export interface HElement {
+  type: 'element'
+  tagName: string
+  properties: Record<string, unknown>
+  children: HNode[]
+}
+export type HNode = HElement | HText | { type: 'comment' | 'raw' | 'doctype'; value?: string }
+export interface HRoot {
+  type: 'root'
+  children: HNode[]
+}
+
+export type DisclosureMode = 'answer' | 'document'
+
+const BLOCK = new Set(['p', 'ul', 'ol', 'pre', 'table', 'blockquote', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'details', 'figure'])
+const MAX_POINTS = 3
+
+export const isElement = (node: HNode | undefined, tag?: string): node is HElement =>
+  !!node && node.type === 'element' && (!tag || (node as HElement).tagName === tag)
+
+const tagOf = (node: HNode | undefined) => (node && node.type === 'element' ? (node as HElement).tagName : '')
+
+const isWhitespace = (node: HNode) => node.type === 'text' && !(node as HText).value.trim()
+
+function isCite(node: HNode): node is HElement {
+  return isElement(node, 'a') && String(node.properties?.href ?? '').startsWith('#cite-')
+}
+
+export function textOf(node: HNode): string {
+  if (node.type === 'text') return (node as HText).value
+  if (isElement(node)) return node.children.map(textOf).join('')
+  return ''
+}
+
+function el(tagName: string, className: string | null, children: HNode[], properties: Record<string, unknown> = {}): HElement {
+  return { type: 'element', tagName, properties: className ? { ...properties, className: [className] } : properties, children }
+}
+
+function classes(node: HElement): string[] {
+  const value = node.properties?.className
+  return Array.isArray(value) ? value.map(String) : typeof value === 'string' ? value.split(/\s+/) : []
+}
+
+function addClass(node: HElement, name: string) {
+  node.properties = { ...node.properties, className: [...classes(node), name] }
+}
+
+/** Tidy the text left behind once chips are pulled out: no space before CJK punctuation, no doubled spaces. */
+function tidyText(children: HNode[]): HNode[] {
+  const merged: HNode[] = []
+  for (const child of children) {
+    const last = merged[merged.length - 1]
+    if (child.type === 'text' && last?.type === 'text') (last as HText).value += (child as HText).value
+    else merged.push(child.type === 'text' ? { ...(child as HText) } : child)
+  }
+  for (let i = 0; i < merged.length; i += 1) {
+    const node = merged[i]
+    if (node.type !== 'text') continue
+    const text = node as HText
+    text.value = text.value.replace(/[ \t]+(?=[，。；：！？、）)\],.;:!?])/g, '').replace(/[ \t]{2,}/g, ' ')
+  }
+  return merged
+}
+
+/** Move citation chips of one inline run to its end, deduplicated, wrapped in span.mo-cite-group. */
+function groupRun(container: HElement) {
+  const firstBlock = container.children.findIndex((child) => isElement(child) && BLOCK.has(child.tagName))
+  const end = firstBlock === -1 ? container.children.length : firstBlock
+  const inline = container.children.slice(0, end)
+  const cites: HElement[] = []
+  const seen = new Set<string>()
+  const kept: HNode[] = []
+  const SEP = /^[\s、，,;；]*$/
+  inline.forEach((child, i) => {
+    // separators between two chips ("[S1][S2]、[S3]") go away with the chips
+    if (child.type === 'text' && SEP.test((child as HText).value) && i > 0 && isCite(inline[i - 1]) && inline[i + 1] && isCite(inline[i + 1])) return
+    if (isCite(child)) {
+      const href = String(child.properties.href)
+      if (!seen.has(href)) {
+        seen.add(href)
+        cites.push(child)
+      }
+      return
+    }
+    kept.push(child)
+  })
+  if (!cites.length) return
+  const tidy = tidyText(kept)
+  const last = tidy[tidy.length - 1]
+  if (last?.type === 'text') (last as HText).value = (last as HText).value.replace(/\s+$/, '')
+  container.children = [...tidy, el('span', 'mo-cite-group', cites), ...container.children.slice(end)]
+}
+
+export function citeGroups(tree: HRoot | HElement) {
+  const walk = (node: HRoot | HElement) => {
+    for (const child of node.children) {
+      if (!isElement(child)) continue
+      if (child.tagName === 'pre' || child.tagName === 'code') continue
+      if (child.tagName === 'p' || child.tagName === 'li' || /^h[1-6]$/.test(child.tagName)) groupRun(child)
+      walk(child)
+    }
+  }
+  walk(tree)
+}
+
+/** Inline code: highlight an identifier on its first mention only. */
+export function codeOnce(tree: HRoot | HElement) {
+  const seen = new Set<string>()
+  const walk = (node: HRoot | HElement) => {
+    for (const child of node.children) {
+      if (!isElement(child)) continue
+      if (child.tagName === 'pre') continue
+      if (child.tagName === 'code') {
+        const key = textOf(child).trim()
+        if (seen.has(key)) addClass(child, 'mo-code-repeat')
+        else {
+          seen.add(key)
+          addClass(child, 'mo-icode')
+        }
+        continue
+      }
+      walk(child)
+    }
+  }
+  walk(tree)
+}
+
+/** Mark block code so the renderer can tell it from inline code (unlabelled fences have no language class). */
+export function markBlockCode(tree: HRoot | HElement) {
+  const walk = (node: HRoot | HElement) => {
+    for (const child of node.children) {
+      if (!isElement(child)) continue
+      if (child.tagName === 'pre') {
+        for (const code of child.children) if (isElement(code, 'code')) addClass(code, 'mo-block-code')
+        continue
+      }
+      walk(child)
+    }
+  }
+  walk(tree)
+}
+
+interface Split {
+  visible: HNode[]
+  hidden: HNode[]
+}
+
+/** Split a run of blocks into lead (+ points) and the rest. `points` = how many list items may stay visible. */
+function splitBlocks(blocks: HNode[], points: number, allowPoints: boolean): Split {
+  const visible: HNode[] = []
+  const hidden: HNode[] = []
+  let index: number
+  const items = blocks.filter((node) => !isWhitespace(node))
+  const take = (node: HNode) => visible.push(node)
+  const first = items[0]
+  if (!first) return { visible, hidden }
+  const takeList = (list: HElement) => {
+    const lis = list.children.filter((child) => isElement(child, 'li'))
+    if (lis.length <= points) {
+      take(list)
+      return
+    }
+    take({ ...list, children: lis.slice(0, points) })
+    const rest: HElement = { ...list, properties: { ...list.properties }, children: lis.slice(points) }
+    if (list.tagName === 'ol') rest.properties.start = Number(list.properties.start ?? 1) + points
+    hidden.push(rest)
+  }
+  if (tagOf(first) === 'p') {
+    take(first)
+    index = 1
+    const second = items[1]
+    if (allowPoints && second && isElement(second) && (second.tagName === 'ul' || second.tagName === 'ol')) {
+      takeList(second)
+      index = 2
+    } else if (allowPoints && second && isElement(second, 'table')) {
+      take(second)
+      index = 2
+    }
+  } else if (tagOf(first) === 'ul' || tagOf(first) === 'ol') {
+    takeList(first as HElement)
+    index = 1
+  } else {
+    take(first)
+    index = 1
+  }
+  hidden.push(...items.slice(index))
+  return { visible, hidden }
+}
+
+function worthFolding(hidden: HNode[]): boolean {
+  if (!hidden.length) return false
+  const heavy = hidden.some((node) => isElement(node) && ['pre', 'table', 'ul', 'ol', 'blockquote', 'h2', 'h3', 'h4'].includes(node.tagName))
+  return heavy || hidden.map(textOf).join('').trim().length > 90
+}
+
+function details(hidden: HNode[], label = '展开详情'): HElement {
+  return el('details', 'mo-more', [el('summary', null, [{ type: 'text', value: label }]), el('div', 'mo-more-body', hidden)])
+}
+
+const headingLevel = (node: HNode) => (isElement(node) && /^h[1-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0)
+
+export function disclosure(tree: HRoot, mode: DisclosureMode) {
+  const nodes = tree.children
+  if (mode === 'answer') {
+    // One fold for the whole answer: lead + up to 3 points stay, everything else (incl. later sections) folds.
+    let start = 0
+    const lead: HNode[] = []
+    while (start < nodes.length && (isWhitespace(nodes[start]) || headingLevel(nodes[start]))) {
+      if (headingLevel(nodes[start])) lead.push(nodes[start])
+      start += 1
+    }
+    const firstHeading = nodes.findIndex((node, i) => i >= start && headingLevel(node) > 0)
+    const sectionEnd = firstHeading === -1 ? nodes.length : firstHeading
+    const { visible, hidden } = splitBlocks(nodes.slice(start, sectionEnd), MAX_POINTS, true)
+    const rest = [...hidden, ...nodes.slice(sectionEnd).filter((node) => !isWhitespace(node))]
+    const leadPara = visible.find((node) => isElement(node, 'p'))
+    if (leadPara && isElement(leadPara)) addClass(leadPara, 'mo-lead')
+    if (!worthFolding(rest)) {
+      return
+    }
+    tree.children = [...lead, ...visible, details(rest)]
+    return
+  }
+  // Document: fold per section. h2 (and the preamble) keep lead + 3 points; h3+ keep only their lead.
+  const out: HNode[] = []
+  let i = 0
+  const flush = (level: number, blocks: HNode[]) => {
+    const { visible, hidden } = splitBlocks(blocks, level >= 3 ? 1 : MAX_POINTS, level < 3)
+    const leadPara = visible.find((node) => isElement(node, 'p'))
+    if (leadPara && isElement(leadPara) && level < 3) addClass(leadPara, 'mo-lead')
+    if (worthFolding(hidden)) out.push(...visible, details(hidden))
+    else out.push(...visible, ...hidden)
+  }
+  let level = 0
+  let section: HNode[] = []
+  while (i < nodes.length) {
+    const node = nodes[i]
+    const h = headingLevel(node)
+    if (h && h <= 3) {
+      flush(level, section)
+      out.push(node)
+      level = h
+      section = []
+    } else {
+      section.push(node)
+    }
+    i += 1
+  }
+  flush(level, section)
+  tree.children = out
+}
+
+export interface ReadableOptions {
+  disclosure?: DisclosureMode
+}
+
+/** rehype plugin (use after rehype-sanitize). */
+export function rehypeReadable(options: ReadableOptions = {}) {
+  return (tree: HRoot) => {
+    markBlockCode(tree)
+    citeGroups(tree)
+    codeOnce(tree)
+    if (options.disclosure) disclosure(tree, options.disclosure)
+  }
+}

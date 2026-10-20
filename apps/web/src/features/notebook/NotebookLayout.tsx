@@ -36,6 +36,8 @@ import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
 import { useChunkIndex } from './useChunkIndex'
 
+const ANSWER_READABLE = { disclosure: 'answer' } as const
+
 type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow'
 
 export interface NotebookLayoutProps {
@@ -287,6 +289,7 @@ export function NotebookLayout({
                   onSourceRef={openRef}
                   onEvidence={onEvidence}
                   className="mo-msg-prose"
+                  readable={ANSWER_READABLE}
                 />
               ),
               onSaveNote,
