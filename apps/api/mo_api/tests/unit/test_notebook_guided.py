@@ -141,7 +141,7 @@ def test_guided_skip_and_uncited_lesson_fails_honestly(engine) -> None:
         tutor = FakeTutor()
         row = service.start(nb, goal="", level="intro")
         asyncio.run(service.run_job(row.id, tutor))
-        tutor.uncited_lessons = 2
+        tutor.uncited_lessons = 3  # every attempt uncited -> honest failure
         state = _run(service, nb, tutor, "begin")
         assert state["phase"] == "failed" and state["error"] and state["lesson"] is None
         state = _run(service, nb, tutor, "retry")

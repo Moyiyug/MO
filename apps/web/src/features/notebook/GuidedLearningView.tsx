@@ -226,11 +226,18 @@ function RailStep({ step, current }: { step: GuidedStep; current: boolean }) {
 
 function CodeBlock({ code, note, onOpenRef }: { code: GuidedCode; note?: string; onOpenRef: (ref: string) => void }) {
   const lines = code.text.split('\n')
+  const [wrap, setWrap] = useState(false)
+  const long = lines.some((line) => line.length > 72)
   return (
-    <figure className="mo-guided-code">
+    <figure className={`mo-guided-code ${wrap ? 'is-wrap' : ''}`}>
       <figcaption>
         <FileCode2 className="size-3.5" aria-hidden="true" />
         <span>{code.path}:{code.start_line}-{code.end_line}</span>
+        {long ? (
+          <button type="button" className="mo-guided-wrap" aria-pressed={wrap} onClick={() => setWrap((value) => !value)}>
+            {wrap ? '不换行' : '自动换行'}
+          </button>
+        ) : null}
         <button type="button" onClick={() => onOpenRef(code.ref)} title="在左栏打开源码并定位">打开 {code.ref}</button>
       </figcaption>
       <pre>

@@ -43,7 +43,7 @@ export function MoMark({ className, small = false, title = 'MO' }: { className?:
   return (
     <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" className={cn('mo-logo', className)} {...(title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true })}>
       {small ? (
-        <OGraph cx={24} cy={24} r={20} ring={3.4} edge={2.4} node={3.3} hub={4} rim={false} />
+        <OGraph cx={24} cy={24} r={19.5} ring={3} edge={2.7} node={3.3} hub={3.9} rim={false} />
       ) : (
         <OGraph cx={24} cy={24} r={20.5} ring={2.8} edge={1.6} node={2.6} hub={3} rim />
       )}

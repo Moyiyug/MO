@@ -595,7 +595,8 @@ class GuidedService:
             await handler(row, complete)
             row.error = None
         except Exception as exc:  # noqa: BLE001 - public failure is Chinese copy, never a trace
-            logger.warning("GUIDED_JOB_FAILED session=%s job=%s error=%s", session_id, job, type(exc).__name__)
+            code = str(exc) if re.fullmatch(r"[A-Z_]{3,40}", str(exc)) else ""
+            logger.warning("GUIDED_JOB_FAILED session=%s job=%s error=%s %s", session_id, job, type(exc).__name__, code)
             if job in {"plan", "teach"}:
                 row.phase = "failed"
             row.error = {
@@ -691,7 +692,7 @@ anchors 给 1-2 个最能讲清这个概念的片段标签，必须来自下面�
 输出 JSON：{{"conclusion":"一句话结论（不超过 45 字），引用放句末","points":["最多 3 条要点，每条一句（不超过 60 字），引用放句末；不要重复结论"],"code_ref":"最能说明的代码片段标签","focus_lines":[起始行号, 结束行号],"code_note":"这几行在做什么（一句话）","details":"可选：展开的补充说明（Markdown，3-6 句，带引用），没有就给空字符串"}}
 focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不超过 14 行，选最能体现这个概念的几行（不要选 #include 之类的文件开头）。不要出题。"""
         lesson = None
-        for attempt in range(2):
+        for attempt in range(3):
             data = await self._ask(complete, "notebook.tutor", task if attempt == 0 else task + "\n上一版缺少有效引用：每条结论和要点都必须带上面出现过的 [S#.#] 标签。", context)
             conclusion, c_refs = _clean_refs(data.get("conclusion"), valid)
             points = []
@@ -729,10 +730,13 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
 刚讲过的内容：{lesson['conclusion']} {' '.join(lesson['points'])}
 出 1 道能检验是否真正理解的题（不要考记忆行号；问「为什么 / 会怎样 / 输入输出是什么」），学习者用 1-3 句话能答。
 输出 JSON：{{"question":"题干（可用反引号写代码）","kind":"short","reference_answer":"参考答案，1-3 句，带引用","rubric":["判对必须提到的要点 1","要点 2"],"misconception":"这道题最常见的误解（一句话）","refs":["S1.9"]}}"""
-        data = await self._ask(complete, "notebook.tutor", task, context)
-        answer, a_refs = _clean_refs(data.get("reference_answer"), valid)
-        question = _s(data.get("question"), 600)
-        if not question or not answer:
+        for _attempt in range(2):
+            data = await self._ask(complete, "notebook.tutor", task, context)
+            answer, a_refs = _clean_refs(data.get("reference_answer"), valid)
+            question = _s(data.get("question"), 600)
+            if question and answer:
+                break
+        else:
             raise RuntimeError("CHECK_FAILED")
         state["check"] = {
             "question": question,
