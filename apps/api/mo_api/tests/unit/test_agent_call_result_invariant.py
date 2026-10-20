@@ -51,3 +51,35 @@ async def test_refused_calls_reply_to_the_model(engine, skill, first, code) -> N
     assert "user_message" not in seen, "Chinese user copy is not model context"
     stored = (calls[0].result_summary or {}).get("error") or {}
     assert stored.get("user_message"), "the tool card gets Chinese copy"
+
+
+@pytest.mark.asyncio
+async def test_calls_after_an_approval_pause_get_not_executed(engine) -> None:
+    from mo_api.agents.model_protocol import ModelToolCall
+    from mo_api.models.agent import ApprovalDecision, TurnStatus
+    from mo_api.tests.unit.test_agent_guards import REWRITE
+
+    batch = AgentModelTurn(tool_calls=[
+        ModelToolCall(id="a", name="report_manage.get_quality", arguments={"task_id": "t1"}),
+        ModelToolCall(id="b", name="report_manage.rewrite_sentence", arguments=REWRITE),
+        ModelToolCall(id="c", name="research_read.list_evidence", arguments={"task_id": "t1"}),
+    ])
+    model = _Model("report-critic", [batch, FINAL])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(conversation.id, content="改写", idempotency_key="m1", bound_task_id="t1")
+        runtime = _runtime(session, model, _Facade())
+        first = await runtime.run(accepted.turn.id)
+        calls = _assert_every_call_has_result(repo, conversation.id, accepted.turn.id)
+        assert first.status is TurnStatus.WAITING_USER
+        assert [c.error_code for c in calls] == [None, None, "NOT_EXECUTED"]
+        approval = repo.list_pending_approvals(conversation.id)[-1]
+        repo.decide_approval_once(approval.id, decision=ApprovalDecision.APPROVE, idempotency_key="d1")
+        second = await runtime.resume(approval.id)
+        _assert_every_call_has_result(repo, conversation.id, accepted.turn.id)
+    assert second.status is TurnStatus.COMPLETED
+    replay = model.messages[-1]
+    ids = [tc["id"] for m in replay if m.get("tool_calls") for tc in m["tool_calls"]]
+    answered = [m.get("tool_call_id") for m in replay if m.get("role") == "tool"]
+    assert ids == answered and len(ids) == 3, "replayed history pairs every call with its result"

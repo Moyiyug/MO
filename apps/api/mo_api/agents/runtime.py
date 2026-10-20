@@ -505,7 +505,7 @@ class AgentTurnRuntime:
                 ):
                     self._persist_interim(turn_id, normalized)
                     interim_persisted = True
-                for proposed in normalized.tool_calls:
+                for index, proposed in enumerate(normalized.tool_calls):
                     turn = self.repository.get_turn(turn_id)
                     call = self.repository.record_tool_call(
                         turn_id=turn_id,
@@ -657,6 +657,9 @@ class AgentTurnRuntime:
                             # The explanation must reach the user before the new card.
                             self._persist_interim(turn_id, normalized)
                             interim_persisted = True
+                        self._skip_rest_of_batch(
+                            turn, skill, normalized.tool_calls[index + 1:]
+                        )
                         return self._request_approval(
                             turn, call, definition, proposed.arguments
                         )
@@ -1263,6 +1266,27 @@ class AgentTurnRuntime:
             task_id=proposed.arguments.get("task_id"),
             tool_owner_skills=self._tool_owners(definition),
         )
+
+    def _skip_rest_of_batch(self, turn: Any, skill: Any, rest: list[Any]) -> None:
+        """Calls after an approval pause in the same batch get a synthetic NOT_EXECUTED result
+        (dsh: unstarted calls get an error result on interrupt), so the model knows they did not
+        run and the replayed history stays complete."""
+        for proposed in rest:
+            skipped = self.repository.record_tool_call(
+                turn_id=turn.id,
+                skill_id=skill.id,
+                skill_version=skill.version,
+                tool_name=proposed.name,
+                tool_version="1",
+                arguments=proposed.arguments,
+                idempotency_key=proposed.id or uuid.uuid4().hex,
+            )
+            self._reject(turn, skipped, AgentToolError(
+                code="NOT_EXECUTED",
+                message="Not executed: the batch paused for user approval of an earlier call",
+                resolution="If it is still needed after the approval, propose it again",
+                retryable=True,
+            ))
 
     def _reject(
         self, turn: Any, call: Any, error: AgentToolError, *, force_answer: bool = False
