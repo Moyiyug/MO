@@ -200,3 +200,15 @@ def test_docx_export_unescapes_markdown_and_has_table_grid():
     assert "Real-Time" in xml and "0.85" in xml
     assert "\\-" not in xml and "\\." not in xml
     assert "<w:tblGrid>" in xml and xml.count("<w:gridCol ") == 2
+
+
+def test_docx_export_resolves_over_escaped_inline_code():
+    import io
+    import zipfile
+
+    from mo_api.services.docx_writer import markdown_to_docx
+
+    data = markdown_to_docx("- 用 \\`build\\_targets\\` 筛选，\\`conf\\_thres\\` 过滤")
+    xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode()
+    assert "build_targets" in xml and "conf_thres" in xml
+    assert "\\" not in xml

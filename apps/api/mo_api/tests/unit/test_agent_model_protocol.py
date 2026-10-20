@@ -228,3 +228,20 @@ async def test_complete_keeps_unwrapped_answer_citing_notebook_sources() -> None
     )
     assert turn.content == raw
     assert turn.claims and turn.claims[0].label == ClaimLabel.PENDING
+
+
+@pytest.mark.asyncio
+async def test_complete_salvages_envelope_truncated_in_claims() -> None:
+    raw = (
+        '{"content": "下面按顺序说明 [S1.22]。\\n\\n**1. 入口** addPoint", "response_kind": "research", '
+        '"claims": [{"task_id": "", "label": "fact", "text": "addPoint 在 hnswalg.h", '
+        '"evidence_ids": ["S1.22"], "claims_reproduction_success": false}, '
+        '{"task_id": "", "label": "fact", "text": "ef_construction 控制'
+    )
+    turn = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False
+    )
+    assert turn.content.startswith("下面按顺序说明")
+    assert "\n\n**1. 入口**" in turn.content
+    assert '{"content"' not in turn.content
+    assert len(turn.claims) == 1

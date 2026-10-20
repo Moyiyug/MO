@@ -226,6 +226,15 @@ class GatewayAgentModelClient:
                     )
             except (json.JSONDecodeError, ValidationError, TypeError, ValueError):
                 continue
+        salvaged = _salvage_truncated_envelope(raw)
+        if salvaged is not None:
+            content, claims = salvaged
+            return AgentModelTurn(
+                content=content,
+                tool_calls=turn.tool_calls,
+                claims=claims,
+                response_kind="research" if claims else "unstructured",
+            )
         if turn.tool_calls:
             return AgentModelTurn(content=turn.content, tool_calls=turn.tool_calls)
         # Accept long structured research drafts (critiques / evidence notes) that
@@ -267,3 +276,42 @@ class GatewayAgentModelClient:
             content=UNCLASSIFIED_REPLY_TEXT,
             response_kind="clarification",
         )
+
+
+_ENVELOPE_CONTENT = re.compile(r'^\s*\{\s*"content"\s*:\s*(?=")')
+_CLAIMS_START = re.compile(r'"claims"\s*:\s*\[')
+
+
+def _salvage_truncated_envelope(raw: str) -> tuple[str, list[dict[str, Any]]] | None:
+    """Recover a JSON reply whose envelope was cut off (e.g. by max_tokens).
+
+    The ``content`` string is usually complete even when the trailing claims
+    list is truncated; keep the content and every claim object that parsed
+    completely, instead of showing raw JSON or the unclassified fallback.
+    """
+    match = _ENVELOPE_CONTENT.match(raw)
+    if match is None:
+        return None
+    decoder = json.JSONDecoder(strict=False)
+    try:
+        content, end = decoder.raw_decode(raw, match.end())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(content, str) or not content.strip():
+        return None
+    claims: list[dict[str, Any]] = []
+    claims_match = _CLAIMS_START.search(raw, end)
+    if claims_match is not None:
+        pos = claims_match.end()
+        while True:
+            while pos < len(raw) and raw[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= len(raw) or raw[pos] != "{":
+                break
+            try:
+                claim, pos = decoder.raw_decode(raw, pos)
+            except json.JSONDecodeError:
+                break
+            if isinstance(claim, dict):
+                claims.append(claim)
+    return content.strip(), claims

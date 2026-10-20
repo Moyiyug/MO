@@ -39,6 +39,9 @@ def _run(text: str, *, bold=False, italic=False, mono=False, size: int | None = 
 
 
 def _inline_runs(text: str, **base) -> str:
+    # Reports sometimes over-escape inline code ("\`build\_targets\`"); resolve
+    # escapes first so the span renders as code instead of literal backslashes.
+    text = _MD_ESCAPE.sub(r"\1", text)
     out = []
     for part in _INLINE.split(text):
         if not part:

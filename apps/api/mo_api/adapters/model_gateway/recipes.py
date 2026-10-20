@@ -108,7 +108,9 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         "agent.turn_fast",
         role=ModelRole.FAST,
         thinking=ThinkingLevel.OFF,
-        max_tokens=2048,
+        # Source Q&A answers cite many file/line chunks plus a claims list;
+        # 2048 tokens truncated the JSON envelope mid-claims.
+        max_tokens=6144,
         tool_calling=True,
     ),
     _recipe(
