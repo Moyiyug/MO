@@ -6,7 +6,7 @@ import { ExternalLink, GitBranch } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-import { rehypeReadable, textOf, type HElement, type ReadableOptions } from './markdown/readable'
+import { rehypeCiteAttach, rehypeReadable, textOf, type HElement, type ReadableOptions } from './markdown/readable'
 
 interface SafeMarkdownProps {
   markdown: string
@@ -99,7 +99,7 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={readableOptions ? [rehypeSanitize, [rehypeReadable, readableOptions]] : [rehypeSanitize]}
+        rehypePlugins={readableOptions ? [rehypeSanitize, [rehypeReadable, readableOptions]] : [rehypeSanitize, rehypeCiteAttach]}
         components={{
           h3: ({ children, ...props }) => {
             const id = headingIdFromChildren(children)

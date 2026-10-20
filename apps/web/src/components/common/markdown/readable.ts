@@ -105,6 +105,57 @@ function groupRun(container: HElement) {
   container.children = [...tidy, el('span', 'mo-cite-group', cites), ...container.children.slice(end)]
 }
 
+const isCiteLike = (node: HNode): boolean => isCite(node) || (isElement(node, 'span') && classes(node).includes('mo-cite-group'))
+
+/**
+ * Keep citation chips glued to the text they cite: the last character before a run of chips
+ * (usually 。or the last CJK char) and the chips go into one span.mo-cite-attach (white-space: nowrap),
+ * so a chip can never wrap onto its own line.
+ */
+export function citeAttach(tree: HRoot | HElement) {
+  const walk = (node: HRoot | HElement) => {
+    const out: HNode[] = []
+    const children = node.children
+    let i = 0
+    while (i < children.length) {
+      const child = children[i]
+      if (!isCiteLike(child)) {
+        if (child.type === 'element' && tagOf(child) !== 'pre' && tagOf(child) !== 'code') walk(child as HElement)
+        out.push(child)
+        i += 1
+        continue
+      }
+      // collect the run of chips (whitespace between chips is dropped)
+      const run: HNode[] = []
+      while (i < children.length && (isCiteLike(children[i]) || (isWhitespace(children[i]) && children[i + 1] && isCiteLike(children[i + 1])))) {
+        if (isCiteLike(children[i])) run.push(children[i])
+        i += 1
+      }
+      const prev = out[out.length - 1]
+      if (prev?.type === 'text') {
+        const text = prev as HText
+        const trimmed = text.value.replace(/\s+$/, '')
+        const chars = Array.from(trimmed)
+        if (chars.length) {
+          const last = chars.pop() as string
+          text.value = chars.join('')
+          if (!text.value) out.pop()
+          out.push(el('span', 'mo-cite-attach', [{ type: 'text', value: last }, ...run]))
+          continue
+        }
+      }
+      if (prev && prev.type === 'element' && !BLOCK.has(tagOf(prev)) && !isCiteLike(prev)) {
+        out.pop()
+        out.push(el('span', 'mo-cite-attach', [prev, ...run]))
+        continue
+      }
+      out.push(el('span', 'mo-cite-attach', run))
+    }
+    node.children = out
+  }
+  walk(tree)
+}
+
 export function citeGroups(tree: HRoot | HElement) {
   const walk = (node: HRoot | HElement) => {
     for (const child of node.children) {
@@ -274,6 +325,12 @@ export function rehypeReadable(options: ReadableOptions = {}) {
     markBlockCode(tree)
     citeGroups(tree)
     codeOnce(tree)
+    citeAttach(tree)
     if (options.disclosure) disclosure(tree, options.disclosure)
   }
+}
+
+/** rehype plugin for plain (non-readable) markdown: only glue citation chips to their text. */
+export function rehypeCiteAttach() {
+  return (tree: HRoot) => citeAttach(tree)
 }

@@ -13,7 +13,11 @@ describe('readable markdown', () => {
     const p = container.querySelector('p')!
     const group = p.querySelector('.mo-cite-group')!
     expect(group.querySelectorAll('a')).toHaveLength(3)
-    expect(p.lastElementChild).toBe(group)
+    // glued to the last character so the chips never wrap onto their own line
+    const attach = p.lastElementChild!
+    expect(attach).toHaveClass('mo-cite-attach')
+    expect(attach.firstChild?.textContent).toBe('。')
+    expect(attach.lastElementChild).toBe(group)
     expect(p.textContent).toContain('插入先查表，再分配层级。')
     expect(p.textContent).not.toContain('、')
   })
@@ -77,9 +81,11 @@ describe('readable markdown', () => {
     expect(document.querySelector('.mo-codebox.is-wrap')).not.toBeNull()
   })
 
-  it('leaves non-readable markdown untouched', () => {
-    const { container } = render(<SafeMarkdown markdown={`a ${cite('S1')} b ${cite('S2')}`} />)
+  it('non-readable markdown keeps chips in place but glues each to its preceding character', () => {
+    const { container } = render(<SafeMarkdown markdown={`甲乙 ${cite('S1')}${cite('S2')} 丙丁 ${cite('S3')}`} />)
     expect(container.querySelector('.mo-cite-group')).toBeNull()
     expect(container.querySelector('.mo-read')).toBeNull()
+    const attaches = [...container.querySelectorAll('.mo-cite-attach')]
+    expect(attaches.map((node) => [node.firstChild?.textContent, node.querySelectorAll('a').length])).toEqual([['乙', 2], ['丁', 1]])
   })
 })
