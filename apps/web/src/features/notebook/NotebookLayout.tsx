@@ -1,4 +1,4 @@
-import { ArrowDown, ChevronLeft, FolderGit2, GraduationCap, Lightbulb, MessagesSquare, PanelLeftOpen, PanelRightOpen, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Lightbulb, MessagesSquare, MoreVertical, PanelLeftOpen, PanelRightOpen, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -15,8 +15,11 @@ import {
   useUpdateNotebookSettings,
   useTaskOptions,
 } from '@/api/notebooks'
+import { HeaderPortal } from '@/app/layouts/headerSlot'
 import { routePaths } from '@/app/routePaths'
-import { Button } from '@/components/ui/button'
+import { Menu } from '@/components/ui/menu'
+import { LoaderBlock } from '@/components/ui/loading'
+import { Segmented } from '@/components/ui/segmented'
 import { AgentContextDrawer } from '@/features/agent/components/AgentContextDrawer'
 import type { AgentComposerProps } from '@/features/agent/components/AgentComposer'
 import type { MessageTimelineProps } from '@/features/agent/components/MessageTimeline'
@@ -197,6 +200,19 @@ export function NotebookLayout({
   const hasMessages = messages.length > 0
   const questions = guide.data?.questions ?? []
 
+  const modeSwitch = settings.data && !archived ? (
+    <Segmented
+      ariaLabel="学习方式"
+      size="sm"
+      value={guidedOn ? 'guided' : 'chat'}
+      onChange={(value) => setGuided(value === 'guided')}
+      options={[
+        { value: 'chat', label: '对话', icon: <MessagesSquare aria-hidden="true" /> },
+        { value: 'guided', label: '引导学习', icon: <GraduationCap aria-hidden="true" />, title: '按路线一步步讲解 + 检查题' },
+      ]}
+    />
+  ) : null
+
   const emptyState = (
     <NotebookGuidePanel
       hasSources={sourceList.length > 0}
@@ -212,16 +228,15 @@ export function NotebookLayout({
 
   return (
     <div className="mo-nb-page">
-      <NotebookHeader
-        notebookId={conversationId}
-        title={title}
-        rawTitle={conversation.title ?? ''}
-        streamConnection={streamConnection}
-        archived={archived}
-        onOpenSettings={() => setSettingsOpen(true)}
-        guided={guidedOn}
-        onGuided={settings.data && !archived ? setGuided : undefined}
-      />
+      <HeaderPortal fallbackClassName="mo-nb-head-fallback">
+        <NotebookHeader
+          notebookId={conversationId}
+          title={title}
+          rawTitle={conversation.title ?? ''}
+          streamConnection={streamConnection}
+          archived={archived}
+        />
+      </HeaderPortal>
       <div className={`mo-nb-grid ${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}>
         {leftOpen ? (
           <SourcesPanel
@@ -234,8 +249,8 @@ export function NotebookLayout({
           />
         ) : (
           <button type="button" className="mo-nb-rail" aria-label="展开来源栏" onClick={() => setLeftOpen(true)}>
-            <PanelLeftOpen className="size-4" aria-hidden="true" />
-            <span>来源 {sourceList.length}</span>
+            <PanelLeftOpen aria-hidden="true" />
+            <span>来源 · {sourceList.length}</span>
           </button>
         )}
 
@@ -246,6 +261,8 @@ export function NotebookLayout({
             enabledSources={enabled.length}
             onOpenRef={openRef}
             onExit={() => setGuided(false)}
+            modeSwitch={modeSwitch}
+            onOpenSettings={() => setSettingsOpen(true)}
             onReviewCards={() => {
               const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
               setRightOpen(true)
@@ -267,12 +284,10 @@ export function NotebookLayout({
         <section className="mo-nb-chat" aria-label="对话">
           <header className="mo-nb-col-head mo-nb-chat-head">
             <h2>对话</h2>
-            <span className="mo-nb-chat-scope">基于 {enabled.length} 个已勾选来源</span>
-            {settings.data && !archived ? (
-              <button type="button" className="mo-guided-chip ml-auto" onClick={() => setGuided(true)} title="切换到引导学习：按路线一步步讲解 + 检查题">
-                <GraduationCap className="size-3.5" aria-hidden="true" />引导学习
-              </button>
-            ) : null}
+            <div className="mo-nb-head-tools">
+              {modeSwitch}
+              <ChatMenu onOpenSettings={() => setSettingsOpen(true)} />
+            </div>
           </header>
           <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
             const node = event.currentTarget
@@ -296,7 +311,18 @@ export function NotebookLayout({
               savedMessageIds,
               onChooseTask,
               formatUserText: (text) => maskTaskIds(text, titleById),
+              onRegenerate: activeTurn || archived ? undefined : (question) => void send(question),
             })}
+            {hasMessages && questions.length > 0 && !activeTurn ? (
+              <div className="mo-nb-followups" aria-label="建议问题">
+                {questions.slice(0, 3).map((question) => (
+                  <button key={question} type="button" onClick={() => void send(question)}>
+                    <CornerDownRight aria-hidden="true" />
+                    <span>{question.replaceAll('`', '')}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="h-6" />
             </div>
           </div>
@@ -306,27 +332,30 @@ export function NotebookLayout({
             </button>
           ) : null}
           <div className="mo-nb-compose">
-            {hasMessages && questions.length > 0 && !activeTurn ? (
-              <div className="mo-nb-suggest" aria-label="建议问题">
-                {questions.slice(0, 4).map((question) => (
-                  <button key={question} type="button" onClick={() => void send(question)}>{question.replaceAll('`', '')}</button>
-                ))}
-              </div>
-            ) : null}
             {sendError ? <p role="alert" className="px-2 pb-1 text-xs text-[var(--mo-danger)]">{sendError}</p> : null}
             {composer({
               leading: (
-                <button
-                  type="button"
-                  className="mo-composer-plus"
-                  aria-label="添加来源"
-                  title="添加来源（仓库 / 任务 / 网页 / 文本 / 文件）"
-                  onClick={() => openAddSource(conversationId, 'menu')}
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn--secondary ui-btn--icon mo-composer-plus"
+                    aria-label="添加来源"
+                    data-tip="添加来源：仓库 / 任务 / 网页 / 文本 / 文件"
+                    onClick={() => openAddSource(conversationId, 'menu')}
+                  >
+                    <Plus aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-chip mo-composer-sources"
+                    aria-label={`对话使用 ${enabled.length} 个来源，查看来源`}
+                    onClick={() => setLeftOpen(true)}
+                  >
+                    <span key={enabled.length} className="mo-count-roll">{enabled.length}</span> 个来源
+                    <ChevronDown aria-hidden="true" />
+                  </button>
+                </>
               ),
-              footerHint: `${enabled.length} 个来源`,
               variant: 'card',
             })}
           </div>
@@ -345,13 +374,14 @@ export function NotebookLayout({
             onEvidence={onEvidence}
             onResearch={(action) => startResearch(action)}
             onOpenSettings={() => setSettingsOpen(true)}
+            onAddSource={() => openAddSource(conversationId, 'menu')}
             onCollapse={() => setRightOpen(false)}
             openNoteId={openNoteId}
             setOpenNoteId={setOpenNoteId}
           />
         ) : (
           <button type="button" className="mo-nb-rail is-right" aria-label="展开 Studio" onClick={() => setRightOpen(true)}>
-            <PanelRightOpen className="size-4" aria-hidden="true" />
+            <PanelRightOpen aria-hidden="true" />
             <span>Studio</span>
           </button>
         )}
@@ -384,26 +414,20 @@ function NotebookHeader({
   rawTitle,
   streamConnection,
   archived,
-  onOpenSettings,
-  guided,
-  onGuided,
 }: {
   notebookId: string
   title: string
   rawTitle: string
   streamConnection: string
   archived: boolean
-  onOpenSettings: () => void
-  guided: boolean
-  onGuided?: (on: boolean) => void
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(rawTitle)
   return (
-    <header className="mo-nb-head">
-      <Link to={routePaths.agent.list()} className="mo-nb-back" aria-label="返回笔记本列表">
-        <ChevronLeft className="size-4" aria-hidden="true" />笔记本
+    <div className="mo-nb-head">
+      <Link to={routePaths.agent.list()} className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="返回笔记本列表" data-tip="全部笔记本" data-tip-side="bottom">
+        <ArrowLeft aria-hidden="true" />
       </Link>
       {editing ? (
         <form
@@ -432,24 +456,23 @@ function NotebookHeader({
           <button type="button" disabled={archived} onClick={() => { setValue(rawTitle || title); setEditing(true) }}>{title}</button>
         </h1>
       )}
-      <div className="ml-auto flex items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
-        {streamConnection === 'reconnecting' ? <span role="status" className="inline-flex items-center gap-1"><RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
-        {archived ? <span className="mo-chip-muted">此笔记本已归档（只读）</span> : null}
-        {onGuided ? (
-          <div className="mo-guided-toggle" role="radiogroup" aria-label="学习方式">
-            <button type="button" role="radio" aria-checked={!guided} onClick={() => onGuided(false)}>
-              <MessagesSquare className="size-3.5" aria-hidden="true" />对话
-            </button>
-            <button type="button" role="radio" aria-checked={guided} onClick={() => onGuided(true)}>
-              <GraduationCap className="size-3.5" aria-hidden="true" />引导学习
-            </button>
-          </div>
-        ) : null}
-        <Button type="button" size="sm" variant="outline" onClick={onOpenSettings}>
-          <Settings2 aria-hidden="true" />学习目标
-        </Button>
-      </div>
-    </header>
+      {streamConnection === 'reconnecting' ? <span role="status" className="ui-tag"><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
+      {archived ? <span className="ui-tag">此笔记本已归档（只读）</span> : null}
+    </div>
+  )
+}
+
+function ChatMenu({ onOpenSettings }: { onOpenSettings: () => void }) {
+  return (
+    <Menu
+      label="对话设置"
+      items={[{ key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: onOpenSettings }]}
+      trigger={(props) => (
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="对话设置" {...props}>
+          <MoreVertical aria-hidden="true" />
+        </button>
+      )}
+    />
   )
 }
 
@@ -472,17 +495,17 @@ function NotebookGuidePanel({
   onOpenRef: (ref: string) => void
   disabled: boolean
 }) {
-  if (loading) return <p className="mo-thread-wrap py-16 text-center text-sm text-[var(--mo-ink-muted)]" role="status">正在准备笔记本…</p>
+  if (loading) return <LoaderBlock phase="正在准备笔记本…" />
   if (!hasSources) {
     return (
       <div className="mo-nb-hero">
-        <FolderGit2 className="size-9 text-[var(--mo-cobalt)]" aria-hidden="true" />
+        <span className="mo-nb-hero-mark" aria-hidden="true"><FolderGit2 /></span>
         <h2>添加一个仓库开始学习</h2>
-        <p>把 GitHub 仓库或 MO 已分析过的仓库加为来源，MO 会给出阅读路线、核心原理、调用路径，回答都能点回具体文件和代码行。</p>
+        <p>把 GitHub 仓库或 MO 已分析过的仓库加为来源，MO 会给出阅读路线、核心原理和调用路径，回答都能点回具体文件和代码行。</p>
         <p className="mo-nb-hero-q">这个笔记本想帮你做什么？</p>
         <div className="mo-nb-hero-actions">
-          <button type="button" onClick={onAddRepo}><FolderGit2 className="size-4" aria-hidden="true" />从一个仓库开始学习</button>
-          <button type="button" onClick={onOpenSettings}><Lightbulb className="size-4" aria-hidden="true" />我想搞懂某个功能</button>
+          <button type="button" className="ui-btn ui-btn--primary" onClick={onAddRepo}><FolderGit2 aria-hidden="true" />从一个仓库开始学习</button>
+          <button type="button" className="ui-btn ui-btn--secondary" onClick={onOpenSettings}><Lightbulb aria-hidden="true" />我想搞懂某个功能</button>
         </div>
       </div>
     )
@@ -512,7 +535,10 @@ function NotebookGuidePanel({
         <div className="mo-nb-questions">
           <p className="mo-nb-section-label">可以这样问</p>
           {guide.questions.map((question) => (
-            <button key={question} type="button" disabled={disabled} onClick={() => onAsk(question)}>{question.replaceAll('`', '')}</button>
+            <button key={question} type="button" disabled={disabled} onClick={() => onAsk(question)}>
+              <CornerDownRight aria-hidden="true" />
+              <span>{question.replaceAll('`', '')}</span>
+            </button>
           ))}
         </div>
       ) : null}

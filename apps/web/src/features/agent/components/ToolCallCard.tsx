@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink, Wrench } from 'lucide-react'
+import { Check, ChevronDown, ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
@@ -55,11 +55,8 @@ export function ToolCallCard({ model }: ToolCallCardProps) {
     >
       <details open={failed || waiting}>
         <summary className="mo-tool-row-summary">
-          <Wrench
-            aria-hidden="true"
-            className={`size-3.5 shrink-0 ${active ? 'motion-safe:animate-pulse motion-reduce:animate-none' : ''}`}
-          />
-          <h3 className="min-w-0 truncate font-medium">{label}</h3>
+          <span className="mo-tool-dot" aria-hidden="true">{active || waiting || failed ? <i /> : <Check />}</span>
+          <h3 className="min-w-0 truncate">{active ? `正在调用 ${label}` : label}</h3>
           <span className="mo-tool-row-status">{TOOL_CARD_STATUS_LABEL[model.status]}</span>
           <ChevronDown aria-hidden="true" className="mo-tool-row-chevron size-3.5 shrink-0" />
         </summary>

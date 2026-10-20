@@ -2,11 +2,13 @@ import { ArrowLeft, Code2, MessageSquareText } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useNotebookSource, useRepoTree, useSourceFile } from '@/api/notebooks'
+import { Skeleton } from '@/components/ui/loading'
 import { useAgentUiStore, type SourcePreviewTarget } from '@/stores/agentUiStore'
 import type { NotebookSourceChunk } from '@/types/notebook'
 
 import { SOURCE_KIND_LABEL } from './notebookText'
 import { SourceKindIcon } from './sourceIcons'
+import { RepoTreeView } from './RepoTreeView'
 import { chunkLocation, type ChunkIndex } from './useChunkIndex'
 
 const WINDOW = 140
@@ -38,12 +40,12 @@ export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
   return (
     <section aria-label="来源阅读" className="mo-nb-col mo-nb-sources mo-nb-reader">
       <header className="mo-nb-col-head">
-        <button type="button" className="mo-icon-btn" aria-label="返回来源列表" onClick={close}>
-          <ArrowLeft className="size-4" aria-hidden="true" />
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="返回来源列表" onClick={close}>
+          <ArrowLeft aria-hidden="true" />
         </button>
         <h2 className="truncate" title={detail.data?.title}>{detail.data?.title ?? '来源'}</h2>
       </header>
-      {detail.isLoading ? <p className="mo-nb-muted px-4 py-6" role="status">正在打开来源…</p> : null}
+      {detail.isLoading ? <div className="p-4" role="status" aria-label="正在打开来源"><Skeleton shape="doc" /></div> : null}
       {detail.isError ? <p className="px-4 py-6 text-sm text-[var(--mo-danger)]" role="alert">来源暂时无法打开。</p> : null}
       {detail.data ? (
         <div className="mo-nb-col-body">
@@ -75,10 +77,17 @@ export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
               </div>
             ) : null}
           </div>
+          {isRepo && !target.highlightRef ? (
+            <details className="mo-nb-reader-select">
+              <summary>选择对话使用的文件</summary>
+              <RepoTreeView notebookId={notebookId} source={detail.data} />
+            </details>
+          ) : null}
           {codePath ? (
-            <div className="mo-nb-reader-tabs" role="tablist">
+            <div className="ui-seg ui-seg--sm mo-nb-reader-tabs" role="tablist" style={{ '--seg-n': 2, '--seg-i': mode === 'file' ? 0 : 1 } as React.CSSProperties}>
+              <span className="ui-seg-thumb" aria-hidden="true" />
               <button type="button" role="tab" aria-selected={mode === 'file'} onClick={() => setMode('file')}>
-                <Code2 className="size-3.5" aria-hidden="true" />源文件
+                <Code2 aria-hidden="true" />源文件
               </button>
               <button type="button" role="tab" aria-selected={mode === 'excerpts'} onClick={() => setMode('excerpts')}>片段</button>
             </div>

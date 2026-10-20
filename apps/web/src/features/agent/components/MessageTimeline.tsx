@@ -1,10 +1,9 @@
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
-import { Check, Copy, Pin, RotateCcw, TriangleAlert, UserRound, Wrench } from 'lucide-react'
+import { Check, ChevronDown, Copy, Pin, RotateCcw, TriangleAlert, UserRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
-import { MoMark } from '@/components/brand/MoLogo'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { Button } from '@/components/ui/button'
 import type { AgentMessageHandoff } from '@/stores/agentUiStore'
@@ -42,6 +41,8 @@ export interface MessageTimelineProps {
   onChooseTask?: (choice: AgentToolChoice) => void
   /** Display-time rewrite of user text (e.g. legacy task ids → task titles). */
   formatUserText?: (text: string) => string
+  /** Re-ask the question that produced the latest answer. */
+  onRegenerate?: (question: string) => void
   emptyState?: ReactNode
 }
 
@@ -249,16 +250,17 @@ function ToolGroup({
   const creatingTask = models.some((model) => model.toolName === 'task_manage.create_task')
   const choices = creatingTask ? [] : models.flatMap((model) => model.choices ?? [])
   const attention = models.some((model) => model.status === 'failed' || model.status === 'waiting_user')
-  const labels = [...new Set(models.map((model) => model.label))]
+  const running = models.find((model) => model.status === 'running' || model.status === 'proposed')
   return (
     <div className="mo-tool-group">
       {models.length === 1 ? (
         <ToolCallCard model={models[0]} />
       ) : (
         <details open={attention}>
-          <summary className="mo-tool-group-summary">
-            <Wrench className="size-3.5" aria-hidden="true" />
-            <span className="truncate">调用了 {models.length} 项研究能力：{labels.slice(0, 3).join('、')}{labels.length > 3 ? '…' : ''}</span>
+          <summary className={`mo-tool-group-summary ${running ? 'is-active' : attention ? 'is-attention' : 'is-done'}`}>
+            <span className="mo-tool-dot" aria-hidden="true">{running || attention ? <i /> : <Check />}</span>
+            <span className="truncate">{running ? `正在调用 ${running.label}` : `已调用 ${models.length} 项能力`}</span>
+            <ChevronDown aria-hidden="true" className="mo-tool-row-chevron" />
           </summary>
           <div className="mo-tool-group-body">
             {models.map((model) => <ToolCallCard key={model.id} model={model} />)}
@@ -270,19 +272,33 @@ function ToolGroup({
   )
 }
 
-function AssistantActions({ message, onSaveNote, saved }: { message: ConversationMessage; onSaveNote?: (message: ConversationMessage) => void; saved: boolean }) {
+function AssistantActions({
+  message,
+  onSaveNote,
+  saved,
+  uncited,
+  onRegenerate,
+}: {
+  message: ConversationMessage
+  onSaveNote?: (message: ConversationMessage) => void
+  saved: boolean
+  uncited: boolean
+  onRegenerate?: () => void
+}) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="mo-msg-actions">
       {onSaveNote ? (
-        <button type="button" disabled={saved} onClick={() => onSaveNote(message)} aria-label="存为笔记">
-          {saved ? <Check className="size-3.5" aria-hidden="true" /> : <Pin className="size-3.5" aria-hidden="true" />}
+        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={saved} onClick={() => onSaveNote(message)} aria-label="存为笔记">
+          {saved ? <Check aria-hidden="true" /> : <Pin aria-hidden="true" />}
           {saved ? '已存为笔记' : '存为笔记'}
         </button>
       ) : null}
       <button
         type="button"
-        aria-label="复制回答"
+        className="ui-btn ui-btn--ghost ui-btn--icon"
+        aria-label={copied ? '已复制' : '复制回答'}
+        data-tip={copied ? '已复制' : '复制'}
         onClick={() => {
           void navigator.clipboard?.writeText(message.content).then(() => {
             setCopied(true)
@@ -290,9 +306,18 @@ function AssistantActions({ message, onSaveNote, saved }: { message: Conversatio
           })
         }}
       >
-        {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-        {copied ? '已复制' : '复制'}
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
       </button>
+      {onRegenerate ? (
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="重新回答" data-tip="重新回答" onClick={onRegenerate}>
+          <RotateCcw aria-hidden="true" />
+        </button>
+      ) : null}
+      {uncited ? (
+        <span className="mo-uncited" data-tip="这条回答没有附来源引用，请核对后再使用">
+          <TriangleAlert aria-hidden="true" />未附引用
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -305,6 +330,7 @@ function MessageCard({
   onSaveNote,
   saved,
   formatUserText,
+  onRegenerate,
 }: {
   message: ConversationMessage
   toolCardsById: Record<string, ToolCardModel>
@@ -313,6 +339,7 @@ function MessageCard({
   onSaveNote?: (message: ConversationMessage) => void
   saved: boolean
   formatUserText?: (text: string) => string
+  onRegenerate?: () => void
 }) {
   if (message.role === 'tool') {
     return <ToolCallCard model={toolModel(message, toolCardsById)} />
@@ -362,18 +389,9 @@ function MessageCard({
   }
   return (
     <div className="mo-agent-message-assistant">
-      <div className="mo-agent-message-assistant-meta">
-        <MoMark small className="mo-msg-mark" title="" />
-        MO
-        {uncited ? (
-          <span className="mo-uncited" title="这条回答没有附来源引用，请核对后再使用">
-            <TriangleAlert className="size-3" aria-hidden="true" />未附引用
-          </span>
-        ) : null}
-      </div>
       {body}
       <ResourceLinks message={message} onEvidenceClick={onEvidenceClick} />
-      <AssistantActions message={message} onSaveNote={onSaveNote} saved={saved} />
+      <AssistantActions message={message} onSaveNote={onSaveNote} saved={saved} uncited={uncited} onRegenerate={onRegenerate} />
     </div>
   )
 }
@@ -392,8 +410,14 @@ export function MessageTimeline({
   onChooseTask,
   formatUserText,
   emptyState,
+  onRegenerate,
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
+  const ordered = [...messages].sort((left, right) => left.seq - right.seq)
+  const lastAssistant = [...ordered].reverse().find((message) => message.role === 'assistant')
+  const lastQuestion = lastAssistant
+    ? [...ordered].reverse().find((message) => message.role === 'user' && message.seq < lastAssistant.seq)
+    : undefined
 
   if (items.length === 0 && !handoff) {
     if (emptyState) return <>{emptyState}</>
@@ -434,6 +458,11 @@ export function MessageTimeline({
                 onSaveNote={onSaveNote}
                 saved={savedMessageIds?.has(item.message.id) ?? false}
                 formatUserText={formatUserText}
+                onRegenerate={
+                  onRegenerate && lastQuestion && item.message.id === lastAssistant?.id
+                    ? () => onRegenerate(lastQuestion.content)
+                    : undefined
+                }
               />
             ) : (
               <AssistantStream content={item.content} />

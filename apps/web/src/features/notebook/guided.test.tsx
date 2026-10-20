@@ -72,7 +72,7 @@ describe('guided learning view', () => {
     const text = check.textContent ?? ''
     expect(text.indexOf('没说到随机层')).toBeLessThan(text.indexOf('想想 mult_'))
     expect(text.indexOf('想想 mult_')).toBeLessThan(text.indexOf('ef 是啥'))
-    expect(within(check).getByRole('button', { name: /提示（2\/3）/ })).toBeInTheDocument()
+    expect(within(check).getByRole('button', { name: /提示 2\/3/ })).toBeInTheDocument()
     expect(text).not.toContain('参考答案')
   })
 

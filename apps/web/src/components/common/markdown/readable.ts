@@ -102,10 +102,19 @@ function groupRun(container: HElement) {
   const tidy = tidyText(kept)
   const last = tidy[tidy.length - 1]
   if (last?.type === 'text') (last as HText).value = (last as HText).value.replace(/\s+$/, '')
-  container.children = [...tidy, el('span', 'mo-cite-group', cites), ...container.children.slice(end)]
+  // AUDIT C2: show at most two chips; the rest fold behind a "···" chip and reveal on hover / keyboard focus
+  const MAX_SHOWN = 2
+  const shown: HNode[] = cites.map((cite, index) => {
+    if (index < MAX_SHOWN || cites.length === MAX_SHOWN + 1) return cite
+    addClass(cite, 'mo-cite-extra')
+    return cite
+  })
+  if (cites.length > MAX_SHOWN + 1) shown.splice(MAX_SHOWN, 0, el('span', 'mo-cite-more', [{ type: 'text', value: '···' }], { ariaHidden: 'true', title: `另有 ${cites.length - MAX_SHOWN} 处引用` }))
+  container.children = [...tidy, el('span', 'mo-cite-group', shown), ...container.children.slice(end)]
 }
 
 const isCiteLike = (node: HNode): boolean => isCite(node) || (isElement(node, 'span') && classes(node).includes('mo-cite-group'))
+const INLINE_CODE_BLOCKS = new Set(['p', 'li', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote'])
 
 /**
  * Keep citation chips glued to the text they cite: the last character before a run of chips
@@ -171,23 +180,25 @@ export function citeGroups(tree: HRoot | HElement) {
 /** Inline code: highlight an identifier on its first mention only. */
 export function codeOnce(tree: HRoot | HElement) {
   const seen = new Set<string>()
-  const walk = (node: HRoot | HElement) => {
+  // AUDIT C2: at most one highlighted chip per paragraph / list item, so a sentence never turns into a row of grey boxes
+  const walk = (node: HRoot | HElement, block: { used: boolean } | null) => {
     for (const child of node.children) {
       if (!isElement(child)) continue
       if (child.tagName === 'pre') continue
       if (child.tagName === 'code') {
         const key = textOf(child).trim()
-        if (seen.has(key)) addClass(child, 'mo-code-repeat')
+        if (seen.has(key) || block?.used) addClass(child, 'mo-code-repeat')
         else {
           seen.add(key)
+          if (block) block.used = true
           addClass(child, 'mo-icode')
         }
         continue
       }
-      walk(child)
+      walk(child, INLINE_CODE_BLOCKS.has(child.tagName) ? { used: false } : block)
     }
   }
-  walk(tree)
+  walk(tree, null)
 }
 
 /** Mark block code so the renderer can tell it from inline code (unlabelled fences have no language class). */

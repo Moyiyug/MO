@@ -7,6 +7,8 @@ import { router } from '@/app/router'
 import { Toaster } from '@/components/ui/sonner'
 import './index.css'
 import './styles/reading.css'
+import './styles/ds.css'
+import './styles/app.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

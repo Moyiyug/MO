@@ -10,6 +10,8 @@ import {
   LoaderCircle,
   LogOut,
   MessageCircleQuestion,
+  MoreVertical,
+  Settings2,
   RotateCcw,
   SkipForward,
   Sparkles,
@@ -20,6 +22,9 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { notebookErrorText, notebookKeys, useGuided, useGuidedAction, useGuidedStart } from '@/api/notebooks'
+import { BrandLoader, PhaseText, Skeleton } from '@/components/ui/loading'
+import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
+import { Menu, type MenuItem } from '@/components/ui/menu'
 import type { GuidedActionName, GuidedCode, GuidedLevel, GuidedSession, GuidedState, GuidedStep } from '@/types/notebook'
 
 import { InlineCode } from './InlineCode'
@@ -35,6 +40,9 @@ export interface GuidedLearningViewProps {
   onExit: () => void
   onReviewCards: () => void
   onWeakQuiz: () => void
+  /** The shared 对话/引导学习 segmented control (AUDIT A1/E1). */
+  modeSwitch?: ReactNode
+  onOpenSettings?: () => void
 }
 
 const LEVELS: { level: GuidedLevel; label: string; hint: string }[] = [
@@ -74,7 +82,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   const error = action.isError ? notebookErrorText(action.error, '操作失败，请重试。') : session?.error ?? null
 
   let body: ReactNode
-  if (guided.isLoading) body = <p className="mo-guided-loading" role="status"><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />正在读取学习进度…</p>
+  if (guided.isLoading) body = <div className="mo-guided-center"><Skeleton shape="lesson" className="w-full max-w-xl" /></div>
   else if (!session) body = <StartScreen {...props} state={guided.data} />
   else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => act('retry')} />
   else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => act('begin')} pending={action.isPending} />
@@ -84,20 +92,27 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   return (
     <section className="mo-nb-chat mo-guided" aria-label="引导学习">
       <header className="mo-nb-col-head mo-guided-head">
-        <h2>引导学习</h2>
+        <h2 className="sr-only">引导学习</h2>
+        {props.modeSwitch ?? <h2 aria-hidden="true">引导学习</h2>}
         {session && session.phase !== 'done' ? (
-          <span className="mo-guided-goal" title={session.goal}><Target className="size-3.5" aria-hidden="true" />{session.goal}<em>{session.level_label.split('：')[0]}</em></span>
+          <span className="mo-guided-goal" data-tip={session.goal} data-tip-side="bottom"><Target aria-hidden="true" /><span className="truncate">{session.goal}</span></span>
         ) : null}
-        <div className="ml-auto flex items-center gap-1">
-          {session && session.phase !== 'planning' ? (
-            <button type="button" className="mo-guided-headbtn" disabled={Boolean(session.busy)} onClick={() => act('restart')} title="放弃当前路线，重新设定目标">
-              <RotateCcw className="size-3.5" aria-hidden="true" />重新开始
+        <Menu
+          label="引导学习操作"
+          className="ml-auto"
+          items={[
+            ...(session && session.phase !== 'planning'
+              ? [{ key: 'restart', label: '重新开始', icon: <RotateCcw aria-hidden="true" />, disabled: Boolean(session.busy), confirm: { text: '放弃当前路线，重新设定目标？', confirmLabel: '重新开始' }, onSelect: () => act('restart') } satisfies MenuItem]
+              : []),
+            ...(props.onOpenSettings ? [{ key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: props.onOpenSettings } satisfies MenuItem] : []),
+            { key: 'exit', label: '回到对话（进度保留）', icon: <LogOut aria-hidden="true" />, onSelect: props.onExit },
+          ]}
+          trigger={(triggerProps) => (
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="引导学习操作" {...triggerProps}>
+              <MoreVertical aria-hidden="true" />
             </button>
-          ) : null}
-          <button type="button" className="mo-guided-headbtn" onClick={props.onExit} title="回到普通对话；进度会保留">
-            <LogOut className="size-3.5" aria-hidden="true" />回到对话
-          </button>
-        </div>
+          )}
+        />
       </header>
       {error ? <p role="alert" className="mo-guided-error"><TriangleAlert className="size-3.5" aria-hidden="true" />{error}</p> : null}
       <div className="mo-guided-body">{body}</div>
@@ -128,7 +143,7 @@ function StartScreen({ notebookId, enabledSources, state }: GuidedLearningViewPr
       <div className="mo-guided-levels" role="radiogroup" aria-label="目标程度">
         {LEVELS.map((item, index) => (
           <button key={item.level} type="button" role="radio" aria-checked={level === item.level} onClick={() => setLevel(item.level)}>
-            <span className="mo-guided-level-mark" aria-hidden="true">{'▮'.repeat(index + 1)}</span>
+            <span className="mo-guided-level-mark" aria-hidden="true">{[0, 1, 2].map((bar) => <i key={bar} className={bar <= index ? 'is-on' : ''} />)}</span>
             <b>{item.label}</b>
             <small>{item.hint}</small>
           </button>
@@ -136,13 +151,14 @@ function StartScreen({ notebookId, enabledSources, state }: GuidedLearningViewPr
       </div>
       {weak.length ? (
         <p className="mo-guided-weak">
-          <span>会优先安排你标了「再看看」或答错过的概念：</span>
-          {weak.slice(0, 6).map((item) => <code key={item.concept_key}>{item.term.replaceAll('`', '')}</code>)}
+          <span>优先安排你的薄弱概念：</span>
+          {weak.slice(0, 3).map((item) => <span key={item.concept_key} className="ui-tag">{item.term.replaceAll('`', '')}</span>)}
+          {weak.length > 3 ? <span className="ui-tag" data-tip={weak.slice(3).map((item) => item.term.replaceAll('`', '')).join('、')}>+{weak.length - 3}</span> : null}
         </p>
       ) : null}
       {start.isError ? <p role="alert" className="text-xs text-[var(--mo-danger)]">{notebookErrorText(start.error, '无法开始，请重试。')}</p> : null}
-      <button type="submit" className="mo-guided-primary" disabled={start.isPending || enabledSources === 0}>
-        {start.isPending ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Flag className="size-4" aria-hidden="true" />}
+      <button type="submit" className="ui-btn ui-btn--primary mo-guided-cta" disabled={start.isPending || enabledSources === 0}>
+        {start.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Flag aria-hidden="true" />}
         规划学习路线
       </button>
       {enabledSources === 0 ? <p className="mo-nb-muted text-xs">先在左栏添加并勾选来源（推荐一个代码仓库）。</p> : null}
@@ -155,15 +171,26 @@ function Planning({ session, onRetry }: { session: GuidedSession; onRetry: () =>
     return (
       <div className="mo-guided-center">
         <p className="mo-guided-lead">{session.error ?? '学习路线生成失败。'}</p>
-        <button type="button" className="mo-guided-primary" onClick={onRetry}><RotateCcw className="size-4" aria-hidden="true" />重试</button>
+        <button type="button" className="ui-btn ui-btn--primary" onClick={onRetry}><RotateCcw aria-hidden="true" />重试</button>
       </div>
     )
   }
+  return <PlanningLoader />
+}
+
+const PLAN_PHASES = ['读取调用路径…', '梳理概念依赖…', '排出学习路线…']
+
+/** Planning (AUDIT §4.1): brand loader + phase text, and six skeleton route nodes lighting up one by one. */
+function PlanningLoader() {
+  const phase = usePhaseCycle(PLAN_PHASES, true, 6000)
   return (
-    <div className="mo-guided-center" role="status">
-      <div className="mo-guided-orbit" aria-hidden="true"><i /><i /><i /></div>
-      <p className="font-semibold">{BUSY_LABEL.plan}</p>
-      <p className="mo-nb-muted text-xs">读取调用路径、术语表和你的薄弱概念，通常 20-60 秒。</p>
+    <div className="mo-guided-center" role="status" aria-label={BUSY_LABEL.plan}>
+      <BrandLoader size={64} label={BUSY_LABEL.plan} />
+      <PhaseText text={phase} />
+      <ol className="mo-guided-ghost-route" aria-hidden="true">
+        {[0, 1, 2, 3, 4, 5].map((index) => <li key={index} style={{ animationDelay: `${index * 0.5}s` }}><i /><span /></li>)}
+      </ol>
+      <p className="mo-guided-sub">通常 20–60 秒，会结合你的薄弱概念。</p>
     </div>
   )
 }
@@ -179,14 +206,13 @@ function RoutePreview({ session, onBegin, pending }: { session: GuidedSession; o
             <span className="mo-guided-dot">{step.index + 1}</span>
             <div>
               <b>{step.title}</b>
-              <code>{step.concept.replaceAll('`', '')}</code>
               <small><InlineCode text={step.objective} /></small>
             </div>
           </li>
         ))}
       </ol>
-      <button type="button" className="mo-guided-primary" disabled={pending || Boolean(session.busy)} onClick={onBegin}>
-        {session.busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <ArrowRight className="size-4" aria-hidden="true" />}
+      <button type="button" className="ui-btn ui-btn--primary mo-guided-cta" disabled={pending || Boolean(session.busy)} onClick={onBegin}>
+        {session.busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
         开始第 1 步
       </button>
     </div>
@@ -204,7 +230,6 @@ function Rail({ session }: { session: GuidedSession }) {
           <RailStep key={step.index} step={step} current={step.index === session.current_step} />
         ))}
       </ol>
-      <p className="mo-guided-legend"><i className="is-mastered" />掌握 <i className="is-weak" />再看看 <i className="is-skipped" />跳过</p>
     </nav>
   )
 }
@@ -213,11 +238,10 @@ function RailStep({ step, current }: { step: GuidedStep; current: boolean }) {
   const icon = step.status === 'mastered' ? <Check className="size-3" aria-hidden="true" /> : step.status === 'weak' ? '!' : step.status === 'skipped' ? <SkipForward className="size-3" aria-hidden="true" /> : step.index + 1
   const label = { mastered: '已掌握', weak: '需复习', skipped: '已跳过', current: '进行中', pending: '未开始' }[current ? 'current' : step.status]
   return (
-    <li className={`is-${current ? 'current' : step.status}`} aria-current={current ? 'step' : undefined}>
+    <li className={`is-${current ? 'current' : step.status}`} aria-current={current ? 'step' : undefined} data-tip={`${step.concept.replaceAll('`', '')} · ${label}`}>
       <span className="mo-guided-dot">{icon}</span>
       <div>
         <b>{step.title}</b>
-        <code>{step.concept.replaceAll('`', '')}</code>
         <small className="sr-only">{label}</small>
       </div>
     </li>
@@ -272,7 +296,7 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
         {session.phase === 'failed' ? (
           <div className="mo-guided-card">
             <p>{session.error ?? '这一步生成失败。'}</p>
-            <button type="button" className="mo-guided-primary" onClick={() => act('retry')}><RotateCcw className="size-4" aria-hidden="true" />重试这一步</button>
+            <button type="button" className="ui-btn ui-btn--primary" onClick={() => act('retry')}><RotateCcw aria-hidden="true" />重试这一步</button>
           </div>
         ) : null}
         {step ? (
@@ -282,7 +306,7 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
         ) : null}
         {!lesson && session.busy === 'teach' ? <LessonSkeleton /> : null}
         {lesson && texts ? (
-          <article className="mo-guided-lesson" aria-label="讲解">
+          <article key={session.current_step} className="mo-guided-lesson" aria-label="讲解">
             <h3>{md(texts.conclusion, 'mo-guided-conclusion')}</h3>
             {texts.points.length ? (
               <ol className="mo-guided-points">
@@ -299,7 +323,10 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
           </article>
         ) : null}
         {lesson && !session.check && session.busy === 'teach' ? (
-          <p className="mo-guided-wait" role="status"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />正在出一道检查题…</p>
+          <div className="mo-guided-check is-loading" role="status" aria-label="正在出一道检查题">
+            <PhaseText text="正在出一道检查题…" />
+            <Skeleton shape="row" />
+          </div>
         ) : null}
         {session.check ? <CheckCard session={session} md={md} onOpenRef={onOpenRef} act={act} pending={pending} /> : null}
       </div>
@@ -310,8 +337,8 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
 function LessonSkeleton() {
   return (
     <div className="mo-guided-lesson is-loading" role="status" aria-label={BUSY_LABEL.teach}>
-      <p className="mo-guided-wait"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />{BUSY_LABEL.teach}</p>
-      <div className="mo-stage-skeleton" aria-hidden="true"><i /><i /><i /><i /></div>
+      <PhaseText text={BUSY_LABEL.teach} />
+      <Skeleton shape="lesson" />
     </div>
   )
 }
@@ -347,7 +374,7 @@ function CheckCard({
       key: `f${index}`,
       t: item.t ?? index * 3,
       node: (
-        <div className={`mo-guided-feedback is-${item.verdict}`}>
+        <div className={`mo-guided-feedback is-${item.verdict} ${index === session.feedback.length - 1 ? 'is-latest' : ''}`}>
           <p className="mo-guided-you"><span>你的回答</span><InlineCode text={stripRefs(item.answer)} /></p>
           <p className="mo-guided-verdict">
             {item.verdict === 'correct' ? <Check className="size-3.5" aria-hidden="true" /> : <X className="size-3.5" aria-hidden="true" />}
@@ -386,7 +413,7 @@ function CheckCard({
     })
   })
   return (
-    <section className={`mo-guided-check ${open ? 'is-open' : ''}`} aria-label="检查题">
+    <section className={`mo-guided-check ${open ? 'is-open' : ''} ${session.phase === 'answered' ? 'is-correct' : ''}`} aria-label="检查题">
       <p className="mo-guided-check-label"><CircleHelp className="size-3.5" aria-hidden="true" />检查一下{session.attempts ? ` · 已答 ${session.attempts} 次` : ''}</p>
       <p className="mo-guided-question"><InlineCode text={check.question} /></p>
       <div className="mo-guided-feed">
@@ -409,7 +436,12 @@ function CheckCard({
         </div>
       ) : null}
       {session.phase === 'answered' ? <p className="mo-guided-done-line"><Check className="size-4" aria-hidden="true" />这一步掌握了。</p> : null}
-      {busy && session.busy && session.busy !== 'teach' ? <p className="mo-guided-wait" role="status"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />{BUSY_LABEL[session.busy]}</p> : null}
+      {busy && session.busy && session.busy !== 'teach' ? (
+        <div className="mo-guided-grading" role="status">
+          <div className="ui-progress-line" aria-hidden="true" />
+          <PhaseText text={session.busy === 'grade' ? '对照参考答案…' : BUSY_LABEL[session.busy]} />
+        </div>
+      ) : null}
 
       <form className="mo-guided-input" onSubmit={(event) => { event.preventDefault(); submit() }}>
         <textarea
@@ -429,20 +461,20 @@ function CheckCard({
         <div className="mo-guided-actions">
           {open ? (
             <>
-              <button type="button" className="mo-guided-ghost" disabled={busy} onClick={() => act('hint')} title="三级提示：点拨 → 指向代码行 → 答案">
-                <Lightbulb className="size-3.5" aria-hidden="true" />提示（{Math.min(session.hint_level + 1, 3)}/3）
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={() => act('hint')} data-tip="三级提示：点拨 → 指向代码行 → 答案">
+                <Lightbulb aria-hidden="true" />提示 {Math.min(session.hint_level + 1, 3)}/3
               </button>
-              <button type="button" className="mo-guided-ghost" disabled={busy} onClick={() => act('skip')}>
-                <SkipForward className="size-3.5" aria-hidden="true" />我懂了，跳过
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={() => act('skip')}>
+                <SkipForward aria-hidden="true" />我懂了，跳过
               </button>
-              <button type="button" className="mo-guided-link" disabled={busy} onClick={() => act('reveal')}>直接告诉我</button>
-              <button type="submit" className="mo-guided-primary ml-auto" disabled={busy || !draft.trim()}>提交</button>
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={() => act('reveal')}>直接告诉我</button>
+              <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm ml-auto" disabled={busy || !draft.trim()}>提交</button>
             </>
           ) : (
             <>
-              <button type="submit" className="mo-guided-ghost" disabled={busy || !draft.trim()}><MessageCircleQuestion className="size-3.5" aria-hidden="true" />提问</button>
-              <button type="button" className="mo-guided-primary ml-auto" disabled={busy} onClick={() => act('next')}>
-                {last ? '完成学习' : '下一步'}<ArrowRight className="size-4" aria-hidden="true" />
+              <button type="submit" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy || !draft.trim()}><MessageCircleQuestion aria-hidden="true" />提问</button>
+              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm ml-auto" disabled={busy} onClick={() => act('next')}>
+                {last ? '完成学习' : '下一步'}<ArrowRight aria-hidden="true" />
               </button>
             </>
           )}
@@ -470,7 +502,7 @@ function Completion({ session, onOpenRef, onReviewCards, onWeakQuiz, onRestart }
           <ul className="mo-guided-weaklist">
             {summary.weak.map((item) => (
               <li key={item.concept}>
-                <p><code>{item.concept.replaceAll('`', '')}</code><span>{item.title}</span>{item.anchors[0] ? <button type="button" className="mo-callgraph-ref" onClick={() => onOpenRef(item.anchors[0])}>{item.anchors[0]}</button> : null}</p>
+                <p><b>{item.title}</b><span className="mo-guided-concept">{item.concept.replaceAll('`', '')}</span>{item.anchors[0] ? <button type="button" className="ui-btn ui-btn--link mo-guided-anchor" onClick={() => onOpenRef(item.anchors[0])}>看代码 ↗</button> : null}</p>
                 {item.misconceptions.length ? <small>易错：<InlineCode text={stripRefs(item.misconceptions[item.misconceptions.length - 1])} /></small> : item.takeaway ? <small><InlineCode text={stripRefs(item.takeaway)} /></small> : null}
               </li>
             ))}
@@ -480,13 +512,13 @@ function Completion({ session, onOpenRef, onReviewCards, onWeakQuiz, onRestart }
       {summary.mastered.length ? (
         <section>
           <p className="mo-nb-section-label">已掌握</p>
-          <p className="mo-guided-chips">{summary.mastered.map((item) => <code key={item.concept}>{item.concept.replaceAll('`', '')}</code>)}</p>
+          <p className="mo-guided-chips">{summary.mastered.map((item) => <span key={item.concept} className="ui-tag"><Check aria-hidden="true" />{item.title || item.concept.replaceAll('`', '')}</span>)}</p>
         </section>
       ) : null}
       <div className="mo-guided-summary-actions">
-        <button type="button" className="mo-guided-primary" onClick={onReviewCards}>用记忆卡片复习{summary.review_cards ? `（再看看 ${summary.review_cards}）` : ''}</button>
-        <button type="button" className="mo-guided-ghost" onClick={onWeakQuiz}>针对薄弱点出自测题</button>
-        <button type="button" className="mo-guided-ghost" onClick={onRestart}><RotateCcw className="size-3.5" aria-hidden="true" />再学一轮</button>
+        <button type="button" className="ui-btn ui-btn--primary" onClick={onReviewCards}>用记忆卡片复习{summary.review_cards ? `（再看看 ${summary.review_cards}）` : ''}</button>
+        <button type="button" className="ui-btn ui-btn--secondary" onClick={onWeakQuiz}>针对薄弱点出自测题</button>
+        <button type="button" className="ui-btn ui-btn--secondary" onClick={onRestart}><RotateCcw aria-hidden="true" />再学一轮</button>
       </div>
     </div>
   )

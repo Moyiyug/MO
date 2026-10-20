@@ -22,10 +22,18 @@ describe('readable markdown', () => {
     expect(p.textContent).not.toContain('、')
   })
 
-  it('highlights an identifier only on first mention', () => {
-    const { container } = render(<SafeMarkdown readable markdown={'`addPoint` 调用 `getRandomLevel`，随后 `addPoint` 返回。'} />)
+  it('highlights an identifier only on first mention, and at most one per paragraph', () => {
+    const { container } = render(<SafeMarkdown readable markdown={'`addPoint` 调用 `getRandomLevel`，随后 `addPoint` 返回。\n\n再看 `getRandomLevel` 与 `addPoint`。'} />)
     const codes = [...container.querySelectorAll('code')]
-    expect(codes.map((c) => c.className)).toEqual(['mo-icode', 'mo-icode', 'mo-code-repeat'])
+    expect(codes.map((c) => c.className)).toEqual(['mo-icode', 'mo-code-repeat', 'mo-code-repeat', 'mo-icode', 'mo-code-repeat'])
+  })
+
+  it('folds citations beyond two behind a ··· chip', () => {
+    const { container } = render(<SafeMarkdown readable markdown={'结论。[1](#cite-1)[2](#cite-2)[3](#cite-3)[4](#cite-4)'} />)
+    const group = container.querySelector('.mo-cite-group')!
+    expect(group.querySelectorAll('a')).toHaveLength(4)
+    expect(group.querySelectorAll('.mo-cite-extra')).toHaveLength(2)
+    expect(group.querySelector('.mo-cite-more')).toHaveTextContent('···')
   })
 
   it('answer mode keeps the conclusion + 3 points and folds the rest', () => {

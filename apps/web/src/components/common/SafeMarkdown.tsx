@@ -112,8 +112,9 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
           a: ({ href, children, ...props }) => {
             if (href?.startsWith('#cite-')) {
               const title = citationTitles?.[href]
+              const extra = typeof props.className === 'string' && props.className.includes('mo-cite-extra')
               return (
-                <sup className="mo-cite">
+                <sup className={cn('mo-cite', extra && 'mo-cite-extra')}>
                   <a
                     href={href}
                     title={title}

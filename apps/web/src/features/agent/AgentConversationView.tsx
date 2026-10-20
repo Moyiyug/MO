@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { LoaderCircle, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -9,6 +9,8 @@ import {
   useSubmitConversationMessage,
 } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
+import { LoaderBlock, PhaseText, Skeleton } from '@/components/ui/loading'
+import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import { MESSAGE_LIST_QUERY_CONSTRAINTS, type ConversationEvent } from '@/types/agent'
 import type { ApprovalStatus, ConversationMessage } from '@/types/agent'
@@ -218,7 +220,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   }
 
   if (conversation.isLoading) {
-    return <div className="flex h-full min-h-0 items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在打开笔记本…</div>
+    return <div className="flex h-full min-h-0 items-center justify-center"><LoaderBlock phase="正在打开笔记本…" /></div>
   }
   if (conversation.isError || !conversation.data) {
     return (
@@ -287,10 +289,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           ) : null}
           {approval ? <div className="mo-thread-wrap pt-3"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
           {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
-            <div role="status" aria-label="Agent 正在处理请求" className="mo-agent-processing">
-              <span className="mo-agent-processing-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span>正在阅读来源并组织回答</span>
-            </div>
+            <AgentProcessing />
           ) : null}
           {turnFailed ? (
             <div className="mo-thread-wrap pt-4">
@@ -318,5 +317,18 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
         </>
       )}
     />
+  )
+}
+
+const PROCESSING_PHASES = ['读取来源…', '整理要点…', '核对引用…']
+
+/** Waiting for the first token (AUDIT §4.1): phase text with a sheen + an answer-shaped skeleton, no spinner. */
+function AgentProcessing() {
+  const phase = usePhaseCycle(PROCESSING_PHASES, true, 2600)
+  return (
+    <div role="status" aria-label="Agent 正在处理请求" className="mo-agent-processing mo-thread-wrap">
+      <PhaseText text={phase} leading={<span className="ui-dot ui-breath mo-processing-dot" aria-hidden="true" />} />
+      <Skeleton shape="answer" className="mo-processing-skel" />
+    </div>
   )
 }

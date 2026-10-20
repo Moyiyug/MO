@@ -171,7 +171,7 @@ export function AgentComposer({
           {conversationId ? '正在发送消息…' : '正在创建会话…'}
         </span>
       ) : null}
-      {activeTurn ? <span role="status">Agent 正在回复，请稍候。</span> : null}
+      {activeTurn ? <span role="status" className={variant === 'card' ? 'sr-only' : undefined}>Agent 正在回复，请稍候。</span> : null}
       {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}
       {submitFailed ? (
         <span role="alert" className="text-[var(--mo-danger)]">
@@ -182,36 +182,37 @@ export function AgentComposer({
   )
 
   if (variant === 'card') {
+    const responding = activeTurn && !archived
     return (
-      <form className="mo-composer mo-composer--card min-w-0" onSubmit={handleSubmit} aria-label="Agent 消息输入">
+      <form className={`mo-composer mo-composer--card min-w-0 ${responding ? 'is-responding' : ''}`} onSubmit={handleSubmit} aria-label="Agent 消息输入">
         <div className="mo-composer-box">
           <Textarea
             aria-label="发送给 Agent"
             value={draft}
             onChange={(event) => setDraft(draftKey, event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={placeholder}
+            placeholder={responding ? '回复中…' : archived ? '此笔记本已归档' : `${placeholder}（Enter 发送）`}
             disabled={disabled}
             rows={2}
             className="mo-composer-input max-h-48 min-h-12 min-w-0 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
           />
           <div className="mo-composer-bar">
             {leading}
-            {footerHint ? <span className="mo-composer-chip">{footerHint}</span> : null}
-            <span className="mo-composer-keys">Enter 发送 · Shift + Enter 换行</span>
-            <Button
-              type="submit"
-              size="icon"
-              aria-label="发送消息"
-              disabled={disabled || !draft.trim()}
-              className="mo-composer-send shrink-0"
-            >
-              {isSubmitting ? (
-                <LoaderCircle aria-hidden="true" className="animate-spin" />
-              ) : (
-                <ArrowUp aria-hidden="true" />
-              )}
-            </Button>
+            {footerHint ? <span className="ui-chip">{footerHint}</span> : null}
+            {responding ? (
+              <span className="mo-composer-send is-busy" role="status" aria-label="正在回复">
+                <span className="mo-composer-busy-ring" aria-hidden="true" />
+              </span>
+            ) : (
+              <button
+                type="submit"
+                aria-label="发送消息"
+                disabled={disabled || !draft.trim()}
+                className="ui-btn ui-btn--primary ui-btn--icon-md mo-composer-send"
+              >
+                {isSubmitting ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <ArrowUp aria-hidden="true" />}
+              </button>
+            )}
           </div>
         </div>
         <div className="mo-composer-status">{statusLine}</div>
