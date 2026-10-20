@@ -118,6 +118,65 @@ export interface CallPathGraph {
   }[]
 }
 
+/** Structured call-path graph (v2), validated server-side against the cited source chunks. */
+export type CallNodeKind = 'entry' | 'step' | 'branch' | 'loop' | 'inferred' | 'output'
+export type CallEdgeKind = 'call' | 'branch' | 'loop_back' | 'return'
+
+export interface CallSnippet {
+  ref: string
+  file: string | null
+  start: number
+  end: number
+  focus: number
+  lines: { n: number; t: string }[]
+}
+
+export interface CallNode {
+  id: string
+  kind: CallNodeKind
+  title: string
+  symbol: string | null
+  file: string | null
+  line_start: number | null
+  line_end: number | null
+  layer: string | null
+  parent: string | null
+  refs: string[]
+  desc: string
+  debug_tip: string | null
+  inferred: boolean
+  snippet: CallSnippet | null
+}
+
+export interface CallEdge {
+  from: string
+  to: string
+  kind: CallEdgeKind
+  label: string | null
+  auto?: boolean
+}
+
+export interface CallPath {
+  id: string
+  title: string
+  summary: string | null
+  refs: string[]
+  nodes: CallNode[]
+  edges: CallEdge[]
+  files: string[]
+  stats: { steps: number; files: number; loops: number; branches: number; inferred: number; citations: number }
+}
+
+export interface CallGraph {
+  version: 2
+  origin: 'model' | 'fallback'
+  fallback?: 'linear'
+  summary: string | null
+  refs: string[]
+  paths: CallPath[]
+  issues: string[]
+}
+
 export interface QuizItem {
   id: string
   type: 'choice' | 'order' | 'fill' | 'short'
@@ -167,6 +226,7 @@ export interface NoteMeta {
   source_count?: number
   quality?: { citations?: number; warning?: string; dropped_refs?: string[] }
   graph?: CallPathGraph
+  callgraph?: CallGraph | null
   quiz?: QuizItem[]
   glossary?: GlossaryItem[]
   progress?: { answers?: Record<string, string> }

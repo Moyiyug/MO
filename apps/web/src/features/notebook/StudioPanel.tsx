@@ -39,7 +39,7 @@ import { Menu } from '@/components/ui/menu'
 import { Textarea } from '@/components/ui/textarea'
 import type { NotebookNote, StudioKind } from '@/types/notebook'
 
-import { CallPathGraph } from './CallPathGraph'
+import { CallPathView } from './callpath/CallPathView'
 import { GlossaryView } from './GlossaryView'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { relativeTime } from './notebookText'
@@ -445,8 +445,10 @@ function NoteViewer({
             </div>
           </form>
         ) : null}
-        {!editing && note.status === 'ready' && note.kind === 'call_paths' && note.meta?.graph?.paths?.length ? (
-          <CallPathGraph graph={note.meta.graph} onAsk={onAsk} onOpenRef={onOpenRef} />
+        {!editing && note.status === 'ready' && note.kind === 'call_paths' ? (
+          <div className="mo-print-hide">
+            <CallPathView notebookId={notebookId} note={note} onAsk={onAsk} onOpenRef={onOpenRef} />
+          </div>
         ) : null}
         {!editing && note.status === 'ready' && note.kind === 'quiz' && note.meta?.quiz?.length ? (
           <QuizView note={note} chunks={chunks} onOpenRef={onOpenRef} />

@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type {
+  CallGraph,
   ConceptMastery,
   GuidedActionName,
   GuidedLevel,
@@ -180,6 +181,19 @@ export function useNotebookNotes(notebookId: string | undefined) {
     // Studio outputs generate in the background: poll while any is still generating.
     refetchInterval: (query) =>
       (query.state.data ?? []).some((note) => note.status === 'generating') ? 2500 : false,
+  })
+}
+
+/** Call-path graph of a 调用路径导览 note: stored on new notes, built as a chain for old ones. */
+export function useNoteCallGraph(notebookId: string | undefined, note: NotebookNote | undefined) {
+  const stored = note?.meta?.callgraph
+  return useQuery({
+    queryKey: [...notebookKeys.notes(notebookId ?? ''), 'callgraph', note?.id ?? '', note?.updated_at ?? ''],
+    queryFn: () => api<CallGraph>(`${nb(notebookId!)}/notes/${encodeURIComponent(note!.id)}/callgraph`),
+    enabled: Boolean(notebookId && note && note.kind === 'call_paths' && note.status === 'ready' && !stored?.paths?.length),
+    initialData: stored?.paths?.length ? stored : undefined,
+    retry: false,
+    staleTime: 60_000,
   })
 }
 

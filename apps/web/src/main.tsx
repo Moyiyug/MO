@@ -9,6 +9,7 @@ import './index.css'
 import './styles/reading.css'
 import './styles/ds.css'
 import './styles/app.css'
+import './styles/callpath.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
