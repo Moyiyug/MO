@@ -409,3 +409,18 @@ def test_paper_cell_numbers_are_rule_supported_by_the_papers_model_name():
     text = {"e": "构建 200M SIFT 索引耗时 5.6 hours\n> Hierarchical NSW took 5.6 hours to build on 200M SIFT"}
     assert numbers_attributed("5.6 hours", row, ["e"], text, cell=cell)
     assert not numbers_attributed("5.6 hours", row, ["e"], text)  # the repo-name rule alone fails
+
+
+def test_paper_cell_names_the_model_once():
+    from mo_api.models.method_comparison import MeasurementConditions
+    from mo_api.services.method_comparison_render import render_comparison_markdown
+    from mo_api.models.method_comparison import ComparisonCell, ComparisonRow, MethodComparisonTable
+
+    cell = ComparisonCell(column="metric_accuracy", value="53.9%", status="filled", source="model", evidence_ids=["e"],
+                          conditions=MeasurementConditions(metric="AP", dataset="COCO", model="YOLOv8x",
+                                                           setting="YOLOv8x，640 像素输入", measured_by="original_authors"))
+    cell = cell.model_copy(update={"paper_scoped": True, "paper_title": "Survey"})
+    row = ComparisonRow(method_id="u", name="ultralytics", repo_url="https://github.com/ultralytics/ultralytics", cells=[cell])
+    table = MethodComparisonTable(rows=[row])
+    md = render_comparison_markdown(table, reader_ref={"e": "E01"})
+    assert "论文报告：YOLOv8x，COCO，640 像素输入" in md and md.count("YOLOv8x") == 1
