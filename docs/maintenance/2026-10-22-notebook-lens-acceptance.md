@@ -54,7 +54,7 @@
 
 产品入口使用的配方：对话 `agent.turn_fast` 或 `agent.turn_thinking`；Studio `notebook.studio`；引导学习 `notebook.tutor_plan` 然后 `notebook.tutor`。角色是 `MODEL_ROLE_THINKING=deepseek-flash`、`MODEL_ROLE_FAST=deepseek-flash`。服务商没有返回缓存用量，记为未报告。
 
-最终保留的样例：对话 14、Studio 6、引导学习 3。四项分数都至少 1，总分至少 7/8。第一轮里「资料不足」被答成不安全，并出现过百万级吞吐；共享尾句补上「资料没写的机制、数值、并发保证和吞吐不要写成事实」后再跑这些样例。其中均衡档的缺口题还写过 CPython 原子性，所以这一题又跑了一次，第二次没有这个说法，也没有吞吐数字。实现细节档的缺口题和 push 题，以及均衡档缺口题，正文末尾多了一段 JSON。按 §7，「一处冗余」使细节为 1。实现细节缺口题因此只有 6 分，没有放过。尾句再补「正文不要再附一段 JSON 或 claims。」后，只复测了这一条。新回答 694 字，没有 JSON，把「检查长度再追加不是原子操作」标成推断，四项都是 2。另外两条仍用改尾句之前的文本，细节记 1，总分 7。引用都落在已导入的来源标签上。原始回答不入库。
+最终保留的样例：对话 14、Studio 6、引导学习 3。四项分数都至少 1，总分至少 7/8。第一轮里「资料不足」被答成不安全，并出现过百万级吞吐；共享尾句补上「资料没写的机制、数值、并发保证和吞吐不要写成事实」后再跑这些样例。其中均衡档的缺口题还写过 CPython 原子性，所以这一题又跑了一次，第二次没有这个说法，也没有吞吐数字。实现细节档的缺口题和 push 题，以及均衡档缺口题，正文末尾多了一段 JSON。按 §7，「一处冗余」使细节为 1。实现细节缺口题因此只有 6 分，没有放过。尾句再补「正文不要再附一段 JSON 或 claims。」后复测了缺口实现细节、push 实现细节和均衡缺口。缺口实现细节 694 字，没有 JSON，四项都是 2。push 实现细节 746 字，没有 JSON，四项都是 2；检测器因「未涉及……锁」报了 `forbidden:锁`，这句话是否认锁存在，不是编造一把锁。均衡缺口在这一版仍写 CPython `deque` 原子性，没有保留。尾句再补「不要把语言运行时的原子性写成事实或推断。」后只复测均衡缺口：520 字，拒绝安全结论和吞吐数字，没有原子性说法，四项都是 2。引用都落在已导入的来源标签上。原始回答不入库。
 
 前缀不变量：对话共享前缀 SHA256 `284476f287361aa79270079706c31479319055a5fe01443c3367b56e56121e08`，三档第一处差异在字节 37106 的视角值。补上 JSON 这句之后又跑了 `test_chat_vendor_requests_share_prefix_until_the_lens_value`，哈希没变。
 
@@ -88,4 +88,4 @@
 
 退出码 1。2 failed，3134 passed，1 warning，908.81s。失败仍是 `test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only` 和 `test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`。没有其他失败。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 这次通过，只留下 langchain-community 弃用警告。
 
-这组全量数字早于「正文不要再附一段 JSON 或 claims。」这一句。补上这句之后又跑了一遍：testmon `-n 2` 是 2 failed，89 passed，94.91s；快速层是 2 failed，3092 passed，1 warning，1120.09s；全量是 2 failed，3134 passed，1 warning，853.84s。失败仍是这两条 Windows 用例。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 通过，只留下 langchain-community 弃用警告。
+补上「正文不要再附一段 JSON 或 claims。」之后：testmon `-n 2` 是 2 failed，89 passed，94.91s；快速层是 2 failed，3092 passed，1 warning，1120.09s；全量是 2 failed，3134 passed，1 warning，853.84s。失败仍是这两条 Windows 用例。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 通过，只留下 langchain-community 弃用警告。其后又加了「不要把语言运行时的原子性写成事实或推断。」全量没有为这一句重跑；点名的前缀用例通过，共享前缀哈希和第一处差异字节都没变。
