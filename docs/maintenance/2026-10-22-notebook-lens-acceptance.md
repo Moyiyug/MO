@@ -41,6 +41,8 @@
 - `npm run lint`：退出码 1，5 errors，2 warnings。关注视角快切没有 error。允许保留的是 `AgentComposer.tsx:294` 卡片高度 effect 的 setState，以及 `TaskListView.tsx` 的 2 个 warning。另外三条不在这三项里，文件相对 master `6ffa94f` 没有 diff：`router.tsx` 的 react-refresh 导出、`SettingsView.tsx` 的两处 react-refresh 导出、`useElapsed.ts:45` 的 effect setState。`AgentComposer.tsx` 有视角相关 diff，报错的仍是原有卡片高度 effect，行号因为上面加了发送锁而移到 294。
 - `npm run build`：退出码 0，`built in 1.74s`。Vite 提示有超过 500 kB 的 chunk，这是原有警告。
 
+同一组用例在 master `6ffa94f` 和本分支上各跑了一次。两边都是这两条失败，`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 和 `test_requires_approval_pauses_at_waiting_user` 都通过。`npm run lint` 两边都是 5 errors、2 warnings，规则和文件相同。`AgentComposer.tsx` 的 setState 在 master 是第 286 行，本分支是第 294 行，仍是原来的卡片高度 effect。`router.tsx`、`SettingsView.tsx`、`useElapsed.ts` 的报错两边一致。这些多出来的失败不是本分支引入的，也仍不在计划写明的三项允许清单里，所以 Goal 不标完成。
+
 两条 Windows 失败与这次 diff 无关：
 
 - `test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：期望文件模式 `0o600`，Windows 上是 `438`。
