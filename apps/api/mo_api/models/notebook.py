@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .learning_preferences import Lens, NOTEBOOK_LENS_DEFAULT
 
 SourceKind = Literal["task", "repo", "url", "text", "file", "note"]
 StudioKind = Literal["study_guide", "principles", "call_paths", "glossary", "faq", "quiz"]
@@ -148,16 +150,82 @@ class StudioRequest(BaseModel):
     focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] | None = None
 
 
-class NotebookSettings(BaseModel):
-    """Learning goal + chat configuration; applies to everything in this notebook."""
+_Goal = Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)]
+_Focus = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)]
+_Level = Literal["beginner", "intermediate", "expert"]
+_ChatMode = Literal["default", "tutor"]
+_ResponseLength = Literal["shorter", "default", "longer"]
 
-    goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
-    level: Literal["beginner", "intermediate", "expert"] = "intermediate"
-    focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
-    chat_mode: Literal["default", "tutor"] = "default"
-    response_length: Literal["shorter", "default", "longer"] = "default"
+
+class NotebookSettings(BaseModel):
+    """Learning goal + chat configuration; applies to everything in this notebook.
+
+    ``lens`` defaults to balanced so a stored object that omits the field reads as
+    the legacy notebook. New notebooks copy the global default explicitly.
+    """
+
+    goal: _Goal = ""
+    level: _Level = "intermediate"
+    focus: _Focus = ""
+    chat_mode: _ChatMode = "default"
+    response_length: _ResponseLength = "default"
     # Guided learning view is open: chat turns use the guided-tutor skill (no skill routing).
     guided: bool = False
+    lens: Lens = NOTEBOOK_LENS_DEFAULT
+
+
+class NotebookSettingsResponse(NotebookSettings):
+    """Read model. ``revision`` is concurrency metadata and is not a prompt field."""
+
+    revision: int = Field(ge=0)
+
+
+class NotebookSettingsPatch(BaseModel):
+    """Field patch. Only keys the client sent are applied."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    goal: _Goal | None = None
+    level: _Level | None = None
+    focus: _Focus | None = None
+    chat_mode: _ChatMode | None = None
+    response_length: _ResponseLength | None = None
+    guided: bool | None = None
+    lens: Lens | None = None
+    expected_revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _require_a_change(self) -> NotebookSettingsPatch:
+        business = self.model_fields_set - {"expected_revision"}
+        if not business:
+            raise ValueError("请至少修改一个字段。")
+        for name in business:
+            if getattr(self, name) is None:
+                raise ValueError("字段不能为空。")
+        return self
+
+
+class NotebookSettingsPut(BaseModel):
+    """Legacy whole-object write. ``lens`` changes only when the field is sent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    goal: _Goal = ""
+    level: _Level = "intermediate"
+    focus: _Focus = ""
+    chat_mode: _ChatMode = "default"
+    response_length: _ResponseLength = "default"
+    guided: bool = False
+    lens: Lens | None = None
+    expected_revision: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _lens_requires_revision(self) -> NotebookSettingsPut:
+        if "lens" not in self.model_fields_set:
+            return self
+        if self.lens is None or "expected_revision" not in self.model_fields_set or self.expected_revision is None:
+            raise ValueError("修改关注视角时必须提供 expected_revision。")
+        return self
 
 
 class RepoTreeNode(BaseModel):
