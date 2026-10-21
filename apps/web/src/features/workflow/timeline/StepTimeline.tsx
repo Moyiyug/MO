@@ -4,7 +4,7 @@ import { AlertCircle, CheckCircle2, ChevronRight, Circle, Loader2, XCircle } fro
 import { NODE_STATUS_COPY } from '@/lib/uiCopy'
 import type { NodeStatus } from '@/types/enums'
 
-import { formatElapsed, useElapsed } from '../useElapsed'
+import { elapsedPhase, formatElapsed, useElapsed } from '../useElapsed'
 import type { TimelineItem } from './timelineModel'
 
 interface StepTimelineProps {
@@ -34,7 +34,7 @@ function TimelineRow({
   renderApproval?: (item: TimelineItem) => ReactNode
   onOpenDetail: (nodeId: string) => void
 }) {
-  const elapsed = useElapsed(item.status === 'running', item.stepId)
+  const elapsed = useElapsed(elapsedPhase(item.status), item.nodeId)
   const ref = useRef<HTMLLIElement>(null)
 
   useEffect(() => {

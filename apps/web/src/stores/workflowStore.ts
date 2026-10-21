@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 
+import { noteNodeElapsed } from '@/features/workflow/useElapsed'
 import type { NodeEvent } from '@/types/events'
 import type { NodeStatus } from '@/types/enums'
 import type { PlanStep } from '@/types/plan'
@@ -42,6 +43,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     }),
 
   applyEvent: (event) => {
+    noteNodeElapsed(event.node, event.status, event.created_at)
     set((state) => ({
       taskId: event.task_id,
       nodeStatuses: {

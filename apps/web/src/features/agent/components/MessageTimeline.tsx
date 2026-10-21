@@ -34,7 +34,7 @@ export interface MessageTimelineProps {
   onRetryHandoff?: () => void
   handoffRetrying?: boolean
   onEvidenceClick?: (evidenceId: string) => void
-  /** Notebook mode: render assistant markdown (S/E citations, hover previews). */
+  /** Notebook mode: render assistant markdown (S/E citations open the source on click). */
   renderAssistantMarkdown?: (message: ConversationMessage) => ReactNode
   onSaveNote?: (message: ConversationMessage) => void
   savedMessageIds?: Set<string>

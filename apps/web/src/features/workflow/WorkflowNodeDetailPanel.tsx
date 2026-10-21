@@ -7,7 +7,7 @@ import type { PlanStep } from '@/types/plan'
 import type { NodeEvent } from '@/types/events'
 import type { NodeStatus } from '@/types/enums'
 
-import { formatElapsed, useElapsed } from './useElapsed'
+import { elapsedPhase, formatElapsed, useElapsed } from './useElapsed'
 
 export interface WorkflowNodeDetailPanelProps {
   step: PlanStep | null
@@ -27,7 +27,7 @@ export function WorkflowNodeDetailPanel({
   approving,
   allowStepApproval = false,
 }: WorkflowNodeDetailPanelProps) {
-  const elapsed = useElapsed(status === 'running', step?.id)
+  const elapsed = useElapsed(elapsedPhase(status), step?.node_id)
 
   if (!step) {
     return (

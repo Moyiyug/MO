@@ -663,16 +663,15 @@
 
 @layer components {
   /* ── Settings (B-settings) ── */
-  .m3-settings { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; min-height: 100%; padding: 0 24px 0 0; }
-  .m3-settings-nav { position: sticky; top: 0; align-self: start; height: 100svh; display: flex; flex-direction: column; padding: 14px 12px 16px; }
+  .m3-settings { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 24px; height: 100%; min-height: 0; overflow: hidden; padding: 0 24px 0 0; }
+  .m3-settings-nav { align-self: stretch; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: 14px 12px 16px; }
   .m3-settings-title { font-family: var(--m3-font-brand); font-size: 22px; font-weight: 500; padding: 6px 16px 18px; }
   .m3-settings-nav ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-  .m3-settings-nav-item { width: 100%; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--m3-on-surface-variant); font-size: 14px; font-weight: 500; text-align: left; cursor: pointer; transition: background-color var(--m3-t-fast) var(--m3-ease); }
+  .m3-settings-nav-item { width: 100%; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--m3-on-surface-variant); font-size: 14px; font-weight: 500; text-align: left; text-decoration: none; cursor: pointer; transition: background-color var(--m3-t-fast) var(--m3-ease); }
   .m3-settings-nav-item:hover { background: rgba(27,27,33,.06); }
   .m3-settings-nav-item[aria-current] { background: var(--m3-surface); color: var(--m3-on-surface); box-shadow: var(--m3-el-1); }
-  .m3-settings-body { max-width: 46rem; width: 100%; margin: 0 auto; padding: 28px 0 64px; }
+  .m3-settings-body { max-width: 46rem; width: 100%; min-height: 0; margin: 0 auto; overflow: auto; padding: 28px 4px 32px; }
   .m3-settings-section { scroll-margin-top: 16px; }
-  .m3-settings-section + .m3-settings-section { margin-top: 32px; }
   .m3-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .m3-settings-h1 { font-family: var(--m3-font-brand); font-size: 28px; font-weight: 500; }
   .m3-settings-h2 { font-family: var(--m3-font-brand); font-size: 18px; font-weight: 500; }
@@ -721,8 +720,8 @@
   .m3-key-result--warn { background: var(--m3-st-wait-c); color: var(--m3-st-wait-o); }
   .m3-key-result--error { background: var(--m3-st-bad-c); color: var(--m3-st-bad-o); }
   @media (max-width: 900px) {
-    .m3-settings { grid-template-columns: minmax(0, 1fr); padding: 0 16px; }
-    .m3-settings-nav { position: static; height: auto; padding: 12px 0 0; }
+    .m3-settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); padding: 0 16px; }
+    .m3-settings-nav { overflow: visible; padding: 12px 0 0; }
     .m3-settings-nav ul { display: flex; overflow-x: auto; gap: 6px; }
     .m3-settings-nav-item { height: 40px; white-space: nowrap; width: auto; }
   }

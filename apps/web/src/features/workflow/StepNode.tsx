@@ -14,7 +14,7 @@ import { STEP_TOOL_COPY } from '@/lib/uiCopy'
 
 import type { StepNodeData } from './buildGraph'
 import { NODE_HEX_TONE, NODE_TAB_LABEL } from './flowTheme'
-import { formatElapsed, useElapsed } from './useElapsed'
+import { elapsedPhase, formatElapsed, useElapsed } from './useElapsed'
 
 const HEX_ICON: Record<string, typeof Check | null> = {
   completed: Check,
@@ -26,7 +26,7 @@ const HEX_ICON: Record<string, typeof Check | null> = {
 
 function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
   const { step, displayStatus } = data
-  const elapsed = useElapsed(displayStatus === 'running', step.id)
+  const elapsed = useElapsed(elapsedPhase(displayStatus), step.node_id)
   const { prefersReducedMotion } = useMotionSafe()
   const isHighRisk =
     step.risk_level === 'high' || step.requires_approval

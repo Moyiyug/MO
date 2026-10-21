@@ -2253,12 +2253,7 @@
   .mo-nb-questions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
   .mo-nb-questions .mo-nb-section-label { width: 100%; margin-bottom: 0.125rem; }
 
-  .mo-cite-preview { position: absolute; z-index: 30; width: min(26rem, 80vw); padding: 0.625rem 0.75rem; border: 1px solid var(--mo-line-strong); border-radius: 0.625rem; background: white; box-shadow: var(--mo-shadow-soft); font-size: var(--mo-text-xs); pointer-events: none; }
-  .mo-cite-preview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin: 0 0 0.375rem; font-weight: 600; }
-  .mo-cite-preview-head span { padding: 0 0.375rem; border-radius: 999px; background: var(--mo-cobalt); color: white; }
-  .mo-cite-preview-head code { color: var(--mo-ink-muted); font-family: var(--mo-font-mono); font-weight: 400; }
-  .mo-cite-preview pre { max-height: 14rem; margin: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mo-font-mono); font-size: 0.6875rem; line-height: 1.5; color: var(--mo-ink); }
-  .mo-cite-preview-foot { margin: 0.375rem 0 0; color: var(--mo-cobalt); }
+
 
   /* Studio 列 */
   .mo-studio-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }

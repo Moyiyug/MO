@@ -280,15 +280,6 @@
     background: var(--ui-brand); animation: ui-blink 1s steps(1) infinite;
   }
 
-  .mo-cite-preview {
-    width: min(26rem, 80vw); padding: 12px 14px; border: 1px solid rgba(213,219,230,.8); border-radius: 12px;
-    background: rgba(255,255,255,.94); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); z-index: 60;
-    box-shadow: var(--ui-sh-2); font-size: var(--ui-fs-meta); animation: mo-cite-pop 180ms var(--ui-ease-out) backwards;
-  }
-  @keyframes mo-cite-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-  .mo-cite-preview-head span { padding: 1px 6px; border-radius: 6px; background: var(--ui-brand-50); color: var(--ui-brand); }
-  .mo-cite-preview pre { font-size: var(--ui-fs-meta); }
-  .mo-cite-preview-foot { color: var(--ui-ink-3); }
   .mo-msg-prose mark { background: var(--ui-warning-bg); color: var(--ui-warning); }
 
   /* empty notebook (G7) + guide */
@@ -401,6 +392,9 @@
   .mo-studio-list-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px; background: var(--tile-bg, #F1F3F7); color: var(--tile-ink, var(--ui-ink-2)); }
   .mo-studio-list-icon svg { width: 16px; height: 16px; }
   .mo-studio-list .mo-studio-row b { display: block; color: var(--ui-ink); font-size: var(--ui-fs-ui); font-weight: 500; line-height: 20px; }
+  .mo-studio-list .mo-studio-row b[data-note-title], .mo-note-crumb h2 { cursor: text; }
+  .mo-note-rename { display: block; width: 100%; min-width: 0; height: 28px; margin: 0; padding: 0 6px; border: 1px solid var(--ui-brand); border-radius: 6px; background: #fff; color: var(--ui-ink); font: inherit; font-weight: 500; line-height: 20px; }
+  .mo-note-crumb .mo-note-rename { height: 32px; font-size: var(--ui-fs-ui); }
   .mo-studio-list .mo-studio-row small { display: block; overflow: hidden; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
   .mo-studio-warn { width: 15px; height: 15px; flex-shrink: 0; color: var(--ui-warning); }
   .mo-studio-fail { width: 7px; height: 7px; color: var(--ui-danger); }

@@ -1,8 +1,9 @@
 import { Database, Languages, ShieldCheck } from 'lucide-react'
 
-export function PermissionDefaults() {
+export function PermissionDefaults({ part }: { part: 'permissions' | 'data' }) {
   return (
     <>
+      {part === 'permissions' ? (
       <section id="settings-permissions" className="m3-settings-section mo-settings-section" aria-labelledby="permission-defaults-title">
         <div className="m3-settings-head">
           <h2 id="permission-defaults-title" className="m3-settings-h2">权限默认值指南</h2>
@@ -31,6 +32,8 @@ export function PermissionDefaults() {
           </div>
         </div>
       </section>
+      ) : null}
+      {part === 'data' ? (
       <section id="settings-data" className="m3-settings-section" aria-labelledby="settings-data-title">
         <h2 id="settings-data-title" className="m3-settings-h2">数据与存储</h2>
         <div className="m3-card m3-settings-card">
@@ -43,6 +46,7 @@ export function PermissionDefaults() {
           </div>
         </div>
       </section>
+      ) : null}
     </>
   )
 }

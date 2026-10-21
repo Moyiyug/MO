@@ -63,12 +63,13 @@ describe('source citations', () => {
     expect(out.refByHref['#cite-src-S1.2']).toBe('S1.2')
   })
 
-  it('opens the cited chunk on click and previews the snippet on hover', async () => {
+  it('opens the cited chunk on click and does not preview it on hover', async () => {
     const onSourceRef = vi.fn()
     render(<NotebookMarkdown content="前向入口在 DetectionModel.forward [S1.2]。" chunks={chunks} onSourceRef={onSourceRef} />)
     const badge = screen.getByRole('link', { name: /S1\.2/ })
     fireEvent.mouseOver(badge)
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('models/yolo.py')
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(document.querySelector('.mo-cite-preview')).toBeNull()
     await userEvent.click(badge)
     expect(onSourceRef).toHaveBeenCalledWith('S1.2')
   })
