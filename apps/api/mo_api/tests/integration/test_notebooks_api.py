@@ -153,6 +153,39 @@ async def test_notebook_settings_guide_repo_and_studio_endpoints(client, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_guided_http_projects_the_session_lens(client, monkeypatch) -> None:
+    from mo_api.services import notebook_guided
+
+    notebook_id = (await client.post("/api/conversations", json={"title": "引导"})).json()["id"]
+    text = await client.post(
+        f"/api/notebooks/{notebook_id}/sources",
+        json={"kind": "text", "title": "笔记", "text": "插入先写层，再连边，查询读取已经写入的层。"},
+    )
+    assert text.status_code == 201
+    launched: list[str] = []
+    monkeypatch.setattr(notebook_guided, "launch", lambda session_id: launched.append(session_id))
+
+    started = await client.post(
+        f"/api/notebooks/{notebook_id}/guided/start", json={"goal": "读懂插入", "level": "mainline"}
+    )
+    assert started.status_code == 202 and launched
+    session_body = started.json()["session"]
+    assert session_body["preference_snapshot"] == {"schema_version": 1, "lens": "engineering"}
+    assert launched == [session_body["id"]]
+    current = await client.get(f"/api/notebooks/{notebook_id}/guided")
+    assert current.json()["session"]["preference_snapshot"]["lens"] == "engineering"
+
+    patched = await client.patch(
+        f"/api/notebooks/{notebook_id}/settings",
+        json={"lens": "implementation", "expected_revision": 1},
+    )
+    assert patched.status_code == 200
+    unchanged = await client.get(f"/api/notebooks/{notebook_id}/guided")
+    assert unchanged.json()["session"]["id"] == session_body["id"]
+    assert unchanged.json()["session"]["preference_snapshot"]["lens"] == "engineering"
+
+
+@pytest.mark.asyncio
 async def test_concept_mastery_is_shared_per_notebook_concept(client) -> None:
     notebook_id = (await client.post("/api/conversations", json={"title": "掌握度"})).json()["id"]
     other_id = (await client.post("/api/conversations", json={"title": "另一个"})).json()["id"]
