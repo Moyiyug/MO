@@ -706,6 +706,7 @@
   .m3-key-form { margin: 14px 0 0 40px; display: grid; gap: 10px; }
   .m3-key-field input { padding-right: 52px; font-family: var(--m3-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 14px; }
   .m3-key-field input:focus { padding-right: 51px; }
+  .m3-key-field input::placeholder { font-family: var(--m3-font); color: var(--m3-on-surface-variant); }
   .m3-key-eye { position: absolute; right: 4px; top: 4px; }
   .m3-key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .m3-key-console { margin-left: auto; color: var(--m3-on-surface-variant); }
