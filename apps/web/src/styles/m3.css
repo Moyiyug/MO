@@ -35,6 +35,12 @@
   --m3-error: #BA1A1A;
   --m3-error-container: #FFDAD6;
   --m3-scrim: rgba(20, 22, 40, 0.32);
+  /* semantic feedback surfaces (light fill + dark ink + hairline), used by notices, inline warnings, chips */
+  --m3-info-line: #C3CBF5;
+  --m3-warn: #B56A00;      --m3-warn-surface: #FFF4E0; --m3-on-warn: #5C3800;  --m3-warn-line: #EBC98C;
+  --m3-on-error-container: #8C1D18; --m3-error-surface: #FDEFEE; --m3-error-line: #F1B8B3;
+  --m3-ok: #1E8E3E;        --m3-ok-surface: #EDF7EF;   --m3-on-ok: #0D652D;    --m3-ok-line: #A9D8B6;
+  --m3-violet-line: #D4C2F5;
 
   /* type hues: container / on-container */
   --m3-blue-c: #D8E6FF;   --m3-blue-o: #0B4AA8;
@@ -213,10 +219,8 @@
   .ui-seg button[aria-checked='true'], .ui-seg button[aria-pressed='true'], .ui-seg button[aria-selected='true'] { color: var(--m3-on-surface); }
 
   /* ── Panels, cards, lists ─────────────────────────────── */
-  .m3-panel, .ui-panel { background: var(--m3-surface); border: 0; border-radius: var(--m3-r-lg); box-shadow: none; min-width: 0; }
+  .m3-panel { background: var(--m3-surface); border: 0; border-radius: var(--m3-r-lg); box-shadow: none; min-width: 0; }
   .m3-panel { display: flex; flex-direction: column; overflow: hidden; }
-  .ui-card { background: var(--m3-surface); border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-md); box-shadow: none; }
-  .ui-card--hover:hover { transform: none; box-shadow: none; border-color: var(--m3-outline); }
   .m3-panel-head { height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 20px; border-bottom: 1px solid var(--m3-outline-variant); flex: none; }
   .m3-panel-head h2 { font-family: var(--m3-font-brand); font-size: 16px; font-weight: 500; }
   .m3-card { background: var(--m3-surface); border-radius: var(--m3-r-xl); overflow: hidden; }
@@ -315,7 +319,7 @@
 
   /* notice cards */
   .m3-notice { display: flex; align-items: center; gap: 14px; border-radius: var(--m3-r-lg); padding: 14px 16px 14px 18px; background: var(--m3-surface-container-low); }
-  .m3-notice--warn { background: #FFF4E0; color: #5C3800; }
+  .m3-notice--warn { background: var(--m3-warn-surface); color: var(--m3-on-warn); }
   .m3-notice--warn small, .m3-notice--warn p { color: #6E4A12; }
   .m3-notice--info { background: var(--m3-primary-selected); color: var(--m3-on-primary-container); }
   .m3-notice svg { width: 22px; height: 22px; flex: none; }
@@ -625,10 +629,10 @@
 
 @layer components {
   /* ── Artifacts (依据 · 科研产物) ── */
-  .m3-art-head { margin: 0 0 14px; padding: 4px 4px 0; }
-  .m3-art-head-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; }
-  .m3-art-title { font-family: var(--m3-font-brand); font-size: 20px; font-weight: 500; }
-  .m3-art-lead { margin-top: 2px; font-size: 13px; color: var(--m3-on-surface-variant); max-width: 48rem; }
+  .m3-art-head, .m3-view-head { margin: 0 0 14px; padding: 4px 4px 0; }
+  .m3-art-head-row, .m3-view-head-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .m3-art-title, .m3-view-title { font-family: var(--m3-font-brand); font-size: 20px; font-weight: 500; }
+  .m3-art-lead, .m3-view-lead { margin-top: 2px; font-size: 13px; color: var(--m3-on-surface-variant); max-width: 48rem; }
   .m3-art-frame { display: grid; gap: 16px; align-items: start; grid-template-columns: 16rem minmax(0, 1fr) 17rem; }
   @media (max-width: 1279px) { .m3-art-frame { grid-template-columns: 15rem minmax(0, 1fr); } .m3-art-frame > :last-child { grid-column: 1 / -1; } }
   @media (max-width: 900px) { .m3-art-frame { grid-template-columns: minmax(0, 1fr); } }
@@ -817,4 +821,234 @@
 }
 @layer components {
   @media (max-width: 1100px) { .m3-scope .mo-nb-chat { min-height: 72svh; } }
+}
+
+/* ═══════════════ Legacy bridge (feature/ui-m3-all) ═══════════════
+ * Everything below re-skins pre-M3 primitives that still render somewhere in the product
+ * (blueprint panels, ornaments, dossier guides, the black-tab workflow graph, side sheets,
+ * data tables, verdict strips, source links) so every page outside /welcome shares one look.
+ * The welcome page keeps its own art direction: none of these selectors appear there. */
+:root {
+  --mo-warning: var(--m3-warn);
+  --mo-success: var(--m3-ok);
+  --mo-danger: var(--m3-error);
+  --mo-status-pending: var(--m3-muted);
+  --mo-blue-faint: var(--m3-primary-selected);
+  --mo-blue-soft: var(--m3-inverse-primary);
+  --mo-electric-cyan: var(--m3-primary);
+  --mo-line-strong: var(--m3-outline);
+  --mo-grid: transparent;
+  --mo-grid-dot: transparent;
+  --mo-shadow-soft: none;
+  --mo-shadow-line: none;
+  --mo-card-shadow: none;
+  --mo-card-radius: var(--m3-r-md);
+  --mo-card-border: 1px solid var(--m3-outline-variant);
+  --mo-radius-panel: var(--m3-r-lg);
+  --mo-amber-bg: var(--m3-warn-surface);
+  --mo-amber-line: var(--m3-warn-line);
+  --mo-motion-fast: var(--m3-t-fast);
+  --mo-motion-route: var(--m3-t-fast);
+  --mo-motion-slow: var(--m3-t-slow);
+  --ui-success: var(--m3-ok);
+  --ui-warning: var(--m3-warn);
+  --ui-danger: var(--m3-error);
+  --ui-success-bg: var(--m3-ok-surface);
+  --ui-warning-bg: var(--m3-warn-surface);
+  --ui-danger-bg: var(--m3-error-surface);
+  --ui-skel: var(--m3-surface-container-high);
+  --ui-ease-out: var(--m3-ease-decel);
+  --ds-accent: var(--m3-primary);
+  --ds-accent-deep: var(--m3-primary-hover);
+  --ds-accent-soft: var(--m3-primary-selected);
+  --ds-accent-line: var(--m3-info-line);
+  --ds-ink: var(--m3-on-surface);
+  --ds-ink-2: var(--m3-on-surface-variant);
+  --ds-ink-3: var(--m3-muted);
+  --ds-rule: var(--m3-outline-variant);
+  --ds-surface-2: var(--m3-surface-container-low);
+  --ds-code-bg: var(--m3-surface-container-low);
+  --popover: var(--m3-surface);
+  --popover-foreground: var(--m3-on-surface);
+  --foreground: var(--m3-on-surface);
+  --card-foreground: var(--m3-on-surface);
+  --primary-foreground: var(--m3-on-primary);
+  --secondary-foreground: var(--m3-on-secondary-container);
+  --accent-foreground: var(--m3-on-secondary-container);
+  --destructive: var(--m3-error);
+  --destructive-foreground: var(--m3-on-primary);
+  --input: var(--m3-outline);
+}
+/* the welcome page keeps its original blueprint line weight */
+.mo-welcome { --mo-line-strong: oklch(0.52 0.095 252 / 68%); --mo-motion-route: 200ms; }
+::selection { background: var(--m3-primary-container); }
+
+@layer components {
+  /* ── Blueprint panels → plain M3 surfaces (no corner ticks, gradients or glass) ── */
+  .mo-blueprint-panel { background: var(--m3-surface); background-image: none; border-color: var(--m3-outline-variant); border-radius: var(--m3-r-lg); box-shadow: none; backdrop-filter: none; clip-path: none; }
+  .mo-blueprint-panel::before, .mo-blueprint-panel::after { display: none; }
+  .mo-card-hover:hover { transform: none; box-shadow: none; border-color: var(--m3-outline); }
+  .mo-dossier-surface { background: var(--m3-surface-container-low); background-image: none; border-color: transparent; box-shadow: none; }
+  .mo-ornament-layer, .mo-dossier-ornament, .mo-page-ornament-bg, .mo-page-ornament-field, .mo-subtle-field::before, .mo-subtle-field::after { display: none !important; }
+  .mo-subtle-field { background-image: none; }
+  .mo-eyebrow { color: var(--m3-on-surface-variant); font-size: 12.5px; font-weight: 500; letter-spacing: 0; }
+
+  /* ── Source links / inline evidence chips ── */
+  .mo-source-links { gap: 6px; }
+  .mo-source-link { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border: 0; border-radius: var(--m3-r-full); background: var(--m3-surface-container-high); color: var(--m3-on-surface-variant); font-size: 12px; font-weight: 500; text-decoration: none; transition: background-color var(--m3-t-fast) var(--m3-ease), color var(--m3-t-fast) var(--m3-ease); }
+  .mo-source-link:hover, .mo-source-link:focus-visible { background: var(--m3-primary); color: var(--m3-on-primary); }
+
+  /* ── Data tables (对比 · 维度对比 etc.) ── */
+  .mo-data-table-wrap { border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-md); background: var(--m3-surface); }
+  .mo-data-table { font-size: 13.5px; }
+  .mo-data-table th, .mo-data-table td { padding: 12px 16px; border-bottom: 1px solid var(--m3-divider); }
+  .mo-data-table tbody tr:last-child > * { border-bottom: 0; }
+  .mo-data-table thead th { background: var(--m3-surface-container-low); color: var(--m3-on-surface-variant); font-weight: 500; font-size: 13px; }
+  .mo-data-table tbody th { background: var(--m3-surface); color: var(--m3-on-surface); font-weight: 500; }
+  .mo-data-table td[data-highlight] { background: var(--m3-primary-selected); }
+  .mo-data-table-empty { color: var(--m3-muted); font-size: 12.5px; }
+  .mo-data-table details { color: var(--m3-on-surface-variant); font-size: 12.5px; }
+  .mo-data-table summary { cursor: pointer; color: var(--m3-primary); font-weight: 500; }
+  .mo-score { font-family: var(--m3-font-brand); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* ── Verdict strip → info notice ── */
+  .mo-verdict { margin: 0; padding: 14px 18px; border: 0; border-radius: var(--m3-r-lg); background: var(--m3-primary-selected); color: var(--m3-on-primary-container); font-size: 14.5px; font-weight: 500; }
+
+  /* ── Workflow dependency graph: M3 cards on a quiet tonal canvas ── */
+  .mo-flowchart.mo-grain, .mo-flowchart { background: var(--m3-surface-container-low); border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-lg); }
+  .mo-flowchart.mo-grain::after, .mo-flowchart::before, .mo-flowchart .mo-flowchart-tag, .mo-flowchart .mo-op-scanline { display: none; }
+  .mo-flowchart .react-flow__controls { border: 0; border-radius: var(--m3-r-md); overflow: hidden; box-shadow: var(--m3-el-1); }
+  .mo-flowchart .react-flow__controls-button { border-radius: 0; border-bottom: 1px solid var(--m3-divider); background: var(--m3-surface); color: var(--m3-on-surface-variant); }
+  .mo-flowchart .react-flow__controls-button:hover { background: var(--m3-surface-container-high); }
+  .mo-flowchart .react-flow__edge-path { stroke-linecap: round; }
+  .mo-flowchart .mo-op-node { border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-md); background: var(--m3-surface); color: var(--m3-on-surface); box-shadow: none; overflow: hidden; transition: box-shadow var(--m3-t-fast) var(--m3-ease), border-color var(--m3-t-fast) var(--m3-ease); }
+  .mo-flowchart .mo-op-node:hover { transform: none; box-shadow: var(--m3-el-2); border-color: var(--m3-outline); }
+  .mo-flowchart .mo-op-tab { display: inline-flex; align-items: center; gap: 4px; width: fit-content; height: 20px; margin: 10px 12px 0; padding: 0 8px; border-radius: var(--m3-r-full); background: var(--m3-st-idle-c); color: var(--m3-st-idle-o); font-family: var(--m3-font); font-size: 11.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+  .mo-flowchart .mo-op-body { padding: 8px 14px 12px 12px; gap: 12px; }
+  .mo-flowchart .mo-op-title { font-weight: 500; font-size: 14px; color: var(--m3-on-surface); }
+  .mo-flowchart .mo-op-sub { font-family: var(--m3-font); font-size: 12.5px; color: var(--m3-on-surface-variant); }
+  .mo-flowchart .mo-op-elapsed { color: var(--m3-st-run-o); }
+  .mo-flowchart .mo-hex { clip-path: none; border-radius: 50%; width: 32px; height: 32px; background: var(--m3-surface-container-high); color: var(--m3-on-surface-variant); }
+  .mo-flowchart .mo-hex::before { display: none; }
+  .mo-flowchart .mo-op-node[data-status='completed'] .mo-op-tab, .mo-flowchart .mo-op-node[data-status='completed'] .mo-hex { background: var(--m3-st-ok-c); color: var(--m3-st-ok-o); }
+  .mo-flowchart .mo-op-node[data-status='running'] { border-color: var(--m3-primary); }
+  .mo-flowchart .mo-op-node[data-status='running'] .mo-op-tab, .mo-flowchart .mo-op-node[data-status='running'] .mo-hex { background: var(--m3-st-run-c); color: var(--m3-st-run-o); }
+  .mo-flowchart .mo-op-node[data-status='waiting_user'] { border-color: var(--m3-warn-line); animation: none; }
+  .mo-flowchart .mo-op-node[data-status='waiting_user'] .mo-op-tab, .mo-flowchart .mo-op-node[data-status='waiting_user'] .mo-hex { background: var(--m3-st-wait-c); color: var(--m3-st-wait-o); }
+  .mo-flowchart .mo-op-node[data-status='failed'] { border-color: var(--m3-error-line); }
+  .mo-flowchart .mo-op-node[data-status='failed'] .mo-op-tab, .mo-flowchart .mo-op-node[data-status='failed'] .mo-hex { background: var(--m3-st-bad-c); color: var(--m3-st-bad-o); }
+  .mo-flowchart .mo-op-node[data-status='pending'] .mo-op-tab { background: var(--m3-st-idle-c); color: var(--m3-st-idle-o); }
+  .mo-flowchart .mo-op-node[data-status='skipped'] .mo-op-tab { background: var(--m3-surface-container-high); color: var(--m3-muted); }
+  .mo-flowchart .mo-op-handle { width: 8px !important; height: 8px !important; border: 1.5px solid var(--m3-outline) !important; border-radius: 50% !important; background: var(--m3-surface) !important; }
+  .mo-flowchart .mo-op-empty p { border: 0; border-radius: var(--m3-r-full); background: var(--m3-surface); color: var(--m3-on-surface-variant); font-family: var(--m3-font); padding: 6px 14px; box-shadow: var(--m3-el-1); }
+
+  /* ── Side sheet (SupportingDrawer: step detail, repo detail, report evidence, agent context) ── */
+  .m3-sheet-scrim { background: var(--m3-scrim); animation: m3-fade-in var(--m3-t-slow) var(--m3-ease-decel) both; }
+  .m3-side-sheet { background: var(--m3-surface-dialog); border: 0; border-radius: var(--m3-r-xl) 0 0 var(--m3-r-xl); box-shadow: var(--m3-el-3); animation: m3-sheet-in var(--m3-t-slow) var(--m3-ease-decel) both; }
+  .m3-side-sheet-head { min-height: 64px; padding: 12px 12px 12px 24px; }
+  .m3-side-sheet-title { margin: 0; font-family: var(--m3-font-brand); font-size: 18px; font-weight: 500; color: var(--m3-on-surface); }
+  .m3-side-sheet-body { padding: 4px 24px 24px; color: var(--m3-on-surface); }
+  @keyframes m3-sheet-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 640px) { .m3-side-sheet { border-radius: 0; } }
+
+  /* ── Loading card (QueryState / WaitingGuide) and route states ── */
+  .m3-state { display: grid; justify-items: center; gap: 10px; max-width: 30rem; margin: 48px auto; padding: 32px 28px; border-radius: var(--m3-r-xl); background: var(--m3-surface); text-align: center; }
+  .m3-state-title { margin: 4px 0 0; font-family: var(--m3-font-brand); font-size: 18px; font-weight: 500; color: var(--m3-on-surface); }
+  .m3-state-desc { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--m3-on-surface-variant); }
+  .m3-state-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .m3-state-steps li { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: var(--m3-r-full); background: var(--m3-surface-container-high); color: var(--m3-on-surface-variant); font-size: 12px; }
+  .m3-state-icon { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+  .m3-state-icon--error { background: var(--m3-error-container); color: var(--m3-on-error-container); }
+  .m3-state-icon svg { width: 22px; height: 22px; }
+  .m3-state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+  .m3-state-code { font-family: var(--m3-font-brand); font-size: 12.5px; font-weight: 500; color: var(--m3-muted); letter-spacing: 0.02em; }
+}
+
+@layer components {
+  /* ── 依据 · 对比 (comparison): same frame as evidence / artifacts ── */
+  .m3-cmp-main { padding: 20px 24px 24px; gap: 24px; }
+  .m3-cmp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .m3-cmp-section > h2, .m3-cmp-section-head > h2 { font-family: var(--m3-font-brand); font-size: 16px; font-weight: 500; color: var(--m3-on-surface); margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .m3-cmp-section-head > h2 { margin: 0; }
+  .m3-cmp-rank .m3-list-item { gap: 14px; }
+  .m3-cmp-rank-no { font-family: var(--m3-font-brand); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .m3-cmp-score { font-family: var(--m3-font-brand); font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m3-on-surface); }
+  .m3-cmp-score small { display: block; font-family: var(--m3-font); font-size: 11.5px; font-weight: 400; color: var(--m3-muted); text-align: right; }
+  .m3-cmp-bar { height: 4px; border-radius: 2px; background: var(--m3-surface-container-high); margin-top: 8px; overflow: hidden; }
+  .m3-cmp-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--m3-primary); transition: width var(--m3-t-slow) var(--m3-ease); }
+  .m3-cmp-tradeoff { border-radius: var(--m3-r-lg); background: var(--m3-surface-container-low); padding: 16px 18px; }
+  .m3-cmp-tradeoff .mo-reading { font-size: 14.5px; }
+  .m3-cmp-limits { border-radius: var(--m3-r-lg); background: var(--m3-warn-surface); color: var(--m3-on-warn); padding: 14px 18px; }
+  .m3-cmp-limits ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.65; }
+  .m3-cmp-side { padding: 20px; position: sticky; top: 0; }
+  .m3-cmp-weights { display: grid; gap: 18px; margin-top: 18px; }
+  .m3-cmp-sum { margin-top: 10px; }
+}
+
+@layer components {
+  /* ── Shared overlays: dialogs, menus/popovers, callouts, toasts (M3 shapes + elevation) ── */
+  .ui-overlay { background: var(--m3-scrim) !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .ui-dialog { border: 0 !important; border-radius: var(--m3-r-2xl) !important; background: var(--m3-surface-dialog) !important; box-shadow: var(--m3-el-3) !important; padding: 24px !important; }
+  .ui-dialog[data-state='open'] { animation: ui-dialog-in var(--m3-t-slow) var(--m3-ease-decel); }
+  .ui-dialog[data-state='closed'] { animation: ui-dialog-out var(--m3-t-fast) var(--m3-ease-accel); }
+  .ui-dialog h2, .ui-dialog [role='heading'][aria-level='2'] { font-family: var(--m3-font-brand); font-weight: 500; }
+  .ui-popover { background: var(--m3-surface); -webkit-backdrop-filter: none; backdrop-filter: none; border: 0; border-radius: var(--m3-r-md); box-shadow: var(--m3-el-2); }
+  .ui-menu { animation-duration: var(--m3-t) !important; }
+  .ui-menu-item { min-height: 40px; padding: 8px 12px; border-radius: var(--m3-r-sm); color: var(--m3-on-surface); }
+  .ui-menu-item svg { color: var(--m3-on-surface-variant); }
+  .ui-menu-item[aria-checked='true'], .ui-menu-item[aria-checked='true'] svg { color: var(--m3-primary); font-weight: 500; }
+  .ui-menu-item.is-danger, .ui-menu-item.is-danger svg { color: var(--m3-error); }
+  .ui-menu-sep { background: var(--m3-outline-variant); }
+  .ui-callout { border: 0; border-radius: var(--m3-r-lg); background: var(--m3-surface-container-low); box-shadow: none; padding: 12px 16px; }
+  .ui-callout::before { display: none; }
+  .ui-callout--warning { background: var(--m3-warn-surface); color: var(--m3-on-warn); }
+  .ui-callout--danger { background: var(--m3-error-surface); color: var(--m3-on-error-container); }
+  .ui-callout--info { background: var(--m3-primary-selected); color: var(--m3-on-primary-container); }
+  .ui-callout--success { background: var(--m3-ok-surface); color: var(--m3-on-ok); }
+  .m3-toast { border: 0 !important; border-radius: var(--m3-r-md) !important; background: #2F3036 !important; color: #F2F0F7 !important; box-shadow: var(--m3-el-2) !important; font-family: var(--m3-font); font-size: 14px; }
+  .m3-toast [data-description] { color: #C8C6D0 !important; }
+  .m3-toast [data-button] { background: transparent !important; color: var(--m3-inverse-primary) !important; font-weight: 500; }
+  .m3-toast [data-icon] svg { color: var(--m3-inverse-primary); }
+  .m3-toast[data-type='error'] [data-icon] svg { color: #FFB4AB; }
+
+  /* ── Detail cards inside side sheets (workflow step, repo detail) ── */
+  .m3-sheet-card { border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-md); background: var(--m3-surface); padding: 12px 14px; }
+  .m3-sheet-card--tinted { border-color: transparent; background: var(--m3-surface-container-low); }
+  .m3-sheet-card--error { border-color: transparent; background: var(--m3-error-surface); color: var(--m3-on-error-container); }
+  .m3-sheet-card--warn { border-color: transparent; background: var(--m3-warn-surface); color: var(--m3-on-warn); }
+  .m3-sheet-label { font-size: 12.5px; font-weight: 500; color: var(--m3-on-surface-variant); }
+
+  /* ── Legacy shadcn inputs: M3 outlined field shape ── */
+  .ui-input-m3 { border-color: var(--m3-outline) !important; border-radius: var(--m3-r-sm) !important; background: var(--m3-surface) !important; box-shadow: none !important; transition: border-color var(--m3-t-fast) var(--m3-ease), box-shadow var(--m3-t-fast) var(--m3-ease); }
+  .ui-input-m3:focus-visible { border-color: var(--m3-primary) !important; box-shadow: inset 0 0 0 1px var(--m3-primary) !important; outline: none; }
+}
+:root { --radius: 0.75rem; }
+@layer components {
+  .m3-status-guide { border: 0; box-shadow: none; }
+  .m3-status-guide.mo-node-waiting { animation: none; }
+  .m3-status-guide-icon { width: 36px; height: 36px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--m3-surface); }
+  .m3-status-guide-title { font-family: var(--m3-font-brand); font-size: 16px; font-weight: 500; margin: 0; }
+}
+@layer components {
+  /* ── Accent stripes → tonal M3 blocks (guided feedback, hints, quiz explanations, gate verdict, diffs, choice cards) ── */
+  .m3-scope .mo-guided-feedback, .m3-scope .mo-guided-hint, .m3-scope .mo-guided-aside, .m3-scope .mo-guided-remedy, .m3-scope .mo-quiz-explain { border-left: 0; border-radius: var(--m3-r-md); }
+  .m3-scope .mo-guided-feedback { background: var(--m3-error-surface); color: var(--m3-on-error-container); }
+  .m3-scope .mo-guided-feedback.is-partial { background: var(--m3-warn-surface); color: var(--m3-on-warn); }
+  .m3-scope .mo-guided-feedback.is-correct { background: var(--m3-ok-surface); color: var(--m3-on-ok); }
+  .m3-scope .mo-guided-hint { background: var(--m3-primary-selected); }
+  .m3-scope .mo-guided-aside, .m3-scope .mo-quiz-explain { background: var(--m3-surface-container-low); }
+  .m3-scope .mo-guided-remedy { background: var(--m3-warn-surface); }
+  .m3-scope .mo-quiz-q.is-right .mo-quiz-explain { background: var(--m3-ok-surface); }
+  .m3-scope .mo-guided-weaklist > li { border: 0; border-radius: var(--m3-r-md); box-shadow: none; background: var(--m3-warn-surface); color: var(--m3-on-warn); }
+  .mo-gate-verdict { border-left: 0; border-radius: var(--m3-r-lg); padding: 12px 16px; font-weight: 500; background: var(--m3-surface-container-low); }
+  .mo-gate-verdict[data-tone='red'] { background: var(--m3-error-surface); color: var(--m3-on-error-container); }
+  .mo-gate-verdict[data-tone='amber'] { background: var(--m3-warn-surface); color: var(--m3-on-warn); }
+  .mo-gate-verdict[data-tone='green'] { background: var(--m3-ok-surface); color: var(--m3-on-ok); }
+  .mo-approval-diff-old, .mo-approval-diff-new { border-left: 0; border-radius: var(--m3-r-sm); }
+  .mo-approval-diff-old { background: var(--m3-error-surface); }
+  .mo-approval-diff-new { background: var(--m3-ok-surface); }
+  .mo-choice-card { border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-lg); box-shadow: none; }
+  .mo-mech-size-note { border-left: 0; border-radius: var(--m3-r-sm); background: var(--m3-warn-surface); color: var(--m3-on-warn); }
+  .mo-report-article-header { border-top: 0; }
+  .mo-tool-group, .mo-tool-row { border-color: var(--m3-outline-variant); border-radius: var(--m3-r-md); background: var(--m3-surface-container-low); }
 }

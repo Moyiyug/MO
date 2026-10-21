@@ -42,7 +42,7 @@ export function ArtifactProvenance({ artifact }: { artifact: ResearchArtifact })
       </dl>
 
       {provenance.warnings.length > 0 && (
-        <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        <div className="mt-4 border border-m3-warn-line bg-m3-warn-surface p-3 text-sm text-m3-on-warn">
           <p className="flex items-center gap-2 font-medium">
             <AlertTriangle className="h-4 w-4" aria-hidden />来源警告
           </p>

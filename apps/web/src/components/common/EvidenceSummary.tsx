@@ -55,7 +55,7 @@ export function EvidenceSummary({
               ]?.label ?? key
             return `${count} ${label}`
           })
-          .join(' / ')
+          .join(' /')
       : null
 
   return (
@@ -63,7 +63,7 @@ export function EvidenceSummary({
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--mo-line)] bg-background/55 px-2 py-1 text-muted-foreground transition-colors hover:border-blue-300 hover:text-blue-800"
+        className="m3-chip max-w-full"
         aria-expanded={expanded}
       >
         <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -90,7 +90,7 @@ export function EvidenceSummary({
               <li
                 id={`evidence-${id}`}
                 key={id}
-                className="min-w-0 rounded-md border border-[var(--mo-line)] bg-background/70 p-2 shadow-[var(--mo-shadow-line)]"
+                className="m3-sheet-card min-w-0"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <EvidenceMarker
@@ -99,7 +99,7 @@ export function EvidenceSummary({
                     onClick={onViewDetail ? () => onViewDetail(id) : undefined}
                   />
                   {sourceCopy && (
-                    <span className="rounded border border-[var(--mo-line)] bg-background/60 px-1.5 py-0.5 text-xs text-muted-foreground">
+                    <span className="m3-badge">
                       {sourceCopy.label}
                     </span>
                   )}
@@ -120,7 +120,7 @@ export function EvidenceSummary({
                           <ExternalLink className="h-3 w-3 flex-shrink-0" aria-hidden />
                         </a>
                       ) : (
-                        <span className="max-w-full truncate rounded border border-[var(--mo-line)] bg-muted/55 px-1.5 py-0.5">
+                        <span className="m3-badge max-w-full truncate">
                           {item.source_uri}
                         </span>
                       )}
@@ -128,7 +128,7 @@ export function EvidenceSummary({
                     </div>
                   </div>
                 ) : (
-                  <code className="mt-2 block break-all rounded bg-muted px-1.5 py-0.5 text-xs">
+                  <code className="mt-2 block break-all rounded-md bg-m3-surface-container-low px-2 py-1 text-xs">
                     {id}
                   </code>
                 )}

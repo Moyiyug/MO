@@ -25,7 +25,7 @@ function TechnicalDetails({ evidenceId }: { evidenceId: string }) {
 
   return (
     <details
-      className="mt-2 text-xs text-amber-950"
+      className="mt-2 text-xs text-m3-on-warn"
       onToggle={(event) => setIsOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer">技术详情</summary>
@@ -165,7 +165,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
       emptyDescription="工作流产生的仓库、论文、Web、运行日志与用户确认证据会在此统一索引。"
     >
       {(reportEvidenceQuery.data?.unresolved_references?.length ?? 0) > 0 && routeState.reportVersion && (
-        <p className="mo-page-shell py-4 text-sm text-amber-900" role="status">
+        <p className="mo-page-shell py-4 text-sm text-m3-on-warn" role="status">
           该版本的证据内容无法核实
         </p>
       )}

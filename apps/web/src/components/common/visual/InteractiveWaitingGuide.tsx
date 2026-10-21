@@ -40,7 +40,7 @@ export function InteractiveWaitingGuide({
           {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
         </div>
         {currentStep && (
-          <div className="rounded-md border bg-blue-50/50 px-3 py-2 text-sm text-blue-900">
+          <div className="rounded-md border bg-m3-primary-selected px-3 py-2 text-sm text-m3-on-primary-container">
             {labelCurrentStep}{currentStep}
           </div>
         )}

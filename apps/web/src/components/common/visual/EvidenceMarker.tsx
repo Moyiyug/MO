@@ -12,10 +12,10 @@ interface EvidenceMarkerProps {
 }
 
 const STRENGTH_CLASS: Record<string, string> = {
-  strong: 'border-emerald-300 bg-emerald-50 text-emerald-900',
-  medium: 'border-blue-300 bg-blue-50 text-blue-900',
-  weak: 'border-amber-400 bg-amber-50 text-amber-900',
-  missing: 'border-red-300 bg-red-50 text-red-900',
+  strong: 'border-m3-ok-line bg-m3-ok-surface text-m3-on-ok',
+  medium: 'border-m3-info-line bg-m3-primary-selected text-m3-on-primary-container',
+  weak: 'border-m3-warn-line bg-m3-warn-surface text-m3-on-warn',
+  missing: 'border-m3-error-line bg-m3-error-surface text-m3-on-error-container',
 }
 
 export function EvidenceMarker({
@@ -28,7 +28,7 @@ export function EvidenceMarker({
   const sourceCopy = item ? SOURCE_TYPE_COPY[item.source_type] : null
   const markerClass =
     (item && STRENGTH_CLASS[item.strength]) ||
-    'border-slate-300 bg-slate-50 text-slate-700'
+    'border-m3-outline-variant bg-m3-surface-container-low text-m3-on-surface-variant'
   const title = item
     ? `${label} | ${sourceCopy?.label ?? item.source_type} | ${strengthCopy?.label ?? item.strength} | ${item.id}`
     : label
@@ -51,7 +51,7 @@ export function EvidenceMarker({
         onClick={onClick}
         title={title}
         className={cn(
-          'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors hover:border-blue-400 hover:text-blue-900',
+          'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors hover:border-m3-info-line hover:text-m3-on-primary-container',
           markerClass,
           className,
         )}

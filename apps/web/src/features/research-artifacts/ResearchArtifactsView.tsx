@@ -134,7 +134,7 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
                       <p className="m3-art-code">{presentation.code} · 版本 {artifact.version}</p>
                       <h2 className="m3-art-doc-title">{presentation.label}</h2>
                       <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{presentation.description}</p>
-                      {!isLatestVersion && <p className="mt-2 text-sm text-amber-800">历史版本仅供阅读；请切回最新版本后再定向再生成。</p>}
+                      {!isLatestVersion && <p className="mt-2 text-sm text-m3-on-warn">历史版本仅供阅读；请切回最新版本后再定向再生成。</p>}
                     </div>
                     <ArtifactVersionPicker versions={versions} selectedVersion={artifact.version} onChange={selectVersion} />
                   </div>
@@ -150,14 +150,14 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
 
                   <section className="m3-art-claims" aria-labelledby="artifact-claims-title">
                     <div className="flex items-center gap-2"><GitBranchPlus className="h-4 w-4 text-[var(--m3-primary)]" aria-hidden /><h2 id="artifact-claims-title" className="text-base font-semibold">论断与证据</h2></div>
-                    {artifact.claims.length === 0 ? <p className="mt-3 text-sm text-amber-800">尚无独立论断。</p> : (
+                    {artifact.claims.length === 0 ? <p className="mt-3 text-sm text-m3-on-warn">尚无独立论断。</p> : (
                       <div className="mt-3 space-y-3">
                         {artifact.claims.map((claim) => (
                           <article key={claim.id} className="m3-art-claim">
-                            <div className="flex flex-wrap items-center gap-2"><ClaimLabel label={claim.label} />{claim.requires_user_review && <span className="text-xs text-amber-800">需要用户复核</span>}<span className="ml-auto text-xs text-[var(--mo-ink-muted)]">信心度 {Math.round(claim.confidence * 100)}%</span></div>
+                            <div className="flex flex-wrap items-center gap-2"><ClaimLabel label={claim.label} />{claim.requires_user_review && <span className="text-xs text-m3-on-warn">需要用户复核</span>}<span className="ml-auto text-xs text-[var(--mo-ink-muted)]">信心度 {Math.round(claim.confidence * 100)}%</span></div>
                             <p className="mt-3 text-sm">{cardText(claim.claim)}</p>
                             <div className="mt-3 flex flex-wrap gap-2">
-                              {claim.evidence_ids.length === 0 ? <span className="text-xs text-amber-800">暂无证据</span> : claim.evidence_ids.map((id) => <Link key={id} to={evidencePath(taskId, id)} className="m3-badge m3-badge--run">{id}</Link>)}
+                              {claim.evidence_ids.length === 0 ? <span className="text-xs text-m3-on-warn">暂无证据</span> : claim.evidence_ids.map((id) => <Link key={id} to={evidencePath(taskId, id)} className="m3-badge m3-badge--run">{id}</Link>)}
                             </div>
                           </article>
                         ))}

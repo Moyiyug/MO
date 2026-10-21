@@ -119,7 +119,7 @@ export function ReportGenerationProgressCard({
       ) : null}
 
       {sourceLines.length > 0 && (
-        <ul className="mt-3 space-y-1 text-sm text-amber-950" aria-label="摄取与资料状态">
+        <ul className="mt-3 space-y-1 text-sm text-m3-on-warn" aria-label="摄取与资料状态">
           {sourceLines.map((line) => (
             <li key={line}>{line}</li>
           ))}
@@ -133,7 +133,7 @@ export function ReportGenerationProgressCard({
       )}
 
       {isSlow && (
-        <p className="mt-3 border-l-2 border-amber-400 pl-3 text-sm text-amber-900">
+        <p className="mt-3 border-l-2 border-m3-warn-line pl-3 text-sm text-m3-on-warn">
           本阶段响应较慢，但任务仍在运行；系统可能正在等待模型响应或执行受控重试。
         </p>
       )}

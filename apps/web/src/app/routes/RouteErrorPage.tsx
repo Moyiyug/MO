@@ -1,3 +1,4 @@
+import { AlertCircle, NotebookTabs, SearchX } from 'lucide-react'
 import { Link, isRouteErrorResponse, useRouteError } from 'react-router-dom'
 import { routePaths } from '../routePaths'
 
@@ -29,23 +30,26 @@ function getRouteErrorCopy(error: unknown) {
 }
 
 export function RouteErrorPage() {
-  const copy = getRouteErrorCopy(useRouteError())
+  const error = useRouteError()
+  const copy = getRouteErrorCopy(error)
+  const status = isRouteErrorResponse(error) ? error.status : null
 
   return (
-    <section
-      className="mo-blueprint-panel mx-auto my-8 max-w-2xl space-y-4 p-6"
-      aria-labelledby="route-error-title"
-    >
-      <p className="text-sm font-semibold text-red-700">无法打开当前内容</p>
-      <h1 id="route-error-title" className="text-2xl font-semibold text-slate-950">
+    <section className="m3-state m3-route-state" aria-labelledby="route-error-title">
+      <span className="m3-state-icon m3-state-icon--error" aria-hidden="true">
+        {status === 404 ? <SearchX /> : <AlertCircle />}
+      </span>
+      <p className="m3-state-code">{status === 404 ? '404 · 无法打开当前内容' : '无法打开当前内容'}</p>
+      <h1 id="route-error-title" className="m3-state-title">
         {copy.title}
       </h1>
-      <p className="text-sm leading-6 text-slate-600">{copy.detail}</p>
-      <div className="flex flex-wrap gap-3">
-        <Link className="font-semibold text-blue-700 underline" to={routePaths.agent.new()}>
+      <p className="m3-state-desc">{copy.detail}</p>
+      <div className="m3-state-actions">
+        <Link className="m3-btn m3-btn--filled" to={routePaths.agent.new()}>
+          <NotebookTabs aria-hidden="true" />
           前往 Agent
         </Link>
-        <Link className="font-semibold text-blue-700 underline" to={routePaths.tasks.list()}>
+        <Link className="m3-btn m3-btn--outlined" to={routePaths.tasks.list()}>
           查看研究任务
         </Link>
       </div>

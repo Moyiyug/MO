@@ -207,7 +207,7 @@ function ApprovalCardContent({ approval, onResolved }: ApprovalCardProps) {
         </dl>
       </details>
       {failed ? (
-        <p role="alert" className="flex items-center gap-1.5 text-sm text-red-700">
+        <p role="alert" className="flex items-center gap-1.5 text-sm text-m3-error">
           <AlertTriangle aria-hidden="true" className="size-4" />
           未能确认服务器结果。请检查连接后重试；相同决定不会重复执行。
         </p>

@@ -20,7 +20,7 @@ function evidencePath(taskId: string, evidenceId: string): string {
 }
 
 function ValueList({ values }: { values: string[] }) {
-  if (values.length === 0) return <p className="text-sm text-amber-800">待补充</p>
+  if (values.length === 0) return <p className="text-sm text-m3-on-warn">待补充</p>
   return <ul className="mt-2 list-inside list-disc space-y-1 text-sm">{values.map((value) => <li key={value} className="break-all">{value}</li>)}</ul>
 }
 
@@ -60,7 +60,7 @@ export function RepoDetailDrawer({ taskId, repoId, open, onClose }: RepoDetailDr
         {repo && (
           <div className="space-y-4">
             <div>
-              <a href={repo.repo_url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-sm text-blue-800 hover:underline">
+              <a href={repo.repo_url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-sm text-m3-on-primary-container hover:underline">
                 <span className="truncate">{repo.repo_url}</span><ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
               </a>
               <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -77,10 +77,10 @@ export function RepoDetailDrawer({ taskId, repoId, open, onClose }: RepoDetailDr
             </RepoField>
             <RepoField title="风险" label={repo.field_labels.risks}><ValueList values={repo.risks} /></RepoField>
             <RepoField title="证据链">
-              {repo.evidence_ids.length === 0 ? <p className="text-sm text-amber-800">待补充</p> : (
+              {repo.evidence_ids.length === 0 ? <p className="text-sm text-m3-on-warn">待补充</p> : (
                 <div className="flex flex-wrap gap-2">
                   {repo.evidence_ids.map((id) => (
-                    <Link key={id} to={evidencePath(taskId, id)} className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs text-blue-800">
+                    <Link key={id} to={evidencePath(taskId, id)} className="inline-flex items-center gap-1 border border-m3-info-line bg-m3-primary-selected px-2 py-1 font-mono text-xs text-m3-on-primary-container">
                       {id}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>
                   ))}

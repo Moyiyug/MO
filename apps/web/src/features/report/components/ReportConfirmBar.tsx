@@ -28,8 +28,8 @@ export function ReportConfirmBar({
         ? '该版本已确认。'
         : '确认后任务进入完成状态。'
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-y border-[var(--mo-line)] py-4">
-      <p className={disabled && status !== 'confirmed' ? 'text-sm text-red-800' : 'text-sm text-[var(--mo-ink-muted)]'}>{reason}</p>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-m3-surface-container-low px-4 py-3">
+      <p className={disabled && status !== 'confirmed' ? 'text-sm text-m3-on-error-container' : 'text-sm text-[var(--mo-ink-muted)]'}>{reason}</p>
       <div className="flex flex-wrap items-center gap-2">
         {(blocked || snapshotBlocked) && status !== 'confirmed' && onRecheck && (
           <Button type="button" variant="outline" disabled={recheckPending} onClick={onRecheck}>

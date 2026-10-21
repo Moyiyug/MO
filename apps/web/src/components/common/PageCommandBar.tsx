@@ -90,7 +90,7 @@ export function PageCommandBar({
       transition={{ duration: 0.22, ease: 'easeOut' }}
       className={cn(
         'mo-blueprint-panel z-30 rounded-lg border bg-background/88 p-3 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/76',
-        position === 'top' && 'sticky top-20 shadow-md shadow-slate-900/10',
+        position === 'top' && 'sticky top-20 shadow-md',
         position === 'inline' && 'relative',
         'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
         className,
@@ -101,7 +101,7 @@ export function PageCommandBar({
       {(title || description) && (
         <div className="min-w-0">
           {title && (
-            <p className="text-sm font-medium tracking-[0.01em] text-blue-950">
+            <p className="text-sm font-medium tracking-[0.01em] text-m3-on-primary-container">
               {title}
             </p>
           )}

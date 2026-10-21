@@ -13,6 +13,7 @@
  *   </SupportingDrawer>
  */
 
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
@@ -120,11 +121,13 @@ export function SupportingDrawer({
 
   if (!open) return null
 
-  return (
+  // Portal to <body>: the route transition wrapper and sticky task header create stacking
+  // contexts that otherwise paint over a fixed sheet's header.
+  return createPortal(
     <>
       {/* 遮罩层 */}
       <div
-        className="fixed inset-0 z-40 bg-slate-950/38 backdrop-blur-[2px] transition-opacity"
+        className="m3-sheet-scrim fixed inset-0 z-40"
         aria-hidden
         onClick={onClose}
       />
@@ -137,22 +140,20 @@ export function SupportingDrawer({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          'fixed right-0 top-0 z-50 h-full w-full sm:w-96 lg:max-w-md',
-          'mo-blueprint-panel border-l border-blue-200/80 bg-background/92 shadow-2xl shadow-slate-900/20',
+          'm3-side-sheet fixed right-0 top-0 z-50 h-full w-full sm:w-96 lg:max-w-md',
           'flex min-w-0 flex-col',
-          'animate-in slide-in-from-right duration-300',
           WIDTH_CLASS[width],
           className,
         )}
       >
         {/* 头部 */}
-        <div className="mo-subtle-field flex items-center justify-between gap-2 border-b border-[var(--mo-line)] px-5 py-4">
+        <div className="m3-side-sheet-head flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <h3 className="truncate text-base font-semibold tracking-wide text-[var(--mo-ink)]">
+            <h3 className="m3-side-sheet-title truncate">
               {title}
             </h3>
             {technical && (
-              <span className="flex-shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-xs text-blue-700">
+              <span className="m3-badge flex-shrink-0">
                 技术详情
               </span>
             )}
@@ -160,18 +161,19 @@ export function SupportingDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="flex-shrink-0 rounded-md border border-transparent p-1.5 text-muted-foreground transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800"
+            className="m3-btn m3-btn--icon flex-shrink-0"
             aria-label="关闭"
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden="true" />
           </button>
         </div>
 
         {/* 内容区 */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm break-words">
+        <div className="m3-side-sheet-body min-h-0 flex-1 overflow-y-auto text-sm break-words">
           {children}
         </div>
       </aside>
-    </>
+    </>,
+    document.body,
   )
 }

@@ -20,13 +20,13 @@ interface SectionRailProps {
 }
 
 const STATUS_CLASS: Record<RailStatus, string> = {
-  active: 'border-blue-500 bg-blue-50 text-blue-800',
-  pending: 'border-slate-300 bg-slate-50 text-slate-600',
-  running: 'border-blue-500 bg-blue-50 text-blue-800 mo-node-running',
-  waiting_user: 'border-amber-500 bg-amber-50 text-amber-900 mo-node-waiting',
-  completed: 'border-emerald-400 bg-emerald-50 text-emerald-800',
-  failed: 'border-red-500 bg-red-50 text-red-800',
-  skipped: 'border-slate-200 bg-slate-100 text-slate-500',
+  active: 'border-m3-info-line bg-m3-primary-selected text-m3-on-primary-container',
+  pending: 'border-m3-outline-variant bg-m3-surface-container-low text-m3-on-surface-variant',
+  running: 'border-m3-info-line bg-m3-primary-selected text-m3-on-primary-container mo-node-running',
+  waiting_user: 'border-m3-warn-line bg-m3-warn-surface text-m3-on-warn mo-node-waiting',
+  completed: 'border-m3-ok-line bg-m3-ok-surface text-m3-on-ok',
+  failed: 'border-m3-error-line bg-m3-error-surface text-m3-on-error-container',
+  skipped: 'border-m3-outline-variant bg-m3-surface-container-high text-m3-muted',
 }
 
 function RailIcon({ status }: { status: RailStatus }) {
@@ -77,7 +77,7 @@ export function SectionRail({ items, className }: SectionRailProps) {
               <button
                 type="button"
                 onClick={item.onClick}
-                className="flex min-w-0 flex-1 gap-3 rounded-md text-left transition-colors hover:bg-blue-50/60"
+                className="flex min-w-0 flex-1 gap-3 rounded-md text-left transition-colors hover:bg-m3-primary-selected"
               >
                 {content}
               </button>

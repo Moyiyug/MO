@@ -79,7 +79,7 @@ function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProp
       maxZoom={1.35}
       proOptions={{ hideAttribution: true }}
     >
-      <Background variant={'dots' as BackgroundVariant} gap={24} size={1.2} color="rgba(47,79,208,0.28)" />
+      <Background variant={'dots' as BackgroundVariant} gap={24} size={1.2} color="rgba(70,72,83,0.22)" />
       <Controls />
     </ReactFlow>
     </>

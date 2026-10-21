@@ -16,11 +16,11 @@ interface StepTimelineProps {
 
 function statusIcon(status: NodeStatus) {
   const label = NODE_STATUS_COPY[status].label
-  if (status === 'completed') return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-label={label} />
-  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" aria-label={label} />
-  if (status === 'waiting_user') return <AlertCircle className="h-3.5 w-3.5 text-amber-600" aria-label={label} />
-  if (status === 'failed') return <XCircle className="h-3.5 w-3.5 text-red-600" aria-label={label} />
-  return <Circle className="h-3.5 w-3.5 text-neutral-400" aria-label={label} />
+  if (status === 'completed') return <CheckCircle2 className="h-3.5 w-3.5 text-m3-ok" aria-label={label} />
+  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 animate-spin text-m3-primary" aria-label={label} />
+  if (status === 'waiting_user') return <AlertCircle className="h-3.5 w-3.5 text-m3-warn" aria-label={label} />
+  if (status === 'failed') return <XCircle className="h-3.5 w-3.5 text-m3-error" aria-label={label} />
+  return <Circle className="h-3.5 w-3.5 text-m3-muted" aria-label={label} />
 }
 
 function TimelineRow({
@@ -74,8 +74,8 @@ function TimelineRow({
                 {item.logs.map((line) => <li key={line}>{line}</li>)}
               </ul>
             ) : null}
-            {item.errorMessage ? <p className="text-red-700">{item.errorMessage}</p> : null}
-            {item.nextAction ? <p className="text-amber-800">{item.nextAction}</p> : null}
+            {item.errorMessage ? <p className="text-m3-error">{item.errorMessage}</p> : null}
+            {item.nextAction ? <p className="text-m3-on-warn">{item.nextAction}</p> : null}
           </>
         ) : item.logs.length > 0 ? (
           <details>

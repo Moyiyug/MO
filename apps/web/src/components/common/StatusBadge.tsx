@@ -84,7 +84,7 @@ export function NodeStatusBadge({
     <Badge
       variant="outline"
       className={cn(
-        'inline-flex items-center gap-1 border font-normal shadow-[0_1px_0_rgba(255,255,255,0.72)_inset]',
+        'inline-flex items-center gap-1 border-transparent font-medium',
         style,
         className,
       )}

@@ -148,15 +148,15 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
             if (isMermaid) {
               // Mermaid 图表：显示带标签的代码块占位符
               return (
-                <div className="my-4 rounded-lg border-2 border-dashed border-blue-300 bg-blue-50/50 p-4">
-                  <div className="flex items-center gap-2 mb-2 text-blue-700">
+                <div className="my-4 rounded-lg border-2 border-dashed border-m3-info-line bg-m3-primary-selected p-4">
+                  <div className="flex items-center gap-2 mb-2 text-m3-primary">
                     <GitBranch className="h-4 w-4" aria-hidden />
                     <span className="text-sm font-medium">Mermaid 图表</span>
                   </div>
-                  <pre className="overflow-x-auto text-xs text-blue-900/70 font-mono whitespace-pre-wrap">
+                  <pre className="overflow-x-auto text-xs text-m3-on-primary-container/70 font-mono whitespace-pre-wrap">
                     {children}
                   </pre>
-                  <p className="mt-2 text-xs text-blue-600/70">
+                  <p className="mt-2 text-xs text-m3-primary/70">
                     图表渲染功能即将上线，当前显示为原始代码。
                   </p>
                 </div>

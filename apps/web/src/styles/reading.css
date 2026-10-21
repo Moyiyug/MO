@@ -152,11 +152,9 @@ details.mo-more[open] > summary::after { content: '收起详情'; margin-left: 0
 }
 
 /* 「推断」 tag stays visible but quiet */
-.mo-read strong:has(> .mo-infer), .mo-read .mo-infer { font-weight: 500; }
 
 /* ---------- brand ---------- */
 .mo-logo { color: var(--ds-accent); overflow: visible; }
-.mo-agent-message-assistant-meta .mo-msg-mark { width: 0.95rem; height: 0.95rem; flex: none; }
 .mo-welcome-hero h1 .mo-welcome-lockup { display: block; width: auto; height: 0.78em; margin: 0.08em 0 0.06em; }
 
 /* ---------- guided lesson: calmer hierarchy ---------- */
@@ -176,10 +174,6 @@ details.mo-more[open] > summary::after { content: '收起详情'; margin-left: 0
 .mo-guided-details.mo-more > .mo-read { margin-top: 0.6rem; padding-left: 0.85em; border-left: 1px solid var(--ds-rule); max-width: none; }
 
 /* ---------- research tasks list ---------- */
-.mo-task-title {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-  max-width: 72ch; font-size: var(--ds-fs-body); font-weight: 600; line-height: 1.6;
-}
 
 /* ---------- report article: same reading tokens ---------- */
 .mo-report-article-markdown { max-width: 68ch; font-size: var(--ds-fs-lead); line-height: var(--ds-lh-body); }

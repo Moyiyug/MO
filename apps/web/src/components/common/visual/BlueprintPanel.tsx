@@ -17,11 +17,11 @@ interface BlueprintPanelProps {
 }
 
 const ACCENT_CLASS: Record<NonNullable<BlueprintPanelProps['accent']>, string> = {
-  blue: 'before:border-blue-500/70 after:border-blue-500/70',
-  amber: 'before:border-amber-500/70 after:border-amber-500/70',
-  green: 'before:border-emerald-500/70 after:border-emerald-500/70',
-  red: 'before:border-red-500/70 after:border-red-500/70',
-  slate: 'before:border-slate-400/70 after:border-slate-400/70',
+  blue: 'before:border-m3-info-line/70 after:border-m3-info-line/70',
+  amber: 'before:border-m3-warn-line/70 after:border-m3-warn-line/70',
+  green: 'before:border-m3-ok-line/70 after:border-m3-ok-line/70',
+  red: 'before:border-m3-error-line/70 after:border-m3-error-line/70',
+  slate: 'before:border-m3-outline-variant/70 after:border-m3-outline-variant/70',
 }
 
 export function BlueprintPanel({

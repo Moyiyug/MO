@@ -62,8 +62,8 @@ export function SectionTabs({
           className={cn(
             'inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
             tab.id === activeTab
-              ? 'border-blue-300 bg-blue-50/90 text-blue-900 shadow-sm'
-              : 'border-transparent text-muted-foreground hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-900',
+              ? 'border-m3-info-line bg-m3-primary-selected text-m3-on-primary-container shadow-sm'
+              : 'border-transparent text-muted-foreground hover:border-m3-info-line hover:bg-m3-primary-selected hover:text-m3-on-primary-container',
           )}
         >
           {tab.label}

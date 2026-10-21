@@ -258,7 +258,7 @@ export function SupportingPanel({
         </h4>
       )}
       {technical && (
-        <span className="rounded border border-dashed border-blue-300/70 bg-blue-50/60 px-1.5 py-0.5 text-xs text-blue-800/70">
+        <span className="rounded border border-dashed border-m3-info-line/70 bg-m3-primary-selected px-1.5 py-0.5 text-xs text-m3-on-primary-container/70">
           技术详情
         </span>
       )}
@@ -268,7 +268,7 @@ export function SupportingPanel({
   // ── 公共样式 ──────────────────────────────────────────────
   const baseClasses = cn(
     'mo-blueprint-panel min-w-0 overflow-hidden rounded-lg border p-4 break-words',
-    technical && 'mo-technical-surface border-dashed border-blue-300/80',
+    technical && 'mo-technical-surface border-dashed border-m3-info-line/80',
     className,
   )
 
@@ -292,7 +292,7 @@ export function SupportingPanel({
                 'px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px',
                 tab.id === activeTabId
                   ? 'border-primary text-primary'
-                  : 'border-transparent text-muted-foreground hover:text-blue-900 hover:border-blue-200',
+                  : 'border-transparent text-muted-foreground hover:text-m3-on-primary-container hover:border-m3-info-line',
               )}
             >
               {tab.label}
@@ -423,7 +423,7 @@ export function SecondaryNavigation({ items, backTo, className }: SecondaryNavig
         {backTo && (
           <NavigationLink
             item={backTo}
-            className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-blue-50/70 hover:text-blue-900"
+            className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-m3-primary-selected hover:text-m3-on-primary-container"
           />
         )}
       </div>
@@ -436,7 +436,7 @@ export function SecondaryNavigation({ items, backTo, className }: SecondaryNavig
               'inline-flex items-center gap-1.5 text-sm px-2 py-1 rounded transition-colors',
               item.active
                 ? 'bg-primary/10 text-primary font-medium'
-                : 'text-muted-foreground hover:text-blue-900 hover:bg-blue-50/70',
+                : 'text-muted-foreground hover:text-m3-on-primary-container hover:bg-m3-primary-selected',
             )}
           />,
         )}

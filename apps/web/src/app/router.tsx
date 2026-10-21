@@ -219,8 +219,10 @@ export const appRoutes: RouteObject[] = [
         lazy: lazySettingsRoute,
       },
       {
+        // own errorElement: the 404 renders inside the shell (rail stays), not as a bare page
         path: '*',
         Component: RoutePendingPage,
+        errorElement: <RouteErrorPage />,
         loader: notFoundLoader,
       },
     ],

@@ -21,7 +21,12 @@ export const NODE_HEX_TONE: Record<NodeStatus, HexTone> = {
   skipped: 'grey',
 }
 
-const COBALT = '#2F4FD0'
+// Edge strokes mirror the M3 tokens in styles/m3.css (SVG strokes need literal colors).
+const COBALT = '#2F4FD0' // --m3-primary
+const WARN = '#B56A00' // --m3-warn
+const ERROR = '#BA1A1A' // --m3-error
+const OUTLINE = '#767680' // --m3-outline
+const OUTLINE_VARIANT = '#A9ABB6' // between --m3-outline and --m3-outline-variant
 
 export interface FlowEdgeTheme {
   stroke: string
@@ -38,12 +43,12 @@ export function edgeThemeFor(targetStatus: NodeStatus | undefined): FlowEdgeThem
     case 'completed':
       return { stroke: COBALT, strokeWidth: 1.2, animated: false }
     case 'waiting_user':
-      return { stroke: '#b7791f', strokeWidth: 1.4, strokeDasharray: '6 3', animated: false }
+      return { stroke: WARN, strokeWidth: 1.4, strokeDasharray: '6 3', animated: false }
     case 'failed':
-      return { stroke: '#b42318', strokeWidth: 1.4, animated: false }
+      return { stroke: ERROR, strokeWidth: 1.4, animated: false }
     case 'skipped':
-      return { stroke: '#8b93a3', strokeWidth: 1, strokeDasharray: '2 4', animated: false }
+      return { stroke: OUTLINE_VARIANT, strokeWidth: 1, strokeDasharray: '2 4', animated: false }
     default:
-      return { stroke: '#5b6a9a', strokeWidth: 1, strokeDasharray: '4 4', animated: false }
+      return { stroke: OUTLINE, strokeWidth: 1, strokeDasharray: '4 4', animated: false }
   }
 }
