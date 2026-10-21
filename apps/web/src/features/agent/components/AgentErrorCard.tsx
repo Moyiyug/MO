@@ -41,18 +41,18 @@ export function AgentErrorCard({
       className="mo-agent-turn-error min-w-0 text-sm"
     >
       <div className="flex min-w-0 items-start gap-3">
-        <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-red-700" />
+        <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-m3-error" />
         <div className="min-w-0 space-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <strong className="text-red-950">请求处理失败</strong>
-            <span className="rounded border border-red-200 bg-white/70 px-1.5 py-0.5 font-mono text-[0.68rem] text-red-800">
+            <strong className="text-m3-on-error-container">请求处理失败</strong>
+            <span className="rounded border border-m3-error-line bg-white/70 px-1.5 py-0.5 font-mono text-[0.68rem] text-m3-on-error-container">
               {code}
             </span>
           </div>
-          <p className="break-words text-red-950">{message}</p>
-          <p className="break-words text-red-800">建议：{resolution}</p>
+          <p className="break-words text-m3-on-error-container">{message}</p>
+          <p className="break-words text-m3-on-error-container">建议：{resolution}</p>
           {retryable !== undefined && !onRecover ? (
-            <p className="flex items-center gap-1.5 text-xs font-medium text-red-700">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-m3-error">
               <RotateCcw aria-hidden="true" className="size-3.5" />
               {retryable ? '可以重试' : '需要先处理上述问题'}
             </p>
@@ -64,7 +64,7 @@ export function AgentErrorCard({
               variant="outline"
               onClick={onRecover}
               aria-label={recoverLabel}
-              className="border-red-200 bg-white/70 text-red-800 hover:bg-red-100 hover:text-red-950"
+              className="border-m3-error-line bg-white/70 text-m3-on-error-container hover:bg-m3-error-container hover:text-m3-on-error-container"
             >
               <RotateCcw aria-hidden="true" />
               {recoverLabel}

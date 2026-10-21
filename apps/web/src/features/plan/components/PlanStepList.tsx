@@ -36,7 +36,7 @@ export function PlanStepList({ steps, disabledStepIds, editable, onToggle }: Pla
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h3 className="break-words font-medium">{step.title}</h3>
-                  {highRisk && <AlertTriangle className="h-4 w-4 text-amber-700" aria-label="需审批" />}
+                  {highRisk && <AlertTriangle className="h-4 w-4 text-m3-on-warn" aria-label="需审批" />}
                 </div>
                 <p className="mt-1 break-words text-sm text-[var(--mo-ink-muted)]">{step.description}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">

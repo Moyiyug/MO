@@ -19,8 +19,8 @@ export function PaperExcerpt({ item, clamp = false, part = 'all', className }: P
   const measure = measurementLabel(item)
   const quoteBlock = quote ? (
     <details className="group rounded border border-[var(--mo-line)] bg-muted/40 text-xs">
-      <summary className="cursor-pointer select-none px-2 py-1 text-[var(--mo-ink-muted)] hover:text-blue-800">原文摘录</summary>
-      <blockquote lang="en" className="border-l-2 border-blue-300 px-3 pb-2 pt-1 italic leading-5 text-[var(--mo-ink)]">
+      <summary className="cursor-pointer select-none px-2 py-1 text-[var(--mo-ink-muted)] hover:text-m3-on-primary-container">原文摘录</summary>
+      <blockquote lang="en" className="border-l-2 border-m3-info-line px-3 pb-2 pt-1 italic leading-5 text-[var(--mo-ink)]">
         {quote}
       </blockquote>
     </details>
@@ -31,7 +31,7 @@ export function PaperExcerpt({ item, clamp = false, part = 'all', className }: P
       <p className={cn('text-sm leading-6', clamp && 'line-clamp-4')}>{summary}</p>
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {item.locator && (
-          <span className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-blue-900">
+          <span className="inline-flex items-center gap-1 rounded border border-m3-info-line bg-m3-primary-selected px-1.5 py-0.5 text-m3-on-primary-container">
             <BookOpen className="h-3 w-3" aria-hidden />
             {item.locator}
           </span>
@@ -42,7 +42,7 @@ export function PaperExcerpt({ item, clamp = false, part = 'all', className }: P
           </span>
         )}
         {mixedRows && (
-          <span className="rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-amber-900">数字可能来自表格不同行</span>
+          <span className="rounded border border-m3-warn-line bg-m3-warn-surface px-1.5 py-0.5 text-m3-on-warn">数字可能来自表格不同行</span>
         )}
       </div>
       {part === 'all' && quoteBlock}

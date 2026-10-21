@@ -15,7 +15,7 @@ export function RubricEditor({ weights, editable, onChange }: RubricEditorProps)
   return (
     <section aria-labelledby="rubric-title">
       <h2 id="rubric-title" className="text-base font-semibold">报告评分权重</h2>
-      <p className={valid ? 'text-sm text-emerald-700' : 'text-sm text-amber-800'}>
+      <p className={valid ? 'text-sm text-m3-ok' : 'text-sm text-m3-on-warn'}>
         当前总和 {total.toFixed(2)}，批准前必须等于 1.00。
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">

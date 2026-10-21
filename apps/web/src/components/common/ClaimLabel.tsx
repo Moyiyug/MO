@@ -4,10 +4,10 @@ import { CLAIM_LABEL_COPY } from '@/lib/uiCopy'
 import type { ClaimLabel as ClaimLabelType } from '@/types/enums'
 
 const CLAIM_STYLES: Record<ClaimLabelType, string> = {
-  fact: 'bg-emerald-50 text-emerald-800 border-emerald-300',
-  inference: 'bg-blue-50 text-blue-800 border-blue-300',
-  recommendation: 'bg-violet-50 text-violet-800 border-violet-300',
-  pending: 'bg-amber-50 text-amber-900 border-amber-500',
+  fact: 'bg-[var(--m3-st-ok-c)] text-[var(--m3-st-ok-o)]',
+  inference: 'bg-m3-primary-container text-m3-on-primary-container',
+  recommendation: 'bg-m3-violet-c text-m3-violet-o',
+  pending: 'bg-[var(--m3-st-wait-c)] text-[var(--m3-st-wait-o)]',
 }
 
 interface ClaimLabelProps {
@@ -23,7 +23,7 @@ export function ClaimLabel({ label, className }: ClaimLabelProps) {
     <Badge
       variant="outline"
       className={cn(
-        'border font-normal shadow-[0_1px_0_rgba(255,255,255,0.72)_inset]',
+        'font-medium',
         CLAIM_STYLES[label],
         className,
       )}

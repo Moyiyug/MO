@@ -232,7 +232,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   if (conversation.isError || !conversation.data) {
     return (
       <div className="mx-auto max-w-xl p-6">
-        <div role="alert" className="mo-blueprint-panel space-y-4 border-red-200 p-5">
+        <div role="alert" className="mo-blueprint-panel space-y-4 border-m3-error-line p-5">
           <h1 className="font-semibold">笔记本暂时无法加载</h1>
           <p className="text-sm text-[var(--mo-ink-muted)]">没有展示服务端技术详情。你可以安全重试。</p>
           <Button type="button" variant="outline" aria-label="重试加载会话" onClick={() => void conversation.refetch()}><RefreshCw aria-hidden="true" />重试</Button>

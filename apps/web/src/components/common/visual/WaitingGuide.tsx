@@ -1,7 +1,4 @@
-import { Brain, FileSearch, Route, Sparkles } from 'lucide-react'
-
-import { OrnamentLayer } from './OrnamentLayer'
-import { BlueprintPanel } from './BlueprintPanel'
+import { BrandLoader } from '@/components/ui/loading'
 import { cn } from '@/lib/utils'
 
 export type WaitingGuideVariant = 'planning' | 'executing' | 'reporting' | 'loading'
@@ -21,34 +18,10 @@ const DEFAULT_STEPS: Record<WaitingGuideVariant, string[]> = {
   loading: ['读取数据', '整理页面', '准备展示'],
 }
 
-const VARIANT_ICON: Record<WaitingGuideVariant, React.ReactNode> = {
-  planning: <Route className="h-5 w-5" aria-hidden />,
-  executing: <Brain className="h-5 w-5" aria-hidden />,
-  reporting: <FileSearch className="h-5 w-5" aria-hidden />,
-  loading: <Sparkles className="h-5 w-5" aria-hidden />,
-}
-
-const VARIANT_ORNAMENT = {
-  planning: 'spark-field' as const,
-  executing: 'research-flow' as const,
-  reporting: 'halo' as const,
-  loading: 'spark-field' as const,
-}
-
-const VARIANT_ORNAMENT_TONE = {
-  planning: 'blue' as const,
-  executing: 'amber' as const,
-  reporting: 'blue' as const,
-  loading: 'blue' as const,
-}
-
-const VARIANT_ORNAMENT_MOTION = {
-  planning: 'float' as const,
-  executing: 'draw' as const,
-  reporting: 'float' as const,
-  loading: 'float' as const,
-}
-
+/**
+ * M3 loading state (DESIGN-B §0/§5): a quiet white card with the MO thinking mark, a title,
+ * one line of context and the steps as tonal chips. No ornaments, no blueprint corners.
+ */
 export function WaitingGuide({
   title = '正在处理',
   description = '系统正在推进当前步骤，请稍候。',
@@ -59,42 +32,15 @@ export function WaitingGuide({
   const items = steps ?? DEFAULT_STEPS[variant]
 
   return (
-    <BlueprintPanel
-      label="working"
-      className={cn('mx-auto my-12 max-w-2xl overflow-hidden', className)}
-      contentClassName="relative px-6 py-8"
-    >
-      <OrnamentLayer
-        variant={VARIANT_ORNAMENT[variant]}
-        placement="top-right"
-        density="medium"
-        tone={VARIANT_ORNAMENT_TONE[variant]}
-        motion={VARIANT_ORNAMENT_MOTION[variant]}
-        size="lg"
-      />
-
-      <div className="relative z-10 max-w-lg space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="rounded-md border bg-background/80 p-2 text-blue-700 shadow-sm">
-            {VARIANT_ICON[variant]}
-          </div>
-          <div>
-            <h2 className="text-base font-semibold text-foreground">{title}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-          </div>
-        </div>
-
-        <ol className="space-y-2 text-sm text-muted-foreground">
-          {items.map((step, index) => (
-            <li key={step} className="flex items-center gap-2">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-background/80 font-mono text-xs text-blue-700">
-                {index + 1}
-              </span>
-              <span>{step}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
-    </BlueprintPanel>
+    <section className={cn('m3-state', className)} role="status" aria-live="polite" data-variant={variant}>
+      <BrandLoader size={40} label={title} className="text-m3-primary" />
+      <h2 className="m3-state-title">{title}</h2>
+      <p className="m3-state-desc">{description}</p>
+      <ol className="m3-state-steps" aria-label="进行中的步骤">
+        {items.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+    </section>
   )
 }

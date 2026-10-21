@@ -14,12 +14,12 @@ interface MetricChipProps {
 }
 
 const TONE_CLASS: Record<MetricTone, string> = {
-  blue: 'border-blue-300/80 bg-blue-50/70 text-blue-900',
-  amber: 'border-amber-300/90 bg-amber-50/80 text-amber-900',
-  green: 'border-emerald-300/80 bg-emerald-50/75 text-emerald-900',
-  red: 'border-red-300/80 bg-red-50/75 text-red-900',
-  slate: 'border-slate-300/80 bg-slate-50/75 text-slate-700',
-  violet: 'border-violet-300/80 bg-violet-50/75 text-violet-900',
+  blue: 'bg-m3-primary-container text-m3-on-primary-container',
+  amber: 'bg-[var(--m3-st-wait-c)] text-[var(--m3-st-wait-o)]',
+  green: 'bg-[var(--m3-st-ok-c)] text-[var(--m3-st-ok-o)]',
+  red: 'bg-[var(--m3-st-bad-c)] text-[var(--m3-st-bad-o)]',
+  slate: 'bg-m3-surface-container-high text-m3-on-surface-variant',
+  violet: 'bg-m3-violet-c text-m3-violet-o',
 }
 
 export function MetricChip({
@@ -34,14 +34,14 @@ export function MetricChip({
     <span
       title={title}
       className={cn(
-        'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium shadow-[0_1px_0_rgba(255,255,255,0.72)_inset]',
+        'inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium',
         TONE_CLASS[tone],
         className,
       )}
     >
       {icon && <span className="shrink-0">{icon}</span>}
       {value !== undefined && (
-        <span className="shrink-0 font-mono text-xs tabular-nums">{value}</span>
+        <span className="shrink-0 text-xs font-semibold tabular-nums">{value}</span>
       )}
       <span className="min-w-0 truncate">{label}</span>
     </span>

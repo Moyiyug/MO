@@ -14,12 +14,6 @@
   /* ── A1/A2 global header: one 64px bar ───────────────────── */
   .mo-brand-mark { width: 28px; height: 28px; }
   .mo-global-nav { position: relative; display: inline-flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
-  .mo-nav-pill { position: absolute; top: 50%; left: 0; height: 32px; margin-top: -16px; border-radius: var(--ui-r-pill); background: rgba(47,79,208,.08); transition: transform 320ms var(--ui-ease-spring), width 320ms var(--ui-ease-spring); }
-  .mo-header-cta { margin-left: 4px; }
-  @media (max-width: 640px) {
-    .mo-header-cta { width: 36px; padding: 0; }
-  }
-  @media (prefers-reduced-motion: reduce) { .mo-nav-pill { transition: none; } }
 
   /* notebook title inside the header slot */
   .mo-nb-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; padding: 0; border: 0; background: transparent; }
@@ -159,7 +153,6 @@
     border-radius: 20px 20px 6px 20px; background: #EEF1F8; color: var(--ui-ink); font-size: var(--ui-fs-body); line-height: 1.65;
   }
   .mo-agent-message-assistant { min-width: 0; color: var(--ui-ink); font-size: var(--ui-fs-body); line-height: 1.75; }
-  .mo-agent-message-assistant-meta { display: none; }
   .mo-msg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 10px; }
   .mo-msg-actions .ui-btn--secondary { margin-right: 4px; }
   .mo-msg-actions .ui-btn--icon { color: var(--ui-ink-3); }
@@ -262,7 +255,7 @@
   .mo-cite-preview-head span { padding: 1px 6px; border-radius: 6px; background: var(--ui-brand-50); color: var(--ui-brand); }
   .mo-cite-preview pre { font-size: var(--ui-fs-meta); }
   .mo-cite-preview-foot { color: var(--ui-ink-3); }
-  .mo-msg-prose .mo-infer, .mo-msg-prose mark { background: var(--ui-warning-bg); color: var(--ui-warning); }
+  .mo-msg-prose mark { background: var(--ui-warning-bg); color: var(--ui-warning); }
 
   /* empty notebook (G7) + guide */
   .mo-nb-hero { display: grid; justify-items: center; gap: 12px; max-width: 34rem; margin: 8vh auto 0; padding: 24px; text-align: center; animation: ui-rise-in 260ms var(--ui-ease-out) backwards; }
@@ -588,7 +581,6 @@
   .mo-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 16px; margin-bottom: 20px; }
   .mo-page-head h1 { margin: 0; color: var(--ui-ink); font-size: var(--ui-fs-display); font-weight: 600; line-height: 36px; letter-spacing: 0; }
   .mo-page-head p { margin: 4px 0 0; color: var(--ui-ink-3); font-size: var(--ui-fs-ui); }
-  .mo-page-head-actions { display: flex; align-items: center; gap: 8px; }
   .mo-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .mo-filter-search { position: relative; display: flex; flex: 1 1 18rem; align-items: center; min-width: 0; height: 36px; padding: 0 14px 0 36px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-pill); background: #fff; box-shadow: var(--ui-hl), var(--ui-sh-1); transition: border-color var(--ui-t-fast), box-shadow var(--ui-t-fast); }
   .mo-filter-search:focus-within { border-color: var(--ui-brand); box-shadow: 0 0 0 3px rgba(47,79,208,.12); }
@@ -600,10 +592,8 @@
   .mo-filter-select select:hover { background: var(--ui-surface-2); }
   .mo-filter-select select:focus-visible { outline: none; border-color: var(--ui-brand); box-shadow: 0 0 0 3px rgba(47,79,208,.12); }
   .mo-filter-select > svg { position: absolute; right: 12px; width: 15px; height: 15px; color: var(--ui-ink-3); pointer-events: none; }
-  .mo-task-title { margin: 0; color: var(--ui-ink); font-size: var(--ui-fs-heading); font-weight: 600; line-height: 24px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .mo-empty-line { padding: 40px 0; color: var(--ui-ink-3); font-size: var(--ui-fs-ui); text-align: center; }
 }
-.mo-tasks-page .mo-task-title { max-width: 60rem; font-size: var(--ui-fs-heading); font-weight: 600; line-height: 24px; }
 
 /* ── D3/D4 term cards + flashcards, D5 quiz, D6 call path ── */
 @layer components {
@@ -784,7 +774,6 @@
     background: linear-gradient(180deg, color-mix(in srgb, var(--tile-bg, #fff) 70%, #fff), #fff 70%); box-shadow: var(--ui-hl), var(--ui-sh-1);
     transition: transform 200ms var(--ui-ease-spring), box-shadow 200ms var(--ui-ease-spring), border-color var(--ui-t-fast);
   }
-  .mo-nb-card:not(.mo-nb-card-new)::before { content: none; }
   .mo-nb-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 25%, transparent) !important; box-shadow: var(--ui-hl), 0 2px 4px rgba(20,30,60,.04), 0 14px 28px -14px color-mix(in srgb, var(--tile-ink, var(--ui-brand)) 45%, transparent); }
   .mo-nb-card:active { transform: scale(.99); }
   .mo-nb-card:focus-visible { outline: 2px solid var(--tile-ink, var(--ui-brand)); outline-offset: 2px; }
@@ -920,7 +909,7 @@
 }
 
 /* ── G7 · Empty notebook: plain hero (index.css's late blueprint hero rules are unlayered) ── */
-.mo-nb-panel .mo-nb-hero, .mo-nb-hero { border: 0; background: none; padding: 24px; }
+.mo-nb-hero { border: 0; background: none; padding: 24px; }
 .mo-nb-hero::before, .mo-nb-hero::after { content: none; }
 
 /* D6 · no hollow-square marker before headings (reading.css is unlayered, so this is too) */

@@ -27,7 +27,7 @@ export function BlueprintSkeleton({ lines = 4, className }: BlueprintSkeletonPro
         {Array.from({ length: lines }).map((_, index) => (
           <div
             key={index}
-            className="h-3 rounded-sm border border-blue-200/60 bg-gradient-to-r from-blue-100/30 via-white/70 to-blue-100/30"
+            className="h-3 rounded-sm border border-m3-info-line/60 bg-gradient-to-r from-m3-primary-selected via-white/70 to-m3-primary-selected"
             style={{ width: `${92 - index * 9}%` }}
           />
         ))}

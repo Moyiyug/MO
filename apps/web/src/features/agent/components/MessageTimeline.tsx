@@ -71,7 +71,7 @@ function HandoffMessage({
       <p
         role={handoff.status === 'failed' ? 'alert' : 'status'}
         aria-label={statusCopy}
-        className="mt-2 text-xs text-blue-700"
+        className="mt-2 text-xs text-m3-primary"
       >
         {statusCopy}
       </p>
@@ -80,7 +80,7 @@ function HandoffMessage({
           type="button"
           size="sm"
           variant="outline"
-          className="mt-3 border-blue-200 bg-white/70 text-blue-800 hover:bg-blue-100 hover:text-blue-950"
+          className="mt-3 border-m3-info-line bg-white/70 text-m3-on-primary-container hover:bg-m3-primary-container hover:text-m3-on-primary-container"
           disabled={retrying}
           onClick={onRetry}
           aria-label="重新提交研究请求"
@@ -185,7 +185,7 @@ function ResourceLinks({
         </button>
       ))}
       {ledger.length > 12 ? (
-        <span className="rounded border border-dashed border-slate-300 bg-slate-50 px-2 py-1 text-slate-600">
+        <span className="rounded border border-dashed border-m3-outline-variant bg-m3-surface-container-low px-2 py-1 text-m3-on-surface-variant">
           另有 {ledger.length - 12} 条
         </span>
       ) : null}
@@ -347,7 +347,7 @@ function MessageCard({
 
   if (message.role === 'system') {
     return (
-      <section className="border-l-2 border-slate-300 bg-slate-50/80 px-4 py-3 text-sm text-slate-700">
+      <section className="rounded-[var(--m3-r-lg)] bg-m3-surface-container-low px-4 py-3 text-sm text-m3-on-surface-variant">
         系统状态已更新。
       </section>
     )

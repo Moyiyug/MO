@@ -59,13 +59,13 @@ export function EvidenceRelationshipPanel({
       <h2 className="m3-evi-side-title">证据关系</h2>
 
       {missingTargetId && !evidence && (
-        <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        <div className="mt-4 border border-m3-warn-line bg-m3-warn-surface p-3 text-sm text-m3-on-warn">
           <p className="font-medium">链接的证据不存在</p>
           <p className="mt-1">可清除链接目标或等待工作流恢复该对象。</p>
           <TechnicalDetails
             key={missingTargetId}
             evidenceId={missingTargetId}
-            className="mt-2 text-xs text-amber-950"
+            className="mt-2 text-xs text-m3-on-warn"
           />
         </div>
       )}
@@ -81,7 +81,7 @@ export function EvidenceRelationshipPanel({
             {reportVersion && reportSection && (
               <Link
                 to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence.id)}
-                className="mt-3 inline-flex text-xs text-blue-800 hover:underline"
+                className="mt-3 inline-flex text-xs text-m3-on-primary-container hover:underline"
               >
                 在报告中查看
               </Link>
@@ -89,11 +89,11 @@ export function EvidenceRelationshipPanel({
             <TechnicalDetails
               key={evidence.id}
               evidenceId={evidence.id}
-              className="mt-3 text-xs text-[var(--mo-ink-muted)]"
+              className="mt-3 text-xs text-m3-on-surface-variant"
             />
             {evidence.used_by.length > 0 && (
               <div className="mt-3">
-                <h3 className="text-xs font-medium text-[var(--mo-ink-muted)]">执行使用位置</h3>
+                <h3 className="text-xs font-medium text-m3-on-surface-variant">执行使用位置</h3>
                 <ul className="mt-1 list-inside list-disc text-sm">{evidence.used_by.map((value) => <li key={value}><OpaqueId value={USED_BY_LABELS[value] ?? value} label="仓库 ID" /></li>)}</ul>
               </div>
             )}
@@ -101,13 +101,13 @@ export function EvidenceRelationshipPanel({
 
           <section className="mt-5 border-t border-[var(--mo-line)] pt-4">
             <h3 className="text-sm font-semibold">关联论断</h3>
-            {!relationship || relationship.claims.length === 0 ? <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">暂无可解析的论断关系。</p> : (
+            {!relationship || relationship.claims.length === 0 ? <p className="mt-2 text-sm text-m3-on-surface-variant">暂无可解析的论断关系。</p> : (
               <div className="mt-3 space-y-3">
                 {relationship.claims.map((claim) => (
-                  <article key={`${claim.artifactId}-${claim.claimId}`} className="border border-[var(--mo-line)] p-3">
+                  <article key={`${claim.artifactId}-${claim.claimId}`} className="m3-sheet-card">
                     <ClaimLabel label={claim.label} />
                     <p className="mt-2 text-sm">{cardText(claim.claim)}</p>
-                    <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion)} className="mt-2 inline-flex items-center gap-1 text-xs text-blue-800 hover:underline">
+                    <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion)} className="mt-2 inline-flex items-center gap-1 text-xs text-m3-on-primary-container hover:underline">
                       {ARTIFACT_PRESENTATIONS[claim.artifactType].label} · 版本 {claim.artifactVersion}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>
                   </article>
@@ -118,11 +118,11 @@ export function EvidenceRelationshipPanel({
 
           <section className="mt-5 border-t border-[var(--mo-line)] pt-4">
             <h3 className="text-sm font-semibold">关联产物</h3>
-            {!relationship || relationship.artifacts.length === 0 ? <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">暂无可解析的产物关系。</p> : (
+            {!relationship || relationship.artifacts.length === 0 ? <p className="mt-2 text-sm text-m3-on-surface-variant">暂无可解析的产物关系。</p> : (
               <ul className="mt-2 space-y-2">
                 {relationship.artifacts.map((artifact) => (
                   <li key={artifact.artifactId}>
-                    <Link to={artifactPath(taskId, artifact.artifactType, artifact.version)} className="inline-flex items-center gap-1 text-sm text-blue-800 hover:underline">
+                    <Link to={artifactPath(taskId, artifact.artifactType, artifact.version)} className="inline-flex items-center gap-1 text-sm text-m3-on-primary-container hover:underline">
                       {ARTIFACT_PRESENTATIONS[artifact.artifactType].label} · 版本 {artifact.version}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>
                   </li>
@@ -132,7 +132,7 @@ export function EvidenceRelationshipPanel({
           </section>
 
           {relationship && relationship.missingClaimIds.length > 0 && (
-            <div className="mt-5 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <div className="mt-5 border border-m3-warn-line bg-m3-warn-surface p-3 text-sm text-m3-on-warn">
               <p className="flex items-center gap-2 font-medium"><AlertTriangle className="h-4 w-4" aria-hidden />关联对象缺失</p>
               <p className="mt-1">证据图谱仍引用下列 claim，但当前产物中未找到对象：</p>
               <ul className="mt-2 list-inside list-disc">{relationship.missingClaimIds.map((id) => <li key={id} className="break-all">{id}</li>)}</ul>
@@ -142,7 +142,7 @@ export function EvidenceRelationshipPanel({
       )}
 
       {relationshipLoadFailed && (
-        <div className="mt-5 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        <div className="mt-5 border border-m3-warn-line bg-m3-warn-surface p-3 text-sm text-m3-on-warn">
           部分产物关系加载失败；证据本体仍可阅读，可稍后重试。
         </div>
       )}

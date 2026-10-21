@@ -30,12 +30,12 @@ const PLACEMENT_CLASS: Record<OrnamentPlacement, string> = {
 }
 
 const TONE_CLASS: Record<OrnamentTone, string> = {
-  blue: 'text-blue-700/35',
-  slate: 'text-slate-600/20',
-  amber: 'text-amber-700/30',
-  green: 'text-emerald-700/28',
-  red: 'text-red-700/28',
-  violet: 'text-violet-700/28',
+  blue: 'text-m3-primary/35',
+  slate: 'text-m3-on-surface-variant/20',
+  amber: 'text-m3-on-warn/30',
+  green: 'text-m3-ok/28',
+  red: 'text-m3-error/28',
+  violet: 'text-m3-violet-o/28',
 }
 
 const DENSITY_CLASS: Record<OrnamentDensity, string> = {

@@ -94,7 +94,7 @@ export function QueryState({
       <BlueprintEmptyState
         title="加载失败"
         description={formatError(error)}
-        icon={<AlertCircle className="h-5 w-5 text-red-700" aria-hidden />}
+        icon={<AlertCircle className="h-5 w-5 text-m3-error" aria-hidden />}
         action={
           onRetry ? (
             <Button variant="outline" size="sm" onClick={onRetry}>
@@ -140,7 +140,7 @@ export function QueryState({
       <BlueprintEmptyState
         title={blockedTitle}
         description={blockedDescription}
-        icon={<PauseCircle className="h-5 w-5 text-amber-600" aria-hidden />}
+        icon={<PauseCircle className="h-5 w-5 text-m3-warn" aria-hidden />}
         action={
           blockedAction ? (
             <Button size="sm" onClick={blockedAction.onClick}>

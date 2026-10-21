@@ -26,7 +26,7 @@ export function VisualGuideCard({
   return (
     <aside
       className={cn(
-        'mo-ornament-host mo-blueprint-panel rounded-lg border p-4',
+        'mo-ornament-host m3-sheet-card m3-sheet-card--tinted',
         className,
       )}
     >
@@ -53,7 +53,7 @@ export function VisualGuideCard({
           <ol className="space-y-2 text-xs text-muted-foreground">
             {steps.map((step, index) => (
               <li key={step} className="flex gap-2">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-background/70 font-mono text-xs">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-m3-surface-container-high text-xs font-medium text-m3-on-surface-variant">
                   {index + 1}
                 </span>
                 <span className="min-w-0 break-words">{step}</span>

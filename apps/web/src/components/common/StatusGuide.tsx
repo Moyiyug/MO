@@ -120,32 +120,32 @@ const SEVERITY_STYLE: Record<
   { panel: string; accent: string; icon: ReactNode; text: string; block: string }
 > = {
   info: {
-    panel: 'border-blue-200/80',
-    accent: 'bg-blue-600',
-    icon: <Info className="h-5 w-5 text-blue-600 flex-shrink-0" aria-hidden />,
-    text: 'text-blue-950',
-    block: 'border-blue-200 bg-blue-50/70 text-blue-900',
+    panel: 'bg-m3-primary-selected',
+    accent: 'bg-m3-primary',
+    icon: <Info className="h-5 w-5 text-m3-primary flex-shrink-0" aria-hidden />,
+    text: 'text-m3-on-primary-container',
+    block: 'bg-m3-surface text-m3-on-primary-container',
   },
   warning: {
-    panel: 'border-amber-300/90',
-    accent: 'bg-amber-500',
-    icon: <AlertCircle className="h-5 w-5 text-amber-600 flex-shrink-0" aria-hidden />,
-    text: 'text-amber-950',
-    block: 'border-amber-300 bg-amber-50/85 text-amber-900',
+    panel: 'bg-m3-warn-surface',
+    accent: 'bg-m3-warn',
+    icon: <AlertCircle className="h-5 w-5 text-m3-warn flex-shrink-0" aria-hidden />,
+    text: 'text-m3-on-warn',
+    block: 'bg-m3-surface text-m3-on-warn',
   },
   success: {
-    panel: 'border-emerald-200/90',
-    accent: 'bg-emerald-500',
-    icon: <CheckCircle2 className="h-5 w-5 text-emerald-600 flex-shrink-0" aria-hidden />,
-    text: 'text-emerald-950',
-    block: 'border-emerald-200 bg-emerald-50/75 text-emerald-900',
+    panel: 'bg-m3-ok-surface',
+    accent: 'bg-m3-ok',
+    icon: <CheckCircle2 className="h-5 w-5 text-m3-ok flex-shrink-0" aria-hidden />,
+    text: 'text-m3-on-ok',
+    block: 'bg-m3-surface text-m3-on-ok',
   },
   blocked: {
-    panel: 'border-red-300/90',
-    accent: 'bg-red-500',
-    icon: <PauseCircle className="h-5 w-5 text-red-600 flex-shrink-0" aria-hidden />,
-    text: 'text-red-950',
-    block: 'border-red-300 bg-red-50/85 text-red-900',
+    panel: 'bg-m3-error-surface',
+    accent: 'bg-m3-error',
+    icon: <PauseCircle className="h-5 w-5 text-m3-error flex-shrink-0" aria-hidden />,
+    text: 'text-m3-on-error-container',
+    block: 'bg-m3-surface text-m3-on-error-container',
   },
 }
 
@@ -181,7 +181,7 @@ export function StatusGuide({
   return (
     <div
       className={cn(
-        'mo-ornament-host mo-blueprint-panel mo-dossier-surface relative overflow-hidden rounded-lg border px-5 py-4 shadow-sm shadow-slate-900/5',
+        'mo-ornament-host m3-status-guide relative overflow-hidden rounded-2xl px-5 py-4',
         severity === 'warning' && 'mo-node-waiting',
         style.panel,
         className,
@@ -201,7 +201,7 @@ export function StatusGuide({
 
       {/* 扫描线（左侧装饰线） */}
       <div
-        className={cn('mo-scan-line absolute inset-y-0 left-0 w-1.5', style.accent)}
+        className={cn('mo-scan-line hidden', style.accent)}
         aria-hidden
       />
 
@@ -218,7 +218,7 @@ export function StatusGuide({
       {/* 正文层 */}
       <div className="mo-ornament-content flex items-start gap-4">
         {/* 图标 */}
-        <div className="rounded-md border border-white/70 bg-background/72 p-1.5 shadow-sm">
+        <div className="m3-status-guide-icon">
           {style.icon}
         </div>
 
@@ -226,7 +226,7 @@ export function StatusGuide({
         <div className="flex-1 min-w-0">
           {/* 标题行 */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <h1 className={cn('text-base font-semibold tracking-[0.01em]', style.text)}>
+            <h1 className={cn('m3-status-guide-title', style.text)}>
               {title}
             </h1>
             {statusBadge}
@@ -241,7 +241,7 @@ export function StatusGuide({
           {blockReason && (
             <div
               className={cn(
-                'mt-2 flex items-start gap-2 rounded-md border px-3 py-2 text-sm font-medium shadow-[0_1px_0_rgba(255,255,255,0.72)_inset]',
+                'mt-2 flex items-start gap-2 rounded-xl px-3 py-2 text-sm font-medium',
                 style.block,
               )}
             >
