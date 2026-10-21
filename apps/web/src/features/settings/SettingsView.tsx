@@ -1,15 +1,17 @@
 import { useState } from 'react'
-import { BookOpen, Cpu, Database, GraduationCap, Info, Route, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { BookOpen, Cpu, Database, GraduationCap, Info, KeyRound, Route, ShieldCheck, type LucideIcon } from 'lucide-react'
 
 import { useModelCapabilities } from '@/api/models'
 import { QueryState } from '@/components/common/QueryState'
 
+import { ApiKeySettings } from './components/ApiKeySettings'
 import { LearningPreferences } from './components/LearningPreferences'
 import { ModelCapabilityList } from './components/ModelCapabilityList'
 import { PermissionDefaults } from './components/PermissionDefaults'
 
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon; hue: string }> = [
   { id: 'settings-learning', label: '学习偏好', icon: GraduationCap, hue: 'm3-hue-blue' },
+  { id: 'settings-keys', label: 'API 密钥', icon: KeyRound, hue: 'm3-hue-blue' },
   { id: 'settings-models', label: '模型', icon: Cpu, hue: 'm3-hue-violet' },
   { id: 'settings-routes', label: '模型分工', icon: Route, hue: 'm3-hue-amber' },
   { id: 'settings-permissions', label: '权限默认值', icon: ShieldCheck, hue: 'm3-hue-green' },
@@ -52,6 +54,7 @@ export function SettingsView() {
 
       <div className="m3-settings-body">
         <LearningPreferences />
+        <ApiKeySettings />
         <QueryState
           isLoading={capabilitiesQuery.isLoading}
           isError={capabilitiesQuery.isError}

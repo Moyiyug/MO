@@ -5,6 +5,13 @@ import { useModelCapabilities } from '@/api/models'
 
 import { SettingsView } from './SettingsView'
 
+vi.mock('@/api/apiKeys', () => ({
+  useApiKeys: () => ({ data: { providers: [] }, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
+  useSaveApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+  useClearApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+  useTestApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+}))
+
 vi.mock('@/api/models', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/models')>()
   return { ...actual, useModelCapabilities: vi.fn() }
@@ -57,7 +64,8 @@ describe('SettingsView', () => {
     expect(screen.getByText('视觉')).toBeInTheDocument()
     expect(screen.getByText('已配置')).toBeInTheDocument()
     expect(screen.getByText('待配置')).toBeInTheDocument()
-    expect(screen.getByText(/在后端环境中配置/)).toBeInTheDocument()
+    expect(screen.getByText(/在上方「API 密钥」里填写对应服务商/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'API 密钥' })).toBeInTheDocument()
   })
 
   it('never renders secret-like response extras, environment names, base URLs, or token values', () => {

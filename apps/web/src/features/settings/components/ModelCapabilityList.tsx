@@ -28,7 +28,7 @@ export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse 
           <h2 id="model-profiles-title" className="m3-settings-h2">模型</h2>
           <span className="m3-settings-meta">共 {data.profiles.length} 个模型</span>
         </div>
-        <p className="m3-settings-lead">MO 可用的模型和它们各自擅长的事。连接方式由服务端管理，这里只读。</p>
+        <p className="m3-settings-lead">MO 可用的模型和它们各自擅长的事。Key 在上方「API 密钥」里填写。</p>
         {data.profiles.length === 0 ? (
           <p className="m3-empty-desc">还没有可用的模型。</p>
         ) : (
@@ -53,7 +53,7 @@ export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse 
                     {profile.has_api_key ? (
                       style ? <p className="m3-settings-row-sub m3-model-note">{style}</p> : null
                     ) : (
-                      <p className="m3-settings-row-sub m3-model-note">尚未接入：在后端环境中配置该模型的凭据并重启服务后即可使用。</p>
+                      <p className="m3-settings-row-sub m3-model-note">尚未接入：在上方「API 密钥」里填写对应服务商的 Key 后即可使用。</p>
                     )}
                   </div>
                   <span className={`m3-badge ${profile.has_api_key ? 'm3-badge--primary' : 'm3-badge--wait'}`}>
