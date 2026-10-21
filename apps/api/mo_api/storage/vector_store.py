@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..adapters.embeddings.cloud_embedding import cloud_embedder_from_settings
 from ..adapters.embeddings.local_repo_embedding import (
     DIMENSION,
     EmbeddingIdentity,
+    EmbeddingModelCacheMissing,
     EmbeddingVectorInvalid,
     LocalRepoEmbedder,
     validate_embedding_batch,
@@ -35,10 +37,29 @@ from .repo_embedding_cache import (
     RepoEmbeddingCache,
     make_cache_key,
 )
+from .repo_retrieval import (
+    LexicalHashEmbedder,
+    blend,
+    expand_query,
+    lexical_fingerprint,
+    lexical_is_confident,
+    load_collection_index,
+)
 
 logger = logging.getLogger(__name__)
 
 _WRITE_BATCH_CAP = 512
+
+
+def retrieval_mode() -> str:
+    mode = str(getattr(get_settings(), "repo_retrieval_mode", "search_first") or "search_first")
+    return mode if mode in {"search_first", "dense"} else "search_first"
+
+
+def ingest_needs_local_model() -> bool:
+    """Only dense ingest with the local provider needs the ONNX MiniLM files."""
+    settings = get_settings()
+    return retrieval_mode() == "dense" and getattr(settings, "repo_embedding_provider", "local") == "local"
 COMPUTE_BATCH = 32
 
 
@@ -241,6 +262,33 @@ def read_published_hits(collection, embedder, *, text: str, n: int, canonical: s
     return hits
 
 
+_SEED_LOCK = threading.Lock()
+_SEED_MARKER = ".legacy_task_caches_imported_v1"
+
+
+def _seed_shared_cache_once(cache: RepoEmbeddingCache, index_root: Path) -> int:
+    """Import the old per-task ``embedding_cache.sqlite3`` files into the shared cache.
+
+    Runs once per runtime (marker file next to the shared cache). The task
+    files are left in place; GC of task directories stays as before.
+    """
+    marker = cache.path.parent / _SEED_MARKER
+    with _SEED_LOCK:
+        if marker.exists():
+            return 0
+        imported = 0
+        try:
+            for legacy in sorted(index_root.glob("*/repo_ingest/embedding_cache.sqlite3")):
+                imported += cache.import_from(legacy)
+            cache.prune()
+            marker.write_text(str(imported), encoding="utf-8")
+        except OSError:
+            logger.warning("EMBEDDING_CACHE_SEED_FAILED")
+        if imported:
+            logger.info("EMBEDDING_CACHE_SEEDED rows=%s", imported)
+        return imported
+
+
 class TaskVectorStore:
     """Legacy ``mo_task_*`` collection plus one v2 candidate per repo attempt."""
 
@@ -259,13 +307,21 @@ class TaskVectorStore:
         else:
             base = get_settings().chroma_index_dir
         self._persist_dir = os.path.join(base, task_id)
-        self._explicit_persist_dir = bool(persist_dir)
+        # Production passes the configured index dir explicitly; only a different
+        # directory (tests, tools) opts out of the shared runtime cache.
+        self._explicit_persist_dir = bool(persist_dir) and os.path.abspath(
+            str(persist_dir)
+        ) != os.path.abspath(str(get_settings().chroma_index_dir))
         self._collection_name = f"mo_task_{task_id}"
         self._embedding_function = embedding_function
         self._client: Any = None
         self._collection: Any = None
         self._v2_client: Any = None
         self._local_embedder: LocalRepoEmbedder | None = None
+        self._lexical_embedder: LexicalHashEmbedder | None = None
+        self._dense: Any | None = None
+        # Last search_first query: which path ran (for metrics and tests).
+        self.last_retrieval: dict[str, object] = {}
         self._embedding_cache: RepoEmbeddingCache | None = None
         self.embedding_stats = EmbeddingCacheStats()
         self.embedding_events: list[dict[str, object]] | None = []
@@ -354,12 +410,38 @@ class TaskVectorStore:
         self.compute_budget = budget - count
 
     def _embedder(self) -> Any:
+        """The ingest-time embedder. ``search_first`` uses the lexical hash vector."""
         function = self._embedding_function
-        if function is None:
+        if function is not None:
+            return _CallableEmbedder(function)
+        if retrieval_mode() == "search_first":
+            return self._lexical()
+        return self._dense_embedder(required=True)
+
+    def _lexical(self) -> LexicalHashEmbedder:
+        if self._lexical_embedder is None:
+            self._lexical_embedder = LexicalHashEmbedder()
+        return self._lexical_embedder
+
+    def _dense_embedder(self, *, required: bool) -> Any | None:
+        """Cloud embedder when enabled, else local MiniLM. ``None`` if unavailable and optional."""
+        if self._dense is not None:
+            return self._dense
+        cloud = cloud_embedder_from_settings(get_settings())
+        if cloud is not None:
+            if cloud.available() or required:
+                self._dense = cloud
+                return cloud
+            logger.warning("CLOUD_EMBEDDING_KEY_MISSING")
+        try:
             if self._local_embedder is None:
                 self._local_embedder = LocalRepoEmbedder()
-            return self._local_embedder
-        return _CallableEmbedder(function)
+            self._dense = self._local_embedder
+        except EmbeddingModelCacheMissing:
+            if required:
+                raise
+            return None
+        return self._dense
 
     def embedding_fingerprint(self) -> str | None:
         value = getattr(self._embedder(), "fingerprint", None)
@@ -432,6 +514,8 @@ class TaskVectorStore:
                     )
                 except Exception:  # fall back to the per-task cache
                     logger.warning("EMBEDDING_GLOBAL_CACHE_UNAVAILABLE")
+                else:
+                    _seed_shared_cache_once(self._embedding_cache, Path(self._persist_dir).parent)
             if self._embedding_cache is None:
                 self._embedding_cache = RepoEmbeddingCache(
                     self._cache_path(), dimension=dimension
@@ -852,7 +936,18 @@ class TaskVectorStore:
         if published is None:
             raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED")
         name, stored_fingerprint = published
-        embedder = self._embedder()
+        lexical_index = stored_fingerprint == lexical_fingerprint() and self._embedding_function is None
+        if lexical_index:
+            embedder: Any = self._lexical()
+        elif self._embedding_function is None and retrieval_mode() == "search_first":
+            # A collection published before search_first: query it with its own model.
+            embedder = self._dense_embedder(required=True)
+            if stored_fingerprint and embedder.fingerprint != stored_fingerprint:
+                if self._local_embedder is None:
+                    self._local_embedder = LocalRepoEmbedder()
+                embedder = self._local_embedder
+        else:
+            embedder = self._embedder()
         if stored_fingerprint and embedder.fingerprint != stored_fingerprint:
             raise RepoVectorError("EMBEDDING_FINGERPRINT_MISMATCH")
         client = self._v2_client_open(create=False)
@@ -862,6 +957,8 @@ class TaskVectorStore:
             raise
         except Exception:
             raise RepoVectorError("REPO_INDEX_NOT_PUBLISHED") from None
+        if lexical_index:
+            return self._search_first_hits(collection, text=text, n=n, canonical=canonical)
         return read_published_hits(
             collection,
             embedder,
@@ -870,6 +967,133 @@ class TaskVectorStore:
             canonical=canonical,
         )
 
+
+    def _search_first_hits(self, collection: Any, *, text: str, n: int, canonical: str) -> list[RepoHit]:
+        """Keyword/symbol candidates, then a lazy dense rerank of those candidates only."""
+        settings = get_settings()
+        started = self._clock()
+        try:
+            index, metas = load_collection_index(
+                collection, key_root=self.v2_persist_dir, canonical=canonical
+            )
+        except Exception:
+            raise RepoVectorError("REPO_INDEX_DAMAGED") from None
+        if n <= 0 or index.n == 0:
+            return []
+        pool = max(int(getattr(settings, "repo_retrieval_candidates", 40)), n * 4)
+        lexical = index.search(text, pool)
+        info: dict[str, object] = {"mode": "search_first", "candidates": len(lexical), "dense": "skipped"}
+        if not lexical:
+            # Nothing matched a term: fall back to the hashed vectors (fuzzy lexical).
+            info["dense"] = "fallback_hash"
+            self.last_retrieval = info
+            return read_published_hits(collection, self._lexical(), text=text, n=n, canonical=canonical)
+        dense_scores: dict[int, float] | None = None
+        want_dense = bool(getattr(settings, "repo_retrieval_dense_rerank", True))
+        if want_dense and lexical_is_confident(lexical, n):
+            info["dense"] = "confident_lexical"
+        elif want_dense:
+            dense = self._dense_embedder(required=False)
+            if dense is None:
+                info["dense"] = "unavailable"
+            else:
+                try:
+                    dense_scores = self._dense_scores(dense, index, metas, lexical, text)
+                    info["dense"] = "reranked"
+                    info["embedded"] = self.embedding_stats.computed
+                except Exception as exc:  # noqa: BLE001 - lexical order still stands
+                    info["dense"] = getattr(exc, "code", "failed")
+                    dense_scores = None
+        ranked = blend(lexical, dense_scores, n)
+        info["elapsed_ms"] = round((self._clock() - started) * 1000.0, 1)
+        self.last_retrieval = info
+        hits: list[RepoHit] = []
+        for item in ranked:
+            meta = metas[item.index]
+            hits.append(
+                RepoHit(
+                    document=index.documents[item.index],
+                    locator=str(meta.get("locator", "")),
+                    source_uri=str(meta.get("source_uri", "")),
+                    distance=round(1.0 - float(item.score), 6),
+                )
+            )
+        return hits
+
+    def _dense_scores(
+        self,
+        dense: Any,
+        index: Any,
+        metas: list[dict[str, Any]],
+        lexical: list[Any],
+        text: str,
+    ) -> dict[int, float]:
+        """Cosine of query vs candidates. Candidate vectors come from the shared cache."""
+        import numpy as np
+
+        parts: EmbeddingIdentity = dense.fingerprint_parts
+        cache = self._cache_for_dense(parts.dimension)
+        self.embedding_stats = EmbeddingCacheStats()
+        keys: list[str] = []
+        for hit in lexical:
+            chash = str(metas[hit.index].get("content_hash") or "")
+            if not chash:
+                chash = hashlib.sha256(index.documents[hit.index].encode("utf-8")).hexdigest()
+            keys.append(
+                make_cache_key(
+                    content_hash=chash,
+                    model_weights_hash=parts.model_weights_hash,
+                    tokenizer_hash=parts.tokenizer_hash,
+                    preprocess_version=parts.preprocess_version,
+                    dimension=parts.dimension,
+                    normalization=parts.normalization,
+                )
+            )
+        found = cache.get_many(keys)
+        self.embedding_stats.requested = len(keys)
+        self.embedding_stats.hit = sum(1 for key in keys if key in found)
+        # Identical chunks (vendored copies, licence headers) share a key: embed once.
+        missing: dict[str, int] = {}
+        for i, key in enumerate(keys):
+            if key not in found and key not in missing:
+                missing[key] = i
+        if missing:
+            with measure_stage("embed"):
+                computed = _compute_in_thread(
+                    dense, [index.documents[lexical[i].index] for i in missing.values()]
+                )
+            if len(computed) != len(missing):
+                raise EmbeddingVectorInvalid()
+            entries = []
+            for key, vector in zip(missing, computed, strict=True):
+                found[key] = vector
+                entries.append((key, vector))
+            self.embedding_stats.computed = len(missing)
+            try:
+                self.embedding_stats.stored = cache.put_many(entries)
+            except Exception as exc:  # noqa: BLE001 - a cache write never fails a query
+                logger.warning("EMBEDDING_CACHE_WRITE_FAILED: %s", type(exc).__name__)
+        expanded = " ".join(term for term, weight in expand_query(text) if weight >= 0.6)
+        query_vector = np.asarray(dense.embed_query(f"{text}\n{expanded}".strip()), dtype=np.float32)
+        qn = float(np.linalg.norm(query_vector)) or 1.0
+        scores: dict[int, float] = {}
+        for hit, key in zip(lexical, keys, strict=True):
+            vector = np.asarray(found[key], dtype=np.float32)
+            vn = float(np.linalg.norm(vector)) or 1.0
+            scores[hit.index] = float(np.dot(query_vector, vector) / (qn * vn))
+        return scores
+
+    def _cache_for_dense(self, dimension: int) -> RepoEmbeddingCache:
+        if dimension == DIMENSION:
+            return self._cache_for(dimension)
+        cache = self._cache_for(DIMENSION)
+        return RepoEmbeddingCache(
+            cache.path,
+            dimension=dimension,
+            max_bytes=cache.max_bytes,
+            busy_timeout_ms=30_000,
+            wal=cache.path.name == "embeddings.sqlite3",
+        )
 
     async def query_repo(self, source_uri: str, text: str, n: int = 5) -> list[RepoHit]:
         return await asyncio.to_thread(self._query_repo, source_uri, text, n)

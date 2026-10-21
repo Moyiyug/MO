@@ -119,11 +119,18 @@ def _alias_in(alias: str, window: str) -> bool:
     return alias in window
 
 
-def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str]) -> bool:
+def numbers_attributed(
+    value: str, row, evidence_ids: Sequence[str], evidence_text: Mapping[str, str], *, cell=None
+) -> bool:
     """Every number in ``value`` appears in a cited evidence text near a name of this row's method.
 
     Guards against misattribution, e.g. a LuceneHnsw benchmark number filed under hnswlib.
+    A paper-reported cell (``cell.paper_scoped``) already passed ``paper_number_gate``; its
+    numbers are checked against the paper's own name for the model (HNSW, YOLOv8x), which is
+    the closest model named before each number.
     """
+    if cell is not None and getattr(cell, "paper_scoped", False):
+        return _paper_numbers_attributed(value, row, cell, evidence_ids, evidence_text)
     aliases = _method_aliases(row)
     if not any(mark in value for mark in ("×", "倍")):
         # algorithm-name aliases (HNSW for hnswlib) only for relative "X× faster than Y" results;
@@ -148,37 +155,123 @@ def numbers_attributed(value: str, row, evidence_ids: Sequence[str], evidence_te
     return True
 
 
+def _paper_numbers_attributed(value, row, cell, evidence_ids, evidence_text) -> bool:
+    from .method_aliases import alias_near, method_aliases, model_owns_number
+
+    aliases = method_aliases(getattr(row, "name", None), getattr(row, "repo_url", None))
+    model = (getattr(cell.conditions, "model", None) or "").strip() if cell.conditions else ""
+    names = aliases | ({re.sub(r"[\s\-_./]+", "", model.lower())} if model else set())
+    numbers = _value_numbers(value)
+    if not numbers or not names:
+        return False
+    texts = [evidence_text.get(item, "") for item in evidence_ids]
+    for number in numbers:
+        if not any(
+            alias_near(number, text, names) and (not model or model_owns_number(number, text, model, aliases))
+            for text in texts
+        ):
+            return False
+    return True
+
+
 def _norm_url(url: str | None) -> str:
     text = (url or "").strip().lower().rstrip("/")
     return text[:-4] if text.endswith(".git") else text
 
 
-def paper_number_gate(row, evidence_ids: Sequence[str], paper_meta: Mapping[str, Mapping] | None) -> tuple[bool, dict | None, str]:
+def _dataset_in_text(dataset: str, texts: Sequence[str]) -> bool:
+    """A dataset named only by the table model must appear in a cited text (ASCII tokens such as SIFT/COCO)."""
+    tokens = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9\-]{1,}", dataset or "") if len(t) >= 3]
+    low = " ".join(texts).lower()
+    # a dataset with no checkable name (single letters, Chinese-only paraphrase) is not verified
+    return bool(tokens) and all(t.lower() in low for t in tokens)
+
+
+def paper_number_gate(
+    row,
+    evidence_ids: Sequence[str],
+    paper_meta: Mapping[str, Mapping] | None,
+    *,
+    value: str = "",
+    conditions=None,
+    evidence_text: Mapping[str, str] | None = None,
+) -> tuple[bool, dict | None, str]:
     """May this metric cell cite these evidence ids? Returns (allowed, paper_meta_used, reason).
 
     Repo-own evidence is always fine. A paper number needs a (model, dataset, metric) identity, a
-    named dataset, a role that is not 'application', and a subject that maps to this row's repo:
-    the paper's repo_url (set only for the repo's own cited paper) must equal the row's repo.
+    named dataset, a role that is not 'application', and a subject that is this row's method:
+
+    - the model named by the paper row must be one of the row's method aliases
+      (hnswlib <-> HNSW / Hierarchical NSW, darknet <-> YOLO..YOLOv3, ultralytics <-> YOLOv5/v8/11);
+      a baseline in the same paper (Faiss, Fast R-CNN) never fills the repo's row;
+    - with no model on the paper row, the repo's own paper may still fill it when every number sits
+      next to a method alias in the cited text; the alias then becomes the model;
+    - dataset/metric may come from the fill's conditions when the dataset is named in the cited text.
+
+    Paper rows that fail are dropped from the cell (``paper_meta_used["evidence_ids"]`` lists the kept
+    ones); the cell is rejected only when none pass. A cell mixing repo and paper evidence is rejected.
     """
+    from .method_aliases import alias_near, method_aliases, model_matches, model_owns_number
+
     if not paper_meta:
         return True, None, ""
-    scoped = [paper_meta[e] for e in evidence_ids if e in paper_meta and paper_meta[e].get("paper_scoped")]
+    scoped = [e for e in evidence_ids if e in paper_meta and paper_meta[e].get("paper_scoped")]
     if not scoped:
         return True, None, ""
     if len(scoped) != len(evidence_ids):
         return False, None, "mixed_sources"  # one number may not blend repo and paper evidence
-    for meta in scoped:
+    aliases = method_aliases(getattr(row, "name", None), getattr(row, "repo_url", None))
+    texts = evidence_text or {}
+    cond_dataset = (getattr(conditions, "dataset", None) or "").strip()
+    cond_metric = (getattr(conditions, "metric", None) or "").strip()
+    cond_model = (getattr(conditions, "model", None) or "").strip()
+    numbers = _value_numbers(value) if value else []
+    kept: list[str] = []
+    used: dict | None = None
+    reason = ""
+    for eid in scoped:
+        meta = paper_meta[eid]
+        own = bool(meta.get("repo_url")) and _norm_url(meta.get("repo_url")) == _norm_url(getattr(row, "repo_url", None))
+        why = ""
+        # the fill names the model of THIS number; the row's measurement is one number of the chunk
+        model = cond_model if cond_model and model_matches(cond_model, aliases) else (
+            (meta.get("model") or "").strip() or cond_model
+        )
+        dataset = (meta.get("dataset") or "").strip()
+        metric = (meta.get("metric") or "").strip() or cond_metric
         if meta.get("paper_role") == "application":
-            return False, None, "application_paper"
-        if not (meta.get("dataset") or "").strip():
-            return False, None, "no_dataset"
-        if not (meta.get("metric") or "").strip():
-            return False, None, "no_metric"
-        if not (meta.get("model") or "").strip():
-            return False, None, "no_model"
-        if not meta.get("repo_url") or _norm_url(meta.get("repo_url")) != _norm_url(getattr(row, "repo_url", None)):
-            return False, None, "subject_mismatch"
-    return True, scoped[0], ""
+            why = "application_paper"
+        elif meta.get("repo_url") and not own:
+            why = "subject_mismatch"  # another repo's own paper never fills this row
+        elif not dataset and not (cond_dataset and _dataset_in_text(cond_dataset, [texts.get(eid, "")])):
+            why = "no_dataset"
+        elif not metric:
+            why = "no_metric"
+        elif model:
+            if not model_matches(model, aliases) and not (own and not aliases):
+                why = "subject_mismatch"
+            elif numbers and texts.get(eid) and not all(
+                model_owns_number(n, texts[eid], model, aliases) for n in numbers
+            ):
+                why = "model_row_mismatch"  # the number sits on another model's row (Fast YOLO vs YOLO)
+        elif own and numbers and texts.get(eid):
+            found = [alias_near(n, texts[eid], aliases) for n in numbers]
+            if all(found):
+                model = str(getattr(row, "name", "") or found[0])
+            else:
+                why = "no_model"
+        else:
+            why = "no_model" if own else "subject_mismatch"
+        if why:
+            reason = reason or why
+            continue
+        kept.append(eid)
+        if used is None:
+            used = {**meta, "model": model, "dataset": dataset or cond_dataset, "metric": metric}
+    if not kept or used is None:
+        return False, None, reason or "subject_mismatch"
+    used["evidence_ids"] = kept
+    return True, used, ""
 
 
 class CellTranslation(BaseModel):
@@ -253,18 +346,28 @@ def materialize_table(
         conditions = item.conditions
         paper_used: dict | None = None
         if status == "filled" and item.column in METRIC_COLUMNS:
-            allowed, paper_used, why = paper_number_gate(rows[item.row_index], evidence, paper_meta)
+            allowed, paper_used, why = paper_number_gate(
+                rows[item.row_index], evidence, paper_meta,
+                value=item.value, conditions=conditions, evidence_text=evidence_text,
+            )
+            if allowed and paper_used is not None and paper_used.get("evidence_ids") != evidence:
+                issues.append("METHOD_TABLE_PAPER_EVIDENCE_PRUNED")
+                evidence = list(paper_used["evidence_ids"])
             if not allowed:
                 # a paper number that is not this repo's own benchmark never fills a main cell
                 status, issues = "not_reported", [*issues, f"METHOD_TABLE_PAPER_NUMBER_REJECTED:{why}"]
                 conditions = None
-            elif paper_used is not None and conditions is not None:
-                conditions = conditions.model_copy(update={
-                    "dataset": conditions.dataset or paper_used.get("dataset"),
-                    "model": conditions.model or paper_used.get("model"),
-                    "metric": conditions.metric or paper_used.get("metric"),
-                    "setting": conditions.setting or paper_used.get("setting"),
-                    "measured_by": "original_authors" if conditions.measured_by == "unknown" else conditions.measured_by,
+            elif paper_used is not None:
+                conditions = (conditions or MeasurementConditions()).model_copy(update={
+                    "dataset": (conditions.dataset if conditions else None) or paper_used.get("dataset"),
+                    "model": (conditions.model if conditions else None) or paper_used.get("model"),
+                    "metric": (conditions.metric if conditions else None) or paper_used.get("metric"),
+                    "setting": (conditions.setting if conditions else None) or paper_used.get("setting"),
+                    "measured_by": (
+                        "original_authors"
+                        if conditions is None or conditions.measured_by == "unknown"
+                        else conditions.measured_by
+                    ),
                 })
         if status == "filled":
             if not evidence or not item.value.strip():

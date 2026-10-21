@@ -1,0 +1,261 @@
+import { Check as CheckIcon, ChevronDown, ChevronRight, Compass, FileCode2, MoreHorizontal, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+
+import { useDeleteSource, useRepoTree, useUpdateSource } from '@/api/notebooks'
+import { Check } from '@/components/ui/check'
+import { Skeleton } from '@/components/ui/loading'
+import { Menu } from '@/components/ui/menu'
+import { useAgentUiStore } from '@/stores/agentUiStore'
+import type { NotebookSource, RepoTreeNode } from '@/types/notebook'
+
+import { SOURCE_KIND_LABEL, taskStatusLabel } from './notebookText'
+import { groupNodes } from './repoTree'
+import { SourceKindIcon } from './sourceIcons'
+import { SourceReader } from './SourceReader'
+import type { ChunkIndex } from './useChunkIndex'
+
+export interface SourcesPanelProps {
+  notebookId: string
+  sources: NotebookSource[]
+  loading?: boolean
+  chunks: ChunkIndex
+  onAsk: (question: string) => void
+  onCollapse?: () => void
+}
+
+function originLabel(source: NotebookSource): string {
+  if (source.kind === 'repo') return source.origin === 'github' ? 'GitHub 仓库' : '代码仓库 · 复用 MO 分析'
+  if (source.kind === 'task') return `研究任务 · ${taskStatusLabel(source.task_status)}`
+  return SOURCE_KIND_LABEL[source.kind] ?? '来源'
+}
+
+/** Notes become sources with long first-sentence titles; keep the list scannable (AUDIT B2). */
+function shortTitle(source: NotebookSource): string {
+  const title = source.title.replace(/\s+/g, ' ').trim()
+  if (source.kind === 'note') {
+    const body = title.replace(/^笔记[:：]\s*/, '')
+    return `笔记：${Array.from(body).slice(0, 12).join('')}${Array.from(body).length > 12 ? '…' : ''}`
+  }
+  return title
+}
+
+type SourceFilter = 'all' | 'code' | 'task' | 'web' | 'doc'
+
+const SOURCE_FILTERS: Array<{ id: Exclude<SourceFilter, 'all'>; label: string }> = [
+  { id: 'code', label: '代码' },
+  { id: 'task', label: '研究任务' },
+  { id: 'web', label: '网页' },
+  { id: 'doc', label: '文档' },
+]
+
+function sourceFilterOf(source: NotebookSource): Exclude<SourceFilter, 'all'> {
+  if (source.kind === 'repo') return 'code'
+  if (source.kind === 'task') return 'task'
+  if (source.kind === 'url') return 'web'
+  return 'doc'
+}
+
+export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCollapse }: SourcesPanelProps) {
+  const preview = useAgentUiStore((state) => state.sourcePreview)
+  const openAddSource = useAgentUiStore((state) => state.openAddSource)
+  const updateSource = useUpdateSource()
+  const enabledCount = sources.filter((source) => source.enabled).length
+  const allOn = sources.length > 0 && enabledCount === sources.length
+  const [filter, setFilter] = useState<SourceFilter>('all')
+  const filterCounts = sources.reduce<Record<string, number>>((acc, source) => {
+    const key = sourceFilterOf(source)
+    acc[key] = (acc[key] ?? 0) + 1
+    return acc
+  }, {})
+  const visibleFilters = SOURCE_FILTERS.filter((item) => filterCounts[item.id])
+  const activeFilter = filter !== 'all' && filterCounts[filter] ? filter : 'all'
+  const shown = activeFilter === 'all' ? sources : sources.filter((source) => sourceFilterOf(source) === activeFilter)
+
+  if (preview && preview.notebookId === notebookId) {
+    return <SourceReader notebookId={notebookId} target={preview} chunks={chunks} onAsk={onAsk} />
+  }
+
+  return (
+    <section aria-label="来源" className="mo-nb-col mo-nb-sources">
+      <header className="mo-nb-col-head">
+        <h2>来源</h2>
+        {onCollapse ? (
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ml-auto" aria-label="收起来源栏" data-tip="收起" data-tip-side="bottom" onClick={onCollapse}>
+            <PanelLeftClose aria-hidden="true" />
+          </button>
+        ) : null}
+      </header>
+      <div className="mo-nb-sources-top m3-src-actions">
+        <button type="button" className="m3-btn m3-btn--outlined" onClick={() => openAddSource(notebookId, 'menu')}>
+          <Plus aria-hidden="true" />
+          添加来源
+        </button>
+        <button
+          type="button"
+          className="m3-btn m3-btn--filled"
+          title="按研究目标推荐论文、仓库和文档（即将推出）"
+          onClick={() => toast('发现来源即将推出：会按研究目标推荐论文、仓库和文档。现在可以先用「添加来源」。')}
+        >
+          <Compass aria-hidden="true" />
+          发现来源
+        </button>
+      </div>
+      {visibleFilters.length > 1 ? (
+        <div className="m3-src-filters" role="group" aria-label="按类型筛选来源">
+          <button type="button" className="m3-chip" aria-pressed={activeFilter === 'all'} onClick={() => setFilter('all')}>
+            {activeFilter === 'all' ? <CheckIcon aria-hidden="true" /> : null}全部
+          </button>
+          {visibleFilters.map((item) => (
+            <button key={item.id} type="button" className="m3-chip" aria-pressed={activeFilter === item.id} onClick={() => setFilter(item.id)}>
+              {activeFilter === item.id ? <CheckIcon aria-hidden="true" /> : null}{item.label} {filterCounts[item.id]}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {sources.length > 0 ? (
+        <label className="mo-nb-selectall">
+          <span>已选 <b key={enabledCount} className="mo-count-roll">{enabledCount}</b>/{sources.length}</span>
+          <Check
+            checked={allOn}
+            aria-label="全选来源"
+            onChange={() => {
+              for (const source of sources) {
+                if (source.enabled === allOn) updateSource.mutate({ notebookId, sourceId: source.id, enabled: !allOn })
+              }
+            }}
+          />
+        </label>
+      ) : null}
+      <div className="mo-nb-col-body">
+        {loading ? <Skeleton shape="rows" className="px-1 py-2" /> : null}
+        {!loading && sources.length === 0 ? (
+          <div className="mo-nb-empty-sources">
+            <p className="font-medium text-[var(--ui-ink)]">还没有来源</p>
+            <p>添加一个 GitHub 仓库，或 MO 分析过的仓库；也可以加研究任务、网页、文本或文件。</p>
+          </div>
+        ) : null}
+        <ul className="mo-nb-source-list">
+          {shown.map((source) => (
+            <SourceRow key={source.id} notebookId={notebookId} source={source} />
+          ))}
+        </ul>
+      </div>
+    </section>
+  )
+}
+
+function SourceRow({ notebookId, source }: { notebookId: string; source: NotebookSource }) {
+  const [expanded, setExpanded] = useState(false)
+  const updateSource = useUpdateSource()
+  const deleteSource = useDeleteSource()
+  const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
+  const isRepo = source.kind === 'repo'
+  const failed = source.status === 'failed'
+  return (
+    <li className={`mo-nb-source ${source.enabled ? '' : 'is-off'} ${expanded ? 'is-expanded' : ''}`}>
+      <div className="mo-nb-source-row">
+        <span className={`mo-nb-source-icon kind-${source.kind}`}><SourceKindIcon kind={source.kind} /></span>
+        <button
+          type="button"
+          className="mo-nb-source-main"
+          onClick={() => openSourcePreview({ notebookId, sourceId: source.id })}
+          title={source.title}
+        >
+          <span className="mo-nb-source-title">{shortTitle(source)}</span>
+          {!isRepo || failed ? (
+            <span className="mo-nb-source-sub">
+              {failed ? <em><i className="ui-dot" />导入失败</em> : originLabel(source)}
+            </span>
+          ) : null}
+        </button>
+        <Menu
+          label={`来源 ${source.title} 的操作`}
+          className="mo-nb-source-menu"
+          items={[
+            {
+              key: 'delete',
+              label: '删除来源',
+              icon: <Trash2 aria-hidden="true" />,
+              danger: true,
+              confirm: { text: `从笔记本移除「${shortTitle(source)}」？`, confirmLabel: '删除' },
+              onSelect: () => deleteSource.mutate({ notebookId, sourceId: source.id }),
+            },
+          ]}
+          trigger={(props) => (
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon mo-hover-reveal" aria-label={`更多操作 ${source.title}`} {...props}>
+              <MoreHorizontal aria-hidden="true" />
+            </button>
+          )}
+        />
+        <Check
+          checked={source.enabled}
+          aria-label={`在对话中使用 ${source.title}`}
+          onChange={(event) => updateSource.mutate({ notebookId, sourceId: source.id, enabled: event.target.checked })}
+        />
+      </div>
+      {isRepo && !failed ? <RepoSummary notebookId={notebookId} source={source} expanded={expanded} onToggle={() => setExpanded((value) => !value)} /> : null}
+      {isRepo && expanded ? <RepoFiles notebookId={notebookId} source={source} /> : null}
+    </li>
+  )
+}
+
+/** One quiet line under a repo: 概览 · 代码 7 · 文档 1 · 展开 (AUDIT B1). */
+function RepoSummary({ notebookId, source, expanded, onToggle }: { notebookId: string; source: NotebookSource; expanded: boolean; onToggle: () => void }) {
+  const tree = useRepoTree(notebookId, source.id)
+  const counts = new Map<string, number>()
+  for (const node of tree.data?.nodes ?? []) {
+    const kind = node.group.split(/\s*·\s*/)[0]
+    counts.set(kind, (counts.get(kind) ?? 0) + (node.kind === 'file' ? 1 : 0))
+  }
+  const parts = [...counts.entries()].map(([kind, count]) => (count ? `${kind} ${count}` : kind))
+  const off = (tree.data?.nodes ?? []).filter((node) => !node.enabled).length
+  return (
+    <button type="button" className="mo-nb-repo-sum" aria-expanded={expanded} aria-label={expanded ? '收起仓库结构' : '展开仓库结构'} onClick={onToggle}>
+      <span className="truncate">{tree.isLoading ? '正在读取结构…' : parts.join(' · ') || originLabel(source)}{off ? ` · 已排除 ${off}` : ''}</span>
+      <span className="mo-nb-repo-toggle">{expanded ? '收起' : '展开'}{expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</span>
+    </button>
+  )
+}
+
+/** Expanded repo: icon + name only. Fine-grained selection lives in the source reader (RepoTreeView). */
+function RepoFiles({ notebookId, source }: { notebookId: string; source: NotebookSource }) {
+  const tree = useRepoTree(notebookId, source.id)
+  const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
+  const [showAll, setShowAll] = useState(false)
+  if (!tree.data) return null
+  const groups = groupNodes(tree.data.nodes).reduce<{ list: [string, RepoTreeNode[]][]; used: number }>((acc, [group, nodes]) => {
+    const visible = showAll ? nodes : nodes.slice(0, Math.max(0, 8 - acc.used))
+    return { list: [...acc.list, [group, visible]], used: acc.used + visible.length }
+  }, { list: [], used: 0 }).list
+  return (
+    <div className="mo-nb-files" aria-label={`${source.title} 结构`}>
+      {groups.map(([group, visible]) => {
+        if (!visible.length) return null
+        return (
+          <div key={group} className="mo-nb-files-group">
+            <p>{group}</p>
+            <ul>
+              {visible.map((node) => (
+                <li key={node.key} className={node.enabled ? '' : 'is-off'}>
+                  <button
+                    type="button"
+                    title={node.role ?? node.label}
+                    onClick={() => openSourcePreview({ notebookId, sourceId: source.id, highlightRef: node.refs[0] ?? null })}
+                  >
+                    <FileCode2 aria-hidden="true" />
+                    <span className="truncate">{node.kind === 'file' ? node.label.split('/').pop() : node.label}</span>
+                    {node.is_entry ? <span className="ui-tag ui-tag--brand">入口</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+      {!showAll && tree.data.nodes.length > 8 ? (
+        <button type="button" className="mo-nb-files-more" onClick={() => setShowAll(true)}>显示全部 {tree.data.nodes.length} 项</button>
+      ) : null}
+    </div>
+  )
+}

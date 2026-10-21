@@ -1,10 +1,13 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
+import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
 import { ExternalLink, GitBranch } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+
+import { rehypeCiteAttach, rehypeReadable, textOf, type HElement, type ReadableOptions } from './markdown/readable'
 
 interface SafeMarkdownProps {
   markdown: string
@@ -13,6 +16,11 @@ interface SafeMarkdownProps {
   citationTitles?: Record<string, string>
   /** 传入后，点击 #cite- 角标不再跳转，改为把 href 交给调用方。 */
   onCitationClick?: (href: string) => void
+  /**
+   * 阅读优化（模型输出用）：引用角标并到段尾、标识符只在首次出现时高亮；
+   * disclosure 时只保留结论 + 至多 3 条要点，其余收进「展开详情」。
+   */
+  readable?: boolean | ReadableOptions
 }
 
 function headingIdFromChildren(children: ReactNode): string | undefined {
@@ -29,7 +37,43 @@ function withoutMarkdownNode<P extends { node?: unknown }>({ node, ...props }: P
 }
 
 /** Markdown 安全渲染 — 必须 rehype-sanitize，禁止原始 HTML。外部链接添加 target=_blank。Mermaid 代码块显示图表标签。 */
-export function SafeMarkdown({ markdown, className, citationTitles, onCitationClick }: SafeMarkdownProps) {
+const LONG_LINE = 76
+
+let printHooked = false
+/** Folded 「展开详情」 blocks must not vanish from print / PDF. */
+function hookPrintExpansion() {
+  if (printHooked || typeof window === 'undefined') return
+  printHooked = true
+  window.addEventListener('beforeprint', () => {
+    document.querySelectorAll('details.mo-more').forEach((node) => node.setAttribute('open', ''))
+  })
+}
+
+/** Code box with an optional wrap toggle for long lines. */
+function CodeBox({ node, children, ...props }: { node?: unknown; children?: ReactNode }) {
+  const [wrap, setWrap] = useState(false)
+  const text = node ? textOf(node as HElement) : ''
+  const long = text.split('\n').some((line) => line.length > LONG_LINE)
+  return (
+    <div className={cn('mo-codebox', wrap && 'is-wrap')}>
+      {long ? (
+        <button type="button" className="mo-codebox-wrap" aria-pressed={wrap} onClick={() => setWrap((value) => !value)}>
+          {wrap ? '不换行' : '自动换行'}
+        </button>
+      ) : null}
+      <pre className="my-3 overflow-x-auto" {...props}>
+        {children}
+      </pre>
+    </div>
+  )
+}
+
+export function SafeMarkdown({ markdown, className, citationTitles, onCitationClick, readable }: SafeMarkdownProps) {
+  const readableOptions = readable ? (readable === true ? {} : readable) : null
+  const folds = Boolean(readableOptions?.disclosure)
+  useEffect(() => {
+    if (folds) hookPrintExpansion()
+  }, [folds])
   return (
     <div
       className={cn(
@@ -50,12 +94,13 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
         'prose-blockquote:border-l-blue-300 prose-blockquote:text-muted-foreground',
         // 内联代码
         'prose-code:bg-muted prose-code:rounded prose-code:px-1',
+        readableOptions && 'mo-read',
         className,
       )}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
+        remarkPlugins={[remarkGfm, remarkCjkFriendly]}
+        rehypePlugins={readableOptions ? [rehypeSanitize, [rehypeReadable, readableOptions]] : [rehypeSanitize, rehypeCiteAttach]}
         components={{
           h3: ({ children, ...props }) => {
             const id = headingIdFromChildren(children)
@@ -68,8 +113,9 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
           a: ({ href, children, ...props }) => {
             if (href?.startsWith('#cite-')) {
               const title = citationTitles?.[href]
+              const extra = typeof props.className === 'string' && props.className.includes('mo-cite-extra')
               return (
-                <sup className="mo-cite">
+                <sup className={cn('mo-cite', extra && 'mo-cite-extra')}>
                   <a
                     href={href}
                     title={title}
@@ -96,8 +142,8 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
             )
           },
           code: ({ className: codeClass, children, ...props }) => {
-            const isBlock = codeClass?.startsWith('language-')
-            const isMermaid = codeClass === 'language-mermaid'
+            const isBlock = codeClass?.startsWith('language-') || codeClass?.includes('mo-block-code')
+            const isMermaid = Boolean(codeClass?.split(' ').includes('language-mermaid'))
 
             if (isMermaid) {
               // Mermaid 图表：显示带标签的代码块占位符
@@ -122,7 +168,9 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
                 className={
                   isBlock
                     ? `block bg-muted rounded-md p-3 text-sm font-mono overflow-x-auto ${codeClass ?? ''}`
-                    : 'bg-muted rounded px-1.5 py-0.5 text-xs font-mono'
+                    : codeClass?.includes('mo-code-repeat')
+                      ? 'mo-code-repeat'
+                      : cn('mo-icode', !readableOptions && 'bg-muted rounded px-1.5 py-0.5 text-xs font-mono')
                 }
                 {...props}
               >
@@ -130,10 +178,10 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
               </code>
             )
           },
-          pre: ({ children, ...props }) => (
-            <pre className="my-3 overflow-x-auto" {...props}>
+          pre: ({ node, children, ...props }) => (
+            <CodeBox node={node} {...props}>
               {children}
-            </pre>
+            </CodeBox>
           ),
           table: (props) => (
             <div className="mo-md-table-wrap overflow-x-auto">

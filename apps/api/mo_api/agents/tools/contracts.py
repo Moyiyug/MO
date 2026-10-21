@@ -32,6 +32,8 @@ class AgentToolDefinition(Generic[ArgsT, DataT]):
     risk: Literal["low", "medium", "high"]
     mutating: bool
     handler: Callable[[AgentToolContext, ArgsT], Awaitable[AgentToolResult[DataT]]]
+    # Per-tool wall-clock limit; None picks a default by risk/mutation (registry.timeout_for).
+    timeout_s: float | None = None
 
     @property
     def qualified_name(self) -> str:

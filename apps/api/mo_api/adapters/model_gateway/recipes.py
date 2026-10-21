@@ -23,6 +23,8 @@ class CallRecipe(BaseModel):
     max_tokens: int
     timeout_seconds: float | None = None
     tool_calling: bool = False
+    # None = provider default. Only honoured with thinking OFF (DeepSeek ignores it while thinking).
+    temperature: float | None = None
 
 
 def _recipe(
@@ -34,6 +36,7 @@ def _recipe(
     json_mode: bool = False,
     timeout_seconds: float | None = _DEFAULT_TIMEOUT,
     tool_calling: bool = False,
+    temperature: float | None = None,
 ) -> CallRecipe:
     return CallRecipe(
         id=recipe_id,
@@ -43,6 +46,7 @@ def _recipe(
         max_tokens=max_tokens,
         timeout_seconds=timeout_seconds,
         tool_calling=tool_calling,
+        temperature=temperature,
     )
 
 
@@ -108,7 +112,9 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         "agent.turn_fast",
         role=ModelRole.FAST,
         thinking=ThinkingLevel.OFF,
-        max_tokens=2048,
+        # Source Q&A answers cite many file/line chunks plus a claims list;
+        # 2048 tokens truncated the JSON envelope mid-claims.
+        max_tokens=6144,
         tool_calling=True,
     ),
     _recipe(
@@ -240,6 +246,59 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         thinking=ThinkingLevel.OFF,
         json_mode=True,
         max_tokens=3072,
+    ),
+    _recipe(
+        "notebook.studio",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.LOW,
+        max_tokens=16384,
+        timeout_seconds=240.0,
+    ),
+    # 调用路径第二遍：把导览整理成结构化图。确定性优先（温度 0、不思考、JSON），同一组来源多次生成结果一致。
+    _recipe(
+        "notebook.callgraph",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=16384,
+        timeout_seconds=240.0,
+        temperature=0.0,
+    ),
+    # Studio 引用核对：没有引用标签的段落逐段判断来源是否支持（与 Studio 请求共用 system+来源前缀）。
+    _recipe(
+        "notebook.citecheck",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+        timeout_seconds=90.0,
+        temperature=0.0,
+    ),
+    _recipe(
+        "notebook.callgraph_names",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+        timeout_seconds=60.0,
+        temperature=0.0,
+    ),
+    # Guided learning: route planning thinks a little; lessons, checks, hints and grading are fast JSON.
+    _recipe(
+        "notebook.tutor_plan",
+        role=ModelRole.THINKING,
+        thinking=ThinkingLevel.LOW,
+        json_mode=True,
+        max_tokens=8192,
+        timeout_seconds=180.0,
+    ),
+    _recipe(
+        "notebook.tutor",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=4096,
+        timeout_seconds=120.0,
     ),
     _recipe(
         "paper.query_fill",

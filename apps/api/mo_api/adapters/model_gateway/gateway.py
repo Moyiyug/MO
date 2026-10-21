@@ -25,6 +25,8 @@ from .profiles import ModelConfigError, ProfileStore, get_profile_store
 from .recipes import CallRecipe, get_recipe
 from .tool_names import ToolNameMap
 from .vendor import build_completion_kwargs
+from . import cache_telemetry
+from .cache_telemetry import call_site
 
 logger = logging.getLogger("mo_api.model_gateway")
 
@@ -41,6 +43,18 @@ def _decode_tool_turn(turn: ModelAssistantTurn, name_map: ToolNameMap) -> ModelA
             ]
         }
     )
+
+def _recipe_call_site(method):
+    """Label every provider call of a recipe method with its recipe id (cache telemetry)."""
+    import functools
+
+    @functools.wraps(method)
+    async def wrapper(self, recipe_id, *args, **kwargs):
+        with call_site(recipe_id):
+            return await method(self, recipe_id, *args, **kwargs)
+
+    return wrapper
+
 
 TransportObserver = Callable[[str, int], None]
 TransportGuard = Callable[[int], None]
@@ -124,6 +138,11 @@ def _safe_token_usage(response: Any) -> dict[str, int] | None:
         if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
             continue
         cleaned[key] = raw
+    if cleaned:
+        for key in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
+            value = cache_telemetry.cache_usage(response).get(key)
+            if value is not None:
+                cleaned[key] = value
     return cleaned or None
 
 
@@ -205,12 +224,88 @@ class ModelCallError(Exception):
         self.code = code or _DEFAULT_CODE_BY_KIND[kind]
 
 
+# Account problems a retry cannot fix: the provider refuses every call until the user acts
+# (tops up, fixes the key). They are never retried and are shown as their own message.
+ACCOUNT_ERROR_CODES = frozenset({"MODEL_QUOTA_EXHAUSTED", "MODEL_AUTH_FAILED"})
+ACCOUNT_ERROR_COPY: dict[str, tuple[str, str]] = {
+    "MODEL_QUOTA_EXHAUSTED": (
+        "模型账户余额不足，请充值后重试。",
+        "到模型服务商控制台充值（或更换有余额的 API Key）后，再重新发起这一步。",
+    ),
+    "MODEL_AUTH_FAILED": (
+        "模型服务认证失败（API Key 无效或无权限），请检查配置后重试。",
+        "在设置里检查模型 API Key 与权限，修正后再重新发起这一步。",
+    ),
+}
+# Matched case-insensitively against the provider message; the text itself is never stored.
+_QUOTA_MARKERS = (
+    "insufficient balance",
+    "insufficient_balance",
+    "insufficient_quota",
+    "insufficient quota",
+    "exceeded your current quota",
+    "quota exceeded",
+    "quota_exceeded",
+    "billing",
+    "payment required",
+    "account balance",
+    "arrears",
+    "余额不足",
+    "欠费",
+)
+
+
+def _status_code(exc: BaseException) -> int | None:
+    for attr in ("status_code", "status", "http_status"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+    response = getattr(exc, "response", None)
+    value = getattr(response, "status_code", None)
+    return value if isinstance(value, int) else None
+
+
+def _account_failure_code(exc: BaseException) -> str | None:
+    status = _status_code(exc)
+    if status == 402:
+        return "MODEL_QUOTA_EXHAUSTED"
+    try:
+        text = str(exc).casefold()
+    except Exception:  # noqa: BLE001
+        text = ""
+    if any(marker in text for marker in _QUOTA_MARKERS):
+        return "MODEL_QUOTA_EXHAUSTED"
+    if status in {401, 403}:
+        return "MODEL_AUTH_FAILED"
+    return None
+
+
+def account_error_code(exc: BaseException | None) -> str | None:
+    """The account code carried anywhere in an exception chain (or its attached failure)."""
+    seen: set[int] = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for value in (getattr(current, "code", None), getattr(current, "failure_code", None)):
+            if isinstance(value, str) and value in ACCOUNT_ERROR_CODES:
+                return value
+        failure = getattr(current, "failure", None)
+        for issue in getattr(failure, "issue_codes", ()) or ():
+            if issue in ACCOUNT_ERROR_CODES:
+                return issue
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def _provider_failure(
     exc: Exception,
 ) -> tuple[ModelCallFailureKind, str, bool]:
     """Return a safe kind, public code, and retry decision from exception type."""
     if isinstance(exc, TimeoutError):
         return ModelCallFailureKind.TIMEOUT, "MODEL_TIMEOUT", False
+    account = _account_failure_code(exc)
+    if account is not None:
+        return ModelCallFailureKind.REQUEST, account, False
 
     try:
         from litellm import exceptions as litellm_exc
@@ -472,16 +567,20 @@ class ModelGateway:
     ) -> Any:
         """Prefer LiteLLM async calls; keep a bounded fallback for test doubles."""
         async_completion = getattr(litellm, "acompletion", None)
+        started = time.perf_counter()
         async with asyncio.timeout(call_timeout):
             if callable(async_completion):
-                return await async_completion(**kwargs)
-            sync_completion = getattr(litellm, "completion", None)
-            if not callable(sync_completion):
-                raise ModelCallError(
-                    "model provider does not expose a completion method",
-                    code="MODEL_RESPONSE_INVALID",
-                )
-            return await asyncio.to_thread(sync_completion, **kwargs)
+                response = await async_completion(**kwargs)
+            else:
+                sync_completion = getattr(litellm, "completion", None)
+                if not callable(sync_completion):
+                    raise ModelCallError(
+                        "model provider does not expose a completion method",
+                        code="MODEL_RESPONSE_INVALID",
+                    )
+                response = await asyncio.to_thread(sync_completion, **kwargs)
+        cache_telemetry.record(kwargs, response, elapsed_s=time.perf_counter() - started)
+        return response
 
     async def _invoke_provider(
         self,
@@ -656,6 +755,7 @@ class ModelGateway:
             code=last_code,
         ) from None
 
+    @_recipe_call_site
     async def complete_recipe(
         self,
         recipe_id: str,
@@ -703,6 +803,7 @@ class ModelGateway:
                 )
             raise
 
+    @_recipe_call_site
     async def complete_recipe_structured(
         self,
         recipe_id: str,
@@ -774,6 +875,7 @@ class ModelGateway:
         text, finish = _message_text(response)
         return StructuredReply(text=text, finish_reason=finish, mode="json_object")
 
+    @_recipe_call_site
     async def complete_recipe_with_tools(
         self,
         recipe_id: str,
@@ -813,9 +915,10 @@ class ModelGateway:
             api_key=api_key,
             base_url=base_url,
             temperature=None,
-            tools=provider_tools,
+            tools=provider_tools or None,
         )
-        kwargs["tool_choice"] = "auto"
+        if provider_tools:
+            kwargs["tool_choice"] = "auto"
         response = await self._invoke_provider(
             profile,
             kwargs,
@@ -846,7 +949,7 @@ class ModelGateway:
             timeout=call_timeout,
             api_key=api_key,
             base_url=base_url,
-            temperature=None,
+            temperature=recipe.temperature if thinking == ThinkingLevel.OFF else None,
         )
         response = await self._invoke_provider(
             profile,
@@ -955,12 +1058,18 @@ class ModelGateway:
     @staticmethod
     def _normalize_tool_response(response: Any) -> ModelAssistantTurn:
         try:
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
         except (AttributeError, IndexError, KeyError, TypeError):
             raise ModelCallError(
                 "model returned an invalid response",
                 code="MODEL_RESPONSE_INVALID",
             ) from None
+        note_provider_response(
+            response_arrived=True,
+            finish_reason=_field(choice, "finish_reason"),
+            token_usage=_safe_token_usage(response),
+        )
         return ModelGateway._normalize_tool_turn(message)
 
     @staticmethod

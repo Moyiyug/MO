@@ -43,7 +43,16 @@ def table_claims(table: MethodComparisonTable | None) -> tuple[list[LedgerClaim]
             ordinal += 1
             cond = cell.conditions
             where = f"（{cond.dataset}，{cond.hardware}，测量方：{cond.measured_by}）" if cond else ""
-            text = f"{row.name} 的{COLUMN_TITLES_ZH[cell.column]}：{cell.value or '（未填）'}{where}"
+            if cell.paper_scoped and cond is not None:
+                # judged against the paper excerpt, so name what the paper names (HNSW, not hnswlib)
+                subject = cond.model or row.name
+                bits = "；".join(b for b in (cond.dataset and f"数据集 {cond.dataset}", cond.setting and f"设置 {cond.setting}") if b)
+                text = (
+                    f"论文《{cell.paper_title or '相关论文'}》报告 {subject} 的{cond.metric or COLUMN_TITLES_ZH[cell.column]}："
+                    f"{cell.value}" + (f"（{bits}）" if bits else "")
+                )
+            else:
+                text = f"{row.name} 的{COLUMN_TITLES_ZH[cell.column]}：{cell.value or '（未填）'}{where}"
             key = cell_claim_key(row, cell)
             add(key, text, "table_cell", cell.column in CRITICAL_TABLE_COLUMNS,
                 cell.evidence_ids if cell.status == "filled" else (), "method_table", ordinal)

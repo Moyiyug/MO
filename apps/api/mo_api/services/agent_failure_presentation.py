@@ -1,9 +1,50 @@
 """Safe Agent failure presentation shared by REST and SSE (PRD F-017)."""
 
+from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY
 from ..models.agent import AgentTurnFailurePresentation
 
 
 _FAILURES: dict[str, tuple[str, str, bool]] = {
+    "TOOL_CALL_LIMIT_REACHED": (
+        "这一轮能调用的工具次数（6 次有效调用）用完了，后面的操作没有执行，也没有改动任何内容。",
+        "发一条新消息让我接着做剩下的部分；也可以把请求拆小一点，例如先只改一章。",
+        True,
+    ),
+    "TOOL_MISTAKE_LIMIT": (
+        "这一轮连续几次调用工具都没成功，为了不白白消耗，先停下了，没有改动任何内容。",
+        "换个说法再描述一次请求，或告诉我具体要处理哪个任务、哪一章。",
+        True,
+    ),
+    "SKILL_NOT_FOUND": (
+        "这类请求暂时没有对应的处理方式，本轮没有执行。",
+        "换个说法再描述一次请求；若持续出现，请联系管理员。",
+        False,
+    ),
+    "CLAIMS_REQUIRED": (
+        "回答里的研究结论没能对上证据，为避免误导，本轮没有给出结论。",
+        "重新提问一次，或先在来源里补充相关资料。",
+        True,
+    ),
+    "RESPONSE_METADATA_REQUIRED": (
+        "这次回答的格式不完整，没有显示出来。",
+        "重新发送一次同样的问题即可。",
+        True,
+    ),
+    "AGENT_INTERNAL_ERROR": (
+        "这一轮处理中途出错停下了，没有改动任何内容。",
+        "重新发送一次同样的请求；如果反复出现，请把时间点告诉管理员。",
+        True,
+    ),
+    "TOOL_TIMEOUT": (
+        "有一步操作太久没有返回，已经停止等待，没有改动任何内容。",
+        "稍后重试；如果是重新生成报告，可以先只改一章。",
+        True,
+    ),
+    "TOOL_NOT_ALLOWED": (
+        "这一步需要的操作在当前对话里用不了，本轮没有做任何改动。",
+        "换个说法再描述一次请求，例如「把某个任务报告的某一章改写成……」。",
+        True,
+    ),
     "AMBIGUOUS_RECOVERY": (
         "无法确认中断前的 Agent 轮次是否完整结束。",
         "请刷新会话并核对审计记录；确认状态后再决定下一步。",
@@ -20,8 +61,13 @@ _FAILURES: dict[str, tuple[str, str, bool]] = {
         False,
     ),
     "MODEL_AUTH_FAILED": (
-        "模型服务认证失败，本轮处理未完成。",
-        "请检查模型配置或联系管理员后重新提交本轮请求。",
+        ACCOUNT_ERROR_COPY["MODEL_AUTH_FAILED"][0] + "本轮没有改动任何内容。",
+        ACCOUNT_ERROR_COPY["MODEL_AUTH_FAILED"][1],
+        False,
+    ),
+    "MODEL_QUOTA_EXHAUSTED": (
+        ACCOUNT_ERROR_COPY["MODEL_QUOTA_EXHAUSTED"][0] + "本轮没有改动任何内容。",
+        ACCOUNT_ERROR_COPY["MODEL_QUOTA_EXHAUSTED"][1],
         False,
     ),
     "MODEL_REQUEST_INVALID": (

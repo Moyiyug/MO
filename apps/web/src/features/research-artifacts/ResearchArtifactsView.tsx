@@ -98,24 +98,23 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
       emptyAction={{ label: '查看工作流', href: routePaths.tasks.section(taskId, 'workflow') }}
     >
       {indexQuery.data && indexQuery.data.length > 0 && (
-        <div className="mo-page-shell mo-artifact-workspace min-w-0 py-6">
-          <header className="mo-workbench-header" data-atlas-code="A-03">
-            <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="mo-artifact-workspace m3-art min-w-0">
+          <header className="mo-workbench-header m3-art-head" data-atlas-code="A-03">
+            <div className="m3-art-head-row">
               <div>
-                <p className="mo-workbench-kicker font-mono text-xs uppercase">研究产物索引</p>
-                <h1 className="mt-2 text-2xl font-semibold">研究产物</h1>
-                <p className="mt-2 max-w-3xl text-sm text-[var(--mo-ink-muted)]">
+                <h1 className="m3-art-title">研究产物</h1>
+                <p className="m3-art-lead">
                   版本、来源、证据覆盖、矛盾与待补充项均保持可见。定向再生成始终创建新版本。
                 </p>
               </div>
-              <Button type="button" onClick={() => setRegenerateOpen(true)} disabled={!artifact || !isLatestVersion || regenerate.isPending}>
+              <Button type="button" variant="tint" onClick={() => setRegenerateOpen(true)} disabled={!artifact || !isLatestVersion || regenerate.isPending}>
                 <RefreshCcw className="h-4 w-4" aria-hidden />定向再生成
               </Button>
             </div>
           </header>
 
-          <div className="mo-artifact-frame mt-6 grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)_17rem]">
-            <aside>
+          <div className="m3-art-frame">
+            <aside className="m3-art-nav">
               <ArtifactTypeNav summaries={indexQuery.data} selectedType={selectedType} onSelect={selectType} />
             </aside>
 
@@ -129,11 +128,11 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
               emptyDescription="当前类型或版本尚未生成，可切换其他索引项。"
             >
               {artifact && (
-                <article className="min-w-0">
-                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--mo-line)] pb-4">
+                <article className="m3-panel m3-art-doc min-w-0">
+                  <div className="m3-art-doc-head">
                     <div>
-                      <p className="font-mono text-xs uppercase text-blue-700">{presentation.code} · 版本 {artifact.version}</p>
-                      <h2 className="mt-2 text-xl font-semibold">{presentation.label}</h2>
+                      <p className="m3-art-code">{presentation.code} · 版本 {artifact.version}</p>
+                      <h2 className="m3-art-doc-title">{presentation.label}</h2>
                       <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{presentation.description}</p>
                       {!isLatestVersion && <p className="mt-2 text-sm text-amber-800">历史版本仅供阅读；请切回最新版本后再定向再生成。</p>}
                     </div>
@@ -149,16 +148,16 @@ export function ResearchArtifactsView({ taskId }: { taskId: string }) {
 
                   <div className="mt-6"><ArtifactPayloadView taskId={taskId} artifact={artifact} onOpenRepository={setRepoId} /></div>
 
-                  <section className="mt-8 border-t-2 border-blue-700 pt-5" aria-labelledby="artifact-claims-title">
-                    <div className="flex items-center gap-2"><GitBranchPlus className="h-4 w-4 text-blue-700" aria-hidden /><h2 id="artifact-claims-title" className="text-base font-semibold">论断与证据</h2></div>
+                  <section className="m3-art-claims" aria-labelledby="artifact-claims-title">
+                    <div className="flex items-center gap-2"><GitBranchPlus className="h-4 w-4 text-[var(--m3-primary)]" aria-hidden /><h2 id="artifact-claims-title" className="text-base font-semibold">论断与证据</h2></div>
                     {artifact.claims.length === 0 ? <p className="mt-3 text-sm text-amber-800">尚无独立论断。</p> : (
                       <div className="mt-3 space-y-3">
                         {artifact.claims.map((claim) => (
-                          <article key={claim.id} className="border border-[var(--mo-line)] p-4">
+                          <article key={claim.id} className="m3-art-claim">
                             <div className="flex flex-wrap items-center gap-2"><ClaimLabel label={claim.label} />{claim.requires_user_review && <span className="text-xs text-amber-800">需要用户复核</span>}<span className="ml-auto text-xs text-[var(--mo-ink-muted)]">信心度 {Math.round(claim.confidence * 100)}%</span></div>
                             <p className="mt-3 text-sm">{cardText(claim.claim)}</p>
                             <div className="mt-3 flex flex-wrap gap-2">
-                              {claim.evidence_ids.length === 0 ? <span className="text-xs text-amber-800">暂无证据</span> : claim.evidence_ids.map((id) => <Link key={id} to={evidencePath(taskId, id)} className="border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs text-blue-800">{id}</Link>)}
+                              {claim.evidence_ids.length === 0 ? <span className="text-xs text-amber-800">暂无证据</span> : claim.evidence_ids.map((id) => <Link key={id} to={evidencePath(taskId, id)} className="m3-badge m3-badge--run">{id}</Link>)}
                             </div>
                           </article>
                         ))}

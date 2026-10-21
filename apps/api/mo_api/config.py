@@ -71,6 +71,16 @@ class Settings(BaseSettings):
     paper_index_dir: str = "./runtime/indexes/paper"
     # paper-qa 是否联网查询论文元数据（Semantic Scholar/Crossref）。默认关闭，避免 429 限流。
     paperqa_use_doc_details: bool = False
+    # PaperQA embeddings: Qwen text-embedding over DashScope compatible mode
+    # (needs QWEN_API_KEY; falls back to sparse keyword retrieval without it).
+    paperqa_embedding_model: str = "text-embedding-v4"
+    paperqa_embedding_dimension: int = Field(default=1024, ge=64, le=2048)
+    paperqa_evidence_k: int = Field(default=12, ge=2, le=40)
+    paperqa_answer_max_sources: int = Field(default=6, ge=1, le=20)
+    # 补论文证据: when the agent asks a gap question, PaperQA reads the top full-text scout papers.
+    paperqa_gap_deep_read: bool = True
+    paperqa_gap_top_n: int = Field(default=2, ge=1, le=4)
+    paperqa_scout_original_read: bool = True  # PaperQA-read the scout's repo-own paper (results tables)
     web_search_retriever: str = ""
 
     @field_validator("web_search_retriever", mode="before")
@@ -123,6 +133,20 @@ class Settings(BaseSettings):
     # 文档嵌入线程的 nice 值（0 = 不调整）。
     embedding_nice: int = Field(default=10, ge=0, le=19)
     embedding_cache_max_mb: int = Field(default=512, ge=16)
+    # 仓库检索方式。search_first（默认）：摄取时只做本地关键词哈希向量（不跑神经模型），
+    # 查询时 BM25 + 符号/路径索引先缩小候选，再只对候选按需嵌入重排。dense：旧行为，摄取时嵌入全部块。
+    repo_retrieval_mode: Literal["search_first", "dense"] = "search_first"
+    # search_first 查询时是否用稠密模型重排候选（关键词已足够时仍会跳过）。
+    repo_retrieval_dense_rerank: bool = True
+    repo_retrieval_candidates: int = Field(default=40, ge=5, le=400)
+    # search_first 摄取的估算速率（秒/块），用于预算门；哈希向量远快于神经嵌入。
+    repo_index_lexical_seconds_per_chunk: float = Field(default=0.002, gt=0)
+    # 稠密嵌入来源。cloud 需显式开启：被嵌入的代码块文本会发送到该服务（离开本机）。
+    repo_embedding_provider: Literal["local", "cloud"] = "local"
+    repo_cloud_embedding_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    repo_cloud_embedding_model: str = "text-embedding-v4"
+    repo_cloud_embedding_api_key_env: str = "QWEN_API_KEY"
+    repo_cloud_embedding_dimensions: int = Field(default=1024, ge=64, le=4096)
     # tiered 的每仓软预算。必需层放不下时回退完整索引或审批。
     repo_index_max_chunks_per_repo: int = Field(default=5000, ge=1)
     # 每仓 BudgetGrant 的基础批准秒数。full、tiered 和完整回退都读本仓额度。
@@ -174,6 +198,8 @@ class Settings(BaseSettings):
     # 2026-10-12 先写后引（write_first）。legacy = 旧的写时绑定 + 多轮复审/重写流程，仅作回退。
     # slot = 2026-10-12 混合方案：服务器定内容骨架，模型只负责措辞（P4 付费验证通过前不设为默认）。
     report_flow: Literal["slot", "write_first", "legacy"] = "slot"  # 2026-10-12 P4 复验通过后切为默认；write_first/legacy 仍可用
+    # 报告各阶段共用一段稳定前缀（系统说明 + 研究资料），阶段说明放在其后（DeepSeek 前缀缓存）
+    report_shared_prefix: bool = True
     # DeepSeek beta strict tool calling for report JSON (schema enforced by the provider);
     # falls back to json_object when the beta endpoint rejects the request.
     model_strict_tools: bool = True
@@ -196,6 +222,9 @@ class Settings(BaseSettings):
     mechanism_snippet_chars: int = Field(default=2400, ge=400, le=6000)
     mechanism_entry_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
     mechanism_export_mermaid: bool = False  # 导出图注后附 mermaid 文本；默认关闭
+    # 笔记本网页来源：仅当部署在 fake-ip DNS 代理之后（所有域名都解析到 198.18.0.0/15）时开启。
+    # 只对“域名”请求放行该基准测试网段，字面量 IP 仍被拦截；默认关闭。
+    notebook_url_trust_fake_ip: bool = False
     # P5 论文调研（默认关闭；见 docs/maintenance/2026-10-14-paper-research-design.md §6）
     paper_scout: bool = False
     paper_scout_sources: list[str] = Field(

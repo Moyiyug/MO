@@ -46,25 +46,25 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
   const anchorLink = (item: { hash: boolean }) => Boolean(article) || item.hash
   const label = (item: { number: string; title: string }) => (
     <>
-      <span className="mo-report-section-number font-mono text-xs">{item.number}</span>
-      <span hidden={collapsed ? true : undefined}>{item.title}</span>
+      <span className="mo-report-section-number">{item.number}</span>
+      <span className="mo-report-toc-title" hidden={collapsed ? true : undefined}>{item.title}</span>
     </>
   )
   return (
-    <nav aria-label="报告章节" className={cn('mo-report-section-index border-y border-[var(--mo-line)]', article && 'mo-report-section-index--article')}>
+    <nav aria-label="报告章节" className={cn('mo-report-section-index', article && 'mo-report-section-index--article')}>
       <details className="mo-report-section-mobile">
         <summary>章节目录</summary>
         <ol>{items.map((item) => <li key={item.key}>{anchorLink(item) ? <a href={item.href}>{item.number} · {item.title}</a> : <Link to={item.href}>{item.number} · {item.title}</Link>}</li>)}</ol>
       </details>
       <ol className="mo-report-section-desktop">
         {items.map((item) => (
-          <li key={item.key} className="border-b border-[var(--mo-line)] last:border-b-0">
+          <li key={item.key}>
             {anchorLink(item) ? (
-              <a href={item.href} title={item.title} aria-current={item.current ? 'location' : undefined} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 px-3 py-3 text-sm transition-colors">
+              <a href={item.href} title={item.title} aria-current={item.current ? 'location' : undefined} className="mo-report-toc-link">
                 {label(item)}
               </a>
             ) : (
-              <Link to={item.href} title={item.title} aria-current={item.current ? 'page' : undefined} className={cn('grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 px-3 py-3 text-sm transition-colors', item.current && 'font-semibold')}>
+              <Link to={item.href} title={item.title} aria-current={item.current ? 'page' : undefined} className="mo-report-toc-link">
                 {label(item)}
               </Link>
             )}

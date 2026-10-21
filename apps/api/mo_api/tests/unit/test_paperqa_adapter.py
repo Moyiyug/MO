@@ -47,10 +47,10 @@ class _FakeSession:
 
 
 class _FakeDocs:
-    async def aadd(self, path, settings=None, *, embedding_model=None):
+    async def aadd(self, path, settings=None, *, embedding_model=None, **kwargs):
         return None
 
-    async def aquery(self, question, settings=None, *, embedding_model=None):
+    async def aquery(self, question, settings=None, *, embedding_model=None, **kwargs):
         return _FakeSession()
 
 
@@ -84,7 +84,7 @@ async def test_paperqa_adapter_maps_contexts(monkeypatch, tmp_path) -> None:
 
 
 class _FailingDocs(_FakeDocs):
-    async def aadd(self, path, settings=None, *, embedding_model=None):
+    async def aadd(self, path, settings=None, *, embedding_model=None, **kwargs):
         raise RuntimeError(
             "Client error '429 Too Many Requests' for url "
             "'https://api.semanticscholar.org/graph/v1/paper/search'"
@@ -149,7 +149,11 @@ async def test_settings_disable_doc_details_by_default(monkeypatch, tmp_path) ->
     adapter = PaperQAAdapter(model_gateway=_FakeGateway())
     await adapter.query_papers([str(pdf)], question="q", task_id="t1")
 
-    assert captured["parsing"] == {"use_doc_details": False}
+    assert captured["parsing"]["use_doc_details"] is False
+    # Text-only parsing: image enrichment would call a vision LLM MO does not route.
+    assert captured["parsing"]["multimodal"] is False
+    assert captured["prompts"]["system"].startswith("你是严谨的论文精读助手")
+    assert "quote" in captured["prompts"]["summary_json_system"]
 
 
 @pytest.mark.asyncio
@@ -189,10 +193,10 @@ async def test_paperqa_adapter_sanitizes_errors(monkeypatch, tmp_path) -> None:
     pdf.write_text("demo", encoding="utf-8")
 
     class _BoomDocs:
-        async def aadd(self, path, settings=None, *, embedding_model=None):
+        async def aadd(self, path, settings=None, *, embedding_model=None, **kwargs):
             return None
 
-        async def aquery(self, question, settings=None, *, embedding_model=None):
+        async def aquery(self, question, settings=None, *, embedding_model=None, **kwargs):
             raise RuntimeError("api_key=secret123 token=ghp_abc")
 
     fake_paperqa = type(
@@ -256,10 +260,15 @@ def test_llm_model_string_follows_role_slot() -> None:
 
 def test_build_llm_config_uses_provider_not_model_name() -> None:
     adapter = PaperQAAdapter(model_gateway=_RoleGateway(_RoleProfile("x", "y")))
-    expected = {"max_input_tokens": 1_000_000, "max_output_tokens": 384_000}
-
-    assert adapter._build_llm_config("deepseek/deepseek-flash") == expected
-    assert adapter._build_llm_config("deepseek/deepseek-v4-pro") == expected
+    for model in ("deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"):
+        config = adapter._build_llm_config(model)
+        assert config["max_input_tokens"] == 1_000_000
+        assert config["max_output_tokens"] == 384_000
+        (entry,) = config["model_list"]
+        assert entry["model_name"] == model
+        assert entry["litellm_params"]["model"] == model
+        # Keys come from DEEPSEEK_API_KEY in the environment, never the config.
+        assert "api_key" not in entry["litellm_params"]
     assert adapter._build_llm_config("openai/gpt-4o") == {}
     assert adapter._build_llm_config("deepseek-flash") == {}
 

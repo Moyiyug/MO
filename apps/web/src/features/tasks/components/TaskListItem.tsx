@@ -1,11 +1,13 @@
-import { Clock3, ExternalLink, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, FileText, FlaskConical, FolderGit2, MoreVertical, RotateCcw, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { getTaskPrimaryRoute } from '@/app/taskPrimaryRoute'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
-import { Button } from '@/components/ui/button'
+import { Menu } from '@/components/ui/menu'
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
 import type { TaskResponse } from '@/types'
+
+import { LEAD_HUE, taskGroup } from '../taskGroups'
 
 interface TaskListItemProps {
   task: TaskResponse
@@ -22,6 +24,21 @@ function formatDate(value: string): string {
     : date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+function shortTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  }
+  return `${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+function repoName(url: string): string {
+  return url.replace(/\/+$/, '').split('/').pop() ?? url
+}
+
+/** B-tasks-list row: the whole row opens the task's next step; the only trailing control is ⋮ (重开 / 删除). */
 export function TaskListItem({
   task,
   isRerunning,
@@ -31,62 +48,64 @@ export function TaskListItem({
 }: TaskListItemProps) {
   const isExecuting = task.status === 'EXECUTING'
   const statusCopy = TASK_STATUS_COPY[task.status]
+  const group = taskGroup(task.status)
+  const repos = task.repo_urls.map(repoName)
+  const papers = task.paper_urls?.length ?? 0
 
   return (
-    <li className="group border-b border-[var(--mo-line)] py-5 last:border-b-0">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-3">
-            <TaskStatusBadge status={task.status} />
-            <span className="font-mono text-xs text-[var(--mo-ink-muted)]">
-              {task.output_language === 'en' ? 'EN' : 'ZH'} / {task.repo_urls.length} repos
-            </span>
-          </div>
-          <h2 className="mt-3 break-words text-lg font-semibold text-[var(--mo-ink)]">
+    <li className="m3-task-row">
+      <span className={`m3-lead ${LEAD_HUE[group]}`} aria-hidden="true">
+        {group === 'attention' ? <AlertCircle /> : <FlaskConical />}
+      </span>
+      <div className="m3-li-text">
+        <h2 className="m3-li-title" title={task.goal}>
+          <Link to={getTaskPrimaryRoute(task)} className="m3-task-row-link" aria-label={`打开任务 ${task.goal}`}>
             {task.goal}
-          </h2>
-          <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">
-            {statusCopy?.shortHelp ?? '任务状态待确认'}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--mo-ink-muted)]">
-            <span className="inline-flex items-center gap-1.5">
-              <Clock3 className="h-3.5 w-3.5" aria-hidden />
-              最近活动 {formatDate(task.updated_at)}
-            </span>
-            <span>创建于 {formatDate(task.created_at)}</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-          <Button asChild size="sm">
-            <Link to={getTaskPrimaryRoute(task)} aria-label="打开任务">
-              <ExternalLink className="h-4 w-4" aria-hidden />
-              打开
-            </Link>
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            aria-label="重开任务"
-            title="基于当前输入创建新的计划任务"
-            disabled={isRerunning}
-            onClick={() => onRerun(task.task_id)}
-          >
-            <RotateCcw className="h-4 w-4" aria-hidden />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            aria-label="删除任务"
-            title={isExecuting ? '执行中的任务暂不可删除' : '删除任务'}
-            disabled={isExecuting || isDeleting}
-            onClick={() => onDelete(task)}
-          >
-            <Trash2 className="h-4 w-4" aria-hidden />
-          </Button>
-        </div>
+          </Link>
+        </h2>
+        <p className="m3-li-sub">
+          {repos.length ? (
+            <>
+              <FolderGit2 aria-hidden />
+              <span>{repos.slice(0, 2).join(' · ')}{repos.length > 2 ? ` 等 ${repos.length} 个` : ''}</span>
+              <span aria-hidden>·</span>
+            </>
+          ) : null}
+          {papers ? (
+            <>
+              <FileText aria-hidden />
+              <span>{papers} 篇论文</span>
+              <span aria-hidden>·</span>
+            </>
+          ) : null}
+          <span className="m3-task-row-help">{statusCopy?.shortHelp ?? '任务状态待确认'}</span>
+        </p>
+        <span className="sr-only">最近活动 {formatDate(task.updated_at)}</span>
+        <span className="sr-only">创建于 {formatDate(task.created_at)}</span>
+      </div>
+      <span className="m3-task-row-status"><TaskStatusBadge status={task.status} /></span>
+      <time className="m3-task-row-time" dateTime={task.updated_at} aria-hidden="true">{shortTime(task.updated_at)}</time>
+      <div className="m3-task-row-menu">
+        <Menu
+          label="任务操作"
+          items={[
+            { key: 'rerun', label: '重开任务', icon: <RotateCcw aria-hidden />, disabled: isRerunning, title: '基于当前输入创建新的计划任务', onSelect: () => onRerun(task.task_id) },
+            {
+              key: 'delete',
+              label: '删除任务',
+              icon: <Trash2 aria-hidden />,
+              danger: true,
+              disabled: isExecuting || isDeleting,
+              title: isExecuting ? '执行中的任务暂不可删除' : undefined,
+              onSelect: () => onDelete(task),
+            },
+          ]}
+          trigger={(props) => (
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={`任务操作 ${task.goal}`} {...props}>
+              <MoreVertical aria-hidden />
+            </button>
+          )}
+        />
       </div>
     </li>
   )

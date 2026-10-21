@@ -128,7 +128,31 @@ _SOURCE_GAP_CODES = {
 _UNKNOWN_CHARGE_CODES = {"MODEL_OUTCOME_UNKNOWN", "UNKNOWN_LEGACY"}
 
 
+_ACCOUNT_PROGRESS_COPY = {
+    "MODEL_QUOTA_EXHAUSTED": (
+        "模型账户余额不足，请充值后重试。报告生成已暂停，没有产生新版本。",
+        "充值后点「已充值，重新生成」",
+    ),
+    "MODEL_AUTH_FAILED": (
+        "模型服务认证失败（API Key 无效或无权限），请检查配置后重试。报告生成已暂停。",
+        "修正 API Key 后点「已修正，重新生成」",
+    ),
+}
+
+
+def account_failure_copy(code: str | None, failure_data: object = None) -> tuple[str, str] | None:
+    if code in _ACCOUNT_PROGRESS_COPY:
+        return _ACCOUNT_PROGRESS_COPY[code]
+    issues = failure_data.get("issue_codes") if isinstance(failure_data, dict) else None
+    for issue in issues or ():
+        if issue in _ACCOUNT_PROGRESS_COPY:
+            return _ACCOUNT_PROGRESS_COPY[issue]
+    return None
+
+
 def next_action_for_failure(code: str | None) -> str | None:
+    if code in _ACCOUNT_PROGRESS_COPY:
+        return _ACCOUNT_PROGRESS_COPY[code][1]
     if code in _SOURCE_GAP_CODES:
         return "补研究或批准有限报告"
     if code == "OPERATOR_REVIEW":
@@ -275,6 +299,7 @@ class ReportProgressService:
             failure_code=boundary.failure_code,
             failure_data=failure_data,
         )
+        account_copy = account_failure_copy(boundary.failure_code, failure_data)
         updated = progress.model_copy(
             update={
                 "recovery": ReportRecoverySummary(
@@ -299,9 +324,13 @@ class ReportProgressService:
                 "wait_state": "needs_review",
                 "estimated_remaining_seconds_low": None,
                 "estimated_remaining_seconds_high": None,
-                "message": "报告生成已暂停，等待决定后才能继续。",
+                "message": (
+                    account_copy[0] if account_copy else "报告生成已暂停，等待决定后才能继续。"
+                ),
                 "next_action": (
-                    "确认费用后批准；批准不会开始执行"
+                    account_copy[1]
+                    if account_copy
+                    else "确认费用后批准；批准不会开始执行"
                     if unknown_charge_pending(
                         failure_code=boundary.failure_code,
                         failure_data=boundary.failure_data,

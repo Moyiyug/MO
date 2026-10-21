@@ -30,9 +30,9 @@ describe('GlobalShell', () => {
       'href',
       '/welcome',
     )
-    expect(screen.getByRole('link', { name: 'Agent' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '笔记本' })).toHaveAttribute(
       'href',
-      '/agent/new',
+      '/agent',
     )
     expect(screen.getByRole('link', { name: '研究任务' })).toHaveAttribute(
       'href',
@@ -52,7 +52,7 @@ describe('GlobalShell', () => {
     )
     const shell = screen.getByText('Welcome route content').closest('.mo-shell')
     expect(shell).toHaveClass(
-      'h-[100svh]', 'grid-rows-[auto_minmax(0,1fr)]',
+      'h-[100svh]', 'grid-cols-[80px_minmax(0,1fr)]',
     )
     expect(shell).not.toHaveClass('overflow-hidden')
 

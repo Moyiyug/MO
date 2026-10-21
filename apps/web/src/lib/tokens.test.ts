@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import css from '../index.css?raw'
+import m3 from '../styles/m3.css?raw'
 
 const body = css.match(/body\s*\{[^}]*\}/s)?.[0] ?? ''
 
@@ -11,13 +12,13 @@ describe('visual tokens', () => {
   })
   it('brand link stays blue on the welcome page (no ink background when current)', () => {
     const block = css.match(/\.mo-brand-link\[aria-current='page'\]\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(block).toMatch(/--mo-blueprint-blue/)
+    expect(block).toMatch(/--mo-(blueprint-blue|cobalt)/)
     expect(block).not.toMatch(/var\(--mo-ink\)/)
   })
-  it('only the current task stage is blue-filled; the viewed stage gets an underline', () => {
-    const viewed = css.match(/\.mo-task-stage-link\[aria-current='step'\]\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(viewed).toMatch(/box-shadow/)
-    expect(viewed).not.toMatch(/background/)
+  it('task stages are M3 tabs: the viewed stage gets an underline indicator, no filled or clipped stage', () => {
+    expect(m3).toMatch(/\.m3-tab\[aria-current\]::after\s*\{[^}]*height:\s*3px/)
+    expect(css).not.toMatch(/mo-task-stage-link\[data-stage-progress='current'\]/)
+    expect(css).not.toMatch(/mo-task-context-plane/)
   })
   it('body has no grid background', () => {
     expect(body).not.toMatch(/linear-gradient/)

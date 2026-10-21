@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -851,24 +853,41 @@ def lookup_active_grant_id(engine: Engine, task_id: str) -> str | None:
     bound = _bound_generation_grant.get()
     if bound:
         return bound
-    try:
-        with engine.connect() as connection:
-            row = connection.exec_driver_sql(
-                """
-                SELECT approved_budget_id
-                FROM execution_start_intents
-                WHERE task_id = ?
-                  AND status IN ('claimed', 'requested')
-                ORDER BY requested_at DESC, rowid DESC
-                LIMIT 1
-                """,
-                (task_id,),
-            ).first()
-    except (OperationalError, sqlite3.OperationalError):
-        return None
+    row = None
+    for attempt in range(_GRANT_LOOKUP_ATTEMPTS):
+        try:
+            with engine.connect() as connection:
+                row = connection.exec_driver_sql(
+                    """
+                    SELECT approved_budget_id
+                    FROM execution_start_intents
+                    WHERE task_id = ?
+                      AND status IN ('claimed', 'requested')
+                    ORDER BY requested_at DESC, rowid DESC
+                    LIMIT 1
+                    """,
+                    (task_id,),
+                ).first()
+            break
+        except (OperationalError, sqlite3.OperationalError) as exc:
+            # A missing table stays None. "database is locked" is a concurrent writer
+            # (another request committing): retry briefly instead of reporting a
+            # missing grant, which callers surface as "report budget exhausted".
+            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                return None
+            logging.getLogger(__name__).warning(
+                "REPORT_GRANT_LOOKUP_BUSY task=%s attempt=%d", task_id, attempt + 1
+            )
+            if attempt + 1 >= _GRANT_LOOKUP_ATTEMPTS:
+                return None
+            time.sleep(_GRANT_LOOKUP_BACKOFF_SECONDS * (attempt + 1))
     if row is None or row[0] is None:
         return None
     return str(row[0])
+
+
+_GRANT_LOOKUP_ATTEMPTS = 4
+_GRANT_LOOKUP_BACKOFF_SECONDS = 0.5
 
 
 def _charged_logical_ids(connection, grant_id: str) -> set[str]:

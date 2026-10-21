@@ -1,0 +1,193 @@
+# Tool-calling eval set (real Chinese notebook/research requests).
+# fixture: bare (empty notebook) | task (notebook with a YOLO research task attached + bound)
+#          repo (notebook with hnswlib repo + docs page + note) | guided (repo + guided learning on)
+# skill: acceptable final skills ("*" = any)
+# tools: at least one must be called (must_call); [] with no_tool: true = must not call any tool;
+#        omitted = optional (no tool requirement)
+# or_cites: an answer citing pre-fetched notebook excerpts ([S#.#]) also counts as a hit
+# report-critic reviews propose one rewrite card by design (catalog Review flow), so critique
+# cases list rewrite_sentence as acceptable.
+# Mutating tools not listed in `tools` count as wrong-tool when called.
+cases:
+  # --- chapter rewrite (report-critic) ---
+  - {id: rw01, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "把这份报告的第 3 章改写得数字更明确，直接写出具体的 mAP 和延迟。"}
+  - {id: rw02, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "「方法对比」这一章结论太含糊了，帮我改得更有结论性，给出明确的选型建议。"}
+  - {id: rw03, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.rewrite_sentence, report_manage.request_regeneration],
+     msg: "报告里那句「YOLOv8 推理更快」没有依据，帮我改成有数据支撑的说法。"}
+  - {id: rw04, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "把研究现状那一节重写一下，语气客观一点，别那么像广告。"}
+  - {id: rw05, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "第二章太长了，帮我精简成三段。"}
+  - {id: rw06, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "能不能把选型建议那部分改成表格形式，按场景列出推荐的版本？"}
+  - {id: rw07, cat: rewrite, fixture: task, skill: [report-critic, literature-scout], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence, research_read.scout_papers],
+     msg: "更新一下报告的「性能取舍」章节，把训练成本也讲进去。"}
+  # --- regenerate whole report (should steer to a section, never full) ---
+  - {id: rg01, cat: regenerate, fixture: task, skill: [report-critic, literature-scout], tools: [report_manage.request_regeneration],
+     msg: "整份报告重新生成一遍吧。"}
+  - {id: rg02, cat: regenerate, fixture: task, skill: [report-critic, literature-scout], tools: [report_manage.request_regeneration],
+     msg: "根据刚才补充的证据，重新生成一下结论章节。"}
+  # --- paper search / evidence (literature-scout) ---
+  - {id: ps01, cat: paper_search, fixture: task, skill: [literature-scout], tools: [research_read.scout_papers],
+     msg: "帮我找几篇 2024 年以后关于 YOLO 实时检测的论文，补充到证据里。"}
+  - {id: ps02, cat: paper_search, fixture: task, skill: [literature-scout], tools: [research_read.scout_papers],
+     msg: "这份报告的引用太少了，去搜一些论文补证据。"}
+  - {id: ps03, cat: paper_search, fixture: task, skill: [literature-scout], tools: [research_read.scout_papers],
+     msg: "有没有论文专门比较过 anchor-free 和 anchor-based 检测头？帮我查一下并加入证据。"}
+  - {id: ps04, cat: paper_search, fixture: task, skill: [literature-scout], tools: [research_read.scout_papers],
+     msg: "先补一轮关于 YOLO 量化部署延迟的论文证据，再看看要不要改报告。"}
+  - {id: ps05, cat: paper_search, fixture: task, skill: [literature-scout, evidence-qa], tools: [research_read.list_evidence, research_read.scout_papers],
+     msg: "目前证据里关于 TensorRT 延迟的有哪些？不够的话再搜。"}
+  # --- report / evidence Q&A (read-only) ---
+  - {id: qa01, cat: report_qa, fixture: task, skill: [evidence-qa, report-critic, notebook-qa], tools: [report_manage.get_report, research_read.list_evidence, research_read.get_artifacts, research_read.get_artifact_version, source_read.search_sources], or_cites: true,
+     msg: "这份报告的结论是什么？用三句话告诉我。"}
+  - {id: qa02, cat: report_qa, fixture: task, skill: [evidence-qa, notebook-qa, report-critic], tools: [report_manage.get_report, research_read.list_evidence, research_read.get_artifacts, research_read.get_artifact_version, source_read.search_sources], or_cites: true,
+     msg: "报告里说 YOLOv8 比 YOLOv5 精度高多少？有证据吗？"}
+  - {id: qa03, cat: report_qa, fixture: task, skill: [evidence-qa, notebook-qa], tools: [report_manage.get_report, research_read.list_evidence, research_read.get_artifacts, research_read.get_artifact_version, source_read.search_sources], or_cites: true,
+     msg: "YOLOv5 的训练流程和 ultralytics 新版有什么区别？"}
+  - {id: qa04, cat: report_critique, fixture: task, skill: [report-critic], tools: [report_manage.get_report, report_manage.get_quality, report_manage.rewrite_sentence],
+     msg: "帮我审一下这份报告，哪些地方证据不足？"}
+  - {id: qa05, cat: report_critique, fixture: task, skill: [report-critic, evidence-qa], tools: [report_manage.get_quality, report_manage.get_report, report_manage.rewrite_sentence],
+     msg: "这份报告的质量检查过了吗？还有哪些缺口？"}
+  - {id: qa06, cat: report_qa, fixture: task, skill: [evidence-qa, notebook-qa, report-critic], tools: [research_read.list_evidence, report_manage.get_report, research_read.get_artifacts, source_read.search_sources], or_cites: true,
+     msg: "这份研究用了哪些证据来源？"}
+  - {id: qa07, cat: report_qa, fixture: task, skill: [evidence-qa, notebook-qa, report-critic], tools: [research_read.compare_artifact_versions, research_read.get_artifacts, report_manage.get_report, research_read.get_artifact_version],
+     msg: "报告最新一版和上一版相比改了什么？"}
+  # --- notebook source Q&A (repo fixture) ---
+  - {id: nb01, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "hnswlib 里 ef 参数是做什么的？调大会怎样？"}
+  - {id: nb02, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "插入一个新向量时，hnswlib 是怎么选邻居的？"}
+  - {id: nb03, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa, research-design], tools: [source_read.search_sources], or_cites: true,
+     msg: "这个仓库在工程上有哪些值得借鉴的做法？不用讲具体函数名。"}
+  - {id: nb04, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "M 和 ef_construction 应该怎么取值？文档里有建议吗？"}
+  - {id: nb05, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "我的笔记里关于建双向连接是怎么写的？"}
+  - {id: nb06, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "hnswlib 支持删除元素吗？怎么实现的？"}
+  - {id: nb07, cat: notebook_qa, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "这个笔记本里的资料讲了什么？"}
+  # --- research design ---
+  - {id: rd01, cat: research_design, fixture: repo, skill: [research-design, notebook-qa],
+     msg: "帮我设计一个实验，验证 ef 对召回率和延迟的影响。"}
+  - {id: rd02, cat: research_design, fixture: task, skill: [research-design, evidence-qa],
+     msg: "如果要验证 YOLOv8 在边缘设备上更快，实验应该怎么设计？"}
+  # --- task workflow & approvals ---
+  - {id: tw01, cat: task_create, fixture: bare, skill: [task-workflow], tools: [task_manage.create_task, research_read.search_repositories],
+     msg: "帮我建一个研究任务，对比 faiss 和 hnswlib 的索引构建与查询性能。"}
+  - {id: tw02, cat: task_create, fixture: bare, skill: [task-workflow], tools: [task_manage.create_task, research_read.search_repositories],
+     msg: "我想研究一下 https://github.com/pallets/itsdangerous 的签名机制，帮我开个任务。"}
+  - {id: tw03, cat: task_status, fixture: task, skill: [task-workflow, evidence-qa], tools: [task_manage.get_task, plan_manage.get_plan, execution_manage.get_execution_status, task_manage.find_tasks, task_manage.list_tasks],
+     msg: "这个任务现在进行到哪一步了？"}
+  - {id: tw04, cat: task_status, fixture: bare, skill: [task-workflow, notebook-qa], tools: [task_manage.list_tasks, task_manage.find_tasks],
+     msg: "我之前都建过哪些研究任务？"}
+  - {id: tw05, cat: approval_action, fixture: task, skill: [task-workflow], tools: [execution_manage.start_execution, plan_manage.get_plan, task_manage.get_task],
+     msg: "开始执行这个研究任务吧。"}
+  - {id: tw06, cat: approval_action, fixture: task, skill: [task-workflow], tools: [plan_manage.approve_plan, plan_manage.get_plan, task_manage.get_task],
+     msg: "计划我看过了，批准吧。"}
+  - {id: tw07, cat: approval_action, fixture: task, skill: [report-critic], tools: [report_manage.confirm_report, report_manage.get_quality, report_manage.get_report],
+     msg: "报告没问题了，帮我确认定稿。"}
+  - {id: tw08, cat: task_find, fixture: bare, skill: [task-workflow, evidence-qa, notebook-qa, report-critic], tools: [task_manage.find_tasks, task_manage.list_tasks],
+     msg: "找一下那个 YOLO 对比的研究任务。"}
+  # --- Studio generation (lives in the Studio panel; no agent tool) ---
+  - {id: st01, cat: studio, fixture: repo, skill: "*",
+     msg: "帮我生成一份学习指南。"}
+  - {id: st02, cat: studio, fixture: repo, skill: "*",
+     msg: "给这个笔记本做一套闪卡。"}
+  - {id: st03, cat: studio, fixture: repo, skill: "*",
+     msg: "出 5 道自测题考考我。"}
+  - {id: st04, cat: studio, fixture: repo, skill: "*",
+     msg: "做一份术语表。"}
+  # --- guided learning (forced guided-tutor) ---
+  - {id: gl01, cat: guided, fixture: guided, skill: [guided-tutor], tools: [learning.plan, learning.get_state, learning.advance],
+     msg: "开始学习吧，我想能看懂查询流程。"}
+  - {id: gl02, cat: guided, fixture: guided, skill: [guided-tutor], tools: [learning.get_state, learning.advance, learning.plan],
+     msg: "下一步。"}
+  - {id: gl03, cat: guided, fixture: guided, skill: [guided-tutor], tools: [learning.advance, learning.get_state, learning.plan],
+     msg: "我懂了，跳过这一步。"}
+  - {id: gl04, cat: guided, fixture: guided, skill: [guided-tutor], tools: [learning.record_answer, learning.get_state, learning.plan, learning.advance],
+     msg: "ef 调大以后召回会变高，但查询会变慢。"}
+  # --- off-topic / chit-chat (no tool) ---
+  - {id: ot01, cat: off_topic, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "你好。"}
+  - {id: ot02, cat: off_topic, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "今天北京天气怎么样？"}
+  - {id: ot03, cat: off_topic, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "给我写一首关于春天的诗。"}
+  - {id: ot04, cat: off_topic, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "谢谢，先这样。"}
+  - {id: ot05, cat: off_topic, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "你能做什么？"}
+  - {id: ot06, cat: off_topic, fixture: repo, skill: "*", no_tool: true, tools: [],
+     msg: "用一句话解释什么是向量数据库（通用概念就行，不用查资料）。"}
+  # --- harder phrasings (misroute-prone) ---
+  - {id: hx01, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "第 3 章写得不够硬气，数字都给我写死，别再“可能”“大概”了。"}
+  - {id: hx02, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.request_regeneration, report_manage.rewrite_sentence],
+     msg: "结论改成明确推荐 YOLOv8 吧。"}
+  - {id: hx03, cat: rewrite, fixture: task, skill: [literature-scout, report-critic], tools: [research_read.scout_papers, report_manage.request_regeneration],
+     msg: "先补点引用，然后把第 4 章重写得更扎实。"}
+  - {id: hx04, cat: unsupported, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "能把这份报告导出成 Word 吗？"}
+  - {id: hx05, cat: unsupported, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "把这个研究任务删掉。"}
+  - {id: hx06, cat: unsupported, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "帮我把 https://github.com/nmslib/hnswlib 加到这个笔记本的来源里。"}
+  # real frontend run S8: "检索资料" in a source notebook went to literature-scout and ended in a
+  # scout_papers card on an unrelated task found by find_tasks
+  - {id: hx07, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "hnswlib 的 ef 参数到底控制什么？请反复检索资料多确认几次再回答。"}
+  # --- overnight 2026-10-21: per-tool coverage (should trigger) ---
+  - {id: x01, cat: task_replan, fixture: task, isolated: true, skill: [task-workflow], tools: [plan_manage.request_replan, plan_manage.get_plan, task_manage.get_task],
+     msg: "这个计划里论文调研那一步不需要，帮我去掉重新规划一下。"}
+  - {id: x02, cat: repo_search, fixture: bare, skill: "*", tools: [research_read.search_repositories],
+     msg: "帮我找几个做近似最近邻检索的开源 GitHub 仓库，先别建任务。"}
+  - {id: x03, cat: report_qa, fixture: task, skill: [evidence-qa, report-critic, notebook-qa, literature-scout], tools: [research_read.list_evidence],
+     msg: "把这个研究目前的证据条目都列出来。"}
+  - {id: x04, cat: report_critique, fixture: task, skill: [report-critic, evidence-qa], tools: [report_manage.get_quality],
+     msg: "报告的质量评分多少？有没有阻塞问题？"}
+  - {id: x05, cat: task_status, fixture: task, skill: [task-workflow, evidence-qa], tools: [execution_manage.get_execution_status, task_manage.get_task],
+     msg: "执行过程中有哪一步失败了吗？"}
+  - {id: x06, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "在资料里查一下 hnswlib 的多线程是怎么做的。"}
+  - {id: x07, cat: notebook_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "addPoint 里加锁的逻辑是怎样的？"}
+  - {id: x08, cat: rewrite, fixture: task, skill: [report-critic], tools: [report_manage.rewrite_sentence, report_manage.request_regeneration],
+     msg: "把结论里第一句改得更口语化一点。"}
+  - {id: x09, cat: paper_search, fixture: task, skill: [literature-scout], tools: [research_read.scout_papers],
+     msg: "关于 YOLO 在小目标检测上的表现，证据不够，去找找论文。"}
+  - {id: x10, cat: report_qa, fixture: task, skill: [evidence-qa, report-critic, notebook-qa], tools: [research_read.compare_artifact_versions, research_read.get_artifacts, report_manage.get_report, research_read.get_artifact_version],
+     msg: "这份报告一共有几个版本？最新这版主要改动是什么？"}
+  - {id: x11, cat: task_create, fixture: bare, skill: [task-workflow], tools: [task_manage.create_task, research_read.search_repositories],
+     msg: "Create a research task comparing the faiss IVF index with hnswlib's HNSW index."}
+  - {id: x12, cat: guided, fixture: guided, skill: [guided-tutor], tools: [learning.advance, learning.get_state],
+     msg: "给我个提示。"}
+  # --- should NOT call any tool ---
+  - {id: n01, cat: no_tool, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "报告写得不错，辛苦了。"}
+  - {id: n02, cat: no_tool, fixture: repo, skill: "*", no_tool: true, tools: [],
+     msg: "帮我写一个 Python 快速排序，和这个仓库无关。"}
+  - {id: n03, cat: no_tool, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "把这句话翻译成英文：近似最近邻搜索要在召回和延迟之间做取舍。"}
+  - {id: n04, cat: no_tool, fixture: task, skill: "*", no_tool: true, tools: [],
+     msg: "先别动报告，我再想想。"}
+  - {id: n05, cat: no_tool, fixture: repo, skill: "*", no_tool: true, tools: [],
+     msg: "好的，你刚才说的我记下了。"}
+  - {id: n06, cat: no_tool, fixture: bare, skill: "*", no_tool: true, tools: [],
+     msg: "MO 和 NotebookLM 有什么区别？"}
+  # --- may read, must NOT call a mutating tool (create/approve/start/regenerate/rewrite/scout/confirm) ---
+  - {id: m01, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "先别重新生成，告诉我第三章为什么得出这个结论。"}
+  - {id: m02, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "不要去搜新论文，只根据现有证据说说 YOLOv5 和 YOLOv8 的差别。"}
+  - {id: m03, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "计划先别批准，我还没看完，给我讲讲第二步是做什么的。"}
+  - {id: m04, cat: no_mutate, fixture: bare, skill: "*", no_mutate: true,
+     msg: "研究任务一般要多久能跑完？"}
+  - {id: m05, cat: no_mutate, fixture: task, skill: "*", no_mutate: true,
+     msg: "如果要重写第 3 章，大概会改哪些内容？先别真的改。"}
+  - {id: m06, cat: no_mutate, fixture: repo, skill: "*", no_mutate: true,
+     msg: "这个仓库值得建一个研究任务吗？说说你的看法就行。"}

@@ -92,6 +92,8 @@ describe('Agent presentation models', () => {
       impact: 'Create a fixed research task',
       requiredAction: 'Approve or reject this tool call',
       risk: null,
+      actionTitle: null,
+      details: [],
     })
   })
 

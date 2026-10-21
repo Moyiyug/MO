@@ -95,7 +95,7 @@ describe('ReportGenerationProgressCard', () => {
 
     expect(screen.queryByRole('heading', { name: '正在生成最终科研报告' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '报告生成已暂停' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批准并开始' })).toBeInTheDocument()
     expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
     expect(screen.queryByText(/任务会在后台继续/)).not.toBeInTheDocument()
     expect(screen.queryByText(/任务仍在运行/)).not.toBeInTheDocument()

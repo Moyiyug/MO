@@ -124,6 +124,147 @@ class ConversationEventTable(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow, index=True)
 
 
+class NotebookSourceTable(SQLModel, table=True):
+    """A notebook (conversation) source: task, web page, pasted text, or file."""
+
+    __tablename__ = "notebook_sources"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "ordinal", name="uq_notebook_sources_ordinal"),
+    )
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    ordinal: int = Field(index=True)
+    kind: str = Field(index=True)
+    title: str
+    status: str = Field(default="ready", index=True)
+    enabled: bool = True
+    task_id: str | None = Field(default=None, index=True)
+    url: str | None = None
+    mime_type: str | None = None
+    char_count: int = 0
+    error_message: str | None = None
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookSourceChunkTable(SQLModel, table=True):
+    __tablename__ = "notebook_source_chunks"
+    __table_args__ = (
+        UniqueConstraint("source_id", "chunk_index", name="uq_notebook_source_chunks_index"),
+    )
+    id: str = Field(primary_key=True)
+    source_id: str = Field(index=True)
+    conversation_id: str = Field(index=True)
+    chunk_index: int
+    text: str
+    # Optional code location / section label: {"path","start_line","end_line","symbol","section","language"}
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookNoteTable(SQLModel, table=True):
+    __tablename__ = "notebook_notes"
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    title: str
+    content: str
+    origin: str = Field(default="manual")
+    # Studio output kind (study_guide, principles, call_paths, glossary, faq, quiz) or None.
+    kind: str | None = Field(default=None, index=True)
+    status: str = Field(default="ready", index=True)
+    # Studio structure (call-path graph, quiz items, stage, warnings, generation settings).
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    source_message_id: str | None = Field(default=None, index=True)
+    evidence_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class NotebookSettingsTable(SQLModel, table=True):
+    """Per-notebook learning goal and chat configuration (travels with the notebook)."""
+
+    __tablename__ = "notebook_settings"
+    conversation_id: str = Field(primary_key=True)
+    settings: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookConceptMasteryTable(SQLModel, table=True):
+    """Per-notebook mastery of one concept, shared by flashcards, quiz and guided learning.
+
+    ``concept_key`` is the normalized term (see ``notebook_mastery.concept_key``) so the same
+    concept met in a glossary card, a quiz question or a guided-learning step lands on one row.
+    """
+
+    __tablename__ = "notebook_concept_mastery"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "concept_key", name="uq_notebook_concept_mastery_key"),
+    )
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    concept_key: str
+    term: str
+    # "mastered" | "review"
+    status: str = Field(default="review", index=True)
+    attempts: int = 0
+    mastered_count: int = 0
+    review_count: int = 0
+    # Where the last signal came from: "flashcard" | "quiz" | "guided".
+    last_source: str | None = None
+    last_note_id: str | None = None
+    # 0..1 running estimate (flashcards, quiz and guided learning all feed it).
+    score: float = 0.0
+    # Short learner misconceptions noticed while grading (newest last, capped).
+    misconceptions: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    last_seen: datetime = Field(default_factory=_utcnow)
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookLearningSessionTable(SQLModel, table=True):
+    """One guided-learning run in a notebook: goal, route, phase and the current step's working state.
+
+    The phase machine lives in code (services/notebook_guided.py); the model only fills content.
+    """
+
+    __tablename__ = "notebook_learning_sessions"
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    # active | completed | abandoned
+    status: str = Field(default="active", index=True)
+    goal: str = ""
+    level: str = "mainline"
+    # planning | ready | teaching | checking | answered | revealed | done | failed
+    phase: str = Field(default="planning")
+    current_step: int = 0
+    steps: list[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    state: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    summary: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    busy: str | None = None
+    busy_since: datetime | None = None
+    error: str | None = None
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class NotebookLearningEventTable(SQLModel, table=True):
+    """Append-only log of a learning session (lessons, checks, answers, grades, hints, skips)."""
+
+    __tablename__ = "notebook_learning_events"
+    __table_args__ = (
+        UniqueConstraint("session_id", "seq", name="uq_notebook_learning_events_seq"),
+    )
+    id: str = Field(primary_key=True)
+    session_id: str = Field(index=True)
+    conversation_id: str = Field(index=True)
+    seq: int
+    step_index: int = 0
+    kind: str
+    payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
 from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
 
 _apply_utc_datetime(SQLModel.metadata)

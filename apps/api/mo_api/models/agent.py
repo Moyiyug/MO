@@ -70,10 +70,16 @@ class ConversationEventType(StrEnum):
 
 
 class AgentToolError(BaseModel):
+    """``message``/``resolution`` are for the model (English, actionable). ``user_message`` and
+    ``user_next`` are the Chinese copy shown to the user; they are never sent to the model
+    (dsh ToolErrorInfo.reason)."""
+
     code: NonBlank
     message: NonBlank
     resolution: NonBlank
     retryable: bool
+    user_message: str | None = None
+    user_next: str | None = None
 
 
 T = TypeVar("T")
@@ -104,11 +110,20 @@ class ConversationCreateRequest(BaseModel):
 class MessageCreateRequest(BaseModel):
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
     idempotency_key: IdempotencyKey
+    preferred_skill_id: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ] = None
+    bound_task_id: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ] = None
 
 
 class ApprovalDecisionRequest(BaseModel):
     decision: ApprovalDecision
     idempotency_key: IdempotencyKey
+    # Only for a rejection: why / what to do instead. With a comment the agent continues and
+    # adapts; without one the turn ends (Claude Code "No + comment" vs "No").
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class Conversation(BaseModel):
@@ -140,6 +155,25 @@ class AgentToolCallPresentation(BaseModel):
     error_code: str | None = None
     summary: str
     next_action: str | None = None
+    choices: list["AgentToolChoicePresentation"] = Field(default_factory=list)
+
+
+class AgentToolChoicePresentation(BaseModel):
+    """Selectable candidate surfaced by a read tool (e.g. find_tasks)."""
+
+    kind: Literal["task"] = "task"
+    task_id: str
+    title: str
+    status: str
+    updated_at: datetime | None = None
+    has_report: bool = False
+    detail: str | None = None
+
+
+class AgentApprovalDetailPresentation(BaseModel):
+    label: str
+    value: str
+    kind: str = "text"
 
 
 class AgentApprovalPresentation(BaseModel):
@@ -150,6 +184,8 @@ class AgentApprovalPresentation(BaseModel):
     impact: str
     required_action: str
     risk: Literal["low", "medium", "high"]
+    action_title: str | None = None
+    details: list[AgentApprovalDetailPresentation] = Field(default_factory=list)
 
 
 class AgentTurnFailurePresentation(BaseModel):

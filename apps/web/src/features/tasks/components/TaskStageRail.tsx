@@ -1,4 +1,4 @@
-import { CheckCircle2 } from 'lucide-react'
+import { Check, ClipboardList, Activity, FileText, Scale } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -11,8 +11,14 @@ interface TaskStageRailProps {
   className?: string
 }
 
-const stageClassName =
-  'mo-task-stage-link flex min-h-11 min-w-32 items-center gap-2 px-3 py-2 lg:min-w-0'
+const stageClassName = 'mo-task-stage-link m3-tab'
+
+const STAGE_ICON = {
+  plan: ClipboardList,
+  workflow: Activity,
+  report: FileText,
+  basis: Scale,
+} as const
 
 const progressLabel = {
   completed: '已完成',
@@ -38,12 +44,12 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
 
   return (
     <nav
-      className={cn('mo-task-stage-rail max-w-full overflow-x-auto lg:overflow-visible', className)}
+      className={cn('mo-task-stage-rail m3-tabs m3-task-tabs', className)}
       aria-label="任务阶段"
     >
-      <ol className="mo-task-stage-list flex min-w-max gap-2 lg:min-w-0 lg:flex-col">
-        {stages.map((stage, index) => (
-          <li key={stage.id} className="mo-task-stage-item min-w-0">
+      <ol className="mo-task-stage-list">
+        {stages.map((stage) => (
+          <li key={stage.id} className="mo-task-stage-item" data-stage-progress={stage.progress}>
             {stage.available ? (
               <Link
                 ref={stage.active ? captureActiveStage : undefined}
@@ -52,19 +58,11 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
                 aria-label={`${stage.label}，${progressLabel[stage.progress]}${stage.blocked ? '，等待确认' : ''}`}
                 data-stage-progress={stage.progress}
                 data-stage-blocked={stage.blocked || undefined}
-                className={cn(
-                  stageClassName,
-                  'transition-colors',
-                  stage.progress === 'current' && 'font-semibold',
-                )}
+                className={stageClassName}
               >
-                <span aria-hidden className="mo-task-stage-coordinate text-xs tabular-nums">
-                  {stage.progress === 'completed' ? <CheckCircle2 aria-hidden className="h-4 w-4 text-emerald-600" /> : String(index + 1).padStart(2, '0')}
-                </span>
+                <StageGlyph stage={stage} />
                 <span className="mo-task-stage-label">{stage.label}</span>
-                <span className="mo-task-stage-status ml-auto font-normal" aria-hidden>
-                  {stage.blocked ? '等待确认' : progressLabel[stage.progress]}
-                </span>
+                {stage.blocked ? <span className="mo-task-stage-status" aria-hidden>等待确认</span> : null}
               </Link>
             ) : (
               <span
@@ -73,19 +71,11 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
                 aria-current={stage.active ? 'step' : undefined}
                 aria-label={`${stage.label}，${progressLabel[stage.progress]}`}
                 data-stage-progress={stage.progress}
-                className={cn(
-                  stageClassName,
-                  'cursor-not-allowed',
-                  stage.progress === 'current' && 'font-semibold',
-                )}
+                className={stageClassName}
               >
-                <span aria-hidden className="mo-task-stage-coordinate text-xs tabular-nums">
-                  {stage.progress === 'completed' ? <CheckCircle2 aria-hidden className="h-4 w-4 text-emerald-600" /> : String(index + 1).padStart(2, '0')}
-                </span>
+                <StageGlyph stage={stage} />
                 <span className="mo-task-stage-label">{stage.label}</span>
-                <span className="mo-task-stage-status ml-auto font-normal" aria-hidden>
-                  {progressLabel[stage.progress]}
-                </span>
+
               </span>
             )}
           </li>
@@ -93,4 +83,16 @@ export function TaskStageRail({ stages, className }: TaskStageRailProps) {
       </ol>
     </nav>
   )
+}
+
+function StageGlyph({ stage }: { stage: TaskStageView }) {
+  if (stage.progress === 'completed') {
+    return (
+      <span aria-hidden className="mo-task-stage-coordinate m3-tab-done">
+        <Check aria-hidden strokeWidth={3.2} />
+      </span>
+    )
+  }
+  const Icon = STAGE_ICON[stage.id]
+  return <Icon aria-hidden className="mo-task-stage-coordinate" />
 }

@@ -91,6 +91,14 @@ test('SafeMarkdown uses sanitize and no raw HTML escape hatch', async () => {
   )
 
   assert.match(safeMarkdownSource, /rehype-sanitize/)
-  assert.match(safeMarkdownSource, /rehypePlugins=\{\[rehypeSanitize\]\}/)
+  // Every plugin chain starts with the sanitizer (readable/cite plugins only run on sanitized trees).
+  const chains = [...safeMarkdownSource.matchAll(/rehypePlugins=\{([^\n]+)\}/g)].map((m) => m[1])
+  assert.ok(chains.length > 0)
+  for (const chain of chains) {
+    for (const arr of chain.match(/\[rehype[A-Za-z]+[^\]]*\]/g) ?? []) {
+      if (!arr.startsWith('[rehypeReadable')) assert.match(arr, /^\[rehypeSanitize\b/)
+    }
+  }
+  assert.doesNotMatch(safeMarkdownSource, /rehype-raw|rehypeRaw/)
   assert.equal(safeMarkdownSource.includes('dangerouslySetInnerHTML'), false)
 })

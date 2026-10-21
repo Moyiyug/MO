@@ -139,3 +139,54 @@ async def test_app_lifespan_reconciles_conversations(monkeypatch) -> None:
         assert main_module.app.state.conversation_service is not None
 
     assert calls == ["execution", "conversation"]
+
+
+@pytest.mark.asyncio
+async def test_crash_outside_runtime_fails_the_turn_instead_of_leaving_it_running(engine) -> None:
+    """Real run: 'database is locked' escaped the runtime and the turn spun forever."""
+    from mo_api.services.conversation_service import ConversationService
+
+    class _CrashingRuntime:
+        def __init__(self, repository: AgentRepository) -> None:
+            self.repository = repository
+
+        async def run(self, turn_id: str):
+            raise RuntimeError("database is locked")
+
+    service = ConversationService(engine=engine, runtime_factory=lambda repo: _CrashingRuntime(repo))
+    conversation = service.create(ConversationCreateRequest())
+    accepted = await service.submit_message(
+        conversation.id, MessageCreateRequest(content="hi", idempotency_key="crash-1")
+    )
+
+    def failed() -> bool:
+        with Session(engine) as session:
+            turn = AgentRepository(session).get_turn(accepted.turn_id)
+            return turn.status == TurnStatus.FAILED and turn.error_code == "AGENT_INTERNAL_ERROR"
+
+    await _eventually(failed, attempts=200)
+
+
+@pytest.mark.asyncio
+async def test_crashed_resume_fails_a_waiting_turn(engine) -> None:
+    from mo_api.services.conversation_service import ConversationService
+
+    service = ConversationService(engine=engine, runtime_factory=lambda repo: _CompletingRuntime(repo, []))
+    conversation = service.create(ConversationCreateRequest())
+    accepted = await service.submit_message(
+        conversation.id, MessageCreateRequest(content="hi", idempotency_key="resume-crash-1")
+    )
+    await asyncio.sleep(0.05)
+    # Force the turn back to waiting_user the way an approval card leaves it.
+    from mo_api.storage.agent_tables import AgentTurnTable
+
+    with Session(engine) as session:
+        row = session.get(AgentTurnTable, accepted.turn_id)
+        row.status = TurnStatus.WAITING_USER.value
+        row.completed_at = None
+        session.add(row)
+        session.commit()
+    await service._fail_crashed_turn(accepted.turn_id, resumed=True)
+    with Session(engine) as session:
+        turn = AgentRepository(session).get_turn(accepted.turn_id)
+    assert turn.status == TurnStatus.FAILED and turn.error_code == "AGENT_INTERNAL_ERROR"

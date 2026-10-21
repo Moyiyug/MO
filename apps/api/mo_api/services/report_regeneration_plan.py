@@ -23,6 +23,34 @@ from ..services.report_v3_renderer import SECTION_ARTIFACT_OWNER
 from ..storage.tables import ReportRegenerationPlanTable
 
 
+
+# A rewritten chapter is not one call: the pipeline also spends a few calls per operation
+# (outline, comparison table, batched slot repair, claim stance check + recheck, final polish)
+# and may repair a chapter once. One call per chapter (the old proposal) ran a normal full
+# regeneration out of budget (REPORT_BUDGET_EXHAUSTED) before the last chapters were written.
+REGEN_FIXED_CALLS_FULL = 8
+REGEN_FIXED_CALLS_SECTION = 5
+REGEN_CALLS_PER_SECTION = 2
+REGEN_MAX_LOGICAL_CALLS = 48
+REGEN_MAX_TRANSPORT_ATTEMPTS = 96
+REGEN_MAX_WALL_SECONDS = 1800
+
+
+def regeneration_budget(rewrite_sections: int, *, full: bool) -> ApprovedBudget:
+    """Proposed budget from the number of chapters to rewrite, with a hard cap."""
+    sections = max(1, int(rewrite_sections))
+    if full:
+        # A whole-report plan has no targeted closure (rewrite_sections is empty) but rewrites
+        # every chapter: size it from the report's chapters, not from the empty closure.
+        sections = max(sections, len(SECTION_ARTIFACT_OWNER))
+    fixed = REGEN_FIXED_CALLS_FULL if full else REGEN_FIXED_CALLS_SECTION
+    logical = min(REGEN_MAX_LOGICAL_CALLS, fixed + REGEN_CALLS_PER_SECTION * sections)
+    return ApprovedBudget(
+        max_logical_calls=logical,
+        max_transport_attempts=min(REGEN_MAX_TRANSPORT_ATTEMPTS, 2 * logical),
+        max_wall_seconds=min(REGEN_MAX_WALL_SECONDS, 240 + 120 * sections),
+    )
+
 class ReportRegenerationPlanService:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -70,10 +98,9 @@ class ReportRegenerationPlanService:
             rewrite_sections=tuple(closure["rewrite_sections"]),  # type: ignore[arg-type]
             revalidate_sections=tuple(closure["revalidate_sections"]),  # type: ignore[arg-type]
             reuse_sections=tuple(closure["reuse_sections"]),  # type: ignore[arg-type]
-            proposed_budget=ApprovedBudget(
-                max_logical_calls=max(1, len(closure["rewrite_sections"])),  # type: ignore[arg-type]
-                max_transport_attempts=max(1, len(closure["rewrite_sections"])),  # type: ignore[arg-type]
-                max_wall_seconds=240,
+            proposed_budget=regeneration_budget(
+                len(closure["rewrite_sections"]),  # type: ignore[arg-type]
+                full=request.target_kind != "section",
             ),
             fingerprint="",
             status="proposed",

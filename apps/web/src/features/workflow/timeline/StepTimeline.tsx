@@ -1,7 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { AlertCircle, CheckCircle2, Circle, Loader2, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronRight, Circle, Loader2, XCircle } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
 import { NODE_STATUS_COPY } from '@/lib/uiCopy'
 import type { NodeStatus } from '@/types/enums'
 
@@ -44,15 +43,30 @@ function TimelineRow({
   }, [current])
 
   return (
-    <li id={`timeline-${item.nodeId}`} ref={ref} data-status={item.status} data-current={current ? 'true' : undefined}>
-      <span className="mt-1">{statusIcon(item.status)}</span>
+    <li
+      id={`timeline-${item.nodeId}`}
+      ref={ref}
+      data-status={item.status}
+      data-current={current ? 'true' : undefined}
+      className="mo-tl-row"
+      onClick={(event) => {
+        // The whole row opens the step detail; interactive children (logs, approval, links) keep their own clicks.
+        if ((event.target as HTMLElement).closest('button, a, summary, details, input, textarea, .mo-timeline-approval')) return
+        onOpenDetail(item.nodeId)
+      }}
+    >
+      <span className="m3-tl-dot" data-status={item.status}>{statusIcon(item.status)}</span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span>第 {item.index} 步 · {item.title}</span>
-          <span className="text-xs">{item.toolLabel}</span>
+          <span className="m3-tl-title">第 {item.index} 步 · {item.title}</span>
+          <span className="m3-badge m3-tl-tool">{item.toolLabel}</span>
           {item.status === 'running' ? <span data-testid="timeline-elapsed">{formatElapsed(elapsed ?? 0)}</span> : null}
+          <button type="button" className="mo-tl-detail" onClick={() => onOpenDetail(item.nodeId)}>
+            详情
+            <ChevronRight aria-hidden="true" />
+          </button>
         </div>
-        {item.summary ? <p>{item.summary}</p> : null}
+        {item.summary ? <p className="m3-tl-summary">{item.summary}</p> : null}
         {current ? (
           <>
             {item.logs.length > 0 ? (
@@ -75,9 +89,6 @@ function TimelineRow({
           <div className="mo-timeline-approval">{renderApproval(item)}</div>
         ) : null}
       </div>
-      <Button type="button" variant="ghost" size="sm" onClick={() => onOpenDetail(item.nodeId)}>
-        详情
-      </Button>
     </li>
   )
 }

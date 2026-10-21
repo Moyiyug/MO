@@ -58,6 +58,40 @@ class ListTasksArgs(BaseModel):
     offset: int = Field(default=0, ge=0)
 
 
+class FindTasksArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class SearchSourcesArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=6, ge=1, le=12)
+
+
+class _LearningMutation(BaseModel):
+    # Learner-state writes are guarded by the guided phase machine; the key is optional replay protection.
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class LearningPlanArgs(_LearningMutation):
+    goal: str = Field(default="", max_length=400)
+    level: Literal["intro", "mainline", "modify"] = "mainline"
+
+
+class LearningAnswerArgs(_LearningMutation):
+    answer: str = Field(min_length=1, max_length=2000)
+
+
+class LearningMasteryArgs(_LearningMutation):
+    term: str = Field(min_length=1, max_length=200)
+    status: Literal["mastered", "review"]
+    misconception: str | None = Field(default=None, max_length=200)
+
+
+class LearningAdvanceArgs(_LearningMutation):
+    action: Literal["begin", "next", "skip", "hint", "reveal"] = "next"
+
+
 class SubmitClarificationsArgs(MutatingTaskArgs):
     answers: list[dict[str, str]] = Field(min_length=1)
 
@@ -76,22 +110,75 @@ class ResolveStepApprovalArgs(MutatingTaskArgs):
     approved: bool
 
 
+# The six research artifact kinds (models.research_artifact.ArtifactType). The report itself is
+# not an artifact: read it with report_manage.get_report. An enum in the schema lets the model
+# pick a valid value up front instead of guessing ("markdown_report") into a domain failure.
+ArtifactKind = Literal[
+    "research_brief", "research_landscape", "evidence_map",
+    "method_assessment", "experiment_plan", "decision_memo",
+]
+
+
 class ArtifactArgs(TaskIdArgs):
-    artifact_type: str = Field(min_length=1)
+    artifact_type: ArtifactKind = Field(description="Artifact kind; the report is read with report_manage.get_report")
     version: int | None = Field(default=None, ge=1)
 
 
 class CompareArtifactArgs(TaskIdArgs):
-    artifact_type: str = Field(min_length=1)
+    artifact_type: ArtifactKind
     from_version: int = Field(ge=1)
     to_version: int = Field(ge=1)
 
 
 class RegenerateReportArgs(MutatingTaskArgs):
     target_kind: Literal["artifact", "section", "full"]
-    target_key: str | None = None
-    base_version: int | None = Field(default=None, ge=1)
+    target_key: str | None = Field(
+        default=None,
+        description="For target_kind='section': one of conclusion, problem_framing, research_landscape, method_comparison, gaps_and_contradictions, experiment_plan, decision_path, limitations_and_references (sections[].key from get_report).",
+    )
+    base_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="Leave null (the latest report version is used). Never guess a number: a stale one fails after the user approved.",
+    )
     feedback: str = Field(min_length=1, max_length=4000)
+    feedback_category: Literal[
+        "depth",
+        "accuracy",
+        "structure",
+        "examples",
+        "repetition",
+        "evidence_boundary",
+    ] | None = None
+
+
+class ScoutPapersArgs(MutatingTaskArgs):
+    gap_query: str | None = Field(default=None, max_length=2000)
+    focus_section: str | None = Field(default=None, max_length=64)
+
+
+class RewriteSentenceArgs(MutatingTaskArgs):
+    section_key: str = Field(
+        min_length=1,
+        max_length=128,
+        description="One of conclusion, problem_framing, research_landscape, method_comparison, gaps_and_contradictions, experiment_plan, decision_path, limitations_and_references (sections[].key from get_report).",
+    )
+    original_sentence: str = Field(min_length=1, max_length=2000)
+    rewritten_sentence: str = Field(min_length=1, max_length=2000)
+    reason: str | None = Field(default=None, max_length=600)
+    base_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="Leave null (the latest report version is used). Never guess a number: a stale one fails after the user approved.",
+    )
+    feedback_category: Literal[
+        "depth",
+        "accuracy",
+        "structure",
+        "examples",
+        "repetition",
+        "evidence_boundary",
+    ] | None = "accuracy"
 
 
 class ConfirmReportArgs(MutatingTaskArgs):
@@ -117,27 +204,54 @@ def _handler(
     return invoke
 
 
+def _notebook_handler(
+    facade: AgentDomainFacade,
+    action: str,
+) -> Callable[[AgentToolContext, BaseModel], Awaitable[AgentToolResult[JsonData]]]:
+    """Notebook-scoped tools receive the conversation id from the trusted context."""
+
+    async def invoke(
+        context: AgentToolContext, args: BaseModel
+    ) -> AgentToolResult[JsonData]:
+        arguments = {**args.model_dump(mode="json"), "notebook_id": context.conversation_id}
+        result = await facade.invoke(action, arguments, mutation_id=context.call_id)
+        if result.data is None:
+            return result.model_copy()
+        return result.model_copy(update={"data": JsonData(result.data)})
+
+    return invoke
+
+
 def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
     registry = AgentToolRegistry()
     definitions: list[tuple[str, type[BaseModel], str, bool, str]] = [
-        ("task_manage.create_task", CreateTaskArgs, "low", True, "Create a fixed research task in PlanMode"),
+        ("task_manage.create_task", CreateTaskArgs, "high", True, "Create a NEW fixed research task in PlanMode (requires approval). Only when the user asks for a new research task; never to list, explain or advance existing ones"),
         ("task_manage.get_task", TaskIdArgs, "low", False, "Read one task"),
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
+        ("task_manage.find_tasks", FindTasksArgs, "low", False, "Find research tasks by name, topic, or repository keywords (fuzzy). Use when the user refers to a task by description; never ask the user for a task id"),
+        ("source_read.search_sources", SearchSourcesArgs, "low", False, "Search this notebook's enabled sources (web pages, pasted text, files, notes, task reports); returns [S#.#] excerpts to cite"),
+        ("learning.get_state", EmptyArgs, "low", False, "Read the compact guided-learning state of this notebook (goal, route, current step and phase, weak concepts)"),
+        ("learning.plan", LearningPlanArgs, "low", True, "Plan a guided-learning route for this notebook from its sources and prepare the first cited lesson + check question"),
+        ("learning.record_answer", LearningAnswerArgs, "low", True, "Submit the learner's answer to the current check question; the state machine grades it and returns feedback, a hint, or the remediation"),
+        ("learning.update_mastery", LearningMasteryArgs, "low", True, "Record mastery (mastered / review) of one concept; shared with flashcards and quiz"),
+        ("learning.advance", LearningAdvanceArgs, "low", True, "Move the guided-learning route: begin, next, skip (我懂了，跳过), hint, or reveal (直接告诉我)"),
         ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
         ("plan_manage.submit_clarifications", SubmitClarificationsArgs, "low", True, "Submit plan clarifications"),
         ("plan_manage.approve_plan", ApprovePlanArgs, "medium", True, "Approve the current plan"),
-        ("plan_manage.request_replan", ReplanArgs, "medium", True, "Request durable replanning"),
+        ("plan_manage.request_replan", ReplanArgs, "high", True, "Re-plan an existing task (requires approval; the task goes back to planning). The user reviews and approves the new plan afterwards; never approve it yourself in the same turn"),
         ("execution_manage.start_execution", MutatingTaskArgs, "high", True, "Start an approved fixed workflow"),
-        ("execution_manage.get_execution_status", TaskIdArgs, "low", False, "Read execution status"),
+        ("execution_manage.get_execution_status", TaskIdArgs, "low", False, "Read a task's execution status: which steps ran, which failed or wait for approval (进度/卡在哪/哪一步失败)"),
         ("execution_manage.resolve_step_approval", ResolveStepApprovalArgs, "high", True, "Resolve a waiting execution step"),
         ("research_read.list_evidence", TaskIdArgs, "low", False, "List task evidence"),
-        ("research_read.search_repositories", SearchRepositoriesArgs, "low", False, "Search GitHub repositories by name or keywords; the only source for repository URLs"),
+        ("research_read.search_repositories", SearchRepositoriesArgs, "low", False, "Search GitHub repositories by name or keywords when the user wants candidate repos for a topic or a new task; the only source for repository URLs. Not for looking up a URL the user already gave, and not for adding a repo to the notebook (the user does that with composer +)"),
         ("research_read.get_artifacts", TaskIdArgs, "low", False, "Read latest research artifacts"),
         ("research_read.get_artifact_version", ArtifactArgs, "low", False, "Read one artifact version"),
         ("research_read.compare_artifact_versions", CompareArtifactArgs, "low", False, "Compare artifact versions"),
+        ("research_read.scout_papers", ScoutPapersArgs, "high", True, "Run a bounded paper scout round into the task evidence ledger"),
         ("report_manage.get_report", TaskIdArgs, "low", False, "Read the current report"),
         ("report_manage.get_quality", TaskIdArgs, "low", False, "Read report quality gates"),
-        ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Request versioned report regeneration"),
+        ("report_manage.request_regeneration", RegenerateReportArgs, "high", True, "Regenerate ONE report section as a new version (requires approval). From chat use target_kind='section' with a key from get_report.section_keys; whole-report regeneration is not available here"),
+        ("report_manage.rewrite_sentence", RewriteSentenceArgs, "high", True, "Rewrite one report sentence via section regeneration (requires approval)"),
         ("report_manage.confirm_report", ConfirmReportArgs, "high", True, "Confirm an evidence-gated report"),
     ]
     for name, args_model, risk, mutating, description in definitions:
@@ -150,7 +264,11 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
                 data_model=JsonData,
                 risk=risk,
                 mutating=mutating,
-                handler=_handler(facade, name),
+                handler=(
+                    _notebook_handler(facade, name)
+                    if name.startswith(("source_read.", "learning."))
+                    else _handler(facade, name)
+                ),
             )
         )
     return registry

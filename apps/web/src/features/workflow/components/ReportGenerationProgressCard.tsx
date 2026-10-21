@@ -40,22 +40,21 @@ export function ReportGenerationProgressCard({
   return (
     <section
       aria-label="报告生成进度"
-      className="border border-blue-200 bg-blue-50/50 p-4 sm:p-5"
+      className="mo-report-progress"
+      data-state={awaitingApproval ? 'paused' : 'running'}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-mono text-xs uppercase tracking-[0.18em] text-blue-700">
-            REPORT / LIVE PROGRESS
-          </p>
-          <h2 className="mt-1 text-lg font-semibold text-[var(--mo-ink)]">
+          <h2 className="mo-report-progress-title">
+            {awaitingApproval ? null : <span className="mo-ring" aria-hidden="true" />}
             {awaitingApproval ? '报告生成已暂停' : '正在生成最终科研报告'}
           </h2>
           <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{progress.message}</p>
         </div>
-        <div className="border border-blue-200 bg-white px-3 py-2 text-right">
-          <p className="text-xs text-[var(--mo-ink-muted)]">当前阶段</p>
-          <p className="mt-0.5 text-sm font-medium text-blue-800">{progress.phase_label}</p>
-        </div>
+        <p className="mo-report-progress-phase">
+          <span>当前阶段</span>
+          <strong>{progress.phase_label}</strong>
+        </p>
       </div>
 
       <div className="mt-4">
@@ -65,15 +64,15 @@ export function ReportGenerationProgressCard({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={shownPercent}
-          className="h-2 overflow-hidden bg-blue-100"
+          className="mo-report-progress-track"
         >
           <div
-            className="h-full bg-blue-600 transition-[width] duration-500"
+            className="mo-report-progress-fill"
             style={{ width: `${shownPercent}%` }}
           />
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
-          <span className="font-medium text-blue-900">{shownPercent}%</span>
+        <div className="mo-report-progress-meta">
+          <span className="mo-report-progress-pct">{shownPercent}%</span>
           <span>已用时 {formatDuration(progress.elapsed_seconds)}</span>
           {remaining && <span>{remaining}</span>}
         </div>

@@ -1,57 +1,53 @@
-import { Search } from 'lucide-react'
+import { Check, Search } from 'lucide-react'
 
-import { Input } from '@/components/ui/input'
-import { TASK_STATUS_COPY } from '@/lib/uiCopy'
-import type { TaskStatus } from '@/types'
+import { TASK_FILTERS, type TaskStatusFilter } from '../taskGroups'
 
-export type TaskStatusFilter = TaskStatus | 'all'
+export type { TaskStatusFilter } from '../taskGroups'
 
 interface TaskFiltersProps {
   search: string
   status: TaskStatusFilter
+  counts?: Partial<Record<TaskStatusFilter, number>>
   onSearchChange: (value: string) => void
   onStatusChange: (value: TaskStatusFilter) => void
 }
 
-export function TaskFilters({
-  search,
-  status,
-  onSearchChange,
-  onStatusChange,
-}: TaskFiltersProps) {
+/** B-tasks-list: search pill lives in the top app bar; status is a row of M3 filter chips. */
+export function TaskSearch({ search, onSearchChange }: Pick<TaskFiltersProps, 'search' | 'onSearchChange'>) {
   return (
-    <div className="grid gap-3 border-y border-[var(--mo-line)] py-4 sm:grid-cols-[minmax(0,1fr)_14rem]">
-      <label className="relative block">
-        <span className="sr-only">搜索任务</span>
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--mo-ink-muted)]"
-          aria-hidden
-        />
-        <Input
-          type="search"
-          aria-label="搜索任务"
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder="搜索研究目标或仓库"
-          className="pl-9"
-        />
-      </label>
-      <label>
-        <span className="sr-only">筛选状态</span>
-        <select
-          aria-label="筛选状态"
-          value={status}
-          onChange={(event) => onStatusChange(event.target.value as TaskStatusFilter)}
-          className="h-9 w-full border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <option value="all">全部状态</option>
-          {Object.entries(TASK_STATUS_COPY).map(([value, copy]) => (
-            <option key={value} value={value}>
-              {copy.label}
-            </option>
-          ))}
-        </select>
-      </label>
+    <label className="m3-search m3-tasks-search">
+      <Search aria-hidden />
+      <span className="sr-only">搜索任务</span>
+      <input
+        type="search"
+        aria-label="搜索任务"
+        value={search}
+        onChange={(event) => onSearchChange(event.target.value)}
+        placeholder="搜索研究目标或仓库"
+      />
+    </label>
+  )
+}
+
+export function TaskFilters({ status, counts, onStatusChange }: Pick<TaskFiltersProps, 'status' | 'counts' | 'onStatusChange'>) {
+  return (
+    <div className="m3-chips" role="group" aria-label="筛选状态">
+      {TASK_FILTERS.filter((filter) => filter.id === 'all' || (counts?.[filter.id] ?? 0) > 0).map((filter) => {
+        const on = status === filter.id
+        return (
+          <button
+            key={filter.id}
+            type="button"
+            className="m3-chip"
+            aria-pressed={on}
+            onClick={() => onStatusChange(filter.id)}
+          >
+            {on ? <Check aria-hidden strokeWidth={2.4} /> : null}
+            {filter.label}
+            {counts?.[filter.id] !== undefined ? <span className="m3-chip-count">{counts[filter.id]}</span> : null}
+          </button>
+        )
+      })}
     </div>
   )
 }

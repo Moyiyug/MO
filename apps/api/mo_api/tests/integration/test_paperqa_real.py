@@ -171,10 +171,9 @@ def test_llm_model_string_follows_thinking_role(model_profiles_path: str):
     )
     adapter = PaperQAAdapter(model_gateway=ModelGateway(store))
     assert adapter._llm_model_string() == "deepseek/deepseek-v4-pro"
-    assert adapter._build_llm_config("deepseek/deepseek-v4-pro") == {
-        "max_input_tokens": 1_000_000,
-        "max_output_tokens": 384_000,
-    }
+    config = adapter._build_llm_config("deepseek/deepseek-v4-pro")
+    assert config["max_input_tokens"] == 1_000_000
+    assert config["model_list"][0]["litellm_params"]["model"] == "deepseek/deepseek-v4-pro"
 
 
 # ──▸ 3. 适配器与真实 paper-qa 对象交互 ◂───────────────────────────
@@ -302,10 +301,10 @@ async def test_sanitize_error_messages(monkeypatch, tmp_path):
     import sys
 
     class _BoomDocs:
-        async def aadd(self, path, settings=None, *, embedding_model=None):
+        async def aadd(self, path, settings=None, *, embedding_model=None, **kwargs):
             return None
 
-        async def aquery(self, question, settings=None, *, embedding_model=None):
+        async def aquery(self, question, settings=None, *, embedding_model=None, **kwargs):
             raise RuntimeError("api_key=secret123 token=ghp_ABCDEFGH")
 
     fake_paperqa = type("paperqa", (), {

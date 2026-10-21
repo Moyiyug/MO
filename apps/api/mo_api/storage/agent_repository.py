@@ -242,8 +242,16 @@ class AgentRepository:
         *,
         content: str,
         idempotency_key: str,
+        preferred_skill_id: str | None = None,
+        bound_task_id: str | None = None,
     ) -> AcceptedMessage:
-        fingerprint = canonical_fingerprint({"content": content})
+        fingerprint = canonical_fingerprint(
+            {
+                "content": content,
+                "preferred_skill_id": preferred_skill_id,
+                "bound_task_id": bound_task_id,
+            }
+        )
         existing = self.session.exec(
             select(ConversationMessageTable)
             .where(ConversationMessageTable.conversation_id == conversation_id)
@@ -284,11 +292,17 @@ class AgentRepository:
             input_fingerprint=fingerprint,
             created_at=now,
         )
+        continuation: dict = {}
+        if bound_task_id:
+            continuation["bound_task_id"] = bound_task_id
         turn_row = AgentTurnTable(
             id=turn_id,
             conversation_id=conversation_id,
             user_message_id=message_id,
             status=TurnStatus.ACCEPTED.value,
+            skill_id=preferred_skill_id,
+            skill_version="1" if preferred_skill_id else None,
+            continuation=continuation,
             created_at=now,
             updated_at=now,
         )
@@ -572,6 +586,18 @@ class AgentRepository:
         self.session.commit()
         return self.get_tool_call(approval.tool_call_id)
 
+    def set_rejection_comment(self, approval_id: str, comment: str) -> None:
+        """Keep the user's rejection comment on the waiting call until resume() reads it."""
+        approval = self.session.get(AgentApprovalTable, approval_id)
+        if approval is None:
+            raise AgentRecordNotFound(approval_id)
+        row = self.session.get(AgentToolCallTable, approval.tool_call_id)
+        if row is None or row.status != ToolCallStatus.WAITING_USER.value:
+            return
+        row.result_summary = {**(row.result_summary or {}), "rejection_comment": comment[:500]}
+        self.session.add(row)
+        self.session.commit()
+
     def reject_approved_tool_call(self, approval_id: str) -> AgentToolCall | None:
         approval = self.session.get(AgentApprovalTable, approval_id)
         if approval is None:
@@ -579,12 +605,28 @@ class AgentRepository:
         if approval.status != ApprovalStatus.REJECTED.value:
             return None
         now = _utcnow()
-        error = AgentToolError(
-            code="USER_REJECTED",
-            message="The user rejected the proposed action",
-            resolution="Continue without performing the rejected action",
-            retryable=False,
-        )
+        waiting = self.session.get(AgentToolCallTable, approval.tool_call_id)
+        comment = ((waiting.result_summary or {}).get("rejection_comment") if waiting else None) or ""
+        comment = str(comment).strip()
+        if comment:
+            error = AgentToolError(
+                code="USER_REJECTED",
+                message=f"The user rejected the proposed action and commented: {comment}",
+                resolution=(
+                    "Do not re-propose the same call. Adapt the next step to the user's comment "
+                    "(for example a narrower change), or ask one short clarifying question"
+                ),
+                retryable=False,
+                user_message=f"你拒绝了这一步，并说明：「{comment}」",
+            )
+        else:
+            error = AgentToolError(
+                code="USER_REJECTED",
+                message="The user rejected the proposed action without a comment. The turn ends here",
+                resolution="Do nothing further in this turn",
+                retryable=False,
+                user_message="你拒绝了这一步，没有做任何改动。",
+            )
         result = self.session.exec(
             update(AgentToolCallTable)
             .where(AgentToolCallTable.id == approval.tool_call_id)
@@ -628,6 +670,20 @@ class AgentRepository:
             raise AgentRecordNotFound(turn_id)
         return _turn(row)
 
+    def previous_turn(self, conversation_id: str, before_turn_id: str) -> AgentTurn | None:
+        """The turn created just before ``before_turn_id`` in this conversation."""
+        current = self.session.get(AgentTurnTable, before_turn_id)
+        if current is None:
+            return None
+        row = self.session.exec(
+            select(AgentTurnTable)
+            .where(AgentTurnTable.conversation_id == conversation_id)
+            .where(AgentTurnTable.id != before_turn_id)
+            .where(AgentTurnTable.created_at <= current.created_at)
+            .order_by(AgentTurnTable.created_at.desc())
+        ).first()
+        return _turn(row) if row is not None else None
+
     def get_latest_failed_turn(self, conversation_id: str) -> AgentTurn | None:
         row = self.session.exec(
             select(AgentTurnTable)
@@ -662,6 +718,25 @@ class AgentRepository:
         self.session.commit()
         self.session.refresh(row)
         return _turn(row)
+
+    def update_turn_continuation(self, turn_id: str, patch: dict) -> AgentTurn:
+        """Merge ``patch`` into the turn's continuation (frozen model context, anchored notes)."""
+        row = self.session.get(AgentTurnTable, turn_id)
+        if row is None:
+            raise AgentRecordNotFound(turn_id)
+        row.continuation = {**dict(row.continuation or {}), **patch}
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _turn(row)
+
+    def list_conversation_turns(self, conversation_id: str) -> list[AgentTurn]:
+        rows = self.session.exec(
+            select(AgentTurnTable)
+            .where(AgentTurnTable.conversation_id == conversation_id)
+            .order_by(AgentTurnTable.created_at.asc())
+        ).all()
+        return [_turn(row) for row in rows]
 
     def begin_model_operation(self, turn_id: str, *, kind: str) -> AgentTurn:
         row = self.session.get(AgentTurnTable, turn_id)
@@ -720,6 +795,10 @@ class AgentRepository:
             [_message(row) for row in items],
             str(offset + limit) if has_more else None,
         )
+
+    def get_message(self, message_id: str) -> ConversationMessage | None:
+        row = self.session.get(ConversationMessageTable, message_id)
+        return _message(row) if row is not None else None
 
     def append_message(
         self,
@@ -795,6 +874,45 @@ class AgentRepository:
         self.session.commit()
         self.session.refresh(row)
         return _tool_call(row)
+
+    def list_tool_calls_for_turn(self, turn_id: str) -> list[AgentToolCall]:
+        rows = self.session.exec(
+            select(AgentToolCallTable)
+            .where(AgentToolCallTable.turn_id == turn_id)
+            .order_by(AgentToolCallTable.call_seq)
+        ).all()
+        return [_tool_call(row) for row in rows]
+
+    def latest_completed_tool_call(
+        self, conversation_id: str, tool_name: str
+    ) -> AgentToolCall | None:
+        row = self.session.exec(
+            select(AgentToolCallTable)
+            .where(AgentToolCallTable.conversation_id == conversation_id)
+            .where(AgentToolCallTable.tool_name == tool_name)
+            .where(AgentToolCallTable.status == ToolCallStatus.COMPLETED.value)
+            .order_by(AgentToolCallTable.updated_at.desc())
+        ).first()
+        return _tool_call(row) if row is not None else None
+
+    def rename_conversation(self, conversation_id: str, title: str) -> Conversation:
+        row = self.session.get(ConversationTable, conversation_id)
+        if row is None:
+            raise AgentRecordNotFound(conversation_id)
+        row.title = title
+        row.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _conversation(row)
+
+    def touch_conversation(self, conversation_id: str) -> None:
+        row = self.session.get(ConversationTable, conversation_id)
+        if row is None:
+            raise AgentRecordNotFound(conversation_id)
+        row.updated_at = _utcnow()
+        self.session.add(row)
+        self.session.commit()
 
     def list_pending_approvals(self, conversation_id: str) -> list[AgentApproval]:
         rows = self.session.exec(

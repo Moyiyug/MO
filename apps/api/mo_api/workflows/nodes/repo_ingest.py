@@ -18,6 +18,7 @@ from ...models.repo_ingest import RepoIngestNeedsReview
 from sqlmodel import Session
 
 from ...services.repo_ingest_metrics import onnx_minilm_cache_present
+from ...storage.vector_store import ingest_needs_local_model
 from ...services.repo_ingest_pipeline import PipelineHooks, RepoIngestPipeline, RepoOutcome
 from ...services.report_seed_service import ReportSeedService
 from ...services.repo_ingest_metrics import safe_metric_line, safe_progress
@@ -326,6 +327,9 @@ def _load_grant(record, settings):
     attempt = record.attempt_id if isinstance(record.attempt_id, str) else ""
     approved = getattr(settings, "repo_index_approved_seconds", 180)
     rate = getattr(settings, "repo_index_seconds_per_chunk", 0.05)
+    if getattr(settings, "repo_retrieval_mode", "search_first") == "search_first":
+        # Hash vectors at ingest; neural embedding happens per query on a few candidates.
+        rate = getattr(settings, "repo_index_lexical_seconds_per_chunk", 0.002)
     return BudgetGrant(
         schema_version=1,
         task_id=record.task_id,
@@ -406,6 +410,25 @@ def _resolve_stale_expansion_resume(task_id: str) -> None:
         ):
             return
         repo.resolve(task_id, pending.idempotency_key)
+
+
+def _expansion_need(batch_chunks: int, record, grant) -> int:
+    """Chunks one expansion approval must cover: the rest of the selection, not one batch.
+
+    The vector store raises on the embed batch that crosses the grant (~32 chunks), so
+    granting only that batch asked again on the next batch: ultralytics (selection
+    estimated 8915 chunks, base grant 5000) needed 12 approvals of +32 and never
+    finished (c028bdb9). The selection's own estimate minus what was already
+    reserved is the honest size of the expansion; the batch is the floor.
+    """
+    selection = getattr(record, "selection", None)
+    stats = selection.get("stats") if isinstance(selection, dict) else getattr(selection, "stats", None)
+    if stats is not None and not isinstance(stats, dict):
+        stats = getattr(stats, "model_dump", lambda: None)()
+    estimated = stats.get("estimated_chunks") if isinstance(stats, dict) else None
+    reserved = int(getattr(grant, "reserved_chunks", 0) or 0)
+    rest = int(estimated) - reserved if isinstance(estimated, (int, float)) else 0
+    return max(int(batch_chunks), rest, 0)
 
 
 def _goal_text(state) -> str:
@@ -857,7 +880,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
     repo_count = len(repo_urls)
     settings = get_settings()
     plan_version = getattr(ctx, "plan_version", None)
-    if plan_version is not None and not onnx_minilm_cache_present():
+    if plan_version is not None and ingest_needs_local_model() and not onnx_minilm_cache_present():
         decision = interrupt(
             {
                 "action": "embedding_cache",
@@ -1091,7 +1114,9 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                 except RepoVectorError as exc:
                     if exc.code != "EMBEDDING_COMPUTE_BUDGET_EXCEEDED":
                         raise
-                    needed = int(getattr(exc, "needed_chunks", 0) or 0)
+                    needed = _expansion_need(
+                        int(getattr(exc, "needed_chunks", 0) or 0), ledger.record, ledger.grant
+                    )
                     wrapped = IndexExpansionApprovalRequired(estimated_chunks=needed)
                     _stamp_expansion(wrapped, ledger.record, ledger.grant)
                     raise wrapped from None

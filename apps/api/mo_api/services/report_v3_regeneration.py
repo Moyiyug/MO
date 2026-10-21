@@ -48,7 +48,11 @@ from .artifact_builders import (
     ModelGatewayArtifactEnhancer,
 )
 from .reader_report_pipeline import ReaderReadyReportPipeline
-from .report_context import ReportContextService, source_fingerprint
+from .report_context import (
+    ReportContextService,
+    source_fingerprint,
+    stored_artifacts_describe_current_research,
+)
 from .report_publication import publication_level_for
 from .report_v3_renderer import ReportNarrativeRenderer, SECTION_ARTIFACT_OWNER
 from .research_quality import ReportQualityGate
@@ -86,6 +90,11 @@ _ERROR_NEXT_ACTIONS = {
     "QUALITY_GATE_BLOCKED": "Resolve the listed blocking issues before confirmation.",
     "REPORT_NOT_READY": "Complete the required workflow or review transition first.",
     "GENERATION_NEEDS_REVIEW": "Inspect the prior generation before starting another paid attempt.",
+    "REPORT_BUDGET_EXHAUSTED": "approve_report_recovery_budget",
+    "REPORT_BUDGET_UNAVAILABLE": "retry_later",
+    "MODEL_QUOTA_EXHAUSTED": "top_up_model_account",
+    "MODEL_AUTH_FAILED": "fix_model_api_key",
+    "REPORT_EVIDENCE_GATE_BLOCKED": "add_evidence_or_narrow_feedback",
     "INVALID_FEEDBACK_CATEGORY": "Use a narrative feedback category on a report section endpoint.",
 }
 
@@ -288,7 +297,20 @@ class ResearchReportRegenerationService:
                 "section owner artifact version not found",
                 status_code=404,
             )
+        owner_version = owner_reference.version
         if (
+            referenced_owner.id == owner_reference.artifact_id
+            and latest_owner is not None
+            and latest_owner.version > owner_reference.version
+            and self._only_evidence_refreshes(
+                artifact_repo, task_id, artifact_type,
+                owner_reference.version, latest_owner.version,
+            )
+        ):
+            # A prior attempt refreshed stale research objects (new evidence) or rebuilt the owner
+            # and then failed before writing a report: those versions are not a conflict.
+            owner_version = latest_owner.version
+        elif (
             referenced_owner.id != owner_reference.artifact_id
             or latest_owner is None
             or latest_owner.id != owner_reference.artifact_id
@@ -339,7 +361,7 @@ class ResearchReportRegenerationService:
                 request=request,
                 target_kind="section",
                 target_key=section_key,
-                expected_versions={artifact_type: owner_reference.version},
+                expected_versions={artifact_type: owner_version},
             )
         snapshot = self._apply_reuse_bytes(
             base_snapshot,
@@ -446,7 +468,8 @@ class ResearchReportRegenerationService:
         plan_id = request.approved_regeneration_plan_id
         if not plan_id:
             return
-        from ..models.report_recovery import ApprovedBudget
+        from ..models.report_recovery import ApprovedBudget  # noqa: F401
+        from .report_regeneration_plan import regeneration_budget
         from ..models.report_regeneration import RegenerationPlan
         from ..services.report_context import source_fingerprint
         from ..services.report_support_dependencies import plan_targeted_regeneration
@@ -484,10 +507,9 @@ class ResearchReportRegenerationService:
                 "rewrite_sections": tuple(discovered["rewrite_sections"]),
                 "revalidate_sections": tuple(discovered["revalidate_sections"]),
                 "reuse_sections": tuple(discovered["reuse_sections"]),
-                "proposed_budget": ApprovedBudget(
-                    max_logical_calls=len(discovered["rewrite_sections"]) or 1,
-                    max_transport_attempts=len(discovered["rewrite_sections"]) or 1,
-                    max_wall_seconds=240,
+                "proposed_budget": regeneration_budget(
+                    len(discovered["rewrite_sections"]),
+                    full=approved.target_kind != "section",
                 ),
                 "fingerprint": "",
             }
@@ -651,6 +673,109 @@ class ResearchReportRegenerationService:
             )
         return snapshot
 
+    def _stage_reuse_artifacts(
+        self,
+        *,
+        task_id: str,
+        target_kind: str,
+        target_types,
+        base_version: int | None,
+        latest_before,
+        artifact_repo: ResearchArtifactRepository,
+    ):
+        """Artifacts whose cached report stages (outline, other chapters) a section
+        regeneration may reuse. Normally the latest set; when evidence refreshes or failed
+        attempts added unpublished versions, the set the base report was built from, so the
+        outline is reused instead of re-planned (which would need a full-report budget)."""
+        if target_kind != "section":
+            return None
+        base = None
+        if base_version is not None:
+            snapshot = ReportSnapshotRepository(self.session).get_version(task_id, base_version)
+            if snapshot is not None:
+                referenced = {}
+                for reference in snapshot.artifact_references:
+                    artifact = artifact_repo.get_version(
+                        task_id, reference.artifact_type, reference.version
+                    )
+                    if artifact is not None:
+                        referenced[reference.artifact_type] = artifact
+                if set(referenced) == set(ArtifactType):
+                    base = referenced
+        drifted = base is not None and latest_before is not None and any(
+            latest_before.get(kind) is None or latest_before[kind].id != base[kind].id
+            for kind in ArtifactType
+        )
+        if drifted:
+            return base
+        return latest_before if target_types else None
+
+    @staticmethod
+    def _only_evidence_refreshes(
+        artifact_repo: ResearchArtifactRepository,
+        task_id: str,
+        artifact_type: ArtifactType,
+        base_version: int,
+        latest_version: int,
+    ) -> bool:
+        for version in range(base_version + 1, latest_version + 1):
+            artifact = artifact_repo.get_version(task_id, artifact_type, version)
+            reason = getattr(getattr(artifact, "provenance", None), "generation_reason", "") or ""
+            # evidence_refresh:* = stale objects rebuilt from new evidence; feedback:* = an
+            # earlier regeneration attempt that never produced a report (the base report is
+            # still the latest snapshot, so nothing published references these versions).
+            if artifact is None or not reason.startswith(("evidence_refresh:", "feedback:")):
+                return False
+        return True
+
+    def _refresh_stale_artifacts(
+        self,
+        *,
+        context,
+        artifact_repo: ResearchArtifactRepository,
+        latest,
+        expected_versions: dict[ArtifactType, int],
+        feedback_id: str,
+    ) -> dict[ArtifactType, int]:
+        """Evidence added after the report (e.g. a paper scout) makes the stored research
+        objects stale, and the reader pipeline refuses stale objects. Rebuild them
+        deterministically (no model calls) from the current context so a targeted section
+        regeneration can run; the targeted artifact itself is still rebuilt by the caller."""
+        if not latest or set(latest) != set(ArtifactType):
+            return expected_versions
+        expected_source = context.source_fingerprint()
+        stored = {artifact.provenance.source_fingerprint for artifact in latest.values()}
+        if stored == {expected_source} or stored_artifacts_describe_current_research(
+            context, latest
+        ):
+            return expected_versions
+        candidates = self.builder_registry.build_all(
+            ArtifactBuildRequest(context=context, generation_reason="evidence_refresh")
+        )
+        updated = dict(expected_versions)
+        for artifact_type in ArtifactType:
+            candidate = candidates.get(artifact_type)
+            current = latest.get(artifact_type)
+            if candidate is None or current is None:
+                continue
+            candidate.provenance = candidate.provenance.model_copy(
+                update={
+                    "authoring_source": AuthoringSource.TARGETED_REGENERATION,
+                    "generation_reason": f"evidence_refresh:{feedback_id}",
+                }
+            )
+            candidate = ArtifactCandidate.model_validate(candidate.model_dump(mode="python"))
+            created = artifact_repo.create_next(
+                candidate, expected_base_version=current.version
+            )
+            if artifact_type in updated:
+                updated[artifact_type] = created.version
+        logging.getLogger(__name__).info(
+            "refreshed stale research objects before section regeneration",
+            extra={"task_id": context.task.task_id},
+        )
+        return updated
+
     def _bind_regeneration_grant(self, request: RegenerateArtifactRequest) -> str | None:
         """The three regeneration entries share the approved grant. A new operation does not zero it."""
         plan_id = request.approved_regeneration_plan_id
@@ -678,6 +803,13 @@ class ResearchReportRegenerationService:
         from .report_budget import bind_generation_grant
 
         grant_id = self._bind_regeneration_grant(request)
+        if not grant_id:
+            # Resolve the execution's grant once, before this session writes anything.
+            # Looking it up later (inside the reader pipeline) races concurrent writers;
+            # a lock there used to read as "no grant" and fail as "budget exhausted".
+            from .report_budget import lookup_active_grant_id
+
+            grant_id = lookup_active_grant_id(self.session.get_bind(), task_id)
         with bind_generation_grant(grant_id):
             return await self._regenerate_bound(
                 task_id=task_id,
@@ -760,6 +892,18 @@ class ResearchReportRegenerationService:
         try:
             artifact_repo = ResearchArtifactRepository(self.session)
             reusable_artifacts = artifact_repo.list_latest_set(task_id)
+            if target_kind == "section":
+                expected_versions = self._refresh_stale_artifacts(
+                    context=context,
+                    artifact_repo=artifact_repo,
+                    latest=reusable_artifacts,
+                    expected_versions=expected_versions,
+                    feedback_id=feedback.id,
+                )
+                # The refresh is deterministic and describes the current research, so keep
+                # it and release the write lock before any model call: holding it across
+                # minutes of LLM work blocks every other writer ("database is locked").
+                self.session.commit()
             revision_request = (
                 RevisionDirective(
                     target_section=target_key,
@@ -825,10 +969,13 @@ class ResearchReportRegenerationService:
                     ),
                     feedback_category=request.feedback_category,
                     feedback=request.feedback,
-                    reusable_artifacts=(
-                        reusable_artifacts
-                        if target_kind == "section" and bool(target_types)
-                        else None
+                    reusable_artifacts=self._stage_reuse_artifacts(
+                        task_id=task_id,
+                        target_kind=target_kind,
+                        target_types=target_types,
+                        base_version=request.base_version,
+                        latest_before=reusable_artifacts,
+                        artifact_repo=artifact_repo,
                     ),
                     expected_snapshot_base_version=(
                         request.base_version
@@ -915,9 +1062,60 @@ class ResearchReportRegenerationService:
                 raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale") from exc
             if isinstance(exc, ReportV3Error):
                 raise
+            specific = _specific_generation_failure(exc)
+            if specific is not None:
+                raise specific from exc
             raise ReportV3Error(
                 "GENERATION_NEEDS_REVIEW", "generation failed and requires review"
             ) from exc
+
+
+def _exception_chain(exc: BaseException):
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def _specific_generation_failure(exc: BaseException) -> ReportV3Error | None:
+    """Name the two expected stops so the user hears what happened and what to do."""
+    from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY, account_error_code
+
+    account = account_error_code(exc)
+    if account is not None:
+        message, next_action = ACCOUNT_ERROR_COPY[account]
+        return ReportV3Error(
+            account,
+            message + "这次修改没有执行，报告保持原版本。",
+            next_action=next_action,
+        )
+    chain = list(_exception_chain(exc))
+    for item in chain:
+        if type(item).__name__ == "ReportBudgetExceeded":
+            text = str(item).lower()
+            if "missing" in text:
+                return ReportV3Error(
+                    "REPORT_BUDGET_UNAVAILABLE",
+                    "这次没有读到该任务已批准的生成预算（可能是系统同时在处理其他请求），"
+                    "没有发出任何模型调用，报告保持原版本。",
+                    next_action="稍等片刻后重新发起这次修改；若反复出现，请在任务页重新批准报告生成预算。",
+                )
+            return ReportV3Error(
+                "REPORT_BUDGET_EXHAUSTED",
+                "该任务已批准的报告生成预算已经用完，这次修改没有执行，报告保持原版本。",
+                next_action="在任务页的报告恢复卡片里批准一次新的生成预算后再试，或换一个任务。",
+            )
+    for item in chain:
+        if "evidence ledger gate is blocked" in str(item).lower():
+            return ReportV3Error(
+                "REPORT_EVIDENCE_GATE_BLOCKED",
+                "新写的内容里没有证据支撑的句子比例超过了发布上限，证据核对没有通过，"
+                "所以没有生成新版本，报告保持原版本。",
+                next_action="可以先补一轮证据再重写这一章，或者把修改要求收窄到已有证据能支撑的内容后重试。",
+            )
+    return None
 
 
 def _same_artifact_content(current, candidate) -> bool:

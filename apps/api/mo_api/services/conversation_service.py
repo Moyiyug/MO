@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, Protocol
@@ -58,14 +59,61 @@ def _tool_result_presentation(call) -> tuple[str, str | None]:
     next_action_candidate = result.get("next_action")
 
     if call.status.value in {"failed", "rejected"} and isinstance(error, dict):
-        summary_candidate = error.get("message")
-        next_action_candidate = error.get("resolution")
+        summary_candidate = error.get("user_message") or error.get("message")
+        next_action_candidate = error.get("user_next") or error.get("resolution")
 
     fallback = _TOOL_STATUS_SUMMARIES[call.status.value]
     summary = _safe_projection_text(summary_candidate, fallback=fallback)
     next_action = _safe_projection_text(next_action_candidate, fallback=None)
     assert summary is not None
     return summary, next_action
+
+
+def _model_moved_on(call, repository) -> bool:
+    """After this lookup the model went on to answer from notebook sources or ran an approved
+    action, and never hit the pick-required gate: the candidates were context, not a question."""
+    lister = getattr(repository, "list_tool_calls_for_turn", None)
+    if repository is None or lister is None:
+        return False
+    try:
+        later = [item for item in lister(call.turn_id) if item.call_seq > call.call_seq]
+    except Exception:
+        return False
+    if any(item.error_code == "TASK_CHOICE_REQUIRED" for item in later):
+        return False
+    return any(
+        item.tool_name.startswith("source_read.")
+        or (item.approval_id is not None and item.status.value == "completed")
+        for item in later
+    )
+
+
+def _tool_choices(call, repository=None) -> list[dict[str, Any]]:
+    """Expose find_tasks candidates as pickable cards (title/status/time only shown)."""
+    if call.tool_name != "task_manage.find_tasks" or call.status.value != "completed":
+        return []
+    if _model_moved_on(call, repository):
+        return []
+    result = call.result_summary if isinstance(call.result_summary, dict) else {}
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    # Only real matches become a pick card; the recent-task fallback is context for the model.
+    items = data.get("candidates") or []
+    choices = []
+    for item in items[:8]:
+        if not isinstance(item, dict) or not item.get("task_id"):
+            continue
+        choices.append(
+            {
+                "kind": "task",
+                "task_id": str(item["task_id"]),
+                "title": _safe_projection_text(item.get("title"), fallback="研究任务") or "研究任务",
+                "status": str(item.get("status") or ""),
+                "updated_at": item.get("updated_at"),
+                "has_report": bool(item.get("has_report")),
+                "detail": _safe_projection_text(item.get("detail"), fallback=None),
+            }
+        )
+    return choices
 
 
 class TurnRuntime(Protocol):
@@ -114,7 +162,18 @@ class ConversationService:
             pending_approval = None
             if approvals:
                 approval = approvals[-1]
+                from .agent_approval_details import approval_details
+
+                try:
+                    pending_call = repository.get_tool_call(approval.tool_call_id)
+                    action_title, details = approval_details(
+                        pending_call.tool_name, pending_call.arguments, session
+                    )
+                except Exception:
+                    action_title, details = None, []
                 pending_approval = AgentApprovalPresentation(
+                    action_title=action_title,
+                    details=[detail.model_dump() for detail in details],
                     id=approval.id,
                     tool_call_id=approval.tool_call_id,
                     status=approval.status,
@@ -182,6 +241,7 @@ class ConversationService:
                                 error_code=call.error_code,
                                 summary=summary,
                                 next_action=next_action,
+                                choices=_tool_choices(call, repository),
                             ),
                         }
                     )
@@ -193,13 +253,35 @@ class ConversationService:
         conversation_id: str,
         payload: MessageCreateRequest,
     ) -> MessageAcceptedResponse:
+        if payload.preferred_skill_id:
+            from ..agents.skills.catalog import build_skill_catalog
+
+            try:
+                build_skill_catalog().get(payload.preferred_skill_id, "1")
+            except LookupError as exc:
+                raise AgentConversationError(
+                    status_code=400,
+                    code="UNKNOWN_SKILL",
+                    message="Preferred skill is not in the catalog",
+                    resolution="Select a near-term skill: evidence-qa, report-critic, literature-scout, or task-workflow",
+                    retryable=False,
+                ) from exc
         with Session(self.engine) as session:
             accepted = AgentRepository(session).accept_user_message(
                 conversation_id,
                 content=payload.content,
                 idempotency_key=payload.idempotency_key,
+                preferred_skill_id=payload.preferred_skill_id,
+                bound_task_id=payload.bound_task_id,
             )
         if not accepted.reused:
+            try:
+                with Session(self.engine) as session:
+                    from .notebook_service import NotebookService
+
+                    NotebookService(session).maybe_autotitle(conversation_id, payload.content)
+            except Exception:
+                pass
             self._schedule(accepted.turn.id)
         return MessageAcceptedResponse(
             conversation_id=conversation_id,
@@ -226,6 +308,9 @@ class ConversationService:
                 decision=payload.decision,
                 idempotency_key=payload.idempotency_key,
             )
+            comment = (payload.comment or "").strip()
+            if changed and comment and approval.status.value == "rejected":
+                repository.set_rejection_comment(approval_id, comment)
         if changed:
             self._schedule_resume(approval.turn_id, approval.id)
         return ApprovalDecisionResponse(
@@ -261,16 +346,58 @@ class ConversationService:
         return True
 
     async def _run(self, turn_id: str) -> None:
-        with Session(self.engine) as session:
-            repository = AgentRepository(session)
-            runtime = self.runtime_factory(repository)
-            await runtime.run(turn_id)
+        try:
+            with Session(self.engine) as session:
+                repository = AgentRepository(session)
+                runtime = self.runtime_factory(repository)
+                await runtime.run(turn_id)
+        except Exception:
+            logging.getLogger(__name__).exception("agent turn %s crashed outside the runtime", turn_id)
+            await self._fail_crashed_turn(turn_id)
 
     async def _resume(self, turn_id: str, approval_id: str) -> None:
-        with Session(self.engine) as session:
-            repository = AgentRepository(session)
-            runtime = self.runtime_factory(repository)
-            await runtime.resume(approval_id)
+        try:
+            with Session(self.engine) as session:
+                repository = AgentRepository(session)
+                runtime = self.runtime_factory(repository)
+                await runtime.resume(approval_id)
+        except Exception:
+            logging.getLogger(__name__).exception("agent resume %s crashed", turn_id)
+            # A resume runs while the turn still reads waiting_user (seen: a regeneration
+            # crashed after approval and the card's call stayed "running").
+            await self._fail_crashed_turn(turn_id, resumed=True)
+
+    async def _fail_crashed_turn(
+        self, turn_id: str, *, attempts: int = 5, resumed: bool = False
+    ) -> None:
+        """Mark a crashed turn failed so the UI never spins forever.
+
+        Seen in a real run: SQLite "database is locked" hit both the turn and the
+        runtime's own failure write, leaving the turn "running" until restart. Retry the
+        failure write in a fresh session with backoff.
+        """
+        for attempt in range(attempts):
+            try:
+                with Session(self.engine) as session:
+                    repository = AgentRepository(session)
+                    turn = repository.get_turn(turn_id)
+                    active = {TurnStatus.RUNNING, TurnStatus.ACCEPTED}
+                    if resumed:
+                        active.add(TurnStatus.WAITING_USER)
+                    if turn.status not in active:
+                        return
+                    runtime = self.runtime_factory(repository)
+                    fail = getattr(runtime, "_fail", None)
+                    if callable(fail):
+                        fail(turn_id, "AGENT_INTERNAL_ERROR")
+                    else:
+                        repository.fail_turn(turn_id, error_code="AGENT_INTERNAL_ERROR")
+                    return
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "could not mark crashed turn %s failed (attempt %d)", turn_id, attempt + 1
+                )
+                await asyncio.sleep(min(2 ** attempt, 10))
 
     async def reconcile_startup(self) -> list[str]:
         with Session(self.engine) as session:
@@ -317,6 +444,8 @@ def _build_runtime(repository: AgentRepository):
     )
 
     def evidence_loader(task_id: str) -> dict[str, EvidenceDescriptor]:
+        if not task_id:
+            return {}
         return {
             item.id: EvidenceDescriptor(
                 id=item.id,
@@ -326,7 +455,10 @@ def _build_runtime(repository: AgentRepository):
             for item in EvidenceRepository(repository.session).list_by_task(task_id)
         }
 
+    from .notebook_service import NotebookService
+
     return AgentTurnRuntime(
+        notebook=NotebookService(repository.session),
         repository=repository,
         skills=build_skill_catalog(),
         registry=build_agent_tool_registry(facade),

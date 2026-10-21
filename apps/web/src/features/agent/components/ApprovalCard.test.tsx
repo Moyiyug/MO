@@ -63,8 +63,8 @@ describe('ApprovalCard', () => {
       />,
     )
 
-    expect(screen.getByText('该操作需要显式确认。')).toBeInTheDocument()
-    expect(screen.getByText('批准后可能推进受控研究操作。')).toBeInTheDocument()
+    expect(screen.getByText('这个操作会改动研究内容，需要你确认后才会执行。')).toBeInTheDocument()
+    expect(screen.getByText('批准后会执行上面的操作；拒绝则什么都不会改变。')).toBeInTheDocument()
     expect(screen.getByText('请选择批准或拒绝。')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('/mnt/data/private.txt')
     expect(document.body).not.toHaveTextContent('xoxb-')
@@ -74,7 +74,7 @@ describe('ApprovalCard', () => {
   it('labels omitted server risk as unknown instead of inventing a level', () => {
     render(<ApprovalCard approval={{ ...waitingApproval, risk: null }} />)
 
-    expect(screen.getByText('风险等级未由服务端提供')).toBeInTheDocument()
+    expect(screen.getByText('需审批')).toBeInTheDocument()
     expect(screen.queryByText('低风险')).not.toBeInTheDocument()
     expect(screen.queryByText('中风险')).not.toBeInTheDocument()
     expect(screen.queryByText('高风险')).not.toBeInTheDocument()
@@ -221,5 +221,23 @@ describe('ApprovalCard', () => {
     expect(mutateAsync.mock.calls[1][0].payload.idempotency_key).toBe(
       'approval:approve:new-life',
     )
+  })
+
+  it('sends a rejection comment only through 拒绝并说明', async () => {
+    const user = userEvent.setup()
+    mutateAsync.mockResolvedValue({ status: 'rejected' })
+    vi.mocked(createIdempotencyKey).mockReset().mockReturnValue('approval:reject:key-c')
+    render(<ApprovalCard approval={waitingApproval} />)
+
+    await user.click(screen.getByRole('button', { name: '拒绝并说明' }))
+    await user.type(screen.getByPlaceholderText('例如：只改第二段'), '只改第二段')
+    await user.click(screen.getByRole('button', { name: '拒绝并发送说明' }))
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1))
+    expect(mutateAsync.mock.calls[0][0].payload).toEqual({
+      decision: 'reject',
+      idempotency_key: 'approval:reject:key-c',
+      comment: '只改第二段',
+    })
   })
 })

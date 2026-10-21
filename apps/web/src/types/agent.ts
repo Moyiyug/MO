@@ -144,11 +144,15 @@ export interface ConversationCreateRequest {
 export interface MessageCreateRequest {
   content: string
   idempotency_key: string
+  preferred_skill_id?: string | null
+  bound_task_id?: string | null
 }
 
 export interface ApprovalDecisionRequest {
   decision: ApprovalDecision
   idempotency_key: string
+  /** Rejection only: with a comment the agent adapts and continues; without, the turn ends. */
+  comment?: string | null
 }
 
 export interface ConversationListQuery {
@@ -192,6 +196,25 @@ export interface AgentToolCallPresentation {
   error_code: string | null
   summary: string
   next_action: string | null
+  /** Pickable candidates (find_tasks). Ids stay internal; only titles are shown. */
+  choices?: AgentToolChoice[]
+}
+
+export interface AgentToolChoice {
+  kind: 'task'
+  task_id: string
+  title: string
+  status: string
+  updated_at: string | null
+  has_report: boolean
+  /** Plain-Chinese hint telling same-named tasks apart (repos, report version, goal diff). */
+  detail?: string | null
+}
+
+export interface AgentApprovalDetail {
+  label: string
+  value: string
+  kind?: 'text' | 'quote' | 'rewrite' | string
 }
 
 export interface AgentApprovalPresentation {
@@ -202,6 +225,8 @@ export interface AgentApprovalPresentation {
   impact: string
   required_action: string
   risk: ApprovalRisk
+  action_title?: string | null
+  details?: AgentApprovalDetail[]
 }
 
 export interface AgentTurnFailurePresentation {

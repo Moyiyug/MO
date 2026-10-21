@@ -19,8 +19,8 @@ function formatDate(value: string): string {
 export function ArtifactProvenance({ artifact }: { artifact: ResearchArtifact }) {
   const { provenance } = artifact
   return (
-    <section className="border-l border-blue-200 pl-4" aria-labelledby="artifact-provenance-title">
-      <p className="font-mono text-xs uppercase text-blue-700">来源 · 版本 {artifact.version}</p>
+    <section className="m3-panel m3-art-prov" aria-labelledby="artifact-provenance-title">
+      <p className="m3-art-code">来源 · 版本 {artifact.version}</p>
       <h2 id="artifact-provenance-title" className="mt-2 font-semibold">版本与来源</h2>
       <dl className="mt-3 space-y-2 text-sm">
         <div>

@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Archive, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -9,6 +9,8 @@ import {
   useSubmitConversationMessage,
 } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
+import { BrandLoader, LoaderBlock, PhaseText, Skeleton } from '@/components/ui/loading'
+import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import { MESSAGE_LIST_QUERY_CONSTRAINTS, type ConversationEvent } from '@/types/agent'
 import type { ApprovalStatus, ConversationMessage } from '@/types/agent'
@@ -16,12 +18,11 @@ import type { ApprovalStatus, ConversationMessage } from '@/types/agent'
 import { approvalCardFromWaitingEvent, type ToolCardModel } from './presentationModels'
 import { useConversationStream } from './stream/useConversationStream'
 import { AgentComposer } from './components/AgentComposer'
-import { AgentContextDrawer } from './components/AgentContextDrawer'
+import { NotebookLayout } from '@/features/notebook/NotebookLayout'
 import { AgentErrorCard } from './components/AgentErrorCard'
 import { ApprovalCard } from './components/ApprovalCard'
 import { MessageTimeline } from './components/MessageTimeline'
 import { ToolCallCard } from './components/ToolCallCard'
-import { safeBusinessText } from './toolPresentation'
 
 function parseCursor(cursor: string | null): number | undefined {
   if (cursor === null || !/^\d+$/.test(cursor)) return undefined
@@ -161,6 +162,8 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
         impact: conversation.data.pending_approval.impact,
         requiredAction: conversation.data.pending_approval.required_action,
         risk: conversation.data.pending_approval.risk,
+        actionTitle: conversation.data.pending_approval.action_title ?? null,
+        details: conversation.data.pending_approval.details ?? [],
       }
     : null
   const latestApproval = eventApproval ?? detailApproval
@@ -198,6 +201,13 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     !hasAssistantDraft &&
     toolCards.length === 0 &&
     handoff?.status !== 'submitting'
+  const showWorking =
+    activeTurn &&
+    !approval &&
+    !approvalRestoring &&
+    !hasAssistantDraft &&
+    toolCards.length > 0 &&
+    handoff?.status !== 'submitting'
 
   const retryHandoff = async () => {
     if (!handoff || handoff.status !== 'failed' || submitMessage.isPending) return
@@ -217,13 +227,13 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   }
 
   if (conversation.isLoading) {
-    return <div className="flex h-full min-h-0 items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="mr-2 size-4 animate-spin" />正在恢复会话…</div>
+    return <div className="flex h-full min-h-0 items-center justify-center"><LoaderBlock phase="正在打开笔记本…" /></div>
   }
   if (conversation.isError || !conversation.data) {
     return (
       <div className="mx-auto max-w-xl p-6">
         <div role="alert" className="mo-blueprint-panel space-y-4 border-red-200 p-5">
-          <h1 className="font-semibold">会话暂时无法加载</h1>
+          <h1 className="font-semibold">笔记本暂时无法加载</h1>
           <p className="text-sm text-[var(--mo-ink-muted)]">没有展示服务端技术详情。你可以安全重试。</p>
           <Button type="button" variant="outline" aria-label="重试加载会话" onClick={() => void conversation.refetch()}><RefreshCw aria-hidden="true" />重试</Button>
         </div>
@@ -231,110 +241,115 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     )
   }
 
-  const rawTitle = conversation.data.title?.trim() ?? ''
-  const title = rawTitle
-    ? safeBusinessText(rawTitle, '会话标题无法安全显示')
-    : '未命名会话'
-
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <header className="mo-subtle-field flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--mo-line)] px-4 py-3 sm:px-6">
-        <div className="min-w-0">
-          <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-[var(--mo-blue)] uppercase">Agent conversation</p>
-          <h1 className="truncate text-lg font-semibold">{title}</h1>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--mo-ink-muted)]">
-          {stream.connection === 'reconnecting' ? <span role="status" className="inline-flex items-center gap-1.5"><RefreshCw aria-hidden="true" className="size-3.5 animate-spin" />正在重新连接…</span> : null}
-          {stream.connection === 'connecting' ? <span role="status">正在连接实时状态…</span> : null}
-          {conversation.data.status === 'idle' && messages.length > 0 ? <span className="inline-flex items-center gap-1"><ShieldCheck aria-hidden="true" className="size-3.5" />已恢复服务端记录</span> : null}
-          {archived ? <span className="inline-flex items-center gap-1 text-slate-700"><Archive aria-hidden="true" className="size-3.5" />此会话已归档</span> : null}
-        </div>
-      </header>
-
-      <section className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label="会话内容">
-        {turnFailed ? (
-          <div className="mx-auto max-w-[52rem] px-3 pt-4 sm:px-6">
-            <AgentErrorCard
-              error={failurePresentation ? {
-                code: failurePresentation.error_code,
-                message: failurePresentation.message,
-                resolution: failurePresentation.resolution,
-                retryable: failurePresentation.retryable,
-              } : {
-                code: 'AGENT_TURN_FAILED',
-                message: '本轮研究未能完成。',
-                resolution: '请刷新会话并查看当前审计状态；未知失败不会自动重试。',
-                retryable: false,
-              }}
-              onRecover={
-                failurePresentation?.retryable && latestUserMessage
-                  ? () => setDraft(conversationId, latestUserMessage.content)
-                  : undefined
-              }
-              recoverLabel="编辑后再次发送"
+    <NotebookLayout
+      conversationId={conversationId}
+      conversation={conversation.data}
+      messages={messages}
+      streamConnection={stream.connection}
+      archived={archived}
+      activeTurn={activeTurn}
+      onEvidence={(evidenceId) => openContext({ kind: 'evidence', id: evidenceId })}
+      evidenceTaskIds={evidenceTaskIds}
+      composer={(extra) => (
+        <AgentComposer
+          conversationId={conversationId}
+          activeTurn={activeTurn}
+          archived={archived}
+          scenarioSelection={false}
+          placeholder="就勾选的来源提问，例如：这个仓库的核心算法是什么？"
+          {...extra}
+        />
+      )}
+      timeline={(extra) => (
+        <>
+          {messagePages.hasPreviousPage ? (
+            <div className="flex justify-center px-4 pt-4">
+              <Button type="button" variant="outline" size="sm" disabled={messagePages.isFetchingPreviousPage} onClick={() => void messagePages.fetchPreviousPage()}>
+                {messagePages.isFetchingPreviousPage ? '正在加载…' : '加载更早消息'}
+              </Button>
+            </div>
+          ) : null}
+          {messagePages.isLoading ? <p role="status" className="mo-thread-wrap py-10 text-sm text-[var(--mo-ink-muted)]">正在加载消息…</p> : null}
+          {messagePages.isError ? <div role="alert" className="mo-thread-wrap py-8"><p>消息暂时无法加载。</p><Button className="mt-3" type="button" size="sm" variant="outline" onClick={() => void messagePages.refetch()}>重试加载消息</Button></div> : null}
+          {!messagePages.isLoading && !messagePages.isError ? (
+            <MessageTimeline
+              messages={messages}
+              draftByTurn={stream.draftByTurn}
+              handoff={handoffReconciled ? undefined : handoff}
+              onRetryHandoff={() => void retryHandoff()}
+              handoffRetrying={submitMessage.isPending}
+              onEvidenceClick={(evidenceId) => openContext({ kind: 'evidence', id: evidenceId })}
+              {...extra}
             />
-          </div>
-        ) : null}
-        {approvalRestoring ? (
-          <p role="status" aria-label="正在恢复审批信息…" className="px-3 pt-4 text-sm text-[var(--mo-ink-muted)] sm:px-6">正在恢复审批信息…</p>
-        ) : null}
-        {approval ? <div className="space-y-3 px-3 pt-4 sm:px-6"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
-        {toolCards.length > 0 ? <div className="space-y-3 px-3 pt-4 sm:px-6">{toolCards.map((tool) => <ToolCallCard key={tool.id} model={tool} />)}</div> : null}
-        {messagePages.isLoading ? <p role="status" className="px-6 py-10">正在加载消息…</p> : null}
-        {messagePages.isError ? <div role="alert" className="px-6 py-8"><p>消息暂时无法加载。</p><Button className="mt-3" type="button" size="sm" variant="outline" onClick={() => void messagePages.refetch()}>重试加载消息</Button></div> : null}
-        {!messagePages.isLoading && !messagePages.isError ? (
-          <MessageTimeline
-            messages={messages}
-            draftByTurn={stream.draftByTurn}
-            handoff={handoffReconciled ? undefined : handoff}
-            onRetryHandoff={() => void retryHandoff()}
-            handoffRetrying={submitMessage.isPending}
-          />
-        ) : null}
-        {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
-          <div
-            role="status"
-            aria-label="Agent 正在处理请求"
-            className="mo-agent-processing"
-          >
-            <span className="mo-agent-processing-dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <span>正在选择研究路径并准备回复</span>
-          </div>
-        ) : null}
+          ) : null}
+          {messagePages.hasNextPage ? (
+            <div className="flex justify-center px-4 pb-6">
+              <Button type="button" variant="outline" size="sm" disabled={messagePages.isFetchingNextPage} onClick={() => void messagePages.fetchNextPage()}>
+                {messagePages.isFetchingNextPage ? '正在加载…' : '加载更多消息'}
+              </Button>
+            </div>
+          ) : null}
+          {toolCards.length > 0 ? <div className="mo-thread-wrap space-y-2 pt-2">{toolCards.map((tool) => <ToolCallCard key={tool.id} model={tool} />)}</div> : null}
+          {approvalRestoring ? (
+            <p role="status" aria-label="正在恢复审批信息…" className="mo-thread-wrap pt-3 text-sm text-[var(--mo-ink-muted)]">正在恢复审批信息…</p>
+          ) : null}
+          {approval ? <div className="mo-thread-wrap pt-3"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
+          {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
+            <AgentProcessing />
+          ) : showWorking && !messagePages.isLoading && !messagePages.isError ? (
+            <AgentWorking />
+          ) : null}
+          {turnFailed ? (
+            <div className="mo-thread-wrap pt-4">
+              <AgentErrorCard
+                error={failurePresentation ? {
+                  code: failurePresentation.error_code,
+                  message: failurePresentation.message,
+                  resolution: failurePresentation.resolution,
+                  retryable: failurePresentation.retryable,
+                } : {
+                  code: 'AGENT_TURN_FAILED',
+                  message: '本轮研究未能完成。',
+                  resolution: '请刷新会话并查看当前审计状态；未知失败不会自动重试。',
+                  retryable: false,
+                }}
+                onRecover={
+                  failurePresentation?.retryable && latestUserMessage
+                    ? () => setDraft(conversationId, latestUserMessage.content)
+                    : undefined
+                }
+                recoverLabel="编辑后再次发送"
+              />
+            </div>
+          ) : null}
+        </>
+      )}
+    />
+  )
+}
 
-        {messagePages.hasPreviousPage ? (
-          <div className="flex justify-center px-4 pb-4">
-            <Button type="button" variant="outline" disabled={messagePages.isFetchingPreviousPage} onClick={() => void messagePages.fetchPreviousPage()}>
-              {messagePages.isFetchingPreviousPage ? '正在加载…' : '加载更早消息'}
-            </Button>
-          </div>
-        ) : null}
+const PROCESSING_PHASES = ['读取来源…', '整理要点…', '核对引用…']
 
-        {messages.some((message) => message.task_id || message.evidence_ids.length > 0) ? (
-          <div className="flex min-w-0 flex-wrap gap-2 px-3 pb-4 sm:px-6" aria-label="会话上下文快捷查看">
-            {[...new Set(messages.flatMap((message) => message.task_id ? [message.task_id] : []))].map((taskId) => (
-              <Button key={taskId} type="button" size="sm" variant="outline" onClick={() => openContext({ kind: 'task', id: taskId })}>查看任务上下文</Button>
-            ))}
-            {[...new Set(messages.flatMap((message) => message.evidence_ids))].map((evidenceId) => (
-              <Button key={evidenceId} type="button" size="sm" variant="ghost" onClick={() => openContext({ kind: 'evidence', id: evidenceId })}>查看证据上下文</Button>
-            ))}
-          </div>
-        ) : null}
-        {messagePages.hasNextPage ? (
-          <div className="flex justify-center px-4 pb-6">
-            <Button type="button" variant="outline" disabled={messagePages.isFetchingNextPage} onClick={() => void messagePages.fetchNextPage()}>
-              {messagePages.isFetchingNextPage ? '正在加载…' : '加载更多消息'}
-            </Button>
-          </div>
-        ) : null}
-      </section>
+/** Waiting for the first token (AUDIT §4.1): the MO mark thinking + phase text with a sheen + an answer-shaped skeleton. */
+function AgentProcessing() {
+  const phase = usePhaseCycle(PROCESSING_PHASES, true, 3200)
+  return (
+    <div role="status" aria-label="Agent 正在处理请求" className="mo-agent-processing mo-thread-wrap">
+      <PhaseText className="mo-thinking" text={phase} leading={<BrandLoader size={32} label="MO 正在思考" className="mo-thinking-mark" />} />
+      <Skeleton shape="answer" className="mo-processing-skel" />
+    </div>
+  )
+}
 
-      <AgentComposer conversationId={conversationId} activeTurn={activeTurn} archived={archived} />
-      <AgentContextDrawer evidenceTaskIds={evidenceTaskIds} />
+const WORKING_PHASES = ['查阅来源…', '整理要点…', '组织回答…']
+
+/** Tools are running and no answer text yet: keep the thinking mark visible under the tool rows. */
+function AgentWorking() {
+  const phase = usePhaseCycle(WORKING_PHASES, true, 4000)
+  return (
+    <div role="status" aria-label="Agent 正在查阅" className="mo-agent-processing is-compact mo-thread-wrap">
+      <PhaseText className="mo-thinking" text={phase} leading={<BrandLoader size={24} label="MO 正在思考" className="mo-thinking-mark" />} />
     </div>
   )
 }

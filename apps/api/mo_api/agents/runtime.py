@@ -3,30 +3,236 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import uuid
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..adapters.model_gateway.gateway import ModelCallError
 from ..adapters.model_gateway.profiles import ModelConfigError
 from ..models.agent import (
+    AgentToolResult,
     AgentToolError,
     ConversationEventType,
     MessageRole,
     TurnStatus,
 )
+from .guards import TurnToolGuard
+from .tools.result_budget import tool_context_content
 from .model_protocol import AgentModelClient, AgentModelTurn
 from .policy import (
+    tool_not_allowed,
+    NOTEBOOK_EVIDENCE_SCOPE,
+    PROPOSAL_BACKSTOP,
     AgentPolicyGuard,
     EvidenceDescriptor,
     PolicyContext,
     validate_assistant_claims,
 )
 from .skills.catalog import SkillCatalog
-from .tools.contracts import AgentToolContext
+from .tools.contracts import AgentToolContext, AgentToolDefinition
 from .tools.registry import AgentToolRegistry, sanitize_summary
+
+
+_USER_FACING_CODES: dict[str, str] = {
+    "CREATED": "已创建",
+    "PLANNING": "计划生成中",
+    "WAITING_USER_CLARIFICATION": "等待补充说明",
+    "WAITING_USER_APPROVAL": "等待批准计划",
+    "PLAN_APPROVED": "计划已批准",
+    "EXECUTING": "执行中",
+    "REPLANNING": "重新规划中",
+    "REPORT_DRAFT": "报告草稿",
+    "REVIEW_REQUIRED": "待复核",
+    "GENERATION_NEEDS_REVIEW": "上一次生成未完成",
+    "TASK_STATE_CONFLICT": "任务当前状态不允许该操作",
+    "REPORT_EVIDENCE_GATE_BLOCKED": "证据核对未通过",
+    "REPORT_BUDGET_EXHAUSTED": "报告生成预算已用完",
+    "REPORT_BUDGET_UNAVAILABLE": "暂时读不到生成预算",
+    "MODEL_QUOTA_EXHAUSTED": "模型账户余额不足",
+    "MODEL_AUTH_FAILED": "模型服务认证失败",
+    "VERSION_CONFLICT": "报告版本已更新",
+    "REPORT_NOT_READY": "报告尚未就绪",
+    "REPORT_SNAPSHOT_NOT_FOUND": "找不到报告",
+    "ARTIFACT_NOT_FOUND": "找不到研究对象",
+    "REGENERATION_APPROVAL_REQUIRED": "需要先批准再生成",
+    "IDEMPOTENCY_CONFLICT": "重复提交",
+    "DOMAIN_ACTION_FAILED": "操作失败",
+    "RUN_LOG_REQUIRED": "缺少运行记录",
+    "APPROVAL_REQUIRED": "需要审批",
+    "FULL_REGEN_NOT_AVAILABLE": "需要按章节重新生成",
+    "TASK_CHOICE_REQUIRED": "需要先选择任务",
+    "PAPER_SCOUT_SKIPPED": "论文调研未执行",
+}
+_CODE_TOKEN = re.compile(
+    r"`?\b(" + "|".join(sorted(_USER_FACING_CODES, key=len, reverse=True)) + r")\b`?"
+)
+
+
+_FORCED_ONLY_SKILLS = frozenset({"guided-tutor"})
+
+# Deterministic routing for intents the LLM router gets wrong. A chapter rewrite asked
+# in plain words went to task-workflow, which cannot regenerate: the model kept calling
+# the forbidden tool until the turn's call budget ran out.
+_PICK_CONTINUATION_RE = re.compile(r"^\s*就用「.+」这个任务[，,]\s*继续刚才的请求")
+_REWRITE_VERB_RE = re.compile(r"改写|重写|重新生成|再生成|重新写|改成|改得|润色")
+_WEAK_REWRITE_VERB_RE = re.compile(r"更新|修改|修正")
+_REPORT_PART_RE = re.compile(r"章|章节|小节|段落|报告")
+_CHAPTER_RE = re.compile(r"第.{1,3}章|一章|这章|该章|章节|小节|段落")
+_EVIDENCE_FIRST_RE = re.compile(r"补.{0,6}证据|论文|调研|文献")
+_NOT_REWRITE_RE = re.compile(r"新建|创建|开一个|开个新")
+# The user explicitly holds off an action in this message ("先别重新生成", "不要去搜新论文",
+# "计划先别批准", "先别真的改"; eval m01/m02/m03/m05): the matching mutating tools are refused
+# before they run (dsh-style: a rule the model only learns by being denied comes too late, so
+# it is also stated in the skill rules). Other actions in the same message stay available.
+_HOLD_NEG = r"(?:先别|先不要|先不用|先不|暂时别|暂时不要|暂时不|还不要|不要|不用|(?<![区分类告差特识级个])别(?!人|的))"
+_HOLD_GAP = r"[^，。,；;！!？?\n]{0,4}?"
+_HOLD_NEG_RE = re.compile(_HOLD_NEG + _HOLD_GAP + r"$")
+# "告诉我你会怎么改" describes the action, it does not ask for it.
+_HOLD_DESCRIBE_RE = re.compile(r"(?:怎么|怎样|如何|打算|准备)$")
+_HOLD_OFF: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = tuple(
+    (re.compile(verbs), tools)
+    for verbs, tools in (
+        (r"(?:改|动|重写|重新生成|重生成|生成|修改|改写|润色)",
+         frozenset({"report_manage.request_regeneration", "report_manage.rewrite_sentence"})),
+        (r"(?:搜|找|检索|查)(?:新)?(?:的)?(?:论文|文献|资料|引用)", frozenset({"research_read.scout_papers"})),
+        (r"(?:批准|审批|通过)", frozenset({"plan_manage.approve_plan"})),
+        (r"(?:定稿|确认报告)", frozenset({"report_manage.confirm_report"})),
+        (r"(?:开始|执行|启动|跑)", frozenset({"execution_manage.start_execution"})),
+        (r"(?:建|创建|新建|开)(?:个|一个)?(?:新)?(?:研究)?任务", frozenset({"task_manage.create_task"})),
+        (r"(?:重新规划|重规划|改计划)", frozenset({"plan_manage.request_replan"})),
+    )
+)
+
+
+def held_off_tools(text: str) -> frozenset[str]:
+    """Tools the user held off in this message. A verb counts as held off only when every
+    mention of it is negated: "不用改代码，直接把第3章重写" and "不要改结论，只润色语言" still
+    ask for the rewrite, while "先别重新生成，先说说问题" does not."""
+    text = text or ""
+    held: set[str] = set()
+    for pattern, tools in _HOLD_OFF:
+        mentions = [
+            m.start() for m in pattern.finditer(text)
+            if not _HOLD_DESCRIBE_RE.search(text[max(0, m.start() - 4):m.start()])
+        ]
+        if mentions and all(_HOLD_NEG_RE.search(text[max(0, i - 12):i]) for i in mentions):
+            held |= tools
+    return frozenset(held)
+# Which skill to switch to when the model proposes a tool its skill may not call.
+# Chinese copy for refusals the runtime raises itself (shown on the tool card, never to the model).
+_USER_COPY: dict[str, tuple[str, str | None]] = {
+    "TOOL_NOT_FOUND": ("这个操作暂不可用，Agent 会换一种做法。", None),
+    "INVALID_TOOL_ARGUMENTS": ("参数不符合要求，Agent 会修正后重试。", None),
+    "FULL_REGEN_NOT_AVAILABLE": ("整份报告不能一次重写，改为按章节重新生成。", None),
+    "TASK_CHOICE_REQUIRED": ("有多个同名任务，需要你先在候选卡里选一个。", None),
+    "TOOL_CALL_LIMIT_REACHED": (
+        "这一轮能调用的工具次数用完了，这一步没有执行。",
+        "可以发一条新消息让我接着做剩下的部分。",
+    ),
+    "REGEN_RETRY_NOT_USEFUL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
+    "REGEN_RETRY_LIMIT": ("这一章已经连续两次没通过证据核对，本轮不再重试。", "先补一轮证据，或换一处修改。"),
+    "REGEN_RETRY_IDENTICAL": ("同样的修改刚刚没通过，没有再提交一次。", "可以收窄修改要求，或先补充证据。"),
+    "REGEN_RETRY_NEEDS_EXPLANATION": ("需要先向你说明上次为什么没通过，再提新方案。", None),
+    "REPEATED_TOOL_CALL": ("同样的操作已经做过，不再重复。", None),
+    "MODEL_QUOTA_EXHAUSTED": ("模型账户余额不足，这一步没有执行。", "充值后再重新发起这一步。"),
+    "MODEL_AUTH_FAILED": ("模型服务认证失败，这一步没有执行。", "检查模型 API Key 配置后再试。"),
+    "PLAN_REVIEW_REQUIRED": ("新计划刚生成，需要你先看过再批准，我没有替你批准。", "在任务页查看新计划后批准。"),
+    "USER_ASKED_TO_WAIT": ("你说了先不做这一步，所以没有执行。", None),
+    "SKILL_SWITCH_UNAVAILABLE": ("这一步不需要切换处理方式。", None),
+    "TOOL_NOT_AVAILABLE": ("笔记本里还没有来源，这一步没法检索。", "先添加来源，或直接提问。"),
+    "NOT_EXECUTED": ("这一步在等待你审批时没有执行。", None),
+}
+
+SWITCH_SKILL_TOOL = "agent.switch_skill"
+
+
+class SwitchSkillArgs(BaseModel):
+    skill_id: str = Field(description="Target skill id from the list in the description")
+    reason: str = Field(default="", description="One short sentence: what the request needs")
+
+
+def _switch_skill_definition(current: Any, skills: list[Any]) -> AgentToolDefinition[Any, Any]:
+    """A handoff the model can call when the request needs tools this skill does not have.
+
+    dsh: a rule the model can only discover by being denied is one it corrects too late, so
+    the other skills and what they can do are listed up front."""
+    lines = [
+        f"- {s.id}: {s.purpose.split('. ')[0].rstrip('.')}"
+        for s in skills
+        if s.id != current.id and s.id not in _FORCED_ONLY_SKILLS
+    ]
+
+    async def _never(context: Any, args: Any) -> Any:  # handled by the runtime
+        raise RuntimeError("agent.switch_skill is handled by the runtime")
+
+    return AgentToolDefinition(
+        name=SWITCH_SKILL_TOOL,
+        version="1",
+        description=(
+            f"You are in skill '{current.id}'. If the user's request needs a capability your "
+            "listed tools do not cover, call this ONCE, alone, before anything else, to hand the "
+            "request to the right skill; its tools then become available in this same turn. "
+            "Before telling the user something cannot be done here, check the list: if another "
+            "skill can do it, call this instead of refusing or guessing. "
+            "Do not call it when your own tools suffice or when a plain answer is enough. "
+            "Skills:\n" + "\n".join(lines)
+        ),
+        args_model=SwitchSkillArgs,
+        data_model=SwitchSkillArgs,
+        risk="low",
+        mutating=False,
+        handler=_never,
+    )
+
+
+_REGEN_QUALIFIED = frozenset(
+    {"report_manage.request_regeneration@1", "report_manage.rewrite_sentence@1"}
+)
+
+_TOOL_HOME_SKILL = {
+    "report_manage.request_regeneration": "report-critic",
+    "report_manage.rewrite_sentence": "report-critic",
+    "report_manage.confirm_report": "report-critic",
+    "research_read.scout_papers": "literature-scout",
+    "task_manage.create_task": "task-workflow",
+    "execution_manage.start_execution": "task-workflow",
+    "execution_manage.resolve_step_approval": "task-workflow",
+}
+
+
+def rewrite_intent_skill(text: str) -> str | None:
+    """report-critic for a chapter/report rewrite, literature-scout when evidence comes first."""
+    text = (text or "").strip()
+    if not text or _NOT_REWRITE_RE.search(text):
+        return None
+    strong = _REWRITE_VERB_RE.search(text) and _REPORT_PART_RE.search(text)
+    weak = _WEAK_REWRITE_VERB_RE.search(text) and _CHAPTER_RE.search(text)
+    if not (strong or weak):
+        return None
+    return "literature-scout" if _EVIDENCE_FIRST_RE.search(text) else "report-critic"
+
+
+def is_pick_continuation(text: str) -> bool:
+    return bool(_PICK_CONTINUATION_RE.search(text or ""))
+
+
+def scrub_internal_codes(text: str) -> str:
+    """Last line of defence: never show internal status/error codes to users."""
+    if not text:
+        return text
+    text = _RAW_ID_CITATION.sub("", text)
+    return _CODE_TOKEN.sub(lambda m: _USER_FACING_CODES[m.group(1)], text)
+
+
+# A raw evidence/task id the model pasted as a citation, e.g. "[cc3f85d9…]" (32 hex) or
+# "[id1, id2]". The ids are already attached to the message as evidence chips.
+_RAW_ID_CITATION = re.compile(
+    r"\s?[\[【]\s*[0-9a-f]{32}(?:\s*[,，、;；]\s*[0-9a-f]{32})*\s*[\]】]"
+)
 
 
 class TurnOutcome(BaseModel):
@@ -39,6 +245,286 @@ class TurnOutcome(BaseModel):
     assistant_message_id: str | None = None
 
 
+# Skills whose job is an approval-gated action. If the model only *describes* the
+# action (asks for a textual 「确认」) the runtime nudges it once to call the tool,
+# so a single user sentence yields an approval card.
+_ACTION_SKILL_TOOLS: dict[str, frozenset[str]] = {
+    "report-critic": frozenset(
+        {"report_manage.rewrite_sentence", "report_manage.request_regeneration"}
+    ),
+    "literature-scout": frozenset({"research_read.scout_papers"}),
+    "task-workflow": frozenset({"task_manage.create_task"}),
+}
+_CALL_BUDGET = 6
+
+# A regeneration that stopped on the evidence check or the report budget must not be
+# re-proposed unchanged: the same request fails the same way (or spends again for a
+# coin flip) and the user gets a second approval card with no explanation.
+_REGEN_TOOLS = frozenset(
+    {"report_manage.request_regeneration", "report_manage.rewrite_sentence"}
+)
+_GATE_STOP_CODES = frozenset({"REPORT_EVIDENCE_GATE_BLOCKED"})
+_BUDGET_STOP_CODES = frozenset({"REPORT_BUDGET_EXHAUSTED", "REPORT_BUDGET_UNAVAILABLE"})
+# The model account itself refused (no balance / bad key): every paid step fails the same way.
+_ACCOUNT_STOP_CODES = frozenset({"MODEL_QUOTA_EXHAUSTED", "MODEL_AUTH_FAILED"})
+_REGEN_IDENTITY_IGNORED = frozenset({"idempotency_key", "base_version"})
+_HAN_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def _regen_identity(tool_name: str, arguments: dict[str, Any]) -> str:
+    """What the request asks for, without per-attempt keys or whitespace differences."""
+    core = {
+        key: (re.sub(r"\s+", "", value) if isinstance(value, str) else value)
+        for key, value in sorted((arguments or {}).items())
+        if key not in _REGEN_IDENTITY_IGNORED
+    }
+    return tool_name + ":" + json.dumps(core, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _explains_in_chinese(content: str | None) -> bool:
+    text = (content or "").strip()
+    if text.startswith("{"):
+        return False
+    return len(_HAN_RE.findall(text)) >= 12
+
+
+def regeneration_retry_refusal(
+    prior_calls: list[Any],
+    *,
+    current_call_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    content: str | None,
+    requires_approval: bool,
+) -> AgentToolError | None:
+    """Refuse an approval card that would blindly retry a regeneration that just stopped.
+
+    Rules after a regeneration in this turn stopped on the evidence check or the budget:
+    - budget stop: no further regeneration in this turn (it cannot succeed now);
+    - evidence-check stop: never the identical request again, and at most one changed
+      retry (narrowed request) per turn;
+    - any approval card that follows a stop must come with a short Chinese explanation
+      in the same reply (what blocked, what this next step changes).
+    """
+    if not requires_approval:
+        return None
+    account_stops = [
+        item for item in prior_calls
+        if item.id != current_call_id and item.error_code in _ACCOUNT_STOP_CODES
+    ]
+    if account_stops:
+        quota = any(item.error_code == "MODEL_QUOTA_EXHAUSTED" for item in account_stops)
+        return AgentToolError(
+            code=account_stops[-1].error_code,
+            message=(
+                "The model account has no balance; any paid step fails until the user tops up"
+                if quota
+                else "The model API key was rejected; any paid step fails until it is fixed"
+            ),
+            resolution=(
+                "Do not call tools and do not propose a retry. In one or two short Chinese sentences "
+                "tell the user nothing was changed and that they must "
+                + ("top up the model account (模型账户余额不足，请充值后重试)" if quota
+                   else "fix the model API key in settings")
+                + ", then send the request again"
+            ),
+            retryable=False,
+        )
+    stops = [
+        item
+        for item in prior_calls
+        if item.id != current_call_id
+        and item.tool_name in _REGEN_TOOLS
+        and (item.error_code in _GATE_STOP_CODES or item.error_code in _BUDGET_STOP_CODES)
+    ]
+    if not stops:
+        return None
+    task_id = (arguments or {}).get("task_id")
+    same_task = [s for s in stops if not task_id or (s.arguments or {}).get("task_id") in (None, task_id)]
+    if tool_name in _REGEN_TOOLS and same_task:
+        if any(s.error_code in _BUDGET_STOP_CODES for s in same_task):
+            return AgentToolError(
+                code="REGEN_RETRY_NOT_USEFUL",
+                message="The report budget stopped the previous regeneration; retrying now cannot succeed",
+                resolution=(
+                    "Do not call tools. In two or three short Chinese sentences tell the user the "
+                    "report budget stopped the rewrite, nothing changed, and ask which next step they "
+                    "want: wait and retry later, approve a new report budget on the task page, or "
+                    "pick another task"
+                ),
+                retryable=False,
+            )
+        identity = _regen_identity(tool_name, arguments)
+        if any(_regen_identity(s.tool_name, s.arguments) == identity for s in same_task):
+            return AgentToolError(
+                code="REGEN_RETRY_IDENTICAL",
+                message="This is the same regeneration request that the evidence check just blocked",
+                resolution=(
+                    "Do not repeat it. First explain in one or two short Chinese sentences why it was "
+                    "blocked (too many sentences without evidence support). Then either propose a "
+                    "NARROWED request whose feedback limits the rewrite to claims the existing evidence "
+                    "supports and say in Chinese what differs from the last request, or propose "
+                    "research_read.scout_papers to collect evidence first, or stop and ask the user "
+                    "which of these they want"
+                ),
+                retryable=True,
+            )
+        if len(same_task) >= 2:
+            return AgentToolError(
+                code="REGEN_RETRY_LIMIT",
+                message="The evidence check blocked this section twice in this turn",
+                resolution=(
+                    "Do not call tools. Explain in two or three short Chinese sentences that the "
+                    "rewrite was blocked twice and the report is unchanged, and ask the user whether "
+                    "to collect more evidence first or narrow the request themselves"
+                ),
+                retryable=False,
+            )
+    if not _explains_in_chinese(content):
+        return AgentToolError(
+            code="REGEN_RETRY_NEEDS_EXPLANATION",
+            message="An approval after a blocked regeneration needs an explanation for the user",
+            resolution=(
+                "Propose the call again together with reply text: one or two short Chinese sentences "
+                "saying why the last rewrite was blocked and what this next step changes (for a "
+                "narrowed request: what was removed or limited)"
+            ),
+            retryable=True,
+        )
+    return None
+
+
+def _ambiguous_task_lookup(call: Any) -> bool:
+    if getattr(call, "tool_name", None) != "task_manage.find_tasks":
+        return False
+    result = getattr(call, "result_summary", None)
+    data = result.get("data") if isinstance(result, dict) else None
+    candidates = data.get("candidates") if isinstance(data, dict) else None
+    return isinstance(candidates, list) and len(candidates) > 1
+
+
+def _model_tool_content(tool_name: str, result: Any) -> str:
+    """What the model reads for an executed call: sanitized, without the Chinese user copy,
+    and capped (the full result stays on the tool-call row)."""
+    payload = sanitize_summary(result.model_dump(mode="json", warnings=False))
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        payload["error"] = {
+            k: v for k, v in payload["error"].items() if k not in {"user_message", "user_next"}
+        }
+    return tool_context_content(tool_name, payload)
+
+
+def _budget_note(productive: int) -> str | None:
+    """Tell the model how many useful tool calls remain once half the per-turn budget is used.
+
+    Counts productive calls only: refused/mistaken proposals do not eat the useful budget."""
+    remaining = _CALL_BUDGET - 1 - productive
+    if productive < 3:
+        return None
+    if remaining <= 0:
+        return "本轮工具调用额度已用完：不要再调用任何工具，直接基于已读到的信息作答，并说明还缺什么。"
+    return (
+        f"本轮还可调用 {remaining} 次工具。把剩余调用留给最关键的一步（例如提交改写、发起需审批的动作）；"
+        "信息已经足够时直接行动或作答，不要重复读取。"
+    )
+
+
+_NUDGES = {
+    "report-critic": (
+        "Runtime notice: your review above is already shown to the user. Do NOT ask the user to "
+        "confirm in text. If the user asked to regenerate/rewrite a whole chapter or the whole report, "
+        "now call report_manage.request_regeneration (target_kind='section', the most affected "
+        "canonical section key, feedback from the user's request, task_id); otherwise call "
+        "report_manage.rewrite_sentence for the single most important flawed sentence (exact "
+        "original_sentence, rewritten_sentence, reason, canonical section_key, task_id). The approval "
+        "card the user sees is the confirmation step."
+    ),
+    "literature-scout": (
+        "Runtime notice: do NOT ask the user to confirm in text. Now call research_read.scout_papers "
+        "with task_id, a focused gap_query, and focus_section (canonical section key). The approval "
+        "card the user sees is the confirmation step."
+    ),
+    "task-workflow": (
+        "Runtime notice: do NOT ask the user to confirm in text. If the research topic is known, call "
+        "task_manage.create_task now with your best goal (including problem boundary and comparison "
+        "targets) and repo_urls; the approval card the user sees is the confirmation step and lets "
+        "them reject. Only if the topic itself is missing, reply with a short clarification."
+    ),
+}
+_CONFIRM_MARKERS = (
+    r"确认|是否|要不要|需要我|请回复|请告诉我|告诉我|同意|批准|审批|可以吗|继续吗|"
+    r"confirm|approve|shall i|should i|would you like|let me know"
+)
+_PROPOSAL_MARKERS: dict[str, re.Pattern[str]] = {
+    "report-critic": re.compile(_CONFIRM_MARKERS + r"|原句|改写|section_key|建议", re.IGNORECASE),
+    "literature-scout": re.compile(_CONFIRM_MARKERS + r"|论文|检索|搜索|scout|补证据|补充证据", re.IGNORECASE),
+    "task-workflow": re.compile(_CONFIRM_MARKERS + r"|创建任务|建任务|任务参数|goal|repo_urls", re.IGNORECASE),
+}
+_NUDGE_INTENT: dict[str, re.Pattern[str]] = {
+    "report-critic": re.compile(r"审|评|改|重写|重新生成|重生成|重做|问题|不足|缺口|质量|证据|检查|挑|毛病|review|critique|regenerat", re.I),
+    "literature-scout": re.compile(r"论文|文献|补证据|补充证据|引用|paper|scout", re.I),
+    # Only a request for a NEW task may be nudged to create_task (eval tw03/hx05: status and
+    # delete requests ended in a create_task card).
+    "task-workflow": re.compile(r"新建|创建|建一个|建个|开一个|开个|立项|帮我研究|研究一下|new task", re.I),
+}
+# A pure question about the report ("what changed since the last version?") asks for an
+# answer, not an action card, even though it contains a word like 改 (eval qa07).
+_QUESTION_ONLY = re.compile(
+    r"(什么|哪些|哪里|多少|吗|么|如何|怎么样|区别|差别)\s*[？?]?\s*$|[？?]\s*$"
+)
+_IMPERATIVE = re.compile(r"帮我|请|把|给我|改成|改写|重写|重新生成|修改一下|改一下|润色|补上|定稿")
+def _unknown_section_key(tool_name: str, arguments: dict[str, Any]) -> AgentToolError | None:
+    if tool_name == "report_manage.request_regeneration":
+        if arguments.get("target_kind") != "section":
+            return None
+        raw = arguments.get("target_key")
+    elif tool_name == "report_manage.rewrite_sentence":
+        raw = arguments.get("section_key")
+    else:
+        return None
+    from ..services.agent_research_facade import _resolve_section_key
+    from ..services.report_v3_renderer import SECTION_ARTIFACT_OWNER
+
+    if _resolve_section_key(raw) is not None:
+        return None
+    keys = ", ".join(SECTION_ARTIFACT_OWNER)
+    return AgentToolError(
+        code="INVALID_TOOL_ARGUMENTS",
+        message=f"Unknown section key {raw!r}; valid keys: {keys}",
+        resolution="Use one of the valid keys (sections[].key from get_report) and propose again",
+        retryable=True,
+    )
+
+
+_GUIDED_ANSWER_NUDGE = (
+    "Runtime notice: the learner's message is an attempt at the current check question. Call "
+    "learning.record_answer with their exact words now and relay only the returned feedback; do not "
+    "judge the answer yourself."
+)
+# A source answer that cites nothing (eval nb03 every run, nb02/nb04/qa01 sometimes): the
+# notebook has excerpts, the reply makes research statements, but no [S#.#]/[E#] marker.
+_CITE_NUDGE = (
+    "Runtime notice: your answer above cites no source. Rewrite the same answer grounded in the "
+    "notebook excerpts: end each point with its [S#.#] citation (or [E##] for task evidence). Plain-"
+    "language or big-picture answers still cite the excerpts that show the idea; say 「推断」 for a "
+    "point no excerpt supports. Keep the same structure and length."
+)
+_CITE_SKILLS = frozenset({"notebook-qa", "evidence-qa"})
+_NO_CITE_WANTED = re.compile(r"不用查|不用资料|不需要引用|不用引用|通用概念|无关|闲聊|翻译|写一首|写个|写一个")
+# Only a content question earns the citation nudge: an acknowledgement or "hold on, let me
+# think" must not be pushed into decorating a meta reply with source refs.
+_CITE_WANTED = re.compile(r"[？?]|什么|怎么|为什么|如何|哪|吗|讲|解释|说说|介绍|总结|对比|比较|分析|借鉴|区别|原理|机制|作用|影响")
+# Questions and commands are not answer attempts (提示/跳过/直接告诉我 have their own actions).
+_GUIDED_NOT_ANSWER = re.compile(r"[？?]\s*$|提示|跳过|直接告诉|下一步|换一题|开始|重新")
+_E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
+_S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
+_SPLIT = re.compile(r"\s*[,，;；、]\s*")
+
+
+def _norm_e(ref: str) -> str:
+    return f"E{int(ref[1:]):02d}"
+
+
 class AgentTurnRuntime:
     def __init__(
         self,
@@ -48,25 +534,40 @@ class AgentTurnRuntime:
         registry: AgentToolRegistry,
         model: AgentModelClient,
         evidence_loader: Callable[[str], dict[str, EvidenceDescriptor]],
+        notebook: Any | None = None,
     ) -> None:
         self.repository = repository
         self.skills = skills
         self.registry = registry
         self.model = model
         self.evidence_loader = evidence_loader
+        self.notebook = notebook
         self.policy = AgentPolicyGuard()
+        self._runtime_notes: list[str] = []
+        self._force_answer = False
+        self._budget_note: str | None = None
+        # turn_id -> frozen model context (blocks, retrieved refs, anchored notes)
+        self._frozen: dict[str, dict[str, Any]] = {}
 
     async def run(self, turn_id: str) -> TurnOutcome:
         turn = self.repository.mark_turn_running(turn_id)
-        messages = self._messages(turn.conversation_id)
+        self._runtime_notes = []
+        self._budget_note = None
+        messages = self._model_messages(turn)
         try:
+            forced = self._forced_skill(turn) if turn.skill_id is None else None
+            if forced is None and turn.skill_id is None:
+                forced = self._routed_skill(turn, messages)
+            if forced is not None:
+                self.skills.get(*forced)
+                turn = self.repository.set_turn_skill(turn_id, skill_id=forced[0], skill_version=forced[1])
             if turn.skill_id is None or turn.skill_version is None:
                 self.repository.begin_model_operation(
                     turn_id, kind="select_skill"
                 )
                 try:
                     skill_id, skill_version = await self.model.select_skill(
-                        messages, self.skills.all()
+                        messages, [skill for skill in self.skills.all() if skill.id not in _FORCED_ONLY_SKILLS]
                     )
                 except Exception:
                     self.repository.finish_model_operation(
@@ -81,20 +582,59 @@ class AgentTurnRuntime:
                     turn_id, skill_id=skill_id, skill_version=skill_version
                 )
             skill = self.skills.get(turn.skill_id, turn.skill_version)
+            nudges_used = 0
+            interim_persisted = False
+            switched_skill = False
+            self._runtime_notes = []
+            self._force_answer = False
+
+            self._force_code = "TOOL_NOT_ALLOWED"
 
             while True:
                 turn = self.repository.get_turn(turn_id)
-                if turn.proposed_call_count >= 6:
+                guard = TurnToolGuard.from_calls(self.repository.list_tool_calls_for_turn(turn_id))
+                if (
+                    guard.productive >= _CALL_BUDGET
+                    or turn.proposed_call_count >= PROPOSAL_BACKSTOP
+                ):
                     return self._fail(turn_id, "TOOL_CALL_LIMIT_REACHED")
-                allowed_definitions = [
-                    tool
-                    for tool in self.registry.all()
-                    if tool.qualified_name in skill.allowed_tools
-                ]
+                if not self._force_answer:
+                    forced = guard.force_answer()
+                    if forced is not None:
+                        self._runtime_notes.append(forced)
+                        self._force_answer = True
+                        self._force_code = "TOOL_MISTAKE_LIMIT"
+                reminder = guard.reminder()
+                if reminder is not None and reminder not in self._runtime_notes:
+                    self._runtime_notes.append(reminder)
+                # One visibility per step (dsh: one resolver feeds presentation, lookup and
+                # dispatch): the schema the model sees, the policy check and the registry
+                # invoke all use `visible`; prompt text only mentions tools in it.
+                visible = self._visible_tools(turn, skill)
+                self._budget_note = _budget_note(guard.productive)
+                tools_off = self._force_answer
+                if (
+                    guard.productive >= _CALL_BUDGET - 1
+                    or turn.proposed_call_count >= PROPOSAL_BACKSTOP - 1
+                ):
+                    # One more proposal would hit the hard limit: ask for an answer instead of failing.
+                    tools_off = True
+                    if not self._force_answer:
+                        self._force_code = "TOOL_CALL_LIMIT_REACHED"
+                allowed_definitions = (
+                    []
+                    if tools_off
+                    else [t for t in self.registry.all() if t.qualified_name in visible]
+                )
+                if not tools_off and not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
+                    allowed_definitions = [
+                        *allowed_definitions,
+                        _switch_skill_definition(skill, list(self.skills.all())),
+                    ]
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
                     reply = await self.model.complete(
-                        self._messages(turn.conversation_id),
+                        self._model_messages(turn, visible),
                         allowed_definitions,
                         need_reasoning=skill.id in {
                             "research-design",
@@ -121,9 +661,54 @@ class AgentTurnRuntime:
                         content=reply.content, tool_calls=reply.tool_calls
                     )
                 )
+                if tools_off and normalized.tool_calls:
+                    # Tools are off: the model must answer, not call the refused tool again.
+                    text = (normalized.content or "").strip()
+                    if not text or text.startswith("{"):
+                        return self._fail(turn_id, self._force_code)
+                    normalized = normalized.model_copy(
+                        update={
+                            "tool_calls": [],
+                            "response_kind": (
+                                "navigation"
+                                if normalized.response_kind == "unstructured"
+                                else normalized.response_kind
+                            ),
+                        }
+                    )
                 if not normalized.tool_calls:
+                    if nudges_used < 1 and skill.id == "guided-tutor" and self._guided_answer_unrecorded(turn_id):
+                        # The learner answered the check question but the model judged it
+                        # itself (eval gl04): the state machine never saw the answer.
+                        nudges_used += 1
+                        self._runtime_notes.append(_GUIDED_ANSWER_NUDGE)
+                        continue
+                    if nudges_used < 1 and self._should_nudge(
+                        skill.id, turn_id, normalized.content or ""
+                    ):
+                        nudges_used += 1
+                        if (normalized.content or "").strip() and normalized.response_kind != "unstructured":
+                            self._persist_interim(turn_id, normalized)
+                            interim_persisted = True
+                        self._runtime_notes.append(_NUDGES[skill.id])
+                        continue
+                    if nudges_used < 1 and self._needs_citation(skill.id, turn_id, normalized):
+                        nudges_used += 1
+                        self._runtime_notes.append(_CITE_NUDGE)
+                        continue
                     return self._complete_final(turn_id, normalized)
-                for proposed in normalized.tool_calls:
+                if (
+                    not interim_persisted
+                    and any(
+                        item.name in _ACTION_SKILL_TOOLS.get(skill.id, frozenset())
+                        for item in normalized.tool_calls
+                    )
+                    and len((normalized.content or "").strip()) >= 40
+                    and not (normalized.content or "").lstrip().startswith("{")
+                ):
+                    self._persist_interim(turn_id, normalized)
+                    interim_persisted = True
+                for index, proposed in enumerate(normalized.tool_calls):
                     turn = self.repository.get_turn(turn_id)
                     call = self.repository.record_tool_call(
                         turn_id=turn_id,
@@ -135,8 +720,63 @@ class AgentTurnRuntime:
                         idempotency_key=proposed.id or uuid.uuid4().hex,
                     )
                     turn = self.repository.get_turn(turn_id)
-                    if turn.proposed_call_count >= 6:
+                    guard = TurnToolGuard.from_calls(self.repository.list_tool_calls_for_turn(turn_id))
+                    if (
+                        guard.productive >= _CALL_BUDGET
+                        or turn.proposed_call_count >= PROPOSAL_BACKSTOP
+                    ):
+                        self._reject(turn, call, AgentToolError(
+                            code="TOOL_CALL_LIMIT_REACHED",
+                            message="The turn reached its tool-call limit; this call was not executed",
+                            resolution="Answer the user with what you have",
+                            retryable=False,
+                        ))
                         return self._fail(turn_id, "TOOL_CALL_LIMIT_REACHED")
+                    if proposed.name == SWITCH_SKILL_TOOL:
+                        target_id = str(proposed.arguments.get("skill_id") or "")
+                        target = next(
+                            (s for s in self.skills.all()
+                             if s.id == target_id and s.id not in _FORCED_ONLY_SKILLS),
+                            None,
+                        )
+                        if switched_skill or target is None or target.id == skill.id:
+                            self._reject(turn, call, AgentToolError(
+                                code="SKILL_SWITCH_UNAVAILABLE",
+                                message=(
+                                    "Already switched once this turn" if switched_skill
+                                    else f"Unknown or current skill: {target_id!r}"
+                                ),
+                                resolution="Continue with the tools you have, or answer the user",
+                                retryable=False,
+                            ))
+                            continue
+                        self.repository.set_turn_skill(
+                            turn_id, skill_id=target.id, skill_version=target.version
+                        )
+                        skill = target
+                        switched_skill = True
+                        visible = self._visible_tools(turn, skill)
+                        switched = AgentToolResult[dict](
+                            ok=True,
+                            data={
+                                "switched_to": target.id,
+                                "summary": f"已切换到{target.id}",
+                                "tools": sorted(t.split("@")[0] for t in visible),
+                            },
+                        )
+                        self.repository.complete_tool_call(call.id, result=switched)
+                        self.repository.append_message(
+                            turn.conversation_id,
+                            role=MessageRole.TOOL,
+                            content=_model_tool_content(proposed.name, switched),
+                            turn_id=turn_id,
+                            tool_call_id=call.id,
+                        )
+                        self._skip_rest_of_batch(
+                            turn, skill, normalized.tool_calls[index + 1:],
+                            reason="the skill switched; use the new skill's tools",
+                        )
+                        break  # next step: the model sees the new skill's tools
                     try:
                         definition = self.registry.get(proposed.name, "1")
                     except LookupError:
@@ -146,14 +786,7 @@ class AgentTurnRuntime:
                             resolution="Select a registered tool",
                             retryable=True,
                         )
-                        self.repository.complete_tool_call(call.id, error=error)
-                        self.repository.append_message(
-                            turn.conversation_id,
-                            role=MessageRole.TOOL,
-                            content=json.dumps(error.model_dump(mode="json")),
-                            turn_id=turn_id,
-                            tool_call_id=call.id,
-                        )
+                        self._reject(turn, call, error)
                         continue
                     try:
                         parsed_args = definition.args_model.model_validate(
@@ -166,58 +799,144 @@ class AgentTurnRuntime:
                             resolution="Correct the arguments using the published JSON schema",
                             retryable=True,
                         )
-                        self.repository.complete_tool_call(call.id, error=error)
-                        self.repository.append_message(
-                            turn.conversation_id,
-                            role=MessageRole.TOOL,
-                            content=json.dumps(error.model_dump(mode="json")),
-                            turn_id=turn_id,
-                            tool_call_id=call.id,
-                        )
+                        self._reject(turn, call, error)
+                        continue
+                    if (
+                        definition.qualified_name in skill.allowed_tools
+                        and definition.qualified_name not in visible
+                    ):
+                        self._reject(turn, call, AgentToolError(
+                            code="TOOL_NOT_AVAILABLE",
+                            message=f"{proposed.name} is not available in this step (the notebook has no sources to search)",
+                            resolution="Use the other listed tools, or answer and suggest adding a source",
+                            retryable=False,
+                        ))
+                        continue
+                    repeated = guard.check(proposed.name, proposed.arguments)
+                    if repeated is not None:
+                        self._reject(turn, call, repeated, force_answer=True)
+                        continue
+                    if proposed.name in held_off_tools(self._turn_user_text(turn_id)):
+                        self._reject(turn, call, AgentToolError(
+                            code="USER_ASKED_TO_WAIT",
+                            message=f"The user asked in this message not to do this yet ({proposed.name})",
+                            resolution="Do not call it. Answer the user's question; you may offer this action as "
+                            "an optional next step in one sentence",
+                            retryable=False,
+                        ), force_answer=True)
                         continue
                     decision = self.policy.evaluate(
                         skill,
                         definition,
                         parsed_args,
-                        PolicyContext(
-                            proposed_call_count=turn.proposed_call_count,
-                            task_id=proposed.arguments.get("task_id"),
-                        ),
+                        self._policy_context(turn, proposed, definition, guard),
                     )
+                    if decision.error is not None and decision.error.code == "TOOL_NOT_ALLOWED":
+                        switched = self._switch_skill_for(turn_id, skill, definition, switched_skill)
+                        if switched is not None:
+                            # Re-evaluate the same call under the skill that owns the tool.
+                            skill = switched
+                            switched_skill = True
+                            visible = self._visible_tools(turn, skill)
+                            decision = self.policy.evaluate(
+                                skill,
+                                definition,
+                                parsed_args,
+                                self._policy_context(turn, proposed, definition, guard),
+                            )
+                        else:
+                            refusal = tool_not_allowed(
+                                skill.id, definition.qualified_name, self._tool_owners(definition)
+                            )
+                            self._reject(turn, call, refusal, force_answer=True)
+                            continue
+                    if (
+                        proposed.name == "report_manage.request_regeneration"
+                        and proposed.arguments.get("target_kind") == "full"
+                    ):
+                        # Whole-report rewrites need a separately approved regeneration plan
+                        # and budget, which the chat flow cannot grant: steer to sections
+                        # before the user ever sees an approval card that would then fail.
+                        error = AgentToolError(
+                            code="FULL_REGEN_NOT_AVAILABLE",
+                            message="Whole-report regeneration is not available from chat",
+                            resolution=(
+                                "Regenerate ONE section instead: call report_manage.request_regeneration "
+                                "with target_kind='section' and the most affected key from "
+                                "get_report.section_keys; mention the user can update other sections next"
+                            ),
+                            retryable=True,
+                        )
+                        self._reject(turn, call, error)
+                        continue
+                    refusal = regeneration_retry_refusal(
+                        self.repository.list_tool_calls_for_turn(turn_id),
+                        current_call_id=call.id,
+                        tool_name=proposed.name,
+                        arguments=proposed.arguments,
+                        content=normalized.content,
+                        requires_approval=decision.requires_approval,
+                    )
+                    if refusal is not None:
+                        # Budget stop / second gate block: the next reply must be the explanation.
+                        self._reject(
+                            turn, call, refusal,
+                            force_answer=refusal.code in {"REGEN_RETRY_NOT_USEFUL", "REGEN_RETRY_LIMIT"},
+                        )
+                        continue
+                    bad_key = (
+                        _unknown_section_key(proposed.name, proposed.arguments)
+                        if decision.requires_approval
+                        else None
+                    )
+                    if bad_key is not None:
+                        # Check before the card: a guessed key used to fail only after the
+                        # user approved (real run: 'validation_plan' -> ARTIFACT_NOT_FOUND).
+                        self._reject(turn, call, bad_key)
+                        continue
+                    if decision.requires_approval and self._unresolved_task_choice(
+                        turn_id, proposed.arguments.get("task_id")
+                    ):
+                        error = AgentToolError(
+                            code="TASK_CHOICE_REQUIRED",
+                            message=(
+                                "Several research tasks match the user's description and the "
+                                "user has not picked one"
+                            ),
+                            resolution=(
+                                "Do not guess. Stop calling tools and, in two or three Chinese "
+                                "sentences, ask the user to pick a task from the candidate card, "
+                                "saying how the candidates differ (status, report, time, topic)"
+                            ),
+                            retryable=False,
+                        )
+                        self._reject(turn, call, error)
+                        continue
                     if decision.requires_approval:
-                        approval, _token = self.repository.request_approval(
-                            call.id,
-                            reason="The proposed Agent action requires user approval",
-                            impact=definition.description,
-                            required_action="Approve or reject this tool call",
-                            risk=definition.risk,
+                        if (
+                            not interim_persisted
+                            and _explains_in_chinese(normalized.content)
+                            and any(
+                                item.error_code in _GATE_STOP_CODES | _BUDGET_STOP_CODES
+                                for item in self.repository.list_tool_calls_for_turn(turn_id)
+                            )
+                        ):
+                            # The explanation must reach the user before the new card.
+                            self._persist_interim(turn_id, normalized)
+                            interim_persisted = True
+                        self._skip_rest_of_batch(
+                            turn, skill, normalized.tool_calls[index + 1:]
                         )
-                        self.repository.append_event(
-                            turn.conversation_id,
-                            ConversationEventType.WAITING_USER,
-                            {
-                                "approval_id": approval.id,
-                                "reason": approval.reason,
-                                "impact": approval.impact,
-                                "required_action": approval.required_action,
-                            },
-                        )
-                        return TurnOutcome(
-                            turn_id=turn_id,
-                            status=TurnStatus.WAITING_USER,
-                            proposed_call_count=turn.proposed_call_count,
-                            requires_approval=True,
-                            approval_id=approval.id,
+                        return self._request_approval(
+                            turn, call, definition, proposed.arguments
                         )
                     if decision.error is not None:
-                        self.repository.complete_tool_call(
-                            call.id, error=decision.error
-                        )
+                        self._reject(turn, call, decision.error)
                         continue
                     result = await self.registry.invoke(
                         skill_id=skill.id,
                         skill_version=skill.version,
-                        allowed_tools=skill.allowed_tools,
+                        allowed_tools=visible,
                         tool_name=proposed.name,
                         tool_version="1",
                         context=AgentToolContext(
@@ -231,12 +950,7 @@ class AgentTurnRuntime:
                     self.repository.append_message(
                         turn.conversation_id,
                         role=MessageRole.TOOL,
-                        content=json.dumps(
-                            sanitize_summary(
-                                result.model_dump(mode="json", warnings=False)
-                            ),
-                            ensure_ascii=False,
-                        ),
+                        content=_model_tool_content(proposed.name, result),
                         turn_id=turn_id,
                         tool_call_id=call.id,
                         task_id=result.task_id,
@@ -248,6 +962,15 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "MODEL_CONFIG_INVALID")
         except LookupError:
             return self._fail(turn_id, "SKILL_NOT_FOUND")
+        except Exception:
+            # Never leave a turn "running" forever (seen: a malformed model claim raised a
+            # ValidationError mid-turn and the UI spun until restart).
+            logging.getLogger(__name__).exception("agent turn %s crashed", turn_id)
+            try:
+                self.repository.session.rollback()
+            except Exception:
+                pass
+            return self._fail(turn_id, "AGENT_INTERNAL_ERROR")
 
     async def resume(self, approval_id: str) -> TurnOutcome:
         approval = self.repository.get_approval(approval_id)
@@ -267,9 +990,7 @@ class AgentTurnRuntime:
             result = await self.registry.invoke(
                 skill_id=call.skill_id,
                 skill_version=call.skill_version,
-                allowed_tools=self.skills.get(
-                    call.skill_id, call.skill_version
-                ).allowed_tools,
+                allowed_tools=self._resume_allowed_tools(call),
                 tool_name=call.tool_name,
                 tool_version=call.tool_version,
                 context=AgentToolContext(
@@ -283,24 +1004,260 @@ class AgentTurnRuntime:
             content = sanitize_summary(
                 result.model_dump(mode="json", warnings=False)
             )
+            model_content = _model_tool_content(call.tool_name, result)
             task_id = result.task_id
             evidence_ids = result.evidence_ids
         else:
             saved = self.repository.get_tool_call(call.id)
-            content = saved.result_summary
+            error = dict((saved.result_summary or {}).get("error") or {})
+            # The model reads message/resolution; the Chinese card copy is not its context.
+            content = {"error": {k: v for k, v in error.items() if k not in {"user_message", "user_next"}}}
+            model_content = json.dumps(content, ensure_ascii=False)
             task_id = None
             evidence_ids = []
         self.repository.append_message(
             call.conversation_id,
             role=MessageRole.TOOL,
-            content=json.dumps(content, ensure_ascii=False),
+            content=model_content,
             turn_id=call.turn_id,
             tool_call_id=call.id,
             task_id=task_id,
             evidence_ids=evidence_ids,
         )
         self.repository.resume_turn(call.turn_id)
+        if approval.status.value != "approved" and "commented:" not in str(
+            content.get("error", {}).get("message", "")
+        ):
+            # A plain "No" ends the turn (Codex Abort / Claude "No"): no further model step,
+            # so no chance of re-raising the same card.
+            return self._complete_final(
+                call.turn_id,
+                AgentModelTurn(
+                    content="好的，这一步不做了，什么都没有改动。如果想换个改法，直接告诉我就行。",
+                    response_kind="navigation",
+                ),
+            )
+        if approval.status.value == "approved" and call.tool_name == "research_read.scout_papers":
+            followup = self._propose_regeneration_after_scout(call, content)
+            if followup is not None:
+                return followup
         return await self.run(call.turn_id)
+
+    def _request_approval(
+        self, turn: Any, call: Any, definition: Any, arguments: dict[str, Any]
+    ) -> TurnOutcome:
+        approval, _token = self.repository.request_approval(
+            call.id,
+            reason="The proposed Agent action requires user approval",
+            impact=definition.description,
+            required_action="Approve or reject this tool call",
+            risk=definition.risk,
+        )
+        payload: dict[str, Any] = {
+            "approval_id": approval.id,
+            "reason": approval.reason,
+            "impact": approval.impact,
+            "required_action": approval.required_action,
+        }
+        try:
+            from ..services.agent_approval_details import approval_details
+
+            title, details = approval_details(
+                definition.name, arguments, getattr(self.repository, "session", None)
+            )
+            payload["action_title"] = title
+            payload["details"] = [detail.model_dump() for detail in details]
+        except Exception:
+            pass
+        self.repository.append_event(
+            turn.conversation_id, ConversationEventType.WAITING_USER, payload
+        )
+        return TurnOutcome(
+            turn_id=turn.id,
+            status=TurnStatus.WAITING_USER,
+            proposed_call_count=self.repository.get_turn(turn.id).proposed_call_count,
+            requires_approval=True,
+            approval_id=approval.id,
+        )
+
+    def _propose_regeneration_after_scout(
+        self, call: Any, content: Any
+    ) -> TurnOutcome | None:
+        """Scout wrote new ledger evidence: propose the affected section regeneration now."""
+        data = content.get("data") if isinstance(content, dict) else None
+        if not isinstance(content, dict) or not content.get("ok") or not isinstance(data, dict):
+            return None
+        new_ids = data.get("new_evidence_ids") or []
+        if not new_ids:
+            return None
+        skill = self.skills.get(call.skill_id, call.skill_version)
+        if "report_manage.request_regeneration@1" not in skill.allowed_tools:
+            return None
+        turn = self.repository.get_turn(call.turn_id)
+        if turn.proposed_call_count >= 5:
+            return None
+        from ..services.agent_research_facade import _resolve_section_key
+
+        section = _resolve_section_key(call.arguments.get("focus_section")) or "research_landscape"
+        gap = (call.arguments.get("gap_query") or "").strip()
+        feedback = (
+            f"本轮论文调研向证据账本新增了 {len(new_ids)} 条证据"
+            + (f"（缺口：{gap[:300]}）" if gap else "")
+            + "。请在本章吸收这些新证据：补充或修正相关论述并引用新证据；没有证据支撑的说法保持「推断」标注，其他内容尽量不变。"
+        )
+        arguments = {
+            "task_id": call.arguments.get("task_id"),
+            "target_kind": "section",
+            "target_key": section,
+            "feedback": feedback[:4000],
+            "feedback_category": "evidence_boundary",
+            "idempotency_key": f"scout-followup-{call.id}",
+        }
+        definition = self.registry.get("report_manage.request_regeneration", "1")
+        followup = self.repository.record_tool_call(
+            turn_id=call.turn_id,
+            skill_id=skill.id,
+            skill_version=skill.version,
+            tool_name="report_manage.request_regeneration",
+            tool_version="1",
+            arguments=arguments,
+            idempotency_key=f"scout-followup-{call.id}",
+        )
+        return self._request_approval(turn, followup, definition, arguments)
+
+    def _unresolved_task_choice(self, turn_id: str, task_id: Any) -> bool:
+        """True when this turn's find_tasks returned several candidates (including the
+        targeted task) and the user has not picked one via the candidate card."""
+        if not task_id:
+            return False
+        lister = getattr(self.repository, "list_tool_calls_for_turn", None)
+        if lister is None:
+            return False
+        try:
+            calls = lister(turn_id)
+            if self._bound_task_id(self.repository.get_turn(turn_id)):
+                return False
+        except Exception:
+            return False
+        for item in calls:
+            if not _ambiguous_task_lookup(item):
+                continue
+            data = (item.result_summary or {}).get("data") or {}
+            candidates = [c for c in data.get("candidates") or [] if isinstance(c, dict)]
+            target = next((c for c in candidates if c.get("task_id") == task_id), None)
+            if target is None:
+                continue
+            # Same-named siblings cannot be told apart from the user's words: the user must
+            # pick from the card. Differently named matches are left to the model.
+            if any(
+                c.get("task_id") != task_id and c.get("title") == target.get("title")
+                for c in candidates
+            ):
+                return True
+        return False
+
+    def _needs_citation(self, skill_id: str, turn_id: str, reply: AgentModelTurn) -> bool:
+        if skill_id not in _CITE_SKILLS or reply.response_kind != "research":
+            return False
+        content = reply.content or ""
+        if len(content.strip()) < 60 or _S_REF.search(content) or _E_REF.search(content):
+            return False
+        user_text = self._turn_user_text(turn_id)
+        if _NO_CITE_WANTED.search(user_text) or not _CITE_WANTED.search(user_text):
+            return False
+        if held_off_tools(user_text):
+            return False
+        try:
+            turn = self.repository.get_turn(turn_id)
+        except Exception:
+            return False
+        return bool(self._source_refs(turn.conversation_id))
+
+    def _turn_user_text(self, turn_id: str) -> str:
+        try:
+            turn = self.repository.get_turn(turn_id)
+            getter = getattr(self.repository, "get_message", None)
+            if getter is not None and turn.user_message_id:
+                message = getter(turn.user_message_id)
+                if message is not None:
+                    return message.content or ""
+            # page_messages returns the OLDEST messages: in a long conversation the
+            # turn's message may be missing from this page (only a fallback now).
+            messages, _ = self.repository.page_messages(turn.conversation_id, limit=200)
+        except Exception:
+            return ""
+        return next((m.content or "" for m in messages if m.id == turn.user_message_id), "")
+
+    def _guided_answer_unrecorded(self, turn_id: str) -> bool:
+        """A check question is open, the learner wrote a statement, and no learning tool ran."""
+        try:
+            turn = self.repository.get_turn(turn_id)
+            if not self._guided_on(turn.conversation_id):
+                return False
+            from ..services.notebook_guided import GuidedService
+
+            state = GuidedService(self.notebook.session).compact_state(turn.conversation_id)
+        except Exception:
+            return False
+        if "当前检查题" not in state or "阶段 checking" not in state:
+            return False
+        text = self._turn_user_text(turn_id).strip()
+        if not text or _GUIDED_NOT_ANSWER.search(text):
+            return False
+        calls = self.repository.list_tool_calls_for_turn(turn_id)
+        return not any(item.tool_name.startswith("learning.") for item in calls)
+
+    def _should_nudge(self, skill_id: str, turn_id: str, content: str) -> bool:
+        tools = _ACTION_SKILL_TOOLS.get(skill_id)
+        if not tools:
+            return False
+        marker = _PROPOSAL_MARKERS.get(skill_id)
+        if marker is None or not marker.search(content or ""):
+            return False
+        intent = _NUDGE_INTENT.get(skill_id)
+        user_text = self._turn_user_text(turn_id)
+        if tools & held_off_tools(user_text):
+            return False  # "先别重新生成…" asks for an answer, not an action card
+        if _QUESTION_ONLY.search(user_text) and not _IMPERATIVE.search(user_text):
+            return False
+        if intent is not None and not intent.search(user_text):
+            # Only push toward the action card when the user asked for that kind of work
+            # (a glossary request routed to report-critic must not end in a rewrite card).
+            return False
+        lister = getattr(self.repository, "list_tool_calls_for_turn", None)
+        if lister is None:
+            return False
+        try:
+            calls = lister(turn_id)
+        except Exception:
+            return False
+        # The model is asking the user to pick among several matching tasks: let the
+        # choice card do its job instead of pushing the model to guess one.
+        if calls and any(_ambiguous_task_lookup(item) for item in calls):
+            try:
+                bound = self._bound_task_id(self.repository.get_turn(turn_id))
+            except Exception:
+                bound = None
+            if not bound:
+                return False
+        # Never nudge after an approval-gated action already happened in this turn
+        # (including resumes after approve/reject).
+        return not any(
+            item.tool_name in tools or item.approval_id is not None for item in calls
+        )
+
+    def _persist_interim(self, turn_id: str, reply: AgentModelTurn) -> None:
+        turn = self.repository.get_turn(turn_id)
+        text, evidence_ids, _task = self._prepare_content(turn, reply, strict=False)
+        if not text.strip():
+            return
+        self.repository.append_message(
+            turn.conversation_id,
+            role=MessageRole.ASSISTANT,
+            content=scrub_internal_codes(text),
+            turn_id=turn_id,
+            evidence_ids=evidence_ids,
+        )
 
     def _complete_final(
         self, turn_id: str, reply: AgentModelTurn
@@ -310,22 +1267,17 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
         if reply.response_kind == "research" and not reply.claims:
             return self._fail(turn_id, "CLAIMS_REQUIRED")
-        evidence: dict[str, EvidenceDescriptor] = {}
-        for task_id in {claim.task_id for claim in reply.claims}:
-            evidence.update(self.evidence_loader(task_id))
-        errors = validate_assistant_claims(reply.claims, evidence=evidence)
-        if errors:
-            return self._fail(turn_id, errors[0].code)
-        evidence_ids = sorted(
-            {evidence_id for claim in reply.claims for evidence_id in claim.evidence_ids}
-        )
-        task_ids = {claim.task_id for claim in reply.claims}
+        reply = self._pick_prompt_instead_of_fallback(turn_id, reply)
+        try:
+            content, evidence_ids, message_task_id = self._prepare_content(turn, reply, strict=True)
+        except _ClaimGateError as exc:
+            return self._fail(turn_id, exc.code)
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
-            content=reply.content or "",
+            content=scrub_internal_codes(content),
             turn_id=turn_id,
-            task_id=next(iter(task_ids)) if len(task_ids) == 1 else None,
+            task_id=message_task_id,
             evidence_ids=evidence_ids,
         )
         saved = self.repository.finish_turn(turn_id, status=TurnStatus.COMPLETED)
@@ -345,6 +1297,178 @@ class AgentTurnRuntime:
             assistant_message_id=message.id,
         )
 
+    def _pick_prompt_instead_of_fallback(self, turn_id: str, reply: AgentModelTurn) -> AgentModelTurn:
+        """The model's reply could not be classified while several tasks matched and the user
+        has not picked one: say what to do (pick from the card) instead of the generic fallback."""
+        from .model_protocol import UNCLASSIFIED_REPLY_TEXT
+
+        if (reply.content or "").strip() != UNCLASSIFIED_REPLY_TEXT:
+            return reply
+        lister = getattr(self.repository, "list_tool_calls_for_turn", None)
+        if lister is None:
+            return reply
+        try:
+            calls = lister(turn_id)
+            if self._bound_task_id(self.repository.get_turn(turn_id)):
+                return reply
+        except Exception:
+            return reply
+        lookup = next((item for item in reversed(calls) if _ambiguous_task_lookup(item)), None)
+        if lookup is None:
+            return reply
+        count = len(((lookup.result_summary or {}).get("data") or {}).get("candidates") or [])
+        return AgentModelTurn(
+            content=(
+                f"找到 {count} 个可能相关的研究任务，标题很接近，我不替你猜。"
+                "请在上面的候选卡里点选一个（卡片上标了报告版本、状态和创建时间，方便区分），"
+                "选好后我会接着处理你刚才的请求。"
+            ),
+            response_kind="clarification",
+        )
+
+    # ------------------------------------------------------------ citations
+
+    def _bound_task_id(self, turn: Any) -> str | None:
+        bound = (turn.continuation or {}).get("bound_task_id")
+        if bound:
+            return bound
+        if self.notebook is not None:
+            try:
+                tasks = self.notebook.enabled_task_ids(turn.conversation_id)
+            except Exception:
+                tasks = []
+            if tasks:
+                return tasks[0]
+        return None
+
+    def _ledger_refs(self, conversation_id: str) -> dict[str, str]:
+        finder = getattr(self.repository, "latest_completed_tool_call", None)
+        if finder is None:
+            return {}
+        try:
+            call = finder(conversation_id, "research_read.list_evidence")
+        except Exception:
+            return {}
+        if call is None:
+            return {}
+        data = (call.result_summary or {}).get("data") or {}
+        refs: dict[str, str] = {}
+        for item in data.get("items") or []:
+            if isinstance(item, dict) and item.get("ref") and item.get("id"):
+                refs[_norm_e(str(item["ref"]))] = str(item["id"])
+        return refs
+
+    def _source_refs(self, conversation_id: str) -> dict[str, str]:
+        if self.notebook is None:
+            return {}
+        try:
+            return dict(self.notebook.ref_to_evidence(conversation_id))
+        except Exception:
+            return {}
+
+    def _prepare_content(
+        self, turn: Any, reply: AgentModelTurn, *, strict: bool
+    ) -> tuple[str, list[str], str | None]:
+        """Resolve [E##]/[S#.#] refs to stable evidence ids and gate claims (R-003)."""
+        from .policy import ClaimLabel
+
+        e_refs = self._ledger_refs(turn.conversation_id)
+        s_refs = self._source_refs(turn.conversation_id)
+        bound = self._bound_task_id(turn)
+        content = reply.content or ""
+
+        # 1. Claims: translate label-style evidence ids.
+        for claim in reply.claims:
+            resolved: list[str] = []
+            for raw in claim.evidence_ids:
+                key = str(raw).strip().strip("[]")
+                if re.fullmatch(r"S\d{1,3}\.\d{1,4}", key):
+                    resolved.append(s_refs.get(key, key))
+                elif re.fullmatch(r"E\d{1,3}", key):
+                    resolved.append(e_refs.get(_norm_e(key), key))
+                else:
+                    resolved.append(str(raw))
+            claim.evidence_ids = resolved
+            only_sources = bool(resolved) and all(
+                item.startswith("nbchunk:") for item in resolved
+            )
+            if not claim.task_id and bound and not only_sources:
+                claim.task_id = bound
+
+        # 2. Content: renumber ledger refs in order of appearance; expand lists.
+        e_order: list[str] = []
+        e_new: dict[str, str] = {}
+
+        def _e_sub(match: re.Match[str]) -> str:
+            out = []
+            for ref in _SPLIT.split(match.group(1)):
+                key = _norm_e(ref)
+                evidence_id = e_refs.get(key)
+                if evidence_id is None:
+                    out.append(f"[{key}]")
+                    continue
+                if evidence_id not in e_new:
+                    e_order.append(evidence_id)
+                    e_new[evidence_id] = f"E{len(e_order):02d}"
+                out.append(f"[{e_new[evidence_id]}]")
+            return "".join(out)
+
+        s_order: list[str] = []
+
+        def _s_sub(match: re.Match[str]) -> str:
+            out = []
+            for ref in _SPLIT.split(match.group(1)):
+                evidence_id = s_refs.get(ref)
+                if evidence_id is not None and evidence_id not in s_order:
+                    s_order.append(evidence_id)
+                out.append(f"[{ref}]")
+            return "".join(out)
+
+        if e_refs:
+            content = _E_REF.sub(_e_sub, content)
+        content = _S_REF.sub(_s_sub, content)
+
+        # 3. Claim gate.
+        evidence: dict[str, EvidenceDescriptor] = {}
+        for task_id in {claim.task_id for claim in reply.claims}:
+            if task_id:
+                evidence.update(self.evidence_loader(task_id))
+        for evidence_id in s_refs.values():
+            evidence[evidence_id] = EvidenceDescriptor(
+                id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
+            )
+        errors = validate_assistant_claims(reply.claims, evidence=evidence)
+        if errors:
+            # Prefer delivering the assistant draft over failing the whole turn.
+            for claim in reply.claims:
+                claim.label = ClaimLabel.PENDING
+                claim.claims_reproduction_success = False
+            errors = validate_assistant_claims(reply.claims, evidence=evidence)
+            if errors and strict:
+                raise _ClaimGateError(errors[0].code)
+
+        claim_ledger = [
+            evidence_id
+            for claim in reply.claims
+            for evidence_id in claim.evidence_ids
+            if evidence_id in evidence and not evidence_id.startswith("nbchunk:")
+        ]
+        claim_sources = [
+            evidence_id
+            for claim in reply.claims
+            for evidence_id in claim.evidence_ids
+            if evidence_id.startswith("nbchunk:") and evidence_id in evidence
+        ]
+        ordered: list[str] = []
+        for evidence_id in [*e_order, *claim_ledger, *s_order, *claim_sources]:
+            if evidence_id not in ordered:
+                ordered.append(evidence_id)
+        task_ids = {claim.task_id for claim in reply.claims if claim.task_id}
+        message_task = next(iter(task_ids)) if len(task_ids) == 1 else None
+        if message_task is None and e_order and bound:
+            message_task = bound
+        return content, ordered, message_task
+
     def _fail(self, turn_id: str, code: str) -> TurnOutcome:
         turn = self.repository.fail_turn(turn_id, error_code=code)
         from ..services.agent_failure_presentation import failure_presentation
@@ -362,36 +1486,356 @@ class AgentTurnRuntime:
             error_code=code,
         )
 
-    def _messages(self, conversation_id: str) -> list[dict[str, Any]]:
-        messages, _cursor = self.repository.page_messages(
-            conversation_id, limit=200
-        )
-        normalized: list[dict[str, Any]] = []
-        for message in messages:
-            provider_call_id: str | None = None
-            if message.role is MessageRole.TOOL and message.tool_call_id:
-                call = self.repository.get_tool_call(message.tool_call_id)
-                provider_call_id = call.idempotency_key
-                normalized.append(
-                    {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "id": provider_call_id,
-                                "type": "function",
-                                "function": {
-                                    "name": call.tool_name,
-                                    "arguments": json.dumps(
-                                        call.arguments, ensure_ascii=False
-                                    ),
-                                },
-                            }
-                        ],
-                    }
+    def _model_messages(
+        self, turn: Any, visible: frozenset[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Request messages laid out for DeepSeek's prefix cache (dsh: append-only history).
+
+        DeepSeek reuses a cached prefix only up to the first differing byte, so the request is
+        built so that every request of a conversation is an append-extension of the previous one:
+
+        - head: instructions and the *stable* notebook context (source list, orientation
+          excerpts, user settings), identical for every turn while sources/settings are unchanged;
+        - history, with each turn's *frozen* context (retrieved excerpts, bound task, guided
+          state) right before that turn's user message: computed once when the turn first
+          reaches the model, stored on the turn, replayed byte-for-byte afterwards;
+        - runtime notes anchored where they were raised (stored on the turn too) instead of
+          being re-appended after the newest message at every step.
+        """
+        if visible is None:
+            visible = frozenset()
+        db_messages = self._db_messages(turn.conversation_id)
+        prefix: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are MO's research notebook assistant. Reply in the user's language "
+                    "(default Chinese). Users never see task ids: refer to research tasks by "
+                    "their title/topic, and resolve a task the user describes by name with "
+                    "task_manage.find_tasks instead of asking for an id. If find_tasks returns "
+                    "more than one plausible candidate and the user's words do not single one "
+                    "out, stop and ask the user to pick from the candidate card — do not guess. "
+                    "Keep that reply to two or three sentences (the card already lists every "
+                    "candidate) and say how they differ in plain Chinese; never show internal "
+                    "status codes such as REPORT_DRAFT, tool error codes such as "
+                    "GENERATION_NEEDS_REVIEW / TASK_STATE_CONFLICT, ids, or English error "
+                    "messages: explain any failure in plain Chinese together with what the "
+                    "user can do next. "
+                    + (
+                        "If a report rewrite/regeneration comes back blocked by "
+                        "the evidence check or the report budget, first tell the user in one or two "
+                        "short Chinese sentences why and that the report is unchanged; never "
+                        "re-propose the identical request. Either propose a narrowed request (only "
+                        "claims the existing evidence supports, saying what differs) or a paper "
+                        "scout for evidence first, or ask the user which next step they want. "
+                        if visible & _REGEN_QUALIFIED
+                        else ""
+                    )
+                    + "For approval-gated "
+                    "actions call the tool directly: the approval card is the confirmation."
+                ),
+            }
+        ]
+        if self.notebook is not None and not self._has_notebook_sources(turn.conversation_id):
+            prefix.append({
+                "role": "system",
+                "content": "This notebook has no sources yet (nothing to search or cite).",
+            })
+        turns = self._conversation_turns(turn)
+        current = self._turn_model_state(turn, db_messages, turns)
+        if self.notebook is not None:
+            stable = current.pop("_stable", None)
+            if stable:
+                prefix.append({"role": "system", "content": stable})
+            try:
+                guidance = self.notebook.settings_prompt(turn.conversation_id)
+            except Exception:
+                guidance = None
+            if guidance:
+                prefix.append({"role": "system", "content": guidance})
+        blocks_before: dict[str, list[str]] = {}
+        notes_at: dict[int, list[str]] = {}
+        for item in turns:
+            state = current if item.id == turn.id else dict((item.continuation or {}).get("model_context") or {})
+            if state.get("blocks"):
+                blocks_before[item.user_message_id] = list(state["blocks"])
+            for anchor, text in state.get("notes") or []:
+                notes_at.setdefault(int(anchor), []).append(text)
+        messages: list[dict[str, Any]] = []
+        for index, message in enumerate(db_messages):
+            for text in notes_at.pop(index, []):
+                messages.append({"role": "system", "content": text})
+            for text in blocks_before.get(message.id, []):
+                messages.append({"role": "system", "content": text})
+            messages.extend(self._normalize_message(message))
+        for anchor in sorted(notes_at):
+            messages.extend({"role": "system", "content": text} for text in notes_at[anchor])
+        return [*prefix, *messages]
+
+    def _db_messages(self, conversation_id: str) -> list[Any]:
+        messages, _cursor = self.repository.page_messages(conversation_id, limit=200)
+        return list(messages)
+
+    def _conversation_turns(self, turn: Any) -> list[Any]:
+        lister = getattr(self.repository, "list_conversation_turns", None)
+        try:
+            turns = list(lister(turn.conversation_id)) if callable(lister) else []
+        except Exception:
+            turns = []
+        if not any(item.id == turn.id for item in turns):
+            turns.append(turn)
+        return turns
+
+    def _turn_model_state(self, turn: Any, db_messages: list[Any], turns: list[Any]) -> dict[str, Any]:
+        """The current turn's frozen context blocks + anchored notes (created on first use)."""
+        cached = self._frozen.get(turn.id)
+        if cached is None:
+            stored = dict((self.repository.get_turn(turn.id).continuation or {}).get("model_context") or {}) \
+                if hasattr(self.repository, "get_turn") else {}
+            cached = stored or None
+        stable = None
+        if self.notebook is not None:
+            query = next(
+                (m.content or "" for m in db_messages if m.id == turn.user_message_id),
+                next((m.content or "" for m in reversed(db_messages) if m.role is MessageRole.USER), ""),
+            )
+            shown: set[str] = set()
+            for item in turns:
+                if item.id != turn.id:
+                    shown.update(((item.continuation or {}).get("model_context") or {}).get("refs") or [])
+            try:
+                stable, retrieved, refs = self.notebook.build_context_parts(
+                    turn.conversation_id, query, already_shown=shown
                 )
+            except Exception:
+                stable, retrieved, refs = None, None, []
+        changed = False
+        if cached is None:
+            blocks: list[str] = []
+            bound = self._bound_task_id(turn)
+            if bound:
+                blocks.append(
+                    f"This turn is bound to research task_id={bound}. "
+                    "Prefer this task_id for all tool calls unless the user explicitly names another."
+                )
+            if self.notebook is not None:
+                if retrieved:
+                    blocks.append(retrieved)
+                if self._guided_on(turn.conversation_id):
+                    try:
+                        from ..services.notebook_guided import GuidedService
+
+                        state = GuidedService(self.notebook.session).compact_state(turn.conversation_id)
+                    except Exception:
+                        state = None
+                    if state:
+                        blocks.append("引导学习状态（只含摘要）：\n" + state)
+            cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": []}
+            changed = True
+        # Anchor new runtime notes where they are raised: after the messages that exist now.
+        anchored = [text for _anchor, text in cached.get("notes") or []]
+        pending = [note for note in self._runtime_notes if note not in anchored]
+        if self._budget_note:
+            last_budget = next((t for t in reversed(anchored) if t.startswith("本轮")), None)
+            if last_budget != self._budget_note:
+                pending.append(self._budget_note)
+        if pending:
+            cached = {**cached, "notes": [*(cached.get("notes") or []), *[[len(db_messages), text] for text in pending]]}
+            changed = True
+        self._frozen[turn.id] = cached
+        if changed:
+            updater = getattr(self.repository, "update_turn_continuation", None)
+            if callable(updater):
+                try:
+                    updater(turn.id, {"model_context": cached})
+                except Exception:
+                    logging.getLogger(__name__).warning("TURN_CONTEXT_PERSIST_FAILED turn=%s", turn.id)
+        return {**cached, "_stable": stable}
+
+    def _guided_on(self, conversation_id: str) -> bool:
+        if self.notebook is None:
+            return False
+        try:
+            return bool(self.notebook.get_settings(conversation_id).guided)
+        except Exception:
+            return False
+
+    def _visible_tools(self, turn: Any, skill: Any) -> frozenset[str]:
+        visible = frozenset(skill.allowed_tools)
+        if not self._has_notebook_sources(turn.conversation_id):
+            # Searching an empty notebook only burns the per-turn call budget.
+            visible = frozenset(t for t in visible if not t.startswith("source_read."))
+        return visible
+
+    def _tool_owners(self, definition: Any) -> tuple[str, ...]:
+        return tuple(
+            item.id
+            for item in self.skills.all()
+            if item.id not in _FORCED_ONLY_SKILLS and definition.qualified_name in item.allowed_tools
+        )
+
+    def _policy_context(
+        self, turn: Any, proposed: Any, definition: Any, guard: TurnToolGuard
+    ) -> PolicyContext:
+        return PolicyContext(
+            proposed_call_count=turn.proposed_call_count,
+            productive_call_count=guard.productive,
+            task_id=proposed.arguments.get("task_id"),
+            tool_owner_skills=self._tool_owners(definition),
+        )
+
+    def _skip_rest_of_batch(
+        self, turn: Any, skill: Any, rest: list[Any],
+        reason: str = "the batch paused for user approval of an earlier call",
+    ) -> None:
+        """Calls after an approval pause in the same batch get a synthetic NOT_EXECUTED result
+        (dsh: unstarted calls get an error result on interrupt), so the model knows they did not
+        run and the replayed history stays complete."""
+        for proposed in rest:
+            skipped = self.repository.record_tool_call(
+                turn_id=turn.id,
+                skill_id=skill.id,
+                skill_version=skill.version,
+                tool_name=proposed.name,
+                tool_version="1",
+                arguments=proposed.arguments,
+                idempotency_key=proposed.id or uuid.uuid4().hex,
+            )
+            self._reject(turn, skipped, AgentToolError(
+                code="NOT_EXECUTED",
+                message=f"Not executed: {reason}",
+                resolution="If it is still needed after the approval, propose it again",
+                retryable=True,
+            ))
+
+    def _reject(
+        self, turn: Any, call: Any, error: AgentToolError, *, force_answer: bool = False
+    ) -> None:
+        """Every refused call gets a TOOL result the model can read (never only an audit row).
+
+        A refusal that only lands in the audit log is invisible to the model: it repeats the
+        call until the turn's budget is gone. ``force_answer`` turns tools off for the next
+        step so the model has to explain instead of retrying.
+        """
+        if error.user_message is None and error.code in _USER_COPY:
+            user_message, user_next = _USER_COPY[error.code]
+            error = error.model_copy(update={"user_message": user_message, "user_next": user_next})
+        self.repository.complete_tool_call(call.id, error=error)
+        self.repository.append_message(
+            turn.conversation_id,
+            role=MessageRole.TOOL,
+            # The model reads message/resolution; the Chinese user copy stays out of its context.
+            content=json.dumps(
+                error.model_dump(mode="json", exclude={"user_message", "user_next"}),
+                ensure_ascii=False,
+            ),
+            turn_id=turn.id,
+            tool_call_id=call.id,
+        )
+        if force_answer:
+            self._runtime_notes.append(error.resolution)
+            self._force_answer = True
+
+    def _resume_allowed_tools(self, call: Any) -> frozenset[str]:
+        """The call's skill, plus the turn's skill if the runtime switched it for this call."""
+        allowed = set(self.skills.get(call.skill_id, call.skill_version).allowed_tools)
+        try:
+            turn = self.repository.get_turn(call.turn_id)
+            if turn.skill_id and turn.skill_version:
+                allowed |= set(self.skills.get(turn.skill_id, turn.skill_version).allowed_tools)
+        except Exception:
+            pass
+        return frozenset(allowed)
+
+    def _switch_skill_for(
+        self, turn_id: str, skill: Any, definition: Any, already_switched: bool
+    ) -> Any | None:
+        """One switch per turn to the skill that owns a tool the model proposed."""
+        if already_switched or skill.id in _FORCED_ONLY_SKILLS:
+            return None
+        home = _TOOL_HOME_SKILL.get(definition.name)
+        candidates = [s for s in self.skills.all() if s.id not in _FORCED_ONLY_SKILLS]
+        target = next(
+            (s for s in candidates if s.id == home and definition.qualified_name in s.allowed_tools),
+            None,
+        ) or next((s for s in candidates if definition.qualified_name in s.allowed_tools), None)
+        if target is None or target.id == skill.id:
+            return None
+        self.repository.set_turn_skill(turn_id, skill_id=target.id, skill_version=target.version)
+        return target
+
+    def _routed_skill(self, turn: Any, messages: list[dict[str, Any]]) -> tuple[str, str] | None:
+        """Deterministic routes before the LLM router (see rewrite_intent_skill)."""
+        text = next(
+            (
+                str(m.get("content") or "")
+                for m in reversed(messages)
+                if m.get("role") == "user" and isinstance(m.get("content"), str)
+            ),
+            "",
+        )
+        known = {skill.id: skill.version for skill in self.skills.all()}
+        if is_pick_continuation(text):
+            try:
+                previous = self.repository.previous_turn(turn.conversation_id, turn.id)
+            except Exception:
+                previous = None
+            if (
+                previous is not None
+                and previous.skill_id
+                and previous.skill_id not in _FORCED_ONLY_SKILLS
+                and previous.skill_id in known
+            ):
+                # The user just picked a task for the previous request: keep its skill.
+                return previous.skill_id, previous.skill_version or known[previous.skill_id]
+        target = rewrite_intent_skill(text)
+        if target is not None and target in known:
+            return target, known[target]
+        return None
+
+    def _forced_skill(self, turn: Any) -> tuple[str, str] | None:
+        """Guided mode bypasses skill routing: every chat turn goes to the guided tutor."""
+        return ("guided-tutor", "1") if self._guided_on(turn.conversation_id) else None
+
+    def _has_notebook_sources(self, conversation_id: str) -> bool:
+        if self.notebook is None:
+            return True
+        try:
+            return bool(self.notebook.enabled_chunks(conversation_id))
+        except Exception:
+            return True
+
+    def _messages(self, conversation_id: str) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for message in self._db_messages(conversation_id):
+            normalized.extend(self._normalize_message(message))
+        return normalized
+
+    def _normalize_message(self, message: Any) -> list[dict[str, Any]]:
+        """One stored message as provider messages (a tool result is replayed with its call)."""
+        normalized: list[dict[str, Any]] = []
+        provider_call_id: str | None = None
+        if message.role is MessageRole.TOOL and message.tool_call_id:
+            call = self.repository.get_tool_call(message.tool_call_id)
+            provider_call_id = call.idempotency_key
             normalized.append(
                 {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": provider_call_id,
+                            "type": "function",
+                            "function": {
+                                "name": call.tool_name,
+                                "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                            },
+                        }
+                    ],
+                }
+            )
+        normalized.append(
+            {
                 "role": message.role.value,
                 "content": message.content,
                 **(
@@ -399,6 +1843,12 @@ class AgentTurnRuntime:
                     if message.tool_call_id
                     else {}
                 ),
-                }
-            )
+            }
+        )
         return normalized
+
+
+class _ClaimGateError(RuntimeError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code

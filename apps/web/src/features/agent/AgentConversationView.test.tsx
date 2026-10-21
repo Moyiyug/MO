@@ -128,9 +128,7 @@ describe('AgentConversationView', () => {
     expect(screen.getByRole('link', { name: '打开研究任务' })).toHaveAttribute(
       'href', '/tasks/task%2F1',
     )
-    expect(screen.getByRole('link', { name: '查看证据 evidence/1' })).toHaveAttribute(
-      'href', '/tasks/task%2F1/evidence#evidence-evidence%2F1',
-    )
+    expect(screen.getByRole('button', { name: '查看证据 E01' })).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('workflow graph')
   })
 
@@ -246,7 +244,7 @@ describe('AgentConversationView', () => {
 
     expect(await screen.findByText('需要访问受控能力')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument()
-    expect(screen.getByText('风险等级未由服务端提供')).toBeInTheDocument()
+    expect(screen.getByText('需审批')).toBeInTheDocument()
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 
@@ -405,7 +403,7 @@ describe('AgentConversationView', () => {
     renderView()
 
     expect(await screen.findByRole('status')).toHaveTextContent('正在重新连接')
-    expect(screen.getByText('此会话已归档')).toBeInTheDocument()
+    expect(screen.getByText('此笔记本已归档（只读）')).toBeInTheDocument()
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 
@@ -416,7 +414,7 @@ describe('AgentConversationView', () => {
     } as never)
     renderView()
 
-    expect(screen.getByRole('alert')).toHaveTextContent('会话暂时无法加载')
+    expect(screen.getByRole('alert')).toHaveTextContent('笔记本暂时无法加载')
     expect(document.body).not.toHaveTextContent('private stack')
     await userEvent.click(screen.getByRole('button', { name: '重试加载会话' }))
     expect(refetch).toHaveBeenCalledOnce()
@@ -429,7 +427,7 @@ describe('AgentConversationView', () => {
     } as never)
     renderView()
 
-    expect(await screen.findByRole('heading', { name: '会话标题无法安全显示' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '笔记本名称无法安全显示' })).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('/private/workspace')
     expect(document.body).not.toHaveTextContent('secret-value')
   })
@@ -441,8 +439,8 @@ describe('AgentConversationView', () => {
     } as never)
     renderView()
 
-    expect(await screen.findByRole('heading', { name: '未命名会话' })).toBeInTheDocument()
-    expect(screen.queryByText('会话标题无法安全显示')).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '未命名笔记本' })).toBeInTheDocument()
+    expect(screen.queryByText('笔记本名称无法安全显示')).not.toBeInTheDocument()
   })
 
   it('opens a long conversation on its newest page and loads older history backwards', async () => {
@@ -616,7 +614,7 @@ describe('AgentConversationView', () => {
     })
     renderView()
 
-    expect(await screen.findByText('此会话已归档')).toBeInTheDocument()
+    expect(await screen.findByText('此笔记本已归档（只读）')).toBeInTheDocument()
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })
 

@@ -1,0 +1,108 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { GuidedSession, GuidedState } from '@/types/notebook'
+
+import { GuidedLearningView } from './GuidedLearningView'
+import type { ChunkIndex } from './useChunkIndex'
+
+const chunks: ChunkIndex = { byRef: {}, titleByPrefix: { S1: 'nmslib/hnswlib' }, sourceIdByPrefix: { S1: 's1' } }
+
+const step = (index: number, status: GuidedSession['steps'][number]['status']) => ({
+  index, concept: `concept${index}`, title: `第${index + 1}步标题`, objective: '目标', anchors: ['S1.2'], status, mastery: null,
+})
+
+const checking: GuidedSession = {
+  id: 'gs1', status: 'active', goal: '读懂 HNSW 插入', level: 'mainline', level_label: '读懂主流程：顺着调用链', phase: 'checking', busy: null, error: null,
+  current_step: 1,
+  steps: [step(0, 'mastered'), step(1, 'current'), step(2, 'pending')],
+  lesson: {
+    concept: '`addPoint`', conclusion: '`addPoint` 先选层再连边 [S1.2]', points: ['随机层号 [S1.2]', '自顶向下贪心 [S1.2]'],
+    code: { ref: 'S1.2', path: 'hnswlib/hnswalg.h', start_line: 120, end_line: 121, text: 'int level = getRandomLevel(mult_);\nif (level > maxlevel_) {' },
+    code_note: '第 120 行决定层号', details: '更多细节 [S1.2]', refs: ['S1.2'],
+  },
+  check: { question: '新点的层号由什么决定？', kind: 'short', options: [], code: null, code_ref: null, refs: ['S1.2'] },
+  attempts: 1, hint_level: 1,
+  hints: [{ t: 2, level: 1, text: '想想 mult_ 的作用', refs: [] }],
+  feedback: [{ t: 1, answer: '随便', verdict: 'incorrect', score: 0.1, text: '没说到随机层', missing: ['getRandomLevel'] }],
+  asides: [{ t: 3, question: 'ef 是啥', answer: '查询候选表大小 [S1.2]', refs: ['S1.2'] }],
+  remediation: null, summary: null, updated_at: '2026-10-20T00:00:00Z',
+}
+
+let state: GuidedState = { session: checking, weak_concepts: [], suggested_goal: '读懂主流程' }
+const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  void input
+  void init
+  return new Response(JSON.stringify(state), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+})
+
+const renderView = (props: Partial<Parameters<typeof GuidedLearningView>[0]> = {}) =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GuidedLearningView notebookId="nb-1" chunks={chunks} enabledSources={1} onOpenRef={vi.fn()} onExit={vi.fn()} onReviewCards={vi.fn()} onWeakQuiz={vi.fn()} {...props} />
+    </QueryClientProvider>,
+  )
+
+const posted = () =>
+  fetchMock.mock.calls
+    .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+    .map(([url, init]) => [String(url), JSON.parse(String((init as RequestInit).body))] as const)
+
+describe('guided learning view', () => {
+  beforeEach(() => vi.stubGlobal('fetch', fetchMock))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    fetchMock.mockClear()
+    state = { session: checking, weak_concepts: [], suggested_goal: '读懂主流程' }
+  })
+
+  it('shows the route, a real code excerpt and the check with feedback/hint/aside in order', async () => {
+    const onOpenRef = vi.fn()
+    renderView({ onOpenRef })
+    const rail = await screen.findByRole('navigation', { name: '学习路线' })
+    expect(within(rail).getByText('1/3')).toBeInTheDocument()
+    expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent('第2步标题')
+    expect(screen.getByText('hnswlib/hnswalg.h:120-121')).toBeInTheDocument()
+    expect(screen.getByText('121')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '打开 S1.2' }))
+    expect(onOpenRef).toHaveBeenCalledWith('S1.2')
+    const check = screen.getByRole('region', { name: '检查题' })
+    const text = check.textContent ?? ''
+    expect(text.indexOf('没说到随机层')).toBeLessThan(text.indexOf('想想 mult_'))
+    expect(text.indexOf('想想 mult_')).toBeLessThan(text.indexOf('ef 是啥'))
+    expect(within(check).getByRole('button', { name: /提示 2\/3/ })).toBeInTheDocument()
+    expect(text).not.toContain('参考答案')
+  })
+
+  it('submits answers with Enter and routes skip / direct reveal as actions', async () => {
+    renderView()
+    const box = await screen.findByLabelText('你的回答')
+    await userEvent.type(box, '由 getRandomLevel 随机决定{Enter}')
+    await userEvent.click(screen.getByRole('button', { name: /我懂了，跳过/ }))
+    await userEvent.click(screen.getByRole('button', { name: '直接告诉我' }))
+    await waitFor(() => expect(posted()).toHaveLength(3))
+    expect(posted().map(([, body]) => body.action)).toEqual(['answer', 'skip', 'reveal'])
+    expect(posted()[0]).toEqual(['/api/notebooks/nb-1/guided/action', { action: 'answer', text: '由 getRandomLevel 随机决定' }])
+  })
+
+  it('starts from the goal screen and lists weak concepts in the completion summary', async () => {
+    state = { session: null, weak_concepts: [{ concept_key: 'ef_', term: '`ef_`', status: 'review' } as GuidedState['weak_concepts'][number]], suggested_goal: '读懂主流程' }
+    const view = renderView()
+    expect(await screen.findByText('ef_')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: /能改代码/ }))
+    await userEvent.click(screen.getByRole('button', { name: /规划学习路线/ }))
+    await waitFor(() => expect(posted()).toHaveLength(1))
+    expect(posted()[0][1]).toEqual({ goal: '读懂主流程', level: 'modify' })
+    view.unmount()
+
+    const weak = { concept: '`addPoint`', title: '插入', anchors: ['S1.2'], attempts: 3, takeaway: null, misconceptions: ['以为层号固定'] }
+    state = { ...state, session: { ...checking, phase: 'done', status: 'completed', summary: { mastered: [], weak: [weak], skipped: [], review_cards: 1, total: 3 } } }
+    const onReviewCards = vi.fn()
+    renderView({ onReviewCards })
+    expect(await screen.findByText('易错：以为层号固定')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /用记忆卡片复习（再看看 1）/ }))
+    expect(onReviewCards).toHaveBeenCalled()
+  })
+})

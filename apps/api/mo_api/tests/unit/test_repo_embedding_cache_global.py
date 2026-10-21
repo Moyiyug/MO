@@ -51,4 +51,9 @@ def test_concurrent_writers_and_prune(tmp_path):
     [t.join() for t in threads]
     assert not errors
     assert cache.size_bytes() <= 200_000 * 1.6  # pruned back near the cap
-    assert len(cache.get_many([f"k3-{i}" for i in range(60)])) > 0
+    # Pruning is LRU across all writers; which thread finishes last depends on scheduling, so
+    # check that recent entries survive overall (not that writer 3 in particular finished last).
+    survivors = cache.get_many([f"k{n}-{i}" for n in range(4) for i in range(60)])
+    assert 0 < len(survivors) < 240
+    cache.put_many([("k-final", _vec(1))])
+    assert "k-final" in cache.get_many(["k-final"])

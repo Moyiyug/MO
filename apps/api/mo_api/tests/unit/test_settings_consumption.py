@@ -13,7 +13,6 @@ _PACKAGE = Path(__file__).resolve().parents[2]  # .../apps/api/mo_api
 _EXEMPT: dict[str, str] = {
     "cors_allow_origins": "consumed via Settings.cors_origins_list",
     "sandbox_command_whitelist": "consumed via Settings.sandbox_whitelist_entries",
-    "runtime_dir": "path normalization only; single runtime root is pending",
     "app_env": "reserved for auth mode (P3-02)",
     "api_base_url": "unused; decide keep or delete",
     "report_narrative_concurrency": "documented but not read; verify and wire or delete",

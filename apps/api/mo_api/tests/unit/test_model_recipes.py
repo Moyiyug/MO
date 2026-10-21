@@ -134,7 +134,7 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("comparison.score_dimension", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("reproducibility.score_dimension", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("agent.select_skill", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
-    ("agent.turn_fast", ModelRole.FAST, ThinkingLevel.OFF, False, 2048, None, True),
+    ("agent.turn_fast", ModelRole.FAST, ThinkingLevel.OFF, False, 6144, None, True),
     ("agent.turn_thinking", ModelRole.THINKING, ThinkingLevel.HIGH, False, 65536, 120.0, True),
     ("artifact.enhance", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, None, False),
     ("report.execution_summary", ModelRole.FAST, ThinkingLevel.OFF, False, 1024, None, False),
@@ -152,6 +152,12 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("report.editor", ModelRole.THINKING, ThinkingLevel.HIGH, True, 65536, 120.0, False),
     ("mechanism.explain_path", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, None, False),
     ("mechanism.summarize", ModelRole.FAST, ThinkingLevel.OFF, True, 3072, None, False),
+    ("notebook.studio", ModelRole.THINKING, ThinkingLevel.LOW, False, 16384, 240.0, False),
+    ("notebook.tutor_plan", ModelRole.THINKING, ThinkingLevel.LOW, True, 8192, 180.0, False),
+    ("notebook.tutor", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, 120.0, False),
+    ("notebook.callgraph", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, 240.0, False),
+    ("notebook.citecheck", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, 90.0, False),
+    ("notebook.callgraph_names", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, 60.0, False),
     ("paper.query_fill", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("paper.extract_card", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, None, False),
 ]
@@ -159,7 +165,7 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
 
 def test_catalog_ids_match_spec() -> None:
     assert set(RECIPES) == {row[0] for row in _CATALOG_SPEC}
-    assert len(RECIPES) == 29
+    assert len(RECIPES) == 35
 
 
 @pytest.mark.parametrize(
@@ -492,7 +498,7 @@ async def test_complete_recipe_with_tools_sends_vendor_thinking_off(
         messages=messages,
         thinking=ThinkingLevel.OFF,
         json_mode=False,
-        max_tokens=2048,
+        max_tokens=6144,
         timeout=float(gateway.timeout_seconds),
         api_key="test-key",
         base_url=store.resolve_base_url(profile),

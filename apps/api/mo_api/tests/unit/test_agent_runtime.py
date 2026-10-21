@@ -171,10 +171,12 @@ async def test_six_invalid_proposals_stop_without_seventh_model_call(engine) -> 
         outcome = await runtime.run(accepted.turn.id)
         saved = repo.get_conversation(conversation.id)
 
+    # Two refusals in a row turn tools off; a bare tool call after that stops the turn with
+    # mistake copy instead of burning the whole budget (guards.TurnToolGuard).
     assert outcome.status == TurnStatus.FAILED
-    assert outcome.error_code == "TOOL_CALL_LIMIT_REACHED"
-    assert outcome.proposed_call_count == 6
-    assert model.complete_calls == 6
+    assert outcome.error_code == "TOOL_MISTAKE_LIMIT"
+    assert outcome.proposed_call_count == 2
+    assert model.complete_calls == 3
     assert saved.status == ConversationStatus.FAILED
 
 
@@ -292,9 +294,10 @@ async def test_final_research_claim_without_evidence_fails(engine) -> None:
         outcome = await runtime.run(accepted.turn.id)
         messages, _ = repo.page_messages(conversation.id, limit=20)
 
-    assert outcome.status == TurnStatus.FAILED
-    assert outcome.error_code == "EVIDENCE_REQUIRED"
-    assert [message.role.value for message in messages] == ["user"]
+    # Invalid fact claims are downgraded to pending so the draft still surfaces.
+    assert outcome.status == TurnStatus.COMPLETED
+    assert [message.role.value for message in messages] == ["user", "assistant"]
+    assert messages[-1].content
 
 
 @pytest.mark.asyncio

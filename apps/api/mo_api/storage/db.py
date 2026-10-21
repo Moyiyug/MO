@@ -38,9 +38,37 @@ def get_engine() -> Engine:
     database_url = settings.database_url
     _ensure_sqlite_dir(database_url)
     connect_args = (
-        {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+        # timeout: wait for a concurrent writer instead of failing with "database is locked"
+        # (a long report generation and a new chat message can overlap).
+        {"check_same_thread": False, "timeout": 30}
+        if database_url.startswith("sqlite")
+        else {}
     )
-    return create_engine(database_url, connect_args=connect_args)
+    engine = create_engine(database_url, connect_args=connect_args)
+    if database_url.startswith("sqlite") and ":memory:" not in database_url:
+        enable_sqlite_wal(engine)
+    return engine
+
+
+def enable_sqlite_wal(engine: Engine) -> None:
+    """Use WAL so a reader never blocks a writer.
+
+    In the default rollback journal an open read transaction (a session that read a row
+    and then awaits minutes of LLM work, e.g. a report regeneration or a learning plan)
+    keeps a SHARED lock, and every commit elsewhere waits 30 s and fails with
+    "database is locked". Real run: a chat turn and a paper scout failed that way while a
+    section regeneration ran. WAL lets readers and the single writer proceed together.
+    """
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _wal(dbapi_connection, _record) -> None:  # pragma: no cover - exercised via engine
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        finally:
+            cursor.close()
 
 
 def upgrade_sqlite_report_snapshot_columns(engine: Engine) -> None:

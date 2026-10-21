@@ -91,6 +91,21 @@ async def test_agent_created_task_remains_in_plan_mode(engine) -> None:
             content="Create a comparison task", idempotency_key="message-1"
         ),
     )
+    # task creation is high-risk and now always pauses for an approval card
+    for _ in range(100):
+        if service.get(conversation.id).status.value == "waiting_user":
+            break
+        await asyncio.sleep(0.01)
+    with Session(engine) as session:
+        approval = AgentRepository(session).list_pending_approvals(conversation.id)[0]
+    await service.decide_approval(
+        conversation.id,
+        approval.id,
+        ApprovalDecisionRequest(
+            decision=ApprovalDecision.APPROVE,
+            idempotency_key="approve-create-task-1",
+        ),
+    )
     await _wait_idle(service, conversation.id)
 
     with Session(engine) as session:

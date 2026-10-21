@@ -107,11 +107,11 @@ describe('TaskListView', () => {
     expect(within(rows[0]).getByText('评估 Agent 框架')).toBeInTheDocument()
     expect(within(rows[1]).getByText('复核报告证据')).toBeInTheDocument()
     expect(within(rows[2]).getByText('比较 RAG 框架')).toBeInTheDocument()
-    expect(within(rows[0]).getByRole('link', { name: '打开任务' })).toHaveAttribute(
+    expect(within(rows[0]).getByRole('link', { name: /^打开任务/ })).toHaveAttribute(
       'href',
       '/tasks/task-2/workflow',
     )
-    expect(within(rows[1]).getByRole('link', { name: '打开任务' })).toHaveAttribute(
+    expect(within(rows[1]).getByRole('link', { name: /^打开任务/ })).toHaveAttribute(
       'href',
       '/tasks/task-3/report',
     )
@@ -120,11 +120,13 @@ describe('TaskListView', () => {
   it('combines text search and status filtering without hiding task state', async () => {
     renderView()
     await userEvent.type(screen.getByRole('searchbox', { name: '搜索任务' }), '报告')
-    expect(screen.getByText('复核报告证据')).toBeInTheDocument()
-    expect(screen.queryByText('比较 RAG 框架')).not.toBeInTheDocument()
+    const list = screen.getByRole('list', { name: '研究任务' })
+    expect(within(list).getByText('复核报告证据')).toBeInTheDocument()
+    // the side “需要你处理” card is global and intentionally not filtered by search
+    expect(within(list).queryByText('比较 RAG 框架')).not.toBeInTheDocument()
 
     await userEvent.clear(screen.getByRole('searchbox', { name: '搜索任务' }))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: '筛选状态' }), 'EXECUTING')
+    await userEvent.click(within(screen.getByRole('group', { name: '筛选状态' })).getByRole('button', { name: /^进行中/ }))
     expect(screen.getByText('评估 Agent 框架')).toBeInTheDocument()
     expect(screen.queryByText('复核报告证据')).not.toBeInTheDocument()
     expect(screen.getByLabelText('任务状态：执行中')).toBeInTheDocument()
@@ -134,10 +136,13 @@ describe('TaskListView', () => {
     rerun.mockResolvedValue({ task_id: 'task/new', status: 'PLANNING' })
     renderView()
     const executingRow = screen.getByText('评估 Agent 框架').closest('li')!
-    expect(within(executingRow).getByRole('button', { name: '删除任务' })).toBeDisabled()
+    await userEvent.click(within(executingRow).getByRole('button', { name: /^任务操作/ }))
+    expect(within(executingRow).getByRole('menuitem', { name: '删除任务' })).toBeDisabled()
+    await userEvent.keyboard('{Escape}')
 
     const doneRow = screen.getByText('复核报告证据').closest('li')!
-    await userEvent.click(within(doneRow).getByRole('button', { name: '重开任务' }))
+    await userEvent.click(within(doneRow).getByRole('button', { name: /^任务操作/ }))
+    await userEvent.click(within(doneRow).getByRole('menuitem', { name: '重开任务' }))
 
     await waitFor(() => expect(rerun).toHaveBeenCalledWith('task-3'))
     await waitFor(() =>

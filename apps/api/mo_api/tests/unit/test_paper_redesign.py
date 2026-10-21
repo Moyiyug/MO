@@ -333,3 +333,94 @@ def test_unavailable_source_hidden_when_its_papers_present() -> None:
     result = PaperScoutResult(status="ok", cards=[card], source_status={"arxiv": "unavailable", "crossref": "unavailable"})
     text = _summary(result, lambda x: x)
     assert "arXiv" not in text and "Crossref" in text
+
+
+def test_paper_numbers_reach_the_table_through_method_aliases():
+    hnsw = "https://github.com/nmslib/hnswlib"
+    table = MethodComparisonTable(columns=["metric_speed"], rows=[ComparisonRow(
+        method_id="hnswlib", name="hnswlib", repo_url=hnsw,
+        cells=[ComparisonCell(column="metric_speed", status="gap", source="model")])])
+    meta = {
+        # own paper, no measurement fields: the number sits next to "HNSW" in the text
+        "e1": {"paper_scoped": True, "paper_role": "original", "repo_url": hnsw, "paper_title": "HNSW paper"},
+        # own paper, baseline number (Faiss) must not fill the hnswlib row
+        "e2": {"paper_scoped": True, "paper_role": "original", "repo_url": hnsw, "model": "Faiss",
+               "dataset": "200M SIFT", "metric": "build time", "paper_title": "HNSW paper"},
+    }
+    text = {"e1": "在200M SIFT子集上，HNSW固定M=16；构建5.6小时、峰值内存64Gb。",
+            "e2": "Faiss OPQ64 构建 12 小时（200M SIFT）。"}
+    cond = MeasurementConditions(metric="构建时间", unit="hours", dataset="200M SIFT 子集", measured_by="original_authors")
+    fill = TableFillResponse(cells=[TableFillCell(row_index=0, column="metric_speed", value="5.6 hours",
+                                                  status="filled", evidence_refs=["E1", "E2"], conditions=cond)])
+    numeric = {("5.6", "hours"): {"e1"}}
+    out, issues = materialize_table(table, fill, ref_to_id={"E1": "e1", "E2": "e2"}, numeric=numeric,
+                                    evidence_text=text, paper_meta=meta)
+    cell = out.rows[0].cell("metric_speed")
+    assert cell.status == "filled" and cell.paper_scoped and cell.evidence_ids == ["e1"]
+    assert cell.conditions.model == "hnswlib" and "SIFT" in cell.conditions.dataset
+    assert "METHOD_TABLE_PAPER_EVIDENCE_PRUNED" in issues
+    from mo_api.services.method_comparison_render import render_comparison_markdown
+
+    md = render_comparison_markdown(out, reader_ref={"e1": "E1"})
+    assert "论文报告" in md and "不是 MO 复现实测" in md
+    # the baseline alone is rejected
+    fill2 = TableFillResponse(cells=[TableFillCell(row_index=0, column="metric_speed", value="12 hours",
+                                                   status="filled", evidence_refs=["E2"], conditions=cond)])
+    out2, issues2 = materialize_table(table, fill2, ref_to_id={"E2": "e2"}, numeric={("12", "hours"): {"e2"}},
+                                      evidence_text=text, paper_meta=meta)
+    assert out2.rows[0].cell("metric_speed").status == "not_reported"
+    assert any("subject_mismatch" in i for i in issues2)
+
+
+def test_survey_variant_numbers_map_to_ultralytics_not_darknet():
+    from mo_api.services.method_aliases import method_aliases, model_matches
+
+    assert model_matches("YOLOv8x", method_aliases("ultralytics", "https://github.com/ultralytics/ultralytics"))
+    darknet = method_aliases("darknet", "https://github.com/pjreddie/darknet")
+    assert model_matches("YOLOv3-spp", darknet) and model_matches("YOLO", darknet)
+    assert not model_matches("YOLOv7-E6", darknet) and not model_matches("Fast R-CNN", darknet)
+
+
+def test_model_owns_number_keeps_fast_yolo_and_yolo_rows_apart():
+    from mo_api.services.method_aliases import method_aliases, model_owns_number
+
+    text = ("Real-Time Detectors Train mAP FPS\nFast YOLO 2007+2012 52.7 155\n"
+            "YOLO 2007+2012 63.4 45\nYOLO VGG-16 2007+2012 66.4 21")
+    aliases = method_aliases("darknet", "https://github.com/pjreddie/darknet")
+    assert model_owns_number("52.7", text, "Fast YOLO", aliases)
+    assert not model_owns_number("63.4", text, "Fast YOLO", aliases)
+    assert model_owns_number("63.4", text, "YOLO", aliases)
+    assert not model_owns_number("52.7", text, "YOLO", aliases)
+    ultra = method_aliases("ultralytics", "https://github.com/ultralytics/ultralytics")
+    table = "YOLOv8n 640 37.3 80.4\nYOLOv8x 640 53.9 479.1"
+    assert model_owns_number("53.9", table, "YOLOv8x", ultra)
+    assert not model_owns_number("37.3", table, "YOLOv8x", ultra)
+    hnsw = method_aliases("hnswlib", "https://github.com/nmslib/hnswlib")
+    assert model_owns_number("5.6", "the HNSW index for 200M SIFT took 5.6 hours", "Hierarchical NSW", hnsw)
+
+
+def test_paper_cell_numbers_are_rule_supported_by_the_papers_model_name():
+    from mo_api.models.method_comparison import MeasurementConditions as CellConditions
+    from mo_api.services.method_comparison_fill import numbers_attributed
+
+    row = SimpleNamespace(name="hnswlib", repo_url="https://github.com/nmslib/hnswlib")
+    cell = SimpleNamespace(paper_scoped=True, conditions=CellConditions(
+        metric="build time", dataset="200M SIFT", model="Hierarchical NSW", measured_by="original_authors"))
+    text = {"e": "构建 200M SIFT 索引耗时 5.6 hours\n> Hierarchical NSW took 5.6 hours to build on 200M SIFT"}
+    assert numbers_attributed("5.6 hours", row, ["e"], text, cell=cell)
+    assert not numbers_attributed("5.6 hours", row, ["e"], text)  # the repo-name rule alone fails
+
+
+def test_paper_cell_names_the_model_once():
+    from mo_api.models.method_comparison import MeasurementConditions
+    from mo_api.services.method_comparison_render import render_comparison_markdown
+    from mo_api.models.method_comparison import ComparisonCell, ComparisonRow, MethodComparisonTable
+
+    cell = ComparisonCell(column="metric_accuracy", value="53.9%", status="filled", source="model", evidence_ids=["e"],
+                          conditions=MeasurementConditions(metric="AP", dataset="COCO", model="YOLOv8x",
+                                                           setting="YOLOv8x，640 像素输入", measured_by="original_authors"))
+    cell = cell.model_copy(update={"paper_scoped": True, "paper_title": "Survey"})
+    row = ComparisonRow(method_id="u", name="ultralytics", repo_url="https://github.com/ultralytics/ultralytics", cells=[cell])
+    table = MethodComparisonTable(rows=[row])
+    md = render_comparison_markdown(table, reader_ref={"e": "E01"})
+    assert "论文报告：YOLOv8x，COCO，640 像素输入" in md and md.count("YOLOv8x") == 1

@@ -26,6 +26,10 @@ const notFoundLoader = () => {
   throw new Response('Route not found', { status: 404 })
 }
 
+const lazyNotebookListRoute = async () => ({
+  Component: (await import('./routes/NotebookListRoute')).NotebookListRoute,
+})
+
 const lazyAgentNewRoute = async () => ({
   Component: (await import('./routes/AgentNewRoute')).AgentNewRoute,
 })
@@ -95,7 +99,7 @@ export const appRoutes: RouteObject[] = [
       {
         index: true,
         Component: RoutePendingPage,
-        loader: () => redirect(routePaths.agent.new()),
+        loader: () => redirect(routePaths.agent.list()),
       },
       {
         path: 'welcome',
@@ -108,6 +112,7 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorPage />,
         HydrateFallback: RoutePendingPage,
         children: [
+          { index: true, lazy: lazyNotebookListRoute },
           { path: 'new', lazy: lazyAgentNewRoute },
           { path: ':conversationId', lazy: lazyAgentConversationRoute },
         ],

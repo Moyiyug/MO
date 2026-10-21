@@ -3,6 +3,7 @@ import { ArrowDown } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import { MoLockup } from '@/components/brand/MoLogo'
 import { useMotionSafe } from '@/components/common/visual/useMotionSafe'
 
 import { WelcomeChapters } from './WelcomeChapters'
@@ -42,7 +43,7 @@ export function WelcomeView({ Scene }: WelcomeViewProps) {
           <p className="mo-welcome-coordinate">
             可审计的科研工作流
           </p>
-          <h1 id="welcome-title">MO</h1>
+          <h1 id="welcome-title"><MoLockup className="mo-welcome-lockup" title="MO" /></h1>
           <p className="mo-welcome-lead">
             从问题边界到版本化结论，把研究过程变成可规划、可追溯、可恢复的工作路径。
           </p>

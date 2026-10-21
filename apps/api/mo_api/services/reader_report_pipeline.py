@@ -7,6 +7,7 @@ import inspect
 import json
 import re
 import logging
+import os
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -802,6 +803,16 @@ def _figures_for_snapshot(mechanism):
     return build_figures(mechanism)
 
 
+
+def _reraise_account_failure(exc: BaseException) -> None:
+    """An optional stage may fall back on a model hiccup, never on an empty account: every
+    later call fails the same way, so the report stops with the real reason instead of
+    shipping template text."""
+    from ..adapters.model_gateway.gateway import account_error_code
+
+    if account_error_code(exc) is not None:
+        raise exc
+
 class ReaderReadyReportPipeline:
     def __init__(
         self,
@@ -1494,16 +1505,13 @@ class ReaderReadyReportPipeline:
                             )
                         candidate = repaired_outline
                 else:
-                    from .reader_report_prompts import (
-                        build_outline_messages,
-                        sent_prompt_text,
-                    )
+                    from .reader_report_prompts import outline_stage_fingerprint_text
 
                     candidate = await self._stage(
                         stage_name="outline_candidate",
                         section_key=None,
-                        inputs=sent_prompt_text(
-                            build_outline_messages(
+                        inputs=(
+                            outline_stage_fingerprint_text(
                                 self.context,
                                 artifact_summaries,
                                 attempt=attempt,
@@ -1665,6 +1673,7 @@ class ReaderReadyReportPipeline:
         except (ReportBudgetExceeded, SmokeAuthorizationError):
             raise
         except Exception as exc:  # noqa: BLE001 - table fill never blocks the report
+            _reraise_account_failure(exc)
             # _stage wraps the original error. Budget and authorization still propagate.
             current: BaseException | None = exc
             seen: set[int] = set()
@@ -1708,6 +1717,7 @@ class ReaderReadyReportPipeline:
                 load=CellTranslationResponse.model_validate,
             )
         except Exception as exc:  # noqa: BLE001 - translation never blocks the report
+            _reraise_account_failure(exc)
             from .report_budget import ReportBudgetExceeded
             from .smoke_authorization import SmokeAuthorizationError
 
@@ -1739,6 +1749,7 @@ class ReaderReadyReportPipeline:
                     only=[key], existing=drafts, stage_name=stage_name, **kwargs
                 )
             except Exception as exc:  # noqa: BLE001 - see _ledger_may_adjudicate
+                _reraise_account_failure(exc)
                 if not _ledger_may_adjudicate(exc):
                     raise
                 skipped.append(key)
@@ -2120,6 +2131,7 @@ class ReaderReadyReportPipeline:
                 load=CriticalRewriteResponse.model_validate,
             )
         except Exception as exc:  # noqa: BLE001 - see _ledger_may_adjudicate
+            _reraise_account_failure(exc)
             if not _ledger_may_adjudicate(exc):
                 raise
             logger.warning("CRITICAL_CLAIM_REWRITE_SKIPPED task=%s", self.context.task.task_id)
@@ -2183,7 +2195,8 @@ class ReaderReadyReportPipeline:
                 if link.judge == judge
             })
             self._claim_stance_links = merged
-        except Exception:  # noqa: BLE001 - recheck failures keep the rewritten claims unverified
+        except Exception as exc:  # noqa: BLE001 - recheck failures keep the rewritten claims unverified
+            _reraise_account_failure(exc)
             logger.warning("CLAIM_STANCE_RECHECK_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
 
     def _compute_ledger(self, *, outline, drafts, reviews):
@@ -3202,7 +3215,10 @@ class ReaderReadyReportPipeline:
             grant_id=grant_id,
             require_grant=True,
         ):
-            return await self._generate_for_operation(task_id)
+            from .reader_report_prompts import shared_report_prefix
+
+            with shared_report_prefix(self.context):
+                return await self._generate_for_operation(task_id)
 
     async def _repair_final_validation(self, *, outline, drafts, packets, review, issues,
                                        allowed_resolution_fingerprints=()):
@@ -3623,6 +3639,7 @@ class ReaderReadyReportPipeline:
                         load=SlotVerbalization.model_validate,
                     )
                 except Exception as exc:  # noqa: BLE001 - a chapter never fails the report
+                    _reraise_account_failure(exc)
                     fallbacks[key] = getattr(exc, "failure_code", None) or type(exc).__name__
                     logger.warning("REPORT_SLOT_VERBALIZE_FAILED task=%s section=%s reason=%s; repairing per slot",
                                    task_id, key, fallbacks[key])
@@ -3781,6 +3798,16 @@ class ReaderReadyReportPipeline:
                 task_id, strict, decision.level, ",".join(decision.reasons) or "-",
             )
         if not decision.publish:
+            by_key = {c.claim_key: c for c in claims}
+            logger.warning(
+                "REPORT_SLOT_BLOCKED task=%s reasons=%s support_rate=%.2f gaps=%s",
+                task_id, ",".join(decision.reasons), wf.support_rate(claims, verdicts),
+                " | ".join(
+                    f"{g.get('section_key')}:{g.get('verdict')}:{getattr(by_key.get(g.get('claim_key')), 'text', '')[:70]}"
+                    for g in list(getattr(decision, "gaps", None) or getattr(decision, "details", None) or ())[:25]
+                    if isinstance(g, dict)
+                ),
+            )
             raise ReaderReportPipelineError(
                 "Reader-ready evidence ledger gate is blocked",
                 failure=failure_for_validation(list(decision.reasons)),
@@ -3861,7 +3888,17 @@ class ReaderReadyReportPipeline:
                 for link in apply_stance_judgments(links, pairs, response, judge=judge)
                 if link.judge == judge
             }
-        except Exception:  # noqa: BLE001 - unjudged model sentences fall back to templates
+            if os.environ.get("MO_DEBUG_STANCE"):
+                labels = {j.pair_index: j.label for j in getattr(response, "judgments", [])}
+                for pair in pairs:
+                    if labels.get(pair["pair_index"]) != "supports":
+                        logger.warning(
+                            "STANCE_NOT_SUPPORTED task=%s label=%s claim=%s || evidence=%s",
+                            self.context.task.task_id, labels.get(pair["pair_index"]),
+                            str(pair.get("claim"))[:160], str(pair.get("evidence"))[:400].replace("\n", " / "),
+                        )
+        except Exception as exc:  # noqa: BLE001 - unjudged model sentences fall back to templates
+            _reraise_account_failure(exc)
             logger.warning("SLOT_STANCE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
 
     def _rule_links(self, drafts, traces, evidence_text) -> None:
@@ -3901,7 +3938,7 @@ class ReaderReadyReportPipeline:
                 for row in table.rows for cell in row.cells
                 if cell.status == "filled" and cell.evidence_ids
                 and numbers_in_value(cell.value)
-                and numbers_attributed(cell.value, row, cell.evidence_ids, evidence_text)
+                and numbers_attributed(cell.value, row, cell.evidence_ids, evidence_text, cell=cell)
             }
             _claims, t_links = table_claims(table)
             for link in t_links:
@@ -3934,6 +3971,7 @@ class ReaderReadyReportPipeline:
                 load=SlotRepairBatch.model_validate,
             )
         except Exception as exc:  # noqa: BLE001 - failing sentences keep their templates
+            _reraise_account_failure(exc)
             logger.warning("REPORT_SLOT_REPAIR_FAILED task=%s reason=%s", self.context.task.task_id,
                            getattr(exc, "failure_code", None) or type(exc).__name__)
             return {}
@@ -3958,7 +3996,8 @@ class ReaderReadyReportPipeline:
                 call=lambda: self.stages.polish_report(payload),
                 load=fp.FinalPolishResponse.model_validate,
             )
-        except Exception:  # noqa: BLE001 - polish is optional; the unpolished report stands
+        except Exception as exc:  # noqa: BLE001 - polish is optional; the unpolished report stands
+            _reraise_account_failure(exc)
             logger.warning("REPORT_FINAL_POLISH_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
             return []
         before_docs = drafts

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from sqlmodel import Session
 
 from ..models.api_errors import (
@@ -204,10 +204,11 @@ async def generate_report(
 async def export_report(
     task_id: str,
     version: int | None = None,
+    format: str = "md",
     service: ReportService = Depends(get_report_service),
     session: Session = Depends(get_session),
-) -> PlainTextResponse:
-    _get_task_or_404(session, task_id)
+) -> Response:
+    task = _get_task_or_404(session, task_id)
     from ..services.report_publication import (
         markdown_with_citation_footnotes,
         markdown_with_gap_markers,
@@ -244,6 +245,16 @@ async def export_report(
         markdown_with_citation_footnotes(markdown, snapshot, evidence), snapshot
     )
     suffix = f"-v{version}" if version is not None else ""
+    if format == "docx":
+        from ..services.docx_writer import markdown_to_docx
+        from ..services.notebook_service import task_title
+
+        goal = getattr(task, "goal", "") or ""
+        return Response(
+            content=markdown_to_docx(content, title=task_title(goal) if goal else "MO 研究报告"),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="mo-report-{task_id[:8]}{suffix}.docx"'},
+        )
     filename = f"mo-report-{task_id[:8]}{suffix}.md"
     return PlainTextResponse(
         content=content,

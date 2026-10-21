@@ -6,6 +6,19 @@ import type { ActionDescriptor } from '@/types'
 
 import { ReportRecoveryPanel } from './ReportRecoveryPanel'
 
+type User = ReturnType<typeof userEvent.setup>
+
+/** AUDIT F4: secondary recovery actions live in 更多选项 ▾; find an action wherever it is rendered. */
+async function action(user: User, name: string | RegExp): Promise<HTMLElement | null> {
+  const direct = screen.queryByRole('button', { name })
+  if (direct) return direct
+  const more = screen.queryByRole('button', { name: /更多选项/ })
+  if (!more) return null
+  if (more.getAttribute('aria-expanded') !== 'true') await user.click(more)
+  return screen.queryByRole('menuitem', { name })
+}
+const RETRY = /^批准本次重试/
+
 describe('ReportRecoveryPanel', () => {
   it('批准本次重试 calls recovery once and zero execute calls', async () => {
     const user = userEvent.setup()
@@ -13,8 +26,8 @@ describe('ReportRecoveryPanel', () => {
     const executeApi = vi.fn()
     render(<ReportRecoveryPanel onApprove={recoveryApi} />)
 
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '批准本次重试' }))
+    expect((await action(user, RETRY))!).toBeEnabled()
+    await user.click((await action(user, RETRY))!)
 
     expect(recoveryApi).toHaveBeenCalledTimes(1)
     expect(executeApi).not.toHaveBeenCalled()
@@ -36,9 +49,8 @@ describe('ReportRecoveryPanel', () => {
     )
 
     await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
-    const approve = screen.getByRole('button', { name: '批准本次重试' })
-    await user.click(approve)
-    await user.click(approve)
+    await user.click((await action(user, RETRY))!)
+    await user.click((await action(user, RETRY))!)
 
     expect(recoveryApi).toHaveBeenCalledTimes(2)
     expect(recoveryApi).toHaveBeenNthCalledWith(1, 'recovery-same')
@@ -47,12 +59,13 @@ describe('ReportRecoveryPanel', () => {
     expect(screen.getByText('已保存阶段：章节草稿')).toBeInTheDocument()
     expect(screen.getByText('实验章缺少可引用的证据。')).toBeInTheDocument()
     expect(screen.getByText(/可能的重复费用/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '改为有限报告' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
+    expect((await action(user, '改为有限报告'))!).toBeEnabled()
+    expect((await action(user, '回到研究计划'))!).toBeEnabled()
+    expect((await action(user, '拒绝'))!).toBeEnabled()
   })
 
-  it('hides retry when evidence is insufficient and shows the next action', () => {
+  it('hides retry when evidence is insufficient and shows the next action', async () => {
+    const user = userEvent.setup()
     render(
       <ReportRecoveryPanel
         onApprove={vi.fn()}
@@ -61,13 +74,14 @@ describe('ReportRecoveryPanel', () => {
       />,
     )
 
-    expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
+    expect(await action(user, RETRY)).toBeNull()
     expect(screen.getByText('补研究或批准有限报告')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '改为有限报告' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
+    expect((await action(user, '改为有限报告'))!).toBeEnabled()
+    expect((await action(user, '回到研究计划'))!).toBeEnabled()
   })
 
-  it('explains the new input when the same issue repeats', () => {
+  it('explains the new input when the same issue repeats', async () => {
+    const user = userEvent.setup()
     render(
       <ReportRecoveryPanel
         onApprove={vi.fn()}
@@ -77,7 +91,7 @@ describe('ReportRecoveryPanel', () => {
       />,
     )
 
-    expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
+    expect(await action(user, RETRY)).toBeNull()
     expect(screen.getByText('需要新的输入或修复策略')).toBeInTheDocument()
     expect(screen.getByText('需要新的研究输入或修复策略，不能只重试同一问题。')).toBeInTheDocument()
   })
@@ -96,9 +110,9 @@ describe('ReportRecoveryPanel', () => {
       />,
     )
 
-    expect(screen.queryByRole('button', { name: '批准本次重试' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '改为有限报告' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '回到研究计划' }))
+    expect(await action(user, RETRY)).toBeNull()
+    expect(await action(user, '改为有限报告')).toBeNull()
+    await user.click((await action(user, '回到研究计划'))!)
     expect(decide).toHaveBeenCalledWith('request_replan', 'recovery-server', false)
     expect(approve).not.toHaveBeenCalled()
 
@@ -109,8 +123,8 @@ describe('ReportRecoveryPanel', () => {
         failureCode="OPERATOR_REVIEW"
       />,
     )
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '改为有限报告' })).not.toBeInTheDocument()
+    expect((await action(user, RETRY))!).toBeInTheDocument()
+    expect(await action(user, '改为有限报告')).toBeNull()
 
     rerender(<ReportRecoveryPanel onDecide={decide} allowedActions={[]} />)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
@@ -128,18 +142,19 @@ describe('ReportRecoveryPanel', () => {
     )
 
     expect(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '改为有限报告' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '回到研究计划' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
+    expect((await action(user, RETRY))!).toBeDisabled()
+    expect((await action(user, '改为有限报告'))!).toBeDisabled()
+    expect((await action(user, '回到研究计划'))!).toBeEnabled()
+    expect((await action(user, '拒绝'))!).toBeEnabled()
 
     await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '批准本次重试' }))
+    expect((await action(user, RETRY))!).toBeEnabled()
+    await user.click((await action(user, RETRY))!)
     expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-charge', true)
   })
 
-  it('hides the charge checkbox when descriptors do not require charge_ack', () => {
+  it('hides the charge checkbox when descriptors do not require charge_ack', async () => {
+    const user = userEvent.setup()
     const descriptors: ActionDescriptor[] = [
       {
         action: 'approve_retry',
@@ -159,7 +174,7 @@ describe('ReportRecoveryPanel', () => {
 
     expect(screen.queryByRole('checkbox', { name: '我已知晓可能产生重复费用' })).not.toBeInTheDocument()
     expect(screen.queryByText(/可能的重复费用/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
+    expect((await action(user, RETRY))!).toBeEnabled()
   })
 
   it('shows the descriptor charge message and keeps paid actions disabled until the user checks', async () => {
@@ -189,12 +204,12 @@ describe('ReportRecoveryPanel', () => {
 
     expect(screen.getByText('上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '拒绝本次生成' })).toBeEnabled()
+    expect((await action(user, RETRY))!).toBeDisabled()
+    expect((await action(user, '拒绝'))!).toBeEnabled()
 
     await user.click(screen.getByRole('checkbox', { name: '我已知晓可能产生重复费用' }))
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '批准本次重试' }))
+    expect((await action(user, RETRY))!).toBeEnabled()
+    await user.click((await action(user, RETRY))!)
     expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-descriptor', true)
   })
 
@@ -209,14 +224,15 @@ describe('ReportRecoveryPanel', () => {
       />,
     )
 
-    await user.click(screen.getByRole('button', { name: '批准并立即开始' }))
+    await user.click((await action(user, '批准并开始'))!)
     expect(decide).not.toHaveBeenCalled()
     expect(screen.getByText('批准后会立即开始执行。请再确认一次。')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '确认开始执行' }))
+    await user.click((await action(user, '确认开始执行'))!)
     expect(decide).toHaveBeenCalledWith('approve_retry', 'recovery-start', false, true)
   })
 
-  it('keeps immediate start disabled until a required charge acknowledgement is checked', () => {
+  it('keeps immediate start disabled until a required charge acknowledgement is checked', async () => {
+    const user = userEvent.setup()
     render(
       <ReportRecoveryPanel
         onDecide={vi.fn()}
@@ -225,7 +241,21 @@ describe('ReportRecoveryPanel', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: '批准并立即开始' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeDisabled()
+    expect((await action(user, '批准并开始'))!).toBeDisabled()
+    expect((await action(user, RETRY))!).toBeDisabled()
+  })
+
+  it('names an empty model account and does not offer a plain 批准并开始', () => {
+    render(
+      <ReportRecoveryPanel
+        onDecide={vi.fn()}
+        allowedActions={['approve_retry', 'reject']}
+        failureCode="MODEL_QUOTA_EXHAUSTED"
+        gapSummary="模型账户余额不足，请充值后重试。报告生成已暂停，没有产生新版本。"
+      />,
+    )
+    expect(screen.getByRole('heading', { name: '模型账户余额不足，请充值后重试' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '已充值，重新生成' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批准并开始' })).toBeNull()
   })
 })

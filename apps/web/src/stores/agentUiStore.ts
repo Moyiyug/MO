@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 
+import type { NeartermSkillId } from '@/features/agent/neartermScenarios'
+
 export type AgentContextTarget = {
   kind: 'task' | 'artifact' | 'evidence' | 'tool'
   id: string
@@ -10,13 +12,32 @@ export type AgentMessageHandoff = {
   content: string
   idempotencyKey: string
   status: 'submitting' | 'accepted' | 'failed'
+  preferredSkillId?: NeartermSkillId | null
+  boundTaskId?: string | null
 }
 
+export type SourcePreviewTarget = {
+  notebookId: string
+  sourceId: string
+  /** Chunk ref to highlight, e.g. "S2.3" */
+  highlightRef?: string | null
+}
+
+export type AddSourceMode = 'menu' | 'repo' | 'task' | 'url' | 'text' | 'file'
+
 interface AgentUiState {
+  sourcePreview: SourcePreviewTarget | null
+  addSource: { notebookId: string; mode: AddSourceMode; intent?: 'review' | 'scout' | null } | null
+  openSourcePreview: (target: SourcePreviewTarget) => void
+  closeSourcePreview: () => void
+  openAddSource: (notebookId: string, mode: AddSourceMode, intent?: 'review' | 'scout' | null) => void
+  closeAddSource: () => void
   drafts: Record<string, string>
   handoffs: Record<string, AgentMessageHandoff>
   sidebarOpen: boolean
   contextDrawer: AgentContextTarget | null
+  selectedSkillId: NeartermSkillId | null
+  boundTaskId: string | null
   setDraft: (key: string, value: string) => void
   clearDraft: (key: string) => void
   beginHandoff: (handoff: AgentMessageHandoff) => void
@@ -26,13 +47,23 @@ interface AgentUiState {
   setSidebarOpen: (open: boolean) => void
   openContext: (value: AgentContextTarget) => void
   closeContext: () => void
+  setSelectedSkillId: (skillId: NeartermSkillId | null) => void
+  setBoundTaskId: (taskId: string | null) => void
 }
 
 export const useAgentUiStore = create<AgentUiState>((set) => ({
+  sourcePreview: null,
+  addSource: null,
+  openSourcePreview: (sourcePreview) => set({ sourcePreview }),
+  closeSourcePreview: () => set({ sourcePreview: null }),
+  openAddSource: (notebookId, mode, intent = null) => set({ addSource: { notebookId, mode, intent } }),
+  closeAddSource: () => set({ addSource: null }),
   drafts: {},
   handoffs: {},
   sidebarOpen: false,
   contextDrawer: null,
+  selectedSkillId: null,
+  boundTaskId: null,
   setDraft: (key, value) =>
     set((state) => ({ drafts: { ...state.drafts, [key]: value } })),
   clearDraft: (key) =>
@@ -77,4 +108,6 @@ export const useAgentUiStore = create<AgentUiState>((set) => ({
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   openContext: (contextDrawer) => set({ contextDrawer }),
   closeContext: () => set({ contextDrawer: null }),
+  setSelectedSkillId: (selectedSkillId) => set({ selectedSkillId }),
+  setBoundTaskId: (boundTaskId) => set({ boundTaskId }),
 }))

@@ -1,6 +1,10 @@
 import { useState } from 'react'
 
+import { ChevronDown } from 'lucide-react'
+
 import { recoveryOffersRetry } from '@/api/reportV3'
+import { Check } from '@/components/ui/check'
+import { Menu } from '@/components/ui/menu'
 import type { ActionDescriptor } from '@/types'
 
 export type RecoveryAction = 'approve_retry' | 'choose_bounded_report' | 'request_replan' | 'reject'
@@ -32,6 +36,12 @@ const ACTIONS: Array<{ action: RecoveryAction; label: string }> = [
   { action: 'request_replan', label: '回到研究计划' },
   { action: 'reject', label: '拒绝本次生成' },
 ]
+
+/** The model account refused (no balance / bad key): a plain retry would fail the same way. */
+const ACCOUNT_RETRY_LABEL: Record<string, { title: string; retry: string }> = {
+  MODEL_QUOTA_EXHAUSTED: { title: '模型账户余额不足，请充值后重试', retry: '已充值，重新生成' },
+  MODEL_AUTH_FAILED: { title: '模型服务认证失败，请检查 API Key 后重试', retry: '已修正，重新生成' },
+}
 
 export function ReportRecoveryPanel({
   onApprove,
@@ -77,81 +87,76 @@ export function ReportRecoveryPanel({
   const approveNeedsAck = approveDescriptor
     ? approveDescriptor.requires.includes('charge_ack')
     : unknownCharge && approveVisible
+  const needsAckFor = (action: RecoveryAction) => {
+    const descriptor = descriptors?.find((entry) => entry.action === action)
+    return descriptor
+      ? descriptor.requires.includes('charge_ack')
+      : unknownCharge && (action === 'approve_retry' || action === 'choose_bounded_report')
+  }
+  // AUDIT F4: one primary, one secondary (拒绝), everything else behind 更多选项 ▾
+  const reject = actions.find((item) => item.action === 'reject')
+  const rest = actions.filter((item) => item.action !== 'reject')
+  const promoted = approveVisible ? null : rest[0] ?? null
+  const more = rest.filter((item) => item !== promoted)
+  const notes = [gapSummary, nextAction, requiredInput].filter((text): text is string => Boolean(text))
+  const account = failureCode ? ACCOUNT_RETRY_LABEL[failureCode] : undefined
   return (
-    <section aria-label="报告恢复" className="mt-4 border border-amber-300 bg-amber-50 p-4">
-      <h2 className="text-base font-semibold text-amber-950">报告生成已暂停，需要批准后才能继续</h2>
-      <p className="mt-1 text-sm text-amber-900">已保存阶段：{savedPhase}</p>
-      <p className="mt-1 text-sm text-amber-900">{gapSummary}</p>
-      {nextAction && <p className="mt-2 text-sm text-amber-950">{nextAction}</p>}
-      {requiredInput && <p className="mt-2 text-sm text-amber-950">{requiredInput}</p>}
+    <section aria-label="报告恢复" className="ui-callout ui-callout--warning mo-recovery mt-4">
+      <h2 className="mo-recovery-title">{account ? account.title : '报告生成已暂停，需要你决定是否继续'}</h2>
+      <p className="mo-recovery-meta">已保存阶段：{savedPhase}</p>
+      {notes.map((text) => <p key={text} className="mo-recovery-note">{text}</p>)}
+      {affectedSections.length > 0 && <p className="mo-recovery-note">影响章节：{affectedSections.join('、')}</p>}
       {showChargeAck && (
-        <p className="mt-2 text-sm text-amber-950">{chargeCopy}</p>
-      )}
-      {showChargeAck && (
-        <label className="mt-2 flex items-center gap-2 text-sm text-amber-950">
-          <input
-            type="checkbox"
-            checked={chargeAck}
-            onChange={(event) => setChargeAck(event.target.checked)}
-            aria-label="我已知晓可能产生重复费用"
-          />
-          我已知晓可能产生重复费用
-        </label>
-      )}
-      {affectedSections.length > 0 && (
-        <p className="mt-2 text-sm text-amber-900">影响章节：{affectedSections.join('、')}</p>
-      )}
-      {approveVisible && !confirmStart && (
-        <button
-          type="button"
-          className="mt-3 border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
-          disabled={approveNeedsAck && !chargeAck}
-          onClick={() => setConfirmStart(true)}
-        >
-          批准并立即开始
-        </button>
-      )}
-      {confirmStart && (
-        <div className="mt-3">
-          <p className="text-sm text-amber-950">批准后会立即开始执行。请再确认一次。</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
-              onClick={() => decide('approve_retry', true)}
-            >
-              确认开始执行
-            </button>
-            <button
-              type="button"
-              className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
-              onClick={() => setConfirmStart(false)}
-            >
-              取消
-            </button>
-          </div>
+        <div className="mo-recovery-charge">
+          <p>{chargeCopy}</p>
+          <label>
+            <Check checked={chargeAck} onChange={(event) => setChargeAck(event.target.checked)} aria-label="我已知晓可能产生重复费用" />
+            我已知晓可能产生重复费用
+          </label>
         </div>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {actions.map((item) => {
-          const descriptor = descriptors?.find((entry) => entry.action === item.action)
-          const needsAck = descriptor
-            ? descriptor.requires.includes('charge_ack')
-            : unknownCharge &&
-              (item.action === 'approve_retry' || item.action === 'choose_bounded_report')
-          return (
-            <button
-              key={item.action}
-              type="button"
-              className="border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-950"
-              disabled={needsAck && !chargeAck}
-              onClick={() => decide(item.action)}
-            >
-              {item.label}
+      {confirmStart ? (
+        <div className="mo-recovery-confirm" role="group" aria-label="确认开始执行">
+          <p>批准后会立即开始执行。请再确认一次。</p>
+          <div className="mo-recovery-actions">
+            <button type="button" className="ui-btn ui-btn--primary" onClick={() => decide('approve_retry', true)}>确认开始执行</button>
+            <button type="button" className="ui-btn ui-btn--ghost" onClick={() => setConfirmStart(false)}>取消</button>
+          </div>
+        </div>
+      ) : actions.length ? (
+        <div className="mo-recovery-actions">
+          {approveVisible ? (
+            <button type="button" className="ui-btn ui-btn--primary" disabled={approveNeedsAck && !chargeAck} onClick={() => setConfirmStart(true)}>
+              {account ? account.retry : '批准并开始'}
             </button>
-          )
-        })}
-      </div>
+          ) : promoted ? (
+            <button type="button" className="ui-btn ui-btn--primary" disabled={needsAckFor(promoted.action) && !chargeAck} onClick={() => decide(promoted.action)}>
+              {promoted.label}
+            </button>
+          ) : null}
+          {reject ? (
+            <button type="button" className="ui-btn ui-btn--secondary" onClick={() => decide('reject')}>拒绝</button>
+          ) : null}
+          {more.length ? (
+            <Menu
+              label="更多恢复选项"
+              align="start"
+              items={more.map((item) => ({
+                key: item.action,
+                label: item.action === 'approve_retry' ? '批准本次重试（稍后手动开始）' : item.label,
+                disabled: needsAckFor(item.action) && !chargeAck,
+                title: needsAckFor(item.action) && !chargeAck ? '先勾选“我已知晓可能产生重复费用”' : undefined,
+                onSelect: () => decide(item.action),
+              }))}
+              trigger={(props) => (
+                <button type="button" className="ui-btn ui-btn--ghost" {...props}>
+                  更多选项<ChevronDown aria-hidden="true" />
+                </button>
+              )}
+            />
+          ) : null}
+        </div>
+      ) : null}
     </section>
   )
 }

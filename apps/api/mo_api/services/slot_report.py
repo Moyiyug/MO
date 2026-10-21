@@ -329,9 +329,14 @@ def paper_citation(row, cell) -> str:
     """'论文《X》在 Y 数据集上报告 Z' for a paper-scoped cell."""
     cond = cell.conditions
     title = cell.paper_title or "相关论文"
-    dataset = f"在 {cond.dataset} 数据集上" if cond is not None and cond.dataset else ""
-    model = f"（{cond.model}）" if cond is not None and cond.model else ""
-    return f"论文《{title}》{dataset}报告 {row.name}{model} 为 {cell.value}"
+    ds = (cond.dataset or "").strip() if cond is not None else ""
+    dataset = f"在 {ds}{'' if ds.endswith(('集', '数据')) else ' 数据集'}上" if ds else ""
+    # name what the paper names (YOLO, Hierarchical NSW): "darknet（YOLO）" made the stance
+    # judge answer neutral because the excerpt never says "darknet"
+    subject = cond.model.strip() if cond is not None and cond.model else row.name
+    metric = (cond.metric or "").strip() if cond is not None else ""
+    of = f" 的 {metric} " if metric else " "
+    return f"论文《{title}》{dataset}报告 {subject}{of}为 {cell.value}"
 
 
 _OVERGENERAL_RE = re.compile(r"这正是|正是.{0,12}(?:要解决|所解决)|两个仓库|这说明(?:了)?(?:仓库|它们)|因此(?:仓库|这些仓库)")
@@ -819,7 +824,11 @@ def build_plan(
             if ref is None:
                 continue
             tail = f"，而 {'、'.join(missing)} 没有可比数据" if missing else ""
-            text = _end(f"能核对的实测数字目前很少：{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
+            if cell.paper_scoped:
+                # a paper's own benchmark: never phrase it as the repo's measured number
+                text = _end(f"{paper_citation(row, cell)}（论文的测试条件，不是 {row.name} 的实测；详见第{CHAPTER_ZH['method_comparison']}章）")
+            else:
+                text = _end(f"能核对的实测数字目前很少：{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
             chapters["conclusion"].body.append(Slot(
                 slot_id=f"S1-k{_sid(text)}", section_key="conclusion", kind="fact", template=text, refs=[ref],
                 numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:{column}",

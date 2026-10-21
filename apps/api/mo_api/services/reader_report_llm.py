@@ -59,6 +59,7 @@ from .reader_report_prompts import (
     PRECISE_GROUNDING_CONTRACT,
     PreciseRevisionDirective,
     PromptRequest,
+    with_shared_prefix,
     ReaderReportPromptLoader,
     build_claim_stance_messages,
     build_method_comparison_table_messages,
@@ -1088,10 +1089,11 @@ class _ReaderReportStageClient:
         reply = None
         for semantic_attempt in range(empty_response_max_attempts):
             try:
+                sent_messages = with_shared_prefix(request.messages)
                 if structured:
                     reply = await self._gateway.complete_recipe_structured(
                         request.logical_route,
-                        request.messages,
+                        sent_messages,
                         tool_name=tool_name,
                         schema=strict_schema,
                     )
@@ -1099,7 +1101,7 @@ class _ReaderReportStageClient:
                 else:
                     raw = await self._gateway.complete_recipe(
                         request.logical_route,
-                        request.messages,
+                        sent_messages,
                     )
                 break
             except ModelConfigError:
