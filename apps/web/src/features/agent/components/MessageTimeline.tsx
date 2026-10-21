@@ -347,7 +347,7 @@ function MessageCard({
 
   if (message.role === 'system') {
     return (
-      <section className="border-l-2 border-m3-outline-variant bg-m3-surface-container-low px-4 py-3 text-sm text-m3-on-surface-variant">
+      <section className="rounded-[var(--m3-r-lg)] bg-m3-surface-container-low px-4 py-3 text-sm text-m3-on-surface-variant">
         系统状态已更新。
       </section>
     )

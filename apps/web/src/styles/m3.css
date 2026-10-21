@@ -1052,3 +1052,23 @@
   .mo-report-article-header { border-top: 0; }
   .mo-tool-group, .mo-tool-row { border-color: var(--m3-outline-variant); border-radius: var(--m3-r-md); background: var(--m3-surface-container-low); }
 }
+@layer components {
+  /* ── Glossary flashcards: flat outlined M3 card, no glow/gradient/stripe ── */
+  .mo-flash { transition: transform var(--m3-t-slow) var(--m3-ease); }
+  .mo-flash-face { border: 1px solid var(--m3-outline-variant); border-radius: var(--m3-r-lg); box-shadow: none; background: var(--m3-surface); }
+  .mo-flash-front { background-image: none; background-color: var(--m3-surface); }
+  .mo-flash:hover .mo-flash-front { box-shadow: var(--m3-el-1); }
+  .mo-flash.is-known .mo-flash-face { border-color: var(--m3-ok-line); }
+  .mo-flash.is-again .mo-flash-face { border-color: var(--m3-warn-line); }
+  .mo-flash-back { border-left: 1px solid var(--m3-outline-variant); background: var(--m3-surface-container-low); }
+  .mo-flash-back header { border-bottom: 1px solid var(--m3-outline-variant); }
+  .mo-gloss code, .mo-flash code { background: var(--m3-surface-container-high); }
+  .mo-flash.is-known .mo-flash-back, .mo-flash.is-again .mo-flash-back { border-left-width: 1px; }
+}
+@media (prefers-reduced-motion: reduce) { .mo-flash { transition: none; } }
+@layer components {
+  /* ── Report evidence links: tonal pill, same family as .mo-source-link ── */
+  .mo-report-evidence-link { display: inline-flex; align-items: center; max-width: 100%; min-height: 24px; padding: 3px 10px; border: 0; border-radius: var(--m3-r-sm); line-height: 1.4; overflow-wrap: anywhere; background: var(--m3-surface-container-high); color: var(--m3-on-surface-variant); font-family: var(--m3-font); font-size: 12px; font-weight: 500; text-decoration: none; transition: background-color var(--m3-t-fast) var(--m3-ease), color var(--m3-t-fast) var(--m3-ease); }
+  .mo-report-evidence-link:hover, .mo-report-evidence-link:focus-visible { background: var(--m3-primary-selected); color: var(--m3-on-primary-container); text-decoration: none; }
+  .mo-report-citations .mo-report-evidence-link { padding: 0; border-radius: 0; background: none; font-size: 0.85rem; font-weight: 600; }
+}

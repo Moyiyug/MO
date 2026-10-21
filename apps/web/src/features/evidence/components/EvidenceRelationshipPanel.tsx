@@ -89,11 +89,11 @@ export function EvidenceRelationshipPanel({
             <TechnicalDetails
               key={evidence.id}
               evidenceId={evidence.id}
-              className="mt-3 text-xs text-[var(--mo-ink-muted)]"
+              className="mt-3 text-xs text-m3-on-surface-variant"
             />
             {evidence.used_by.length > 0 && (
               <div className="mt-3">
-                <h3 className="text-xs font-medium text-[var(--mo-ink-muted)]">执行使用位置</h3>
+                <h3 className="text-xs font-medium text-m3-on-surface-variant">执行使用位置</h3>
                 <ul className="mt-1 list-inside list-disc text-sm">{evidence.used_by.map((value) => <li key={value}><OpaqueId value={USED_BY_LABELS[value] ?? value} label="仓库 ID" /></li>)}</ul>
               </div>
             )}
@@ -101,10 +101,10 @@ export function EvidenceRelationshipPanel({
 
           <section className="mt-5 border-t border-[var(--mo-line)] pt-4">
             <h3 className="text-sm font-semibold">关联论断</h3>
-            {!relationship || relationship.claims.length === 0 ? <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">暂无可解析的论断关系。</p> : (
+            {!relationship || relationship.claims.length === 0 ? <p className="mt-2 text-sm text-m3-on-surface-variant">暂无可解析的论断关系。</p> : (
               <div className="mt-3 space-y-3">
                 {relationship.claims.map((claim) => (
-                  <article key={`${claim.artifactId}-${claim.claimId}`} className="border border-[var(--mo-line)] p-3">
+                  <article key={`${claim.artifactId}-${claim.claimId}`} className="m3-sheet-card">
                     <ClaimLabel label={claim.label} />
                     <p className="mt-2 text-sm">{cardText(claim.claim)}</p>
                     <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion)} className="mt-2 inline-flex items-center gap-1 text-xs text-m3-on-primary-container hover:underline">
@@ -118,7 +118,7 @@ export function EvidenceRelationshipPanel({
 
           <section className="mt-5 border-t border-[var(--mo-line)] pt-4">
             <h3 className="text-sm font-semibold">关联产物</h3>
-            {!relationship || relationship.artifacts.length === 0 ? <p className="mt-2 text-sm text-[var(--mo-ink-muted)]">暂无可解析的产物关系。</p> : (
+            {!relationship || relationship.artifacts.length === 0 ? <p className="mt-2 text-sm text-m3-on-surface-variant">暂无可解析的产物关系。</p> : (
               <ul className="mt-2 space-y-2">
                 {relationship.artifacts.map((artifact) => (
                   <li key={artifact.artifactId}>

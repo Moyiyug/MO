@@ -26,12 +26,12 @@ function ValueList({ values }: { values: string[] }) {
 
 function RepoField({ title, label, children }: { title: string; label?: ClaimLabelType; children: React.ReactNode }) {
   return (
-    <section className="border-t border-[var(--mo-line)] pt-4">
+    <section className="m3-sheet-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">{title}</h3>
+        <h3 className="m3-sheet-label">{title}</h3>
         {label && <ClaimLabel label={label} />}
       </div>
-      <div className="mt-2">{children}</div>
+      <div className="mt-1">{children}</div>
     </section>
   )
 }
@@ -59,14 +59,14 @@ export function RepoDetailDrawer({ taskId, repoId, open, onClose }: RepoDetailDr
       >
         {repo && (
           <div className="space-y-4">
-            <div>
+            <div className="m3-sheet-card m3-sheet-card--tinted">
               <a href={repo.repo_url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-sm text-m3-on-primary-container hover:underline">
                 <span className="truncate">{repo.repo_url}</span><ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
               </a>
               <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                <div><p className="text-xs text-[var(--mo-ink-muted)]">主要语言</p><p>{repo.primary_language ?? '待补充'}</p></div>
-                <div><p className="text-xs text-[var(--mo-ink-muted)]">项目类型</p><p>{repo.project_type ?? '待补充'}</p></div>
-                <div><p className="text-xs text-[var(--mo-ink-muted)]">许可证</p><p>{repo.license ?? '待补充'}</p></div>
+                <div><p className="text-xs text-m3-on-surface-variant">主要语言</p><p>{repo.primary_language ?? '待补充'}</p></div>
+                <div><p className="text-xs text-m3-on-surface-variant">项目类型</p><p>{repo.project_type ?? '待补充'}</p></div>
+                <div><p className="text-xs text-m3-on-surface-variant">许可证</p><p>{repo.license ?? '待补充'}</p></div>
               </div>
             </div>
             <RepoField title="摘要" label={repo.field_labels.summary}><p className="text-sm">{repo.summary || '待补充'}</p></RepoField>
@@ -80,7 +80,7 @@ export function RepoDetailDrawer({ taskId, repoId, open, onClose }: RepoDetailDr
               {repo.evidence_ids.length === 0 ? <p className="text-sm text-m3-on-warn">待补充</p> : (
                 <div className="flex flex-wrap gap-2">
                   {repo.evidence_ids.map((id) => (
-                    <Link key={id} to={evidencePath(taskId, id)} className="inline-flex items-center gap-1 border border-m3-info-line bg-m3-primary-selected px-2 py-1 font-mono text-xs text-m3-on-primary-container">
+                    <Link key={id} to={evidencePath(taskId, id)} className="mo-source-link gap-1">
                       {id}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>
                   ))}

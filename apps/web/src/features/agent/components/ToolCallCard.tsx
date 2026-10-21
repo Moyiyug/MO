@@ -63,7 +63,7 @@ export function ToolCallCard({ model }: ToolCallCardProps) {
         <div className="mo-tool-row-body">
           <p className="break-words">{summary}</p>
           {nextAction ? (
-            <p className="mt-1.5 border-l-2 border-[var(--mo-line-strong)] pl-2.5">
+            <p className="mt-1.5 rounded-[var(--m3-r-sm)] bg-m3-surface-container-low px-2.5 py-1.5">
               下一步：{nextAction}
             </p>
           ) : null}

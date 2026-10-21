@@ -133,7 +133,7 @@ export function ReportGenerationProgressCard({
       )}
 
       {isSlow && (
-        <p className="mt-3 border-l-2 border-m3-warn-line pl-3 text-sm text-m3-on-warn">
+        <p className="mt-3 rounded-[var(--m3-r-md)] bg-m3-warn-surface px-3 py-2 text-sm text-m3-on-warn">
           本阶段响应较慢，但任务仍在运行；系统可能正在等待模型响应或执行受控重试。
         </p>
       )}
