@@ -1,20 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, RefreshCcw } from 'lucide-react'
+import { AlertCircle, ArrowRight, Clock, RefreshCcw } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
 import { useRepoCandidates, useSelectRepoCandidates } from '@/api/repoDiscovery'
 import {
   useApprovePlan,
+  useEnsurePlanGeneration,
   useGeneratePlan,
   usePlan,
+  usePlanGeneration,
   useReplan,
   useSubmitClarifications,
   useTask,
+  taskKeys,
 } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
+import { BlueprintEmptyState } from '@/components/common/visual'
+import { WaitingGuide } from '@/components/common/visual/WaitingGuide'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,7 +34,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { CTA_COPY } from '@/lib/uiCopy'
 import { unansweredRequired, usePlanDraftStore } from '@/stores/planDraftStore'
-import { isRubricValid } from '@/types/plan'
+import { isRubricValid, type PlanGenerationStatus } from '@/types/plan'
 
 import { PlanCard } from './components/PlanCard'
 import { PlanTodoRow } from './components/PlanTodoRow'
@@ -36,6 +42,11 @@ import { RepoCandidatePanel } from './components/RepoCandidatePanel'
 import { RubricEditor } from './components/RubricEditor'
 import { derivePlanReadiness } from './planReadiness'
 import { buildPlanTodos, type PlanTodoId } from './planTodos'
+import {
+  canAutoStart,
+  derivePlanLoadState,
+  type PlanLoadState,
+} from './planLoadState'
 
 interface PlanReviewViewProps {
   taskId: string
@@ -44,11 +55,35 @@ interface PlanReviewViewProps {
 export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const navigate = useNavigate()
   const taskQuery = useTask(taskId)
-  // 计划还在后台生成时接口返回 404：每 3 秒轮询，直到计划出现。
+  // GET /plan 404 alone does not mean "generating": it is checked against plan-generation
+  // below. Poll only while a plan can still appear on its own.
+  const queryClient = useQueryClient()
   const planQuery = usePlan(taskId, {
     retry: false,
-    refetchInterval: (query) => (query.state.data ? false : 3000),
+    refetchInterval: (query) => {
+      if (query.state.data) return false
+      const state = queryClient.getQueryData<PlanGenerationStatus>(taskKeys.planGeneration(taskId))?.state
+      // nothing will appear on its own after a failure: poll slowly until the user retries
+      return state === 'failed' ? 15_000 : 3000
+    },
   })
+  const hasPlan = Boolean(planQuery.data)
+  const generationQuery = usePlanGeneration(taskId, {
+    enabled: !hasPlan,
+    retry: false,
+    refetchInterval: hasPlan ? false : 3000,
+  })
+  const ensureGeneration = useEnsurePlanGeneration()
+  const [waitStartedAt, setWaitStartedAt] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  const autoStartedRef = useRef(false)
+  // the mutation's own state records that the page asked the backend to start once
+  const autoStartAttempted = ensureGeneration.status !== 'idle'
+  useEffect(() => {
+    if (hasPlan) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasPlan])
   const candidatesQuery = useRepoCandidates(taskId)
   const selectCandidates = useSelectRepoCandidates()
   const submitClarifications = useSubmitClarifications()
@@ -76,8 +111,37 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
 
   const task = taskQuery.data
   const plan = planQuery.data
-  const planGenerating =
+  const planNotFound =
     !plan && planQuery.isError && (planQuery.error as { status?: number } | null)?.status === 404
+  const generation = generationQuery.data
+  const loadState: PlanLoadState = derivePlanLoadState({
+    hasPlan: Boolean(plan),
+    planNotFound,
+    planError: !plan && planQuery.isError && !planNotFound,
+    generation,
+    taskStatus: task?.status ?? generation?.task_status,
+    waitedMs: Math.max(0, now - waitStartedAt),
+    autoStartAttempted,
+  })
+
+  // A PLANNING task with no plan and nothing generating (e.g. created before the Agent
+  // started plans itself): start it once. The backend call is idempotent.
+  useEffect(() => {
+    if (loadState !== 'starting' || autoStartAttempted || autoStartedRef.current) return
+    autoStartedRef.current = true
+    ensureGeneration.mutate(taskId)
+  }, [autoStartAttempted, ensureGeneration, loadState, taskId])
+
+  // The plan arrived from a background run: the task status moved on too.
+  const planArrivedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!plan || planArrivedFor.current === plan.id) return
+    planArrivedFor.current = plan.id
+    if (task && canAutoStart(task.status)) {
+      void taskQuery.refetch()
+      void candidatesQuery.refetch()
+    }
+  }, [candidatesQuery, plan, task, taskQuery])
   const candidates = candidatesQuery.data?.candidates ?? plan?.repo_candidates ?? []
 
   useEffect(() => {
@@ -242,6 +306,30 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     }
   }
 
+  const keepWaiting = () => {
+    setWaitStartedAt(Date.now())
+    setNow(Date.now())
+    void generationQuery.refetch()
+    void planQuery.refetch()
+  }
+
+  const startGeneration = async () => {
+    keepWaiting()
+    try {
+      if (canAutoStart(task?.status ?? generation?.task_status)) {
+        await ensureGeneration.mutateAsync(taskId)
+      } else {
+        // other statuses go through POST /plan (joins a run already in flight)
+        void generatePlan.mutateAsync(taskId).catch((error: unknown) => {
+          toast.error(error instanceof Error ? error.message : '计划生成失败')
+        })
+        window.setTimeout(() => void generationQuery.refetch(), 500)
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '启动计划生成失败')
+    }
+  }
+
   const requestReplan = async () => {
     try {
       await replan.mutateAsync({ taskId, payload: { reason: replanReason.trim() || null } })
@@ -284,10 +372,77 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     }
   })()
 
+  if (!plan && !taskQuery.isError) {
+    const waitedSeconds = Math.round(
+      Math.max(now - waitStartedAt, (generation?.elapsed_seconds ?? 0) * 1000) / 1000,
+    )
+    if (loadState === 'failed') {
+      return (
+        <BlueprintEmptyState
+          title="计划生成失败"
+          description={generation?.error ? `原因：${generation.error}` : '后台生成计划时出错。'}
+          icon={<AlertCircle className="h-5 w-5 text-m3-error" aria-hidden />}
+          action={
+            <Button size="sm" disabled={ensureGeneration.isPending || generatePlan.isPending} onClick={() => void startGeneration()}>
+              重新生成计划
+            </Button>
+          }
+        />
+      )
+    }
+    if (loadState === 'not_started') {
+      return (
+        <BlueprintEmptyState
+          title="计划还没有开始生成"
+          description="这个任务还没有计划，后台也没有在生成。"
+          icon={<AlertCircle className="h-5 w-5 text-m3-warn" aria-hidden />}
+          action={
+            <Button size="sm" disabled={ensureGeneration.isPending || generatePlan.isPending} onClick={() => void startGeneration()}>
+              生成计划
+            </Button>
+          }
+        />
+      )
+    }
+    if (loadState === 'timeout') {
+      return (
+        <BlueprintEmptyState
+          title="计划生成超时"
+          description={`已等待 ${waitedSeconds} 秒仍没有计划，通常 10–30 秒就会完成。后台可能卡住了。`}
+          icon={<Clock className="h-5 w-5 text-m3-warn" aria-hidden />}
+          action={
+            <div className="flex gap-2">
+              <Button size="sm" disabled={ensureGeneration.isPending || generatePlan.isPending} onClick={() => void startGeneration()}>
+                重试
+              </Button>
+              <Button size="sm" variant="outline" onClick={keepWaiting}>
+                继续等待
+              </Button>
+            </div>
+          }
+        />
+      )
+    }
+    if (loadState === 'starting' || loadState === 'generating' || loadState === 'slow') {
+      return (
+        <WaitingGuide
+          className="my-12"
+          variant="planning"
+          title="正在生成研究计划"
+          description={
+            loadState === 'slow'
+              ? `已等待 ${waitedSeconds} 秒，比平时慢，仍在生成。超过 2 分钟会提示重试。`
+              : '通常 10–30 秒完成，生成后会自动显示。'
+          }
+        />
+      )
+    }
+  }
+
   return (
     <QueryState
-      isLoading={taskQuery.isLoading || planQuery.isLoading || planGenerating}
-      isError={taskQuery.isError || (planQuery.isError && !planGenerating)}
+      isLoading={taskQuery.isLoading || planQuery.isLoading || (!plan && loadState === 'loading')}
+      isError={taskQuery.isError || loadState === 'error'}
       error={taskQuery.error ?? planQuery.error}
       onRetry={() => {
         void taskQuery.refetch()

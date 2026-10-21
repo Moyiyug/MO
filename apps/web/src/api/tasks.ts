@@ -10,6 +10,7 @@ import type {
   ApprovePlanResponse,
   ClarificationsRequest,
   Plan,
+  PlanGenerationStatus,
   ReplanRequest,
   TaskBulkDeleteResponse,
   TaskCreateRequest,
@@ -26,6 +27,7 @@ export const taskKeys = {
   page: (limit: number, offset: number) => ['tasks', 'page', limit, offset] as const,
   detail: (id: string) => ['task', id] as const,
   plan: (id: string) => ['plan', id] as const,
+  planGeneration: (id: string) => ['plan-generation', id] as const,
 }
 
 export function fetchTask(taskId: string): Promise<TaskResponse> {
@@ -61,6 +63,19 @@ export function fetchPlan(taskId: string): Promise<Plan> {
 export function generatePlan(taskId: string): Promise<Plan> {
   // 规划要调用模型，常超过默认 10 秒。
   return api<Plan>(`/api/tasks/${taskId}/plan`, { method: 'POST' }, undefined, PLANNING_TIMEOUT_MS)
+}
+
+/** Is the plan being generated? Distinguishes "running" from "never started" / "failed". */
+export function fetchPlanGeneration(taskId: string): Promise<PlanGenerationStatus> {
+  return api<PlanGenerationStatus>(`/api/tasks/${taskId}/plan-generation`)
+}
+
+/**
+ * Idempotent: starts plan generation in the background for a PLANNING task that has no plan
+ * and nothing running. Never regenerates an existing plan and never starts a second run.
+ */
+export function ensurePlanGeneration(taskId: string): Promise<PlanGenerationStatus> {
+  return api<PlanGenerationStatus>(`/api/tasks/${taskId}/plan-generation`, { method: 'POST' })
 }
 
 export function submitClarifications(
@@ -148,6 +163,29 @@ export function usePlan(
   })
 }
 
+export function usePlanGeneration(
+  taskId: string | undefined,
+  options?: Omit<UseQueryOptions<PlanGenerationStatus>, 'queryKey' | 'queryFn'>,
+) {
+  return useQuery({
+    queryKey: taskKeys.planGeneration(taskId ?? ''),
+    queryFn: () => fetchPlanGeneration(taskId!),
+    enabled: Boolean(taskId),
+    ...options,
+  })
+}
+
+export function useEnsurePlanGeneration() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ensurePlanGeneration,
+    onSuccess: (data, taskId) => {
+      qc.setQueryData(taskKeys.planGeneration(taskId), data)
+      void qc.invalidateQueries({ queryKey: taskKeys.plan(taskId) })
+    },
+  })
+}
+
 export function useCreateTask() {
   const qc = useQueryClient()
   return useMutation({
@@ -165,6 +203,7 @@ export function useGeneratePlan() {
     onSuccess: (_data, taskId) => {
       void qc.invalidateQueries({ queryKey: taskKeys.plan(taskId) })
       void qc.invalidateQueries({ queryKey: taskKeys.detail(taskId) })
+      void qc.invalidateQueries({ queryKey: taskKeys.planGeneration(taskId) })
     },
   })
 }

@@ -25,6 +25,7 @@ from ..storage.repositories import (
 )
 from ..workflows.graph import get_plan_graph
 from ..workflows.state import MOState
+from .plan_generation import get_plan_generation_registry
 from .state_machine import InvalidTransitionError, ensure_transition
 from .task_service import TaskNotFoundError
 
@@ -147,7 +148,83 @@ class PlanService:
             raise PlanConflictError("plan generation failed: empty plan in graph state")
         return Plan.model_validate(plan_dict)
 
-    def generate(self, task_id: str) -> Plan:
+    def generate(self, task_id: str, *, origin: str = "request") -> Plan:
+        """Run the plan graph for ``task_id``.
+
+        At most one run per task is in flight: a second caller (e.g. the form's POST /plan
+        arriving while the Agent's background start is running) waits for that run and
+        gets its plan instead of generating twice.
+        """
+        self._get_task_or_404(task_id)
+        return get_plan_generation_registry().run_or_join(
+            task_id, lambda: self._generate_now(task_id), origin=origin
+        )
+
+    def generation_status(self, task_id: str) -> dict[str, Any]:
+        """Truthful plan-generation state for the Agent and the plan page.
+
+        state: ``ready`` (a plan exists, nothing running), ``running``, ``failed`` (last run
+        in this process failed), ``idle`` (no plan and nothing running: never started, or the
+        API restarted mid-run).
+        """
+        task = self._get_task_or_404(task_id)
+        run = get_plan_generation_registry().snapshot(task_id)
+        latest = self.plan_repo.get_latest_by_task(task_id)
+        state = run["state"]
+        if state in {"succeeded", "idle"}:
+            state = "ready" if latest is not None else "idle"
+        return {
+            "task_id": task_id,
+            "task_status": task.status.value,
+            "state": state,
+            "has_plan": latest is not None,
+            "plan_version": self.plan_repo.count_by_task(task_id) if latest is not None else None,
+            "origin": run["origin"],
+            "started_at": run["started_at"],
+            "finished_at": run["finished_at"],
+            "elapsed_seconds": run["elapsed_seconds"],
+            "error": run["error"],
+        }
+
+    def ensure_generation(
+        self, task_id: str, *, origin: str, retry_failed: bool = True
+    ) -> dict[str, Any]:
+        """Idempotently make sure a PLANNING task without a plan has a generation running.
+
+        Never regenerates an existing plan and never starts a second run; returns the status
+        plus ``started`` (whether this call started the run).
+        """
+        task = self._get_task_or_404(task_id)
+        registry = get_plan_generation_registry()
+        started = False
+        if (
+            task.status in {TaskStatus.PLANNING, TaskStatus.REPLANNING}
+            and self.plan_repo.get_latest_by_task(task_id) is None
+            and not registry.is_running(task_id)
+            and (retry_failed or registry.snapshot(task_id)["state"] != "failed")
+        ):
+            engine = self.session.get_bind()
+            graph = self.graph
+
+            def _run() -> Plan | None:
+                with Session(engine) as session:
+                    service = PlanService(session, graph=graph)
+                    # Re-check inside the claimed run: a request may have finished meanwhile.
+                    current = service._get_task_or_404(task_id)
+                    existing = service.plan_repo.get_latest_by_task(task_id)
+                    if existing is not None or current.status not in {
+                        TaskStatus.PLANNING,
+                        TaskStatus.REPLANNING,
+                    }:
+                        return existing
+                    return service._generate_now(task_id)
+
+            _, started = registry.start_in_background(task_id, _run, origin=origin)
+        status = self.generation_status(task_id)
+        status["started"] = started
+        return status
+
+    def _generate_now(self, task_id: str) -> Plan:
         task = self._get_task_or_404(task_id)
         current = task.status
 

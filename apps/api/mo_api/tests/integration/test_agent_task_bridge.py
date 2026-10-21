@@ -26,6 +26,7 @@ from mo_api.services.agent_research_facade import AgentDomainServiceFacade
 from mo_api.services.conversation_service import ConversationService
 from mo_api.services.task_service import TaskService
 from mo_api.storage.agent_repository import AgentRepository
+from mo_api.storage.repositories import PlanRepository
 
 
 class _ScriptedModel:
@@ -111,7 +112,16 @@ async def test_agent_created_task_remains_in_plan_mode(engine) -> None:
     with Session(engine) as session:
         tasks = TaskService(session).list_tasks()
     assert len(tasks) == 1
-    assert tasks[0].status.value == "PLANNING"
+    # Still PlanMode: the Agent starts plan generation (it used to stay PLANNING forever with
+    # nothing running), but never approves or executes on its own.
+    from mo_api.services.plan_generation import get_plan_generation_registry
+
+    assert get_plan_generation_registry().wait_all(20)
+    with Session(engine) as session:
+        tasks = TaskService(session).list_tasks()
+    assert tasks[0].status.value in {"WAITING_USER_CLARIFICATION", "WAITING_USER_APPROVAL"}
+    with Session(engine) as session:
+        assert PlanRepository(session).count_by_task(tasks[0].task_id) == 1
 
     tool_message = next(
         message
@@ -119,8 +129,10 @@ async def test_agent_created_task_remains_in_plan_mode(engine) -> None:
         if message.role is MessageRole.TOOL
     )
     assert tool_message.tool_presentation is not None
-    assert tool_message.tool_presentation.summary == "A research task was created in PlanMode."
-    assert tool_message.tool_presentation.next_action == "Review the generated plan before approval."
+    assert tool_message.tool_presentation.summary == (
+        "A research task was created in PlanMode and its plan generation started."
+    )
+    assert "plan page" in (tool_message.tool_presentation.next_action or "")
     serialized = tool_message.model_dump_json()
     assert "Compare RAG systems" not in serialized
     assert "PLANNING" not in serialized

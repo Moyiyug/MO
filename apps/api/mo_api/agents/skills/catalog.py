@@ -91,6 +91,9 @@ def build_skill_catalog() -> SkillCatalog:
                 "(only URLs returned by search_repositories or given by the user). The approval card shown "
                 "to the user IS the confirmation step: do not ask for a textual 「确认」 first.",
                 "Only ask a clarification instead when the research topic itself is missing.",
+                "create_task starts plan generation itself; report its plan_generation.state as it is. "
+                "Say the plan is generating only when that state (or get_plan's) is running; on failed say "
+                "it failed and can be retried on the plan page.",
                 "Call task_manage.create_task ONLY when the user asks for a NEW research task. Listing, "
                 "finding, explaining or advancing existing tasks never creates one, and a failed or refused "
                 "step (e.g. the task state rejects it) is explained to the user, not replaced by a new task. "

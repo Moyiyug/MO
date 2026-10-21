@@ -73,6 +73,24 @@ export interface ApprovePlanResponse {
   status: string
 }
 
+/** GET/POST /api/tasks/{id}/plan-generation: is the plan being generated? */
+export type PlanGenerationState = 'ready' | 'running' | 'failed' | 'idle'
+
+export interface PlanGenerationStatus {
+  task_id: string
+  task_status: string
+  state: PlanGenerationState
+  has_plan: boolean
+  plan_version?: number | null
+  origin?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  elapsed_seconds?: number | null
+  error?: string | null
+  /** POST only: whether this call started a run */
+  started?: boolean | null
+}
+
 export interface ReplanRequest {
   reason?: string | null
 }

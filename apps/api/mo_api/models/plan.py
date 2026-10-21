@@ -103,3 +103,21 @@ class PlanResponse(Plan):
 class ApprovePlanResponse(BaseModel):
     plan: Plan
     status: str
+
+
+class PlanGenerationStatusResponse(BaseModel):
+    """Whether a task's plan is being generated (lets the UI tell "running" from "never started")."""
+
+    task_id: str
+    task_status: str
+    # ready | running | failed | idle
+    state: str
+    has_plan: bool
+    plan_version: int | None = None
+    origin: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    elapsed_seconds: float | None = None
+    error: str | None = None
+    # Only on POST: whether this call started a run.
+    started: bool | None = None

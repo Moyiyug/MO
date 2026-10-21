@@ -10,6 +10,7 @@ from ..models.plan import (
     ApprovePlanRequest,
     ApprovePlanResponse,
     ClarificationsRequest,
+    PlanGenerationStatusResponse,
     PlanResponse,
     ReplanRequest,
 )
@@ -23,6 +24,7 @@ from ..services.execution_service import (
     ExecutionService,
     get_execution_service,
 )
+from ..services.plan_generation import PlanGenerationTimeout
 from ..services.plan_service import (
     PlanConflictError,
     PlanNotFoundError,
@@ -50,6 +52,8 @@ def generate_plan(
         return service.generate(task_id)
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail="task not found") from exc
+    except PlanGenerationTimeout as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PlanNotFoundError as exc:
         raise HTTPException(status_code=409, detail="plan not found") from exc
     except PlanConflictError as exc:
@@ -69,6 +73,41 @@ def get_plan(
         raise HTTPException(status_code=404, detail="task not found") from exc
     except PlanNotFoundError as exc:
         raise HTTPException(status_code=404, detail="plan not found") from exc
+
+
+@router.get(
+    "/{task_id}/plan-generation",
+    response_model=PlanGenerationStatusResponse,
+    responses=responses_using_http_exception(404),
+)
+def get_plan_generation(
+    task_id: str,
+    service: PlanService = Depends(get_plan_service),
+) -> PlanGenerationStatusResponse:
+    """Is the plan being generated? ready / running / failed / idle (never started)."""
+    try:
+        return PlanGenerationStatusResponse(**service.generation_status(task_id))
+    except TaskNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="task not found") from exc
+
+
+@router.post(
+    "/{task_id}/plan-generation",
+    response_model=PlanGenerationStatusResponse,
+    responses=responses_using_http_exception(404),
+)
+def ensure_plan_generation(
+    task_id: str,
+    service: PlanService = Depends(get_plan_service),
+) -> PlanGenerationStatusResponse:
+    """Idempotent: start plan generation in the background for a PLANNING task that has no
+    plan and nothing running. Never regenerates an existing plan, never starts a second run."""
+    try:
+        return PlanGenerationStatusResponse(
+            **service.ensure_generation(task_id, origin="plan_page")
+        )
+    except TaskNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="task not found") from exc
 
 
 @router.post("/{task_id}/clarifications", response_model=PlanResponse)

@@ -1,21 +1,27 @@
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepoCandidates } from '@/api/repoDiscovery'
-import { usePlan, useTask } from '@/api/tasks'
+import { useEnsurePlanGeneration, usePlan, usePlanGeneration, useTask } from '@/api/tasks'
 import { renderWithProviders } from '@/test/renderWithProviders'
 import { CTA_COPY } from '@/lib/uiCopy'
 import { usePlanDraftStore } from '@/stores/planDraftStore'
 import { DEFAULT_RUBRIC_WEIGHTS } from '@/types/plan'
-import type { Plan, TaskResponse } from '@/types'
+import type { Plan, PlanGenerationStatus, TaskResponse } from '@/types'
 
 import { PlanReviewView } from './PlanReviewView'
 
 vi.mock('@/api/tasks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/tasks')>()
-  return { ...actual, usePlan: vi.fn(), useTask: vi.fn() }
+  return {
+    ...actual,
+    usePlan: vi.fn(),
+    useTask: vi.fn(),
+    usePlanGeneration: vi.fn(),
+    useEnsurePlanGeneration: vi.fn(),
+  }
 })
 
 vi.mock('@/api/repoDiscovery', async (importOriginal) => {
@@ -110,7 +116,64 @@ function mockQueries(task: TaskResponse, plan: Plan) {
   } as never)
 }
 
+const ensureMutate = vi.fn()
+const ensureMutateAsync = vi.fn()
+
+function mockEnsure() {
+  vi.mocked(useEnsurePlanGeneration).mockReturnValue({
+    mutate: ensureMutate,
+    mutateAsync: ensureMutateAsync,
+    isPending: false,
+    status: 'idle',
+  } as never)
+}
+
+function mockGeneration(data: Partial<PlanGenerationStatus> | undefined) {
+  vi.mocked(usePlanGeneration).mockReturnValue({
+    data: data
+      ? { task_id: 'task-1', task_status: 'PLANNING', has_plan: false, state: 'idle', ...data }
+      : undefined,
+    isLoading: !data,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  } as never)
+}
+
+function renderWithoutPlan(task: TaskResponse, gen: Partial<PlanGenerationStatus> | undefined) {
+  vi.mocked(useTask).mockReturnValue({
+    data: task,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  } as never)
+  vi.mocked(usePlan).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: true,
+    error: Object.assign(new Error('plan not found'), { status: 404 }),
+    refetch: vi.fn(),
+  } as never)
+  vi.mocked(useRepoCandidates).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: true,
+    error: null,
+    refetch: vi.fn(),
+  } as never)
+  mockGeneration(gen)
+  mockEnsure()
+  return renderWithProviders(
+    <MemoryRouter>
+      <PlanReviewView taskId={task.task_id} />
+    </MemoryRouter>,
+  )
+}
+
 function renderPlan(task: TaskResponse, plan: Plan) {
+  mockGeneration({ state: 'ready', has_plan: true })
+  mockEnsure()
   mockQueries(task, plan)
   return renderWithProviders(
     <MemoryRouter>
@@ -122,6 +185,64 @@ function renderPlan(task: TaskResponse, plan: Plan) {
 describe('PlanReviewView', () => {
   beforeEach(() => {
     usePlanDraftStore.getState().reset()
+    ensureMutate.mockReset()
+    ensureMutateAsync.mockReset()
+    vi.useRealTimers()
+  })
+
+  it('shows generating (not an endless 404 spinner) while a run is in flight', () => {
+    renderWithoutPlan(makeTask('PLANNING'), { state: 'running', elapsed_seconds: 4, origin: 'agent' })
+    expect(screen.getByText('正在生成研究计划')).toBeInTheDocument()
+    expect(screen.getByText(/通常 10–30 秒/)).toBeInTheDocument()
+    expect(ensureMutate).not.toHaveBeenCalled()
+  })
+
+  it('starts generation once when a PLANNING task has no plan and nothing running', () => {
+    const view = renderWithoutPlan(makeTask('PLANNING'), { state: 'idle' })
+    expect(ensureMutate).toHaveBeenCalledTimes(1)
+    expect(ensureMutate).toHaveBeenCalledWith('task-1')
+    view.rerender(
+      <MemoryRouter>
+        <PlanReviewView taskId="task-1" />
+      </MemoryRouter>,
+    )
+    expect(ensureMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the failure with a retry button instead of spinning', async () => {
+    const user = userEvent.setup()
+    renderWithoutPlan(makeTask('PLANNING'), { state: 'failed', error: 'model gateway unavailable' })
+    expect(screen.getByText('计划生成失败')).toBeInTheDocument()
+    expect(screen.getByText(/model gateway unavailable/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重新生成计划' }))
+    expect(ensureMutateAsync).toHaveBeenCalledWith('task-1')
+  })
+
+  it('stops spinning after 120 s and offers retry / keep waiting', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+    renderWithoutPlan(makeTask('PLANNING'), { state: 'running', elapsed_seconds: 1 })
+    expect(screen.getByText('正在生成研究计划')).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(31_000)
+    })
+    expect(screen.getByText(/比平时慢/)).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(90_000)
+    })
+    expect(screen.getByText('计划生成超时')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    act(() => {
+      screen.getByRole('button', { name: '继续等待' }).click()
+    })
+    expect(screen.getByText('正在生成研究计划')).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+
+  it('does not auto-start a task outside PLANNING', () => {
+    renderWithoutPlan(makeTask('FAILED'), { state: 'idle', task_status: 'FAILED' })
+    expect(ensureMutate).not.toHaveBeenCalled()
+    expect(screen.getByText('计划还没有开始生成')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '生成计划' })).toBeInTheDocument()
   })
 
   it('opens the clarification todo from the primary action', async () => {

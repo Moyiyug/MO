@@ -52,6 +52,10 @@ def engine(tmp_path):
     try:
         yield eng
     finally:
+        from mo_api.services.plan_generation import get_plan_generation_registry
+
+        # a background plan run (Agent create_task) must not outlive its database
+        get_plan_generation_registry().wait_all(30)
         eng.dispose()
 
 
@@ -65,9 +69,14 @@ def plan_graph(tmp_path, monkeypatch):
     graph = build_plan_graph(saver)
     monkeypatch.setattr("mo_api.workflows.graph.get_plan_graph", lambda: graph)
     monkeypatch.setattr("mo_api.routers.plans.get_plan_graph", lambda: graph)
+    # PlanService(session) without a graph (Agent facade) must not reach the runtime checkpoint DB.
+    monkeypatch.setattr("mo_api.services.plan_service.get_plan_graph", lambda: graph)
     try:
         yield graph
     finally:
+        from mo_api.services.plan_generation import get_plan_generation_registry
+
+        get_plan_generation_registry().wait_all(30)
         conn.close()
 
 
@@ -94,6 +103,34 @@ def execute_graph(tmp_path, monkeypatch):
         yield graph
     finally:
         reset_execute_graph_cache()
+
+
+@pytest.fixture(autouse=True)
+def plan_generation_registry(tmp_path, monkeypatch):
+    """Background plan runs (Agent create_task / plan page ensure) end inside their test, and
+    a PlanService built without a graph never touches the runtime checkpoint DB."""
+    from mo_api.services.plan_generation import get_plan_generation_registry
+
+    registry = get_plan_generation_registry()
+    registry.clear()
+    built: dict[str, object] = {}
+    conns: list[sqlite3.Connection] = []
+
+    def _isolated_plan_graph():
+        if "graph" not in built:
+            conn = sqlite3.connect(str(tmp_path / "plan-checkpoints-auto.db"), check_same_thread=False)
+            conns.append(conn)
+            saver = SqliteSaver(conn)
+            saver.setup()
+            built["graph"] = build_plan_graph(saver)
+        return built["graph"]
+
+    monkeypatch.setattr("mo_api.services.plan_service.get_plan_graph", _isolated_plan_graph)
+    yield registry
+    registry.wait_all(30)
+    registry.clear()
+    for conn in conns:
+        conn.close()
 
 
 @pytest.fixture(autouse=True)

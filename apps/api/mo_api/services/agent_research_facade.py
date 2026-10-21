@@ -23,7 +23,7 @@ from ..storage.report_v3_repository import (
 )
 from ..storage.research_artifact_repository import ResearchArtifactRepository
 from .execution_service import ExecutionService
-from .plan_service import PlanService
+from .plan_service import PlanNotFoundError, PlanService
 from .report_service import ReportService
 from .report_v3_regeneration import ReportV3Error, ResearchReportRegenerationService
 from .task_service import TaskService
@@ -35,8 +35,9 @@ logger = logging.getLogger(__name__)
 
 _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
     "task_manage.create_task": (
-        "A research task was created in PlanMode.",
-        "Review the generated plan before approval.",
+        "A research task was created in PlanMode and its plan generation started.",
+        "Tell the user the plan is being generated in the background (usually 10-30 s) and will "
+        "appear on the task's plan page. Do not describe plan content you have not read.",
     ),
     "task_manage.get_task": (
         "The current research task was read.",
@@ -141,6 +142,7 @@ def _success(
     *,
     task_id: str | None = None,
     evidence_ids: list[str] | None = None,
+    presentation: tuple[str, str] | None = None,
 ) -> AgentToolResult[dict[str, Any]]:
     if hasattr(data, "model_dump"):
         value = data.model_dump(mode="json")
@@ -155,7 +157,7 @@ def _success(
         }
     else:
         value = {"value": data}
-    summary, next_action = _SUCCESS_PRESENTATIONS.get(
+    summary, next_action = presentation or _SUCCESS_PRESENTATIONS.get(
         action,
         (
             "The controlled research action completed.",
@@ -179,6 +181,8 @@ def _failure(
     *,
     task_id: str | None = None,
     retryable: bool = False,
+    user_message: str | None = None,
+    user_next: str | None = None,
 ) -> AgentToolResult[dict[str, Any]]:
     return AgentToolResult[dict[str, Any]](
         ok=False,
@@ -189,8 +193,21 @@ def _failure(
             message=message,
             resolution=resolution,
             retryable=retryable,
+            user_message=user_message,
+            user_next=user_next,
         ),
     )
+
+
+def _plan_generation_view(status: dict[str, Any]) -> dict[str, Any]:
+    """Compact, model-facing projection of PlanService.generation_status."""
+    return {
+        "state": status.get("state"),
+        "started_by_this_call": bool(status.get("started")),
+        "elapsed_seconds": status.get("elapsed_seconds"),
+        "error": status.get("error"),
+        "task_status": status.get("task_status"),
+    }
 
 
 
@@ -343,6 +360,56 @@ class AgentDomainServiceFacade:
         public["state"] = service.compact_state(notebook_id)
         return _success(action, public)
 
+    def _get_plan(self, action: str, task_id: str) -> AgentToolResult[dict[str, Any]]:
+        """Read the latest plan; when there is none, say truthfully why.
+
+        A missing plan used to surface as a bare failure and the model guessed "计划还在生成中"
+        even when nothing was generating. Now: a PLANNING task with no plan and no run gets its
+        generation started here (idempotent), and the result states running / failed.
+        """
+        try:
+            return _success(action, self.plan_service.get_latest_plan(task_id), task_id=task_id)
+        except PlanNotFoundError:
+            pass
+        # A failed run is reported, not silently retried by a read.
+        status = self.plan_service.ensure_generation(task_id, origin="agent", retry_failed=False)
+        view = _plan_generation_view(status)
+        if status.get("has_plan"):
+            # a run finished between the two reads
+            return _success(action, self.plan_service.get_latest_plan(task_id), task_id=task_id)
+        if view["state"] == "running":
+            elapsed = view.get("elapsed_seconds") or 0
+            when = "just now by this call" if view["started_by_this_call"] else f"{elapsed:.0f} s ago"
+            return _success(
+                action,
+                {"plan": None, "plan_generation": view},
+                task_id=task_id,
+                presentation=(
+                    f"No plan yet: plan generation is running (started {when}).",
+                    "Tell the user the plan is being generated (usually 10-30 s) and will appear on the "
+                    "task's plan page. Do not invent plan content; do not poll get_plan again this turn.",
+                ),
+            )
+        if view["state"] == "failed":
+            return _failure(
+                "PLAN_GENERATION_FAILED",
+                f"Plan generation failed: {view.get('error') or 'unknown error'}",
+                "Tell the user plan generation failed and can be retried from the task's plan page "
+                "(重新生成计划); do not claim it is still generating.",
+                task_id=task_id,
+                retryable=True,
+                user_message="计划生成失败。",
+                user_next="可以在任务的计划页点「重新生成计划」重试。",
+            )
+        return _failure(
+            "PLAN_NOT_FOUND",
+            f"The task has no plan and its status is {view.get('task_status')}; no plan generation is running.",
+            "Tell the user the task has no plan and nothing is generating one; do not claim it is generating.",
+            task_id=task_id,
+            user_message="这个任务还没有计划，也没有正在生成的计划。",
+            user_next="可以在任务的计划页重新生成计划。",
+        )
+
     async def invoke(
         self,
         action: str,
@@ -362,10 +429,40 @@ class AgentDomainServiceFacade:
                     TaskCreateRequest.model_validate(payload),
                     idempotency_key=mutation_id,
                 )
+                # The form flow follows task creation with POST /plan; the Agent has no such
+                # step, so start the plan graph here (background, idempotent: an existing plan
+                # or an in-flight run is left alone, and a later POST /plan joins this run).
+                generation: dict[str, Any]
+                try:
+                    generation = _plan_generation_view(
+                        self.plan_service.ensure_generation(task.task_id, origin="agent")
+                    )
+                except Exception as exc:  # noqa: BLE001 - the task exists; report truthfully
+                    logger.warning("could not start plan generation for %s: %s", task.task_id, exc,
+                                   exc_info=True)
+                    generation = {"state": "failed", "started_by_this_call": False,
+                                  "error": "plan generation could not be started"}
+                presentation = None
+                if generation.get("state") == "failed":
+                    presentation = (
+                        "A research task was created in PlanMode, but its plan generation failed to start.",
+                        "Tell the user the task exists but its plan was not generated; it can be retried "
+                        "from the task's plan page (重新生成计划). Do not say the plan is generating.",
+                    )
+                elif generation.get("state") == "ready":
+                    presentation = (
+                        "A research task was created in PlanMode and its plan is ready.",
+                        "Read the plan with plan_manage.get_plan before describing it.",
+                    )
                 return _success(
                     action,
-                    {"task_id": task.task_id, "status": task.status.value},
+                    {
+                        "task_id": task.task_id,
+                        "status": task.status.value,
+                        "plan_generation": generation,
+                    },
                     task_id=task.task_id,
+                    presentation=presentation,
                 )
             if action == "task_manage.get_task":
                 return _success(action, self.task_service.get_task(task_id), task_id=task_id)
@@ -418,7 +515,7 @@ class AgentDomainServiceFacade:
             if action.startswith("learning."):
                 return await self._learning(action, arguments)
             if action == "plan_manage.get_plan":
-                return _success(action, self.plan_service.get_latest_plan(task_id), task_id=task_id)
+                return self._get_plan(action, task_id)
             if action == "plan_manage.submit_clarifications":
                 request = ClarificationsRequest(
                     answers=[ClarificationAnswer.model_validate(item) for item in arguments["answers"]]
