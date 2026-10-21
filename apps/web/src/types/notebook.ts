@@ -1,3 +1,5 @@
+import type { Lens } from './learningPreferences'
+
 /** Notebook (= Agent conversation) sources, notes and task options. */
 
 export type NotebookSourceKind = 'task' | 'repo' | 'url' | 'text' | 'file' | 'note'
@@ -95,6 +97,8 @@ export interface NotebookSettings {
   chat_mode: 'default' | 'tutor'
   response_length: 'shorter' | 'default' | 'longer'
   guided?: boolean
+  /** Present on reads. Omitted by legacy writes that must not change the lens. */
+  lens?: Lens
 }
 
 export interface NotebookGuide {
