@@ -3215,7 +3215,10 @@ class ReaderReadyReportPipeline:
             grant_id=grant_id,
             require_grant=True,
         ):
-            return await self._generate_for_operation(task_id)
+            from .reader_report_prompts import shared_report_prefix
+
+            with shared_report_prefix(self.context):
+                return await self._generate_for_operation(task_id)
 
     async def _repair_final_validation(self, *, outline, drafts, packets, review, issues,
                                        allowed_resolution_fingerprints=()):

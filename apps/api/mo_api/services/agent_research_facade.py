@@ -260,6 +260,49 @@ class AgentDomainServiceFacade:
         self.plan_service = plan_service or PlanService(session)
         self.execution_service = execution_service
 
+    def _approved_chat_section_plan(
+        self,
+        task_id: str,
+        section_key: str,
+        base_version: int,
+        payload: dict[str, Any],
+    ) -> dict[str, str]:
+        """The chat approval card is the user's approval of this chapter rewrite: record it as
+        an approved regeneration plan with the chapter-sized budget. Without it the rewrite
+        drew on whatever the task's last execution grant had left; after a bounded report
+        recovery (2 calls) that was nothing, and the rewrite failed REPORT_BUDGET_EXHAUSTED.
+        Replays with the same idempotency key reuse the same plan."""
+        from ..models.report_regeneration import RegenerationPlanApprove, RegenerationPlanCreate
+        from .report_regeneration_plan import ReportRegenerationPlanService
+
+        key = str(payload["idempotency_key"])
+        plans = ReportRegenerationPlanService(self.session)
+        plan = plans.create(
+            task_id,
+            RegenerationPlanCreate(
+                base_version=base_version,
+                target_kind="section",
+                target_key=section_key,
+                feedback=str(payload["feedback"]),
+                feedback_category=payload.get("feedback_category"),
+                idempotency_key=f"chat-plan:{key}"[:200],
+            ),
+        )
+        if plan.status != "approved":
+            plan = plans.approve(
+                task_id,
+                plan.id,
+                RegenerationPlanApprove(
+                    expected_fingerprint=plan.fingerprint,
+                    approved_budget=plan.proposed_budget,
+                    idempotency_key=f"chat-approve:{key}"[:200],
+                ),
+            )
+        return {
+            "approved_regeneration_plan_id": plan.id,
+            "expected_plan_fingerprint": plan.fingerprint,
+        }
+
     async def _learning(self, action: str, arguments: dict[str, Any]) -> AgentToolResult[dict[str, Any]]:
         """Guided-learning tools: the phase machine in GuidedService decides; tools only drive it."""
         from .notebook_guided import GuidedError, GuidedService
@@ -709,6 +752,11 @@ class AgentDomainServiceFacade:
                             "Pass a canonical section key",
                             task_id=task_id,
                         )
+                    payload.update(
+                        self._approved_chat_section_plan(
+                            task_id, section_key, base_version, payload
+                        )
+                    )
                     result = await service.regenerate_section(
                         task_id,
                         section_key,
@@ -756,6 +804,11 @@ class AgentDomainServiceFacade:
                     "feedback_category": arguments.get("feedback_category")
                     or "accuracy",
                 }
+                payload.update(
+                    self._approved_chat_section_plan(
+                        task_id, section_key, base_version, payload
+                    )
+                )
                 result = await service.regenerate_section(
                     task_id,
                     section_key,

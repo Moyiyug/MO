@@ -39,6 +39,10 @@ REGEN_MAX_WALL_SECONDS = 1800
 def regeneration_budget(rewrite_sections: int, *, full: bool) -> ApprovedBudget:
     """Proposed budget from the number of chapters to rewrite, with a hard cap."""
     sections = max(1, int(rewrite_sections))
+    if full:
+        # A whole-report plan has no targeted closure (rewrite_sections is empty) but rewrites
+        # every chapter: size it from the report's chapters, not from the empty closure.
+        sections = max(sections, len(SECTION_ARTIFACT_OWNER))
     fixed = REGEN_FIXED_CALLS_FULL if full else REGEN_FIXED_CALLS_SECTION
     logical = min(REGEN_MAX_LOGICAL_CALLS, fixed + REGEN_CALLS_PER_SECTION * sections)
     return ApprovedBudget(
