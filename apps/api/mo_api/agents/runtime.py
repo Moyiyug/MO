@@ -551,6 +551,12 @@ class AgentTurnRuntime:
 
     async def run(self, turn_id: str) -> TurnOutcome:
         turn = self.repository.mark_turn_running(turn_id)
+        from ..services.notebook_lens import PreferenceSnapshotUnsupported, parse_lens_snapshot
+
+        try:
+            parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+        except PreferenceSnapshotUnsupported:
+            return self._fail(turn_id, "PREFERENCE_SNAPSHOT_UNSUPPORTED")
         self._runtime_notes = []
         self._budget_note = None
         messages = self._model_messages(turn)
@@ -1630,6 +1636,13 @@ class AgentTurnRuntime:
                         state = None
                     if state:
                         blocks.append("引导学习状态（只含摘要）：\n" + state)
+                from ..services.notebook_lens import parse_lens_snapshot, render_lens_instruction
+
+                blocks.append(
+                    render_lens_instruction(
+                        parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+                    )
+                )
             cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": []}
             changed = True
         # Anchor new runtime notes where they are raised: after the messages that exist now.

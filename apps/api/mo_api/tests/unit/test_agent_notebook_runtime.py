@@ -300,3 +300,92 @@ async def test_unclassified_reply_during_task_choice_asks_to_pick(engine) -> Non
     final = [m for m in messages if m.role is MessageRole.ASSISTANT][-1].content
     assert "候选卡" in final and "2 个" in final
     assert UNCLASSIFIED_REPLY_TEXT not in final
+
+
+def _before_user(messages: list[dict]) -> str:
+    user_at = next(index for index, message in enumerate(messages) if message["role"] == "user")
+    return messages[user_at - 1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_chat_reuses_frozen_lens_block_after_settings_change(engine) -> None:
+    from mo_api.models.notebook import NotebookSettingsPatch
+    from mo_api.services.notebook_service import NotebookService
+
+    class _SwitchFacade(_Facade):
+        def __init__(self, notebook_id: str) -> None:
+            super().__init__()
+            self.notebook_id = notebook_id
+
+        async def invoke(self, action, arguments, *, mutation_id=None):
+            with Session(engine) as session:
+                NotebookService(session).patch_settings(
+                    self.notebook_id,
+                    NotebookSettingsPatch(lens="engineering", expected_revision=1),
+                )
+            return AgentToolResult[dict](ok=True, data={"items": []})
+
+    find = _call("task_manage.find_tasks", {"query": "队列"}, "c1")
+    answer = AgentModelTurn(content="先看容量上限。", response_kind="navigation")
+    model = _Model("notebook-qa", [find, answer])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="lens")
+        NotebookService(session).patch_settings(
+            conversation.id, NotebookSettingsPatch(lens="implementation", expected_revision=0)
+        )
+        accepted = repo.accept_user_message(
+            conversation.id,
+            content="解释 push 的返回值",
+            idempotency_key="m1",
+            preferred_skill_id="notebook-qa",
+        )
+        outcome = await _runtime(session, model, _SwitchFacade(conversation.id)).run(accepted.turn.id)
+        stored_blocks = repo.get_turn(accepted.turn.id).continuation["model_context"]["blocks"]
+    assert outcome.status is TurnStatus.COMPLETED
+    assert len(model.messages) == 2
+    first = _before_user(model.messages[0])
+    second = _before_user(model.messages[1])
+    assert first == second == stored_blocks[-1]
+    assert "控制流、数据结构、参数" in first
+    assert "本轮明确要求优先" in first
+    assert "模块职责、设计理由" not in first
+    assert "控制流、数据结构、参数" not in model.messages[0][0]["content"]
+
+    restart = _Model("notebook-qa", [AgentModelTurn(content="仍按原视角。", response_kind="navigation")])
+    with Session(engine) as session:
+        outcome = await _runtime(session, restart, _Facade()).run(accepted.turn.id)
+    assert outcome.status is TurnStatus.COMPLETED
+    assert _before_user(restart.messages[0]) == first
+
+
+@pytest.mark.asyncio
+async def test_illegal_snapshot_stops_before_any_model_call(engine) -> None:
+    class _CountingModel(_Model):
+        def __init__(self) -> None:
+            super().__init__("notebook-qa", [])
+            self.calls = 0
+
+        async def select_skill(self, messages, skills):
+            self.calls += 1
+            return await super().select_skill(messages, skills)
+
+        async def complete(self, messages, tools, *, need_reasoning, long_context):
+            self.calls += 1
+            return await super().complete(messages, tools, need_reasoning=need_reasoning, long_context=long_context)
+
+    model = _CountingModel()
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="bad")
+        accepted = repo.accept_user_message(conversation.id, content="看一下", idempotency_key="m1")
+        repo.update_turn_continuation(
+            accepted.turn.id, {"preference_snapshot": {"schema_version": 2, "lens": "balanced"}}
+        )
+        before = repo.get_turn(accepted.turn.id).continuation["preference_snapshot"]
+        outcome = await _runtime(session, model, _Facade()).run(accepted.turn.id)
+        after = repo.get_turn(accepted.turn.id).continuation["preference_snapshot"]
+    assert outcome.status is TurnStatus.FAILED
+    assert outcome.error_code == "PREFERENCE_SNAPSHOT_UNSUPPORTED"
+    assert model.calls == 0
+    assert after == before

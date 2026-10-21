@@ -41,10 +41,10 @@ async def test_get_learning_preferences_writes_nothing(client, engine) -> None:
     assert global_body.json() == {"lens": "engineering", "revision": 0}
     assert notebook_body.status_code == 200
     body = notebook_body.json()
-    assert body["lens"] == "balanced"
-    assert body["revision"] == 0
+    assert body["lens"] == "engineering"
+    assert body["revision"] == 1
     assert body["level"] == "intermediate"
-    assert _counts(engine) == before
+    assert _counts(engine) == before == (1, 0)
 
 
 @pytest.mark.asyncio
@@ -78,12 +78,12 @@ async def test_patch_and_legacy_put_http_contract(client, engine) -> None:
 
     patched = await client.patch(
         f"/api/notebooks/{notebook_id}/settings",
-        json={"goal": "搞懂队列", "expected_revision": 0},
+        json={"goal": "搞懂队列", "expected_revision": 1},
     )
     assert patched.status_code == 200
     assert patched.json()["goal"] == "搞懂队列"
-    assert patched.json()["lens"] == "balanced"
-    assert patched.json()["revision"] == 1
+    assert patched.json()["lens"] == "engineering"
+    assert patched.json()["revision"] == 2
 
     stale = await client.patch(
         f"/api/notebooks/{notebook_id}/settings",
@@ -95,7 +95,7 @@ async def test_patch_and_legacy_put_http_contract(client, engine) -> None:
         "detail": "设置已在其他页面修改，请载入最新设置后重试。",
     }
     _public(stale)
-    assert (await client.get(f"/api/notebooks/{notebook_id}/settings")).json()["lens"] == "balanced"
+    assert (await client.get(f"/api/notebooks/{notebook_id}/settings")).json()["lens"] == "engineering"
 
     put_lens = await client.put(
         f"/api/notebooks/{notebook_id}/settings",
@@ -107,7 +107,7 @@ async def test_patch_and_legacy_put_http_contract(client, engine) -> None:
         json={"goal": "新目标", "level": "beginner", "focus": "", "chat_mode": "tutor", "response_length": "default"},
     )
     assert kept.status_code == 200
-    assert kept.json()["lens"] == "balanced"
+    assert kept.json()["lens"] == "engineering"
     assert kept.json()["goal"] == "新目标"
     assert kept.json()["chat_mode"] == "tutor"
 
@@ -163,6 +163,6 @@ async def test_global_patch_is_local_and_does_not_touch_notebooks(client, engine
     assert saved.status_code == 200
     assert saved.json() == {"lens": "implementation", "revision": 1}
     notebook = await client.get(f"/api/notebooks/{notebook_id}/settings")
-    assert notebook.json()["lens"] == "balanced"
-    assert notebook.json()["revision"] == 0
-    assert _counts(engine) == (0, 1)
+    assert notebook.json()["lens"] == "engineering"
+    assert notebook.json()["revision"] == 1
+    assert _counts(engine) == (1, 1)

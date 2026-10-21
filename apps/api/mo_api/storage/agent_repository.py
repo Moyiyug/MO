@@ -29,6 +29,8 @@ from ..models.agent import (
     ToolCallStatus,
     TurnStatus,
 )
+from ..models.notebook import NotebookSettings
+from ..services.notebook_lens import freeze_preference_snapshot
 from .agent_tables import (
     AgentApprovalTable,
     AgentToolCallTable,
@@ -36,6 +38,7 @@ from .agent_tables import (
     ConversationEventTable,
     ConversationMessageTable,
     ConversationTable,
+    NotebookSettingsTable,
 )
 
 
@@ -182,7 +185,17 @@ class AgentRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def create_conversation(self, *, title: str | None = None) -> Conversation:
+    def create_conversation(
+        self,
+        *,
+        title: str | None = None,
+        initial_settings: NotebookSettings | None = None,
+    ) -> Conversation:
+        """Create a conversation. Omitting settings keeps the legacy no-row fixture.
+
+        Production creates pass ``initial_settings`` and commit it in this same transaction.
+        """
+
         now = _utcnow()
         row = ConversationTable(
             id=uuid.uuid4().hex,
@@ -192,6 +205,15 @@ class AgentRepository:
             updated_at=now,
         )
         self.session.add(row)
+        if initial_settings is not None:
+            self.session.add(
+                NotebookSettingsTable(
+                    conversation_id=row.id,
+                    settings=initial_settings.model_dump(mode="json"),
+                    revision=1,
+                    updated_at=now,
+                )
+            )
         self.session.commit()
         self.session.refresh(row)
         return _conversation(row)
@@ -292,7 +314,9 @@ class AgentRepository:
             input_fingerprint=fingerprint,
             created_at=now,
         )
-        continuation: dict = {}
+        continuation: dict = {
+            "preference_snapshot": freeze_preference_snapshot(self.session, conversation_id),
+        }
         if bound_task_id:
             continuation["bound_task_id"] = bound_task_id
         turn_row = AgentTurnTable(
@@ -729,6 +753,14 @@ class AgentRepository:
         self.session.commit()
         self.session.refresh(row)
         return _turn(row)
+
+    def turns_by_ids(self, turn_ids: list[str]) -> dict[str, AgentTurn]:
+        if not turn_ids:
+            return {}
+        rows = self.session.exec(
+            select(AgentTurnTable).where(AgentTurnTable.id.in_(turn_ids))
+        ).all()
+        return {row.id: _turn(row) for row in rows}
 
     def list_conversation_turns(self, conversation_id: str) -> list[AgentTurn]:
         rows = self.session.exec(

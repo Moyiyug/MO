@@ -14,6 +14,8 @@ NOTEBOOK_LENS_DEFAULT: Lens = "balanced"
 class LensSnapshot(BaseModel):
     """Frozen lens for one Chat turn, Studio note, or Guided session."""
 
+    model_config = ConfigDict(extra="forbid")
+
     schema_version: Literal[1] = 1
     lens: Lens = NOTEBOOK_LENS_DEFAULT
 

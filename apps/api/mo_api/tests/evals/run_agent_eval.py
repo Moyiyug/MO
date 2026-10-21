@@ -62,7 +62,12 @@ def _fixture(engine, db: Path, kind: str, guided_nb: dict) -> tuple[str, str | N
     if kind == "guided" and guided_nb.get("id"):
         return guided_nb["id"], None
     with Session(engine) as session:
-        conv = AgentRepository(session).create_conversation(title=f"eval-{kind}")
+        from mo_api.services.learning_preferences import LearningPreferencesService
+
+        conv = AgentRepository(session).create_conversation(
+            title=f"eval-{kind}",
+            initial_settings=NotebookSettings(lens=LearningPreferencesService(session).read().lens),
+        )
         nb = conv.id
         if kind == "task":
             NotebookService(session).add_task(nb, TASK_ID)

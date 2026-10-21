@@ -30,6 +30,11 @@ _FAILURES: dict[str, tuple[str, str, bool]] = {
         "重新发送一次同样的问题即可。",
         True,
     ),
+    "PREFERENCE_SNAPSHOT_UNSUPPORTED": (
+        "这一轮记录的关注视角无法识别，已停止生成，没有改动原来的记录。",
+        "请新开一轮对话。这一轮不会自动改用当前设置。",
+        False,
+    ),
     "AGENT_INTERNAL_ERROR": (
         "这一轮处理中途出错停下了，没有改动任何内容。",
         "重新发送一次同样的请求；如果反复出现，请把时间点告诉管理员。",

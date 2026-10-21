@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
 from ..agents.tools.registry import sanitize_summary
+from ..models.notebook import NotebookSettings
 from ..models.agent import (
     AgentApprovalPresentation,
     AgentToolCallPresentation,
@@ -38,6 +39,12 @@ _TOOL_STATUS_SUMMARIES = {
     "running": "This controlled research action is in progress.",
     "proposed": "This controlled research action is ready to start.",
 }
+
+
+def _recorded_snapshot(continuation: dict | None):
+    from .notebook_lens import recorded_lens_snapshot
+
+    return recorded_lens_snapshot((continuation or {}).get("preference_snapshot"))
 
 
 def _safe_projection_text(value: Any, *, fallback: str | None) -> str | None:
@@ -152,7 +159,13 @@ class ConversationService:
 
     def create(self, payload: ConversationCreateRequest) -> Conversation:
         with Session(self.engine) as session:
-            return AgentRepository(session).create_conversation(title=payload.title)
+            from .learning_preferences import LearningPreferencesService
+
+            lens = LearningPreferencesService(session).read().lens
+            return AgentRepository(session).create_conversation(
+                title=payload.title,
+                initial_settings=NotebookSettings(lens=lens),
+            )
 
     def get(self, conversation_id: str) -> Conversation:
         with Session(self.engine) as session:
@@ -188,8 +201,16 @@ class ConversationService:
                 if failed_turn is not None and failed_turn.error_code
                 else None
             )
+            active_snapshot = None
+            if conversation.active_turn_id:
+                active_turn = repository.get_turn(conversation.active_turn_id)
+                active_snapshot = _recorded_snapshot(active_turn.continuation)
             return conversation.model_copy(
-                update={"pending_approval": pending_approval, "failure": failure}
+                update={
+                    "pending_approval": pending_approval,
+                    "failure": failure,
+                    "active_turn_preference_snapshot": active_snapshot,
+                }
             )
 
     def list(
@@ -217,8 +238,17 @@ class ConversationService:
             items, next_cursor = repository.page_messages(
                 conversation_id, limit=limit, cursor=cursor
             )
+            snapshots = {
+                turn_id: _recorded_snapshot(turn.continuation)
+                for turn_id, turn in repository.turns_by_ids(
+                    [message.turn_id for message in items if message.turn_id]
+                ).items()
+            }
             projected: list[ConversationMessage] = []
             for message in items:
+                message = message.model_copy(
+                    update={"preference_snapshot": snapshots.get(message.turn_id) if message.turn_id else None}
+                )
                 if not message.tool_call_id:
                     projected.append(message)
                     continue
@@ -283,11 +313,26 @@ class ConversationService:
             except Exception:
                 pass
             self._schedule(accepted.turn.id)
+        snapshot = _recorded_snapshot(accepted.turn.continuation)
+        if not accepted.reused:
+            from ..models.agent import ConversationEventType
+            from .conversation_event_bus import ConversationEventBus
+
+            await ConversationEventBus(self.engine).publish(
+                conversation_id,
+                ConversationEventType.MESSAGE_ACCEPTED,
+                {
+                    "message_id": accepted.message.id,
+                    "turn_id": accepted.turn.id,
+                    "preference_snapshot": snapshot.model_dump(mode="json") if snapshot else None,
+                },
+            )
         return MessageAcceptedResponse(
             conversation_id=conversation_id,
             message_id=accepted.message.id,
             turn_id=accepted.turn.id,
             status=accepted.turn.status,
+            preference_snapshot=snapshot,
         )
 
     async def decide_approval(
