@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Lightbulb, MessagesSquare, MoreVertical, PanelLeftOpen, PanelRightOpen, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -34,6 +34,7 @@ import { GuidedLearningView } from './GuidedLearningView'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { NotebookSettingsDialog } from './NotebookSettingsDialog'
+import { SourcesRail, StudioRail } from './NotebookRails'
 import { maskTaskIds, notebookTitle } from './notebookText'
 import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
@@ -248,10 +249,15 @@ export function NotebookLayout({
             onCollapse={() => setLeftOpen(false)}
           />
         ) : (
-          <button type="button" className="mo-nb-rail" aria-label="展开来源栏" onClick={() => setLeftOpen(true)}>
-            <PanelLeftOpen aria-hidden="true" />
-            <span>来源 · {sourceList.length}</span>
-          </button>
+          <SourcesRail
+            sources={sourceList}
+            onExpand={() => setLeftOpen(true)}
+            onAdd={() => openAddSource(conversationId, 'menu')}
+            onOpenSource={(source) => {
+              setLeftOpen(true)
+              openSourcePreview({ notebookId: conversationId, sourceId: source.id })
+            }}
+          />
         )}
 
         {guidedOn ? (
@@ -380,10 +386,16 @@ export function NotebookLayout({
             setOpenNoteId={setOpenNoteId}
           />
         ) : (
-          <button type="button" className="mo-nb-rail is-right" aria-label="展开 Studio" onClick={() => setRightOpen(true)}>
-            <PanelRightOpen aria-hidden="true" />
-            <span>Studio</span>
-          </button>
+          <StudioRail
+            notebookId={conversationId}
+            notes={notes.data ?? []}
+            enabledSources={enabled.length}
+            onExpand={() => setRightOpen(true)}
+            onOpenNote={(noteId) => {
+              setOpenNoteId(noteId)
+              setRightOpen(true)
+            }}
+          />
         )}
       </div>
       <AddSourceDialog

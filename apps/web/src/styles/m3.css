@@ -736,7 +736,7 @@
   /* ── Notebook alignment (B-notebook) ── */
   .m3-scope .mo-nb-col, .m3-scope .mo-nb-chat { border: 0; border-radius: 20px; box-shadow: none; background: var(--m3-surface); }
   .m3-scope .mo-nb-rail { border: 0; border-radius: 20px; box-shadow: none; background: var(--m3-surface); }
-  .m3-scope .mo-nb-rail:hover { box-shadow: var(--m3-el-1); }
+  .m3-scope .mo-rail-btn { border-radius: var(--m3-r-full, 999px); }
   .m3-scope .mo-nb-col-head { min-height: 60px; border-bottom: 0; padding: 0 12px 0 20px; }
   .m3-scope .mo-nb-col-head h2 { font-family: var(--m3-font-brand); font-size: 16px; font-weight: 500; }
   .m3-src-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 16px 8px; }
