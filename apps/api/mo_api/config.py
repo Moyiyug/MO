@@ -198,6 +198,8 @@ class Settings(BaseSettings):
     # 2026-10-12 先写后引（write_first）。legacy = 旧的写时绑定 + 多轮复审/重写流程，仅作回退。
     # slot = 2026-10-12 混合方案：服务器定内容骨架，模型只负责措辞（P4 付费验证通过前不设为默认）。
     report_flow: Literal["slot", "write_first", "legacy"] = "slot"  # 2026-10-12 P4 复验通过后切为默认；write_first/legacy 仍可用
+    # 报告各阶段共用一段稳定前缀（系统说明 + 研究资料），阶段说明放在其后（DeepSeek 前缀缓存）
+    report_shared_prefix: bool = True
     # DeepSeek beta strict tool calling for report JSON (schema enforced by the provider);
     # falls back to json_object when the beta endpoint rejects the request.
     model_strict_tools: bool = True
