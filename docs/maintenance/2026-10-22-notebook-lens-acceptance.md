@@ -99,3 +99,10 @@
 - 全量：退出码 1，2 failed，3134 passed，1 warning，874.59s。
 
 这三次的失败只有上面两条 Windows 用例。审批等待用例通过。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 通过，只留下 langchain-community 弃用警告。`test_gpt_researcher_adapter.py` 被 ignore。共享前缀哈希和第一处差异字节没有因原子性尾句改变。
+
+写上允许清单之后的树 `848ec60` 又跑了一遍，当前 `lens-09-backend.txt` 和 `lens-09-frontend.txt` 记的是这一棵：
+
+- testmon `-n 2`：退出码 1，2 failed，59.20s。失败只有文件模式 `438` 和缺少 `setpriority`。
+- 快速层：退出码 1，2 failed，3092 passed，1 warning，1126.01s。失败仍是这两条。
+- 全量：退出码 1，2 failed，3134 passed，1 warning，860.39s。失败仍是这两条。
+- `npm run test:contracts`：54 pass，0 fail。`npm run test:unit`：135 files，816 passed。`npm run lint`：退出码 1，5 errors，2 warnings，只有允许清单里的 `router.tsx`、`AgentComposer.tsx:294`、`SettingsView.tsx` 两处、`TaskListView.tsx` 两个 warning、`useElapsed.ts:45`。`npm run build`：退出码 0，`built in 2.19s`。
