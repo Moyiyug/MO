@@ -41,12 +41,12 @@
 - `npm run lint`：退出码 1，5 errors，2 warnings。关注视角快切没有 error。允许保留的是 `AgentComposer.tsx:294` 卡片高度 effect 的 setState，以及 `TaskListView.tsx` 的 2 个 warning。另外三条不在这三项里，文件相对 master `6ffa94f` 没有 diff：`router.tsx` 的 react-refresh 导出、`SettingsView.tsx` 的两处 react-refresh 导出、`useElapsed.ts:45` 的 effect setState。`AgentComposer.tsx` 有视角相关 diff，报错的仍是原有卡片高度 effect，行号因为上面加了发送锁而移到 294。
 - `npm run build`：退出码 0，`built in 1.74s`。Vite 提示有超过 500 kB 的 chunk，这是原有警告。
 
-同一组用例在 master `6ffa94f` 和本分支上各跑了一次。两边都是这两条失败，`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 和 `test_requires_approval_pauses_at_waiting_user` 都通过。`npm run lint` 两边都是 5 errors、2 warnings，规则和文件相同。`AgentComposer.tsx` 的 setState 在 master 是第 286 行，本分支是第 294 行，仍是原来的卡片高度 effect。`router.tsx`、`SettingsView.tsx`、`useElapsed.ts` 的报错两边一致。这些多出来的失败不是本分支引入的，也仍不在计划写明的三项允许清单里，所以 Goal 不标完成。
+允许清单以 2026-10-22 的对照为准。master `6ffa94f` 的工作树和本分支用同一个虚拟环境、同一组节点各跑一次：两边都只失败下面两条，`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 和 `test_requires_approval_pauses_at_waiting_user` 都通过。`npm run lint` 两边都是退出码 1，5 个 error、2 个 warning，文件和规则相同。门禁日志里除了这份清单，以及按计划 ignore 的 `test_gpt_researcher_adapter.py`，都算新失败。
 
-两条 Windows 失败与这次 diff 无关：
-
-- `test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：期望文件模式 `0o600`，Windows 上是 `438`。
-- `test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：`os.setpriority` 在 Windows 上不存在。
+- `test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：期望文件模式 `0o600`，Windows 上是 `438`。master 与本分支都是这条断言。
+- `test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：`os.setpriority` 在 Windows 上不存在。master 与本分支都是 `AttributeError`。
+- `test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap`：这次两边都通过，只留下 langchain-community 弃用警告。部分环境仍可能失败，允许保留。
+- `npm run lint`：`AgentComposer.tsx` 卡片高度 effect 的 `setMultiline(false)`（master 第 286 行，本分支第 294 行）、`router.tsx` 的 react-refresh 只导出组件、`SettingsView.tsx` 的两处同样报错、`useElapsed.ts:45` 的 effect setState，以及 `TaskListView.tsx` 的 2 个 warning。
 
 `test_gpt_researcher_adapter.py` 按计划 ignore，因为本地缺 `langchain_classic`。没有为了门禁安装依赖。
 

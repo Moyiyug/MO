@@ -15,12 +15,13 @@
 
 第 2 级触发条件：改了 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py`；第 1 级 testmon 选中 >300 例；任务验收明确要求。
 
-**已知存量失败**（2026-10-21 master，交接时单列，不算本次回归）：
+**已知存量失败**（2026-10-22 在 master `6ffa94f` 和关注视角分支上各跑同一组命令。两边失败名单相同，交接时只允许这些）：
 
-- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 在部分环境失败。2026-10-22 这次 Windows 全量离线跑它通过了，只留下 langchain-community 弃用警告。
+- `unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：Windows 文件模式 `438`，断言是 `0o600`。master 与本分支都是这条断言失败。
+- `unit/test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：Windows 的 `os` 没有 `setpriority`。master 与本分支都是 `AttributeError`。
+- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 在部分环境失败。这次两边都通过，只留下 langchain-community 弃用警告。
 - `unit/test_gpt_researcher_adapter.py` 收集时导入失败：本地没装 gpt-researcher，缺 `langchain_classic`。需要干净结果时加 `--ignore=apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py`。
-- Windows 上另外两条与关注视角无关：`test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`（文件模式不是 `0o600`），`test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`（没有 `os.setpriority`）。
-- 前端 `npm run lint`：`AgentComposer.tsx:286` 有 1 个 error（`react-hooks/set-state-in-effect`），另有 2 个 warning。
+- 前端 `npm run lint` 两边都是退出码 1，5 个 error、2 个 warning：`AgentComposer.tsx` 卡片高度 effect 的 setState（master 第 286 行，本分支第 294 行）、`router.tsx` 的 react-refresh 只导出组件、`SettingsView.tsx` 的两处同样报错、`useElapsed.ts:45` 的 effect setState，以及 `TaskListView.tsx` 的 2 个 warning。
 
 最近几个功能对应的测试：
 

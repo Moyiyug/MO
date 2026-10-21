@@ -23,7 +23,7 @@
 5. **设置页其余学习偏好**：关注视角已可保存，且只影响之后新建的笔记本。全局水平、回答长度、导师模式仍未实施。
 6. **Codex 式审批弹窗**：数据变更类操作改为弹窗挡住输入、等待用户决定，替代消息流里的审批卡。约定在 Agent 功能全部稳定后再做。
 7. **更多 Key 的页面配置**：GitHub token、Semantic Scholar、OpenAlex 的 Key 目前只在启动时读取一次，修改需要重启，尚未放进设置页。
-8. **Lint 遗留**：`AgentComposer.tsx:286` 在 effect 中调用 setState，修复会改变行为，尚未处理。
+8. **Lint 遗留**：与 master `6ffa94f` 相同的 5 个 error、2 个 warning 尚未处理。`AgentComposer.tsx` 卡片高度 effect 的 setState 在 master 是第 286 行，本分支是第 294 行。另外是 `router.tsx`、`SettingsView.tsx` 的 react-refresh 导出，以及 `useElapsed.ts:45` 的 effect setState。`TaskListView.tsx` 有 2 个 warning。
 
 已完成（不再列入待办）：对比页及其余页面已统一为谷歌 M3 风格（欢迎页除外）；样稿中的任务列表、新建任务、计划页、报告页已实现。
 
