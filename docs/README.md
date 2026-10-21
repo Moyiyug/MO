@@ -1,20 +1,21 @@
 # MO 文档导航与维护约定
 
-> 2026-09-21。先判断要找的是当前规范、实现事实，还是历史计划；不要按搜索命中顺序决定开发方向。
+> 2026-10-21 更新。先判断要找的是当前规范、实现事实，还是历史计划，不要按搜索命中的顺序决定开发方向。编码智能体的入口是 [AGENTS.md](../AGENTS.md) → [MO_Tech](context/MO_Tech.md)。
 
 ## 当前入口
 
 | 文档 | 职责 |
 |---|---|
 | [根 README](../README.md)、[后端 env 示例](../.env.example)、[前端 env 示例](../apps/web/.env.example) | 安装、配置、启动、受控部署；示例注释说明生效边界 |
-| [AGENTS.md](../AGENTS.md) | 协作入口、必读顺序、约束、验证与交接 |
+| [AGENTS.md](../AGENTS.md)（[CLAUDE.md](../CLAUDE.md) 引用它） | 智能体协作入口：必读顺序、铁律、约定、本地运行与测试、存量失败、交接 |
+| [待办清单](MO_待办清单.md) | 当前未完成与未修复事项（唯一维护处） |
 | [MO_PRD](context/MO_PRD.md) | F/P/R 产品要求，不用实现缺陷反向降低规范 |
-| [MO_Tech](context/MO_Tech.md) | 当前代码导航、架构边界与已知限制 |
-| [MO_Backend](context/MO_Backend.md) | API、workflow、存储、模型/上游 adapter |
-| [MO_Frontend](context/MO_Frontend.md) | 已实现双工作台、路由、状态、展示规则 |
-| [MO_DevPlan](context/MO_DevPlan.md) | 当前维护待办 + 带日期的历史里程碑 |
+| [MO_Tech](context/MO_Tech.md) | **当前架构总览**：主流程、目录地图、关键表、开关、缓存前缀与计划生成幂等规则、常见坑 |
+| [MO_Backend](context/MO_Backend.md) | API（含笔记本、API Key、计划生成状态）、workflow、存储、报告细则、模型/上游 adapter |
+| [MO_Frontend](context/MO_Frontend.md) | 路由、M3 视觉规范、笔记本与任务工作台、状态与展示规则 |
+| [MO_DevPlan](context/MO_DevPlan.md) | 带日期的历史里程碑（当前待办见待办清单） |
 | [MO_Backend_Testing](context/MO_Backend_Testing.md) | 测试入口、隔离、覆盖、live 授权边界 |
-| [MO_Process](context/MO_Process.md) | 带日期的实现/验证记录，不复制旧通过数作当前证据 |
+| [MO_Process](context/MO_Process.md) | 带日期的实现和验证记录，只记到 2026-10-17，之后看 git log；不要拿旧通过数当作当前证据 |
 | [MO_BUGS](context/MO_BUGS.md) | 历史缺陷与新核对项；修复状态需按代码/验证重新判断 |
 | [操作指南](MO_操作指南.md) | 使用流程与排障，配置表仅链接回 README/env |
 | [发布运维](operations/MO_RELEASE_REMEDIATION_RUNBOOK.md) | 受控发布、备份、恢复、真实验收与签字 |
@@ -38,4 +39,4 @@
 
 配置变更更新 env 注释、README 与相应 context；API 变更同步 schema、前端 types/API 和测试；当前行为更新对应 context，完成与验证记录追加 Process。文档与代码冲突时定位具体入口与复现，不凭旧计划整体重写；PRD 与实现冲突作为明确待办处理。
 
-Markdown 文档已跟踪。真实 `.env`、key/token、业务数据库、索引、运行日志不应入库。现存被跟踪的 runtime 文件是历史债务；清理单独处理，勿覆盖用户未提交改动。
+Markdown 文档已入库。真实 `.env`、key/token、业务数据库、索引、`runtime/`（含 `runtime/secrets/`）、运行日志都不入库；`runtime/` 下只跟踪 `.gitkeep`。不要覆盖用户未提交的改动。

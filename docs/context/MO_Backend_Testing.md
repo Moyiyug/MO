@@ -1,19 +1,34 @@
 # MO 后端测试与验证上下文
 
-> 2026-09-21 校准。默认验证不调用真实模型、不克隆外部仓库、不污染业务 runtime。测试通过数必须附本次命令与范围；历史计数见 DevPlan/Process，不作为当前验收。
+> 2026-10-21 校准（命令与存量失败）。默认验证不调用真实模型、不克隆外部仓库、不污染业务 runtime。测试通过数必须附本次命令与范围；历史计数见 DevPlan/Process，不作为当前验收。
 
 ## 1. 命令与收集范围
 
-仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。**本地尽量少跑**（2026-10-10 负责人决定），按需逐级扩大，快速层/全量交给 CI：
+仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。按需逐级扩大范围。**CI 分钟已用完**，`.github/workflows/ci.yml` 仍在，但推送后不能指望它把关，所以快速层和全量都要在本地跑：
 
 | 级别 | 何时 | 命令 | 说明 |
 |---|---|---|---|
 | 0 | 每一步 | `python -m pytest -q -p no:cacheprovider <任务点名的测试文件或 ::用例>` | 少于约 50 个用例时串行（不加 `-n`）；多于时最多 `-n 2` |
 | 1 | 每次提交前 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2` | 仓库根、不带路径；也可串行 |
 | 2 | 仅触发时，每任务最多一次 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2` | `-n` 最多 4；触发条件见下 |
-| 全量 | 本地不跑（负责人要求时除外） | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n 4` | CI `backend-full` 负责 |
+| 全量 | 合并到 master 前，或负责人要求时 | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto` | 与 CI `backend-full` 相同 |
 
-第 2 级触发条件：改了 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py`；第 1 级 testmon 选中 >300 例；任务验收明确要求。推送后 CI（`backend-fast`/`backend-full`/`frontend`）是关卡，失败在同一分支追加修复提交；功能分支需有指向 master 的（草稿）PR 才会触发 CI。
+第 2 级触发条件：改了 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py`；第 1 级 testmon 选中 >300 例；任务验收明确要求。
+
+**已知存量失败**（2026-10-21 master，交接时单列，不算本次回归）：
+
+- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 失败。
+- `unit/test_gpt_researcher_adapter.py` 收集时导入失败：本地没装 gpt-researcher，缺 `langchain_classic`。需要干净结果时加 `--ignore=apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py`。
+- 前端 `npm run lint`：`AgentComposer.tsx:286` 有 1 个 error（`react-hooks/set-state-in-effect`），另有 2 个 warning。
+
+最近几个功能对应的测试：
+
+- 计划生成：`integration/test_plan_generation_start.py`、`integration/test_agent_task_bridge.py`
+- API Key：`unit/test_api_key_settings.py`
+- 缓存布局：`unit/test_prompt_cache_layout.py`、`unit/test_report_prompt_cache_layout.py`
+- 对话重写预算：`unit/test_chat_regeneration_plan.py`
+
+Agent 工具调用的真实模型评测是 `apps/api/mo_api/tests/evals/run_agent_eval.py`（说明见同目录 README）。它不被 pytest 收集，只在数据库副本上跑，会付费调用，需要授权。
 
 磁盘与耗时的主因：`tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表（xdist 每个 worker 重复）。优化提议见 [P1-25](../maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)（未实施）。
 
@@ -49,7 +64,7 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 
 根 `pytest.ini` 收集 `apps/api/mo_api/tests`，API 目录的配置收集相对路径 `mo_api/tests` 并提供 `pythonpath=.`；二者是不同工作目录的入口，不是两份套件。选择一个入口运行即可，不要各跑一次后把结果相加。两处 marker 注释只提到部分开关，完整定义以下表为准。`-p no:cacheprovider` 避免共享 pytest cache；必要时用新的临时 `--basetemp`，不要指向真实 runtime 或已有资料目录。
 
-当前静态盘点为 90 个 `test_*.py`；参数化会使实际用例数大于函数数。前端有 5 个 Node contract 文件、73 个 Vitest 文件，分别由 `test:contracts` / `test:unit` 收集；Vitest 配置在 `apps/web/vite.config.ts`。前端完整命令见 README，build 已含 `tsc -b`。
+2026-10-21 静态盘点：后端有 274 个 `test_*.py`，参数化会使实际用例数大于函数数。前端有 5 个 Node contract 文件（`apps/web/tests/*.test.mjs`，共 54 个用例），由 `npm run test:contracts` 收集；131 个 Vitest 文件（786 个用例），由 `npm run test:unit` 收集，配置在 `apps/web/vite.config.ts`。另外还有 `npm run lint` 和 `npm run build`，后者包含 `tsc -b`。
 
 任务事件流的长连接占用用 `integration/test_sse_connection_lifecycle.py` 覆盖：空闲 SSE 不保留连接、404、连接池耗尽时的 503，以及断连后订阅归零。审批交接用执行服务和 `PendingInterruptRepository.handoff_resumed` 的单元测试覆盖。这些测试不下载仓库、不调用真实模型。
 

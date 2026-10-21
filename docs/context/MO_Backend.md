@@ -1,8 +1,8 @@
-# MO 后端规范与实现参考 v0.4
+# MO 后端规范与实现参考 v0.5
 
 > 本文件描述当前后端实现形态与后续改动规范。它必须与 `MO_PRD.md`、`MO_Tech.md` 保持一致；改后端前必须先读这三份文档。
 
-2026-09-21 按代码核对：M13 durable workflow、M14 ResearchArtifact/Report V3、M15 Agent runtime 与 M16-A/B/C/D 均已有实现；读者报告及最近 Discovery/ModelGateway 改造也已存在。历史测试数仅对应当时版本，当前回归与测试整理见 `MO_Backend_Testing.md`。完整真实模型链路仍需独立验收。
+2026-10-21 按 master 代码核对。M13 durable workflow、M14 ResearchArtifact/Report V3、M15 Agent runtime 已实现，之后又加入了笔记本模式（§4.2、§6.5）、计划生成状态（§6.6）、API Key 设置（§3.1）以及报告共享缓存前缀和重生成预算（§6.7）。架构总览、目录地图和常见坑见 `MO_Tech.md`。文中带日期的补丁说明是当时的记录，历史测试数只对应当时的版本，当前测试方法见 `MO_Backend_Testing.md`。完整的真实模型链路仍需单独验收。
 
 ## 0. Context Check
 
@@ -31,15 +31,15 @@ I will not bypass PlanMode or approval gates.
 | Web API | FastAPI（requirements 未锁小版本） |
 | Schema | Pydantic 2.x, SQLModel |
 | Workflow | LangGraph + SQLite checkpointer（requirements 未锁小版本） |
-| Storage | SQLite 主库 + Chroma task 级索引 |
+| Storage | SQLite 主库（WAL，`storage/db.py::enable_sqlite_wal`）+ Alembic 迁移 `0001`–`0008` + Chroma 仓库索引（embedding 本地 ONNX MiniLM 或 DashScope，见 `REPO_EMBEDDING_PROVIDER`）|
 | Events | `sse-starlette` SSE |
 | Model | `ModelGateway` + env 角色槽 + `recipes.py` + `apps/api/model_profiles.json` |
-| Upstream | gitingest, paper-qa, gpt-researcher, sandbox adapter |
-| Runtime | `runtime/mo.db`, checkpoints, `runtime/indexes`, `runtime/repos` |
+| Upstream | gitingest、paper-qa、gpt-researcher（可选依赖）、论文源（arXiv/Crossref/OpenAlex/Semantic Scholar）、sandbox adapter |
+| Runtime | `runtime/mo.db`、checkpoints、`runtime/indexes`、`runtime/repos`、`runtime/secrets`（加密 API Key） |
 
 `main.py` 启动时加载根 `.env`，已设置的进程变量优先；`get_settings()` 将 `./` 开头的路径和 `sqlite:///./` 解析到仓库根。直接实例化 Settings 的 `env_file` 相对 CWD，脚本应从根运行或显式注入。各路径独立，改 `RUNTIME_DIR` 不会连带修改 DB/checkpoint/index。配置缓存需重启进程生效。
 
-主库 schema 由 Alembic 管理（`storage/alembic`，基线 `0001_baseline`）。空库启动时迁移建表。没有 `alembic_version` 的旧库先走 `storage/db.py` 里保留的就地升级，再 stamp 到基线。`DB_AUTO_UPGRADE` 默认 true。设为 false 且版本落后时启动失败，并提示 `python -m mo_api.storage.migrate upgrade`。新增或修改表用 `command.revision(..., autogenerate=True)` 增加迁移，不要再往 `db.py` 加 `ALTER TABLE`。
+主库 schema 由 Alembic 管理（`storage/alembic`，基线 `0001_baseline`，当前最新 `0008_guided_learning`）。空库启动时迁移建表。没有 `alembic_version` 的旧库先走 `storage/db.py` 里保留的就地升级，再 stamp 到基线。`DB_AUTO_UPGRADE` 默认 true。设为 false 且版本落后时启动失败，并提示 `python -m mo_api.storage.migrate upgrade`。新增或修改表用 `command.revision(..., autogenerate=True)` 增加迁移，不要再往 `db.py` 加 `ALTER TABLE`。
 
 ## 2. 代码边界
 
@@ -77,14 +77,19 @@ apps/api/mo_api/
 - 论文元数据：`PAPERQA_USE_DOC_DETAILS`（默认 false）。为 true 时 paper-qa 才联网查询 Semantic Scholar/Crossref。
 - 新建任务权限默认：`DEFAULT_ALLOW_WEB_SEARCH`, `DEFAULT_ALLOW_REPO_CLONE`, `DEFAULT_ALLOW_SMOKE_TEST`, `DEFAULT_ALLOW_DEPENDENCY_INSTALL`。请求未带 `permissions` 时使用这些值；请求带了则以请求为准。`GET /api/meta/defaults` 只读返回同一组默认。前端表单初值来自该接口，失败时回退 `DEFAULT_PERMISSIONS`。已创建任务不改写。
 - Demo/Sandbox：`DEMO_MODE`, `SANDBOX_ENABLED`, `SANDBOX_COMMAND_WHITELIST`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_WORKDIR_BASE`
+- 报告：`REPORT_FLOW`（默认 `slot`）、`REPORT_SHARED_PREFIX`（默认 true）、`REPORT_SLOT_MAX_CALLS`（默认 18）、`REPORT_EVIDENCE_GATE_MODE`、`REPORT_CLAIM_STANCE_JUDGE`、`REPORT_METHOD_COMPARISON_TABLE` 等，完整列表见 `config.py`。
+- 仓库检索：`REPO_RETRIEVAL_MODE`（默认 `search_first`）、`REPO_EMBEDDING_PROVIDER`（`local` | `cloud`）、`REPO_CLOUD_EMBEDDING_*`、`EMBEDDING_CACHE_SCOPE`（默认 `global`）、`EMBEDDING_CACHE_MAX_MB`。
+- 论文：`PAPER_SCOUT`（默认 false）、`PAPER_SCOUT_*`、`PAPERQA_*`（DashScope `text-embedding-v4`、精读开关 `PAPERQA_GAP_DEEP_READ`）、`SEMANTIC_SCHOLAR_API_KEY`、`OPENALEX_API_KEY`；机制解释 `MECHANISM_EXPLAINER`（默认 false）与 `MECHANISM_*`。
+- 笔记本：`NOTEBOOK_URL_TRUST_FAKE_IP`（默认 false）。
+- 观测：`MO_CACHE_LOG`、`MO_PROMPT_TRACE`（直接读环境变量，不在 Settings 里，默认关闭，见 `MO_Tech.md` §6）。
 
 配置限制：`APP_ENV` 不切换安全策略，`API_BASE_URL` 不设置监听或前端地址；`WEB_SEARCH_RETRIEVER` 在研究调用期间作为 `RETRIEVER` 传给 gpt-researcher，空值沿用上游默认或进程已有的 `RETRIEVER`。`WEB_RESEARCH_ALLOW_PRIVATE_URLS` 默认 false；为 true 时只在研究调用期间设置 `ALLOW_PRIVATE_URLS`，并关闭 gpt-researcher 的私有地址防护，仅用于可信网络。`DEMO_MODE` 只做 startup seed 与 Discovery fixture，不 mock 所有模型/网络。后端无内置登录/多租户隔离，部署边界见根 README。配置逐项解释以 `.env.example` 为入口。
 
 模型调用边界（F-012）：
 
-- 用户绑定入口只有仓库根 `.env` 的四个 `MODEL_ROLE_*`（无前端、无配置 API）。值为 `model_profiles.json` 的 **profile id**，不是上游模型名。默认 thinking/fast 均为 `deepseek-flash`；vision=`deepseek-vision`（DeepSeek Flash 图像输入；视频仍需 `kimi-vision`）；embedding=`qwen-embedding-vision-flash`。切回 Pro 只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。
+- 角色绑定入口只有仓库根 `.env` 的四个 `MODEL_ROLE_*`，前端和 API 都不能改角色绑定；API Key 可以在设置页配置（§3.1）。值为 `model_profiles.json` 的 **profile id**，不是上游模型名。默认 thinking/fast 均为 `deepseek-flash`；vision=`deepseek-vision`（DeepSeek Flash 图像输入；视频仍需 `kimi-vision`）；embedding=`qwen-embedding-vision-flash`。切回 Pro 只改 `MODEL_ROLE_THINKING=deepseek-reasoning`。
 - `model_profiles.json` 只存供应商名片（provider / model_name / capabilities / 温度 / `api_key_env` / `base_url_env`）。JSON 里的 `default_routes` 不再是绑定真相源；`ProfileStore.default_routes` 一律由角色槽派生（thinking → planning/reasoning/report/report_editor；fast → summarize/classify 与读者报告 outline/section/grounding/pedagogy；vision/embedding 各一槽）。
-- `api_key_env` / `base_url_env` 只存变量名，真实值只从 `.env` 或进程环境读取。
+- `api_key_env` / `base_url_env` 只存变量名，真实值在调用时从进程环境读取。环境来自 `.env`、启动环境，或者设置页保存后写入的值（设置页优先）。
 - 业务节点只报配方 ID 和 messages：`gateway.complete_recipe("discovery.brief", messages)`；工具拍用 `complete_recipe_with_tools`。不选模型、不写供应商 `thinking` 字段。配方目录在 `adapters/model_gateway/recipes.py`（角色、思考档、json_mode、max_tokens、timeout）。
 - 供应商翻译在 `vendor.py`：DeepSeek 必须同时发 `extra_body.thinking` 与 `reasoning_effort`；Kimi k2.6 温度强制 1.0。网关只把 `content` / tool_calls 传回；JSON 且 `finish_reason` 为 length 视为截断失败。
 - 角色指向的 profile id 不存在 → `ModelConfigError`，禁止改打另一个角色。
@@ -92,6 +97,15 @@ apps/api/mo_api/
 - `GET /api/models/capabilities` 只读回显 `roles` 与派生 `default_routes`；`POST /api/models/test` 走 `ops.ping`（thinking off，`max_tokens=32`）。
 - `PreflightService` 检查 thinking + fast 角色有 profile 且有 key（同一把 DeepSeek key 绑两个 Flash 槽合法）；vision/embedding 不是硬门。
 - 低层 `complete()` / `select(need_*)` 仅保留给单测与配方实现；生产路径不得再 `select(need_*)`。
+
+### 3.1 API Key 设置（`routers/settings.py`、`services/api_key_store.py`、`services/api_key_probe.py`）
+
+- 路由前缀 `/api/settings/api-keys`：`GET ""` 列出状态，`PUT /{provider_id}` 保存，`DELETE /{provider_id}` 清除，`POST /{provider_id}/test` 测试连接。供应商有 `deepseek`（`DEEPSEEK_API_KEY`）、`qwen`（`QWEN_API_KEY`）、`kimi`（`KIMI_API_KEY`）、`tavily`（`TAVILY_API_KEY`）。
+- `require_local` 只放行 loopback 客户端和允许的来源，其他请求返回 403。响应只含是否已配置、来源（settings / env）和末 4 位，不回传 key。
+- 存储用 Fernet 加密，文件是 `<RUNTIME_DIR>/secrets/api_keys.enc`，数据密钥在同目录的 `store.key`（目录 0700、文件 0600）。可用 `MO_SECRETS_DIR` 覆盖目录。数据密钥和密文放在一起，所以只能防止密文文件被单独拷走，挡不住能读整个 runtime 目录的人。
+- 保存时写入 `os.environ`，下一次调用即生效，不需要重启。清除后恢复首次接管时记录的环境值；当时没有值就 unset。设置页的值优先于 `.env`。
+- 测试连接把结果分成连接成功、余额不足、Key 无效、连接失败，不透传供应商原文。
+- GitHub token、Semantic Scholar、OpenAlex 的 key 仍只在启动时读取，未纳入本页。
 
 ## 4. API 契约现状
 
@@ -106,8 +120,10 @@ apps/api/mo_api/
 | GET | `/tasks/{task_id}` | 任务详情 |
 | POST | `/tasks/{task_id}/rerun` | 克隆输入为新任务 |
 | DELETE | `/tasks/{task_id}` | 删除历史任务及 task 级本地存储；`EXECUTING` 返回 409 |
-| POST | `/tasks/{task_id}/plan` | 生成/重新生成计划 |
-| GET | `/tasks/{task_id}/plan` | 最新计划 |
+| POST | `/tasks/{task_id}/plan` | 同步生成或重新生成计划；同一任务已有运行时 join 那次运行（§6.6） |
+| GET | `/tasks/{task_id}/plan` | 最新计划；不存在返回 404，**不代表正在生成** |
+| GET | `/tasks/{task_id}/plan-generation` | 计划生成状态 `ready \| running \| failed \| idle`，附 origin、开始/结束时间、耗时、错误 |
+| POST | `/tasks/{task_id}/plan-generation` | 幂等：PLANNING/REPLANNING 且无计划、无运行时在后台启动一次；不重新生成已有计划 |
 | POST | `/tasks/{task_id}/clarifications` | 提交澄清答案 |
 | POST | `/tasks/{task_id}/approve-plan` | 批准计划 |
 | POST | `/tasks/{task_id}/replan` | 触发 ReplanMode |
@@ -135,9 +151,15 @@ apps/api/mo_api/
 | POST | `/tasks/{task_id}/regenerate-report` | 强制重新生成报告 |
 | POST | `/tasks/{task_id}/artifacts/{artifact_type}/regenerate` | 反馈优先的 artifact 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
 | POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
+| POST | `/tasks/{task_id}/report/recovery` | 提交报告恢复决定（approve_retry / choose_bounded_report / request_replan / reject），不启动执行 |
+| POST | `/tasks/{task_id}/report/regeneration-plans` | 按反馈生成重生成计划（章节范围 + 提议预算，见 §6.3 末） |
+| POST | `/tasks/{task_id}/report/regeneration-plans/{plan_id}/approve` | 批准重生成计划并执行 |
+| POST | `/tasks/{task_id}/report/recheck-quality` | 重新评估质量 |
+| POST | `/tasks/{task_id}/decisions` | 提交用户决定（`decision_service`）；`start_execution` 为真且需要显式执行时，同一请求内带幂等键启动执行 |
 | POST | `/tasks/{task_id}/confirm-report` | 确认报告并推进状态 |
 | POST | `/tasks/{task_id}/export` | 导出 Markdown |
 | GET | `/meta/defaults` | 新建任务的服务端默认权限，只读 |
+| GET/PUT/DELETE/POST | `/settings/api-keys[/{provider_id}[/test]]` | API Key 设置，仅本机（§3.1） |
 | GET | `/models/capabilities` | 模型能力与 key 配置状态 |
 | POST | `/models/test` | 测试指定模型 profile |
 | POST | `/demo/seed` | 写入离线 demo 任务 |
@@ -173,9 +195,33 @@ Agent conversation:
 | GET | `/conversations/{conversation_id}/events?since=N` | Agent SSE 事件流与断线续传 |
 | POST | `/conversations/{conversation_id}/approvals/{approval_id}` | 提交审批/澄清并恢复 turn |
 
+### 4.2 Notebook API（`routers/notebooks.py`，前缀 `/api/notebooks`）
+
+`notebook_id` 就是 conversation id。创建、列出详情、发消息和 SSE 仍走 `/api/conversations`。
+
+| Method | Path | 说明 |
+|---|---|---|
+| GET | `""` | 笔记本列表（会话 + 来源/笔记计数） |
+| GET | `/repo-options`、`/task-options` | 可添加为来源的仓库和研究任务 |
+| PATCH | `/{id}` | 重命名 |
+| GET/POST | `/{id}/sources` | 来源列表；添加 `task \| repo \| url \| text` 来源 |
+| POST | `/{id}/sources/upload` | 上传文件来源（PDF/DOCX/文本） |
+| GET/PATCH/DELETE | `/{id}/sources/{source_id}` | 来源详情（分块）；启用/停用、改名；删除 |
+| GET/PUT | `/{id}/sources/{source_id}/tree` | 仓库来源文件树与勾选 |
+| GET | `/{id}/sources/{source_id}/file` | 仓库来源单个文件内容 |
+| GET/PUT | `/{id}/settings` | 笔记本设置（学习目标、水平、关注点、对话模式、回答长度） |
+| GET | `/{id}/guide` | 笔记本概览：摘要、先读文件、建议问题 |
+| POST | `/{id}/studio` | 启动一项 Studio 产出，返回 generating 状态的笔记 |
+| GET/POST | `/{id}/notes`；PATCH/DELETE `/{id}/notes/{note_id}` | 笔记增删改；删除 generating 笔记会停止生成 |
+| GET | `/{id}/notes/{note_id}/callgraph` | 调用路径产出的结构化图（经源码核对） |
+| POST | `/{id}/notes/{note_id}/to-source` | 笔记转为来源 |
+| POST | `/{id}/notes/export`、`/{id}/notes/{note_id}/export` | 导出，`?format=md`（默认）或 `docx` |
+| GET | `/{id}/guided`；POST `/{id}/guided/start`、`/{id}/guided/action` | 引导学习状态、开始、动作（begin/retry/next/skip/hint/reveal/answer/restart） |
+| GET/PUT | `/{id}/mastery`；POST `/{id}/mastery/reset` | 概念掌握度（闪卡、自测、引导学习共用） |
+
 M14 research artifact/report API 已在上表固化为 typed routes；不得复用一个无类型的 generic action endpoint。Agent tools 是内部 service contract，不暴露“任意 tool 名 + 任意 JSON”公共执行接口。
 
-M16 前端展示契约补充（2026-07-14）：会话列表已经由 `GET /conversations` 提供持久化分页数据，不是前端占位功能。前端可以根据客户端配置状态、网络不可达和 typed API error 呈现不同的连接诊断，但不得把 transport error 推断为会话不存在、已归档或任务失败。诊断文案只使用安全错误码、`next_action` 和脱敏摘要，不显示 base URL 值、绝对路径、stack、token 或 raw response。`C-01` 等视觉序号仅为前端当前分页的展示索引，不进入 API、持久模型、幂等键或 cache key。
+前端展示契约：会话（笔记本）列表由 `GET /conversations` 或 `GET /notebooks` 提供持久化数据。前端可以根据客户端配置状态、网络不可达和 typed API error 呈现不同的连接诊断，但不得把 transport error 推断为会话不存在、已归档或任务失败。诊断文案只使用安全错误码、`next_action` 和脱敏摘要，不显示 base URL 值、绝对路径、stack、token 或 raw response。
 
 ## 5. 数据与状态
 
@@ -207,6 +253,9 @@ M16 前端展示契约补充（2026-07-14）：会话列表已经由 `GET /conve
 - `execution_leases` / `pending_interrupts`
 - `report_generation_operations` / `report_generation_stages`
 - `report_section_seeds`（旧报告兼容）
+- `execution_boundaries`、`execution_start_intents`、`report_budget_grants`、`report_call_reservations`、`report_transport_ledger`、`report_recovery_requests`、`report_regeneration_plans`、`report_operation_reconciliation_audits`
+- 仓库摄取与论文：`repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers`
+- 笔记本（`agent_tables.py`，迁移 `0006`–`0008`，均以 `conversation_id` 关联）：`notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`、`notebook_concept_mastery`、`notebook_learning_sessions`、`notebook_learning_events`
 
 运行时存储：
 
@@ -278,7 +327,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
 - report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
 - M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
-- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode，注册 `unit`/`integration`/`slow`/`live_model` 标记（前三者由 conftest 按目录和 `tests/slow_tests.txt` 自动标记）。本地测试尽量少跑：第 0 级每步只跑点名测试文件；第 1 级提交前 testmon（`-n 2`）；第 2 级快速层仅在改共享基础设施、testmon 选中 >300 例或任务要求时每任务一次；全量本地不跑，由 CI 负责，详见 [测试上下文](MO_Backend_Testing.md) §1。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode，注册 `unit`/`integration`/`slow`/`live_model` 标记（前三者由 conftest 按目录和 `tests/slow_tests.txt` 自动标记）。测试在本地分级运行（CI 分钟已用完，不再依赖 CI 把关），详见 [测试上下文](MO_Backend_Testing.md) §1。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
 
 ### 6.2 P2 Agent runtime 边界
 
@@ -297,13 +346,17 @@ ConversationService
 - Tool call 保存 skill/version/tool/version、sanitized arguments、result summary、evidence_ids、latency、approval 和 error code。
 - Agent assistant claim 仍遵守 R-003；纯导航/澄清性文本可不创建研究 claim，但不得伪造事实。
 - Agent 只通过服务层创建/推进固定任务；PlanMode 与任务 graph 继续是任务执行真相源。
-- M16 的 Canvas/WebGL、坐标线和动效均为纯展示层，不得改变 conversation/task 状态、代替 SSE/API 确认，或根据动画完成时机乐观推进审批与工作流。
+- 前端动效与欢迎页 Canvas/WebGL 均为纯展示层，不得改变 conversation/task 状态、代替 SSE/API 确认，或根据动画完成时机乐观推进审批与工作流。
 
-M15 当前实现补充：`ConversationService -> AgentTurnRuntime -> SkillCatalog ->
-AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。5 个 skill 与 18 个
-tool 均为 version `1`；每 turn 最多接受 6 个模型 tool proposals。高风险动作先持久化
-approval 并进入 `waiting_user`，批准后以 tool-call CAS 领取执行权，重复相同决策不会
-重复副作用；拒绝则记录 typed tool error 后继续 turn。模型由 ModelGateway 按配方 ID
+当前实现（2026-10-21）：`ConversationService -> AgentTurnRuntime -> SkillCatalog ->
+AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。
+- 7 个 skill（`agents/skills/catalog.py`）和 28 个 tool（`agents/tools/domain_tools.py`）都是 version `1`。另有一个中性工具 `agent.switch_skill`，用于切换 skill。
+- 每 turn 有 6 次有效调用预算（`agents/guards.py`）。重复调用和失误不占这 6 次，但有单独的防护。
+- 工具结果进入模型上下文前按 `result_budget.py` 截断，每个工具有自己的超时。
+- `risk="high"` 的工具（以及最终强推荐）先持久化 approval 并进入 `waiting_user`。批准后用 tool-call CAS 领取执行权，重复相同的决策不会重复产生副作用。
+- 拒绝会结束本 turn，带评论的拒绝会让下一步据此调整。审批暂停之后的其余调用得到 NOT_EXECUTED 结果。
+- `source_read.*`、`learning.*` 的 `notebook_id` 从可信上下文注入。
+- `task_manage.create_task` 成功后，facade 调用 `PlanService.ensure_generation(origin="agent")`。`plan_manage.get_plan` 在没有计划时返回 `plan_generation` 状态，不报错。模型由 ModelGateway 按配方 ID
 （`agent.select_skill` / `agent.turn_fast` / `agent.turn_thinking`）调用，Agent 层不声明
 provider、profile、model name、base URL 或 key。
 
@@ -386,6 +439,46 @@ ReportV3CompatibilityMapper
 - 中文语义门禁仍发出 `NARRATIVE_CLAIM_ANCHOR_INVALID`。`_semantic_source_covered` 不会因为句子是中文就判覆盖。来源里没有的数字或数量、来源里没有的专名、否定反转，以及 `已经验证`、`优于`、`复现成功` 和既有完成措辞，即使已有 `supported` 判断也阻断。只有对非中文来源的词面落空、且没有这些确定冲突时，才是跨语言不确定；它仍是阻断复核，除非 `validate()` 收到的 `GroundingReview` 同时满足：`draft_fingerprint` 等于正在校验的这份草稿指纹，且某条 `GroundingBindingAssessment.status` 为 `supported`、`sentence_hash` 等于该句的 `narrative_sentence_hash`。判断缺失、`unsupported` 或指纹不符时维持阻断。不新增模型、翻译词典或表。`RPT-015` 与 `SMOKE-CROSS-LANG` 仍是 open。
 - `MO_RUN_LIVE_MODEL_TESTS=1` 仅在用户批准后启用有界真实模型验收。默认回归、夹具评估和离线复审不联网、不扣费；离线复审与真实调用互补，不能把 mock/fixture 通过描述成真实模型通过。
 
+### 6.5 笔记本模式（NotebookLM 式工作区）
+
+- **身份**：笔记本就是 Agent 会话（`services/notebook_service.py`），所有笔记本表都按 `conversation_id` 关联，旧会话不需要迁移。
+- **来源摄取**：
+  - `services/notebook_ingest.py` 负责网页、PDF、DOCX 和文本的抓取、解析与分块。每一跳重定向都做 SSRF 检查，只放行公网 IP；`NOTEBOOK_URL_TRUST_FAKE_IP` 只在 fake-ip 代理下放行 198.18.0.0/15。另有大小上限和超时。
+  - `services/notebook_repo.py` 构建仓库来源：优先复用已有研究任务对该仓的分析（RepoCard、机制解释调用路径、快照文件、论文证据），这条路离线也能用；没有时有界、只读地抓取 GitHub 公开仓库，同样经过 SSRF 防护。分块的 `meta` 带代码位置。
+- **上下文与引用**：`build_context_parts` 把上下文拆成稳定部分和每轮检索部分，后者与已展示内容去重。回答和产出用 `[S#.#]` 引用。`notebook.citecheck` 补引用时，引文原文必须出现在被引分块里，否则不挂引用。
+- **Studio**（`services/notebook_studio.py`，配方 `notebook.studio`）：
+  - 只用当前勾选的来源和仓库树节点生成。笔记状态 `generating` 依次经过 collecting / generating / checking 三个阶段，结束时为 `ready` 或 `failed`。
+  - 未知引用标签会被丢掉，没有引用的输出会被标记。
+  - 删除生成中的笔记即停止生成，生成任务会干净退出。
+  - 术语表和自测由服务端解析成结构化条目（`parse_glossary` / `parse_quiz`）。
+- **调用路径**（`services/notebook_callgraph.py`，配方 `notebook.callgraph*`）：
+  - 模型为每条路径提出节点和边，服务端逐个节点核对：symbol 要出现在锚定的分块里，行号要落在真实行窗口内。
+  - 代码片段由服务端从真实源码截取。核对不上的节点保留为 `inferred`（虚线），不编造位置。
+  - 旧笔记（线性 steps 或纯 Markdown）经过同一个校验器转换成链。
+  - 已知问题：同一仓库多次生成时，路径条数会在 2 和 3 之间波动。
+- **引导学习**（`services/notebook_guided.py`，配方 `notebook.tutor*`）：阶段由代码控制，模型只填当前阶段的 JSON 内容。第三次答错，或用户点「直接告诉我」，进入 revealed 并给出补救讲解；「我懂了，跳过」直接前进。掌握度写入 `notebook_concept_mastery`（`services/notebook_mastery.py`），与闪卡、自测共用。
+- **会话与等待**：笔记本路由和引导学习任务在 `await` 模型时不持有池化的 DB 连接。新增路由也要遵守这一点。
+
+### 6.6 计划生成状态与幂等（`services/plan_generation.py`）
+
+- 每个任务在进程内只有一个 `PlanGenerationRun`：
+  - `run_or_join`：`PlanService.generate` 的同步路径，用于 `POST /plan`。已有运行时等它结束并返回同一份计划，最多等 300 秒，超时抛 `PlanGenerationTimeout`。
+  - `start_in_background`：供 Agent 建任务后和 `POST /plan-generation` 使用，每个任务最多启动一次。
+  - `snapshot`：返回 running / succeeded / failed / idle。
+- `PlanService.generation_status` 把 registry 状态和 plans 表合起来，返回 `ready | running | failed | idle`。`ensure_generation` 只在任务处于 PLANNING/REPLANNING、没有计划且没有运行时才启动，进入运行后会再检查一次。Agent 调用时传 `retry_failed=False`，不会自动重试失败的运行。
+- registry 刻意只放在内存里：API 重启后不会出现假的 running，没有计划的任务读作 `idle`，由计划页触发一次 ensure。
+- 新增任何会建任务的入口时，要么同步调用 `generate`，要么调用 `ensure_generation`，不要直接调用计划图。测试见 `tests/integration/test_plan_generation_start.py`、`test_agent_task_bridge.py`。
+
+### 6.7 报告提示缓存与重生成预算
+
+- **共享前缀**：`reader_report_prompts.shared_report_prefix` / `with_shared_prefix`。同一次报告生成的所有阶段，第一条 system 消息都相同：`SHARED_PREAMBLE` 加 `<research_dossier>`，档案是大纲上下文的 JSON，键序稳定，证据按创建顺序排列。阶段自己的提示放在第二条 system 消息。阶段输入里出现完整档案时，替换成 `@research_dossier` 引用。
+  - 档案超过 `MAX_SHARED_DOSSIER_CHARS`（180 000 字符）或序列化失败时，退回旧布局。
+  - `REPORT_SHARED_PREFIX=false` 时整体退回旧布局。
+  - 阶段缓存身份只按阶段请求本身计算，不受前缀影响。
+  - 测试：`tests/unit/test_report_prompt_cache_layout.py`。
+- **重生成预算**：`report_regeneration_plan.regeneration_budget(rewrite_sections, full=...)` 计算逻辑调用数 = 固定次数 + 2 × 章节数，上限 48。固定次数整份为 8，单章为 5；整份按报告的全部章节数计。传输次数为 2 × 逻辑调用数，上限 96。墙钟时间为 240 + 120 × 章节数秒，上限 1800 秒。对话中批准的单章重写同样会落一条重生成计划和预算（`tests/unit/test_chat_regeneration_plan.py`）。
+- **账户错误**：余额不足（HTTP 402）和 key 无效属于单独的一类不可重试失败：直接失败并给出中文的下一步提示，不自动重试。
+
 ## 7. Adapter 规范
 
 ### RepoDiscovery
@@ -423,15 +516,17 @@ ReportV3CompatibilityMapper
 ### Paper/Web Research
 
 - `PaperQAAdapter` 从 THINKING 角色槽解析 LLM 字符串、从 EMBEDDING 角色槽（经派生 `default_routes.embedding`）解析向量名片。
-- `RepoCard.docs_paths` 是远端仓库内的证据定位符，不是本地文件路径；不得
-  直接传给 PaperQA。PaperQA 只接收用户明确提供的论文/文档源，直到 adapter
-  能提供带来源归属的 typed materialized document reference。
+- `RepoCard.docs_paths` 是远端仓库内的证据定位符，不是本地文件路径，不得直接传给 PaperQA。PaperQA 只读三类已物化、带来源归属的全文：
+  - 用户提供的论文；
+  - 论文侦察（`services/papers/`）选出的论文，包括仓库自己的论文（`PAPERQA_SCOUT_ORIGINAL_READ`）；
+  - 「补论文证据」时精读的排名靠前的全文（`services/papers/deep_read.py`，开关 `PAPERQA_GAP_DEEP_READ`，篇数 `PAPERQA_GAP_TOP_N`）。
+  每段召回写一条证据，包含中文摘要、原文摘录和页码/章节定位。LLM 走 DeepSeek，embedding 走 DashScope `PAPERQA_EMBEDDING_MODEL`。
 - 每条 paper/web context 转为 `EvidenceItem`，保留 source/locator。
-- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用；`FAST_LLM` 来自 FAST 角色，`SMART_LLM` / `STRATEGIC_LLM` 来自 THINKING 角色。`EMBEDDING` 来自 EMBEDDING 角色槽，写成安装版 gpt-researcher 0.15.1 所读的 `<provider>:<model>`。provider 必须在该安装版 `memory/embeddings.py` 的支持集合里。需要端点却没有 profile base URL 的协议（custom、ollama、azure_openai）在 `conduct_research` 之前返回 `EMBEDDING_PROTOCOL_UNSUPPORTED`，不改用安装包默认模型。业务节点不写 provider、模型名或 base URL。
+- `GPTResearcherAdapter` 仅在 `allow_web_search` 允许时使用；`FAST_LLM` 来自 FAST 角色，`SMART_LLM` / `STRATEGIC_LLM` 来自 THINKING 角色。`EMBEDDING` 来自 EMBEDDING 角色槽，写成 gpt-researcher 所读的 `<provider>:<model>`（适配器按 0.15.1 的构造器编写；`requirements.txt` / `constraints.txt` 固定为 0.16.1，本地可能未安装，见 `MO_Backend_Testing.md`）。provider 必须在该安装版 `memory/embeddings.py` 的支持集合里。需要端点却没有 profile base URL 的协议（custom、ollama、azure_openai）在 `conduct_research` 之前返回 `EMBEDDING_PROTOCOL_UNSUPPORTED`，不改用安装包默认模型。业务节点不写 provider、模型名或 base URL。
 - 安装版没有结构化失败状态；子查询异常会被上游吞掉。适配器把 `memory.get_embeddings()` 换成 `langchain_core.embeddings.Embeddings` 子类，安装版 `EmbeddingsFilter` 接受该对象。只有这个观察器看到嵌入调用失败时，诊断码才是 `EMBEDDING_REQUEST_FAILED`：已有来源则为 `partial`，来源保留，不调用 `write_report`；零来源是 `failed`，不是 `partial`，也不是 `complete`。来源已返回、`get_research_context()` 为空、且观察器没有失败时，状态是 `partial`，诊断码是 `WEB_RESEARCH_CONTEXT_UNVERIFIED`，这不是嵌入失败。来源和正文都在且观察器没有失败时才是 `complete`，然后调用一次 `write_report`。研究调用不重发。日志编码失败不重发，已完成且有来源的结果仍是 `complete`，并记下 `LOG_ENCODING_FAILED`。角色槽写入的环境变量从 `_swap_env` 到 `_restore_env` 由一把锁串行持有，覆盖 `conduct_research` 与 `write_report`。调用前若 `dashscope` 已在 `sys.modules` 中，则恢复其 `api_key`；仅在调用期间出现的模块把 `api_key` 置为 `None`；从未出现则不动。不记录密钥。
 - `paper_research` 对 `partial` 保留页面证据，不把调研正文当成超出这些页面的结论。嵌入失败文案只用于 `EMBEDDING_REQUEST_FAILED`（locator `web_research_embedding_failed`）：“已保留返回的来源，但嵌入未完成，结论不能超过这些来源。”未核实正文使用 locator `web_research_context_unverified` 和“已返回来源，但检索正文未能核实。结论不能超过这些已返回来源。”进度 `literature_note` 同样只在嵌入失败 locator 上使用前一句；`web_research_partial` 来源、旧 locator 或未核实 locator 使用后一句。零页面缺口文案不变，且缺口行优先于两种部分文案。不是每一个 partial 都是嵌入未完成。
 - 上游库默认模型配置若需覆盖，必须最终回到 env/profile 驱动；不得把真实 key 写入代码。MO 先前未设置 `EMBEDDING`。安装包默认配置里的模型字符串不是这次 404 的结论。
-- 仓库 `TaskVectorStore` 当前使用 Chroma 默认 embedding；`MODEL_ROLE_EMBEDDING` 接入 PaperQA 的 DashScope 模型解析，并供 gpt-researcher 的 `EMBEDDING` 映射。它仍不驱动仓库 Chroma。后续统一向量化时需处理既有索引维度，不能仅切 profile 后复用旧索引。
+- 仓库 `TaskVectorStore` 的 embedding 由 `REPO_EMBEDDING_PROVIDER` 决定：`local` 用本地 ONNX MiniLM 缓存（`adapters/embeddings/local_repo_embedding.py`，缺缓存时报 `EMBEDDING_MODEL_CACHE_MISSING`，不会下载）；`cloud` 用 DashScope `REPO_CLOUD_EMBEDDING_MODEL`。检索默认 `search_first`：先做词法召回，再稠密重排。embedding 缓存默认跨任务共享。`MODEL_ROLE_EMBEDDING` 不驱动仓库 Chroma。切换 provider 后维度会变，旧索引要重建，不能直接复用。
 
 ### Sandbox
 
