@@ -27,6 +27,10 @@
 | [2026-10-01 图像框架真实烟测失败](maintenance/2026-10-01-live-image-framework-smoke-failure.md) | 合并后的真实三仓任务在八章写完后被 v2 句子种类检查拒绝，快照为 0；只读库与离线重放 |
 | [2026-10-09 架构设计问题与重构设计](maintenance/2026-10-09-architecture-design-review-and-refactor-plan.md) | 18 项架构问题（ARCH-001～018）的证据、根因与商用级重构设计、P0～P3 路线和适合本地实施的切片；设计未实施 |
 
+## 调研参考
+
+- [2026-10-21 智能体产品与架构调研参考](research/2026-10-21-agent-product-architecture-reference.md)：对话中的架构审查、会议材料启发和开源项目调研汇总。**仅作调研参考，不作为开发内容、实施计划或执行授权。** 其中静态发现、设计建议和效果指标均需在未来使用前重新核对。
+
 ## 历史资料的使用边界
 
 - `superpowers/specs/`、`superpowers/plans/`：原设计/实施切片；按日期和状态阅读，不自动成为新的执行授权。
