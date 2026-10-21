@@ -139,6 +139,9 @@ async def test_notebook_settings_guide_repo_and_studio_endpoints(client, monkeyp
     monkeypatch.setattr(notebook_studio, "launch", lambda note_id: launched.append(note_id))
     started = await client.post(f"/api/notebooks/{notebook_id}/studio", json={"kind": "principles", "focus": "run"})
     assert started.status_code == 202 and started.json()["status"] == "generating" and launched == [started.json()["id"]]
+    assert started.json()["meta"]["preference_snapshot"] == {"schema_version": 1, "lens": "engineering"}
+    assert started.json()["meta"]["settings"]["lens"] == "engineering"
+    assert started.json()["meta"]["focus"] == "run"
     notes = (await client.get(f"/api/notebooks/{notebook_id}/notes")).json()
     assert notes[0]["kind"] == "principles" and notes[0]["meta"]["stage"] == "collecting"
     progress = await client.patch(
