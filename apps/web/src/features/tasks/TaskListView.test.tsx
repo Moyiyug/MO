@@ -120,11 +120,13 @@ describe('TaskListView', () => {
   it('combines text search and status filtering without hiding task state', async () => {
     renderView()
     await userEvent.type(screen.getByRole('searchbox', { name: '搜索任务' }), '报告')
-    expect(screen.getByText('复核报告证据')).toBeInTheDocument()
-    expect(screen.queryByText('比较 RAG 框架')).not.toBeInTheDocument()
+    const list = screen.getByRole('list', { name: '研究任务' })
+    expect(within(list).getByText('复核报告证据')).toBeInTheDocument()
+    // the side “需要你处理” card is global and intentionally not filtered by search
+    expect(within(list).queryByText('比较 RAG 框架')).not.toBeInTheDocument()
 
     await userEvent.clear(screen.getByRole('searchbox', { name: '搜索任务' }))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: '筛选状态' }), 'EXECUTING')
+    await userEvent.click(within(screen.getByRole('group', { name: '筛选状态' })).getByRole('button', { name: /^进行中/ }))
     expect(screen.getByText('评估 Agent 框架')).toBeInTheDocument()
     expect(screen.queryByText('复核报告证据')).not.toBeInTheDocument()
     expect(screen.getByLabelText('任务状态：执行中')).toBeInTheDocument()

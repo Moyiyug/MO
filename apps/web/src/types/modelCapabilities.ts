@@ -20,4 +20,6 @@ export interface ModelProfilePublic {
 export interface ModelCapabilitiesResponse {
   profiles: ModelProfilePublic[]
   default_routes: Record<string, string>
+  /** Optional role → profile id map (thinking / fast / vision / embedding). */
+  roles?: Record<string, string>
 }

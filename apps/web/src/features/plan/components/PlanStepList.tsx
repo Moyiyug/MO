@@ -27,12 +27,12 @@ export function PlanStepList({ steps, disabledStepIds, editable, onToggle }: Pla
             <li
               key={step.id}
               className={cn(
-                'grid gap-3 border border-[var(--mo-line)] bg-background/70 p-4 sm:grid-cols-[2rem_minmax(0,1fr)_auto]',
+                'm3-plan-step grid gap-3 sm:grid-cols-[2rem_minmax(0,1fr)_auto]',
                 !enabled && 'opacity-55',
-                highRisk && 'border-amber-400',
+                highRisk && 'is-risk',
               )}
             >
-              <span className="font-mono text-xs text-blue-700">{String(index + 1).padStart(2, '0')}</span>
+              <span className="m3-plan-step-n">{String(index + 1).padStart(2, '0')}</span>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h3 className="break-words font-medium">{step.title}</h3>

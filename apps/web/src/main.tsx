@@ -10,6 +10,8 @@ import './styles/reading.css'
 import './styles/ds.css'
 import './styles/app.css'
 import './styles/callpath.css'
+import './assets/fonts/noto-sans-sc/noto-sans-sc.css'
+import './styles/m3.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -54,9 +54,9 @@ export function EvidenceRelationshipPanel({
   reportSection,
 }: EvidenceRelationshipPanelProps) {
   return (
-    <aside className="min-w-0 border-l border-blue-200 pl-5" role="region" aria-label="证据关系">
-      <p className="font-mono text-xs text-blue-700">关联 · 论断 · 产物</p>
-      <h2 className="mt-2 font-semibold">证据关系</h2>
+    <aside className="m3-panel m3-sticky-side m3-evi-side min-w-0" role="region" aria-label="证据关系">
+      <p className="m3-evi-kicker">关联 · 论断 · 产物</p>
+      <h2 className="m3-evi-side-title">证据关系</h2>
 
       {missingTargetId && !evidence && (
         <div className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">

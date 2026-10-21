@@ -52,7 +52,7 @@ describe('GlobalShell', () => {
     )
     const shell = screen.getByText('Welcome route content').closest('.mo-shell')
     expect(shell).toHaveClass(
-      'h-[100svh]', 'grid-rows-[auto_minmax(0,1fr)]',
+      'h-[100svh]', 'grid-cols-[80px_minmax(0,1fr)]',
     )
     expect(shell).not.toHaveClass('overflow-hidden')
 

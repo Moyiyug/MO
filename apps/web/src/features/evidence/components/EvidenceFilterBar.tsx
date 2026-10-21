@@ -1,7 +1,5 @@
 import { FilterX, Search } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { ARTIFACT_TYPES, type ArtifactType } from '@/types'
 import {
   EVIDENCE_STRENGTH_COPY,
@@ -41,23 +39,22 @@ export function EvidenceFilterBar({
   ) => onChange({ ...filters, [key]: value })
 
   return (
-    <div className="border-y border-[var(--mo-line)] py-4">
-      <div className="grid gap-3 lg:grid-cols-[minmax(13rem,1fr)_repeat(4,minmax(9rem,auto))_auto]">
-        <label className="relative min-w-0">
-          <span className="sr-only">搜索证据</span>
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--mo-ink-muted)]" aria-hidden />
-          <Input
+    <div className="m3-evi-filters">
+      <label className="m3-search">
+        <span className="sr-only">搜索证据</span>
+        <Search aria-hidden />
+        <input
             type="search"
             aria-label="搜索证据"
-            className="pl-9"
             value={filters.search}
             placeholder="摘要、来源、定位或论断"
             onChange={(event) => update('search', event.target.value)}
-          />
-        </label>
+        />
+      </label>
+      <div className="m3-evi-selects">
         <select
           aria-label="来源类型"
-          className="h-9 border border-input bg-background px-3 text-sm"
+          className="m3-select-chip"
           value={filters.sourceType}
           onChange={(event) => update('sourceType', event.target.value as EvidenceFilters['sourceType'])}
         >
@@ -66,7 +63,7 @@ export function EvidenceFilterBar({
         </select>
         <select
           aria-label="证据强度"
-          className="h-9 border border-input bg-background px-3 text-sm"
+          className="m3-select-chip"
           value={filters.strength}
           onChange={(event) => update('strength', event.target.value as EvidenceFilters['strength'])}
         >
@@ -75,7 +72,7 @@ export function EvidenceFilterBar({
         </select>
         <select
           aria-label="关联论断"
-          className="h-9 border border-input bg-background px-3 text-sm"
+          className="m3-select-chip"
           value={filters.claimId}
           onChange={(event) => update('claimId', event.target.value)}
         >
@@ -84,7 +81,7 @@ export function EvidenceFilterBar({
         </select>
         <select
           aria-label="关联产物"
-          className="h-9 border border-input bg-background px-3 text-sm"
+          className="m3-select-chip"
           value={filters.artifactType}
           onChange={(event) => update('artifactType', event.target.value as EvidenceFilters['artifactType'])}
         >
@@ -93,16 +90,16 @@ export function EvidenceFilterBar({
             <option key={type} value={type}>{ARTIFACT_PRESENTATIONS[type].label}</option>
           ))}
         </select>
-        <Button
+        <button
           type="button"
-          size="icon"
-          variant="outline"
+          className="m3-btn m3-btn--text m3-btn--sm"
           aria-label="清除证据筛选"
           title="清除筛选"
           onClick={() => onChange(DEFAULT_EVIDENCE_FILTERS)}
         >
-          <FilterX className="h-4 w-4" aria-hidden />
-        </Button>
+          <FilterX aria-hidden />
+          清除
+        </button>
       </div>
     </div>
   )

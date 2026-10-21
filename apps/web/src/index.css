@@ -331,58 +331,6 @@
     background: var(--mo-paper);
   }
 
-  .mo-task-context {
-    isolation: isolate;
-    overflow: hidden;
-    border-bottom: 1px solid var(--mo-line);
-    background: var(--mo-paper-strong);
-    box-shadow: none;
-    backdrop-filter: blur(14px);
-  }
-
-  .mo-task-context::before {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    z-index: 0;
-    width: 0.25rem;
-    background: var(--mo-blueprint-blue);
-  }
-
-  .mo-task-context-plane {
-    position: absolute;
-    inset: 0 0 0 auto;
-    z-index: 0;
-    width: clamp(10rem, 22vw, 24rem);
-    background: color-mix(in oklch, var(--mo-blueprint-blue) 9%, white);
-    clip-path: polygon(28% 0, 100% 0, 100% 100%, 0 100%);
-    pointer-events: none;
-  }
-
-  .mo-task-context-copy,
-  .mo-task-context-actions {
-    position: relative;
-    z-index: 1;
-  }
-
-  .mo-task-context-copy {
-    padding-left: 0.75rem;
-  }
-
-  .mo-task-context-kicker {
-    margin: 0;
-    color: var(--mo-blueprint-blue);
-    font: 600 0.75rem/1.2 var(--mo-font-sans);
-    letter-spacing: 0;
-  }
-
-  .mo-task-context-title {
-    margin-top: 0.35rem;
-    max-width: 70rem;
-    color: var(--mo-ink);
-    line-height: 1.25;
-  }
-
   .mo-task-frame {
     position: relative;
     z-index: 1;
@@ -395,208 +343,7 @@
     z-index: 1;
   }
 
-  .mo-task-stage-rail {
-    scrollbar-width: thin;
-  }
-
-  .mo-task-stage-list {
-    position: relative;
-    gap: 0;
-    padding-block: 0.35rem;
-  }
-
-  .mo-task-stage-list::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 1.52rem;
-    width: 1px;
-    background: var(--mo-line-strong);
-    pointer-events: none;
-  }
-
-  .mo-task-stage-item {
-    position: relative;
-  }
-
-  .mo-task-stage-link {
-    position: relative;
-    width: 100%;
-    border: 0;
-    border-bottom: 1px solid var(--mo-line);
-    color: var(--mo-ink-muted);
-    background: transparent;
-    font-size: var(--mo-text-base);
-    text-decoration: none;
-    transition:
-      color var(--mo-motion-fast) ease-out,
-      background-color var(--mo-motion-fast) ease-out,
-      transform var(--mo-motion-fast) ease-out;
-  }
-
-  .mo-task-stage-link:hover,
-  .mo-task-stage-link:focus-visible {
-    color: var(--mo-ink);
-    background: color-mix(in oklch, var(--mo-electric-cyan) 11%, white);
-  }
-
-  .mo-task-stage-coordinate {
-    position: relative;
-    z-index: 1;
-    color: var(--mo-blueprint-blue);
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  }
-
-  .mo-task-stage-coordinate::before {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: -0.44rem;
-    width: 0.42rem;
-    height: 0.42rem;
-    border: 1px solid currentColor;
-    border-radius: 50%;
-    background: var(--mo-paper-strong);
-    transform: translate(-50%, -50%);
-  }
-
-  .mo-task-stage-status {
-    color: currentColor;
-    font-size: var(--mo-text-xs);
-    opacity: 0.74;
-    white-space: nowrap;
-  }
-
-  .mo-task-stage-link[data-stage-progress='completed'] {
-    color: color-mix(in oklch, var(--mo-ink) 82%, var(--mo-success));
-  }
-
-  .mo-task-stage-link[data-stage-progress='completed'] .mo-task-stage-coordinate::before {
-    border-color: var(--mo-success);
-    background: var(--mo-success);
-  }
-
-  .mo-task-stage-link[data-stage-progress='current'] {
-    z-index: 2;
-    border-bottom-color: transparent;
-    color: white;
-    background: var(--mo-blueprint-blue);
-    clip-path: polygon(0 0, calc(100% - 0.65rem) 0, 100% 50%, calc(100% - 0.65rem) 100%, 0 100%);
-    transform: translateX(0.38rem);
-  }
-
-  .mo-task-stage-link[data-stage-progress='current'] .mo-task-stage-coordinate {
-    color: color-mix(in oklch, white 72%, var(--mo-electric-cyan));
-  }
-
-  .mo-task-stage-link[data-stage-progress='current'] .mo-task-stage-coordinate::before {
-    border-color: white;
-    background: white;
-  }
-
-  .mo-task-stage-link[data-stage-blocked='true'] {
-    color: var(--mo-ink);
-    background: color-mix(in oklch, var(--mo-warning) 58%, white);
-  }
-
-  .mo-task-stage-link[aria-disabled='true'] {
-    color: color-mix(in oklch, var(--mo-ink-muted) 58%, white);
-    background: color-mix(in oklch, var(--mo-paper) 88%, var(--mo-line));
-  }
-
   /* 当前查看的子页只用下划线标出；蓝色填充只属于任务真实的当前阶段。 */
-  .mo-task-stage-link[aria-current='step'] {
-    box-shadow: inset 0 -2px 0 var(--mo-blueprint-blue);
-    font-weight: 600;
-  }
-
-  .mo-task-stage-link[aria-current='step'][data-stage-progress='current'] {
-    box-shadow: none;
-  }
-
-  .mo-workbench-header {
-    position: relative;
-    isolation: isolate;
-    min-height: 9rem;
-    overflow: hidden;
-    border-top: 0;
-    border-right: 1px solid var(--mo-line);
-    border-bottom: 1px solid var(--mo-ink);
-    border-left: 0.42rem solid var(--mo-blueprint-blue);
-    padding: clamp(1.15rem, 2.3vw, 2rem);
-    background: var(--mo-paper-strong);
-  }
-
-  .mo-workbench-header::before {
-    content: attr(data-atlas-code);
-    position: absolute;
-    right: -0.15em;
-    bottom: -0.22em;
-    z-index: 0;
-    color: color-mix(in oklch, var(--mo-blueprint-blue) 8%, transparent);
-    font: 850 clamp(4.5rem, 10vw, 9rem)/0.8 ui-monospace, SFMono-Regular, Consolas, monospace;
-    letter-spacing: 0;
-    pointer-events: none;
-  }
-
-  .mo-workbench-header::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    right: 0;
-    z-index: 0;
-    width: min(28rem, 38%);
-    height: 0.42rem;
-    background: var(--mo-blueprint-blue);
-    clip-path: polygon(1.5rem 0, 100% 0, 100% 100%, 0 100%);
-  }
-
-  .mo-workbench-header > * {
-    position: relative;
-    z-index: 1;
-  }
-
-  .mo-workbench-kicker {
-    display: inline-block;
-    margin: 0;
-    padding: 0.4rem 0.85rem 0.38rem 0.65rem;
-    color: white;
-    background: var(--mo-ink);
-    clip-path: polygon(0 0, calc(100% - 0.6rem) 0, 100% 100%, 0 100%);
-    letter-spacing: 0;
-  }
-
-  .mo-artifact-frame {
-    align-items: start;
-  }
-
-  .mo-artifact-index {
-    position: relative;
-    background: color-mix(in oklch, white 92%, var(--mo-blue-faint));
-  }
-
-  .mo-artifact-index::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0.95rem;
-    z-index: 0;
-    width: 1px;
-    background: color-mix(in oklch, var(--mo-blueprint-blue) 42%, transparent);
-    pointer-events: none;
-  }
-
-  .mo-artifact-index button {
-    position: relative;
-    z-index: 1;
-    border-radius: 0;
-  }
-
-  .mo-artifact-index button[aria-current='page'] {
-    clip-path: polygon(0 0, calc(100% - 0.75rem) 0, 100% 50%, calc(100% - 0.75rem) 100%, 0 100%);
-  }
 
   .mo-report-section-index {
     overflow: hidden;
@@ -818,14 +565,6 @@
     .mo-report-evidence-rail { display: block; position: sticky; top: 6rem; align-self: start; max-height: calc(100vh - 7rem); overflow-y: auto; }
   }
 
-  @media (min-width: 1024px) {
-    .mo-task-stage-rail {
-      position: sticky;
-      top: 7.4rem;
-      align-self: start;
-    }
-  }
-
   @media (max-width: 1023px) {
     .mo-task-workspace {
       background: var(--mo-paper);
@@ -838,63 +577,12 @@
     .mo-report-section-mobile summary { cursor: pointer; }
     .mo-report-section-mobile ol { margin-top: 0.75rem; }
     .mo-report-section-mobile a { display: block; padding: 0.45rem 0; }
-
-    .mo-task-stage-list {
-      padding: 0.45rem 1.25rem 0.7rem 0.25rem;
-    }
-
-    .mo-task-stage-list::before {
-      top: auto;
-      right: 0;
-      bottom: 0.42rem;
-      left: 0;
-      width: auto;
-      height: 1px;
-    }
-
-    .mo-task-stage-link {
-      width: 9.5rem;
-      border: 1px solid var(--mo-line);
-    }
-
-    .mo-task-stage-link[data-stage-progress='current'] {
-      transform: translateY(-0.18rem);
-    }
-
-    .mo-task-stage-coordinate::before {
-      display: none;
-    }
   }
 
   @media (max-width: 640px) {
-    .mo-task-context {
-      align-items: flex-start;
-      padding-inline: 0.75rem;
-    }
-
-    .mo-task-context-plane {
-      width: 7rem;
-      opacity: 0.55;
-    }
-
-    .mo-task-context-actions {
-      width: 100%;
-      justify-content: flex-start;
-      padding-left: 0.75rem;
-    }
 
     .mo-task-frame {
       padding-inline: 0.75rem;
-    }
-
-    .mo-workbench-header {
-      min-height: 8rem;
-      padding: 1rem;
-    }
-
-    .mo-workbench-header::before {
-      font-size: 4.25rem;
-      opacity: 0.7;
     }
 
     .mo-report-preview {
@@ -2137,19 +1825,9 @@
   }
 
   .mo-task-workspace .mo-blueprint-panel,
-  .mo-task-workspace .mo-report-section-index a,
-  .mo-task-workspace .mo-task-stage-link {
+  .mo-task-workspace .mo-report-section-index a {
     clip-path: none;
   }
-
-  .mo-plan-todo { border: var(--mo-card-border); border-radius: var(--mo-card-radius); background: var(--mo-paper-strong); }
-  .mo-plan-todo + .mo-plan-todo { margin-top: var(--mo-space-3); }
-  .mo-plan-todo[data-state='todo'] { border-color: var(--mo-amber-line); background: var(--mo-amber-bg); }
-  .mo-plan-todo > button { display: flex; width: 100%; align-items: center; gap: var(--mo-space-3); padding: var(--mo-space-4); text-align: left; }
-  .mo-plan-todo-body { padding: 0 var(--mo-space-4) var(--mo-space-4); }
-  .mo-plan-card { max-width: 46rem; margin: 0 auto; }
-  .mo-plan-card h1 { font-size: var(--mo-text-xl); font-weight: 650; }
-  .mo-plan-primary { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--mo-space-3); margin-top: var(--mo-space-6); padding: var(--mo-space-4); border-top: var(--mo-card-border); background: var(--mo-paper-strong); }
 
   .mo-timeline { list-style: none; margin: 0; padding: 0; }
   .mo-timeline > li { position: relative; display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: 0 var(--mo-space-3); padding: var(--mo-space-3) 0; }
@@ -2207,7 +1885,6 @@
     .mo-skeleton-bar { animation: none; }
   }
 }
-
 
 /* ─── P7 visual language（欢迎页 + 流程图专用，正文区不使用）──────────── */
 @layer components {

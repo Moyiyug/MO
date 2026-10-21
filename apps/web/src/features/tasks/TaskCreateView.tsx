@@ -1,17 +1,12 @@
 import { useState } from 'react'
 import * as Collapsible from '@radix-ui/react-collapsible'
-import { ChevronDown, History, Sparkles } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Info, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
 import { useMetaDefaults } from '@/api/meta'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
-import { StatusGuide } from '@/components/common/StatusGuide'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { PAGE_GUIDE_COPY } from '@/lib/uiCopy'
 import { parseRepoUrls, validateRepoUrlList } from '@/lib/repoValidation'
 import {
@@ -86,104 +81,108 @@ export function TaskCreateView() {
     }
   }
 
-  const requestSubmit = () => {
-    const form = document.getElementById('task-create-form') as HTMLFormElement | null
-    form?.requestSubmit()
-  }
+  const summary = [
+    template.trim() ? `报告模板：${template.trim()}` : '报告模板：默认',
+    outputLanguage === 'en' ? 'English' : '中文',
+    permissions.allow_web_search ? '可联网搜索' : '不联网搜索',
+    permissions.allow_repo_clone ? '允许克隆仓库' : '不克隆仓库',
+    permissions.allow_dependency_install ? '可安装依赖' : '不安装依赖',
+    `最长 ${permissions.max_runtime_minutes} 分钟`,
+  ].join(' · ')
 
   return (
-    <div className="mo-page-shell min-w-0 py-6">
-      <StatusGuide
-        title={guide.title}
-        whatNow={guide.whatNow}
-        blockReason={formError ?? undefined}
-        primaryAction={{
-          label: isSubmitting ? '提交中…' : guide.primaryAction,
-          onClick: requestSubmit,
-          disabled: isSubmitting,
-        }}
-        ornament="hand-left"
-        ornamentLabel={false}
-      />
+    <div className="m3-page min-w-0">
+      <header className="m3-topbar">
+        <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--icon" aria-label="返回任务列表">
+          <ArrowLeft aria-hidden />
+        </Link>
+        <h1>新建研究任务</h1>
+      </header>
 
-      <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="m3-page-body m3-grid-2 m3-grid-2--340">
         <form
           id="task-create-form"
           onSubmit={submit}
-          className="min-w-0 border-t-2 border-blue-700 bg-background/80 py-6"
+          className="m3-panel m3-create-form"
+          aria-label={guide.title}
         >
-          <div className="space-y-2">
-            <Label htmlFor="research-goal">研究目标</Label>
-            <Textarea
+          <h2 className="m3-create-title">你想研究什么？</h2>
+          <p className="m3-create-lead">写下研究目标，MO 会先找候选仓库和论文、生成计划，等你确认后才开始执行。</p>
+
+          <div className="m3-field">
+            <label htmlFor="research-goal">研究目标</label>
+            <textarea
               id="research-goal"
               value={goal}
               onChange={(event) => setGoal(event.target.value)}
-              rows={5}
+              rows={4}
               placeholder="描述要比较、验证或设计的研究问题"
               required
             />
-            <div className="flex flex-wrap gap-2 pt-1">
-              {GOAL_EXAMPLES.map((example, index) => (
-                <Button
-                  key={example}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setGoal(example)}
-                >
-                  <span className="font-mono text-xs text-blue-700">0{index + 1}</span>
-                  {example}
-                </Button>
-              ))}
+          </div>
+          <p className="m3-field-help">写清要比较、验证或设计的问题。越具体，候选仓库越准。</p>
+          <div className="m3-chips m3-create-examples">
+            {GOAL_EXAMPLES.map((example) => (
+              <button key={example} type="button" className="m3-chip" onClick={() => setGoal(example)}>
+                <Sparkles aria-hidden />
+                {example}
+              </button>
+            ))}
+          </div>
+
+          <div className="m3-create-two">
+            <div>
+              <div className="m3-field">
+                <label htmlFor="repo-urls">仓库链接（可选）</label>
+                <textarea
+                  id="repo-urls"
+                  value={repoText}
+                  onChange={(event) => setRepoText(event.target.value)}
+                  rows={3}
+                  placeholder="https://github.com/owner/repo，每行一个"
+                />
+              </div>
+              <p className="m3-field-help">{guide.repoUrlHelp}</p>
+            </div>
+            <div>
+              <div className="m3-field">
+                <label htmlFor="paper-urls">论文或文档链接（可选）</label>
+                <textarea
+                  id="paper-urls"
+                  value={paperText}
+                  onChange={(event) => setPaperText(event.target.value)}
+                  rows={3}
+                  placeholder="arXiv、DOI 或网页链接，每行一个"
+                />
+              </div>
+              <p className="m3-field-help">也可以之后在计划页补充</p>
             </div>
           </div>
 
-          <div className="mt-6 grid gap-5 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="repo-urls">仓库 URL（可选，每行一个）</Label>
-              <Textarea
-                id="repo-urls"
-                value={repoText}
-                onChange={(event) => setRepoText(event.target.value)}
-                rows={4}
-                placeholder="https://github.com/owner/repo"
-              />
-              <p className="text-xs text-[var(--mo-ink-muted)]">{guide.repoUrlHelp}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="paper-urls">论文或文档 URL（可选，每行一个）</Label>
-              <Textarea
-                id="paper-urls"
-                value={paperText}
-                onChange={(event) => setPaperText(event.target.value)}
-                rows={4}
-              />
-            </div>
-          </div>
-
-          <Collapsible.Root className="mt-6 border border-[var(--mo-line)] bg-muted/20">
+          <Collapsible.Root className="m3-create-adv">
             <Collapsible.Trigger asChild>
-              <Button type="button" variant="ghost" className="w-full justify-between px-4">
-                高级设置
-                <ChevronDown className="h-4 w-4" aria-hidden />
-              </Button>
+              <button type="button" className="m3-create-adv-trigger" aria-label="高级设置">
+                <ShieldCheck aria-hidden />
+                <b>高级设置</b>
+                <small>{summary}</small>
+                <ChevronDown className="m3-create-adv-chev" aria-hidden />
+              </button>
             </Collapsible.Trigger>
-            <Collapsible.Content className="border-t border-[var(--mo-line)] p-4">
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="report-template">报告模板</Label>
-                  <Input
+            <Collapsible.Content className="m3-create-adv-body">
+              <div className="m3-create-two">
+                <div className="m3-field" style={{ ['--m3-field-bg' as string]: 'var(--m3-surface-container-low)' }}>
+                  <label htmlFor="report-template">报告模板</label>
+                  <input
                     id="report-template"
                     value={template}
                     onChange={(event) => setTemplate(event.target.value)}
                     placeholder="默认模板"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="output-language">输出语言</Label>
+                <div className="m3-field" style={{ ['--m3-field-bg' as string]: 'var(--m3-surface-container-low)' }}>
+                  <label htmlFor="output-language">输出语言</label>
                   <select
                     id="output-language"
-                    className="h-9 w-full border border-input bg-background px-3 text-sm"
                     value={outputLanguage}
                     onChange={(event) => setOutputLanguage(event.target.value as OutputLanguage)}
                   >
@@ -193,12 +192,10 @@ export function TaskCreateView() {
                 </div>
               </div>
 
-              <fieldset className="mt-5 border-t border-[var(--mo-line)] pt-4">
-                <legend className="text-sm font-medium">权限与资源</legend>
-                <p className="mt-1 text-xs text-[var(--mo-ink-muted)]">
-                  默认保守；高风险动作在执行前仍由服务端单独审批。
-                </p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <fieldset className="m3-create-perms">
+                <legend>权限与资源</legend>
+                <p>默认保守；高风险动作在执行前仍由服务端单独审批。</p>
+                <div className="m3-create-perm-grid">
                   {([
                     ['allow_web_search', '允许联网调研'],
                     ['allow_repo_clone', '允许克隆仓库'],
@@ -206,7 +203,7 @@ export function TaskCreateView() {
                     ['allow_dependency_install', '允许安装依赖'],
                     ['has_gpu', '可使用 GPU'],
                   ] as const).map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-2 text-sm">
+                    <label key={key} className="m3-check-row">
                       <input
                         type="checkbox"
                         checked={permissions[key]}
@@ -216,9 +213,9 @@ export function TaskCreateView() {
                     </label>
                   ))}
                 </div>
-                <div className="mt-4 max-w-xs space-y-1.5">
-                  <Label htmlFor="max-runtime">最长运行时间（分钟）</Label>
-                  <Input
+                <div className="m3-field m3-create-runtime" style={{ ['--m3-field-bg' as string]: 'var(--m3-surface-container-low)' }}>
+                  <label htmlFor="max-runtime">最长运行时间（分钟）</label>
+                  <input
                     id="max-runtime"
                     type="number"
                     min={1}
@@ -236,27 +233,24 @@ export function TaskCreateView() {
             </Collapsible.Content>
           </Collapsible.Root>
 
-          {formError && <p className="mt-4 text-sm text-destructive" role="alert">{formError}</p>}
+          {formError && <p className="m3-create-error" role="alert">{formError}</p>}
+          <div className="m3-create-actions">
+            <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--text">取消</Link>
+            <button type="submit" className="m3-btn m3-btn--filled" disabled={isSubmitting}>
+              <Sparkles aria-hidden />
+              {isSubmitting ? '提交中…' : guide.primaryAction}
+            </button>
+          </div>
         </form>
 
-        <aside className="border-l border-blue-200 pl-5">
-          <p className="font-mono text-xs uppercase text-blue-700">受控启动</p>
-          <h2 className="mt-2 text-lg font-semibold">先计划，再执行</h2>
-          <ol className="mt-4 space-y-4 text-sm text-[var(--mo-ink-muted)]">
-            <li><strong className="text-[var(--mo-ink)]">01</strong> 定义问题与资料范围</li>
-            <li><strong className="text-[var(--mo-ink)]">02</strong> 审阅候选仓库与计划</li>
-            <li><strong className="text-[var(--mo-ink)]">03</strong> 批准后才进入执行</li>
+        <aside className="m3-panel m3-create-side" aria-label="先计划，再执行">
+          <h2 className="m3-side-title">先计划，再执行</h2>
+          <ol className="m3-steps">
+            <li><span>1</span><div><b>理解目标</b><small>拆出要回答的问题，有歧义时先问你</small></div></li>
+            <li><span>2</span><div><b>找候选来源</b><small>搜索 GitHub 和论文库，给出推荐理由</small></div></li>
+            <li><span>3</span><div><b>你确认计划</b><small>确认仓库、评分权重和步骤后才执行</small></div></li>
           </ol>
-          <Button asChild variant="outline" className="mt-6">
-            <Link to={routePaths.tasks.list()}>
-              <History className="h-4 w-4" aria-hidden />
-              返回任务列表
-            </Link>
-          </Button>
-          <div className="mt-6 border-t border-[var(--mo-line)] pt-4 text-xs text-[var(--mo-ink-muted)]">
-            <Sparkles className="mb-2 h-4 w-4 text-blue-700" aria-hidden />
-            创建只会生成调研计划，不会执行仓库脚本、安装依赖或调用高风险能力。
-          </div>
+          <div className="m3-note"><Info aria-hidden />创建只会生成调研计划，不会执行仓库脚本、安装依赖或调用高风险能力。</div>
         </aside>
       </div>
     </div>

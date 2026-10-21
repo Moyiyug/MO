@@ -298,7 +298,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       emptyDescription="计划尚未生成。"
     >
       {task && plan && (
-        <div className="mo-page-shell min-w-0 py-6">
+        <div className="min-w-0">
           <PlanCard
             summary={plan.task_summary}
             steps={plan.proposed_steps}
@@ -308,10 +308,48 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
             blocker={readiness?.blocker ?? null}
             primary={primaryAction}
             statusBadge={<TaskStatusBadge status={task.status} />}
+            checklist={todos.map((todo) => ({ id: todo.id, label: `${todo.title}：${todo.summary}`, done: todo.state !== 'todo' }))}
+            sideFooter={
+              <>
+                <div className="m3-plan-side-actions">
+                  <button type="button" className="m3-btn m3-btn--outlined m3-btn--block" disabled={generatePlan.isPending} onClick={() => void regenerate()}>
+                    <RefreshCcw aria-hidden />
+                    重新生成计划
+                  </button>
+                  <button type="button" className="m3-btn m3-btn--text m3-btn--block" onClick={() => setReplanOpen(true)}>
+                    请求重规划
+                  </button>
+                </div>
+                <details className="m3-plan-bg">
+                  <summary>背景、未知项与风险</summary>
+                  <h3>已确认上下文</h3>
+                  <ul>
+                    {plan.confirmed_context.map((item) => <li key={item}>{item}</li>)}
+                  </ul>
+                  {plan.unknowns.length > 0 && (
+                    <>
+                      <h3>未知项</h3>
+                      <ul>
+                        {plan.unknowns.map((item) => <li key={item}>{item}</li>)}
+                      </ul>
+                    </>
+                  )}
+                  {plan.risk_summary.length > 0 && (
+                    <>
+                      <h3 className="is-risk">风险摘要</h3>
+                      <ul>
+                        {plan.risk_summary.map((item) => <li key={item}>{item}</li>)}
+                      </ul>
+                    </>
+                  )}
+                </details>
+              </>
+            }
           >
-            {todos.map((todo) => (
+            {todos.map((todo, todoIndex) => (
               <PlanTodoRow
                 key={todo.id}
+                index={todoIndex + 1}
                 todo={todo}
                 open={openTodo === todo.id}
                 onToggle={() => setOpenTodo((current) => (current === todo.id ? null : todo.id))}
@@ -325,14 +363,14 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                       <p className="text-sm text-[var(--mo-ink-muted)]">当前没有待回答的澄清问题。</p>
                     ) : (
                       plan.clarifying_questions.map((question) => (
-                        <div key={question.id} className="border border-[var(--mo-line)] p-3">
+                        <div key={question.id} className="m3-plan-q">
                           <Label htmlFor={`question-${question.id}`}>
                             {question.question}{question.required ? ' *' : ''}
                           </Label>
                           {question.options.length > 0 ? (
                             <select
                               id={`question-${question.id}`}
-                              className="mt-2 h-9 w-full border border-input bg-background px-3 text-sm"
+                              className="m3-plan-select"
                               value={clarificationAnswers[question.id] ?? ''}
                               disabled={!clarificationEditable}
                               onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
@@ -375,39 +413,6 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
               </PlanTodoRow>
             ))}
           </PlanCard>
-
-          <details className="mo-plan-card">
-            <summary>背景、未知项与风险</summary>
-            <h2 className="mt-2 font-semibold">已确认上下文</h2>
-            <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
-              {plan.confirmed_context.map((item) => <li key={item}>{item}</li>)}
-            </ul>
-            {plan.unknowns.length > 0 && (
-              <>
-                <h2 className="mt-5 font-semibold">未知项</h2>
-                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
-                  {plan.unknowns.map((item) => <li key={item}>{item}</li>)}
-                </ul>
-              </>
-            )}
-            {plan.risk_summary.length > 0 && (
-              <>
-                <h2 className="mt-5 font-semibold text-amber-800">风险摘要</h2>
-                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--mo-ink-muted)]">
-                  {plan.risk_summary.map((item) => <li key={item}>{item}</li>)}
-                </ul>
-              </>
-            )}
-            <div className="mt-6 space-y-2 border-t border-[var(--mo-line)] pt-4">
-              <Button type="button" variant="outline" className="w-full" disabled={generatePlan.isPending} onClick={() => void regenerate()}>
-                <RefreshCcw className="h-4 w-4" aria-hidden />
-                重新生成计划
-              </Button>
-              <Button type="button" variant="outline" className="w-full" onClick={() => setReplanOpen(true)}>
-                请求重规划
-              </Button>
-            </div>
-          </details>
 
           <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
             <DialogContent>

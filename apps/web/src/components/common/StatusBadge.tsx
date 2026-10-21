@@ -32,7 +32,8 @@ interface TaskStatusBadgeProps {
   showIcon?: boolean
 }
 
-const TASK_STATUS_TONE: Partial<Record<TaskStatus, 'is-running' | 'is-waiting' | 'is-done' | 'is-failed'>> = {
+const TASK_STATUS_TONE: Partial<Record<TaskStatus, 'is-running' | 'is-waiting' | 'is-draft' | 'is-done' | 'is-failed'>> = {
+  REPORT_DRAFT: 'is-draft',
   PLANNING: 'is-running',
   EXECUTING: 'is-running',
   REPLANNING: 'is-running',

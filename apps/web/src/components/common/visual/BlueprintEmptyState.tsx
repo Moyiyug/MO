@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react'
 import { Archive } from 'lucide-react'
 
-import { BlueprintPanel } from './BlueprintPanel'
-
 interface BlueprintEmptyStateProps {
   title: string
   description?: string
@@ -10,6 +8,7 @@ interface BlueprintEmptyStateProps {
   action?: ReactNode
 }
 
+/** M3 empty / error state card (name kept for existing call sites). */
 export function BlueprintEmptyState({
   title,
   description,
@@ -17,25 +16,13 @@ export function BlueprintEmptyState({
   action,
 }: BlueprintEmptyStateProps) {
   return (
-    <BlueprintPanel
-      label="empty record"
-      className="mx-auto max-w-xl"
-      contentClassName="flex flex-col items-center gap-3 px-6 py-12 text-center"
-    >
-      <div className="relative flex h-14 w-14 items-center justify-center rounded-full border border-blue-300/70 bg-blue-50/70 text-blue-800">
-        <span className="absolute h-20 w-px bg-[var(--mo-line)]" aria-hidden />
-        <span className="absolute h-px w-20 bg-[var(--mo-line)]" aria-hidden />
-        <span className="relative rounded-full bg-background/80 p-3">
-          {icon ?? <Archive className="h-5 w-5" aria-hidden />}
-        </span>
-      </div>
-      <div className="space-y-1">
-        <p className="font-medium text-foreground">{title}</p>
-        {description && (
-          <p className="max-w-md text-sm text-muted-foreground">{description}</p>
-        )}
-      </div>
-      {action && <div className="pt-1">{action}</div>}
-    </BlueprintPanel>
+    <div className="m3-empty">
+      <span className="m3-empty-icon" aria-hidden>
+        {icon ?? <Archive />}
+      </span>
+      <p className="m3-empty-title">{title}</p>
+      {description && <p className="m3-empty-desc">{description}</p>}
+      {action && <div className="m3-empty-action">{action}</div>}
+    </div>
   )
 }

@@ -1,6 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
 
-import { SectionTabs } from '@/components/common/SectionTabs'
 import { ComparisonView } from '@/features/comparison/ComparisonView'
 import { EvidenceView } from '@/features/evidence/EvidenceView'
 import { ResearchArtifactsView } from '@/features/research-artifacts/ResearchArtifactsView'
@@ -23,23 +22,29 @@ export function BasisView({ taskId }: { taskId: string }) {
   const tab = parseBasisTab(params.get('tab'))
 
   return (
-    <div className="min-w-0">
-      <header className="mx-auto max-w-7xl px-0 pt-6">
-        <h1 className="text-xl font-semibold">依据</h1>
-        <p className="text-sm text-[var(--mo-ink-muted)]">报告里每个说法背后的证据、方案对比和中间产物。</p>
-      </header>
-      <SectionTabs
-        className="mx-auto mt-4 max-w-7xl"
-        tabs={BASIS_TABS}
-        activeTab={tab}
-        onTabChange={(id) => {
-          setParams((prev) => {
-            const next = new URLSearchParams(prev)
-            next.set('tab', id)
-            return next
-          }, { replace: true })
-        }}
-      />
+    <div className="m3-basis min-w-0">
+      <h1 className="sr-only">依据</h1>
+      <div className="m3-tabs m3-tabs--secondary m3-basis-tabs" role="tablist" aria-label="依据分类">
+        {BASIS_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            className="m3-tab"
+            aria-selected={item.id === tab}
+            onClick={() => {
+              setParams((prev) => {
+                const next = new URLSearchParams(prev)
+                next.set('tab', item.id)
+                return next
+              }, { replace: true })
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <p className="m3-basis-lead">报告里每个说法背后的证据、方案对比和中间产物。</p>
       {tab === 'evidence' && <EvidenceView taskId={taskId} />}
       {tab === 'comparison' && <ComparisonView taskId={taskId} />}
       {tab === 'artifacts' && <ResearchArtifactsView taskId={taskId} />}

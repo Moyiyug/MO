@@ -1,5 +1,5 @@
 import { ArrowUp, LoaderCircle, SendHorizontal } from 'lucide-react'
-import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
@@ -182,42 +182,20 @@ export function AgentComposer({
   )
 
   if (variant === 'card') {
-    const responding = activeTurn && !archived
-    return (
-      <form className={`mo-composer mo-composer--card min-w-0 ${responding ? 'is-responding' : ''}`} onSubmit={handleSubmit} aria-label="Agent 消息输入">
-        <div className="mo-composer-box">
-          <Textarea
-            aria-label="发送给 Agent"
-            value={draft}
-            onChange={(event) => setDraft(draftKey, event.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={responding ? '回复中…' : archived ? '此笔记本已归档' : `${placeholder}（Enter 发送）`}
-            disabled={disabled}
-            rows={2}
-            className="mo-composer-input max-h-48 min-h-12 min-w-0 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
-          />
-          <div className="mo-composer-bar">
-            {leading}
-            {footerHint ? <span className="ui-chip">{footerHint}</span> : null}
-            {responding ? (
-              <span className="mo-composer-send is-busy" role="status" aria-label="正在回复">
-                <span className="mo-composer-busy-ring" aria-hidden="true" />
-              </span>
-            ) : (
-              <button
-                type="submit"
-                aria-label="发送消息"
-                disabled={disabled || !draft.trim()}
-                className="ui-btn ui-btn--primary ui-btn--icon-md mo-composer-send"
-              >
-                {isSubmitting ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <ArrowUp aria-hidden="true" />}
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="mo-composer-status">{statusLine}</div>
-      </form>
-    )
+    return <CardComposer
+      draft={draft}
+      onDraft={(value) => setDraft(draftKey, value)}
+      onKeyDown={handleKeyDown}
+      onSubmit={handleSubmit}
+      responding={Boolean(activeTurn && !archived)}
+      archived={Boolean(archived)}
+      disabled={Boolean(disabled)}
+      isSubmitting={isSubmitting}
+      placeholder={placeholder}
+      leading={leading}
+      footerHint={footerHint}
+      statusLine={statusLine}
+    />
   }
 
   return (
@@ -271,6 +249,84 @@ export function AgentComposer({
           </span>
         ) : null}
       </div>
+    </form>
+  )
+}
+
+interface CardComposerProps {
+  draft: string
+  onDraft: (value: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  responding: boolean
+  archived: boolean
+  disabled: boolean
+  isSubmitting: boolean
+  placeholder: string
+  leading?: ReactNode
+  footerHint?: ReactNode
+  statusLine: ReactNode
+}
+
+const CARD_MAX_INPUT_PX = 192
+
+/** Notebook composer: a single-line M3 pill that grows with the draft (up to ~8 lines). */
+function CardComposer({
+  draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, isSubmitting, placeholder, leading, footerHint, statusLine,
+}: CardComposerProps) {
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const [multiline, setMultiline] = useState(false)
+
+  useLayoutEffect(() => {
+    const node = inputRef.current
+    if (!node) return
+    if (!draft) {
+      node.style.height = ''
+      node.style.overflowY = 'hidden'
+      setMultiline(false)
+      return
+    }
+    node.style.height = 'auto'
+    const next = Math.min(node.scrollHeight, CARD_MAX_INPUT_PX)
+    node.style.height = `${next}px`
+    node.style.overflowY = node.scrollHeight > CARD_MAX_INPUT_PX ? 'auto' : 'hidden'
+    setMultiline(next > 44)
+  }, [draft])
+
+  return (
+    <form className={`mo-composer mo-composer--card min-w-0 ${responding ? 'is-responding' : ''}`} onSubmit={onSubmit} aria-label="Agent 消息输入">
+      <div className="mo-composer-box m3-pill-composer" data-multiline={multiline || undefined}>
+        <Textarea
+          ref={inputRef}
+          aria-label="发送给 Agent"
+          value={draft}
+          onChange={(event) => onDraft(event.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={responding ? '回复中…' : archived ? '此笔记本已归档' : `${placeholder}（Enter 发送）`}
+          disabled={disabled}
+          rows={1}
+          className="mo-composer-input min-w-0 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+        />
+        <div className="mo-composer-bar">
+          {leading}
+          {footerHint ? <span className="ui-chip">{footerHint}</span> : null}
+          {responding ? (
+            <span className="mo-composer-send is-busy" role="status" aria-label="正在回复">
+              <span className="mo-composer-busy-ring" aria-hidden="true" />
+            </span>
+          ) : (
+            <button
+              type="submit"
+              aria-label="发送消息"
+              disabled={disabled || !draft.trim()}
+              className="ui-btn ui-btn--primary ui-btn--icon-md mo-composer-send"
+            >
+              {isSubmitting ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <ArrowUp aria-hidden="true" />}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="mo-composer-status">{statusLine}</div>
     </form>
   )
 }
