@@ -927,7 +927,9 @@ class NotebookService:
         return NotebookSettingsResponse(**merged.model_dump(), revision=expected_revision + 1)
 
     def read_settings(self, notebook_id: str) -> NotebookSettingsResponse:
-        self._conversation(notebook_id)
+        row = self.session.get(ConversationTable, notebook_id)
+        if row is None:
+            raise AgentRecordNotFound(notebook_id)
         settings, revision, _exists = self._load_settings(notebook_id)
         return NotebookSettingsResponse(**settings.model_dump(), revision=revision)
 

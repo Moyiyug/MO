@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { useNotebookSettings, useNotebookSettingsSync, usePatchNotebookSettings, useReloadNotebookSettings, useSettingsWrite } from '@/api/notebooks'
@@ -14,7 +14,7 @@ export function LensQuickSwitch({ notebookId, archived = false }: { notebookId: 
   const reload = useReloadNotebookSettings(notebookId)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const [box, setBox] = useState<{ left: number; bottom: number } | null>(null)
+  const [box, setBox] = useState<{ left: number; top?: number; bottom?: number } | null>(null)
   const server = settings.data
   const label = server ? lensOption(server.lens).label : '…'
   const locked = archived || !server || write.phase === 'saving' || write.phase === 'unknown'
@@ -29,6 +29,35 @@ export function LensQuickSwitch({ notebookId, archived = false }: { notebookId: 
     triggerRef.current?.focus()
   }
 
+  const phaseRef = useRef(write.phase)
+  useEffect(() => {
+    const previous = phaseRef.current
+    phaseRef.current = write.phase
+    if (!open || previous === write.phase) return
+    if (write.phase === 'unknown' || write.phase === 'error' || write.phase === 'conflict') {
+      setOpen(false)
+      setBox(null)
+    }
+  }, [open, write.phase])
+
+  useEffect(() => {
+    if (!open || write.phase === 'saving' || write.phase === 'unknown') return
+    const pop = document.querySelector('.m3-lens-pop')
+    if (!pop) return
+    const active = document.activeElement
+    if (active instanceof Element && pop.contains(active)) return
+    if (
+      active instanceof HTMLElement
+      && active !== document.body
+      && active !== triggerRef.current
+      && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)
+    ) {
+      return
+    }
+    const checked = pop.querySelector('input[type="radio"]:checked')
+    if (checked instanceof HTMLInputElement && !checked.disabled) checked.focus()
+  }, [open, write.phase, shown])
+
   function toggle() {
     if (open) {
       close()
@@ -36,10 +65,11 @@ export function LensQuickSwitch({ notebookId, archived = false }: { notebookId: 
     }
     const rect = triggerRef.current?.getBoundingClientRect()
     if (!rect) return
-    setBox({
-      left: Math.max(12, Math.min(rect.left, window.innerWidth - 24 - 360)),
-      bottom: Math.max(12, window.innerHeight - rect.top + 8),
-    })
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - 24 - 360))
+    const placeBelow = rect.top < 280
+    setBox(placeBelow
+      ? { left, top: Math.min(rect.bottom + 8, window.innerHeight - 24) }
+      : { left, bottom: Math.max(12, window.innerHeight - rect.top + 8) })
     setOpen(true)
   }
 
@@ -80,7 +110,7 @@ export function LensQuickSwitch({ notebookId, archived = false }: { notebookId: 
             role="dialog"
             aria-label="选择关注视角"
             className="m3-lens-pop"
-            style={{ left: box.left, bottom: box.bottom }}
+            style={{ left: box.left, top: box.top, bottom: box.bottom }}
           >
             <LensSelector value={shown} onChange={choose} disabled={locked || write.phase === 'conflict'} onDismiss={close} />
             {write.pending?.lens && write.pending.lens !== server?.lens ? (

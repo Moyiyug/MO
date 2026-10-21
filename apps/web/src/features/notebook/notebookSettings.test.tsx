@@ -130,12 +130,42 @@ describe('lens quick switch', () => {
     await user.click(screen.getByRole('radio', { name: '实现细节' }))
     expect(await screen.findByRole('status')).toHaveTextContent('已切换，下一轮生效')
     expect(screen.getByRole('button', { name: '关注：实现细节 ▾' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('radio', { name: '实现细节' })).toHaveFocus())
     const gets = calls.filter((call) => call.method === 'GET').length
     const channel = new BroadcastChannel('mo-notebook-settings:nb-1')
     channel.postMessage({ lens: 'balanced' })
     channel.close()
     await waitFor(() => expect(calls.filter((call) => call.method === 'GET').length).toBeGreaterThan(gets))
     expect(screen.getByRole('button', { name: '关注：实现细节 ▾' })).toBeInTheDocument()
+  })
+
+  it('moves with the keyboard and restores focus after the save', async () => {
+    const user = userEvent.setup()
+    let current = baseSettings()
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      if (method === 'GET') return json(current)
+      const patch = JSON.parse(String(init?.body)) as { lens: NotebookSettingsResponse['lens'] }
+      current = { ...current, lens: patch.lens, revision: current.revision + 1 }
+      return json(current)
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <LensQuickSwitch notebookId="nb-1" />
+      </QueryClientProvider>,
+    )
+    await user.click(await screen.findByRole('button', { name: '关注：工程思路 ▾' }))
+    const engineering = await screen.findByRole('radio', { name: '工程思路' })
+    engineering.focus()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByRole('radio', { name: '均衡' })).toHaveFocus())
+    await user.keyboard('{End}')
+    await waitFor(() => expect(screen.getByRole('radio', { name: '实现细节' })).toHaveFocus())
+    await user.keyboard('{Home}')
+    await waitFor(() => expect(screen.getByRole('radio', { name: '工程思路' })).toHaveFocus())
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: '关注：工程思路 ▾' })).toHaveFocus()
+    expect(screen.queryByRole('dialog', { name: '选择关注视角' })).not.toBeInTheDocument()
   })
 
   it('keeps the saved label when the save times out on the old revision', async () => {
@@ -161,6 +191,53 @@ describe('lens quick switch', () => {
     fireEvent.click(await screen.findByRole('radio', { name: '实现细节' }))
     expect(await screen.findByText('保存结果待确认')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '关注：工程思路 ▾' })).toBeDisabled()
+    expect(screen.queryByRole('dialog', { name: '选择关注视角' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新确认' })).toBeInTheDocument()
+  })
+
+  it('keeps the unknown state until a reread shows the late commit', async () => {
+    const realTimeout = globalThis.setTimeout
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const wait = typeof delay === 'number' && delay >= 10_000 ? 0 : delay
+      return realTimeout(fn, wait, ...args)
+    }) as typeof setTimeout)
+    let current = baseSettings()
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      if (method === 'GET') return json(current)
+      return await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      })
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <LensQuickSwitch notebookId="nb-1" />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '关注：工程思路 ▾' }))
+    fireEvent.click(await screen.findByRole('radio', { name: '实现细节' }))
+    fireEvent.click(await screen.findByRole('button', { name: '重新确认' }))
+    expect(await screen.findByText('保存结果待确认')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关注：工程思路 ▾' })).toBeDisabled()
+    current = { ...current, lens: 'implementation', revision: 2 }
+    fireEvent.click(screen.getByRole('button', { name: '重新确认' }))
+    expect(await screen.findByText('已切换，下一轮生效')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关注：实现细节 ▾' })).toBeEnabled()
+  })
+
+  it('opens again after a rejected save', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(baseSettings())))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    client.setQueryData(notebookKeys.settingsWrite('nb-1'), {
+      phase: 'error', pending: { lens: 'balanced' }, message: '没有保存。已保存的设置未改变。', baseRevision: 1,
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <LensQuickSwitch notebookId="nb-1" />
+      </QueryClientProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: '关注：工程思路 ▾' }))
+    expect(await screen.findByRole('dialog', { name: '选择关注视角' })).toBeInTheDocument()
   })
 
   it('is read-only for an archived notebook', async () => {

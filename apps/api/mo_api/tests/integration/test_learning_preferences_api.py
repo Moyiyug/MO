@@ -128,6 +128,10 @@ async def test_patch_and_legacy_put_http_contract(client, engine) -> None:
     assert denied.status_code == 409
     assert denied.json()["error"] == "NOTEBOOK_ARCHIVED"
     _public(denied)
+    readable = await client.get(f"/api/notebooks/{notebook_id}/settings")
+    assert readable.status_code == 200
+    assert readable.json()["lens"] == "implementation"
+    assert readable.json()["revision"] == explicit.json()["revision"]
 
 
 @pytest.mark.asyncio

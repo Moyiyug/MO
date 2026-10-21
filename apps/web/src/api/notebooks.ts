@@ -410,6 +410,19 @@ export function useReloadNotebookSettings(notebookId: string) {
     queryFn: () => api<NotebookSettingsResponse>(`${nb(notebookId)}/settings`),
     staleTime: 0,
   }).then((latest) => {
+    const write = client.getQueryData<SettingsWriteState>(notebookKeys.settingsWrite(notebookId))
+    if (write?.phase === 'unknown' && write.pending && write.baseRevision != null) {
+      const result = reconcileSettingsRead(latest, write.pending, write.baseRevision)
+      if (result === 'confirmed') {
+        const onlyLens = Object.keys(write.pending).length === 1 && write.pending.lens != null
+        client.setQueryData(notebookKeys.settingsWrite(notebookId), writeState('saved', null, onlyLens ? LENS_SWITCHED : SETTINGS_SAVED, latest.revision))
+      } else if (result === 'conflict') {
+        client.setQueryData(notebookKeys.settingsWrite(notebookId), writeState('conflict', write.pending, SETTINGS_CONFLICT, write.baseRevision))
+      } else {
+        client.setQueryData(notebookKeys.settingsWrite(notebookId), writeState('unknown', write.pending, SETTINGS_UNKNOWN, write.baseRevision))
+      }
+      return latest
+    }
     client.setQueryData(notebookKeys.settingsWrite(notebookId), IDLE_SETTINGS_WRITE)
     return latest
   })

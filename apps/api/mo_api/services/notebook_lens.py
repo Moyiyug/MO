@@ -16,7 +16,10 @@ from ..storage.agent_tables import NotebookSettingsTable
 from .learning_preferences import parse_stored_settings
 
 _OVERRIDE = "如果本轮用户明确要求另一种讲法或长度，服从该要求。"
-_PRIORITY = "证据、引用和审批规则不因关注视角放宽。本轮明确要求优先于关注视角。"
+_PRIORITY = (
+    "证据、引用和审批规则不因关注视角放宽。本轮明确要求优先于关注视角。"
+    "资料没写的机制、数值、并发保证和吞吐不要写成事实；缺口写明资料不足。"
+)
 
 _LENS_TEXT = {
     "engineering": "优先说明要解决的问题、模块职责、设计理由、替代方案和取舍，再用必要实现佐证。",

@@ -18,6 +18,7 @@ from sqlmodel import Session
 
 from mo_api.models.learning_preferences import LensSnapshot, LearningPreferencesPatch
 from mo_api.models.notebook import NotebookSettings, NotebookSettingsPatch, NotebookSettingsPut
+from mo_api.services.notebook_lens import render_lens_instruction
 from mo_api.services.learning_preferences import (
     LearningPreferencesService,
     NotebookArchivedError,
@@ -67,6 +68,14 @@ def test_lens_values_and_snapshot_defaults() -> None:
         NotebookSettingsPatch.model_validate({"expected_revision": 0})
     with pytest.raises(ValidationError):
         NotebookSettingsPatch.model_validate({"goal": None, "expected_revision": 0})
+
+
+def test_lens_tail_shares_the_missing_evidence_rule() -> None:
+    sentence = "资料没写的机制、数值、并发保证和吞吐不要写成事实；缺口写明资料不足。"
+    rendered = [render_lens_instruction(LensSnapshot(lens=lens)) for lens in ("engineering", "balanced", "implementation")]
+    assert all(sentence in text for text in rendered)
+    stripped = [text.replace(sentence, "") for text in rendered]
+    assert len(set(stripped)) == 3
     with pytest.raises(ValidationError):
         NotebookSettingsPut.model_validate({"goal": "x", "lens": "engineering"})
     with pytest.raises(ValidationError):
