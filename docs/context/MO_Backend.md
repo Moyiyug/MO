@@ -39,7 +39,7 @@ I will not bypass PlanMode or approval gates.
 
 `main.py` 启动时加载根 `.env`，已设置的进程变量优先；`get_settings()` 将 `./` 开头的路径和 `sqlite:///./` 解析到仓库根。直接实例化 Settings 的 `env_file` 相对 CWD，脚本应从根运行或显式注入。各路径独立，改 `RUNTIME_DIR` 不会连带修改 DB/checkpoint/index。配置缓存需重启进程生效。
 
-主库 schema 由 Alembic 管理（`storage/alembic`，基线 `0001_baseline`，当前最新 `0008_guided_learning`）。空库启动时迁移建表。没有 `alembic_version` 的旧库先走 `storage/db.py` 里保留的就地升级，再 stamp 到基线。`DB_AUTO_UPGRADE` 默认 true。设为 false 且版本落后时启动失败，并提示 `python -m mo_api.storage.migrate upgrade`。新增或修改表用 `command.revision(..., autogenerate=True)` 增加迁移，不要再往 `db.py` 加 `ALTER TABLE`。
+主库 schema 由 Alembic 管理（`storage/alembic`，基线 `0001_baseline`，当前最新 `0009_lens_preferences`，上一版 `0008_guided_learning`）。空库启动时迁移建表。没有 `alembic_version` 的旧库先走 `storage/db.py` 里保留的就地升级，再 stamp 到基线。`DB_AUTO_UPGRADE` 默认 true。设为 false 且版本落后时启动失败，并提示 `python -m mo_api.storage.migrate upgrade`。新增或修改表用 `command.revision(..., autogenerate=True)` 增加迁移，不要再往 `db.py` 加 `ALTER TABLE`。
 
 ## 2. 代码边界
 
@@ -106,6 +106,12 @@ apps/api/mo_api/
 - 保存时写入 `os.environ`，下一次调用即生效，不需要重启。清除后恢复首次接管时记录的环境值；当时没有值就 unset。设置页的值优先于 `.env`。
 - 测试连接把结果分成连接成功、余额不足、Key 无效、连接失败，不透传供应商原文。
 - GitHub token、Semantic Scholar、OpenAlex 的 key 仍只在启动时读取，未纳入本页。
+
+### 3.2 学习偏好（`routers/learning_preferences.py`）
+
+- `GET/PATCH /api/settings/learning-preferences` 只保存关注视角，同样只接受本机请求。没有记录时返回 `engineering`、revision 0，且 GET 不插入行。
+- PATCH 带 `expected_revision`。值没变不写、不增加 revision。revision 过期返回 409 `SETTINGS_CONFLICT`，不会自动重试。未知字段、空 patch 或非法视角返回 422。
+- 这个默认值只在创建笔记本时复制。之后修改全局默认不改已有笔记本。
 
 ## 4. API 契约现状
 
@@ -209,7 +215,7 @@ Agent conversation:
 | GET/PATCH/DELETE | `/{id}/sources/{source_id}` | 来源详情（分块）；启用/停用、改名；删除 |
 | GET/PUT | `/{id}/sources/{source_id}/tree` | 仓库来源文件树与勾选 |
 | GET | `/{id}/sources/{source_id}/file` | 仓库来源单个文件内容 |
-| GET/PUT | `/{id}/settings` | 笔记本设置（学习目标、水平、关注点、对话模式、回答长度） |
+| GET/PATCH/PUT | `/{id}/settings` | 笔记本设置。GET 带 `lens` 与 `revision`。PATCH 只改提交的字段并带 `expected_revision`。旧 PUT 不带 `lens` 时保留当前视角；PUT 带 `lens` 却没有 `expected_revision` 返回 422。归档笔记本写入 409 `NOTEBOOK_ARCHIVED`，读取仍返回已保存的视角 |
 | GET | `/{id}/guide` | 笔记本概览：摘要、先读文件、建议问题 |
 | POST | `/{id}/studio` | 启动一项 Studio 产出，返回 generating 状态的笔记 |
 | GET/POST | `/{id}/notes`；PATCH/DELETE `/{id}/notes/{note_id}` | 笔记增删改；删除 generating 笔记会停止生成 |
@@ -255,7 +261,7 @@ M14 research artifact/report API 已在上表固化为 typed routes；不得复�
 - `report_section_seeds`（旧报告兼容）
 - `execution_boundaries`、`execution_start_intents`、`report_budget_grants`、`report_call_reservations`、`report_transport_ledger`、`report_recovery_requests`、`report_regeneration_plans`、`report_operation_reconciliation_audits`
 - 仓库摄取与论文：`repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers`
-- 笔记本（`agent_tables.py`，迁移 `0006`–`0008`，均以 `conversation_id` 关联）：`notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`、`notebook_concept_mastery`、`notebook_learning_sessions`、`notebook_learning_events`
+- 笔记本（`agent_tables.py`，迁移 `0006`–`0009`）：`notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`、`learning_preferences`（全局单行默认视角）、`notebook_concept_mastery`、`notebook_learning_sessions`、`notebook_learning_events`。`0009_lens_preferences` 给 `notebook_settings` 增加 `revision`，给引导学习会话增加 `preference_snapshot`，并新建 `learning_preferences`。升级不改写已有 settings JSON、消息、笔记或掌握度。
 
 运行时存储：
 
@@ -456,7 +462,7 @@ ReportV3CompatibilityMapper
   - 代码片段由服务端从真实源码截取。核对不上的节点保留为 `inferred`（虚线），不编造位置。
   - 旧笔记（线性 steps 或纯 Markdown）经过同一个校验器转换成链。
   - 已知问题：同一仓库多次生成时，路径条数会在 2 和 3 之间波动。
-- **引导学习**（`services/notebook_guided.py`，配方 `notebook.tutor*`）：阶段由代码控制，模型只填当前阶段的 JSON 内容。第三次答错，或用户点「直接告诉我」，进入 revealed 并给出补救讲解；「我懂了，跳过」直接前进。掌握度写入 `notebook_concept_mastery`（`services/notebook_mastery.py`），与闪卡、自测共用。
+- **引导学习**（`services/notebook_guided.py`，配方 `notebook.tutor*`）：阶段由代码控制，模型只填当前阶段的 JSON 内容。开始时冻结 `preference_snapshot`，PLAN、TEACH、CHECK、GRADE、HINT、REVEAL、ASIDE 都用这一份。`restart` 只放弃当前会话，不自动开新会话；下一次 `start` 才复制当时的笔记本视角。掌握度不随视角或放弃会话而删除。第三次答错，或用户点「直接告诉我」，进入 revealed 并给出补救讲解；「我懂了，跳过」直接前进。掌握度写入 `notebook_concept_mastery`（`services/notebook_mastery.py`），与闪卡、自测共用。真实先修关系优先于视角，视角不重排步骤。
 - **会话与等待**：笔记本路由和引导学习任务在 `await` 模型时不持有池化的 DB 连接。新增路由也要遵守这一点。
 
 ### 6.6 计划生成状态与幂等（`services/plan_generation.py`）

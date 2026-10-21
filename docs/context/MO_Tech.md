@@ -35,12 +35,13 @@ POST /api/tasks（PLANNING）
 
 - **来源**（`notebook_sources` / `notebook_source_chunks`）：类型有 `task | repo | url | text | file | note`，可以按来源勾选是否参与。仓库来源（`services/notebook_repo.py`）优先复用已有研究任务对该仓的分析，没有时做有界的 GitHub 只读抓取。网页和文件来源由 `services/notebook_ingest.py` 抓取和解析，带 SSRF 防护、大小上限和超时。笔记可以转成来源（`/notes/{id}/to-source`）。
 - **对话**：`POST /api/conversations/{id}/messages` 启动一轮 Agent，SSE 走 `GET …/events?since=N`。回答用 `[S#.#]` 引用来源，服务端只保留能在被引分块中找到原文的引用。
+- **关注视角**：只有 `engineering | balanced | implementation`。全局默认在 `learning_preferences`（没有记录时读作 engineering、revision 0，GET 不写）。新建笔记本在同一次创建事务里复制当时的全局默认。笔记本设置缺 `lens` 时读作 balanced、revision 0。对话在接收消息时把快照写入该轮 continuation；Studio 写在笔记 `meta.preference_snapshot`；引导学习写在 `notebook_learning_sessions.preference_snapshot`。之后改设置只影响新的一轮、新的 Studio 笔记或重新规划。视角说明只加在本轮请求尾部，不进入共享 system、`settings_prompt`、检索 query 或排序权重。空快照按 balanced 生成，历史读取仍是 null；非空但无法识别的快照使该次生成零模型调用并返回 `PREFERENCE_SNAPSHOT_UNSUPPORTED`。
 - **Studio 产出**（`services/notebook_studio.py`，`POST /notebooks/{id}/studio`）：共 6 种，分别是 `study_guide` 学习指南、`principles` 核心原理、`call_paths` 调用路径、`glossary` 术语卡片、`faq` 常见问题、`quiz` 代码自测。每种产出存为一条 `origin=studio` 的笔记，经过 collecting → generating → checking 三个阶段，最后变成 `ready` 或 `failed`。删除这条笔记就会停止生成。调用路径由 `services/notebook_callgraph.py` 生成结构化图，每个节点都按被引源码核对，代码片段由服务端从真实行截取，核对不上的节点标成 inferred。
 - **术语卡与掌握度**：术语卡可以翻面、只看「再看看」。闪卡、自测和引导学习共用 `notebook_concept_mastery`（`services/notebook_mastery.py`）。
 - **引导学习**（`services/notebook_guided.py`）：由代码控制的阶段机，流程为 planning → ready → teaching → checking → answered / revealed → … → done。模型只填当前阶段的内容（JSON，每条讲解都要带 `[S#.#]`）。数据存在 `notebook_learning_sessions` / `notebook_learning_events`。
 - **导出**：单条笔记或全部笔记可导出 docx（`services/docx_writer.py`）。
 - **从笔记本发起研究任务**：Agent 调 `task_manage.create_task`，经审批卡批准后建任务并自动开始计划生成，之后在 `/tasks/*` 继续。
-- 「发现来源」目前只有按钮，点开提示“即将推出”。设置页的学习偏好是只读的。
+- 「发现来源」目前只有按钮，点开提示“即将推出”。设置页的关注视角可以保存，并且只作为之后新建笔记本的默认；全局水平、回答长度和导师模式仍只读。
 
 ## 2. 技术栈
 
@@ -61,11 +62,11 @@ POST /api/tasks（PLANNING）
 | 目录 | 内容 |
 |---|---|
 | `routers/` | HTTP 层：`tasks`、`plans`（含 plan-generation、repo-candidates、approve/replan/execute）、`events`、`artifacts`、`report`、`decisions`、`comparison`、`repos_evidence`、`research`、`conversations`、`notebooks`、`settings`（API Key）、`models`、`meta`、`demo` |
-| `services/` | 业务编排。任务：`task_service`、`plan_service`、`plan_generation`、`execution_service`、`state_machine`。Agent：`conversation_service`、`agent_research_facade`、`agent_approval_details`。笔记本：`notebook_service` / `_ingest` / `_repo` / `_studio` / `_callgraph` / `_guided` / `_mastery`。报告：`slot_report`、`write_first`、`reader_report_*`、`report_*`、`report_regeneration_plan`。论文：`papers/`。机制解释：`mechanism/`。密钥：`api_key_store`、`api_key_probe` |
+| `services/` | 业务编排。任务：`task_service`、`plan_service`、`plan_generation`、`execution_service`、`state_machine`。Agent：`conversation_service`、`agent_research_facade`、`agent_approval_details`。笔记本：`notebook_service` / `_ingest` / `_repo` / `_studio` / `_callgraph` / `_guided` / `_mastery` / `notebook_lens` / `learning_preferences`。报告：`slot_report`、`write_first`、`reader_report_*`、`report_*`、`report_regeneration_plan`。论文：`papers/`。机制解释：`mechanism/`。密钥：`api_key_store`、`api_key_probe` |
 | `agents/` | `runtime.py`（AgentTurnRuntime）、`skills/catalog.py`（7 个 skill）、`tools/domain_tools.py`（28 个工具）+ `registry.py` + `result_budget.py`、`policy.py`（审批判定）、`guards.py`（每轮 6 次有效调用预算、重复/失误防护） |
 | `workflows/` | 计划图 `graph.py`、执行图 `execute_graph.py`、节点在 `nodes/` |
 | `adapters/` | `model_gateway/`、`repo_discovery/`、`repo_ingest/`（worker 子进程）、`embeddings/`、`paper_research/`（PaperQA、gpt-researcher、research worker）、`paper_sources/`、`sandbox/` |
-| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、各 repository、`alembic/versions/0001…0008`、`migrate.py` |
+| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、各 repository、`alembic/versions/0001…0009`、`migrate.py` |
 | `models/` | Pydantic API / 领域模型与枚举 |
 | `prompts/` | 模型提示词文件 |
 | `tests/` | `unit/`、`integration/`、`evals/`（真实模型 Agent 评测，不被 pytest 收集）、`slow_tests.txt` |
@@ -82,7 +83,7 @@ POST /api/tasks（PLANNING）
 | 报告 | `research_artifacts`、`report_snapshots`、`reports`、`report_generation_operations` / `_stages`、`research_generation_operations`、`report_budget_grants`、`report_call_reservations`、`report_transport_ledger`、`report_recovery_requests`、`report_regeneration_plans`、`report_quality_evaluations`、`report_feedback`、`report_ledger_claims` / `_links`、`report_section_seeds`（旧兼容） |
 | 仓库摄取 / 论文 / 机制 | `repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers` |
 | Agent | `conversations`、`conversation_messages`、`conversation_events`、`agent_turns`、`agent_tool_calls`、`agent_approvals` |
-| 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`、`notebook_concept_mastery`、`notebook_learning_sessions`、`notebook_learning_events` |
+| 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`（含 `revision`）、`learning_preferences`、`notebook_concept_mastery`、`notebook_learning_sessions`（含 `preference_snapshot`）、`notebook_learning_events` |
 
 运行时文件都在 `runtime/` 下，不入库：
 

@@ -29,16 +29,14 @@ export function LensQuickSwitch({ notebookId, archived = false }: { notebookId: 
     triggerRef.current?.focus()
   }
 
-  const phaseRef = useRef(write.phase)
-  useEffect(() => {
-    const previous = phaseRef.current
-    phaseRef.current = write.phase
-    if (!open || previous === write.phase) return
-    if (write.phase === 'unknown' || write.phase === 'error' || write.phase === 'conflict') {
+  const [seenPhase, setSeenPhase] = useState(write.phase)
+  if (seenPhase !== write.phase) {
+    setSeenPhase(write.phase)
+    if (open && (write.phase === 'unknown' || write.phase === 'error' || write.phase === 'conflict')) {
       setOpen(false)
       setBox(null)
     }
-  }, [open, write.phase])
+  }
 
   useEffect(() => {
     if (!open || write.phase === 'saving' || write.phase === 'unknown') return

@@ -17,8 +17,9 @@
 
 **已知存量失败**（2026-10-21 master，交接时单列，不算本次回归）：
 
-- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 失败。
+- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 在部分环境失败。2026-10-22 这次 Windows 全量离线跑它通过了，只留下 langchain-community 弃用警告。
 - `unit/test_gpt_researcher_adapter.py` 收集时导入失败：本地没装 gpt-researcher，缺 `langchain_classic`。需要干净结果时加 `--ignore=apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py`。
+- Windows 上另外两条与关注视角无关：`test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`（文件模式不是 `0o600`），`test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`（没有 `os.setpriority`）。
 - 前端 `npm run lint`：`AgentComposer.tsx:286` 有 1 个 error（`react-hooks/set-state-in-effect`），另有 2 个 warning。
 
 最近几个功能对应的测试：
@@ -29,6 +30,8 @@
 - 对话重写预算：`unit/test_chat_regeneration_plan.py`
 
 Agent 工具调用的真实模型评测是 `apps/api/mo_api/tests/evals/run_agent_eval.py`（说明见同目录 README）。它不被 pytest 收集，只在数据库副本上跑，会付费调用，需要授权。
+
+关注视角的真实效果评测是 `apps/api/mo_api/tests/evals/run_lens_eval.py`。pytest 不收集它。`--help` 和 `--dry-run` 不调用模型。`--live` 必须显式给出隔离 API 的 `--base-url`，并拒绝指向端口 8000。它只走已经启动的对话、Studio 和引导学习接口。
 
 磁盘与耗时的主因：`tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表（xdist 每个 worker 重复）。优化提议见 [P1-25](../maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)（未实施）。
 
