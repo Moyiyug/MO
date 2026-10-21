@@ -702,6 +702,14 @@
   .m3-lens-option:has(input:checked) small { color: var(--m3-on-primary-container); }
   .m3-lens-option:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }
   .m3-lens-error { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--m3-error); }
+  .m3-lens-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+  .m3-lens-quick-trigger { max-width: 100%; height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--m3-surface-container-high); color: var(--m3-on-surface); font-size: 13px; font-weight: 500; }
+  .m3-lens-quick-trigger:disabled { cursor: not-allowed; opacity: 0.6; }
+  .m3-lens-pop-layer { position: fixed; inset: 0; z-index: 70; }
+  .m3-lens-pop-backdrop { position: absolute; inset: 0; border: 0; background: transparent; }
+  .m3-lens-pop { position: fixed; z-index: 71; width: min(420px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 12px; border-radius: 16px; background: var(--m3-surface); box-shadow: var(--m3-el-3); }
+  .mo-lens-used, .mo-guided-lens { margin: 0 0 6px; font-size: 12.5px; line-height: 1.45; color: var(--m3-on-surface-variant); }
+  .mo-nb-compose-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin: 0 8px 8px; }
   @media (prefers-reduced-motion: reduce) { .m3-lens-option { transition: none; } }
   .m3-model-row { align-items: flex-start; }
   .m3-model-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
