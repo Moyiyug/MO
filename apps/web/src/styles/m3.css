@@ -692,6 +692,17 @@
   .m3-settings-select { height: 40px; min-width: 9rem; }
   .m3-settings-bullets { margin: 4px 0 0; padding-left: 18px; list-style: disc; font-size: 12.5px; line-height: 1.7; color: var(--m3-on-surface-variant); }
   .m3-card[aria-disabled='true'] .m3-settings-row-title, .m3-card[aria-disabled='true'] .m3-settings-row-sub { opacity: .75; }
+  .m3-lens-wrap { min-width: 0; max-width: 100%; }
+  .m3-lens { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; }
+  .m3-lens-option { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: start; max-width: 100%; min-width: 0; padding: 8px 12px; border-radius: 12px; background: var(--m3-surface-container-high); color: var(--m3-on-surface); }
+  .m3-lens-option input { margin-top: 2px; accent-color: var(--m3-primary); width: 18px; height: 18px; }
+  .m3-lens-option span { font-size: 13px; font-weight: 500; }
+  .m3-lens-option small { grid-column: 2; font-size: 12px; line-height: 1.45; color: var(--m3-on-surface-variant); overflow-wrap: anywhere; }
+  .m3-lens-option:has(input:checked) { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+  .m3-lens-option:has(input:checked) small { color: var(--m3-on-primary-container); }
+  .m3-lens-option:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }
+  .m3-lens-error { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--m3-error); }
+  @media (prefers-reduced-motion: reduce) { .m3-lens-option { transition: none; } }
   .m3-model-row { align-items: flex-start; }
   .m3-model-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
   .m3-model-name h3 { font-size: 14.5px; font-weight: 500; }
@@ -769,7 +780,7 @@
   @media (max-width: 760px) {
     .m3-settings-row { flex-wrap: wrap; padding: 12px 16px; }
     .m3-settings-row > .min-w-0.flex-1 { flex-basis: calc(100% - 48px); }
-    .m3-settings-row > .m3-cbg, .m3-settings-row > .m3-settings-select { margin-left: 40px; }
+    .m3-settings-row > .m3-cbg, .m3-settings-row > .m3-settings-select, .m3-settings-row > .m3-lens-wrap { margin-left: 40px; flex-basis: 100%; max-width: calc(100% - 40px); }
     .m3-key-row { padding: 14px 16px 16px; }
     .m3-key-form, .m3-key-result { margin-left: 0; }
     .m3-key-console { margin-left: 0; }
