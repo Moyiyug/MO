@@ -45,8 +45,10 @@ from .routers import (
     report,
     repos_evidence,
     research,
+    settings as settings_router,
     tasks,
 )
+from .services.api_key_store import get_api_key_store
 from .services.demo_service import DemoService
 from .services.conversation_service import (
     AgentConversationError,
@@ -63,6 +65,11 @@ logger = logging.getLogger("mo_api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    try:
+        # Keys saved in Settings override .env / launch environment (see api_key_store).
+        get_api_key_store().apply_all()
+    except Exception:  # noqa: BLE001 - a broken key store must not stop the API
+        logger.warning("API key store could not be applied; using environment keys")
     app.state.event_bus = get_event_bus()
     app.state.execution_service = get_execution_service()
     app.state.conversation_service = get_conversation_service()
@@ -171,6 +178,7 @@ def create_app() -> FastAPI:
     app.include_router(events.router)
     app.include_router(meta.router)
     app.include_router(models.router)
+    app.include_router(settings_router.router)
     app.include_router(repos_evidence.router)
     app.include_router(report.router)
     app.include_router(decisions.router)

@@ -694,6 +694,28 @@
   .m3-model-name h3 { font-size: 14.5px; font-weight: 500; }
   .m3-model-caps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .m3-model-note { margin-top: 6px; }
+  /* Settings → API 密钥 */
+  .m3-key-list { list-style: none; }
+  .m3-key-row { padding: 16px 20px 18px; }
+  .m3-key-row + .m3-key-row { border-top: 1px solid var(--m3-outline-variant); }
+  .m3-key-head { display: flex; align-items: flex-start; gap: 16px; }
+  .m3-key-head > .m3-settings-row-icon { margin-top: 2px; }
+  .m3-key-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .m3-key-state { margin-top: 4px; }
+  .m3-key-mask { font-family: var(--m3-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); letter-spacing: 0.04em; color: var(--m3-on-surface); }
+  .m3-key-form { margin: 14px 0 0 40px; display: grid; gap: 10px; }
+  .m3-key-field input { padding-right: 52px; font-family: var(--m3-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 14px; }
+  .m3-key-field input:focus { padding-right: 51px; }
+  .m3-key-field input::placeholder { font-family: var(--m3-font); color: var(--m3-on-surface-variant); }
+  .m3-key-eye { position: absolute; right: 4px; top: 4px; }
+  .m3-key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .m3-key-console { margin-left: auto; color: var(--m3-on-surface-variant); }
+  .m3-key-console svg { width: 16px; height: 16px; }
+  .m3-key-result { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0 40px; padding: 10px 14px; border-radius: var(--m3-r-md, 12px); font-size: 13px; line-height: 1.5; }
+  .m3-key-result svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+  .m3-key-result--ok { background: var(--m3-st-ok-c); color: var(--m3-st-ok-o); }
+  .m3-key-result--warn { background: var(--m3-st-wait-c); color: var(--m3-st-wait-o); }
+  .m3-key-result--error { background: var(--m3-st-bad-c); color: var(--m3-st-bad-o); }
   @media (max-width: 900px) {
     .m3-settings { grid-template-columns: minmax(0, 1fr); padding: 0 16px; }
     .m3-settings-nav { position: static; height: auto; padding: 12px 0 0; }
@@ -745,6 +767,9 @@
     .m3-settings-row { flex-wrap: wrap; padding: 12px 16px; }
     .m3-settings-row > .min-w-0.flex-1 { flex-basis: calc(100% - 48px); }
     .m3-settings-row > .m3-cbg, .m3-settings-row > .m3-settings-select { margin-left: 40px; }
+    .m3-key-row { padding: 14px 16px 16px; }
+    .m3-key-form, .m3-key-result { margin-left: 0; }
+    .m3-key-console { margin-left: 0; }
     .m3-report-toolbar { flex-wrap: wrap; gap: 8px; }
   }
 }

@@ -41,7 +41,7 @@ class PreflightService:
                 continue
             if not self.store.has_api_key(profile):
                 errors.append(
-                    f"缺少 API 密钥：请设置环境变量 {profile.api_key_env}"
+                    f"缺少 API 密钥：请在「设置 → API 密钥」中填写，或设置环境变量 {profile.api_key_env}"
                 )
         return errors
 
