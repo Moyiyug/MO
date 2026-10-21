@@ -118,7 +118,6 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
                 <sup className={cn('mo-cite', extra && 'mo-cite-extra')}>
                   <a
                     href={href}
-                    title={title}
                     aria-label={title ? `引用 ${String(children)}：${title}` : undefined}
                     onClick={onCitationClick ? (event) => { event.preventDefault(); onCitationClick(href) } : undefined}
                   >

@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useModelCapabilities } from '@/api/models'
@@ -43,6 +44,14 @@ const responseWithUnexpectedSecrets = {
   default_routes: { default: 'reasoning-primary', vision: 'vision-optional' },
 }
 
+function renderSection(section: string) {
+  return render(
+    <MemoryRouter initialEntries={[`/settings/${section}`]}>
+      <SettingsView section={section} />
+    </MemoryRouter>,
+  )
+}
+
 describe('SettingsView', () => {
   beforeEach(() => {
     vi.mocked(useModelCapabilities).mockReturnValue({
@@ -54,8 +63,8 @@ describe('SettingsView', () => {
     } as never)
   })
 
-  it('shows safe profile labels, capabilities, and configuration availability', () => {
-    render(<SettingsView />)
+  it('shows one section at a time and routes the sidebar to that section', () => {
+    renderSection('models')
 
     expect(screen.getByRole('heading', { name: 'Reasoning profile' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Vision profile' })).toBeInTheDocument()
@@ -64,12 +73,18 @@ describe('SettingsView', () => {
     expect(screen.getByText('视觉')).toBeInTheDocument()
     expect(screen.getByText('已配置')).toBeInTheDocument()
     expect(screen.getByText('待配置')).toBeInTheDocument()
-    expect(screen.getByText(/在上方「API 密钥」里填写对应服务商/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'API 密钥' })).toBeInTheDocument()
+    expect(screen.getByText(/在「API 密钥」里填写对应服务商/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'API 密钥' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '学习偏好' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '模型分工' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '学习偏好' })).toHaveAttribute('href', '/settings/learning')
+    expect(screen.getByRole('link', { name: /^模型$/ })).toHaveAttribute('href', '/settings/models')
+    expect(screen.getByRole('link', { name: /^模型$/ })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: '关于 MO' })).toHaveAttribute('href', '/settings/about')
   })
 
   it('never renders secret-like response extras, environment names, base URLs, or token values', () => {
-    render(<SettingsView />)
+    renderSection('models')
 
     expect(screen.queryByText(/sk-secret-value/)).not.toBeInTheDocument()
     expect(screen.queryByText(/OPENAI_API_KEY/)).not.toBeInTheDocument()
@@ -78,12 +93,20 @@ describe('SettingsView', () => {
   })
 
   it('labels conservative permission defaults as guidance rather than persisted settings', () => {
-    render(<SettingsView />)
+    renderSection('permissions')
 
     expect(screen.getByText('权限默认值指南')).toBeInTheDocument()
     expect(screen.getByText('指南，不是已保存设置')).toBeInTheDocument()
     expect(screen.getByText(/默认关闭 Web 搜索/)).toBeInTheDocument()
     expect(screen.getByText(/默认禁止安装依赖/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '数据与存储' })).not.toBeInTheDocument()
+  })
+
+  it('keeps storage guidance on its own page', () => {
+    renderSection('data')
+
+    expect(screen.getByRole('heading', { name: '数据与存储' })).toBeInTheDocument()
     expect(screen.getByText(/服务端数据库/)).toBeInTheDocument()
+    expect(screen.queryByText('权限默认值指南')).not.toBeInTheDocument()
   })
 })

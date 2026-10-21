@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-10-21 设置子页、引用点击、步骤计时与笔记改名（分支 fix/settings-nav-citations-timers-notes）
+
+- 做了什么：设置左栏改为 `/settings/:section`，右侧只渲染当前分区。对话引用去掉悬停浮层，点击仍打开来源。执行步骤计时在离开页面后按首次 running 事件续上，完成/失败/跳过才清零。Studio 笔记去掉「编辑」，双击标题改名。
+- 命令（`apps/web`，退出码 0）：`npm.cmd run test:unit -- --pool=threads --maxWorkers=2 --no-file-parallelism` 点名 8 个测试文件，69 passed。`npx.cmd tsc -p tsconfig.app.json --noEmit` 通过。
+- 浏览器（`http://localhost:5173/`）：七个设置子页各自只有一个分区，主区域没有整页滚动条。笔记本 `41bd381d89a443c59cdfe5b84a1a6de3` 悬停引用不出现浮层，点击 S1.14 打开 `api.py` 第 401–480 行。笔记菜单只剩删除，双击标题进入改名，Esc 取消，没有保存。任务 `fce949a00d654d74af052c33986731c3` 停在仓库调研审批，页面上没有运行计时，计时续跑由 `WorkflowProgress.test.tsx` 覆盖。
+
 ## 2026-10-17 P6-19 清理遗留并记录 P6（分支 feature/p6-frontend）
 
 - 做了什么：确认 `.mo-dim-table*`、`.mo-dim-col`、`.mo-rationale*` 只出现在 `index.css` 后删除。`.mo-score` 仍被对比页使用，`.mo-source-link*` 仍被证据链接使用，都留下。删除无人引用的 `features/plan/components/PlanReadiness.tsx`。`PlanReadiness.test.tsx` 测的是必须保留的 `derivePlanReadiness`，没有删。`SectionRail` 没有删：`surfaces.test.ts` 和 `tests/visual-ornament-contract.test.mjs` 还在读这个文件。P6-18 未做。设计方案文末加了实施状态。

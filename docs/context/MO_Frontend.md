@@ -42,7 +42,8 @@ Canonical routes:
 /tasks/:taskId/comparison
 /tasks/:taskId/report
 /tasks/:taskId/report/:sectionKey
-/settings
+/settings                 -> /settings/learning
+/settings/:section        -> learning | keys | models | routes | permissions | data | about
 ```
 
 路由页只绑定参数、loader 和 feature container；复杂表单、时间线、图、reader 与多资源编排放在 `features/*`。

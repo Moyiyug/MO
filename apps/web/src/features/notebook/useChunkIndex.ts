@@ -21,7 +21,7 @@ export interface ChunkIndex {
   sourceIdByPrefix: Record<string, string>
 }
 
-/** Every chunk of every source, keyed by visible label (S2.3), for hover previews and click-to-open. */
+/** Every chunk of every source, keyed by visible label (S2.3), for click-to-open. */
 export function useChunkIndex(notebookId: string, sources: NotebookSource[] | undefined): ChunkIndex {
   const list = sources ?? []
   const results = useQueries({

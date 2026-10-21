@@ -21,7 +21,7 @@ import {
   TriangleAlert,
   Wand2,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   downloadFile,
@@ -48,6 +48,58 @@ import { STAGE_LABEL, STAGE_ORDER, STUDIO_BY_KIND, STUDIO_KINDS, STUDIO_LABEL } 
 import type { ChunkIndex } from './useChunkIndex'
 
 const STUDIO_READABLE = { disclosure: 'document' } as const
+
+function NoteTitleRename({
+  title,
+  pending,
+  onSave,
+  onCancel,
+}: {
+  title: string
+  pending?: boolean
+  onSave: (next: string) => void
+  onCancel: () => void
+}) {
+  const [value, setValue] = useState(title)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const settled = useRef(false)
+  useEffect(() => {
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [])
+  const finish = (save: boolean) => {
+    if (settled.current) return
+    settled.current = true
+    const next = value.trim()
+    if (!save || !next || next === title) {
+      onCancel()
+      return
+    }
+    onSave(next)
+  }
+  return (
+    <input
+      ref={inputRef}
+      className="mo-note-rename"
+      aria-label="笔记标题"
+      value={value}
+      disabled={pending}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          finish(true)
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          finish(false)
+        }
+      }}
+    />
+  )
+}
 
 export type ResearchAction = 'review' | 'scout' | 'create_task' | 'export'
 
@@ -93,7 +145,13 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
   const start = useStartStudio()
   const createNote = useCreateNote()
   const remove = useDeleteNote()
+  const update = useUpdateNote()
   const [customizing, setCustomizing] = useState<StudioKind | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const openTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current)
+  }, [])
   const [focus, setFocus] = useState('')
   const run = (kind: StudioKind, extra?: string) => {
     // Stay on the Studio home: the tile sweeps and a skeleton row appears; the finished output lands in the list (M8).
@@ -215,31 +273,90 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
         ) : (
           <p className="mo-studio-list-label">产出与笔记 <span>{notes.length}</span></p>
         )}
+        {update.isError ? <p role="alert" className="mo-studio-error">{notebookErrorText(update.error, '标题没有保存。')}</p> : null}
         <ul className="mo-studio-list">
           {notes.map((note) => {
             const kind = note.kind ? STUDIO_BY_KIND[note.kind] : undefined
             const Icon = kind?.Icon ?? NotebookPen
             const tone = note.origin === 'studio' && kind ? `tone-${kind.tone}` : 'tone-note'
             const isGenerating = note.status === 'generating'
+            const renaming = renamingId === note.id
+            const cancelOpen = () => {
+              if (openTimer.current === null) return
+              window.clearTimeout(openTimer.current)
+              openTimer.current = null
+            }
+            const rowBody = (
+              <>
+                <span className="mo-studio-list-icon">
+                  {isGenerating ? <BrandLoader size={18} label="正在生成" /> : <Icon className="mo-studio-list-glyph" aria-hidden="true" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  {renaming ? (
+                    <NoteTitleRename
+                      title={note.title}
+                      pending={update.isPending}
+                      onCancel={() => setRenamingId(null)}
+                      onSave={(title) => {
+                        update.mutate(
+                          { notebookId, noteId: note.id, title },
+                          { onSuccess: () => setRenamingId((current) => (current === note.id ? null : current)) },
+                        )
+                      }}
+                    />
+                  ) : (
+                    <b
+                      key={isGenerating ? 'title-gen' : 'title-done'}
+                      data-note-title=""
+                      className="truncate"
+                      onDoubleClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if (isGenerating) return
+                        cancelOpen()
+                        setRenamingId(note.id)
+                      }}
+                    >
+                      {isGenerating ? `正在生成${STUDIO_LABEL[note.kind ?? ''] ?? ''}…` : note.title}
+                    </b>
+                  )}
+                  <small key={isGenerating ? 'meta-gen' : 'meta-done'}>
+                    {isGenerating
+                      ? `${stageText(note)}${note.meta?.source_count ? ` · 基于 ${note.meta.source_count} 个来源` : ''}`
+                      : note.status === 'failed'
+                        ? '生成失败 · 点开重试'
+                        : `${note.origin === 'studio' ? STUDIO_LABEL[note.kind ?? ''] ?? 'Studio' : note.origin === 'message' ? '来自对话' : '笔记'}${note.meta?.source_count ? ` · ${note.meta.source_count} 个来源` : ''} · ${relativeTime(note.updated_at)}`}
+                  </small>
+                </span>
+                {note.meta?.quality?.warning ? <TriangleAlert className="mo-studio-warn" aria-label="引用不足" /> : null}
+                {note.status === 'failed' ? <span className="ui-dot mo-studio-fail" aria-label="生成失败" /> : null}
+              </>
+            )
             return (
               <li key={note.id} className={`${tone} ${isGenerating ? 'is-generating' : ''} ${isFresh(note) ? 'is-fresh' : ''}`}>
-                <button type="button" className="mo-studio-row" onClick={() => setOpenNoteId(note.id)}>
-                  <span className="mo-studio-list-icon">
-                    {isGenerating ? <BrandLoader size={18} label="正在生成" /> : <Icon className="mo-studio-list-glyph" aria-hidden="true" />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <b key={isGenerating ? 'title-gen' : 'title-done'} className="truncate">{isGenerating ? `正在生成${STUDIO_LABEL[note.kind ?? ''] ?? ''}…` : note.title}</b>
-                    <small key={isGenerating ? 'meta-gen' : 'meta-done'}>
-                      {isGenerating
-                        ? `${stageText(note)}${note.meta?.source_count ? ` · 基于 ${note.meta.source_count} 个来源` : ''}`
-                        : note.status === 'failed'
-                          ? '生成失败 · 点开重试'
-                          : `${note.origin === 'studio' ? STUDIO_LABEL[note.kind ?? ''] ?? 'Studio' : note.origin === 'message' ? '来自对话' : '笔记'}${note.meta?.source_count ? ` · ${note.meta.source_count} 个来源` : ''} · ${relativeTime(note.updated_at)}`}
-                    </small>
-                  </span>
-                  {note.meta?.quality?.warning ? <TriangleAlert className="mo-studio-warn" aria-label="引用不足" /> : null}
-                  {note.status === 'failed' ? <span className="ui-dot mo-studio-fail" aria-label="生成失败" /> : null}
-                </button>
+                {renaming ? (
+                  <div className="mo-studio-row">{rowBody}</div>
+                ) : (
+                  <button
+                    type="button"
+                    className="mo-studio-row"
+                    onClick={(event) => {
+                      const onTitle = Boolean((event.target as HTMLElement).closest('[data-note-title]'))
+                      if (onTitle && !isGenerating) {
+                        cancelOpen()
+                        openTimer.current = window.setTimeout(() => {
+                          openTimer.current = null
+                          setOpenNoteId(note.id)
+                        }, 280)
+                        return
+                      }
+                      cancelOpen()
+                      setOpenNoteId(note.id)
+                    }}
+                  >
+                    {rowBody}
+                  </button>
+                )}
                 {isGenerating ? (
                   <button
                     type="button"
@@ -328,16 +445,13 @@ function NoteViewer({
   onEvidence,
   onBack,
 }: StudioPanelProps & { note: NotebookNote; onBack: () => void }) {
-  const [editing, setEditing] = useState(false)
-  const [title, setTitle] = useState(note.title)
-  const [content, setContent] = useState(note.content)
+  const [renaming, setRenaming] = useState(false)
   const update = useUpdateNote()
   const remove = useDeleteNote()
   const toSource = useNoteToSource()
   const start = useStartStudio()
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportState, setExportState] = useState<'idle' | 'busy' | 'done'>('idle')
-  const editable = note.origin !== 'studio'
   const kindInfo = note.origin === 'studio' && note.kind ? STUDIO_BY_KIND[note.kind] : undefined
   const KindIcon = kindInfo?.Icon ?? NotebookPen
   const exportAs = async (format: 'md' | 'docx') => {
@@ -360,19 +474,41 @@ function NoteViewer({
         </button>
         <div className="mo-note-crumb">
           <span><KindIcon aria-hidden="true" />Studio<ChevronRight aria-hidden="true" />{kindInfo?.label ?? (note.origin === 'message' ? '来自对话' : '笔记')}</span>
-          <h2 className="truncate" title={note.title}>{note.title}</h2>
+          {renaming ? (
+            <NoteTitleRename
+              title={note.title}
+              pending={update.isPending}
+              onCancel={() => setRenaming(false)}
+              onSave={(title) => {
+                update.mutate(
+                  { notebookId, noteId: note.id, title },
+                  { onSuccess: () => setRenaming(false) },
+                )
+              }}
+            />
+          ) : (
+            <h2
+              className="truncate"
+              title={note.title}
+              onDoubleClick={() => {
+                if (note.status === 'generating') return
+                setRenaming(true)
+              }}
+            >
+              {note.title}
+            </h2>
+          )}
         </div>
         <Menu
           label="笔记操作"
           items={[
-            ...(editable && !editing ? [{ key: 'edit', label: '编辑', icon: <Pencil aria-hidden="true" />, onSelect: () => setEditing(true) }] : []),
             ...(note.status === 'failed' && note.kind ? [{ key: 'retry', label: '重新生成', icon: <Repeat2 aria-hidden="true" />, onSelect: () => start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) }] : []),
             {
               key: 'delete',
               label: '删除',
               icon: <Trash2 aria-hidden="true" />,
               danger: true,
-              separatorBefore: editable || note.status === 'failed',
+              separatorBefore: note.status === 'failed' && Boolean(note.kind),
               confirm: { text: '删除后无法恢复，确定删除？', confirmLabel: '删除' },
               onSelect: () => remove.mutate({ notebookId, noteId: note.id }, { onSuccess: onBack }),
             },
@@ -429,31 +565,15 @@ function NoteViewer({
           <p className="mo-note-warning"><TriangleAlert className="size-3.5" aria-hidden="true" />{note.meta.quality.warning}</p>
         ) : null}
         {note.meta?.focus ? <p className="mo-note-focus"><Wand2 aria-hidden="true" />定制：{note.meta.focus}</p> : null}
-        {editing ? (
-          <form
-            className="grid gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              update.mutate({ notebookId, noteId: note.id, title, content }, { onSuccess: () => setEditing(false) })
-            }}
-          >
-            <input className="mo-quiz-input" aria-label="笔记标题" value={title} onChange={(e) => setTitle(e.target.value)} />
-            <Textarea aria-label="笔记内容" rows={14} value={content} onChange={(e) => setContent(e.target.value)} />
-            <div className="flex justify-end gap-2">
-              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>取消</Button>
-              <Button type="submit" size="sm" disabled={update.isPending}>保存</Button>
-            </div>
-          </form>
-        ) : null}
-        {!editing && note.status === 'ready' && note.kind === 'call_paths' ? (
+        {note.status === 'ready' && note.kind === 'call_paths' ? (
           <div className="mo-print-hide">
             <CallPathView notebookId={notebookId} note={note} onAsk={onAsk} onOpenRef={onOpenRef} />
           </div>
         ) : null}
-        {!editing && note.status === 'ready' && note.kind === 'quiz' && note.meta?.quiz?.length ? (
+        {note.status === 'ready' && note.kind === 'quiz' && note.meta?.quiz?.length ? (
           <QuizView note={note} chunks={chunks} onOpenRef={onOpenRef} />
         ) : null}
-        {!editing && note.status === 'ready' && note.kind === 'glossary' ? (
+        {note.status === 'ready' && note.kind === 'glossary' ? (
           <>
             <div className="mo-print-hide">
               <GlossaryView note={note} chunks={chunks} onOpenRef={onOpenRef} onEvidence={onEvidence} />
@@ -464,7 +584,7 @@ function NoteViewer({
             </div>
           </>
         ) : null}
-        {!editing && note.status === 'ready' && note.kind !== 'quiz' && note.kind !== 'glossary' ? (
+        {note.status === 'ready' && note.kind !== 'quiz' && note.kind !== 'glossary' ? (
           <NotebookMarkdown
             content={note.content}
             evidenceIds={note.evidence_ids}

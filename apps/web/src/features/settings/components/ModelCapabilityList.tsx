@@ -14,7 +14,7 @@ const CAPABILITY_LABELS: Record<keyof ModelCapabilityFlags, string> = {
   long_context: '长上下文',
 }
 
-export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse }) {
+export function ModelCapabilityList({ data, part }: { data: ModelCapabilitiesResponse; part: 'models' | 'routes' }) {
   const profilesById = new Map(data.profiles.map((profile) => [profile.id, profile]))
   // Routes grouped by the profile that serves them, so each model is listed once with its uses.
   const routeGroups = new Map<string, string[]>()
@@ -23,12 +23,13 @@ export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse 
   }
   return (
     <>
+      {part === 'models' ? (
       <section id="settings-models" className="m3-settings-section mo-settings-section" aria-labelledby="model-profiles-title">
         <div className="m3-settings-head">
           <h2 id="model-profiles-title" className="m3-settings-h2">模型</h2>
           <span className="m3-settings-meta">共 {data.profiles.length} 个模型</span>
         </div>
-        <p className="m3-settings-lead">MO 可用的模型和它们各自擅长的事。Key 在上方「API 密钥」里填写。</p>
+        <p className="m3-settings-lead">MO 可用的模型和它们各自擅长的事。Key 在「API 密钥」里填写。</p>
         {data.profiles.length === 0 ? (
           <p className="m3-empty-desc">还没有可用的模型。</p>
         ) : (
@@ -53,7 +54,7 @@ export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse 
                     {profile.has_api_key ? (
                       style ? <p className="m3-settings-row-sub m3-model-note">{style}</p> : null
                     ) : (
-                      <p className="m3-settings-row-sub m3-model-note">尚未接入：在上方「API 密钥」里填写对应服务商的 Key 后即可使用。</p>
+                      <p className="m3-settings-row-sub m3-model-note">尚未接入：在「API 密钥」里填写对应服务商的 Key 后即可使用。</p>
                     )}
                   </div>
                   <span className={`m3-badge ${profile.has_api_key ? 'm3-badge--primary' : 'm3-badge--wait'}`}>
@@ -66,7 +67,9 @@ export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse 
           </ul>
         )}
       </section>
+      ) : null}
 
+      {part === 'routes' ? (
       <section id="settings-routes" className="m3-settings-section mo-settings-section" aria-labelledby="default-routes-title">
         <h2 id="default-routes-title" className="m3-settings-h2">模型分工</h2>
         <p className="m3-settings-lead">规划、写报告、看图和检索分别交给哪个模型。</p>
@@ -93,6 +96,7 @@ export function ModelCapabilityList({ data }: { data: ModelCapabilitiesResponse 
           </ul>
         )}
       </section>
+      ) : null}
     </>
   )
 }

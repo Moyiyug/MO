@@ -1,5 +1,6 @@
 import {
   createBrowserRouter,
+  Outlet,
   redirect,
   type RouteObject,
 } from 'react-router-dom'
@@ -24,6 +25,10 @@ const sectionKeyFrom = (params: Record<string, string | undefined>) =>
 
 const notFoundLoader = () => {
   throw new Response('Route not found', { status: 404 })
+}
+
+function SettingsLayout() {
+  return <Outlet />
 }
 
 const lazyNotebookListRoute = async () => ({
@@ -216,7 +221,18 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: 'settings',
-        lazy: lazySettingsRoute,
+        Component: SettingsLayout,
+        children: [
+          {
+            index: true,
+            Component: RoutePendingPage,
+            loader: () => redirect(routePaths.settingsSection('learning')),
+          },
+          {
+            path: ':section',
+            lazy: lazySettingsRoute,
+          },
+        ],
       },
       {
         // own errorElement: the 404 renders inside the shell (rail stays), not as a bare page

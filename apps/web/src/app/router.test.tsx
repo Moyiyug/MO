@@ -58,6 +58,7 @@ describe('object router redirects', () => {
   })
 
   it.each([
+    ['/settings', '/settings/learning'],
     ['/', '/agent'],
     ['/history', '/tasks'],
     ['/tasks/task%2F1/report/full', '/tasks/task%2F1/report'],
@@ -91,12 +92,20 @@ describe('workspace route boundaries', () => {
     ['task-detail', 'basis'],
     ['task-detail', 'report'],
     ['task-detail', 'report/:sectionKey'],
-    ['global-shell', 'settings'],
   ])('lazy loads the canonical %s / %s work surface', (parentId, path) => {
     const route = findChildPath(appRoutes, parentId, path)
 
     expect(route?.lazy).toBeTypeOf('function')
     expect(route?.Component).toBeUndefined()
+  })
+
+  it('lazy loads each settings section under the settings layout', () => {
+    const settings = findChildPath(appRoutes, 'global-shell', 'settings')
+    const section = settings?.children?.find((route) => route.path === ':section')
+
+    expect(settings?.Component).toBeTypeOf('function')
+    expect(section?.lazy).toBeTypeOf('function')
+    expect(section?.Component).toBeUndefined()
   })
   it.each([
     ['agent-workspace', 'Agent'],
