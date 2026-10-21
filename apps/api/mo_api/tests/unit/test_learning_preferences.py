@@ -72,8 +72,9 @@ def test_lens_values_and_snapshot_defaults() -> None:
 
 def test_lens_tail_shares_the_missing_evidence_rule() -> None:
     sentence = "资料没写的机制、数值、并发保证和吞吐不要写成事实；缺口写明资料不足。"
+    visible = "正文不要再附一段 JSON 或 claims。"
     rendered = [render_lens_instruction(LensSnapshot(lens=lens)) for lens in ("engineering", "balanced", "implementation")]
-    assert all(sentence in text for text in rendered)
+    assert all(sentence in text and visible in text for text in rendered)
     stripped = [text.replace(sentence, "") for text in rendered]
     assert len(set(stripped)) == 3
     with pytest.raises(ValidationError):

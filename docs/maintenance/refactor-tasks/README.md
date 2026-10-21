@@ -1,5 +1,7 @@
 # 架构重构任务拆分：索引、顺序与依赖
 
+> **2026-10-22 关注视角任务包已在本地分支 `codex/notebook-focus-lens` 实施（未推送、未合并 master）**：[LENS-INDEX](LENS-INDEX.md) → LENS-01～09；[设计契约](../2026-10-21-notebook-lens-design.md)；[Grok Build Goal 指令](LENS-MASTER-PROMPT.md)。本轮只实施关注视角。最新 AGENTS 与 LENS 测试/权限/视觉规则优先于下文历史 P0～P6 的 CI、视觉和停止点约定。
+
 > 日期：2026-10-09。性质：实施任务拆分，**全部尚未实施**；不构成真实付费调用、清理 runtime 或改写 git 历史的授权。
 > 来源：[架构设计问题与重构设计](../2026-10-09-architecture-design-review-and-refactor-plan.md)（下称“主文档”）§4、§6、§7。
 > 基线：最初为分支 `fix/basic-bugs-and-arch-review`（提交 `607eb98`）。**2026-10-10 已对 `master` `0d74c8c`（P0 全部合入 + PR #5 分层测试/CI）复核全部 P1 任务**：P0 改动过的文件中的行号已逐条映射更新（脚本按两版差异对齐，删除/改写的行人工复核）；P1-08～P1-20 以 `0d74c8c` 为准。动手前仍先用 `rg` 重新定位，行号漂移时以函数名为准。
