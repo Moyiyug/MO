@@ -222,31 +222,16 @@ describe('Overflow fixes', () => {
 })
 
 describe('Page-level ornament integration', () => {
-  it('canonical task guides hide decorative dossier labels', () => {
+  // The M3 (Google-style) task pages dropped the decorative dossier guides entirely.
+  it('M3 task pages render no decorative ornaments or dossier labels', () => {
     const views = [
       ['features', 'tasks', 'TaskCreateView.tsx'],
       ['features', 'tasks', 'TaskListView.tsx'],
       ['features', 'workflow', 'components', 'WorkflowStatusGuide.tsx'],
     ]
-
     for (const segments of views) {
       const src = readSource(...segments)
-      assert.match(
-        src,
-        /ornamentLabel=\{false\}/,
-        `${segments.at(-1)} should set ornamentLabel={false}`,
-      )
+      assert.doesNotMatch(src, /ornament=|ornamentLabel=\{true\}/, `${segments.at(-1)} should not render ornaments`)
     }
-  })
-
-  it('canonical task guides retain restrained semantic ornaments', () => {
-    const create = readSource('features', 'tasks', 'TaskCreateView.tsx')
-    assert.match(create, /ornament="hand-left"/)
-
-    const workflow = readSource('features', 'workflow', 'components', 'WorkflowStatusGuide.tsx')
-    assert.match(workflow, /ornament="research-flow"/)
-
-    const list = readSource('features', 'tasks', 'TaskListView.tsx')
-    assert.match(list, /ornament="manuscript"/)
   })
 })
