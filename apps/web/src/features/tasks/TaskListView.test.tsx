@@ -137,12 +137,13 @@ describe('TaskListView', () => {
     renderView()
     const executingRow = screen.getByText('评估 Agent 框架').closest('li')!
     await userEvent.click(within(executingRow).getByRole('button', { name: /^任务操作/ }))
-    expect(within(executingRow).getByRole('menuitem', { name: '删除任务' })).toBeDisabled()
+    // Menus are portaled to <body>; scope to the open menu instead of the row.
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: '删除任务' })).toBeDisabled()
     await userEvent.keyboard('{Escape}')
 
     const doneRow = screen.getByText('复核报告证据').closest('li')!
     await userEvent.click(within(doneRow).getByRole('button', { name: /^任务操作/ }))
-    await userEvent.click(within(doneRow).getByRole('menuitem', { name: '重开任务' }))
+    await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '重开任务' }))
 
     await waitFor(() => expect(rerun).toHaveBeenCalledWith('task-3'))
     await waitFor(() =>

@@ -2089,9 +2089,6 @@
     .mo-nb-grid, .mo-nb-grid.no-left, .mo-nb-grid.no-right, .mo-nb-grid:has(.mo-nb-reader) { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
     .mo-nb-col { max-height: 70vh; }
   }
-  .mo-nb-rail { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding-top: 0.75rem; border: 1px solid var(--mo-line); border-radius: 0.75rem; background: white; color: var(--mo-ink-muted); font-size: var(--mo-text-xs); writing-mode: vertical-rl; }
-  .mo-nb-rail svg { writing-mode: horizontal-tb; }
-  .mo-nb-rail:hover { color: var(--mo-cobalt); border-color: var(--mo-cobalt); }
 
   .mo-nb-col, .mo-nb-chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--mo-line); border-radius: 0.75rem; background: white; box-shadow: var(--mo-card-shadow); overflow: hidden; }
   .mo-nb-col-head { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 0.75rem 0.5rem 1rem; border-bottom: 1px solid var(--mo-line); }
