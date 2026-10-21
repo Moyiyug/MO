@@ -32,7 +32,7 @@
 - 接着的串行 testmon：2 failed，107 passed，156 deselected，144.03s。失败只有下面两条 Windows 环境用例。
 - 再跑一次 testmon `-n 2`：只重跑了这两条，2 failed，28.07s。
 - 快速层 `-m "not slow and not live_model" -n 4`，并 ignore `test_gpt_researcher_adapter.py`：2 failed，3092 passed，1 warning，1242.81s。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 这次没有失败，只带出 langchain-community 的弃用警告。
-- 全量离线结果写在本文末尾补上的「全量」一节。
+- 全量离线结果写在本文末尾补上的「全量」一节。上面几条是更早的树。最终树 `3a8d135` 的 testmon、快速层和全量数字在该节末尾，对应 `lens-09-backend.txt`。
 
 前端：
 
@@ -88,4 +88,12 @@
 
 退出码 1。2 failed，3134 passed，1 warning，908.81s。失败仍是 `test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only` 和 `test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`。没有其他失败。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 这次通过，只留下 langchain-community 弃用警告。
 
-补上「正文不要再附一段 JSON 或 claims。」之后：testmon `-n 2` 是 2 failed，89 passed，94.91s；快速层是 2 failed，3092 passed，1 warning，1120.09s；全量是 2 failed，3134 passed，1 warning，853.84s。失败仍是这两条 Windows 用例。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 通过，只留下 langchain-community 弃用警告。其后又加了「不要把语言运行时的原子性写成事实或推断。」全量没有为这一句重跑；点名的前缀用例通过，共享前缀哈希和第一处差异字节都没变。
+补上 JSON 尾句之后的一轮是：testmon 2 failed，89 passed，94.91s；快速层 2 failed，3092 passed，1 warning，1120.09s；全量 2 failed，3134 passed，1 warning，853.84s。失败仍是这两条 Windows 用例。
+
+最终树 `3a8d135` 含原子性尾句，并把 `test_requires_approval_pauses_at_waiting_user` 从固定 `sleep(0.3)` 改成已有的事件等待。上一轮快速层在负载下错过了 `waiting_user`，这一版先修再跑。`lens-09-backend.txt` 记录的是这一棵树：
+
+- testmon `-n 2`：退出码 1，2 failed，1 passed，40.39s。只重选了刚改的审批用例和上次失败的两条。
+- 快速层：退出码 1，2 failed，3092 passed，1 warning，1156.60s。
+- 全量：退出码 1，2 failed，3134 passed，1 warning，874.59s。
+
+这三次的失败只有上面两条 Windows 用例。审批等待用例通过。`test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 通过，只留下 langchain-community 弃用警告。`test_gpt_researcher_adapter.py` 被 ignore。共享前缀哈希和第一处差异字节没有因原子性尾句改变。
