@@ -108,7 +108,12 @@ class PaperEmbedder:
         tok.enable_padding()
         self._tokenizer = tok
 
-    def embed_documents(self, texts: list[str], batch: int = 16) -> list[list[float]]:
+    def embed_query(self, text: str) -> list[float]:
+        """e5 models expect ``query: `` on the query side and ``passage: `` on documents."""
+        prefix = "query: " if self._spec.prefix == "passage: " else self._spec.prefix
+        return self.embed_documents([text], prefix=prefix)[0]
+
+    def embed_documents(self, texts: list[str], batch: int = 16, prefix: str | None = None) -> list[list[float]]:
         import numpy as np
 
         with self._lock:
@@ -116,7 +121,7 @@ class PaperEmbedder:
             names = {item.name for item in self._session.get_inputs()}
             out: list[list[float]] = []
             for start in range(0, len(texts), batch):
-                chunk = [self._spec.prefix + (t or "") for t in texts[start : start + batch]]
+                chunk = [(self._spec.prefix if prefix is None else prefix) + (t or "") for t in texts[start : start + batch]]
                 enc = self._tokenizer.encode_batch(chunk)
                 ids = np.array([e.ids for e in enc], dtype=np.int64)
                 mask = np.array([e.attention_mask for e in enc], dtype=np.int64)

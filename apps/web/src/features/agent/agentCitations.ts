@@ -24,7 +24,14 @@ const SOURCE_REF = /\[(S\d{1,3}(?:\.\d{1,3})?)\](?!\()/g
 export interface SourceCitationInfo {
   /** "S2" → title */
   titleByPrefix: Record<string, string>
+  /** "S3" → title of a deleted source (its number is never reused, P1-2) */
+  deletedByPrefix?: Record<string, string>
+  /** "S3.12" → PDF page of a paper chunk; the chip reads 「S3.12·p5」 */
+  pageByRef?: Record<string, number>
 }
+
+export const DELETED_SOURCE_LABEL = '来源已删除'
+
 
 /** Turn [S2.3] (and lists like [S1.2, S2.1]) into clickable #cite-src- links. */
 export function linkSourceCitations(
@@ -42,11 +49,15 @@ export function linkSourceCitations(
   const linked = expanded.replace(SOURCE_REF, (whole, ref: string) => {
     const prefix = ref.split('.')[0]
     const title = info.titleByPrefix[prefix]
-    if (!title) return whole
+    if (!title) {
+      const gone = info.deletedByPrefix?.[prefix]
+      return gone !== undefined ? `〔${ref} · ${DELETED_SOURCE_LABEL}〕` : whole
+    }
     const href = `#cite-src-${ref}`
     titles[href] = `来源 ${ref} · ${title}`
     refByHref[href] = ref
-    return `[${ref}](${href})`
+    const page = info.pageByRef?.[ref]
+    return `[${page ? `${ref}·p${page}` : ref}](${href})`
   })
   return { markdown: linked, titles, refByHref }
 }
@@ -94,7 +105,12 @@ export function buildAgentCitationMap(
   return { markdown, titles, evidenceByHref }
 }
 
-/** Highlight 「推断」 so unsupported claims stay visible. */
+/** Highlight 「推断」 and 「（待核实）」 so unsupported claims stay visible (P1-1). */
+export const PENDING_CLAIM_MARK = '（待核实）'
+
 export function markInferences(markdown: string): string {
-  return markdown.replaceAll('「推断」', '**「推断」**')
+  return markdown
+    .replaceAll('「推断」', '**「推断」**')
+    .replaceAll(`**${PENDING_CLAIM_MARK}**`, PENDING_CLAIM_MARK)
+    .replaceAll(PENDING_CLAIM_MARK, `**${PENDING_CLAIM_MARK}**`)
 }

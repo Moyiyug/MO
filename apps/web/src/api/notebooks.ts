@@ -19,6 +19,8 @@ import type {
   NotebookSourceCreate,
   NotebookSourceDetail,
   TaskOption,
+  BatchAddResult,
+  DiscoverRun,
 } from '@/types/notebook'
 
 import { MOError, api, getApiBaseUrl } from './client'
@@ -40,6 +42,7 @@ export const notebookKeys = {
   guide: (id: string) => ['notebooks', id, 'guide'] as const,
   mastery: (id: string) => ['notebooks', id, 'mastery'] as const,
   guided: (id: string) => ['notebooks', id, 'guided'] as const,
+  discover: (id: string) => ['notebooks', id, 'discover'] as const,
 }
 
 /** Human-readable failure text for notebook API errors (detail is Chinese from the server). */
@@ -105,7 +108,7 @@ export function useAddSource() {
         `${nb(notebookId)}/sources`,
         { method: 'POST', body: JSON.stringify(payload) },
         201,
-        payload.kind === 'url' || payload.kind === 'repo' ? 90_000 : 20_000,
+        payload.kind === 'url' || payload.kind === 'repo' || payload.kind === 'paper' ? 90_000 : 20_000,
       ),
     onSuccess: (_d, { notebookId }) => invalidate(notebookId),
   })
@@ -461,4 +464,32 @@ export function useGuidedStart() {
 
 export function useGuidedAction() {
   return useGuidedWrite<{ action: GuidedActionName; text?: string }>((id) => `${nb(id)}/guided/action`, ({ action, text }) => ({ action, text }))
+}
+
+/** Discover dialog: latest run for this notebook; polls while it is running. */
+export function useDiscoverRun(notebookId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: notebookKeys.discover(notebookId ?? ''),
+    queryFn: () => api<DiscoverRun | null>(`${nb(notebookId ?? '')}/discover/latest`),
+    enabled: Boolean(notebookId) && enabled,
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? 1500 : false),
+  })
+}
+
+export function useStartDiscover() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ notebookId, goal, kinds }: { notebookId: string; goal: string; kinds: ('repo' | 'paper')[] }) =>
+      api<DiscoverRun>(`${nb(notebookId)}/discover`, { method: 'POST', body: JSON.stringify({ goal, kinds }) }, 202),
+    onSuccess: (run, { notebookId }) => client.setQueryData(notebookKeys.discover(notebookId), run),
+  })
+}
+
+export function useBatchAddSources() {
+  const invalidate = useInvalidateNotebook()
+  return useMutation({
+    mutationFn: ({ notebookId, items }: { notebookId: string; items: { kind: 'repo' | 'paper'; ref: string }[] }) =>
+      api<BatchAddResult>(`${nb(notebookId)}/sources/batch`, { method: 'POST', body: JSON.stringify({ items }) }, 200, 300_000),
+    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+  })
 }

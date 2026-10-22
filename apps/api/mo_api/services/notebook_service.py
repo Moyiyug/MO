@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,7 +42,7 @@ from ..storage.agent_tables import (
 )
 from ..storage.repositories import TaskRepository
 from ..storage.tables import MechanismExplainerTable, RepoCardTable
-from . import notebook_repo
+from . import notebook_paper, notebook_repo
 from .notebook_repo import RepoChunk, RepoMaterial
 from .notebook_ingest import (
     ParsedSource,
@@ -54,6 +55,7 @@ from .notebook_ingest import (
 DEFAULT_NOTEBOOK_TITLE = "未命名笔记本"
 NOTEBOOK_EVIDENCE_SCOPE = "__notebook__"
 CHUNK_EVIDENCE_PREFIX = "nbchunk:"
+DELETED_STATUS = "deleted"
 MAX_SOURCES_PER_NOTEBOOK = 50
 CONTEXT_FULL_CHARS = 14_000
 CONTEXT_TOP_CHUNKS = 14
@@ -62,8 +64,15 @@ _SECTION_LABEL = {
     "overview": "仓库概览", "modules": "模块说明", "paper": "相关论文", "call_path": "调用路径",
     "design": "设计要点", "params": "关键参数", "readme": "README",
 }
-_KIND_LABEL = {"task": "研究任务", "repo": "代码仓库", "url": "网页", "text": "粘贴文本", "file": "文件", "note": "笔记"}
+_KIND_LABEL = {"task": "研究任务", "repo": "代码仓库", "url": "网页", "text": "粘贴文本", "file": "文件", "note": "笔记", "paper": "论文"}
 MAX_FILE_VIEW_CHARS = 200_000
+
+
+def _paper_public(meta: dict[str, Any] | None) -> dict[str, Any]:
+    meta = meta or {}
+    return {k: meta.get(k) for k in ("paper_key", "authors", "year", "fulltext", "pages", "abstract_only", "arxiv_id") if k in meta} | {
+        "sections": [{"id": n.get("id"), "title": n.get("title"), "page": n.get("page_start")} for n in (meta.get("tree") or [])][:60]
+    }
 
 
 def _utcnow() -> datetime:
@@ -339,7 +348,10 @@ class NotebookService:
         return list(
             self.session.exec(
                 select(NotebookSourceTable)
-                .where(NotebookSourceTable.conversation_id == notebook_id)
+                .where(
+                    NotebookSourceTable.conversation_id == notebook_id,
+                    NotebookSourceTable.status != DELETED_STATUS,
+                )
                 .order_by(NotebookSourceTable.ordinal)
             ).all()
         )
@@ -376,6 +388,7 @@ class NotebookService:
             chunk_count=chunk_count,
             error_message=row.error_message,
             origin=(row.meta or {}).get("origin"),
+            paper=_paper_public(row.meta) if row.kind == "paper" else None,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
@@ -387,7 +400,7 @@ class NotebookService:
 
     def get_source(self, notebook_id: str, source_id: str) -> NotebookSourceDetail:
         row = self.session.get(NotebookSourceTable, source_id)
-        if row is None or row.conversation_id != notebook_id:
+        if row is None or row.conversation_id != notebook_id or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(source_id)
         chunks = list(
             self.session.exec(
@@ -493,6 +506,67 @@ class NotebookService:
             raise SourceIngestError("TEXT_EMPTY", "文本内容为空。")
         heading = (title or "").strip() or body.split("\n")[0][:40]
         return self._insert_source(notebook_id, kind=kind, title=heading, text=body, mime_type="text/plain")
+
+    async def add_paper(self, notebook_id: str, ref: str, *, materialize=None, abstract_fetch=None) -> NotebookSource:
+        """arXiv id/URL, DOI, OpenReview, PDF or paper page -> a ``paper`` source (PLAN §3)."""
+        from . import notebook_paper as np_
+        from ..config import get_settings
+        from ..models.paper import normalize_arxiv_id, normalize_doi
+        from .papers.materialize import MaterializeFailure, materialize_paper, parse_paper_url
+
+        raw = (ref or "").strip()
+        doi = normalize_doi(raw)
+        parsed = parse_paper_url(f"https://doi.org/{doi}" if doi else raw)
+        if parsed is None:
+            raise SourceIngestError("PAPER_URL_INVALID", "无法识别的论文链接（支持 arXiv 编号/链接、DOI、OpenReview、PDF 直链）。")
+        arxiv_id = normalize_arxiv_id(parsed.arxiv_id) if parsed.arxiv_id else None
+        paper_key = f"arxiv:{arxiv_id}" if arxiv_id else (f"doi:{doi}" if doi else parsed.fetch_url)
+        for row in self._source_rows(notebook_id):
+            if row.kind == "paper" and (row.meta or {}).get("paper_key") == paper_key:
+                if not row.enabled:
+                    row.enabled = True
+                    self.session.add(row)
+                    self.session.commit()
+                out = self._project(row, self._chunk_counts(notebook_id).get(row.id, 0))
+                return out.model_copy(update={"duplicate": True})
+        settings = get_settings()
+        got = await (materialize or materialize_paper)(parsed.source_url if not doi else parsed.fetch_url, cache_dir=settings.paper_index_dir)
+        meta: dict[str, Any] = {"paper_key": paper_key, "arxiv_id": arxiv_id}
+        if isinstance(got, MaterializeFailure):
+            if not arxiv_id:
+                raise SourceIngestError(got.code, got.message)
+            title, authors, year, abstract = await (abstract_fetch or np_.arxiv_abstract)(arxiv_id)
+            if not abstract:
+                raise SourceIngestError(got.code, got.message)
+            text = np_.PaperText(title, [abstract], False, [])
+            meta.update(fulltext="abstract_only", abstract_only=True)
+        else:
+            title, authors, year = got.title, list(got.authors), got.year
+            data = Path(got.path).read_bytes()
+            if got.kind == "pdf":
+                text = np_.parse_pdf_pages(data)
+                meta["fulltext"] = "pdf"
+            else:
+                text = np_.PaperText(got.title, [normalize_text(data.decode("utf-8", errors="replace"))], False, [])
+                meta["fulltext"] = "arxiv_html"
+            title = title or text.title
+            abstract = ""
+        title = (title or parsed.source_url)[:200]
+        chunks, tree = np_.build_chunks(text, title=title, authors=authors, year=year, paper_key=paper_key, abstract=abstract)
+        meta.update(title=title, authors=authors[:12], year=year, pages=len(text.pages) if text.paged else None, tree=tree)
+        body = "\n\n".join(c.text for c in chunks)
+        source = self._insert_source(notebook_id, kind="paper", title=title, text=body, url=parsed.source_url,
+                                     mime_type="application/pdf" if meta.get("fulltext") == "pdf" else "text/plain",
+                                     meta=meta, chunks=chunks)
+        try:
+            import asyncio
+
+            await asyncio.to_thread(np_.embed_source, source.id, [c.text for c in chunks[1:]])
+        except Exception as exc:  # noqa: BLE001 - lexical recall still works
+            import logging
+
+            logging.getLogger(__name__).info("paper embed failed: %s", type(exc).__name__)
+        return source
 
     def add_task(self, notebook_id: str, task_id: str) -> NotebookSource:
         task = TaskRepository(self.session).get(task_id)
@@ -643,7 +717,7 @@ class NotebookService:
 
     def source_file(self, notebook_id: str, source_id: str, path: str, *, loader=None) -> NotebookSourceFile:  # noqa: ANN001
         row = self.session.get(NotebookSourceTable, source_id)
-        if row is None or row.conversation_id != notebook_id or row.kind != "repo":
+        if row is None or row.conversation_id != notebook_id or row.kind != "repo" or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(source_id)
         clean = path.strip().lstrip("/")
         if not clean or ".." in clean.split("/"):
@@ -681,7 +755,7 @@ class NotebookService:
 
     def update_source(self, notebook_id: str, source_id: str, *, enabled: bool | None, title: str | None) -> NotebookSource:
         row = self.session.get(NotebookSourceTable, source_id)
-        if row is None or row.conversation_id != notebook_id:
+        if row is None or row.conversation_id != notebook_id or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(source_id)
         if enabled is not None:
             row.enabled = enabled
@@ -694,15 +768,85 @@ class NotebookService:
         return self._project(row, self._chunk_counts(notebook_id).get(row.id, 0))
 
     def delete_source(self, notebook_id: str, source_id: str) -> None:
+        """Delete a source's content but keep a tombstone row (P1-2).
+
+        The tombstone holds the ordinal so it is never handed out again (old [S#.#] citations
+        must not start pointing at a newer source) and lets citations say 「来源已删除」."""
         row = self.session.get(NotebookSourceTable, source_id)
-        if row is None or row.conversation_id != notebook_id:
+        if row is None or row.conversation_id != notebook_id or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(source_id)
         for chunk in self.session.exec(
             select(NotebookSourceChunkTable).where(NotebookSourceChunkTable.source_id == source_id)
         ).all():
             self.session.delete(chunk)
-        self.session.delete(row)
+        row.status = DELETED_STATUS
+        row.enabled = False
+        row.meta = {key: value for key, value in (row.meta or {}).items() if key in {"origin", "paper_key", "page_count"}}
+        row.meta["deleted_at"] = _utcnow().isoformat()
+        row.char_count = 0
+        row.updated_at = _utcnow()
+        self.session.add(row)
         self.session.commit()
+
+    def deleted_sources(self, notebook_id: str) -> list[dict[str, Any]]:
+        self._conversation(notebook_id)
+        rows = self.session.exec(
+            select(NotebookSourceTable)
+            .where(
+                NotebookSourceTable.conversation_id == notebook_id,
+                NotebookSourceTable.status == DELETED_STATUS,
+            )
+            .order_by(NotebookSourceTable.ordinal)
+        ).all()
+        return [{"ref": f"S{row.ordinal}", "title": row.title, "kind": row.kind} for row in rows]
+
+    def citation_snapshot(self, notebook_id: str, refs: list[str]) -> dict[str, dict[str, Any]]:
+        """ref -> identity of the chunk it names *now* (stored with a message when it is written)."""
+        wanted = list(dict.fromkeys(ref for ref in refs if re.fullmatch(r"S\d{1,3}\.\d{1,4}", ref)))
+        if not wanted:
+            return {}
+        rows = {row.ordinal: row for row in self._source_rows(notebook_id)}
+        out: dict[str, dict[str, Any]] = {}
+        for ref in wanted:
+            head, _, tail = ref[1:].partition(".")
+            row = rows.get(int(head))
+            if row is None:
+                continue
+            chunk = self.session.exec(
+                select(NotebookSourceChunkTable).where(
+                    NotebookSourceChunkTable.source_id == row.id,
+                    NotebookSourceChunkTable.chunk_index == int(tail) - 1,
+                )
+            ).first()
+            if chunk is None:
+                continue
+            item: dict[str, Any] = {"source_id": row.id, "chunk_id": chunk.id, "title": row.title, "kind": row.kind}
+            meta = chunk.meta or {}
+            for key in ("page", "heading", "path", "start_line", "end_line"):
+                if meta.get(key) is not None:
+                    item[key] = meta[key]
+            out[ref] = item
+        return out
+
+    def message_citations(self, notebook_id: str, message: Any) -> dict[str, dict[str, Any]]:
+        """A message's citation snapshot checked against the notebook now (deleted / moved)."""
+        snapshot = dict(((getattr(message, "meta", None) or {}).get("citations")) or {})
+        if not snapshot:
+            return {}
+        ids = {item.get("source_id") for item in snapshot.values()}
+        live = {
+            row.id: row
+            for row in self.session.exec(
+                select(NotebookSourceTable).where(NotebookSourceTable.id.in_([i for i in ids if i]))  # type: ignore[union-attr]
+            ).all()
+        }
+        out: dict[str, dict[str, Any]] = {}
+        for ref, item in snapshot.items():
+            row = live.get(item.get("source_id"))
+            deleted = row is None or row.status == DELETED_STATUS or row.conversation_id != notebook_id
+            chunk_ok = (not deleted) and self.session.get(NotebookSourceChunkTable, item.get("chunk_id")) is not None
+            out[ref] = {**item, "deleted": deleted, "stale": (not deleted) and not chunk_ok}
+        return out
 
     # ------------------------------------------------------------------ Agent context
 
@@ -790,7 +934,7 @@ class NotebookService:
                 ).all()
                 if chunk.source_id in rows
             ]
-        order = rank_chunks(query, [chunk.text for chunk in chunks], limit=limit)
+        order = notebook_paper.hybrid_rank(query, chunks, rows, limit=limit)
         results = []
         for index in order:
             chunk = chunks[index]
@@ -801,7 +945,7 @@ class NotebookService:
                     "evidence_id": CHUNK_EVIDENCE_PREFIX + chunk.id,
                     "source_title": source.title,
                     "source_kind": source.kind,
-                    "location": {k: v for k, v in (chunk.meta or {}).items() if k in {"path", "start_line", "end_line", "symbol"}},
+                    "location": {k: v for k, v in (chunk.meta or {}).items() if k in {"path", "start_line", "end_line", "symbol", "page", "heading"}},
                     "text": chunk.text,
                 }
             )
@@ -834,7 +978,7 @@ class NotebookService:
 
     def repo_tree(self, notebook_id: str, source_id: str) -> RepoTree:
         row = self.session.get(NotebookSourceTable, source_id)
-        if row is None or row.conversation_id != notebook_id or row.kind != "repo":
+        if row is None or row.conversation_id != notebook_id or row.kind != "repo" or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(source_id)
         chunks = self.session.exec(
             select(NotebookSourceChunkTable)
@@ -857,7 +1001,7 @@ class NotebookService:
 
     def set_repo_tree(self, notebook_id: str, source_id: str, disabled_nodes: list[str]) -> RepoTree:
         row = self.session.get(NotebookSourceTable, source_id)
-        if row is None or row.conversation_id != notebook_id or row.kind != "repo":
+        if row is None or row.conversation_id != notebook_id or row.kind != "repo" or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(source_id)
         meta = dict(row.meta or {})
         meta["disabled_nodes"] = sorted(set(disabled_nodes))
@@ -978,6 +1122,10 @@ class NotebookService:
             extra = f" url={row.url}" if row.url else ""
             if row.task_id:
                 extra += f" task_id={row.task_id} (use this task_id for report/evidence tools)"
+            if row.kind == "paper":
+                pm = row.meta or {}
+                extra += " — paper" + (" (abstract only)" if pm.get("abstract_only") else "") + \
+                    ": excerpt headers show page (p.N) and section; when citing a paper claim also name the page, e.g. 「论文 p.5 [S3.12]」; say whether a statement is what the paper reports or what code implements"
             if row.kind == "repo":
                 extra += " — code repository: excerpts include file paths, line ranges and code; cite the excerpt label when you mention a file/function"
             lines.append(f"- [S{row.ordinal}] {row.title} ({label}){extra}")
@@ -1004,7 +1152,8 @@ class NotebookService:
         return "\n".join(lines)
 
     def build_context_parts(
-        self, notebook_id: str, query: str, *, already_shown: set[str] | frozenset[str] = frozenset()
+        self, notebook_id: str, query: str, *, already_shown: set[str] | frozenset[str] = frozenset(),
+        focus: set[str] | list[list[str]] | None = None,
     ) -> tuple[str | None, str | None, list[str]]:
         """Prefix-cache-friendly split of :meth:`build_context` (dsh: stable prefix, dynamic tail).
 
@@ -1042,7 +1191,9 @@ class NotebookService:
 
         def block(chunk: Any) -> str:
             source = ids[chunk.source_id]
-            return f"[S{source.ordinal}.{chunk.chunk_index + 1}] ({source.title})\n{chunk.text}"
+            where = notebook_paper.location(chunk.meta) if source.kind == "paper" else ""
+            label = f"{source.title} · {where}" if where else source.title
+            return f"[S{source.ordinal}.{chunk.chunk_index + 1}] ({label})\n{chunk.text}"
 
         def ref(chunk: Any) -> str:
             return f"S{ids[chunk.source_id].ordinal}.{chunk.chunk_index + 1}"
@@ -1064,7 +1215,20 @@ class NotebookService:
         lines.extend(block(chunk) for chunk in orientation)
         stable = "\n".join(lines)
         shown = {ref(chunk) for chunk in orientation} | set(already_shown)
-        order = rank_chunks(query, [chunk.text for chunk in chunks], limit=CONTEXT_TOP_CHUNKS)
+        order = notebook_paper.hybrid_rank(query, chunks, ids, limit=CONTEXT_TOP_CHUNKS)
+        if focus:
+            # tree navigation picked sections: their chunks first (bounded), then the hybrid list
+            # tree navigation picked sections (groups in pick order): round-robin across sections,
+            # best hybrid-ranked chunk of each first, so every picked section gets a slot
+            groups = [focus] if isinstance(focus, (set, frozenset)) else list(focus)
+            at = {ref(c): i for i, c in enumerate(chunks)}
+            lanes = [sorted((at[r] for r in g if r in at), key=lambda i: (order.index(i) if i in order else 999, i)) for g in groups]
+            focused: list[int] = []
+            while len(focused) < 8 and any(lanes):
+                for lane in lanes:
+                    if lane and len(focused) < 8:
+                        focused.append(lane.pop(0))
+            order = list(dict.fromkeys(focused + order))[:CONTEXT_TOP_CHUNKS]
         picked = [chunks[i] for i in sorted(order) if ref(chunks[i]) not in shown]
         if not picked:
             return stable, None, []
@@ -1154,7 +1318,7 @@ class NotebookService:
         progress: dict | None = None,
     ) -> NotebookNote:
         row = self.session.get(NotebookNoteTable, note_id)
-        if row is None or row.conversation_id != notebook_id:
+        if row is None or row.conversation_id != notebook_id or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(note_id)
         if progress is not None:
             answers = progress.get("answers") if isinstance(progress, dict) else None
@@ -1177,14 +1341,14 @@ class NotebookService:
 
     def delete_note(self, notebook_id: str, note_id: str) -> None:
         row = self.session.get(NotebookNoteTable, note_id)
-        if row is None or row.conversation_id != notebook_id:
+        if row is None or row.conversation_id != notebook_id or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(note_id)
         self.session.delete(row)
         self.session.commit()
 
     def note_to_source(self, notebook_id: str, note_id: str) -> NotebookSource:
         row = self.session.get(NotebookNoteTable, note_id)
-        if row is None or row.conversation_id != notebook_id:
+        if row is None or row.conversation_id != notebook_id or row.status == DELETED_STATUS:
             raise AgentRecordNotFound(note_id)
         clean = re.sub(r"\[(\d+)\]\(#cite-[^)]*\)", "", row.content)
         return self.add_text(notebook_id, title=f"笔记：{row.title}", text=clean, kind="note")

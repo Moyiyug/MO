@@ -1,6 +1,5 @@
 import { Check as CheckIcon, ChevronDown, ChevronRight, Compass, FileCode2, MoreHorizontal, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { toast } from 'sonner'
 
 import { useDeleteSource, useRepoTree, useUpdateSource } from '@/api/notebooks'
 import { Check } from '@/components/ui/check'
@@ -9,7 +8,7 @@ import { Menu } from '@/components/ui/menu'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import type { NotebookSource, RepoTreeNode } from '@/types/notebook'
 
-import { SOURCE_KIND_LABEL, taskStatusLabel } from './notebookText'
+import { SOURCE_KIND_LABEL, paperLine, taskStatusLabel } from './notebookText'
 import { groupNodes } from './repoTree'
 import { SourceKindIcon } from './sourceIcons'
 import { SourceReader } from './SourceReader'
@@ -27,6 +26,7 @@ export interface SourcesPanelProps {
 function originLabel(source: NotebookSource): string {
   if (source.kind === 'repo') return source.origin === 'github' ? 'GitHub 仓库' : '代码仓库 · 复用 MO 分析'
   if (source.kind === 'task') return `研究任务 · ${taskStatusLabel(source.task_status)}`
+  if (source.kind === 'paper') return paperLine(source)
   return SOURCE_KIND_LABEL[source.kind] ?? '来源'
 }
 
@@ -40,10 +40,11 @@ function shortTitle(source: NotebookSource): string {
   return title
 }
 
-type SourceFilter = 'all' | 'code' | 'task' | 'web' | 'doc'
+type SourceFilter = 'all' | 'code' | 'paper' | 'task' | 'web' | 'doc'
 
 const SOURCE_FILTERS: Array<{ id: Exclude<SourceFilter, 'all'>; label: string }> = [
   { id: 'code', label: '代码' },
+  { id: 'paper', label: '论文' },
   { id: 'task', label: '研究任务' },
   { id: 'web', label: '网页' },
   { id: 'doc', label: '文档' },
@@ -51,6 +52,7 @@ const SOURCE_FILTERS: Array<{ id: Exclude<SourceFilter, 'all'>; label: string }>
 
 function sourceFilterOf(source: NotebookSource): Exclude<SourceFilter, 'all'> {
   if (source.kind === 'repo') return 'code'
+  if (source.kind === 'paper') return 'paper'
   if (source.kind === 'task') return 'task'
   if (source.kind === 'url') return 'web'
   return 'doc'
@@ -59,6 +61,7 @@ function sourceFilterOf(source: NotebookSource): Exclude<SourceFilter, 'all'> {
 export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCollapse }: SourcesPanelProps) {
   const preview = useAgentUiStore((state) => state.sourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
+  const openDiscover = useAgentUiStore((state) => state.openDiscover)
   const updateSource = useUpdateSource()
   const enabledCount = sources.filter((source) => source.enabled).length
   const allOn = sources.length > 0 && enabledCount === sources.length
@@ -94,8 +97,8 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
         <button
           type="button"
           className="m3-btn m3-btn--filled"
-          title="按研究目标推荐论文、仓库和文档（即将推出）"
-          onClick={() => toast('发现来源即将推出：会按研究目标推荐论文、仓库和文档。现在可以先用「添加来源」。')}
+          title="按学习目标推荐论文和代码仓库，勾选后批量加入"
+          onClick={() => openDiscover(notebookId)}
         >
           <Compass aria-hidden="true" />
           发现来源
@@ -132,7 +135,7 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
         {!loading && sources.length === 0 ? (
           <div className="mo-nb-empty-sources">
             <p className="font-medium text-[var(--ui-ink)]">还没有来源</p>
-            <p>添加一个 GitHub 仓库，或 MO 分析过的仓库；也可以加研究任务、网页、文本或文件。</p>
+            <p>添加一个 GitHub 仓库或 arXiv 论文；也可以用「发现来源」按目标推荐，或加研究任务、网页、文本、文件。</p>
           </div>
         ) : null}
         <ul className="mo-nb-source-list">

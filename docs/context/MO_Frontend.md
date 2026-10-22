@@ -50,7 +50,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 
 - `NotebookLayout`：三栏，左「来源」（`SourcesPanel`）、中对话（`features/agent` 的时间线、`AgentComposer` 单行自增高输入框、`ApprovalCard`、`ToolCallCard`）、右「Studio」（`StudioPanel`）。打开笔记时右栏变宽显示笔记。
 - 侧栏折叠：任一侧收起后变成 52px 图标栏（`NotebookRails.tsx` 的 `SourcesRail` / `StudioRail`，样式在 `styles/app.css` 的 `.mo-nb-grid.no-left/no-right`）。左栏：展开、添加来源、每个来源图标；右栏：展开、6 个 Studio 工具、已有产出、添加笔记。tooltip portal 到栏外侧，不压住对话正文。
-- 来源：`AddSourceDialog`（任务 / 仓库 / 网页 / 文本 / 文件）、`SourceReader`、`RepoTreeView`（仓库文件树勾选）。「发现来源」按钮目前只弹“即将推出”。
+- 来源：`AddSourceDialog`（任务 / 仓库 / 网页 / 文本 / 文件）、`SourceReader`、`RepoTreeView`（仓库文件树勾选）。`AddSourceDialog` 新增「论文」（arXiv / DOI / PDF 链接）。`DiscoverSourcesDialog`：输入目标 → 骨架加载 → 论文/仓库分组列表（角色标签、理由、原文链接，已在笔记本的项置灰不可选）→ 勾选后一次加入。最新回答下的「打开发现来源」用该问题预填目标（`agentUiStore.openDiscover`）。论文引用 chip 带页码（`S1.63·p8`），已删除来源的引用显示「来源已删除」。
 - Studio：6 种产出磁贴（`studioKinds.tsx`），生成中显示阶段与停止按钮，每行的 ⋮ 菜单提供删除（带确认）；打开的笔记里可以「转为来源」和导出。`GlossaryView` 为可翻面术语卡（只看再看看、乱序、列表视图），`QuizView` 为代码自测，`callpath/` 为调用路径（步骤树 `CallPathTree` + 全屏流程图 `CallPathFlowchart`，可导出每条路径的 Mermaid）。
 - 引导学习：`GuidedLearningView`，与对话共用模式切换；动作请求单独放宽超时，出错后重新拉取状态。
 - 引用：`[S#.#]` 渲染为可点的引用 chip（`agentCitations.ts`），可跳到来源原文或代码位置。

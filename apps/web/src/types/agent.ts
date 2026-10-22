@@ -251,6 +251,11 @@ export interface ConversationMessage {
   input_fingerprint: string | null
   created_at: string
   tool_presentation?: AgentToolCallPresentation | null
+  /** P1-1/P1-2: claim labels after the evidence gate + snapshot of cited sources */
+  meta?: {
+    claims?: { label: string; text: string; evidence_ids: string[]; downgraded?: boolean }[]
+    citations?: Record<string, { source_id: string; chunk_id: string; title: string; kind?: string; page?: number }>
+  }
 }
 
 export interface AgentTurn {

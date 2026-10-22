@@ -23,7 +23,7 @@ export type SourcePreviewTarget = {
   highlightRef?: string | null
 }
 
-export type AddSourceMode = 'menu' | 'repo' | 'task' | 'url' | 'text' | 'file'
+export type AddSourceMode = 'menu' | 'repo' | 'paper' | 'task' | 'url' | 'text' | 'file'
 
 interface AgentUiState {
   sourcePreview: SourcePreviewTarget | null
@@ -32,6 +32,10 @@ interface AgentUiState {
   closeSourcePreview: () => void
   openAddSource: (notebookId: string, mode: AddSourceMode, intent?: 'review' | 'scout' | null) => void
   closeAddSource: () => void
+  /** Discover-sources dialog (PLAN §4); goal prefill is optional. */
+  discover: { notebookId: string; goal?: string } | null
+  openDiscover: (notebookId: string, goal?: string) => void
+  closeDiscover: () => void
   drafts: Record<string, string>
   handoffs: Record<string, AgentMessageHandoff>
   sidebarOpen: boolean
@@ -58,6 +62,9 @@ export const useAgentUiStore = create<AgentUiState>((set) => ({
   closeSourcePreview: () => set({ sourcePreview: null }),
   openAddSource: (notebookId, mode, intent = null) => set({ addSource: { notebookId, mode, intent } }),
   closeAddSource: () => set({ addSource: null }),
+  discover: null,
+  openDiscover: (notebookId, goal) => set({ discover: { notebookId, goal } }),
+  closeDiscover: () => set({ discover: null }),
   drafts: {},
   handoffs: {},
   sidebarOpen: false,

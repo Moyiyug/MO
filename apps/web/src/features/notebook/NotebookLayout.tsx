@@ -29,6 +29,7 @@ import type { AgentToolChoice, Conversation, ConversationMessage } from '@/types
 import type { NotebookSource } from '@/types/notebook'
 
 import { AddSourceDialog } from './AddSourceDialog'
+import { DiscoverSourcesDialog } from './DiscoverSourcesDialog'
 import { glossaryReviewRequest } from './glossary'
 import { GuidedLearningView } from './GuidedLearningView'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
@@ -87,6 +88,7 @@ export function NotebookLayout({
   }
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
+  const openDiscover = useAgentUiStore((state) => state.openDiscover)
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -318,6 +320,7 @@ export function NotebookLayout({
               onChooseTask,
               formatUserText: (text) => maskTaskIds(text, titleById),
               onRegenerate: activeTurn || archived ? undefined : (question) => void send(question),
+              onDiscover: archived ? undefined : (question) => openDiscover(conversationId, question),
             })}
             {hasMessages && questions.length > 0 && !activeTurn ? (
               <div className="mo-nb-followups" aria-label="建议问题">
@@ -404,6 +407,7 @@ export function NotebookLayout({
           if (intent === 'review' || intent === 'scout') startResearch(intent, source)
         }}
       />
+      <DiscoverSourcesDialog notebookId={conversationId} />
       <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} onOpenChange={setSettingsOpen} />
       <ExportDialog notebookId={conversationId} open={exportOpen} onOpenChange={setExportOpen} sources={sourceList} titleById={titleById} />
       <CreateTaskDialog

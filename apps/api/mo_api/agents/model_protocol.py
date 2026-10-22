@@ -211,13 +211,22 @@ class GatewayAgentModelClient:
                 break
             return current
 
+        # prose followed by a fenced ```json envelope: decode the envelope, ignore the trailer
+        envelope = re.search(r'\{\s*"content"\s*:', raw)
+        if envelope is not None and envelope.start() != brace:
+            candidates.append(raw[envelope.start():])
+
         def _loads(value: str) -> Any:
             try:
                 return json.loads(value)
             except json.JSONDecodeError:
                 # Models often put literal newlines / tabs inside the "content" string
-                # of long answers; strict=False accepts those control characters.
-                return json.loads(value, strict=False)
+                # of long answers; strict=False accepts those control characters. A trailing
+                # code fence / prose after the object is ignored (raw_decode).
+                try:
+                    return json.loads(value, strict=False)
+                except json.JSONDecodeError:
+                    return json.JSONDecoder(strict=False).raw_decode(value)[0]
 
         for candidate in candidates:
             try:

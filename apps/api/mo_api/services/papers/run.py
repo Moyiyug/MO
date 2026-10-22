@@ -277,9 +277,25 @@ async def _cards(picks, records, registry, repository, gateway, budget: CallBudg
         else:
             draft = CardDraft(raw={}, finish_reason=None, usage=TokenUsage(), error="MODEL_ERROR")
         card = build_card(draft, record, text, pick.paper_key)
+        if card.status != "template" and _support_enabled():
+            from .support import check_card_support
+
+            async def _complete_json(recipe, messages):
+                reply = await gateway.complete_recipe(recipe, messages)
+                return reply if isinstance(reply, str) else getattr(reply, "text", "") or ""
+
+            card, support = await check_card_support(_complete_json, card)
+            if support.get("flagged"):
+                logger.info("paper card support flagged %d fields key=%s", len(support["flagged"]), pick.paper_key)
         repository.save_card(card, card_fingerprint)
         cards.append(card)
     return cards, cached_cards
+
+
+def _support_enabled() -> bool:
+    import os
+
+    return os.environ.get("MO_FAITH_CHECK", "1") != "0"
 
 
 def _fingerprint(repo_urls: list[str], goal: str, settings) -> str:

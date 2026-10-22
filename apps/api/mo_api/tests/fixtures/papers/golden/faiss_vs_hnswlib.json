@@ -2,7 +2,7 @@
   "calls_used": 6,
   "cards": [
     {
-      "card_version": "paper-card-v1",
+      "card_version": "paper-card-v2",
       "claims": [],
       "cost_tokens": 0,
       "dataset": "",
@@ -23,6 +23,7 @@
       "method": {
         "quote": "We build a navigable small world for nearest neighbor search over stored vectors.",
         "section": "method",
+        "support": "",
         "text": "分层小世界图",
         "verified": true
       },
@@ -31,12 +32,14 @@
       "problem": {
         "quote": "A navigable small world graph keeps long-range links beyond the local neighborhood.",
         "section": "sec-4.2",
+        "support": "",
         "text": "沿图保持长程连接",
         "verified": true
       },
       "rationale": {
         "quote": "this sentence is not in the fixture text at all",
         "section": "method",
+        "support": "",
         "text": "HIDDEN_METHOD_PROSE",
         "verified": false
       },
@@ -48,7 +51,7 @@
       "year": 2016
     },
     {
-      "card_version": "paper-card-v1",
+      "card_version": "paper-card-v2",
       "claims": [],
       "cost_tokens": 0,
       "dataset": "",
@@ -59,6 +62,7 @@
       "method": {
         "quote": "The review groups graph indexes by how they keep long range links.",
         "section": "abstract",
+        "support": "",
         "text": "按图索引分组",
         "verified": true
       },
@@ -67,6 +71,7 @@
       "problem": {
         "quote": "This survey reviews approximate nearest neighbor search for large collections.",
         "section": "abstract",
+        "support": "",
         "text": "回顾近似近邻算法",
         "verified": true
       },
@@ -79,7 +84,7 @@
       "year": 2019
     },
     {
-      "card_version": "paper-card-v1",
+      "card_version": "paper-card-v2",
       "claims": [],
       "cost_tokens": 0,
       "dataset": "",
@@ -90,6 +95,7 @@
       "method": {
         "quote": "We evaluate approximate nearest neighbor search indexes on recall and speed.",
         "section": "experiments",
+        "support": "",
         "text": "评测召回和速度",
         "verified": true
       },
@@ -98,6 +104,7 @@
       "problem": {
         "quote": "ANN benchmarks compare approximate nearest neighbor search under one protocol.",
         "section": "intro",
+        "support": "",
         "text": "统一协议比较近邻检索",
         "verified": true
       },
@@ -110,7 +117,7 @@
       "year": 2018
     },
     {
-      "card_version": "paper-card-v1",
+      "card_version": "paper-card-v2",
       "claims": [],
       "cost_tokens": 0,
       "dataset": "",
@@ -121,6 +128,7 @@
       "method": {
         "quote": "We compress vectors and scan them with GPU similarity search kernels.",
         "section": "method",
+        "support": "",
         "text": "在 GPU 上压缩并扫描向量",
         "verified": true
       },
@@ -129,6 +137,7 @@
       "problem": {
         "quote": "Billion scale search on GPUs is limited by memory traffic across the device.",
         "section": "intro",
+        "support": "",
         "text": "显存流量限制了搜索",
         "verified": true
       },

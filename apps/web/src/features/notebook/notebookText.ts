@@ -1,5 +1,6 @@
 import { safeBusinessText } from '@/features/agent/toolPresentation'
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
+import type { NotebookSource } from '@/types/notebook'
 
 const TASK_ID = /\b[0-9a-f]{32}\b/g
 
@@ -38,6 +39,7 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   text: '粘贴文本',
   file: '文件',
   note: '笔记',
+  paper: '论文',
 }
 
 export function notebookTitle(title: string | null | undefined, titleById: Record<string, string> = {}): string {
@@ -58,3 +60,15 @@ export function codeOnFirstMention(texts: string[]): string[] {
     }),
   )
 }
+
+/** "Malkov 等 · 2016 · 12 页" or "… · 仅摘要" when the full text could not be read. */
+export function paperLine(source: NotebookSource): string {
+  const info = source.paper ?? {}
+  const first = info.authors?.[0]?.split(/\s+/).slice(-1)[0]
+  const who = first ? `${first}${(info.authors?.length ?? 0) > 1 ? ' 等' : ''}` : '论文'
+  const parts = [who]
+  if (info.year) parts.push(String(info.year))
+  parts.push(info.abstract_only ? '仅摘要' : info.pages ? `${info.pages} 页` : '全文')
+  return parts.join(' · ')
+}
+

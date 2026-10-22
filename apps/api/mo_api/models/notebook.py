@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
-SourceKind = Literal["task", "repo", "url", "text", "file", "note"]
+SourceKind = Literal["task", "repo", "url", "text", "file", "note", "paper"]
 StudioKind = Literal["study_guide", "principles", "call_paths", "glossary", "faq", "quiz"]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -30,6 +30,8 @@ class NotebookSource(BaseModel):
     error_message: str | None = None
     # Repo sources: "task_analysis" (reused MO analysis) or "github" (live fetch).
     origin: str | None = None
+    paper: dict[str, Any] | None = None  # kind=paper: paper_key, authors, year, fulltext, pages, sections
+    duplicate: bool = False  # add_paper: already in this notebook
     created_at: datetime
     updated_at: datetime
 
@@ -58,7 +60,7 @@ class NotebookSourceDetail(NotebookSource):
 
 
 class NotebookSourceCreate(BaseModel):
-    kind: Literal["task", "repo", "url", "text"]
+    kind: Literal["task", "repo", "url", "text", "paper"]
     task_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = None
     url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)] | None = None
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None

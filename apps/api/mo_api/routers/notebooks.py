@@ -98,6 +98,15 @@ def list_sources(notebook_id: str, session: Session = Depends(get_session)):
         return _not_found()
 
 
+@router.get("/{notebook_id}/deleted-sources")
+def list_deleted_sources(notebook_id: str, session: Session = Depends(get_session)):
+    """Tombstones of deleted sources: old [S#.#] citations show 「来源已删除」 (P1-2)."""
+    try:
+        return NotebookService(session).deleted_sources(notebook_id)
+    except AgentRecordNotFound:
+        return _not_found()
+
+
 @router.post("/{notebook_id}/sources", response_model=NotebookSource, status_code=201)
 async def add_source(notebook_id: str, payload: NotebookSourceCreate, session: Session = Depends(get_session)):
     service = NotebookService(session)
@@ -110,6 +119,10 @@ async def add_source(notebook_id: str, payload: NotebookSourceCreate, session: S
             return service.add_task(notebook_id, payload.task_id)
         if payload.kind == "repo":
             return await service.add_repo(notebook_id, url=payload.url, task_id=payload.task_id)
+        if payload.kind == "paper":
+            if not payload.url:
+                raise SourceIngestError("PAPER_URL_INVALID", "请输入 arXiv 编号、DOI 或论文链接。")
+            return await service.add_paper(notebook_id, payload.url)
         if payload.kind == "url":
             if not payload.url:
                 raise SourceIngestError("URL_INVALID", "请输入网址。")
@@ -457,3 +470,77 @@ def export_note(notebook_id: str, note_id: str, format: str = Query(default="md"
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="mo-note.md"'},
     )
+
+
+# ---- discover sources dialog (PLAN §4) -------------------------------------------------------
+from pydantic import BaseModel, Field as _Field  # noqa: E402
+
+from ..services import notebook_discover  # noqa: E402
+
+
+class DiscoverRequest(BaseModel):
+    goal: str = _Field(min_length=2, max_length=300)
+    kinds: list[str] = _Field(default_factory=lambda: ["repo", "paper"])
+
+
+class BatchItem(BaseModel):
+    kind: str
+    ref: str = _Field(min_length=1, max_length=500)
+
+
+class BatchRequest(BaseModel):
+    items: list[BatchItem] = _Field(min_length=1, max_length=10)
+
+
+@router.post("/{notebook_id}/discover", status_code=202)
+async def start_discover(notebook_id: str, payload: DiscoverRequest, session: Session = Depends(get_session)):
+    kinds = [k for k in payload.kinds if k in {"repo", "paper"}] or ["repo", "paper"]
+    try:
+        row = notebook_discover.DiscoverService(session).start(notebook_id, payload.goal, kinds)
+        out = notebook_discover.public(row)
+    except AgentRecordNotFound:
+        return _not_found()
+    finally:
+        session.close()
+    notebook_discover.launch(out["id"])
+    return out
+
+
+@router.get("/{notebook_id}/discover/latest")
+def latest_discover(notebook_id: str, session: Session = Depends(get_session)):
+    return notebook_discover.public(notebook_discover.DiscoverService(session).get(notebook_id), session)
+
+
+@router.get("/{notebook_id}/discover/{run_id}")
+def get_discover(notebook_id: str, run_id: str, session: Session = Depends(get_session)):
+    row = notebook_discover.DiscoverService(session).get(notebook_id, run_id)
+    return notebook_discover.public(row, session) if row else _not_found()
+
+
+@router.post("/{notebook_id}/sources/batch")
+async def batch_add_sources(notebook_id: str, payload: BatchRequest, session: Session = Depends(get_session)):
+    """Add the sources picked in the discover dialog; each item reports its own outcome."""
+    service = NotebookService(session)
+    try:
+        service.list_sources(notebook_id)
+    except AgentRecordNotFound:
+        session.close()
+        return _not_found()
+    results = []
+    try:
+        for item in payload.items:
+            try:
+                if item.kind == "repo":
+                    source = await service.add_repo(notebook_id, url=item.ref, task_id=None)
+                elif item.kind == "paper":
+                    source = await service.add_paper(notebook_id, item.ref)
+                else:
+                    raise SourceIngestError("KIND_INVALID", "不支持的来源类型。")
+                results.append({"ref": item.ref, "ok": True, "source": source.model_dump(mode="json")})
+            except SourceIngestError as exc:
+                results.append({"ref": item.ref, "ok": False, "error": exc.code, "detail": exc.message})
+            except Exception as exc:  # noqa: BLE001 - one bad item must not fail the batch
+                results.append({"ref": item.ref, "ok": False, "error": "ADD_FAILED", "detail": type(exc).__name__})
+    finally:
+        session.close()
+    return {"results": results, "added": sum(1 for r in results if r["ok"])}

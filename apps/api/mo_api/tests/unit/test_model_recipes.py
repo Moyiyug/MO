@@ -127,6 +127,8 @@ def _tool_response() -> Any:
 _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None, bool]] = [
     ("ops.ping", ModelRole.FAST, ThinkingLevel.OFF, False, 32, None, False),
     ("discovery.brief", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, None, False),
+    ("discovery.paper_queries", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
+    ("discovery.paper_rerank", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, None, False),
     ("discovery.rerank", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, None, False),
     ("repo.card_infer", ModelRole.FAST, ThinkingLevel.OFF, True, 1024, None, False),
     ("code.understanding", ModelRole.FAST, ThinkingLevel.OFF, True, 1024, None, False),
@@ -157,6 +159,8 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
     ("notebook.tutor", ModelRole.FAST, ThinkingLevel.OFF, True, 4096, 120.0, False),
     ("notebook.callgraph", ModelRole.FAST, ThinkingLevel.OFF, True, 16384, 240.0, False),
     ("notebook.citecheck", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, 90.0, False),
+    ("notebook.faithcheck", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, 90.0, False),
+    ("notebook.papertree", ModelRole.FAST, ThinkingLevel.OFF, True, 256, 30.0, False),
     ("notebook.callgraph_names", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, 60.0, False),
     ("paper.query_fill", ModelRole.FAST, ThinkingLevel.OFF, True, 512, None, False),
     ("paper.extract_card", ModelRole.FAST, ThinkingLevel.OFF, True, 2048, None, False),
@@ -165,7 +169,7 @@ _CATALOG_SPEC: list[tuple[str, ModelRole, ThinkingLevel, bool, int, float | None
 
 def test_catalog_ids_match_spec() -> None:
     assert set(RECIPES) == {row[0] for row in _CATALOG_SPEC}
-    assert len(RECIPES) == 35
+    assert len(RECIPES) == 39
 
 
 @pytest.mark.parametrize(

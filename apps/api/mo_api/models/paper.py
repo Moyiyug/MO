@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 SCHEMA_VERSION = "paper-scout-v1"
-CARD_VERSION = "paper-card-v1"
+CARD_VERSION = "paper-card-v2"  # v2: P1-4 semantic support check
 
 NO_GOOD_PAPERS = "没有找到足够相关的论文"
 
@@ -184,6 +184,7 @@ class CardField(BaseModel):
     quote: str = Field(max_length=300)
     section: str = Field(max_length=40)
     verified: bool = False
+    support: str = ""  # P1-4 semantic check: "", supported, partial, unsupported, contradicted
 
 
 class KeyNumber(BaseModel):

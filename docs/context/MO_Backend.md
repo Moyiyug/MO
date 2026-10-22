@@ -204,7 +204,10 @@ Agent conversation:
 | GET | `""` | 笔记本列表（会话 + 来源/笔记计数） |
 | GET | `/repo-options`、`/task-options` | 可添加为来源的仓库和研究任务 |
 | PATCH | `/{id}` | 重命名 |
-| GET/POST | `/{id}/sources` | 来源列表；添加 `task \| repo \| url \| text` 来源 |
+| GET/POST | `/{id}/sources` | 来源列表；添加 `task \| repo \| url \| text \| paper` 来源（paper 接 arXiv/DOI/PDF 链接） |
+| POST | `/{id}/sources/batch` | 发现弹窗一次加入多个仓库/论文，逐项返回成败 |
+| POST | `/{id}/discover`；GET `/{id}/discover/latest`、`/{id}/discover/{run_id}` | 发现来源：启动后台运行（202），轮询结果；`in_notebook` 读取时按当前来源计算 |
+| GET | `/{id}/deleted-sources` | 已删来源的墓碑，供旧引用显示「来源已删除」 |
 | POST | `/{id}/sources/upload` | 上传文件来源（PDF/DOCX/文本） |
 | GET/PATCH/DELETE | `/{id}/sources/{source_id}` | 来源详情（分块）；启用/停用、改名；删除 |
 | GET/PUT | `/{id}/sources/{source_id}/tree` | 仓库来源文件树与勾选 |
@@ -457,6 +460,10 @@ ReportV3CompatibilityMapper
   - 旧笔记（线性 steps 或纯 Markdown）经过同一个校验器转换成链。
   - 已知问题：同一仓库多次生成时，路径条数会在 2 和 3 之间波动。
 - **引导学习**（`services/notebook_guided.py`，配方 `notebook.tutor*`）：阶段由代码控制，模型只填当前阶段的 JSON 内容。第三次答错，或用户点「直接告诉我」，进入 revealed 并给出补救讲解；「我懂了，跳过」直接前进。掌握度写入 `notebook_concept_mastery`（`services/notebook_mastery.py`），与闪卡、自测共用。
+- **论文来源**（`services/notebook_paper.py`）：下载走共享缓存与 SSRF 防护（`fetch_bytes`），`parse_pdf_pages` 保留页码；标题识别会拒绝公式行、页眉页脚（≥3 页重复的行）和乱序编号。向量在 `<paper_index_dir>/nbvec/<source_id>.npy`（`adapters/embeddings/paper_embedder.py`）。`MO_PAPER_TREE=1` 时 `runtime._paper_focus` 先调 `notebook.papertree` 选章节，`focus_groups` 按章节返回分块，`build_context_parts(focus=list[list[str]])` 在各章节间轮流取最优块。评测脚本与结果见 MO_Tech §1.2。
+- **发现来源**（`services/notebook_discover.py`）：`DiscoverService.start/run`，仓库与论文并行，失败的源写入 `notes`；后台任务不持有 DB 连接等待模型。
+- **Agent 回答信封**（`agents/model_protocol.py`）：模型先写正文再附 ```json 信封时也能解析（`{"content":` 候选 + `raw_decode` 兜底），不会把原始 JSON 漏给用户。没有运行日志证据却带 `claims_reproduction_success` 时直接清掉该标记，不把整条回答降为待核实。
+- **引用语义核对**（`services/citation_faithfulness.py`）：抽取带 `[S#.#]` 的句子（句号后的标签归前一句），按风险排序最多核对 16 句；结果写 `meta.faithfulness`。
 - **会话与等待**：笔记本路由和引导学习任务在 `await` 模型时不持有池化的 DB 连接。新增路由也要遵守这一点。
 
 ### 6.6 计划生成状态与幂等（`services/plan_generation.py`）

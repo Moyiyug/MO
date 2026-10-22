@@ -40,6 +40,7 @@
 | Agent / 笔记本 | `services/conversation_service.py` → `agents/runtime.py` → `agents/skills/catalog.py` + `agents/tools/domain_tools.py` → `services/agent_research_facade.py`；笔记本在 `routers/notebooks.py`、`services/notebook_*.py` |
 | 报告 | `services/slot_report.py`（默认流程）、`reader_report_*`、`report_*`、`report_regeneration_plan.py` |
 | 论文 / 机制 | `services/papers/`、`adapters/paper_research/`、`adapters/paper_sources/`、`services/mechanism/` |
+| 笔记本论文来源 / 发现来源 | `services/notebook_paper.py`（`MO_PAPER_TREE` 目录树检索）、`services/notebook_discover.py`、`services/citation_faithfulness.py`；前端 `features/notebook/DiscoverSourcesDialog.tsx` |
 | API Key 设置 | `routers/settings.py`、`services/api_key_store.py`、`services/api_key_probe.py` |
 | 前端 | `apps/web/src/app`（router、routePaths、layouts）、`features/*`、`api/*`、`stores/*`、`styles/m3.css` |
 

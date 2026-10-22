@@ -257,7 +257,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           activeTurn={activeTurn}
           archived={archived}
           scenarioSelection={false}
-          placeholder="就勾选的来源提问，例如：这个仓库的核心算法是什么？"
+          placeholder="就勾选的来源提问，例如：核心方法是怎么工作的？"
           {...extra}
         />
       )}
