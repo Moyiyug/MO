@@ -105,20 +105,44 @@ def _heading(line: str) -> str | None:
     if _NAMED_HEAD.match(s):
         return s.rstrip(".")
     m = _NUM_HEAD.match(s)
-    if m and len(m.group("title").split()) <= 9 and not re.search(r"\d{3,}|[=<>]", m.group("title")):
+    title = m.group("title") if m else ""
+    if m and len(title.split()) <= 9 and not re.search(r"\d{3,}|[=<>←→(){}\[\]]", title) and not title.endswith("-"):
         return s
     return None
+
+
+def running_lines(pages: list[str]) -> set[str]:
+    """Short lines repeated on 3+ pages (running headers/footers), digits normalised."""
+    seen: dict[str, int] = {}
+    for page in pages:
+        for key in {re.sub(r"\d+", "#", ln.strip()) for ln in page.split("\n") if 0 < len(ln.strip()) < 90}:
+            seen[key] = seen.get(key, 0) + 1
+    return {k for k, n in seen.items() if n >= 3} if len(pages) >= 3 else set()
+
+
+def _top(head: str) -> int | None:
+    m = re.match(r"^(\d{1,2})[.\s]", head)
+    return int(m.group(1)) if m else None
 
 
 def segments(paper: PaperText) -> list[tuple[int | None, str, str]]:
     """(page, heading, text) runs in reading order; stops at the reference list."""
     out: list[tuple[int | None, str, str]] = []
     heading = "Front matter"
+    skip = running_lines(paper.pages) if paper.paged else set()
+    last_top = 0
     for index, page in enumerate(paper.pages):
         page_no = index + 1 if paper.paged else None
         buf: list[str] = []
         for line in page.split("\n"):
+            if skip and re.sub(r"\d+", "#", line.strip()) in skip:
+                continue
             head = _heading(line) if len(line) < 90 else None
+            top = _top(head) if head else None
+            if top is not None and not (last_top <= top <= last_top + 3):
+                head = None  # numbered list item or citation, not a section
+            elif top is not None:
+                last_top = top
             if head:
                 if buf:
                     out.append((page_no, heading, "\n".join(buf).strip()))
