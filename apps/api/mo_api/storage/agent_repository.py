@@ -104,6 +104,7 @@ def _message(row: ConversationMessageTable) -> ConversationMessage:
         idempotency_key=row.idempotency_key,
         input_fingerprint=row.input_fingerprint,
         created_at=row.created_at,
+        meta=dict(row.meta or {}),
     )
 
 
@@ -810,6 +811,7 @@ class AgentRepository:
         tool_call_id: str | None = None,
         task_id: str | None = None,
         evidence_ids: list[str] | None = None,
+        meta: dict | None = None,
     ) -> ConversationMessage:
         conversation = self.session.get(ConversationTable, conversation_id)
         if conversation is None:
@@ -825,6 +827,7 @@ class AgentRepository:
             tool_call_id=tool_call_id,
             task_id=task_id,
             evidence_ids=evidence_ids or [],
+            meta=meta or {},
         )
         conversation.last_message_seq = next_seq
         conversation.updated_at = _utcnow()

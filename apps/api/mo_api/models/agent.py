@@ -210,6 +210,7 @@ class ConversationMessage(BaseModel):
     input_fingerprint: str | None = None
     created_at: datetime
     tool_presentation: AgentToolCallPresentation | None = None
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class AgentTurn(BaseModel):

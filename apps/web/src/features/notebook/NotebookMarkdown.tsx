@@ -24,7 +24,7 @@ const NO_EVIDENCE: string[] = []
 export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, onSourceRef, onEvidence, className, readable = true }: NotebookMarkdownProps) {
   const prepared = useMemo(() => {
     const ledger = buildAgentCitationMap(content, evidenceIds)
-    const sources = linkSourceCitations(ledger.markdown, { titleByPrefix: chunks.titleByPrefix })
+    const sources = linkSourceCitations(ledger.markdown, { titleByPrefix: chunks.titleByPrefix, deletedByPrefix: chunks.deletedByPrefix })
     const markdown = markInferences(redactAgentMarkdown(sources.markdown, '内容包含无法安全展示的技术信息。'))
     const titles: Record<string, string> = { ...ledger.titles }
     for (const [href, ref] of Object.entries(sources.refByHref)) {

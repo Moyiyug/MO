@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { api } from '@/api/client'
@@ -19,6 +19,8 @@ export interface ChunkIndex {
   /** "S2" → title (also used to decide whether a label is linkable) */
   titleByPrefix: Record<string, string>
   sourceIdByPrefix: Record<string, string>
+  /** "S3" → title of a deleted source: its old citations read 「来源已删除」 */
+  deletedByPrefix?: Record<string, string>
 }
 
 /** Every chunk of every source, keyed by visible label (S2.3), for click-to-open. */
@@ -34,7 +36,14 @@ export function useChunkIndex(notebookId: string, sources: NotebookSource[] | un
       staleTime: 60_000,
     })),
   })
-  const signature = results.map((result) => result.dataUpdatedAt).join(',')
+  const deleted = useQuery({
+    queryKey: [...notebookKeys.sources(notebookId), 'deleted'] as const,
+    queryFn: () =>
+      api<{ ref: string; title: string }[]>(`/api/notebooks/${encodeURIComponent(notebookId)}/deleted-sources`),
+    enabled: Boolean(notebookId),
+    staleTime: 60_000,
+  })
+  const signature = results.map((result) => result.dataUpdatedAt).join(',') + `|d${deleted.dataUpdatedAt}`
   const listKey = list.map((source) => `${source.id}:${source.title}`).join('|')
   return useMemo(() => {
     const byRef: Record<string, ChunkRef> = {}
@@ -58,7 +67,11 @@ export function useChunkIndex(notebookId: string, sources: NotebookSource[] | un
         }
       }
     }
-    return { byRef, titleByPrefix, sourceIdByPrefix }
+    const deletedByPrefix: Record<string, string> = {}
+    for (const item of Array.isArray(deleted.data) ? deleted.data : []) {
+      if (!titleByPrefix[item.ref]) deletedByPrefix[item.ref] = item.title
+    }
+    return { byRef, titleByPrefix, sourceIdByPrefix, deletedByPrefix }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, listKey])
 }

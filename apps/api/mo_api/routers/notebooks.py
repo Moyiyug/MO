@@ -98,6 +98,15 @@ def list_sources(notebook_id: str, session: Session = Depends(get_session)):
         return _not_found()
 
 
+@router.get("/{notebook_id}/deleted-sources")
+def list_deleted_sources(notebook_id: str, session: Session = Depends(get_session)):
+    """Tombstones of deleted sources: old [S#.#] citations show 「来源已删除」 (P1-2)."""
+    try:
+        return NotebookService(session).deleted_sources(notebook_id)
+    except AgentRecordNotFound:
+        return _not_found()
+
+
 @router.post("/{notebook_id}/sources", response_model=NotebookSource, status_code=201)
 async def add_source(notebook_id: str, payload: NotebookSourceCreate, session: Session = Depends(get_session)):
     service = NotebookService(session)

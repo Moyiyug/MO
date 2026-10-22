@@ -43,6 +43,9 @@ class ConversationMessageTable(SQLModel, table=True):
     idempotency_key: str | None = Field(default=None, index=True)
     input_fingerprint: str | None = None
     created_at: datetime = Field(default_factory=_utcnow, index=True)
+    # Assistant metadata: {"claims": [...labels after the R-003 gate...],
+    # "citations": {"S1.2": {source_id, chunk_id, title, kind, page?}}} (P1-1 / P1-2).
+    meta: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
 class AgentTurnTable(SQLModel, table=True):

@@ -520,6 +520,128 @@ _E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
 _S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
 _SPLIT = re.compile(r"\s*[,，;；、]\s*")
 
+# P1-3: model-visible history budget (characters of stored message bodies). The newest turns
+# are always kept; older ones are cut in big steps so the request prefix stays stable for
+# many turns between moves (DeepSeek prefix cache).
+HISTORY_CHAR_BUDGET = 100_000
+
+
+def _message_size(message: Any) -> int:
+    return len(message.content or "") + 16
+
+
+def history_window_start(messages: list[Any], current_user_message_id: str | None) -> int:
+    """Index of the first stored message the model sees.
+
+    Deterministic in the stored history: the cut only moves when the kept suffix grows past
+    the budget, then jumps forward by about half a budget to the next user message, so
+    consecutive requests stay append-only. The cut is always on a user message (a tool
+    result is never separated from its call) and never after the current user message."""
+    if not messages:
+        return 0
+    sizes = [_message_size(m) for m in messages]
+    total = sum(sizes)
+    budget = HISTORY_CHAR_BUDGET
+    if total <= budget:
+        return 0
+    users = [i for i, m in enumerate(messages) if getattr(m.role, "value", m.role) == "user"]
+    user_set = set(users)
+    current = next((i for i, m in enumerate(messages) if m.id == current_user_message_id), None)
+    limit = current if current is not None else (users[-1] if users else len(messages) - 1)
+    cut, suffix = 0, total
+    while suffix > budget:
+        step, nxt = 0, None
+        for index in range(cut, len(messages)):
+            if index > cut and index in user_set and step >= budget // 2:
+                nxt = index
+                break
+            step += sizes[index]
+        if nxt is None or nxt > limit:
+            nxt = next((u for u in reversed(users) if cut < u <= limit), None)
+            if nxt is None:
+                break
+            suffix -= sum(sizes[cut:nxt])
+            cut = nxt
+            break
+        suffix -= sum(sizes[cut:nxt])
+        cut = nxt
+    return min(cut, limit)
+
+
+def history_projection_note(older: list[Any]) -> str:
+    """Model-only projection of the trimmed history (no model call, deterministic)."""
+    asked = [
+        re.sub(r"\s+", " ", m.content or "").strip()[:80]
+        for m in older
+        if getattr(m.role, "value", m.role) == "user" and (m.content or "").strip()
+    ]
+    lines = [
+        f"（较早的 {len(older)} 条消息、{len(asked)} 轮对话没有放进上下文，原文仍保存在对话里。"
+        "如果用户提到这些轮次里的细节而下面没有，请直接说明并请用户补充，不要猜。）"
+    ]
+    if asked:
+        lines.append("较早轮次里用户问过（最近 12 条）：")
+        lines.extend(f"- {item}" for item in asked[-12:])
+    return "\n".join(lines)
+
+
+PENDING_MARK = "（待核实）"
+_SENTENCE_END = re.compile(r"[。！？!?；;\n]")
+
+
+def _bigrams(text: str) -> set[str]:
+    compact = re.sub(r"[\s\W_]+", "", text or "")
+    return {compact[i : i + 2] for i in range(max(len(compact) - 1, 0))}
+
+
+def mark_pending_sentences(content: str, claim_texts: list[str]) -> str:
+    """Make claims the evidence gate downgraded visible in the answer body (P1-1).
+
+    The sentence that states a downgraded claim gets 「（待核实）」 before its end mark; a claim
+    no sentence matches is listed in a trailing 「待核实」 note so certainty is never shown
+    for an unsupported statement."""
+    text = content or ""
+    unmatched: list[str] = []
+    for claim in claim_texts:
+        claim = (claim or "").strip()
+        if not claim:
+            continue
+        spans: list[tuple[int, int]] = []
+        start = 0
+        for match in _SENTENCE_END.finditer(text):
+            spans.append((start, match.start()))
+            start = match.end()
+        if start < len(text):
+            spans.append((start, len(text)))
+        key = re.sub(r"[。！？!?；;，,\s]+$", "", claim)
+        target = None
+        position = text.find(key) if key else -1
+        if position >= 0:
+            target = next((span for span in spans if span[0] <= position < max(span[1], span[0] + 1)), None)
+        if target is None:
+            want = _bigrams(claim)
+            best, best_score = None, 0.0
+            for span in spans:
+                got = _bigrams(text[span[0] : span[1]])
+                if not want or not got:
+                    continue
+                score = len(want & got) / len(want)
+                if score > best_score:
+                    best, best_score = span, score
+            if best is not None and best_score >= 0.6:
+                target = best
+        if target is None:
+            unmatched.append(claim)
+            continue
+        end = target[1]
+        if PENDING_MARK in text[target[0] : end + len(PENDING_MARK)]:
+            continue
+        text = text[:end] + PENDING_MARK + text[end:]
+    if unmatched:
+        lines = "\n".join(f"> - {item}" for item in unmatched)
+        text = text.rstrip() + "\n\n> **待核实**：以下说法暂时没有可核对的来源依据：\n" + lines
+    return text
+
 
 def _norm_e(ref: str) -> str:
     return f"E{int(ref[1:]):02d}"
@@ -1257,6 +1379,7 @@ class AgentTurnRuntime:
             content=scrub_internal_codes(text),
             turn_id=turn_id,
             evidence_ids=evidence_ids,
+            **self._message_meta_kwargs(turn.conversation_id, text, reply),
         )
 
     def _complete_final(
@@ -1279,6 +1402,7 @@ class AgentTurnRuntime:
             turn_id=turn_id,
             task_id=message_task_id,
             evidence_ids=evidence_ids,
+            **self._message_meta_kwargs(turn.conversation_id, content, reply),
         )
         saved = self.repository.finish_turn(turn_id, status=TurnStatus.COMPLETED)
         self.repository.append_event(
@@ -1437,15 +1561,21 @@ class AgentTurnRuntime:
             evidence[evidence_id] = EvidenceDescriptor(
                 id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
             )
-        errors = validate_assistant_claims(reply.claims, evidence=evidence)
-        if errors:
-            # Prefer delivering the assistant draft over failing the whole turn.
-            for claim in reply.claims:
+        # Prefer delivering the assistant draft over failing the whole turn: only the claims
+        # that fail the gate are downgraded to pending, and the visible body says so (P1-1).
+        downgraded: list[str] = []
+        self._downgraded_claims = set()
+        for claim in reply.claims:
+            if validate_assistant_claims([claim], evidence=evidence):
                 claim.label = ClaimLabel.PENDING
                 claim.claims_reproduction_success = False
-            errors = validate_assistant_claims(reply.claims, evidence=evidence)
-            if errors and strict:
-                raise _ClaimGateError(errors[0].code)
+                downgraded.append(claim.text)
+                self._downgraded_claims.add(id(claim))
+        errors = validate_assistant_claims(reply.claims, evidence=evidence)
+        if errors and strict:
+            raise _ClaimGateError(errors[0].code)
+        if downgraded:
+            content = mark_pending_sentences(content, downgraded)
 
         claim_ledger = [
             evidence_id
@@ -1468,6 +1598,39 @@ class AgentTurnRuntime:
         if message_task is None and e_order and bound:
             message_task = bound
         return content, ordered, message_task
+
+    def _message_meta_kwargs(self, conversation_id: str, content: str, reply: AgentModelTurn) -> dict[str, Any]:
+        """Claim labels after the gate + a snapshot of the [S#.#] sources the body cites."""
+        meta: dict[str, Any] = {}
+        if reply.claims:
+            meta["claims"] = [
+                {
+                    "label": getattr(claim.label, "value", str(claim.label)),
+                    "text": claim.text,
+                    "evidence_ids": list(claim.evidence_ids),
+                    "downgraded": id(claim) in getattr(self, "_downgraded_claims", set()),
+                }
+                for claim in reply.claims
+            ]
+        if self.notebook is not None:
+            refs = [ref for group in _S_REF.findall(content or "") for ref in _SPLIT.split(group)]
+            if refs:
+                try:
+                    snapshot = self.notebook.citation_snapshot(conversation_id, refs)
+                except Exception:
+                    snapshot = {}
+                if snapshot:
+                    meta["citations"] = snapshot
+        if not meta:
+            return {}
+        try:
+            import inspect
+
+            if "meta" not in inspect.signature(self.repository.append_message).parameters:
+                return {}
+        except (TypeError, ValueError):
+            return {}
+        return {"meta": meta}
 
     def _fail(self, turn_id: str, code: str) -> TurnOutcome:
         turn = self.repository.fail_turn(turn_id, error_code=code)
@@ -1562,7 +1725,14 @@ class AgentTurnRuntime:
             for anchor, text in state.get("notes") or []:
                 notes_at.setdefault(int(anchor), []).append(text)
         messages: list[dict[str, Any]] = []
+        start = history_window_start(db_messages, turn.user_message_id)
+        if start:
+            messages.append({"role": "system", "content": history_projection_note(db_messages[:start])})
+            for anchor in [a for a in notes_at if a < start]:
+                notes_at.pop(anchor)
         for index, message in enumerate(db_messages):
+            if index < start:
+                continue
             for text in notes_at.pop(index, []):
                 messages.append({"role": "system", "content": text})
             for text in blocks_before.get(message.id, []):
@@ -1573,8 +1743,15 @@ class AgentTurnRuntime:
         return [*prefix, *messages]
 
     def _db_messages(self, conversation_id: str) -> list[Any]:
-        messages, _cursor = self.repository.page_messages(conversation_id, limit=200)
-        return list(messages)
+        """Every stored message, oldest first (P1-3: never only the oldest 200)."""
+        out: list[Any] = []
+        cursor: str | None = None
+        for _ in range(10_000):
+            page, cursor = self.repository.page_messages(conversation_id, limit=500, cursor=cursor)
+            out.extend(page)
+            if not cursor:
+                break
+        return out
 
     def _conversation_turns(self, turn: Any) -> list[Any]:
         lister = getattr(self.repository, "list_conversation_turns", None)
