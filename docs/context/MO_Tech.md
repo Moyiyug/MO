@@ -169,3 +169,18 @@ DeepSeek 按“第一条 system 消息 → 被强制的工具 schema → 其余�
 - **gpt-researcher 是可选依赖**：本地没装时有 2 处存量测试失败（见 AGENTS.md §4），生产代码要能在缺这个依赖时降级。
 - **历史文档**：`docs/maintenance/` 和 `MO_Process.md` 的测试数、截图都是当时的证据。`MO_Process.md` 只记录到 2026-10-17，之后的工作以 git log 和本文为准。
 - **前端孤立组件**：`features/agent/AgentNewView.tsx`、`features/agent/components/ConversationSidebar.tsx`、`features/agent/components/AgentAtlasField.tsx` 已不在路由里（`/agent/new` 用的是 `NotebookCreateView`），不要在它们上面开发新功能。
+
+## 关注视角与工程实践拆解（2026-10-23，UTC+8）
+
+- **关注视角**：`LensSnapshot{schema_version, lens}` 每轮对话、每条 Studio 笔记、每次引导学习会话各冻结一份。`render_lens_instruction` 只追加在请求末尾（对话每轮块、Studio「定制」、引导学习 `_ask` 尾部），系统提示和来源片段字节不变，前缀缓存不受影响。
+- **按档位的 Studio 任务**：`kind_instruction(kind, lens)` 给核心原理、学习指南和工程实践拆解按档位生成任务文本。`_LOC` 规定定位粒度：工程思路只给文件路径；均衡给路径加一个关键函数；实现细节给路径、函数和行号范围。任务文本在来源片段之后，所以系统提示加来源（约 2.7 万 token）仍可共享缓存。
+- **工程实践拆解**（kind `practices`）分四部分：
+  - 解决什么工程问题。
+  - N 个实践，每个都写问题 / 做法（先打比方）/ 为什么有效 / 什么时候不适用 / 去哪看。
+  - 怎么用到自己项目。
+  - 同类比较（仅在有来源时写）。
+  - 每节末尾一行「依据：[S…]」，不做逐句 citecheck。`practices_sections_without_citation` 检查每节是否有依据，缺失时写进报告警告。
+- **缓存基准**：`_NEUTRAL_PRIORITY` 固定为原 6 个 kind，新增 kind 不移动共享前缀。
+- **实测**（hnswlib 笔记本，DeepSeek）：
+  - 工程档函数名密度（每千字）：核心原理 10.34 → 1.04，学习指南 12.17 → 0.98，工程实践拆解 0.43。实现细节档保持 8.6–11.7。
+  - 缓存：同一笔记本第 2 次及之后的 Studio 调用命中 27,392–27,648 token（约 97%）；`agent.turn_fast` 第 2 轮起命中 98%–99%。

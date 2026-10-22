@@ -175,12 +175,12 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const latestApproval = eventApproval ?? detailApproval
   const approvalRestoring = authoritativeWaitingSeq !== null && latestApproval === null
   const approval = latestApproval
-    ? { ...latestApproval, status: resolvedApprovals[latestApproval.approvalId] ?? latestApproval.status }
+    ? { ...latestApproval, status: (resolvedApprovals[latestApproval.approvalId] as ApprovalStatus | undefined) ?? latestApproval.status }
     : null
   // Every still-pending approval, oldest first, goes to the blocking modal; the stream keeps a compact record.
   const approvalQueue = archived ? [] : [...detailApprovals, ...(eventApproval ? [eventApproval] : [])]
     .filter((item, index, all) => all.findIndex((other) => other.approvalId === item.approvalId) === index)
-    .map((item) => ({ ...item, status: resolvedApprovals[item.approvalId] ?? item.status }))
+    .map((item) => ({ ...item, status: (resolvedApprovals[item.approvalId] as ApprovalStatus | undefined) ?? item.status }))
     .filter((item) => item.status === 'waiting_user')
   const resolveApproval = (approvalId: string, status: 'approved' | 'rejected') =>
     setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))

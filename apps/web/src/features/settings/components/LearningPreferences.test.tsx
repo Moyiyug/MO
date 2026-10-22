@@ -14,7 +14,7 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function mockServer(initial: LearningPreferences = { lens: 'engineering', revision: 0 }) {
+function mockServer(initial: LearningPreferences = { lens: 'engineering', level: 'intermediate', response_length: 'default', chat_mode: 'default', revision: 0 }) {
   let current = { ...initial }
   const calls: Call[] = []
   let failGet = false
@@ -37,7 +37,7 @@ function mockServer(initial: LearningPreferences = { lens: 'engineering', revisi
         })
       }
       if (patchStatus === 409) {
-        current = { lens: 'balanced', revision: current.revision + 2 }
+        current = { ...current, lens: 'balanced', revision: current.revision + 2 }
         return json({ error: 'SETTINGS_CONFLICT', detail: '设置已在其他页面修改，请载入最新设置后重试。' }, 409)
       }
       if (patchStatus === 422) return json({ error: 'request_failed', detail: '关注视角不在可选范围内。' }, 422)
@@ -45,7 +45,7 @@ function mockServer(initial: LearningPreferences = { lens: 'engineering', revisi
       if (payload.expected_revision !== current.revision) {
         return json({ error: 'SETTINGS_CONFLICT', detail: '设置已在其他页面修改，请载入最新设置后重试。' }, 409)
       }
-      if (payload.lens !== current.lens) current = { lens: payload.lens, revision: current.revision + 1 }
+      if (payload.lens !== current.lens) current = { ...current, lens: payload.lens, revision: current.revision + 1 }
       return json(current)
     }
     return json({}, 404)
@@ -102,7 +102,8 @@ describe('LearningPreferences', () => {
       if (init?.method === 'PATCH') {
         const body = JSON.parse(String(init.body))
         calls.push({ body })
-        const { expected_revision: _rev, ...rest } = body
+        const rest = { ...body }
+        delete rest.expected_revision
         state = { ...state, ...rest, revision: state.revision + 1 }
       }
       return json(state)
@@ -138,7 +139,7 @@ describe('LearningPreferences', () => {
     const patches = server.calls.filter((call) => call.method === 'PATCH')
     expect(patches).toHaveLength(1)
     expect(JSON.parse(patches[0].body ?? '{}')).toEqual({ lens: 'implementation', expected_revision: 0 })
-    expect(server.read()).toEqual({ lens: 'implementation', revision: 1 })
+    expect(server.read()).toMatchObject({ lens: 'implementation', revision: 1 })
     expect(server.calls.every((call) => call.url.endsWith(PREF))).toBe(true)
     fireEvent.click(screen.getByRole('radio', { name: '实现细节' }))
     await waitFor(() => expect(server.calls.filter((call) => call.method === 'PATCH')).toHaveLength(1))
@@ -177,7 +178,7 @@ describe('LearningPreferences', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('关注视角不在可选范围内。')
     expect(screen.getByText(/已保存的默认偏好仍是工程思路/)).toBeInTheDocument()
     expect(screen.getByText(/待应用：实现细节/)).toBeInTheDocument()
-    expect(server.read()).toEqual({ lens: 'engineering', revision: 0 })
+    expect(server.read()).toMatchObject({ lens: 'engineering', revision: 0 })
     server.setPatchStatus(0)
     fireEvent.click(screen.getByRole('button', { name: '重试保存' }))
     expect(await screen.findByRole('status')).toHaveTextContent('已保存。之后新建的笔记本使用这一偏好。')
@@ -198,7 +199,7 @@ describe('LearningPreferences', () => {
     expect(await screen.findByText('保存结果待确认')).toBeInTheDocument()
     expect(server.calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)
     server.setHangPatch(false)
-    server.setCurrent({ lens: 'implementation', revision: 1 })
+    server.setCurrent({ lens: 'implementation', level: 'intermediate', response_length: 'default', chat_mode: 'default', revision: 1 })
     fireEvent.click(screen.getByRole('button', { name: '重新确认' }))
     expect(await screen.findByRole('status')).toHaveTextContent('已保存。之后新建的笔记本使用这一偏好。')
     expect(server.calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)

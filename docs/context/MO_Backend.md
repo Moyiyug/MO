@@ -557,3 +557,12 @@ ReportV3CompatibilityMapper
 - 新 ResearchArtifact/ReportSnapshot 有版本、provenance、evidence 与确定性质量 gate。
 - 进程重启测试证明 pending approval、任务恢复和 Agent tool call 不会丢失或重复执行。
 - 新代码/测试注释只使用 PRD 中定义且语义一致的 F/P/R ID。
+
+## 学习偏好、审批与 Key（2026-10-23，UTC+8）
+
+- `learning_preferences` 单例表（id `global`，revision CAS），字段：lens、level、response_length、chat_mode。迁移 `0010_learning_preference_defaults` 依赖 `0009_lens_preferences`。
+  - 并行分支的 `0009_message_meta` 合入时需改名为 0011，down_revision 改为 0010。
+- `GET/PATCH /api/settings/learning-preferences`（仅本机）。PATCH 至少要有一个字段，不能显式传 null，需带 `expected_revision`。
+- 新建笔记本时由 `conversation_service.create` 复制四项全局偏好，已有笔记本不受影响。
+- 对话详情返回 `pending_approvals`（全部待审批），`pending_approval` 仍是最后一项，保持兼容。
+- GitHub、Semantic Scholar、OpenAlex Key 存在加密 key store 中，优先级高于 .env，调用时读取，提供连接测试。

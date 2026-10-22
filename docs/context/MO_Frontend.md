@@ -94,3 +94,13 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - schema 1.0 或缺少 reader-ready 字段的快照显示兼容提示并保持可读，但属于 fallback draft，不能确认；完整读者报告可以按 `supported | conditional | insufficient` 展示。诚实且边界清楚的 `insufficient` 可以确认，兼容/不完整叙事不能。
 - Markdown 一律经 `SafeMarkdown` sanitize；正文限制可读行宽并允许长文本换行，桌面使用 sticky 章节导航，移动端使用折叠菜单且不得产生横向溢出。
 - loading/error/empty/fallback 都必须显式呈现；GET 查询不触发生成或迁移写入，生成、定向再生成和确认只走对应 POST。
+
+## 2026-10-23 新增（UTC+8）
+
+- `ApprovalModal`：Radix 阻塞式对话框。
+  - 不能用 Esc 或点击外部关闭；多项审批排队，标题旁显示「1 / N」。
+  - 刷新后由 `pending_approvals` 恢复；消息流只显示「等待你的审批」状态行和已处理的紧凑记录。
+  - 动效 200ms，遵守 prefers-reduced-motion。
+- Studio 第 7 个磁贴「工程实践拆解」（tone indigo，奇数时末块跨整行）。
+- 设置 › 学习偏好：可保存关注视角、我的水平、回复长度、默认导师模式，每项单独 PATCH 并带 revision。
+- 设置 › API Key：提供方列表由接口动态渲染，新增 rate_limited 状态。
