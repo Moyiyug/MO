@@ -484,9 +484,28 @@ def _classify_mixed(raw: str) -> tuple[str, AgentModelTurn | None]:
         ):
             return "refuse", None
         return "none", None
+    if len(envelopes) == 1 and _duplicates_envelope(
+        "".join(before), "".join(after), envelopes[0].content or ""
+    ):
+        return "unique", envelopes[0]
     if ordinary or _outside_class("".join(before), "".join(after)) == "prose":
         return "refuse", None
     return "unique", envelopes[0]
+
+
+def _flat_text(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _duplicates_envelope(before: str, after: str, content: str) -> bool:
+    """The model repeated the same answer as prose and then as one envelope."""
+    prose = re.sub(r"```json\s*$", "", before, flags=re.IGNORECASE).strip()
+    trailing = after.strip()
+    if trailing.startswith("```"):
+        trailing = trailing[3:].strip()
+    if trailing or not prose or not content:
+        return False
+    return _flat_text(prose) == _flat_text(content)
 
 
 def _classify_final_envelope(raw: str) -> tuple[str, AgentModelTurn | None]:

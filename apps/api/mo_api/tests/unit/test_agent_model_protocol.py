@@ -348,6 +348,27 @@ async def test_prose_plus_trailing_envelope_is_not_a_long_text_pass() -> None:
 
 
 @pytest.mark.asyncio
+async def test_duplicate_prose_and_envelope_keeps_the_envelope_claims() -> None:
+    body = "队列满时返回 False。[S2.1]\n\n```python\ndef push(items, item):\n    return False\n```"
+    payload = _envelope(body, claims=[{
+        "task_id": "",
+        "label": "fact",
+        "text": "满时返回 False",
+        "evidence_ids": ["S2.1"],
+        "claims_reproduction_success": False,
+    }])
+    raw = body + "\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == body
+    assert len(result.claims) == 1
+    assert result.claims[0].evidence_ids == ["S2.1"]
+    assert "无法安全归类" not in (result.content or "")
+    print("duplicate prose kept envelope claims")
+
+
+@pytest.mark.asyncio
 async def test_conflicting_envelopes_are_not_resolved_by_keeping_the_last() -> None:
     from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT
 
