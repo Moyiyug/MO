@@ -30,7 +30,27 @@ def current_revision(engine: Engine) -> str | None:
         return MigrationContext.configure(connection).get_current_revision()
 
 
+# Revision ids that only existed on feature/p1-papers-discover before the integration
+# renumbering (0009_message_meta -> 0011, 0010_notebook_discovery -> 0012). A database
+# stamped with one of them is moved back to the shared parent; every later migration
+# checks for its columns/tables first, so replaying them is safe.
+_RENAMED_REVISIONS = {"0009_message_meta", "0010_notebook_discovery"}
+
+
+def _restamp_renamed_revision(engine: Engine) -> None:
+    from sqlalchemy import text
+
+    with engine.begin() as connection:
+        try:
+            rows = connection.execute(text("SELECT version_num FROM alembic_version")).fetchall()
+        except Exception:
+            return
+        if any(row[0] in _RENAMED_REVISIONS for row in rows):
+            connection.execute(text("UPDATE alembic_version SET version_num = '0008_guided_learning'"))
+
+
 def upgrade_to_head(engine: Engine) -> None:
+    _restamp_renamed_revision(engine)
     command.upgrade(alembic_config(engine), "head")
 
 

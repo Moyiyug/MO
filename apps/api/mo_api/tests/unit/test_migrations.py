@@ -239,7 +239,7 @@ def test_lens_migration_preserves_old_rows_on_a_copy(tmp_path) -> None:
     )
     copy_config = alembic_config(copy_engine)
     command.upgrade(copy_config, "head")
-    assert current_revision(copy_engine) == "0010_learning_preference_defaults"
+    assert current_revision(copy_engine) == "0012_notebook_discovery"
 
     def _snapshot(connection):
         settings = connection.exec_driver_sql("SELECT settings, revision FROM notebook_settings").one()
@@ -284,3 +284,21 @@ def test_lens_migration_preserves_old_rows_on_a_copy(tmp_path) -> None:
     assert turn == continuation
     assert mastery[0] == "queue"
     copy_engine.dispose()
+
+
+@pytest.mark.parametrize("old_revision", ["0009_message_meta", "0010_notebook_discovery"])
+def test_renamed_branch_revision_upgrades_to_head(tmp_path, monkeypatch, old_revision):
+    """A DB stamped by feature/p1-papers-discover before the 0011/0012 renumbering still upgrades."""
+    from sqlalchemy import text
+
+    from mo_api.storage.migrations import upgrade_to_head
+
+    engine = _engine(tmp_path, monkeypatch)
+    config = alembic_config(engine)
+    command.upgrade(config, "0008_guided_learning")
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE conversation_messages ADD COLUMN meta JSON"))
+        connection.execute(text(f"UPDATE alembic_version SET version_num = '{old_revision}'"))
+    upgrade_to_head(engine)
+    assert current_revision(engine) == head_revision(engine) == "0012_notebook_discovery"
+    assert "learning_preferences" in set(inspect(engine).get_table_names())

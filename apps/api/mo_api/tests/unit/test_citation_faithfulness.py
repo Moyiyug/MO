@@ -113,3 +113,33 @@ def test_labels_after_the_full_stop_belong_to_the_previous_sentence() -> None:
     items = cf.cited_sentences(text)
     assert [i.refs for i in items] == [["S1.1", "S1.6"], ["S1.22"]]
     assert items[0].sentence.startswith("它解决的是")
+
+
+def test_hands_on_instructions_are_not_checked():
+    from mo_api.services.citation_faithfulness import cited_sentences, is_instruction
+
+    text = (
+        "- hnswlib/hnswalg.h:363–374：在这里打印三个分支各自被走过的次数 [S1.12]。\n"
+        "- **验证**：加断点观察 ef 的变化 [S1.3]。\n"
+        "上层搜索的 ef 固定为 1，因此是纯贪心 [S2.35]。\n"
+    )
+    assert is_instruction("- hnswlib/hnswalg.h:363–374：在这里打印三个分支各自被走过的次数 [S1.12]。")
+    sentences = [s.sentence for s in cited_sentences(text)]
+    assert len(sentences) == 1 and "纯贪心" in sentences[0]
+
+
+def test_lenient_mode_marks_only_reversed_metric_or_contradicted():
+    from mo_api.services.citation_faithfulness import CitedSentence, PENDING_MARK, Verdict, apply_verdicts
+
+    a = CitedSentence(1, "参数随意组合会又慢又占内存[S2.39]。", ["S2.39"])
+    b = CitedSentence(2, "M 越大召回越低[S2.40]。", ["S2.40"])
+    text = a.sentence + b.sentence
+    out, summary = apply_verdicts(
+        text, [Verdict(a, "unsupported", "other"), Verdict(b, "unsupported", "reversed")], lenient=True
+    )
+    assert PENDING_MARK not in out.split("。")[0]
+    assert PENDING_MARK in out.split("。")[1]
+    assert [x["refs"] for x in summary["unsupported"]] == [["S2.40"]]
+    assert [x["refs"] for x in summary["advisory"]] == [["S2.39"]]
+    strict, s2 = apply_verdicts(text, [Verdict(a, "unsupported", "other")])
+    assert PENDING_MARK in strict and "advisory" not in s2

@@ -99,3 +99,28 @@ def test_hybrid_rank_quotas_keep_code_and_paper() -> None:
 
 def test_tree_pick_parsing() -> None:
     assert npp.parse_tree_pick('{"nodes":["3:n2","9:n9","3:n4"]}', {"3:n2", "3:n4"}) == ["3:n2", "3:n4"]
+
+
+def test_code_question_reaches_code_chunks_through_vectors(monkeypatch, tmp_path) -> None:
+    """A Chinese code question shares no words with English code; vectors bring the code in."""
+    import numpy as np
+
+    class FakeEmbedder:
+        def embed_query(self, text):
+            return [1.0, 0.0]
+
+        def embed_documents(self, texts):
+            return [[1.0, 0.0] if "searchBaseLayer" in t else [0.0, 1.0] for t in texts]
+
+    monkeypatch.setattr(npp, "_vec_dir", lambda: tmp_path)
+    monkeypatch.setattr(npp, "embedder", lambda: FakeEmbedder())
+    monkeypatch.setattr(npp, "source_vectors", lambda sid: np.zeros((20, 2), dtype=np.float32))
+    npp._VEC_CACHE.clear()
+    chunks = [SimpleNamespace(id=f"p{i}", text=f"分层 搜索 结构 {i}", meta={"section": "paper_text"}, source_id="p", chunk_index=i + 1) for i in range(10)]
+    chunks += [SimpleNamespace(id=f"l{i}", text="分层 搜索 结构 账本摘要", meta={"section": "paper"}, source_id="r", chunk_index=20 + i) for i in range(3)]
+    chunks += [SimpleNamespace(id="c0", text="void other() {}", meta={"section": "code"}, source_id="r", chunk_index=30)]
+    chunks += [SimpleNamespace(id="c1", text="searchBaseLayerST(ep, q, ef)", meta={"section": "code"}, source_id="r", chunk_index=31)]
+    order = npp.hybrid_rank("分层结构在搜索时怎么用？代码里怎么实现？", chunks, {}, limit=8)
+    assert len(chunks) - 1 in order  # the matching code chunk
+    no_code = npp.hybrid_rank("分层结构在搜索时怎么用？", chunks, {}, limit=8)
+    assert len(chunks) - 1 not in no_code[:6]

@@ -59,6 +59,21 @@ class Verdict:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+# 「hnswlib/hnswalg.h:363–374：在这里打印…」 is a hands-on instruction, not a claim about the
+# source; checking it only produces "the excerpt does not say to print this" false alarms.
+_INSTRUCTION = re.compile(
+    r"^[-*\d.、\s]*(?:\*\*[^*]{1,20}\*\*[:：]?\s*)?(?:[\w./-]+(?::\d+(?:[–~-]\d+)?)?[:：]\s*)?"
+    r"(?:在这里|在此处|在此)?\s*(?:打印|加(?:一个)?断点|设(?:一个)?断点|下断点|单步|运行|执行|试着|尝试把|把[^，。]{0,30}改成)"
+)
+# Kinds whose sentences paraphrase across sources on purpose (practices: 证据不必逐句对应).
+# There only a reversed / wrong-metric / contradicted verdict is marked; the rest stays advisory.
+STRICT_ISSUES = {"reversed", "metric"}
+
+
+def is_instruction(sentence: str) -> bool:
+    return bool(_INSTRUCTION.search(_REF.sub("", sentence).strip()))
+
+
 def _risk(sentence: str) -> int:
     return sum(w for rx, w in _RISK if rx.search(sentence))
 
@@ -75,7 +90,7 @@ def cited_sentences(text: str, *, limit: int = FAITH_MAX) -> list[CitedSentence]
             continue
         refs = list(dict.fromkeys(_REF.findall(sentence)))
         bare = _REF.sub("", sentence).strip(" 。，,;；:：-*")
-        if refs and len(bare) >= 4:
+        if refs and len(bare) >= 4 and not is_instruction(sentence):
             found.append((-_risk(bare), pos, sentence, refs))
     chosen = sorted(found)[:limit]
     chosen.sort(key=lambda r: r[1])
@@ -121,9 +136,18 @@ def parse_verdicts(raw: str, items: list[CitedSentence]) -> list[Verdict]:
     return sorted(out, key=lambda v: v.item.id)
 
 
-def apply_verdicts(text: str, verdicts: list[Verdict]) -> tuple[str, dict[str, Any]]:
-    """Mark unsupported/contradicted sentences in place; return (text, summary for meta)."""
-    bad = [v for v in verdicts if v.verdict in {"unsupported", "contradicted"}]
+def apply_verdicts(text: str, verdicts: list[Verdict], *, lenient: bool = False) -> tuple[str, dict[str, Any]]:
+    """Mark unsupported/contradicted sentences in place; return (text, summary for meta).
+
+    ``lenient`` (practices): only contradicted, reversed or wrong-metric sentences are marked;
+    other unsupported verdicts are kept in ``summary["advisory"]`` without touching the text.
+    """
+    flagged = [v for v in verdicts if v.verdict in {"unsupported", "contradicted"}]
+    if lenient:
+        bad = [v for v in flagged if v.verdict == "contradicted" or v.issue in STRICT_ISSUES]
+    else:
+        bad = flagged
+    advisory = [v for v in flagged if v not in bad]
     for v in bad:
         s = v.item.sentence
         if s in text and PENDING_MARK not in s:
@@ -137,6 +161,12 @@ def apply_verdicts(text: str, verdicts: list[Verdict]) -> tuple[str, dict[str, A
             for v in bad
         ],
     }
+    if lenient:
+        summary["lenient"] = True
+        summary["advisory"] = [
+            {"sentence": v.item.sentence[:240], "refs": v.item.refs, "verdict": v.verdict, "issue": v.issue, "note": v.note}
+            for v in advisory
+        ]
     return text, summary
 
 

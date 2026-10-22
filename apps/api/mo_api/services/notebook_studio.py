@@ -1204,7 +1204,7 @@ async def _studio_faithfulness(self, row, content, context, meta, report, comple
         logger.warning("NOTEBOOK_STUDIO_FAITHCHECK_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
         meta["faithfulness"] = {"checked": 0, "error": True}
         return content
-    content, summary = cf.apply_verdicts(content, cf.parse_verdicts(raw, items))
+    content, summary = cf.apply_verdicts(content, cf.parse_verdicts(raw, items), lenient=row.kind == "practices")
     meta["faithfulness"] = summary
     n = len(summary["unsupported"])
     report["unsupported_claims"] = n

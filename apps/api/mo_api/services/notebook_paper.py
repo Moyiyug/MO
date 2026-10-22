@@ -270,6 +270,38 @@ def embed_query(text: str):
     return np.asarray(model.embed_query(text), dtype=np.float32)
 
 
+CODE_WORDS = re.compile(r"代码|源码|实现|函数|调用|接口|类|变量|怎么写|哪一行|code|implement|function|class|method|source", re.I)
+
+
+def code_vectors(source_id: str, chunks: list[Any]):
+    """multilingual-e5 vectors for a repo source's code chunks (cross-lingual: a Chinese
+    question still finds the English code). Cached on disk, keyed by the chunk ids."""
+    import hashlib
+
+    import numpy as np
+
+    model = embedder()
+    if model is None or not chunks:
+        return None
+    digest = hashlib.sha1("|".join(str(c.id) for c in chunks).encode()).hexdigest()[:12]
+    path = _vec_dir() / f"{source_id}.code.{digest}.npy"
+    key = f"code:{path.name}"
+    if key in _VEC_CACHE:
+        return _VEC_CACHE[key]
+    if path.exists():
+        vecs = np.load(path).astype(np.float32)
+    else:
+        try:
+            vecs = np.asarray(model.embed_documents([c.text[:2000] for c in chunks]), dtype=np.float16)
+            np.save(path, vecs)
+            vecs = vecs.astype(np.float32)
+        except Exception as exc:  # noqa: BLE001 - lexical ranking still works
+            logger.info("code embedding failed: %s", type(exc).__name__)
+            return None
+    _VEC_CACHE[key] = vecs
+    return vecs
+
+
 LIT_WORDS = re.compile(r"论文|原理|为什么|证明|实验|复杂度|理论|作者|paper|proof|experiment|ablation|benchmark", re.I)
 
 
@@ -282,8 +314,23 @@ def hybrid_rank(query: str, chunks: list[Any], sources: dict[str, Any], *, limit
     for rank, index in enumerate(lexical):
         score[index] = score.get(index, 0.0) + 1.0 / (60 + rank)
     paper_idx = [i for i, c in enumerate(chunks) if (c.meta or {}).get("section") == "paper_text"]
+    code_idx = [i for i, c in enumerate(chunks) if (c.meta or {}).get("section") == "code"]
+    code_intent = bool(CODE_WORDS.search(query or ""))
+    q = embed_query(query) if (paper_idx or (code_idx and code_intent)) else None
+    if code_idx and code_intent and q is not None:
+        by_code: dict[str, list[int]] = {}
+        for i in code_idx:
+            by_code.setdefault(chunks[i].source_id, []).append(i)
+        code_sims: list[tuple[float, int]] = []
+        for sid, idxs in by_code.items():
+            vecs = code_vectors(sid, [chunks[i] for i in idxs])
+            if vecs is None or len(vecs) != len(idxs):
+                continue
+            code_sims += [(float(vecs[k] @ q), i) for k, i in enumerate(idxs)]
+        code_sims.sort(reverse=True)
+        for rank, (_s, index) in enumerate(code_sims[: max(limit * 3, 40)]):
+            score[index] = score.get(index, 0.0) + 1.0 / (60 + rank)
     if paper_idx:
-        q = embed_query(query)
         if q is not None:
             sims: list[tuple[float, int]] = []
             by_source: dict[str, list[int]] = {}
@@ -301,12 +348,21 @@ def hybrid_rank(query: str, chunks: list[Any], sources: dict[str, Any], *, limit
             for rank, (_s, index) in enumerate(sims[: max(limit * 3, 40)]):
                 score[index] = score.get(index, 0.0) + 1.0 / (60 + rank)
     ordered = sorted(score, key=lambda i: (-score[i], i))
-    kind = {i: "paper" if (chunks[i].meta or {}).get("section") in {"paper_text", "paper_guide"} else "other" for i in ordered}
+    def _kind(i: int) -> str:
+        section = (chunks[i].meta or {}).get("section")
+        if section in {"paper_text", "paper_guide"}:
+            return "paper"
+        return "code" if section == "code" and code_intent else "other"
+
+    kind = {i: _kind(i) for i in ordered}
     has_paper = any(v == "paper" for v in kind.values())
-    has_other = any(v == "other" for v in kind.values())
+    has_other = any(v != "paper" for v in kind.values())
     if not (has_paper and has_other):
         return ordered[:limit]
-    quota = {"paper": 6 if LIT_WORDS.search(query or "") else 3, "other": 3}
+    lit = bool(LIT_WORDS.search(query or ""))
+    # a code question about a paper+repo notebook gets real code excerpts, not only the
+    # repo's README / ledger summaries (integration/1023 acceptance finding)
+    quota = {"paper": (4 if code_intent else 6) if lit else 3, "code": 4 if code_intent else 0, "other": 2 if code_intent else 3}
     picked: list[int] = []
     for k, n in quota.items():
         picked += [i for i in ordered if kind[i] == k][:n]
