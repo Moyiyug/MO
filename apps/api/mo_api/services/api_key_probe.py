@@ -26,7 +26,7 @@ from .api_key_store import ApiKeyStore, provider
 
 logger = logging.getLogger("mo_api.api_keys")
 
-ProbeStatus = Literal["ok", "quota", "auth", "not_configured", "unsupported", "network", "error"]
+ProbeStatus = Literal["ok", "quota", "auth", "rate_limited", "not_configured", "unsupported", "network", "error"]
 
 MESSAGES: dict[str, str] = {
     "ok": "连接成功，Key 可以正常使用。",
@@ -34,6 +34,7 @@ MESSAGES: dict[str, str] = {
     "auth": "Key 无效：服务商拒绝了这个 Key，请检查是否复制完整、是否已被删除或停用。",
     "not_configured": "还没有配置这个服务商的 Key。",
     "unsupported": "这个服务商暂不支持测试连接，保存后在实际使用时生效。",
+    "rate_limited": "请求太频繁：服务商暂时限流了这次测试，Key 本身没有被拒绝，请稍后再试。",
     "network": "连接失败：暂时连不上服务商，请检查网络后重试。",
     "error": "测试失败：服务商返回了错误，请稍后重试。",
 }
@@ -114,6 +115,77 @@ async def _probe_qwen(key: str, client: httpx.AsyncClient | None = None) -> str:
     return "error"
 
 
+async def _probe_http(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """One GET; status code -> verdict. The response body is never returned."""
+    own = client is None
+    http = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=8.0))
+    try:
+        response = await http.get(url, headers=headers or {}, params=params or {})
+    except httpx.HTTPError:
+        return "network"
+    finally:
+        if own:
+            await http.aclose()
+    code = response.status_code
+    if code == 200:
+        return "ok"
+    if code == 429:
+        return "rate_limited"
+    if code in (401, 403):
+        # GitHub answers 403 for an exhausted rate limit too (header says remaining=0)
+        if response.headers.get("x-ratelimit-remaining") == "0":
+            return "rate_limited"
+        return "auth"
+    if code == 400:
+        return "auth"
+    return "error"
+
+
+async def _probe_github(key: str, client: httpx.AsyncClient | None = None) -> str:
+    from ..config import get_settings
+
+    base = (get_settings().github_api_base_url or "https://api.github.com").rstrip("/")
+    return await _probe_http(
+        f"{base}/rate_limit",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        client=client,
+    )
+
+
+async def _probe_semantic_scholar(key: str, client: httpx.AsyncClient | None = None) -> str:
+    return await _probe_http(
+        "https://api.semanticscholar.org/graph/v1/paper/search",
+        headers={"x-api-key": key},
+        params={"query": "attention", "limit": "1", "fields": "title"},
+        client=client,
+    )
+
+
+async def _probe_openalex(key: str, client: httpx.AsyncClient | None = None) -> str:
+    return await _probe_http(
+        "https://api.openalex.org/works",
+        params={"search": "attention", "per_page": "1", "select": "id", "api_key": key},
+        client=client,
+    )
+
+
+_HTTP_PROBES = {
+    "github": _probe_github,
+    "semantic_scholar": _probe_semantic_scholar,
+    "openalex": _probe_openalex,
+}
+
+
 async def probe_provider(
     provider_id: str,
     keys: ApiKeyStore,
@@ -130,6 +202,8 @@ async def probe_provider(
     try:
         if item.id == "qwen":
             status = await _probe_qwen(key)
+        elif item.id in _HTTP_PROBES:
+            status = await _HTTP_PROBES[item.id](key)
         else:
             status = await _probe_chat(store, gateway, item.env_var)
     except Exception:  # noqa: BLE001 - never surface provider text

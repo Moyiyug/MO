@@ -35,10 +35,12 @@ def store(key_dir, monkeypatch):
     monkeypatch.delenv("QWEN_API_KEY", raising=False)
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     monkeypatch.delenv("KIMI_API_KEY", raising=False)
+    for extra in ("GITHUB_TOKEN", "SEMANTIC_SCHOLAR_API_KEY", "OPENALEX_API_KEY"):
+        monkeypatch.delenv(extra, raising=False)
     s = ApiKeyStore(key_dir)
     yield s
     # Undo any os.environ overlay so later tests see their own env.
-    for var in ("DEEPSEEK_API_KEY", "QWEN_API_KEY", "TAVILY_API_KEY", "KIMI_API_KEY"):
+    for var in ("DEEPSEEK_API_KEY", "QWEN_API_KEY", "TAVILY_API_KEY", "KIMI_API_KEY", "GITHUB_TOKEN", "SEMANTIC_SCHOLAR_API_KEY", "OPENALEX_API_KEY"):
         os.environ.pop(var, None)
 
 
@@ -170,7 +172,7 @@ async def test_list_never_returns_key(api, store):
     assert resp.status_code == 200
     assert SECRET not in resp.text and "DEEPSEEK_API_KEY" not in resp.text
     rows = {r["provider"]: r for r in resp.json()["providers"]}
-    assert set(rows) == {"deepseek", "qwen", "kimi", "tavily"}
+    assert set(rows) == {"deepseek", "qwen", "kimi", "tavily", "github", "semantic_scholar", "openalex"}
     assert rows["deepseek"]["masked"] == "••••WXYZ"
     assert rows["deepseek"]["source"] == "settings"
     assert rows["qwen"]["configured"] is False

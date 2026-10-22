@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from mo_api.adapters.paper_sources.base import PaperSource, SourceUnavailable
 from mo_api.adapters.paper_sources.registry import register_source
 from mo_api.models.paper import PaperIds, PaperRecord, VenueType, normalize_arxiv_id, normalize_doi
@@ -168,10 +170,11 @@ class OpenAlexSource(PaperSource):
     def _params(self, params: dict) -> dict:
         merged = dict(params)
         settings = self.settings
-        if settings is None:
-            return merged
-        email = (getattr(settings, "paper_scout_contact_email", "") or "").strip()
-        key = (getattr(settings, "openalex_api_key", "") or "").strip()
+        # Read the key at call time: a key saved in Settings lands in os.environ without a restart.
+        key = os.environ.get("OPENALEX_API_KEY", "").strip()
+        if not key and settings is not None:
+            key = (getattr(settings, "openalex_api_key", "") or "").strip()
+        email = (getattr(settings, "paper_scout_contact_email", "") or "").strip() if settings is not None else ""
         if email:
             merged["mailto"] = email
         if key:
