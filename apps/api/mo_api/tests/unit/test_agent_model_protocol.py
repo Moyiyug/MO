@@ -254,3 +254,220 @@ def test_short_acknowledgement_is_navigation_not_the_unclassified_fallback():
     assert _NAVIGATION_REPLY.search("好的，等你想好了再告诉我。")
     assert _NAVIGATION_REPLY.search("收到。报告保持原样。")
     assert not _NAVIGATION_REPLY.search("YOLOv8 比 YOLOv5 快 20%。")
+
+
+@pytest.mark.asyncio
+async def test_nested_envelope_keeps_reproduction_claim():
+    inner = {
+        "content": "已经复现成功 [S1.1]。",
+        "response_kind": "research",
+        "claims": [{
+            "task_id": "",
+            "label": "fact",
+            "text": "已经复现成功",
+            "evidence_ids": ["S1.1"],
+            "claims_reproduction_success": True,
+        }],
+    }
+    raw = json.dumps({"content": json.dumps(inner, ensure_ascii=False)})
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "检查结果"}],
+        [],
+        need_reasoning=False,
+        long_context=False,
+    )
+    assert result.content == inner["content"]
+    assert '{"content"' not in (result.content or "")
+    assert len(result.claims) == 1
+    assert result.claims[0].claims_reproduction_success is True
+    print("nested envelope restored claim=1 reproduction=True envelope_in_body=False")
+
+
+def _envelope(content: str, *, kind: str = "research", claims: list | None = None) -> dict:
+    return {
+        "content": content,
+        "response_kind": kind,
+        "claims": claims if claims is not None else [{
+            "task_id": "",
+            "label": "pending",
+            "text": "待核对",
+            "evidence_ids": [],
+        }],
+    }
+
+
+@pytest.mark.asyncio
+async def test_fenced_envelope_unwraps_without_leaving_the_fence() -> None:
+    payload = _envelope("围栏里的说明。", kind="navigation", claims=[])
+    raw = "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == "围栏里的说明。"
+    assert "```" not in (result.content or "")
+    assert result.response_kind == "navigation"
+    print("fenced envelope unwrapped")
+
+
+@pytest.mark.asyncio
+async def test_short_prefix_keeps_only_the_envelope() -> None:
+    payload = _envelope("只保留信封正文。", kind="navigation", claims=[])
+    raw = "结果如下：\n" + json.dumps(payload, ensure_ascii=False)
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == "只保留信封正文。"
+    assert not (result.content or "").startswith("结果如下")
+    print("short prefix dropped envelope kept")
+
+
+@pytest.mark.asyncio
+async def test_prose_plus_trailing_envelope_is_not_a_long_text_pass() -> None:
+    from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT
+
+    prose = (
+        "searchKnn 先从入口点逐层贪心下降 [S1.21]，再在第 0 层用 ef 作为候选集宽度做 "
+        "best-first 扩展 [S2.1]，直到最近候选距离超过当前第 ef 名。这段说明已经超过八十字。"
+    )
+    payload = _envelope("另一套说法", claims=[{
+        "task_id": "",
+        "label": "fact",
+        "text": "另一套说法",
+        "evidence_ids": ["S1.1"],
+        "claims_reproduction_success": True,
+    }])
+    raw = prose + "\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == UNCLASSIFIED_REPLY_TEXT
+    assert "searchKnn" not in result.content
+    assert "另一套说法" not in result.content
+    assert "```" not in result.content
+    print("prose plus envelope refused not long-text")
+
+
+@pytest.mark.asyncio
+async def test_conflicting_envelopes_are_not_resolved_by_keeping_the_last() -> None:
+    from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT
+
+    first = _envelope("第一份结论。", kind="navigation", claims=[])
+    second = _envelope("第二份结论。", kind="navigation", claims=[])
+    raw = json.dumps(first, ensure_ascii=False) + "\n" + json.dumps(second, ensure_ascii=False)
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == UNCLASSIFIED_REPLY_TEXT
+    assert "第二份结论" not in result.content
+    assert "第一份结论" not in result.content
+    print("conflict refused last_envelope=False")
+
+
+@pytest.mark.asyncio
+async def test_outer_metadata_that_disagrees_with_inner_envelope_is_refused() -> None:
+    from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT
+
+    inner = _envelope("内层正文", claims=[{
+        "task_id": "",
+        "label": "fact",
+        "text": "内层结论",
+        "evidence_ids": ["S1.1"],
+    }])
+    outer = {
+        "content": json.dumps(inner, ensure_ascii=False),
+        "response_kind": "navigation",
+        "claims": [],
+    }
+    result = await GatewayAgentModelClient(
+        _ToolsGateway(json.dumps(outer, ensure_ascii=False))
+    ).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == UNCLASSIFIED_REPLY_TEXT
+    assert result.claims == []
+    assert "内层正文" not in result.content
+    print("disagreeing nested metadata refused")
+
+
+@pytest.mark.asyncio
+async def test_json_code_fence_inside_answer_stays_verbatim() -> None:
+    example = (
+        "把对象写成：\n```json\n"
+        "{\"content\": \"keep me\", \"claims\": []}\n"
+        "```\n花括号不要删。"
+    )
+    payload = _envelope(example, kind="navigation", claims=[])
+    result = await GatewayAgentModelClient(
+        _ToolsGateway(json.dumps(payload, ensure_ascii=False))
+    ).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == example
+    assert '{"content": "keep me"' in result.content
+    print("json fence kept verbatim")
+
+
+@pytest.mark.asyncio
+async def test_ordinary_json_object_in_prose_is_not_protocol_leakage() -> None:
+    raw = (
+        "索引参数可以写成一个对象，下面是配置示例，不是协议。\n\n"
+        "- ef 是候选宽度\n"
+        "- 示例 {\"name\": \"hnsw\", \"M\": 16} 只是配置\n\n"
+        "这些句子来自资料 [S1.1]，用来说明结构，不是跑分结论。"
+    )
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == raw
+    assert result.response_kind == "research"
+    print("ordinary json object kept")
+
+
+@pytest.mark.asyncio
+async def test_salvage_keeps_a_complete_reproduction_flag() -> None:
+    raw = (
+        '{"content": "已经复现成功 [S1.1]。", "response_kind": "research", '
+        '"claims": [{"task_id": "", "label": "fact", "text": "已经复现成功", '
+        '"evidence_ids": ["S1.1"], "claims_reproduction_success": true}, '
+        '{"task_id": "", "label": "fact", "text": "后半被截断'
+    )
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == "已经复现成功 [S1.1]。"
+    assert len(result.claims) == 1
+    assert result.claims[0].claims_reproduction_success is True
+    print("truncated salvage kept reproduction flag")
+
+
+@pytest.mark.asyncio
+async def test_provider_tool_call_is_kept_and_body_tool_json_is_not() -> None:
+    from mo_api.models.model import ModelToolCall
+
+    class _Gateway:
+        async def complete_recipe_with_tools(self, recipe_id, messages, **kwargs):
+            body = {
+                "content": "已读取任务状态。",
+                "response_kind": "navigation",
+                "claims": [],
+                "tool_calls": [{
+                    "id": "from-body",
+                    "name": "task_manage.get_task",
+                    "arguments": {"task_id": "t"},
+                }],
+            }
+            return ModelAssistantTurn(
+                content=json.dumps(body, ensure_ascii=False),
+                tool_calls=[ModelToolCall(
+                    id="from-provider",
+                    name="task_manage.get_task",
+                    arguments={"task_id": "task-1"},
+                )],
+            )
+
+    result = await GatewayAgentModelClient(_Gateway()).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == "已读取任务状态。"
+    assert [call.id for call in result.tool_calls] == ["from-provider"]
+    print("provider tool call kept body tool ignored")
