@@ -1,10 +1,12 @@
 # MO 待办清单（未完成 / 未修复）
 
-更新时间：2026-10-22（UTC+8）。关注视角已在分支 `codex/notebook-focus-lens` 按设计契约实现并完成本地验收；其余三项新功能仍待定。
+更新时间：2026-10-22（UTC+8）。关注视角主链路已在分支 `codex/notebook-focus-lens` 实现；独立复核修复了前端布局，并指出审批恢复和真实效果还有缺口。其余三项新功能仍待定。
 
 ## 一、新功能（其余三项继续待定）
 
-原四项方案见 `/workspace/p5/plans/next4/PLAN.md`（不在仓库内）。关注视角已完成，交接见 [验收说明](maintenance/2026-10-22-notebook-lens-acceptance.md)。下面三项未纳入这次开发。
+原四项方案见 `/workspace/p5/plans/next4/PLAN.md`（不在仓库内）。关注视角原交接见 [验收说明](maintenance/2026-10-22-notebook-lens-acceptance.md)，当前结论以 [独立复核](maintenance/2026-10-22-notebook-lens-review.md) 为准。下面三项未纳入这次开发。
+
+**关注视角整改**：R01～R05 的离线修复已在本分支提交。审批恢复会在领取已批准工具前拦住无法识别的快照；响应协议不再把内部信封留在正文；无 run log 的复现成功不会改成 pending 后仍展示；评测保存 Guided 的公开字段并追加每次尝试；事实硬门禁先于风格分；尾句按证据范围表述保证。真实模型矩阵还没有跑。当前结论见 [整改验收](maintenance/2026-10-22-notebook-lens-remediation-acceptance.md)。离线通过，真实效果待验收。
 
 1. **Studio「工程实践拆解」**：通俗、深入，证据不必逐句对应，支持导出 docx。
 2. **论文作为 Agent 来源**：新增 `paper` 来源类型，按页切块并与代码共用检索；PaperQA 深读作为后续可选工具。需与现有框架兼容。

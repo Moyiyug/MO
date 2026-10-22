@@ -32,7 +32,7 @@
 
 Agent 工具调用的真实模型评测是 `apps/api/mo_api/tests/evals/run_agent_eval.py`（说明见同目录 README）。它不被 pytest 收集，只在数据库副本上跑，会付费调用，需要授权。
 
-关注视角的真实效果评测是 `apps/api/mo_api/tests/evals/run_lens_eval.py`。pytest 不收集它。`--help` 和 `--dry-run` 不调用模型。`--live` 必须显式给出隔离 API 的 `--base-url`，并拒绝指向端口 8000。它只走已经启动的对话、Studio 和引导学习接口。
+关注视角的真实效果评测是 `apps/api/mo_api/tests/evals/run_lens_eval.py`。pytest 不收集它。`--help` 和 `--dry-run` 不调用模型；`--dry-run` 打印每轮 58 个旅程、两轮 116 个，以及 `model_calls=0`。`--summarize --out` 只重算已有记录。`--live` 必须显式给出隔离 API 的 `--base-url` 和 `--out`，并拒绝指向端口 8000。它只走已经启动的对话、Studio 和引导学习接口。Guided 答案只能来自 `--answer-map` 里与实际题目哈希匹配的预先核准答案卡；没有匹配时记 `awaiting_oracle`，不计完成。
 
 磁盘与耗时的主因：`tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表（xdist 每个 worker 重复）。优化提议见 [P1-25](../maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)（未实施）。
 
