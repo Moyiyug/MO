@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import threading
+import urllib.request
 
 import pytest
 from pydantic import ValidationError
@@ -70,14 +71,41 @@ def test_lens_values_and_snapshot_defaults() -> None:
         NotebookSettingsPatch.model_validate({"goal": None, "expected_revision": 0})
 
 
+def test_saving_a_preference_makes_no_model_call(engine, monkeypatch) -> None:
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("model call")
+
+    monkeypatch.setattr(urllib.request, "urlopen", explode)
+    notebook_id = _notebook(engine)
+    with Session(engine) as session:
+        saved = NotebookService(session).patch_settings(
+            notebook_id, NotebookSettingsPatch(lens="balanced", expected_revision=0)
+        )
+    assert saved.lens == "balanced"
+    print("saving a preference made no model call")
+
+
+def test_lens_instruction_is_deterministic_and_has_no_fixture_identifiers() -> None:
+    outputs = []
+    for lens in ("engineering", "balanced", "implementation"):
+        snapshot = LensSnapshot(lens=lens)
+        text = render_lens_instruction(snapshot)
+        assert text == render_lens_instruction(snapshot)
+        assert all(name not in text for name in ("run_tick", "lens-queue", "Counter", "RetryableError", "queue", "push"))
+        outputs.append(text)
+    assert len(set(outputs)) == 3
+    print("lens tail has no fixture identifiers")
+
+
 def test_lens_tail_shares_the_missing_evidence_rule() -> None:
-    sentence = "资料没写的机制、数值、并发保证和吞吐不要写成事实；缺口写明资料不足。"
-    visible = "正文不要再附一段 JSON 或 claims。"
-    atomicity = "不要把语言运行时的原子性写成事实或推断。"
+    sentence = "资料没有提供的设计理由、调用关系、并发保证、性能数值或执行结果，应说明资料不足。"
+    scoped = "资料明确支持的保证可以解释，但不能扩大到未覆盖的对象或场景。"
+    banned = "不要把语言运行时的原子性写成事实或推断。"
     rendered = [render_lens_instruction(LensSnapshot(lens=lens)) for lens in ("engineering", "balanced", "implementation")]
-    assert all(sentence in text and visible in text and atomicity in text for text in rendered)
-    stripped = [text.replace(sentence, "") for text in rendered]
-    assert len(set(stripped)) == 3
+    assert all(sentence in text and scoped in text for text in rendered)
+    assert all(banned not in text for text in rendered)
+    assert len(set(rendered)) == 3
+    print("three lens texts differ and the unconditional atomicity ban is gone")
     with pytest.raises(ValidationError):
         NotebookSettingsPut.model_validate({"goal": "x", "lens": "engineering"})
     with pytest.raises(ValidationError):

@@ -347,10 +347,10 @@ async def test_chat_reuses_frozen_lens_block_after_settings_change(engine) -> No
     first = _before_user(model.messages[0])
     second = _before_user(model.messages[1])
     assert first == second == stored_blocks[-1]
-    assert "控制流、数据结构、参数" in first
-    assert "本轮明确要求优先" in first
-    assert "模块职责、设计理由" not in first
-    assert "控制流、数据结构、参数" not in model.messages[0][0]["content"]
+    assert "调用顺序与分支边界" in first
+    assert "本轮明确要求的内容、讲法和长度优先于关注视角" in first
+    assert "模块分工和设计取舍" not in first
+    assert "调用顺序与分支边界" not in model.messages[0][0]["content"]
 
     restart = _Model("notebook-qa", [AgentModelTurn(content="仍按原视角。", response_kind="navigation")])
     with Session(engine) as session:
