@@ -1,10 +1,19 @@
 # MO 待办清单（未完成 / 未修复）
 
-更新时间：2026-10-21（UTC+8），对应 master `78d2134`。只整理，未开始实施。
+更新时间：2026-10-22（UTC+8），对应 master `6ffa94f`。只整理，未开始实施。分步开发文档见 `docs/dev/p1-next4/README.md`。
+
+## 零、P1 缺陷（优先于新功能修复）
+
+来源：`docs/research/2026-10-21-agent-product-architecture-reference.md` 第 43–46 行（讨论优先级，已在 `6ffa94f` 代码上核对）。每项的分步开发文档见 `docs/dev/p1-next4/`。
+
+- **P1-1 降级结论正文不同步**：`runtime._prepare_content` 在 claim 无证据时把 label 改为 `pending`，但返回的正文不变，`ConversationMessage` 也不保存 claim 标签，用户看不到结论已降级。→ `docs/dev/p1-next4/P1-1-pending-claim-visibility.md`
+- **P1-2 来源 S 编号复用**：`notebook_service._next_ordinal` 取 `max(ordinal)+1`，删除末尾来源后再添加会复用编号；历史消息/笔记里的 `[S#.#]` 按当前编号解析，可能指向另一份资料。→ `P1-2-source-ordinal-reuse.md`
+- **P1-3 只读最早 200 条消息**：`runtime._db_messages` 调 `page_messages(limit=200)` 并丢弃游标，`page_messages` 按 `seq` 升序；超过 200 条后最新问题与工具结果不进模型。→ `P1-3-latest-messages-window.md`
+- **P1-4 引用只查标签存在**：Studio `validate_output` 对已带合法引用的段落只确认标签存在，citecheck 只核对无引用段落；论文卡 `verified` 只证明引文可定位、数字出现，查不出反向概括、错误因果或指标归属。→ `P1-4-citation-faithfulness.md`
 
 ## 一、新功能（等待拍板 `PLAN.md` 中的决定后开始）
 
-完整方案见 `/workspace/p5/plans/next4/PLAN.md`（不在仓库内）。推荐顺序：1 → 3 → 4。
+完整方案见 `docs/plans/next4/PLAN.md`（已复制进仓库；截图等附件仍在 `/workspace/p5/plans/next4/`）。推荐顺序：1 → 3 → 4。
 
 1. **关注视角**：对话中加入「工程思路 / 均衡 / 实现细节」切换；Studio 的「核心原理」「学习指南」改为侧重思路；引导学习路线按视角排列。视角说明放在请求末尾，不破坏缓存前缀。
 2. **Studio「工程实践拆解」**：通俗、深入，证据不必逐句对应，支持导出 docx。
