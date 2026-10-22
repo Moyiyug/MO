@@ -1,5 +1,5 @@
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
-import { Check, ChevronDown, Copy, Pin, RotateCcw, TriangleAlert, UserRound } from 'lucide-react'
+import { Check, ChevronDown, Compass, Copy, Pin, RotateCcw, TriangleAlert, UserRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -43,6 +43,7 @@ export interface MessageTimelineProps {
   formatUserText?: (text: string) => string
   /** Re-ask the question that produced the latest answer. */
   onRegenerate?: (question: string) => void
+  onDiscover?: (question: string) => void
   emptyState?: ReactNode
 }
 
@@ -278,12 +279,14 @@ function AssistantActions({
   saved,
   uncited,
   onRegenerate,
+  onDiscover,
 }: {
   message: ConversationMessage
   onSaveNote?: (message: ConversationMessage) => void
   saved: boolean
   uncited: boolean
   onRegenerate?: () => void
+  onDiscover?: () => void
 }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -313,6 +316,11 @@ function AssistantActions({
           <RotateCcw aria-hidden="true" />
         </button>
       ) : null}
+      {onDiscover ? (
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onDiscover} aria-label="打开发现来源">
+          <Compass aria-hidden="true" />打开发现来源
+        </button>
+      ) : null}
       {uncited ? (
         <span className="mo-uncited" data-tip="这条回答没有附来源引用，请核对后再使用">
           <TriangleAlert aria-hidden="true" />未附引用
@@ -331,6 +339,7 @@ function MessageCard({
   saved,
   formatUserText,
   onRegenerate,
+  onDiscover,
 }: {
   message: ConversationMessage
   toolCardsById: Record<string, ToolCardModel>
@@ -340,6 +349,7 @@ function MessageCard({
   saved: boolean
   formatUserText?: (text: string) => string
   onRegenerate?: () => void
+  onDiscover?: () => void
 }) {
   if (message.role === 'tool') {
     return <ToolCallCard model={toolModel(message, toolCardsById)} />
@@ -391,7 +401,7 @@ function MessageCard({
     <div className="mo-agent-message-assistant">
       {body}
       <ResourceLinks message={message} onEvidenceClick={onEvidenceClick} />
-      <AssistantActions message={message} onSaveNote={onSaveNote} saved={saved} uncited={uncited} onRegenerate={onRegenerate} />
+      <AssistantActions message={message} onSaveNote={onSaveNote} saved={saved} uncited={uncited} onRegenerate={onRegenerate} onDiscover={onDiscover} />
     </div>
   )
 }
@@ -411,6 +421,7 @@ export function MessageTimeline({
   formatUserText,
   emptyState,
   onRegenerate,
+  onDiscover,
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
   const ordered = [...messages].sort((left, right) => left.seq - right.seq)
@@ -461,6 +472,11 @@ export function MessageTimeline({
                 onRegenerate={
                   onRegenerate && lastQuestion && item.message.id === lastAssistant?.id
                     ? () => onRegenerate(lastQuestion.content)
+                    : undefined
+                }
+                onDiscover={
+                  onDiscover && lastQuestion && item.message.id === lastAssistant?.id
+                    ? () => onDiscover(lastQuestion.content)
                     : undefined
                 }
               />

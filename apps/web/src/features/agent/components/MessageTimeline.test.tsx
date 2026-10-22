@@ -336,3 +336,26 @@ describe('AgentErrorCard', () => {
     expect(document.body).not.toHaveTextContent('Users')
   })
 })
+
+describe('MessageTimeline discover entry (Q13 B)', () => {
+  it('offers 打开发现来源 only under the latest answer and passes the question', async () => {
+    const onDiscover = vi.fn()
+    render(
+      <MemoryRouter>
+        <MessageTimeline
+          messages={[
+            message('u1', 1, 'user', '旧问题'),
+            message('a1', 2, 'assistant', '旧回答'),
+            message('u2', 3, 'user', '图索引和量化怎么选？'),
+            message('a2', 4, 'assistant', '新回答'),
+          ]}
+          onDiscover={onDiscover}
+        />
+      </MemoryRouter>,
+    )
+    const buttons = screen.getAllByRole('button', { name: '打开发现来源' })
+    expect(buttons).toHaveLength(1)
+    await userEvent.click(buttons[0])
+    expect(onDiscover).toHaveBeenCalledWith('图索引和量化怎么选？')
+  })
+})
