@@ -586,3 +586,14 @@
 - 关键路径：1（约 3.5 天）→ 3（约 4.5 天）→ 4（约 3.5 天）≈ 11–12 天。第 2 项并行做 7–9 天，最后 1.5 天和关键路径合流。
 - 合并策略：每一项都在 `feature/agent-nearterm` 上分成小提交推送。每项完成后发截图和缓存数据，等你确认后再进行下一项。合并到 master 要你批准。
 - 并行时的文件边界：第 2 项不改 `features/notebook/*`、`features/agent/*` 和 `services/notebook_*`。第 1、3、4 项不改 `features/{tasks,plan,workflow,evidence,comparison,report,research-artifacts,settings}`。两边共享的只有 `styles/ds.css`、`components/ds/` 和 `types/notebook.ts`，由第 2 项的 P0 先合入。
+
+---
+
+## 决定记录（2026-10-23）
+
+- Q9 → **C**：v1 用按页切块 + 词法/向量混合召回；PaperQA 以后作为深读工具。另加可选章节树检索 `MO_PAPER_TREE`（实测命中 12/16 → 16/16，每问 +~1 s、+~2k token，默认关）。
+- Q10 → **A**：仅摘要的论文允许添加，标「仅摘要」。
+- Q11 → **A**：笔记本论文不同步任务台账。
+- Q12 → **A**：发现来源不出审批卡。
+- Q13 → **B**：最新回答下的「打开发现来源」按钮，不新增工具。
+- Q14 → **A**：未分析的 GitHub 仓库直接在线读取。

@@ -40,7 +40,11 @@ POST /api/tasks（PLANNING）
 - **引导学习**（`services/notebook_guided.py`）：由代码控制的阶段机，流程为 planning → ready → teaching → checking → answered / revealed → … → done。模型只填当前阶段的内容（JSON，每条讲解都要带 `[S#.#]`）。数据存在 `notebook_learning_sessions` / `notebook_learning_events`。
 - **导出**：单条笔记或全部笔记可导出 docx（`services/docx_writer.py`）。
 - **从笔记本发起研究任务**：Agent 调 `task_manage.create_task`，经审批卡批准后建任务并自动开始计划生成，之后在 `/tasks/*` 继续。
-- 「发现来源」目前只有按钮，点开提示“即将推出”。设置页的学习偏好是只读的。
+- **论文来源**（`services/notebook_paper.py`，`kind=paper`）：arXiv / DOI / PDF 链接经 SSRF 防护下载，按页解析；每个分块带 `page`、`heading`、`paper_key`，引用 chip 显示 `S1.63·p8`。分块 0 是 ≤1.5k 字的导读（标题、作者、摘要、带页码的章节目录），放在前缀的稳定部分。召回为词法 `rank_chunks` 与 multilingual-e5 向量 RRF 融合，论文与代码分配额。拿不到全文的 arXiv 论文只加摘要并标「仅摘要」（Q10 A）。不写入任务台账（Q11 A）。PaperQA 不进对话主路径，以后作为深读工具再接（Q9 C）。
+- **目录树检索（可选，`MO_PAPER_TREE=1`，默认关）**：每篇论文存一棵章节树（PageIndex 式：标题、页码范围、分块范围、要点）。开启后每轮先用一次快模型调用（配方 `notebook.papertree`）选章节，再在选中章节里按混合排序轮流取块，最多 8 块。2026-10-23 实测（HNSW + Faiss 两篇，16 道人工标注章节的问题）：命中 RAG 12/16 vs 树 16/16；上下文中的金标分块 33 vs 65（上下文总块数 217 vs 220）。代价：每问中位数多 996 ms、约 2060 输入 token。默认仍为 RAG，长论文、跨章节问题建议开启。
+- **发现来源**（`services/notebook_discover.py`，`POST /notebooks/{id}/discover`，表 `notebook_discovery_runs`，迁移 0010）：输入学习目标，并行搜 GitHub 仓库与论文库（arXiv / Semantic Scholar / OpenAlex / Crossref），快模型重排并给出角色标签和理由。结果只留在弹窗里，不写进对话前缀；勾选后经 `POST /{id}/sources/batch` 一次加入。不出审批卡（Q12 A，只读元数据）。「已在笔记本」在读取时按当前来源重新计算。入口有两个：来源栏按钮，以及最新回答下的「打开发现来源」（Q13 B，用问题预填，不新增工具）。未分析过的 GitHub 仓库直接在线读取（Q14 A）。论文库限流时弹窗显示「部分论文库暂时不可用」。
+- **引用可信度（P1）**：P1-1 待核实的说法在气泡里可见（`conversation_messages.meta`，迁移 0009）；P1-2 删除来源后 S 序号不复用，旧引用冻结标题、页码，显示「来源已删除」（`GET /{id}/deleted-sources`）；P1-3 长对话只带最新的历史窗口；P1-4 Studio 产出对被引句子做一次语义核对（`services/citation_faithfulness.py`，配方 `notebook.faithcheck`，`MO_FAITH_CHECK=0` 可关），不支持的句子标「待核实」并在笔记顶部提示。
+- 设置页的学习偏好是只读的。
 
 ## 2. 技术栈
 
@@ -140,6 +144,9 @@ DeepSeek 按“第一条 system 消息 → 被强制的工具 schema → 其余�
 | `DB_AUTO_UPGRADE` | true | 启动时自动迁移；设为 false 且版本落后时拒绝启动，需手动 `python -m mo_api.storage.migrate upgrade` |
 | `MODEL_ROLE_*` | 见 §5 | 填 profile id，不是模型名 |
 | `REPORT_FLOW` | `slot` | `slot \| write_first \| legacy` |
+| `MO_PAPER_TREE` | 0 | 1 = 论文来源先按章节树选节，再召回（多一次快模型调用） |
+| `MO_PAPER_SEMANTIC` | 1 | 0 = 论文召回只用词法 |
+| `MO_FAITH_CHECK` | 1 | 0 = 关闭 Studio 引用语义核对 |
 | `REPORT_SHARED_PREFIX` | true | 报告共享缓存前缀 |
 | `REPORT_SLOT_MAX_CALLS` | 18 | slot 报告的付费调用上限 |
 | `MODEL_STRICT_TOOLS` | true | DeepSeek strict 工具调用 JSON |
