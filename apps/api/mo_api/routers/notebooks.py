@@ -508,13 +508,13 @@ async def start_discover(notebook_id: str, payload: DiscoverRequest, session: Se
 
 @router.get("/{notebook_id}/discover/latest")
 def latest_discover(notebook_id: str, session: Session = Depends(get_session)):
-    return notebook_discover.public(notebook_discover.DiscoverService(session).get(notebook_id))
+    return notebook_discover.public(notebook_discover.DiscoverService(session).get(notebook_id), session)
 
 
 @router.get("/{notebook_id}/discover/{run_id}")
 def get_discover(notebook_id: str, run_id: str, session: Session = Depends(get_session)):
     row = notebook_discover.DiscoverService(session).get(notebook_id, run_id)
-    return notebook_discover.public(row) if row else _not_found()
+    return notebook_discover.public(row, session) if row else _not_found()
 
 
 @router.post("/{notebook_id}/sources/batch")

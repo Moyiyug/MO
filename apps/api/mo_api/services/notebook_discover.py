@@ -291,10 +291,22 @@ class DiscoverService:
         self._save(run_id, status="done", stage="done", notes=notes, stats=stats, elapsed_ms=int((time.monotonic() - started) * 1000))
 
 
-def public(row: NotebookDiscoveryRunTable | None) -> dict[str, Any] | None:
+def public(row: NotebookDiscoveryRunTable | None, session: Session | None = None) -> dict[str, Any] | None:
     if row is None:
         return None
-    return {"id": row.id, "goal": row.goal, "status": row.status, "created_at": row.created_at.isoformat(), **(row.result or {})}
+    out = {"id": row.id, "goal": row.goal, "status": row.status, "created_at": row.created_at.isoformat(), **(row.result or {})}
+    if session is not None:
+        # "已在笔记本" must reflect the sources as they are now, not when the run finished
+        # (a batch add, delete or re-add happens after the run).
+        from .notebook_service import NotebookService
+
+        sources = NotebookService(session).list_sources(row.conversation_id)
+        have_repo = {(s.url or "").lower().rstrip("/") for s in sources if s.kind == "repo"}
+        have_paper = {(s.paper or {}).get("paper_key") for s in sources if s.kind == "paper"}
+        for key, have in (("repos", have_repo), ("papers", have_paper)):
+            if isinstance(out.get(key), list):
+                out[key] = [{**it, "in_notebook": it.get("key") in have} for it in out[key] if isinstance(it, dict)]
+    return out
 
 
 _BACKGROUND: set[asyncio.Task] = set()

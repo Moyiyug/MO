@@ -149,7 +149,7 @@ export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
           <Button type="button" variant="ghost" onClick={dismiss}>关闭</Button>
           <Button type="button" disabled={pickedList.length === 0 || batch.isPending || pickedList.length > 10} onClick={addPicked}>
             {batch.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
-            {batch.isPending ? '正在加入…' : `加入 ${pickedList.length || ''} 个来源`}
+            {batch.isPending ? '正在加入…' : pickedList.length ? `加入 ${pickedList.length} 个来源` : '加入来源'}
           </Button>
         </footer>
       </DialogContent>

@@ -106,3 +106,19 @@ def test_batch_add_reports_each_item(engine, monkeypatch) -> None:
     body = res.json()
     assert body["added"] == 0 and [r["error"] for r in body["results"]] == ["PAPER_FETCH_FAILED", "KIND_INVALID"]
     assert client.get(f"/api/notebooks/{nb.id}/discover/latest").json() is None
+
+
+def test_public_recomputes_in_notebook_from_current_sources(engine, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    with Session(engine, expire_on_commit=False) as session:
+        nb = AgentRepository(session).create_conversation(title=None)
+        svc = nd.DiscoverService(session)
+        row = svc.start(nb.id, "学习 HNSW", ["repo"])
+        svc._save(row.id, status="done", repos=[{"kind": "repo", "key": "https://github.com/nmslib/hnswlib", "in_notebook": False}],
+                  papers=[{"kind": "paper", "key": "arxiv:1603.09320", "in_notebook": True}])
+        monkeypatch.setattr(NotebookService, "list_sources", lambda self, _id: [
+            SimpleNamespace(kind="repo", url="https://github.com/nmslib/hnswlib/", paper=None)])
+        out = nd.public(svc.get(nb.id), session)
+        assert out["repos"][0]["in_notebook"] is True  # added after the run
+        assert out["papers"][0]["in_notebook"] is False  # deleted after the run
