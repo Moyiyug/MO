@@ -359,7 +359,7 @@ AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。
 - 7 个 skill（`agents/skills/catalog.py`）和 28 个 tool（`agents/tools/domain_tools.py`）都是 version `1`。另有一个中性工具 `agent.switch_skill`，用于切换 skill。
 - 每 turn 有 6 次有效调用预算（`agents/guards.py`）。重复调用和失误不占这 6 次，但有单独的防护。
 - 工具结果进入模型上下文前按 `result_budget.py` 截断，每个工具有自己的超时。
-- `risk="high"` 的工具（以及最终强推荐）先持久化 approval 并进入 `waiting_user`。批准后用 tool-call CAS 领取执行权，重复相同的决策不会重复产生副作用。
+- `risk="high"` 的工具（以及最终强推荐）先持久化 approval 并进入 `waiting_user`。批准后用 tool-call CAS 领取执行权，重复相同的决策不会重复产生副作用。领取前若该轮持久化的关注视角非空且无法识别，恢复直接失败为 `PREFERENCE_SNAPSHOT_UNSUPPORTED`，不执行工具、不调用模型，批准或拒绝决定保持原样。缺失或空快照仍按旧的 balanced 兼容，不回填。已经在执行且结果未知的调用不会被改写成未执行。无意见的拒绝仍直接结束，不解析视角。
 - 拒绝会结束本 turn，带评论的拒绝会让下一步据此调整。审批暂停之后的其余调用得到 NOT_EXECUTED 结果。
 - `source_read.*`、`learning.*` 的 `notebook_id` 从可信上下文注入。
 - `task_manage.create_task` 成功后，facade 调用 `PlanService.ensure_generation(origin="agent")`。`plan_manage.get_plan` 在没有计划时返回 `plan_generation` 状态，不报错。模型由 ModelGateway 按配方 ID

@@ -389,3 +389,193 @@ async def test_illegal_snapshot_stops_before_any_model_call(engine) -> None:
     assert outcome.error_code == "PREFERENCE_SNAPSHOT_UNSUPPORTED"
     assert model.calls == 0
     assert after == before
+
+
+@pytest.mark.asyncio
+async def test_unsupported_snapshot_blocks_approved_tool_before_invoke(engine):
+    from mo_api.agents.runtime import AgentTurnRuntime
+    from mo_api.models.model import ModelAssistantTurn
+    from mo_api.tests.unit.test_agent_runtime import _ScriptedModel, _accepted, _registry
+
+    calls: list[str] = []
+    model = _ScriptedModel([
+        ModelAssistantTurn(tool_calls=[ModelToolCall(
+            id="fake-call", name="task_manage.get_task", arguments={"task_id": "offline-task"},
+        )]),
+    ])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(risk="high", counter=calls),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+        assert (await runtime.run(accepted.turn.id)).status is TurnStatus.WAITING_USER
+        approval = repo.list_pending_approvals(conversation.id)[0]
+        raw = {"schema_version": 2, "lens": "balanced"}
+        repo.update_turn_continuation(accepted.turn.id, {"preference_snapshot": raw})
+        decided, _won = repo.decide_approval_once(
+            approval.id, decision=ApprovalDecision.APPROVE, idempotency_key="approve-once",
+        )
+        before = (model.select_calls, model.complete_calls)
+        events_before = len(repo.list_events_since(conversation.id, 0))
+        outcome = await runtime.resume(approval.id)
+        again = await runtime.resume(approval.id)
+        saved = repo.get_turn(accepted.turn.id)
+        from mo_api.storage.agent_tables import AgentApprovalTable
+
+        stored_approval = repo.get_approval(approval.id)
+        approval_row = session.get(AgentApprovalTable, approval.id)
+        stored_call = repo.get_tool_call(approval.tool_call_id)
+        conversation_row = repo.get_conversation(conversation.id)
+        events = repo.list_events_since(conversation.id, 0)
+        failed_events = [event for event in events if event.event_type.value == "turn.failed"]
+        messages, _cursor = repo.page_messages(conversation.id, limit=20)
+        tool_messages = [
+            message for message in messages
+            if message.role is MessageRole.TOOL and message.tool_call_id == stored_call.id
+        ]
+        restarted = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(risk="high", counter=calls),
+            model=model,
+            evidence_loader=lambda task_id: {},
+        )
+        await restarted.resume(approval.id)
+        failed_after_restart = [
+            event for event in repo.list_events_since(conversation.id, 0)
+            if event.event_type.value == "turn.failed"
+        ]
+    assert outcome.status is TurnStatus.FAILED
+    assert outcome.error_code == "PREFERENCE_SNAPSHOT_UNSUPPORTED"
+    assert calls == [], calls
+    assert again.status is TurnStatus.FAILED
+    assert again.error_code == outcome.error_code
+    assert (model.select_calls, model.complete_calls) == before
+    assert saved.continuation["preference_snapshot"] == raw
+    assert stored_call.status.value == "failed"
+    assert stored_call.error_code == "PREFERENCE_SNAPSHOT_UNSUPPORTED"
+    assert stored_approval.status.value == "approved"
+    assert approval_row is not None
+    assert approval_row.decision_idempotency_key == "approve-once"
+    assert approval_row.status == "approved"
+    assert conversation_row.active_turn_id is None
+    assert conversation_row.status.value == "failed"
+    assert len(failed_events) == 1
+    assert len(events) == events_before + 1
+    assert tool_messages == []
+    assert len(failed_after_restart) == 1
+    assert calls == []
+    print(
+        "PREFERENCE_SNAPSHOT_UNSUPPORTED tool-call delta 0 "
+        "model select/complete delta 0 approval still approved "
+        "no second failure event on repeat resume or restart"
+    )
+
+
+def _waiting_high_risk(repo, model, calls):
+    from mo_api.agents.runtime import AgentTurnRuntime
+    from mo_api.tests.unit.test_agent_runtime import _accepted, _registry
+
+    conversation, accepted = _accepted(repo)
+    runtime = AgentTurnRuntime(
+        repository=repo,
+        skills=build_skill_catalog(),
+        registry=_registry(risk="high", counter=calls),
+        model=model,
+        evidence_loader=lambda task_id: {},
+    )
+    return conversation, accepted, runtime
+
+
+@pytest.mark.asyncio
+async def test_legal_approval_executes_the_tool_once(engine):
+    from mo_api.models.model import ModelAssistantTurn
+    from mo_api.tests.unit.test_agent_runtime import _ScriptedModel, _accepted, _registry
+
+    calls: list[str] = []
+    model = _ScriptedModel([
+        ModelAssistantTurn(tool_calls=[ModelToolCall(
+            id="legal-call", name="task_manage.get_task", arguments={"task_id": "offline-task"},
+        )]),
+        AgentModelTurn(content="已读取。", response_kind="navigation"),
+    ])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted, runtime = _waiting_high_risk(repo, model, calls)
+        assert (await runtime.run(accepted.turn.id)).status is TurnStatus.WAITING_USER
+        approval = repo.list_pending_approvals(conversation.id)[0]
+        repo.decide_approval_once(
+            approval.id, decision=ApprovalDecision.APPROVE, idempotency_key="approve-legal",
+        )
+        await runtime.resume(approval.id)
+        await runtime.resume(approval.id)
+    assert calls == ["offline-task"]
+    print("one execution for a legal approval")
+
+
+@pytest.mark.asyncio
+async def test_comment_free_rejection_does_not_call_the_model(engine):
+    from mo_api.models.model import ModelAssistantTurn
+    from mo_api.tests.unit.test_agent_runtime import _ScriptedModel, _accepted, _registry
+
+    calls: list[str] = []
+    model = _ScriptedModel([
+        ModelAssistantTurn(tool_calls=[ModelToolCall(
+            id="reject-call", name="task_manage.get_task", arguments={"task_id": "offline-task"},
+        )]),
+    ])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted, runtime = _waiting_high_risk(repo, model, calls)
+        assert (await runtime.run(accepted.turn.id)).status is TurnStatus.WAITING_USER
+        approval = repo.list_pending_approvals(conversation.id)[0]
+        repo.decide_approval_once(
+            approval.id, decision=ApprovalDecision.REJECT, idempotency_key="reject-plain",
+        )
+        before = (model.select_calls, model.complete_calls)
+        await runtime.resume(approval.id)
+        assert (model.select_calls, model.complete_calls) == before
+    assert calls == []
+    print("no model call for a comment-free rejection")
+
+
+@pytest.mark.asyncio
+async def test_unknown_running_call_is_not_rewritten(engine):
+    from mo_api.models.model import ModelAssistantTurn
+    from mo_api.storage.agent_tables import AgentToolCallTable
+    from mo_api.tests.unit.test_agent_runtime import _ScriptedModel, _accepted, _registry
+
+    calls: list[str] = []
+    model = _ScriptedModel([
+        ModelAssistantTurn(tool_calls=[ModelToolCall(
+            id="running-call", name="task_manage.get_task", arguments={"task_id": "offline-task"},
+        )]),
+    ])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted, runtime = _waiting_high_risk(repo, model, calls)
+        assert (await runtime.run(accepted.turn.id)).status is TurnStatus.WAITING_USER
+        approval = repo.list_pending_approvals(conversation.id)[0]
+        repo.update_turn_continuation(
+            accepted.turn.id, {"preference_snapshot": {"schema_version": 2, "lens": "balanced"}},
+        )
+        repo.decide_approval_once(
+            approval.id, decision=ApprovalDecision.APPROVE, idempotency_key="approve-running",
+        )
+        row = session.get(AgentToolCallTable, approval.tool_call_id)
+        assert row is not None
+        row.status = "running"
+        session.add(row)
+        session.commit()
+        await runtime.resume(approval.id)
+        stored = repo.get_tool_call(approval.tool_call_id)
+        turn = repo.get_turn(accepted.turn.id)
+    assert stored.status.value == "running"
+    assert turn.status is TurnStatus.WAITING_USER
+    assert calls == []
+    print("no rewrite of an unknown in-flight call")
