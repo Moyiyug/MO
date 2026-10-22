@@ -106,3 +106,10 @@ def test_paper_card_support_downgrades_reversed_field_and_misattributed_number()
     assert not new.method.verified and new.method.support == "contradicted"
     assert [n.metric for n in new.key_numbers] == ["recall@10"]
     assert new.status == "partial" and len(summary["flagged"]) == 2
+
+
+def test_labels_after_the_full_stop_belong_to_the_previous_sentence() -> None:
+    text = "### Q：问题？\n它解决的是近似 K 近邻搜索，核心方案是 HNSW。[S1.1][S1.6]\n\n每层连接数保持常数，从而得到对数级路由。 [S1.22]"
+    items = cf.cited_sentences(text)
+    assert [i.refs for i in items] == [["S1.1", "S1.6"], ["S1.22"]]
+    assert items[0].sentence.startswith("它解决的是")

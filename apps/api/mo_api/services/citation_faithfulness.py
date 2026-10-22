@@ -21,6 +21,7 @@ FAITH_MAX = 16
 PENDING_MARK = "（待核实）"
 _REF = re.compile(r"\[(S\d+\.\d+)\]")
 _FENCE = re.compile(r"```.*?```", flags=re.S)
+_TRAIL = re.compile(r"([。！？!?])((?:\s*\[S\d+\.\d+\])+)")
 _SENT = re.compile(r"[^。！？!?\n]+(?:[。！？!?]|$)")
 _RISK = [
     (re.compile(r"\d"), 3),
@@ -65,6 +66,8 @@ def _risk(sentence: str) -> int:
 def cited_sentences(text: str, *, limit: int = FAITH_MAX) -> list[CitedSentence]:
     """Prose sentences carrying ``[S#.#]`` labels, highest risk first (stable by position)."""
     prose = _FENCE.sub(" ", text or "")
+    # 「…检索。[S1.1][S3.3]」: labels after the full stop belong to the sentence before it.
+    prose = _TRAIL.sub(lambda m: m.group(2).strip() + m.group(1), prose)
     found: list[tuple[int, int, str, list[str]]] = []
     for pos, m in enumerate(_SENT.finditer(prose)):
         sentence = m.group(0).strip()
