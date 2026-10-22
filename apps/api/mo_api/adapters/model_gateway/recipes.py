@@ -274,6 +274,16 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         timeout_seconds=90.0,
         temperature=0.0,
     ),
+    # P1-4 引用忠实度：带标签的句子是否被所引片段蕴含（反向/因果/指标错配），与 Studio 共用前缀。
+    _recipe(
+        "notebook.faithcheck",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+        timeout_seconds=90.0,
+        temperature=0.0,
+    ),
     _recipe(
         "notebook.callgraph_names",
         role=ModelRole.FAST,

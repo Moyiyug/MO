@@ -939,6 +939,8 @@ class StudioService:
                     }
                 if len(content) < 200:
                     raise RuntimeError("OUTPUT_TOO_SHORT")
+                if complete_json is not None and os.environ.get("MO_FAITH_CHECK", "1") != "0":
+                    content = await self._faithfulness(row, content, context, meta, report, complete_json)
                 if kind == "glossary":
                     meta["glossary"] = parse_glossary(content, valid)
             if kind == "call_paths":
@@ -1019,6 +1021,33 @@ class StudioService:
             conversation.updated_at = row.updated_at
             self.session.add(conversation)
         self._commit()
+
+
+async def _studio_faithfulness(self, row, content, context, meta, report, complete_json):
+    """P1-4: semantic support check of cited sentences (bounded, same cached prefix)."""
+    from . import citation_faithfulness as cf
+
+    items = cf.cited_sentences(content)
+    if not items:
+        return content
+    try:
+        raw = await self._model(row, lambda: complete_json("notebook.faithcheck", cf.check_messages(_SYSTEM, context, items)), what="faithcheck")
+    except _NoteDeleted:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the output stays, just unchecked
+        logger.warning("NOTEBOOK_STUDIO_FAITHCHECK_FAILED note_id=%s error=%s", row.id, type(exc).__name__)
+        meta["faithfulness"] = {"checked": 0, "error": True}
+        return content
+    content, summary = cf.apply_verdicts(content, cf.parse_verdicts(raw, items))
+    meta["faithfulness"] = summary
+    n = len(summary["unsupported"])
+    report["unsupported_claims"] = n
+    if n and "warning" not in report:
+        report["warning"] = f"有 {n} 句引用与来源不符或无法被来源支持，已标「待核实」。"
+    return content
+
+
+StudioService._faithfulness = _studio_faithfulness  # type: ignore[attr-defined]
 
 
 class _NoteDeleted(Exception):
