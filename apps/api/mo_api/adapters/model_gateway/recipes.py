@@ -60,6 +60,20 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         max_tokens=2048,
     ),
     _recipe(
+        "discovery.paper_queries",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=512,
+    ),
+    _recipe(
+        "discovery.paper_rerank",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=2048,
+    ),
+    _recipe(
         "discovery.rerank",
         role=ModelRole.FAST,
         thinking=ThinkingLevel.OFF,
@@ -282,6 +296,16 @@ _RECIPE_LIST: tuple[CallRecipe, ...] = (
         json_mode=True,
         max_tokens=2048,
         timeout_seconds=90.0,
+        temperature=0.0,
+    ),
+    # 论文树导航（MO_PAPER_TREE=1）：从章节树里挑节点，与对话请求分开，章节树在前便于缓存。
+    _recipe(
+        "notebook.papertree",
+        role=ModelRole.FAST,
+        thinking=ThinkingLevel.OFF,
+        json_mode=True,
+        max_tokens=256,
+        timeout_seconds=30.0,
         temperature=0.0,
     ),
     _recipe(

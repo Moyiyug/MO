@@ -184,6 +184,19 @@ class NotebookNoteTable(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
 
 
+class NotebookDiscoveryRunTable(SQLModel, table=True):
+    """Discover-sources dialog runs (PLAN §4): results never enter the chat prefix."""
+
+    __tablename__ = "notebook_discovery_runs"
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    goal: str
+    status: str = Field(default="running")  # running | done | failed
+    result: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 class NotebookSettingsTable(SQLModel, table=True):
     """Per-notebook learning goal and chat configuration (travels with the notebook)."""
 

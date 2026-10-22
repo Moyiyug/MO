@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import re
 import uuid
 from collections.abc import Callable
@@ -675,6 +676,7 @@ class AgentTurnRuntime:
         turn = self.repository.mark_turn_running(turn_id)
         self._runtime_notes = []
         self._budget_note = None
+        await self._paper_tree_focus(turn)
         messages = self._model_messages(turn)
         try:
             forced = self._forced_skill(turn) if turn.skill_id is None else None
@@ -1763,6 +1765,47 @@ class AgentTurnRuntime:
             turns.append(turn)
         return turns
 
+    async def _paper_tree_focus(self, turn: Any) -> None:
+        """MO_PAPER_TREE=1: one fast call picks paper sections (PageIndex-style) before recall.
+
+        Only on a turn's first request (the retrieved block is frozen afterwards), only when the
+        notebook has paper sources with a section tree. Failures fall back to plain hybrid recall.
+        """
+        from ..services import notebook_paper as npp
+
+        self._paper_focus: dict[str, set[str]] = getattr(self, "_paper_focus", {})
+        if not npp.tree_enabled() or self.notebook is None or turn.id in self._paper_focus:
+            return
+        try:
+            stored = (self.repository.get_turn(turn.id).continuation or {}).get("model_context") if hasattr(self.repository, "get_turn") else None
+            if stored:
+                return
+            papers = [
+                (row.ordinal, row.title, (row.meta or {}).get("tree") or [])
+                for row in self.notebook._source_rows(turn.conversation_id)
+                if row.kind == "paper" and row.enabled and (row.meta or {}).get("tree")
+            ]
+            if not papers:
+                return
+            question = next((m.content or "" for m in self._db_messages(turn.conversation_id) if m.id == turn.user_message_id), "")
+            valid = {f"{o}:{n['id']}": (o, n) for o, _t, tree in papers for n in tree}
+            from ..adapters.model_gateway.gateway import get_model_gateway
+
+            started = time.monotonic()
+            raw = await get_model_gateway().complete_recipe(
+                "notebook.papertree", npp.tree_messages(npp.tree_outline(papers), question)
+            )
+            picks = npp.parse_tree_pick(raw if isinstance(raw, str) else getattr(raw, "text", ""), set(valid))
+            focus: set[str] = set()
+            for key in picks:
+                ordinal, node = valid[key]
+                lo, hi = node["chunks"]
+                focus.update(f"S{ordinal}.{k}" for k in range(lo, min(hi, lo + 7) + 1))
+            self._paper_focus[turn.id] = focus
+            logging.getLogger(__name__).info("PAPER_TREE_PICK turn=%s nodes=%s refs=%d ms=%d", turn.id, picks, len(focus), int((time.monotonic() - started) * 1000))
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).info("PAPER_TREE_FAILED turn=%s error=%s", turn.id, type(exc).__name__)
+
     def _turn_model_state(self, turn: Any, db_messages: list[Any], turns: list[Any]) -> dict[str, Any]:
         """The current turn's frozen context blocks + anchored notes (created on first use)."""
         cached = self._frozen.get(turn.id)
@@ -1782,7 +1825,8 @@ class AgentTurnRuntime:
                     shown.update(((item.continuation or {}).get("model_context") or {}).get("refs") or [])
             try:
                 stable, retrieved, refs = self.notebook.build_context_parts(
-                    turn.conversation_id, query, already_shown=shown
+                    turn.conversation_id, query, already_shown=shown,
+                    focus=getattr(self, "_paper_focus", {}).get(turn.id),
                 )
             except Exception:
                 stable, retrieved, refs = None, None, []
