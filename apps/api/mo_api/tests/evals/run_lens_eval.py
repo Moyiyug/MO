@@ -17,6 +17,20 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+_API_ROOT = Path(__file__).resolve().parents[3]
+if str(_API_ROOT) not in sys.path:
+    sys.path.insert(0, str(_API_ROOT))
+
+from mo_api.tests.evals.lens_eval_records import (
+    DamagedRecord,
+    ManifestMismatch,
+    append_attempt,
+    capture_guided_stage,
+    load_jsonl,
+    select_answer_card,
+    summarize_attempts,
+)
+
 ROOT = Path(__file__).resolve().parents[5]
 FIXTURE = ROOT / "fixtures" / "lens" / "lens-queue-v1"
 LENSES = ("engineering", "balanced", "implementation")
@@ -104,14 +118,20 @@ def _dry_run() -> int:
 class Api:
     def __init__(self, base: str) -> None:
         self.base = base.rstrip("/")
+        self.sample_id = ""
+        self.attempt_id = ""
 
     def call(self, method: str, path: str, body: dict | None = None, timeout: float = 60) -> tuple[int, dict | list | None]:
         data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        if self.sample_id:
+            headers["X-Lens-Sample"] = self.sample_id
+            headers["X-Lens-Attempt"] = self.attempt_id
         request = urllib.request.Request(
             self.base + path,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json"} if data is not None else {},
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -176,25 +196,51 @@ def _create_notebook(api: Api, title: str) -> str:
     return str(body["id"])
 
 
-def _wait_chat(api: Api, notebook_id: str, timeout: float) -> dict:
+def _chat_ready(conversation: dict, messages: dict, turn_id: str) -> dict | None:
+    """The assistant message for this accept. An older assistant is not this turn."""
+    if conversation.get("active_turn_id"):
+        return None
+    items = messages.get("items") or []
+    assistant = next(
+        (
+            item for item in reversed(items)
+            if item.get("role") == "assistant" and item.get("content") and item.get("turn_id") == turn_id
+        ),
+        None,
+    )
+    if assistant is None:
+        return None
+    user = next((item for item in reversed(items) if item.get("role") == "user" and item.get("turn_id") == turn_id), None)
+    if user is None:
+        user = next((item for item in reversed(items) if item.get("role") == "user"), None)
+    return {
+        "conversation": conversation,
+        "user": user,
+        "assistant": assistant,
+        "active_turn_preference_snapshot": conversation.get("active_turn_preference_snapshot"),
+    }
+
+
+def _wait_chat(api: Api, notebook_id: str, timeout: float, turn_id: str) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         status, body = api.call("GET", f"/api/conversations/{notebook_id}")
-        if status == 200 and isinstance(body, dict) and not body.get("active_turn_id"):
+        if status == 200 and isinstance(body, dict):
             msg_status, messages = api.call("GET", f"/api/conversations/{notebook_id}/messages?limit=20")
             if msg_status == 200 and isinstance(messages, dict):
-                items = messages.get("items") or []
-                assistant = next((item for item in reversed(items) if item.get("role") == "assistant" and item.get("content")), None)
-                user = next((item for item in reversed(items) if item.get("role") == "user"), None)
-                if assistant:
-                    return {
-                        "conversation": body,
-                        "user": user,
-                        "assistant": assistant,
-                        "active_turn_preference_snapshot": body.get("active_turn_preference_snapshot"),
-                    }
+                ready = _chat_ready(body, messages, turn_id)
+                if ready is not None:
+                    return ready
         time.sleep(2)
     raise TimeoutError(notebook_id)
+
+
+def _note_if_terminal(note: dict | None) -> dict | None:
+    if not note or note.get("status") not in {"ready", "failed"}:
+        return None
+    if note.get("status") == "failed":
+        raise RuntimeError("studio note failed")
+    return note
 
 
 def _wait_note(api: Api, notebook_id: str, note_id: str, timeout: float) -> dict:
@@ -203,8 +249,9 @@ def _wait_note(api: Api, notebook_id: str, note_id: str, timeout: float) -> dict
         status, notes = api.call("GET", f"/api/notebooks/{notebook_id}/notes")
         if status == 200 and isinstance(notes, list):
             match = next((note for note in notes if note.get("id") == note_id), None)
-            if match and match.get("status") in {"ready", "failed"}:
-                return match
+            terminal = _note_if_terminal(match)
+            if terminal is not None:
+                return terminal
         time.sleep(3)
     raise TimeoutError(note_id)
 
@@ -215,7 +262,9 @@ def _wait_guided(api: Api, notebook_id: str, timeout: float) -> dict:
         status, body = api.call("GET", f"/api/notebooks/{notebook_id}/guided")
         if status == 200 and isinstance(body, dict):
             session = body.get("session") or {}
-            if session and not session.get("busy"):
+            if session.get("error") or session.get("status") == "failed":
+                return body
+            if session and session.get("busy") is False:
                 return body
         time.sleep(2)
     raise TimeoutError(notebook_id)
@@ -232,12 +281,16 @@ def _run_chat(api: Api, sample: dict) -> dict:
     )
     if status not in {200, 202} or not isinstance(accepted, dict):
         raise RuntimeError(f"message rejected: {status} {accepted}")
-    finished = _wait_chat(api, notebook_id, 240)
+    turn_id = str(accepted.get("turn_id") or "")
+    if not turn_id:
+        raise RuntimeError("message accept did not return turn_id")
+    finished = _wait_chat(api, notebook_id, 240, turn_id)
     return {
         **sample,
         "notebook_id": notebook_id,
         "settings_lens": saved.get("lens"),
         "settings_revision": saved.get("revision"),
+        "turn_id": turn_id,
         "accepted_snapshot": accepted.get("preference_snapshot"),
         "message_snapshot": (finished.get("user") or {}).get("preference_snapshot"),
         "reply": (finished.get("assistant") or {}).get("content") or "",
@@ -277,7 +330,26 @@ def _guided_action(api: Api, notebook_id: str, action: str, text: str | None = N
     return _wait_guided(api, notebook_id, 360)
 
 
-def _run_guided(api: Api, sample: dict) -> dict:
+def _capture_stage(stage: str, view: dict) -> dict:
+    try:
+        return capture_guided_stage(stage, view)
+    except ValueError as exc:
+        return {"stage": stage, "view": json.loads(json.dumps(view)), "capture_error": str(exc)}
+
+
+def _guided_failed(view: dict) -> bool:
+    session = view.get("session") or {}
+    return bool(session.get("error") or session.get("status") == "failed")
+
+
+def _run_guided(
+    api: Api,
+    sample: dict,
+    *,
+    answer_cards: list[dict] | None = None,
+    fixture_sha256: str = "",
+    collect_checks: bool = False,
+) -> dict:
     notebook_id = _create_notebook(api, sample["id"])
     refs = _add_sources(api, notebook_id)
     saved = _set_lens(api, notebook_id, sample["lens"])
@@ -288,34 +360,68 @@ def _run_guided(api: Api, sample: dict) -> dict:
     )
     if status not in {200, 202}:
         raise RuntimeError(f"guided start failed: {status} {_started}")
+    stages: dict[str, dict] = {}
     planned = _wait_guided(api, notebook_id, 360)
+    stages["plan"] = _capture_stage("plan", planned)
+    if _guided_failed(planned) or "capture_error" in stages["plan"]:
+        return _guided_record(sample, notebook_id, refs, saved, stages, status="run_error" if _guided_failed(planned) else "capture_error")
     taught = _guided_action(api, notebook_id, "begin")
+    stages["teach"] = _capture_stage("teach", taught)
+    if _guided_failed(taught) or "capture_error" in stages["teach"]:
+        return _guided_record(sample, notebook_id, refs, saved, stages, status="run_error" if _guided_failed(taught) else "capture_error")
     hinted = _guided_action(api, notebook_id, "hint")
-    graded = _guided_action(api, notebook_id, "answer", "满的时候 push 返回 False，调用方自己决定要不要再试。")
-    session = graded.get("session") or {}
+    stages["hint"] = _capture_stage("hint", hinted)
+    if _guided_failed(hinted) or "capture_error" in stages["hint"]:
+        return _guided_record(sample, notebook_id, refs, saved, stages, status="run_error" if _guided_failed(hinted) else "capture_error")
+    session = hinted.get("session") or {}
+    decision = select_answer_card(
+        session.get("check"),
+        answer_cards or [],
+        sample_id=sample["id"],
+        session_id=str(session.get("id") or ""),
+        fixture_sha256=fixture_sha256,
+    )
+    if collect_checks or decision["status"] != "matched":
+        return _guided_record(
+            sample, notebook_id, refs, saved, stages,
+            status="awaiting_oracle",
+            answer_decision=decision,
+        )
+    graded = _guided_action(api, notebook_id, "answer", decision["card"]["answer_text"])
+    stages["grade"] = _capture_stage("grade", graded)
+    final_status = "run_error" if _guided_failed(graded) else "capture_error" if "capture_error" in stages["grade"] else "completed"
+    return _guided_record(sample, notebook_id, refs, saved, stages, status=final_status, answer_decision=decision)
+
+
+def _guided_record(
+    sample: dict,
+    notebook_id: str,
+    refs: list[str],
+    saved: dict,
+    stages: dict[str, dict],
+    *,
+    status: str,
+    answer_decision: dict | None = None,
+) -> dict:
+    lesson = (((stages.get("teach") or {}).get("view") or {}).get("session") or {}).get("lesson") or {}
     return {
         **sample,
         "notebook_id": notebook_id,
-        "session_id": session.get("id"),
+        "session_id": _stage_session(stages, "teach").get("id") or _stage_session(stages, "plan").get("id"),
         "settings_lens": saved.get("lens"),
-        "snapshot": session.get("preference_snapshot"),
-        "phases": {
-            "plan": (planned.get("session") or {}).get("phase"),
-            "teach": (taught.get("session") or {}).get("phase"),
-            "hint": (hinted.get("session") or {}).get("phase"),
-            "grade": session.get("phase"),
-        },
-        "reply": json.dumps(
-            {
-                "steps": (planned.get("session") or {}).get("steps"),
-                "state": session.get("state"),
-                "error": session.get("error"),
-            },
-            ensure_ascii=False,
-        )[:8000],
+        "snapshot": _stage_session(stages, "plan").get("preference_snapshot"),
+        "stages": stages,
+        "status": status,
+        "answer_decision": answer_decision,
+        "reply": lesson.get("body") or "",
         "refs": refs,
+        "trace": None,
         "recipe": f"{RECIPES['guided_plan']} then {RECIPES['guided_phase']}",
     }
+
+
+def _stage_session(stages: dict[str, dict], name: str) -> dict:
+    return ((stages.get(name) or {}).get("view") or {}).get("session") or {}
 
 
 def _flags(sample: dict, manifest: dict) -> list[str]:
@@ -342,41 +448,109 @@ def _flags(sample: dict, manifest: dict) -> list[str]:
     return flags
 
 
-def _live(base: str, out: Path) -> int:
+def _run_manifest() -> dict:
+    code = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    files = {path.name: _sha256(path) for path in _fixture_files()}
+    fixture = hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()
+    return {
+        "schema_version": 1,
+        "prompt_sha256": fixture,
+        "fixture_sha256": fixture,
+        "code_sha256": code,
+        "rubric_sha256": "unset",
+        "oracle_sha256": "unset",
+    }
+
+
+def _clean_success(records: list[dict], sample_id: str) -> bool:
+    return any(
+        record.get("sample_id") == sample_id and record.get("status") == "completed" and not record.get("flags")
+        for record in records
+    )
+
+
+def _live(
+    base: str,
+    out: Path,
+    *,
+    answer_cards: list[dict] | None = None,
+    collect_checks: bool = False,
+) -> int:
     _require_isolated(base)
     manifest = _load_manifest()
     out.mkdir(parents=True, exist_ok=True)
-    sink = out / "samples.jsonl"
-    done = set()
-    if sink.exists():
-        for line in sink.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                done.add(json.loads(line)["id"])
+    try:
+        existing = load_jsonl(out / "samples.jsonl")
+    except DamagedRecord as exc:
+        print(f"DAMAGED {exc}")
+        return 1
     api = Api(base)
-    failures = 0
+    run_manifest = _run_manifest()
+    fixture_sha256 = run_manifest["fixture_sha256"]
     for sample in _plan(manifest):
-        if sample["id"] in done:
+        if _clean_success(existing, sample["id"]):
             print(f"SKIP {sample['id']}", flush=True)
             continue
         started = time.time()
+        attempt_id = uuid.uuid4().hex
+        api.sample_id = sample["id"]
+        api.attempt_id = attempt_id
         try:
             if sample["channel"] == "chat":
                 result = _run_chat(api, sample)
             elif sample["channel"] == "studio":
                 result = _run_studio(api, sample)
             else:
-                result = _run_guided(api, sample)
+                result = _run_guided(
+                    api, sample,
+                    answer_cards=answer_cards,
+                    fixture_sha256=fixture_sha256,
+                    collect_checks=collect_checks,
+                )
             result["flags"] = _flags(result, manifest)
             result["seconds"] = round(time.time() - started, 1)
             result["error"] = None
+            if result.get("status") is None:
+                result["status"] = "completed" if not result["flags"] else "run_error"
         except Exception as exc:  # noqa: BLE001 - one sample must not hide the rest
-            failures += 1
-            result = {**sample, "error": f"{type(exc).__name__}: {exc}"[:300], "seconds": round(time.time() - started, 1), "flags": ["run_error"]}
-        with sink.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(result, ensure_ascii=False) + "\n")
+            result = {
+                **sample,
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+                "seconds": round(time.time() - started, 1),
+                "flags": ["run_error"],
+                "status": "run_error",
+                "trace": None,
+            }
+        result["sample_id"] = sample["id"]
+        result["attempt_id"] = attempt_id
+        try:
+            append_attempt(out, result, run_manifest)
+        except ManifestMismatch as exc:
+            print(f"MANIFEST_MISMATCH {exc}")
+            return 2
+        existing.append(result)
         print(f"SAMPLE_DONE {result['id']} error={result.get('error')} flags={result.get('flags')}", flush=True)
-    print(json.dumps({"mode": "live", "failures": failures, "out": str(sink), "fixture_version": manifest["version"]}, ensure_ascii=False))
-    return 1 if failures else 0
+    progress = load_jsonl(out / "progress.jsonl")
+    summary = summarize_attempts(existing, [item["id"] for item in _plan(manifest)], progress=progress)
+    print(json.dumps({"mode": "live", **summary, "fixture_version": manifest["version"]}, ensure_ascii=False))
+    return int(summary["exit_code"])
+
+
+def _summarize_cli(out: Path) -> int:
+    try:
+        records = load_jsonl(out / "samples.jsonl")
+        progress = load_jsonl(out / "progress.jsonl")
+    except DamagedRecord as exc:
+        print(f"DAMAGED {exc}")
+        return 1
+    custom = out / "expected-ids.json"
+    if custom.exists():
+        expected = json.loads(custom.read_text(encoding="utf-8"))
+    else:
+        expected = [item["id"] for item in _plan(_load_manifest())]
+    summary = summarize_attempts(records, expected, progress=progress)
+    print(json.dumps(summary, ensure_ascii=False))
+    return int(summary["exit_code"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -384,12 +558,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print the frozen plan and file hashes. No model calls.")
     parser.add_argument("--live", action="store_true", help="Run the plan through an isolated API.")
     parser.add_argument("--base-url", default="", help="Isolated API origin, for example http://127.0.0.1:8765")
-    parser.add_argument("--out", default="", help="Directory for raw sample jsonl. Required with --live.")
+    parser.add_argument("--out", default="", help="Directory for raw sample jsonl. Required with --live or --summarize.")
+    parser.add_argument("--summarize", action="store_true", help="Recompute summary from --out. No model calls.")
+    parser.add_argument("--collect-checks", action="store_true", help="With --live, stop Guided before submitting an answer.")
+    parser.add_argument("--answer-map", default="", help="With --live, JSON file of pre-approved Guided answer cards.")
     args = parser.parse_args(argv)
+    if args.summarize:
+        if args.live or not args.out:
+            parser.error("--summarize requires --out and does not run --live")
+        return _summarize_cli(Path(args.out))
     if args.live:
         if not args.base_url or not args.out:
             parser.error("--live requires --base-url and --out")
-        return _live(args.base_url, Path(args.out))
+        cards = []
+        if args.answer_map:
+            cards = json.loads(Path(args.answer_map).read_text(encoding="utf-8"))
+        return _live(args.base_url, Path(args.out), answer_cards=cards, collect_checks=args.collect_checks)
+    if args.collect_checks or args.answer_map:
+        parser.error("--collect-checks and --answer-map require --live")
     return _dry_run()
 
 
