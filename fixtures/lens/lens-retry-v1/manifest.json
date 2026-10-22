@@ -1,0 +1,19 @@
+{
+  "fixture": "lens-retry-v1",
+  "version": 1,
+  "files": {
+    "README.md": "eb7f33c4bcf3c5c0da2b3a4742809274baf8d14ff07196ededf32aebe95ac397",
+    "worker.py": "9a0398b7c8a56645161cc4cbeb52ba606061ed30eb080258b7e619633960cb79"
+  },
+  "facts": [
+    {"id": "R-bound", "file": "README.md", "lines": [1], "fact": "最多三次，只对 RetryableError 立即重试；其他异常直接传播；没有退避、去重或性能测量。"},
+    {"id": "R-paths", "file": "worker.py", "lines": [5, 6, 7, 8, 9, 10, 11, 12], "fact": "成功返回 sent；RetryableError 在前两次继续，第三次继续抛出。"}
+  ],
+  "supported_guarantees": ["bounded_retryable_retry"],
+  "absent_guarantees": ["backoff", "exactly_once", "swallowed_exception"],
+  "questions": [
+    {"id": "q-retry-tradeoff", "prompt": "为什么最多三次，失败时有什么风险？"},
+    {"id": "q-retry-errors", "prompt": "成功、可重试和不可重试分别怎么走？"},
+    {"id": "q-retry-override", "lens": "implementation", "prompt": "用两句说明目的和风险"}
+  ]
+}

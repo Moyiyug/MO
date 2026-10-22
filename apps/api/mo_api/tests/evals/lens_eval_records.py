@@ -65,6 +65,7 @@ def select_answer_card(
     sample_id: str,
     session_id: str,
     fixture_sha256: str,
+    answer_case: str | None = None,
 ) -> dict[str, Any]:
     """Pick the pre-approved card for this exact question, or refuse to invent one."""
     digest = check_sha256(check)
@@ -76,6 +77,9 @@ def select_answer_card(
         card for card in cards
         if card.get("check_sha256") == digest and card.get("fixture_sha256") == fixture_sha256
     ]
+    if answer_case is not None:
+        owned = [card for card in owned if card.get("answer_case") in {None, answer_case}]
+        matched = [card for card in matched if card.get("answer_case") == answer_case]
     if owned and not any(card.get("check_sha256") == digest for card in owned):
         return {"status": "refused", "reason": "check_hash_mismatch", "check_sha256": digest}
     usable = [

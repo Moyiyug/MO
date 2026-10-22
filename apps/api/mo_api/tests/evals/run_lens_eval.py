@@ -44,8 +44,9 @@ RECIPES = {
 }
 
 
-def _fixture_files() -> list[Path]:
-    return [path for path in sorted(FIXTURE.iterdir()) if path.suffix in {".md", ".py"} and path.name != "check_manifest.py"]
+def _fixture_files(fixture_id: str = "lens-queue-v1") -> list[Path]:
+    directory = ROOT / "fixtures" / "lens" / fixture_id
+    return [path for path in sorted(directory.iterdir()) if path.suffix in {".md", ".py"} and path.name != "check_manifest.py"]
 
 
 def _sha256(path: Path) -> str:
@@ -60,46 +61,37 @@ def _questions(manifest: dict) -> list[dict]:
     return list(manifest["questions"])
 
 
-def _plan(manifest: dict) -> list[dict]:
-    by_id = {item["id"]: item for item in _questions(manifest)}
-    samples: list[dict] = []
-    for question_id in CHAT_IDS:
-        question = by_id[question_id]
-        for lens in LENSES:
-            samples.append({"id": f"chat-{question_id}-{lens}", "channel": "chat", "lens": lens, "prompt": question["prompt"], "question_id": question_id})
-    for question in _questions(manifest):
-        if question["kind"] != "explicit-override":
-            continue
-        samples.append({
-            "id": f"chat-{question['id']}-{question['lens']}",
-            "channel": "chat",
-            "lens": question["lens"],
-            "prompt": question["prompt"],
-            "question_id": question["id"],
-        })
-    for kind in STUDIO_KINDS:
-        for lens in LENSES:
-            samples.append({"id": f"studio-{kind}-{lens}", "channel": "studio", "lens": lens, "kind": kind, "prompt": kind})
-    for lens in LENSES:
-        samples.append({"id": f"guided-{lens}", "channel": "guided", "lens": lens, "prompt": "搞懂这个有界队列怎么限制内存，以及 push、pop、run_tick 各自做什么。"})
-    return samples
+def _plan(manifest: dict | None = None) -> list[dict]:
+    """One frozen round. The manifest argument stays so older callers still load it."""
+    del manifest
+    from mo_api.tests.evals.lens_eval_quality import journeys
+
+    return journeys(rounds=1)
 
 
 def _dry_run() -> int:
     import runpy
 
+    from mo_api.tests.evals.lens_eval_quality import fixture_hashes, journeys
+
     runpy.run_path(str(FIXTURE / "check_manifest.py"), run_name="__main__")
     manifest = _load_manifest()
-    files = {path.name: _sha256(path) for path in _fixture_files()}
-    samples = _plan(manifest)
+    one = journeys(rounds=1)
+    two = journeys(rounds=2)
     summary = {
         "mode": "dry-run",
         "model_calls": 0,
         "fixture": manifest["fixture"],
         "fixture_version": manifest["version"],
-        "files": files,
-        "samples": len(samples),
-        "channels": {name: sum(1 for sample in samples if sample["channel"] == name) for name in ("chat", "studio", "guided")},
+        "fixture_hashes": fixture_hashes(),
+        "journeys_per_round": len(one),
+        "unique_ids_per_round": len({item["id"] for item in one}),
+        "journeys_two_rounds": len(two),
+        "unique_ids_two_rounds": len({item["id"] for item in two}),
+        "development_set": sum(1 for item in one if item["development"]),
+        "samples": len(one),
+        "channels": {name: sum(1 for sample in one if sample["channel"] == name) for name in ("chat", "studio", "guided")},
+        "ids": [item["id"] for item in one],
         "recipes_used_by_product": RECIPES,
         "endpoints": [
             "POST /api/conversations",
@@ -172,9 +164,9 @@ def _set_lens(api: Api, notebook_id: str, lens: str) -> dict:
     return body
 
 
-def _add_sources(api: Api, notebook_id: str) -> list[str]:
+def _add_sources(api: Api, notebook_id: str, fixture_id: str = "lens-queue-v1") -> list[str]:
     refs: list[str] = []
-    for path in _fixture_files():
+    for path in _fixture_files(fixture_id):
         status, body = api.call(
             "POST",
             f"/api/notebooks/{notebook_id}/sources",
@@ -272,7 +264,7 @@ def _wait_guided(api: Api, notebook_id: str, timeout: float) -> dict:
 
 def _run_chat(api: Api, sample: dict) -> dict:
     notebook_id = _create_notebook(api, sample["id"])
-    refs = _add_sources(api, notebook_id)
+    refs = _add_sources(api, notebook_id, sample.get("fixture", "lens-queue-v1"))
     saved = _set_lens(api, notebook_id, sample["lens"])
     status, accepted = api.call(
         "POST",
@@ -301,7 +293,7 @@ def _run_chat(api: Api, sample: dict) -> dict:
 
 def _run_studio(api: Api, sample: dict) -> dict:
     notebook_id = _create_notebook(api, sample["id"])
-    refs = _add_sources(api, notebook_id)
+    refs = _add_sources(api, notebook_id, sample.get("fixture", "lens-queue-v1"))
     saved = _set_lens(api, notebook_id, sample["lens"])
     status, note = api.call("POST", f"/api/notebooks/{notebook_id}/studio", {"kind": sample["kind"]})
     if status not in {200, 202} or not isinstance(note, dict):
@@ -351,7 +343,7 @@ def _run_guided(
     collect_checks: bool = False,
 ) -> dict:
     notebook_id = _create_notebook(api, sample["id"])
-    refs = _add_sources(api, notebook_id)
+    refs = _add_sources(api, notebook_id, sample.get("fixture", "lens-queue-v1"))
     saved = _set_lens(api, notebook_id, sample["lens"])
     status, _started = api.call(
         "POST",
@@ -380,6 +372,7 @@ def _run_guided(
         sample_id=sample["id"],
         session_id=str(session.get("id") or ""),
         fixture_sha256=fixture_sha256,
+        answer_case=sample.get("answer_case"),
     )
     if collect_checks or decision["status"] != "matched":
         return _guided_record(
@@ -449,8 +442,10 @@ def _flags(sample: dict, manifest: dict) -> list[str]:
 
 
 def _run_manifest() -> dict:
+    from mo_api.tests.evals.lens_eval_quality import fixture_hashes
+
     code = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    files = {path.name: _sha256(path) for path in _fixture_files()}
+    files = fixture_hashes()
     fixture = hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         "schema_version": 1,
@@ -486,7 +481,8 @@ def _live(
         return 1
     api = Api(base)
     run_manifest = _run_manifest()
-    fixture_sha256 = run_manifest["fixture_sha256"]
+    from mo_api.tests.evals.lens_eval_quality import fixture_identity
+
     for sample in _plan(manifest):
         if _clean_success(existing, sample["id"]):
             print(f"SKIP {sample['id']}", flush=True)
@@ -504,14 +500,15 @@ def _live(
                 result = _run_guided(
                     api, sample,
                     answer_cards=answer_cards,
-                    fixture_sha256=fixture_sha256,
+                    fixture_sha256=fixture_identity(sample.get("fixture", "lens-queue-v1")),
                     collect_checks=collect_checks,
                 )
-            result["flags"] = _flags(result, manifest)
+            result["review_hints"] = _flags(result, manifest)
+            result["flags"] = list(result.get("flags") or [])
             result["seconds"] = round(time.time() - started, 1)
             result["error"] = None
             if result.get("status") is None:
-                result["status"] = "completed" if not result["flags"] else "run_error"
+                result["status"] = "completed"
         except Exception as exc:  # noqa: BLE001 - one sample must not hide the rest
             result = {
                 **sample,

@@ -19,6 +19,6 @@ apps/api/.venv/Scripts/python.exe apps/api/mo_api/tests/evals/run_lens_eval.py -
 apps/api/.venv/Scripts/python.exe apps/api/mo_api/tests/evals/run_lens_eval.py --summarize --out output/lens-remediation/run-1
 ```
 
-`--live` requires `--base-url` and `--out`, and refuses port 8000. It appends every attempt. A clean success can be skipped; an old failure stays in the summary and keeps the exit code at 1. A changed prompt, fixture, code, or rubric hash refuses to append and exits 2. `--collect-checks` stops before an answer. `--answer-map` submits only a pre-approved card for the actual question hash. An unmatched question is `awaiting_oracle` and is not complete. `--summarize` only rereads the directory.
+`--dry-run` prints 58 journeys in one round and 116 across two rounds, with `model_calls=0`. `--live` requires `--base-url` and `--out`, and refuses port 8000. It appends every attempt. A clean success can be skipped; an old failure stays in the summary and keeps the exit code at 1. A changed prompt, fixture, code, or rubric hash refuses to append and exits 2. `--collect-checks` stops before an answer. `--answer-map` submits only a pre-approved card for the actual question hash. An unmatched question is `awaiting_oracle` and is not complete. `--summarize` only rereads the directory.
 
 `serve_lens_eval.py` wraps an existing app and records transport attempts for requests that send `X-Lens-Sample`. It does not copy routes or call a recipe itself. A missing usage value stays null.
