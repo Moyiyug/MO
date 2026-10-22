@@ -45,8 +45,8 @@ def capture_guided_stage(stage: str, view: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("guided session is missing")
     if session.get("error"):
         raise ValueError("guided session error")
-    # The public view uses null when the session is idle. Only true means still running.
-    if session.get("busy") is True:
+    # Idle is null or false. A job name such as "plan" means the session is still running.
+    if session.get("busy"):
         raise ValueError("guided session is still busy")
     _require_stage_fields(stage, session)
     return {"stage": stage, "view": copy.deepcopy(view)}

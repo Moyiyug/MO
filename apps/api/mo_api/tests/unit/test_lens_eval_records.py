@@ -50,7 +50,7 @@ def test_capture_keeps_public_lesson_without_state() -> None:
     idle["session"]["busy"] = None
     assert capture_guided_stage("teach", idle)["view"]["session"]["busy"] is None
     running = _view()
-    running["session"]["busy"] = True
+    running["session"]["busy"] = "plan"
     with pytest.raises(ValueError):
         capture_guided_stage("teach", running)
     print("lesson ending preserved")

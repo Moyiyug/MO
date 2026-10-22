@@ -256,8 +256,8 @@ def _wait_guided(api: Api, notebook_id: str, timeout: float) -> dict:
             session = body.get("session") or {}
             if session.get("error") or session.get("status") == "failed":
                 return body
-            # null and false both mean the public session is idle.
-            if session and session.get("busy") is not True:
+            # null and false mean idle. A job name means the background step is still running.
+            if session and not session.get("busy"):
                 return body
         time.sleep(2)
     raise TimeoutError(notebook_id)
