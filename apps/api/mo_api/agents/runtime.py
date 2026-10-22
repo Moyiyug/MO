@@ -1568,6 +1568,12 @@ class AgentTurnRuntime:
         downgraded: list[str] = []
         self._downgraded_claims = set()
         for claim in reply.claims:
+            # a stray "reproduced" flag without a run log is a protocol slip, not missing support:
+            # clear the flag instead of downgrading a well-cited claim to pending
+            if claim.claims_reproduction_success and not any(
+                (evidence.get(e) is not None and evidence[e].source_type == "run_log") for e in claim.evidence_ids
+            ):
+                claim.claims_reproduction_success = False
             if validate_assistant_claims([claim], evidence=evidence):
                 claim.label = ClaimLabel.PENDING
                 claim.claims_reproduction_success = False
