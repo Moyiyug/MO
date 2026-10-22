@@ -256,7 +256,8 @@ def _wait_guided(api: Api, notebook_id: str, timeout: float) -> dict:
             session = body.get("session") or {}
             if session.get("error") or session.get("status") == "failed":
                 return body
-            if session and session.get("busy") is False:
+            # null and false both mean the public session is idle.
+            if session and session.get("busy") is not True:
                 return body
         time.sleep(2)
     raise TimeoutError(notebook_id)

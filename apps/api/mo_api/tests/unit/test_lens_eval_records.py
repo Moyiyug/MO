@@ -46,6 +46,13 @@ def test_capture_keeps_public_lesson_without_state() -> None:
     assert "state" not in result["view"]["session"]
     view["session"]["check"]["question"] = "被调用者修改"
     assert result["view"]["session"]["check"]["question"] == "队列满时 push 返回什么？"
+    idle = _view()
+    idle["session"]["busy"] = None
+    assert capture_guided_stage("teach", idle)["view"]["session"]["busy"] is None
+    running = _view()
+    running["session"]["busy"] = True
+    with pytest.raises(ValueError):
+        capture_guided_stage("teach", running)
     print("lesson ending preserved")
     print("no required state field")
 
