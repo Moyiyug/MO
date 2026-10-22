@@ -962,7 +962,7 @@
   .mo-discover-item small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
   .mo-discover-item small .ui-tag { height: 18px; padding: 0 6px; font-size: 0.72rem; }
   .mo-discover-item em { display: block; margin-top: 4px; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-style: normal; line-height: 1.5; }
-  .mo-discover-in { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: #2F4FD0; color: #fff; }
+  .mo-discover-in { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--ui-surface-2); color: var(--ui-ink-3); border: 1px solid var(--ui-line); }
   .mo-discover-in svg { width: 12px; height: 12px; }
   .mo-discover-link { align-self: center; color: #2F4FD0; font-size: var(--ui-fs-meta); white-space: nowrap; }
   .mo-discover-link:hover { text-decoration: underline; }
