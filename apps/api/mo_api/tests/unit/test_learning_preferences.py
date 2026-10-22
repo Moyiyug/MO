@@ -64,7 +64,9 @@ def test_lens_values_and_snapshot_defaults() -> None:
     with pytest.raises(ValidationError):
         LearningPreferencesPatch.model_validate({"lens": None, "expected_revision": 0})
     with pytest.raises(ValidationError):
-        LearningPreferencesPatch.model_validate({"lens": "balanced", "expected_revision": 0, "level": "expert"})
+        LearningPreferencesPatch.model_validate({"lens": "balanced", "expected_revision": 0, "level": "guru"})
+    with pytest.raises(ValidationError):
+        LearningPreferencesPatch.model_validate({"expected_revision": 0})
     with pytest.raises(ValidationError):
         NotebookSettingsPatch.model_validate({"expected_revision": 0})
     with pytest.raises(ValidationError):
@@ -385,3 +387,30 @@ def test_save_does_not_call_model_or_retrieval(engine, monkeypatch) -> None:
             notebook_id, NotebookSettingsPatch(lens="engineering", expected_revision=0)
         )
         LearningPreferencesService(session).patch(LearningPreferencesPatch(lens="implementation", expected_revision=0))
+
+
+def test_global_preferences_carry_level_length_and_mode(tmp_path):
+    from sqlmodel import Session, SQLModel, create_engine
+
+    from mo_api.models.agent import ConversationCreateRequest
+    from mo_api.models.learning_preferences import LearningPreferencesPatch
+    from mo_api.services.conversation_service import ConversationService
+    from mo_api.services.learning_preferences import LearningPreferencesService
+    from mo_api.services.notebook_service import NotebookService
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'p.db'}")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        service = LearningPreferencesService(session)
+        first = service.read()
+        assert (first.lens, first.level, first.response_length, first.chat_mode) == (
+            "engineering", "intermediate", "default", "default")
+        saved = service.patch(LearningPreferencesPatch(level="expert", chat_mode="tutor", expected_revision=0))
+        assert saved.revision == 1 and saved.level == "expert" and saved.lens == "engineering"
+        saved = service.patch(LearningPreferencesPatch(response_length="shorter", expected_revision=1))
+        assert saved.revision == 2 and saved.level == "expert" and saved.response_length == "shorter"
+    created = ConversationService(engine=engine, runtime_factory=lambda repo: None).create(ConversationCreateRequest(title="nb"))
+    with Session(engine) as session:
+        settings = NotebookService(session).get_settings(created.id)
+    assert (settings.lens, settings.level, settings.response_length, settings.chat_mode) == (
+        "engineering", "expert", "shorter", "tutor")

@@ -91,6 +91,10 @@ def _first_diff(left: bytes, right: bytes) -> int:
 
 def _authorized_tail(lens: str, *, kind: str | None = None) -> str:
     text = render_lens_instruction(LensSnapshot(lens=lens))
+    if kind == "guided":
+        from mo_api.services.notebook_guided import _GUIDED_ROUTE
+
+        return text + _GUIDED_ROUTE[lens]
     if kind is not None:
         text += _STUDIO_LENS_TAIL[kind][lens]
     return text
@@ -369,9 +373,23 @@ async def test_studio_kinds_share_the_source_head_across_lenses(engine, monkeypa
             sequences[lens] = [
                 (item["query"], tuple(item["order"]), item["body_sha256"]) for item in retrieval[before_retrieval:]
             ]
+    from mo_api.services.notebook_studio import kind_instruction
+
     for kind, packs in by_kind.items():
         assert set(packs) == set(LENSES), kind
-        _assert_only_authorized_tail_differs(packs, kind=kind)
+        if len({kind_instruction(kind, lens) for lens in LENSES}) == 1:
+            _assert_only_authorized_tail_differs(packs, kind=kind)
+            continue
+        # Kinds with a lens-specific task text (study_guide, principles, practices): the system
+        # prompt and every source excerpt are still byte-identical; the first difference is
+        # inside the task text that follows the sources.
+        marker = "任务：".encode()
+        base = packs["engineering"]
+        at = base.find(marker)
+        assert at > 0, kind
+        for lens in LENSES:
+            assert packs[lens].find(marker) == at, (kind, lens)
+            assert packs[lens][:at] == base[:at], (kind, lens)
     assert sequences["engineering"]
     assert sequences["engineering"] == sequences["balanced"] == sequences["implementation"]
 
@@ -415,7 +433,7 @@ async def test_guided_phases_share_the_source_head_across_lenses(engine, monkeyp
                     found[phase][lens] = _pack(item)
     for phase, packs in found.items():
         assert set(packs) == set(LENSES), phase
-        _assert_only_authorized_tail_differs(packs)
+        _assert_only_authorized_tail_differs(packs, kind="guided")
     assert retrieval
     width = len(retrieval) // len(LENSES)
     assert width and len(retrieval) == width * len(LENSES)

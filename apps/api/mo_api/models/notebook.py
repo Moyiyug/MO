@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from .learning_preferences import Lens, NOTEBOOK_LENS_DEFAULT
 
 SourceKind = Literal["task", "repo", "url", "text", "file", "note"]
-StudioKind = Literal["study_guide", "principles", "call_paths", "glossary", "faq", "quiz"]
+StudioKind = Literal["study_guide", "principles", "call_paths", "glossary", "faq", "quiz", "practices"]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 

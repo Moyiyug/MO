@@ -197,6 +197,9 @@ class LearningPreferencesTable(SQLModel, table=True):
     __tablename__ = "learning_preferences"
     id: str = Field(primary_key=True)
     lens: str
+    level: str = "intermediate"
+    response_length: str = "default"
+    chat_mode: str = "default"
     revision: int = 0
     updated_at: datetime = Field(default_factory=_utcnow)
 

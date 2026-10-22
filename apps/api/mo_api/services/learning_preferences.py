@@ -11,7 +11,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from ..models.learning_preferences import (
-    GLOBAL_LENS_DEFAULT,
+    GLOBAL_DEFAULTS,
+    PREFERENCE_FIELDS,
     LearningPreferences,
     LearningPreferencesPatch,
 )
@@ -68,31 +69,36 @@ class LearningPreferencesService:
         self.session = session
         self.repository = LearningPreferencesRepository(session)
 
-    def read(self) -> LearningPreferences:
+    def _current(self) -> tuple[dict[str, str], int, bool]:
         row = self.repository.get()
         if row is None:
-            return LearningPreferences(lens=GLOBAL_LENS_DEFAULT, revision=0)
-        return LearningPreferences.model_validate({"lens": row.lens, "revision": row.revision})
+            return dict(GLOBAL_DEFAULTS), 0, False
+        values = {name: getattr(row, name, None) or GLOBAL_DEFAULTS[name] for name in PREFERENCE_FIELDS}
+        return values, row.revision, True
+
+    def read(self) -> LearningPreferences:
+        values, revision, _exists = self._current()
+        return LearningPreferences.model_validate({**values, "revision": revision})
 
     def patch(self, payload: LearningPreferencesPatch) -> LearningPreferences:
-        row = self.repository.get()
-        current_lens = row.lens if row is not None else GLOBAL_LENS_DEFAULT
-        current_revision = row.revision if row is not None else 0
-        if payload.expected_revision != current_revision:
+        current, revision, exists = self._current()
+        if payload.expected_revision != revision:
             raise SettingsConflictError()
-        if payload.lens == current_lens:
-            return LearningPreferences.model_validate({"lens": current_lens, "revision": current_revision})
+        changes = {
+            name: getattr(payload, name)
+            for name in payload.model_fields_set
+            if name in PREFERENCE_FIELDS and getattr(payload, name) is not None
+        }
+        merged = {**current, **changes}
+        if merged == current:
+            return LearningPreferences.model_validate({**current, "revision": revision})
         now = _utcnow()
-        if row is None:
-            self.repository.insert(lens=payload.lens, revision=1, updated_at=now)
+        if not exists:
+            self.repository.insert(revision=1, updated_at=now, **merged)
             commit_session(self.session)
-            return LearningPreferences(lens=payload.lens, revision=1)
-        if not self.repository.compare_and_set(
-            lens=payload.lens,
-            expected_revision=payload.expected_revision,
-            updated_at=now,
-        ):
+            return LearningPreferences.model_validate({**merged, "revision": 1})
+        if not self.repository.compare_and_set(expected_revision=revision, updated_at=now, **merged):
             self.session.rollback()
             raise SettingsConflictError()
         commit_session(self.session)
-        return LearningPreferences(lens=payload.lens, revision=payload.expected_revision + 1)
+        return LearningPreferences.model_validate({**merged, "revision": revision + 1})

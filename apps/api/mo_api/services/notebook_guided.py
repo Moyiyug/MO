@@ -55,6 +55,11 @@ LEVELS = {
 }
 MAX_HINT = 3
 CORRECT_SCORE = 0.7
+_GUIDED_ROUTE = {
+    "engineering": "排路线时先讲要解决的问题和模块分工，再讲核心机制，最后才是必要的实现细节；讲解少点名函数，用职责描述代码。",
+    "balanced": "排路线时先讲整体流程，再讲核心机制与关键实现。",
+    "implementation": "排路线时从入口文件和主调用链开始，沿调用顺序深入到数据结构和参数。",
+}
 _GUIDED_ORDER = "真实先修关系优先：不得为讲解风格把依赖者排到其先修之前，也不得降低检查题的评分标准。"
 _REF = re.compile(r"\[(S\d{1,3}(?:\.\d{1,3})?)\]")
 _REF_LIST = re.compile(r"\[((?:S\d{1,3}(?:\.\d{1,3})?\s*[,，、;；]\s*)+S\d{1,3}(?:\.\d{1,3})?)\]")
@@ -642,7 +647,7 @@ class GuidedService:
             snapshot = parse_lens_snapshot(row.preference_snapshot)
         except PreferenceSnapshotUnsupported:
             raise RuntimeError("PREFERENCE_SNAPSHOT_UNSUPPORTED") from None
-        tail = render_lens_instruction(snapshot) + _GUIDED_ORDER
+        tail = render_lens_instruction(snapshot) + _GUIDED_ROUTE[snapshot.lens] + _GUIDED_ORDER
         messages = [
             {"role": "system", "content": _SYSTEM},
             {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{context}\n\n{task}\n\n{tail}"},

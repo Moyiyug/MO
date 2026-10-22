@@ -38,7 +38,7 @@ async def test_get_learning_preferences_writes_nothing(client, engine) -> None:
     global_body = await client.get("/api/settings/learning-preferences")
     notebook_body = await client.get(f"/api/notebooks/{notebook_id}/settings")
     assert global_body.status_code == 200
-    assert global_body.json() == {"lens": "engineering", "revision": 0}
+    assert global_body.json() == {"lens": "engineering", "level": "intermediate", "response_length": "default", "chat_mode": "default", "revision": 0}
     assert notebook_body.status_code == 200
     body = notebook_body.json()
     assert body["lens"] == "engineering"
@@ -165,7 +165,7 @@ async def test_global_patch_is_local_and_does_not_touch_notebooks(client, engine
         json={"lens": "implementation", "expected_revision": 0},
     )
     assert saved.status_code == 200
-    assert saved.json() == {"lens": "implementation", "revision": 1}
+    assert saved.json() == {"lens": "implementation", "level": "intermediate", "response_length": "default", "chat_mode": "default", "revision": 1}
     notebook = await client.get(f"/api/notebooks/{notebook_id}/settings")
     assert notebook.json()["lens"] == "engineering"
     assert notebook.json()["revision"] == 1

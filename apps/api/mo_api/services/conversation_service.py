@@ -161,10 +161,15 @@ class ConversationService:
         with Session(self.engine) as session:
             from .learning_preferences import LearningPreferencesService
 
-            lens = LearningPreferencesService(session).read().lens
+            prefs = LearningPreferencesService(session).read()
             return AgentRepository(session).create_conversation(
                 title=payload.title,
-                initial_settings=NotebookSettings(lens=lens),
+                initial_settings=NotebookSettings(
+                    lens=prefs.lens,
+                    level=prefs.level,
+                    response_length=prefs.response_length,
+                    chat_mode=prefs.chat_mode,
+                ),
             )
 
     def get(self, conversation_id: str) -> Conversation:

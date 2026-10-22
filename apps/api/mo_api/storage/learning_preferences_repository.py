@@ -20,22 +20,22 @@ class LearningPreferencesRepository:
     def get(self) -> LearningPreferencesTable | None:
         return self.session.get(LearningPreferencesTable, GLOBAL_PREFERENCE_ID)
 
-    def insert(self, *, lens: str, revision: int, updated_at: datetime) -> None:
+    def insert(self, *, revision: int, updated_at: datetime, **values: str) -> None:
         self.session.add(
             LearningPreferencesTable(
                 id=GLOBAL_PREFERENCE_ID,
-                lens=lens,
                 revision=revision,
                 updated_at=updated_at,
+                **values,
             )
         )
 
-    def compare_and_set(self, *, lens: str, expected_revision: int, updated_at: datetime) -> bool:
+    def compare_and_set(self, *, expected_revision: int, updated_at: datetime, **values: str) -> bool:
         result = self.session.execute(
             update(LearningPreferencesTable)
             .where(LearningPreferencesTable.id == GLOBAL_PREFERENCE_ID)
             .where(LearningPreferencesTable.revision == expected_revision)
-            .values(lens=lens, revision=expected_revision + 1, updated_at=updated_at)
+            .values(**values, revision=expected_revision + 1, updated_at=updated_at)
             .returning(LearningPreferencesTable.revision),
             execution_options={"synchronize_session": False},
         )
