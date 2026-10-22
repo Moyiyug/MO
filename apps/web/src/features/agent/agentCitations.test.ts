@@ -35,3 +35,15 @@ describe('P1 citation states', () => {
     expect(markInferences('结论**（待核实）**。')).toBe('结论**（待核实）**。')
   })
 })
+
+describe('paper page chips', () => {
+  it('labels paper citations with their page', () => {
+    const out = linkSourceCitations('范围是 5–48 [S3.12]，见 [S1.2]', {
+      titleByPrefix: { S1: 'notes', S3: 'HNSW' },
+      pageByRef: { 'S3.12': 5 },
+    })
+    expect(out.markdown).toContain('[S3.12·p5](#cite-src-S3.12)')
+    expect(out.markdown).toContain('[S1.2](#cite-src-S1.2)')
+    expect(out.refByHref['#cite-src-S3.12']).toBe('S3.12')
+  })
+})

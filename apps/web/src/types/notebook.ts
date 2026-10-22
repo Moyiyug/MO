@@ -1,6 +1,6 @@
 /** Notebook (= Agent conversation) sources, notes and task options. */
 
-export type NotebookSourceKind = 'task' | 'repo' | 'url' | 'text' | 'file' | 'note'
+export type NotebookSourceKind = 'task' | 'repo' | 'url' | 'text' | 'file' | 'note' | 'paper'
 
 export interface NotebookSource {
   id: string
@@ -22,6 +22,10 @@ export interface NotebookSource {
   error_message: string | null
   /** Repo sources: 'task_analysis' (reused MO analysis) | 'github' */
   origin?: string | null
+  /** Paper sources: bibliographic info (pages null when only the abstract could be read). */
+  paper?: NotebookPaperInfo | null
+  /** Set when an add request matched a source already in the notebook. */
+  duplicate?: boolean
   created_at: string
   updated_at: string
 }
@@ -247,6 +251,7 @@ export type NotebookSourceCreate =
   | { kind: 'repo'; url?: string; task_id?: string }
   | { kind: 'url'; url: string; title?: string }
   | { kind: 'text'; text: string; title?: string }
+  | { kind: 'paper'; url: string }
 
 export interface NotebookNote {
   id: string
@@ -389,3 +394,52 @@ export interface GuidedState {
 }
 
 export type GuidedActionName = 'begin' | 'retry' | 'next' | 'skip' | 'hint' | 'reveal' | 'answer' | 'restart'
+
+export interface NotebookPaperInfo {
+  paper_key?: string
+  arxiv_id?: string | null
+  authors?: string[]
+  year?: string | number | null
+  pages?: number | null
+  abstract_only?: boolean
+}
+
+export interface DiscoverItem {
+  kind: 'repo' | 'paper'
+  key: string
+  title: string
+  url: string | null
+  add_ref: string
+  reason?: string
+  score: number
+  in_notebook?: boolean
+  // repo
+  stars?: number
+  language?: string | null
+  description?: string
+  // paper
+  authors?: string[]
+  year?: number | null
+  venue?: string | null
+  cited_by?: number | null
+  role?: string
+  fulltext?: boolean
+}
+
+export interface DiscoverRun {
+  id: string
+  goal: string
+  status: 'running' | 'done' | 'failed'
+  stage?: string
+  created_at: string
+  kinds?: string[]
+  repos: DiscoverItem[]
+  papers: DiscoverItem[]
+  notes?: string[]
+  elapsed_ms?: number
+}
+
+export interface BatchAddResult {
+  added: number
+  results: { ref: string; ok: boolean; source?: NotebookSource; error?: string; detail?: string }[]
+}

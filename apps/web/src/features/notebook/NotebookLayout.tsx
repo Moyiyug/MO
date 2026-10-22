@@ -29,6 +29,7 @@ import type { AgentToolChoice, Conversation, ConversationMessage } from '@/types
 import type { NotebookSource } from '@/types/notebook'
 
 import { AddSourceDialog } from './AddSourceDialog'
+import { DiscoverSourcesDialog } from './DiscoverSourcesDialog'
 import { glossaryReviewRequest } from './glossary'
 import { GuidedLearningView } from './GuidedLearningView'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
@@ -404,6 +405,7 @@ export function NotebookLayout({
           if (intent === 'review' || intent === 'scout') startResearch(intent, source)
         }}
       />
+      <DiscoverSourcesDialog notebookId={conversationId} />
       <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} onOpenChange={setSettingsOpen} />
       <ExportDialog notebookId={conversationId} open={exportOpen} onOpenChange={setExportOpen} sources={sourceList} titleById={titleById} />
       <CreateTaskDialog

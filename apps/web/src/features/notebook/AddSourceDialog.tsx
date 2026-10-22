@@ -1,4 +1,4 @@
-import { ArrowLeft, FileUp, FolderGit2, Globe, LoaderCircle, ScrollText, Search, Type } from 'lucide-react'
+import { ArrowLeft, BookOpenText, FileUp, FolderGit2, Globe, LoaderCircle, ScrollText, Search, Type } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 
 import { notebookErrorText, useAddSource, useRepoOptions, useTaskOptions, useUploadSource } from '@/api/notebooks'
@@ -18,6 +18,7 @@ export interface AddSourceDialogProps {
 
 const MODES: { mode: AddSourceMode; label: string; hint: string; icon: ReactNode; tone: string; recommended?: boolean }[] = [
   { mode: 'repo', label: '代码仓库', hint: 'GitHub 地址，或 MO 已分析过的仓库', icon: <FolderGit2 aria-hidden="true" />, tone: 'tone-blue', recommended: true },
+  { mode: 'paper', label: '论文', hint: 'arXiv 编号 / 链接、DOI 或 PDF 地址', icon: <BookOpenText aria-hidden="true" />, tone: 'tone-rose' },
   { mode: 'task', label: '研究任务', hint: '按名称选择已有任务或报告', icon: <ScrollText aria-hidden="true" />, tone: 'tone-violet' },
   { mode: 'url', label: '网页', hint: '抓取正文，自动清洗', icon: <Globe aria-hidden="true" />, tone: 'tone-teal' },
   { mode: 'text', label: '粘贴文本', hint: '笔记、摘录、README', icon: <Type aria-hidden="true" />, tone: 'tone-amber' },
@@ -68,6 +69,7 @@ export function AddSourceDialog({ notebookId, onAdded }: AddSourceDialogProps) {
         ) : null}
         <div key={mode} className="mo-nb-dialog-pane">
         {mode === 'repo' ? <RepoForm notebookId={notebookId} onDone={done} /> : null}
+        {mode === 'paper' ? <PaperForm notebookId={notebookId} onDone={done} /> : null}
         {mode === 'task' ? <TaskPicker notebookId={notebookId} onDone={done} /> : null}
         {mode === 'url' ? <UrlForm notebookId={notebookId} onDone={done} /> : null}
         {mode === 'text' ? <TextForm notebookId={notebookId} onDone={done} /> : null}
@@ -177,6 +179,30 @@ export function TaskPicker({ notebookId, onDone }: { notebookId: string; onDone:
         {options.data && options.data.length === 0 ? <li className="mo-nb-muted px-2 py-3 text-sm">没有找到匹配的研究任务。</li> : null}
       </ul>
     </div>
+  )
+}
+
+function PaperForm({ notebookId, onDone }: { notebookId: string; onDone: (source: NotebookSource) => void }) {
+  const [ref, setRef] = useState('')
+  const add = useAddSource()
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (ref.trim()) add.mutate({ notebookId, payload: { kind: 'paper', url: ref.trim() } }, { onSuccess: onDone })
+      }}
+    >
+      <Input autoFocus aria-label="论文地址" placeholder="1603.09320 或 https://arxiv.org/abs/1603.09320" value={ref} onChange={(e) => setRef(e.target.value)} disabled={add.isPending} />
+      <p className="mo-nb-muted text-xs">按页解析全文，回答会标出页码（如「p.5 [S3.12]」）。拿不到全文时只导入摘要，并在来源上标「仅摘要」。</p>
+      <ErrorLine error={add.error} />
+      <div className="flex justify-end">
+        <Button type="submit" disabled={!ref.trim() || add.isPending}>
+          {add.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+          {add.isPending ? '正在读取论文…' : '添加论文'}
+        </Button>
+      </div>
+    </form>
   )
 }
 

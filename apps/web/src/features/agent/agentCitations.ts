@@ -26,6 +26,8 @@ export interface SourceCitationInfo {
   titleByPrefix: Record<string, string>
   /** "S3" → title of a deleted source (its number is never reused, P1-2) */
   deletedByPrefix?: Record<string, string>
+  /** "S3.12" → PDF page of a paper chunk; the chip reads 「S3.12·p5」 */
+  pageByRef?: Record<string, number>
 }
 
 export const DELETED_SOURCE_LABEL = '来源已删除'
@@ -54,7 +56,8 @@ export function linkSourceCitations(
     const href = `#cite-src-${ref}`
     titles[href] = `来源 ${ref} · ${title}`
     refByHref[href] = ref
-    return `[${ref}](${href})`
+    const page = info.pageByRef?.[ref]
+    return `[${page ? `${ref}·p${page}` : ref}](${href})`
   })
   return { markdown: linked, titles, refByHref }
 }

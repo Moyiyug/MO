@@ -740,7 +740,7 @@
     grid-column: span 2; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; border: 1px solid var(--ui-line); border-radius: 14px; background: #fff; text-align: left;
     box-shadow: var(--ui-hl), var(--ui-sh-1); transition: transform 180ms var(--ui-ease-spring), box-shadow 180ms var(--ui-ease-spring), border-color var(--ui-t-fast);
   }
-  .mo-nb-source-types button:nth-child(n+4) { grid-column: span 3; }
+  .mo-nb-source-types button:nth-child(n+7) { grid-column: span 3; }
   .mo-nb-source-types button:first-child { grid-column: span 2; border-color: var(--ui-line); background: #fff; }
   .mo-nb-source-types button:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--tile-ink) 30%, transparent); box-shadow: var(--ui-hl), 0 10px 22px -12px color-mix(in srgb, var(--tile-ink) 50%, transparent); }
   .mo-nb-source-types button:active { transform: scale(.98); }
@@ -944,4 +944,36 @@
 .mo-read h1::before, .mo-read h2::before { content: none; display: none; }
 @layer components {
   .mo-quiz-options code, .mo-quiz-text code { font-size: .9em; padding: 1px 5px; border-radius: 6px; background: rgba(27,34,51,.05); color: var(--ui-ink); }
+}
+
+/* ── Discover sources dialog (PLAN §4) ── */
+@layer components {
+  .mo-discover-body { max-height: min(56vh, 520px); overflow-y: auto; display: grid; gap: 14px; align-content: start; }
+  .mo-discover-group h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-weight: 600; }
+  .mo-discover-group h3 svg { width: 14px; height: 14px; color: #2F4FD0; }
+  .mo-discover-group h3 span { color: var(--ui-ink-3); font-weight: 400; }
+  .mo-discover-list { display: grid; gap: 6px; }
+  .mo-discover-item { animation: mo-discover-in 200ms var(--ui-ease-spring) backwards; }
+  .mo-discover-item label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--ui-line); border-radius: 12px; cursor: pointer; transition: border-color 150ms, background-color 150ms; }
+  .mo-discover-item label:hover { border-color: var(--ui-line-2); background: var(--ui-surface-2); }
+  .mo-discover-item.is-picked label { border-color: #2F4FD0; background: #EEF2FD; }
+  .mo-discover-item.is-in label { cursor: default; opacity: .72; }
+  .mo-discover-item b { display: block; color: var(--ui-ink); font-size: var(--ui-fs-ui); font-weight: 600; line-height: 1.4; }
+  .mo-discover-item small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
+  .mo-discover-item small .ui-tag { height: 18px; padding: 0 6px; font-size: 0.72rem; }
+  .mo-discover-item em { display: block; margin-top: 4px; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-style: normal; line-height: 1.5; }
+  .mo-discover-in { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: #2F4FD0; color: #fff; }
+  .mo-discover-in svg { width: 12px; height: 12px; }
+  .mo-discover-link { align-self: center; color: #2F4FD0; font-size: var(--ui-fs-meta); white-space: nowrap; }
+  .mo-discover-link:hover { text-decoration: underline; }
+  .mo-discover-note { padding: 8px 12px; border-radius: 10px; background: var(--tone-amber-bg); color: var(--tone-amber); font-size: var(--ui-fs-meta); }
+  .mo-discover-skeleton { height: 58px; border-radius: 12px; background: linear-gradient(90deg, var(--ui-surface-2), #EEF2FD, var(--ui-surface-2)); background-size: 200% 100%; animation: mo-discover-shimmer 1.2s linear infinite; }
+  .mo-discover-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ui-line); }
+  .mo-discover-foot > span:first-child { margin-right: auto; }
+}
+@keyframes mo-discover-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes mo-discover-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .mo-discover-item, .mo-discover-skeleton { animation: none; }
+  .mo-discover-item label { transition: none; }
 }
