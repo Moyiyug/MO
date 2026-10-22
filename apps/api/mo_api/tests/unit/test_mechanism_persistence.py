@@ -68,6 +68,8 @@ def test_migration_0004_upgrade_downgrade(tmp_path, monkeypatch):
     assert "learning_preferences" in names
     _assert_matches_metadata(engine)
     command.downgrade(config, "-1")
+    assert current_revision(engine) == "0009_lens_preferences"
+    command.downgrade(config, "-1")
     assert current_revision(engine) == "0008_guided_learning"
     assert "learning_preferences" not in set(inspect(engine).get_table_names())
     command.downgrade(config, "-1")
