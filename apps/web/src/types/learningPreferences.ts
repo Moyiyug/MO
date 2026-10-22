@@ -9,12 +9,22 @@ export interface LensSnapshot {
   lens: Lens
 }
 
+export type Level = 'beginner' | 'intermediate' | 'expert'
+export type ResponseLength = 'shorter' | 'default' | 'longer'
+export type ChatMode = 'default' | 'tutor'
+
 export interface LearningPreferences {
   lens: Lens
+  level: Level
+  response_length: ResponseLength
+  chat_mode: ChatMode
   revision: number
 }
 
 export interface LearningPreferencesPatch {
-  lens: Lens
+  lens?: Lens
+  level?: Level
+  response_length?: ResponseLength
+  chat_mode?: ChatMode
   expected_revision: number
 }

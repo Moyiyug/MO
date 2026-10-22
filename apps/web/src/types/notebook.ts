@@ -116,7 +116,7 @@ export interface NotebookGuide {
   has_repo: boolean
 }
 
-export type StudioKind = 'study_guide' | 'principles' | 'call_paths' | 'glossary' | 'faq' | 'quiz'
+export type StudioKind = 'study_guide' | 'principles' | 'call_paths' | 'glossary' | 'faq' | 'quiz' | 'practices'
 
 export interface CallPathGraph {
   paths: {

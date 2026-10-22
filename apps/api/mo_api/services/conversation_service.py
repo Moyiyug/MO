@@ -177,11 +177,10 @@ class ConversationService:
             repository = AgentRepository(session)
             conversation = repository.get_conversation(conversation_id)
             approvals = repository.list_pending_approvals(conversation_id)
-            pending_approval = None
-            if approvals:
-                approval = approvals[-1]
-                from .agent_approval_details import approval_details
+            from .agent_approval_details import approval_details
 
+            presented = []
+            for approval in approvals:
                 try:
                     pending_call = repository.get_tool_call(approval.tool_call_id)
                     action_title, details = approval_details(
@@ -189,17 +188,21 @@ class ConversationService:
                     )
                 except Exception:
                     action_title, details = None, []
-                pending_approval = AgentApprovalPresentation(
-                    action_title=action_title,
-                    details=[detail.model_dump() for detail in details],
-                    id=approval.id,
-                    tool_call_id=approval.tool_call_id,
-                    status=approval.status,
-                    reason=approval.reason,
-                    impact=approval.impact,
-                    required_action=approval.required_action,
-                    risk=approval.risk,
+                presented.append(
+                    AgentApprovalPresentation(
+                        action_title=action_title,
+                        details=[detail.model_dump() for detail in details],
+                        id=approval.id,
+                        tool_call_id=approval.tool_call_id,
+                        status=approval.status,
+                        reason=approval.reason,
+                        impact=approval.impact,
+                        required_action=approval.required_action,
+                        risk=approval.risk,
+                    )
                 )
+            # pending_approval stays the newest one for older clients; the modal queue reads all.
+            pending_approval = presented[-1] if presented else None
             failed_turn = repository.get_latest_failed_turn(conversation_id)
             failure = (
                 failure_presentation(failed_turn.id, failed_turn.error_code)
@@ -213,6 +216,7 @@ class ConversationService:
             return conversation.model_copy(
                 update={
                     "pending_approval": pending_approval,
+                    "pending_approvals": presented,
                     "failure": failure,
                     "active_turn_preference_snapshot": active_snapshot,
                 }

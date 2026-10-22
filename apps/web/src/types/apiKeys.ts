@@ -19,7 +19,7 @@ export interface ApiKeyListResponse {
   providers: ApiKeyStatus[]
 }
 
-export type ApiKeyTestStatus = 'ok' | 'quota' | 'auth' | 'not_configured' | 'unsupported' | 'network' | 'error'
+export type ApiKeyTestStatus = 'ok' | 'quota' | 'rate_limited' | 'auth' | 'not_configured' | 'unsupported' | 'network' | 'error'
 
 export interface ApiKeyTestResult {
   ok: boolean

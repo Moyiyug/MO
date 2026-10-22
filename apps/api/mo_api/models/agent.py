@@ -139,6 +139,7 @@ class Conversation(BaseModel):
     updated_at: datetime
     archived_at: datetime | None = None
     pending_approval: "AgentApprovalPresentation | None" = None
+    pending_approvals: "list[AgentApprovalPresentation]" = Field(default_factory=list)
     failure: "AgentTurnFailurePresentation | None" = None
     active_turn_preference_snapshot: LensSnapshot | None = None
 

@@ -96,6 +96,7 @@
   --ui-t-slow: var(--m3-t-slow);
   --tone-blue-bg: var(--m3-blue-c);     --tone-blue: var(--m3-blue-o);
   --tone-violet-bg: var(--m3-violet-c); --tone-violet: var(--m3-violet-o);
+  --tone-indigo-bg: #DDE3FF; --tone-indigo: #2F4FD0;
   --tone-teal-bg: var(--m3-teal-c);     --tone-teal: var(--m3-teal-o);
   --tone-amber-bg: var(--m3-amber-c);   --tone-amber: var(--m3-amber-o);
   --tone-rose-bg: var(--m3-rose-c);     --tone-rose: var(--m3-rose-o);

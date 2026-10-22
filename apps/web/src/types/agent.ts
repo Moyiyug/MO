@@ -182,6 +182,7 @@ export interface Conversation {
   updated_at: string
   archived_at: string | null
   pending_approval?: AgentApprovalPresentation | null
+  pending_approvals?: AgentApprovalPresentation[]
   failure?: AgentTurnFailurePresentation | null
   /** Lens frozen for the active turn. Null when that turn was recorded before lenses. */
   active_turn_preference_snapshot?: LensSnapshot | null

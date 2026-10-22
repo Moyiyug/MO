@@ -1,4 +1,4 @@
-import { Atom, BookOpen, Layers, ListChecks, MessageCircleQuestion, Network, type LucideIcon } from 'lucide-react'
+import { Atom, BookOpen, Hammer, Layers, ListChecks, MessageCircleQuestion, Network, type LucideIcon } from 'lucide-react'
 
 import type { StudioKind } from '@/types/notebook'
 
@@ -10,6 +10,7 @@ export const STUDIO_KINDS: { kind: StudioKind; label: string; hint: string; tone
   { kind: 'glossary', label: '术语卡片', hint: '可翻面的概念卡与代码位置', tone: 'amber', Icon: Layers },
   { kind: 'faq', label: '常见问题', hint: '初学者最常问的问题', tone: 'rose', Icon: MessageCircleQuestion },
   { kind: 'quiz', label: '代码自测', hint: '带代码引用，可只复习错题', tone: 'green', Icon: ListChecks },
+  { kind: 'practices', label: '工程实践拆解', hint: '值得学的做法、取舍与适用边界', tone: 'indigo', Icon: Hammer },
 ]
 
 export const STUDIO_LABEL: Record<string, string> = Object.fromEntries(STUDIO_KINDS.map((item) => [item.kind, item.label]))

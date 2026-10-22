@@ -84,15 +84,38 @@ describe('LearningPreferences', () => {
     renderView()
     expect(screen.getByRole('status')).toHaveTextContent('正在读取学习偏好')
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
-    release(json({ lens: 'engineering', revision: 0 }))
+    release(json({ lens: 'engineering', level: 'intermediate', response_length: 'default', chat_mode: 'default', revision: 0 }))
     expect(await screen.findByRole('radio', { name: '工程思路' })).toBeChecked()
     expect(screen.getByText('新建笔记本的默认偏好')).toBeInTheDocument()
     expect(screen.getByText('仅用于之后新建的笔记本，已有笔记本可单独调整')).toBeInTheDocument()
     expect(document.querySelector('.m3-settings-card')).not.toHaveAttribute('aria-disabled')
-    expect(screen.getByRole('combobox', { name: '我的水平（尚未开放）' })).toBeDisabled()
-    expect(screen.getByRole('switch', { name: '默认开启导师模式（尚未开放）' })).toBeDisabled()
-    const lengths = screen.getByRole('group', { name: '回复长度（尚未开放）' })
-    for (const button of lengths.querySelectorAll('button')) expect(button).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: '我的水平' })).toHaveValue('intermediate')
+    expect(screen.getByRole('switch', { name: '默认开启导师模式' })).toHaveAttribute('aria-checked', 'false')
+    const lengths = screen.getByRole('group', { name: '回复长度' })
+    expect(lengths.querySelector('[aria-pressed="true"]')).toHaveTextContent('默认')
+  })
+
+  it('saves level, response length and tutor mode with the current revision', async () => {
+    const calls: { body: Record<string, unknown> }[] = []
+    let state = { lens: 'engineering', level: 'intermediate', response_length: 'default', chat_mode: 'default', revision: 0 }
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body))
+        calls.push({ body })
+        const { expected_revision: _rev, ...rest } = body
+        state = { ...state, ...rest, revision: state.revision + 1 }
+      }
+      return json(state)
+    }))
+    renderView()
+    await screen.findByRole('radio', { name: '工程思路' })
+    const level = screen.getByRole('combobox', { name: '我的水平' })
+    await waitFor(() => expect(level).not.toBeDisabled())
+    fireEvent.change(level, { target: { value: 'expert' } })
+    await waitFor(() => expect(calls[0]?.body).toEqual({ level: 'expert', expected_revision: 0 }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '我的水平' })).toHaveValue('expert'))
+    fireEvent.click(screen.getByRole('switch', { name: '默认开启导师模式' }))
+    await waitFor(() => expect(calls[1]?.body).toEqual({ chat_mode: 'tutor', expected_revision: 1 }))
   })
 
   it('does not invent a saved lens when the read fails', async () => {
