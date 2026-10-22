@@ -165,9 +165,9 @@ export function LearningPreferences() {
       <p className="m3-settings-lead">新建笔记本时的默认设置，改动只影响之后新建的笔记本；已有笔记本在各自的设置里调整。</p>
       <h3 className="m3-settings-h3">新建笔记本的默认值</h3>
       <div className="m3-card m3-settings-card">
-        <div className="m3-settings-row m3-settings-row--top">
+        <div className="m3-settings-row m3-settings-row--top flex-wrap">
           <span className="m3-settings-row-icon" aria-hidden><Lightbulb /></span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[12rem] flex-1">
             <p className="m3-settings-row-title">新建笔记本的默认偏好</p>
             <p className="m3-settings-row-sub">仅用于之后新建的笔记本，已有笔记本可单独调整</p>
           </div>
@@ -179,11 +179,11 @@ export function LearningPreferences() {
             </div>
           ) : null}
           {server && shown ? (
-            <LensSelector
+            <div className="basis-full pl-10"><LensSelector
               value={shown}
               onChange={(lens) => void select(lens)}
               disabled={phase === 'saving' || phase === 'unknown'}
-            />
+            /></div>
           ) : null}
         </div>
         {server && draft && draft !== server.lens ? (
