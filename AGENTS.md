@@ -98,11 +98,13 @@ npm run lint
 npm run build            # tsc -b && vite build
 ```
 
-**已知存量失败**（不是你改坏的，交接时注明即可）：
+**已知存量失败**（2026-10-22 在 master `6ffa94f` 和本分支上对照过，不是关注视角引入的。交接时只允许下面这些，多出来的才算回归）：
 
-- `apps/api/mo_api/tests/unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 失败。
+- `apps/api/mo_api/tests/unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：Windows 上文件模式是 `438`，断言要 `0o600`。master 与本分支都失败。
+- `apps/api/mo_api/tests/unit/test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：Windows 的 `os` 没有 `setpriority`。master 与本分支都失败。
+- `apps/api/mo_api/tests/unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap`：部分环境会失败。这次 Windows 对照里它通过，只留下 langchain-community 弃用警告。
 - `apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py` 无法导入：本地没装 gpt-researcher，缺 `langchain_classic`。全量运行时加 `--ignore` 或按需安装。
-- `npm run lint` 在 `src/features/agent/components/AgentComposer.tsx:286` 报 1 个 error（effect 中同步 setState），另有 `TaskListView.tsx` 的 2 个 warning。
+- `npm run lint` 退出码 1，5 个 error、2 个 warning。master 与本分支规则相同：`AgentComposer.tsx` 卡片高度 effect 里的 `setMultiline(false)`（master 第 286 行，本分支第 294 行）、`router.tsx` 的 react-refresh 只导出组件、`SettingsView.tsx` 的两处同样报错、`useElapsed.ts:45` 的 effect setState，以及 `TaskListView.tsx` 的 2 个 warning。
 
 `live_model` 用例与 `MO_RUN_*` 开关默认关闭，真实付费调用需要负责人授权。Agent 工具调用评测见 `apps/api/mo_api/tests/evals/README.md`，它不被 pytest 收集，只在数据库副本上跑。
 

@@ -320,6 +320,7 @@ async def test_conversation_detail_projects_pending_approval_and_safe_failure(
         "details": waiting_detail["pending_approval"]["details"],
     }
     assert isinstance(waiting_detail["pending_approval"]["details"], list)
+    assert [item["id"] for item in waiting_detail["pending_approvals"]] == [waiting_detail["pending_approval"]["id"]]
 
     failed = await client.post("/api/conversations", json={})
     failed_id = failed.json()["id"]

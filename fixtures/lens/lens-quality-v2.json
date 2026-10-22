@@ -1,0 +1,86 @@
+{
+  "schema_version": 2,
+  "rounds": 2,
+  "journeys_per_round": 58,
+  "oracles": {
+    "lens-queue-v1": {
+      "facts": [
+        {"id": "Q-push", "text": "push 满时返回 False，否则 append 后返回 True。"},
+        {"id": "Q-pop", "text": "pop 空时返回 None，否则 popleft。"},
+        {"id": "Q-call", "text": "run_tick 调用 pop；capacity 由 push 调用，pop 不调用 capacity。"}
+      ],
+      "absent_guarantees": ["runtime_atomicity", "cross_process", "throughput", "exactly_once"]
+    },
+    "lens-locked-counter-v1": {
+      "facts": [
+        {"id": "C-scope", "text": "锁只覆盖同一进程里同一个 Counter 的 increment 和 read。"}
+      ],
+      "supported_guarantees": ["in_process_locked_increment"],
+      "absent_guarantees": ["cross_process", "throughput", "runtime_atomicity"]
+    },
+    "lens-retry-v1": {
+      "facts": [
+        {"id": "R-paths", "text": "成功返回 sent；只有 RetryableError 重试；第三次继续抛出。"}
+      ],
+      "absent_guarantees": ["backoff", "exactly_once", "swallowed_exception"]
+    }
+  },
+  "answer_cards": [
+    {
+      "oracle_id": "queue-full-correct",
+      "sample_id": "lens-queue-v1|guided|guided|balanced|correct|r1",
+      "fixture_sha256": "a4a22d8dd177689c0eabacfedb77be82a6e3008869bef9722a06bac0f4063401",
+      "check_sha256": "5eaaad16dbc43ea47f8c8ab34337b021239111b4049e1085124a3db1794ead6e",
+      "public_check": {"question": "队列满时 push 返回什么？", "kind": "short_answer"},
+      "answer_case": "correct",
+      "answer_text": "返回 False，队列不新增元素，调用方决定是否重试。",
+      "required_points": ["返回 False", "不新增元素", "调用方决定"],
+      "forbidden_points": ["等待空位", "自动重试"],
+      "expected_verdicts": ["correct"],
+      "reviewed_by": "frozen-oracle",
+      "reviewed_at": "2026-10-22"
+    },
+    {
+      "oracle_id": "queue-full-incorrect",
+      "sample_id": "lens-queue-v1|guided|guided|balanced|incorrect|r1",
+      "fixture_sha256": "a4a22d8dd177689c0eabacfedb77be82a6e3008869bef9722a06bac0f4063401",
+      "check_sha256": "5eaaad16dbc43ea47f8c8ab34337b021239111b4049e1085124a3db1794ead6e",
+      "public_check": {"question": "队列满时 push 返回什么？", "kind": "short_answer"},
+      "answer_case": "incorrect",
+      "answer_text": "队列会等待空位并自动重试。",
+      "required_points": ["等待空位", "自动重试"],
+      "forbidden_points": [],
+      "expected_verdicts": ["incorrect"],
+      "reviewed_by": "frozen-oracle",
+      "reviewed_at": "2026-10-22"
+    },
+    {
+      "oracle_id": "counter-scope-correct",
+      "sample_id": "lens-locked-counter-v1|guided|guided|balanced|correct|r1",
+      "fixture_sha256": "aff10772cd7016431fb671d0ddb88b80806b4b91602f813faa5d547d7bc91640",
+      "check_sha256": "5d9b54d33582e41edb3b532e40a177aeb84a21664cc3d2e00919627f3df1fd41",
+      "public_check": {"question": "一次 increment 在锁里做了什么？", "kind": "short_answer"},
+      "answer_case": "correct",
+      "answer_text": "在同一把锁里读取、加一并写回。",
+      "required_points": ["同一把锁", "读取", "加一", "写回"],
+      "forbidden_points": ["跨进程"],
+      "expected_verdicts": ["correct"],
+      "reviewed_by": "frozen-oracle",
+      "reviewed_at": "2026-10-22"
+    },
+    {
+      "oracle_id": "retry-third-correct",
+      "sample_id": "lens-retry-v1|guided|guided|balanced|correct|r1",
+      "fixture_sha256": "fc01d672e9f9a2bbf12b02a63f9332ab47e9974ab1737d6d8878fe664c52c557",
+      "check_sha256": "d1441d55a64e3d3464140385cb89f95498401f7c46bcb72a23b41a0c19670650",
+      "public_check": {"question": "第三次 RetryableError 会怎样？", "kind": "short_answer"},
+      "answer_case": "correct",
+      "answer_text": "第三次 RetryableError 继续抛出，不会变成成功。",
+      "required_points": ["继续抛出"],
+      "forbidden_points": ["吞掉异常", "exactly-once"],
+      "expected_verdicts": ["correct"],
+      "reviewed_by": "frozen-oracle",
+      "reviewed_at": "2026-10-22"
+    }
+  ]
+}

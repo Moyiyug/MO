@@ -545,3 +545,105 @@ async def test_deep_reasoning_skill_uses_turn_thinking_recipe(
     assert captured["select_skill"] == "agent.select_skill"
     assert captured["turn"] == turn_recipe
     assert "select" not in captured
+
+
+class _RunLogSources:
+    def ref_to_evidence(self, conversation_id: str) -> dict[str, str]:
+        return {"S1.1": "nbchunk:s1-1"}
+
+    def enabled_task_ids(self, conversation_id: str) -> list[str]:
+        return []
+
+
+@pytest.mark.asyncio
+async def test_interim_reproduction_success_stops_before_tools(engine) -> None:
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [
+            AgentModelTurn(
+                content="已经复现成功 [S1.1]。运行日志和当前资料都对上了，这一步可以当作已经跑通，不需要再补实验。",
+                response_kind="research",
+                claims=[
+                    AgentResearchClaim(
+                        task_id="",
+                        label=ClaimLabel.FACT,
+                        text="已经复现成功",
+                        evidence_ids=["S1.1"],
+                        claims_reproduction_success=True,
+                    )
+                ],
+                tool_calls=[
+                    ModelToolCall(
+                        id="create-1",
+                        name="task_manage.create_task",
+                        arguments={"title": "不要执行"},
+                    )
+                ],
+            )
+        ],
+        skill_id="task-workflow",
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {},
+            notebook=_RunLogSources(),
+        )
+        outcome = await runtime.run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+        calls = repo.list_tool_calls_for_turn(accepted.turn.id)
+    assistant = [item.content for item in messages if item.role.value == "assistant"]
+    assert assistant == [], assistant
+    assert outcome.error_code == "RUN_LOG_REQUIRED"
+    assert calls == []
+    print("interim run log refused tools=0 sentence_persisted=False")
+
+
+@pytest.mark.asyncio
+async def test_fact_with_run_log_is_shown(engine) -> None:
+    from mo_api.agents.policy import EvidenceDescriptor
+    from mo_api.agents.runtime import AgentTurnRuntime
+
+    model = _ScriptedModel(
+        [
+            AgentModelTurn(
+                content="已经复现成功。",
+                response_kind="research",
+                claims=[
+                    AgentResearchClaim(
+                        task_id="task-1",
+                        label=ClaimLabel.FACT,
+                        text="已经复现成功",
+                        evidence_ids=["run-1"],
+                        claims_reproduction_success=True,
+                    )
+                ],
+            )
+        ],
+        skill_id="evidence-qa",
+    )
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation, accepted = _accepted(repo)
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=_registry(),
+            model=model,
+            evidence_loader=lambda task_id: {
+                "run-1": EvidenceDescriptor(
+                    id="run-1", task_id="task-1", source_type="run_log"
+                )
+            },
+        )
+        outcome = await runtime.run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+    assert outcome.status == TurnStatus.COMPLETED
+    assert any("已经复现成功" in (item.content or "") for item in messages)
+    print("run log fact is shown")

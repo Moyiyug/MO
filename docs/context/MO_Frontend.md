@@ -31,7 +31,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 /tasks/:taskId            -> 按状态重定向到对应阶段
 /tasks/:taskId/plan | workflow | artifacts | evidence | comparison | basis | report
 /tasks/:taskId/report/:sectionKey
-/settings                 -> 设置（模型分工、API Key、权限默认、学习偏好[只读]）
+/settings                 -> 设置（模型分工、API Key、权限默认、学习偏好里的关注视角）
 /history 及 report/full、report/data 等旧书签 -> 显式重定向
 ```
 
@@ -54,7 +54,8 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - Studio：6 种产出磁贴（`studioKinds.tsx`），生成中显示阶段与停止按钮，每行的 ⋮ 菜单提供删除（带确认）；打开的笔记里可以「转为来源」和导出。`GlossaryView` 为可翻面术语卡（只看再看看、乱序、列表视图），`QuizView` 为代码自测，`callpath/` 为调用路径（步骤树 `CallPathTree` + 全屏流程图 `CallPathFlowchart`，可导出每条路径的 Mermaid）。
 - 引导学习：`GuidedLearningView`，与对话共用模式切换；动作请求单独放宽超时，出错后重新拉取状态。
 - 引用：`[S#.#]` 渲染为可点的引用 chip（`agentCitations.ts`），可跳到来源原文或代码位置。
-- 笔记本设置（`NotebookSettingsDialog`）：水平、对话模式（默认/导师）、回答长度，随笔记本保存。
+- 笔记本设置（`NotebookSettingsDialog`）：学习目标、重点、关注视角、水平、对话模式（默认/导师）、回答长度。只 PATCH 改过的字段，并带打开时的 revision。草稿在后台刷新后还在；409 要用户点「载入最新设置」才丢草稿。
+- 关注视角快切（`LensQuickSwitch`）：输入区上方的「关注：… ▾」，三项与设置页共用文案。保存中或结果未知时，发送、建议问题、重新回答、Studio 磁贴和收起栏、引导学习的开始/重新规划都先停住；已经在跑的审批、重试和推进不停。用户消息和进行中的一轮显示「本次使用：…」，没有快照就不显示这个标签。引导学习有进行中的路线时提示「当前路线沿用原视角，重新规划后采用新视角。」失败的 Studio 笔记用「按当前设置重新生成」另建一条笔记。
 - 审批：高风险工具在消息流中显示审批卡（批准 / 拒绝 / 带评论拒绝），以服务端 `agent_approvals` 为准；Codex 式弹窗确认尚未实现（待办）。
 
 ## 4. 研究任务工作台（`features/tasks|plan|workflow|…`）
@@ -69,7 +70,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 
 - 模型分工（`/api/models/capabilities` 安全白名单字段，按用途分组显示友好名称）。
 - API Key（`ApiKeySettings`）：DeepSeek / 通义千问 / Kimi / Tavily 的保存、替换、清除与「测试连接」；只显示是否已配置、来源与末 4 位，输入框不回显已存值。后端只接受本机请求。
-- 权限默认（`GET /api/meta/defaults`，失败时回退 `DEFAULT_PERMISSIONS`）与学习偏好（只读，“即将推出”）。
+- 权限默认（`GET /api/meta/defaults`，失败时回退 `DEFAULT_PERMISSIONS`）。学习偏好里只有关注视角可改，文案是「新建笔记本的默认偏好」；水平、长度和导师模式仍只读，整张卡片不会因为这些只读项而禁用视角。
 
 ## 6. 页面状态、错误与 DoD
 
@@ -81,7 +82,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - TanStack Query / Zustand 边界未破坏；Agent / Task SSE 独立并最终与持久 API 对账。
 - claim/evidence、version/quality 与 approval 语义完整；desktop/mobile 无横向溢出；键盘 focus、dialog、drawer 正确；reduced-motion 可用。
 - 新 UI 使用 M3 令牌与 `components/ui` primitives，不引入旧装饰。
-- 本地通过 `npm run test:contracts`、`npm run test:unit`、`npm run build`；`npm run lint` 除存量 `AgentComposer.tsx:286` 外无新增 error。交互改动补行为测试，界面改动附截图。
+- 本地通过 `npm run test:contracts`、`npm run test:unit`、`npm run build`。`npm run lint` 的存量 error 包括 `AgentComposer.tsx` 卡片高度 effect 里的 setState（本轮行号在 294，因为上面加了发送锁定）、`router.tsx` 与 `SettingsView.tsx` 的 react-refresh 导出，以及 `useElapsed.ts` 的 effect setState。`TaskListView.tsx` 仍有 2 个 warning。交互改动补行为测试，界面改动附截图。
 
 ## 7. 读者报告与证据导航
 
@@ -93,3 +94,13 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - schema 1.0 或缺少 reader-ready 字段的快照显示兼容提示并保持可读，但属于 fallback draft，不能确认；完整读者报告可以按 `supported | conditional | insufficient` 展示。诚实且边界清楚的 `insufficient` 可以确认，兼容/不完整叙事不能。
 - Markdown 一律经 `SafeMarkdown` sanitize；正文限制可读行宽并允许长文本换行，桌面使用 sticky 章节导航，移动端使用折叠菜单且不得产生横向溢出。
 - loading/error/empty/fallback 都必须显式呈现；GET 查询不触发生成或迁移写入，生成、定向再生成和确认只走对应 POST。
+
+## 2026-10-23 新增（UTC+8）
+
+- `ApprovalModal`：Radix 阻塞式对话框。
+  - 不能用 Esc 或点击外部关闭；多项审批排队，标题旁显示「1 / N」。
+  - 刷新后由 `pending_approvals` 恢复；消息流只显示「等待你的审批」状态行和已处理的紧凑记录。
+  - 动效 200ms，遵守 prefers-reduced-motion。
+- Studio 第 7 个磁贴「工程实践拆解」（tone indigo，奇数时末块跨整行）。
+- 设置 › 学习偏好：可保存关注视角、我的水平、回复长度、默认导师模式，每项单独 PATCH 并带 revision。
+- 设置 › API Key：提供方列表由接口动态渲染，新增 rate_limited 状态。

@@ -122,6 +122,17 @@ describe('notebook chat timeline', () => {
     expect(screen.getAllByText('未附引用')).toHaveLength(1)
   })
 
+  it('shows a recorded lens and does not invent one for an old message', () => {
+    renderTimeline({
+      messages: [
+        message('u1', 1, 'user', '讲一下队列', { preference_snapshot: { schema_version: 1, lens: 'implementation' } }),
+        message('u2', 2, 'user', '旧问题'),
+      ],
+    })
+    expect(screen.getByText('本次使用：实现细节')).toBeInTheDocument()
+    expect(screen.getAllByText(/本次使用/)).toHaveLength(1)
+  })
+
   it('shows the notebook guide when there are no messages', () => {
     renderTimeline({ emptyState: <p>添加一个仓库开始学习</p> })
     expect(screen.getByText('添加一个仓库开始学习')).toBeInTheDocument()

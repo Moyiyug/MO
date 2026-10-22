@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
 from ..agents.tools.registry import sanitize_summary
+from ..models.notebook import NotebookSettings
 from ..models.agent import (
     AgentApprovalPresentation,
     AgentToolCallPresentation,
@@ -38,6 +39,12 @@ _TOOL_STATUS_SUMMARIES = {
     "running": "This controlled research action is in progress.",
     "proposed": "This controlled research action is ready to start.",
 }
+
+
+def _recorded_snapshot(continuation: dict | None):
+    from .notebook_lens import recorded_lens_snapshot
+
+    return recorded_lens_snapshot((continuation or {}).get("preference_snapshot"))
 
 
 def _safe_projection_text(value: Any, *, fallback: str | None) -> str | None:
@@ -152,18 +159,28 @@ class ConversationService:
 
     def create(self, payload: ConversationCreateRequest) -> Conversation:
         with Session(self.engine) as session:
-            return AgentRepository(session).create_conversation(title=payload.title)
+            from .learning_preferences import LearningPreferencesService
+
+            prefs = LearningPreferencesService(session).read()
+            return AgentRepository(session).create_conversation(
+                title=payload.title,
+                initial_settings=NotebookSettings(
+                    lens=prefs.lens,
+                    level=prefs.level,
+                    response_length=prefs.response_length,
+                    chat_mode=prefs.chat_mode,
+                ),
+            )
 
     def get(self, conversation_id: str) -> Conversation:
         with Session(self.engine) as session:
             repository = AgentRepository(session)
             conversation = repository.get_conversation(conversation_id)
             approvals = repository.list_pending_approvals(conversation_id)
-            pending_approval = None
-            if approvals:
-                approval = approvals[-1]
-                from .agent_approval_details import approval_details
+            from .agent_approval_details import approval_details
 
+            presented = []
+            for approval in approvals:
                 try:
                     pending_call = repository.get_tool_call(approval.tool_call_id)
                     action_title, details = approval_details(
@@ -171,25 +188,38 @@ class ConversationService:
                     )
                 except Exception:
                     action_title, details = None, []
-                pending_approval = AgentApprovalPresentation(
-                    action_title=action_title,
-                    details=[detail.model_dump() for detail in details],
-                    id=approval.id,
-                    tool_call_id=approval.tool_call_id,
-                    status=approval.status,
-                    reason=approval.reason,
-                    impact=approval.impact,
-                    required_action=approval.required_action,
-                    risk=approval.risk,
+                presented.append(
+                    AgentApprovalPresentation(
+                        action_title=action_title,
+                        details=[detail.model_dump() for detail in details],
+                        id=approval.id,
+                        tool_call_id=approval.tool_call_id,
+                        status=approval.status,
+                        reason=approval.reason,
+                        impact=approval.impact,
+                        required_action=approval.required_action,
+                        risk=approval.risk,
+                    )
                 )
+            # pending_approval stays the newest one for older clients; the modal queue reads all.
+            pending_approval = presented[-1] if presented else None
             failed_turn = repository.get_latest_failed_turn(conversation_id)
             failure = (
                 failure_presentation(failed_turn.id, failed_turn.error_code)
                 if failed_turn is not None and failed_turn.error_code
                 else None
             )
+            active_snapshot = None
+            if conversation.active_turn_id:
+                active_turn = repository.get_turn(conversation.active_turn_id)
+                active_snapshot = _recorded_snapshot(active_turn.continuation)
             return conversation.model_copy(
-                update={"pending_approval": pending_approval, "failure": failure}
+                update={
+                    "pending_approval": pending_approval,
+                    "pending_approvals": presented,
+                    "failure": failure,
+                    "active_turn_preference_snapshot": active_snapshot,
+                }
             )
 
     def list(
@@ -217,8 +247,17 @@ class ConversationService:
             items, next_cursor = repository.page_messages(
                 conversation_id, limit=limit, cursor=cursor
             )
+            snapshots = {
+                turn_id: _recorded_snapshot(turn.continuation)
+                for turn_id, turn in repository.turns_by_ids(
+                    [message.turn_id for message in items if message.turn_id]
+                ).items()
+            }
             projected: list[ConversationMessage] = []
             for message in items:
+                message = message.model_copy(
+                    update={"preference_snapshot": snapshots.get(message.turn_id) if message.turn_id else None}
+                )
                 if not message.tool_call_id:
                     projected.append(message)
                     continue
@@ -283,11 +322,26 @@ class ConversationService:
             except Exception:
                 pass
             self._schedule(accepted.turn.id)
+        snapshot = _recorded_snapshot(accepted.turn.continuation)
+        if not accepted.reused:
+            from ..models.agent import ConversationEventType
+            from .conversation_event_bus import ConversationEventBus
+
+            await ConversationEventBus(self.engine).publish(
+                conversation_id,
+                ConversationEventType.MESSAGE_ACCEPTED,
+                {
+                    "message_id": accepted.message.id,
+                    "turn_id": accepted.turn.id,
+                    "preference_snapshot": snapshot.model_dump(mode="json") if snapshot else None,
+                },
+            )
         return MessageAcceptedResponse(
             conversation_id=conversation_id,
             message_id=accepted.message.id,
             turn_id=accepted.turn.id,
             status=accepted.turn.status,
+            preference_snapshot=snapshot,
         )
 
     async def decide_approval(

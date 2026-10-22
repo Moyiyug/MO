@@ -27,7 +27,9 @@ from ..models.notebook import (
     NotebookSourceFile,
     NotebookSourceUpdate,
     NotebookGuide,
-    NotebookSettings,
+    NotebookSettingsPatch,
+    NotebookSettingsPut,
+    NotebookSettingsResponse,
     RepoOption,
     RepoTree,
     RepoTreeUpdate,
@@ -36,6 +38,7 @@ from ..models.notebook import (
 )
 from ..services.notebook_ingest import MAX_UPLOAD_BYTES, SourceIngestError, fetch_url, parse_upload
 from ..services.notebook_mastery import MasteryService
+from ..services.learning_preferences import NotebookArchivedError, SettingsConflictError
 from ..services.notebook_service import NotebookService
 from ..services import notebook_guided, notebook_studio
 from ..services.session_release import release_idle
@@ -51,6 +54,10 @@ def _not_found() -> JSONResponse:
 
 def _ingest_error(exc: SourceIngestError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"error": exc.code, "detail": exc.message})
+
+
+def _settings_error(exc: SettingsConflictError | NotebookArchivedError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"error": exc.code, "detail": exc.detail})
 
 
 @router.get("", response_model=NotebookPage)
@@ -197,20 +204,32 @@ def get_source_file(
         return _not_found()
 
 
-@router.get("/{notebook_id}/settings", response_model=NotebookSettings)
+@router.get("/{notebook_id}/settings", response_model=NotebookSettingsResponse)
 def get_settings(notebook_id: str, session: Session = Depends(get_session)):
     try:
-        return NotebookService(session).get_settings(notebook_id)
+        return NotebookService(session).read_settings(notebook_id)
     except AgentRecordNotFound:
         return _not_found()
 
 
-@router.put("/{notebook_id}/settings", response_model=NotebookSettings)
-def put_settings(notebook_id: str, payload: NotebookSettings, session: Session = Depends(get_session)):
+@router.patch("/{notebook_id}/settings", response_model=NotebookSettingsResponse)
+def patch_settings(notebook_id: str, payload: NotebookSettingsPatch, session: Session = Depends(get_session)):
     try:
-        return NotebookService(session).update_settings(notebook_id, payload)
+        return NotebookService(session).patch_settings(notebook_id, payload)
     except AgentRecordNotFound:
         return _not_found()
+    except (SettingsConflictError, NotebookArchivedError) as exc:
+        return _settings_error(exc)
+
+
+@router.put("/{notebook_id}/settings", response_model=NotebookSettingsResponse)
+def put_settings(notebook_id: str, payload: NotebookSettingsPut, session: Session = Depends(get_session)):
+    try:
+        return NotebookService(session).put_settings(notebook_id, payload)
+    except AgentRecordNotFound:
+        return _not_found()
+    except (SettingsConflictError, NotebookArchivedError) as exc:
+        return _settings_error(exc)
 
 
 @router.get("/{notebook_id}/guide", response_model=NotebookGuide)

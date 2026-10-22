@@ -215,6 +215,138 @@ def test_parse_quiz_keeps_valid_refs() -> None:
     assert quiz[0]["answer"] == ["a", "b"] and quiz[0]["refs"] == ["S1.2"] and "S7.1" not in quiz[0]["explanation"]
 
 
+def test_studio_kinds_freeze_the_start_lens(engine, monkeypatch) -> None:
+    """Six Studio kinds keep the lens frozen at start, including retry and a new process."""
+
+    from mo_api.adapters.model_gateway.gateway import ModelCallError, ModelCallFailureKind
+    from mo_api.models.learning_preferences import LensSnapshot
+    from mo_api.models.notebook import NotebookSettingsPatch
+    from mo_api.services import notebook_studio as studio_mod
+    from mo_api.services.notebook_lens import render_lens_instruction
+
+    monkeypatch.setattr(studio_mod, "RETRY_DELAYS", (0.0,))
+    focuses: list[tuple[str, str]] = []
+    original_collect = studio_mod.collect_context
+
+    def collect(service, notebook_id, kind, focus):
+        focuses.append((kind, focus))
+        return original_collect(service, notebook_id, kind, focus)
+
+    monkeypatch.setattr(studio_mod, "collect_context", collect)
+    frozen = render_lens_instruction(LensSnapshot(lens="implementation"))
+    live = render_lens_instruction(LensSnapshot(lens="engineering"))
+    kinds = ("study_guide", "principles", "call_paths", "glossary", "faq", "quiz")
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None)
+        asyncio.run(NotebookService(session).add_repo(nb.id, url=REPO, loader=_loader))
+        NotebookService(session).patch_settings(
+            nb.id, NotebookSettingsPatch(lens="implementation", expected_revision=0)
+        )
+        notes = {kind: StudioService(session).start(nb.id, kind, None) for kind in kinds}
+        for kind, note in notes.items():
+            assert note.meta["preference_snapshot"] == {"schema_version": 1, "lens": "implementation"}
+            assert note.meta["settings"]["lens"] == "implementation"
+        NotebookService(session).patch_settings(
+            nb.id, NotebookSettingsPatch(lens="engineering", expected_revision=1)
+        )
+        prompts: dict[str, str] = {}
+
+        async def complete(messages):
+            prompts.setdefault("current", messages[1]["content"])
+            return "太短"
+
+        for kind, note in notes.items():
+            if kind == "principles":
+                continue
+            prompts.clear()
+            asyncio.run(StudioService(session).run(note.id, complete))
+            prompt = prompts["current"]
+            head, tail = prompt.split("定制：\n", 1)
+            assert frozen in tail and frozen not in head and live not in prompt
+            assert "关注视角" not in head
+        assert {kind for kind, _focus in focuses} == set(kinds) - {"principles"}
+        assert all("implementation" not in focus and "engineering" not in focus and "关注" not in focus for _kind, focus in focuses)
+
+        retry_prompts: list[str] = []
+
+        async def flaky(messages):
+            retry_prompts.append(messages[1]["content"])
+            if len(retry_prompts) == 1:
+                with Session(engine) as other:
+                    NotebookService(other).patch_settings(
+                        nb.id, NotebookSettingsPatch(lens="balanced", expected_revision=2)
+                    )
+                raise ModelCallError("timeout", kind=ModelCallFailureKind.TIMEOUT)
+            return "仍然太短"
+
+        again = StudioService(session).start(nb.id, "study_guide", None)
+        asyncio.run(StudioService(session).run(again.id, flaky))
+        assert len(retry_prompts) == 2
+        assert retry_prompts[0] == retry_prompts[1]
+        assert live in retry_prompts[0] and "兼顾问题、机制与关键实现" not in retry_prompts[0]
+        assert "问题、模块职责、设计取舍、必要实现证据" in retry_prompts[0]
+
+        restarted_prompt: list[str] = []
+
+        async def capture(messages):
+            restarted_prompt.append(messages[1]["content"])
+            return "太短"
+
+        with Session(engine) as restarted:
+            asyncio.run(StudioService(restarted).run(notes["principles"].id, capture))
+        assert frozen in restarted_prompt[0] and live not in restarted_prompt[0]
+        assert "先写控制流、数据结构和参数" in restarted_prompt[0]
+        assert "问题、职责或机制、取舍、必要实现证据" not in restarted_prompt[0]
+
+        regenerated = StudioService(session).start(nb.id, "principles", None)
+        assert regenerated.id != notes["principles"].id
+        assert regenerated.meta["preference_snapshot"]["lens"] == "balanced"
+
+        legacy = StudioService(session).start(nb.id, "faq", None)
+        row = session.get(NotebookNoteTable, legacy.id)
+        meta = dict(row.meta or {})
+        meta.pop("preference_snapshot")
+        row.meta = meta
+        row.status = "generating"
+        session.add(row)
+        session.commit()
+        legacy_prompt: list[str] = []
+
+        async def capture_legacy(messages):
+            legacy_prompt.append(messages[1]["content"])
+            return "太短"
+
+        asyncio.run(StudioService(session).run(legacy.id, capture_legacy))
+        session.refresh(row)
+        assert "preference_snapshot" not in (row.meta or {})
+        assert render_lens_instruction(LensSnapshot()) in legacy_prompt[0]
+
+        illegal = StudioService(session).start(nb.id, "faq", None)
+        bad = session.get(NotebookNoteTable, illegal.id)
+        bad_meta = dict(bad.meta or {})
+        bad_meta["preference_snapshot"] = {"schema_version": 2, "lens": "balanced"}
+        bad.meta = bad_meta
+        bad.status = "generating"
+        session.add(bad)
+        session.commit()
+        called = {"n": 0}
+
+        async def forbidden(_messages):
+            called["n"] += 1
+            return "不应调用模型"
+
+        asyncio.run(StudioService(session).run(illegal.id, forbidden))
+        session.refresh(bad)
+        assert called["n"] == 0
+        assert bad.status == "failed"
+        assert bad.content == ""
+        assert bad.meta["preference_snapshot"] == {"schema_version": 2, "lens": "balanced"}
+        assert bad.meta.get("error_code") == "PREFERENCE_SNAPSHOT_UNSUPPORTED"
+        blob = json.dumps(bad.meta, ensure_ascii=False)
+        assert "Traceback" not in blob and "schema_version" not in bad.meta.get("error", "")
+
+
 def test_studio_generation_lifecycle(engine) -> None:
     with Session(engine) as session:
         _seed(session)

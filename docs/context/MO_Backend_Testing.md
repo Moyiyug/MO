@@ -15,11 +15,13 @@
 
 第 2 级触发条件：改了 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py`；第 1 级 testmon 选中 >300 例；任务验收明确要求。
 
-**已知存量失败**（2026-10-21 master，交接时单列，不算本次回归）：
+**已知存量失败**（2026-10-22 在 master `6ffa94f` 和关注视角分支上各跑同一组命令。两边失败名单相同，交接时只允许这些）：
 
-- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 失败。
+- `unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：Windows 文件模式 `438`，断言是 `0o600`。master 与本分支都是这条断言失败。
+- `unit/test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：Windows 的 `os` 没有 `setpriority`。master 与本分支都是 `AttributeError`。
+- `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 在部分环境失败。这次两边都通过，只留下 langchain-community 弃用警告。
 - `unit/test_gpt_researcher_adapter.py` 收集时导入失败：本地没装 gpt-researcher，缺 `langchain_classic`。需要干净结果时加 `--ignore=apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py`。
-- 前端 `npm run lint`：`AgentComposer.tsx:286` 有 1 个 error（`react-hooks/set-state-in-effect`），另有 2 个 warning。
+- 前端 `npm run lint` 两边都是退出码 1，5 个 error、2 个 warning：`AgentComposer.tsx` 卡片高度 effect 的 setState（master 第 286 行，本分支第 294 行）、`router.tsx` 的 react-refresh 只导出组件、`SettingsView.tsx` 的两处同样报错、`useElapsed.ts:45` 的 effect setState，以及 `TaskListView.tsx` 的 2 个 warning。
 
 最近几个功能对应的测试：
 
@@ -29,6 +31,8 @@
 - 对话重写预算：`unit/test_chat_regeneration_plan.py`
 
 Agent 工具调用的真实模型评测是 `apps/api/mo_api/tests/evals/run_agent_eval.py`（说明见同目录 README）。它不被 pytest 收集，只在数据库副本上跑，会付费调用，需要授权。
+
+关注视角的真实效果评测是 `apps/api/mo_api/tests/evals/run_lens_eval.py`。pytest 不收集它。`--help` 和 `--dry-run` 不调用模型；`--dry-run` 打印每轮 58 个旅程、两轮 116 个，以及 `model_calls=0`。`--summarize --out` 只重算已有记录。`--live` 必须显式给出隔离 API 的 `--base-url` 和 `--out`，并拒绝指向端口 8000。它只走已经启动的对话、Studio 和引导学习接口。Guided 答案只能来自 `--answer-map` 里与实际题目哈希匹配的预先核准答案卡；没有匹配时记 `awaiting_oracle`，不计完成。
 
 磁盘与耗时的主因：`tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表（xdist 每个 worker 重复）。优化提议见 [P1-25](../maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)（未实施）。
 

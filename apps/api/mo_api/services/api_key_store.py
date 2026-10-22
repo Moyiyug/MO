@@ -89,6 +89,33 @@ PROVIDERS: tuple[KeyProvider, ...] = (
         testable=False,
         console_url="https://app.tavily.com/",
     ),
+    KeyProvider(
+        id="github",
+        label="GitHub Token",
+        env_var="GITHUB_TOKEN",
+        purpose="搜索与克隆 GitHub 仓库（发现候选仓库、读取仓库来源）；不填时每分钟只能搜索约 10 次，且读不了私有仓库",
+        required=False,
+        testable=True,
+        console_url="https://github.com/settings/tokens",
+    ),
+    KeyProvider(
+        id="semantic_scholar",
+        label="Semantic Scholar",
+        env_var="SEMANTIC_SCHOLAR_API_KEY",
+        purpose="论文检索与引用关系（文献补证、发现论文）；不填也能用，但容易被限流",
+        required=False,
+        testable=True,
+        console_url="https://www.semanticscholar.org/product/api#api-key-form",
+    ),
+    KeyProvider(
+        id="openalex",
+        label="OpenAlex",
+        env_var="OPENALEX_API_KEY",
+        purpose="论文元数据检索（文献补证、发现论文）；不填也能用，填写后配额更高",
+        required=False,
+        testable=True,
+        console_url="https://openalex.org/settings/api",
+    ),
 )
 _BY_ID = {p.id: p for p in PROVIDERS}
 

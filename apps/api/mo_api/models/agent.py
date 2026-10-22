@@ -8,6 +8,8 @@ from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from .learning_preferences import LensSnapshot
+
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 IdempotencyKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 
@@ -137,7 +139,9 @@ class Conversation(BaseModel):
     updated_at: datetime
     archived_at: datetime | None = None
     pending_approval: "AgentApprovalPresentation | None" = None
+    pending_approvals: "list[AgentApprovalPresentation]" = Field(default_factory=list)
     failure: "AgentTurnFailurePresentation | None" = None
+    active_turn_preference_snapshot: LensSnapshot | None = None
 
 
 class AgentToolCallPresentation(BaseModel):
@@ -211,6 +215,7 @@ class ConversationMessage(BaseModel):
     created_at: datetime
     tool_presentation: AgentToolCallPresentation | None = None
     meta: dict[str, Any] = Field(default_factory=dict)
+    preference_snapshot: LensSnapshot | None = None
 
 
 class AgentTurn(BaseModel):
@@ -295,6 +300,7 @@ class MessageAcceptedResponse(BaseModel):
     message_id: str
     turn_id: str
     status: TurnStatus
+    preference_snapshot: LensSnapshot | None = None
 
 
 class ApprovalDecisionResponse(BaseModel):

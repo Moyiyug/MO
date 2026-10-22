@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import { lensOption } from '@/features/notebook/lens'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { Button } from '@/components/ui/button'
 import type { AgentMessageHandoff } from '@/stores/agentUiStore'
@@ -370,6 +371,7 @@ function MessageCard({
           <UserRound aria-hidden="true" className="size-3.5" />
           你
         </div>
+        {message.preference_snapshot ? <p className="mo-lens-used">本次使用：{lensOption(message.preference_snapshot.lens).label}</p> : null}
         <p className="whitespace-pre-wrap break-words">{formatUserText ? formatUserText(message.content) : message.content}</p>
       </div>
     )

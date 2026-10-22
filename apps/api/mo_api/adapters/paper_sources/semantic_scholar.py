@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from urllib.parse import quote
 
 from mo_api.adapters.paper_sources.base import PaperSource, SourceUnavailable
@@ -117,10 +119,10 @@ class SemanticScholarSource(PaperSource):
         return payload if isinstance(payload, dict) else None
 
     def _headers(self) -> dict[str, str]:
-        settings = self.settings
-        if settings is None:
-            return {}
-        key = (getattr(settings, "semantic_scholar_api_key", "") or "").strip()
+        # Read at call time: a key saved in Settings lands in os.environ without a restart.
+        key = os.environ.get("SEMANTIC_SCHOLAR_API_KEY", "").strip()
+        if not key and self.settings is not None:
+            key = (getattr(self.settings, "semantic_scholar_api_key", "") or "").strip()
         if not key:
             return {}
         return {"x-api-key": key}

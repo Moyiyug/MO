@@ -30,7 +30,7 @@ def _engine(tmp_path, monkeypatch):
 def test_empty_database_matches_metadata(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     init_db()
-    assert current_revision(engine) == head_revision(engine) == "0010_notebook_discovery"
+    assert current_revision(engine) == head_revision(engine) == "0012_notebook_discovery"
     with engine.connect() as connection:
         diff = compare_metadata(
             MigrationContext.configure(connection, opts={"compare_type": True}),
@@ -46,7 +46,7 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path, monkeypatch):
         session.add(TaskTable(id="t1", goal="keep", status="DRAFT"))
         session.commit()
     init_db()
-    assert current_revision(engine) == "0010_notebook_discovery"
+    assert current_revision(engine) == "0012_notebook_discovery"
     with Session(engine) as session:
         row = session.get(TaskTable, "t1")
     assert row is not None
@@ -74,7 +74,7 @@ def test_cli_current_prints_head(tmp_path, monkeypatch, capsys):
     _engine(tmp_path, monkeypatch)
     init_db()
     assert main(["current"]) == 0
-    assert "head=0010_notebook_discovery" in capsys.readouterr().out
+    assert "head=0012_notebook_discovery" in capsys.readouterr().out
 
 
 def _assert_matches_metadata(engine):
@@ -99,7 +99,7 @@ def test_cli_upgrade_adopts_legacy_database(tmp_path, monkeypatch, capsys):
     assert main(["upgrade"]) == 0
     out = capsys.readouterr().out
     assert "stamped legacy database at 0001_baseline" in out
-    assert "upgraded to 0010_notebook_discovery" in out
+    assert "upgraded to 0012_notebook_discovery" in out
     assert current_revision(engine) == head_revision(engine)
     with Session(engine) as session:
         assert session.get(TaskTable, "t1").goal == "keep"
@@ -131,7 +131,7 @@ def test_legacy_database_missing_old_columns_gets_them_added(tmp_path, monkeypat
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE repo_ingest_records DROP COLUMN budget")
     init_db()
-    assert current_revision(engine) == "0010_notebook_discovery"
+    assert current_revision(engine) == "0012_notebook_discovery"
     _assert_matches_metadata(engine)
 
 
@@ -182,3 +182,105 @@ def test_publication_level_backfill_round_trips(tmp_path, monkeypatch):
     names = {column["name"] for column in inspect(engine).get_columns("report_snapshots")}
     assert "publication_level" not in names
     assert "gap_summary" not in names
+
+
+def test_lens_migration_preserves_old_rows_on_a_copy(tmp_path) -> None:
+    """Upgrade a copy of a 0008 database. Settings JSON, turns, notes, and mastery stay."""
+
+    import shutil
+
+    database = tmp_path / "old.db"
+    engine = create_engine(
+        f"sqlite:///{database.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    config = alembic_config(engine)
+    command.upgrade(config, "0008_guided_learning")
+    settings_json = '{"goal":"keep-goal","level":"expert"}'
+    continuation = '{"frozen":"yes"}'
+    note_content = "keep-body"
+    state_json = '{"phase":"teaching"}'
+    misconceptions = '["off-by-one"]'
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO notebook_settings (conversation_id, settings, updated_at) VALUES (?, ?, ?)",
+            ("nb1", settings_json, "2026-10-01 00:00:00"),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO notebook_notes (id, conversation_id, title, content, origin, status, meta, created_at, updated_at) "
+            "VALUES ('note1', 'nb1', 'keep-note', ?, 'manual', 'ready', '{\"stage\":\"ready\"}', '2026-10-01 00:00:00', '2026-10-01 00:00:00')",
+            (note_content,),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO agent_turns (id, conversation_id, user_message_id, status, proposed_call_count, continuation, created_at, updated_at) "
+            "VALUES ('turn1', 'nb1', 'msg1', 'completed', 0, ?, '2026-10-01 00:00:00', '2026-10-01 00:00:00')",
+            (continuation,),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO notebook_learning_sessions "
+            "(id, conversation_id, status, goal, level, phase, current_step, steps, state, summary, created_at, updated_at) "
+            "VALUES ('s1', 'nb1', 'active', 'learn queue', 'mainline', 'teaching', 1, '[{\"id\":\"a\"}]', ?, '{}', "
+            "'2026-10-01 00:00:00', '2026-10-01 00:00:00')",
+            (state_json,),
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO notebook_concept_mastery "
+            "(id, conversation_id, concept_key, term, status, attempts, mastered_count, review_count, score, misconceptions, last_seen, created_at, updated_at) "
+            "VALUES ('m1', 'nb1', 'queue', 'queue', 'mastered', 2, 1, 1, 0.5, ?, '2026-10-01 00:00:00', '2026-10-01 00:00:00', '2026-10-01 00:00:00')",
+            (misconceptions,),
+        )
+    engine.dispose()
+
+    copy_path = tmp_path / "copy.db"
+    shutil.copy(database, copy_path)
+    copy_engine = create_engine(
+        f"sqlite:///{copy_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    copy_config = alembic_config(copy_engine)
+    command.upgrade(copy_config, "head")
+    assert current_revision(copy_engine) == "0010_learning_preference_defaults"
+
+    def _snapshot(connection):
+        settings = connection.exec_driver_sql("SELECT settings, revision FROM notebook_settings").one()
+        note = connection.exec_driver_sql("SELECT content FROM notebook_notes").scalar()
+        turn = connection.exec_driver_sql("SELECT continuation FROM agent_turns").scalar()
+        session = connection.exec_driver_sql("SELECT state, preference_snapshot FROM notebook_learning_sessions").one()
+        mastery = connection.exec_driver_sql(
+            "SELECT term, score, misconceptions FROM notebook_concept_mastery"
+        ).one()
+        preferences = connection.exec_driver_sql("SELECT COUNT(*) FROM learning_preferences").scalar()
+        return settings, note, turn, session, mastery, preferences
+
+    with copy_engine.connect() as connection:
+        settings, note, turn, session, mastery, preferences = _snapshot(connection)
+    assert settings[0] == settings_json
+    assert settings[1] == 0
+    assert note == note_content
+    assert turn == continuation
+    assert session[0] == state_json
+    assert session[1] in ("{}", "{}") or session[1] == {}
+    assert mastery[0] == "queue"
+    assert mastery[1] == 0.5
+    assert "off-by-one" in str(mastery[2])
+    assert preferences == 0
+    _assert_matches_metadata(copy_engine)
+
+    command.downgrade(copy_config, "0008_guided_learning")
+    assert current_revision(copy_engine) == "0008_guided_learning"
+    assert "learning_preferences" not in set(inspect(copy_engine).get_table_names())
+    assert "revision" not in {column["name"] for column in inspect(copy_engine).get_columns("notebook_settings")}
+    assert "preference_snapshot" not in {
+        column["name"] for column in inspect(copy_engine).get_columns("notebook_learning_sessions")
+    }
+    with copy_engine.connect() as connection:
+        assert connection.exec_driver_sql("SELECT settings FROM notebook_settings").scalar() == settings_json
+        assert connection.exec_driver_sql("SELECT term, score FROM notebook_concept_mastery").one() == ("queue", 0.5)
+    command.upgrade(copy_config, "head")
+    with copy_engine.connect() as connection:
+        settings, note, turn, session, mastery, preferences = _snapshot(connection)
+    assert settings[0] == settings_json
+    assert note == note_content
+    assert turn == continuation
+    assert mastery[0] == "queue"
+    copy_engine.dispose()

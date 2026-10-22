@@ -35,6 +35,7 @@ POST /api/tasks（PLANNING）
 
 - **来源**（`notebook_sources` / `notebook_source_chunks`）：类型有 `task | repo | url | text | file | note`，可以按来源勾选是否参与。仓库来源（`services/notebook_repo.py`）优先复用已有研究任务对该仓的分析，没有时做有界的 GitHub 只读抓取。网页和文件来源由 `services/notebook_ingest.py` 抓取和解析，带 SSRF 防护、大小上限和超时。笔记可以转成来源（`/notes/{id}/to-source`）。
 - **对话**：`POST /api/conversations/{id}/messages` 启动一轮 Agent，SSE 走 `GET …/events?since=N`。回答用 `[S#.#]` 引用来源，服务端只保留能在被引分块中找到原文的引用。
+- **关注视角**：只有 `engineering | balanced | implementation`。全局默认在 `learning_preferences`（没有记录时读作 engineering、revision 0，GET 不写）。新建笔记本在同一次创建事务里复制当时的全局默认。笔记本设置缺 `lens` 时读作 balanced、revision 0。对话在接收消息时把快照写入该轮 continuation；Studio 写在笔记 `meta.preference_snapshot`；引导学习写在 `notebook_learning_sessions.preference_snapshot`。之后改设置只影响新的一轮、新的 Studio 笔记或重新规划。视角说明只加在本轮请求尾部，不进入共享 system、`settings_prompt`、检索 query 或排序权重。空快照按 balanced 生成，历史读取仍是 null；非空但无法识别的快照使该次生成零模型调用并返回 `PREFERENCE_SNAPSHOT_UNSUPPORTED`。已经批准的工具在领取前若该轮快照非空且无法识别，恢复同样失败，不执行工具、不改批准决定。尾句只按来源支持的对象和范围表述保证，不再无条件禁止原子性。
 - **Studio 产出**（`services/notebook_studio.py`，`POST /notebooks/{id}/studio`）：共 6 种，分别是 `study_guide` 学习指南、`principles` 核心原理、`call_paths` 调用路径、`glossary` 术语卡片、`faq` 常见问题、`quiz` 代码自测。每种产出存为一条 `origin=studio` 的笔记，经过 collecting → generating → checking 三个阶段，最后变成 `ready` 或 `failed`。删除这条笔记就会停止生成。调用路径由 `services/notebook_callgraph.py` 生成结构化图，每个节点都按被引源码核对，代码片段由服务端从真实行截取，核对不上的节点标成 inferred。
 - **术语卡与掌握度**：术语卡可以翻面、只看「再看看」。闪卡、自测和引导学习共用 `notebook_concept_mastery`（`services/notebook_mastery.py`）。
 - **引导学习**（`services/notebook_guided.py`）：由代码控制的阶段机，流程为 planning → ready → teaching → checking → answered / revealed → … → done。模型只填当前阶段的内容（JSON，每条讲解都要带 `[S#.#]`）。数据存在 `notebook_learning_sessions` / `notebook_learning_events`。
@@ -42,9 +43,9 @@ POST /api/tasks（PLANNING）
 - **从笔记本发起研究任务**：Agent 调 `task_manage.create_task`，经审批卡批准后建任务并自动开始计划生成，之后在 `/tasks/*` 继续。
 - **论文来源**（`services/notebook_paper.py`，`kind=paper`）：arXiv / DOI / PDF 链接经 SSRF 防护下载，按页解析；每个分块带 `page`、`heading`、`paper_key`，引用 chip 显示 `S1.63·p8`。分块 0 是 ≤1.5k 字的导读（标题、作者、摘要、带页码的章节目录），放在前缀的稳定部分。召回为词法 `rank_chunks` 与 multilingual-e5 向量 RRF 融合，论文与代码分配额。拿不到全文的 arXiv 论文只加摘要并标「仅摘要」（Q10 A）。不写入任务台账（Q11 A）。PaperQA 不进对话主路径，以后作为深读工具再接（Q9 C）。
 - **目录树检索（可选，`MO_PAPER_TREE=1`，默认关）**：每篇论文存一棵章节树（PageIndex 式：标题、页码范围、分块范围、要点）。开启后每轮先用一次快模型调用（配方 `notebook.papertree`）选章节，再在选中章节里按混合排序轮流取块，最多 8 块。2026-10-23 实测（HNSW + Faiss 两篇，16 道人工标注章节的问题）：命中 RAG 12/16 vs 树 16/16；上下文中的金标分块 33 vs 65（上下文总块数 217 vs 220）。代价：每问中位数多 996 ms、约 2060 输入 token。默认仍为 RAG，长论文、跨章节问题建议开启。
-- **发现来源**（`services/notebook_discover.py`，`POST /notebooks/{id}/discover`，表 `notebook_discovery_runs`，迁移 0010）：输入学习目标，并行搜 GitHub 仓库与论文库（arXiv / Semantic Scholar / OpenAlex / Crossref），快模型重排并给出角色标签和理由。结果只留在弹窗里，不写进对话前缀；勾选后经 `POST /{id}/sources/batch` 一次加入。不出审批卡（Q12 A，只读元数据）。「已在笔记本」在读取时按当前来源重新计算。入口有两个：来源栏按钮，以及最新回答下的「打开发现来源」（Q13 B，用问题预填，不新增工具）。未分析过的 GitHub 仓库直接在线读取（Q14 A）。论文库限流时弹窗显示「部分论文库暂时不可用」。
-- **引用可信度（P1）**：P1-1 待核实的说法在气泡里可见（`conversation_messages.meta`，迁移 0009）；P1-2 删除来源后 S 序号不复用，旧引用冻结标题、页码，显示「来源已删除」（`GET /{id}/deleted-sources`）；P1-3 长对话只带最新的历史窗口；P1-4 Studio 产出对被引句子做一次语义核对（`services/citation_faithfulness.py`，配方 `notebook.faithcheck`，`MO_FAITH_CHECK=0` 可关），不支持的句子标「待核实」并在笔记顶部提示。
-- 设置页的学习偏好是只读的。
+- **发现来源**（`services/notebook_discover.py`，`POST /notebooks/{id}/discover`，表 `notebook_discovery_runs`，迁移 0012）：输入学习目标，并行搜 GitHub 仓库与论文库（arXiv / Semantic Scholar / OpenAlex / Crossref），快模型重排并给出角色标签和理由。结果只留在弹窗里，不写进对话前缀；勾选后经 `POST /{id}/sources/batch` 一次加入。不出审批卡（Q12 A，只读元数据）。「已在笔记本」在读取时按当前来源重新计算。入口有两个：来源栏按钮，以及最新回答下的「打开发现来源」（Q13 B，用问题预填，不新增工具）。未分析过的 GitHub 仓库直接在线读取（Q14 A）。论文库限流时弹窗显示「部分论文库暂时不可用」。
+- **引用可信度（P1）**：P1-1 待核实的说法在气泡里可见（`conversation_messages.meta`，迁移 0011）；P1-2 删除来源后 S 序号不复用，旧引用冻结标题、页码，显示「来源已删除」（`GET /{id}/deleted-sources`）；P1-3 长对话只带最新的历史窗口；P1-4 Studio 产出对被引句子做一次语义核对（`services/citation_faithfulness.py`，配方 `notebook.faithcheck`，`MO_FAITH_CHECK=0` 可关），不支持的句子标「待核实」并在笔记顶部提示。
+- 设置页的关注视角可以保存，并且只作为之后新建笔记本的默认；全局水平、回答长度和导师模式仍只读。
 
 ## 2. 技术栈
 
@@ -65,11 +66,11 @@ POST /api/tasks（PLANNING）
 | 目录 | 内容 |
 |---|---|
 | `routers/` | HTTP 层：`tasks`、`plans`（含 plan-generation、repo-candidates、approve/replan/execute）、`events`、`artifacts`、`report`、`decisions`、`comparison`、`repos_evidence`、`research`、`conversations`、`notebooks`、`settings`（API Key）、`models`、`meta`、`demo` |
-| `services/` | 业务编排。任务：`task_service`、`plan_service`、`plan_generation`、`execution_service`、`state_machine`。Agent：`conversation_service`、`agent_research_facade`、`agent_approval_details`。笔记本：`notebook_service` / `_ingest` / `_repo` / `_studio` / `_callgraph` / `_guided` / `_mastery`。报告：`slot_report`、`write_first`、`reader_report_*`、`report_*`、`report_regeneration_plan`。论文：`papers/`。机制解释：`mechanism/`。密钥：`api_key_store`、`api_key_probe` |
+| `services/` | 业务编排。任务：`task_service`、`plan_service`、`plan_generation`、`execution_service`、`state_machine`。Agent：`conversation_service`、`agent_research_facade`、`agent_approval_details`。笔记本：`notebook_service` / `_ingest` / `_repo` / `_studio` / `_callgraph` / `_guided` / `_mastery` / `notebook_lens` / `learning_preferences`。报告：`slot_report`、`write_first`、`reader_report_*`、`report_*`、`report_regeneration_plan`。论文：`papers/`。机制解释：`mechanism/`。密钥：`api_key_store`、`api_key_probe` |
 | `agents/` | `runtime.py`（AgentTurnRuntime）、`skills/catalog.py`（7 个 skill）、`tools/domain_tools.py`（28 个工具）+ `registry.py` + `result_budget.py`、`policy.py`（审批判定）、`guards.py`（每轮 6 次有效调用预算、重复/失误防护） |
 | `workflows/` | 计划图 `graph.py`、执行图 `execute_graph.py`、节点在 `nodes/` |
 | `adapters/` | `model_gateway/`、`repo_discovery/`、`repo_ingest/`（worker 子进程）、`embeddings/`、`paper_research/`（PaperQA、gpt-researcher、research worker）、`paper_sources/`、`sandbox/` |
-| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、各 repository、`alembic/versions/0001…0008`、`migrate.py` |
+| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、各 repository、`alembic/versions/0001…0009`、`migrate.py` |
 | `models/` | Pydantic API / 领域模型与枚举 |
 | `prompts/` | 模型提示词文件 |
 | `tests/` | `unit/`、`integration/`、`evals/`（真实模型 Agent 评测，不被 pytest 收集）、`slow_tests.txt` |
@@ -86,7 +87,7 @@ POST /api/tasks（PLANNING）
 | 报告 | `research_artifacts`、`report_snapshots`、`reports`、`report_generation_operations` / `_stages`、`research_generation_operations`、`report_budget_grants`、`report_call_reservations`、`report_transport_ledger`、`report_recovery_requests`、`report_regeneration_plans`、`report_quality_evaluations`、`report_feedback`、`report_ledger_claims` / `_links`、`report_section_seeds`（旧兼容） |
 | 仓库摄取 / 论文 / 机制 | `repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers` |
 | Agent | `conversations`、`conversation_messages`、`conversation_events`、`agent_turns`、`agent_tool_calls`、`agent_approvals` |
-| 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`、`notebook_concept_mastery`、`notebook_learning_sessions`、`notebook_learning_events` |
+| 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`（含 `revision`）、`learning_preferences`、`notebook_concept_mastery`、`notebook_learning_sessions`（含 `preference_snapshot`）、`notebook_learning_events` |
 
 运行时文件都在 `runtime/` 下，不入库：
 
@@ -175,3 +176,18 @@ DeepSeek 按“第一条 system 消息 → 被强制的工具 schema → 其余�
 - **gpt-researcher 是可选依赖**：本地没装时有 2 处存量测试失败（见 AGENTS.md §4），生产代码要能在缺这个依赖时降级。
 - **历史文档**：`docs/maintenance/` 和 `MO_Process.md` 的测试数、截图都是当时的证据。`MO_Process.md` 只记录到 2026-10-17，之后的工作以 git log 和本文为准。
 - **前端孤立组件**：`features/agent/AgentNewView.tsx`、`features/agent/components/ConversationSidebar.tsx`、`features/agent/components/AgentAtlasField.tsx` 已不在路由里（`/agent/new` 用的是 `NotebookCreateView`），不要在它们上面开发新功能。
+
+## 关注视角与工程实践拆解（2026-10-23，UTC+8）
+
+- **关注视角**：`LensSnapshot{schema_version, lens}` 每轮对话、每条 Studio 笔记、每次引导学习会话各冻结一份。`render_lens_instruction` 只追加在请求末尾（对话每轮块、Studio「定制」、引导学习 `_ask` 尾部），系统提示和来源片段字节不变，前缀缓存不受影响。
+- **按档位的 Studio 任务**：`kind_instruction(kind, lens)` 给核心原理、学习指南和工程实践拆解按档位生成任务文本。`_LOC` 规定定位粒度：工程思路只给文件路径；均衡给路径加一个关键函数；实现细节给路径、函数和行号范围。任务文本在来源片段之后，所以系统提示加来源（约 2.7 万 token）仍可共享缓存。
+- **工程实践拆解**（kind `practices`）分四部分：
+  - 解决什么工程问题。
+  - N 个实践，每个都写问题 / 做法（先打比方）/ 为什么有效 / 什么时候不适用 / 去哪看。
+  - 怎么用到自己项目。
+  - 同类比较（仅在有来源时写）。
+  - 每节末尾一行「依据：[S…]」，不做逐句 citecheck。`practices_sections_without_citation` 检查每节是否有依据，缺失时写进报告警告。
+- **缓存基准**：`_NEUTRAL_PRIORITY` 固定为原 6 个 kind，新增 kind 不移动共享前缀。
+- **实测**（hnswlib 笔记本，DeepSeek）：
+  - 工程档函数名密度（每千字）：核心原理 10.34 → 1.04，学习指南 12.17 → 0.98，工程实践拆解 0.43。实现细节档保持 8.6–11.7。
+  - 缓存：同一笔记本第 2 次及之后的 Studio 调用命中 27,392–27,648 token（约 97%）；`agent.turn_fast` 第 2 轮起命中 98%–99%。

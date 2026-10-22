@@ -1,7 +1,7 @@
 """notebook discovery runs (discover-sources dialog)
 
-Revision ID: 0010_notebook_discovery
-Revises: 0009_message_meta
+Revision ID: 0012_notebook_discovery
+Revises: 0011_message_meta
 Create Date: 2026-10-23 03:00:00.000000
 
 """
@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "0010_notebook_discovery"
-down_revision: Union[str, Sequence[str], None] = "0009_message_meta"
+revision: str = "0012_notebook_discovery"
+down_revision: Union[str, Sequence[str], None] = "0011_message_meta"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

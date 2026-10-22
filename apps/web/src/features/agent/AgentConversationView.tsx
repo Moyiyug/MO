@@ -21,6 +21,7 @@ import { AgentComposer } from './components/AgentComposer'
 import { NotebookLayout } from '@/features/notebook/NotebookLayout'
 import { AgentErrorCard } from './components/AgentErrorCard'
 import { ApprovalCard } from './components/ApprovalCard'
+import { ApprovalModal } from './components/ApprovalModal'
 import { MessageTimeline } from './components/MessageTimeline'
 import { ToolCallCard } from './components/ToolCallCard'
 
@@ -153,24 +154,36 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
         .map(approvalCardFromWaitingEvent)
         .find((approval) => approval !== null) ?? null
     : null
-  const detailApproval = conversation.data?.pending_approval
+  const toCardModel = (item: NonNullable<typeof conversation.data>['pending_approval']) => item
     ? {
-        approvalId: conversation.data.pending_approval.id,
+        approvalId: item.id,
         conversationId,
-        status: conversation.data.pending_approval.status,
-        reason: conversation.data.pending_approval.reason,
-        impact: conversation.data.pending_approval.impact,
-        requiredAction: conversation.data.pending_approval.required_action,
-        risk: conversation.data.pending_approval.risk,
-        actionTitle: conversation.data.pending_approval.action_title ?? null,
-        details: conversation.data.pending_approval.details ?? [],
+        status: item.status,
+        reason: item.reason,
+        impact: item.impact,
+        requiredAction: item.required_action,
+        risk: item.risk,
+        actionTitle: item.action_title ?? null,
+        details: item.details ?? [],
       }
     : null
+  const detailApprovals = (conversation.data?.pending_approvals?.length
+    ? conversation.data.pending_approvals
+    : conversation.data?.pending_approval ? [conversation.data.pending_approval] : []
+  ).map(toCardModel).filter((item): item is NonNullable<typeof item> => item !== null)
+  const detailApproval = detailApprovals.length ? detailApprovals[detailApprovals.length - 1] : null
   const latestApproval = eventApproval ?? detailApproval
   const approvalRestoring = authoritativeWaitingSeq !== null && latestApproval === null
   const approval = latestApproval
-    ? { ...latestApproval, status: resolvedApprovals[latestApproval.approvalId] ?? latestApproval.status }
+    ? { ...latestApproval, status: (resolvedApprovals[latestApproval.approvalId] as ApprovalStatus | undefined) ?? latestApproval.status }
     : null
+  // Every still-pending approval, oldest first, goes to the blocking modal; the stream keeps a compact record.
+  const approvalQueue = archived ? [] : [...detailApprovals, ...(eventApproval ? [eventApproval] : [])]
+    .filter((item, index, all) => all.findIndex((other) => other.approvalId === item.approvalId) === index)
+    .map((item) => ({ ...item, status: (resolvedApprovals[item.approvalId] as ApprovalStatus | undefined) ?? item.status }))
+    .filter((item) => item.status === 'waiting_user')
+  const resolveApproval = (approvalId: string, status: 'approved' | 'rejected') =>
+    setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))
   const persistedToolCallIds = new Set(
     messages.flatMap((message) => message.role === 'tool' && message.tool_call_id ? [message.tool_call_id] : []),
   )
@@ -294,7 +307,15 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           {approvalRestoring ? (
             <p role="status" aria-label="正在恢复审批信息…" className="mo-thread-wrap pt-3 text-sm text-[var(--mo-ink-muted)]">正在恢复审批信息…</p>
           ) : null}
-          {approval ? <div className="mo-thread-wrap pt-3"><ApprovalCard approval={approval} onResolved={(approvalId, status) => setResolvedApprovals((current) => ({ ...current, [approvalId]: status }))} /></div> : null}
+          {approval && approval.status !== 'waiting_user' ? <div className="mo-thread-wrap pt-3"><ApprovalCard approval={approval} onResolved={resolveApproval} /></div> : null}
+          {approvalQueue.length > 0 ? (
+            <p role="status" className="mo-thread-wrap mo-approval-pending-line pt-3">
+              <span className="mo-approval-pending-dot" aria-hidden />
+              等待你的审批{approvalQueue[0].actionTitle ? `：${approvalQueue[0].actionTitle}` : ''}
+              {approvalQueue.length > 1 ? `（共 ${approvalQueue.length} 项）` : ''}
+            </p>
+          ) : null}
+          <ApprovalModal queue={approvalQueue} onResolved={resolveApproval} />
           {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
             <AgentProcessing />
           ) : showWorking && !messagePages.isLoading && !messagePages.isError ? (

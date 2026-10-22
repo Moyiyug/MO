@@ -38,7 +38,7 @@ def require_local(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and not _origin_allowed(origin):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="不允许从这个来源修改 API Key。")
-    if request.method in {"PUT", "POST"}:
+    if request.method in {"PUT", "POST", "PATCH"}:
         content_type = request.headers.get("content-type", "")
         if not content_type.split(";")[0].strip().lower() == "application/json":
             raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="请求格式不正确。")

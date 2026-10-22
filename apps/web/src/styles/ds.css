@@ -59,6 +59,7 @@
   /* Studio six hues: bg / ink */
   --tone-blue-bg: #EEF2FD;   --tone-blue: #2F4FD0;
   --tone-violet-bg: #F2EFFC; --tone-violet: #6A4FC9;
+  --tone-indigo-bg: #E7EBFB; --tone-indigo: #2F4FD0;
   --tone-teal-bg: #E9F5F2;   --tone-teal: #1F8072;
   --tone-amber-bg: #FBF4E5;  --tone-amber: #A86F12;
   --tone-rose-bg: #FBEEF1;   --tone-rose: #B0465A;

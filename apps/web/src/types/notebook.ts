@@ -1,3 +1,5 @@
+import type { Lens, LensSnapshot } from './learningPreferences'
+
 /** Notebook (= Agent conversation) sources, notes and task options. */
 
 export type NotebookSourceKind = 'task' | 'repo' | 'url' | 'text' | 'file' | 'note' | 'paper'
@@ -99,6 +101,13 @@ export interface NotebookSettings {
   chat_mode: 'default' | 'tutor'
   response_length: 'shorter' | 'default' | 'longer'
   guided?: boolean
+  /** Present on reads. Omitted by a patch that does not change the lens. */
+  lens?: Lens
+}
+
+export interface NotebookSettingsResponse extends NotebookSettings {
+  lens: Lens
+  revision: number
 }
 
 export interface NotebookGuide {
@@ -111,7 +120,7 @@ export interface NotebookGuide {
   has_repo: boolean
 }
 
-export type StudioKind = 'study_guide' | 'principles' | 'call_paths' | 'glossary' | 'faq' | 'quiz'
+export type StudioKind = 'study_guide' | 'principles' | 'call_paths' | 'glossary' | 'faq' | 'quiz' | 'practices'
 
 export interface CallPathGraph {
   paths: {
@@ -385,6 +394,8 @@ export interface GuidedSession {
   remediation: { reason: string; answer: string; explanation: string; fix: string; takeaway: string } | null
   summary: { mastered: GuidedSummaryItem[]; weak: GuidedSummaryItem[]; skipped: GuidedSummaryItem[]; review_cards: number; total: number } | null
   updated_at: string
+  /** Frozen at session start. Null means this route was recorded before lenses. */
+  preference_snapshot?: LensSnapshot | null
 }
 
 export interface GuidedState {

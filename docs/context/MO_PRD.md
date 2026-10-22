@@ -515,6 +515,8 @@ Acceptance:
 - Agent 创建或推进任务时，任务仍完整遵守 R-001~R-004。
 - Agent 的 `waiting_user` 卡片明确显示原因、影响和可执行操作。
 
+本轮扩展（不降低上面的 MUST）：笔记本增加关注视角 `engineering | balanced | implementation`。它只改变当前一轮、新 Studio 笔记或重新规划后的讲解侧重。证据、引用、审批、检索材料和真实先修关系不因视角放宽。用户本轮的明确讲法优先于视角。
+
 ### F-017 AgentSkillsAndTools 技能与工具契约
 
 Skills define conversation procedures; tools define typed backend capability contracts. Initial skills:
@@ -705,6 +707,7 @@ SHOULD include:
 - default permissions
 - default report language
 - local storage/database config hints
+- 新建笔记本的默认关注视角（水平、回答长度、导师模式仍未开放）
 
 ### P-009 HistoryPage
 
@@ -724,6 +727,7 @@ MUST include:
 - skill/tool call cards with status, evidence links and task links
 - approval/clarification cards with explicit consequences
 - streaming, retry, cancelled/failed and empty states
+- 笔记本输入区的关注视角选择，以及已冻结一轮上的「本次使用」标签
 
 MUST NOT embed the fixed task workflow as a hidden chat mode. When a tool creates or advances a task, the UI links to the corresponding task page.
 

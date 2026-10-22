@@ -30,6 +30,7 @@ import {
   useCreateNote,
   useDeleteNote,
   useNoteToSource,
+  useNotebookRunBlocked,
   useStartStudio,
   useUpdateNote,
 } from '@/api/notebooks'
@@ -143,6 +144,7 @@ export function StudioPanel(props: StudioPanelProps) {
 
 function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSettings, onCollapse, setOpenNoteId, busy }: StudioPanelProps) {
   const start = useStartStudio()
+  const runBlocked = useNotebookRunBlocked(notebookId)
   const createNote = useCreateNote()
   const remove = useDeleteNote()
   const update = useUpdateNote()
@@ -154,6 +156,7 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
   }, [])
   const [focus, setFocus] = useState('')
   const run = (kind: StudioKind, extra?: string) => {
+    if (runBlocked) return
     // Stay on the Studio home: the tile sweeps and a skeleton row appears; the finished output lands in the list (M8).
     start.mutate({ notebookId, kind, focus: extra })
     setCustomizing(null)
@@ -187,7 +190,7 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
                 <button
                   type="button"
                   className="mo-studio-tile-main"
-                  disabled={noSources || active}
+                  disabled={noSources || active || runBlocked}
                   onClick={() => run(item.kind)}
                   aria-label={`生成${item.label}`}
                 >
@@ -450,6 +453,7 @@ function NoteViewer({
   const remove = useDeleteNote()
   const toSource = useNoteToSource()
   const start = useStartStudio()
+  const runBlocked = useNotebookRunBlocked(notebookId)
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportState, setExportState] = useState<'idle' | 'busy' | 'done'>('idle')
   const kindInfo = note.origin === 'studio' && note.kind ? STUDIO_BY_KIND[note.kind] : undefined
@@ -502,7 +506,7 @@ function NoteViewer({
         <Menu
           label="笔记操作"
           items={[
-            ...(note.status === 'failed' && note.kind ? [{ key: 'retry', label: '重新生成', icon: <Repeat2 aria-hidden="true" />, onSelect: () => start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) }] : []),
+            ...(note.status === 'failed' && note.kind ? [{ key: 'retry', label: '按当前设置重新生成', icon: <Repeat2 aria-hidden="true" />, disabled: runBlocked, onSelect: () => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) } }] : []),
             {
               key: 'delete',
               label: '删除',
@@ -558,7 +562,7 @@ function NoteViewer({
         {note.status === 'failed' ? (
           <div className="ui-callout ui-callout--danger mo-note-failed" role="alert">
             <p>{note.meta?.error ?? '生成失败，请重试。'}</p>
-            {note.kind ? <Button type="button" size="sm" onClick={() => start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus })}><Repeat2 aria-hidden="true" />重新生成</Button> : null}
+            {note.kind ? <Button type="button" size="sm" disabled={runBlocked} onClick={() => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) }}><Repeat2 aria-hidden="true" />按当前设置重新生成</Button> : null}
           </div>
         ) : null}
         {note.meta?.quality?.warning ? (

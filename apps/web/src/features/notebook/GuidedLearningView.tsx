@@ -21,13 +21,14 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { notebookErrorText, notebookKeys, useGuided, useGuidedAction, useGuidedStart } from '@/api/notebooks'
+import { notebookErrorText, notebookKeys, useGuided, useGuidedAction, useGuidedStart, useNotebookRunBlocked } from '@/api/notebooks'
 import { BrandLoader, PhaseText, Skeleton } from '@/components/ui/loading'
 import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
 import { Menu, type MenuItem } from '@/components/ui/menu'
 import type { GuidedActionName, GuidedCode, GuidedLevel, GuidedSession, GuidedState, GuidedStep } from '@/types/notebook'
 
 import { InlineCode } from './InlineCode'
+import { GUIDED_LENS_NOTE } from './settingsWrite'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { codeOnFirstMention } from './notebookText'
 import type { ChunkIndex } from './useChunkIndex'
@@ -42,6 +43,7 @@ export interface GuidedLearningViewProps {
   onWeakQuiz: () => void
   /** The shared 对话/引导学习 segmented control (AUDIT A1/E1). */
   modeSwitch?: ReactNode
+  lensSwitch?: ReactNode
   onOpenSettings?: () => void
 }
 
@@ -69,6 +71,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   const { notebookId } = props
   const guided = useGuided(notebookId)
   const action = useGuidedAction()
+  const runBlocked = useNotebookRunBlocked(notebookId)
   const client = useQueryClient()
   const session = guided.data?.session ?? null
   const wasBusy = useRef<string | null>(null)
@@ -83,7 +86,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
 
   let body: ReactNode
   if (guided.isLoading) body = <div className="mo-guided-center"><Skeleton shape="lesson" className="w-full max-w-xl" /></div>
-  else if (!session) body = <StartScreen {...props} state={guided.data} />
+  else if (!session) body = <StartScreen {...props} state={guided.data} runBlocked={runBlocked} />
   else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => act('retry')} />
   else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => act('begin')} pending={action.isPending} />
   else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => act('restart')} />
@@ -94,6 +97,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
       <header className="mo-nb-col-head mo-guided-head">
         <h2 className="sr-only">引导学习</h2>
         {props.modeSwitch ?? <h2 aria-hidden="true">引导学习</h2>}
+        {props.lensSwitch}
         {session && session.phase !== 'done' ? (
           <span className="mo-guided-goal" data-tip={session.goal} data-tip-side="bottom"><Target aria-hidden="true" /><span className="truncate">{session.goal}</span></span>
         ) : null}
@@ -102,7 +106,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
           className="ml-auto"
           items={[
             ...(session && session.phase !== 'planning'
-              ? [{ key: 'restart', label: '重新开始', icon: <RotateCcw aria-hidden="true" />, disabled: Boolean(session.busy), confirm: { text: '放弃当前路线，重新设定目标？', confirmLabel: '重新开始' }, onSelect: () => act('restart') } satisfies MenuItem]
+              ? [{ key: 'restart', label: '重新开始', icon: <RotateCcw aria-hidden="true" />, disabled: Boolean(session.busy) || runBlocked, confirm: { text: '放弃当前路线，重新设定目标？', confirmLabel: '重新开始' }, onSelect: () => { if (!runBlocked) act('restart') } } satisfies MenuItem]
               : []),
             ...(props.onOpenSettings ? [{ key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: props.onOpenSettings } satisfies MenuItem] : []),
             { key: 'exit', label: '回到对话（进度保留）', icon: <LogOut aria-hidden="true" />, onSelect: props.onExit },
@@ -115,12 +119,13 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
         />
       </header>
       {error ? <p role="alert" className="mo-guided-error"><TriangleAlert className="size-3.5" aria-hidden="true" />{error}</p> : null}
+      {session ? <p className="mo-guided-lens" role="note">{GUIDED_LENS_NOTE}</p> : null}
       <div className="mo-guided-body">{body}</div>
     </section>
   )
 }
 
-function StartScreen({ notebookId, enabledSources, state }: GuidedLearningViewProps & { state: GuidedState | undefined }) {
+function StartScreen({ notebookId, enabledSources, state, runBlocked = false }: GuidedLearningViewProps & { state: GuidedState | undefined; runBlocked?: boolean }) {
   const start = useGuidedStart()
   const [goal, setGoal] = useState('')
   const [level, setLevel] = useState<GuidedLevel>('mainline')
@@ -130,6 +135,7 @@ function StartScreen({ notebookId, enabledSources, state }: GuidedLearningViewPr
       className="mo-guided-start"
       onSubmit={(event) => {
         event.preventDefault()
+        if (runBlocked) return
         start.mutate({ notebookId, goal: goal.trim() || state?.suggested_goal || '', level })
       }}
     >
@@ -157,7 +163,7 @@ function StartScreen({ notebookId, enabledSources, state }: GuidedLearningViewPr
         </p>
       ) : null}
       {start.isError ? <p role="alert" className="text-xs text-[var(--mo-danger)]">{notebookErrorText(start.error, '无法开始，请重试。')}</p> : null}
-      <button type="submit" className="ui-btn ui-btn--primary mo-guided-cta" disabled={start.isPending || enabledSources === 0}>
+      <button type="submit" className="ui-btn ui-btn--primary mo-guided-cta" disabled={start.isPending || enabledSources === 0 || runBlocked}>
         {start.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Flag aria-hidden="true" />}
         规划学习路线
       </button>

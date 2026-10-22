@@ -674,6 +674,12 @@ class AgentTurnRuntime:
 
     async def run(self, turn_id: str) -> TurnOutcome:
         turn = self.repository.mark_turn_running(turn_id)
+        from ..services.notebook_lens import PreferenceSnapshotUnsupported, parse_lens_snapshot
+
+        try:
+            parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+        except PreferenceSnapshotUnsupported:
+            return self._fail(turn_id, "PREFERENCE_SNAPSHOT_UNSUPPORTED")
         self._runtime_notes = []
         self._budget_note = None
         await self._paper_tree_focus(turn)
@@ -1086,6 +1092,10 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "MODEL_CONFIG_INVALID")
         except LookupError:
             return self._fail(turn_id, "SKILL_NOT_FOUND")
+        except _ClaimGateError as exc:
+            # Interim claim gates raise here. Keep the gate code; do not rewrite it
+            # into AGENT_INTERNAL_ERROR or continue into the proposed tools.
+            return self._fail(turn_id, exc.code)
         except Exception:
             # Never leave a turn "running" forever (seen: a malformed model claim raised a
             # ValidationError mid-turn and the UI spun until restart).
@@ -1098,17 +1108,38 @@ class AgentTurnRuntime:
 
     async def resume(self, approval_id: str) -> TurnOutcome:
         approval = self.repository.get_approval(approval_id)
+        turn = self.repository.get_turn(approval.turn_id)
+        if turn.status is not TurnStatus.WAITING_USER:
+            return TurnOutcome(
+                turn_id=turn.id,
+                status=turn.status,
+                proposed_call_count=turn.proposed_call_count,
+                error_code=turn.error_code,
+            )
+        if self._resume_must_parse_snapshot(approval) and self._snapshot_unsupported(turn):
+            blocked = self._block_unsupported_resume(approval.id, turn.id)
+            if blocked is not None:
+                return blocked
+            current = self.repository.get_turn(turn.id)
+            if current.status is not TurnStatus.WAITING_USER:
+                return TurnOutcome(
+                    turn_id=current.id,
+                    status=current.status,
+                    proposed_call_count=current.proposed_call_count,
+                    error_code=current.error_code,
+                )
         call = (
             self.repository.claim_approved_tool_call(approval_id)
             if approval.status.value == "approved"
             else self.repository.reject_approved_tool_call(approval_id)
         )
         if call is None:
-            turn = self.repository.get_turn(approval.turn_id)
+            current = self.repository.get_turn(approval.turn_id)
             return TurnOutcome(
-                turn_id=turn.id,
-                status=turn.status,
-                proposed_call_count=turn.proposed_call_count,
+                turn_id=current.id,
+                status=current.status,
+                proposed_call_count=current.proposed_call_count,
+                error_code=current.error_code,
             )
         if approval.status.value == "approved":
             result = await self.registry.invoke(
@@ -1166,6 +1197,42 @@ class AgentTurnRuntime:
             if followup is not None:
                 return followup
         return await self.run(call.turn_id)
+
+    def _resume_must_parse_snapshot(self, approval: Any) -> bool:
+        if approval.status.value == "approved":
+            return True
+        if approval.status.value != "rejected":
+            return False
+        call = self.repository.get_tool_call(approval.tool_call_id)
+        comment = str((call.result_summary or {}).get("rejection_comment") or "").strip()
+        return bool(comment)
+
+    def _snapshot_unsupported(self, turn: Any) -> bool:
+        from ..services.notebook_lens import PreferenceSnapshotUnsupported, parse_lens_snapshot
+
+        try:
+            parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+        except PreferenceSnapshotUnsupported:
+            return True
+        return False
+
+    def _block_unsupported_resume(self, approval_id: str, turn_id: str) -> TurnOutcome | None:
+        from ..services.agent_failure_presentation import failure_presentation
+
+        payload = failure_presentation(
+            turn_id, "PREFERENCE_SNAPSHOT_UNSUPPORTED"
+        ).model_dump(mode="json")
+        blocked = self.repository.block_unsupported_approval_resume(
+            approval_id, failure_payload=payload
+        )
+        if blocked is None:
+            return None
+        return TurnOutcome(
+            turn_id=blocked.id,
+            status=blocked.status,
+            proposed_call_count=blocked.proposed_call_count,
+            error_code=blocked.error_code,
+        )
 
     def _request_approval(
         self, turn: Any, call: Any, definition: Any, arguments: dict[str, Any]
@@ -1563,17 +1630,16 @@ class AgentTurnRuntime:
             evidence[evidence_id] = EvidenceDescriptor(
                 id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
             )
+        gate_errors = validate_assistant_claims(reply.claims, evidence=evidence)
+        if any(error.code == "RUN_LOG_REQUIRED" for error in gate_errors):
+            # Do this before the pending rewrite. Relabeling would hide a
+            # reproduction-success sentence that no run log supports.
+            raise _ClaimGateError("RUN_LOG_REQUIRED")
         # Prefer delivering the assistant draft over failing the whole turn: only the claims
         # that fail the gate are downgraded to pending, and the visible body says so (P1-1).
         downgraded: list[str] = []
         self._downgraded_claims = set()
         for claim in reply.claims:
-            # a stray "reproduced" flag without a run log is a protocol slip, not missing support:
-            # clear the flag instead of downgrading a well-cited claim to pending
-            if claim.claims_reproduction_success and not any(
-                (evidence.get(e) is not None and evidence[e].source_type == "run_log") for e in claim.evidence_ids
-            ):
-                claim.claims_reproduction_success = False
             if validate_assistant_claims([claim], evidence=evidence):
                 claim.label = ClaimLabel.PENDING
                 claim.claims_reproduction_success = False
@@ -1853,6 +1919,13 @@ class AgentTurnRuntime:
                         state = None
                     if state:
                         blocks.append("引导学习状态（只含摘要）：\n" + state)
+                from ..services.notebook_lens import parse_lens_snapshot, render_lens_instruction
+
+                blocks.append(
+                    render_lens_instruction(
+                        parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+                    )
+                )
             cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": []}
             changed = True
         # Anchor new runtime notes where they are raised: after the messages that exist now.

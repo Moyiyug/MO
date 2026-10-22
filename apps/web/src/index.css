@@ -2257,9 +2257,11 @@
 
   /* Studio 列 */
   .mo-studio-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+  .mo-studio-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   .mo-studio-tile { position: relative; display: flex; min-width: 0; border-radius: 0.625rem; background: var(--tile-bg, var(--mo-cobalt-soft)); color: var(--tile-ink, var(--mo-cobalt)); }
   .mo-studio-tile.tone-blue { --tile-bg: #e6ebff; --tile-ink: #243fb0; }
   .mo-studio-tile.tone-violet { --tile-bg: #eee8fd; --tile-ink: #5b33b6; }
+  .mo-studio-tile.tone-indigo { --tile-bg: #e4e9fd; --tile-ink: #2f4fd0; }
   .mo-studio-tile.tone-teal { --tile-bg: #e1f4f1; --tile-ink: #0f6b5f; }
   .mo-studio-tile.tone-amber { --tile-bg: #fbf1dc; --tile-ink: #8a5a00; }
   .mo-studio-tile.tone-rose { --tile-bg: #fbe7ea; --tile-ink: #9b2c3f; }

@@ -8,11 +8,12 @@ import {
   useCreateNote,
   useNotebookGuide,
   useNotebookNotes,
+  useNotebookRunBlocked,
   useNotebookSettings,
   useNotebookSources,
+  usePatchNotebookSettings,
   useRenameNotebook,
   useStartStudio,
-  useUpdateNotebookSettings,
   useTaskOptions,
 } from '@/api/notebooks'
 import { HeaderPortal } from '@/app/layouts/headerSlot'
@@ -32,6 +33,9 @@ import { AddSourceDialog } from './AddSourceDialog'
 import { DiscoverSourcesDialog } from './DiscoverSourcesDialog'
 import { glossaryReviewRequest } from './glossary'
 import { GuidedLearningView } from './GuidedLearningView'
+import { LensQuickSwitch } from './LensQuickSwitch'
+import { lensOption } from './lens'
+import { RUN_BLOCKED_TEXT } from './settingsWrite'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { NotebookSettingsDialog } from './NotebookSettingsDialog'
@@ -79,12 +83,13 @@ export function NotebookLayout({
   const addSource = useAddSource()
   const createNote = useCreateNote()
   const settings = useNotebookSettings(conversationId)
-  const updateSettings = useUpdateNotebookSettings()
+  const patchSettings = usePatchNotebookSettings(conversationId)
+  const runBlocked = useNotebookRunBlocked(conversationId)
   const startStudio = useStartStudio()
   const guidedOn = Boolean(settings.data?.guided)
   const setGuided = (on: boolean) => {
-    if (!settings.data || on === guidedOn) return
-    updateSettings.mutate({ notebookId: conversationId, settings: { ...settings.data, guided: on } })
+    if (!settings.data || on === guidedOn || runBlocked) return
+    patchSettings.mutate({ guided: on, expected_revision: settings.data.revision })
   }
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
@@ -110,6 +115,10 @@ export function NotebookLayout({
 
   const send = useCallback(
     async (content: string, options: { skill?: SkillId; taskId?: string | null } = {}) => {
+      if (runBlocked) {
+        setSendError(RUN_BLOCKED_TEXT)
+        return
+      }
       if (activeTurn || archived) {
         setSendError('Agent 正在回复，请稍候再试。')
         return
@@ -129,7 +138,7 @@ export function NotebookLayout({
         setSendError('消息未发送，请检查连接后重试。')
       }
     },
-    [activeTurn, archived, conversationId, submit],
+    [activeTurn, archived, conversationId, runBlocked, submit],
   )
 
   const openRef = useCallback(
@@ -208,6 +217,7 @@ export function NotebookLayout({
       ariaLabel="学习方式"
       size="sm"
       value={guidedOn ? 'guided' : 'chat'}
+      disabled={runBlocked}
       onChange={(value) => setGuided(value === 'guided')}
       options={[
         { value: 'chat', label: '对话', icon: <MessagesSquare aria-hidden="true" /> },
@@ -225,7 +235,7 @@ export function NotebookLayout({
       onOpenSettings={() => setSettingsOpen(true)}
       onAsk={(question) => void send(question)}
       onOpenRef={openRef}
-      disabled={activeTurn || archived}
+      disabled={activeTurn || archived || runBlocked}
     />
   )
 
@@ -270,8 +280,10 @@ export function NotebookLayout({
             onOpenRef={openRef}
             onExit={() => setGuided(false)}
             modeSwitch={modeSwitch}
+            lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
             onOpenSettings={() => setSettingsOpen(true)}
             onReviewCards={() => {
+              if (runBlocked) return
               const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
               setRightOpen(true)
               if (glossary) {
@@ -281,6 +293,7 @@ export function NotebookLayout({
               else startStudio.mutate({ notebookId: conversationId, kind: 'glossary' }, { onSuccess: (note) => setOpenNoteId(note.id) })
             }}
             onWeakQuiz={() => {
+              if (runBlocked) return
               setRightOpen(true)
               startStudio.mutate(
                 { notebookId: conversationId, kind: 'quiz', focus: '重点考我在引导学习里答错或跳过的概念' },
@@ -319,13 +332,13 @@ export function NotebookLayout({
               savedMessageIds,
               onChooseTask,
               formatUserText: (text) => maskTaskIds(text, titleById),
-              onRegenerate: activeTurn || archived ? undefined : (question) => void send(question),
+              onRegenerate: activeTurn || archived || runBlocked ? undefined : (question) => void send(question),
               onDiscover: archived ? undefined : (question) => openDiscover(conversationId, question),
             })}
             {hasMessages && questions.length > 0 && !activeTurn ? (
               <div className="mo-nb-followups" aria-label="建议问题">
                 {questions.slice(0, 3).map((question) => (
-                  <button key={question} type="button" onClick={() => void send(question)}>
+                  <button key={question} type="button" disabled={runBlocked} onClick={() => void send(question)}>
                     <CornerDownRight aria-hidden="true" />
                     <span>{question.replaceAll('`', '')}</span>
                   </button>
@@ -341,8 +354,16 @@ export function NotebookLayout({
             </button>
           ) : null}
           <div className="mo-nb-compose">
+            <div className="mo-nb-compose-tools">
+              <LensQuickSwitch notebookId={conversationId} archived={archived} />
+              {conversation.active_turn_preference_snapshot ? (
+                <p role="status">本次使用：{lensOption(conversation.active_turn_preference_snapshot.lens).label}</p>
+              ) : null}
+            </div>
+            {runBlocked ? <p role="status">{RUN_BLOCKED_TEXT}</p> : null}
             {sendError ? <p role="alert" className="px-2 pb-1 text-xs text-[var(--mo-danger)]">{sendError}</p> : null}
             {composer({
+              sendBlocked: runBlocked,
               leading: (
                 <>
                   {sourceList.length > 0 ? <button
@@ -408,7 +429,7 @@ export function NotebookLayout({
         }}
       />
       <DiscoverSourcesDialog notebookId={conversationId} />
-      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} onOpenChange={setSettingsOpen} />
       <ExportDialog notebookId={conversationId} open={exportOpen} onOpenChange={setExportOpen} sources={sourceList} titleById={titleById} />
       <CreateTaskDialog
         open={createTaskOpen}

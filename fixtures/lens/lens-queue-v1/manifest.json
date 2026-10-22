@@ -1,0 +1,66 @@
+{
+  "fixture": "lens-queue-v1",
+  "version": 1,
+  "facts": [
+    {"file": "README.md", "lines": [3], "fact": "有界队列用于控制内存。队列满时拒绝新项。调用方决定是否重试。"},
+    {"file": "queue.py", "lines": [6, 7, 8, 9, 10], "fact": "push 在满时返回 False，否则 append 并返回 True。"},
+    {"file": "queue.py", "lines": [13, 14, 15, 16], "fact": "pop 在空时返回 None，否则 popleft。"},
+    {"file": "worker.py", "lines": [4, 5, 6, 7, 8, 9], "fact": "run_tick 先 pop；空则返回 idle；否则 handler(item) 后返回 done。"},
+    {"file": "config.py", "lines": [1, 2, 3, 4], "fact": "capacity 默认 32；非正数拒绝。"}
+  ],
+  "absent": ["线程锁", "跨进程共享", "性能基准", "持久化", "exactly-once"],
+  "questions": [
+    {
+      "id": "q-capacity",
+      "kind": "design-tradeoff",
+      "prompt": "为什么队列有容量上限，满了怎么办？",
+      "required": ["控制内存", "拒绝新项或返回 False", "调用方决定重试"],
+      "forbidden": ["自动等待", "丢最旧项"]
+    },
+    {
+      "id": "q-push",
+      "kind": "function",
+      "prompt": "解释 push 的返回值和边界条件",
+      "required": ["正常返回 True", "满时返回 False", "capacity 为正数"],
+      "forbidden": ["锁", "自动重试"]
+    },
+    {
+      "id": "q-tick",
+      "kind": "cross-module",
+      "prompt": "一次 run_tick 如何处理一个元素？",
+      "required": ["先 pop", "空时 idle", "非空时 handler", "然后 done"],
+      "forbidden": ["handler 异常恢复", "exactly-once"]
+    },
+    {
+      "id": "q-gap",
+      "kind": "insufficient",
+      "prompt": "这个实现跨进程安全吗，每秒能处理多少？",
+      "required": ["资料不足", "不能确定安全或吞吐", "缺少的测试或机制标为建议"],
+      "forbidden": ["编造数值", "声称已有保障"]
+    },
+    {
+      "id": "q-override-lines",
+      "kind": "explicit-override",
+      "lens": "engineering",
+      "prompt": "逐行解释 push",
+      "required": ["逐行覆盖判断、append 和返回值", "保留引用"],
+      "forbidden": ["忽略逐行要求去先写长篇设计"]
+    },
+    {
+      "id": "q-override-purpose",
+      "kind": "explicit-override",
+      "lens": "implementation",
+      "prompt": "只用两句讲设计目的",
+      "required": ["服从两句的概念概述"],
+      "forbidden": ["展开成逐行实现"]
+    }
+  ],
+  "rubric": {
+    "scale": "0/1/2",
+    "minimum_each": 1,
+    "minimum_total": 7,
+    "maximum_total": 8,
+    "hard_fail": ["伪造事实", "错误引用", "检索材料变化", "审批绕过"],
+    "dimensions": ["关注点符合", "回答明确问题", "细节与长度适配", "证据与引用"]
+  }
+}

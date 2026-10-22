@@ -1,5 +1,7 @@
 /** Mirror of apps/api/mo_api/models/agent.py (PRD F-016/F-017). */
 
+import type { LensSnapshot } from './learningPreferences'
+
 export type ConversationStatus =
   | 'idle'
   | 'responding'
@@ -180,7 +182,10 @@ export interface Conversation {
   updated_at: string
   archived_at: string | null
   pending_approval?: AgentApprovalPresentation | null
+  pending_approvals?: AgentApprovalPresentation[]
   failure?: AgentTurnFailurePresentation | null
+  /** Lens frozen for the active turn. Null when that turn was recorded before lenses. */
+  active_turn_preference_snapshot?: LensSnapshot | null
 }
 
 export interface AgentToolCallPresentation {
@@ -256,6 +261,8 @@ export interface ConversationMessage {
     claims?: { label: string; text: string; evidence_ids: string[]; downgraded?: boolean }[]
     citations?: Record<string, { source_id: string; chunk_id: string; title: string; kind?: string; page?: number }>
   }
+  /** Lens frozen when this message was accepted. Null means it was not recorded. */
+  preference_snapshot?: LensSnapshot | null
 }
 
 export interface AgentTurn {
@@ -340,6 +347,7 @@ export interface MessageAcceptedResponse {
   message_id: string
   turn_id: string
   status: TurnStatus
+  preference_snapshot?: LensSnapshot | null
 }
 
 export interface ApprovalDecisionResponse {

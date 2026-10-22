@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { createJiti } from 'jiti'
 
-const jiti = createJiti(import.meta.url)
+// Node's contract runner does not load the Vite/TS `@/` alias. Point jiti at src
+// so the shipped workflow store import can load. The assertions below are unchanged.
+const jiti = createJiti(import.meta.url, {
+  alias: {
+    '@': fileURLToPath(new URL('../src', import.meta.url)),
+  },
+})
 
 test('workflow graph uses backend SSE status map as display status', async () => {
   const { buildStepGraph } = await jiti.import(

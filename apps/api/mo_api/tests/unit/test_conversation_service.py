@@ -87,6 +87,132 @@ async def test_distinct_message_conflicts_while_turn_active(engine) -> None:
     blocker.set()
 
 
+def test_create_copies_global_lens_and_rolls_back_together(engine, monkeypatch) -> None:
+    """New notebooks copy the global default inside the create transaction."""
+
+    from sqlalchemy import text
+
+    from mo_api.models.learning_preferences import LearningPreferencesPatch
+    from mo_api.services.conversation_service import ConversationService
+    from mo_api.services.learning_preferences import LearningPreferencesService
+    from mo_api.services.notebook_service import NotebookService
+    from mo_api.storage.agent_tables import ConversationTable, NotebookSettingsTable
+
+    service = ConversationService(engine=engine, runtime_factory=lambda repo: _CompletingRuntime(repo, []))
+    created = service.create(ConversationCreateRequest(title="新笔记本"))
+    with Session(engine) as session:
+        row = session.get(NotebookSettingsTable, created.id)
+        assert session.get(ConversationTable, created.id) is not None
+    assert row is not None
+    assert row.revision == 1
+    assert row.settings["lens"] == "engineering"
+
+    with Session(engine) as session:
+        LearningPreferencesService(session).patch(
+            LearningPreferencesPatch(lens="implementation", expected_revision=0)
+        )
+    later = service.create(ConversationCreateRequest(title="之后"))
+    with Session(engine) as session:
+        notebooks = NotebookService(session)
+        assert notebooks.read_settings(created.id).lens == "engineering"
+        copied = notebooks.read_settings(later.id)
+    assert copied.lens == "implementation"
+    assert copied.revision == 1
+
+    original_add = Session.add
+
+    def fail_settings(self, obj):
+        if isinstance(obj, NotebookSettingsTable):
+            raise RuntimeError("settings write failed")
+        return original_add(self, obj)
+
+    monkeypatch.setattr(Session, "add", fail_settings)
+    with pytest.raises(RuntimeError, match="settings write failed"):
+        service.create(ConversationCreateRequest(title="半个"))
+    with engine.connect() as connection:
+        titles = connection.execute(text("SELECT title FROM conversations")).scalars().all()
+    assert "半个" not in titles
+
+
+@pytest.mark.asyncio
+async def test_accept_freezes_lens_for_replay_get_and_history(engine, monkeypatch) -> None:
+    from mo_api.models.notebook import NotebookSettingsPatch
+    from mo_api.services.conversation_event_bus import ConversationEventBus
+    from mo_api.services.conversation_service import ConversationService
+    from mo_api.services.notebook_service import NotebookService
+    from mo_api.storage.agent_repository import canonical_fingerprint
+
+    blocker = asyncio.Event()
+
+    class _BlockingRuntime:
+        async def run(self, turn_id: str):
+            await blocker.wait()
+
+    service = ConversationService(engine=engine, runtime_factory=lambda repo: _BlockingRuntime())
+    conversation = service.create(ConversationCreateRequest(title="冻结"))
+    with Session(engine) as session:
+        NotebookService(session).patch_settings(
+            conversation.id, NotebookSettingsPatch(lens="implementation", expected_revision=1)
+        )
+    accepted = await service.submit_message(
+        conversation.id,
+        MessageCreateRequest(content="这个队列为什么有上限？", idempotency_key="m1"),
+    )
+    assert accepted.preference_snapshot is not None
+    assert accepted.preference_snapshot.lens == "implementation"
+    assert accepted.preference_snapshot.schema_version == 1
+    fingerprint = canonical_fingerprint(
+        {"content": "这个队列为什么有上限？", "preferred_skill_id": None, "bound_task_id": None}
+    )
+    with Session(engine) as session:
+        stored = AgentRepository(session).get_turn(accepted.turn_id)
+        message = AgentRepository(session).get_message(accepted.message_id)
+    assert stored.continuation["preference_snapshot"] == {
+        "schema_version": 1,
+        "lens": "implementation",
+    }
+    assert message.input_fingerprint == fingerprint
+
+    with Session(engine) as session:
+        NotebookService(session).patch_settings(
+            conversation.id, NotebookSettingsPatch(lens="engineering", expected_revision=2)
+        )
+
+    def forbid_freeze(*args, **kwargs):
+        raise AssertionError("replay read the current lens")
+
+    monkeypatch.setattr(
+        "mo_api.storage.agent_repository.freeze_preference_snapshot", forbid_freeze
+    )
+    replayed = await service.submit_message(
+        conversation.id,
+        MessageCreateRequest(content="这个队列为什么有上限？", idempotency_key="m1"),
+    )
+    assert replayed.turn_id == accepted.turn_id
+    assert replayed.preference_snapshot.lens == "implementation"
+    detail = service.get(conversation.id)
+    assert detail.active_turn_preference_snapshot is not None
+    assert detail.active_turn_preference_snapshot.lens == "implementation"
+    history = service.page_messages(conversation.id, limit=20)
+    assert history.items[0].preference_snapshot.lens == "implementation"
+    events = [
+        event
+        for event in ConversationEventBus(engine).list_since(conversation.id, 0)
+        if event.event_type == ConversationEventType.MESSAGE_ACCEPTED
+    ]
+    assert len(events) == 1
+    assert events[0].payload["preference_snapshot"]["lens"] == "implementation"
+
+    with Session(engine) as session:
+        AgentRepository(session).update_turn_continuation(
+            accepted.turn_id, {"preference_snapshot": {"schema_version": 2, "lens": "balanced"}}
+        )
+    hidden = service.page_messages(conversation.id, limit=20)
+    assert hidden.items[0].preference_snapshot is None
+    assert service.get(conversation.id).active_turn_preference_snapshot is None
+    blocker.set()
+
+
 @pytest.mark.asyncio
 async def test_event_bus_persists_and_replays_after_since(engine) -> None:
     from mo_api.services.conversation_event_bus import ConversationEventBus

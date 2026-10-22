@@ -23,6 +23,8 @@ export interface AgentComposerProps {
   scenarioSelection?: boolean
   /** Extra hint rendered in the footer, e.g. how many sources are in context. */
   footerHint?: ReactNode
+  /** A notebook settings save is in flight or its result is still unknown. */
+  sendBlocked?: boolean
   /** "card": floating rounded card, textarea on top and a tool bar (+ / sources / send) below. */
   variant?: 'default' | 'card'
 }
@@ -43,6 +45,7 @@ export function AgentComposer({
   leading,
   scenarioSelection = true,
   footerHint,
+  sendBlocked = false,
   variant = 'default',
 }: AgentComposerProps) {
   const navigate = useNavigate()
@@ -64,12 +67,13 @@ export function AgentComposer({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitFailed, setSubmitFailed] = useState(false)
   const unavailable = activeTurn || archived
-  const disabled = unavailable || isSubmitting
+  const inputLocked = unavailable || isSubmitting
+  const sendLocked = inputLocked || sendBlocked
 
   const submit = async () => {
     const rawDraftSnapshot = draft
     const content = rawDraftSnapshot.trim()
-    if (!content || disabled || submittingRef.current) return
+    if (!content || sendLocked || submittingRef.current) return
 
     submittingRef.current = true
     setIsSubmitting(true)
@@ -172,6 +176,7 @@ export function AgentComposer({
         </span>
       ) : null}
       {activeTurn ? <span role="status" className={variant === 'card' ? 'sr-only' : undefined}>Agent 正在回复，请稍候。</span> : null}
+      {sendBlocked ? <span role="status">设置还在保存或结果待确认，先不开始新的一轮。</span> : null}
       {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}
       {submitFailed ? (
         <span role="alert" className="text-[var(--mo-danger)]">
@@ -189,7 +194,8 @@ export function AgentComposer({
       onSubmit={handleSubmit}
       responding={Boolean(activeTurn && !archived)}
       archived={Boolean(archived)}
-      disabled={Boolean(disabled)}
+      disabled={inputLocked}
+      sendLocked={sendLocked}
       isSubmitting={isSubmitting}
       placeholder={placeholder}
       leading={leading}
@@ -212,7 +218,7 @@ export function AgentComposer({
           onChange={(event) => setDraft(draftKey, event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          disabled={disabled}
+          disabled={inputLocked}
           rows={2}
           className="max-h-48 min-h-12 min-w-0 resize-none border-0 bg-transparent text-[15px] leading-6 shadow-none focus-visible:ring-0"
         />
@@ -220,7 +226,7 @@ export function AgentComposer({
           type="submit"
           size="icon"
           aria-label="发送消息"
-          disabled={disabled || !draft.trim()}
+          disabled={sendLocked || !draft.trim()}
           className="shrink-0"
         >
           {isSubmitting ? (
@@ -242,7 +248,8 @@ export function AgentComposer({
         ) : null}
         <span>Enter 发送 · Shift + Enter 换行</span>
         {activeTurn ? <span role="status">Agent 正在回复，请稍候。</span> : null}
-        {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}
+        {sendBlocked ? <span role="status">设置还在保存或结果待确认，先不开始新的一轮。</span> : null}
+      {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}
         {submitFailed ? (
           <span role="alert" className="text-[var(--mo-danger)]">
             消息未发送，请检查连接后重试。
@@ -261,6 +268,7 @@ interface CardComposerProps {
   responding: boolean
   archived: boolean
   disabled: boolean
+  sendLocked: boolean
   isSubmitting: boolean
   placeholder: string
   leading?: ReactNode
@@ -272,7 +280,7 @@ const CARD_MAX_INPUT_PX = 192
 
 /** Notebook composer: a single-line M3 pill that grows with the draft (up to ~8 lines). */
 function CardComposer({
-  draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, isSubmitting, placeholder, leading, footerHint, statusLine,
+  draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, sendLocked, isSubmitting, placeholder, leading, footerHint, statusLine,
 }: CardComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const [multiline, setMultiline] = useState(false)
@@ -318,7 +326,7 @@ function CardComposer({
             <button
               type="submit"
               aria-label="发送消息"
-              disabled={disabled || !draft.trim()}
+              disabled={sendLocked || !draft.trim()}
               className="ui-btn ui-btn--primary ui-btn--icon-md mo-composer-send"
             >
               {isSubmitting ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <ArrowUp aria-hidden="true" />}

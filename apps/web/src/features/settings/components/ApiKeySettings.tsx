@@ -18,7 +18,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 function TestResultLine({ result }: { result: ApiKeyTestResult }) {
-  const tone = result.ok ? 'ok' : result.status === 'quota' || result.status === 'unsupported' ? 'warn' : 'error'
+  const tone = result.ok ? 'ok' : result.status === 'quota' || result.status === 'rate_limited' || result.status === 'unsupported' ? 'warn' : 'error'
   const Icon = tone === 'ok' ? CheckCircle2 : tone === 'warn' ? AlertTriangle : XCircle
   return (
     <p className={`m3-key-result m3-key-result--${tone}`} role="status">

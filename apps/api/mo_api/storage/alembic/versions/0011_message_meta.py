@@ -1,7 +1,7 @@
 """conversation message meta (claim labels + citation snapshot)
 
-Revision ID: 0009_message_meta
-Revises: 0008_guided_learning
+Revision ID: 0011_message_meta
+Revises: 0010_learning_preference_defaults
 Create Date: 2026-10-23 01:00:00.000000
 
 """
@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "0009_message_meta"
-down_revision: Union[str, Sequence[str], None] = "0008_guided_learning"
+revision: str = "0011_message_meta"
+down_revision: Union[str, Sequence[str], None] = "0010_learning_preference_defaults"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
