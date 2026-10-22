@@ -200,3 +200,63 @@ def test_pending_claim_needs_no_evidence_but_reproduction_success_needs_run_log(
 
     assert pending_errors == []
     assert no_run_log[0].code == "RUN_LOG_REQUIRED"
+
+
+def test_pending_reproduction_flag_still_needs_a_run_log() -> None:
+    from mo_api.agents.policy import (
+        AgentResearchClaim,
+        EvidenceDescriptor,
+        validate_assistant_claims,
+    )
+
+    pending_flag = validate_assistant_claims(
+        [
+            AgentResearchClaim(
+                task_id="",
+                label=ClaimLabel.PENDING,
+                text="已经复现成功",
+                evidence_ids=["nbchunk:s1"],
+                claims_reproduction_success=True,
+            )
+        ],
+        evidence={
+            "nbchunk:s1": EvidenceDescriptor(
+                id="nbchunk:s1", task_id="__notebook__", source_type="notebook_source"
+            )
+        },
+    )
+    missing_and_flag = validate_assistant_claims(
+        [
+            AgentResearchClaim(
+                task_id="task-1",
+                label=ClaimLabel.FACT,
+                text="已经复现成功",
+                evidence_ids=[],
+                claims_reproduction_success=True,
+            )
+        ],
+        evidence={},
+    )
+    run_log = validate_assistant_claims(
+        [
+            AgentResearchClaim(
+                task_id="task-1",
+                label=ClaimLabel.FACT,
+                text="已经复现成功",
+                evidence_ids=["run-1"],
+                claims_reproduction_success=True,
+            )
+        ],
+        evidence={
+            "run-1": EvidenceDescriptor(
+                id="run-1", task_id="task-1", source_type="run_log"
+            )
+        },
+    )
+
+    assert any(error.code == "RUN_LOG_REQUIRED" for error in pending_flag)
+    assert any(error.code == "RUN_LOG_REQUIRED" for error in missing_and_flag)
+    assert run_log == []
+    print("pending reproduction without run log refused")
+    print("reproduction check survives other evidence errors")
+    print("run log fact passes")

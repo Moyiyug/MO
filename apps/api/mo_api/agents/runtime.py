@@ -968,6 +968,10 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "MODEL_CONFIG_INVALID")
         except LookupError:
             return self._fail(turn_id, "SKILL_NOT_FOUND")
+        except _ClaimGateError as exc:
+            # Interim claim gates raise here. Keep the gate code; do not rewrite it
+            # into AGENT_INTERNAL_ERROR or continue into the proposed tools.
+            return self._fail(turn_id, exc.code)
         except Exception:
             # Never leave a turn "running" forever (seen: a malformed model claim raised a
             # ValidationError mid-turn and the UI spun until restart).
@@ -1501,6 +1505,10 @@ class AgentTurnRuntime:
                 id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
             )
         errors = validate_assistant_claims(reply.claims, evidence=evidence)
+        if any(error.code == "RUN_LOG_REQUIRED" for error in errors):
+            # Do this before the pending rewrite. Relabeling would hide a
+            # reproduction-success sentence that no run log supports.
+            raise _ClaimGateError("RUN_LOG_REQUIRED")
         if errors:
             # Prefer delivering the assistant draft over failing the whole turn.
             for claim in reply.claims:

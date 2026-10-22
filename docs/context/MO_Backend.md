@@ -360,6 +360,7 @@ AgentToolRegistry -> AgentDomainServiceFacade` 是唯一调用链。
 - 每 turn 有 6 次有效调用预算（`agents/guards.py`）。重复调用和失误不占这 6 次，但有单独的防护。
 - 工具结果进入模型上下文前按 `result_budget.py` 截断，每个工具有自己的超时。
 - `risk="high"` 的工具（以及最终强推荐）先持久化 approval 并进入 `waiting_user`。批准后用 tool-call CAS 领取执行权，重复相同的决策不会重复产生副作用。领取前若该轮持久化的关注视角非空且无法识别，恢复直接失败为 `PREFERENCE_SNAPSHOT_UNSUPPORTED`，不执行工具、不调用模型，批准或拒绝决定保持原样。缺失或空快照仍按旧的 balanced 兼容，不回填。已经在执行且结果未知的调用不会被改写成未执行。无意见的拒绝仍直接结束，不解析视角。
+- 助手正文只保留唯一一份响应信封解开后的 content 和 claims。嵌套或围栏包住的那一份一起恢复；互相冲突、内外元数据不一致，或无法归类的信封变成安全澄清，不走长文本放行，也不挑最后一份。答案里的 JSON 示例原样保留。工具调用只来自供应商回合，不从正文 JSON 导入。声明复现成功却没有 `source_type=run_log` 的证据时，在把 claim 改成 pending 之前失败为 `RUN_LOG_REQUIRED`，最终回复和中途草稿都不保存这句成功正文，也不继续执行附带工具。没有复现标志的 pending 缺口仍可展示。
 - 拒绝会结束本 turn，带评论的拒绝会让下一步据此调整。审批暂停之后的其余调用得到 NOT_EXECUTED 结果。
 - `source_read.*`、`learning.*` 的 `notebook_id` 从可信上下文注入。
 - `task_manage.create_task` 成功后，facade 调用 `PlanService.ensure_generation(origin="agent")`。`plan_manage.get_plan` 在没有计划时返回 `plan_generation` 状态，不报错。模型由 ModelGateway 按配方 ID

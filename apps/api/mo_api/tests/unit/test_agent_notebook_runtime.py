@@ -579,3 +579,89 @@ async def test_unknown_running_call_is_not_rewritten(engine):
     assert turn.status is TurnStatus.WAITING_USER
     assert calls == []
     print("no rewrite of an unknown in-flight call")
+
+
+class _NotebookSources:
+    def ref_to_evidence(self, conversation_id: str) -> dict[str, str]:
+        return {"S1.1": "nbchunk:s1-1"}
+
+    def enabled_task_ids(self, conversation_id: str) -> list[str]:
+        return []
+
+
+@pytest.mark.asyncio
+async def test_reproduction_success_without_run_log_is_not_shown(engine) -> None:
+    from mo_api.agents.policy import AgentResearchClaim
+    from mo_api.agents.runtime import AgentTurnRuntime
+    from mo_api.models.enums import ClaimLabel
+
+    model = _Model("evidence-qa", [AgentModelTurn(
+        content="已经复现成功 [S1.1]。",
+        response_kind="research",
+        claims=[AgentResearchClaim(
+            task_id="",
+            label=ClaimLabel.FACT,
+            text="已经复现成功",
+            evidence_ids=["S1.1"],
+            claims_reproduction_success=True,
+        )],
+    )])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(
+            conversation.id, content="检查结果", idempotency_key="m-runlog",
+        )
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=build_agent_tool_registry(_Facade()),
+            model=model,
+            evidence_loader=lambda task_id: {},
+            notebook=_NotebookSources(),
+        )
+        outcome = await runtime.run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+    assistant = [item.content for item in messages if item.role is MessageRole.ASSISTANT]
+    assert assistant == [], assistant
+    assert outcome.status is TurnStatus.FAILED
+    assert outcome.error_code == "RUN_LOG_REQUIRED"
+    print("final run log refused sentence_persisted=False")
+
+
+@pytest.mark.asyncio
+async def test_pending_gap_without_reproduction_flag_is_shown(engine) -> None:
+    from mo_api.agents.policy import AgentResearchClaim
+    from mo_api.agents.runtime import AgentTurnRuntime
+    from mo_api.models.enums import ClaimLabel
+
+    model = _Model("evidence-qa", [AgentModelTurn(
+        content="这里资料不足 [S1.1]，还不能下结论。",
+        response_kind="research",
+        claims=[AgentResearchClaim(
+            task_id="",
+            label=ClaimLabel.PENDING,
+            text="资料不足",
+            evidence_ids=["S1.1"],
+            claims_reproduction_success=False,
+        )],
+    )])
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        conversation = repo.create_conversation(title="x")
+        accepted = repo.accept_user_message(
+            conversation.id, content="检查缺口", idempotency_key="m-gap",
+        )
+        runtime = AgentTurnRuntime(
+            repository=repo,
+            skills=build_skill_catalog(),
+            registry=build_agent_tool_registry(_Facade()),
+            model=model,
+            evidence_loader=lambda task_id: {},
+            notebook=_NotebookSources(),
+        )
+        outcome = await runtime.run(accepted.turn.id)
+        messages, _ = repo.page_messages(conversation.id, limit=20)
+    assert outcome.status is TurnStatus.COMPLETED
+    assert any("资料不足" in (item.content or "") for item in messages)
+    print("pending gap without reproduction flag is shown")

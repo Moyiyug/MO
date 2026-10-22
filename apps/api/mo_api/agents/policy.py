@@ -146,9 +146,20 @@ def validate_assistant_claims(
 ) -> list[AgentToolError]:
     errors: list[AgentToolError] = []
     for claim in claims:
+        resolved = [evidence.get(evidence_id) for evidence_id in claim.evidence_ids]
+        # Reproduction is not waived by a pending label or by another evidence error.
+        if claim.claims_reproduction_success and not any(
+            item is not None and item.source_type == "run_log" for item in resolved
+        ):
+            errors.append(
+                _error(
+                    "RUN_LOG_REQUIRED",
+                    "Reproduction success requires run-log evidence",
+                    "Attach an approved run log or avoid claiming reproduction success",
+                )
+            )
         if claim.label is ClaimLabel.PENDING:
             continue
-        resolved = [evidence.get(evidence_id) for evidence_id in claim.evidence_ids]
         if (
             not claim.evidence_ids
             or any(item is None for item in resolved)
@@ -164,17 +175,6 @@ def validate_assistant_claims(
                     "EVIDENCE_REQUIRED",
                     "A non-pending research claim lacks task-local evidence",
                     "Attach resolvable evidence IDs or label the claim pending",
-                )
-            )
-            continue
-        if claim.claims_reproduction_success and not any(
-            item is not None and item.source_type == "run_log" for item in resolved
-        ):
-            errors.append(
-                _error(
-                    "RUN_LOG_REQUIRED",
-                    "Reproduction success requires run-log evidence",
-                    "Attach an approved run log or avoid claiming reproduction success",
                 )
             )
     return errors
