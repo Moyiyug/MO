@@ -190,6 +190,9 @@ def _create_notebook(api: Api, title: str) -> str:
 
 def _chat_ready(conversation: dict, messages: dict, turn_id: str) -> dict | None:
     """The assistant message for this accept. An older assistant is not this turn."""
+    failure = conversation.get("failure") or {}
+    if conversation.get("status") == "failed" or failure.get("error_code"):
+        raise RuntimeError(str(failure.get("error_code") or "conversation_failed"))
     if conversation.get("active_turn_id"):
         return None
     items = messages.get("items") or []

@@ -72,6 +72,22 @@ def _sample() -> dict:
     }
 
 
+def test_failed_turn_without_assistant_is_not_a_timeout() -> None:
+    from mo_api.tests.evals.run_lens_eval import _chat_ready
+
+    with pytest.raises(RuntimeError, match="RUN_LOG_REQUIRED"):
+        _chat_ready(
+            {
+                "status": "failed",
+                "active_turn_id": None,
+                "failure": {"error_code": "RUN_LOG_REQUIRED"},
+            },
+            {"items": [{"role": "user", "turn_id": "t1", "content": "解释 push"}]},
+            "t1",
+        )
+    print("failed turn kept RUN_LOG_REQUIRED")
+
+
 def test_guided_capture_stores_public_fields_and_blocks_http() -> None:
     hint = _session({"hints": [{"text": "看返回值"}]})
     grade = _session({
