@@ -1773,7 +1773,7 @@ class AgentTurnRuntime:
         """
         from ..services import notebook_paper as npp
 
-        self._paper_focus: dict[str, set[str]] = getattr(self, "_paper_focus", {})
+        self._paper_focus: dict[str, list[list[str]]] = getattr(self, "_paper_focus", {})
         if not npp.tree_enabled() or self.notebook is None or turn.id in self._paper_focus:
             return
         try:
@@ -1796,13 +1796,9 @@ class AgentTurnRuntime:
                 "notebook.papertree", npp.tree_messages(npp.tree_outline(papers), question)
             )
             picks = npp.parse_tree_pick(raw if isinstance(raw, str) else getattr(raw, "text", ""), set(valid))
-            focus: set[str] = set()
-            for key in picks:
-                ordinal, node = valid[key]
-                lo, hi = node["chunks"]
-                focus.update(f"S{ordinal}.{k}" for k in range(lo, min(hi, lo + 7) + 1))
+            focus = npp.focus_groups(picks, valid)
             self._paper_focus[turn.id] = focus
-            logging.getLogger(__name__).info("PAPER_TREE_PICK turn=%s nodes=%s refs=%d ms=%d", turn.id, picks, len(focus), int((time.monotonic() - started) * 1000))
+            logging.getLogger(__name__).info("PAPER_TREE_PICK turn=%s nodes=%s refs=%d ms=%d", turn.id, picks, sum(map(len, focus)), int((time.monotonic() - started) * 1000))
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).info("PAPER_TREE_FAILED turn=%s error=%s", turn.id, type(exc).__name__)
 

@@ -1153,7 +1153,7 @@ class NotebookService:
 
     def build_context_parts(
         self, notebook_id: str, query: str, *, already_shown: set[str] | frozenset[str] = frozenset(),
-        focus: set[str] | None = None,
+        focus: set[str] | list[list[str]] | None = None,
     ) -> tuple[str | None, str | None, list[str]]:
         """Prefix-cache-friendly split of :meth:`build_context` (dsh: stable prefix, dynamic tail).
 
@@ -1218,8 +1218,16 @@ class NotebookService:
         order = notebook_paper.hybrid_rank(query, chunks, ids, limit=CONTEXT_TOP_CHUNKS)
         if focus:
             # tree navigation picked sections: their chunks first (bounded), then the hybrid list
-            focused = [i for i, c in enumerate(chunks) if ref(c) in focus]
-            focused = sorted(focused, key=lambda i: order.index(i) if i in order else 999)[:6]
+            # tree navigation picked sections (groups in pick order): round-robin across sections,
+            # best hybrid-ranked chunk of each first, so every picked section gets a slot
+            groups = [focus] if isinstance(focus, (set, frozenset)) else list(focus)
+            at = {ref(c): i for i, c in enumerate(chunks)}
+            lanes = [sorted((at[r] for r in g if r in at), key=lambda i: (order.index(i) if i in order else 999, i)) for g in groups]
+            focused: list[int] = []
+            while len(focused) < 8 and any(lanes):
+                for lane in lanes:
+                    if lane and len(focused) < 8:
+                        focused.append(lane.pop(0))
             order = list(dict.fromkeys(focused + order))[:CONTEXT_TOP_CHUNKS]
         picked = [chunks[i] for i in sorted(order) if ref(chunks[i]) not in shown]
         if not picked:

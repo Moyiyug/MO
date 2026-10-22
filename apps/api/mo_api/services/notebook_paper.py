@@ -356,6 +356,16 @@ def tree_messages(outline: str, question: str) -> list[dict[str, str]]:
     ]
 
 
+def focus_groups(picks: list[str], valid: dict[str, tuple[int, dict[str, Any]]]) -> list[list[str]]:
+    """Chunk refs of each picked node, in pick order (one group per section)."""
+    groups = []
+    for key in picks:
+        ordinal, node = valid[key]
+        lo, hi = node["chunks"]
+        groups.append([f"S{ordinal}.{k}" for k in range(lo, hi + 1)])
+    return groups
+
+
 def parse_tree_pick(raw: str, valid: set[str]) -> list[str]:
     m = re.search(r"\{.*\}", raw or "", flags=re.S)
     if not m:
