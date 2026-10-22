@@ -46,6 +46,14 @@ def test_capture_keeps_public_lesson_without_state() -> None:
     assert "state" not in result["view"]["session"]
     view["session"]["check"]["question"] = "被调用者修改"
     assert result["view"]["session"]["check"]["question"] == "队列满时 push 返回什么？"
+    public = _view()
+    public["session"]["lesson"] = {
+        "conclusion": "队列满时返回 False。",
+        "points": ["调用方决定是否重试。"],
+    }
+    public["session"]["busy"] = None
+    kept = capture_guided_stage("teach", public)
+    assert kept["view"]["session"]["lesson"]["conclusion"].endswith("False。")
     idle = _view()
     idle["session"]["busy"] = None
     assert capture_guided_stage("teach", idle)["view"]["session"]["busy"] is None

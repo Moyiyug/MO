@@ -244,7 +244,7 @@ def _require_stage_fields(stage: str, session: dict[str, Any]) -> None:
     check = session.get("check") if isinstance(session.get("check"), dict) else {}
     if stage == "teach":
         lesson = session.get("lesson")
-        if not isinstance(lesson, dict) or not str(lesson.get("body") or "").strip():
+        if not isinstance(lesson, dict) or not _lesson_text(lesson):
             raise ValueError("teach lesson is missing")
         if not str(check.get("question") or "").strip():
             raise ValueError("teach question is missing")
@@ -266,6 +266,15 @@ def _require_stage_fields(stage: str, session: dict[str, Any]) -> None:
         raise ValueError("grade attempts are missing")
     if not isinstance(steps, list) or not steps or any("mastery" not in step for step in steps):
         raise ValueError("grade mastery is missing")
+
+
+def _lesson_text(lesson: dict[str, Any]) -> str:
+    """Public lessons use conclusion/points/details. body is only the older fixture shape."""
+    parts = [str(lesson.get(key) or "") for key in ("body", "conclusion", "details", "code_note")]
+    points = lesson.get("points") or []
+    if isinstance(points, list):
+        parts.extend(str(item) for item in points)
+    return " ".join(part.strip() for part in parts if part.strip())
 
 
 def _session(stage: Any) -> dict[str, Any]:

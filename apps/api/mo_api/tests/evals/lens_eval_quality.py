@@ -202,7 +202,12 @@ def _guided_content(record: dict[str, Any]) -> bool:
     grade = _session(stages.get("grade"))
     lesson = teach.get("lesson") if isinstance(teach.get("lesson"), dict) else {}
     check = teach.get("check") if isinstance(teach.get("check"), dict) else {}
-    if not str(lesson.get("body") or "").strip() or not str(check.get("question") or "").strip():
+    lesson_text = " ".join(
+        str(lesson.get(key) or "") for key in ("body", "conclusion", "details", "code_note")
+    )
+    if isinstance(lesson.get("points"), list):
+        lesson_text += " ".join(str(item) for item in lesson["points"])
+    if not lesson_text.strip() or not str(check.get("question") or "").strip():
         return False
     if not hint.get("hints"):
         return False
