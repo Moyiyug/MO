@@ -505,7 +505,13 @@ def _duplicates_envelope(before: str, after: str, content: str) -> bool:
         trailing = trailing[3:].strip()
     if trailing or not prose or not content:
         return False
-    return _flat_text(prose) == _flat_text(content)
+    prose_flat = _flat_text(prose)
+    inner_flat = _flat_text(content)
+    if prose_flat == inner_flat:
+        return True
+    # A copied envelope often repeats the opening of the prose answer.
+    opening = inner_flat[:40]
+    return len(opening) >= 12 and opening in prose_flat
 
 
 def _classify_final_envelope(raw: str) -> tuple[str, AgentModelTurn | None]:

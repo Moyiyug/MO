@@ -369,6 +369,25 @@ async def test_duplicate_prose_and_envelope_keeps_the_envelope_claims() -> None:
 
 
 @pytest.mark.asyncio
+async def test_same_opening_trailing_envelope_keeps_claims_not_the_extra_prose() -> None:
+    body = "队列满时返回 False。[S2.1]。调用方决定是否重试。"
+    payload = _envelope(body, claims=[{
+        "task_id": "",
+        "label": "fact",
+        "text": "满时返回 False",
+        "evidence_ids": ["S2.1"],
+    }])
+    raw = body + "\n\n补充一句不在信封里。\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+    result = await GatewayAgentModelClient(_ToolsGateway(raw)).complete(
+        [{"role": "user", "content": "q"}], [], need_reasoning=False, long_context=False,
+    )
+    assert result.content == body
+    assert "补充一句" not in (result.content or "")
+    assert len(result.claims) == 1
+    print("same opening kept envelope claims")
+
+
+@pytest.mark.asyncio
 async def test_conflicting_envelopes_are_not_resolved_by_keeping_the_last() -> None:
     from mo_api.agents.model_protocol import UNCLASSIFIED_REPLY_TEXT
 
