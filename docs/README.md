@@ -31,6 +31,10 @@
 
 - [2026-10-21 智能体产品与架构调研参考](research/2026-10-21-agent-product-architecture-reference.md)：对话中的架构审查、会议材料启发和开源项目调研汇总。**仅作调研参考，不作为开发内容、实施计划或执行授权。** 其中静态发现、设计建议和效果指标均需在未来使用前重新核对。
 
+## 本轮已实现的设计
+
+- [关注视角设计契约](maintenance/2026-10-21-notebook-lens-design.md)与[九项开发任务](maintenance/refactor-tasks/LENS-INDEX.md)：已在分支 `codex/notebook-focus-lens` 实现。范围仍只是三档关注视角、创建默认、运行快照和本地验收。脱敏结果见 [验收说明](maintenance/2026-10-22-notebook-lens-acceptance.md)。
+
 ## 历史资料的使用边界
 
 - `superpowers/specs/`、`superpowers/plans/`：原设计/实施切片；按日期和状态阅读，不自动成为新的执行授权。

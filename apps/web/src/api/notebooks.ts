@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type {
@@ -9,7 +10,7 @@ import type {
   ConceptMasteryUpdate,
   NotebookGuide,
   NotebookNote,
-  NotebookSettings,
+  NotebookSettingsResponse,
   NotebookSourceFile,
   RepoOption,
   RepoTree,
@@ -20,6 +21,22 @@ import type {
   NotebookSourceDetail,
   TaskOption,
 } from '@/types/notebook'
+import {
+  IDLE_SETTINGS_WRITE,
+  LENS_SWITCHED,
+  SETTINGS_CONFLICT,
+  SETTINGS_REJECTED,
+  SETTINGS_SAVED,
+  SETTINGS_SAVING,
+  SETTINGS_UNKNOWN,
+  SETTINGS_UNKNOWN_UNREAD,
+  reconcileSettingsRead,
+  settingsChannel,
+  settingsWriteBlocksRuns,
+  type NotebookSettingsPatchBody,
+  type SettingsPatchFields,
+  type SettingsWriteState,
+} from '@/features/notebook/settingsWrite'
 
 import { MOError, api, getApiBaseUrl } from './client'
 import { conversationKeys } from './conversations'
@@ -37,6 +54,7 @@ export const notebookKeys = {
   tree: (id: string, sourceId: string) => ['notebooks', id, 'sources', sourceId, 'tree'] as const,
   file: (id: string, sourceId: string, path: string) => ['notebooks', id, 'sources', sourceId, 'file', path] as const,
   settings: (id: string) => ['notebooks', id, 'settings'] as const,
+  settingsWrite: (id: string) => ['notebooks', id, 'settings-write'] as const,
   guide: (id: string) => ['notebooks', id, 'guide'] as const,
   mastery: (id: string) => ['notebooks', id, 'mastery'] as const,
   guided: (id: string) => ['notebooks', id, 'guided'] as const,
@@ -270,19 +288,143 @@ export function useSourceFile(notebookId: string | undefined, sourceId: string |
 export function useNotebookSettings(notebookId: string | undefined) {
   return useQuery({
     queryKey: notebookKeys.settings(notebookId ?? ''),
-    queryFn: () => api<NotebookSettings>(`${nb(notebookId!)}/settings`),
+    queryFn: () => api<NotebookSettingsResponse>(`${nb(notebookId!)}/settings`),
     enabled: Boolean(notebookId),
   })
 }
 
-export function useUpdateNotebookSettings() {
+export function useSettingsWrite(notebookId: string | undefined): SettingsWriteState {
+  const query = useQuery({
+    queryKey: notebookKeys.settingsWrite(notebookId ?? ''),
+    queryFn: () => IDLE_SETTINGS_WRITE,
+    enabled: Boolean(notebookId),
+    staleTime: Infinity,
+  })
+  return query.data ?? IDLE_SETTINGS_WRITE
+}
+
+export function useNotebookRunBlocked(notebookId: string | undefined): boolean {
+  return settingsWriteBlocksRuns(useSettingsWrite(notebookId))
+}
+
+function settingsErrorText(error: unknown, fallback: string): string {
+  if (!(error instanceof MOError) || typeof error.detail !== 'string') return fallback
+  const text = error.detail.trim()
+  if (!text || text.length > 160 || /[\\/]/.test(text) || /https?:|api[_-]?key|sk-/i.test(text)) return fallback
+  return text
+}
+
+function isSettingsTimeout(error: unknown): boolean {
+  return error instanceof MOError && error.errorCode === 'transport_timeout'
+}
+
+function isSettingsConflict(error: unknown): boolean {
+  return error instanceof MOError && (error.status === 409 || error.errorCode === 'SETTINGS_CONFLICT')
+}
+
+function writeState(phase: SettingsWriteState['phase'], pending: SettingsPatchFields | null, message: string | null, baseRevision: number | null): SettingsWriteState {
+  return { phase, pending, message, baseRevision }
+}
+
+export function notifyNotebookSettings(notebookId: string) {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(settingsChannel(notebookId))
+  channel.postMessage({ type: 'refresh' })
+  channel.close()
+}
+
+export function useNotebookSettingsSync(notebookId: string | undefined) {
   const client = useQueryClient()
+  useEffect(() => {
+    if (!notebookId) return
+    const refresh = () => {
+      void client.invalidateQueries({ queryKey: notebookKeys.settings(notebookId) })
+    }
+    const onFocus = () => refresh()
+    window.addEventListener('focus', onFocus)
+    let channel: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(settingsChannel(notebookId))
+      channel.onmessage = () => refresh()
+    }
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      channel?.close()
+    }
+  }, [client, notebookId])
+}
+
+export function usePatchNotebookSettings(notebookId: string) {
+  const client = useQueryClient()
+  const key = notebookKeys.settingsWrite(notebookId)
+  const read = () => api<NotebookSettingsResponse>(`${nb(notebookId)}/settings`)
   return useMutation({
-    mutationFn: ({ notebookId, settings }: { notebookId: string; settings: NotebookSettings }) =>
-      api<NotebookSettings>(`${nb(notebookId)}/settings`, { method: 'PUT', body: JSON.stringify(settings) }),
-    onSuccess: (settings, { notebookId }) => {
-      client.setQueryData(notebookKeys.settings(notebookId), settings)
+    mutationKey: ['notebook-settings', notebookId],
+    scope: { id: `notebook-settings:${notebookId}` },
+    mutationFn: (patch: NotebookSettingsPatchBody) =>
+      api<NotebookSettingsResponse>(`${nb(notebookId)}/settings`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    onMutate: (patch) => {
+      const { expected_revision: baseRevision, ...pending } = patch
+      client.setQueryData(key, writeState('saving', pending, SETTINGS_SAVING, baseRevision))
     },
+    onSuccess: (saved, patch) => {
+      client.setQueryData(notebookKeys.settings(notebookId), saved)
+      const { expected_revision: baseRevision, ...pending } = patch
+      const onlyLens = Object.keys(pending).length === 1 && pending.lens != null
+      client.setQueryData(key, writeState('saved', null, onlyLens ? LENS_SWITCHED : SETTINGS_SAVED, saved.revision ?? baseRevision))
+      notifyNotebookSettings(notebookId)
+    },
+    onError: (error, patch) => {
+      const { expected_revision: baseRevision, ...pending } = patch
+      if (isSettingsTimeout(error)) {
+        client.setQueryData(key, writeState('unknown', pending, SETTINGS_UNKNOWN, baseRevision))
+        void client.fetchQuery({ queryKey: notebookKeys.settings(notebookId), queryFn: read, staleTime: 0 }).then((latest) => {
+          const result = reconcileSettingsRead(latest, pending, baseRevision)
+          if (result === 'confirmed') {
+            client.setQueryData(key, writeState('saved', null, Object.keys(pending).length === 1 && pending.lens ? LENS_SWITCHED : SETTINGS_SAVED, latest.revision))
+            return
+          }
+          if (result === 'conflict') {
+            client.setQueryData(key, writeState('conflict', pending, SETTINGS_CONFLICT, baseRevision))
+            return
+          }
+          client.setQueryData(key, writeState('unknown', pending, SETTINGS_UNKNOWN, baseRevision))
+        }).catch(() => {
+          client.setQueryData(key, writeState('unknown', pending, SETTINGS_UNKNOWN_UNREAD, baseRevision))
+        })
+        return
+      }
+      if (isSettingsConflict(error)) {
+        client.setQueryData(key, writeState('conflict', pending, settingsErrorText(error, SETTINGS_CONFLICT), baseRevision))
+        return
+      }
+      client.setQueryData(key, writeState('error', pending, settingsErrorText(error, SETTINGS_REJECTED), baseRevision))
+    },
+  })
+}
+
+export function useReloadNotebookSettings(notebookId: string) {
+  const client = useQueryClient()
+  return () => client.fetchQuery({
+    queryKey: notebookKeys.settings(notebookId),
+    queryFn: () => api<NotebookSettingsResponse>(`${nb(notebookId)}/settings`),
+    staleTime: 0,
+  }).then((latest) => {
+    const write = client.getQueryData<SettingsWriteState>(notebookKeys.settingsWrite(notebookId))
+    if (write?.phase === 'unknown' && write.pending && write.baseRevision != null) {
+      const result = reconcileSettingsRead(latest, write.pending, write.baseRevision)
+      if (result === 'confirmed') {
+        const onlyLens = Object.keys(write.pending).length === 1 && write.pending.lens != null
+        client.setQueryData(notebookKeys.settingsWrite(notebookId), writeState('saved', null, onlyLens ? LENS_SWITCHED : SETTINGS_SAVED, latest.revision))
+      } else if (result === 'conflict') {
+        client.setQueryData(notebookKeys.settingsWrite(notebookId), writeState('conflict', write.pending, SETTINGS_CONFLICT, write.baseRevision))
+      } else {
+        client.setQueryData(notebookKeys.settingsWrite(notebookId), writeState('unknown', write.pending, SETTINGS_UNKNOWN, write.baseRevision))
+      }
+      return latest
+    }
+    client.setQueryData(notebookKeys.settingsWrite(notebookId), IDLE_SETTINGS_WRITE)
+    return latest
   })
 }
 

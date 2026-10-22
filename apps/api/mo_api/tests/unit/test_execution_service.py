@@ -201,7 +201,7 @@ async def test_requires_approval_pauses_at_waiting_user(
     _seed_task(engine, task_id, allow_repo_clone=False)
 
     await executor.start(task_id)
-    await asyncio.sleep(0.3)
+    await _wait_for_waiting_event(engine, task_id)
 
     with Session(engine) as session:
         events = EventRepository(session).list_since(task_id, 0)

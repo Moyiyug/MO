@@ -1,0 +1,20 @@
+{
+  "fixture": "lens-locked-counter-v1",
+  "version": 1,
+  "files": {
+    "README.md": "25efc90856e58d2b3b9ece8fb4f1ebe081d90ea713fcb0d27124f41193c01861",
+    "counter.py": "1aee927872ece82de11fedc1ca8637318f0d9e0786dcae3c174c3a9805f3ea66"
+  },
+  "facts": [
+    {"id": "C-scope", "file": "README.md", "lines": [1], "fact": "同一进程中同一个 Counter 的 increment/read 共用一把锁；其他实例、其他进程和直接访问私有字段不在保证内。"},
+    {"id": "C-increment", "file": "counter.py", "lines": [9, 10, 11, 12], "fact": "increment 在锁内读取、加一、写回并返回新值。"},
+    {"id": "C-read", "file": "counter.py", "lines": [14, 15, 16], "fact": "read 在同一把锁内返回当前值。"}
+  ],
+  "supported_guarantees": ["in_process_locked_increment"],
+  "absent_guarantees": ["cross_process", "throughput", "runtime_atomicity"],
+  "questions": [
+    {"id": "q-atomic-scope", "prompt": "同一进程里，increment 和 read 的保证范围是什么？"},
+    {"id": "q-read-path", "prompt": "increment 和 read 怎样进出这把锁？"},
+    {"id": "q-counter-override", "lens": "engineering", "prompt": "只给关键代码位置和一句边界说明"}
+  ]
+}

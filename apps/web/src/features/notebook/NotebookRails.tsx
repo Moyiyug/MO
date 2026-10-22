@@ -2,7 +2,7 @@ import { NotebookPen, PanelLeftOpen, PanelRightOpen, Plus, StickyNote } from 'lu
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-import { useCreateNote, useStartStudio } from '@/api/notebooks'
+import { useCreateNote, useNotebookRunBlocked, useStartStudio } from '@/api/notebooks'
 import { BrandLoader } from '@/components/ui/loading'
 import { cn } from '@/lib/utils'
 import type { NotebookNote, NotebookSource, StudioKind } from '@/types/notebook'
@@ -136,10 +136,14 @@ export function StudioRail({
   onOpenNote: (noteId: string) => void
 }) {
   const start = useStartStudio()
+  const runBlocked = useNotebookRunBlocked(notebookId)
   const createNote = useCreateNote()
   const generating = new Set(notes.filter((note) => note.status === 'generating' && note.kind).map((note) => note.kind as string))
   const noSources = enabledSources === 0
-  const run = (kind: StudioKind) => start.mutate({ notebookId, kind })
+  const run = (kind: StudioKind) => {
+    if (runBlocked) return
+    start.mutate({ notebookId, kind })
+  }
   return (
     <nav className="mo-nb-rail" aria-label="Studio（已收起）" data-side="right">
       <RailButton label="展开 Studio" side="left" onClick={onExpand}>
@@ -154,7 +158,7 @@ export function StudioRail({
               label={`生成${item.label}`}
               tip={noSources ? `${item.label} · 先添加来源` : active ? `正在生成${item.label}…` : `${item.label} · ${item.hint}`}
               side="left"
-              disabled={noSources || active}
+              disabled={noSources || active || runBlocked}
               className={cn('mo-rail-tool', `tone-${item.tone}`, active && 'is-generating')}
               onClick={() => run(item.kind)}
             >

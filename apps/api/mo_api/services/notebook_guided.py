@@ -34,6 +34,13 @@ from ..storage.agent_tables import (
     NotebookNoteTable,
 )
 from .lenient_json import load_lenient
+from .notebook_lens import (
+    PreferenceSnapshotUnsupported,
+    freeze_preference_snapshot,
+    parse_lens_snapshot,
+    recorded_lens_snapshot,
+    render_lens_instruction,
+)
 from .notebook_mastery import MasteryService, concept_key
 from .notebook_service import NotebookService
 
@@ -48,6 +55,7 @@ LEVELS = {
 }
 MAX_HINT = 3
 CORRECT_SCORE = 0.7
+_GUIDED_ORDER = "真实先修关系优先：不得为讲解风格把依赖者排到其先修之前，也不得降低检查题的评分标准。"
 _REF = re.compile(r"\[(S\d{1,3}(?:\.\d{1,3})?)\]")
 _REF_LIST = re.compile(r"\[((?:S\d{1,3}(?:\.\d{1,3})?\s*[,，、;；]\s*)+S\d{1,3}(?:\.\d{1,3})?)\]")
 _DIRECT = re.compile(r"(直接(告诉|给)我|告诉我答案|给我答案|公布答案|show me the answer|just tell me)", re.I)
@@ -223,6 +231,9 @@ class GuidedService:
                 "remediation": state.get("remediation"),
                 "summary": row.summary or None,
                 "updated_at": row.updated_at.isoformat(),
+                "preference_snapshot": (
+                    recorded.model_dump(mode="json") if (recorded := recorded_lens_snapshot(row.preference_snapshot)) else None
+                ),
             },
             "weak_concepts": weak,
             "suggested_goal": self._suggested_goal(notebook_id),
@@ -278,13 +289,14 @@ class GuidedService:
             phase="planning",
             busy="plan",
             busy_since=now,
+            preference_snapshot=freeze_preference_snapshot(self.session, notebook_id),
             created_at=now,
             updated_at=now,
         )
         self.session.add(row)
         self.session.commit()
         self.session.refresh(row)
-        self._event(row, "start", {"goal": row.goal, "level": row.level})
+        self._event(row, "start", {"goal": row.goal, "level": row.level, "preference_snapshot": row.preference_snapshot})
         return row
 
     def request(self, notebook_id: str, action: str, text: str | None = None) -> tuple[NotebookLearningSessionTable, str | None]:
@@ -599,17 +611,20 @@ class GuidedService:
             logger.warning("GUIDED_JOB_FAILED session=%s job=%s error=%s %s", session_id, job, type(exc).__name__, code)
             if job in {"plan", "teach"}:
                 row.phase = "failed"
-            from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY, account_error_code
+            if str(exc) == "PREFERENCE_SNAPSHOT_UNSUPPORTED":
+                row.error = "这一轮记录的关注视角无法识别，已停止生成。"
+            else:
+                from ..adapters.model_gateway.gateway import ACCOUNT_ERROR_COPY, account_error_code
 
-            account = account_error_code(exc)
-            row.error = ACCOUNT_ERROR_COPY[account][0] if account else {
-                "plan": "学习路线生成失败，请重试。",
-                "teach": "这一步的讲解生成失败，请重试。",
-                "grade": "批改失败，请再提交一次。",
-                "aside": "这个问题暂时没答上来，请再问一次。",
-                "hint": "提示生成失败，请再点一次。",
-                "reveal": "答案整理失败，请再点一次。",
-            }.get(job, "操作失败，请重试。")
+                account = account_error_code(exc)
+                row.error = ACCOUNT_ERROR_COPY[account][0] if account else {
+                    "plan": "学习路线生成失败，请重试。",
+                    "teach": "这一步的讲解生成失败，请重试。",
+                    "grade": "批改失败，请再提交一次。",
+                    "aside": "这个问题暂时没答上来，请再问一次。",
+                    "hint": "提示生成失败，请再点一次。",
+                    "reveal": "答案整理失败，请再点一次。",
+                }.get(job, "操作失败，请重试。")
         row.busy = None
         row.busy_since = None
         row.updated_at = _utcnow()
@@ -620,10 +635,18 @@ class GuidedService:
             self.session.add(conversation)
         self.session.commit()
 
-    async def _ask(self, complete: Complete, recipe: str, task: str, context: str) -> dict[str, Any]:
+    async def _ask(self, row: NotebookLearningSessionTable, complete: Complete, recipe: str, task: str, context: str) -> dict[str, Any]:
         # Excerpts before the stage task: TEACH and its CHECK (and retries) send the same
         # excerpts, so the second call reuses the first one's cached prefix.
-        messages = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{context}\n\n{task}"}]
+        try:
+            snapshot = parse_lens_snapshot(row.preference_snapshot)
+        except PreferenceSnapshotUnsupported:
+            raise RuntimeError("PREFERENCE_SNAPSHOT_UNSUPPORTED") from None
+        tail = render_lens_instruction(snapshot) + _GUIDED_ORDER
+        messages = [
+            {"role": "system", "content": _SYSTEM},
+            {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{context}\n\n{task}\n\n{tail}"},
+        ]
         raw = await complete(recipe, messages)
         try:
             return _json(raw)
@@ -650,7 +673,7 @@ class GuidedService:
 要求：4-6 步，按真实调用/依赖顺序由浅入深；每步只讲一个概念（一个函数/类/参数/机制）。
 输出 JSON：{{"steps":[{{"concept":"`符号或概念名`","title":"不超过 16 字的小标题","objective":"读完这一步能回答/做到什么（一句话）","anchors":["S1.9"]}}]}}
 anchors 给 1-2 个最能讲清这个概念的片段标签，必须来自下面的来源。"""
-        data = await self._ask(complete, "notebook.tutor_plan", task, context)
+        data = await self._ask(row, complete, "notebook.tutor_plan", task, context)
         steps = []
         for item in data.get("steps") or []:
             if not isinstance(item, dict) or not item.get("concept"):
@@ -698,7 +721,7 @@ anchors 给 1-2 个最能讲清这个概念的片段标签，必须来自下面�
 focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不超过 14 行，选最能体现这个概念的几行（不要选 #include 之类的文件开头）。不要出题。"""
         lesson = None
         for attempt in range(3):
-            data = await self._ask(complete, "notebook.tutor", task if attempt == 0 else task + "\n上一版缺少有效引用：每条结论和要点都必须带上面出现过的 [S#.#] 标签。", context)
+            data = await self._ask(row, complete, "notebook.tutor", task if attempt == 0 else task + "\n上一版缺少有效引用：每条结论和要点都必须带上面出现过的 [S#.#] 标签。", context)
             conclusion, c_refs = _clean_refs(data.get("conclusion"), valid)
             points = []
             refs = list(c_refs)
@@ -736,7 +759,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
 出 1 道能检验是否真正理解的题（不要考记忆行号；问「为什么 / 会怎样 / 输入输出是什么」），学习者用 1-3 句话能答。
 输出 JSON：{{"question":"题干（可用反引号写代码）","kind":"short","reference_answer":"参考答案，1-3 句，带引用","rubric":["判对必须提到的要点 1","要点 2"],"misconception":"这道题最常见的误解（一句话）","refs":["S1.9"]}}"""
         for _attempt in range(2):
-            data = await self._ask(complete, "notebook.tutor", task, context)
+            data = await self._ask(row, complete, "notebook.tutor", task, context)
             answer, a_refs = _clean_refs(data.get("reference_answer"), valid)
             question = _s(data.get("question"), 600)
             if question and answer:
@@ -774,7 +797,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
 学习者这次的输入：「{text}」
 先判断 intent：answer（在作答，哪怕很短或答错）/ question（在问别的问题、题外话、或要求解释某个概念）。
 输出 JSON：{{"intent":"answer|question","verdict":"correct|partial|incorrect","score":0到1之间的小数,"feedback":"1-2 句：先说对/错在哪，不要直接给出参考答案","missing":["没答到的方面（只说缺哪方面，如「没说截断条件」，不要写出数值或答案）"],"misconception":"学习者表现出的误解（一句话），没有就给空字符串","reply":"intent=question 时：用 1-3 句简短回答并带引用，最后不要再提问；否则空字符串"}}"""
-        data = await self._ask(complete, "notebook.tutor", task, context)
+        data = await self._ask(row, complete, "notebook.tutor", task, context)
         if data.get("intent") == "question" and _QUESTION.search(text):
             reply, refs = _clean_refs(data.get("reply"), valid)
             state.setdefault("asides", []).append({"t": _tick(state), "question": text, "answer": reply[:700] or "这个问题在当前来源里找不到依据。", "refs": refs})
@@ -836,7 +859,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
 学习者上次的回答：{last.get('answer', '（还没作答）')}
 {ask}
 输出 JSON：{{"text":"提示内容","code_ref":"level 2 时给出要看的片段标签，否则空","focus_lines":[起始行, 结束行]}}"""
-        data = await self._ask(complete, "notebook.tutor", task, context)
+        data = await self._ask(row, complete, "notebook.tutor", task, context)
         text, refs = _clean_refs(data.get("text"), valid)
         hint: dict[str, Any] = {"t": _tick(state), "level": level, "text": text[:400], "refs": refs}
         if level == 2:
@@ -865,7 +888,7 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
 常见误解：{check.get('misconception')}
 学习者的回答：{'；'.join(a for a in answers if a) or '（没有作答，直接要答案）'}
 输出 JSON：{{"explanation":"2-3 句：为什么答案是这样，对照代码说明，带引用","fix":"如果学习者的回答暴露了误解，用一句话纠正（「不是…而是…」），否则空字符串","takeaway":"一句话记住它"}}"""
-        data = await self._ask(complete, "notebook.tutor", task, context)
+        data = await self._ask(row, complete, "notebook.tutor", task, context)
         explanation, _r1 = _clean_refs(data.get("explanation"), valid)
         fix, _r2 = _clean_refs(data.get("fix"), valid)
         if not state.get("attempts"):
@@ -896,11 +919,12 @@ focus_lines 用代码行前缀「行号|」里的真实文件行号，跨度不�
         state = dict(row.state or {})
         text = state.pop("pending_text", "")
         context, valid = self._excerpts(row.conversation_id, [], text, extra=5, budget=10_000)
-        task = f"""学习者在引导学习中插了一个题外问题：「{text}」
+        task = f"""阶段：ASIDE（回答题外问题，不改变当前路线）。
+学习者在引导学习中插了一个题外问题：「{text}」
 当前学到：{self.compact_state(row.conversation_id)}
 用 1-3 句简短回答并带引用；来源回答不了就直说。最后不要提问。
 输出 JSON：{{"answer":"..."}}"""
-        data = await self._ask(complete, "notebook.tutor", task, context)
+        data = await self._ask(row, complete, "notebook.tutor", task, context)
         answer, refs = _clean_refs(data.get("answer"), valid)
         state.setdefault("asides", []).append({"t": _tick(state), "question": text, "answer": answer[:700] or "这个问题在当前来源里找不到依据。", "refs": refs})
         row.state = state

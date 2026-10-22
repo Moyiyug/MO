@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import exists, update
 from sqlmodel import Session, select
 
 from ..models.agent import (
@@ -29,6 +29,8 @@ from ..models.agent import (
     ToolCallStatus,
     TurnStatus,
 )
+from ..models.notebook import NotebookSettings
+from ..services.notebook_lens import freeze_preference_snapshot
 from .agent_tables import (
     AgentApprovalTable,
     AgentToolCallTable,
@@ -36,6 +38,7 @@ from .agent_tables import (
     ConversationEventTable,
     ConversationMessageTable,
     ConversationTable,
+    NotebookSettingsTable,
 )
 
 
@@ -182,7 +185,17 @@ class AgentRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def create_conversation(self, *, title: str | None = None) -> Conversation:
+    def create_conversation(
+        self,
+        *,
+        title: str | None = None,
+        initial_settings: NotebookSettings | None = None,
+    ) -> Conversation:
+        """Create a conversation. Omitting settings keeps the legacy no-row fixture.
+
+        Production creates pass ``initial_settings`` and commit it in this same transaction.
+        """
+
         now = _utcnow()
         row = ConversationTable(
             id=uuid.uuid4().hex,
@@ -192,6 +205,15 @@ class AgentRepository:
             updated_at=now,
         )
         self.session.add(row)
+        if initial_settings is not None:
+            self.session.add(
+                NotebookSettingsTable(
+                    conversation_id=row.id,
+                    settings=initial_settings.model_dump(mode="json"),
+                    revision=1,
+                    updated_at=now,
+                )
+            )
         self.session.commit()
         self.session.refresh(row)
         return _conversation(row)
@@ -292,7 +314,9 @@ class AgentRepository:
             input_fingerprint=fingerprint,
             created_at=now,
         )
-        continuation: dict = {}
+        continuation: dict = {
+            "preference_snapshot": freeze_preference_snapshot(self.session, conversation_id),
+        }
         if bound_task_id:
             continuation["bound_task_id"] = bound_task_id
         turn_row = AgentTurnTable(
@@ -574,10 +598,16 @@ class AgentRepository:
         if approval.status != ApprovalStatus.APPROVED.value:
             return None
         now = _utcnow()
+        turn_still_waiting = exists(
+            select(AgentTurnTable.id)
+            .where(AgentTurnTable.id == AgentToolCallTable.turn_id)
+            .where(AgentTurnTable.status == TurnStatus.WAITING_USER.value)
+        )
         result = self.session.exec(
             update(AgentToolCallTable)
             .where(AgentToolCallTable.id == approval.tool_call_id)
             .where(AgentToolCallTable.status == ToolCallStatus.WAITING_USER.value)
+            .where(turn_still_waiting)
             .values(status=ToolCallStatus.RUNNING.value, updated_at=now)
         )
         if result.rowcount != 1:
@@ -585,6 +615,132 @@ class AgentRepository:
             return None
         self.session.commit()
         return self.get_tool_call(approval.tool_call_id)
+
+    def block_unsupported_approval_resume(
+        self, approval_id: str, *, failure_payload: dict[str, Any]
+    ) -> AgentTurn | None:
+        """Stop one still-waiting approved or commented resume. The decision stays."""
+
+        approval = self.session.get(AgentApprovalTable, approval_id)
+        if approval is None:
+            raise AgentRecordNotFound(approval_id)
+        if approval.status not in {
+            ApprovalStatus.APPROVED.value,
+            ApprovalStatus.REJECTED.value,
+        }:
+            return None
+        waiting = self.session.get(AgentToolCallTable, approval.tool_call_id)
+        if waiting is None or waiting.turn_id != approval.turn_id:
+            return None
+        comment = str((waiting.result_summary or {}).get("rejection_comment") or "").strip()
+        if approval.status == ApprovalStatus.REJECTED.value and not comment:
+            return None
+        now = _utcnow()
+        code = "PREFERENCE_SNAPSHOT_UNSUPPORTED"
+        if approval.status == ApprovalStatus.APPROVED.value:
+            call_values = {
+                "status": ToolCallStatus.FAILED.value,
+                "error_code": code,
+                "result_summary": {
+                    "error": {
+                        "code": code,
+                        "message": (
+                            "The stored preference snapshot is unsupported; "
+                            "the approved tool was not executed"
+                        ),
+                        "retryable": False,
+                    }
+                },
+                "updated_at": now,
+                "completed_at": now,
+            }
+        else:
+            error = AgentToolError(
+                code="USER_REJECTED",
+                message=f"The user rejected the proposed action and commented: {comment}",
+                resolution=(
+                    "Do not re-propose the same call. The stored preference snapshot "
+                    "is unsupported, so this turn stops before another model step"
+                ),
+                retryable=False,
+                user_message=f"你拒绝了这一步，并说明：「{comment}」",
+            )
+            call_values = {
+                "status": ToolCallStatus.REJECTED.value,
+                "error_code": error.code,
+                "result_summary": {
+                    "error": error.model_dump(mode="json"),
+                    "rejection_comment": comment,
+                },
+                "updated_at": now,
+                "completed_at": now,
+            }
+        turn_waiting = exists(
+            select(AgentTurnTable.id)
+            .where(AgentTurnTable.id == AgentToolCallTable.turn_id)
+            .where(AgentTurnTable.status == TurnStatus.WAITING_USER.value)
+        )
+        approval_unchanged = exists(
+            select(AgentApprovalTable.id)
+            .where(AgentApprovalTable.id == approval_id)
+            .where(AgentApprovalTable.tool_call_id == AgentToolCallTable.id)
+            .where(AgentApprovalTable.turn_id == AgentToolCallTable.turn_id)
+            .where(AgentApprovalTable.status == approval.status)
+        )
+        call_result = self.session.exec(
+            update(AgentToolCallTable)
+            .where(AgentToolCallTable.id == approval.tool_call_id)
+            .where(AgentToolCallTable.status == ToolCallStatus.WAITING_USER.value)
+            .where(turn_waiting)
+            .where(approval_unchanged)
+            .values(**call_values)
+        )
+        if call_result.rowcount != 1:
+            self.session.rollback()
+            return None
+        turn_result = self.session.exec(
+            update(AgentTurnTable)
+            .where(AgentTurnTable.id == approval.turn_id)
+            .where(AgentTurnTable.status == TurnStatus.WAITING_USER.value)
+            .values(
+                status=TurnStatus.FAILED.value,
+                error_code=code,
+                updated_at=now,
+                completed_at=now,
+            )
+        )
+        if turn_result.rowcount != 1:
+            self.session.rollback()
+            return None
+        self.session.exec(
+            update(ConversationTable)
+            .where(ConversationTable.id == approval.conversation_id)
+            .where(ConversationTable.active_turn_id == approval.turn_id)
+            .values(
+                active_turn_id=None,
+                status=ConversationStatus.FAILED.value,
+                updated_at=now,
+            )
+        )
+        conversation = self.session.get(ConversationTable, approval.conversation_id)
+        if conversation is None:
+            self.session.rollback()
+            return None
+        next_seq = conversation.last_event_seq + 1
+        self.session.add(
+            ConversationEventTable(
+                id=uuid.uuid4().hex,
+                conversation_id=approval.conversation_id,
+                seq=next_seq,
+                event_type=ConversationEventType.TURN_FAILED.value,
+                payload=failure_payload,
+            )
+        )
+        conversation.last_event_seq = next_seq
+        conversation.updated_at = now
+        self.session.add(conversation)
+        self.session.commit()
+        return self.get_turn(approval.turn_id)
 
     def set_rejection_comment(self, approval_id: str, comment: str) -> None:
         """Keep the user's rejection comment on the waiting call until resume() reads it."""
@@ -729,6 +885,14 @@ class AgentRepository:
         self.session.commit()
         self.session.refresh(row)
         return _turn(row)
+
+    def turns_by_ids(self, turn_ids: list[str]) -> dict[str, AgentTurn]:
+        if not turn_ids:
+            return {}
+        rows = self.session.exec(
+            select(AgentTurnTable).where(AgentTurnTable.id.in_(turn_ids))
+        ).all()
+        return {row.id: _turn(row) for row in rows}
 
     def list_conversation_turns(self, conversation_id: str) -> list[AgentTurn]:
         rows = self.session.exec(

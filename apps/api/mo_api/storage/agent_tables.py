@@ -187,6 +187,17 @@ class NotebookSettingsTable(SQLModel, table=True):
     __tablename__ = "notebook_settings"
     conversation_id: str = Field(primary_key=True)
     settings: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    revision: int = 0
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class LearningPreferencesTable(SQLModel, table=True):
+    """Singleton default lens copied into notebooks created after a change."""
+
+    __tablename__ = "learning_preferences"
+    id: str = Field(primary_key=True)
+    lens: str
+    revision: int = 0
     updated_at: datetime = Field(default_factory=_utcnow)
 
 
@@ -244,6 +255,8 @@ class NotebookLearningSessionTable(SQLModel, table=True):
     busy: str | None = None
     busy_since: datetime | None = None
     error: str | None = None
+    # LensSnapshot JSON. Empty object means a session started before lenses existed.
+    preference_snapshot: dict = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
 

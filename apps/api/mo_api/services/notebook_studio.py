@@ -21,9 +21,11 @@ from typing import Any, Awaitable, Callable
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
+from ..models.learning_preferences import LensSnapshot
 from ..models.notebook import NotebookNote, NotebookSettings
 from ..storage.agent_tables import ConversationTable, NotebookNoteTable
 from .lenient_json import load_lenient
+from .notebook_lens import PreferenceSnapshotUnsupported, parse_lens_snapshot, render_lens_instruction
 from .notebook_service import CHUNK_EVIDENCE_PREFIX, NotebookService
 
 logger = logging.getLogger(__name__)
@@ -137,6 +139,40 @@ def _level_text(settings: NotebookSettings) -> str:
         "expert": "专家：简洁、技术化，重点讲不显然的设计决策与取舍",
     }[settings.level]
 
+
+# Fixed explanation order for each kind. It does not change the shared source head or the focus query.
+_STUDIO_LENS_TAIL: dict[str, dict[str, str]] = {
+    "study_guide": {
+        "engineering": "学习指南按问题、模块职责、设计取舍、必要实现证据的顺序展开。",
+        "balanced": "学习指南兼顾问题、机制与关键实现，使用同一批来源。",
+        "implementation": "学习指南先定位文件、函数和控制流，再补必要设计背景。",
+    },
+    "principles": {
+        "engineering": "核心原理按问题、职责或机制、取舍、必要实现证据的顺序展开。",
+        "balanced": "核心原理兼顾动机、机制与关键实现，使用同一批来源。",
+        "implementation": "核心原理先写控制流、数据结构和参数，再补必要设计背景。",
+    },
+    "call_paths": {
+        "engineering": "调用顺序和路径事实保持不变，讲解先讲职责和取舍。",
+        "balanced": "调用顺序和路径事实保持不变，兼顾机制与实现。",
+        "implementation": "调用顺序和路径事实保持不变，讲解优先控制流和定位。",
+    },
+    "glossary": {
+        "engineering": "术语表的表格列、术语和引用保持不变，解释先讲职责和取舍。",
+        "balanced": "术语表的表格列、术语和引用保持不变，解释兼顾机制与实现。",
+        "implementation": "术语表的表格列、术语和引用保持不变，解释优先定位和参数。",
+    },
+    "faq": {
+        "engineering": "问题范围和答案事实保持不变，展开先讲问题与取舍。",
+        "balanced": "问题范围和答案事实保持不变，兼顾机制与实现。",
+        "implementation": "问题范围和答案事实保持不变，展开优先控制流和定位。",
+    },
+    "quiz": {
+        "engineering": "题目、选项、正确答案和引用保持不变，讲解先讲职责和取舍。",
+        "balanced": "题目、选项、正确答案和引用保持不变，讲解兼顾机制与实现。",
+        "implementation": "题目、选项、正确答案和引用保持不变，讲解优先控制流和定位。",
+    },
+}
 
 STUDIO_SHARED_CHARS = 64_000  # kind-independent head of the Studio context (prefix-cache share)
 _SECTIONS = sorted({section for spec in KINDS.values() for section in spec["priority"]})
@@ -583,6 +619,7 @@ class StudioService:
         now = _utcnow()
         count = sum(1 for note in self.notebooks.list_notes(notebook_id) if note.kind == kind)
         label = KINDS[kind]["label"]
+        snapshot = LensSnapshot(lens=settings.lens).model_dump(mode="json")
         row = NotebookNoteTable(
             id=uuid.uuid4().hex,
             conversation_id=notebook_id,
@@ -595,7 +632,8 @@ class StudioService:
                 "stage": "collecting",
                 "stage_label": STAGES["collecting"],
                 "focus": (focus or "").strip(),
-                "settings": settings.model_dump(),
+                "settings": settings.model_dump(mode="json"),
+                "preference_snapshot": snapshot,
                 "source_count": len({source.id for _c, source in self.notebooks.enabled_chunks(notebook_id)}),
             },
             evidence_ids=[],
@@ -853,6 +891,23 @@ class StudioService:
         kind = row.kind or "study_guide"
         spec = KINDS[kind]
         meta = dict(row.meta or {})
+        try:
+            snapshot = parse_lens_snapshot(meta.get("preference_snapshot"))
+        except PreferenceSnapshotUnsupported:
+            meta.update(
+                {
+                    "stage": "failed",
+                    "stage_label": "生成失败",
+                    "error": "这一轮记录的关注视角无法识别，已停止生成。",
+                    "error_code": "PREFERENCE_SNAPSHOT_UNSUPPORTED",
+                }
+            )
+            row.status = "failed"
+            row.meta = meta
+            row.updated_at = _utcnow()
+            self.session.add(row)
+            self._commit()
+            return
         settings = NotebookSettings(**(meta.get("settings") or {}))
         focus = " ".join(x for x in [meta.get("focus") or "", settings.focus, settings.goal] if x)
         saved_partial = False
@@ -876,6 +931,7 @@ class StudioService:
                 customization.append(f"重点模块/主题：{settings.focus}")
             if meta.get("focus"):
                 customization.append(f"本次产出的额外要求：{meta['focus']}")
+            customization.append(render_lens_instruction(snapshot) + _STUDIO_LENS_TAIL[kind][snapshot.lens])
             if kind in {"quiz", "glossary", "faq", "study_guide"}:
                 from .notebook_mastery import MasteryService
 

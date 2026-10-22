@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlmodel import Session, select
 
 from ..models.agent import ConversationStatus
@@ -24,11 +24,20 @@ from ..models.notebook import (
     NotebookSourceFile,
     NotebookGuide,
     NotebookSettings,
+    NotebookSettingsPatch,
+    NotebookSettingsPut,
+    NotebookSettingsResponse,
     NotebookSummary,
     RepoTree,
     RepoTreeNode,
     RepoOption,
     TaskOption,
+)
+from .learning_preferences import (
+    NotebookArchivedError,
+    SettingsConflictError,
+    commit_session,
+    parse_stored_settings,
 )
 from ..storage.agent_repository import AgentRecordNotFound
 from ..storage.agent_tables import (
@@ -867,22 +876,101 @@ class NotebookService:
         self.session.commit()
         return self.repo_tree(notebook_id, source_id)
 
-    def get_settings(self, notebook_id: str) -> NotebookSettings:
-        self._conversation(notebook_id)
+    def _require_writable(self, notebook_id: str) -> None:
+        row = self.session.get(ConversationTable, notebook_id)
+        if row is None:
+            raise AgentRecordNotFound(notebook_id)
+        if row.status == ConversationStatus.ARCHIVED.value:
+            raise NotebookArchivedError()
+
+    def _load_settings(self, notebook_id: str) -> tuple[NotebookSettings, int, bool]:
         row = self.session.get(NotebookSettingsTable, notebook_id)
-        try:
-            return NotebookSettings(**(row.settings if row else {}))
-        except ValueError:
-            return NotebookSettings()
+        if row is None:
+            return NotebookSettings(), 0, False
+        return parse_stored_settings(row.settings), row.revision, True
+
+    def _save_settings(
+        self,
+        notebook_id: str,
+        current: NotebookSettings,
+        merged: NotebookSettings,
+        expected_revision: int,
+        exists: bool,
+    ) -> NotebookSettingsResponse:
+        if merged == current:
+            return NotebookSettingsResponse(**merged.model_dump(), revision=expected_revision)
+        if not exists:
+            if expected_revision != 0:
+                raise SettingsConflictError()
+            self.session.add(
+                NotebookSettingsTable(
+                    conversation_id=notebook_id,
+                    settings=merged.model_dump(),
+                    revision=1,
+                    updated_at=_utcnow(),
+                )
+            )
+            commit_session(self.session)
+            return NotebookSettingsResponse(**merged.model_dump(), revision=1)
+        matched = self.session.execute(
+            update(NotebookSettingsTable)
+            .where(NotebookSettingsTable.conversation_id == notebook_id)
+            .where(NotebookSettingsTable.revision == expected_revision)
+            .values(settings=merged.model_dump(), revision=expected_revision + 1, updated_at=_utcnow())
+            .returning(NotebookSettingsTable.revision),
+            execution_options={"synchronize_session": False},
+        ).first()
+        if matched is None:
+            self.session.rollback()
+            raise SettingsConflictError()
+        commit_session(self.session)
+        return NotebookSettingsResponse(**merged.model_dump(), revision=expected_revision + 1)
+
+    def read_settings(self, notebook_id: str) -> NotebookSettingsResponse:
+        row = self.session.get(ConversationTable, notebook_id)
+        if row is None:
+            raise AgentRecordNotFound(notebook_id)
+        settings, revision, _exists = self._load_settings(notebook_id)
+        return NotebookSettingsResponse(**settings.model_dump(), revision=revision)
+
+    def patch_settings(self, notebook_id: str, payload: NotebookSettingsPatch) -> NotebookSettingsResponse:
+        self._require_writable(notebook_id)
+        current, revision, exists = self._load_settings(notebook_id)
+        if payload.expected_revision != revision:
+            raise SettingsConflictError()
+        changes = {
+            name: getattr(payload, name)
+            for name in payload.model_fields_set
+            if name != "expected_revision"
+        }
+        return self._save_settings(notebook_id, current, current.model_copy(update=changes), revision, exists)
+
+    def put_settings(self, notebook_id: str, payload: NotebookSettingsPut) -> NotebookSettingsResponse:
+        self._require_writable(notebook_id)
+        current, revision, exists = self._load_settings(notebook_id)
+        expected = payload.expected_revision if "expected_revision" in payload.model_fields_set else revision
+        if expected is None or expected != revision:
+            raise SettingsConflictError()
+        merged = current.model_copy(
+            update={
+                "goal": payload.goal,
+                "level": payload.level,
+                "focus": payload.focus,
+                "chat_mode": payload.chat_mode,
+                "response_length": payload.response_length,
+                "guided": payload.guided,
+                **({"lens": payload.lens} if "lens" in payload.model_fields_set else {}),
+            }
+        )
+        return self._save_settings(notebook_id, current, merged, expected, exists)
+
+    def get_settings(self, notebook_id: str) -> NotebookSettings:
+        return NotebookSettings.model_validate(self.read_settings(notebook_id).model_dump(exclude={"revision"}))
 
     def update_settings(self, notebook_id: str, settings: NotebookSettings) -> NotebookSettings:
-        self._conversation(notebook_id)
-        row = self.session.get(NotebookSettingsTable, notebook_id) or NotebookSettingsTable(conversation_id=notebook_id)
-        row.settings = settings.model_dump()
-        row.updated_at = _utcnow()
-        self.session.add(row)
-        self.session.commit()
-        return settings
+        body = settings.model_dump(exclude={"lens"})
+        saved = self.put_settings(notebook_id, NotebookSettingsPut.model_validate(body))
+        return NotebookSettings.model_validate(saved.model_dump(exclude={"revision"}))
 
     def settings_prompt(self, notebook_id: str) -> str | None:
         settings = self.get_settings(notebook_id)

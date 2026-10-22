@@ -15,6 +15,7 @@ vi.mock('@/api/notebooks', () => ({
   useDeleteNote: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateNote: () => ({ mutate: updateMutate, isPending: false, isError: false, error: null }),
   useNoteToSource: () => ({ mutate: vi.fn(), isPending: false, isSuccess: false }),
+  useNotebookRunBlocked: () => false,
   notebookErrorText: () => '标题没有保存。',
   downloadFile: vi.fn(),
   exportNotePath: () => '/export',

@@ -377,6 +377,18 @@ describe('AgentComposer', () => {
     expect(screen.getByText('此会话已归档，不能继续发送消息。')).toBeInTheDocument()
   })
 
+  it('keeps the draft and does not send while a settings save is unresolved', async () => {
+    const user = userEvent.setup()
+    renderComposer({ conversationId: 'conversation-1', sendBlocked: true })
+    const box = screen.getByRole('textbox', { name: '发送给 Agent' })
+    await user.type(box, '下一轮再问')
+    expect(screen.getByRole('button', { name: '发送消息' })).toBeDisabled()
+    expect(screen.getByText('设置还在保存或结果待确认，先不开始新的一轮。')).toBeInTheDocument()
+    await user.type(box, '{Enter}')
+    expect(submitMutateAsync).not.toHaveBeenCalled()
+    expect(box).toHaveValue('下一轮再问')
+  })
+
   it('keeps Shift+Enter for a newline and submits plain Enter once', async () => {
     const user = userEvent.setup()
     submitMutateAsync.mockResolvedValue({

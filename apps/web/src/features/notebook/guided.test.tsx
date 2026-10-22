@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { GuidedSession, GuidedState } from '@/types/notebook'
 
+import { notebookKeys } from '@/api/notebooks'
+
 import { GuidedLearningView } from './GuidedLearningView'
+import { GUIDED_LENS_NOTE } from './settingsWrite'
 import type { ChunkIndex } from './useChunkIndex'
 
 const chunks: ChunkIndex = { byRef: {}, titleByPrefix: { S1: 'nmslib/hnswlib' }, sourceIdByPrefix: { S1: 's1' } }
@@ -104,5 +107,26 @@ describe('guided learning view', () => {
     expect(await screen.findByText('易错：以为层号固定')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /用记忆卡片复习（再看看 1）/ }))
     expect(onReviewCards).toHaveBeenCalled()
+  })
+
+  it('says the current route keeps its lens and will not plan a new one during an unknown save', async () => {
+    const first = renderView()
+    expect(await screen.findByText(GUIDED_LENS_NOTE)).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '学习路线' })).toBeInTheDocument()
+    first.unmount()
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    client.setQueryData(notebookKeys.settingsWrite('nb-1'), {
+      phase: 'unknown', pending: { lens: 'implementation' }, message: '保存结果待确认', baseRevision: 1,
+    })
+    state = { session: null, weak_concepts: [{ concept_key: 'ef_', term: '`ef_`', status: 'review' } as GuidedState['weak_concepts'][number]], suggested_goal: '读懂主流程' }
+    render(
+      <QueryClientProvider client={client}>
+        <GuidedLearningView notebookId="nb-1" chunks={chunks} enabledSources={1} onOpenRef={vi.fn()} onExit={vi.fn()} onReviewCards={vi.fn()} onWeakQuiz={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('ef_')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /规划学习路线/ })).toBeDisabled()
+    expect(posted()).toHaveLength(0)
   })
 })

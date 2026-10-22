@@ -1,79 +1,140 @@
 import { useState } from 'react'
 
-import { useNotebookSettings, useUpdateNotebookSettings } from '@/api/notebooks'
+import { useNotebookSettings, usePatchNotebookSettings, useReloadNotebookSettings, useSettingsWrite } from '@/api/notebooks'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
-import type { NotebookSettings } from '@/types/notebook'
+import type { NotebookSettings, NotebookSettingsResponse } from '@/types/notebook'
 
-const DEFAULTS: NotebookSettings = { goal: '', level: 'intermediate', focus: '', chat_mode: 'default', response_length: 'default' }
+import { LensSelector } from './LensSelector'
+import { dirtySettingsPatch } from './settingsWrite'
 
-export function NotebookSettingsDialog({ notebookId, open, onOpenChange }: { notebookId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function NotebookSettingsDialog({
+  notebookId,
+  open,
+  archived = false,
+  onOpenChange,
+}: {
+  notebookId: string
+  open: boolean
+  archived?: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const settings = useNotebookSettings(notebookId)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open ? <SettingsForm key={settings.dataUpdatedAt} notebookId={notebookId} initial={settings.data ?? DEFAULTS} onOpenChange={onOpenChange} /> : null}
+      {open && settings.isPending ? (
+        <DialogContent className="mo-nb-dialog max-w-lg">
+          <p role="status">正在读取笔记本设置</p>
+        </DialogContent>
+      ) : null}
+      {open && settings.isError ? (
+        <DialogContent className="mo-nb-dialog max-w-lg">
+          <p role="alert">笔记本设置读取失败，请重试。</p>
+          <Button type="button" onClick={() => void settings.refetch()}>重试</Button>
+        </DialogContent>
+      ) : null}
+      {open && settings.data ? (
+        <SettingsForm notebookId={notebookId} server={settings.data} archived={archived} onOpenChange={onOpenChange} />
+      ) : null}
     </Dialog>
   )
 }
 
-function SettingsForm({ notebookId, initial, onOpenChange }: { notebookId: string; initial: NotebookSettings; onOpenChange: (open: boolean) => void }) {
-  const update = useUpdateNotebookSettings()
-  const [draft, setDraft] = useState<NotebookSettings>(initial)
-  const set = <K extends keyof NotebookSettings>(key: K, value: NotebookSettings[K]) => setDraft((d) => ({ ...d, [key]: value }))
+function SettingsForm({
+  notebookId,
+  server,
+  archived,
+  onOpenChange,
+}: {
+  notebookId: string
+  server: NotebookSettingsResponse
+  archived: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const patch = usePatchNotebookSettings(notebookId)
+  const write = useSettingsWrite(notebookId)
+  const reload = useReloadNotebookSettings(notebookId)
+  const [draft, setDraft] = useState<NotebookSettings | null>(null)
+  const [origin, setOrigin] = useState(server)
+  const shown = draft ?? server
+  const dirty = draft != null && Object.keys(dirtySettingsPatch(origin, draft)).length > 0
+  const external = dirty && server.revision !== origin.revision
+
+  function edit<K extends keyof NotebookSettings>(key: K, value: NotebookSettings[K]) {
+    const base = draft == null ? server : origin
+    if (draft == null) setOrigin(server)
+    const next = { ...(draft ?? server), [key]: value }
+    const fields = dirtySettingsPatch(base, next)
+    setDraft(Object.keys(fields).length === 0 ? null : next)
+  }
+
+  function save() {
+    if (!draft || archived || write.phase === 'saving') return
+    const fields = dirtySettingsPatch(origin, draft)
+    if (Object.keys(fields).length === 0) return
+    patch.mutate({ ...fields, expected_revision: origin.revision }, { onSuccess: () => onOpenChange(false) })
+  }
+
   return (
-    <>
-      <DialogContent className="mo-nb-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>学习目标与对话设置</DialogTitle>
-          <DialogDescription>保存在这个笔记本里，对话和 Studio 的所有产出都会按它定制。</DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-4 text-sm">
-          <label className="grid gap-1.5">
-            <span className="font-medium">我想搞懂什么</span>
-            <Textarea rows={2} value={draft.goal} placeholder="例如：搞懂 HNSW 的插入和搜索流程，以及 M、ef 参数的影响" onChange={(e) => set('goal', e.target.value)} />
-          </label>
-          <label className="grid gap-1.5">
-            <span className="font-medium">重点模块 / 主题</span>
-            <input className="mo-quiz-input" value={draft.focus} placeholder="例如：hnswalg.h、searchBaseLayer" onChange={(e) => set('focus', e.target.value)} />
-          </label>
-          <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 font-medium">我的水平</legend>
-            <div className="mo-seg">
-              {([['beginner', '入门'], ['intermediate', '有基础'], ['expert', '专家']] as const).map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={draft.level === value} onClick={() => set('level', value)}>{label}</button>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 font-medium">对话风格</legend>
-            <div className="mo-seg">
-              <button type="button" aria-pressed={draft.chat_mode === 'default'} onClick={() => set('chat_mode', 'default')}>默认</button>
-              <button type="button" aria-pressed={draft.chat_mode === 'tutor'} onClick={() => set('chat_mode', 'tutor')}>导师模式</button>
-            </div>
-            <span className="mo-nb-muted text-xs">导师模式会一步步讲解，回答后追问一个检验理解的问题或建议下一个要读的文件。</span>
-          </fieldset>
-          <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 font-medium">回复长度</legend>
-            <div className="mo-seg">
-              {([['shorter', '简短'], ['default', '默认'], ['longer', '详细']] as const).map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={draft.response_length === value} onClick={() => set('response_length', value)}>{label}</button>
-              ))}
-            </div>
-          </fieldset>
-        </div>
-        {update.isError ? <p role="alert" className="text-sm text-[var(--mo-danger)]">保存失败，请重试。</p> : null}
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-          <Button
-            type="button"
-            disabled={update.isPending}
-            onClick={() => update.mutate({ notebookId, settings: draft }, { onSuccess: () => onOpenChange(false) })}
-          >
-            保存
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </>
+    <DialogContent className="mo-nb-dialog max-w-lg" onCloseAutoFocus={(event) => event.preventDefault()}>
+      <DialogHeader>
+        <DialogTitle>学习目标与对话设置</DialogTitle>
+        <DialogDescription>保存在这个笔记本里。关注视角从下一轮对话、新的 Studio 产出或重新规划的路线开始生效。</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-4 text-sm">
+        <label className="grid gap-1.5" htmlFor={`${notebookId}-goal`}>
+          <span className="font-medium">我想搞懂什么</span>
+          <Textarea
+            id={`${notebookId}-goal`}
+            rows={2}
+            value={shown.goal}
+            disabled={archived}
+            placeholder="例如：搞懂 HNSW 的插入和搜索流程，以及 M、ef 参数的影响"
+            onChange={(event) => edit('goal', event.target.value)}
+          />
+        </label>
+        <label className="grid gap-1.5">
+          <span className="font-medium">重点模块 / 主题</span>
+          <input className="mo-quiz-input" aria-label="重点模块" value={shown.focus} disabled={archived} placeholder="例如：hnswalg.h、searchBaseLayer" onChange={(event) => edit('focus', event.target.value)} />
+        </label>
+        <fieldset className="grid gap-1.5" disabled={archived}>
+          <legend className="mb-1.5 font-medium">关注视角</legend>
+          <LensSelector name={`${notebookId}-lens`} value={shown.lens ?? server.lens} onChange={(lens) => edit('lens', lens)} disabled={archived} />
+        </fieldset>
+        <fieldset className="grid gap-1.5" disabled={archived}>
+          <legend className="mb-1.5 font-medium">我的水平</legend>
+          <div className="mo-seg">
+            {([['beginner', '入门'], ['intermediate', '有基础'], ['expert', '专家']] as const).map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={shown.level === value} onClick={() => edit('level', value)}>{label}</button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="grid gap-1.5" disabled={archived}>
+          <legend className="mb-1.5 font-medium">对话风格</legend>
+          <div className="mo-seg">
+            <button type="button" aria-pressed={shown.chat_mode === 'default'} onClick={() => edit('chat_mode', 'default')}>默认</button>
+            <button type="button" aria-pressed={shown.chat_mode === 'tutor'} onClick={() => edit('chat_mode', 'tutor')}>导师模式</button>
+          </div>
+        </fieldset>
+        <fieldset className="grid gap-1.5" disabled={archived}>
+          <legend className="mb-1.5 font-medium">回复长度</legend>
+          <div className="mo-seg">
+            {([['shorter', '简短'], ['default', '默认'], ['longer', '详细']] as const).map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={shown.response_length === value} onClick={() => edit('response_length', value)}>{label}</button>
+            ))}
+          </div>
+        </fieldset>
+      </div>
+      {external ? <p role="alert">设置已在其他页面修改。草稿还在，载入最新设置会丢掉这些未保存的修改。</p> : null}
+      {write.message ? <p role={write.phase === 'conflict' || write.phase === 'error' ? 'alert' : 'status'}>{write.message}</p> : null}
+      <DialogFooter>
+        {write.phase === 'conflict' || external ? (
+          <Button type="button" variant="outline" onClick={() => void reload().then((latest) => { setOrigin(latest); setDraft(null) })}>载入最新设置</Button>
+        ) : null}
+        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+        <Button type="button" disabled={archived || !dirty || write.phase === 'saving'} onClick={save}>保存</Button>
+      </DialogFooter>
+    </DialogContent>
   )
 }

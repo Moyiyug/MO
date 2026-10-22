@@ -9,6 +9,7 @@ const createMutate = vi.fn()
 vi.mock('@/api/notebooks', () => ({
   useStartStudio: () => ({ mutate: startMutate, isPending: false, variables: undefined }),
   useCreateNote: () => ({ mutate: createMutate, isPending: false }),
+  useNotebookRunBlocked: () => false,
 }))
 
 const { SourcesRail, StudioRail } = await import('./NotebookRails')

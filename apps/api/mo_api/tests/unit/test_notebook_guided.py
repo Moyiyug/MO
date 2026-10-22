@@ -7,7 +7,7 @@ import json
 import re
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from mo_api.services.notebook_guided import GuidedError, GuidedService
 from mo_api.services.notebook_mastery import MasteryService
@@ -130,6 +130,173 @@ def test_guided_route_hint_ladder_remediation_and_summary(engine) -> None:
         assert [i["concept"] for i in summary["mastered"]] == ["`graph.link`"]
         assert {i["concept"] for i in summary["weak"]} == {"`Index.add`", "`Index.search`"}
         assert "引导学习" not in service.compact_state(nb)
+
+
+class _RecordingTutor(FakeTutor):
+    def __init__(self) -> None:
+        super().__init__()
+        self.prompts: list[str] = []
+
+    async def __call__(self, recipe: str, messages: list[dict]) -> str:
+        prompt = messages[-1]["content"] if messages[-1]["role"] == "user" else messages[1]["content"]
+        self.prompts.append(prompt)
+        return await super().__call__(recipe, messages)
+
+
+def _phases(prompts: list[str]) -> list[str]:
+    found = []
+    for prompt in prompts:
+        match = re.search(r"阶段：([A-Z]+)", prompt)
+        if match:
+            found.append(match.group(1))
+    return found
+
+
+def test_guided_session_keeps_one_lens_across_phases_and_restart(engine) -> None:
+    from mo_api.models.learning_preferences import LensSnapshot
+    from mo_api.models.notebook import NotebookSettingsPatch
+    from mo_api.services.agent_research_facade import AgentDomainServiceFacade
+    from mo_api.services.notebook_lens import render_lens_instruction
+    from mo_api.storage.agent_tables import NotebookLearningSessionTable
+
+    frozen = render_lens_instruction(LensSnapshot(lens="implementation"))
+    switched = render_lens_instruction(LensSnapshot(lens="engineering"))
+    balanced = render_lens_instruction(LensSnapshot())
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None).id
+        asyncio.run(NotebookService(session).add_repo(nb, url=REPO, loader=_loader))
+        NotebookService(session).patch_settings(
+            nb, NotebookSettingsPatch(lens="implementation", expected_revision=0)
+        )
+        service = GuidedService(session)
+        tutor = _RecordingTutor()
+        row = service.start(nb, goal="读懂 tinyann 的插入", level="mainline")
+        assert row.preference_snapshot == {"schema_version": 1, "lens": "implementation"}
+        assert service.events(row)[-1].payload["preference_snapshot"] == row.preference_snapshot
+        asyncio.run(service.run_job(row.id, tutor))
+        session.refresh(row)
+        assert [step["concept"] for step in row.steps] == ["`Index.add`", "`graph.link`", "`Index.search`"]
+        assert row.preference_snapshot["lens"] == "implementation"
+        NotebookService(session).patch_settings(
+            nb, NotebookSettingsPatch(lens="engineering", expected_revision=1)
+        )
+
+        with Session(engine) as restarted:
+            resumed = GuidedService(restarted)
+            tutor.verdicts = [
+                {"intent": "answer", "verdict": "incorrect", "score": 0.1, "feedback": "没说到层级", "missing": [], "misconception": "以为随机"},
+            ]
+            _run(resumed, nb, tutor, "begin")
+            _run(resumed, nb, tutor, "answer", "因为随便")
+            _run(resumed, nb, tutor, "reveal")
+            aside = _run(resumed, nb, tutor, "answer", "顺便问一下 search 做什么")
+            stored = restarted.get(NotebookLearningSessionTable, row.id)
+            assert stored.preference_snapshot == {"schema_version": 1, "lens": "implementation"}
+            assert stored.state.get("lesson")
+            assert aside["phase"] == "revealed"
+            assert [step["concept"] for step in stored.steps] == ["`Index.add`", "`graph.link`", "`Index.search`"]
+            tutor.verdicts.append({"intent": "answer", "verdict": "correct", "score": 0.95, "feedback": "对"})
+            second = _run(resumed, nb, tutor, "next")
+            assert second["current_step"] == 1 and second["phase"] == "checking"
+            answered = _run(resumed, nb, tutor, "answer", "link 连接相邻层")
+            assert answered["phase"] == "answered"
+            third = _run(resumed, nb, tutor, "next")
+            assert third["current_step"] == 2 and third["phase"] == "checking"
+            stored = restarted.get(NotebookLearningSessionTable, row.id)
+            assert stored.preference_snapshot == {"schema_version": 1, "lens": "implementation"}
+            assert stored.state.get("lesson")
+            assert [step["concept"] for step in stored.steps] == ["`Index.add`", "`graph.link`", "`Index.search`"]
+            mastered = MasteryService(restarted).record(nb, term="Index.add", status="review", source="guided")
+            assert mastered.status == "review"
+            abandoned, job = resumed.request(nb, "restart")
+            assert job is None and abandoned.status == "abandoned"
+            assert MasteryService(restarted).by_key(nb)["index.add"].status == "review"
+            fresh = resumed.start(nb, goal="读懂 tinyann 的插入", level="mainline")
+            assert fresh.id != row.id
+            assert fresh.preference_snapshot == {"schema_version": 1, "lens": "engineering"}
+            assert resumed.view(nb)["session"]["preference_snapshot"]["lens"] == "engineering"
+            fresh.status = "abandoned"
+            restarted.add(fresh)
+            restarted.commit()
+
+        phases = _phases(tutor.prompts)
+        assert {"PLAN", "TEACH", "CHECK", "GRADE", "HINT", "REMEDIATE", "ASIDE"} <= set(phases)
+        for prompt in tutor.prompts:
+            if "阶段：" not in prompt:
+                continue
+            assert frozen in prompt and switched not in prompt
+            assert "真实先修关系优先" in prompt
+
+        session.expire_all()
+        legacy = session.get(NotebookLearningSessionTable, row.id)
+        legacy.preference_snapshot = {}
+        legacy.status = "active"
+        legacy.busy = "plan"
+        legacy.phase = "planning"
+        session.add(legacy)
+        session.commit()
+        empty = _RecordingTutor()
+        asyncio.run(GuidedService(session).run_job(legacy.id, empty))
+        session.refresh(legacy)
+        assert legacy.preference_snapshot == {}
+        assert service.view(nb)["session"]["preference_snapshot"] is None
+        assert balanced in empty.prompts[0] and switched not in empty.prompts[0]
+
+        legacy.preference_snapshot = {"schema_version": 2, "lens": "balanced"}
+        legacy.busy = "plan"
+        legacy.phase = "planning"
+        legacy.status = "active"
+        session.add(legacy)
+        session.commit()
+        blocked = _RecordingTutor()
+        asyncio.run(GuidedService(session).run_job(legacy.id, blocked))
+        session.refresh(legacy)
+        assert blocked.prompts == []
+        assert legacy.preference_snapshot == {"schema_version": 2, "lens": "balanced"}
+        assert legacy.phase == "failed"
+        assert "无法识别" in (legacy.error or "")
+        assert "schema_version" not in (legacy.error or "")
+        legacy.preference_snapshot = {"schema_version": 1, "lens": "implementation"}
+        session.add(legacy)
+        session.commit()
+        retried, job = service.request(nb, "retry")
+        assert retried.id == row.id and job == "teach"
+        assert retried.preference_snapshot == {"schema_version": 1, "lens": "implementation"}
+
+
+def test_agent_learning_plan_uses_the_same_guided_snapshot(engine, monkeypatch) -> None:
+    from mo_api.models.notebook import NotebookSettingsPatch
+    from mo_api.services.agent_research_facade import AgentDomainServiceFacade
+    from mo_api.services.notebook_lens import render_lens_instruction
+    from mo_api.models.learning_preferences import LensSnapshot
+    from mo_api.storage.agent_tables import NotebookLearningSessionTable
+
+    tutor = _RecordingTutor()
+
+    async def complete(recipe: str, messages: list[dict]) -> str:
+        return await tutor(recipe, messages)
+
+    monkeypatch.setattr("mo_api.services.agent_research_facade._guided_complete", complete)
+    with Session(engine) as session:
+        _seed(session)
+        nb = AgentRepository(session).create_conversation(title=None).id
+        asyncio.run(NotebookService(session).add_repo(nb, url=REPO, loader=_loader))
+        NotebookService(session).patch_settings(
+            nb, NotebookSettingsPatch(lens="implementation", expected_revision=0)
+        )
+        facade = AgentDomainServiceFacade(session=session, execution_service=None)
+        result = asyncio.run(facade.invoke("learning.plan", {"notebook_id": nb, "goal": "读懂 tinyann", "level": "mainline"}))
+        assert result.ok
+        stored = session.exec(
+            select(NotebookLearningSessionTable).where(
+                NotebookLearningSessionTable.conversation_id == nb,
+                NotebookLearningSessionTable.status == "active",
+            )
+        ).first()
+        assert stored.preference_snapshot["lens"] == "implementation"
+        assert {"PLAN", "TEACH", "CHECK"} <= set(_phases(tutor.prompts))
+        assert all(render_lens_instruction(LensSnapshot(lens="implementation")) in prompt for prompt in tutor.prompts)
 
 
 def test_guided_skip_and_uncited_lesson_fails_honestly(engine) -> None:
