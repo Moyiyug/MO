@@ -211,9 +211,9 @@ describe('ReportGenerationProgressCard', () => {
         action: 'choose_bounded_report',
         acknowledge_possible_duplicate_charge: true,
         approved_budget: {
-          max_logical_calls: 2,
-          max_transport_attempts: 2,
-          max_wall_seconds: 240,
+          max_logical_calls: 24,
+          max_transport_attempts: 48,
+          max_wall_seconds: 1200,
         },
       })
     })
@@ -236,9 +236,9 @@ describe('ReportGenerationProgressCard', () => {
                   decision_token: 'token-bounded',
                   requires: ['budget'],
                   suggested_budget: {
-                    max_logical_calls: 2,
-                    max_transport_attempts: 2,
-                    max_wall_seconds: 240,
+                    max_logical_calls: 24,
+                    max_transport_attempts: 48,
+                    max_wall_seconds: 1200,
                   },
                 },
               ],
