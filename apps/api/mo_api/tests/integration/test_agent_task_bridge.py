@@ -36,7 +36,7 @@ class _ScriptedModel:
     async def select_skill(self, messages, skills):
         return "task-workflow", "1"
 
-    async def complete(self, messages, tools, *, need_reasoning, long_context):
+    async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
         return self.turns.popleft()
 
 

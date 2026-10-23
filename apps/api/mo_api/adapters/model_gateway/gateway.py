@@ -882,6 +882,7 @@ class ModelGateway:
         messages: list[dict[str, Any]],
         *,
         tools: list[ModelToolDefinition],
+        tool_choice: str = "auto",
         retry_ambiguous: bool = True,
     ) -> ModelAssistantTurn:
         recipe = get_recipe(recipe_id)
@@ -918,7 +919,8 @@ class ModelGateway:
             tools=provider_tools or None,
         )
         if provider_tools:
-            kwargs["tool_choice"] = "auto"
+            # "none" keeps schemas on the wire (prefix-stable) while forbidding calls (dsh).
+            kwargs["tool_choice"] = tool_choice if tool_choice in {"auto", "none", "required"} else "auto"
         response = await self._invoke_provider(
             profile,
             kwargs,

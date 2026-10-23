@@ -845,12 +845,16 @@ class AgentTurnRuntime:
                     tools_off = True
                     if not self._force_answer:
                         self._force_code = "TOOL_CALL_LIMIT_REACHED"
-                allowed_definitions = (
-                    []
-                    if tools_off
-                    else [t for t in self.registry.all() if t.qualified_name in visible]
+                # dsh: lexicographic tool order + constant tools array across the session.
+                # When tools must be off, keep the same schemas and set tool_choice=none
+                # (emptying tools would break the cached prefix at the tools field).
+                allowed_definitions = sorted(
+                    (t for t in self.registry.all() if t.qualified_name in visible),
+                    key=lambda t: t.name,
                 )
-                if not tools_off and not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
+                if not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
+                    # Keep switch_skill last and always present so the tools array does not
+                    # grow/shrink after a handoff within the same turn.
                     allowed_definitions = [
                         *allowed_definitions,
                         _switch_skill_definition(skill, list(self.skills.all())),
@@ -869,6 +873,7 @@ class AgentTurnRuntime:
                             "research-design",
                             "report-critic",
                         },
+                        tool_choice="none" if tools_off else "auto",
                     )
                 except Exception:
                     self.repository.finish_model_operation(
@@ -1950,26 +1955,19 @@ class AgentTurnRuntime:
                     "GENERATION_NEEDS_REVIEW / TASK_STATE_CONFLICT, ids, or English error "
                     "messages: explain any failure in plain Chinese together with what the "
                     "user can do next. "
-                    + (
-                        "If a report rewrite/regeneration comes back blocked by "
-                        "the evidence check or the report budget, first tell the user in one or two "
-                        "short Chinese sentences why and that the report is unchanged; never "
-                        "re-propose the identical request. Either propose a narrowed request (only "
-                        "claims the existing evidence supports, saying what differs) or a paper "
-                        "scout for evidence first, or ask the user which next step they want. "
-                        if visible & _REGEN_QUALIFIED
-                        else ""
-                    )
-                    + "For approval-gated "
+                    "If a report rewrite/regeneration comes back blocked by "
+                    "the evidence check or the report budget, first tell the user in one or two "
+                    "short Chinese sentences why and that the report is unchanged; never "
+                    "re-propose the identical request. Either propose a narrowed request (only "
+                    "claims the existing evidence supports, saying what differs) or a paper "
+                    "scout for evidence first, or ask the user which next step they want. "
+                    "For approval-gated "
                     "actions call the tool directly: the approval card is the confirmation."
                 ),
             }
         ]
-        if self.notebook is not None and not self._has_notebook_sources(turn.conversation_id):
-            prefix.append({
-                "role": "system",
-                "content": "This notebook has no sources yet (nothing to search or cite).",
-            })
+        # Empty-notebook note is a per-turn block (not system head) so adding the first
+        # source does not rewrite the cached prefix (dsh: system → tools → messages).
         turns = self._conversation_turns(turn)
         current = self._turn_model_state(turn, db_messages, turns)
         if self.notebook is not None:
@@ -2107,6 +2105,8 @@ class AgentTurnRuntime:
                     "Prefer this task_id for all tool calls unless the user explicitly names another."
                 )
             if self.notebook is not None:
+                if not self._has_notebook_sources(turn.conversation_id):
+                    blocks.append("This notebook has no sources yet (nothing to search or cite).")
                 if retrieved:
                     blocks.append(retrieved)
                 proposal_state = self._proposal_state(turn.conversation_id)
@@ -2159,13 +2159,11 @@ class AgentTurnRuntime:
             return False
 
     def _visible_tools(self, turn: Any, skill: Any) -> frozenset[str]:
-        visible = frozenset(skill.allowed_tools)
-        if not self._has_notebook_sources(turn.conversation_id):
-            # Searching an empty notebook only burns the per-turn call budget.
-            visible = frozenset(t for t in visible if not t.startswith("source_read."))
-        elif "source_read.ask_papers@1" in visible and not self._has_fulltext_papers(turn.conversation_id):
-            visible = visible - {"source_read.ask_papers@1"}
-        return visible
+        # dsh #935 / #9190: cached prefix is system → tools → messages. Adding or removing
+        # a tool mid-session re-prices the entire retained history. Keep the skill's full
+        # tool set on the wire; dispatch refuses source_read.* with TOOL_NOT_AVAILABLE when
+        # the notebook has nothing to search (or no full-text papers for ask_papers).
+        return frozenset(skill.allowed_tools)
 
     def _has_fulltext_papers(self, conversation_id: str) -> bool:
         if self.notebook is None:

@@ -29,7 +29,7 @@ class _Model:
     async def select_skill(self, messages, skills):
         return "notebook-qa", "1"
 
-    async def complete(self, messages, tools, *, need_reasoning, long_context):
+    async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
         self.messages.append(messages)
         return self.turns.popleft()
 

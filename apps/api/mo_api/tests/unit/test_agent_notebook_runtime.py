@@ -50,7 +50,7 @@ class _Model:
     async def select_skill(self, messages, skills):
         return self.skill, "1"
 
-    async def complete(self, messages, tools, *, need_reasoning, long_context):
+    async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
         self.messages.append(messages)
         return self.turns.popleft()
 
@@ -371,7 +371,7 @@ async def test_illegal_snapshot_stops_before_any_model_call(engine) -> None:
             self.calls += 1
             return await super().select_skill(messages, skills)
 
-        async def complete(self, messages, tools, *, need_reasoning, long_context):
+        async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
             self.calls += 1
             return await super().complete(messages, tools, need_reasoning=need_reasoning, long_context=long_context)
 

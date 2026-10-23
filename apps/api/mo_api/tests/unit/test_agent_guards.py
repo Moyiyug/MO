@@ -66,7 +66,7 @@ class _ToolsModel(_Model):
         super().__init__(skill, turns)
         self.offered: list[list[str]] = []
 
-    async def complete(self, messages, tools, *, need_reasoning, long_context):
+    async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
         self.offered.append([t.qualified_name for t in tools])
         return await super().complete(messages, tools, need_reasoning=need_reasoning, long_context=long_context)
 

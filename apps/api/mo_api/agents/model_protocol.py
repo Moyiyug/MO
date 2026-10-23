@@ -44,6 +44,7 @@ class AgentModelClient(Protocol):
         *,
         need_reasoning: bool,
         long_context: bool,
+        tool_choice: str = "auto",
     ) -> AgentModelTurn | ModelAssistantTurn: ...
 
 
@@ -148,8 +149,11 @@ class GatewayAgentModelClient:
         *,
         need_reasoning: bool,
         long_context: bool,  # kept for AgentModelClient; recipe budget replaces it
+        tool_choice: str = "auto",
     ) -> AgentModelTurn:
         recipe_id = "agent.turn_thinking" if need_reasoning else "agent.turn_fast"
+        # dsh: tools are part of the cached prefix — keep registration order from the
+        # runtime (already lexicographic) and never reshuffle here.
         provider_tools = [
             ModelToolDefinition(
                 name=tool.name,
@@ -189,6 +193,7 @@ class GatewayAgentModelClient:
                 ),
             ],
             tools=provider_tools,
+            tool_choice=tool_choice,
             retry_ambiguous=False,
         )
         reasoning = getattr(turn, "reasoning_content", None) if turn.tool_calls else None

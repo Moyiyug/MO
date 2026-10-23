@@ -44,7 +44,7 @@ class _ScriptedModel:
         self.select_calls += 1
         return self.skill_id, "1"
 
-    async def complete(self, messages, tools, *, need_reasoning, long_context):
+    async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
         self.complete_calls += 1
         self.need_reasoning_calls.append(need_reasoning)
         self.complete_messages.append(messages)
