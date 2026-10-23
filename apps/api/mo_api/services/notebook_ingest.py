@@ -102,21 +102,32 @@ def validate_url_shape(url: str) -> tuple[str, int]:
     return host, port
 
 
-_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
-
-
 def _is_fake_ip(value: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return isinstance(ip, ipaddress.IPv4Address) and ip in _FAKE_IP_NET
+    from mo_api.services import network_config
+
+    return network_config.is_fake_ip(value)
 
 
 def _trust_fake_ip() -> bool:
     from mo_api.services import network_config
 
     return network_config.trust_fake_ip()
+
+
+async def _guard_host(host: str, port: int) -> None:
+    """DNS guard, unless an explicit proxy resolves names remotely (HTTP CONNECT / SOCKS5h).
+
+    Behind a proxy the local answer (often Clash TUN fake-ip) is not where the request goes, so only
+    the hostname shape is checked: literal IPs and internal names are already refused by
+    ``validate_url_shape``; single-label names (``nas``, ``router``) are refused here too.
+    """
+    from mo_api.services import network_config
+
+    if network_config.effective_proxy():
+        if "." not in host.strip("."):
+            raise SourceIngestError("URL_BLOCKED", "出于安全原因，不能抓取内网或本机地址。")
+        return
+    await _resolve_public(host, port)
 
 
 async def _resolve_public(host: str, port: int) -> None:
@@ -129,16 +140,27 @@ async def _resolve_public(host: str, port: int) -> None:
         raise SourceIngestError(
             "URL_UNREACHABLE", "无法解析该网址的域名；请检查拼写，或改用「粘贴文本」添加内容。"
         ) from exc
-    addresses = {info[4][0] for info in infos}
-    trust_fake_ip = _trust_fake_ip()
-    if not addresses or not all(
-        _is_public_ip(address) or (trust_fake_ip and _is_fake_ip(address)) for address in addresses
-    ):
-        if addresses and all(_is_public_ip(a) or _is_fake_ip(a) for a in addresses):
-            from mo_api.services import network_config
+    addresses = {str(info[4][0]) for info in infos}
+    from mo_api.services import network_config
 
+    blocked = "出于安全原因，不能抓取内网或本机地址。"
+    if not addresses or any(network_config.is_always_blocked(a) for a in addresses):
+        raise SourceIngestError("URL_BLOCKED", blocked)
+    fake = {a for a in addresses if _is_fake_ip(a)}
+    if fake:
+        network_config.note_fake_ip_seen()
+    if all(_is_public_ip(a) or a in fake for a in addresses):
+        if fake and not _trust_fake_ip():
             raise SourceIngestError("URL_FAKE_IP_BLOCKED", network_config.message("fake_ip_blocked"))
-        raise SourceIngestError("URL_BLOCKED", "出于安全原因，不能抓取内网或本机地址。")
+        return
+    if fake:  # fake-ip mixed with a private answer outside the known ranges
+        odd = sorted(a for a in addresses if a not in fake and not _is_public_ip(a))
+        raise SourceIngestError(
+            "URL_FAKE_IP_BLOCKED",
+            f"检测到 Clash fake-ip，但域名还解析到了未识别的内网地址 {', '.join(odd)}。"
+            "如果这是你的 fake-ip 网段，请在「设置 → 网络」的「自定义 fake-ip 网段」中添加。",
+        )
+    raise SourceIngestError("URL_BLOCKED", blocked)
 
 
 def _client() -> httpx.AsyncClient:
@@ -182,7 +204,7 @@ async def fetch_bytes(
     try:
         for _hop in range(MAX_REDIRECTS + 1):
             host, port = validate_url_shape(current)
-            await _resolve_public(host, port)
+            await _guard_host(host, port)
             try:
                 async with http.stream("GET", current, headers=headers) as response:
                     if response.status_code in {301, 302, 303, 307, 308}:

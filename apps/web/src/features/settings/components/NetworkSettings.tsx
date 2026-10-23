@@ -10,6 +10,7 @@ import {
   type NetworkMode,
   type NetworkReport,
   type NetworkTarget,
+  type NetworkSettingsInput,
 } from '@/api/network'
 import { QueryState } from '@/components/common/QueryState'
 
@@ -84,6 +85,8 @@ export function NetworkSettings() {
   const detect = useDetectNetwork()
   const apply = useApplyRecommended()
   const proxyId = useId()
+  const rangesId = useId()
+  const [draftRanges, setRanges] = useState<string | null>(null)
   const [draftMode, setMode] = useState<NetworkMode | null>(null)
   const [draftProxy, setProxy] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
@@ -91,9 +94,10 @@ export function NetworkSettings() {
   const server = query.data
   const mode: NetworkMode = draftMode ?? server?.mode ?? 'auto'
   const proxy = draftProxy ?? server?.proxy_url ?? ''
+  const ranges = draftRanges ?? server?.fake_ip_ranges ?? ''
 
   const busy = save.isPending || detect.isPending || apply.isPending
-  const persist = (next: { mode: NetworkMode; proxy_url: string; trust_fake_ip: boolean | null }, okText: string) => {
+  const persist = (next: NetworkSettingsInput, okText: string) => {
     setNotice(null)
     save.mutate(next, {
       onSuccess: () => setNotice({ tone: 'ok', text: okText }),
@@ -180,7 +184,7 @@ export function NetworkSettings() {
             <div className="min-w-0 flex-1">
               <p className="m3-settings-row-title">信任 fake-ip（Clash TUN）</p>
               <p className="m3-settings-row-sub">
-                只放行解析到 198.18.0.0/15 的域名；直接写 IP 的网址、内网和本机地址仍然拦截。
+                只放行解析到 fake-ip 假地址的域名（198.18.0.0/15、2001:2::/48、fdfe:dcba:9876::/64、fc00::/18、检测学到的和下方自定义网段）；直接写 IP 的网址、内网和本机地址仍然拦截。
                 {server?.trust_fake_ip == null ? (trust ? ' 当前：自动开启。' : ' 当前：跟随自动检测（未开启）。') : ''}
               </p>
             </div>
@@ -194,6 +198,24 @@ export function NetworkSettings() {
               onClick={() => server && persist({ mode: server.mode, proxy_url: server.proxy_url, trust_fake_ip: !trust }, trust ? '已关闭 fake-ip 放行。' : '已开启 fake-ip 放行，立即生效。')}
             />
           </div>
+          <form
+            className="m3-key-form m3-net-ranges"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!server) return
+              persist({ mode: server.mode, proxy_url: server.proxy_url, trust_fake_ip: server.trust_fake_ip, fake_ip_ranges: ranges }, '已保存自定义 fake-ip 网段，立即生效。')
+              setRanges(null)
+            }}
+          >
+            <div className="m3-field m3-key-field">
+              <label htmlFor={rangesId}>自定义 fake-ip 网段（可选）</label>
+              <input id={rangesId} value={ranges} onChange={(e) => setRanges(e.target.value)} placeholder="例如 28.0.0.0/8, 100.64.0.0/10" spellCheck={false} autoComplete="off" disabled={busy || !server} />
+            </div>
+            {server?.learned_fake_ip_ranges ? <small className="m3-settings-row-sub">检测已自动识别：{server.learned_fake_ip_ranges}</small> : null}
+            <div className="m3-key-actions">
+              <button type="submit" className="m3-btn m3-btn--tonal" disabled={busy || !server || ranges === (server?.fake_ip_ranges ?? '')}>保存网段</button>
+            </div>
+          </form>
         </div>
       </QueryState>
       <div className="m3-notice m3-notice--info m3-settings-notice" role="note">

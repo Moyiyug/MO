@@ -310,4 +310,6 @@ class NetworkSettingsTable(SQLModel, table=True):
     mode: str = "auto"
     proxy_url: str = ""
     trust_fake_ip: bool | None = None
+    fake_ip_ranges: str = ""
+    learned_fake_ip_ranges: str = ""
     updated_at: datetime = Field(default_factory=_utcnow)

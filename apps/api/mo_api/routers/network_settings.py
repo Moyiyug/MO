@@ -18,6 +18,7 @@ class NetworkSettingsBody(BaseModel):
     mode: str
     proxy_url: str = ""
     trust_fake_ip: bool | None = None
+    fake_ip_ranges: str | None = None
 
 
 def _save(body: NetworkSettingsBody) -> dict[str, Any] | JSONResponse:
@@ -25,7 +26,7 @@ def _save(body: NetworkSettingsBody) -> dict[str, Any] | JSONResponse:
     if "***@" in proxy_url:  # redacted echo from the page: keep the stored credentials
         proxy_url = network_config.current().proxy_url
     try:
-        prefs = network_config.save(body.mode, proxy_url, body.trust_fake_ip)
+        prefs = network_config.save(body.mode, proxy_url, body.trust_fake_ip, body.fake_ip_ranges)
     except network_config.NetworkConfigError as exc:
         return JSONResponse(status_code=422, content={"error": exc.code, "detail": exc.message})
     return network_config.public(prefs)

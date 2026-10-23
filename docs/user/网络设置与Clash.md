@@ -56,3 +56,14 @@ DeepSeek 和通义 embedding 是国内服务，保持原来的直连方式，检
 
 ## 附：订阅节点排查提示
 如果 Clash 订阅里大多是 hysteria2（UDP/QUIC）节点，而所在网络只放行 TCP，代理端口能起来，但所有请求都会超时。此时 MO 的检测会显示「代理不可达/超时」，应换用 trojan/vmess 等 TCP 节点，或改为直连 + 信任 fake-ip。
+
+## 附：IPv6 fake-ip、自动识别与自定义网段
+开启 IPv6 的 Clash TUN 会给同一个域名同时返回 IPv4 和 IPv6 假地址。例如 Clash Verge 下，arxiv.org 会解析为 198.18.0.213 和 2001:2::d3。
+MO 内置识别以下 fake-ip 网段：198.18.0.0/15、2001:2::/48（Clash Verge 的 fake-ip-range6）、fdfe:dcba:9876::/64（mihomo 文档示例）和 fc00::/18（sing-box）。`::ffff:198.18.x.x` 这种 IPv4 映射写法同样识别。只有 IPv4 或只有 IPv6 的情况都支持。
+- **自动识别**：点「检测」时，MO 会解析多个知名公网域名。如果它们都落在同一个保留或私有网段里，并且各自拿到不同的地址（fake-ip 的典型特征），MO 会记下这个网段，显示为「检测已自动识别」，并推荐打开信任。如果 Clash 的 external-controller（9090/9097）无需密钥，MO 也会读取它的混合端口和 fake-ip 网段。需要密钥时跳过。
+- **自定义网段**：如果改过 fake-ip-range，可以在「设置 → 网络 → 自定义 fake-ip 网段」中填写。
+- **使用显式代理时**（自定义 http/socks5h，或系统代理）：域名由代理在远端解析，MO 不再用本机 DNS 结果做判断。直接写 IP 的网址、localhost、*.lan、*.local 和单段主机名仍然拦截。
+- **系统代理**：「系统」模式会依次读取环境变量、Windows 注册表的 ProxyServer 和 macOS 的 `scutil --proxy`。
+- 检测会扫描常见本机代理端口：7897（Clash Verge）、7890-7893、1080、10808/10809（v2rayN）、2080（sing-box）、6152/6153（Surge）、8889。
+- 本机、链路本地、组播和云元数据地址无论如何都会被拦截。
+- 批量加入失败时，每一条都会以 `NOTEBOOK_BATCH_ADD_FAILED … code=…` 写入后端日志。提示里按论文和仓库分组显示原因。

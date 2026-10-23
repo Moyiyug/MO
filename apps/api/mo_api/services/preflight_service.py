@@ -121,7 +121,7 @@ class PreflightService:
         except (OSError, asyncio.TimeoutError):
             return None
         for info in infos:
-            address = ipaddress.ip_address(info[4][0])
-            if address in _FAKE_IP_NET or address.is_private or address.is_reserved:
+            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+            if network_config.is_fake_ip(str(address)) or address.is_private or address.is_reserved:
                 return "RESEARCH_DNS_RESERVED_RANGE"
         return None
