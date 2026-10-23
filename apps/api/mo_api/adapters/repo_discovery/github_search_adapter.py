@@ -11,6 +11,8 @@ import re
 
 import httpx
 
+from ...services import network_config
+
 from ...config import get_settings
 from ...models.repo_discovery import RepoCandidate, RepoStructure
 from .base import RepoDiscoveryAdapter, RepoDiscoveryError
@@ -98,7 +100,7 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
 
         deduped: dict[str, RepoCandidate] = {}
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(**network_config.httpx_kwargs(timeout=self._timeout)) as client:
                 for query in cleaned:
                     resp = await client.get(
                         f"{self._base_url}/search/repositories",
@@ -136,7 +138,7 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
             return None
         owner, repo = parsed
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(**network_config.httpx_kwargs(timeout=self._timeout)) as client:
                 resp = await client.get(
                     f"{self._base_url}/repos/{owner}/{repo}",
                     headers=self._headers(),
@@ -162,7 +164,7 @@ class GitHubSearchAdapter(RepoDiscoveryAdapter):
             return None
         owner, repo = parsed
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(**network_config.httpx_kwargs(timeout=self._timeout)) as client:
                 headers = self._headers()
                 repo_resp = await client.get(
                     f"{self._base_url}/repos/{owner}/{repo}",

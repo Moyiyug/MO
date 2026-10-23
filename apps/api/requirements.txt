@@ -22,7 +22,7 @@ alembic==1.20.0
 chromadb==1.5.9
 
 # 模型路由 / HTTP
-httpx==0.28.1
+httpx[socks]==0.28.1
 litellm==1.104.0
 json-repair==0.63.5  # 报告 JSON 本地修复（截断/少括号），见 lenient_json.py
 

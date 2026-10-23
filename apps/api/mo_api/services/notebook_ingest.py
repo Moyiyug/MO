@@ -114,9 +114,9 @@ def _is_fake_ip(value: str) -> bool:
 
 
 def _trust_fake_ip() -> bool:
-    from mo_api.config import get_settings
+    from mo_api.services import network_config
 
-    return bool(get_settings().notebook_url_trust_fake_ip)
+    return network_config.trust_fake_ip()
 
 
 async def _resolve_public(host: str, port: int) -> None:
@@ -134,19 +134,27 @@ async def _resolve_public(host: str, port: int) -> None:
     if not addresses or not all(
         _is_public_ip(address) or (trust_fake_ip and _is_fake_ip(address)) for address in addresses
     ):
+        if addresses and all(_is_public_ip(a) or _is_fake_ip(a) for a in addresses):
+            from mo_api.services import network_config
+
+            raise SourceIngestError("URL_FAKE_IP_BLOCKED", network_config.message("fake_ip_blocked"))
         raise SourceIngestError("URL_BLOCKED", "出于安全原因，不能抓取内网或本机地址。")
 
 
 def _client() -> httpx.AsyncClient:
+    from mo_api.services import network_config
+
     return httpx.AsyncClient(
-        timeout=httpx.Timeout(FETCH_TIMEOUT_SECONDS, connect=6.0),
-        follow_redirects=False,
-        trust_env=False,
-        headers={
-            "User-Agent": "Mozilla/5.0 (compatible; MO-Notebook/1.0; +research source fetch)",
-            "Accept": "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.9,*/*;q=0.5",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        },
+        **network_config.httpx_kwargs(
+            timeout=httpx.Timeout(FETCH_TIMEOUT_SECONDS, connect=6.0),
+            follow_redirects=False,
+            trust_env=False,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; MO-Notebook/1.0; +research source fetch)",
+                "Accept": "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.9,*/*;q=0.5",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            },
+        )
     )
 
 
@@ -204,6 +212,18 @@ async def fetch_bytes(
                     )
             except SourceIngestError:
                 raise
+            except (httpx.ProxyError, httpx.ConnectError) as exc:
+                from mo_api.services import network_config
+
+                if network_config.classify_exception(exc) == "proxy_unreachable":
+                    raise SourceIngestError(
+                        "URL_PROXY_UNREACHABLE", network_config.message("proxy_unreachable")
+                    ) from exc
+                raise SourceIngestError(
+                    "URL_UNREACHABLE",
+                    "无法连接该网站：当前网络下可能无法访问。可以复制正文后用「粘贴文本」添加；"
+                    + network_config.SETTINGS_HINT,
+                ) from exc
             except httpx.TimeoutException as exc:
                 raise SourceIngestError(
                     "URL_TIMEOUT",

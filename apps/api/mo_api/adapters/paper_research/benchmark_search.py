@@ -69,7 +69,9 @@ async def benchmark_sources(names: Sequence[str], *, max_results: int = 5) -> li
         return []
     seen: set[str] = set()
     out: list[WebSource] = []
-    async with httpx.AsyncClient(timeout=40) as client:
+    from ...services.network_config import httpx_kwargs
+
+    async with httpx.AsyncClient(**httpx_kwargs(timeout=40)) as client:
         for query in queries:
             try:
                 response = await client.post(_TAVILY_URL, json={

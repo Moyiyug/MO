@@ -123,8 +123,10 @@ async def _probe_http(
     client: httpx.AsyncClient | None = None,
 ) -> str:
     """One GET; status code -> verdict. The response body is never returned."""
+    from .network_config import httpx_kwargs
+
     own = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=8.0))
+    http = client or httpx.AsyncClient(**httpx_kwargs(timeout=httpx.Timeout(15.0, connect=8.0)))
     try:
         response = await http.get(url, headers=headers or {}, params=params or {})
     except httpx.HTTPError:

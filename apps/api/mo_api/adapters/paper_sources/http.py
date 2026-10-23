@@ -44,12 +44,16 @@ class SourceHttp:
         self._clock = clock or time.monotonic
         self._last_arxiv_at: float | None = None
         self._last_host_at: dict[str, float] = {}
-        self._client = httpx.AsyncClient(
+        from ...services.network_config import httpx_kwargs
+
+        # A test transport bypasses the network entirely; otherwise honour Settings → 网络.
+        client_kwargs = dict(
             timeout=httpx.Timeout(timeout_s),
             headers={"User-Agent": self.user_agent},
             transport=transport,
             follow_redirects=True,
         )
+        self._client = httpx.AsyncClient(**(client_kwargs if transport is not None else httpx_kwargs(**client_kwargs)))
 
     @property
     def user_agent(self) -> str:

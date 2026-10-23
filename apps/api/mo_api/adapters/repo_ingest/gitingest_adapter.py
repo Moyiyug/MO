@@ -7,6 +7,8 @@ import logging
 import os
 import re
 import time
+
+import httpx
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -83,6 +85,19 @@ _RUN_ORIGINAL = None
 _INSTALLED_CLONE_TIMEOUT: int | None = None
 
 
+class _ProxiedHttpx:
+    """httpx facade for gitingest whose AsyncClient picks up the saved network settings."""
+
+    def __getattr__(self, name: str):
+        return getattr(httpx, name)
+
+    @staticmethod
+    def AsyncClient(*args, **kwargs):  # noqa: N802 - mirrors httpx API
+        from ...services import network_config
+
+        return httpx.AsyncClient(*args, **network_config.httpx_kwargs(**kwargs))
+
+
 def install_gitingest_clone_timeout(seconds: int) -> None:
     """Replace gitingest's import-time 60s clone wait and its 300s git command cap."""
     global _CLONE_ORIGINAL, _RUN_ORIGINAL, _INSTALLED_CLONE_TIMEOUT
@@ -111,12 +126,19 @@ def install_gitingest_clone_timeout(seconds: int) -> None:
         import asyncio
         import subprocess
 
+        from ...services import network_config
+
+        argv = list(args)
+        if argv and argv[0] == "git":
+            # Settings → 网络: same proxy for clone/fetch as for the httpx clients.
+            argv = ["git", *network_config.git_config_args(), *argv[1:]]
         try:
             result = await asyncio.to_thread(
                 subprocess.run,
-                list(args),
+                argv,
                 capture_output=True,
                 timeout=seconds,
+                env=network_config.subprocess_env(),
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(f"Command timed out after {seconds} seconds") from exc
@@ -127,6 +149,7 @@ def install_gitingest_clone_timeout(seconds: int) -> None:
 
     git_utils.run_command = run_command
     clone_mod.run_command = run_command
+    git_utils.httpx = _ProxiedHttpx()  # check_repo_exists: honour Settings → 网络 proxy
     _INSTALLED_CLONE_TIMEOUT = seconds
 
 
@@ -433,13 +456,15 @@ async def _ls_remote_exists(repo_url: str) -> bool | None:
     import asyncio
     import subprocess
 
-    env = dict(os.environ)
+    from ...services import network_config
+
+    env = network_config.subprocess_env()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_ASKPASS"] = ""
     try:
         result = await asyncio.to_thread(
             subprocess.run,
-            ["git", "ls-remote", "--heads", "--", repo_url],
+            ["git", *network_config.git_config_args(), "ls-remote", "--heads", "--", repo_url],
             capture_output=True,
             timeout=_LS_REMOTE_TIMEOUT_SECONDS,
             env=env,
@@ -464,12 +489,26 @@ def _owner_repo(repo_url: str) -> tuple[str, str] | None:
     return parts[0], parts[1]
 
 
+def _open_url(request: Request, timeout: float):
+    """urlopen honouring Settings → 网络 (http(s) proxies; direct mode ignores env proxies)."""
+    from urllib.request import ProxyHandler, build_opener
+
+    from ...services import network_config
+
+    proxy = network_config.effective_proxy()
+    if proxy and proxy.startswith(("http://", "https://")):
+        return build_opener(ProxyHandler({"http": proxy, "https": proxy})).open(request, timeout=timeout)
+    if network_config.current().mode == "direct":
+        return build_opener(ProxyHandler({})).open(request, timeout=timeout)
+    return urlopen(request, timeout=timeout)
+
+
 def _fetch_raw_file(url: str, token: str | None = None) -> str | None:
     headers = {"User-Agent": "MO-repo-ingest"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = Request(url, headers=headers)
-    with urlopen(request, timeout=20) as response:
+    with _open_url(request, timeout=20) as response:
         status = getattr(response, "status", 200)
         if status >= 400:
             return None

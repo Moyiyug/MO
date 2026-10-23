@@ -39,6 +39,7 @@ from .routers import (
     decisions,
     events,
     learning_preferences,
+    network_settings,
     meta,
     models,
     notebooks,
@@ -181,6 +182,7 @@ def create_app() -> FastAPI:
     app.include_router(models.router)
     app.include_router(settings_router.router)
     app.include_router(learning_preferences.router)
+    app.include_router(network_settings.router)
     app.include_router(repos_evidence.router)
     app.include_router(report.router)
     app.include_router(decisions.router)

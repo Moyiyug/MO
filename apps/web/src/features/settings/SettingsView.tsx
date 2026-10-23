@@ -8,6 +8,7 @@ import { QueryState } from '@/components/common/QueryState'
 import { isSettingsSection, SETTINGS_SECTIONS } from './settingsSections'
 import { ApiKeySettings } from './components/ApiKeySettings'
 import { LearningPreferences } from './components/LearningPreferences'
+import { NetworkSettings } from './components/NetworkSettings'
 import { ModelCapabilityList } from './components/ModelCapabilityList'
 import { PermissionDefaults } from './components/PermissionDefaults'
 
@@ -38,6 +39,7 @@ export function SettingsView({ section }: { section: string }) {
       <div className="m3-settings-body">
         {active === 'learning' ? <LearningPreferences /> : null}
         {active === 'keys' ? <ApiKeySettings /> : null}
+        {active === 'network' ? <NetworkSettings /> : null}
         {needsModels ? (
           <QueryState
             isLoading={capabilitiesQuery.isLoading}

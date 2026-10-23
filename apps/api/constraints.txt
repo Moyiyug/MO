@@ -84,6 +84,7 @@ httpx-aiohttp==0.2.0
 httpx-sse==0.4.3
 httpx2==2.13.1
 httpx==0.28.1
+socksio==1.0.0
 huggingface-hub==1.33.0
 hyperframe==6.1.0
 idna==3.20

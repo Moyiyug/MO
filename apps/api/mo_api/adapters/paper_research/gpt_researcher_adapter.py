@@ -585,6 +585,10 @@ class GPTResearcherAdapter(WebResearchAdapter):
             extra_env["RETRIEVER"] = retriever
         if getattr(settings, "web_research_allow_private_urls", False):
             extra_env["ALLOW_PRIVATE_URLS"] = "true"
+        from ...services import network_config
+
+        # Settings → 网络: proxy + fake-ip trust for the web-research child (env restored after).
+        extra_env.update(network_config.research_env_updates())
         logger.info("web research retriever: %s", retriever or "upstream-default")
         return {
             "FAST_LLM": fast_llm,
